@@ -218,15 +218,6 @@ pub(crate) fn classify_from_evidence_with_background(
         .map(|age| age < fresh_window)
         .unwrap_or(false);
     if !pid_alive {
-        // cas-f781 AC c: a pid-only "not alive" reading must never emit
-        // Dead by itself — require a second independent signal to
-        // corroborate. If the transcript is still fresh OR the worktree
-        // was recently edited while the pid probe says gone, that's a
-        // contradiction: the concrete cas-f781 repro is a stale/wrong
-        // tracked pid reading dead while the real worker process keeps
-        // writing to its transcript and worktree. Report Unverified so a
-        // caller (e.g. a supervisor auto-reset) doesn't treat one
-        // contradicted signal as ground truth for a destructive action.
         return if fresh || worktree_recent {
             WorkerLivenessState::Unverified
         } else {
@@ -236,11 +227,7 @@ pub(crate) fn classify_from_evidence_with_background(
     match (fresh, crash_signature) {
         (true, true) => WorkerLivenessState::Wedged,
         (true, false) => WorkerLivenessState::Alive,
-        // Positive activity overrides a cold/missing transcript (cas-c655).
         (false, _) if worktree_recent || process_busy => WorkerLivenessState::Alive,
-        // cas-de95: unresolved transcript + no other progress signal →
-        // Unverified (investigate), not Starved. A resolved but stale
-        // transcript with no activity remains genuine Starved.
         (false, _) if !transcript_resolved => WorkerLivenessState::Unverified,
         (false, _) => WorkerLivenessState::Starved,
     }
@@ -272,8 +259,6 @@ where
     G: FnOnce(&Path) -> Option<Duration>,
     H: FnOnce(u32) -> bool,
 {
-    // cas-5a88: no host process-tree read. A fixed test pid can exist on the
-    // CI host with live children, which flipped this classifier's verdict.
     classify_worker_with_probes(
         pid,
         transcript_path,
@@ -361,7 +346,7 @@ where
         .filter(|_| pid_alive)
         .map(background_probe)
         .unwrap_or(BackgroundProcessState::Unavailable);
-    // cas-4143: Claude writes the `tool_use` to the transcript before it
+    // Claude writes the `tool_use` to the transcript before it
     // parks the call for leader approval, so a pending approval normally
     // looks like an in-flight call. The unread request plus an empty process
     // tree is the stronger evidence; an in-flight call must not hide it.
@@ -451,9 +436,6 @@ pub(crate) fn overlay_opencode_liveness(
     }
 }
 
-// ---------------------------------------------------------------------------
-// Subcommand execution — thin glue between clap args and the helpers above.
-// ---------------------------------------------------------------------------
 
 /// `cas factory is-wedged <worker>`: classify + print evidence + exit.
 /// `cas factory approve|deny <worker>` (cas-4143): answer a teammate
@@ -550,7 +532,7 @@ pub(crate) fn execute_is_wedged(cas_root: Option<&Path>, worker: &str, json: boo
         cas_root.ok_or_else(|| anyhow!("--cas-root required or run from a Cassy project"))?;
     // Scope the store opens so their SqliteConnection drops (running any
     // pending WAL checkpoint) before we call `std::process::exit` — that
-    // function skips Rust destructors entirely. cas-4513 adversarial P2.
+    // function skips Rust destructors entirely.
     let exit_code = {
         let w = match resolve_worker(cas_root, worker) {
             Ok(worker) => worker,
@@ -562,10 +544,6 @@ pub(crate) fn execute_is_wedged(cas_root: Option<&Path>, worker: &str, json: boo
                 return Err(error);
             }
         };
-        // cas-c655 / cas-f781: the agent-store PID is frequently the MCP
-        // `cas serve` child (self-registration), not the real worker. Prefer
-        // a live process-table match (argv --agent-name / CAS_AGENT_NAME,
-        // with codex binary preferred over cas-serve descendants).
         let resolved_pid = find_worker_pid(&RealProcessTable, &w.name);
         let pid = pick_kill_pid(w.pid, resolved_pid);
         let env_factory_session = std::env::var("CAS_FACTORY_SESSION")
@@ -749,9 +727,6 @@ fn unverified_death_without_identity(
 
 fn format_state_human(state: &WorkerLivenessState, ev: &WorkerEvidence) -> String {
     let mut s = format!("state: {}\n", state.label());
-    // cas-4513 maintainability P3: render pid as a bare integer so
-    // `cas factory is-wedged | grep pid | awk '{print $2}' | xargs kill`
-    // actually works — Rust's `{:?}` would print `Some(4242)`.
     let pid_str = ev
         .pid
         .map(|p| p.to_string())
@@ -817,11 +792,6 @@ fn format_state_human(state: &WorkerLivenessState, ev: &WorkerEvidence) -> Strin
 }
 
 fn format_state_json(state: &WorkerLivenessState, ev: &WorkerEvidence) -> String {
-    // cas-4513 adversarial P2: use serde_json so backslashes, control
-    // characters, and any non-ASCII session_id / path bytes are escaped
-    // correctly. The prior hand-rolled escape only handled `"` and
-    // produced malformed JSON for paths or session ids containing
-    // backslashes or control chars.
     let transcript = ev
         .transcript_path
         .as_ref()
@@ -937,8 +907,6 @@ mod tests {
 
     #[test]
     fn classify_dead_when_pid_gone_and_second_signal_corroborates() {
-        // cas-f781 AC c: Dead requires TWO independent signals to agree —
-        // pid gone AND (transcript stale AND worktree not recently edited).
         for sig in [true, false] {
             let got = classify_from_evidence(
                 false,
@@ -955,12 +923,6 @@ mod tests {
 
     #[test]
     fn classify_unverified_when_pid_gone_but_transcript_still_fresh() {
-        // cas-f781 core fix: a pid-only "gone" reading contradicted by a
-        // transcript still being written in the last minute must NOT be
-        // reported as Dead — that combination is exactly the stale/wrong
-        // tracked-pid bug (the real worker is still alive and writing).
-        // Report Unverified so an operator investigates before a caller
-        // (e.g. a supervisor auto-reset) treats it as ground truth.
         for sig in [true, false] {
             let got = classify_from_evidence(
                 false,
@@ -1039,12 +1001,6 @@ mod tests {
 
     #[test]
     fn classify_starved_when_alive_but_stale() {
-        // Stale wins over signature: a crashed-but-not-touched-in-5min
-        // worker is functionally hung, not wedged — the recovery playbook
-        // is the same (SIGKILL + respawn) but the label matters for
-        // operator triage.
-        // cas-7e85: TRANSCRIPT_FRESH_WINDOW widened 60s -> 3min, so the
-        // fixture moved from 120s to 200s to stay past the window.
         for sig in [true, false] {
             let got = classify_from_evidence(
                 true,
@@ -1061,8 +1017,6 @@ mod tests {
 
     #[test]
     fn classify_unverified_when_no_mtime_available() {
-        // cas-de95: missing/unresolved transcript is missing evidence, not
-        // Starved — even if a crash needle were claimed without a file.
         let got = classify_from_evidence(
             true,
             None,
@@ -1085,7 +1039,6 @@ mod tests {
         assert_eq!(got_clean, WorkerLivenessState::Unverified);
     }
 
-    /// cas-de95: Claude + Codex with unresolved transcript + recent worktree → Alive.
     #[test]
     fn classify_claude_and_codex_unresolved_with_worktree_are_alive() {
         for window in [TRANSCRIPT_FRESH_WINDOW, CODEX_TRANSCRIPT_FRESH_WINDOW] {
@@ -1102,7 +1055,6 @@ mod tests {
         }
     }
 
-    /// cas-de95: genuine starvation requires a resolved cold transcript.
     #[test]
     fn classify_genuine_starvation_when_transcript_stale_and_no_activity() {
         let got = classify_from_evidence(
@@ -1117,8 +1069,6 @@ mod tests {
         assert_eq!(got, WorkerLivenessState::Starved);
     }
 
-    /// cas-c655 AC: missing transcript alone must not force Starved when the
-    /// resolved process is busy (codex mid-inference).
     #[test]
     fn classify_alive_when_no_transcript_but_process_busy() {
         let got = classify_from_evidence(
@@ -1133,8 +1083,6 @@ mod tests {
         assert_eq!(got, WorkerLivenessState::Alive);
     }
 
-    /// cas-c655 AC: fixture codex worker with recent worktree writes → not
-    /// starved even with unresolved transcript.
     #[test]
     fn classify_alive_when_no_transcript_but_worktree_recent() {
         let got = classify_from_evidence(
@@ -1149,8 +1097,6 @@ mod tests {
         assert_eq!(got, WorkerLivenessState::Alive);
     }
 
-    /// cas-c655 edge: truly dead process with no corroborating activity
-    /// still reports Dead.
     #[test]
     fn classify_dead_when_pid_gone_and_no_activity_codex_window() {
         let got = classify_from_evidence(
@@ -1165,12 +1111,8 @@ mod tests {
         assert_eq!(got, WorkerLivenessState::Dead);
     }
 
-    /// cas-c655: a stale-but-within-codex-window transcript is still Alive.
     #[test]
     fn classify_codex_window_keeps_3min_transcript_fresh() {
-        // cas-7e85: TRANSCRIPT_FRESH_WINDOW widened from 60s to 3min, so the
-        // fixture moved to 4min to keep sitting strictly between the two
-        // windows (Claude's widened 3min and Codex's 5min).
         let age = Duration::from_secs(4 * 60);
         assert!(
             age < CODEX_TRANSCRIPT_FRESH_WINDOW && age >= TRANSCRIPT_FRESH_WINDOW,
@@ -1200,7 +1142,6 @@ mod tests {
 
     #[test]
     fn classify_state_exit_codes_are_pinned() {
-        // cas-4513 AC: supervisor bash scripts branch on exit code.
         assert_eq!(WorkerLivenessState::Alive.exit_code(), 0);
         assert_eq!(WorkerLivenessState::Wedged.exit_code(), 1);
         assert_eq!(WorkerLivenessState::ApprovalHang.exit_code(), 5);
@@ -1253,10 +1194,6 @@ mod tests {
         );
     }
 
-    /// cas-4143: the observed shape. The transcript shows the Bash call in
-    /// flight (Claude records it before asking the lead), and the unread
-    /// request is five minutes old. That is an approval hang, not a busy
-    /// worker.
     #[test]
     fn an_in_flight_call_does_not_hide_a_pending_leader_approval_cas_4143() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1356,7 +1293,6 @@ mod tests {
             |_: u32| false,
         );
         assert!(called.get(), "probe must be called when pid is Some");
-        // cas-de95: no transcript → Unverified (missing evidence), not Starved.
         assert_eq!(state, WorkerLivenessState::Unverified);
         assert_eq!(ev.pid, Some(1234));
         assert!(ev.pid_alive);
@@ -1398,8 +1334,6 @@ mod tests {
         }
     }
 
-    /// cas-5a88: the classifier's verdict for a pid comes from its injected
-    /// probes, never from whatever process tree the host has at that pid.
     #[cfg(target_os = "linux")]
     #[test]
     fn classify_worker_ignores_the_host_process_tree_at_its_pid_cas_5a88() {
@@ -1465,9 +1399,6 @@ mod tests {
 
     #[test]
     fn classify_worker_threads_worktree_probe_only_when_clone_path_present() {
-        // clone_path=None must short-circuit without invoking the probe —
-        // mirrors the existing no-pid short-circuit contract for the pid
-        // probe. cas-f781.
         let pid_probe = |_: u32| false;
         let worktree_probe = |_: &Path| panic!("worktree probe must not run without a clone_path");
         let (state, ev) = classify_worker(
@@ -1521,7 +1452,6 @@ mod tests {
         let out = format_state_human(&WorkerLivenessState::Wedged, &ev);
         assert!(out.contains("state: wedged"));
         assert!(out.contains("session: ses-xyz"));
-        // cas-4513 maintainability P3: bare integer, not Debug `Some(4242)`.
         assert!(
             out.contains("pid: 4242"),
             "expected bare integer, got:\n{out}"
@@ -1534,9 +1464,6 @@ mod tests {
 
     #[test]
     fn format_state_human_none_fields_render_placeholders() {
-        // cas-4513 testing P3: the None branches for pid, transcript_path,
-        // and transcript_mtime_age_secs must produce a legible placeholder
-        // rather than nothing / a crash.
         let ev = WorkerEvidence {
             pid: None,
             pid_alive: false,
@@ -1580,10 +1507,6 @@ mod tests {
         assert_eq!(parsed["transcript_mtime_age_secs"], serde_json::Value::Null);
     }
 
-    /// cas-7e85 AC4: this is the SAME signal `classify_from_evidence` (the
-    /// core of `cas factory is-wedged`) consults — a stale-by-mtime but
-    /// in-flight transcript must classify Alive, not Starved, matching the
-    /// director's suppression above one-for-one.
     #[test]
     fn classify_from_evidence_in_flight_call_overrides_stale_mtime() {
         let got = classify_from_evidence(
@@ -1602,8 +1525,6 @@ mod tests {
         );
     }
 
-    /// cas-058e: a backgrounded command is a live activity signal even after
-    /// the transcript records that no tool call is currently in flight.
     #[test]
     fn classify_background_process_overrides_stale_mtime() {
         let got = classify_from_evidence_with_background(
@@ -1652,9 +1573,6 @@ mod tests {
 
     #[test]
     fn format_state_json_handles_backslash_and_control_chars() {
-        // cas-4513 adversarial P2: the old hand-rolled escaper only
-        // handled `"`; a path with `\` or a session_id with `\n` produced
-        // malformed JSON. serde_json handles all of these.
         let ev = WorkerEvidence {
             pid: Some(4242),
             pid_alive: true,
@@ -1676,8 +1594,6 @@ mod tests {
         assert_eq!(parsed["transcript_path"], "/p/back\\slash\"quote.jsonl");
     }
 
-    /// End-to-end cas-c655 happy path through classify_worker: codex cli,
-    /// unresolved transcript, process busy → Alive (not Starved).
     #[test]
     fn classify_worker_codex_busy_without_transcript_is_alive() {
         let pid_probe = |_: u32| true;
@@ -1701,7 +1617,6 @@ mod tests {
         assert!(ev.transcript_path.is_none());
     }
 
-    /// End-to-end cas-c655: recent worktree activity rescues missing transcript.
     #[test]
     fn classify_worker_codex_recent_worktree_without_transcript_is_alive() {
         let pid_probe = |_: u32| true;

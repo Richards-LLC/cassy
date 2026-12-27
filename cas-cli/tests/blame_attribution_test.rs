@@ -62,7 +62,6 @@ fn test_file_change_storage_and_retrieval() {
 
     let session_id = "test-session-123";
 
-    // Add a file change
     let change = cas_types::FileChange::new(
         "fc-test-1".to_string(),
         session_id.to_string(),

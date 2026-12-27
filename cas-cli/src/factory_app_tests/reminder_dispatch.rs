@@ -28,12 +28,9 @@ async fn idle_supervisor_reminder_wakes_once(ci: bool) {
     assert!(agent.last_heartbeat.is_some_and(|at| (chrono::Utc::now() - at).num_seconds() < 60));
     let (id, body) = dispatch(&mut daemon, ci, false);
     if ci {
-        // cas-6e355: a busy pane holds the CI wake with nothing delivered...
         let name = daemon.app.supervisor_name().to_string();
         daemon.pane_silent_since.insert(name.clone(), Instant::now());
         let queue = open_prompt_queue_store(daemon.app.cas_dir()).unwrap();
-        // cas-bd327b45: on a loaded host the wake read can outlive its 250 ms
-        // evidence, so the first pass selects the row and decides nothing.
         daemon.queue_jobs.prompt_preparation.read_delay = Duration::from_millis(275);
         daemon.process_prompt_queue().await.unwrap();
         let mut held = queue.message_delivery_report(id).unwrap().unwrap();
@@ -57,7 +54,6 @@ async fn idle_supervisor_reminder_wakes_once(ci: bool) {
         daemon.pane_silent_since.insert(name, Instant::now() - Duration::from_secs(600));
     }
     daemon.process_prompt_queue().await.unwrap();
-    // cas-7aca: a routine reminder is typed as its one-line wake.
     let typed = typed_once(&root, &mut daemon, &format!("(msg {id})")).await;
     daemon.process_prompt_queue().await.unwrap();
     assert_eq!(std::fs::read_to_string(root.path().join("input")).unwrap(), typed, "ci={ci}");

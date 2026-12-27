@@ -81,9 +81,6 @@ async fn cloud_pull_ticks_while_indexing_is_held_cas_154b() {
     assert!(quality_released_entity.load(Ordering::SeqCst), "quality events retained the entity-sync lease");
 }
 
-/// cas-2c75: a shutdown that lands while the entity-sync worker is mid-pull
-/// lets that pull finish, so the final sync gets the store lease and runs
-/// instead of finding it busy and reporting nothing pending.
 #[tokio::test]
 async fn shutdown_mid_sync_still_runs_the_final_sync_cas_2c75() {
     use std::sync::atomic::AtomicUsize;
@@ -128,8 +125,6 @@ async fn shutdown_mid_sync_still_runs_the_final_sync_cas_2c75() {
     assert_eq!(pulls.load(Ordering::SeqCst), 3, "the final sync found the store lease still held");
 }
 
-/// cas-625f: the startup sync recorded a completed sync and no error although
-/// a pulled row was not saved.
 #[tokio::test]
 async fn startup_sync_records_a_row_that_was_not_saved_cas_625f() {
     let team = "550e8400-e29b-41d4-a716-446655440000";

@@ -908,9 +908,6 @@ mod tests {
         }
     }
 
-    /// cas-cff4: a sandbox wrapper (bwrap) carries the worker's argv, so it is
-    /// the matched root and the harness is its child. An idle harness is not
-    /// its own background job; counting it hid every stall of such a worker.
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn sandboxed_harness_is_not_its_own_background_job_cas_cff4() {
@@ -1041,7 +1038,7 @@ mod tests {
     #[test]
     fn agent_name_from_environ_extracts_codex_env_var() {
         // Codex workers carry identity only in env (no --agent-name in
-        // argv) — cas-f781 investigation.
+        // argv).
         let environ = b"PATH=/usr/bin\0CAS_AGENT_NAME=hv-live\0CAS_AGENT_ROLE=worker\0";
         assert_eq!(
             agent_name_from_environ(environ),
@@ -1087,9 +1084,6 @@ mod tests {
         assert_eq!(find_worker_pid(&table, "hv-live"), Some(5555));
     }
 
-    /// cas-c655: when both `cas serve` (MCP child) and the real `codex`
-    /// binary inherit `CAS_AGENT_NAME`, prefer the codex PID — is-wedged
-    /// was previously reporting the cas-serve PID as the worker.
     #[test]
     fn find_worker_pid_prefers_codex_binary_over_cas_serve_environ_twin() {
         let mut entries = std::collections::HashMap::new();
@@ -1150,14 +1144,6 @@ mod tests {
 
     #[test]
     fn find_worker_pid_prefers_cmdline_match_over_environ_match_regardless_of_scan_order() {
-        // cas-a91b P1: CAS_AGENT_NAME is inherited by EVERY descendant of the
-        // worker (its `cas serve` child, git, cargo, ...) — an environ-only
-        // match is not proof of being the actual leader, unlike argv, which
-        // is never copied to children. Simulate the exact failure mode: a
-        // descendant (environ match only) is enumerated BEFORE the real
-        // leader (cmdline match) — proving the two-pass priority fix picks
-        // the leader regardless of scan order, where the pre-fix single-pass
-        // `.find()` would have nondeterministically returned the descendant.
         let mut entries = std::collections::HashMap::new();
         entries.insert(
             9999,

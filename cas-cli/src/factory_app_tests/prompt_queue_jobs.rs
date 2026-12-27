@@ -6,10 +6,6 @@ use crate::ui::factory::daemon::runtime::prompt_queue_jobs::*;
 use crate::ui::factory::daemon::runtime::queue_and_events::{QUEUE_SELECT_REPLIES_HOP, QUEUE_SELECT_ROWS_HOP};
 use std::path::Path;
 
-/// cas-1d2a (soundwave gabber, Nov 21): with Commander connected every
-/// selection took a second QueueSelect writer hop to read operator replies and
-/// adopt notices (two uncached store opens), whether or not any existed. An
-/// idle selection takes one hop; a pending notice brings the second back.
 #[test]
 fn an_idle_selection_with_commander_connected_skips_the_operator_writer_hop_cas_1d2a() {
     let (_root, cas_dir) = project();

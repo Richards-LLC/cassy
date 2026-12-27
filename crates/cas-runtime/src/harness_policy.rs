@@ -319,13 +319,6 @@ mod alias_receipt_tests {
         assert!(inbox_aliases("   ", false).is_empty());
     }
 
-    /// cas-3bf1 (GH #176) AC1 — THE REPRODUCTION.
-    ///
-    /// A broadcast surfaced under alias A must not re-inject when the other
-    /// reader polls under alias B. `all_workers` rows are exempt from every
-    /// row-level ack filter, so the receipt table is the only thing that can
-    /// retire one — and before the fix the receipt landed under exactly one
-    /// alias.
     #[test]
     fn a_broadcast_surfaced_under_one_alias_does_not_re_inject_under_the_other() {
         let (_temp, store) = store();
@@ -476,13 +469,6 @@ mod alias_receipt_tests {
 mod tests {
     use super::*;
 
-    // ----------------------------------------------------------------------
-    // Role-helper tests (field-first, env-fallback).
-    // ----------------------------------------------------------------------
-    //
-    // Most cases don't touch the env at all — they drive agent_role on
-    // HookInput. The env-fallback tests serialize through a local mutex to
-    // avoid racing with each other within this module.
 
     fn input_with_role(role: Option<&str>) -> HookInput {
         HookInput {
@@ -493,8 +479,6 @@ mod tests {
 
     use crate::test_env_guard::TestEnvGuard;
 
-    /// cas-c193: every reader takes its answer from these functions, so one
-    /// table fixes what each value means, from the environment or the payload.
     #[test]
     fn every_role_value_has_one_meaning() {
         use AgentRole::{Director, Supervisor, Worker};
@@ -530,9 +514,6 @@ mod tests {
         assert!(!is_worker(&input_with_role(Some("supervisor"))));
     }
 
-    // ----------------------------------------------------------------------
-    // Existing matrix tests for verification_policy.
-    // ----------------------------------------------------------------------
 
     #[test]
     fn matrix_claude_claude() {
@@ -574,13 +555,7 @@ mod tests {
         assert!(p.epic_required());
     }
 
-    // ----------------------------------------------------------------------
-    // cas-8aaf: MCP alias helpers
-    // ----------------------------------------------------------------------
 
-    // ----------------------------------------------------------------------
-    // EPIC cas-8888 (cas-fd9f): own_harness_from_env / own_tool_prefix
-    // ----------------------------------------------------------------------
 
     #[test]
     fn own_tool_prefix_defaults_to_claude_when_no_role_set() {
@@ -611,9 +586,6 @@ mod tests {
 
     #[test]
     fn own_tool_prefix_supervisor_reads_own_supervisor_cli_not_worker_cli() {
-        // A supervisor process's CAS_FACTORY_WORKER_CLI describes its WORKERS'
-        // harness (a different semantic use of the same var — see cas-921f),
-        // so "own" must come from CAS_FACTORY_SUPERVISOR_CLI instead.
         let _env = TestEnvGuard::with_optional_vars(&[
             ("CAS_AGENT_ROLE", Some("supervisor")),
             ("CAS_FACTORY_WORKER_CLI", Some("codex")),

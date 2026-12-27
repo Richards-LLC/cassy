@@ -52,10 +52,6 @@ async fn cas_3f40_accepted_send_keeps_live_receipt_on_both_devices_history_cab9(
         "retrying the same client_ref must return the original row");
     assert_eq!(live.state, "acknowledged");
     assert_eq!(live.operator_label.as_deref(), Some("Ben"));
-    // The inert supervisor has not consumed the row. A reload and another
-    // pairing still see the same durable acceptance, not Sending again.
-    // cas-cab9: daemon writes may own the pooled mutex after the UI pass
-    // budget is spent. History must still read the committed WAL snapshot.
     let shared = cas_store::shared_db::shared_connection(&root.join("cas.db")).unwrap();
     let (held_tx, held_rx) = std::sync::mpsc::sync_channel(0);
     let (release_tx, release_rx) = std::sync::mpsc::channel();
@@ -344,9 +340,6 @@ async fn cas_7bcb_operator_reply_backoff_caps_and_resets() {
         attempts,
         "invalid persistence receipt cannot reset retries"
     );
-    // cas-59da: a row addressed to an away phone, viewed by this desktop.
-    // The desktop's stored receipts leave the row pending, so they must not
-    // clear its backoff (that re-forwarded it at the select-loop rate).
     let mut phone_payload: serde_json::Value = serde_json::from_str(
         &crate::supervisor_notices::operator_prompt("phone reply", "reply").unwrap(),
     )
@@ -446,8 +439,6 @@ async fn cas_7bcb_operator_reply_backoff_caps_and_resets() {
     let delivered = queue.message_delivery_report(id).unwrap().unwrap();
     assert_eq!(delivered.stage, cas_store::DeliveryStage::Delivered);
     assert!(delivered.retry.delivery_attempts > 0);
-    // cas-485d0cd3: RelayRead held the shared connection itself, so opening
-    // the queue failed before the receipt write was reached.
     let held = queue
         .enqueue_with_session("supervisor", "operator", &phone_payload.to_string(), "provision-test")
         .unwrap();
@@ -664,9 +655,6 @@ async fn notice_receipt_frames_drain_only_the_attention_lane_after_reconnect() {
     assert!(row.acked_at.is_none(), "persistence is not an operator read");
 }
 
-/// cas-948d7: a secret request identical to one an earlier answer settled
-/// never reaches the live rail, however long the session has run; a new
-/// reason still does.
 #[test]
 fn cas_948d7_a_repeat_of_a_settled_secret_request_is_not_forwarded_live() {
     let temp = tempfile::TempDir::new().unwrap();

@@ -358,9 +358,6 @@ PY"#, has_known=if known.is_some() { "True" } else { "False" }, has_unknown=if u
     }
 }
 
-/// cas-6803: failed widened runs remove both `hash(ran)` and `hash(requested)`,
-/// explicit `--all-targets` is refused when classification is not uncertain, and
-/// a zero-selection fallback records only the executed whole-crate `Selection`.
 #[cfg(unix)]
 #[test]
 fn widened_failure_removes_both_keys_and_guards_all_targets_cas_6803() {
@@ -744,8 +741,6 @@ exec "$@" > target/raw.log 2>&1"#);
     assert_eq!(invocations.lines().count(), 2);
     assert!(invocations.lines().next().unwrap().contains("delivery_touches_audited_site"), "{invocations}");
     assert!(!invocations.contains("test(gates::registry_tests)"), "probe answered 0: {invocations}");
-    // cas-70b8: consume the ordinary runner's capture, without extracting
-    // or rewriting its bytes, through the supervisor receipt handler.
     let head = fixture_head(&repo);
     let receipt_path = test_receipt_path(&root, &repo.canonicalize().unwrap(), &head, &targeted_test(&args).unwrap());
     let receipt: serde_json::Value = serde_json::from_slice(&std::fs::read(&receipt_path).unwrap()).unwrap();
@@ -823,8 +818,6 @@ exec "$@" > target/raw.log 2>&1"#);
     guarded_cargo(r#"echo '     Summary [ 0.01s] 0 tests run: 0 passed, 0 skipped'"#);
     assert!(execute_at(&root, &args, &repo, &fake).is_err(), "passing guards cannot hide an empty requested selection");
     assert!(passing_test_receipts(&root, &repo, &fixture_head(&repo)).is_empty());
-    // cas-2517 (cas-c95b): gates::registry_tests is absent on an old base,
-    // so only the union's other term runs; its nonzero count is no PASS.
     guarded_cargo(r#"printf '        PASS [ 0.01s] (1/1) cas::integration_factory codex_trust::tests::spawn\n'
 printf '     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped\n'"#);
     let empty_term = "test(gates::registry_tests)";
@@ -846,10 +839,6 @@ printf '     Summary [ 0.01s] 0 tests run: 0 passed, 0 skipped\n'"#);
     assert_eq!(std::fs::read(&selected).unwrap(), b"\x1b[32m     Summary [ 0.01s] 2 tests run: 2 passed, 0 skipped\x1b[0m\n", "failed retries must preserve earlier capture bytes");
     // pin: the failing external invocation must be the fixed guard selection.
     assert!(std::fs::read_to_string(repo.join("target/failed-guard")).unwrap().contains("test_support::"));
-    // cas-19792: cas-978ed's unclassified bool parameter went red only in
-    // lane CI. The guard's run of the real selection probe
-    // (gates::registry_tests) reads the committed fixture diff; an audited
-    // change adds the registry scan to the ordinary guarded run.
     env.set("CAS_TEST_SELECTION_PROBE", std::env::current_exe().unwrap());
     env.set("CAS_TEST_WORKSPACE_ROOT", dir.path());
     env.set("NEXTEST_WORKSPACE_ROOT", dir.path());
@@ -1031,8 +1020,6 @@ fn named_test_path_hides_host_tools_beside_cargo_cas_a9fc() {
         for name in ["cas", "codex", "claude"] {
             fake_cargo(&bin.path().join(name), "exit 0");
         }
-        // cas-1c4b: a tool sharing a directory with the harness binaries
-        // (git beside codex/claude in /opt/homebrew/bin) must stay visible.
         fake_cargo(&bin.path().join("cas-1c4b-beside-harness-tool"), "exit 0");
         let original = std::env::var_os("PATH").unwrap();
         let path = std::env::join_paths(
@@ -1175,9 +1162,6 @@ printf '%s\n' "$@" > target/cargo-args"#);
     assert!(passing_receipt(&root, &repo, &fixture_head(&repo)).is_some());
 }
 
-/// cas-3f93: with `[factory] scratch_root` set the capped check builds
-/// into the worker's relocated private target, under its lifetime lease,
-/// and never creates in-tree build output.
 #[cfg(unix)]
 #[test]
 fn scratch_root_worker_check_builds_into_relocated_target() {
@@ -1409,10 +1393,6 @@ fi"#);
     }
 }
 
-/// cas-4ad0: through the real capped runner, a test binary started by
-/// nextest runs through the release runner. It does not hold the target
-/// lease, so a child it leaks cannot lock the worktree out. A plain
-/// `cargo check` sets no runner.
 #[cfg(target_os = "linux")]
 #[test]
 fn leaked_test_child_does_not_lock_the_worktree_out_cas_4ad0() {
@@ -1421,8 +1401,6 @@ fn leaked_test_child_does_not_lock_the_worktree_out_cas_4ad0() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join(".cas");
     let variable = crate::factory_target_cache::owner::host_runner_env().unwrap();
-    // cas-edeb: nested checks can inherit a capped outer test's runner.
-    // Check must clear it; test mode must install its own release runner.
     env.set(&variable, "/inherited/outer-test-runner");
     let fake = dir.path().join("fake-cargo");
     fake_cargo(
@@ -1479,8 +1457,6 @@ printf '     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped
     );
 }
 
-/// cas-edeb: managed review checkouts have no target lease, so nested
-/// tests must not inherit the outer host's test-binary runner.
 #[cfg(unix)]
 #[test]
 fn managed_review_test_does_not_inherit_host_runner_cas_edeb() {
@@ -1574,8 +1550,6 @@ fn cas_c0ec_documented_redirect_passes_clean_gate_without_compilation() {
         agent_role: Some("worker".into()),
         ..Default::default()
     };
-    // cas-b538, cas-23114: the worker hook refuses raw cargo (H-03) and
-    // admits the capped runner the worker test rule names.
     let decision = |request: &HookInput| {
         let output = crate::hooks::handlers::handle_pre_tool_use(request, Some(&root)).unwrap();
         serde_json::to_value(output).unwrap().pointer("/hookSpecificOutput/permissionDecision").and_then(|value| value.as_str()).map(str::to_string)
@@ -1598,7 +1572,6 @@ fn cas_c0ec_documented_redirect_passes_clean_gate_without_compilation() {
     execute_at(&root, &args, &repo, &fake).unwrap();
     assert!(passing_receipt(&root, &repo, &head).is_some());
     let canonical = repo.canonicalize().unwrap();
-    // cas-23114: a --lib compile keeps its own receipt and never stands for --tests.
     execute_at(&root, &["-p", "cas", "--lib"].map(str::to_string), &repo, &fake).unwrap();
     let checks = passing_receipt(&root, &repo, &head).unwrap();
     assert!(checks.contains("packages=cas target=--tests") && checks.contains("packages=cas target=--lib"), "{checks}");
@@ -1679,7 +1652,6 @@ fn passing_test_identities(
     repo: &Path,
     head: &str,
 ) -> Vec<(String, String, String, u64)> {
-    // cas-7b2d: inspect receipt data independently of display provenance.
     passing_test_records(root, repo, head, None).0
         .into_iter()
         .map(|(head, package, test)| (head, package.expect("fixture records a Rust package"), test.filter, test.count))
@@ -1914,8 +1886,6 @@ printf '     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped\n'
 "#, home=home.to_str().unwrap()));
     let scope = dir.path().join("scope");
     fake_scope(&scope, "while [ \"$1\" != -- ]; do shift; done; shift; exec \"$@\"");
-    // cas-b538: workers no longer reach this runner through the hook; the
-    // `--test-env` specs the CLI accepts still reach the capped child.
     let cargo_args = ["nextest", "run", "-p", "cas", "--lib", "-E", "test(worker)"].map(str::to_string);
     let test_env: Vec<String> = [
         format!("HOME={}", home.display()), "CARGO_HOME=/fixture/cargo".into(), "RUSTUP_HOME=/fixture/rustup".into(),
@@ -1994,8 +1964,6 @@ printf '     Summary [ 0.01s] 2 tests run: 2 passed, 0 skipped\n'"#,
     env.set("CAS_SESSION_ID", "worker-env-fixture");
     env.set("CAS_CLONE_PATH", &repo);
     env.set("CAS_HOOK_HARNESS", "claude");
-    // cas-b538: workers no longer reach this runner through the hook; the
-    // CLI's isolated runner still strips credentials from the child.
     let cargo_args = args.clone();
     let isolated_test_env = Some(xdg.clone());
     let detached = detached_runner_command(Path::new("cas"), &root, &cargo_args, isolated_test_env.as_deref());
@@ -2035,7 +2003,6 @@ printf '     Summary [ 0.01s] 2 tests run: 2 passed, 0 skipped\n'
     other[5] = "test(other)".into();
     execute_at(&root, &other, &repo, &fake).unwrap();
     assert_eq!(passing_test_receipts(&root, &repo, &head).len(), 2);
-    // cas-b38a: the close gate reads the tested packages, once each.
     assert_eq!(passing_test_packages(&root, &repo, &head), ["cas"]);
     assert!(passing_test_packages(&root, &repo, &"b".repeat(40)).is_empty());
     fake_cargo(
@@ -2151,8 +2118,6 @@ fn runner_checks_clean_commit_and_invalidates_failed_retry() {
     assert!(execute_at(&root, &args, dir.path(), &fake).is_err());
 }
 
-/// cas-f0ce5d07: Dec 22, one live worker's folder reached 135 GB and stopped
-/// every build on the machine. Sparse files stand in for the sizes.
 #[cfg(unix)]
 #[test]
 fn live_worker_build_folder_is_cleared_after_the_build_that_passes_its_limit() {

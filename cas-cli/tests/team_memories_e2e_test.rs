@@ -343,9 +343,6 @@ async fn fresh_teammate_pull_applies_team_memories_to_local_store() {
         ..Default::default()
     };
     let mut shared_entry = serde_json::to_value(&alice_entry).unwrap();
-    // The real cloud echoes `project_id` on every pull-response row (cas-6479), so the
-    // mock must too — otherwise the hardened `entity_matches_project` correctly skips this
-    // Project-scoped entry for lacking a project_id. Mirrors the project the teammate pulls.
     shared_entry["project_id"] = serde_json::json!("fresh-teammate-test-project");
 
     Mock::given(method("GET"))
@@ -387,11 +384,6 @@ async fn fresh_teammate_pull_applies_team_memories_to_local_store() {
     };
     let syncer = CloudSyncer::new(Arc::new(queue), cfg, syncer_config);
 
-    // `pull_team` is sync + blocking ureq; run on the blocking pool
-    // so the wiremock tokio runtime can serve the GET. cas-53d5 added
-    // the explicit `project_id` parameter — for this fresh-teammate
-    // wire-shape test, the value is arbitrary (no cross-scope assertion
-    // exists here; that lives in `team_pull_watermark_scope_test.rs`).
     let result = tokio::task::spawn_blocking(move || {
         syncer.pull_team(
             TEST_TEAM,

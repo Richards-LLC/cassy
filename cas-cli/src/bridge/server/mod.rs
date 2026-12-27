@@ -157,7 +157,7 @@ impl ServerOptions {
             }
         }
         // From here on this is a long-lived server: a client that drops an SSE
-        // stream or a response mid-write must not kill it (cas-5918). The startup
+        // stream or a response mid-write must not kill it. The startup
         // banner above still exits quietly if its reader is already gone.
         cas_runtime::server_signals::ignore_sigpipe_for_server();
 
@@ -285,7 +285,6 @@ fn serve_requests(
             (&Method::Get, "/v1/sessions") => {
                 let mut sessions = BridgeServerHost::list_sessions()?;
 
-                // Parse query params
                 let mut name = None;
                 let mut project_dir = None;
                 let mut attachable_only = false;

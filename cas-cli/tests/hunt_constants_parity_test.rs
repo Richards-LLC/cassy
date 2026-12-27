@@ -287,7 +287,6 @@ fn ci_pins_and_cross_language_constants_parity() {
     assert_eq!(parse_slot_lock_index(&slot_lock_name(3)), Some(3));
     assert_eq!(parse_slot_lock_index("admission.lock"), None);
 
-    // C-rest #10: Zig version agrees between bootstrap-zig.sh and provision-hetzner.sh.
     fn extract_zig(script: &str) -> &str {
         script
             .lines()

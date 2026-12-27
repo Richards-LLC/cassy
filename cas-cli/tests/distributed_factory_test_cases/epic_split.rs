@@ -587,8 +587,6 @@ async fn epic_split_assignment_and_start_require_reasoned_supervisor_override_ca
         .unwrap_err();
     assert!(refused.contains("SPLIT TO A PEER"), "{refused}");
 
-    // cas-0078 no-theft: every refused start, claim and spawn left the real
-    // holders' cloud claims exactly where they were.
     for child in PROWL_TAKES {
         assert_eq!(cloud_holder(&cloud, child).as_deref(), Some("pr"), "{child}");
     }

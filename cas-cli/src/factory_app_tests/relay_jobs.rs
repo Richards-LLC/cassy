@@ -37,9 +37,6 @@ async fn c4491f_correlated_deaths_relay_writes_nothing_on_the_loop() {
     assert!(daemon.recent_worker_exits.is_empty(), "the group settled");
 }
 
-/// cas-e37f: soundwave gabber's writer waits came from the progress-watchdog
-/// sweep holding the store writer up to 8 s with task scans and git. Its reads
-/// now finish while the writer is busy; only its writes queue behind it.
 #[tokio::test]
 async fn cas_e37f_progress_watchdog_reads_without_the_store_writer() {
     use crate::ui::factory::daemon::runtime::relay_jobs::{Relay, RelayOutput};
@@ -332,8 +329,6 @@ impl Drop for ChildProcess {
     }
 }
 
-/// cas-5f88: kill the real launch retry owner after observing its second
-/// request. Only the daemon's scheduled pass can then start the verifier.
 #[tokio::test]
 async fn verifier_launch_survives_its_requester_exiting_cas_5f88() {
     use std::os::unix::process::ExitStatusExt;
@@ -444,10 +439,6 @@ async fn verifier_launch_survives_its_requester_exiting_cas_5f88() {
     assert_eq!(std::fs::read_to_string(starts).unwrap(), pids);
 }
 
-/// cas-0e5bcabf: at 7:24 AM on Dec 22 the daemon re-executed itself for a new release
-/// while a reviewer ran. The reviewer finished two minutes later and nothing
-/// read its verdict, because the daemon's pid and start time never changed.
-/// The new image waits for a reviewer still running, until its deadline.
 #[tokio::test]
 async fn review_outliving_its_daemon_image_is_recorded_once_cas_0e5bcabf() {
     use cas_runtime::agent_liveness::{VERIFIER_HARNESS_KEY, verifier_harness, verifier_is_running};

@@ -186,9 +186,6 @@ fn no_gate(_: &Value) -> Option<String> {
     None
 }
 
-// ---------------------------------------------------------------------------
-// Route selection at the 1 MiB boundary
-// ---------------------------------------------------------------------------
 
 #[test]
 fn exactly_one_mebibyte_goes_inline_in_one_call() {
@@ -347,9 +344,6 @@ fn more_than_ten_files_is_refused_before_any_connection() {
     assert_eq!(hub.connects(), 0);
 }
 
-// ---------------------------------------------------------------------------
-// Text vs base64
-// ---------------------------------------------------------------------------
 
 #[test]
 fn text_and_binary_are_detected_from_the_bytes() {
@@ -410,9 +404,6 @@ fn an_empty_or_missing_file_is_a_local_error() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// Thread
-// ---------------------------------------------------------------------------
 
 #[test]
 fn replies_keep_their_order_and_their_files() {
@@ -663,8 +654,6 @@ fn a_stopped_thread_reports_failed_index_and_exits_non_zero() {
     );
 }
 
-/// GH #1779: delivery receipts, including a reconciled last reply, determine
-/// success. An outer ok flag alone cannot prove the entire thread landed.
 #[test]
 fn thread_outcomes_follow_confirmed_parts_cas_c962() {
     let argv = ["thread", "--channel", "cas-internal", "--text", "Release is live.",
@@ -724,9 +713,6 @@ fn thread_readability_names_the_part_and_prior_posts_cas_c962() {
     assert_eq!(hub.calls().len(), 1);
 }
 
-/// GH #1251: an `ok: true` thread receipt that does not show every reply
-/// file attached is not a success. The run fails with a named code, keeps the
-/// posted ids, and says to read the thread instead of reposting.
 #[test]
 fn reply_files_the_receipt_does_not_show_attached_fail_the_run() {
     let dir = TempDir::new().unwrap();
@@ -829,9 +815,6 @@ fn an_external_thread_uploads_first_and_sends_only_metadata() {
     assert_eq!(error.to_json()["uploads_begun"], json!(["F8"]));
 }
 
-// ---------------------------------------------------------------------------
-// Errors
-// ---------------------------------------------------------------------------
 
 #[test]
 fn hub_error_codes_pass_through_and_fail_the_run() {
@@ -1009,9 +992,6 @@ fn the_publication_gate_refuses_a_file_post_before_connecting() {
     assert_eq!(seen.borrow()[1]["epic_id"],"cas-epic");
 }
 
-// ---------------------------------------------------------------------------
-// No bytes on stdout
-// ---------------------------------------------------------------------------
 
 #[test]
 fn no_file_bytes_reach_stdout() {
@@ -1081,9 +1061,6 @@ fn no_file_bytes_reach_stdout() {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Read
-// ---------------------------------------------------------------------------
 
 #[test]
 fn read_requests_are_bounded_and_scoped() {
@@ -1140,9 +1117,6 @@ fn a_partial_read_names_its_cursor() {
     assert!(out.contains("--cursor opaque-cursor"), "{out}");
 }
 
-// ---------------------------------------------------------------------------
-// Documentation
-// ---------------------------------------------------------------------------
 
 /// The violet skill documents the command and every code it raises itself,
 /// so an agent can act on any failure without reading this source.
@@ -1191,13 +1165,7 @@ fn every_local_code_is_documented_in_the_violet_skill() {
     }
 }
 
-// ---------------------------------------------------------------------------
-// cas-d47fd750acf1df00: readable posts (format_unreadable)
-// ---------------------------------------------------------------------------
 
-/// The hub's final `format_unreadable` refusal (violet_ps cas-dbea,
-/// 4b6fd1143c70), verbatim in shape: the sample's first_line violation plus a
-/// file violation whose fix names the token.
 fn format_unreadable_receipt() -> Value {
     json!({
         "ok": false,
@@ -1328,11 +1296,6 @@ fn a_draft_with_utc_times_or_unattached_files_is_refused_before_sending() {
     assert_eq!(thread.connects(), 0);
 }
 
-/// cas-8239 (GH #1300): a supervisor holding the thread's claim and reply
-/// intent posts a local file into the managed thread with one command; the
-/// intent's fields and a request_id ride on the post (`--request-id` retries
-/// the same reply). Without an intent no fields are invented, and the hub's
-/// managed_reply_required refusal comes back as a failure.
 #[test]
 fn a_managed_reply_carries_the_callers_reply_intent_cas_8239() {
     #[derive(clap::Parser)]

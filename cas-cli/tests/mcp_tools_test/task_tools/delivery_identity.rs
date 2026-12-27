@@ -154,7 +154,6 @@ async fn delivery_identity_follows_retargets_and_adoption_cas_faa9() {
         // 6456's row predates the recorded prior-target list; its start,
         // the only record of train A, is then replaced before close.
         legacy: Legacy,
-        // GH #2307: the successor target is deleted before close.
         delete_successor: bool,
         parks: bool,
     }
@@ -242,9 +241,6 @@ async fn delivery_identity_follows_retargets_and_adoption_cas_faa9() {
         }
     }
 
-    // GH #2334 then #2312: the supervisor hands a started delivery to a new
-    // worker; the receiver's queued start is accepted on the adopted lane, and
-    // its next commit is the anchor its park records.
     let mut fx = fixture(false);
     let repo = fx.repo().to_path_buf();
     let (receiver_clone, receiver_service) = fx.receiver();

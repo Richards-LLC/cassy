@@ -583,11 +583,6 @@ mod tests {
         });
     }
 
-    /// cas-647c: the incident had no exit. `prune-missing` only removes rows
-    /// whose path is gone; the artifacts fixture still existed, so the
-    /// supervisor had to hand-write `DELETE FROM known_repos`. `forget` is that
-    /// missing verb: it removes the row and any binding that points at it,
-    /// prints a receipt, and never touches the files.
     #[test]
     fn forget_removes_a_live_registry_row_and_its_bindings_and_is_idempotent_cas_647c() {
         TestEnvGuard::run_with_temp_home(|home| {

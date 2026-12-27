@@ -7,8 +7,6 @@ use crate::ui::factory::daemon::runtime::teams;
 /// Supervisors legitimately sit on trunk in the shared checkout; the
 /// worker-identity check must not fire for them.
 
-/// cas-ea31: the Git hooks and the Rust resolver must admit exactly the
-/// same task-branch suffixes; the hooks run with no registry or binary.
 #[test]
 fn hook_task_branch_predicate_matches_rust_grammar_cas_ea31() {
     let suffixes = [

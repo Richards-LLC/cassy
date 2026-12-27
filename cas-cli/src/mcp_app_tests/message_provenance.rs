@@ -30,8 +30,6 @@ fn commander_row(origin: Option<cas_store::QueueOrigin>) -> QueuedPrompt {
     }
 }
 
-/// cas-06eb: an old reminder, wake or peer row needs the clock at render,
-/// not its enqueue time or an inferred elapsed number of turns.
 #[test]
 fn delayed_messages_and_wakes_show_the_host_clock_cas_06eb() {
     const TEST: &str = "mcp_app_tests::message_provenance::delayed_messages_and_wakes_show_the_host_clock_cas_06eb";

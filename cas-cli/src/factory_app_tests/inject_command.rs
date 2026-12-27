@@ -6,9 +6,6 @@
 use crate::ui::factory::daemon::runtime::test_mcp_hooks::test_hooks;
 use std::time::Duration;
 
-/// cas-786a6 review M5 / round 2 L1: on a daemon lane the provenance envelope
-/// is written off the lane, and the pane's next submit CR is held until it
-/// is, so the hook that reads it at submit always finds it.
 #[test]
 fn provenance_is_written_off_the_lane_before_the_submit() {
     use cas_store::lane_guard::Lane;

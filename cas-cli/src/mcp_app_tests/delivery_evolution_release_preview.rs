@@ -73,8 +73,6 @@ fn release_preview_reuses_parallel_proofs_with_identical_outcomes_cas_b7be() {
             promotion_pr: None, release_tag: None, constituent_epic_ids: vec![], included_task_ids: ids,
             no_code_members: Default::default(), proof_refs: vec![],
         };
-        // cas-0e29e: an edge is the unit of a walk's Git and hunk work. The
-        // release must read each (path, edge) once, not once per member walk.
         let edges = git(&["rev-list", "--parents", "HEAD"]).lines()
             .map(|record| record.split_whitespace().count() - 1).sum::<usize>();
         let mut results = Vec::new();

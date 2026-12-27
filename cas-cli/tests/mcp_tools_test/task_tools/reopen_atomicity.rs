@@ -268,7 +268,6 @@ async fn dedicated_reopen_is_failure_atomic_and_exact_retry_is_a_noop() {
     let before = snapshot(&fixture);
     let db_path = fixture.cas_dir().join("cas.db");
     let conn = Connection::open(&db_path).expect("trigger db");
-    // cas-3e412: reopen writes no supervisor relay; fail its last durable write.
     install_failure(
         &conn,
         "fail_dedicated_event",

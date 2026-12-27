@@ -78,8 +78,6 @@ async fn reset_reused_lane_no_delivery_closes_after_approval_cas_d4d8() {
     assert!(dispatch.repository.unwrap().anchor_commits.is_empty());
 }
 
-/// GH #1673: retargeting an unmodified task lane must allow a supervisor to
-/// bind its clean replacement before the worker has to commit any delivery.
 #[tokio::test]
 async fn retarget_empty_branch_rebind_then_start_gh1673() {
     for obstruction in ["old-commit", "historical-anchor", "dirty", "stale-target", "none"] {
@@ -153,9 +151,6 @@ async fn retarget_empty_branch_rebind_then_start_gh1673() {
             assert_eq!(start.assignee, WORKER);
             assert!(task.deliverables.factory_branch_anchor.is_none());
             assert_eq!(git(&checkout, &["rev-parse", "HEAD"]), target_tip);
-            // cas-db91 (GH #1698): close judges the rebound lane, not the original.
-            // The approved empty replacement has no commits and is unpushed, so G-81
-            // refuses it by name, where the original lane would be named instead.
             assert_eq!(close_measured_factory_branch(repo, &f.task(id), WORKER).trim_start_matches("origin/"), replacement);
             let MergeRealityOutcome::Refuse(message) = check_close_merge_reality(repo, &f.task(id), WORKER, "new-target") else {
                 panic!("G-81 must judge the empty rebound lane");
@@ -166,8 +161,6 @@ async fn retarget_empty_branch_rebind_then_start_gh1673() {
     }
 }
 
-/// GH #2157: reject a divergent base migration before the worker resets its
-/// old lane, then execute the supported recovery and park its scoped delivery.
 #[tokio::test]
 async fn divergent_unparked_retarget_has_executable_recovery_gh2157() {
     let mut env = TestEnvGuard::temp_home();
@@ -316,11 +309,6 @@ async fn start_and_show_report_recorded_source_without_rebinding_gh1407() {
     }
 }
 
-/// cas-db91 (GH #1698): after a supervisor rebinds a task to its rebuilt
-/// `-r2` lane, close measures `-r2`, whether its tip is local or only on
-/// origin, never the old per-task lane that still carries the first build.
-/// G-81 judges the same lane. The empty rebind is covered through the real
-/// handler in `retarget_empty_branch_rebind_then_start_gh1673`.
 #[tokio::test]
 async fn rebound_r2_lane_is_the_close_measured_branch_cas_db91() {
     for remote_only in [false, true] {
@@ -366,12 +354,6 @@ async fn rebound_r2_lane_is_the_close_measured_branch_cas_db91() {
     }
 }
 
-/// cas-dae4 (GH #1579): a replacement spawned at the base after its
-/// predecessor retired must reach a bound lane without a supervisor override.
-/// An untouched predecessor lane (the handoff lives in the artifacts dir) binds
-/// at start. A predecessor lane with commits is kept (cas-57df never discards a
-/// pending delivery); the replacement starts, delivers, and the supervisor's
-/// rebind then succeeds instead of refusing for want of a delivery.
 #[tokio::test]
 async fn replacement_reaches_a_bound_lane_without_override_cas_dae4() {
     for predecessor in ["untouched", "committed"] {
@@ -428,12 +410,6 @@ async fn replacement_reaches_a_bound_lane_without_override_cas_dae4() {
     }
 }
 
-/// GH #2844: a worker reassigned a returned task and left on its recorded
-/// delivery branch, or on its own earlier per-task branch (whether or not its
-/// own branch for this task already exists at the target base), is sent to
-/// `transfer adopt_branch` for the reviewed tip, not to a fresh cut from the
-/// target or a switch to a branch behind it. Start refuses and moves nothing;
-/// the queued start's checkout check names the same route.
 #[tokio::test]
 async fn start_beside_a_recorded_delivery_names_transfer_adopt_gh2844() {
     let mut env = TestEnvGuard::temp_home();
@@ -491,8 +467,6 @@ async fn reused_lane_start_attributes_unnamed_delivery_cas_ead0() {
     for (lane, foreign_after_start, sync) in [
         (LANE, false, None),
         (LANE, true, None),
-        // cas-ff6c: a per-task lane is this task's own; start refuses
-        // another task's per-task branch rather than reusing it.
         ("factory/nocode-worker-cas-ead0", false, None),
         ("factory/nocode-worker-cas-ead0", true, None),
         (LANE, false, Some("rebase")),
@@ -621,10 +595,6 @@ async fn reused_lane_start_attributes_unnamed_delivery_cas_ead0() {
     }
 }
 
-/// cas-aa98: a no-code task delivers no commits, so the worker's next task
-/// committing on the same lane is not foreign work in this task's delivery.
-/// On 2026-10-27 cas-421d refused "DELIVERY BRANCH UNRESOLVED" until its
-/// worker reset the lane, then restored its in-progress work.
 #[tokio::test]
 async fn no_code_close_survives_the_next_task_on_its_lane_cas_aa98() {
     let mut env = TestEnvGuard::temp_home();
@@ -655,8 +625,6 @@ async fn no_code_close_survives_the_next_task_on_its_lane_cas_aa98() {
     assert_closed_without_lane(&f, id, &response);
 }
 
-/// GH #1983: syncing released trunk for report tooling is not an artifact-only
-/// task's delivery. A subsequent unpublished commit still belongs to its lane.
 #[tokio::test]
 async fn artifact_only_close_after_released_trunk_sync_gh1983() {
     for own_commit in [false, true] {
@@ -703,11 +671,6 @@ async fn artifact_only_close_after_released_trunk_sync_gh1983() {
     }
 }
 
-/// GH #2406: a no-code task anchored to its train epic starts on a worker lane
-/// already merged there, so start resets the lane to the epic tip. The lane
-/// has no commit of its own and no origin ref, and an artifact-only close must
-/// finish without publishing it: a branch push meets the pre-push fast-rows
-/// gate, which judged main's SHA instead of the lane.
 #[tokio::test]
 async fn artifact_only_close_on_a_reset_reused_lane_never_pushes_gh2406() {
     let mut env = TestEnvGuard::temp_home();
@@ -866,8 +829,6 @@ async fn bug_family_statement_extension_parks_through_close_cas_f63f() {
     assert_eq!(status, TaskStatus::AwaitingMerge, "{reply}");
 }
 
-/// GH #1596/#1597: refusing A must leave B editable and preserve its owner
-/// across the supervisor's correction round; a foreign descendant is refused.
 #[tokio::test]
 async fn refused_close_keeps_correction_tip_and_restart_cas_56f1() {
     for foreign in [false, true] {
@@ -896,8 +857,6 @@ async fn refused_close_keeps_correction_tip_and_restart_cas_56f1() {
         let start = f.task(id).deliverables.factory_branch_start.unwrap();
         std::fs::create_dir_all(checkout.join("src")).unwrap();
         std::fs::write(checkout.join("src/flow.ts"), "export const flow = true;\n").unwrap();
-        // Keep the restart/ownership regression on a live park refusal;
-        // registry upkeep now belongs to the lane lint (cas-4b33).
         std::fs::write(checkout.join("HANDOFF.md"), "fixture checkpoint\n").unwrap();
         git(&checkout, &["add", "."]);
         git(&checkout, &["commit", "-qm", "fix: repair flow"]);
@@ -950,11 +909,6 @@ async fn refused_close_keeps_correction_tip_and_restart_cas_56f1() {
     }
 }
 
-/// cas-5dc9e: Lane CI SIGABRT'd a close test ("tokio-runtime-worker has
-/// overflowed its stack") after cas-289b added ~20 inline lines. Each wrapper
-/// on the blocking-pool path had kept its own copy of the close future,
-/// using 1.56 MB of the 2 MiB thread before the close body began. This test
-/// measures the stack from the blocking thread's start to the close body.
 #[tokio::test]
 async fn close_future_frame_stays_under_stack_budget_cas_5dc9e() {
     use crate::async_runtime::stack_probe;
@@ -1050,9 +1004,6 @@ async fn worker_status_keeps_only_history_after_deferred_start_is_accepted_gh257
     assert!(!after.contains(correction), "{after}");
 }
 
-/// GH #1695: a supervisor reopens an already-landed task for revalidation.
-/// The new cycle delivers nothing, so no_delivery is the honest close, and the
-/// handed-off verification must not hold the worker's next queued start.
 #[tokio::test(flavor = "multi_thread")]
 async fn revalidated_landed_task_does_not_reuse_its_worker_gh1695() {
     let mut env = TestEnvGuard::temp_home();
@@ -1166,8 +1117,6 @@ async fn pushed_identity_ignores_stale_anchors_and_receipts_at_park() {
     }
 }
 
-/// cas-9b06: a reassigned task keeps its first worker's `parked_branch`. Batch
-/// QA reads the tip close measures, the new worker's, not the stale lane's.
 #[test]
 fn batch_qa_reads_the_tip_close_measures_after_reassignment_cas_9b06() {
     let mut env = TestEnvGuard::temp_home();
@@ -1266,10 +1215,6 @@ async fn supervisor_close_on_a_landed_receipt_ignores_a_dropped_unpublished_tip_
     assert_eq!(f.task(id).status, TaskStatus::Closed, "{response}");
 }
 
-/// GH #1437: worker A parked, a supervisor transferred the task to worker B
-/// and requested changes, and B redid the work on a fresh branch from the
-/// target. Once B's branch merges, the task closes without an override and
-/// QA batch evidence binds B's merged tip, never A's declined anchor.
 #[tokio::test]
 async fn transferred_redo_on_fresh_branch_closes_after_merge_gh1437() {
     let mut env = TestEnvGuard::temp_home();
@@ -1343,10 +1288,6 @@ async fn transferred_redo_on_fresh_branch_closes_after_merge_gh1437() {
     assert_eq!(f.task(id).status, TaskStatus::Closed, "{closed}");
 }
 
-/// GH #1437, #2312: worker A died mid-delivery and the supervisor moved the
-/// task to B. B's start cannot bind the fresh lane yet (A's work is not on it).
-/// B then merges A's lane, finishes and pushes. Park binds B's lane as the
-/// task source and anchors B's pushed tip, with no supervisor rebind.
 #[tokio::test]
 async fn transfer_then_merged_prior_lane_rebinds_source_at_park_gh1437_gh2312() {
     let mut env = TestEnvGuard::temp_home();

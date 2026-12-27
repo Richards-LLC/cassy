@@ -440,8 +440,6 @@ async fn standalone_create_in_fresh_git_init_warns_without_blocking() {
     assert!(invalid_target_task.deliverables.work_target.is_none());
 }
 
-/// GH #2507: only a factory task that names no mode, in a repository with
-/// no `origin`, leaves the `push_branch` default.
 #[tokio::test]
 async fn remote_less_factory_task_defaults_to_local_merge_gh_2507() {
     use cas_types::DeliveryMode::{LocalMerge, PushBranch};
@@ -639,7 +637,6 @@ async fn cas_ddbb_create_inherits_only_an_eligible_active_binding() {
     ] {
         let (_temp, repo) = epic_lane_repo();
         let root = epic_lane_cas_root(&repo);
-        // Trains are opt-in (GH #1613); this case covers riding one.
         std::fs::write(root.join("config.toml"),
             "[project]\ncanonical_id = \"github.com/example/epic-lane\"\n\n[factory]\nrelease_train = true\n").unwrap();
         let core = CasCore::with_daemon(root.clone(), None, None);
@@ -808,10 +805,6 @@ async fn cas_ddbb_create_inherits_only_an_eligible_active_binding() {
     }
 }
 
-/// GH #1216 (cas-cf8e0): the supervisor pushed `epic/violet-log-hygiene`
-/// and created the epic with it as target_branch. The epic must deliver
-/// there: it is epic.branch, a child inherits it, worktree_merge's
-/// resolution lands on it, and no auto lane is created.
 #[tokio::test]
 async fn epic_create_adopts_an_explicit_epic_target_as_its_lane_gh_1216() {
     let _env = TestEnvGuard::temp_home();
@@ -1021,9 +1014,6 @@ async fn removed_epic_worktree_recovers_recorded_delivery_lane_g10() {
     assert!(missing.contains("exists neither locally nor on origin"), "{missing}");
 }
 
-/// GH #1216: an explicit target outside epic/ (here a staging branch)
-/// stays the epic's base (cas-3afc), and the receipt says plainly where
-/// deliveries land instead.
 #[tokio::test]
 async fn epic_create_names_the_lane_when_an_explicit_target_is_its_base_gh_1216() {
     let _env = TestEnvGuard::temp_home();
@@ -1070,8 +1060,6 @@ async fn epic_create_names_the_lane_when_an_explicit_target_is_its_base_gh_1216(
     assert!(!receipt.contains("Deliveries land on"), "{receipt}");
 }
 
-/// cas-3afc (GH #298): an epic's branch must start at the explicitly
-/// declared target, not the repository default branch.
 #[tokio::test]
 async fn epic_create_bases_on_declared_staging_target_cas_3afc() {
     use crate::bounded_process::Command;
@@ -1200,9 +1188,6 @@ async fn epic_create_surfaces_matching_memory_in_its_response() {
     );
 }
 
-/// cas-3e41 (GH #993): a qa-labelled task's create receipt and its
-/// worker's durable start notes carry the standing golden-set memory.
-/// A response in the same session does not repeat the create receipt.
 #[tokio::test]
 async fn qa_task_create_and_start_carry_the_golden_set_memory_cas_3e41() {
     use cas_store::{SqliteStore, Store};
@@ -1508,9 +1493,6 @@ async fn epic_create_warns_when_cloud_inventory_is_unavailable_cas_dea7() {
     assert_eq!(store.list(None).unwrap().len(), 2);
 }
 
-/// GH #2560: Cloud's whole project history (172 MB of tasks on cas-src)
-/// outlived the admission deadline. With a completed pull on record, only
-/// the changes since it are requested and merge over the local mirror.
 #[tokio::test]
 async fn epic_create_reads_only_cloud_changes_since_last_pull_gh2560() {
     use wiremock::matchers::{method, path, query_param};
@@ -1570,8 +1552,6 @@ async fn epic_create_reads_only_cloud_changes_since_last_pull_gh2560() {
     assert_eq!(store.list(None).unwrap().len(), 2, "the delta must not be persisted");
 }
 
-/// GH #2560: the incident was a missed deadline, not a refusal. The
-/// warning names the deadline so the operator can tell it from an outage.
 #[tokio::test]
 async fn epic_inventory_warning_names_the_missed_deadline_gh2560() {
     use wiremock::matchers::method;

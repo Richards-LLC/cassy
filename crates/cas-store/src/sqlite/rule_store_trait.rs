@@ -149,13 +149,13 @@ impl SqliteRuleStore {
         let change_note = change_note.unwrap_or("update");
         let changed_at = Utc::now().to_rfc3339();
 
-        // cas-1502: allocating the next history version reads before it writes.
+        // Allocating the next history version reads before it writes.
         // In a DEFERRED transaction that read takes a snapshot that must later
         // be upgraded to a writer, and SQLite answers
         // an upgrade over a foreign commit with SQLITE_BUSY without consulting
         // the busy handler: rule update/promote/delete failed "database is
         // locked" in milliseconds. BEGIN IMMEDIATE takes the write lock first,
-        // with bounded retry (as cas-d5c8 did for task writes). The mutation and
+        // with bounded retry. The mutation and
         // its resulting snapshot must stay inside that same transaction.
         let result = (|| -> Result<()> {
             let tx = crate::shared_db::begin_immediate_pooled(&self.conn)?;
@@ -200,9 +200,6 @@ impl SqliteRuleStore {
             if rows == 0 {
                 return Err(StoreError::RuleNotFound(rule.id.clone()).into());
             }
-            // cas-c487: a version describes the state produced by this mutation.
-            // Read it back so immutable and COALESCE-preserved fields also match
-            // the persisted row rather than the caller's proposed Rule.
             let persisted = Self::get_on(&tx, &rule.id)?;
             let snapshot_json = serde_json::to_string(&persisted).map_err(|error| {
                 StoreError::Parse(format!("failed to serialize rule history: {error}"))
@@ -398,7 +395,6 @@ impl RuleStore for SqliteRuleStore {
         let result = snapshot_json.and_then(|snapshot_json| {
             let changed_by = default_changed_by();
             let changed_at = Utc::now().to_rfc3339();
-            // cas-1502: same write-lock-first discipline as update_recorded.
             let tx = crate::shared_db::begin_immediate_pooled(&self.conn)?;
             tx.execute(
                 "INSERT INTO rules (id, created, source_ids, helpful_count, harmful_count,
@@ -448,7 +444,6 @@ impl RuleStore for SqliteRuleStore {
             Ok(())
         });
 
-        // Record trace
         if let Some(tracer) = DevTracer::get() {
             let (success, error) = match &result {
                 Ok(_) => (true, None),
@@ -583,7 +578,6 @@ impl RuleStore for SqliteRuleStore {
         let timer = TraceTimer::new();
         let result = self.delete_recorded(id, None, None);
 
-        // Record trace
         if let Some(tracer) = DevTracer::get() {
             let (success, error) = match &result {
                 Ok(_) => (true, None),

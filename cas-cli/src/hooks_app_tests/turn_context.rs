@@ -39,11 +39,6 @@ fn turn_line(uuid: &str, at: chrono::DateTime<chrono::Utc>, prompt: &str) -> Str
     )
 }
 
-/// Communication contract v2, P1.2/P2.3 (cas-7bfa, GH #1209): a Claude
-/// Agent Teams member's hooks carry its own `agent_id` (`<name>@<team>`).
-/// A row the daemon claimed mid-turn, while the wake gate deferred it,
-/// surfaces at the member's next tool boundary. A real subagent (hex
-/// agent_id) still does not drain the parent's inbox.
 #[test]
 fn ct2_p1_teams_member_gated_row_surfaces_at_tool_boundary() {
     let _env = teams_env();
@@ -102,9 +97,6 @@ fn ct2_p1_teams_member_gated_row_surfaces_at_tool_boundary() {
     assert!(mail.contains("P1: and re-run"), "{mail}");
 }
 
-/// cas-7bfa review: the supervisor's own Teams identity is
-/// `supervisor@<session>`. It owns its inbox under both aliases, while a
-/// hex subagent of the supervisor stays a child.
 #[test]
 fn ct2_p1_teams_supervisor_owns_inbox_but_its_subagent_does_not() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -121,8 +113,6 @@ fn ct2_p1_teams_supervisor_owns_inbox_but_its_subagent_does_not() {
     )
     .unwrap();
     let queue = crate::store::open_prompt_queue_store(dir.path()).unwrap();
-    // cas-ca02: two status messages arrive at one busy supervisor tool
-    // boundary. Both fit an empty block; only one fits this block.
     let bodies = [
         format!("Candidate already prepared: {}", "a".repeat(3_000)),
         format!("Final green tip ready for candidate; Cargo released: {}", "b".repeat(3_000)),

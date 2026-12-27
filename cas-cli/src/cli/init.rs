@@ -32,24 +32,11 @@ use crate::ui::components::OutputMode;
 pub(crate) const INCOMPLETE_INIT_RECOVERY: &str =
     "Initialization is incomplete.\nFix the reported error, then re-run: cas init --force";
 
-/// Default overall timeout for `cas init`. If init is still running past this,
-/// the watchdog aborts the process with a clear error so a hang never consumes
-/// a CPU core indefinitely (see cas-bf06). Opt out via `CAS_INIT_NO_TIMEOUT=1`,
-/// or raise/lower the budget with `CAS_INIT_TIMEOUT_SECS`.
 const INIT_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// Removes the watchdog entirely. Set to `1`.
 const ENV_INIT_NO_TIMEOUT: &str = "CAS_INIT_NO_TIMEOUT";
 
-/// Overrides the watchdog budget in whole seconds, keeping the watchdog armed.
-///
-/// This exists because the budget is a wall-clock assumption, and a batch host
-/// can break it without anything being wrong: during the v3.15.1 release gate a
-/// test's child `cas init` hit the 300 s budget while three isolation re-runs
-/// and six idle `cas serve` daemons saturated the box, failing the archive-mode
-/// row on timing alone (cas-c0411). `scripts/release-gate.sh` now raises this
-/// for its own children instead of removing their watchdog: a genuinely wedged
-/// init still aborts, just on a budget that suits a saturated machine.
 const ENV_INIT_TIMEOUT_SECS: &str = "CAS_INIT_TIMEOUT_SECS";
 
 /// Ceiling on `CAS_INIT_TIMEOUT_SECS`. An hour is far past any plausible init,
@@ -82,7 +69,6 @@ fn resolve_init_timeout(no_timeout: Option<&str>, timeout_secs: Option<&str>) ->
     Some(seconds)
 }
 
-/// The operator-facing abort text, kept next to the knobs it documents.
 fn watchdog_abort_message(budget: Duration) -> String {
     format!(
         "\n\ncas init: aborting after {}s timeout. \
@@ -180,9 +166,6 @@ pub struct InitArgs {
     pub allow_non_project: bool,
 }
 
-// ============================================================================
-// Non-project guard (cas-2962 / Ben #8b)
-// ============================================================================
 
 /// Why a directory looks like the wrong place to scaffold a project.
 ///
@@ -234,9 +217,6 @@ pub(crate) fn classify_init_dir(cwd: &Path, home: Option<&Path>) -> Option<NonPr
     same.then_some(NonProjectDir::Home)
 }
 
-// ============================================================================
-// Init styles: terminal-owned text, palette-safe semantic marks
-// ============================================================================
 
 #[derive(Clone, Copy)]
 enum InitStyle {
@@ -308,9 +288,6 @@ fn spinner_frames_for_mode(mode: OutputMode) -> &'static [char] {
     }
 }
 
-// ============================================================================
-// Configuration (simplified - uses smart defaults)
-// ============================================================================
 
 /// Agent selection for init configuration
 #[derive(Clone, Copy, Debug)]
@@ -349,7 +326,6 @@ impl WizardConfig {
         }
     }
 
-    /// Convert to full config with smart defaults
     fn to_config(&self) -> Config {
         let mut sync = SyncConfig {
             enabled: true,
@@ -411,16 +387,11 @@ impl WizardConfig {
             memory: None,
             hub: None,
             project: None,
-            // `code_review` remains an internal compatibility field until
-            // cas-6027 removes the close-gate readers; init does not seed it.
             ..Default::default()
         }
     }
 }
 
-// ============================================================================
-// Entry point
-// ============================================================================
 
 // gate-audit[allow_non_project]: selector Chooses global setup outside a project; no factory request or permission is waived.
 pub fn execute(args: &InitArgs, cli: &Cli) -> anyhow::Result<()> {
@@ -467,14 +438,11 @@ pub fn execute(args: &InitArgs, cli: &Cli) -> anyhow::Result<()> {
 
     let store_was_present = cas_store_present(&cwd.join(".cas"));
 
-    // JSON mode: non-interactive, use defaults
     let result = if cli.json {
         execute_json(&cwd, args, sandbox.as_deref())
     } else if args.yes {
-        // Yes mode: non-interactive, use defaults with text output
         execute_defaults(&cwd, args, sandbox.as_deref())
     } else {
-        // Interactive wizard
         run_wizard(&cwd, args, sandbox.as_deref())
     };
 
@@ -496,17 +464,11 @@ pub fn execute(args: &InitArgs, cli: &Cli) -> anyhow::Result<()> {
     }
 }
 
-// ============================================================================
-// JSON mode (non-interactive)
-// ============================================================================
 
 // gate-audit[force]: selector Confirms replacing an existing local initialization; security policy is unchanged.
 fn execute_json(cwd: &Path, args: &InitArgs, sandbox: Option<&Path>) -> anyhow::Result<()> {
     let cas_dir_path = cwd.join(".cas");
 
-    // cas-563f: only a .cas with its store counts as initialized. A .cas
-    // holding just a committed config gets its store created, and keeps that
-    // config, with or without --force.
     if cas_store_present(&cas_dir_path) && !args.force {
         println!(
             r#"{{"status":"already_initialized","path":"{}"}}"#,
@@ -520,9 +482,6 @@ fn execute_json(cwd: &Path, args: &InitArgs, sandbox: Option<&Path>) -> anyhow::
     register_initialized_repo(cwd, sandbox)?;
     let config = WizardConfig::with_detected_agents(cwd);
     let config_data = config.to_config();
-    // Provisioning can fail after the store is created. Persist the full new
-    // project config now, so a force retry preserves it rather than the
-    // placeholder written by init_cas_dir (cas-e149).
     if !keep_config {
         save_new_project_config(&config_data, &cas_dir)?;
     }
@@ -587,7 +546,6 @@ fn execute_json(cwd: &Path, args: &InitArgs, sandbox: Option<&Path>) -> anyhow::
     let _ = update_agents_md(cwd);
     let _ = ensure_gitignore(cwd);
 
-    // Setup factory tooling
     let factory_tooling_result = factory_tooling::setup_factory_tooling(cwd).unwrap_or_default();
 
     let steps = next_steps_needed(cwd);
@@ -614,15 +572,11 @@ fn execute_json(cwd: &Path, args: &InitArgs, sandbox: Option<&Path>) -> anyhow::
     Ok(())
 }
 
-// ============================================================================
-// Defaults mode (--yes flag)
-// ============================================================================
 
 // gate-audit[force]: selector Confirms replacing an existing local initialization; security policy is unchanged.
 fn execute_defaults(cwd: &Path, args: &InitArgs, sandbox: Option<&Path>) -> anyhow::Result<()> {
     let cas_dir_path = cwd.join(".cas");
 
-    // cas-563f: a .cas without its store is not initialized yet (see execute_json).
     if cas_store_present(&cas_dir_path) && !args.force {
         print_colored("", InitStyle::Text)?;
         print_colored("  ● ", InitStyle::Text)?;
@@ -636,7 +590,6 @@ fn execute_defaults(cwd: &Path, args: &InitArgs, sandbox: Option<&Path>) -> anyh
         return Ok(());
     }
 
-    // Mini header
     println!();
     print_cassy_wordmark("  ")?;
     print_colored("  Cassy init (using defaults)\n\n", InitStyle::Text)?;
@@ -645,7 +598,6 @@ fn execute_defaults(cwd: &Path, args: &InitArgs, sandbox: Option<&Path>) -> anyh
     let cas_dir = init_cas_dir(cwd)?;
     register_initialized_repo(cwd, sandbox)?;
 
-    // Apply with animation
     let config = WizardConfig::with_detected_agents(cwd);
     apply_configuration(
         &cas_dir,
@@ -661,8 +613,6 @@ fn execute_defaults(cwd: &Path, args: &InitArgs, sandbox: Option<&Path>) -> anyh
     Ok(())
 }
 
-/// Provisioning and force retries keep the operator's existing configuration,
-/// whether or not its store already exists (cas-563f, cas-e149).
 fn keeps_existing_config(cas_dir: &Path) -> bool {
     cas_config_present(cas_dir)
 }
@@ -677,18 +627,13 @@ fn integration_flags_from(args: &InitArgs) -> super::integrate::integrations::In
     }
 }
 
-// ============================================================================
-// Interactive wizard (streamlined)
-// ============================================================================
 
 // gate-audit[force]: selector Confirms replacing an existing local initialization; security policy is unchanged.
 fn run_wizard(cwd: &Path, args: &InitArgs, sandbox: Option<&Path>) -> anyhow::Result<()> {
     let cas_dir_path = cwd.join(".cas");
 
-    // Welcome
     print_welcome()?;
 
-    // Check if already initialized
     if cas_dir_path.exists() && !args.force {
         println!();
         print_colored("  Cassy is already initialized at ", InitStyle::Text)?;
@@ -699,7 +644,6 @@ fn run_wizard(cwd: &Path, args: &InitArgs, sandbox: Option<&Path>) -> anyhow::Re
         let choice = interactive::select("What would you like to do", &options)?;
 
         if choice == 1 {
-            // cas-563f: keeping the configuration still creates a missing store.
             if !cas_store_present(&cas_dir_path) {
                 init_cas_dir(cwd)?;
                 register_initialized_repo(cwd, sandbox)?;
@@ -716,12 +660,10 @@ fn run_wizard(cwd: &Path, args: &InitArgs, sandbox: Option<&Path>) -> anyhow::Re
     // The explicit non-force "Reconfigure settings" choice still reconfigures.
     let keep_config = args.force && keeps_existing_config(&cas_dir_path);
 
-    // Initialize .cas directory
     let cas_dir = init_cas_dir(cwd)?;
     register_initialized_repo(cwd, sandbox)?;
     let wizard_config = WizardConfig::with_detected_agents(cwd);
 
-    // Confirmation with file summary
     if !confirm_and_apply(
         &cas_dir,
         cwd,
@@ -738,9 +680,6 @@ fn run_wizard(cwd: &Path, args: &InitArgs, sandbox: Option<&Path>) -> anyhow::Re
     Ok(())
 }
 
-// ============================================================================
-// Wizard sections
-// ============================================================================
 
 fn print_welcome() -> anyhow::Result<()> {
     render_welcome(OutputMode::detect(), print_colored)
@@ -856,9 +795,6 @@ fn detect_agent_defaults(cwd: &Path) -> AgentSelection {
     }
 }
 
-// ============================================================================
-// Confirmation and execution
-// ============================================================================
 
 fn confirm_and_apply(
     cas_dir: &Path,
@@ -870,7 +806,6 @@ fn confirm_and_apply(
     print_section_header("Confirmation")?;
     println!();
 
-    // Calculate what files will be affected
     let cas_exists = cwd.join(".cas").exists();
     let settings_exists = cwd.join(".claude/settings.json").exists();
     let mcp_exists = cwd.join(".mcp.json").exists();
@@ -880,7 +815,6 @@ fn confirm_and_apply(
     let codex_hooks_exists = cwd.join(".codex/hooks.json").exists();
     let gitignore_exists = cwd.join(".gitignore").exists();
 
-    // Files to create
     print_colored("  Create:\n", InitStyle::Text)?;
 
     if !cas_exists {
@@ -1004,7 +938,6 @@ fn confirm_and_apply(
 
     // Telemetry is opt-in; don't enable by default
 
-    // Apply with animation
     apply_configuration(cas_dir, cwd, config, true, keep_config, integration_flags)?;
 
     Ok(true)
@@ -1021,9 +954,6 @@ fn print_file_item(path: &str, description: &str, style: InitStyle) -> anyhow::R
     Ok(())
 }
 
-// ============================================================================
-// Animated execution
-// ============================================================================
 
 fn apply_configuration(
     cas_dir: &Path,
@@ -1035,7 +965,6 @@ fn apply_configuration(
 ) -> anyhow::Result<()> {
     println!();
 
-    // Step 1: Save configuration, unless an existing one is being kept.
     if keep_config {
         execute_step("Keeping existing configuration", animate, || {
             Ok(".cas/config.toml".to_string())
@@ -1048,31 +977,26 @@ fn apply_configuration(
     }
 
     if config.agents.claude {
-        // Step 2: Configure local editor hooks
         execute_step("Configuring editor hooks", animate, || {
             configure_claude_hooks(cwd, false)?;
             Ok(".claude/settings.json".to_string())
         })?;
 
-        // Step 3: Configure MCP server
         execute_step("Configuring MCP server", animate, || {
             configure_mcp_server(cwd)?;
             Ok(".mcp.json".to_string())
         })?;
 
-        // Step 4: Update agent instructions
         execute_step("Updating agent instructions", animate, || {
             update_claude_md(cwd)?;
             Ok("CLAUDE.md".to_string())
         })?;
 
-        // Step 5: Generate Cassy skill
         execute_step("Generating Cassy guidance skill", animate, || {
             generate_cas_skill(cwd)?;
             Ok(".claude/skills/cas/SKILL.md".to_string())
         })?;
 
-        // Step 6: Sync built-ins
         execute_step("Syncing built-in files", animate, || {
             let result = sync_all_builtins_for_project(cas_mux::SupervisorCli::Claude, cwd)?;
             let total = result.agents_updated + result.skills_updated;
@@ -1124,16 +1048,10 @@ fn apply_configuration(
     })?;
     execute_step("Updating .gitignore", animate, || ensure_gitignore(cwd))?;
 
-    // Step 7: Setup factory tooling helper templates
     execute_step("Setting up factory tooling", animate, || {
         factory_tooling::setup_factory_tooling(cwd)
     })?;
 
-    // Step 8 (cas-7417): Vercel/Neon/GitHub auto-integration.
-    // Run after factory tooling so the project is fully bootstrapped before
-    // we touch platform-specific skills. Uses the orchestration layer in
-    // `cli/integrate/integrations.rs` which acquires the integrate lockfile,
-    // detects each platform, and dispatches to the corresponding handler.
     let ux = if animate {
         super::integrate::integrations::UxMode::Interactive
     } else {
@@ -1199,7 +1117,6 @@ where
     // Execute action
     match action() {
         Ok(result) => {
-            // Show success
             if is_tty {
                 print!("\r");
             }
@@ -1218,7 +1135,6 @@ where
             Ok(())
         }
         Err(e) => {
-            // Show failure
             if is_tty {
                 print!("\r");
             }
@@ -1288,9 +1204,6 @@ fn write_step_success(
     Ok(())
 }
 
-// ============================================================================
-// Quick start guide
-// ============================================================================
 
 fn quick_start_table_for_mode(mode: OutputMode) -> crate::ui::components::Table {
     crate::ui::components::Table::new()
@@ -1331,9 +1244,6 @@ fn render_quick_start(out: &mut impl Write, mode: OutputMode) -> std::io::Result
     fmt.newline()
 }
 
-// ============================================================================
-// Post-init next steps
-// ============================================================================
 
 /// Check if .claude/settings.json is tracked by git (committed at least once).
 fn is_claude_dir_tracked(cwd: &Path) -> bool {
@@ -1347,7 +1257,6 @@ fn is_claude_dir_tracked(cwd: &Path) -> bool {
         .unwrap_or(false)
 }
 
-/// Check if we're inside a git repository.
 fn is_git_repo(cwd: &Path) -> bool {
     Command::new("git")
         .args(["rev-parse", "--git-dir"])
@@ -1420,7 +1329,6 @@ fn render_next_steps(
     Ok(())
 }
 
-/// Returns next steps as JSON-friendly data (for --json mode).
 fn next_steps_needed(cwd: &Path) -> Option<Vec<String>> {
     if !is_git_repo(cwd) || is_claude_dir_tracked(cwd) {
         return None;
@@ -1431,9 +1339,6 @@ fn next_steps_needed(cwd: &Path) -> Option<Vec<String>> {
     ])
 }
 
-// ============================================================================
-// Helper functions
-// ============================================================================
 
 fn print_colored(text: &str, style: InitStyle) -> anyhow::Result<()> {
     write_colored(&mut stdout(), text, style, OutputMode::detect())
@@ -1487,9 +1392,6 @@ fn write_colored(
     Ok(())
 }
 
-// ============================================================================
-// .gitignore management
-// ============================================================================
 
 /// Ensure `.cas` is listed in `.gitignore`. If no `.gitignore` exists, create one.
 fn ensure_gitignore(cwd: &Path) -> anyhow::Result<String> {
@@ -1505,9 +1407,6 @@ fn ensure_gitignore(cwd: &Path) -> anyhow::Result<String> {
     .into())
 }
 
-// ============================================================================
-// CLAUDE.md management
-// ============================================================================
 
 /// Marker for Cassy-managed section in CLAUDE.md
 mod docs_and_skill;
@@ -1818,9 +1717,6 @@ mod init_watchdog_budget_tests {
 
     #[test]
     fn a_saturated_ci_can_raise_the_budget_without_disabling_it() {
-        // cas-c0411: the release gate is itself the "slow CI environment" the
-        // abort message names. It raises this rather than disabling the
-        // watchdog, so a genuinely wedged init is still bounded.
         assert_eq!(
             resolve_init_timeout(None, Some("900")),
             Some(Duration::from_secs(900))

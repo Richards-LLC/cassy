@@ -52,12 +52,8 @@ struct FakeState {
     fail_renew: bool,
     // Pause exactly at the remote handoff, after the local lease has won.
     release_gate: Option<(tokio::sync::oneshot::Sender<()>, std::sync::mpsc::Receiver<()>)>,
-    // cas-c55f: hold the next file-lease release until the test resumes it.
     file_release_gate: Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>,
-    // cas-978d: hold the next task-claim release until the test resumes it.
     task_release_gate: Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>,
-    // cas-da31: hold the next release on its own thread until the test
-    // resumes it, while every other request is still served (a slow Cloud).
     async_release_gate: Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>,
     // Observe actual late application, even after the client has timed out.
     async_release_done: Option<std::sync::mpsc::Sender<(serde_json::Value, u16)>>,
@@ -181,7 +177,7 @@ impl FakeCloud {
                 .collect();
             return (200, serde_json::json!({"status": "success", "agents": agents}));
         }
-        // Legacy one-account control fixture also serves #155's project
+        // Legacy one-account control fixture also serves the project
         // list. Direct account reads above still drive the ownership races.
         if method == "GET" && url.starts_with("/api/agents/locks?") {
             let locks: Vec<_> = state.locks.iter()
@@ -213,8 +209,7 @@ impl FakeCloud {
         let active = state.locks.get(&key).filter(|lock| lock.status == "active").cloned();
         match (method, action) {
             ("POST", "claim") => match active {
-                // The production contract (petra-stella-cloud #150, PR #153, as
-                // captured by cas-2911): a live lock refuses with the legacy
+                // The production Cloud contract: a live lock refuses with the legacy
                 // envelope, naming the holder in both owner_agent_id and
                 // agent_id; a same-agent re-claim returns the lock unextended;
                 // an expired lock is free, and a claim takes it over with the
@@ -250,7 +245,7 @@ impl FakeCloud {
                 }
             },
             ("POST", "release") => {
-                // petra-stella-cloud #164: a conditional release names the
+                // Cloud's conditional release names the
                 // lock snapshot it expects, both fields or neither; a lock
                 // reacquired or renewed since answers 409.
                 let expected = (body["expected_epoch"].as_u64(), body["expected_renewal_count"].as_u64());
@@ -809,8 +804,6 @@ async fn peer_start_is_refused_with_the_holders_identity_until_it_releases() {
 
     let reads_before = cloud.lock_reads();
     let refused = start(&bravo.core, "cas-p001", false).await.expect_err("bravo is refused");
-    // cas-0078: the 409 names the holder and its expiry, and the agent list
-    // names its machine, so a refusal needs no second read of the lock.
     assert_eq!(cloud.lock_reads(), reads_before, "{refused}");
     assert!(refused.contains(&lock.expires_at.format("%H:%M UTC").to_string()), "{refused}");
     assert!(refused.contains("alpha-sup"), "{refused}");
@@ -899,7 +892,6 @@ async fn close_releases_and_other_repositories_never_collide() {
         .unwrap_or_else(|error| error.message.to_string());
     let task = open_task_store(&alpha.cas_dir).unwrap().get("cas-p003").unwrap();
     assert_eq!(task.status, TaskStatus::Closed, "{closed}");
-    // cas-978d: the close releases its claim in the background.
     let key = cas::cloud::peer_claims::claim_key(PROJECT, "cas-p003");
     let mut released = false;
     for _ in 0..200 {
@@ -1594,8 +1586,6 @@ async fn start_write_failure_leaves_no_new_lease_cas_d5f4() {
 async fn in_progress_elsewhere_names_the_remote_assignee() {
     let mut env = TestEnvGuard::temp_home();
     env.set("XDG_CONFIG_HOME", env.home().join(".config"));
-    // cas-0fd1e: long fixture paths must not push ownership warnings into notes.
-    // Keep the original inline-holder assertions independent of host TMPDIR.
     let long_tmp = tempfile::Builder::new()
         .prefix(&"start-safety-path-".repeat(6))
         .tempdir()
@@ -1761,7 +1751,6 @@ async fn renewal_reacquires_a_lost_claim_and_reports_a_peer_that_took_it() {
         bravo.agent_id
     );
 
-    // cas-eb7ff: neither renew nor reacquire a stale local execution claim.
     let tasks = open_task_store(&alpha.cas_dir).unwrap();
     for (status, assignee) in [
         (TaskStatus::InProgress, Some(bravo.agent_id.as_str())),
@@ -2061,7 +2050,6 @@ async fn cas_50713_successor_focus_moves_the_ended_local_supervisors_claim() {
     ended.pid = None;
     ended.last_heartbeat = Utc::now() - Duration::minutes(20);
     agents.register(&ended).unwrap();
-    // cas-7a27: the ended registration can no longer record or move a focus.
     let recorded = agents.get(&old.agent_id).unwrap().metadata;
     assert_eq!(cas::cloud::peer_claims::claim_epic_focus(&old.cas_dir, "cas-late", &owner), None);
     assert_eq!(cas::cloud::peer_claims::release_epic_focus(&old.cas_dir, &owner), None);

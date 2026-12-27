@@ -317,8 +317,6 @@ mod tests {
 
     fn tmp_repo() -> TempDir {
         let t = TempDir::new().unwrap();
-        // Make it look enough like a project to satisfy locate_repo_root
-        // sentinel checks (cas-7417 also tightens those).
         std::fs::create_dir_all(t.path().join(".git")).unwrap();
         t
     }

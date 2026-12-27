@@ -462,8 +462,6 @@ fn factory_write_under_harness_session_scratchpad_is_allowed() {
         "the harness-advertised per-session scratchpad must be sanctioned"
     );
 
-    // GH #1780 part 2: Bash stages notes by ensuring the scratchpad exists
-    // before redirecting into it. Judge the directory and its files alike.
     set_role_env(&mut env, Some("supervisor"));
     let scratchpad = std::path::Path::new(path).parent().unwrap().display();
     for command in [
@@ -478,9 +476,6 @@ fn factory_write_under_harness_session_scratchpad_is_allowed() {
     }
 }
 
-/// cas-4143: the heredoc shape that Claude Code re-escalates to a nonexistent
-/// team lead is allowed by CAS, and the allow is recorded for exactly that
-/// call, so the factory daemon can answer the parked permission request.
 #[test]
 fn worker_heredoc_bash_is_allowed_and_recorded_for_the_permission_relay() {
     let mut env = super::fixtures::home_env();
@@ -601,13 +596,6 @@ fn factory_write_under_another_session_scratchpad_is_denied() {
     }
 }
 
-/// cas-cbb4: a Codex session has no Claude scratchpad. SessionStart provisions
-/// a private `~/.cas/codex-scratch/<session>` (each component 0700), so a fresh
-/// session's first write lands there with no `mkdir` (Codex runs any call the
-/// hook does not deny), and its refusals name that root. Another session's
-/// stays refused, and its files are never deletable as stale runtime leftovers.
-/// A component that is a link, a file, open to others or not exactly 0700 is
-/// never created through or advertised, and grants nothing, not even Claude's.
 #[test]
 fn codex_session_writes_its_own_scratch_and_refusals_name_it() {
     use std::os::unix::fs::PermissionsExt;

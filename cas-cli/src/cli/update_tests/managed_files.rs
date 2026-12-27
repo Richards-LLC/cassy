@@ -477,8 +477,6 @@ fn finish_builtin_reaches_accounts_and_preserves_customizations_cas_0e12() {
         std::fs::create_dir_all(root.join("commands")).unwrap();
         std::fs::write(root.join("commands/finish.md"), text).unwrap();
     }
-    // cas-fcdb: finish ships with Cassy, so the retired personal seed in the
-    // other harnesses must not sit beside the builtin and list /finish twice.
     let legacy = include_str!("../../../tests/data/finish-cas-f4ea.md");
     let codex_prompt = home.join(".codex-existing@example.com/prompts/finish.md");
     let opencode_command = home.join(".config/opencode/commands/finish.md");
@@ -597,8 +595,6 @@ fn finish_builtin_reaches_accounts_and_preserves_customizations_cas_0e12() {
         (SupervisorCli::OpenCode, ".opencode"),
     ] {
         let path = project.join(dir).join("skills/finish/SKILL.md");
-        // cas-fcdb: Claude, Codex and Grok list the user-level finish, so a
-        // managed project copy beside it is removed; OpenCode has no user copy.
         let user_level = harness != SupervisorCli::OpenCode;
         if user_level {
             let builtin = crate::builtins::skill_catalog_for_harness(harness).iter().find(|file| file.path == "skills/finish/SKILL.md").unwrap();
@@ -627,9 +623,6 @@ fn finish_builtin_reaches_accounts_and_preserves_customizations_cas_0e12() {
     }
 }
 
-/// cas-3199: every account links `skills` to its shared base, and personal
-/// skills outrank project skills, so a finish-only base refresh froze the
-/// whole fleet at Oct 27 (stale worker body, missing references).
 #[test]
 fn shared_bases_receive_the_full_builtin_catalog_cas_3199() {
     use cas_mux::SupervisorCli;
@@ -666,8 +659,6 @@ fn shared_bases_receive_the_full_builtin_catalog_cas_3199() {
     }
 }
 
-/// cas-f9c9: `cas update --user` wires agy (`~/.gemini/config`) like Codex and
-/// Grok, and never touches the operator's own agy instruction files.
 #[test]
 fn user_update_installs_agy_skills_mcp_and_hooks_cas_f9c9() {
     use cas_mux::SupervisorCli;
@@ -718,8 +709,6 @@ fn user_update_installs_agy_skills_mcp_and_hooks_cas_f9c9() {
     assert_eq!(std::fs::read_to_string(config.join("hooks.json")).unwrap(), "[]");
 }
 
-/// cas-f9c9: project sync writes `.agents/skills` and its ignore entries only
-/// for an installed agy; a bare `.agents` directory is not agy.
 #[test]
 fn project_update_installs_agy_skills_and_ignore_entries_cas_f9c9() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -1108,8 +1097,6 @@ fn cas_6718_update_repairs_managed_git_drift_and_is_idempotent() {
             .any(|g| g["hooks"][0]["command"] == "echo project-codex-hook")
     );
     let first = cas_6718_git(&project, &["rev-parse", "HEAD"]);
-    // A repeated refresh covers the same writers without rewriting identical
-    // content (cas-df15). Seed an old timestamp instead of sleeping.
     let unchanged = [".claude/settings.json", ".claude/rules/cas/rule-fixture.md"];
     let stamp = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1000);
     for path in unchanged {
@@ -1308,9 +1295,6 @@ fn cas_6718_update_preserves_project_edits_hooks_and_existing_staging() {
             .join(".claude/skills/cas-personal/SKILL.md")
             .is_file()
     );
-    // cas-c754: the preceding sync wrote and staged settings, but HEAD is
-    // still the project's old version. A new hook projection must recognize
-    // those prior Cassy bytes rather than blaming them on the operator.
     let config_path = root.join("config.toml");
     let mut config: toml_edit::DocumentMut = std::fs::read_to_string(&config_path).unwrap().parse().unwrap();
     config["hooks"]["pre_tool_use"]["timeout"] = toml_edit::value(300_000);
@@ -1482,8 +1466,6 @@ fn cas_6718_update_preserves_project_edits_hooks_and_existing_staging() {
                 .collect::<Vec<_>>();
             assert_eq!(rows.len(), 1, "{mode}: expected one JSON receipt:\n{output}");
             let receipt = &rows[0];
-            // cas-fd1e: the all-projects receipt owns each phase's documents;
-            // sync still reports managed files directly. Both preserve the refusal.
             let managed = if mode == "all-projects" {
                 receipt.pointer("/projects/0/phase_documents/skills/0/managed_files")
             } else {
@@ -1590,10 +1572,6 @@ fn cas_9815_update_distinguishes_old_shipped_skill_from_user_delta() {
     }
 }
 
-/// cas-3199: gabber's frozen state. v3.82.0 retired four catalog paths, but the
-/// uncommitted managed `.gitignore` block from Cassy's own v3.81.0 sync still
-/// lists them; that earlier write must be repaired, not read as a user edit.
-/// A real edit is preserved alone and remains visible in the sweep and SessionStart.
 #[test]
 fn retired_cassy_ignore_lines_are_repaired_and_real_conflicts_fail_cas_3199() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -1608,8 +1586,6 @@ fn retired_cassy_ignore_lines_are_repaired_and_real_conflicts_fail_cas_3199() {
     result.unwrap();
     cas_6718_git(&project, &["add", "-A"]);
     cas_6718_git(&project, &["commit", "-qm", "commit Cassy's managed block", "--allow-empty"]);
-    // cas-c754: bootstrap pre-receipt installs from the exact known statusline
-    // projection while unchanged old hooks stay equal to their committed base.
     let settings_path = project.join(".claude/settings.json");
     let current_settings = std::fs::read_to_string(&settings_path).unwrap();
     std::fs::write(&settings_path, current_settings.replace("cas statusline --with-session", "cas statusline")).unwrap();

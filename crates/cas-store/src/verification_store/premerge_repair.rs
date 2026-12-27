@@ -241,9 +241,6 @@ fn decision_matches_artifact(
     best
 }
 
-/// cas-e54c: whether the task's criteria stand amended since the rejected review
-/// and a live registered supervisor ruled on exactly those criteria after it
-/// closed.
 fn premerge_repair_criteria_amended_with_conn(
     conn: &Connection,
     task_id: &str,
@@ -289,14 +286,6 @@ pub fn premerge_repair_criteria_amended(
     premerge_repair_criteria_amended_with_conn(&conn, task_id, repair)
 }
 
-/// cas-6ef5: fresh, non-revoked, same-task authoritative artifacts published
-/// after the rejected dispatch closed and explicitly named by a live
-/// registered supervisor's DECISION note recorded after the rejection.
-///
-/// Naming by `artifact.id` binds that exact non-revoked artifact. Naming by
-/// filename binds the newest fresh artifact of that exact name only when that
-/// newest artifact is itself non-revoked, so revoking a replacement never
-/// resurrects an earlier copy.
 fn premerge_repair_named_artifacts_with_conn(
     conn: &Connection,
     task_id: &str,

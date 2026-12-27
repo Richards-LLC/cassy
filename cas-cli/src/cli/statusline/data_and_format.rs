@@ -34,7 +34,6 @@ pub(crate) fn collect_status_data(
     cas_root: std::path::PathBuf,
 ) -> anyhow::Result<StatusLineData> {
     let current_version = env!("CARGO_PKG_VERSION");
-    // Open stores
     let store = open_store(&cas_root)?;
     let rule_store = open_rule_store(&cas_root)?;
     let task_store = open_task_store(&cas_root)?;
@@ -42,7 +41,6 @@ pub(crate) fn collect_status_data(
     let agent_store = open_agent_store(&cas_root)?;
     let config = Config::load(&cas_root)?;
 
-    // Agent counts
     let all_agents = agent_store.list(None).unwrap_or_default();
     let active_agents = all_agents
         .iter()
@@ -57,7 +55,6 @@ pub(crate) fn collect_status_data(
         claimed_tasks: claimed_task_count,
     };
 
-    // Task counts
     let ready_tasks = task_store.list_ready()?;
     let in_progress_tasks = task_store.list(Some(TaskStatus::InProgress))?;
     let blocked_tasks = task_store.list_blocked()?;
@@ -101,7 +98,6 @@ pub(crate) fn collect_status_data(
         orphaned: orphaned_count,
     };
 
-    // Memory counts
     let entries = store.list()?;
     let pinned = store.list_pinned()?;
     let pending_extraction = store.list_pending(100)?;
@@ -114,7 +110,6 @@ pub(crate) fn collect_status_data(
         pending_extraction: pending_extraction.len(),
     };
 
-    // Rule counts
     let rules = rule_store.list()?;
     let project_root = cas_root.parent().unwrap_or(std::path::Path::new("."));
     let syncer = Syncer::new(
@@ -133,7 +128,6 @@ pub(crate) fn collect_status_data(
         stale: stale_count,
     };
 
-    // Skill counts
     let all_skills = skill_store.list(None)?;
     let enabled_skills = skill_store.list(Some(SkillStatus::Enabled))?;
 
@@ -142,12 +136,10 @@ pub(crate) fn collect_status_data(
         enabled: enabled_skills.len(),
     };
 
-    // Worktree counts (only if feature is enabled)
     let worktrees = {
         let cwd = std::env::current_dir().unwrap_or_default();
         let git_context = GitOperations::get_context(&cwd).ok();
 
-        // Skip worktree tracking if feature is disabled
         let worktrees_enabled = config
             .worktrees
             .as_ref()
@@ -225,7 +217,6 @@ pub(crate) fn collect_status_data(
         status,
     };
 
-    // Build agent context for multi-agent awareness
     let agent_context = {
         // Agent ID is the session_id (1:1 mapping)
         // The statusline runs as a separate process, so its PID differs from the MCP server's PID
@@ -241,7 +232,6 @@ pub(crate) fn collect_status_data(
             None
         };
 
-        // Get my claimed tasks with details
         let my_tasks: Vec<MyTaskInfo> = if let Some(ref agent_id) = my_agent_id {
             agent_store
                 .list_agent_leases(agent_id)
@@ -249,7 +239,6 @@ pub(crate) fn collect_status_data(
                 .into_iter()
                 .filter_map(|lease| {
                     task_store.get(&lease.task_id).ok().map(|task| {
-                        // Get blocked_by task IDs
                         let blocked_by = task_store
                             .get_dependencies(&task.id)
                             .unwrap_or_default()
@@ -271,7 +260,6 @@ pub(crate) fn collect_status_data(
             Vec::new()
         };
 
-        // Get other agents' work (excluding my own)
         let other_agents_working: Vec<OtherAgentWork> = active_leases
             .iter()
             .filter(|lease| my_agent_id.as_ref() != Some(&lease.agent_id))
@@ -434,7 +422,6 @@ fn format_working_mode(data: &StatusLineData, use_color: bool) -> String {
 
     let mut parts = Vec::new();
 
-    // Show my primary task (first claimed task)
     if let Some(task) = data.agent_context.my_tasks.first() {
         // Truncate title to ~45 chars
         let title = if task.title.len() > 45 {
@@ -451,7 +438,6 @@ fn format_working_mode(data: &StatusLineData, use_color: bool) -> String {
         };
         parts.push(task_part);
 
-        // Show priority
         let priority_str = match task.priority {
             0 => "P0",
             1 => "P1",
@@ -471,7 +457,6 @@ fn format_working_mode(data: &StatusLineData, use_color: bool) -> String {
         };
         parts.push(priority_part);
 
-        // Show if blocked
         if !task.blocked_by.is_empty() {
             let blocked_str = if task.blocked_by.len() == 1 {
                 format!("blocked by {}", task.blocked_by[0])
@@ -487,7 +472,6 @@ fn format_working_mode(data: &StatusLineData, use_color: bool) -> String {
         }
     }
 
-    // Show additional tasks if I have more than one
     if data.agent_context.my_tasks.len() > 1 {
         let extra = data.agent_context.my_tasks.len() - 1;
         let extra_str = format!("+{extra} more");
@@ -499,7 +483,6 @@ fn format_working_mode(data: &StatusLineData, use_color: bool) -> String {
         parts.push(extra_part);
     }
 
-    // Show other agents working
     if !data.agent_context.other_agents_working.is_empty() {
         let count = data.agent_context.other_agents_working.len();
         let agent_str = if count == 1 {
@@ -515,7 +498,6 @@ fn format_working_mode(data: &StatusLineData, use_color: bool) -> String {
         parts.push(agent_part);
     }
 
-    // Update availability
     if let Some(update) = &data.update {
         let update_str = format!("⬆ v{} available", update.latest_version);
         let update_part = if use_color {
@@ -526,7 +508,6 @@ fn format_working_mode(data: &StatusLineData, use_color: bool) -> String {
         parts.push(update_part);
     }
 
-    // Format: "Cassy │ ▸ cas-ca75: Implement PreToolUse... │ P1 │ 👥 +2 agents"
     if use_color {
         format!(
             "{}Cassy{}{}{}",
@@ -580,7 +561,6 @@ fn format_idle_mode(data: &StatusLineData, use_color: bool) -> String {
         };
         parts.push(avail_part);
 
-        // Show claimed tasks if any
         if data.tasks.claimed > 0 {
             let claimed_str = if data.tasks.claimed == 1 {
                 "1 claimed".to_string()
@@ -713,7 +693,6 @@ fn format_idle_mode(data: &StatusLineData, use_color: bool) -> String {
     };
     parts.push(rules_str);
 
-    // Update availability
     if let Some(update) = &data.update {
         let update_str = format!("⬆ v{} available", update.latest_version);
         let update_part = if use_color {

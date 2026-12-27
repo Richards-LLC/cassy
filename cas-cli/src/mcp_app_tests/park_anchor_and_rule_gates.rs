@@ -12,8 +12,6 @@ use crate::mcp::tools::core::task::lifecycle::close_ops::merge_state_gate_tests:
     git, git_command, rev_parse_local,
 };
 
-// cas-44e93 AC2: once an unpushed anchor was recorded, re-closing from
-// the pushed tip moves the anchor there; no request_changes needed.
 #[tokio::test]
 async fn cas_44e93_reclose_from_pushed_tip_reanchors_unpushed_anchor() {
     let fixture = unpushed_anchor_fixture(TaskStatus::AwaitingMerge, AnchorChoice::Local);
@@ -31,7 +29,6 @@ async fn cas_44e93_reclose_from_pushed_tip_reanchors_unpushed_anchor() {
     );
 }
 
-// cas-44e93 AC3: a pushed descendant of a pushed anchor still advances.
 #[tokio::test]
 async fn cas_44e93_pushed_descendant_still_advances_parked_anchor() {
     let fixture = unpushed_anchor_fixture(TaskStatus::AwaitingMerge, AnchorChoice::Pushed);
@@ -48,8 +45,6 @@ async fn cas_44e93_pushed_descendant_still_advances_parked_anchor() {
     );
 }
 
-/// GH #2097: checked evidence-only retries at the same durable tip must
-/// report COMMITTED while their remaining close work is still held.
 #[tokio::test]
 async fn same_tip_repark_wait_answers_committed_cas_b780() {
     let fixture = unpushed_anchor_fixture(TaskStatus::AwaitingMerge, AnchorChoice::Pushed);
@@ -105,11 +100,6 @@ async fn same_tip_repark_wait_answers_committed_cas_b780() {
     assert!(!parked.notes.contains("code=continuation_lost"));
 }
 
-/// cas-e571 (the cas-0fc56 incident): a build routed here from another
-/// machine parks, and that machine's pre-merge review finds its whole
-/// evidence tree (the ledger, nested qa/ captures and empty files)
-/// byte-identical where its verifier reads. Before the bytes can be
-/// fetched, the review refuses loudly, naming both evidence directories.
 #[tokio::test(flavor = "multi_thread")]
 async fn routed_park_evidence_reaches_the_peer_reviewer_cas_e571() {
     use wiremock::matchers::{body_partial_json, method, path};
@@ -195,9 +185,6 @@ async fn routed_park_evidence_reaches_the_peer_reviewer_cas_e571() {
     }
 }
 
-/// cas-b0a5: an amended commit hook anchor is now unreachable, while the
-/// replacement task tip is pushed. Both a first park and a re-close must
-/// bind to that pushed tip instead of preserving the orphaned SHA.
 #[tokio::test]
 async fn cas_b0a5_park_replaces_orphaned_anchor_with_pushed_amended_tip() {
     for status in [TaskStatus::InProgress, TaskStatus::AwaitingMerge] {

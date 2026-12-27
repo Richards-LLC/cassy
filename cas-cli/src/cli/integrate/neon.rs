@@ -51,24 +51,16 @@ use super::types::{
     VerifyReport,
 };
 
-// --- Templates -------------------------------------------------------------
 
 const TEMPLATE_CLAUDE: &str = include_str!("templates/neon/SKILL.md.template");
 const TEMPLATE_CURSOR: &str = include_str!("templates/neon/cursor.md.template");
 const TEMPLATE_QUERIES: &str = include_str!("templates/neon/references/queries.md");
 
-// --- Output paths ----------------------------------------------------------
 
 const CLAUDE_SKILL: &str = ".claude/skills/neon-database/SKILL.md";
 const CLAUDE_QUERIES: &str = ".claude/skills/neon-database/references/queries.md";
 const CURSOR_SKILL: &str = ".cursor/skills/neon-database/SKILL.md";
 
-// --- Detection sentinels ---------------------------------------------------
-//
-// Hoisted to module-top per cas-fc38 / sibling-handler convention (vercel.rs,
-// github.rs). Lets a future reader scan the file and immediately see what
-// project signals this handler probes for, without spelunking through fn
-// bodies.
 const PACKAGE_JSON: &str = "package.json";
 const NEONDATABASE_DEP_PREFIX: &str = "\"@neondatabase/";
 const NEON_PRISMA_ADAPTER_DEP: &str = "\"@prisma/adapter-neon\"";
@@ -83,14 +75,12 @@ const PRISMA_SCHEMA_PATHS: &[&str] = &[
     "packages/db/prisma/schema.prisma",
 ];
 
-// --- Keep-block name -------------------------------------------------------
 
 /// Name of the canonical IDs keep block in the rendered SKILL.md. Centralised
 /// so the template, refresh, verify, and orphan-detection paths can't drift
 /// out of sync on the marker spelling.
 const KEEP_IDS_BLOCK: &str = "neon-ids";
 
-// --- Public types ----------------------------------------------------------
 
 /// A Neon organization, as returned by `list_organizations`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -263,7 +253,6 @@ impl NeonClient for LiveNeonClient {
     }
 }
 
-// ---------------------------------------------------------------------------
 // JSON parsers with legacy MCP-envelope compatibility; no live transport.
 //
 // All four `parse_*` functions follow the same shape as
@@ -273,7 +262,6 @@ impl NeonClient for LiveNeonClient {
 // layouts during its lifetime. The parsers must never silently swallow a
 // transport-level failure — `isError: true` and JSON parse errors propagate
 // as Err so verify can distinguish "transport error" from "drift".
-// ---------------------------------------------------------------------------
 
 /// Parse organization-list JSON (including legacy MCP envelopes).
 ///
@@ -407,7 +395,6 @@ fn unwrap_mcp_envelope(value: &serde_json::Value) -> Result<serde_json::Value> {
     serde_json::from_str(&buf).with_context(|| format!("parsing MCP text content: {buf}"))
 }
 
-// --- Detection -------------------------------------------------------------
 
 /// Detection signals for Neon usage in a repo.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -430,13 +417,10 @@ impl NeonDetection {
 pub fn detect(repo_root: &Path) -> NeonDetection {
     let mut out = NeonDetection::default();
 
-    // Probe well-known prisma locations from the module-top sentinel list.
     for rel in PRISMA_SCHEMA_PATHS {
         if out.prisma_neon_url {
             break;
         }
-        // Use read_capped (cas-fc38) so an oversized or symlinked
-        // schema.prisma can't redirect us into ~/.ssh or balloon memory.
         if let Ok(prisma) = super::fs::read_capped(&repo_root.join(rel)) {
             if prisma.contains(PRISMA_NEON_URL_MARKER) {
                 out.prisma_neon_url = true;
@@ -444,9 +428,6 @@ pub fn detect(repo_root: &Path) -> NeonDetection {
         }
     }
 
-    // cas-ac94: monorepos declare the driver in a workspace package
-    // (`apps/backend/package.json`), not the root, so probe the root and then
-    // one level of `apps/*` and `packages/*`, bounded and capped.
     out.package_neon_dep = package_manifests(repo_root).iter().any(|path| {
         // Cheap structural check: any `"@neondatabase/...": ` or
         // `"@prisma/adapter-neon": ` is enough — we don't care about which
@@ -485,7 +466,6 @@ fn package_manifests(repo_root: &Path) -> Vec<PathBuf> {
     manifests
 }
 
-// --- Branch heuristic ------------------------------------------------------
 
 /// Map a list of branches to logical environments using simple heuristics:
 /// - the branch flagged `is_default` → `production`
@@ -524,7 +504,6 @@ pub fn map_branches(branches: &[NeonBranch]) -> Vec<(String, NeonBranch)> {
     out
 }
 
-// --- Init / Refresh / Verify options --------------------------------------
 
 /// Inputs that init has resolved interactively (org pick, project confirm,
 /// branch label overrides). Tests bypass the prompts and pass this directly.
@@ -550,7 +529,6 @@ pub struct RefreshOpts {
     pub update_ids: bool,
 }
 
-// --- Public CLI dispatch ---------------------------------------------------
 
 /// `cas integrate neon` verbs. `init` accepts explicit org and project ids so
 /// it runs without prompts (cas-ac94).
@@ -611,7 +589,6 @@ pub fn execute(action: NeonAction) -> Result<IntegrationOutcome> {
     }
 }
 
-// --- Init ------------------------------------------------------------------
 
 /// Init flow — pure-fn / dependency-injected for testability.
 pub fn init<C: NeonClient>(
@@ -632,7 +609,6 @@ pub fn init<C: NeonClient>(
         return Ok(outcome);
     }
 
-    // 1. Pick org
     let org_id = match choices.org_id.clone() {
         Some(id) => id,
         None => {
@@ -645,13 +621,11 @@ pub fn init<C: NeonClient>(
             if orgs.len() == 1 {
                 orgs[0].id.clone()
             } else {
-                // Multi-org case: prompt for selection.
                 pick_org_interactively(&orgs)?
             }
         }
     };
 
-    // 2. Pick project (fuzzy-match by repo basename, prompt on ambiguity).
     let project_id = match choices.project_id.clone() {
         Some(id) => id,
         None => {
@@ -666,7 +640,6 @@ pub fn init<C: NeonClient>(
         }
     };
 
-    // 3. Describe project, capture branches.
     let detail = client
         .describe_project(&org_id, &project_id)
         .with_context(|| format!("describing project {project_id} in org {org_id}"))?;
@@ -677,7 +650,6 @@ pub fn init<C: NeonClient>(
         .unwrap_or_else(|| detail.default_database.clone());
 
     let mut branch_map: Vec<(String, NeonBranch)> = if !choices.branch_label_overrides.is_empty() {
-        // Caller injected explicit labels — apply them by branch id.
         let by_id: std::collections::HashMap<&str, &NeonBranch> = detail
             .branches
             .iter()
@@ -691,7 +663,6 @@ pub fn init<C: NeonClient>(
     } else {
         map_branches(&detail.branches)
     };
-    // Stable order: production first, staging, dev, then others alphabetically.
     branch_map.sort_by_key(|(label, _)| label_sort_key(label));
 
     let context = TemplateContext {
@@ -727,7 +698,6 @@ pub fn init<C: NeonClient>(
     Ok(outcome)
 }
 
-// --- Refresh --------------------------------------------------------------
 
 /// Refresh flow.
 ///
@@ -743,7 +713,6 @@ pub fn refresh<C: NeonClient>(
 ) -> Result<IntegrationOutcome> {
     let claude_path = repo_root.join(CLAUDE_SKILL);
     let cursor_path = repo_root.join(CURSOR_SKILL);
-    // read_capped (cas-fc38): symlink-rejecting + size-capped.
     let existing_claude = super::fs::read_capped(&claude_path).ok();
     let existing_cursor = super::fs::read_capped(&cursor_path).ok();
 
@@ -766,8 +735,6 @@ pub fn refresh<C: NeonClient>(
     );
 
     if opts.update_ids {
-        // Re-fetch via the client. We need the org_id and project_id from the
-        // existing keep block to know where to look.
         let existing = existing_claude
             .as_deref()
             .or(existing_cursor.as_deref())
@@ -793,10 +760,6 @@ pub fn refresh<C: NeonClient>(
         let claude = render_template(TEMPLATE_CLAUDE, &context);
         let cursor = render_template(TEMPLATE_CURSOR, &context);
 
-        // Surface orphan blocks even on the overwrite path: when the user
-        // hand-added a keep block beyond `neon-ids`, PreferTemplate would
-        // silently drop it. Foundation cas-e6b6 review note: call
-        // orphaned_existing before merge regardless of mode.
         if let Some(existing) = existing_claude.as_deref() {
             for orphan in keep_block::orphaned_existing(&claude, existing)? {
                 outcome.summary.push(format!(
@@ -814,7 +777,6 @@ pub fn refresh<C: NeonClient>(
             }
         }
 
-        // PreferTemplate: caller has fresh keep-block content.
         write_merged(
             repo_root,
             CLAUDE_SKILL,
@@ -896,14 +858,12 @@ pub fn refresh<C: NeonClient>(
         )?;
     }
 
-    // Always re-stamp queries.md (no keep blocks to preserve there).
     write_with_dirs(repo_root, CLAUDE_QUERIES, TEMPLATE_QUERIES)?;
     outcome.files.push(PathBuf::from(CLAUDE_QUERIES));
 
     Ok(outcome)
 }
 
-// --- Verify ---------------------------------------------------------------
 
 pub fn verify<C: NeonClient>(repo_root: &Path, client: &C) -> Result<IntegrationOutcome> {
     let claude_path = repo_root.join(CLAUDE_SKILL);
@@ -915,10 +875,6 @@ pub fn verify<C: NeonClient>(repo_root: &Path, client: &C) -> Result<Integration
     })?;
     let payload = parse_keep_payload(&existing)?;
 
-    // Per cas-fc38: distinguish transport errors (we couldn't reach Neon)
-    // from genuine drift (Neon answered, the answer disagrees). Both used
-    // to collapse into IntegrationStatus::Stale, which made it impossible
-    // for `cas init` / `cas doctor` to tell flaky network from real drift.
     let mut any_stale = false;
     let mut any_transport_error = false;
     let mut summary = Vec::new();
@@ -1010,7 +966,6 @@ pub fn verify_report<C: NeonClient>(repo_root: &Path, client: &C) -> VerifyRepor
     report
 }
 
-// --- Helpers ---------------------------------------------------------------
 
 fn label_sort_key(label: &str) -> (u8, String) {
     match label {
@@ -1029,9 +984,6 @@ fn repo_basename(repo_root: &Path) -> String {
         .to_string()
 }
 
-/// Write a file under `repo_root/rel` via the shared atomic-write helper
-/// (cas-fc38). Atomic at the rename, refuses to write through a symlink at
-/// the target — same semantics as vercel.rs and github.rs.
 fn write_with_dirs(repo_root: &Path, rel: &str, content: &str) -> Result<()> {
     let path = repo_root.join(rel);
     super::fs::atomic_write_create_dirs(&path, content)
@@ -1075,7 +1027,7 @@ fn blank_template_context(basename: String) -> TemplateContext {
 fn render_template(template: &str, ctx: &TemplateContext) -> String {
     use super::md::{escape_md_cell, escape_md_cell_code};
 
-    // cas-fc38: every platform-supplied string spliced into a markdown
+    // Every platform-supplied string spliced into a markdown
     // cell goes through escape_md_cell / escape_md_cell_code so a value
     // containing `|`, `<!--`, `-->`, CR/LF, or backticks cannot corrupt
     // the surrounding table or keep markers. Branch names are
@@ -1098,7 +1050,7 @@ fn render_template(template: &str, ctx: &TemplateContext) -> String {
             .join("\n")
     };
 
-    // cas-fc38: the cas:full_name tag goes through emit_cas_full_name_tag
+    // The cas:full_name tag goes through emit_cas_full_name_tag
     // so an org/project id containing literal `-->` (or CR/LF) cannot
     // corrupt the surrounding `<!-- keep neon-ids -->` markers. Other
     // substitutions are scoped to markdown table cells and routed through
@@ -1218,16 +1170,10 @@ fn parse_kv_row(line: &str) -> Option<(String, String)> {
     Some((label, value))
 }
 
-// --- Interactive prompt seams ---------------------------------------------
-//
-// These are split out so unit tests can exercise the non-interactive paths
-// (auto-pick / strong-match / fixture-driven choices) without spinning up a
-// terminal.
 
 fn pick_org_interactively(orgs: &[NeonOrg]) -> Result<String> {
     use inquire::Select;
     use std::io::IsTerminal;
-    // cas-ac94: no terminal means no prompt; name the flag that answers it.
     if !std::io::stdin().is_terminal() {
         let ids: Vec<&str> = orgs.iter().map(|org| org.id.as_str()).collect();
         return Err(anyhow!(
@@ -1275,7 +1221,6 @@ pub(crate) fn fuzzy_substring_candidates<'a>(
 }
 
 fn pick_project(projects: &[NeonProject], basename: &str) -> Result<String> {
-    // Strong match: exact name == basename, or single substring hit.
     if let Some(exact) = projects.iter().find(|p| p.name == basename) {
         return Ok(exact.id.clone());
     }
@@ -1287,7 +1232,6 @@ fn pick_project(projects: &[NeonProject], basename: &str) -> Result<String> {
 
     use inquire::Select;
     use std::io::IsTerminal;
-    // cas-ac94: no terminal means no prompt; name the flag that answers it.
     if !std::io::stdin().is_terminal() {
         return Err(anyhow!(
             "no Neon project clearly matches repo {basename:?} and there is no terminal to choose one; rerun with --project-id <id> (see `neonctl projects list --org-id <org>`)"
@@ -1312,9 +1256,6 @@ fn pick_project(projects: &[NeonProject], basename: &str) -> Result<String> {
     Ok(projects[idx].id.clone())
 }
 
-// ===========================================================================
-// Tests
-// ===========================================================================
 
 #[cfg(test)]
 pub(crate) mod tests {
@@ -1577,7 +1518,6 @@ pub(crate) mod tests {
         client
     }
 
-    // --- Detection ---------------------------------------------------------
 
     #[test]
     fn detect_finds_prisma_neon_url() {
@@ -1610,8 +1550,6 @@ pub(crate) mod tests {
         assert!(detect(repo.path()).detected());
     }
 
-    /// cas-ac94: a monorepo that declares the driver only in
-    /// `apps/backend/package.json` is detected.
     #[test]
     fn detect_finds_a_workspace_neon_dep_cas_ac94() {
         let repo = make_repo();
@@ -1628,9 +1566,6 @@ pub(crate) mod tests {
         assert!(d.package_neon_dep && d.detected(), "{d:?}");
     }
 
-    /// cas-ac94: with two orgs and no terminal, init refuses and names
-    /// `--org-id`; the parsed `--org-id`/`--project-id` flags then configure
-    /// it without any prompt.
     #[test]
     fn init_without_a_terminal_names_org_id_and_the_flags_configure_it_cas_ac94() {
         use clap::Parser;
@@ -1660,7 +1595,6 @@ pub(crate) mod tests {
         assert!(!d.detected());
     }
 
-    // --- Branch heuristic --------------------------------------------------
 
     #[test]
     fn map_branches_labels_default_as_production() {
@@ -1693,7 +1627,6 @@ pub(crate) mod tests {
         assert_eq!(mapped[3].0, "feature-x");
     }
 
-    // --- Init: skip when not detected -------------------------------------
 
     #[test]
     fn init_skips_cleanly_when_no_neon_signals() {
@@ -1705,14 +1638,9 @@ pub(crate) mod tests {
         assert!(!repo.path().join(CLAUDE_SKILL).exists());
     }
 
-    // --- Init: happy path --------------------------------------------------
 
     #[test]
     fn render_template_escapes_branch_name_with_pipes_and_keep_markers() {
-        // cas-fc38 verifier feedback: branch names are user-controlled at the
-        // Neon dashboard. A name with `|`, `<!--`, `-->`, or backticks must
-        // not break the rendered table or corrupt the surrounding
-        // <!-- keep neon-ids --> markers.
         let ctx = TemplateContext {
             project_basename: "x".to_string(),
             org_id: "org".to_string(),
@@ -1793,10 +1721,6 @@ pub(crate) mod tests {
 
     #[test]
     fn render_template_sanitizes_cas_full_name_tag_against_close_marker() {
-        // cas-fc38 autofix: an org_id or project_id containing `-->` or a
-        // newline must not corrupt the surrounding `<!-- keep neon-ids -->`
-        // markers. The render path routes the {ORG}/{PROJECT} pair through
-        // emit_cas_full_name_tag.
         let ctx = TemplateContext {
             project_basename: "x".to_string(),
             org_id: "org-->bad".to_string(),
@@ -1839,7 +1763,6 @@ pub(crate) mod tests {
         let claude = fs::read_to_string(repo.path().join(CLAUDE_SKILL)).unwrap();
         assert!(claude.contains("<!-- keep neon-ids -->"));
         assert!(claude.contains("<!-- /keep neon-ids -->"));
-        // cas-fc38: canonical cas:full_name tag inside the keep block.
         assert!(
             claude.contains("<!-- cas:full_name=org-a/proj-a -->"),
             "expected cas:full_name tag in claude SKILL: {claude}"
@@ -1861,7 +1784,6 @@ pub(crate) mod tests {
         assert!(queries.contains("3-step flow"));
     }
 
-    // --- Init: multi-org auto-pick path -----------------------------------
 
     #[test]
     fn init_uses_injected_org_id_in_multi_org_environment() {
@@ -1883,7 +1805,6 @@ pub(crate) mod tests {
         assert_eq!(outcome.status, IntegrationStatus::Configured);
     }
 
-    // --- Refresh: preserves keep block by default -------------------------
 
     #[test]
     fn refresh_default_preserves_user_edited_keep_block() {
@@ -1917,7 +1838,6 @@ pub(crate) mod tests {
         );
     }
 
-    // --- Refresh: --update-ids re-fetches ----------------------------------
 
     #[test]
     fn refresh_with_update_ids_overwrites_keep_block_with_fresh_data() {
@@ -1959,7 +1879,6 @@ pub(crate) mod tests {
         );
     }
 
-    // --- Refresh: skip when nothing to refresh -----------------------------
 
     #[test]
     fn refresh_skips_when_no_existing_skill_files() {
@@ -1969,7 +1888,6 @@ pub(crate) mod tests {
         assert_eq!(outcome.status, IntegrationStatus::Skipped);
     }
 
-    // --- Verify: ok and stale ---------------------------------------------
 
     #[test]
     fn verify_reports_ok_when_all_branches_live() {
@@ -2030,7 +1948,6 @@ pub(crate) mod tests {
         let err = verify(repo.path(), &client).unwrap_err().to_string();
     }
 
-    // --- Keep-payload parser ----------------------------------------------
 
     #[test]
     fn parse_keep_payload_round_trips_init_output() {
@@ -2066,7 +1983,6 @@ pub(crate) mod tests {
         assert!(err.contains("neon-ids"));
     }
 
-    // --- Templates well-formed (extract round-trip) ------------------------
 
     #[test]
     fn templates_have_well_formed_keep_blocks() {
@@ -2083,7 +1999,6 @@ pub(crate) mod tests {
         }
     }
 
-    // --- Reviewer-driven coverage additions (cas-1ece autofix round) -------
 
     #[test]
     fn detect_finds_monorepo_apps_backend_path() {
@@ -2265,9 +2180,6 @@ pub(crate) mod tests {
         )
         .unwrap();
         let outcome = verify(repo.path(), &client).unwrap();
-        // cas-fc38: transport errors map to TransportError, not Stale. Stale
-        // means "platform answered, the answer disagrees"; here the platform
-        // never answered for this branch.
         assert_eq!(outcome.status, IntegrationStatus::TransportError);
         let joined = outcome.summary.join("\n");
         assert!(
@@ -2329,7 +2241,6 @@ pub(crate) mod tests {
 
     #[test]
     fn fuzzy_substring_candidates_3char_guard_blocks_short_basename() {
-        // Direct test against the production helper (cas-fc38 autofix).
         let projects = vec![
             NeonProject { id: "p1".into(), name: "xenon".into() },
             NeonProject { id: "p2".into(), name: "xerus".into() },

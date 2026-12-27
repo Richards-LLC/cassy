@@ -31,7 +31,6 @@ impl HookTestEnv {
     pub fn new() -> Self {
         let cas = new_cas_instance();
 
-        // Create test files commonly needed by hook tests
         std::fs::write(cas.temp_dir.path().join("test.txt"), "Test content for E2E")
             .expect("Failed to write test file");
         std::fs::write(
@@ -83,9 +82,6 @@ impl HookTestEnv {
             .expect("Failed to create file");
     }
 
-    // =========================================================================
-    // Jail state methods (direct sqlite3 operations)
-    // =========================================================================
 
     /// Set pending_verification on a task
     pub fn set_pending_verification(&self, task_id: &str, value: bool) {
@@ -210,9 +206,6 @@ enabled = false
         .unwrap_or(0) as usize
     }
 
-    // =========================================================================
-    // MCP-specific methods
-    // =========================================================================
 
     /// Query working_epics table directly (via rusqlite to avoid WAL issues)
     pub fn get_working_epics(&self) -> Vec<(String, String)> {
@@ -249,9 +242,6 @@ enabled = false
         .collect()
     }
 
-    // =========================================================================
-    // Hook simulation methods (for true E2E testing)
-    // =========================================================================
 
     /// Run PreToolUse hook with given tool name and input, return (success, output)
     pub fn run_pre_tool_use(
@@ -429,7 +419,6 @@ enabled = false
     /// Check if hook output indicates denial (blocked by jail)
     pub fn is_hook_denied(&self, hook_output: &str) -> bool {
         if let Ok(json) = serde_json::from_str::<serde_json::Value>(hook_output) {
-            // Check for permissionDecision: "deny" in hookSpecificOutput
             if let Some(specific) = json.get("hookSpecificOutput") {
                 if let Some(decision) = specific.get("permissionDecision") {
                     return decision.as_str() == Some("deny");

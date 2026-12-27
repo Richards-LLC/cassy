@@ -7,13 +7,6 @@ use crate::types::{Agent, AgentRole};
 use crate::store::{Store, init_cas_dir, open_reminder_store};
 use cas_store::{KnowledgeStore, SqliteKnowledgeStore};
 
-/// Role environment for a SessionStart test, rooted in a temporary HOME.
-///
-/// `handle_session_start` builds the full session context, and the Host
-/// Constraints section resolves `~/.cas` from `HOME` rather than from the
-/// project root (`hooks::context::build_host_constraints_section`). Without
-/// a temp HOME these tests opened the developer's real global store — one
-/// of the paths behind the 994 leaked fixture rows in cas-78c8 / GH #156.
 fn staging_env(role: &str) -> TestEnvGuard {
     let mut guard = TestEnvGuard::temp_home();
     guard.set("CAS_AGENT_ROLE", role);
@@ -40,12 +33,6 @@ fn additional_context(output: HookOutput) -> String {
         .to_string()
 }
 
-/// WP2 (audit cas-1660 M30): the assembled SessionStart payload must fit
-/// the 9,216 B budget — and so Claude Code's 10,000-character inline hook
-/// cap — for every role, on a store that carries the sections that used
-/// to overflow it: a near-maximum current handoff per role and a full
-/// knowledge index. Before WP2 the worker payload was 11,820 B and the
-/// supervisor 13,181 B, so the harness showed a ~2 KB preview instead.
 #[test]
 fn assembled_session_start_fits_the_budget_for_every_role() {
     use crate::hooks::handlers::session_budget::SESSION_START_BUDGET_BYTES;
@@ -309,9 +296,6 @@ fn supervisor_session_start_registers_once_cas_7a27() {
     }
 }
 
-/// cas-8563b (D4): every factory SessionStart leaves a
-/// `session_start_fired` record naming its role, so a role whose hook
-/// never fires shows up as missing rows.
 #[test]
 fn session_start_records_that_it_fired_for_its_role() {
     let tmp = tempfile::tempdir().unwrap();
@@ -430,9 +414,6 @@ fn session_start_honors_configured_context_limit() {
     );
 }
 
-/// cas-0f5b: the launch canary the factory checks before confirming a
-/// Claude worker. A factory agent's SessionStart writes it; a plain
-/// session (no CAS_FACTORY_MODE) does not.
 #[test]
 fn cas_0f5b_factory_session_start_writes_the_hook_canary() {
     let tmp = tempfile::tempdir().unwrap();
@@ -508,11 +489,6 @@ fn session_start_reports_channel_evidence_without_network_cas_cf25() {
     );
 }
 
-/// Production-shape regression for cas-066a: the real worker guidance,
-/// Cassy task/memory/search reminder, factory identity, and host/runtime
-/// banners must fit below the 12 KiB harness boundary with enough margin
-/// for representative identifier growth. Optional listings may degrade;
-/// these protected semantics may not.
 #[test]
 fn worker_session_start_protected_context_has_hard_limit_margin() {
     const HARD_LIMIT: usize = 12_288;

@@ -86,9 +86,6 @@ fn test_stop_not_blocked_without_learning_review_config() {
     assert_stop_allowed(&stop_output, Some("learning-review"));
 }
 
-// =============================================================================
-// Part I: Rule Review Tests
-// =============================================================================
 
 /// Rule review queues without blocking when the threshold is exceeded.
 #[test]
@@ -175,9 +172,6 @@ fn test_stop_not_blocked_with_rule_review_disabled() {
     assert_stop_allowed(&stop_output, Some("rule-review"));
 }
 
-// =============================================================================
-// Part J: Duplicate Detection Tests
-// =============================================================================
 
 /// Duplicate detection queues without blocking when the threshold is exceeded.
 #[test]

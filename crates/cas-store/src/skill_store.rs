@@ -207,7 +207,7 @@ impl SqliteSkillStore {
                 .get::<_, Option<String>>(25)?
                 .as_deref()
                 .and_then(|s| s.parse().ok()),
-            // Disallowed tools (26) - Claude Code 2.1.152+, cas-5be8
+            // Disallowed tools (26) - Claude Code 2.1.152+
             disallowed_tools: Self::parse_tags(&row.get::<_, String>(26).unwrap_or_default()),
             // Source entry IDs (27)
             source_ids: Self::parse_tags(&row.get::<_, String>(27).unwrap_or_default()),
@@ -631,7 +631,6 @@ mod tests {
     fn test_skill_crud() {
         let (_temp, store) = create_test_store();
 
-        // Create skill
         let id = store.generate_id().unwrap();
         let mut skill = Skill::new(id.clone(), "Test Skill".to_string());
         skill.description = "A test skill".to_string();
@@ -646,7 +645,6 @@ mod tests {
         assert_eq!(retrieved.description, "A test skill");
         assert_eq!(retrieved.tags, vec!["test"]);
 
-        // Update skill
         skill.description = "Updated description".to_string();
         skill.usage_count = 5;
         store.update(&skill).unwrap();
@@ -672,7 +670,6 @@ mod tests {
     fn test_skill_search() {
         let (_temp, store) = create_test_store();
 
-        // Create skills
         let skill1 = Skill {
             id: store.generate_id().unwrap(),
             name: "File Search".to_string(),
@@ -705,8 +702,6 @@ mod tests {
         assert_eq!(results.len(), 1);
     }
 
-    /// cas-30af: skill updates retain prior snapshots and deletes are
-    /// tombstones so a retired skill remains restorable in the database.
     #[test]
     fn test_skill_history_and_tombstone_delete() {
         let temp = TempDir::new().unwrap();
@@ -766,8 +761,6 @@ mod tests {
         assert_eq!(restored.status, SkillStatus::Enabled);
     }
 
-    /// cas-ef20: creating a skill is an auditable lifecycle mutation too. The
-    /// initial snapshot must be restorable and identify the create operation.
     #[test]
     fn test_skill_create_is_versioned() {
         let temp = TempDir::new().unwrap();
@@ -801,7 +794,6 @@ mod tests {
     fn test_skill_invokable() {
         let (_temp, store) = create_test_store();
 
-        // Create invokable skill
         let id = store.generate_id().unwrap();
         let mut skill = Skill::new(id.clone(), "Task Creator".to_string());
         skill.description = "Create a task".to_string();
@@ -814,7 +806,6 @@ mod tests {
         assert!(retrieved.invokable);
         assert_eq!(retrieved.argument_hint, "[title]");
 
-        // Update invokable fields
         skill.argument_hint = "[title] [priority?]".to_string();
         store.update(&skill).unwrap();
 
@@ -822,7 +813,6 @@ mod tests {
         assert_eq!(retrieved.argument_hint, "[title] [priority?]");
     }
 
-    // cas-5be8: disallowed_tools round-trip
     #[test]
     fn test_skill_disallowed_tools_roundtrip() {
         let (_temp, store) = create_test_store();

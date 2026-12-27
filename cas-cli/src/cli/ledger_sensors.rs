@@ -157,7 +157,6 @@ pub(super) fn parks(db: &rusqlite::Connection) -> Result<Vec<Park>> {
             found.insert(park.task_id.clone(), (park, bound));
         }
     }
-    // Same retained relay seam and second-precision refinement as cas-15dd.
     let mut stmt = db.prepare("SELECT id, prompt FROM prompt_queue WHERE prompt LIKE '%<task-lifecycle transition=\"task_awaiting_merge\"%'")?;
     for row in stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))? {
         let (id, prompt) = row?;
@@ -769,7 +768,7 @@ mod tests {
         for id in ["peer", "both", "other-target"] {
             git(&peer, after, &["merge", "-q", "--no-ff", "-m", id, &format!("origin/factory/{id}")]);
         }
-        // A PR whose head carries the delivery plus later work, as #2939 did.
+        // A PR whose head carries the delivery plus later work.
         git(&peer, after, &["checkout", "-q", "-b", "hotfix", "origin/factory/pr"]);
         git(&peer, after, &["commit", "-q", "--allow-empty", "-m", "more"]);
         git(&peer, after, &["checkout", "-q", "main"]);

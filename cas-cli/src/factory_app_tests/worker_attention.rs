@@ -37,9 +37,6 @@ fn idle_factory_wake_waits_for_a_free_worker_slot_cas_47d4() {
     crate::store::open_task_store_local(&cas_dir).unwrap()
         .add(&cas_types::Task::new("cas-ready".into(), "Ready work".into())).unwrap();
     assert!(matches!(relay(), WorkerAttentionRelayOutcome::Persisted { .. }));
-    // cas-244b8b12: the wake names what can start. On 2026-12-22 it named
-    // a focused epic whose children were all finished, three times, while
-    // ready work waited; it now names that work instead.
     let finished_focus = crate::ui::factory::director::DirectorEvent::SupervisorStalled {
         next_step: crate::ui::factory::director::SupervisorActionableState::AssembleGatePipeline { epic_id: "cas-done".into() },
         occurrence: (chrono::Utc::now() + chrono::Duration::seconds(1)).to_rfc3339(),
@@ -57,10 +54,6 @@ fn idle_factory_wake_waits_for_a_free_worker_slot_cas_47d4() {
         assert!(!wake.prompt.contains("cas-done"), "{}", wake.prompt);
     }
 
-    // cas-979c: the store-worker relay is the last place a wake can drop.
-    // A dropped one raises the flag the loop drains to release the key the
-    // tracker recorded, so the set wakes again one interval later; a
-    // delivered one raises nothing and keeps its key.
     use crate::ui::factory::director::{SupervisorActionableState, SupervisorStallDetector, SupervisorStallTracker};
     let now = chrono::Utc::now();
     let silent = Some(now - chrono::Duration::seconds(3600));
@@ -139,8 +132,6 @@ fn lifecycle_recovery_missing_and_shutdown_recipient_route_to_operator() {
     assert_eq!(rows[0].origin, Some(cas_store::QueueOrigin::Daemon));
 }
 
-/// cas-1909: the ejection already returned the task and queued its prompt,
-/// but a retired owner never read it. The same relay now relaunches it.
 #[test]
 fn merge_queue_ejection_relaunches_a_retired_owner_cas_1909() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -231,16 +222,12 @@ fn merge_queue_ejection_relays_to_supervisor_and_worker_once_and_notes_task() {
     );
     assert!(rows.iter().all(|row| row.factory_session.as_deref() == Some("delivery-owner")),
         "both notices must carry the delivery owner session: {rows:?}");
-    // cas-fd0a: one typed wake naming the PR and the failing job.
     assert!(rows.iter().any(|row| row.target == "supervisor"
         && row.prompt.contains("failed merge_group run 32386300052")
         && row.prompt.contains("PR #556")
         && row.prompt.contains(
             "Failing job: Fast Validation — CI tiers › Test release publication guards."
         )));
-    // cas-25ce replays cas-83c3/cas-5597: the first failed ejection returns
-    // the parked task Open to its own worker, which is woken to start it,
-    // with the failing job as the change request; no supervisor round-trip.
     assert!(
         rows.iter()
             .any(|row| row.target == "fast-jaguar-59" && row.prompt.contains("PR #556")
@@ -311,10 +298,6 @@ fn merge_queue_ejection_relays_to_supervisor_and_worker_once_and_notes_task() {
     assert!(paged.len() == 1 && paged[0].prompt.contains("cas-fc35"), "{paged:?}");
 }
 
-/// cas-f2ea: a task repaired by hand (an ejection note, no repair
-/// marker) is re-parked. GitHub still lists the old red run under a new
-/// queue exit; that is not a cycle. The next real failure is the first
-/// cycle, so the task returns Open instead of paging the operator.
 #[test]
 fn manual_repair_old_run_is_seen_and_the_next_failure_is_cycle_one_cas_f2ea() {
     let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[("CAS_FACTORY_SESSION", "manual-repair")]);
@@ -343,9 +326,6 @@ fn manual_repair_old_run_is_seen_and_the_next_failure_is_cycle_one_cas_f2ea() {
     assert_eq!(operator(), 0, "the first real failure returns the task, it does not page");
 }
 
-/// cas-1909: a red required lane returns the parked task to the worker that
-/// delivered it with the failing run, no supervisor request_changes; a
-/// retired owner is relaunched under its own name first.
 #[test]
 fn red_pr_lane_returns_the_task_to_a_live_or_retired_owner_cas_1909() {
     let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[("CAS_FACTORY_SESSION", "relay-watcher")]);

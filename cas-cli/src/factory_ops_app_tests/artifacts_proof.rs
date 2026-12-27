@@ -11,9 +11,6 @@ use crate::artifacts::proof::manifest::*;
 use crate::artifacts::proof::*;
 use wiremock::{Mock, MockServer, ResponseTemplate, matchers::{method, path}};
 
-/// GH #2292: file-count growth belongs in an artifact, never a task row.
-/// Both the full manifest and optional failures retain their detail while
-/// the synced summary stays bounded and the peer restores the last file.
 #[tokio::test(flavor = "multi_thread")]
 async fn evidence_sync_notes_stay_bounded_over_5000_files_cas_591f() {
     use wiremock::matchers::body_partial_json;
@@ -90,8 +87,6 @@ async fn evidence_sync_notes_stay_bounded_over_5000_files_cas_591f() {
     }
 }
 
-/// cas-5f96: an older park must not revert a subsequently published ledger.
-/// A sealed park refuses that revision; a newer park still replaces old bytes.
 #[tokio::test(flavor = "multi_thread")]
 async fn newer_published_ledger_survives_stale_manifest_cas_5f96() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -156,9 +151,6 @@ async fn newer_published_ledger_survives_stale_manifest_cas_5f96() {
     }).await.unwrap();
 }
 
-/// cas-5601: a LEDGER.md published on a peer machine and missing here is
-/// restored by the real pre-merge preparation before its context digest,
-/// so the first attempt reaches dispatch, and a retry fetches nothing.
 #[tokio::test(flavor = "multi_thread")]
 async fn peer_evidence_lands_in_the_verifier_evidence_dir_cas_5601() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -194,13 +186,6 @@ async fn peer_evidence_lands_in_the_verifier_evidence_dir_cas_5601() {
     assert_eq!(Ok(first), second, "the retry holds on the same dispatch");
     assert_eq!(std::fs::read(evidence.join("LEDGER.md")).unwrap(), bytes);
 }
-/// cas-dae1: ordinary parked deliveries carry their cited worktree logs,
-/// without requiring a routed-build marker or a manual publish round trip.
-/// cas-7c35: replays the evidence-family close reasons on a checkout
-/// without `target` (GH #2371's pnpm repo). Only a concrete cited file is
-/// required; prose, directories and illustrative paths never are. A
-/// fetched `art-<id>-` copy is never republished, and every successful
-/// retry replaces its evidence-sync note (GH #2322).
 #[tokio::test(flavor = "multi_thread")]
 async fn park_requires_only_cited_evidence_files_cas_7c35() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -271,9 +256,6 @@ async fn ordinary_park_publishes_cited_worktree_evidence_cas_dae1() {
         std::fs::write(owner.repo.join("target").join(leaf), bytes).unwrap();
     }
     std::fs::create_dir_all(owner.evidence_dir()).unwrap();
-    // cas-df37: prose punctuation around a cited path is not part of it,
-    // but a quoted path is verbatim and an existing exact path wins.
-    // cas-dfc3: a `path:LINE[:COL]` citation reads the file it points into.
     owner.task.deliverables.parked_close_reason = Some(format!(
         "VERIFIED (target/runner.log). Log: {}. Also `target/proof.log!` and (target/proof.log!). \
          Pass at target/runner.log:1 and (target/runner.log:1:5).", log.display()));
@@ -304,11 +286,6 @@ async fn ordinary_park_publishes_cited_worktree_evidence_cas_dae1() {
     }).await.unwrap();
 }
 
-/// cas-8018 (GH #2268): a routed park parks when an uncited top-level
-/// file's upload fails; the ledger and the files it cites are published,
-/// the failed file is listed as unpublished, and its upload is retried
-/// once. cas-fd1c (GH #2155, #2203): a nested source snapshot copied into
-/// the evidence directory is listed and never uploaded.
 #[tokio::test(flavor = "multi_thread")]
 async fn routed_park_publishes_cited_evidence_when_an_uncited_copy_fails_gh2268() {
     use wiremock::matchers::body_partial_json;
@@ -362,10 +339,6 @@ async fn routed_park_publishes_cited_evidence_when_an_uncited_copy_fails_gh2268(
             std::fs::create_dir_all(file.parent().unwrap()).unwrap();
             std::fs::write(file, bytes).unwrap();
         }
-        // GH #2203: a close that cites artifact ids and named evidence in
-        // prose, beside a `--cas-root` command, reads no checkout file. The
-        // citation scan admits only target/, the evidence directory and
-        // artifacts paths, and skips directories.
         for name in ["Cargo.toml", "README.md", "Dockerfile", "schema.sql", ".prettierrc"] {
             std::fs::write(parking.repo.join(name), "checkout file\n").unwrap();
         }
@@ -404,10 +377,6 @@ async fn routed_park_publishes_cited_evidence_when_an_uncited_copy_fails_gh2268(
     }
 }
 
-/// cas-1797 (GH #2267): a routed delivery whose evidence a peer already
-/// holds as committed, synced proof re-parks during a Cloud upload outage
-/// by citing that exact proof. A required file with no such proof still
-/// refuses the park.
 #[tokio::test(flavor = "multi_thread")]
 async fn routed_park_reuses_synced_peer_proof_during_an_upload_outage_gh2267() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -466,16 +435,6 @@ async fn routed_park_reuses_synced_peer_proof_during_an_upload_outage_gh2267() {
     assert_eq!(begins, 2);
 }
 
-/// GH #2079: a delivery parked on one machine leaves nested captures
-/// (`proof/`) and top-level logs in its task evidence directory. The merge
-/// owner, holding only the synced task notes, restores each at the path the
-/// ledger cites; an artifact it cannot fetch never blocks the dispatch.
-/// cas-fd1c (GH #2212): a ledger citing nested captures the way the ledger
-/// gate accepts (one path per cell: relative, absolute inside the
-/// directory, or another machine's artifacts path) publishes and restores
-/// them; an uncited terminal-qa receipt still travels and uncited raw
-/// captures stay unpublished. Bundle-receipt reuse on a no-code close is
-/// covered through the real close handler in `no_code_close_tests`.
 #[tokio::test(flavor = "multi_thread")]
 async fn ordinary_park_evidence_reaches_the_merge_owner_at_cited_paths_gh2079() {
     use wiremock::matchers::body_partial_json;

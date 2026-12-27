@@ -42,7 +42,6 @@ fn make_team(id: &str, slug: &str, name: &str) -> TeamInfo {
     }
 }
 
-// ── Happy-path: set by slug ──────────────────────────────────────────────────
 
 /// AC: `cas cloud team default <slug>` resolves slug against cached teams[]
 /// and writes `default_team_id` (the UUID) to user-level cloud.json.
@@ -68,12 +67,10 @@ fn team_default_by_slug_writes_team_id() {
         "default_team_id must be the UUID of the matched team, not the slug"
     );
 
-    // Verify it persisted to disk.
     let loaded = CloudConfig::load_from_cas_dir(&dir).unwrap();
     assert_eq!(loaded.default_team_id, Some("tid-alpha".to_string()));
 }
 
-// ── Happy-path: set by UUID ──────────────────────────────────────────────────
 
 /// AC: `cas cloud team default <uuid>` resolves against teams[].id and writes
 /// `default_team_id` to user-level cloud.json.
@@ -96,7 +93,6 @@ fn team_default_by_uuid_writes_team_id() {
     assert_eq!(loaded.default_team_id, Some("tid-gamma".to_string()));
 }
 
-// ── Happy-path: --personal clears default ───────────────────────────────────
 
 /// AC: `cas cloud team default --personal` clears `default_team_id` to None.
 #[test]
@@ -146,7 +142,6 @@ fn team_default_personal_is_noop_when_not_set() {
     assert!(loaded.default_team_id.is_none());
 }
 
-// ── Error path: slug/uuid not found in teams[] ───────────────────────────────
 
 /// AC: clear error when the slug/UUID is not in the cached teams[].
 #[test]
@@ -192,7 +187,6 @@ fn team_default_errors_with_login_hint_when_teams_empty() {
     );
 }
 
-// ── Persistence invariants ───────────────────────────────────────────────────
 
 /// Existing `team_id` (per-project field) in the same cloud.json must not
 /// be disturbed when `default_team_id` is written — the two fields are

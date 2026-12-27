@@ -16,7 +16,6 @@ pub trait CodeStore: Send + Sync {
     /// Initialize the store (create tables, indexes, etc.)
     fn init(&self) -> Result<()>;
 
-    // ========== File Operations ==========
 
     /// Generate a new unique file ID (random)
     fn generate_file_id(&self) -> Result<String>;
@@ -40,7 +39,6 @@ pub trait CodeStore: Send + Sync {
     /// Delete a file and all its symbols
     fn delete_file(&self, id: &str) -> Result<()>;
 
-    // ========== Symbol Operations ==========
 
     /// Generate a new unique symbol ID (random)
     fn generate_symbol_id(&self) -> Result<String>;
@@ -91,7 +89,6 @@ pub trait CodeStore: Send + Sync {
     /// Delete all symbols in a file
     fn delete_symbols_in_file(&self, file_id: &str) -> Result<()>;
 
-    // ========== Relationship Operations ==========
 
     /// Generate a new unique relationship ID
     fn generate_relationship_id(&self) -> Result<String>;
@@ -114,7 +111,6 @@ pub trait CodeStore: Send + Sync {
     /// Delete all relationships involving a symbol
     fn delete_relationships_for_symbol(&self, symbol_id: &str) -> Result<()>;
 
-    // ========== Memory Link Operations ==========
 
     /// Link a code symbol to a CAS memory entry
     fn link_to_memory(&self, link: &CodeMemoryLink) -> Result<()>;
@@ -139,7 +135,6 @@ pub trait CodeStore: Send + Sync {
     /// Delete all links for a code symbol
     fn delete_memory_links_for_code(&self, code_id: &str) -> Result<()>;
 
-    // ========== Bulk Operations ==========
 
     /// Add multiple symbols in a batch (more efficient than individual adds)
     fn add_symbols_batch(&self, symbols: &[CodeSymbol]) -> Result<()>;
@@ -152,7 +147,6 @@ pub trait CodeStore: Send + Sync {
     /// Returns symbols in arbitrary order. Missing IDs are silently ignored.
     fn get_symbols_batch(&self, ids: &[&str]) -> Result<Vec<CodeSymbol>>;
 
-    // ========== Stats ==========
 
     /// Get total number of indexed files
     fn count_files(&self) -> Result<usize>;

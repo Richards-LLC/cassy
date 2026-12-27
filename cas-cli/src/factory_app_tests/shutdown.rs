@@ -703,8 +703,6 @@ async fn recycle_recovers_dead_worker_with_unpushed_commits_cas_35f6() {
     }
 }
 
-/// GH #2185: a live, idle worker whose clean worktree holds only local commits is
-/// recycled, and the replacement runs on the same branch and HEAD.
 #[tokio::test(flavor = "current_thread")]
 async fn recycle_keeps_a_live_workers_local_commits_gh_2185() {
     if !run_hermetic_recycle_child("factory_app_tests::shutdown::recycle_keeps_a_live_workers_local_commits_gh_2185") {
@@ -712,9 +710,6 @@ async fn recycle_keeps_a_live_workers_local_commits_gh_2185() {
     }
 }
 
-/// cas-b492: `factory action=restart_supervisor` replaces only the supervisor
-/// pane, through the real request file, exit event and PTYs. The worker keeps its
-/// process, row and lease across either requested restart or native exit (cas-382b).
 #[tokio::test(flavor = "current_thread")]
 async fn supervisor_exit_and_restart_keep_live_worker_ownership_cas_382b() {
     const TEST: &str = "factory_app_tests::shutdown::supervisor_exit_and_restart_keep_live_worker_ownership_cas_382b";

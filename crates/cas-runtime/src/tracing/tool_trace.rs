@@ -198,7 +198,6 @@ impl ToolTrace {
         let cmd_lower = cmd.to_lowercase();
         let first_word = cmd_lower.split_whitespace().next().unwrap_or("");
 
-        // Build commands
         if first_word == "cargo" && cmd_lower.contains("build") {
             return "build";
         }
@@ -235,7 +234,6 @@ impl ToolTrace {
             return "test";
         }
 
-        // Run commands
         if first_word == "cargo" && cmd_lower.contains("run") {
             return "run";
         }

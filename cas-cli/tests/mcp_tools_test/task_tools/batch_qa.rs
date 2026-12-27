@@ -629,7 +629,6 @@ impl Fx {
         let owner = open_task_store(&root).unwrap().get("cas-bq01").unwrap();
         let body = cas::qa_ledger::scaffold_with_coverage(&owner, &[], &self.staging,
             &["cas-bq01".into(), "cas-bq02".into()]);
-        // cas-6354: mentioning an unreviewed task in prose must not grant coverage.
         std::fs::write(&self.ledger, body + "\nUnreviewed follow-up: cas-bq03\n").unwrap();
         let store = cas_store::SqliteArtifactStore::open(&root).unwrap();
         let context = cas::artifacts::PublishContext {

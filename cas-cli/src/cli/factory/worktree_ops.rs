@@ -148,11 +148,6 @@ pub(super) fn execute_cleanup(args: &FactoryArgs) -> Result<()> {
         fmt.write_raw(&tag)?;
     }
 
-    // cas-df97: live external symlinks (e.g. a dotfile stow/install step
-    // mistakenly run inside a worktree) resolve into a worktree we would
-    // otherwise remove — surface it loudly instead of silently orphaning
-    // every one of those links. Independent of --force: force means
-    // "bypass git dirty-tree protection", not "destroy my $HOME symlinks".
     if !report.external_symlinks_blocked.is_empty() {
         fmt.newline()?;
         StatusLine::warning(format!(
@@ -174,7 +169,6 @@ pub(super) fn execute_cleanup(args: &FactoryArgs) -> Result<()> {
         fmt.newline()?;
     }
 
-    // cas-2879: never delete a branch's only copy of its commits silently.
     for (name, work) in &report.rescued {
         StatusLine::warning(format!("{name}: {}", work.describe())).render(&mut fmt)?;
     }
@@ -243,9 +237,6 @@ pub(super) fn execute_check_staleness(branch: Option<&str>, fetch: bool) -> Resu
         }
     }
 
-    // cas-f8bc (GH #106): count only commits whose content this worktree
-    // lacks. A plain `HEAD..<epic>` counts the merge of this worker's OWN
-    // lane, so a worker was told it was stale by its own landed work.
     let Some(behind_count) = crate::mcp::tools::count_unheld_behind(&cwd, &sync_ref) else {
         return Ok(());
     };

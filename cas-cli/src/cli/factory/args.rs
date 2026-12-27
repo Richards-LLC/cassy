@@ -67,10 +67,6 @@ pub struct FactoryArgs {
     #[arg(long, global = true)]
     pub record: bool,
 
-    // cas-ef1d: an `Option`, not a `"claude"` default (mirroring `worker_cli`
-    // below), so an explicit `--supervisor-cli claude` can be told apart from
-    // no flag at all when `[llm.supervisor]` or `[factory.supervisor]` sets
-    // another harness.
     /// Supervisor CLI to use (claude, codex, grok, opencode or agy). Default: [llm.supervisor]
     /// harness, else claude.
     #[arg(long, value_name = "CLI")]

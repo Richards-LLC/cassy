@@ -207,8 +207,6 @@ fn claude_snapshot_is_bounded_shared_and_reset_after_start_compaction_clear() {
             .unwrap()
             .contains(&format!("msg {red}"))
     );
-    // cas-244b8b12: open work that can start is named in one line, three ids
-    // at most. Until now nothing could start, so there was no such line.
     assert!(!resolved.contains("can start now"));
     for n in 0..4 {
         tasks
@@ -592,8 +590,6 @@ fn asks_survive_surfacing_until_reply_or_task_action_and_operator_blockers_stay_
             .contains(&format!("msg {id},"))
     );
 
-    // cas-b0e7a: the state line lists live facts only. An explicit ack
-    // without a reply settles an ask; an ask on a live task stays.
     let state = || render(&root, "snapshot-factory", "snapshot-supervisor").unwrap().text;
     let ask_line = |text: &str| {
         text.lines()
@@ -700,10 +696,6 @@ fn asks_survive_surfacing_until_reply_or_task_action_and_operator_blockers_stay_
     assert!(!merge_line(&state()).contains(&repaired.id));
 }
 
-/// cas-582dd: the daemon types only a wake line for a peer supervisor's
-/// reply (untyped, daemon-admitted). The turn-start hook must still put
-/// the reply's body in front of the supervisor; it used to treat the wake
-/// line as the whole message, receipt the row, and drop the body.
 #[test]
 fn peer_answer_woken_by_its_wake_line_surfaces_its_body() {
     let temp = tempfile::tempdir().unwrap();
@@ -785,7 +777,6 @@ fn an_automatic_merge_hold_stays_in_state_and_the_inbox_while_a_refusal_wakes() 
     let polled = queue.poll_unseen_for_recipient("snapshot-supervisor", Some("snapshot-factory"), 10).unwrap();
     assert!(polled.iter().any(|row| row.prompt.contains("continues automatically")), "{polled:?}");
     let bar = || render(&root, "snapshot-factory", "snapshot-supervisor").unwrap().text;
-    // cas-9b06: a supervisor's hold covers the anchor it was recorded at, not a re-park.
     let tasks = crate::store::open_task_store_local(&root).unwrap();
     let mut park = |anchor: String| {
         task.deliverables.factory_branch_anchor = Some(anchor);
@@ -1081,8 +1072,6 @@ fn re_parked_and_approved_delivery_drops_stale_changes_requested_and_ci_red_run(
     assert!(ci.contains(&format!("msg {red_new}")), "{ci}");
     assert!(!ci.contains(&format!("msg {red_old}")), "{ci}");
 
-    // cas-6ef5: a fresh named repair artifact + live supervisor decision clears
-    // changes requested; revoking the artifact restores it.
     let art_store = cas_store::SqliteArtifactStore::open(&root).unwrap();
     let repair_art = art_store
         .record_local(&cas_store::NewArtifact {
@@ -1146,7 +1135,6 @@ fn re_parked_and_approved_delivery_drops_stale_changes_requested_and_ci_red_run(
         field_line("merge:")
     );
 
-    // cas-0eb1e843: the third failed round stops the task until the operator allows one more.
     let review_again = || {
         cas_store::create_verification_dispatch_bound(
             &root,

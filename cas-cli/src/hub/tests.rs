@@ -423,7 +423,6 @@ async fn h5_machine_identity_advertises_transport_and_untrusted_cloud_suggestion
         "https://target.tail.ts.net/"
     );
     assert_eq!(body["cloud_devices"][0]["id"], "device-hint");
-    // cas-d786: the hub's own version beside the binary installed on its machine.
     assert_eq!(body["version"], cas_types::CAS_VERSION);
     assert_eq!(body["installed_version"], "9.99.2");
     assert!(body["default_supervisor_cli"].as_str().is_some());
@@ -612,8 +611,6 @@ async fn end_session_writes_audit_row() {
         assert_eq!(row["device_id"], fixture.device_id.as_str());
     }
 
-    // cas-1ce3: names accepted by the CLI's real session registry must also
-    // pass the hub's launch/attach validation and reach End session cleanup.
     let manager = factory_test_host().session_manager();
     for name in ["q", "q2", "build_dev.v1"] {
         let metadata = factory_test_host().create_metadata(
@@ -706,7 +703,6 @@ async fn exit_requires_the_selected_supervisor_to_stop() {
     assert!(stopped);
 }
 
-// --- cas-9b08: worker lifecycle operations and factory:operate (brief S2) ---
 
 /// Commander uploads use the real authenticated route, host sniffing and durable project storage.
 #[tokio::test]
@@ -784,8 +780,6 @@ async fn composer_upload_is_authenticated_bounded_and_idempotent() {
     let image: serde_json::Value = serde_json::from_slice(&to_bytes(image.into_body(), 65536).await.unwrap()).unwrap();
     assert_eq!(image["mime"], "image/png");
     assert_eq!(std::fs::read(image["path"].as_str().unwrap()).unwrap(), png);
-    // cas-195a: the real upload must be previewable without publishing to Cloud,
-    // including by another read-only paired device, but only in its own session.
     let image_id = image["artifact_id"].as_str().unwrap();
     let ticket_for = |session: &str, artifact: &str| {
         let uri = format!("/v1/sessions/{session}/artifacts/{artifact}/ticket");
@@ -817,7 +811,6 @@ async fn composer_upload_is_authenticated_bounded_and_idempotent() {
             assert_eq!(bytes.as_ref(), if range.is_some() { &png[1..=4] } else { &png });
         }
     }
-    // cas-a4c4: the sender's own notes.txt opens too, as sandboxed plain text, never a document.
     let text_id = first.as_ref().unwrap()["artifact_id"].as_str().unwrap().to_owned();
     let response = app.clone().oneshot(ticket_for("factory-a", &text_id)).await.unwrap();
     assert_eq!(response.status(), StatusCode::OK, "a session's own text upload must mint a ticket");

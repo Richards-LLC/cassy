@@ -107,10 +107,6 @@ pub fn evaluate_liveness(
         return LivenessOutcome::NoPidRecorded;
     };
     let expected_starttime = agent.pid_starttime.or_else(|| {
-        // cas-b157 fallback: legacy agents registered pre-migration
-        // still have their fingerprint in metadata. Drop this branch
-        // after one release when the fleet has churned through the
-        // shadow-write window.
         agent
             .metadata
             .get(PID_STARTTIME_KEY)

@@ -115,7 +115,7 @@ async fn retained_worker_work_is_visible_after_session_shutdown_cas_7772d() {
     epic.task_type = TaskType::Epic;
     epic.deliverables.work_target = Some(target.clone());
     tasks.add(&epic).unwrap();
-    // cas-55a5: on macOS a worker records its checkout under /var while Git
+    // On macOS a worker records its checkout under /var while Git
     // lists /private/var. A symlinked spelling replays that on any host.
     let alias = root.join("worktrees-alias");
     std::fs::create_dir_all(root.join("worktrees")).unwrap();
@@ -428,9 +428,6 @@ async fn recover_dead_worker_branch_uses_successor_authority_cas_790e() {
             "{mode}"
         );
     }
-    // GH #2131: a power loss leaves committed work and a valid lease in
-    // the prior session. A successor must recover directly, without task
-    // release erasing the assignee that authenticates the source branch.
     let mut predecessor = Command::new("/bin/sleep").arg("600").spawn().unwrap();
     dead.pid = Some(predecessor.id());
     dead.machine_id = Some(Agent::get_or_generate_machine_id());
@@ -501,7 +498,6 @@ async fn recover_dead_worker_branch_uses_successor_authority_cas_790e() {
     let history = agents.get_lease_history(&task.id, None).unwrap();
     assert!(history.iter().any(|entry| entry.agent_id == dead.id
         && entry.epoch == predecessor_lease.epoch && entry.event_type == "released"));
-    // cas-f739: the lease history is the durable record of who recovered what.
     assert_eq!(
         cas_store::branch_recovery(&service.inner.cas_root, &task.id).unwrap(),
         Some(cas_store::BranchRecovery { agent_id: "recovery-caller".into(), head: tip.clone(), legacy: false })
@@ -599,8 +595,6 @@ async fn tool_defaults_bound_output_and_full_flags_recover_detail_cas_06b1() {
         } else {
             service.factory(Parameters(serde_json::from_value(args.clone()).unwrap())).await.unwrap()
         });
-        // cas-cce1: worker_status prints every live worker whole; only the
-        // text around that roster is bounded.
         let bounded = if action == "worker_status" {
             let start = brief.find("Workers (20):").unwrap_or_else(|| panic!("live roster cut: {brief}"));
             for index in 0..20 { assert!(brief.contains(&format!("worker-{index}-")), "{brief}"); }

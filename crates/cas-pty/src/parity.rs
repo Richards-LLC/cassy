@@ -65,7 +65,6 @@ const PRE_TOOL: &str = "crates/cas-hooks/src/handlers/handlers_events/pre_tool.r
 const SETTINGS_TEST: &str = "test_configure_creates_settings";
 const AGY_ADAPTER: &str = "cas-cli/src/cli/hook/agy_adapter.rs";
 const AGY_CONFIG: &str = "crates/cas-pty/src/agy_config.rs";
-// Native Codex 0.174 firing receipt: art-99f74fe0 (cas-a641), both handlers exit 0.
 const CODEX_CONTEXT_HOOK_TEST: &str =
     "codex_hooks_drain_ten_then_two_pending_messages_and_mid_turn_mail";
 
@@ -158,7 +157,6 @@ pub const FEATURES: &[Feature] = &[
                 Codex,
                 by_test("cas-cli/src/cli/hook/config_gen.rs", CODEX_CONTEXT_HOOK_TEST),
             ),
-            // Live Grok firing receipt: art-3864251e (cas-d2f3), UserPromptSubmit exit 0.
             (Grok, by_test(HOOK_TESTS, SETTINGS_TEST)),
             // PreInvocation, installed as `cas hook UserPromptSubmit`, delivers queued mail
             // at the start of a turn (receipt check `turn_start_message_delivery`); agy's
@@ -184,7 +182,6 @@ pub const FEATURES: &[Feature] = &[
                     "test_configure_codex_merges_hooks_and_is_idempotent",
                 ),
             ),
-            // Live Grok firing receipt: art-3864251e (cas-d2f3), Stop exit 0.
             (Grok, by_test(HOOK_TESTS, SETTINGS_TEST)),
             // Fires live: receipt check `hooks_fire_live`.
             (
@@ -244,7 +241,6 @@ pub const FEATURES: &[Feature] = &[
         id: "delivery_loop",
         what: "commit, push and park run from a worker",
         cells: &[
-            // Live Claude park+verifier: art-3864251e (cas-d2f3); cas-6582 / cas-bdd1.
             (Claude, by_receipt("delivery_loop_park_and_verifier")),
             (Codex, Cell::Gap("cas-956b")),
             (Grok, by_receipt("worker_task_edit_commit_lifecycle")),

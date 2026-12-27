@@ -554,12 +554,6 @@ async fn non_blocking_dependency_types_do_not_rearm_or_reject_start() {
     }
 }
 
-// ---------------------------------------------------------------------------
-// cas-d45f (GH #98): `task action=update blocked_by=...` used to be silently
-// dropped — no dependency, no error, and "No changes specified" when it was
-// the only field. Ordering is correctness-critical, so a supplied blocked_by
-// must now either create the Blocks edge or fail loudly.
-// ---------------------------------------------------------------------------
 
 fn task_req(value: serde_json::Value) -> cas_mcp::TaskRequest {
     serde_json::from_value(value).expect("TaskRequest should deserialize from test JSON")

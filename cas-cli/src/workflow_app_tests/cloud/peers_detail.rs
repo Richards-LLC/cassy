@@ -302,9 +302,6 @@ fn cas_cd42_two_machine_inventory_preserves_private_stale_and_claim_authority() 
     assert!(!text.contains("Slack") && !text.contains("cas-secret"));
 }
 
-/// cas-47a2: reset retires a dead worker's branch binding; once the new
-/// worker starts, the peer view names the new worker's branch, not the dead
-/// one as a parked delivery, and the old branch survives only as history.
 #[tokio::test]
 async fn cas_47a2_reset_then_new_worker_start_shows_the_new_branch() {
     let dir = tempfile::tempdir().unwrap();
@@ -356,7 +353,6 @@ async fn cas_47a2_reset_then_new_worker_start_shows_the_new_branch() {
         work.waiting_merges
     );
 
-    // cas-b28c: the stranded-branch gate still measures the retired lane.
     let repo = tempfile::tempdir().unwrap();
     let git = |args: &[&str]| {
         let out = crate::bounded_process::Command::new("git")
@@ -378,8 +374,6 @@ async fn cas_47a2_reset_then_new_worker_start_shows_the_new_branch() {
     assert_eq!(branch.as_deref(), Some("factory/dead-worker-cas-reset"));
     assert_eq!(count, 1);
 
-    // cas-2b10: an old-style shared lane retired by reset is still measured,
-    // and commits claiming another task strand nothing here (cas-dbbf).
     let mut shared = crate::types::Task::new("cas-shared".into(), "Shared-lane work".into());
     shared.status = crate::types::TaskStatus::InProgress;
     shared.assignee = Some("dead-worker".into());

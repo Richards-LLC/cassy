@@ -273,8 +273,6 @@ fn accepted_proposal_tasks_with_foreign_origin_are_never_purge_candidates() {
     seed_project_scoped_db(&conn);
     conn.execute("ALTER TABLE tasks ADD COLUMN notes TEXT", [])
         .unwrap();
-    // cas-11ba: a provenance block in free-text notes (a close, cancel or
-    // request_changes reason can carry one) proves nothing.
     conn.execute(
         "UPDATE tasks SET notes = ?1 WHERE id = 'foreign-1'",
         ["--- BEGIN SERVER-ATTESTED PROPOSAL PROVENANCE ---\n  target_project_canonical_id: cas-src\n--- END SERVER-ATTESTED PROPOSAL PROVENANCE ---"],
@@ -671,7 +669,6 @@ fn now() -> chrono::DateTime<chrono::Utc> {
         .with_timezone(&chrono::Utc)
 }
 
-// ── AC1: the dry run has a concrete delete set to print ────────────────────
 
 #[test]
 fn delete_set_lists_ids_and_titles_for_every_kind() {
@@ -728,7 +725,6 @@ fn delete_set_tolerates_a_database_missing_a_table() {
     assert_eq!(set.dependencies, 0);
 }
 
-// ── AC2: the guard refuses destructive runs and names the reason ───────────
 
 #[test]
 fn fresh_pull_with_empty_queue_is_safe() {
@@ -1309,7 +1305,6 @@ fn a_readable_but_empty_sync_queue_is_still_a_pass() {
     );
 }
 
-// ── AC3: the backup is crash-safe, not an fs::copy of a live WAL DB ────────
 
 /// The regression that matters: with WAL enabled and un-checkpointed
 /// commits, `fs::copy` of `cas.db` loses committed rows. `VACUUM INTO`

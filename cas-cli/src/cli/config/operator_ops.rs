@@ -125,8 +125,6 @@ pub(crate) fn execute_set_write_roots(value: &str, cli: &Cli, cas_root: &Path) -
         );
         return Ok(());
     }
-    // cas-f0ea0: from a directory whose store is ~/.cas (such as $HOME), the
-    // roots are the user-level list every project uses.
     let (file, scope) = if crate::config::operator_policy::is_user_store(cas_root) {
         ("~/.cas/config.toml", "Agents in every project")
     } else {
@@ -202,8 +200,6 @@ pub(crate) fn set_project_write_roots(
     let mut roots = parse_project_write_roots(value, cas_root)?;
     let clearing = roots.is_empty();
 
-    // Migrate legacy cas-3147 roots out of the operator policy file; an empty value
-    // clears them too. Grants stay in the file.
     let mut legacy = load_operator_policy(cas_root)?;
     let mut migrated = Vec::new();
     let mut dropped = Vec::new();
@@ -271,8 +267,6 @@ pub(crate) fn write_roots_report(cas_root: &Path) -> anyhow::Result<serde_json::
     let legacy: Vec<String> = load_operator_policy(cas_root)
         .map(|policy| policy.roots.iter().map(|root| root.path.display().to_string()).collect())
         .unwrap_or_default();
-    // cas-f0ea0: the user-level roots and the Downloads folder apply too, and
-    // (cas-2d9a) this project's Claude memory folder.
     let every_project: Vec<String> = crate::config::operator_policy::effective_write_roots(
         &[],
         &crate::config::operator_policy::user_write_roots(),
@@ -282,7 +276,6 @@ pub(crate) fn write_roots_report(cas_root: &Path) -> anyhow::Result<serde_json::
     .map(|root| root.display().to_string())
     .filter(|root| !roots.contains(root))
     .collect();
-    // Roots enforcement drops for this project, with the reason (cas-5245).
     let ignored: Vec<serde_json::Value> = crate::config::operator_policy::ignored_write_roots(
         &roots,
         &crate::config::operator_policy::user_write_roots(),
@@ -532,9 +525,6 @@ mod tests {
         }
     }
 
-    /// cas-0d4f0: `cas config set` refuses a security-relevant key from an
-    /// agent and leaves config.toml unchanged; ordinary keys stay settable,
-    /// and the operator at a terminal can still set the key.
     #[test]
     fn cas_0d4f0_config_set_refuses_operator_keys_from_agents() {
         let dir = tempfile::tempdir().unwrap();
@@ -711,8 +701,6 @@ mod tests {
         assert!(Config::load(root).unwrap().factory().commander_mirror_enabled);
     }
 
-    /// cas-0d4f0: reset, import and the line editor save through the same
-    /// guard, so a whole-config replacement cannot relax a guard either.
     #[test]
     fn cas_0d4f0_whole_config_saves_refuse_operator_key_changes() {
         let before = Config::default();
@@ -748,10 +736,6 @@ mod tests {
         env
     }
 
-    /// GH #1182 acceptance 3: the operator's `! cas config set
-    /// factory.write_roots` from a pane with agent env and no TTY succeeds,
-    /// writes config.toml with canonical paths, `get`/`list` show it, and an
-    /// empty value clears it.
     #[test]
     fn gh_1182_operator_pane_sets_and_clears_write_roots_in_config_toml() {
         let env = operator_in_agent_pane();
@@ -865,7 +849,6 @@ large_artifact_dir = \"before\"\n",
                 // Validated: only loopback and tailnet hubs are accepted.
                 "factory.gateway.endpoint" => "http://127.0.0.1:8317".to_owned(),
                 "factory.gateway.dashboard" => "http://127.0.0.1:18317".to_owned(),
-                // Validated as a JSON list of Slack channel IDs (cas-4e0c).
                 "slack.channels" => r#"["C0123456789"]"#.to_owned(),
                 // The registry intentionally permits only `low` for the
                 // shared worker, so assert its serialized path instead of
@@ -963,14 +946,6 @@ large_artifact_dir = \"before\"\n",
         assert!(report["every_project_roots"].as_array().unwrap().iter().any(|root| root == &parent.display().to_string()), "{report}");
     }
 
-    /// GH #2186 (cas-91f7): the supported scratch QA path for the
-    /// operator-only setter. A worker cannot run the write-roots setter
-    /// itself: H-11 refuses the tool call and H-41 refuses a worker cgroup,
-    /// and no test hook switches either off. This replays the command against
-    /// an isolated HOME and scratch project. The real CLI parses it, then the
-    /// setter below the cgroup read writes the scratch config.toml under the
-    /// operator pane's cgroup. The same command text stays refused from an
-    /// agent and from a worker cgroup.
     #[test]
     fn scratch_write_roots_setter_qa_keeps_operator_only_policy_gh_2186() {
         use crate::cli::config::ConfigCommands;
@@ -1019,8 +994,6 @@ large_artifact_dir = \"before\"\n",
         );
     }
 
-    /// GH #1182: setting roots refuses inside a factory worker (or server)
-    /// cgroup, and refuses unsafe roots without touching config.toml.
     #[test]
     fn gh_1182_set_refuses_worker_cgroups_and_unsafe_roots() {
         let env = operator_in_agent_pane();
@@ -1060,9 +1033,6 @@ large_artifact_dir = \"before\"\n",
         assert_eq!(std::fs::read_to_string(cas_root.join("config.toml")).ok(), before);
     }
 
-    /// GH #1182 acceptance 6: setting roots moves legacy cas-3147 roots out of the
-    /// operator policy file into config.toml and keeps per-task grants there;
-    /// a file left with only roots is removed.
     #[test]
     fn gh_1182_set_migrates_legacy_roots_and_keeps_grants() {
         let env = operator_in_agent_pane();
@@ -1121,7 +1091,6 @@ large_artifact_dir = \"before\"\n",
         assert!(!operator_policy_path(&cas_root).exists());
     }
 
-    /// GH #1182: `cas config import` never changes write roots.
     #[test]
     fn gh_1182_config_import_keeps_current_write_roots() {
         let env = operator_in_agent_pane();

@@ -165,17 +165,6 @@ impl Reminder {
     }
 }
 
-/// Wire prefix that marks a prompt-queue row as a fired-reminder delivery.
-///
-/// The prompt queue has no message-type column, so this prefix IS the
-/// discriminator between "the daemon delivered a reminder" and "somebody sent
-/// this worker a message" — and those two mean opposite things about a silent
-/// worker (cas-f08d / GH #147). It lives here, beside the pair of functions
-/// that write and read it, so the producer and every consumer share one
-/// definition: changing the wording breaks compilation, not behaviour.
-///
-/// The durable fix is a message-type column on `prompt_queue`; that is a schema
-/// migration and is deliberately out of scope for cas-f08d.
 const REMINDER_DELIVERY_PREFIX: &str = "Reminder #";
 
 /// Render a fired reminder as the prompt injected into the target's session.
@@ -278,7 +267,6 @@ const MIGRATION_TARGET_ID: &str = "ALTER TABLE reminders ADD COLUMN target_id TE
 /// Migration to add fired_event column (stores triggering event JSON)
 const MIGRATION_FIRED_EVENT: &str = "ALTER TABLE reminders ADD COLUMN fired_event TEXT";
 
-/// Migration: factory session scope for event-based multi-session isolation (cas-fcd4)
 const MIGRATION_SESSION_ID: &str = "ALTER TABLE reminders ADD COLUMN session_id TEXT";
 /// Migration: creator-session lifecycle and explicit cross-session opt-in.
 const MIGRATION_ORIGIN_SESSION_ID: &str = "ALTER TABLE reminders ADD COLUMN origin_session_id TEXT";
@@ -286,11 +274,7 @@ const MIGRATION_CROSS_SESSION: &str =
     "ALTER TABLE reminders ADD COLUMN cross_session INTEGER NOT NULL DEFAULT 0";
 /// Migration: task context lets task-close quarantine stale reminders.
 const MIGRATION_TASK_ID: &str = "ALTER TABLE reminders ADD COLUMN task_id TEXT";
-/// Migration: when a worker hold suspended the reminder (cas-73b89).
 const MIGRATION_SUSPENDED_AT: &str = "ALTER TABLE reminders ADD COLUMN suspended_at TEXT";
-/// Migrations: the live supervisor registration that set the reminder in its
-/// registered factory `session_id`, by machine, registration epoch and name
-/// (cas-157e). NULL leaves the row unscoped.
 const MIGRATION_SUPERVISOR_SCOPE: [(&str, &str); 3] = [
     ("supervisor_scope_machine", "ALTER TABLE reminders ADD COLUMN supervisor_scope_machine TEXT"),
     ("supervisor_scope_epoch", "ALTER TABLE reminders ADD COLUMN supervisor_scope_epoch TEXT"),
@@ -563,7 +547,6 @@ impl SqliteReminderStore {
         let fired_event_str: Option<String> = row.get(13)?;
         let fired_event = fired_event_str.and_then(|s| serde_json::from_str(&s).ok());
 
-        // Column 14 is session_id (may be NULL for pre-cas-fcd4 rows)
         let session_id: Option<String> = row.get(14)?;
         let session_id = session_id.and_then(|s| {
             let t = s.trim();
@@ -675,18 +658,11 @@ impl SqliteReminderStore {
 }
 
 fn expire_stale_with_conn(conn: &Connection) -> Result<usize> {
-    // Expire pending reminders whose TTL has run out. A zero TTL is the
-    // durable, non-expiring form used by external-condition wakes.
+    // A timed reminder's TTL starts at its due time. An event reminder's
+    // starts at creation. Zero TTL means no expiration.
     //
-    // For a time reminder the TTL counts from its due time (trigger_at): it is
-    // the grace window an overdue reminder may wait for delivery. Counting from
-    // creation expired every reminder whose delay exceeded its TTL before it
-    // could fire. A 24,900s delay under the default 3,600s TTL never fired
-    // and left a time-critical task stalled for 11h (cas-57c1, GH #984).
-    // Event reminders keep counting from creation.
-    // Use datetime('now') on the RHS so both sides of the comparison use
-    // SQLite's canonical 'YYYY-MM-DD HH:MM:SS' format. Previously the RHS
-    // was RFC 3339, whose 'T' separator made every reminder compare stale.
+    // Use datetime('now') so both sides use SQLite's space-separated
+    // timestamp format. An RFC 3339 'T' would skew text comparisons.
     let rows = conn.execute(
         "UPDATE reminders SET status = 'expired'
          WHERE status = 'pending'
@@ -719,7 +695,6 @@ pub fn expire_stale_bounded(
         Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
     };
 
-    // GH #1165: never wait past the calling thread's own store wait budget.
     let busy_budget = crate::wait_budget::remaining_wait()
         .map_or(busy_budget, |left| busy_budget.min(left));
     if busy_budget.is_zero() && crate::wait_budget::wait_deadline().is_some() {
@@ -806,10 +781,6 @@ impl ReminderStore for SqliteReminderStore {
             .filter(|s| !s.is_empty())
             .map(str::to_string);
 
-        // GH #2218: admission retries a foreign write lock on the pooled
-        // budget (releasing the process mutex between attempts) instead of
-        // failing after one busy window. The INSERT runs once, inside the
-        // opened transaction, so a retry can never duplicate the reminder.
         crate::shared_db::with_immediate_write_txn_pooled(&self.conn, |tx| {
             tx.execute(
                 "INSERT INTO reminders (supervisor_id, message, trigger_type, trigger_at, trigger_event, trigger_filter, ttl_secs, created_at, target_id, session_id, origin_session_id, cross_session, task_id)
@@ -1198,7 +1169,7 @@ mod tests {
                 None,
                 None,
                 3600,
-                None, // session_id cas-fcd4
+                None, // session_id
             )
             .unwrap();
 
@@ -1214,10 +1185,6 @@ mod tests {
         assert_eq!(pending[0].target_id, "supervisor-1");
     }
 
-    /// GH #2218: a task-bound reminder requested while another factory
-    /// connection holds the write lock longer than one busy window is
-    /// admitted exactly once after the lock clears; a lock held through the
-    /// whole retry budget is refused and leaves no row.
     #[test]
     fn task_bound_create_outlasts_one_busy_window_and_refuses_on_exhaustion() {
         let (temp, store) = create_test_store();
@@ -1248,8 +1215,6 @@ mod tests {
         assert_eq!(store.list_for_task("cas-c17f").unwrap().len(), 1, "no row on refusal");
     }
 
-    /// GH #1208: a durable (TTL 0) event reminder can be expired by id; an
-    /// already-ended row is left alone.
     #[test]
     fn expire_by_id_ends_only_the_pending_row() {
         let (_temp, store) = create_test_store();
@@ -1280,10 +1245,6 @@ mod tests {
         assert_eq!(ended[0].status, ReminderStatus::Expired);
     }
 
-    /// cas-f08d (GH #147): the delivery wire format is a contract between the
-    /// daemon that writes it and `worker_status`, which reads it to tell a
-    /// reminder a worker already acted on from mail it never woke for. Writing
-    /// and parsing must agree for every shape the daemon can produce.
     #[test]
     fn reminder_delivery_format_and_parse_round_trip() {
         let timed = format_reminder_delivery(44, "check CI again", None);
@@ -1444,7 +1405,7 @@ mod tests {
                 None,
                 None,
                 3600,
-                None, // session_id cas-fcd4
+                None, // session_id
             )
             .unwrap();
 
@@ -1472,7 +1433,7 @@ mod tests {
                 Some("task_completed"),
                 Some(&filter),
                 3600,
-                None, // session_id cas-fcd4
+                None, // session_id
             )
             .unwrap();
 
@@ -1503,7 +1464,7 @@ mod tests {
                 None,
                 None,
                 3600,
-                None, // session_id cas-fcd4
+                None, // session_id
             )
             .unwrap();
 
@@ -1519,7 +1480,7 @@ mod tests {
                 None,
                 None,
                 3600,
-                None, // session_id cas-fcd4
+                None, // session_id
             )
             .unwrap();
 
@@ -1542,7 +1503,7 @@ mod tests {
                 Some("task_completed"),
                 None,
                 3600,
-                None, // session_id cas-fcd4
+                None, // session_id
             )
             .unwrap();
 
@@ -1556,7 +1517,7 @@ mod tests {
                 Some("worker_idle"),
                 None,
                 3600,
-                None, // session_id cas-fcd4
+                None, // session_id
             )
             .unwrap();
 
@@ -1587,7 +1548,7 @@ mod tests {
                 None,
                 None,
                 3600,
-                None, // session_id cas-fcd4
+                None, // session_id
             )
             .unwrap();
 
@@ -1632,7 +1593,7 @@ mod tests {
                 Some("task_completed"),
                 None,
                 3600,
-                None, // session_id cas-fcd4
+                None, // session_id
             )
             .unwrap();
 
@@ -1737,11 +1698,10 @@ mod tests {
                 None,
                 None,
                 1,    // 1 second TTL
-                None, // session_id cas-fcd4
+                None, // session_id
             )
             .unwrap();
 
-        // Create with long TTL
         store
             .create(
                 "supervisor-1",
@@ -1752,7 +1712,7 @@ mod tests {
                 None,
                 None,
                 99999,
-                None, // session_id cas-fcd4
+                None, // session_id
             )
             .unwrap();
 
@@ -1765,10 +1725,6 @@ mod tests {
         assert_eq!(pending[0].message, "Will not expire");
     }
 
-    /// cas-73b89: a worker hold suspends the worker's reminders instead of
-    /// cancelling them, and release re-arms each one: a time that came, or an
-    /// event that arrived, during the hold is due at once; an event reminder
-    /// still waiting gets the hold's length back on its TTL.
     #[test]
     fn worker_hold_suspends_reminders_and_release_rearms_them() {
         let (_temp, store) = create_test_store();
@@ -1833,8 +1789,6 @@ mod tests {
         assert_eq!(waiting_events, vec![waiting, other]);
     }
 
-    /// cas-57c1 (GH #984): a delay longer than the TTL still fires. The TTL
-    /// is the grace window after the due time, not a lifetime from creation.
     #[test]
     fn time_reminder_with_delay_beyond_its_ttl_stays_pending_until_due() {
         let (_temp, store) = create_test_store();
@@ -2007,10 +1961,6 @@ mod tests {
             expire_stale_bounded(temp.path(), Duration::from_millis(50)).unwrap(),
             ReminderExpiryOutcome::DeferredBusy
         );
-        // GH #92: this bound only discriminates "deferred promptly" from
-        // "inherited the shared 5s SQLITE_BUSY_TIMEOUT". Keep it far below 5s
-        // but wide enough that a scheduler stall on a saturated test host
-        // cannot fail a correct run.
         assert!(
             local_started.elapsed() < Duration::from_millis(2000),
             "in-process connection contention must defer without waiting"
@@ -2026,9 +1976,6 @@ mod tests {
         let elapsed = started.elapsed();
 
         assert_eq!(outcome, ReminderExpiryOutcome::DeferredBusy);
-        // GH #92: same discrimination as above — 50ms budget vs the 5s shared
-        // timeout. 2s tolerates load-induced stalls while still proving the
-        // budget was not inherited.
         assert!(
             elapsed < Duration::from_millis(2000),
             "50ms SQLite budget must not inherit the shared 5s timeout; elapsed={elapsed:?}"
@@ -2040,9 +1987,7 @@ mod tests {
             ReminderExpiryOutcome::Expired(_)
         ));
 
-        // The pooled connection's normal busy handler is back (GH #1165: a
-        // budget-aware handler, so `PRAGMA busy_timeout` reads 0): a write
-        // waits out a short foreign lock instead of failing at once.
+        // SQLite reports a custom busy handler's `PRAGMA busy_timeout` as zero.
         let blocker = Connection::open(temp.path().join("cas.db")).unwrap();
         blocker.execute_batch("BEGIN IMMEDIATE").unwrap();
         let release = std::thread::spawn(move || {
@@ -2072,7 +2017,7 @@ mod tests {
                 Some("task_completed"),
                 None,
                 3600,
-                None, // session_id cas-fcd4
+                None, // session_id
             )
             .unwrap();
 
@@ -2086,7 +2031,7 @@ mod tests {
                 Some("task_completed"),
                 None,
                 3600,
-                None, // session_id cas-fcd4
+                None, // session_id
             )
             .unwrap();
 

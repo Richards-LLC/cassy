@@ -101,7 +101,6 @@ pub(crate) fn build_update_transaction(
 ) -> UpdateTransaction {
     let mut tx = UpdateTransaction::new(project_root, cas_dir).keep_backup(keep_backup);
 
-    // Add pending migrations
     for migration in &status.pending {
         tx.add_migration(MigrationChange {
             id: migration.id,
@@ -111,7 +110,6 @@ pub(crate) fn build_update_transaction(
         });
     }
 
-    // Compute CLAUDE.md changes
     if let Some(change) = compute_claude_md_change(project_root) {
         tx.add_file_change(change);
     }
@@ -119,7 +117,6 @@ pub(crate) fn build_update_transaction(
         tx.add_file_change(change);
     }
 
-    // Compute Cassy skill changes
     if let Some(change) = compute_cas_skill_change(project_root) {
         tx.add_file_change(change);
     }
@@ -261,7 +258,6 @@ pub(crate) fn show_enhanced_dry_run(
     // Use the transaction's dry-run display which shows diffs
     tx.print_dry_run(&mut fmt)?;
 
-    // Show builtin changes
     if !builtin_changes.is_empty() {
         fmt.newline()?;
         fmt.write_bold(&format!(
@@ -300,7 +296,6 @@ pub(crate) fn show_enhanced_dry_run(
             }
             fmt.newline()?;
 
-            // Show diffs
             fmt.subheading("Diffs:")?;
             fmt.newline()?;
             for change in &modified_files {
@@ -353,7 +348,6 @@ pub(crate) fn show_enhanced_dry_run(
             }
             fmt.newline()?;
 
-            // Show diffs
             fmt.subheading("Diffs:")?;
             fmt.newline()?;
             for change in &modified_files {

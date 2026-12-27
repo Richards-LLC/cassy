@@ -131,8 +131,6 @@ async fn start_and_close(
     cas_dir: &std::path::Path,
     id: &str,
 ) -> String {
-    // Fresh session (second worker process) — must seed agent identity itself
-    // (cas-48e6); bare with_daemon has no SessionStart mapping / agent_id.
     let core = core_with_test_agent(test_env, cas_dir);
     let service = CasService::new(core, None);
     service

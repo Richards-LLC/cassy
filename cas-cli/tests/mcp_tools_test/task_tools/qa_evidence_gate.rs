@@ -161,7 +161,6 @@ impl Fx {
         ] {
             std::fs::write(dir.join(name), body).unwrap();
         }
-        // The strict run's own report, of a local build (cas-a6a3).
         std::fs::write(
             dir.join("visual-qa/visual-qa.json"),
             serde_json::json!({
@@ -1035,7 +1034,6 @@ async fn cas_1377c_waiver_binds_the_merged_per_task_tip_not_a_stale_anchor() {
     task.status = TaskStatus::AwaitingMerge;
     task.deliverables.factory_branch_anchor = Some(anchor.clone());
     task.deliverables.parked_branch = Some(lane.clone());
-    // Parked: the worker lease is released, as on cas-d47f's close.
     task.assignee = None;
     tasks.update(&task).unwrap();
     merge_into_main(&fx, &tip);

@@ -6,9 +6,6 @@ use crate::test_env_guard::TestEnvGuard;
 
 use crate::mcp::tools::core::task::lifecycle::close_ops::blast_radius_park_tests::{ID, fixture, git};
 
-/// cas-cd84: a worker assigned to refresh CODEMAP and PRODUCT_OVERVIEW was told
-/// at start never to edit them. Each row is one task through the real start
-/// checks; only a refresh task loses the ban.
 #[tokio::test]
 async fn start_checks_ban_generated_doc_edits_except_for_a_refresh_task_cas_cd84() {
     let mut env = TestEnvGuard::temp_home();

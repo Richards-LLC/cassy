@@ -40,8 +40,6 @@ fn stall_confirmation_real_codex_open_call_suppresses_then_cold_closed_call_reco
     let result = serde_json::json!({"type":"response_item","payload":{"type":"function_call_output","call_id":"open","output":"done"}});
     std::fs::write(&rollout, format!("{meta}\n{call}\n{result}\n")).unwrap();
     std::fs::File::open(&rollout).unwrap().set_modified(cold).unwrap();
-    // cas-54f2: reproduce a detached capped producer that outlives the
-    // five-minute stall window after its launch tool call has returned.
     let tasks = crate::store::open_task_store_local(root.path()).unwrap();
     let mut task = Task::new("cas-real".into(), "Registered test build".into());
     task.status = TaskStatus::InProgress;

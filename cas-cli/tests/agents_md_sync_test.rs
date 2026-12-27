@@ -50,9 +50,6 @@ fn agents_md_write_and_check_have_expected_staleness_behavior() {
         .assert()
         .failure();
 
-    // In a repository only its own files count. Another process's untracked
-    // directory can vanish mid-walk (cas-b788), so it is never entered; a
-    // tracked file that is missing still fails, by name.
     let git = |args: &[&str]| {
         let status = std::process::Command::new("git").current_dir(&project).args(args).status().unwrap();
         assert!(status.success(), "git {args:?}");

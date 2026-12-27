@@ -345,7 +345,6 @@ pub fn merge(
 mod tests {
     use super::*;
 
-    // --- extract --------------------------------------------------------
 
     #[test]
     fn extract_empty_source_yields_no_blocks() {
@@ -466,7 +465,6 @@ mod tests {
         );
     }
 
-    // --- merge: round-trip & no-existing --------------------------------
 
     #[test]
     fn merge_round_trip_no_existing_preserves_template_byte_for_byte() {
@@ -483,7 +481,6 @@ mod tests {
         assert_eq!(merged, template);
     }
 
-    // --- merge: regen-merge (preserve existing keep) --------------------
 
     #[test]
     fn merge_preserve_existing_swaps_keep_body() {
@@ -555,7 +552,6 @@ mod tests {
         );
     }
 
-    // --- merge: missing/malformed --------------------------------------
 
     #[test]
     fn merge_no_markers_in_template_returns_template_unchanged() {
@@ -581,7 +577,6 @@ mod tests {
         assert!(matches!(err, KeepBlockError::UnmatchedClose { .. }));
     }
 
-    // --- whitespace tolerance -------------------------------------------
 
     #[test]
     fn extract_tolerates_indented_markers() {
@@ -591,7 +586,6 @@ mod tests {
         assert_eq!(blocks[0].body, "  body");
     }
 
-    // --- input normalization (BOM, CRLF) --------------------------------
 
     #[test]
     fn extract_strips_leading_bom() {
@@ -625,7 +619,6 @@ mod tests {
         assert!(merged.contains("user-edit"));
     }
 
-    // --- named-block direction symmetry ---------------------------------
 
     #[test]
     fn extract_named_open_unnamed_close_errors() {
@@ -641,7 +634,6 @@ mod tests {
         );
     }
 
-    // --- PreferTemplate validates template only -------------------------
 
     #[test]
     fn merge_prefer_template_ignores_malformed_existing() {
@@ -651,7 +643,6 @@ mod tests {
         assert_eq!(merged, template);
     }
 
-    // --- orphaned_existing helper ---------------------------------------
 
     #[test]
     fn orphaned_existing_returns_empty_when_template_covers_existing() {

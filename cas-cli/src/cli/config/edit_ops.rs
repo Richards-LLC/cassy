@@ -18,10 +18,8 @@ pub(crate) fn execute_edit(
 
     // Use TUI if we're in a terminal, otherwise fall back to line-based editing
     if std::io::stdin().is_terminal() && std::io::stdout().is_terminal() && !cli.json {
-        // Use the full TUI editor
         crate::cli::config_tui::run_tui(args.section.clone(), cas_root)
     } else {
-        // Fall back to line-based editing (for non-TTY or JSON mode)
         execute_edit_line_based(args, cli, cas_root)
     }
 }
@@ -48,10 +46,8 @@ fn execute_edit_line_based_with_input(
     let original = config.clone();
     let reg = registry();
 
-    // Get all current values
     let items = crate::cli::config::editor_config_values(&config);
 
-    // Collect configs to edit
     let mut configs_to_edit: Vec<&crate::config::ConfigMeta> = Vec::new();
 
     for section in reg.sections() {
@@ -109,7 +105,6 @@ fn execute_edit_line_based_with_input(
             .unwrap_or_else(|| meta.default.to_string());
         let is_modified = meta.is_modified(&current_value);
 
-        // Display the option
         fmt.write_accent(&format!("## {}", meta.name))?;
         fmt.newline()?;
         fmt.write_raw("   ")?;
@@ -133,14 +128,12 @@ fn execute_edit_line_based_with_input(
         print!("   Current: {current_display} > ");
         stdout.flush()?;
 
-        // Read input
         let mut input = String::new();
         reader.read_line(&mut input)?;
         let input = input.trim();
 
         match input {
             "" => {
-                // Keep current value
                 fmt.write_raw("   ")?;
                 fmt.write_muted("Kept")?;
                 fmt.newline()?;
@@ -165,7 +158,6 @@ fn execute_edit_line_based_with_input(
                 }
             }
             new_value => {
-                // Validate and set
                 match meta.validate(new_value) {
                     Ok(()) => {
                         if new_value != current_value {
@@ -190,9 +182,7 @@ fn execute_edit_line_based_with_input(
         fmt.newline()?;
     }
 
-    // Save if changes were made
     if changes_made > 0 {
-        // cas-0d4f0: piped edits may not relax a security-relevant key.
         crate::cli::config::operator_ops::guard_operator_config(
             &original,
             &config,

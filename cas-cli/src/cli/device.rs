@@ -122,7 +122,6 @@ fn api_delete(config: &CloudConfig, path: &str) -> Result<ureq::Response, ureq::
         .call()
 }
 
-// --- Command implementations ---
 
 fn execute_list(cli: &Cli) -> anyhow::Result<()> {
     let config = require_cloud_config()?;
@@ -154,7 +153,6 @@ fn execute_list(cli: &Cli) -> anyhow::Result<()> {
         return Ok(());
     }
 
-    // Check current device
     let current_device_id = DeviceConfig::load().ok().flatten().map(|d| d.device_id);
 
     let rows: Vec<Vec<String>> = devices
@@ -216,7 +214,6 @@ fn execute_name(args: &DeviceNameArgs, cli: &Cli) -> anyhow::Result<()> {
         e => anyhow::anyhow!("Failed to update device name: {e}"),
     })?;
 
-    // Update local config too
     let mut device_config = device_config;
     device_config.name = Some(args.name.clone());
     device_config.save()?;
@@ -373,7 +370,6 @@ fn execute_register(cli: &Cli) -> anyhow::Result<()> {
     let mut stdout = io::stdout();
     let mut fmt = Formatter::stdout(&mut stdout, theme);
 
-    // Check if already registered
     if let Ok(Some(existing)) = DeviceConfig::load() {
         if !cli.verbose {
             StatusLine::info(format!("Device already registered: {}", existing.device_id))
@@ -404,7 +400,6 @@ fn execute_register(cli: &Cli) -> anyhow::Result<()> {
         .as_str()
         .ok_or_else(|| anyhow::anyhow!("Invalid response from server"))?;
 
-    // Save locally
     let device_config = DeviceConfig {
         device_id: device_id.to_string(),
         name: resp_body["device"]["name"].as_str().map(String::from),

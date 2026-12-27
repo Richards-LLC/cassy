@@ -256,7 +256,6 @@ fn signed_out_hub_start_requires_explicit_loopback() {
 #[test]
 fn stopped_tailscale_diagnostic_names_cli_and_socket() {
     let home = private_home();
-    // Restart refuses a stopped daemon only under the required policy (cas-3f03e).
     fs::create_dir_all(home.path().join(".cas")).unwrap();
     fs::write(home.path().join(".cas/config.toml"), "[hub]\ntransport_mode = 'required'\n").unwrap();
     let bin = home.path().join("bin");
@@ -1371,7 +1370,7 @@ fn panic_mid_fixture_reaps_detached_hub_and_group() {
         panic!("forced panic after detached hub startup");
     }));
     assert!(panic.is_err());
-    // cas-b86b: the fixture's Drop waits for the hub to exit (a pidfd on
+    // The fixture's Drop waits for the hub to exit (a pidfd on
     // Linux, with load-tolerant ceilings), so by now it must be gone or a
     // zombie. No grace period here: a hub still serving is a real leak.
     if hub_serve_command_is_live(pid) {
@@ -2340,10 +2339,6 @@ fn plain_stop_never_reports_success_while_a_hub_still_holds_the_lock() {
 fn concurrent_start_and_restart_leave_exactly_one_lock_owner() {
     use cas::hub::HubRuntimePaths;
 
-    // cas-036b: a stop can acquire the machine lock between the launcher
-    // releasing it and the new foreground hub acquiring it. Force a real
-    // failed first acquisition, then either finish cleanup or hold it through
-    // the bounded startup wait so the caller receives the specific failure.
     for cleanup_finishes in [true, false] {
         let home = private_home();
         let bin = home.path().join("bin");
@@ -2479,17 +2474,6 @@ fn concurrent_start_and_restart_leave_exactly_one_lock_owner() {
                 .join(" | ")
         };
 
-        // cas-bf90. The old assertion was `any(success)`, which passed whenever
-        // either command happened to win. That hid the real behaviour: the
-        // losing command failed in ~80% of concurrent iterations, always after
-        // stalling the full 10s machine-lock timeout, because it waited for a
-        // lock the winner's healthy hub legitimately holds. It also meant the
-        // gate's one observed both-failed run was the *only* signal this test
-        // could ever give.
-        //
-        // Now every command must either succeed or fail with a named reason —
-        // never a bare non-zero exit, and never a lock-wait timeout, which is
-        // the specific defect that was fixed.
         for (name, output) in labelled {
             if output.status.success() {
                 continue;
@@ -2747,9 +2731,6 @@ fn hub_status_bounds_never_finishing_manager_and_reports_unknown_cas_8ee8() {
         &manager,
         "#!/bin/sh\nprintf '%s\\n' \"$$\" >> \"$CAS_MANAGER_PID_LOG\"\nexec /usr/bin/tail -f /dev/null\n",
     );
-    // The manager's answer matters only for an installed unit: with none,
-    // status rightly ignores the manager (cas-6033), so this fixture installs
-    // one for the hung diagnostic to block on.
     let unit = home.path().join(".config/systemd/user/cas-hub.service");
     fs::create_dir_all(unit.parent().unwrap()).unwrap();
     fs::write(&unit, "[Service]\nExecStart=/nonexistent/cas hub serve --launched-by service\n").unwrap();

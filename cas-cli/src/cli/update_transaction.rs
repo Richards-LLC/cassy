@@ -291,7 +291,6 @@ impl UpdateTransaction {
         fmt.newline()?;
         fmt.newline()?;
 
-        // Show migrations
         if !self.migrations.is_empty() {
             fmt.write_bold(&format!(
                 "Schema Migrations ({} pending)",
@@ -352,7 +351,6 @@ impl UpdateTransaction {
                 }
                 fmt.newline()?;
 
-                // Show diffs for modified files
                 fmt.subheading("Diffs:")?;
                 fmt.newline()?;
                 for change in modifies {
@@ -387,7 +385,6 @@ impl UpdateTransaction {
             ));
         }
 
-        // Create backup directory with timestamp
         let timestamp = Utc::now().format("%Y%m%d_%H%M%S");
         let backup_dir = self.cas_dir.join("backup").join(timestamp.to_string());
         fs::create_dir_all(&backup_dir)?;
@@ -413,7 +410,6 @@ impl UpdateTransaction {
                 };
 
                 if full_path.exists() {
-                    // Create relative backup path
                     let rel_path = full_path
                         .strip_prefix(&self.project_root)
                         .unwrap_or(&change.path);
@@ -451,7 +447,6 @@ impl UpdateTransaction {
 
             match &change.new_content {
                 Some(content) => {
-                    // Create parent directories if needed
                     if let Some(parent) = full_path.parent() {
                         fs::create_dir_all(parent)?;
                     }
@@ -493,7 +488,6 @@ impl UpdateTransaction {
 
         let mut errors = Vec::new();
 
-        // Restore all backed up files
         for (original, backup) in &self.backups {
             if backup.exists() {
                 // Never copy a database over a pooled connection's open WAL.
@@ -600,7 +594,6 @@ mod tests {
         let cas_dir = project_root.join(".cas");
         fs::create_dir_all(&cas_dir).unwrap();
 
-        // Create a file to modify
         let test_file = project_root.join("test.txt");
         fs::write(&test_file, "original content").unwrap();
 
@@ -617,7 +610,6 @@ mod tests {
         tx.backup().unwrap();
         assert_eq!(tx.state(), TransactionState::BackedUp);
 
-        // Apply changes
         tx.apply_file_changes().unwrap();
         assert_eq!(fs::read_to_string(&test_file).unwrap(), "new content");
 
@@ -634,7 +626,6 @@ mod tests {
         let cas_dir = project_root.join(".cas");
         fs::create_dir_all(&cas_dir).unwrap();
 
-        // Create a file to modify
         let test_file = project_root.join("test.txt");
         fs::write(&test_file, "original").unwrap();
 
@@ -666,7 +657,6 @@ mod tests {
         let cas_dir = project_root.join(".cas");
         fs::create_dir_all(&cas_dir).unwrap();
 
-        // Create a file to modify
         let test_file = project_root.join("test.txt");
         fs::write(&test_file, "original content").unwrap();
 
@@ -686,7 +676,6 @@ mod tests {
             assert_eq!(tx.state(), TransactionState::BackedUp);
             tx.apply_file_changes().unwrap();
 
-            // Verify file was modified
             assert_eq!(fs::read_to_string(&test_file).unwrap(), "modified content");
 
             // Drop tx here WITHOUT calling commit() or rollback()

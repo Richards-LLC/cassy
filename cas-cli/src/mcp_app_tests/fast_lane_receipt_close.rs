@@ -10,11 +10,6 @@ use crate::mcp::tools::core::task::lifecycle::close_ops::blast_radius_park_tests
 use crate::store::{open_agent_store, open_task_store};
 use crate::test_env_guard::TestEnvGuard;
 
-/// cas-5ea7, through the real close: an eligible hotfix parks with its QA
-/// evidence deferred; after the lane merge Cassy's close is held while the
-/// receipt runs, reruns a failed receipt once, and, with the first parent's
-/// result unreadable, opens a revert PR and returns the task. A worker cannot
-/// forge the lane state that puts a delivery on this path.
 #[tokio::test]
 async fn a_missing_or_failed_fast_lane_receipt_holds_the_close_cas_5ea7() {
     let mut env = TestEnvGuard::temp_home();

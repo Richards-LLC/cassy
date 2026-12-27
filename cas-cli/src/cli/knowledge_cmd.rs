@@ -184,8 +184,6 @@ fn execute_build(args: &BuildArgs, cas_root: &Path, verbose: bool, json: bool) -
     let store = SqliteKnowledgeStore::open(cas_root)?;
     let load = load_symbols(cas_root, args.max_symbols);
     let scan = scan_sources(&project_root, &load.symbols);
-    // Taken before the sources are moved out: a file that could not be decoded
-    // is reported with the pass, not dropped on the floor (cas-c736).
     let skip_notes = scan.skip_notes();
     let sources = scan.sources;
 

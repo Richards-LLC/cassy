@@ -116,7 +116,6 @@ async fn test_claude_spawn_with_epic() {
             let text = r.result.as_deref().unwrap_or("");
             println!("\nFinal result: {}", text);
 
-            // Verify spawn queue has an entry
             let cas_root = env.dir().join(".cas");
             let queue = cas::store::open_spawn_queue_store(&cas_root).expect("open spawn queue");
             let entries = queue.peek(10).expect("peek");
@@ -239,7 +238,6 @@ async fn test_claude_send_message() {
             let text = r.result.as_deref().unwrap_or("");
             println!("\nFinal result: {}", text);
 
-            // Check prompt queue for the injected message
             let cas_root = env.dir().join(".cas");
             let queue = cas::store::open_prompt_queue_store(&cas_root).expect("open prompt queue");
             let entries = queue.peek_all(10).expect("peek");

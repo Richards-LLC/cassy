@@ -12,7 +12,6 @@ fn test_partial_jail_clear_still_blocks() {
     env.set_pending_verification(&task2, true);
     println!("Created and jailed tasks: {}, {}", task1, task2);
 
-    // Verify both are jailed
     assert_eq!(env.count_jailed_tasks(), 2, "Should have 2 jailed tasks");
 
     // Clear jail on ONE task only
@@ -59,7 +58,6 @@ fn test_partial_jail_clear_still_blocks() {
 fn test_closed_task_with_jail_flag_ignored() {
     let env = HookTestEnv::new();
 
-    // Create a task, jail it, then close it
     let task_id = env.create_task("Task to close while jailed");
     env.set_pending_verification(&task_id, true);
     println!("Created and jailed task: {}", task_id);
@@ -68,7 +66,6 @@ fn test_closed_task_with_jail_flag_ignored() {
     env.close_task(&task_id);
     println!("Closed the jailed task");
 
-    // Verify task is closed but flag is still set
     let (pending_v, _) = env.get_task_jail_state(&task_id);
     println!("After close - pending_verification: {}", pending_v);
 
@@ -112,7 +109,6 @@ fn test_rapid_jail_state_changes() {
     let (final_v, _) = env.get_task_jail_state(&task_id);
     assert!(!final_v, "Final state should be unjailed");
 
-    // Verify via direct hook that the task is no longer jailed
     let (_, stdout) = env.run_pre_tool_use_read("test.txt");
     println!("After rapid changes hook output: {}", stdout);
 
@@ -245,7 +241,6 @@ fn test_jail_error_message_content() {
 
     // Parse the JSON output
     if let Ok(json) = serde_json::from_str::<serde_json::Value>(&stdout) {
-        // Check for expected fields
         let hook_specific = json.get("hookSpecificOutput");
         assert!(hook_specific.is_some(), "Should have hookSpecificOutput");
 
@@ -259,7 +254,6 @@ fn test_jail_error_message_content() {
             let reason_text = reason.unwrap();
             println!("Denial reason: {}", reason_text);
 
-            // Check message contains the task ID
             assert!(
                 reason_text.contains(&task_id),
                 "Denial message should contain task ID {}, got: {}",
@@ -267,7 +261,6 @@ fn test_jail_error_message_content() {
                 reason_text
             );
 
-            // Check message mentions verification
             assert!(
                 reason_text.to_lowercase().contains("verification"),
                 "Denial message should mention 'verification', got: {}",
@@ -321,7 +314,6 @@ fn test_invalid_database_state_handling() {
 fn test_long_task_title_handling() {
     let env = HookTestEnv::new();
 
-    // Create a task with a very long title (via direct SQLite)
     let long_title = "A".repeat(500);
     let task_id = env.cas.create_task_with_options(&long_title, None, None, true);
     println!("Created task with long title: {}", task_id);
@@ -350,7 +342,6 @@ fn test_concurrent_environments_isolation() {
     let env1 = HookTestEnv::new();
     let env2 = HookTestEnv::new();
 
-    // Create test files in each environment
     env1.create_file("env1_file.txt", "env1 secret content");
     env2.create_file("env2_file.txt", "env2 secret content");
 
@@ -363,7 +354,6 @@ fn test_concurrent_environments_isolation() {
     let task2 = env2.create_task("Env2 normal task");
     println!("Env2 normal task: {}", task2);
 
-    // Verify counts
     assert_eq!(
         env1.count_jailed_tasks(),
         1,
@@ -430,7 +420,6 @@ fn test_different_jail_messages() {
         "Verification and worktree jail messages should be different"
     );
 
-    // Check specific content
     assert!(
         verify_output.to_lowercase().contains("verification"),
         "Verification jail should mention 'verification'"
@@ -489,8 +478,5 @@ fn test_factory_worker_exempt_from_verification_jail() {
     );
 }
 
-// =============================================================================
-// Exit Blocker Tests (CLI-based, no API required)
-// =============================================================================
 
 // Helper to extract task ID from CLI output.

@@ -23,7 +23,6 @@ use tempfile::TempDir;
 use wiremock::matchers::{header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-// ── Happy path ───────────────────────────────────────────────────────────────
 
 /// AC: when `/api/me` returns a team list, the teams are persisted to the
 /// user-level cloud.json and `FetchTeamsOutcome::Updated { team_count }` is
@@ -67,7 +66,6 @@ async fn fetch_teams_happy_path_persists_teams_to_user_config() {
         "expected Updated with team_count 2"
     );
 
-    // Verify teams were written to the user cas dir.
     let cfg = CloudConfig::load_from_cas_dir(tmp.path()).unwrap();
     assert_eq!(
         cfg.teams.len(),
@@ -96,7 +94,6 @@ async fn fetch_teams_happy_path_persists_teams_to_user_config() {
     server.verify().await;
 }
 
-// ── Empty teams ──────────────────────────────────────────────────────────────
 
 /// AC: when `/api/me` returns `"teams": []`, `FetchTeamsOutcome::Empty` is
 /// returned and an empty teams list is persisted (no panic).
@@ -134,7 +131,6 @@ async fn fetch_teams_empty_membership_returns_empty_outcome() {
     server.verify().await;
 }
 
-// ── 401 Unauthorized ─────────────────────────────────────────────────────────
 
 /// AC: when `/api/me` returns 401, `FetchTeamsOutcome::AuthFailed` is returned
 /// without panicking and the user config is unchanged (still default).
@@ -182,7 +178,6 @@ async fn fetch_teams_401_returns_auth_failed() {
     server.verify().await;
 }
 
-// ── teams_cache_stale unit tests ─────────────────────────────────────────────
 
 /// A config with no teams and no `teams_fetched_at` is stale.
 #[test]

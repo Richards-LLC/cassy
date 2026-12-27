@@ -115,12 +115,6 @@ impl CasSandbox {
     /// them for the host known-repo registry, user config, and serve-root
     /// resolution respectively.
     pub fn configure_command<'a>(&self, cmd: &'a mut Command) -> &'a mut Command {
-        // Captured before the scrub below: the protected-store tripwire is
-        // itself a `CAS_*` variable, and dropping it would disarm the very
-        // guard that proves this sandbox works (cas-78c8). A value already set
-        // on `cmd` wins over the ambient one so a caller can arm the tripwire
-        // for a single subprocess without mutating process-global environment
-        // in a parallel test run.
         let protected_dbs = cmd
             .get_envs()
             .find_map(|(key, value)| {
@@ -131,14 +125,6 @@ impl CasSandbox {
             .map(|value| value.to_os_string())
             .or_else(|| std::env::var_os(cas_store::shared_db::PROTECTED_DBS_ENV));
 
-        // Same carve-out, different reason (cas-c0411): this one is a pure
-        // wall-clock budget for the `cas init` watchdog. Every sandbox runs
-        // `cas init` in its constructor, so on a saturated host — the v3.15.1
-        // release gate, with three isolation re-runs and six idle `cas serve`
-        // daemons in flight — that child can hit the 300 s default and abort,
-        // failing a release on timing. The batch runner raises the budget by
-        // exporting it; the scrub must not be what silently drops it. It cannot
-        // redirect any store or root, so forwarding it costs no hermeticity.
         let init_timeout_secs = cmd
             .get_envs()
             .find_map(|(key, value)| (key == INIT_TIMEOUT_SECS_ENV).then_some(value).flatten())

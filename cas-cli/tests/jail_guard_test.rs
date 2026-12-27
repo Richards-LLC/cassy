@@ -12,7 +12,6 @@ use tempfile::TempDir;
 /// Session ID injected into hook input JSON and set as task assignee.
 const C496_SESSION: &str = "c496-0000-test-session-0000-000000000001";
 
-// ── helpers ──────────────────────────────────────────────────────────────────
 
 /// Create a `cas` command rooted in `dir`.
 ///
@@ -115,7 +114,6 @@ fn pre_tool_input(tool_name: &str, tool_input: serde_json::Value) -> serde_json:
     })
 }
 
-// ── Test 1 — pending verification does not gate hooks ───────────────────────
 
 #[test]
 fn pending_verification_allows_unrelated_and_verifier_hooks() {
@@ -184,7 +182,6 @@ fn pending_verification_allows_unrelated_and_verifier_hooks() {
     );
 }
 
-// ── Test 2 — environment-independent isolation ──────────────────────────────
 
 #[test]
 fn pending_verification_does_not_depend_on_factory_environment() {

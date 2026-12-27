@@ -15,12 +15,6 @@ use crate::mcp::tools::core::task::lifecycle::close_ops::merge_state_gate_tests:
 use crate::test_env_guard::TestEnvGuard;
 pub(super) use crate::mcp::test_fixtures::supervisor_close_handler::*;
 
-/// cas-f01b (GH #1068): the gabber-studio cas-cfd8 sequence through the
-/// real handler. A worker delivers on its recorded System-A branch, the
-/// delivery lands on the target by squash, and the worker starts its next
-/// task on a per-task branch in the same checkout. The task never parked.
-/// A worker self-close is still refused on the branch mismatch; a
-/// supervisor override close naming the merged commit closes it.
 #[tokio::test]
 async fn override_close_with_merged_receipt_ignores_workers_next_branch_cas_f01b() {
     use crate::mcp::CasService;
@@ -176,12 +170,6 @@ async fn supervisor_parks_inprogress_retired_workers_pushed_receipt_cas_9ffa() {
     retired_worker_receipt_close_cas_9ffa(TaskStatus::InProgress, true).await;
 }
 
-/// cas-f1f4 (GH #1087): the gabber-studio cas-4c7d sequence through the
-/// real handler. A worker parks task A's anchor, commits task B on top in
-/// the same checkout, and the supervisor's close of A (which has no
-/// validated task worktree) used to be refused with "PRE-CLOSE HOOK
-/// CONTEXT REJECTED … not reachable from the validated task worktree".
-/// It must instead reach the merge gate and park A as awaiting_merge.
 #[tokio::test]
 async fn supervisor_close_of_stacked_delivery_parks_for_merge_cas_f1f4() {
     use crate::mcp::CasService;
@@ -302,8 +290,6 @@ async fn supervisor_close_of_stacked_delivery_parks_for_merge_cas_f1f4() {
     assert_eq!(unchanged.deliverables.factory_branch_anchor, parked.deliverables.factory_branch_anchor);
 }
 
-/// cas-74cb case (a): an unreleased epic whose own passing ASSEMBLY_PROOF
-/// head is the epic tip defers to that assembly.
 #[cfg(unix)]
 #[tokio::test]
 async fn epic_with_covering_assembly_proof_defers_build_proof_cas_74cb() {

@@ -60,9 +60,6 @@ use builtin_catalog::Flavor;
 /// Twin catalogs compared against the canonical (Claude) catalog.
 const TWINS: [(Flavor, &str); 2] = [(Flavor::Codex, "codex"), (Flavor::Grok, "grok")];
 
-// ---------------------------------------------------------------------------
-// Sanctioned per-harness files
-// ---------------------------------------------------------------------------
 
 /// A per-harness variant of a canonical entry: (flavor, catalog path, source
 /// file under `builtins/` if the variant has its own file, replacements
@@ -136,9 +133,6 @@ const ALLOWED_FLAVOR_ONLY: &[(&str, &str, &str, &str)] = &[
     ),
 ];
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
 
 fn canonical(path: &str) -> Option<&'static str> {
     builtin_catalog::try_find(Flavor::Claude, path)
@@ -246,9 +240,6 @@ fn checkout_root() -> Option<PathBuf> {
     Some(root)
 }
 
-// ---------------------------------------------------------------------------
-// Catalog tests
-// ---------------------------------------------------------------------------
 
 /// Guard 1 and 2: twin catalogs embed the canonical files; tailored twins are
 /// exactly their listed replacements away from them.
@@ -606,8 +597,6 @@ fn cli_routing_skill_is_shared_by_every_harness() {
     ] {
         let claude = builtin_catalog::find(Flavor::Claude, rel);
         assert!(!claude.is_empty(), "{rel} is empty");
-        // cas-37f6: operator policy lives in config and the project rubric,
-        // never in the shipped skill text.
         for banned in [
             "@gmail.com",
             "@petrastella.io",
@@ -621,9 +610,6 @@ fn cli_routing_skill_is_shared_by_every_harness() {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Root projections and bundled resources
-// ---------------------------------------------------------------------------
 
 /// Pure agent, rule and skill projections are ignored and may be absent in a
 /// clean checkout. Present agents must match their embedded templates; mixed
@@ -761,9 +747,6 @@ fn root_managed_projections_stay_synced_and_project_skills_stay_ignored() {
         managed_block(&generated_claude),
         "root CLAUDE.md managed block diverged from the generated template"
     );
-    // Audit D3 (cas-6930d): AGENTS.md carries the harness-neutral directive
-    // and CLAUDE.md imports it; the root copy is the repository's own
-    // projection of the same template.
     let root_agents = fs::read_to_string(root.join("AGENTS.md")).expect("root AGENTS.md");
     let generated_agents =
         fs::read_to_string(project.join("AGENTS.md")).expect("generated AGENTS.md");
@@ -923,8 +906,6 @@ fn release_report_fresh_builtin_sync_installs_runnable_bundle() {
                 .count(),
             21
         );
-        // cas-ddb0: the SOW delivery bundle installs beside it and its installed
-        // gate stops a completion report on a Gap row.
         let sow = destination.join("skills/cas-sow-delivery-report");
         for file in [
             "SKILL.md",
@@ -942,7 +923,6 @@ fn release_report_fresh_builtin_sync_installs_runnable_bundle() {
             let client_report = destination.join("skills/cas-client-report").join(file);
             assert!(client_report.is_file(), "missing installed {}", client_report.display());
         }
-        // cas-d1dc: customer release notes install beside them.
         let notes = destination.join("skills/cas-customer-release-notes");
         for file in [
             "SKILL.md",
@@ -995,7 +975,6 @@ fn release_report_fresh_builtin_sync_installs_runnable_bundle() {
         let error = String::from_utf8_lossy(&stopped.stderr);
         assert!(error.contains("result_selector"), "{error}");
         assert!(!fixture.path().join("video").exists());
-        // cas-6a01: a missing brand font file stops the run by name, before speech.
         let project = fixture.path().join("no-font");
         fs::create_dir_all(&project).unwrap();
         fs::write(

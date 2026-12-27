@@ -193,7 +193,6 @@ fn legacy_processed_pending(conn: &Connection) -> Result<bool> {
 
 /// Runtime-only compatibility, not a schema repair or a new acknowledgement.
 pub(super) fn hydrate_legacy_processed(conn: &Connection) -> Result<()> {
-    // Avoid even a no-op write lock on repeated/current init (cas-1bc7).
     if !legacy_processed_pending(conn)? {
         return Ok(());
     }
@@ -310,8 +309,6 @@ pub(super) fn ensure_schema(conn: &Connection) -> Result<()> {
         crate::shared_db::ensure_column(&conn, "prompt_queue", col, mig)?;
     }
 
-    // cas-7a01 (GH #155): the receipt table predates the surfacing
-    // path, so existing databases need the provenance column added.
     crate::shared_db::ensure_column(
         &conn,
         "prompt_queue_recipient_seen",

@@ -78,10 +78,6 @@ async fn parent_link_persists_live_epic_target_without_overwriting_explicit_lane
     );
 }
 
-/// cas-96ab: `dep_add` and `dep_remove` read `dep_type` the same way.
-/// `dep_add` used to coerce `extracted` (and the hyphenated spellings
-/// `dep_remove` accepts) to Blocks, so the edge it wrote was not the one
-/// a matching `dep_remove` looked for.
 #[tokio::test]
 async fn dep_add_and_dep_remove_accept_the_same_dep_type_spellings_cas_96ab() {
     use tempfile::TempDir;
@@ -163,10 +159,6 @@ async fn dep_add_and_dep_remove_accept_the_same_dep_type_spellings_cas_96ab() {
     }
 }
 
-/// cas-0d51: linking an in-progress branched task under an epic preserves and
-/// reports its landing target (without silently retargeting to the epic branch),
-/// explicit retargeting still works while parked deliveries remain guarded by
-/// G-151, and `tracking-only` epics stay branchless with children landing on main.
 #[tokio::test]
 async fn in_flight_dep_add_preserves_target_explicit_retarget_and_tracking_epic_cas_0d51() {
     use cas_store::{AgentStore, TaskStore};

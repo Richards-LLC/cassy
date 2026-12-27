@@ -59,8 +59,6 @@ fn capacity_notices_aggregate_disk_and_silence_priority_queue_cas_ed71() {
     for name in ["capacity-first", "capacity-second", "/fixture/retired-cache"] {
         assert!(prompt.contains(name)); // Fixture identities, not human-readable wording.
     }
-    // cas-234d: the notice carries a disk reading measured now, not only
-    // the figure the first refusal recorded.
     assert!(prompt.contains("disk_available="));
     // One worker can finish a build and rejoin while another still
     // waits: the waiting set and pressure episode have not changed.
@@ -125,9 +123,6 @@ fn disk_wait_with_nothing_building_escalates_early_cas_9d54() {
     assert_eq!(notices(5), 1);
 }
 
-/// cas-7a37: a completed review walk still holds its build output on disk,
-/// so the notice's reclaimable total (read through the production
-/// inventory, with no staged trash) counts it.
 #[test]
 fn disk_notice_counts_review_scratch_in_the_reclaimable_total_cas_7a37() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();

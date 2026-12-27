@@ -497,8 +497,6 @@ pub(crate) fn render_sync_summary(
             if !team_count_details.is_empty() {
                 details.push(format!("team {}", team_count_details.join(", ")));
             }
-            // Name what actually happened to edges. "healed" alone read as
-            // churn when the same thousands re-queued on every pull (cas-cf1f).
             let pushed_edges = summary.healed_task_dependencies_to_cloud
                 + summary.team_healed_task_dependencies_to_cloud;
             let pulled_edges = summary.healed_task_dependencies_from_cloud
@@ -538,7 +536,6 @@ pub(crate) fn render_sync_summary(
                 }
                 details.push(format!("knowledge {}", knowledge.join(", ")));
             }
-            // cas-2c75: a deferred round is stale data, not "nothing new".
             if summary.knowledge_deferred {
                 details.push("knowledge deferred (another sync is running)".to_string());
             }
@@ -718,8 +715,6 @@ pub(crate) fn render_sync_summary(
                     }
                     fmt.warning(&format!("Push incomplete{separator}{}", parts.join(&separator)))?;
                 }
-                // cas-25c1: never let a clean team receipt stand alone over a
-                // personal queue of parked or rejected rows.
                 if let Some((true, line)) = held_personal_line(summary, &separator) {
                     fmt.warning(&line)?;
                 }

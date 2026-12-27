@@ -484,7 +484,6 @@ pub(super) fn is_non_shipped_category(category: &str) -> bool {
     .any(|prefix| category.starts_with(prefix))
 }
 
-/// Strip trailing reference lists such as `(#1203, cas-d697)` from a title.
 fn plain_change_title(title: &str) -> String {
     let references = Regex::new(r"\s*\([^()]*(#\d+|cas-[0-9a-f]+)[^()]*\)\s*$")
         .expect("reference suffix regex");

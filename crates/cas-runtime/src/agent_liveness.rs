@@ -147,8 +147,6 @@ pub fn agent_process_is_alive_with(
     registered_alive || harness_parent_is_alive(agent, fingerprint_matches_fn)
 }
 
-/// cas-2a49: whether the fingerprinted harness parent of an MCP-registered
-/// row is still the same live process.
 fn harness_parent_is_alive(
     agent: &Agent,
     fingerprint_matches_fn: impl Fn(u32, u64) -> bool,
@@ -401,16 +399,6 @@ pub fn agent_name_from_environ(environ: &[u8]) -> Option<String> {
 /// describe the wrong process entirely.
 pub fn find_worker_pid<T: ProcessTable + ?Sized>(table: &T, worker_name: &str) -> Option<u32> {
     let pids = table.pids();
-    // cas-a91b: argv (`--agent-name`) is only ever present on the actual
-    // `claude`/leader process's OWN command line — unlike an env var, argv
-    // is never copied to child processes. `CAS_AGENT_NAME`, by contrast, is
-    // *inherited* by every descendant the worker spawns (its `cas serve`
-    // child, git, cargo, ...), so an environ-only match is ambiguous — it
-    // could be the leader or any of its children, and `ProcessTable::pids()`
-    // order is unspecified. Search cmdline across ALL pids first (a global
-    // pass, not interleaved per-pid); only fall back to the environ signal
-    // (needed for Codex, whose argv carries no identifying flag at all) when
-    // no process's own argv identifies it as this worker.
     if let Some(pid) = pids.iter().copied().find(|&pid| {
         table
             .cmdline(pid)
@@ -420,10 +408,6 @@ pub fn find_worker_pid<T: ProcessTable + ?Sized>(table: &T, worker_name: &str) -
     }) {
         return Some(pid);
     }
-    // cas-c655: among environ matches, prefer the real harness binary
-    // (codex/claude/grok) over inherited descendants like `cas serve`.
-    // Score all candidates and pick the highest; ties break on lowest pid
-    // for determinism under unspecified `pids()` order.
     let mut best: Option<(u32, i32)> = None;
     for pid in pids {
         let Some(environ) = table.environ(pid) else {
@@ -459,9 +443,6 @@ pub fn environ_candidate_score(cmdline: Option<&[u8]>) -> i32 {
         return 40;
     }
     let joined = tokens.join(" ").to_ascii_lowercase();
-    // MCP self-registration child — the cas-f781 / cas-c655 false-pid
-    // source. Hard deprioritize so is-wedged doesn't report cas-serve as
-    // the worker.
     if tokens.iter().any(|t| {
         let base = std::path::Path::new(t)
             .file_name()

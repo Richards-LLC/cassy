@@ -21,7 +21,6 @@ fn setup_store() -> (SqliteFileChangeStore, TempDir) {
     // Create prompts table first (required for foreign key)
     conn.execute_batch(PROMPT_SCHEMA).unwrap();
 
-    // Create file_changes table
     conn.execute_batch(FILE_CHANGE_SCHEMA).unwrap();
 
     drop(conn);
@@ -95,7 +94,6 @@ fn test_list_by_session() {
 fn test_list_by_prompt() {
     let (store, dir) = setup_store();
 
-    // Create the prompt first (FK constraint)
     create_test_prompt(&dir, "prompt-abc");
 
     let mut change1 = create_test_change("fc-001", "session-1", "file1.rs");
@@ -205,7 +203,6 @@ fn test_prune() {
 fn test_change_with_prompt() {
     let (store, dir) = setup_store();
 
-    // Create the prompt first (FK constraint)
     create_test_prompt(&dir, "prompt-xyz");
 
     let change = FileChange::with_prompt(

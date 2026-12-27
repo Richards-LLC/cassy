@@ -145,10 +145,7 @@ fn cleanup_hub_test_home(home: &Path, root: &Path) {
         unsafe {
             libc::kill(group.map_or(pid as i32, |group| -group), libc::SIGTERM);
         }
-        // cas-b86b: wait for the exit itself, not a fixed 0.5 s. Under a loaded
-        // workspace nextest a graceful hub shutdown outlived the old budget, the
-        // lock was already released so SIGKILL was skipped, and the caller saw
-        // the hub still serving.
+        // The hub can release its lock before the process exits.
         if wait_for_hub_exit(pid, GRACEFUL_EXIT) {
             continue;
         }

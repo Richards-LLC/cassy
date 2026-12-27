@@ -68,9 +68,6 @@ fn entry_payload(id: &str, project_id: &str) -> serde_json::Value {
     let mut v = serde_json::to_value(&entry).unwrap();
     v["project_id"] = serde_json::json!(project_id);
     v["project_canonical_id"] = serde_json::json!(project_id);
-    // A current client stamps the authoring project on every pushed entry. A
-    // row without it is recorded as not authored here and its queue row is
-    // dropped (cas-3a90), which would mask what these tests measure.
     v["origin_project"] = serde_json::json!(project_id);
     v
 }
@@ -247,7 +244,6 @@ async fn wrapping_open_store_would_reenqueue_on_pull_apply() {
         .pending_count(MAX_RETRIES)
         .unwrap();
 
-    // Deliberately use the *wrapping* opener — the pre-cas-7fbb bug path.
     let store = open_store(cas_root).unwrap();
     let task_store = open_task_store_local(cas_root).unwrap();
     let rule_store = open_rule_store_local(cas_root).unwrap();

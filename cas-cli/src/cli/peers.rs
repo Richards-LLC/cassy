@@ -44,8 +44,6 @@ pub fn execute(args: &PeersArgs, cli: &super::Cli, cas_root: &Path) -> Result<()
         return Ok(());
     }
     if args.all {
-        // cas-2a5a: the account-wide directory. A failed lookup exits 1 in
-        // text and JSON alike, as plain `cas peers` does.
         match crate::cloud::peers::user_peers_report(
             cas_root,
             self_id.as_deref(),

@@ -551,9 +551,6 @@ Keep reading.".into(),
                 extract_text(service.task(request("show", true)).await.unwrap())
                     .contains(&task.acceptance_criteria)
             );
-            // Cloud reconciliation places timestamped notes before undated
-            // history. Model that committed store change between the real
-            // start and notes requests (cas-0f4a).
             let mut synced = store.get(&task.id).unwrap();
             let (history, advisory) = synced.notes.split_once("\n\n[").unwrap();
             synced.notes = format!("[{advisory}\n\n{history}");
@@ -873,8 +870,6 @@ async fn task_read_byte_budget_and_lossless_pages() {
                 "invalid cursor accepted"
             );
         }
-        // GH #2489: the newest page needs no cursor, and a limit that cuts a
-        // character moves forward to the next boundary instead of failing.
         for limit in 4..=12 {
             let page = extract_text(
                 service
@@ -888,8 +883,6 @@ async fn task_read_byte_budget_and_lossless_pages() {
             assert!(text.len() + 3 >= limit, "{action} tail {limit} skipped a boundary");
         }
     }
-    // GH #2281: list must not silently discard a show/notes byte cursor and
-    // replay the first hundred tasks as though it were the next page.
     for index in 0..101 {
         store.add(&Task::new(format!("cas-list-{index:03}"), "List fixture".into())).unwrap();
     }
@@ -1057,7 +1050,6 @@ async fn test_task_show() {
     let mut test_env = TestEnvGuard::temp_home();
     let (_temp, service) = setup_cas(&mut test_env);
 
-    // Create task
     let req = TaskCreateRequest {
         depth: None,
         title: "Show task".to_string(),
@@ -1243,9 +1235,6 @@ async fn task_update_persists_structured_state_and_rejects_invalid_patch() {
     assert!(error.to_string().contains("files_touched"));
 }
 
-// =============================================================================
-// cas-7fc1: execution_note field end-to-end coverage
-// =============================================================================
 
 fn basic_create(title: &str, execution_note: Option<String>) -> TaskCreateRequest {
     TaskCreateRequest {
@@ -1532,7 +1521,6 @@ async fn test_task_update() {
     let mut test_env = TestEnvGuard::temp_home();
     let (_temp, service) = setup_cas(&mut test_env);
 
-    // Create task
     let req = TaskCreateRequest {
         depth: None,
         title: "Update task".to_string(),
@@ -1605,7 +1593,6 @@ async fn test_task_update_design_and_acceptance_criteria() {
     let mut test_env = TestEnvGuard::temp_home();
     let (_temp, service) = setup_cas(&mut test_env);
 
-    // Create task
     let req = TaskCreateRequest {
         depth: None,
         title: "Spec task".to_string(),
@@ -1675,7 +1662,6 @@ async fn test_task_update_design_and_acceptance_criteria() {
         "Update should succeed: {text}"
     );
 
-    // Verify via show
     let show_req = TaskShowRequest {
         read: cas::mcp::tools::TaskReadOptions {
             full: true,
@@ -1706,7 +1692,6 @@ async fn test_task_notes() {
     let mut test_env = TestEnvGuard::temp_home();
     let (temp, service) = setup_cas(&mut test_env);
 
-    // Create task
     let req = TaskCreateRequest {
         depth: None,
         title: "Notes task".to_string(),
@@ -2108,7 +2093,6 @@ async fn test_task_list() {
     let mut test_env = TestEnvGuard::temp_home();
     let (_temp, service) = setup_cas(&mut test_env);
 
-    // Create tasks
     for i in 0..3 {
         let req = TaskCreateRequest {
             depth: None,
@@ -2947,7 +2931,7 @@ async fn test_tasks_available_unparseable_sort_falls_back_to_priority() {
     let mut test_env = TestEnvGuard::temp_home();
     let (_temp, service) = setup_cas(&mut test_env);
     // Order matters: the P0 is created FIRST, so a fallback to created/desc
-    // (the trap #104 fixed) would put "low one" at the top and the row
+    // would put "low one" at the top and the row
     // assertion below would catch it — not just the header label.
     for (priority, title) in [(0u8, "critical one"), (3, "low one")] {
         service
@@ -3505,7 +3489,6 @@ async fn test_task_ready_epic_filter() {
     let mut test_env = TestEnvGuard::temp_home();
     let (_temp, service) = setup_cas(&mut test_env);
 
-    // Create an epic.
     let epic_result = service
         .cas_task_create(Parameters(TaskCreateRequest {
             depth: None,
@@ -3640,7 +3623,6 @@ async fn test_task_delete() {
     let mut test_env = TestEnvGuard::temp_home();
     let (_temp, service) = setup_cas(&mut test_env);
 
-    // Create task
     let req = TaskCreateRequest {
         depth: None,
         title: "Delete task".to_string(),
@@ -4411,7 +4393,6 @@ async fn test_subtask_start_auto_starts_epic() {
     let mut test_env = TestEnvGuard::temp_home();
     let (_temp, service) = setup_cas(&mut test_env);
 
-    // Create an epic
     let epic_req = TaskCreateRequest {
         depth: None,
         title: "Test Epic".to_string(),
@@ -4444,7 +4425,6 @@ async fn test_subtask_start_auto_starts_epic() {
     let text = extract_text(result);
     let epic_id = extract_task_id(&text).expect("should have epic ID");
 
-    // Verify epic is NOT in progress
     let show_req = TaskShowRequest {
         read: cas::mcp::tools::TaskReadOptions {
             full: true,
@@ -4529,7 +4509,6 @@ async fn test_subtask_start_auto_starts_epic() {
         "Workflow guidance should mention CAS search: {text}"
     );
 
-    // Verify the epic is now in progress
     let show_req2 = TaskShowRequest {
         read: cas::mcp::tools::TaskReadOptions {
             full: true,
@@ -4549,12 +4528,6 @@ async fn test_subtask_start_auto_starts_epic() {
     );
 }
 
-// ============================================================================
-// cas-6945: `task action=start` must default `assignee` to the starting
-// agent's display name when unset, so the TUI's epic-focus inference gate
-// (task_assigned_to_session_agent) can adopt the epic without the supervisor
-// manually running `task action=update assignee=<worker>`.
-// ============================================================================
 
 #[tokio::test]
 async fn test_task_start_sets_assignee_when_unset() {
@@ -4668,13 +4641,6 @@ async fn test_task_start_preserves_existing_assignee() {
     );
 }
 
-// ============================================================================
-// cas-3558: code-level half of the self-dispatch guard. A worker starting a
-// task that is explicitly assigned to a *different* agent must be rejected
-// — this is what should have stopped the grok factory run from grabbing
-// ready-but-unassigned-to-it tickets that already belonged to someone else.
-// Standard/interactive sessions are exempt (see next test).
-// ============================================================================
 
 #[tokio::test]
 async fn test_worker_cannot_start_task_assigned_to_other_worker() {
@@ -4818,9 +4784,6 @@ async fn test_worker_rejection_names_resolved_assignee_and_caller_identities() {
 #[tokio::test]
 async fn test_standard_agent_can_start_task_assigned_to_other_worker() {
     let mut test_env = TestEnvGuard::temp_home();
-    // Standard/interactive sessions (not factory workers) are exempt from
-    // the cas-3558 assignee guard — only `AgentRole::Worker` self-dispatch
-    // is the problem this guards against.
     let (temp, service) = setup_cas(&mut test_env);
     let cas_dir = temp.path().join(".cas");
 
@@ -4868,24 +4831,6 @@ async fn test_standard_agent_can_start_task_assigned_to_other_worker() {
     assert_eq!(task.assignee.as_deref(), Some("other-worker"));
 }
 
-// ============================================================================
-// cas-5572 (EPIC cas-9508): Spawn-time `action=mine` race regression
-//
-// Reproduces the factory-session friction described in
-// docs/requests/BUG-factory-session-observations-2026-04-22.md §1: after
-// `factory spawn_workers` + `task update assignee=<worker-name>`, a
-// freshly-spawned worker's first `action=mine` call was returning "no open
-// tasks" even when `task show` on the supervisor side immediately confirmed
-// the assignment.
-//
-// Root cause: `cas_tasks_mine` previously matched only `assignee == agent_id
-// || agent_name` where `agent_name` was read from the agent-store row. When
-// the worker's agent row has not yet been populated with the final friendly
-// name — or the lookup transiently falls back to `agent_id` — the filter
-// missed name-based assignments. The fix widens the match to also consider
-// `CAS_AGENT_NAME` / `CAS_SESSION_ID` env vars and compares case-insensitively
-// on trimmed values.
-// ============================================================================
 
 #[tokio::test]
 async fn test_task_mine_matches_env_worker_name_during_spawn_race() {
@@ -4998,19 +4943,6 @@ async fn test_task_mine_matches_env_worker_name_during_spawn_race() {
     );
 }
 
-// ============================================================================
-// cas-1a7c (EPIC cas-9508): task lease + status divergence recovery.
-//
-// Acceptance criteria:
-//   - `action=release` on a lease-less InProgress task clears status to open
-//     with an audit trail.
-//   - `action=reset` verb exists and is tested for dead-session recovery.
-//   - `action=show` called immediately after `action=update` reflects the
-//     updated status.
-// ============================================================================
-
-// GH #1098: release authorization comes from the registered caller, not
-// CAS_AGENT_ROLE; releasing another worker must keep its lease accounting honest.
 #[tokio::test]
 async fn test_release_worker_lease_as_registered_supervisor_cas_35af() {
     let mut env = TestEnvGuard::temp_home();
@@ -5738,7 +5670,6 @@ async fn test_task_mine_matches_case_insensitive_and_trimmed() {
     );
 }
 
-// =============================================================================
 fn branch_transfer_git(path: &std::path::Path, args: &[&str]) -> String {
     let output = std::process::Command::new("git").arg("-C").arg(path)
         .args(args).output().unwrap();
@@ -5809,8 +5740,6 @@ async fn blocked_open_start_retains_only_same_worker_task_commits_cas_8ca7() {
             held.deliverables.factory_branch_anchor = Some(branch_transfer_git(root, &["rev-parse", "HEAD"]));
             tasks.update(&held).unwrap();
         }
-        // GH #1843: before the first commit, the recorded start is the only
-        // provenance for both tracked edits and new source/migration files.
         std::fs::write(root.join(".gitignore"), ".cas/\n# task edit\n").unwrap();
         std::fs::write(root.join("delivery.txt"), "work before the block\n").unwrap();
         let request = serde_json::from_value(serde_json::json!({
@@ -5970,9 +5899,6 @@ async fn transfer_adopt_branch_recovers_unassigned_recorded_source_cas_fa05() {
         assert_eq!(after.deliverables.parked_branch.as_deref(), Some(expected.as_str()));
         assert_eq!(after.deliverables.factory_branch_anchor.as_deref(), Some(tip.as_str()));
         assert!(after.deliverables.handoff_branches.contains(&recorded));
-        // cas-faa9 (GH #1437, #2334): the start record follows the adopted
-        // lane and receiver and keeps the delivery's base, so a queued start,
-        // rebind and close measure the lane that holds the delivery.
         let start = after.deliverables.factory_branch_start.as_ref().unwrap();
         assert_eq!(
             (start.assignee.as_str(), start.branch.as_str(), start.base_sha.as_str()),
@@ -6009,12 +5935,9 @@ async fn transfer_adopt_branch_takeover_cases_cas_ea31() {
                 branch_transfer_git(dest, &["switch", handoff]);
                 task.deliverables.handoff_branches.push(handoff.into());
             }
-            // GH #2073: a receiver reset to the delivery tip adopts it as a no-op.
             "receiver-at-delivery" => {
                 branch_transfer_git(dest, &["reset", "--hard", &tip]);
             }
-            // GH #2073: after a review return the receiver was reset to the
-            // delivery tip and was still refused as diverging.
             "anchor-in-history" | "receiver-at-delivery-after-return" => {
                 if case == "receiver-at-delivery-after-return" {
                     branch_transfer_git(dest, &["reset", "--hard", &tip]);
@@ -6359,8 +6282,6 @@ async fn transfer_adopt_branch_uses_isolated_receivers_managed_worktree_cas_2d20
     registered.metadata.remove("clone_path");
     agents.update(&registered).unwrap();
 
-    // cas-da9a: the old worker is gone, and the receiver's own clean tree
-    // already has that worker's parked task branch checked out.
     let departed = Agent::new_with_role("departed-id".into(), "departed-worker".into(), AgentRole::Worker);
     agents.register(&departed).unwrap();
     let parked = cas::factory_isolation::worker_task_branch(&departed.name, &task.id);
@@ -6401,8 +6322,6 @@ async fn transfer_adopt_branch_uses_isolated_receivers_managed_worktree_cas_2d20
     let denied = guard("git fetch origin && git merge --ff-only origin/main");
     assert_eq!(denied.pointer("/hookSpecificOutput/permissionDecision").and_then(|v| v.as_str()), Some("deny"), "{denied}");
     assert!(denied.to_string().contains("adopt_branch=true"), "{denied}");
-    // cas-7e76a: the receiver already started its own fresh task lane and
-    // left edits on the source checkout. Cleaning that checkout is allowed.
     let own = cas::factory_isolation::worker_task_branch(&receiver.name, &task.id);
     branch_transfer_git(root, &["branch", &own, &format!("{tip}^")]);
     std::fs::write(managed.join("delivery.txt"), "unsaved takeover edit").unwrap();
@@ -6597,7 +6516,6 @@ async fn test_supervisor_force_transfer_live_worker_task() {
         .register(&target_worker)
         .expect("register target worker");
 
-    // Register the supervisor agent that will force-transfer.
     let supervisor_id = "supervisor-session-id".to_string();
     let mut supervisor_agent =
         cas::types::Agent::new(supervisor_id.clone(), "test-supervisor".to_string());
@@ -6607,7 +6525,6 @@ async fn test_supervisor_force_transfer_live_worker_task() {
         .register(&supervisor_agent)
         .expect("register supervisor");
 
-    // Create a task under the worker CasCore.
     let create_result = worker_core
         .cas_task_create(Parameters(make_task_create_req(
             "Task held by live worker — supervisor force-transfer test",
@@ -6696,15 +6613,11 @@ async fn test_supervisor_force_transfer_live_worker_task() {
         task_after.notes
     );
 
-    // Task assignee must be updated to the target worker's registered name,
-    // not the id `to_agent` gave (cas-1638: close builds factory/<assignee>).
     assert_eq!(
         task_after.assignee.as_deref(),
         Some("target-worker"),
         "task assignee must be updated to target worker"
     );
-    // cas-e33f (GH #1004): the prior holder's branch is recorded so the new
-    // assignee's close measures where the task's commits actually live.
     assert_eq!(
         task_after.deliverables.handoff_branches,
         vec!["factory/test-session-placeholder".to_string()],
@@ -6731,7 +6644,6 @@ async fn test_non_supervisor_cannot_force_transfer() {
         .register(&other_worker)
         .expect("register other worker");
 
-    // Create a task and have the "other worker" claim it directly via the store.
     let create_result = worker_core
         .cas_task_create(Parameters(make_task_create_req(
             "Task for non-supervisor override rejection test",
@@ -6772,10 +6684,6 @@ async fn test_non_supervisor_cannot_force_transfer() {
     }
 }
 
-// =============================================================================
-// cas-6cfe7 (GH #987): transfer by worker name, and a Blocked task transfers
-// without a lease reset
-// =============================================================================
 
 fn register_live_worker(
     agent_store: &std::sync::Arc<dyn cas::store::AgentStore>,
@@ -7135,9 +7043,6 @@ async fn transfer_then_close_parks_the_named_factory_branch_cas_1638() {
     }
 }
 
-// =============================================================================
-// cas-6009: dep_remove honors dep_type — does not silently remove the wrong dep
-// =============================================================================
 
 /// Regression: the schema allows only one dependency row per (from_id, to_id)
 /// pair. Before the fix, `dep_remove A B dep_type=blocks` would silently delete
@@ -7181,7 +7086,6 @@ async fn test_dep_remove_type_mismatch_does_not_delete_existing_dep() {
         .await
         .expect("add parent-child dep");
 
-    // Verify the ParentChild dep exists
     let deps_before = extract_text(
         service
             .cas_task_dep_list(Parameters(IdRequest { id: id_a.clone() }))
@@ -7320,7 +7224,6 @@ async fn test_create_rejects_blocked_by_same_as_epic() {
     let mut test_env = TestEnvGuard::temp_home();
     let (_temp, service) = setup_cas(&mut test_env);
 
-    // Create an epic first
     let epic_create = TaskCreateRequest {
         depth: None,
         title: "Epic for mixed-dep rejection test".to_string(),
@@ -7395,9 +7298,6 @@ async fn test_create_rejects_blocked_by_same_as_epic() {
     }
 }
 
-// ============================================================================
-// cas-85bf: Task ownership errors surface worker name (not just UUID)
-// ============================================================================
 
 /// When a task is locked by another worker, the "locked by" error must include
 /// the holding worker's friendly name alongside the session UUID so the
@@ -7424,7 +7324,6 @@ async fn test_task_start_locked_error_includes_worker_name() {
     let agent_store = open_agent_store(&cas_dir).expect("open agent store");
     agent_store.register(&blocker).expect("register blocker");
 
-    // Create a task.
     let created = service
         .cas_task_create(Parameters(TaskCreateRequest {
             depth: None,
@@ -7486,9 +7385,6 @@ async fn test_task_start_locked_error_includes_worker_name() {
 // The format is tested indirectly via the lib unit test
 // `test_worker_status_format_includes_session_uuid` in factory_ops.rs.
 
-// =============================================================================
-// cas-86c5: alive-worker safety guard on task reset
-// =============================================================================
 
 /// Orphaned task (assignee has stale heartbeat) resets without a guard warning.
 ///
@@ -7503,7 +7399,6 @@ async fn test_reset_orphaned_task_stale_assignee_succeeds() {
     let agent_store = open_agent_store(&cas_dir).expect("open agent store");
     let task_store = cas::store::open_task_store(&cas_dir).expect("open task store");
 
-    // Register a worker with a STALE heartbeat (60 s ago; threshold is 30 s).
     let mut stale_worker =
         cas::types::Agent::new("stale-worker-8c5a".to_string(), "stale-worker".to_string());
     stale_worker.role = cas::types::AgentRole::Worker;
@@ -7512,7 +7407,6 @@ async fn test_reset_orphaned_task_stale_assignee_succeeds() {
         .register(&stale_worker)
         .expect("register stale worker");
 
-    // Create a task and assign it to the stale worker.
     let created = service
         .cas_task_create(Parameters(make_task_create_req(
             "Orphaned task — stale assignee reset guard test (cas-86c5)",
@@ -7561,7 +7455,6 @@ async fn test_reset_alive_worker_task_without_force_returns_safety_guard() {
     let agent_store = open_agent_store(&cas_dir).expect("open agent store");
     let task_store = cas::store::open_task_store(&cas_dir).expect("open task store");
 
-    // Register a worker with a FRESH heartbeat (just now).
     let mut alive_worker =
         cas::types::Agent::new("alive-worker-86c5".to_string(), "alive-worker".to_string());
     alive_worker.role = cas::types::AgentRole::Worker;
@@ -7570,7 +7463,6 @@ async fn test_reset_alive_worker_task_without_force_returns_safety_guard() {
         .register(&alive_worker)
         .expect("register alive worker");
 
-    // Create a task and assign it to the alive worker.
     let created = service
         .cas_task_create(Parameters(make_task_create_req(
             "Live task — alive assignee reset guard test (cas-86c5)",
@@ -7634,7 +7526,6 @@ async fn test_reset_alive_worker_task_with_force_succeeds_and_logs_audit() {
     let agent_store = open_agent_store(&cas_dir).expect("open agent store");
     let task_store = cas::store::open_task_store(&cas_dir).expect("open task store");
 
-    // Register a worker with a FRESH heartbeat.
     let mut alive_worker = cas::types::Agent::new(
         "alive-force-worker-86c5".to_string(),
         "alive-force-worker".to_string(),
@@ -7645,7 +7536,6 @@ async fn test_reset_alive_worker_task_with_force_succeeds_and_logs_audit() {
         .register(&alive_worker)
         .expect("register alive worker");
 
-    // Create a task and assign it to the alive worker.
     let created = service
         .cas_task_create(Parameters(make_task_create_req(
             "Force-reset live task test (cas-86c5)",
@@ -7700,9 +7590,6 @@ async fn test_reset_alive_worker_task_with_force_succeeds_and_logs_audit() {
     );
 }
 
-// =============================================================================
-// cas-dbbb: factory-mode session UUID → display-name normalization in task.update
-// =============================================================================
 
 #[tokio::test]
 async fn immutable_qa_assignment_does_not_follow_the_moving_epic() {
@@ -8003,7 +7890,6 @@ async fn test_factory_mode_normalizes_session_uuid_assignee_to_display_name() {
     let agent_store = open_agent_store(&cas_dir).expect("open agent store");
     let task_store = cas::store::open_task_store(&cas_dir).expect("open task store");
 
-    // Register a worker with a distinct session ID and display name.
     const WORKER_SESSION: &str = "sess-uuid-abcdef-1234";
     const WORKER_NAME: &str = "calm-owl";
 
@@ -8014,7 +7900,6 @@ async fn test_factory_mode_normalizes_session_uuid_assignee_to_display_name() {
     // SAFETY: we hold the process-wide env lock for the full test body.
     test_env.set("CAS_FACTORY_MODE", "1");
 
-    // Create a task.
     let created = service
         .cas_task_create(Parameters(make_task_create_req(
             "UUID-normalization test (cas-dbbb)",
@@ -8087,9 +7972,6 @@ async fn test_factory_mode_normalizes_session_uuid_assignee_to_display_name() {
     );
 }
 
-// =============================================================================
-// cas-bf98: empty assignee clear must unassign — never remap to a live worker
-// =============================================================================
 
 /// Supervisor used `assignee=""` to clear so a worker would not hold two concurrent
 /// tasks. Factory-mode session-id normalization treated `""` as a session id and

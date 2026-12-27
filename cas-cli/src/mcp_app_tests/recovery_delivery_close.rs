@@ -11,9 +11,6 @@ use crate::mcp_app_tests::recovery_delivery::{
 use crate::store::open_task_store;
 use crate::test_env_guard::TestEnvGuard;
 
-/// cas-bc25, replaying cas-afd2 on Nov 12: CI named two failing tests, the
-/// first repair brief named only those, and a third test of their class failed
-/// next. With the failing tests recorded as data, a decline needs the class.
 #[tokio::test]
 async fn request_changes_accepts_missing_class_audit_cas_09b9() {
     use std::io::Write;
@@ -37,9 +34,6 @@ async fn request_changes_accepts_missing_class_audit_cas_09b9() {
     task.deliverables.factory_branch_anchor = Some(f.final_tip.clone());
     task.status = TaskStatus::AwaitingMerge;
     tasks.update(&task).unwrap();
-    // Replay the real CI watcher against a disposable GitHub transport. Logs
-    // include test failures, but only structured, head-bound caused receipts
-    // may create the class-audit fact (cas-0eb4).
     git(repo, &["remote", "add", "origin", "https://github.com/example/class-audit.git"]);
     let gh = root.join("gh");
     let runs = serde_json::json!({"workflow_runs":[{
@@ -162,9 +156,6 @@ esac
         assert_eq!(tasks.get(TASK).unwrap().status, TaskStatus::Open);
         assert!(tasks.get_execution_state(TASK).unwrap().unwrap().get("class_audit").is_none());
     }
-    // cas-adca: decode the structural field and enter the real spawn handler,
-    // rather than calling the class helper with an already-recorded answer.
-    // This store-level recovery fixture needs the peer outbox used by spawn routing.
     let conn = rusqlite::Connection::open(root.join("cas.db")).unwrap();
     for sql in crate::migration::MIGRATIONS.iter().find(|m| m.id == 268).unwrap().up {
         conn.execute_batch(sql).unwrap();
@@ -220,8 +211,6 @@ esac
     assert_eq!(tasks.get_execution_state(TASK).unwrap().unwrap()["failing_tests"], serde_json::json!(expected));
 }
 
-/// GH #2193: a real close owns its process until post-park publication and
-/// the late outcome writer finish. Shutdown/recycle must preserve that owner.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn parked_close_survives_worker_shutdown_cas_d893() {
@@ -395,11 +384,6 @@ async fn merge_before_park_refuses_new_review_cas_d22c() {
     assert!(cas_store::get_latest_verification_dispatch(&repo.join(".cas"), TASK).unwrap().is_none());
 }
 
-/// cas-30c2 (pulse-card, Dec 8): a fix sat green for 37 minutes with no merge
-/// attempt. A parked tip whose lane CI has been green for over five minutes and
-/// has no merge attempt wakes the supervisor once. cas-30c2-improvements: the
-/// published tip counts even when the anchor never followed it, as when the
-/// follower refuses a push that names another task.
 #[tokio::test]
 async fn green_unmerged_delivery_wakes_supervisor_once_after_five_minutes_cas_30c2() {
     let mut env = TestEnvGuard::temp_home();

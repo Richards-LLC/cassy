@@ -364,11 +364,6 @@ fn attributed_rows(
         .collect())
 }
 
-/// A task materialized by an accepted cross-project proposal is intentionally
-/// retained in the target project even though its origin belongs to a peer.
-/// Only the local acceptance record says so (cas-11ba): the accept path and
-/// the sync pull of a server-attested proposal write `accepted_proposal_targets`,
-/// while task notes are free text a close or cancel reason can fill.
 fn is_accepted_proposal_task(
     conn: &rusqlite::Connection,
     task_id: &str,
@@ -1194,9 +1189,6 @@ pub(super) fn inspect_purge_state(
         include_unknown,
     )?;
     let proven_rule_count = count_proven_attributed_rules(&conn, &analysis.delete_set)?;
-    // cas-7e38: team-linked sync writes only the team+project watermark.
-    // Never let a frozen (or freshly unrelated) personal pull authorize this
-    // scope. Missing keys remain unknown; config/schema/read failures abort.
     let cloud = CloudConfig::load_from_cas_dir(cas_root)?;
     cloud.validate_team_only().map_err(anyhow::Error::msg)?;
     let key = pull_watermark_key(cloud.active_team_id().as_deref(), project_id);
@@ -1321,17 +1313,10 @@ fn execute_purge_foreign_with_output(
     let project_id = resolve_canonical_id_for_sync(cas_root)
         .map_err(|error| anyhow::anyhow!(error.to_string()))?;
 
-    // cas-7fbb: delete + re-pull must use local openers so the re-pull does
-    // not re-feed SyncQueue.
     let store = open_store_local(cas_root)?;
     let task_store = open_task_store_local(cas_root)?;
     let rule_store = open_rule_store_local(cas_root)?;
     let skill_store = open_skill_store_local(cas_root)?;
-    // cas-bba4: extra stores required by the extended `CloudSyncer::pull`
-    // signature. purge-foreign only deletes content entities (entries/tasks/
-    // rules/skills), so these are passed through purely to satisfy the
-    // scoped pull contract — the 5 new entity kinds are repopulated from
-    // cloud after the local content wipe.
     let spec_store = open_spec_store(cas_root)?;
     let event_store = open_event_store(cas_root)?;
     let prompt_store = open_prompt_store(cas_root)?;
@@ -1352,9 +1337,6 @@ fn execute_purge_foreign_with_output(
         .unwrap_or_default();
     let metadata_would_clear = metadata_cleanup_counts(&metadata_before, &project_id);
 
-    // cas-a034 / GH #132: resolve the concrete delete set and the safety state
-    // BEFORE anything destructive happens, so --dry-run can show exactly what
-    // would be lost and a real run can refuse when losing it is unrecoverable.
     let PurgeInspection {
         mut analysis,
         mut refusals,
@@ -1606,7 +1588,6 @@ Re-run 'cas cloud pull' first, or pass --force to purge anyway (destructive).",
         eprintln!("warning: purging despite safety refusal (--force):\n{reasons}");
     }
 
-    // Step 1: Back up the database (AC3: crash-safe — never fs::copy a live WAL DB)
     let timestamp = chrono::Utc::now().format("%Y%m%d_%H%M%S");
     let backup_path = cas_root.join(format!("cas.db.pre-purge-{timestamp}"));
     if db_path.exists() {
@@ -1631,7 +1612,6 @@ Re-run 'cas cloud pull' first, or pass --force to purge anyway (destructive).",
         bypass_tags=crate::gates::override_tag("G-145",bypass_tags);
     }
     if !bypass_tags.is_empty(){crate::gates::facts::observe_cli_output(cas_root,&bypass_tags);eprintln!("{bypass_tags}");}
-    // Step 3: Re-pull from cloud with project-scoped filtering
     let queue = SyncQueue::open(cas_root)?;
     queue.init()?;
     let peer_evidence_tasks_quarantined =

@@ -9,8 +9,6 @@ use crate::types::{Agent, AgentRole, AgentStatus};
 use cas_store::QueueOrigin;
 use std::sync::Mutex;
 
-/// cas-bb45: a supervisor acting for another team member looked exactly like
-/// the operator's own peer, and its merge ask was answered as if it were.
 #[test]
 fn another_users_supervisor_is_named_and_advisory_cas_bb45() {
     let machine = Machine::new();

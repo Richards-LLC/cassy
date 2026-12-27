@@ -116,7 +116,6 @@ impl SqliteCommitLinkStore {
         let files_changed_json: String = row.get("files_changed")?;
         let prompt_ids_json: String = row.get("prompt_ids")?;
 
-        // Parse JSON arrays
         let files_changed: Vec<String> =
             serde_json::from_str(&files_changed_json).unwrap_or_default();
         let prompt_ids: Vec<String> = serde_json::from_str(&prompt_ids_json).unwrap_or_default();

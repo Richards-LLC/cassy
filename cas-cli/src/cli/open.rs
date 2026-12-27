@@ -205,7 +205,6 @@ mod tests {
     fn test_scan_finds_git_repos() {
         let tmp = TempDir::new().unwrap();
 
-        // Create a git repo
         let repo_a = tmp.path().join("project-a");
         std::fs::create_dir_all(repo_a.join(".git")).unwrap();
 
@@ -213,7 +212,6 @@ mod tests {
         let non_repo = tmp.path().join("not-a-repo");
         std::fs::create_dir_all(&non_repo).unwrap();
 
-        // Create another git repo
         let repo_b = tmp.path().join("project-b");
         std::fs::create_dir_all(repo_b.join(".git")).unwrap();
 
@@ -230,10 +228,8 @@ mod tests {
     fn test_scan_ignores_files() {
         let tmp = TempDir::new().unwrap();
 
-        // Create a file (not a directory)
         std::fs::write(tmp.path().join("some-file.txt"), "hello").unwrap();
 
-        // Create a git repo
         let repo = tmp.path().join("real-project");
         std::fs::create_dir_all(repo.join(".git")).unwrap();
 
@@ -274,7 +270,6 @@ mod tests {
     fn test_projects_sorted_alphabetically() {
         let tmp = TempDir::new().unwrap();
 
-        // Create repos in non-alphabetical order
         for name in &["zebra", "apple", "mango"] {
             std::fs::create_dir_all(tmp.path().join(name).join(".git")).unwrap();
         }

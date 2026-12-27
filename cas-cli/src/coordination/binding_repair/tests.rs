@@ -58,10 +58,6 @@ fn runtime_rounds(root: &Path, capability: bool, rounds: usize) -> std::thread::
                 .write_all(&encode_message(&welcome).unwrap())
                 .unwrap();
             if !capability {
-                // Like a real runtime, stay connected until the client hangs up
-                // (here and after the drain reply below). On macOS, setsockopt on
-                // a peer-closed socket fails EINVAL before buffered frames are
-                // read (cas-cbcc).
                 let _ = stream.read(&mut [0; 1]);
                 return;
             }

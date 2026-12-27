@@ -21,8 +21,6 @@ use tokio::sync::mpsc;
 const WORKER_STARTUP_BRIEF: &str = "CAS_INTERNAL_WORKER_STARTUP_BRIEF";
 const WORKER_STARTUP_BRIEF_ARG: &str = "CAS_INTERNAL_WORKER_STARTUP_BRIEF_FILE";
 
-/// The operator's ideal, verbatim and operator-approved (cas-d9db). Every
-/// launch contract carries it; a macro so the OpenCode constants can `concat!` it.
 macro_rules! simplest_complete {
     () => {
         "Build the simplest complete thing. Hit every mark the task names, then stop: no step, check, flag, file or test the outcome doesn't need. Delete before you add; a smaller change that fully works beats a bigger one that also works. Before you claim, staff or hand anything over, read the real state: main, the file, a run of the script. Speed is part of done, so add a wait or rerun only when it catches a real failure. When a tool enforces a rule, trust its refusal; never force past one over someone's unsaved work."
@@ -43,9 +41,6 @@ macro_rules! supervisor_idle_guidance {
     };
 }
 
-/// cas-131a: the supervisor's first duty, ahead of merging and housekeeping.
-/// Claude's whole contract is its startup row, which must stay small enough
-/// for a hook to show whole (see the intro test in `factory::app`).
 macro_rules! supervisor_goal_guidance {
     () => {
         "Operator goal: solve their real goal, not only the literal ask. When they wait and a read-only answer is smaller than a handoff, do it yourself; writes and code stay with workers. \
@@ -57,19 +52,12 @@ macro_rules! supervisor_goal_guidance {
     };
 }
 
-/// cas-f9c2: merge-first and "ship independent work" displaced release
-/// ownership (a release cut without the requested fixes, 7 CI runs, an operator
-/// merge). Claude's restart row must still fit the hook surface.
 macro_rules! supervisor_release_guidance {
     () => {
         "Releasing: requested scope whole, unrelated landings held, first hard gate named; stalled → shortest authorized fallback; never redo work or re-ask authorization."
     };
 }
 
-/// cas-cbbe: Gemini 4 Neon under Antigravity idled on handoff prose past a
-/// production boot crash, called a logged-out CLI a gap, buried the operator
-/// in ids and read a terse "no" as a scope cut. The intro is the one text it
-/// surely reads; skill and user-level rules for these did not reach it.
 macro_rules! agy_supervisor_guidance {
     () => {
         " On resume the handoff is a hypothesis: triage session-start warnings, re-read each claimed status at its source, and before idling on a running gate pre-flight the next unverified one read-only (production env, config, boot). \
@@ -120,20 +108,6 @@ const OPENCODE_WORKER_INSTRUCTIONS: &str = concat!(
 /// assignment: `--prompt` starts a turn before the Cassy agent has loaded.
 pub const OPENCODE_WORKER_STARTUP_PROMPT: &str = "Cassy worker startup: call cas_coordination action=whoami, then cas_task action=mine. If assigned, choose exactly one task, call cas_task action=show and action=start, and add a progress note before implementation. If none is assigned, call cas_coordination action=message target=supervisor summary=\"ready\" message=\"ready for work\" to confirm readiness. Successful task action=start is authoritative assignment acceptance; no prose ACK is required.";
 
-// ===========================================================================
-// Canonical CAS role-instruction contract (cas-0263).
-//
-// Every launched factory agent — Claude / Codex / Grok × supervisor / worker —
-// must receive the SAME semantic role contract, differing only in the
-// harness-correct MCP tool prefix (`mcp__cas__` for Claude, `mcp__cs__` for
-// Codex, bare `cas__` for Grok) and launch syntax. The contract is carried on
-// the surface each runtime actually consumes: Codex `--config
-// developer_instructions`, Grok `--rules`, and Claude a launch-time queued intro
-// prompt (Claude has no equivalent launch flag). The renderers are the single
-// `supervisor_contract` and `worker_contract` renderers below (cas-8563b,
-// cas-d9db). Launch/config tests verify routing and harness tool prefixes;
-// instruction wording remains free to change.
-// ===========================================================================
 
 /// Whether a launch shape carries the supervisor or worker half of the contract.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -159,10 +133,6 @@ fn codex_supervisor_instructions() -> String {
     supervisor_contract("mcp__cs__", None, SupervisorContractHarness::Codex)
 }
 
-/// The Grok supervisor contract, delivered as `--rules` (EPIC cas-8888).
-/// Grok ignores SessionStart stdout, so `--rules` ("Extra rules to append to
-/// the system prompt") carries the role contract, and Grok namespaces MCP
-/// tools as `cas__<tool>`, not `mcp__cas__`/`mcp__cs__`.
 fn grok_supervisor_instructions() -> String {
     supervisor_contract("cas__", None, SupervisorContractHarness::Grok)
 }
@@ -195,13 +165,6 @@ enum SupervisorContractHarness {
     OpenCode,
 }
 
-/// The one supervisor-contract renderer (cas-d9db). Claude, Codex and Grok get
-/// the same rules; only the tool prefix, identity, checklist name and the
-/// lines a harness genuinely needs differ. Codex keeps its contract across
-/// compaction but drops skill text, so it alone carries the resident-core
-/// note (cas-cbbb), the in-turn polling ban (cas-6e08) and the commentary
-/// channel override (cas-ae046). Claude's contract is its intro prompt, so it
-/// alone carries the worker list.
 fn supervisor_contract(
     prefix: &str,
     worker_list: Option<&str>,
@@ -690,7 +653,7 @@ impl Default for PtyConfig {
 ///
 /// The Codex analog of `push_claude_config_dir_env`: `CODEX_HOME` scopes a
 /// codex account's config, credentials and session state (verified against
-/// codex-cli 0.147.0 in cas-9cc3). Like the Claude version this deliberately
+/// codex-cli 0.147.0). Like the Claude version this deliberately
 /// does nothing for omitted values, so ordinary inheritance is untouched.
 fn push_codex_home_env(env: &mut Vec<(String, String)>, role: &str, config_dir: Option<&str>) {
     if role != "worker" {
@@ -799,9 +762,6 @@ impl PtyConfig {
                 .rev()
                 .find(|(key, _)| key == name)
                 .map(|(_, value)| value.clone())
-                // Recipe fields belong to this resolved spawn. Inheriting a
-                // supervisor's model would fabricate evidence for an omitted
-                // worker selector and persist it through future recycles.
                 .or_else(|| {
                     (!recipe_fields.contains(&name))
                         .then(|| match std::env::var(name) {
@@ -822,11 +782,6 @@ impl PtyConfig {
         }
     }
 
-    /// Let a Codex supervisor's `cas serve` use the GitHub token its pane
-    /// already holds (cas-5f03). Codex starts `cs` with a curated environment,
-    /// so `gh` worked in the supervisor's shell while merge admission reached
-    /// GitHub anonymously. Only names are added to `cs.env_vars`; the value
-    /// never enters argv. Workers are excluded: their tokens are policy-removed.
     fn forward_codex_supervisor_github_environment(&mut self) {
         if launch_role(&self.env) != Some(AgentRole::Supervisor) {
             return;
@@ -1298,8 +1253,6 @@ impl PtyConfig {
                 "CAS_CLONE_PATH".to_string(),
                 cwd.to_string_lossy().to_string(),
             ),
-            // Suppress interactive prompts and cost/UX chrome for factory agents.
-            // The network-quieting vars are role-gated below (cas-7d8e).
             ("DISABLE_COST_WARNINGS".to_string(), "1".to_string()),
             (
                 "CLAUDE_CODE_DISABLE_TERMINAL_TITLE".to_string(),
@@ -1309,27 +1262,20 @@ impl PtyConfig {
             // skips Claude Code's first-run prompts, including the workspace
             // trust dialog, so a factory PTY never parks on one. It does NOT
             // trust the workspace, and an untrusted workspace runs no hooks at
-            // all (cas-0f5b). Trust is therefore recorded before spawn by
+            // all. Trust is therefore recorded before spawn by
             // the Claude backend's `prepare_workdir`, and the factory's SessionStart
             // canary refuses a worker whose hooks never ran. Kept: without it
             // any first-run prompt would still block an unattended pane.
             ("IS_DEMO".to_string(), "true".to_string()),
         ];
 
-        // Claude uses this path to associate file-history snapshots and project
-        // skills with a session. A factory worker must name its own worktree,
-        // not inherit the supervisor/main checkout's project directory: the
-        // latter lets Claude restore a foreign session snapshot over a tracked
-        // skill in the worker checkout (GH #507).
         if role == "worker" {
+            // Claude uses this directory to associate file-history snapshots and skills.
+            // Inheriting the supervisor's path can restore a foreign snapshot over worker files.
             env.push((
                 "CLAUDE_PROJECT_DIR".to_string(),
                 cwd.to_string_lossy().to_string(),
             ));
-            // cas-033a: like the Codex, Grok and OpenCode workers, a Claude
-            // worker names its own harness. Without this it inherited the
-            // supervisor's default worker CLI (e.g. codex), its registry row
-            // recorded that, and recycle relaunched it on the wrong harness.
             env.push(("CAS_FACTORY_WORKER_CLI".to_string(), "claude".to_string()));
         }
 
@@ -1344,22 +1290,12 @@ impl PtyConfig {
         }
         push_factory_worker_metadata_env(&mut env, role, factory_worker_cli, model, effort);
 
-        // cas-0bf4: cap cargo parallelism inside factory worker processes
-        // so a 4-worker factory doesn't stack `num_cpus`-way rustc jobs
-        // per worker and wedge the host via scheduler starvation
-        // (cas-4513 Claude Code JS crash-screen symptom). Emitted only
-        // for role="worker"; supervisor stays uncapped.
         push_worker_cargo_env(&mut env, role);
         push_local_bin_path_env(&mut env);
         push_supervisor_node_path_env(&mut env, role);
-        // cas-eb39: share dependency compilation across isolated worktrees
-        // without serializing their Cargo target directories.
         push_worker_build_cache_env(&mut env, role);
-        // cas-7d8e: silence non-essential traffic and pin the binary for
-        // workers only. The supervisor keeps feature-flag evaluation (Remote
-        // Control) and the auto-updater (security patches).
         push_worker_quiet_network_env(&mut env, role);
-        // cas-b143: the PostToolUse hook shortens an oversized Bash result to
+        // The PostToolUse hook shortens an oversized Bash result to
         // this many tokens. Claude's own BASH_MAX_OUTPUT_LENGTH is not set: it
         // cannot keep a result's tail.
         if let Some(tokens) = tool_output_tokens() {
@@ -1405,12 +1341,7 @@ impl PtyConfig {
             args.push("--model".to_string());
             args.push(m.to_string());
         }
-        // Add --effort flag only when the installed claude CLI supports it (cas-6ee8).
-        // Older CLI versions crash silently (non-zero exit, no useful error) when they
-        // encounter an unrecognised flag. The probe runs once and caches the result.
-        // When effort is None, omit the flag entirely — defer to the CLI's own default.
-        // Role-based defaults (supervisor→xhigh, worker→high) belong in the cascade
-        // resolver (WorkerSpec / factory config), not here in the spawn layer (cas-34f7f).
+        // Older Claude CLIs exit without a useful diagnostic on an unrecognized flag.
         if claude_supports_effort_flag() {
             if let Some(e) = effort {
                 args.push("--effort".to_string());
@@ -1473,10 +1404,6 @@ impl PtyConfig {
             });
         }
 
-        // cas-0bf4: optionally lower the worker's scheduling priority so
-        // the supervisor's Claude Code event loop wins scheduler fights.
-        // Only fires for role="worker" when `CAS_FACTORY_NICE_WORKER=1`
-        // is set by the supervisor-side factory config bridge.
         let (command, args) = maybe_wrap_with_nice("claude", args, role);
 
         Self {
@@ -1558,28 +1485,19 @@ impl PtyConfig {
         if let Some(sup) = supervisor_name {
             env.push(("CAS_SUPERVISOR_NAME".to_string(), sup.to_string()));
         }
-        // cas-9153: a Codex worker names its own harness in the pane too,
-        // not only in its `cs` MCP server's `-c` env. Hooks and `cas`
-        // commands run from the pane re-register the same session; without
-        // this their row dropped `worker_cli`, and recycle read it as Claude.
         if role == "worker" {
             env.push(("CAS_FACTORY_WORKER_CLI".to_string(), "codex".to_string()));
         }
         push_factory_worker_metadata_env(&mut env, role, factory_worker_cli, model, effort);
 
-        // cas-0bf4: see equivalent comment in `claude()`.
         push_worker_cargo_env(&mut env, role);
         push_local_bin_path_env(&mut env);
         push_supervisor_node_path_env(&mut env, role);
-        // cas-eb39: see equivalent comment in `claude()`.
         push_worker_build_cache_env(&mut env, role);
 
         let mut args = vec!["--yolo".to_string(), "--no-alt-screen".to_string()];
-        // cas-6c4e: when a newer Codex exists, launch shows an "Update now"
-        // dialog with that option preselected. The daemon's first Enter, meant
-        // for the startup prompt, accepted it: Codex ran `npm install -g
-        // @openai/codex`, mutating the host's global npm, and the session
-        // died. A factory pane never updates its harness, for either role.
+        // Codex preselects "Update now" when a newer version is available.
+        // The daemon's first Enter would accept it and start a global npm install.
         args.push("-c".to_string());
         args.push("check_for_update_on_startup=false".to_string());
         if let Some(tokens) = tool_output_tokens() {
@@ -1596,11 +1514,6 @@ impl PtyConfig {
             args.push("features.default_mode_request_user_input=false".to_string());
         }
 
-        // cas-bbc2: spawn-inject the CAS MCP server so every Codex agent (worker
-        // and supervisor) has mcp__cs__* tools even when the project was never
-        // integrated for the Codex harness (no .codex/config.toml). Must precede
-        // the developer_instructions block but order among `-c` flags is
-        // irrelevant to Codex.
         push_codex_mcp_server_args(
             &mut args,
             &session_id,
@@ -1656,7 +1569,6 @@ impl PtyConfig {
             args.push(startup_prompt);
         }
 
-        // cas-0bf4: see equivalent comment in `claude()`.
         let (command, args) = maybe_wrap_with_nice("codex", args, role);
 
         Self {
@@ -1917,23 +1829,9 @@ impl PtyConfig {
                 cwd.to_string_lossy().to_string(),
             ),
             ("IS_DEMO".to_string(), "true".to_string()),
-            // cas-921f (P1 fix-round): a grok process is ALWAYS grok — set
-            // this unconditionally rather than relying on
-            // `factory_worker_cli`, which the worker spawn path leaves
-            // `None` (see `build_worker_config`, cas-mux/pane/mod.rs). Grok
-            // has no Codex-style `-c mcp_servers.*.env` override mechanism
-            // (Phase 2 finding: it discovers `cas serve` natively via
-            // `.mcp.json`/`~/.claude.json`, inheriting this process's own
-            // env like `claude()` does) — so this is the ONLY place the
-            // signal can originate. Without it, `apply_factory_worker_metadata`
-            // (mcp/daemon.rs) / the direct-registration fallback
-            // (hooks/handlers/handlers_session.rs) never see
-            // `CAS_FACTORY_WORKER_CLI`, `worker_cli_from_agent` silently
-            // defaults every grok worker to `Claude`, and Phase 4's entire
-            // harness-aware is-wedged/liveness path never engages for a
-            // real grok worker — it globs `~/.claude/projects/*` for a
-            // transcript that lives at `~/.grok/sessions/*` and always
-            // resolves `None`.
+            // Grok has no Codex-style MCP environment override.
+            // It discovers `cas serve` via `.mcp.json` or `~/.claude.json`
+            // and inherits the launcher process environment.
             ("CAS_FACTORY_WORKER_CLI".to_string(), "grok".to_string()),
         ];
 
@@ -1945,11 +1843,9 @@ impl PtyConfig {
         }
         push_factory_worker_metadata_env(&mut env, role, factory_worker_cli, model, effort);
 
-        // cas-0bf4: see equivalent comment in `claude()`.
         push_worker_cargo_env(&mut env, role);
         push_local_bin_path_env(&mut env);
         push_supervisor_node_path_env(&mut env, role);
-        // cas-eb39: see equivalent comment in `claude()`.
         push_worker_build_cache_env(&mut env, role);
 
         let mut args = vec![
@@ -1979,7 +1875,6 @@ impl PtyConfig {
         args.push("--rules".to_string());
         args.push(instructions);
 
-        // cas-0bf4: see equivalent comment in `claude()`.
         let (command, args) = maybe_wrap_with_nice("grok", args, role);
 
         Self {
@@ -2038,8 +1933,7 @@ impl PtyConfig {
             // `None`, and `worker_cli_from_agent` would default this worker to
             // Claude and look for its transcript in the wrong place.
             ("CAS_FACTORY_WORKER_CLI".to_string(), "agy".to_string()),
-            // A factory pane never updates its harness mid-session (cf. cas-6c4e).
-            // agy only honours the literal `true`.
+            // agy only honors the literal `true` for this switch.
             ("AGY_CLI_DISABLE_AUTO_UPDATE".to_string(), "true".to_string()),
         ];
         if let Some(root) = cas_root {
@@ -2089,16 +1983,6 @@ pub fn agy_model_effort(model: Option<String>, effort: Option<String>) -> (Optio
     }
 }
 
-/// Expected number of concurrent factory workers the CPU is being
-/// shared among when auto-computing `CARGO_BUILD_JOBS`. On a 16-thread
-/// dev box (soundwave, reference host for cas-4513 + cas-0bf4 evidence)
-/// this divides the CPU budget into 4 × 4-thread slices, which kept the
-/// host below scheduler saturation in the sessions where we observed
-/// the Claude Code JS crash-screen wedges.
-///
-/// Override the assumption by setting `CAS_FACTORY_CARGO_BUILD_JOBS`
-/// explicitly — e.g., a supervisor running 8 workers on a 16-thread
-/// host should export `CAS_FACTORY_CARGO_BUILD_JOBS=2`.
 const DEFAULT_WORKER_CONCURRENCY_ASSUMPTION: usize = 4;
 
 /// Compute the `CARGO_BUILD_JOBS` value to export into a worker's env.
@@ -2129,48 +2013,11 @@ fn cargo_build_jobs_for_worker(active_workers: Option<usize>) -> Option<String> 
     Some(capped.to_string())
 }
 
-/// How many workers to assume are competing for the host when derating
-/// `CARGO_BUILD_JOBS` (cas-4614, GH #107).
-///
-/// `DEFAULT_WORKER_CONCURRENCY_ASSUMPTION` is a **floor**, not a default that
-/// a live count replaces. Taking the max in both directions would let a
-/// single-worker fleet claim `cores / 1` — every thread on the box — which is
-/// the storm the derate exists to prevent, and the count is only a snapshot
-/// anyway: more workers usually follow. So a fleet at or below the assumption
-/// keeps exactly today's behaviour, and a larger fleet derates further.
-///
-/// The count is read at spawn time and baked into the child's environment, so
-/// a worker spawned early keeps its allocation as the fleet grows. That is a
-/// known limitation, not an oversight: `CARGO_BUILD_JOBS` is an env var, and
-/// re-deriving it would mean re-spawning the pane. Erring conservative at the
-/// floor is what keeps the early-spawn case from being harmful.
 fn worker_concurrency_divisor(active_workers: Option<usize>) -> usize {
     let observed = active_workers.unwrap_or(0);
     std::cmp::max(DEFAULT_WORKER_CONCURRENCY_ASSUMPTION, observed)
 }
 
-/// Spawn-inject the CAS MCP server into a Codex command via `-c` overrides
-/// (cas-bbc2). Codex does NOT read Claude's `.mcp.json`; it only discovers the
-/// CAS server from a project `.codex/config.toml` written by `cas init`/`cas
-/// update` (`configure_codex_mcp_server`). Projects integrated for Claude but
-/// never for Codex (e.g. gabber-studio: has `.mcp.json`, no `.codex/`) therefore
-/// spawned Codex agents with **zero** `mcp__cs__*` tools, which burned the whole
-/// session reverse-engineering the wire protocol and produced no code.
-///
-/// Injecting the server at spawn time makes every Codex agent (worker and
-/// supervisor) self-contained regardless of downstream integration. We mirror
-/// `configure_codex_mcp_server` exactly — `command="cas"`, `args=["serve"]`,
-/// `env.CAS_CODEX_FALLBACK_SESSION="1"` — and register under the `cs` key so the
-/// resulting tool prefix is `mcp__cs__` (the Codex alias used throughout the
-/// factory prompts and skills; intentionally distinct from Claude's `mcp__cas__`).
-///
-/// Each value is valid TOML so Codex's `-c key=value` parser (value parsed as
-/// TOML, raw-string fallback) yields the intended types: quoted strings stay
-/// strings, `["serve"]` becomes a string array. If a project DOES ship a
-/// `.codex/config.toml`, its `cs` entry merges with these overrides. Cassy
-/// entries under any other key (e.g. a user-level `[mcp_servers.cas]`) are
-/// disabled by the cas-mux Codex backend so each agent runs one `cas serve`
-/// (cas-8a20).
 fn push_codex_mcp_server_args(
     args: &mut Vec<String>,
     session_id: &str,
@@ -2179,7 +2026,9 @@ fn push_codex_mcp_server_args(
     cas_root: Option<&PathBuf>,
     supervisor_name: Option<&str>,
 ) {
-    // cas-8c80: Codex 0.146's interactive code-mode catalog does not project
+    // Codex reads MCP entries from TOML, not Claude's `.mcp.json`.
+    // Its `-c` values parse as TOML, so preserve string and array types here.
+    // Codex 0.146's interactive code-mode catalog does not project
     // spawn-injected MCP servers into its nested `exec` tool catalog. Keep code
     // mode available, but make CAS a direct-only namespace so the native
     // coordination/task tools remain callable alongside code-mode tools. This
@@ -2205,56 +2054,22 @@ fn push_codex_mcp_server_args(
         args.push(format!("mcp_servers.cs.env.CAS_ROOT={root}"));
     }
     push_codex_machine_credential_env(args);
-    // cas-3522: inject the canonical session id into the `cs` MCP server env so
-    // `get_agent_id()` auto-registers the agent on its FIRST tool call — the same
-    // env fast-path Claude workers rely on. Codex starts MCP servers with a
-    // restricted env (it does not pass the codex process env through), so without
-    // this the `cs` server comes up identity-less and whoami/task fail with
-    // "Agent not registered" until the worker brute-forces a manual `register`.
     args.push("-c".to_string());
     args.push(format!(
         "mcp_servers.cs.env.CAS_SESSION_ID=\"{session_id}\""
     ));
-    // cas-7592: also inject CAS_AGENT_NAME and CAS_AGENT_ROLE into the `cs` MCP
-    // env. Codex does NOT forward the codex process env into MCP servers, so
-    // without these the eager auto-registration (mcp/server/runtime.rs) falls
-    // back to the literal name "worker" and Agent::new's default role=Standard.
-    // The result is a three-way NAME-SPLIT: the mux registers the pane under
-    // `name` (e.g. strong-gazelle-97) and keys delivery/interrupt on it, but the
-    // CAS agent registers as name="worker"/role=Standard — invisible to
-    // worker_status, agent_list, and shutdown_workers (all filter role==Worker)
-    // and unaddressable (the supervisor can only send to a name == pane id).
-    // Injecting `name` makes the registered agent name == pane id, and `role`
-    // makes it surface as a Worker, unifying identity across registration,
-    // worker_status, delivery, AND shutdown in one move. We pass `name` directly
-    // (no `codex-<name>-<uuid>` suffix stripping) so names containing hyphens
-    // (every adjective-animal-NN id) round-trip exactly.
+    // Codex does not forward the process environment to MCP servers.
+    // Pass worker name and role in the server configuration.
     args.push("-c".to_string());
     args.push(format!("mcp_servers.cs.env.CAS_AGENT_NAME=\"{name}\""));
     args.push("-c".to_string());
     args.push(format!("mcp_servers.cs.env.CAS_AGENT_ROLE=\"{role}\""));
-    // cas-ae2f: Codex does not inherit the pane's arbitrary process env into
-    // its MCP subprocess. The factory spawner already supplies the owning
-    // supervisor name to worker PtyConfig; mirror that trusted spawn datum
-    // into `cs` so the documented logical `target=supervisor` route resolves.
     if let Some(supervisor_name) = supervisor_name {
         args.push("-c".to_string());
         args.push(format!(
             "mcp_servers.cs.env.CAS_SUPERVISOR_NAME=\"{supervisor_name}\""
         ));
     }
-    // cas-8aaf: inject factory context env vars so the `cs` MCP server
-    // knows it is running inside a factory session. Without these, the server
-    // process has CAS_AGENT_ROLE=worker but lacks CAS_FACTORY_MODE. Two
-    // downstream factory-policy selections depend on these values:
-    //
-    //   1. CAS_FACTORY_MODE=1: enables factory-worker close/review routing.
-    //
-    //   2. CAS_FACTORY_WORKER_CLI=codex: makes worker_harness_from_env() return
-    //      Codex, which (a) causes verification_required_for_task_type() to
-    //      return false for Codex workers under supervisor-owned review,
-    //      (b) makes is_worker_without_subagents_from_env() true, and (c) selects
-    //      mcp__cs__coordination (not mcp__cas__coordination) in guidance text.
     args.push("-c".to_string());
     args.push("mcp_servers.cs.env.CAS_FACTORY_MODE=\"1\"".to_string());
     args.push("-c".to_string());
@@ -2383,12 +2198,6 @@ fn push_local_bin_path_env_with(
     }
 }
 
-/// Give a supervisor Node and npm when either is missing from `PATH` (cas-5f03).
-///
-/// A daemon started outside a login shell passes on a `PATH` without nvm's
-/// Node, so the supervisor's merges could not regenerate hub-web output
-/// (`node: command not found`). Appends the bin directory of the Node that
-/// nvm's `default` alias names. Reads alias files only; never runs a shell.
 fn push_supervisor_node_path_env(env: &mut Vec<(String, String)>, role: &str) {
     if !matches!(role, "supervisor" | "director") {
         return;
@@ -2456,9 +2265,6 @@ fn nvm_default_bin(nvm: &std::path::Path) -> Option<PathBuf> {
     None
 }
 
-/// Push the `CARGO_BUILD_JOBS` env entry into `env` when `role == "worker"`.
-/// Extracted from `PtyConfig::{claude,codex}` to remove the duplicated
-/// block those two call sites used to carry verbatim (cas-0bf4).
 fn push_worker_cargo_env(env: &mut Vec<(String, String)>, role: &str) {
     if role != "worker" {
         return;
@@ -2524,31 +2330,9 @@ fn executable_on_path(name: &str) -> bool {
     std::env::split_paths(&path).any(|dir| dir.join(name).is_file())
 }
 
-/// Quiet a factory *worker's* outbound traffic and pin its binary (cas-7d8e).
-///
-/// `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` and `DISABLE_AUTOUPDATER` are
-/// right for workers: a worker is a short-lived, headless lane that must not
-/// swap its CLI binary mid-EPIC, and nobody drives it from a phone.
-///
-/// They are wrong for the supervisor, for two confirmed reasons:
-/// - Remote Control requires feature-flag evaluation, which the traffic var
-///   disables outright (`claude doctor` says so explicitly). The supervisor is
-///   the one long-running session an operator plausibly wants to steer
-///   remotely.
-/// - The traffic var *bundles* the auto-updater kill switch, so a factory
-///   supervisor never receives security/CVE patches (anthropics/claude-code#53899).
-///
-/// Follows the same worker-only shape as `push_worker_cargo_env`. The quiet-UX
-/// vars (`DISABLE_COST_WARNINGS`, `CLAUDE_CODE_DISABLE_TERMINAL_TITLE`,
-/// `IS_DEMO`) are unrelated to flag evaluation and stay unconditional.
-///
-/// Known trade-off, deliberately accepted: with the updater live, a supervisor
-/// can update the shared binary under `~/.local/share/claude/versions/`
-/// mid-run, so workers spawned before and after an update may differ in
-/// version. If that bites in practice, the narrower fix is to keep
-/// `DISABLE_AUTOUPDATER` unconditional and exempt only the traffic var — at
-/// the cost of the security-patch half of this change.
 fn push_worker_quiet_network_env(env: &mut Vec<(String, String)>, role: &str) {
+    // Claude's traffic switch disables both the updater and feature-flag evaluation.
+    // Supervisors need the latter for Remote Control.
     if role != "worker" {
         return;
     }
@@ -2572,18 +2356,6 @@ pub fn tool_output_tokens() -> Option<u32> {
         .filter(|tokens| *tokens > 0)
 }
 
-/// If `CAS_FACTORY_NICE_WORKER=1` is set in the supervisor's env and
-/// `role == "worker"`, wrap the spawn command in `nice -n 10` so the
-/// worker's process tree (including cargo-driven rustc jobs) runs at
-/// a lower scheduling priority than the supervisor. Supervisor panes
-/// stay at nice 0 and therefore win CPU-contention fights, which keeps
-/// the factory steerable when workers start cargo-storming (cas-0bf4).
-///
-/// Non-worker roles and sessions without the sentinel env are passed
-/// through unchanged. `nice` must be on PATH (standard on every Linux
-/// and macOS host CAS supports); if it isn't, the worker will fail to
-/// spawn with a clear "nice not found" error from the PTY layer rather
-/// than silently running unwrapped — that's the safer fallback.
 fn maybe_wrap_with_nice(command: &str, args: Vec<String>, role: &str) -> (String, Vec<String>) {
     if role != "worker" {
         return (command.to_string(), args);
@@ -2609,13 +2381,10 @@ fn maybe_wrap_with_nice(command: &str, args: Vec<String>, role: &str) -> (String
     ("nice".to_string(), new_args)
 }
 
-/// macOS counts every process of a user against `kern.maxprocperuid`, so
-/// one worker's recursive shell can make fork fail host-wide (cas-9aa3). A
-/// worker starts with its soft `RLIMIT_NPROC` below that ceiling: its forks
-/// fail first, and the operator's own shells keep the reserve needed to stop
-/// it. Other roles and platforms launch unchanged.
 #[cfg(target_os = "macos")]
 fn worker_process_budget(program: String, args: Vec<String>, env: &[(String, String)]) -> (String, Vec<String>) {
+    // macOS counts every process for the user against `kern.maxprocperuid`.
+    // The lower worker limit leaves room for the operator's shells to fork.
     let worker = launch_role(env) == Some(AgentRole::Worker);
     let Some(limit) = worker.then(worker_process_limit).flatten() else {
         return (program, args);
@@ -2806,12 +2575,6 @@ impl Pty {
             config.forward_codex_supervisor_github_environment();
         }
 
-        // cas-bbc2 preflight: a Codex agent's CAS MCP server is spawn-injected as
-        // `mcp_servers.cs.command=cas`, but Codex can only launch it if the `cas`
-        // binary is resolvable on PATH. Detect Codex by the direct command or the
-        // niced wrapper form (cas-0bf4) so the preflight covers both. Refuse loudly
-        // with remediation rather than spawning a worker that comes up with zero
-        // CAS tools and flails.
         let codex_spawn = is_codex;
         if codex_spawn && !cas_binary_on_path(&config) {
             return Err(Error::pty(
@@ -2843,8 +2606,6 @@ impl Pty {
             })
             .map_err(|e| Error::pty(format!("Failed to open PTY: {e}")))?;
 
-        // Build command. A worker starts inside the credential-store mask
-        // when the operator has a store to hide (cas-5b3d).
         let mut program = config.command.clone();
         let mut args = config.args.clone();
         if let Some(binary) = claude_binary {
@@ -2868,10 +2629,6 @@ impl Pty {
 
         if let Some(cwd) = &config.cwd {
             cmd.cwd(cwd);
-            // STEP 1 (cas-5232): Log the actual cwd being set on the PTY command so
-            // the daemon trace carries an auditable record of where each worker process
-            // will land.  This runs on the main thread immediately before spawn, so the
-            // log timestamp is tightly coupled to the PTY launch.
             tracing::info!(
                 command = %config.command,
                 cwd = %cwd.display(),
@@ -2892,7 +2649,6 @@ impl Pty {
         }
         cmd.env_remove(WORKER_CREDENTIAL_WARNING_ENV);
 
-        // cas-0cd56: an agent's `gh` reads go through Cassy's conditional cache.
         #[cfg(unix)]
         if config.env.iter().any(|(key, _)| key == "CAS_AGENT_NAME")
             && let Some(shim) = crate::gh_shim::install()
@@ -3040,10 +2796,7 @@ impl Pty {
             .map_err(|e| Error::pty(format!("Failed to get writer: {e}")))?;
 
         let writer = Arc::new(Mutex::new(writer));
-        // Factory loop v2 C4a: every write, including the terminal replies
-        // below, goes through the pane's input queue. Only its writer thread
-        // locks `writer`, so a write blocked on a full PTY can never stall
-        // the reader's CPR reply (cas-786a6 review L2).
+        // Terminal replies use the queue so a blocked PTY write cannot stall the reader.
         let input = crate::input_queue::PtyInput::start(
             &id,
             Arc::clone(&writer),
@@ -3051,18 +2804,8 @@ impl Pty {
         )?;
 
         if is_codex {
-            // Codex blocks at startup until it gets a reply to its cursor-position
-            // (DSR) probe, so feed it a synthetic cursor-position report a few times
-            // to unstick rendering.
-            //
-            // This MUST NOT use `tokio::spawn`. `Pty::spawn` is a *synchronous*
-            // constructor and is routinely called from threads with no ambient Tokio
-            // runtime (the factory daemon's blocking spawn path), where `tokio::spawn`
-            // panics with "there is no reactor running" and takes the whole supervisor
-            // down at INIT (cas-e202). Use a detached std thread + `blocking_lock`,
-            // mirroring `reader_loop` below, so the keep-alive has zero runtime
-            // dependency. `blocking_lock` is safe here because this is a fresh OS
-            // thread, never a Tokio worker thread.
+            // Codex blocks startup rendering until it receives a cursor-position (DSR) reply.
+            // This synchronous spawn path can run on a thread with no Tokio runtime.
             let input = input.input().clone();
             std::thread::spawn(move || {
                 for _ in 0..10 {
@@ -3183,7 +2926,6 @@ impl Pty {
         self._worker_startup_prompt_file = Some(tempfile::TempPath::from_path(path));
     }
 
-    /// Reader loop that forwards raw PTY output
     fn reader_loop(
         mut reader: Box<dyn Read + Send>,
         reply: Box<dyn Fn(&[u8]) + Send>,
@@ -4351,7 +4093,7 @@ mod tests {
         Ok(String::from_utf8_lossy(&output).into_owned())
     }
 
-    /// cas-9aa3: a macOS worker starts below the per-user process ceiling, so
+    /// A macOS worker starts below the per-user process ceiling, so
     /// its runaway tree hits fork failure while the operator keeps a reserve;
     /// a supervisor keeps the inherited limit.
     #[cfg(target_os = "macos")]
@@ -4367,11 +4109,6 @@ mod tests {
         }
     }
 
-    /// cas-5b3d: a worker cannot read the operator's Neon or Vercel store by
-    /// any route the PreToolUse hook cannot parse (interpreter one-liners, a
-    /// piped shell, variable indirection, /proc), with no hook involved;
-    /// a supervisor running the same probe still reads it, and the worker's
-    /// git, gh, node, cargo and ssh config keep working.
     #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn worker_launch_hides_operator_credential_stores_from_every_reader_cas_5b3d() {
@@ -4819,9 +4556,6 @@ echo SMOKE_DONE
         );
     }
 
-    /// cas-bbc2 AC#2: a Codex worker spawn must inject the CAS MCP server via
-    /// `-c` overrides so it has `mcp__cs__*` tools without a project
-    /// `.codex/config.toml`. Mirrors `configure_codex_mcp_server`.
     #[tokio::test]
     async fn test_pty_config_codex_worker_injects_cas_mcp_server() {
         let mut env = TestEnvGuard::temp_home();
@@ -5180,8 +4914,6 @@ esac
         std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o700)).unwrap();
         std::fs::write(temp.path().join("cas"), "fixture preflight only").unwrap();
         env.set("PATH", temp.path());
-        // cas-5f03 replay: a hub-launched daemon's PATH has no Node, while nvm's
-        // default alias chain names an installed one beside an older decoy.
         env.remove("NVM_DIR");
         env.remove("GH_TOKEN");
         let nvm = dirs::home_dir().unwrap().join(".nvm");
@@ -5294,8 +5026,6 @@ esac
         );
     }
 
-    /// cas-bbc2: the supervisor is equally self-contained — a Codex supervisor
-    /// must also get the spawn-injected CAS MCP server.
     #[tokio::test]
     async fn test_pty_config_codex_supervisor_injects_cas_mcp_server() {
         let config = PtyConfig::codex(
@@ -5318,9 +5048,6 @@ esac
         );
     }
 
-    /// cas-bbc2 AC#3: the Codex worker startup prompt must drive a single-task
-    /// loop (start exactly one task at a time), preserving factory coordination
-    /// policy without claiming verification blocks unrelated work.
     #[tokio::test]
     async fn test_pty_config_codex_worker_single_task_loop() {
         let _env = TestEnvGuard::new();
@@ -5348,10 +5075,6 @@ esac
         );
     }
 
-    /// cas-3522: the Codex `cs` MCP server must receive the canonical session id
-    /// so `get_agent_id()` auto-registers the agent on the first tool call.
-    /// Without it the worker burns ~6 failed calls ("Agent not registered")
-    /// before brute-forcing a manual register.
     #[tokio::test]
     async fn test_pty_config_codex_worker_injects_session_id() {
         let _env = TestEnvGuard::new();
@@ -5386,12 +5109,6 @@ esac
         assert!(!codex_worker_startup_names_session(startup, "codex-test-worker-"), "{startup}");
     }
 
-    /// cas-7592: the Codex `cs` MCP server must also receive CAS_AGENT_NAME (==
-    /// the mux pane id) and CAS_AGENT_ROLE so eager auto-registration names the
-    /// agent after its pane (not the literal "worker") and marks it role=Worker.
-    /// Without this the codex worker is unaddressable (delivery keys on a name ==
-    /// pane id) and invisible to worker_status/shutdown_workers (both filter
-    /// role==Worker).
     #[tokio::test]
     async fn test_pty_config_codex_worker_injects_agent_name_and_role() {
         let _env = TestEnvGuard::new();
@@ -5417,8 +5134,6 @@ esac
         );
     }
 
-    /// cas-7592: the Codex supervisor's `cs` MCP server likewise receives its
-    /// pane name and role so it registers under its real identity.
     #[tokio::test]
     async fn test_pty_config_codex_supervisor_injects_agent_name_and_role() {
         let _env = TestEnvGuard::new();
@@ -5448,7 +5163,6 @@ esac
         );
     }
 
-    /// cas-3522: the supervisor's cs MCP server also needs CAS_SESSION_ID.
     #[tokio::test]
     async fn test_pty_config_codex_supervisor_injects_session_id() {
         let _env = TestEnvGuard::new();
@@ -5470,13 +5184,6 @@ esac
         );
     }
 
-    /// cas-8aaf: the Codex `cs` MCP server must receive CAS_FACTORY_MODE=1 and
-    /// CAS_FACTORY_WORKER_CLI=codex so the MCP server's is_factory_worker check
-    /// fires and worker_harness_from_env() returns Codex. Without these env vars
-    /// the `cs` server doesn't know it is inside a factory session:
-    ///   - CAS_FACTORY_MODE absent → factory close/review routing is wrong.
-    ///   - CAS_FACTORY_WORKER_CLI absent → worker_harness_from_env() defaults to
-    ///     Claude → verification_required_for_task_type() returns the wrong policy.
     #[tokio::test]
     async fn test_pty_config_codex_worker_injects_factory_mode_and_worker_cli_cas_8aaf() {
         let _env = TestEnvGuard::new();
@@ -5504,8 +5211,6 @@ esac
         );
     }
 
-    /// cas-8aaf: a Codex supervisor spawn must also receive the factory env vars
-    /// in its `cs` MCP server so supervisor-side harness detection is consistent.
     #[tokio::test]
     async fn test_pty_config_codex_supervisor_injects_factory_mode_and_worker_cli_cas_8aaf() {
         let _env = TestEnvGuard::new();
@@ -5633,26 +5338,18 @@ esac
                 "Before going idle, use existing evidence to find and advance remaining authorized \
                  work toward the operator's goal.",
                 "If none remains, end the turn and wait for a real event.",
-                // cas-1dbd: Codex and Antigravity supervisors moved a ship-now
-                // order to a meeting time and sat through five identical
-                // verifier rejections. cas-131a: operator goal first.
                 supervisor_goal_guidance!(), supervisor_delivery_guidance!(),
-                // cas-f9c2: release ownership outranks merge-first housekeeping.
                 supervisor_release_guidance!(),
             ] {
                 assert!(surface.contains(guidance), "{harness} is missing {guidance}");
             }
-            // cas-cbbe: Antigravity only; other harnesses keep their contracts.
             assert_eq!(surface.contains(agy_supervisor_guidance!()), harness == "agy", "{harness}");
-            // cas-131a: every harness reads the same three sections in priority order.
             let at = ["Operator goal:", "Merge and verify:", "Housekeeping:"].map(|section| surface.find(section).unwrap_or_else(|| panic!("{harness} is missing {section}")));
             assert!(at.is_sorted(), "{harness} sections out of order {at:?}: {surface}");
         }
 
-        // cas-cbbb: Codex keeps developer_instructions across compaction but
-        // drops skill bodies read with `cat`, so supervisors re-read skills
-        // after every compaction (8.1 reads/h vs 0.8 for Claude). A resident
-        // signal → action core replaces that ritual, within a byte budget.
+        // Codex keeps developer instructions across compaction but drops
+        // skill bodies read with `cat`.
 
         let codex_bytes = codex_supervisor_instructions().len();
         assert!(
@@ -5665,9 +5362,6 @@ esac
     /// worker updates wake an idle supervisor. Triage and reply through the
     /// receiving harness's own coordination tool.
 
-    /// cas-83c8: the Codex worker prompt must instruct continued availability
-    /// after a task closes (you are not permanently done) and acting on injected
-    /// supervisor messages, without breaking the one-task-at-a-time rule.
 
     #[tokio::test]
     async fn test_pty_config_claude_with_teams() {
@@ -5742,8 +5436,6 @@ esac
         );
     }
 
-    /// cas-34f7f: when effort=None, --effort must be OMITTED (supervisor).
-    /// Role-based defaults belong in the cascade resolver, not pty.rs.
     #[tokio::test]
     async fn test_pty_config_claude_supervisor_no_effort_omits_flag() {
         let mut env = TestEnvGuard::new();
@@ -5766,7 +5458,6 @@ esac
         );
     }
 
-    /// cas-34f7f: when effort=None, --effort must be OMITTED (worker).
     #[tokio::test]
     async fn test_pty_config_claude_worker_no_effort_omits_flag() {
         let mut env = TestEnvGuard::new();
@@ -5789,7 +5480,6 @@ esac
         );
     }
 
-    /// cas-34f7f: explicit effort is passed through verbatim for Claude.
     #[tokio::test]
     async fn test_pty_config_claude_worker_with_explicit_effort() {
         let mut env = TestEnvGuard::new();
@@ -5813,8 +5503,6 @@ esac
         assert_eq!(config.args[idx + 1], "medium");
     }
 
-    /// GH #810 (cas-d019): a spawn whose inherited PATH lacks `~/.local/bin`
-    /// gets it prepended; one that already has it is left alone.
     #[test]
     fn local_bin_is_prepended_to_path_only_when_missing() {
         let root = std::env::temp_dir().join(format!("cas-pty-localbin-{}", std::process::id()));
@@ -5851,8 +5539,6 @@ esac
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// cas-556a: `max` passes through to Codex unchanged as
-    /// `model_reasoning_effort=max` and to Claude as `--effort max`.
     #[tokio::test]
     async fn test_pty_config_max_effort_passes_through_to_codex_and_claude() {
         let mut env = TestEnvGuard::new();
@@ -5896,7 +5582,6 @@ esac
         assert_eq!(claude.args[idx + 1], "max");
     }
 
-    /// cas-34f7f: Codex worker with explicit effort → --config model_reasoning_effort=<v>.
     #[tokio::test]
     async fn test_pty_config_codex_worker_with_effort_high() {
         let _env = TestEnvGuard::new();
@@ -5918,7 +5603,6 @@ esac
         );
     }
 
-    /// cas-34f7f: Codex worker with None effort → no model_reasoning_effort arg.
     #[tokio::test]
     async fn test_pty_config_codex_worker_with_no_effort() {
         let _env = TestEnvGuard::new();
@@ -5940,7 +5624,6 @@ esac
         );
     }
 
-    // ── cas-6ee8: --effort version guard tests ────────────────────────────
 
     #[tokio::test]
     async fn test_claude_chrome_flag_for_supervisor_and_worker_when_supported() {
@@ -6017,9 +5700,7 @@ esac
 
     #[tokio::test]
     async fn test_effort_flag_omitted_when_unsupported() {
-        // Regression test for cas-6ee8: when the installed claude CLI does not
-        // support --effort, the flag must be silently omitted (not injected)
-        // so the subprocess does not crash with an unrecognised-flag error.
+        // Older Claude CLI versions fail on the unrecognized --effort flag.
         let mut env = TestEnvGuard::new();
 
         env.set("CAS_FACTORY_EFFORT_SUPPORTED", "0");
@@ -6080,7 +5761,6 @@ esac
 
     #[tokio::test]
     async fn test_claude_supports_effort_flag_env_override() {
-        // Verify the env var bypass works for both true and false.
         let mut env = TestEnvGuard::new();
         env.set("CAS_FACTORY_EFFORT_SUPPORTED", "1");
         assert!(
@@ -6110,9 +5790,6 @@ esac
             Some("medium"), // effort
             None,           // teams
         );
-        // Multiple `-c` flags exist now that the CAS MCP server is spawn-injected
-        // (cas-bbc2), so locate the effort override by its value rather than
-        // assuming it is the first `-c`. It must be emitted as a `-c` pair.
         let effort_idx = config
             .args
             .iter()
@@ -6147,10 +5824,6 @@ esac
                 .any(|a| a.starts_with("model_reasoning_effort")),
             "no model_reasoning_effort arg should be emitted when effort is None"
         );
-        // The CAS MCP server injection (cas-bbc2) always emits `-c` flags, so we
-        // can no longer assert the total absence of `-c`. Instead assert that the
-        // only `-c` overrides present are the MCP server, direct namespace
-        // projection, and worker input-prompt guard — none configure effort.
         let c_values: Vec<&String> = config
             .args
             .windows(2)
@@ -6250,10 +5923,6 @@ esac
         );
     }
 
-    /// Workers now ship their own settings file (cas-e15d). When
-    /// `settings_path` is populated, the `--settings <path>` flag must
-    /// appear in argv so `claude` loads the per-worker allowlist and the
-    /// phantom `team-lead` escalation cannot fire.
     #[tokio::test]
     async fn test_pty_config_claude_teams_worker_gets_settings_flag() {
         let settings_path = "/home/pippenz/.claude/teams/deadlock-team/worker-1-settings.json";
@@ -6379,7 +6048,6 @@ esac
         );
     }
 
-    // cas-b143: one shell/exec output cap for the Claude and Codex launches.
     mod cas_b143_tool_output_cap {
         use crate::pty::*;
         use crate::test_env_guard::TestEnvGuard;
@@ -6438,14 +6106,6 @@ esac
         }
     }
 
-    // cas-0bf4: resource-contention mitigation tests.
-    //
-    // These exercise `cargo_build_jobs_for_worker` and
-    // `maybe_wrap_with_nice` plus their integration with
-    // `PtyConfig::claude`. They poke process-wide env vars, so they
-    // share the canonical guard to avoid cross-test flakes when the
-    // suite runs with multiple threads. Each test scrubs ambient factory
-    // overrides on entry and restores them on exit, including unwind.
     mod cas_0bf4_resource_contention {
         use crate::pty::*;
         use crate::test_env_guard::TestEnvGuard;
@@ -6497,8 +6157,6 @@ esac
             assert!(n >= 2);
         }
 
-        // cas-4614 (GH #107): the divisor is count-aware, with the old
-        // hardcoded assumption kept as a floor.
         #[test]
         fn worker_concurrency_divisor_treats_assumption_as_a_floor() {
             // A fleet smaller than the assumption must not raise the jobs
@@ -6727,9 +6385,6 @@ esac
             );
         }
 
-        // cas-7d8e: the quiet-network vars are worker-only so the supervisor
-        // keeps feature-flag evaluation (Remote Control) and the auto-updater
-        // (security/CVE patches). Workers stay pinned and silent.
         #[test]
         fn claude_worker_gets_quiet_network_env() {
             let _env = TestEnvGuard::new();
@@ -6790,8 +6445,6 @@ esac
             );
         }
 
-        // The unrelated quiet-UX vars are not part of the role gate: both roles
-        // keep them, and the codex harness is untouched by cas-7d8e.
         #[test]
         fn claude_both_roles_keep_quiet_ux_env() {
             let _env = TestEnvGuard::new();
@@ -6820,9 +6473,6 @@ esac
             }
         }
 
-        /// cas-6c4e: Codex's launch-time "Update now" dialog must never appear
-        /// in a factory pane, where the daemon's first Enter would accept it
-        /// and run `npm install -g`.
         #[test]
         fn codex_launch_disables_the_startup_update_check_for_both_roles_cas_6c4e() {
             let _env = TestEnvGuard::new();
@@ -6892,7 +6542,7 @@ esac
 
         #[test]
         fn cargo_build_jobs_case_insensitive_auto_falls_through() {
-            // cas-0bf4 adversarial P2: a user who writes "Auto" or "AUTO"
+            // A user who writes "Auto" or "AUTO"
             // in config must not leak the literal string into
             // CARGO_BUILD_JOBS (cargo would reject it as a non-integer
             // and silently defeat the cap).
@@ -6911,8 +6561,6 @@ esac
 
         #[test]
         fn maybe_wrap_with_nice_rejects_non_numeric_level() {
-            // cas-0bf4 correctness P2: a non-numeric NICE_LEVEL must not
-            // reach `nice -n <garbage>` — would fail every worker spawn.
             let mut env = TestEnvGuard::new();
             env.set("CAS_FACTORY_NICE_WORKER", "1");
             env.set("CAS_FACTORY_NICE_LEVEL", "high");
@@ -6940,7 +6588,6 @@ esac
 
         #[test]
         fn codex_worker_gets_cargo_build_jobs_env() {
-            // cas-0bf4 testing P1: codex spawn path must mirror claude.
             let mut env = TestEnvGuard::new();
             env.set("CAS_FACTORY_CARGO_BUILD_JOBS", "4");
             let config = PtyConfig::codex(
@@ -7055,12 +6702,6 @@ esac
         }
     }
 
-    // ---- cas-c931: turn-break keystroke characterization ----
-    //
-    // The urgent interrupt-and-redirect path breaks a worker's turn with Esc
-    // (0x1b), NOT Ctrl+C (0x03). `Pty::interrupt` sends 0x03; the Esc payload
-    // is sent at the Pane/Mux layer (`Pane::break_turn`). These tests lock the
-    // byte values against a real PTY so we never regress the payload.
 
     const PTY_CONTROL_EVENT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
     const PTY_EVENT_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(10);
@@ -7213,9 +6854,6 @@ esac
         );
     }
 
-    // -------------------------------------------------------------------
-    // cas-753a: PtyConfig::opencode
-    // -------------------------------------------------------------------
 
     #[test]
     fn supervisor_launch_records_own_model_and_effort() {
@@ -7402,8 +7040,6 @@ esac
         );
     }
 
-    // cas-6569 (EPIC cas-8888, Phase 2): PtyConfig::grok
-    // -------------------------------------------------------------------
 
     #[tokio::test]
     async fn test_pty_config_grok_basic() {
@@ -7494,9 +7130,6 @@ esac
         );
     }
 
-    /// EPIC cas-8888: Grok uses Claude's anti-overwrite session model — a
-    /// fresh uuid, not Codex's name-prefixed style — because Phase 4's
-    /// transcript resolver keys on this exact value.
     #[tokio::test]
     async fn test_pty_config_grok_injects_session_id_as_bare_uuid() {
         let config = PtyConfig::grok(
@@ -7596,9 +7229,6 @@ esac
         assert_eq!(config.cwd, Some(cwd));
     }
 
-    /// EPIC cas-8888 delta #2: Grok's SessionStart hook output is ignored,
-    /// so the context bundle is delivered via `--rules` instead. Worker and
-    /// supervisor get role-appropriate instructions.
     #[tokio::test]
     async fn test_pty_config_grok_worker_injects_rules_with_cas_prefix() {
         let config = PtyConfig::grok(
@@ -7653,24 +7283,8 @@ esac
             .expect("--rules flag must be present");
         let rules = &config.args[idx + 1];
         assert_eq!(rules, &grok_supervisor_instructions());
-        // cas-c145: Grok supervisors must get merge-queue-first lifecycle
-        // guidance equivalent to other harnesses (no SessionStart bundle).
     }
 
-    /// EPIC cas-8888 (cas-9a31, Phase 1 wiring): CAS_FACTORY_WORKER_CLI must
-    /// be injected so downstream harness_policy resolution (cas__ tool
-    /// prefix) works for a Grok worker, same as Claude/Codex.
-    ///
-    /// cas-921f P1 fix-round: this test originally passed `Some("grok")` for
-    /// `factory_worker_cli` — a shape that never actually occurs on the real
-    /// worker spawn path (`build_worker_config`, cas-mux/pane/mod.rs, always
-    /// passes `None` there), so it gave false confidence: it proved the
-    /// PASSTHROUGH worked, never that a real worker gets the env var at all.
-    /// Fixed to pass `None`, matching the real call shape, so this test
-    /// actually exercises the P1 bug (Phase 4 liveness was completely inert
-    /// for real grok workers — no `CAS_FACTORY_WORKER_CLI` ⇒ `is-wedged`
-    /// globs `~/.claude/projects/*` for a transcript that lives at
-    /// `~/.grok/sessions/*` and always resolves `None`).
     #[tokio::test]
     async fn test_pty_config_grok_worker_injects_factory_worker_cli() {
         let config = PtyConfig::grok(
@@ -7696,9 +7310,6 @@ esac
         );
     }
 
-    /// cas-033a: a Claude worker names its own harness, so the supervisor's
-    /// inherited default worker CLI (e.g. codex) can no longer reach its
-    /// registry row; the supervisor role keeps its "my workers' CLI" value.
     #[test]
     fn claude_worker_tags_its_own_harness_cas_033a() {
         let last = |config: &PtyConfig| {
@@ -7740,14 +7351,6 @@ esac
         );
     }
 
-    /// The supervisor path passes `factory_worker_cli = Some(<workers' cli>)`
-    /// — a DIFFERENT semantic meaning of the same env var ("what CLI do MY
-    /// WORKERS run", not "what CLI am I"). That value must still win over
-    /// the unconditional grok-self push above; `apply_factory_worker_metadata`
-    /// only ever reads this env var for worker-role agents anyway (cas-921f),
-    /// so a supervisor never persists bogus `worker_cli` metadata from it —
-    /// but pin the env-vec ordering contract directly too, since `Vec<(K,V)>`
-    /// → `Command::env` applies last-write-wins per key.
     #[tokio::test]
     async fn test_pty_config_grok_supervisor_factory_worker_cli_overrides_self_grok() {
         let config = PtyConfig::grok(
@@ -7775,9 +7378,6 @@ esac
         );
     }
 
-    // -----------------------------------------------------------------------
-    // cas-0263: canonical role-contract parity across all six launch shapes.
-    // -----------------------------------------------------------------------
 
 
 
@@ -7787,16 +7387,6 @@ esac
     /// only / one-task, async message handling, task lifecycle, merge completion,
     /// and safe urgent-stop recovery — on the surface each runtime consumes.
 
-    /// AC-5: normalized parity allows only the intentional tool-prefix
-    /// difference — each harness's surface issues tool CALLS with ITS prefix and
-    /// never a foreign one. Checked on the tool-CALL form (`<prefix>task` /
-    /// `<prefix>coordination`), not the bare prefix, because a surface may
-    /// legitimately NAME the other prefixes in "not mcp__cas__ or mcp__cs__"
-    /// negative guidance (Grok/Codex do this).
-    /// cas-8563b (M72): Claude, Codex and Grok workers get one rule text from
-    /// one renderer. After normalizing the tool prefix, the bodies differ only
-    /// by the identity line, Grok's namespace note and Codex's Plan-mode
-    /// hazard.
 
     #[test]
     fn worker_role_skills_include_test_authors() {

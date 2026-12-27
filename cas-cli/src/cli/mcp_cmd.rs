@@ -189,7 +189,6 @@ fn public_name_after_mutation(raw_name: &str, cas_root: &Path) -> Result<String>
         .context("mutated server is missing from the public identity projection")
 }
 
-// ── Add ──────────────────────────────────────────────────────────────
 
 /// Manually parse raw args from `cas mcp add`, matching `claude mcp add` syntax.
 ///
@@ -342,7 +341,6 @@ pub(crate) fn parse_add_args(raw: &[String]) -> Result<ParsedAdd> {
         }
     });
 
-    // Build ServerConfig based on transport.
     let server_config = match transport.as_str() {
         "http" => {
             let url = first_cmd_arg
@@ -390,7 +388,7 @@ pub(crate) fn parse_add_args(raw: &[String]) -> Result<ParsedAdd> {
         other => anyhow::bail!("unknown transport \"{other}\". Use: http, stdio, or sse"),
     };
 
-    // cas-1a9d: `cas mcp add serve --help` reads `--help` as the command; refuse it.
+    // `cas mcp add serve --help` reads `--help` as the command; refuse it.
     if let Some(refusal) = server_config.refusal() {
         anyhow::bail!(refusal);
     }
@@ -402,9 +400,6 @@ pub(crate) fn parse_add_args(raw: &[String]) -> Result<ParsedAdd> {
     })
 }
 
-/// cas-1b94: refuse, from an agent context, a `cas mcp` change that would
-/// remove, replace or alias a `factory.supervisor_only_mcp` server. The
-/// operator at their own terminal is unaffected, as are ordinary servers.
 #[cfg(feature = "mcp-proxy")]
 fn guard_supervisor_only(
     name: &str,
@@ -468,7 +463,6 @@ fn parse_envs(raw: &[String]) -> HashMap<String, String> {
     map
 }
 
-// ── Remove ───────────────────────────────────────────────────────────
 
 #[cfg(feature = "mcp-proxy")]
 fn execute_remove(name: &str, scope: &str, cli: &super::Cli, cas_root: &Path) -> Result<()> {
@@ -509,22 +503,10 @@ fn execute_remove(name: &str, scope: &str, cli: &super::Cli, cas_root: &Path) ->
     Ok(())
 }
 
-// ── List ─────────────────────────────────────────────────────────────
 
-/// Marker substituted for secret values in `cas mcp list` output unless
-/// `--show-secrets` is passed (cas-9f07).
 #[cfg(feature = "mcp-proxy")]
 const SECRET_REDACTION: &str = "***REDACTED***";
 
-/// Redact the secret-bearing fields of a serialized `ServerConfig` JSON value
-/// in place (cas-9f07). `ServerConfig` carries stdio `env`, http/sse `auth`,
-/// and `headers` — all of which `serde_json::to_value` emits verbatim. A
-/// tool-less Codex worker that improvised `cas mcp list --json` leaked a live
-/// GitHub PAT, Neon API key, and Vercel token into its rollout log because of
-/// this. We replace each secret *value* with [`SECRET_REDACTION`] while leaving
-/// keys, projected server identities, commands, args, URLs, and `oauth`
-/// visible so the listing still tells you which server holds which credential
-/// without echoing an unsafe raw config key.
 #[cfg(feature = "mcp-proxy")]
 fn redact_server_secrets(value: &mut serde_json::Value) {
     let serde_json::Value::Object(map) = value else {
@@ -650,7 +632,6 @@ fn execute_list(short: bool, show_secrets: bool, cli: &super::Cli, cas_root: &Pa
     Ok(())
 }
 
-// ── Import ───────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg(feature = "mcp-proxy")]
@@ -844,7 +825,6 @@ fn execute_import(
     Ok(())
 }
 
-// ── Import discovery ─────────────────────────────────────────────────
 
 #[cfg(feature = "mcp-proxy")]
 fn discover_servers(source_filter: Option<ImportSource>) -> Result<Vec<ImportedServer>> {
@@ -868,7 +848,6 @@ fn home_dir() -> Result<PathBuf> {
         .context("HOME not set")
 }
 
-// ── Claude discovery ─────────────────────────────────────────────────
 
 #[cfg(feature = "mcp-proxy")]
 fn discover_claude() -> Result<Vec<ImportedServer>> {
@@ -998,7 +977,6 @@ fn parse_claude_server(
     }))
 }
 
-// ── Codex discovery ──────────────────────────────────────────────────
 
 #[cfg(feature = "mcp-proxy")]
 fn discover_codex() -> Result<Vec<ImportedServer>> {
@@ -1139,7 +1117,6 @@ fn parse_codex_server(
     }))
 }
 
-// ── Helpers ──────────────────────────────────────────────────────────
 
 #[cfg(feature = "mcp-proxy")]
 fn parse_json_string_map(value: Option<&serde_json::Value>) -> HashMap<String, String> {
@@ -1187,7 +1164,6 @@ fn extract_auth_header(
     (auth, headers)
 }
 
-// ── Tests ────────────────────────────────────────────────────────────
 
 #[cfg(all(test, feature = "mcp-proxy"))]
 mod tests {
@@ -1211,9 +1187,6 @@ mod tests {
         }
     }
 
-    /// cas-1b94: from an agent context, `cas mcp add|remove` cannot remove,
-    /// replace or alias a supervisor-only server; ordinary servers stay
-    /// manageable, and the operator at their terminal may change any.
     #[test]
     fn cli_refuses_agent_changes_to_supervisor_only_servers_cas_1b94() {
         let only = vec!["vercel".to_string()];
@@ -1272,8 +1245,6 @@ mod tests {
         .expect("and may alias it");
     }
 
-    /// cas-1b94: the shared parser reads stdio commands after `--` and the
-    /// transport flags as `cas mcp add` always has.
     #[test]
     fn add_parser_reads_stdio_and_http_forms_cas_1b94() {
         let stdio = parse_add_args(&[
@@ -1303,14 +1274,12 @@ mod tests {
         .unwrap();
         assert!(matches!(sse.server_config, ServerConfig::Sse { .. }));
         assert!(parse_add_args(&[]).is_err());
-        // cas-1a9d: a trailing `--help` or a bare URL scheme is not a command.
         for raw in [&["serve", "--help"][..], &["canva", "https", "--help"]] {
             let raw: Vec<String> = raw.iter().map(|arg| arg.to_string()).collect();
             assert!(parse_add_args(&raw).is_err(), "{raw:?} is refused");
         }
     }
 
-    /// cas-9f07: stdio `env` values are redacted by default; keys + command stay.
     #[test]
     fn redacts_stdio_env_values_by_default() {
         let cfg = ServerConfig::Stdio {
@@ -1327,7 +1296,6 @@ mod tests {
         assert!(s.contains("\"cas\""), "command should stay visible: {s}");
     }
 
-    /// cas-9f07: http `auth` and `headers` values are redacted; url stays.
     #[test]
     fn redacts_http_auth_and_headers() {
         let cfg = ServerConfig::Http {
@@ -1345,8 +1313,6 @@ mod tests {
         assert!(s.contains("X-Api-Key"), "header key should stay visible: {s}");
     }
 
-    /// cas-9f07: with `--show-secrets`, `redact_server_secrets` is not called, so
-    /// the serialized value retains the plaintext secret.
     #[test]
     fn show_secrets_path_keeps_plaintext() {
         let cfg = ServerConfig::Stdio {

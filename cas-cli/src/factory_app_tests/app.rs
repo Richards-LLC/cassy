@@ -4,11 +4,6 @@ use cas_types::{Entry, Task, TaskStatus};
 use crate::test_env_guard::TestEnvGuard;
 use crate::ui::factory::app::{queue_codex_worker_intro_prompt, queue_supervisor_intro_prompt, queue_supervisor_restart_prompt};
 
-/// cas-0263: the Claude launch surface is the queued intro prompt (Claude has
-/// no --rules/developer_instructions flag). This drives the ACTUAL enqueue
-/// path and proves the queued prompt carries the full canonical role
-/// contract — the Claude supervisor previously got nothing here, the worker
-/// only a skill pointer.
 #[test]
 fn test_claude_intro_prompts_carry_full_role_contract() {
     use crate::store::detect::open_prompt_queue_store;
@@ -25,9 +20,6 @@ fn test_claude_intro_prompts_carry_full_role_contract() {
         None,
     );
     queue_codex_worker_intro_prompt(cas_dir, "worker-a", cas_mux::SupervisorCli::Claude);
-    // cas-131a: an over-budget startup row leaves the inline hook path
-    // (the quiet-factory soak doubled its idle passes). The largest plain
-    // row is a restart naming a default factory's 8 longest worker names.
     let names: Vec<String> = (90..98).map(|n| format!("watchful-cardinal-{n}")).collect();
     queue_supervisor_restart_prompt(cas_dir, "sup-next", cas_mux::SupervisorCli::Claude, &names, "s2", "f1");
 
@@ -50,7 +42,7 @@ fn test_claude_intro_prompts_carry_full_role_contract() {
     assert_eq!(wrk[0].prompt, cas_mux::claude_worker_contract("worker-a"));
 }
 
-/// cas-2085 / GH #290: Claude 2.1.231 did not dispatch SessionStart for a
+/// Claude 2.1.231 did not dispatch SessionStart for a
 /// live factory supervisor even though its custom config dir and per-team
 /// `--settings` file both contained the hook. The guaranteed launch-time
 /// intro prompt must therefore carry the context bundle as a fallback.
@@ -102,10 +94,6 @@ fn claude_custom_config_supervisor_intro_carries_context_fallback() {
         1,
         "startup fallback must appear once in the deduplicated envelope"
     );
-    // The fallback is the SessionStart bundle for a launch whose hook did
-    // not fire, so it carries what SessionStart carries. Since cas-71b2
-    // that is the pull pointer, not a preloaded ranked memory list: the
-    // list was measured unopened, and `search action=context` returns it.
     let prompt = &rows[0].prompt;
     assert!(
         cas_core::hooks::context::MEMORY_PULL_POINTER

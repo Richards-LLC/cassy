@@ -605,10 +605,6 @@ fn provisioning_reuses_deleted_predecessor_slot_and_failed_launch_releases_it() 
     assert_ne!(worker_target_dir(&checkout), slot);
 }
 
-/// cas-0299 (Nov 29: five spawns onto rejected deliveries each needed a
-/// manual transfer adopt_branch): spawn pre-assignment starts the worker
-/// on the declined, pushed delivery and rebinds the task's start to it. No
-/// delivery, or one whose branch is gone, keeps the fresh lane.
 #[test]
 fn spawn_onto_declined_delivery_starts_on_its_tip_cas_0299() {
     use crate::ui::factory::app::render_and_ops::epic_workers::spawn_base_tests::{commit_file, without_spawn_disk_floor};
@@ -715,8 +711,6 @@ fn spawn_onto_declined_delivery_starts_on_its_tip_cas_0299() {
         }
     }
 
-    // cas-7cf0 (Nov 30: cas-cc6b, cas-624d6, cas-11dd): a retired worker's
-    // delivery meets a fresh spawn right after the stale-assignee reset.
     let mut takeover = |id: &str, worker: &str, branch: &str, delivery: &str| {
         let mut task = task_with(id, Some("retired-worker"), TaskStatus::Open);
         task.deliverables.work_target = Some(target.clone());
@@ -1231,8 +1225,6 @@ async fn preassigned_worker_takeover_starts_parks_and_recovers_cas_ace6() {
             ),
         );
     }
-    // Replay the already-parked mismatch from GH #2255. The supported
-    // recovery returns it for changes before supervisor branch approval.
     let mut mismatched = tasks.get(&task.id).unwrap();
     mismatched.deliverables.factory_branch_start = task.deliverables.factory_branch_start.clone();
     tasks.update(&mismatched).unwrap();

@@ -495,7 +495,6 @@ pub(super) fn execute_status(
         &cas_root,
         chrono::Utc::now(),
     );
-    // cas-ef94: the running daemon's own consumer receipt, never PATH's build.
     let violet_consumer = crate::ui::factory::daemon::runtime::violet_consumer::observe(
         &cas_root,
         &session.metadata,
@@ -1357,8 +1356,6 @@ mod status_render_tests {
         String::from_utf8(bytes).expect("utf-8")
     }
 
-    /// cas-a897: the Violet push-wake watch book gets its own labelled row,
-    /// with one indented row per active watch, inside the terminal width.
     #[test]
     fn status_screen_shows_violet_watches_and_relay_health_cas_a897() {
         let agents = vec![agent("lively-panther-31", "active", None, 12)];
@@ -1377,7 +1374,6 @@ mod status_render_tests {
                 vec!["#violet-internal (C09F) · watching 4m · last human 4m ago · next sweep in 1m"
                     .to_string()],
             )),
-            // cas-ef94: consumer evidence wraps instead of truncating.
             violet_consumer: Some(vec![
                 "unknown · local evidence, not a Cloud attestation".to_string(),
                 "daemon pid 4242 (build abc1234) wrote no consumer receipt: it predates consumer reporting; restart the factory to report it".to_string(),
@@ -1397,8 +1393,6 @@ mod status_render_tests {
         assert!(out.lines().all(|line| line.chars().count() <= 80), "{out}");
     }
 
-    /// cas-4df0: verdict first, four labelled rows, an agents ledger with the
-    /// age right-aligned, receipt last; nothing wider than the terminal.
     #[test]
     fn status_screen_leads_with_the_verdict_and_fits_eighty_columns() {
         let agents = vec![

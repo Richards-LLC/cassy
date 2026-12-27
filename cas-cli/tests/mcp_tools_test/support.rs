@@ -102,10 +102,6 @@ fn setup_cas_fixture(env: &mut TestEnvGuard, role: AgentRole) -> (TempDir, CasCo
     let agent_store = open_agent_store(&cas_dir).expect("agent store should open");
     agent_store.init().expect("agent store should initialize");
 
-    // Stable id format `test-session-{pid}` — several tests hardcode this
-    // (e.g. operations force-transfer, verification cas-7998 self-assignee).
-    // Secondary/rebuilt cores must use `core_with_test_agent` instead of bare
-    // `CasCore::with_daemon` (cas-48e6).
     let session_id = format!("test-session-{}", std::process::id());
     let agent = Agent::new_with_role(session_id.clone(), "test-agent".to_string(), role);
     agent_store

@@ -5,9 +5,6 @@ use std::path::Path;
 
 use super::{Check, CheckStatus};
 
-// ---------------------------------------------------------------------------
-// Task dependency health (cas-095c)
-// ---------------------------------------------------------------------------
 
 /// Dependency rows whose endpoints are not on the board, split by cause.
 ///
@@ -280,9 +277,6 @@ mod tests {
     use super::*;
     use tempfile::TempDir;
 
-    // -----------------------------------------------------------------
-    // Task dependency health (cas-095c)
-    // -----------------------------------------------------------------
 
     /// A task store shaped like the real one: quarantine-filtered lists over an
     /// unfiltered SQLite table, which is exactly the pairing that made doctor

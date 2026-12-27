@@ -384,7 +384,6 @@ mod tests {
     fn test_worktree_crud() {
         let (_temp, store) = create_test_store();
 
-        // Create worktree for an epic
         let worktree = Worktree::for_epic(
             Worktree::generate_id(),
             "cas-epic-1234".to_string(),

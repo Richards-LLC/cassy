@@ -121,10 +121,6 @@ pub(super) fn canonical_id_checks(cas_root: &Path) -> Vec<Check> {
     };
 
     let mut message = format!("Cloud bucket `{canonical_id}` (from {})", source.label());
-    // The read chain consults the git remote ahead of the folder name
-    // (cas-f699). On a project that predates that change and was never
-    // pinned, the bucket moves — say so, and name the exact command that
-    // restores the old one, rather than letting sync quietly re-home.
     if source == crate::cloud::CanonicalIdSource::GitRemote
         && let Some(folder) = crate::cloud::canonical_id_from_cas_root(cas_root)
         && crate::cloud::canonical_project_id(&folder).as_deref() != Some(canonical_id.as_str())
@@ -448,9 +444,6 @@ pub(super) fn cloud_identity_metadata_checks(cas_root: &Path) -> Vec<Check> {
     )]
 }
 
-/// Report the cloud's per-project `aliases` record as mirrored into
-/// `.cas/config.toml` (GH #669), so a reader can see *why* rows spelled
-/// `ozer-health` are counted as this project's own rather than as foreign.
 fn registered_alias_checks(cas_root: &Path, current_project: &str) -> Vec<Check> {
     let registered = crate::cloud::project_aliases_from_config_toml(cas_root);
     if registered.is_empty() {
@@ -468,13 +461,6 @@ fn registered_alias_checks(cas_root: &Path, current_project: &str) -> Vec<Check>
     }]
 }
 
-/// Count task rows whose persisted `origin_project` is a *different spelling*
-/// of the current project.
-///
-/// `registered` is the cloud's alias record for this project. Without it only
-/// the syntactic remote/bare-slug rule applies, which cannot see a renamed
-/// repository (`ozer-health` under `ozer`) — those rows would keep being
-/// counted as another project's (GH #669).
 fn canonical_alias_counts(
     origins: &[String],
     current_project: &str,
@@ -642,9 +628,6 @@ mod tests {
         assert!(!counts.contains_key("github.com/other/pixel-hive"));
     }
 
-    /// GH #669: a *renamed* repository shares no path segment with its
-    /// canonical id, so only the cloud's alias record can attribute it. Before
-    /// the record is consumed those rows are counted as another project's.
     #[test]
     fn alias_doctor_attributes_a_renamed_repository_only_through_the_registered_record() {
         let origins = vec![

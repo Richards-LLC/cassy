@@ -649,9 +649,6 @@ impl SqliteStore {
         Ok(())
     }
 
-    // ========================================================================
-    // Signals Aggregation Queries (Factory Signals)
-    // ========================================================================
 
     /// Get friction events summary for a time period
     ///

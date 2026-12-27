@@ -351,9 +351,6 @@ fn execute_list(args: &ListArgs, cas_root: &Path, json: bool) -> anyhow::Result<
     Ok(())
 }
 
-/// cas-75a8 (GH #1295): the session-free form of `gc_cleanup artifacts=true`,
-/// under the same retention rule. Only this project's closed tasks are
-/// candidates; open tasks, other projects' ids and strays are never touched.
 fn execute_prune(
     args: &PruneArgs,
     cas_root: &Path,
@@ -365,8 +362,6 @@ fn execute_prune(
     let config = Config::load(cas_root).unwrap_or_default();
     let base = crate::config::resolved_factory_artifacts_root(config.factory().artifacts_root.as_deref());
     let root = crate::config::project_factory_artifacts_root(cas_root, &base);
-    // cas-6162: legacy `<base>/cas-<id>/` dirs and task-named simulators
-    // carry no project; prove the id is not another known project's.
     let others = crate::task_ownership::KnownProjects::load(cas_root);
     let tasks = crate::store::open_task_store(cas_root)
         .context("opening the task store")?
@@ -377,8 +372,6 @@ fn execute_prune(
     let simulators = args
         .simulators
         .then(|| crate::task_simulators::inventory(simctl, &tasks, &others, now));
-    // Plan-only unless --yes (cas-75a8 review): deleting evidence is never
-    // the default, and --dry-run is an accepted alias for that default.
     let apply = args.yes && !args.dry_run;
     let (removed, freed, errors) = if apply { apply_prune(&plan) } else { (0, 0, Vec::new()) };
     let (sims_deleted, sims_failed) = match (&simulators, apply) {
@@ -524,10 +517,6 @@ pub fn render_artifact_line(artifact: &PublishedArtifact) -> String {
 mod tests {
     use super::*;
 
-    /// cas-6162: legacy `<artifacts_root>/cas-<id>/` dirs are reachable. One
-    /// whose id is closed here and held by no other known project is
-    /// reclaimed with --yes; one whose id another project also holds is kept
-    /// as unproven, plan-only by default.
     #[test]
     fn artifact_revoke_cli_requires_a_reason_cas_6d35() {
         use clap::Parser;
@@ -672,9 +661,6 @@ mod tests {
         assert!(base.join("cas-b1b1").exists() && base.join("cas-c2c2").exists());
     }
 
-    /// cas-75a8 (GH #1295): prune only plans unless --yes (with or without
-    /// --dry-run), and --yes reclaims only this project's closed, uncited
-    /// tasks past retention.
     #[test]
     fn prune_reclaims_only_old_uncited_closed_task_dirs_cas_75a8() {
         let env = crate::test_env_guard::TestEnvGuard::temp_home();

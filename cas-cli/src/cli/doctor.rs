@@ -410,9 +410,6 @@ fn confirm_doctor_consent(cli: &Cli, yes: bool, summary: &str) -> bool {
 pub fn execute(args: &DoctorArgs, cli: &Cli, cas_root: Option<&Path>) -> anyhow::Result<()> {
     let started = Instant::now();
     let mut checks = Vec::new();
-    // GH #700: doctor took 76s across 30 checks with no way to tell which one
-    // spent it. Every block below closes with a `mark`, so `--verbose` and
-    // `--json` can name the cost instead of leaving the operator to guess.
     let mut recorder = PhaseRecorder::new();
     let mut resolved_cas_root = cas_root.map(Path::to_path_buf);
 
@@ -530,7 +527,6 @@ pub fn execute(args: &DoctorArgs, cli: &Cli, cas_root: Option<&Path>) -> anyhow:
     { checks.extend(extended_autofixes(path)); }
 
     recorder.mark("startup", &checks);
-    // Check 1: .cas directory exists
     let cas_root = match resolved_cas_root {
         Some(path) => {
             checks.push(Check {
@@ -593,7 +589,6 @@ pub fn execute(args: &DoctorArgs, cli: &Cli, cas_root: Option<&Path>) -> anyhow:
     recorder.mark("prompt hook", &checks);
     checks.push(session_start_budget_check());
     recorder.mark("SessionStart budget", &checks);
-    // Check 2: Store type and database
     let store_type = detect_store_type(&cas_root);
     match store_type {
         StoreType::Sqlite => {
@@ -623,19 +618,9 @@ pub fn execute(args: &DoctorArgs, cli: &Cli, cas_root: Option<&Path>) -> anyhow:
     }
 
     recorder.mark("store and database", &checks);
-    // Check 3: Schema migrations
     checks.push(schema_check(&cas_root));
 
     recorder.mark("schema migrations", &checks);
-    // Check 3a: Undelivered supervisor lifecycle relays (cas-7787, GH #160).
-    //
-    // A relay that dies without transport is a factory failure that used to
-    // leave no trace at all: the durable event looked healthy (stamped
-    // `prompt_delivered_at`), the queue row read `suppressed_idle` like any
-    // benign dedup, and nothing told anyone the supervisor had not been
-    // reached. Surfacing it here — as a WARNING, not an Ok line — is what
-    // makes "the relay is silent" distinguishable from "there was nothing to
-    // relay".
     checks.push(supervisor_relay_check(&cas_root));
 
     // Every active factory session needs exactly one live durable supervisor
@@ -644,10 +629,6 @@ pub fn execute(args: &DoctorArgs, cli: &Cli, cas_root: Option<&Path>) -> anyhow:
     match open_agent_store(&cas_root).and_then(|store| Ok(store.list(None)?)) {
         Ok(agents) => {
             checks.extend(factory_supervisor_checks(&agents));
-            // The per-session checks above each pass in isolation while two
-            // supervisors quietly share one clone's `.cas/` state, which is
-            // exactly the reap-the-other's-workers hazard (GH #699). Cross
-            // the sessions and say so.
             if let Some(warning) = crate::factory_supervisor_overlap::shared_clone_warning(
                 &agents,
                 &cas_root,
@@ -668,24 +649,12 @@ pub fn execute(args: &DoctorArgs, cli: &Cli, cas_root: Option<&Path>) -> anyhow:
     }
 
     recorder.mark("supervisor relays", &checks);
-    // Check 3a-ii: messages the factory keeps failing to hand over
-    // (cas-94a1, GH #169).
-    //
-    // The read side that makes `delivery_attempts` worth writing. A row still
-    // pending after several spent attempts is the earliest honest signal that
-    // a recipient is unreachable — visible here BEFORE the row exhausts its
-    // budget and dies, which is the only window in which anyone can act.
     checks.push(delivery_retries_check(&cas_root));
     checks.push(communication::check(&cas_root));
-    // cas-e8d1 (GH #1233): open work the record says is done.
     checks.push(backlog_hygiene::check(&cas_root));
-    // cas-dc08 (N1): worker names that share a factory/ branch namespace.
     checks.push(worker_names::check(&cas_root));
 
     recorder.mark("message handoff", &checks);
-    // Check 3b: Schema details (tables and columns). An unreadable schema is a
-    // warning, not a skipped check: silence here would look exactly like all
-    // required tables being present.
     match get_schema_summary(&cas_root) {
         Ok(summary) => checks.push(schema_tables_check(&summary)),
         Err(error) => checks.push(Check {
@@ -696,7 +665,6 @@ pub fn execute(args: &DoctorArgs, cli: &Cli, cas_root: Option<&Path>) -> anyhow:
     }
 
     recorder.mark("schema tables", &checks);
-    // Check 4: Store can be opened
     match open_store(&cas_root) {
         Ok(store) => match store.list() {
             Ok(entries) => {
@@ -726,7 +694,6 @@ pub fn execute(args: &DoctorArgs, cli: &Cli, cas_root: Option<&Path>) -> anyhow:
     checks.push(memory_secrets::check(&cas_root));
 
     recorder.mark("store open", &checks);
-    // Check 4: Search index
     checks.push(legacy_search_index_check(&cas_root));
     if let Some(check) = legacy_versioned_search_index_check(&cas_root) {
         checks.push(check);
@@ -761,44 +728,22 @@ pub fn execute(args: &DoctorArgs, cli: &Cli, cas_root: Option<&Path>) -> anyhow:
     }
 
     recorder.mark("search index", &checks);
-    // Check 4b: symbol index lag (cas-499c).
-    //
-    // The daemon only indexes code while it is idle (operator ruling: that gate stays), so on a
-    // busy machine catch-up can trail by days. Without a line here that lag is invisible and
-    // `code_search` returning thin results looks like a bug rather than a queue.
     checks.push(symbol_index_check(
         gather_symbol_index_state(&cas_root),
         chrono::Utc::now(),
     ));
 
     recorder.mark("symbol index", &checks);
-    // Check 4b': one code index per project (cas-8256). Factory worktrees used
-    // to index full copies into the shared store and never removed them.
     checks.push(gather_code_index_copies_check(&cas_root));
     recorder.mark("code index copies", &checks);
-    // Check 4c: the embedding drain (EPIC cas-6212 / cas-db6e, M7).
-    //
-    // The drain runs on a daemon tick, so its failures have no command output to
-    // appear in. Without this line a drain that has been 400ing for a week looks
-    // exactly like one with nothing to do — which is the cas-a924 failure shape,
-    // rebuilt for a different corpus.
     checks.push(embedding_drain_check(gather_embedding_drain_state(
         &cas_root,
     )));
 
     recorder.mark("embedding drain", &checks);
-    // Check 4d: the structural git-history index (EPIC cas-6212 / cas-35b8,
-    // spec §10.1 — "never silently stale").
-    //
-    // The index answers queries whether or not it is current, so staleness has
-    // no natural symptom: a thin result set from a week-old watermark looks
-    // exactly like a repository where nothing happened. This line is where that
-    // difference becomes visible, in commits AND seconds, alongside the
-    // measured provenance coverage the answers are only as good as.
     checks.push(history_index_check(gather_history_index_state(&cas_root)));
 
     recorder.mark("history index", &checks);
-    // Check 5: Config
     if args.fix {
         let config_path = cas_root.join("config.toml");
         if config_path.is_file() {
@@ -849,7 +794,6 @@ pub fn execute(args: &DoctorArgs, cli: &Cli, cas_root: Option<&Path>) -> anyhow:
     checks.extend(provisioned_mcp::checks(&cas_root));
 
     recorder.mark("config and proxy", &checks);
-    // Check 6: Sync target
     let config = Config::load(&cas_root).unwrap_or_default();
     if config.sync.enabled {
         let project_root = cas_root.parent().unwrap_or(Path::new("."));
@@ -880,11 +824,8 @@ pub fn execute(args: &DoctorArgs, cli: &Cli, cas_root: Option<&Path>) -> anyhow:
     }
 
     recorder.mark("sync target", &checks);
-    // Check 7: Memory statistics by type
     if let Ok(store) = open_store(&cas_root) {
         if let Ok(entries) = store.list() {
-            // BTreeMap, not HashMap: doctor output is snapshot-tested (GH #92)
-            // and these breakdowns are printed by iteration order.
             let mut by_type: BTreeMap<String, usize> = BTreeMap::new();
             let mut by_tier: BTreeMap<String, usize> = BTreeMap::new();
             let mut compressed_count = 0;
@@ -941,7 +882,6 @@ pub fn execute(args: &DoctorArgs, cli: &Cli, cas_root: Option<&Path>) -> anyhow:
     }
 
     recorder.mark("memory statistics", &checks);
-    // Check 8: Rule status check
     if let Ok(rule_store) = open_rule_store(&cas_root) {
         if let Ok(rules) = rule_store.list() {
             let mut by_status: BTreeMap<String, usize> = BTreeMap::new();
@@ -982,7 +922,6 @@ pub fn execute(args: &DoctorArgs, cli: &Cli, cas_root: Option<&Path>) -> anyhow:
     }
 
     recorder.mark("rule status", &checks);
-    // Check 9: Task health check
     if let Ok(task_store) = open_task_store(&cas_root) {
         if let Ok(tasks) = task_store.list(None) {
             use crate::types::TaskStatus;
@@ -1003,9 +942,6 @@ pub fn execute(args: &DoctorArgs, cli: &Cli, cas_root: Option<&Path>) -> anyhow:
                 .collect::<Vec<_>>()
                 .join(", ");
 
-            // Dependency endpoints: a quarantined (hidden but present) endpoint
-            // is not an orphan, and only a genuinely absent id warrants a WARN
-            // (cas-095c).
             let deps = task_store.list_dependencies(None).unwrap_or_default();
             let health = dependency_endpoint_health(task_store.as_ref(), &tasks, &deps);
             checks.push(task_health_check(
@@ -1015,7 +951,6 @@ pub fn execute(args: &DoctorArgs, cli: &Cli, cas_root: Option<&Path>) -> anyhow:
                 blocked_count,
                 &health,
             ));
-            // cas-dd56: issues still open although their fixes shipped.
             let repo_root = cas_root.parent().unwrap_or(cas_root.as_path()).to_path_buf();
             checks.push(shipped_issues_check(
                 &tasks,
@@ -1027,7 +962,6 @@ pub fn execute(args: &DoctorArgs, cli: &Cli, cas_root: Option<&Path>) -> anyhow:
     }
 
     recorder.mark("task health", &checks);
-    // Check 10: Vector store / embeddings
     let vectors_path = cas_root.join("vectors.hnsw");
     if vectors_path.exists() {
         checks.push(Check {
@@ -1044,7 +978,6 @@ pub fn execute(args: &DoctorArgs, cli: &Cli, cas_root: Option<&Path>) -> anyhow:
     }
 
     recorder.mark("vector store", &checks);
-    // Check 11: Models directory
     let models_path = cas_root.join("models");
     if models_path.exists() {
         let model_count = std::fs::read_dir(&models_path)
@@ -1061,17 +994,11 @@ pub fn execute(args: &DoctorArgs, cli: &Cli, cas_root: Option<&Path>) -> anyhow:
     }
 
     recorder.mark("models directory", &checks);
-    // Check 12: Claude Code MCP configuration
     let project_root = cas_root.parent().unwrap_or(Path::new("."));
     let mcp_check = check_claude_code_mcp(project_root);
     checks.push(mcp_check);
 
     recorder.mark("mcp config", &checks);
-    // Check 13: Integration ID staleness (vercel/neon/github)
-    // ------------------------------------------------------------------
-    // Phase 3 / cas-3efe: surface stale platform IDs without the user
-    // having to remember `cas integrate <p> verify`. Severity capped at
-    // Warning so an MCP outage doesn't fail `cas doctor` in CI.
     for row in integration_checks(project_root) {
         checks.push(Check {
             name: row.name,
@@ -1099,17 +1026,12 @@ pub fn execute(args: &DoctorArgs, cli: &Cli, cas_root: Option<&Path>) -> anyhow:
             }, row.message));
         }
     }
-    // cas-a897: Violet push-wake watches and the Cloud relay claim loop.
     checks.extend(violet_wake_check(&cas_root, chrono::Utc::now()));
     checks.extend(violet_claim_check(&cas_root, chrono::Utc::now()));
     checks.extend(violet_consumer_check(&cas_root));
     checks.extend(violet_channel_check(&cas_root));
     recorder.mark("violet hub", &checks);
 
-    // Check 13c: stale user-level skills (cas-332f). `cas update` only prunes
-    // `cas-*` directories, so a hand-installed skill without that prefix is
-    // never refreshed and never removed — it just keeps giving an agent stale
-    // instructions that no test in this repo can reach.
     recorder.mark("user skills", &checks);
 
     // Project identity stays local; host-wide collisions belong to doctor --host.
@@ -1161,10 +1083,6 @@ pub fn execute(args: &DoctorArgs, cli: &Cli, cas_root: Option<&Path>) -> anyhow:
     checks.extend(registered_project_root_checks(current_project_root));
 
     recorder.mark("canonical id", &checks);
-    // Check 15: residual cross-project contamination from the cas-ed15 pull
-    // leak (cas-fc6fa / GH #133). Read-only comparison of this project's task
-    // rows against every other known project database on the host, keyed on
-    // `(id, title)`.
     if cas_root.join("cas.db").is_file() {
         let (mut report, sync_warnings) =
             crate::cloud::collect_sync_warnings(|| crate::cli::foreign_rows::scan(&cas_root));

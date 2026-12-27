@@ -21,7 +21,6 @@ impl CodeStore for SqliteCodeStore {
         Ok(())
     }
 
-    // ========== File Operations ==========
 
     fn generate_file_id(&self) -> Result<String> {
         let conn = crate::shared_db::lock_connection(&self.conn)?;
@@ -117,7 +116,6 @@ impl CodeStore for SqliteCodeStore {
         })
     }
 
-    // ========== Symbol Operations ==========
 
     fn generate_symbol_id(&self) -> Result<String> {
         let conn = crate::shared_db::lock_connection(&self.conn)?;
@@ -305,7 +303,6 @@ impl CodeStore for SqliteCodeStore {
         })
     }
 
-    // ========== Relationship Operations ==========
 
     fn generate_relationship_id(&self) -> Result<String> {
         let conn = crate::shared_db::lock_connection(&self.conn)?;
@@ -391,7 +388,6 @@ impl CodeStore for SqliteCodeStore {
         Ok(())
     }
 
-    // ========== Memory Link Operations ==========
 
     fn link_to_memory(&self, link: &CodeMemoryLink) -> Result<()> {
         let conn = crate::shared_db::lock_connection(&self.conn)?;
@@ -460,12 +456,8 @@ impl CodeStore for SqliteCodeStore {
         Ok(())
     }
 
-    // ========== Bulk Operations ==========
 
     fn add_symbols_batch(&self, symbols: &[CodeSymbol]) -> Result<()> {
-        // Bounded retry on acquisition: a single `ImmediateTx::new` gave up the
-        // moment a foreign writer held the lock, and the indexer's fallback is
-        // to re-insert every symbol one at a time (cas-8a03).
         crate::shared_db::with_immediate_write_txn_pooled(&self.conn, |tx| {
             for symbol in symbols {
                 let normalized_path = Self::normalize_path(&symbol.file_path);
@@ -529,7 +521,6 @@ impl CodeStore for SqliteCodeStore {
 
         let conn = crate::shared_db::lock_connection(&self.conn)?;
 
-        // Build IN clause with placeholders
         let placeholders: Vec<String> = (1..=ids.len()).map(|i| format!("?{i}")).collect();
         let sql = format!(
             "SELECT id, qualified_name, name, kind, language, file_path, file_id, line_start, line_end,
@@ -547,7 +538,6 @@ impl CodeStore for SqliteCodeStore {
             .map_err(StoreError::from)
     }
 
-    // ========== Stats ==========
 
     fn count_files(&self) -> Result<usize> {
         let conn = crate::shared_db::lock_connection(&self.conn)?;

@@ -132,8 +132,6 @@ mod tests {
         }
     }
 
-    /// cas-e8d1: each finding shows its evidence; kinds 1 and 2 show the
-    /// close call. Findings warn; a clean backlog passes.
     #[test]
     fn cas_e8d1_doctor_row_lists_each_finding_with_evidence() {
         let row = check_for(&report());
@@ -152,7 +150,6 @@ mod tests {
         let idle_only = check_for(&BacklogReport { finished_epics: vec![], delivered: vec![], ..report() });
         assert!(matches!(idle_only.status, CheckStatus::Info), "idle alone informs: {}", idle_only.message);
 
-        // cas-d9038: kind 4 informs (review, never close) and stays bounded.
         let stale = |n: usize| StaleCitations {
             task_id: format!("cas-s{n}"),
             title: "z".repeat(120),

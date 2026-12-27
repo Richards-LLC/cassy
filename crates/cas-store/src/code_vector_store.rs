@@ -197,7 +197,7 @@ impl SqliteCodeVectorStore {
         let conn = crate::shared_db::shared_connection(&cas_dir.join("cas.db"))?;
         // `retire_code_file` opens this store once per retired file, so schema
         // creation sits on a hot path that runs beside `cas doctor`. Retry the
-        // DDL rather than surfacing SQLITE_BUSY as a file failure (cas-8a03).
+        // DDL rather than surfacing SQLITE_BUSY as a file failure.
         crate::shared_db::with_write_retry(|| {
             crate::shared_db::lock_connection(&conn)?
                 .execute_batch(CODE_VECTOR_SCHEMA)
@@ -230,10 +230,6 @@ impl SqliteCodeVectorStore {
             .collect();
 
         let conn = self.lock()?;
-        // The write lock is taken up front with bounded retry: a concurrent
-        // `cas doctor` or second `cas serve` holding the writer used to turn
-        // this into a hard "database is locked" file failure (cas-8a03,
-        // mirroring cas-759f).
         let tx = crate::shared_db::begin_immediate_with_retry(&conn)?;
         for id in &retired {
             tx.execute(
@@ -788,10 +784,6 @@ mod tests {
         }
     }
 
-    /// The GH #696 shape: the queue was emptied (daemon restart, retirement
-    /// storm) while thousands of symbols still have no vector. Queue-only stats
-    /// call that "0 pending" — a clean bill of health for a corpus with no
-    /// vectors at all.
     #[test]
     fn coverage_counts_symbols_with_no_queue_row_as_pending() {
         let root = tempfile::tempdir().unwrap();
@@ -875,8 +867,6 @@ mod tests {
         assert_eq!(coverage.orphaned, 1);
     }
 
-    /// Two reads with no indexing and no drain in between must agree — the
-    /// stability GH #696 asks for.
     #[test]
     fn coverage_is_stable_across_repeated_reads() {
         let root = tempfile::tempdir().unwrap();
@@ -904,10 +894,6 @@ mod tests {
         assert_eq!(store.coverage().unwrap(), CodeVectorCoverage::default());
     }
 
-    /// The cas-8a03 shape, all three inconsistencies at once: a queue row for a
-    /// deleted symbol, a failed row, a symbol the indexer never queued, and a
-    /// row whose hash no longer matches its symbol. One reconcile pass has to
-    /// leave doctor with nothing left to warn about.
     #[test]
     fn reconcile_drops_orphans_rearms_failures_and_queues_missing_symbols() {
         let root = tempfile::tempdir().unwrap();
@@ -1028,11 +1014,6 @@ mod tests {
         assert_eq!(store.stats().unwrap().pending, 1);
     }
 
-    /// Hold the write lock from a foreign connection — what a concurrent
-    /// `cas doctor` or second `cas serve` does — and both the reconcile and the
-    /// retirement path must wait it out instead of failing with
-    /// "database is locked" (cas-8a03; the retire failure is what turned a
-    /// parallel doctor run into 36 file failures).
     #[test]
     fn queue_writes_wait_out_a_foreign_write_lock() {
         use std::sync::mpsc;
@@ -1159,7 +1140,7 @@ mod tests {
         symbol
     }
 
-    /// cas-8256: reconcile used to be one `BEGIN IMMEDIATE` over the whole
+    /// Reconcile used to be one `BEGIN IMMEDIATE` over the whole
     /// store (364k symbols, 335k queue rows), holding the write lock for every
     /// other process for the whole pass. Each transaction now changes at most
     /// one batch of rows, and the outcome is the same as the single pass.
@@ -1213,8 +1194,6 @@ mod tests {
         assert_eq!(again.largest_transaction_rows, 0);
     }
 
-    /// cas-8256: the canonical process reconciles the canonical repositories
-    /// only; another repository's symbols are neither queued nor re-armed.
     #[test]
     fn reconcile_scoped_queues_only_the_canonical_repositories_cas_8256() {
         let root = tempfile::tempdir().unwrap();

@@ -88,9 +88,6 @@ pub const CREDENTIALS_HINT: &str = "re-run `cas integrate violet`: it mints this
      stores both values in the machine credentials file sourced by your login shell — see \
      docs/VIOLET_ONBOARDING.md";
 
-// ---------------------------------------------------------------------------
-// CLI surface
-// ---------------------------------------------------------------------------
 
 #[derive(Args, Debug, Clone, Default)]
 pub struct VioletArgs {
@@ -176,9 +173,6 @@ fn resolve_label(override_label: Option<&str>, hostname: Option<&str>) -> String
     )
 }
 
-// ---------------------------------------------------------------------------
-// Seams
-// ---------------------------------------------------------------------------
 
 /// Read-only view of the process environment. Implementations return the
 /// *value* only so emptiness can be distinguished from absence; callers must
@@ -401,9 +395,6 @@ impl ProxyHubProbe {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Report
-// ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -504,9 +495,6 @@ impl VioletReport {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Core
-// ---------------------------------------------------------------------------
 
 /// Two very different disagreements between the hub and the allowlist.
 ///
@@ -820,9 +808,6 @@ fn run_with_credentials(
             &bypass_env,
             args.dry_run,
         )];
-        // GH #1164: other Claude account profiles that already register the
-        // hub are reconciled too; one this command never looked at kept a
-        // stale entry Claude Code then used.
         harnesses.extend(paths.claude_profiles.iter().filter_map(|profile| {
             reconcile_claude_profile(profile, &args.url, &token_env, &bypass_env, args.dry_run)
         }));
@@ -872,10 +857,6 @@ fn run_with_credentials(
         probe.list_tools(probe_server)
     };
 
-    // GH #1164: "already current" is a structural claim about one file. Each
-    // claude-code entry carries the authenticated tools/list verdict for the
-    // registration it now holds (this machine's url, bearer and bypass
-    // references), so a rejected bearer is never reported as merely current.
     let override_url = project
         .as_ref()
         .and_then(|(_, plan)| plan.server_override.as_ref())
@@ -1052,9 +1033,6 @@ fn build_remedy(
     }
 }
 
-/// GH #1164: a hub client token the hub rejects is revoked or invalid. Signing
-/// in again does not replace it, and `cas integrate violet` keeps an existing
-/// token, so it must be removed before a re-run mints a new client.
 fn rejected_bearer_remedy(bearer_env: &str, credentials_file: &Path) -> String {
     format!(
         "The hub rejected the bearer in {bearer_env} (HTTP 401; Authorization: Bearer <set>): \
@@ -1074,9 +1052,6 @@ fn schema_problem_remedy(problems: &[String]) -> String {
     )
 }
 
-// ---------------------------------------------------------------------------
-// Doctor
-// ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DoctorSeverity {
@@ -1214,11 +1189,6 @@ pub fn doctor_row(
                     ),
                 }
             } else {
-                // Which file the stale entries live in is the whole
-                // remediation: a project `.cas/proxy.toml` replaces the
-                // machine allowlist, so "run the command" was a false remedy
-                // until the command learned to rewrite that file too
-                // (cas-a0ab).
                 let source = allowlist_source(project_proxy, &paths.user_proxy);
                 DoctorRow {
                     // A hub tool nothing admits is a live outage; a stale entry
@@ -1275,9 +1245,6 @@ fn probe_failure_detail(code: &str) -> String {
     format!("credential environment variable {name} is unset")
 }
 
-// ---------------------------------------------------------------------------
-// Command entry point
-// ---------------------------------------------------------------------------
 
 /// The project `.cas/proxy.toml` that governs dispatch where this command was
 /// invoked, resolved by the same ancestor walk the proxy loader uses so the
@@ -1439,8 +1406,6 @@ pub fn execute(args: &VioletArgs, json: bool, full: bool) -> Result<IntegrationO
         println!("{}", serde_json::to_string_pretty(&report)?);
     }
 
-    // cas-a897: map (or unmap) a Slack channel for push wakes. Runs after the
-    // registration so a refusal here never leaves the machine half-registered.
     let channel_line = if args.dry_run {
         args.channel
             .as_ref()

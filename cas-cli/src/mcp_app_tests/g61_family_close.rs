@@ -127,9 +127,6 @@ fn fixture(env: &mut TestEnvGuard, base: &[(&str, String)], delivered: &[(&str, 
     }
 }
 
-/// GH #2380, #2369, #2355, #2362, #2378, a named JavaScript and a named Rust
-/// selection that run zero tests and an explicit Rust harness, each through
-/// `task action=close`.
 #[cfg(unix)]
 #[tokio::test]
 async fn g61_gate_family_advisories_allow_close_cas_fcb1() {

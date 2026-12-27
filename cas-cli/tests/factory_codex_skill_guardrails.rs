@@ -67,7 +67,7 @@ fn codex_factory_skills_use_cs_prefix_only() {
 
 #[test]
 fn codex_worker_recovery_uses_cs_alias_not_cas(/* cas-5b4f */) {
-    // cas-5b4f, audit D1: a Codex worker cannot call `mcp__cas__` tools. The
+    // A Codex worker cannot call `mcp__cas__` tools. The
     // one recovery guide every harness installs names tools by bare name and
     // spells no prefix literal; the role guidance states each prefix once.
     let root = source_root();
@@ -149,9 +149,6 @@ fn codex_builtin_skills_and_agents_never_hardcode_claude_alias() {
 
 #[test]
 fn codex_worker_runtime_instruction_allows_close_then_escalate() {
-    // cas-8563b: the Codex worker contract is rendered by the shared
-    // `worker_contract` renderer with the `mcp__cs__` prefix, so check the
-    // rendered launch surface rather than a literal in the source file.
     let content = cas_mux::rendered_contract_surface("codex", cas_mux::ContractRole::Worker);
 
     // The rendered call shape is the contract; surrounding prose may change.
@@ -226,7 +223,7 @@ fn supervisor_reference_tree_uses_current_lifecycle_contract() {
         "builtins.rs must not register deleted code-review-queue.md"
     );
 
-    // Audit D6 (cas-6b97): Codex ignores `.md` agents, so the inert
+    // Codex ignores `.md` agents, so the inert
     // factory-supervisor agent is gone and its constraints live in the
     // Codex supervisor checklist.
     assert!(builtins.contains(

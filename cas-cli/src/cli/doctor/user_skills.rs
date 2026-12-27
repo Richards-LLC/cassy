@@ -7,9 +7,6 @@ use crate::cli::Cli;
 
 use super::{Check, CheckStatus, DoctorArgs, confirm_doctor_consent};
 
-// ---------------------------------------------------------------------------
-// Stray user-level skills (cas-332f)
-// ---------------------------------------------------------------------------
 
 /// Skills that were once hand-installed into a user skills directory and are
 /// now owned by a builtin. Each entry names the builtin that supersedes it.
@@ -725,17 +722,11 @@ mod tests {
 
     use super::super::CheckGroup;
 
-    // -----------------------------------------------------------------
-    // Stale user-level skills (cas-332f)
-    // -----------------------------------------------------------------
 
     fn claude_names() -> std::collections::HashSet<String> {
         catalog_skill_names(crate::builtins::BUILTIN_SKILLS)
     }
 
-    /// GH #810 (cas-d019): the same skill name in two account directories is
-    /// only a finding when the bodies differ, and the Claude user scope is
-    /// named as the copy to keep.
     #[test]
     fn divergent_duplicate_user_skills_are_flagged_with_the_canonical_copy() {
         let home = TempDir::new().unwrap();
@@ -770,9 +761,6 @@ mod tests {
         assert!(matches!(divergent_user_skills_check(&identical).status, CheckStatus::Ok));
     }
 
-    /// cas-57c02: installed-vs-catalog parity is a host row. Drift names the
-    /// harness, the kind and a sample path and points at `cas update --user`;
-    /// preserved local edits are reported without failing the check.
     #[test]
     fn install_parity_check_reports_drift_per_harness_and_tolerates_local_edits() {
         use crate::builtins::InstallParity;

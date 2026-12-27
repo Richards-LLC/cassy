@@ -41,11 +41,6 @@ const CRASH_FIXTURE: &str =
 /// contain it by accident.
 const FIXTURE_PREVIEW_MARKER: &str = "build_configs_for_mux";
 
-// ============================================================================
-// JSON-RPC plumbing (copied from mcp_protocol_test.rs to keep this
-// regression test self-contained; cross-file test-util extraction is
-// tracked as a separate refactor under the EPIC).
-// ============================================================================
 
 #[derive(Debug, Serialize)]
 struct JsonRpcRequest {
@@ -209,9 +204,6 @@ fn is_tool_error(result: &Value) -> bool {
         .unwrap_or(false)
 }
 
-// ============================================================================
-// The regression
-// ============================================================================
 
 #[test]
 fn search_with_multibyte_boundary_content_does_not_crash_server() {
@@ -277,11 +269,6 @@ fn search_with_multibyte_boundary_content_does_not_crash_server() {
         collect_response_text(remember_result)
     );
 
-    // Step 2: trigger the panic path. Before ad60df3, this call would
-    // crash the server inside entry.preview(60). After ad60df3, the
-    // truncate walks back to byte 55 and returns cleanly. If cas-a436
-    // is in place but ad60df3 is reverted, the panic is caught and
-    // surfaced as INTERNAL_ERROR — still a test failure.
     let search = client.call_tool(
         "search",
         json!({
@@ -317,13 +304,6 @@ fn search_with_multibyte_boundary_content_does_not_crash_server() {
          preview() was not exercised, test is vacuously green. Response text:\n{search_text}"
     );
 
-    // Step 3: server-liveness probe on the SAME pipe. With the A2
-    // panic catcher shipped (cas-a436), a preview panic no longer
-    // closes the pipe, so this probe is a belt-and-suspenders check
-    // for the pre-A2 failure mode (worker panic crashes the whole
-    // server). If cas-a436 were removed AND ad60df3 were reverted,
-    // the pipe would be dead and this call would error from the read
-    // side of send_request.
     let list = client.call_tool("memory", json!({ "action": "list", "limit": 1 }));
     assert!(
         list.error.is_none(),

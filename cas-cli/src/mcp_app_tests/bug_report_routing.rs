@@ -112,8 +112,6 @@ async fn configured_issue_repo_routes_report_through_transport() {
     }
 }
 
-/// GH #1970, #1974, #1980, #1984, #1991: five agents reported one
-/// verifier-launch refusal, each in its own words.
 #[tokio::test]
 async fn replayed_verifier_launch_duplicates_file_one_issue_and_four_evidence_comments() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -291,8 +289,6 @@ async fn invalid_selected_issue_repo_stages_report_without_transport() {
     ] {
         let temp = tempfile::tempdir().unwrap();
         let mut config = crate::config::Config::default();
-        // Keep the filing safeguard exercised for malformed raw TOML,
-        // independently of set-time validation (cas-d3e9).
         config.issues.get_or_insert_with(Default::default).repo = Some(project.to_owned());
         if let Some(repo) = component {
             // Raw TOML can retain an explicit blank legacy opt-out;

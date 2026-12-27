@@ -114,11 +114,6 @@ fn merge_config_values(destination: &mut toml::Value, source: toml::Value) {
     }
 }
 
-/// Re-serialize the parseable TOML sections of a malformed config. Duplicate
-/// table headers are merged rather than deleting the later block (which would
-/// silently lose `[project].canonical_id` in the corruption shape seen in
-/// cas-826a). A valid newest `config.toml.bak*` wins when no section can be
-/// recovered.
 fn repaired_config_preview(
     content: &str,
 ) -> anyhow::Result<(String, Vec<usize>, Option<PathBuf>)> {

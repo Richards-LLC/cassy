@@ -177,9 +177,6 @@ pub fn detect_repo(repo_root: &Path) -> anyhow::Result<Option<RepoRef>> {
     Ok(parse_origin_url(&url))
 }
 
-// ---------------------------------------------------------------------------
-// Template rendering & file IO.
-// ---------------------------------------------------------------------------
 
 fn render_template(template: &str, repo: &RepoRef) -> String {
     // The cas:full_name tag goes through `super::md::emit_cas_full_name_tag`
@@ -251,9 +248,6 @@ pub fn verify_at(repo_root: &Path) -> anyhow::Result<IntegrationOutcome> {
             .push(format!("{CLAUDE_SKILL_REL} not found — run `cas integrate github init` first"));
         return Ok(out);
     }
-    // cas-fc38: read user-controlled SKILL.md via read_capped so a symlink
-    // at the path is rejected and we don't allocate unbounded memory on a
-    // pathological file.
     let existing = super::fs::read_capped(&claude_path)?;
     let recorded = recorded_full_name(&existing)?;
     let detected = detect_repo(repo_root)?;
@@ -373,21 +367,12 @@ fn recorded_full_name(existing: &str) -> anyhow::Result<Option<String>> {
         return Ok(None);
     };
 
-    // Primary path (cas-fc38): look for the machine-readable
-    // `<!-- cas:full_name=OWNER/REPO -->` tag emitted by current templates.
-    // This is the canonical convention shared with vercel/neon and is
-    // resilient to future template revisions that rename row labels.
     if let Some(tagged) = super::md::parse_cas_full_name_tag(&block.body) {
         if RepoRef::from_owner_slash_repo(&tagged).is_some() {
             return Ok(Some(tagged));
         }
     }
 
-    // Backwards-compat path: pre-cas-fc38 templates encoded the value in a
-    // `| **Full name** | `OWNER/REPO` |` table row. We deliberately pull the
-    // value between the *first pair* of backticks (not first and last) so an
-    // injected extra `` ` `` can't widen the capture, then re-validate the
-    // token as a well-formed OWNER/REPO.
     for line in block.body.lines() {
         let Some(rest) = line.split_once("**Full name**").map(|(_, r)| r) else {
             continue;
@@ -476,7 +461,6 @@ fn write_one(
     summary: &mut Vec<String>,
 ) -> anyhow::Result<bool> {
     let path = repo_root.join(rel);
-    // cas-fc38: symlink-rejecting + size-capped read.
     let existing_str = if path.exists() {
         Some(super::fs::read_capped(&path)?)
     } else {
@@ -524,16 +508,12 @@ fn write_one(
     Ok(changed)
 }
 
-// ===========================================================================
-// Tests
-// ===========================================================================
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use tempfile::TempDir;
 
-    // --- git remote -v parsing --------------------------------------------
 
     #[test]
     fn parse_remote_v_picks_origin() {
@@ -574,7 +554,6 @@ origin\thttps://github.com/me/foo.git (push)
         );
     }
 
-    // --- File-level init / refresh ----------------------------------------
 
     fn read(p: &Path) -> String {
         fs::read_to_string(p).unwrap()
@@ -653,7 +632,6 @@ origin\thttps://github.com/me/foo.git (push)
         assert_eq!(outcome.status, IntegrationStatus::Skipped);
     }
 
-    // --- verify ------------------------------------------------------------
 
     #[test]
     fn verify_missing_skill_is_skipped() {
@@ -709,7 +687,6 @@ name: github-repo
         assert_eq!(recorded_full_name("# no keep block here\n").unwrap(), None);
     }
 
-    // --- orphan surfacing --------------------------------------------------
 
     #[test]
     fn init_writes_distinct_cursor_template_content() {
@@ -864,10 +841,6 @@ name: github-repo
 
     #[test]
     fn render_template_sanitizes_close_marker_in_cas_full_name_tag() {
-        // cas-fc38 autofix round 1: an OWNER/REPO containing literal `-->` or
-        // a newline must not corrupt the surrounding keep markers. The render
-        // path now routes the value through emit_cas_full_name_tag so the
-        // close-marker rewrite (`-->` → `--&gt;`) actually fires.
         let evil = RepoRef {
             owner: "evil-->payload".to_string(),
             repo: "x".to_string(),
@@ -891,9 +864,6 @@ name: github-repo
 
     #[test]
     fn refresh_rejects_symlinked_skill_md() {
-        // cas-fc38: github verify/refresh now read SKILL.md via read_capped
-        // which refuses symlinks. Plant a symlink at the SKILL path and
-        // confirm refresh bails rather than silently following.
         #[cfg(not(unix))]
         return;
         let tmp = TempDir::new().unwrap();
@@ -915,9 +885,6 @@ name: github-repo
 
     #[test]
     fn init_emits_cas_full_name_tag_in_keep_block() {
-        // cas-fc38: every handler emits the `<!-- cas:full_name=... -->`
-        // identity tag so downstream tooling can recover the canonical
-        // identity without parsing template-internal markdown layout.
         let tmp = TempDir::new().unwrap();
         let _ = init_at(tmp.path(), Some("Richards-LLC/gabber-studio")).unwrap();
         let claude = read(&tmp.path().join(CLAUDE_SKILL_REL));
@@ -943,9 +910,6 @@ name: github-repo
 
     #[test]
     fn recorded_full_name_prefers_cas_full_name_tag_over_table_row() {
-        // Provided both, the tag is canonical (cas-fc38). This guards
-        // against templates that legitimately reorder the row in a future
-        // revision.
         let body = "\
 <!-- keep github-repo -->
 <!-- cas:full_name=acme/widget -->
@@ -1005,7 +969,6 @@ hand-edited notes
         );
     }
 
-    // --- verify_report (cas-3efe) ----------------------------------------
 
     #[test]
     fn verify_report_not_configured_when_skill_absent() {

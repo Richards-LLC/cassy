@@ -117,7 +117,6 @@ fn test_server_protocol_version() {
 #[tokio::test]
 async fn test_store_operations_work() {
     let mut test_env = TestEnvGuard::temp_home();
-    // Verify the service can open stores (indirectly tests server infrastructure)
     let (_temp, service) = setup_cas(&mut test_env);
 
     // Create an entry to verify store access works
@@ -251,9 +250,6 @@ async fn test_all_store_types_accessible() {
         .expect("skill store");
 }
 
-// ========================================================================
-// Task-scoped verification isolation tests
-// ========================================================================
 
 #[tokio::test]
 async fn test_start_allowed_with_other_task_pending_verification() {
@@ -698,7 +694,6 @@ async fn test_task_list_type_filter() {
     let mut test_env = TestEnvGuard::temp_home();
     let (_temp, service) = setup_cas(&mut test_env);
 
-    // Create an epic
     let epic_req = TaskCreateRequest {
         depth: None,
         title: "Test Epic for filtering".to_string(),
@@ -788,7 +783,6 @@ async fn test_task_list_epic_filter() {
     let mut test_env = TestEnvGuard::temp_home();
     let (_temp, service) = setup_cas(&mut test_env);
 
-    // Create an epic
     let epic_req = TaskCreateRequest {
         depth: None,
         title: "My Test Epic".to_string(),

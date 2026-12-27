@@ -280,7 +280,7 @@ fn handle(state: &mut State, method: &str, url: &str, body: &Value, user: &str) 
             };
             agent["last_heartbeat"] = json!(now);
             // An optional `{"metadata": {...}}` body is merged: canonical_id
-            // re-binds the project, null clears a key (PR #153).
+            // re-binds the project, null clears a key.
             if let Some(patch) = body.get("metadata").and_then(Value::as_object) {
                 for (key, value) in patch {
                     if value.is_null() {
@@ -372,7 +372,7 @@ fn list_agents(state: &State, url: &str, user: &str) -> (u16, Value) {
         .values()
         .filter(|agent| match &project {
             // `?project=<canonical id or alias>` lists that project's agents,
-            // teammates included (PR #153).
+            // teammates included.
             Some(project) => {
                 (agent["user_id"] == user || team_for(state, user, Some(project)).is_some())
                     && cas::cloud::project_ids_match_with_aliases(

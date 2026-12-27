@@ -22,7 +22,6 @@ fn post_swap_command_targets_install_destination_path() {
     let args: Vec<_> = command.get_args().collect();
     assert_eq!(args, ["update", "--post-swap", "--from", "3.7.7", "--json"]);
 
-    // The installed child must inherit the caller's --verbose (cas-c738).
     let command = build_post_swap_command_with_receipt(
         install_destination,
         "3.7.7",
@@ -96,12 +95,6 @@ fn post_swap_mode_is_a_terminal_update_path() {
     execute(&args, &cli, None).expect("post-swap mode must not re-enter binary update");
 }
 
-// =============================================================================
-// cas-91ba: the post-install phases must run on the NEWLY installed binary.
-// Installing 3.15.2 from 3.15.1 refreshed with the 3.15.1 image: 16 projects
-// instead of 43, no user_level_store, and gabber-studio's ledger wedge still
-// reported — a second `cas update` was needed to converge.
-// =============================================================================
 
 #[cfg(unix)]
 fn write_stub_binary(path: &Path, body: &str) {
@@ -156,8 +149,6 @@ fn post_swap_refresh_runs_on_the_installed_binary_and_reports_its_version() {
     assert!(args.contains("3.15.1"), "{args}");
     assert!(args.contains("--json"), "{args}");
 
-    // cas-be05: a child from before the one-document receipt prints each
-    // phase's document first; the parent still takes the refresh receipt.
     let old_child = temp_dir.path().join("cas-old");
     write_stub_binary(
         &old_child,
@@ -702,16 +693,12 @@ fn tty_update_without_yes_keeps_confirmation_and_human_output_enabled() {
 
     assert_eq!(
         update_interactivity(&args, &cli, true),
-        // cas-70a8: CAS asks itself (confirm_install), so self_update never
-        // prints its release chatter or its own prompt around the phase line.
         UpdateInteractivity {
             no_confirm: false,
             show_output: false,
             show_download_progress: false,
         }
     );
-    // cas-70a8 QA: a failed install names the cause without self_update's
-    // type prefix, and says the current binary is untouched.
     let download_error = "Download request failed with status: 500";
     let error = install_error(
         &self_update::errors::Error::Network(download_error.into()),
@@ -733,8 +720,6 @@ fn json_update_from_fake_release_never_prompts_or_leaks_self_update_output() {
     for download_fails in [true, false] {
         let mut args = update_test_args();
         if !download_fails {
-            // cas-a99a: exercise the reported full `cas --json update --yes`,
-            // including latest-release selection, rather than a pinned version.
             args.version = None;
             args.yes = true;
         }
@@ -817,7 +802,6 @@ fn fake_release_source(download_fails: bool) -> (String, thread::JoinHandle<()>)
     (base_url, handle)
 }
 
-/// cas-cef2 (GH #1242): the update says what happens to running factories.
 #[test]
 fn update_names_what_happens_to_running_factories_cas_cef2() {
     assert_eq!(running_factory_update_notice(&[], "9.99.1"), None);

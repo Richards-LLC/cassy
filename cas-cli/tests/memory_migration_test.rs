@@ -15,7 +15,6 @@ use cas_store::{ENTRIES_RULES_SCHEMA, KnowledgeStore, SqliteKnowledgeStore};
 use rusqlite::params;
 use tempfile::TempDir;
 
-// ── fixtures ────────────────────────────────────────────────────────────
 
 /// Create an initialized legacy `.cas` root and return its path.
 fn legacy_root(temp: &TempDir, name: &str) -> std::path::PathBuf {
@@ -67,7 +66,6 @@ fn config(
     }
 }
 
-// ── §4.1 / E1 as amended — contamination predicate ──────────────────────
 
 #[test]
 fn digit_tokens_match_only_as_standalone_words() {
@@ -116,7 +114,6 @@ fn proper_noun_tokens_match_as_substrings_case_sensitively() {
     }
 }
 
-// ── §4 R1 — fixture predicate is exact equality, never LIKE ─────────────
 
 #[test]
 fn fixture_predicate_is_exact_equality_not_substring() {
@@ -133,7 +130,6 @@ fn fixture_predicate_is_exact_equality_not_substring() {
     );
 }
 
-// ── §4 — the decision procedure is ordered and total ────────────────────
 
 #[test]
 fn routing_is_ordered_and_total() {
@@ -220,7 +216,6 @@ fn an_unrouted_row_is_a_hard_error() {
     );
 }
 
-// ── §2 C2/C3/C4 — the frontmatter carrier ───────────────────────────────
 
 #[test]
 fn omit_when_default_keeps_untouched_columns_out_of_the_frontmatter() {
@@ -297,7 +292,6 @@ fn frontmatter_survives_a_parse_render_parse_round_trip() {
     assert_eq!(first.passthrough.len(), second.passthrough.len());
 }
 
-// ── AC1 — the loss audit accounts for every legacy row ──────────────────
 
 #[test]
 fn dry_run_audit_accounts_for_every_legacy_row() {
@@ -425,7 +419,6 @@ fn dry_run_prints_the_full_quarantine_list() {
     assert!(ledger.join("quarantine.jsonl").exists());
 }
 
-// ── AC2 — idempotence ───────────────────────────────────────────────────
 
 #[test]
 fn apply_then_reapply_produces_identical_state() {
@@ -520,7 +513,6 @@ fn colliding_titles_do_not_collapse_into_one_page() {
     assert!(bodies.iter().any(|b| b.contains("second distinct memory")));
 }
 
-// ── AC3 — resumability ──────────────────────────────────────────────────
 
 #[test]
 fn resume_after_a_partial_apply_completes_with_a_clean_audit() {
@@ -614,7 +606,6 @@ fn a_locked_page_written_before_a_crash_does_not_wedge_the_resume() {
     assert!(pages[0].locked, "the page must end the run locked again");
 }
 
-// ── AC4 — carry-verbatim is byte-identical and locked ───────────────────
 
 #[test]
 fn carry_verbatim_bodies_are_byte_identical_and_locked() {
@@ -693,7 +684,6 @@ fn migrate_to_page_rows_are_left_unlocked() {
     assert!(!pages[0].locked, "a migrate-to-page row must stay unlocked");
 }
 
-// ── AC5 — provenance and team-share carry ───────────────────────────────
 
 #[test]
 fn provenance_and_team_id_are_carried_and_share_is_never_synthesized() {
@@ -797,7 +787,6 @@ fn scope_is_derived_not_read_from_the_column() {
     assert!(body.contains("cas_legacy_db: global"));
 }
 
-// ── §11 — preconditions abort, never warn ───────────────────────────────
 
 #[test]
 fn a_compressed_row_aborts_the_run() {
@@ -933,7 +922,6 @@ fn stranded_sync_queue_rows_block_apply_but_not_the_dry_run() {
     assert_eq!(out.sync_queue_pending, 0);
 }
 
-// ── §11 assert 6 — extraction is not capped at Store::list()'s LIMIT 10000 ──
 
 #[test]
 fn extraction_reads_past_the_store_list_row_cap() {
@@ -984,7 +972,6 @@ fn a_missing_source_database_is_an_error_not_a_fresh_empty_one() {
     assert!(!missing.exists(), "opening created the database");
 }
 
-// ── helpers ─────────────────────────────────────────────────────────────
 
 /// Everything about the destination that a re-apply must not change.
 fn knowledge_snapshot(root: &Path) -> Vec<(String, String, String, bool, String, String, String)> {
@@ -1010,7 +997,6 @@ fn knowledge_snapshot(root: &Path) -> Vec<(String, String, String, bool, String,
     rows
 }
 
-// ── §6 — the reindex is an M3-owned step with a consistency check ───────
 
 #[test]
 fn reindex_rebuilds_the_page_index_and_verifies_retrievability() {

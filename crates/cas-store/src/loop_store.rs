@@ -344,7 +344,6 @@ mod tests {
         let result = store.get_active_for_session("session-123").unwrap();
         assert!(result.is_none());
 
-        // Add an active loop
         let loop_state = Loop::new(
             "loop-test".to_string(),
             "session-123".to_string(),

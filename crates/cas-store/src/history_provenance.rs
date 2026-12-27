@@ -280,7 +280,7 @@ mod tests {
         assert_eq!(classify_candidate("28ac14cd"), CandidateClass::Prefix); // 8 — 420 rows
         assert_eq!(
             classify_candidate(&"a".repeat(FULL_SHA_LEN)),
-            CandidateClass::Exact // 40 — cas-ea51's fix, 4 rows and growing
+            CandidateClass::Exact
         );
         assert_eq!(classify_candidate("?"), CandidateClass::Stub); // 46 rows
         assert_eq!(classify_candidate("28ac1"), CandidateClass::TooShort);

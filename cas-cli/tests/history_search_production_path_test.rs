@@ -889,9 +889,6 @@ async fn a_malformed_time_bound_is_an_error_not_a_wider_search() {
     assert!(err.is_err(), "an unparseable window was silently accepted");
 }
 
-// =========================================================================
-// M5 — provenance join through the production path (cas-519f, spec §5)
-// =========================================================================
 
 /// §6.4 Q3, now with a populated edge: the exact `factory_branch_anchor` join
 /// resolves the task through the REAL MCP dispatch, carrying its link method

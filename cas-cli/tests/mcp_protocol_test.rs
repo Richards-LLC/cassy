@@ -17,9 +17,6 @@ use std::process::{Command, Stdio};
 mod support;
 use support::{CasSandbox, assert_command_is_sandboxed};
 
-// ============================================================================
-// MCP Protocol Types
-// ============================================================================
 
 #[derive(Debug, Serialize)]
 struct JsonRpcRequest {
@@ -59,9 +56,6 @@ struct JsonRpcError {
     data: Option<Value>,
 }
 
-// ============================================================================
-// Test Helpers
-// ============================================================================
 
 /// Upper bound on how long the harness will wait for a single JSON-RPC
 /// response before failing the test.
@@ -252,8 +246,6 @@ impl McpTestClient {
         let child = cmd
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            // Piped and drained into a bounded tail, never left undrained
-            // (a full pipe would wedge the server) nor unbounded (cas-5eb9).
             .stderr(Stdio::piped())
             .spawn()
             .expect("Failed to spawn cas serve");
@@ -542,9 +534,6 @@ impl Drop for McpTestClient {
     }
 }
 
-// ============================================================================
-// Protocol Tests
-// ============================================================================
 
 #[test]
 fn test_mcp_initialize() {
@@ -592,7 +581,6 @@ fn test_mcp_list_tools() {
     let tools = tools.unwrap();
     assert!(!tools.is_empty(), "Should have at least one tool");
 
-    // Check that expected tools exist
     let tool_names: Vec<&str> = tools
         .iter()
         .filter_map(|t| t.get("name").and_then(|n| n.as_str()))
@@ -650,7 +638,6 @@ fn test_mcp_tool_call_task_create() {
     let mut client = McpTestClient::spawn(&sandbox);
     client.initialize();
 
-    // Create a task (meta-tool API)
     let response = client.call_tool(
         "task",
         json!({
@@ -668,7 +655,6 @@ fn test_mcp_tool_call_task_create() {
         response.error
     );
 
-    // Verify task was created by listing tasks
     let list_response = client.call_tool(
         "task",
         json!({
@@ -1487,9 +1473,6 @@ fn test_mcp_doctor() {
     assert!(response.result.is_some());
 }
 
-// ============================================================================
-// Consolidated Tools Tests
-// ============================================================================
 
 #[test]
 fn test_mcp_consolidated_memory_tool() {
@@ -1539,9 +1522,6 @@ fn test_mcp_consolidated_task_tool() {
     );
 }
 
-// ============================================================================
-// Error Handling Tests
-// ============================================================================
 
 #[test]
 fn test_mcp_invalid_json_rpc() {
@@ -1576,7 +1556,6 @@ fn test_mcp_resources_list_changed_capability() {
     assert!(response.error.is_none(), "Initialize should succeed");
     let result = response.result.unwrap();
 
-    // Check that resources.listChanged capability is advertised
     let capabilities = result
         .get("capabilities")
         .expect("should have capabilities");
@@ -1629,7 +1608,6 @@ fn test_mcp_mutation_with_notifications() {
         response.error
     );
 
-    // Create a task (triggers notification)
     let response = client.call_tool(
         "task",
         json!({
@@ -1645,7 +1623,6 @@ fn test_mcp_mutation_with_notifications() {
         response.error
     );
 
-    // Verify the resources were created by listing them
     let list_response = client.send_request("resources/list", None);
     assert!(list_response.error.is_none());
 
@@ -1663,14 +1640,6 @@ fn test_mcp_mutation_with_notifications() {
     );
 }
 
-// ============================================================================
-// cas-5c05: Startup must fail loud when stores cannot be opened
-//
-// Regression coverage for the "silent zero-tool mode" failure: a corrupt or
-// unreadable cas.db must cause `cas serve` to exit non-zero with a diagnostic
-// on stderr, NOT silently start a server that responds to tools/list with an
-// empty registry (or hangs the MCP handshake until the client gives up).
-// ============================================================================
 
 #[test]
 #[cfg(unix)]

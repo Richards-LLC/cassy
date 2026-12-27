@@ -26,8 +26,6 @@ enum ReportKind {
 // status reports the entry/rule/high-value counts on one complete row.
 const COMPLETE_DOCTOR_REPORT: &str = r#"[{"name":"database","status":"ok","group":"store"},{"name":"schema","status":"ok","group":"store"}]"#;
 const COMPLETE_STATUS_REPORT: &str = r#"{"entries":2,"rules":0,"proven_rules":0,"high_value":0}"#;
-// Independently authored 80-column rendering of the joined receipt. The split
-// through "full" is the shape observed in the assembly failure (cas-bca0).
 const WRAPPED_DOCTOR_REPORT_80COL: &str = "Store  [OK] database  [OK] schema\n29 ok · 3 warnings · 0 errors · 498ms · cas doctor --verbose for timings and ful\nl messages\n";
 
 // Verbatim captured output, kept alongside the independently authored fixtures.
@@ -464,9 +462,6 @@ fn init_cas(dir: &TempDir) {
         .success();
 }
 
-// ============================================================================
-// Piped output tests — stdout is not a TTY (assert_cmd captures it)
-// ============================================================================
 
 #[test]
 fn doctor_piped_no_ansi() {
@@ -522,9 +517,6 @@ fn status_no_color_env() {
     validate_piped_report(&output, ReportKind::Plain).expect("successful complete plain report");
 }
 
-// ============================================================================
-// Content assertions for piped output
-// ============================================================================
 
 
 
@@ -550,17 +542,11 @@ fn help_piped_no_ansi() {
     validate_piped_report(&output, ReportKind::Help).expect("successful complete plain report");
 }
 
-// ============================================================================
-// Snapshot tests for CLI output
-// ============================================================================
 
 
 
 
 
-// ============================================================================
-// PtyRunner integration tests — real terminal (TTY) output
-// ============================================================================
 
 fn cas_bin_path() -> String {
     cas::test_paths::cas_binary().to_string_lossy().to_string()
@@ -624,9 +610,6 @@ fn pty_doctor_has_expected_sections() {
     assert!(checks.iter().any(|check| check["group"] == "config"));
 }
 
-// ============================================================================
-// Redaction helpers for snapshot stability
-// ============================================================================
 
 /// Redact dynamic values from CLI output for stable snapshots.
 ///
@@ -689,7 +672,7 @@ fn redact_dynamic_values(s: &str) -> String {
     // Git versions vary the no-repository diagnostic: newer releases add a
     // mount-boundary explanation on a second line. Doctor only needs to show
     // that this check could not inspect a non-repository temp fixture, so keep
-    // the snapshot independent of the installed Git wording (cas-58be).
+    // the snapshot independent of the installed Git wording.
     let git_not_repo_re = regex::Regex::new(
         r"fatal:\s+not\s+a\s+git\s+repository\s+\((?:or\s+any\s+of\s+the\s+parent\s+directories\):\s+\.git|or\s+any\s+parent\s+up\s+to\s+mount\s+point\s+/[^)\s]*\)\s+Stopping\s+at\s+filesystem\s+boundary\s+\(GIT_DISCOVERY_ACROSS_FILESYSTEM\s+not\s+set\)\.)",
     )
@@ -717,20 +700,11 @@ fn redact_dynamic_values(s: &str) -> String {
     let continuation_re = regex::Regex::new(r"\n {20,}").unwrap();
     result = continuation_re.replace_all(&result, " ").to_string();
 
-    // Redact the cloud canonical-id bucket name. When a project has no git
-    // remote, `cas doctor` derives the bucket from the folder name — under test
-    // that is the randomly-generated TempDir basename, so it must be redacted or
-    // the snapshot is flaky (cas-f699 / GH #134 added this row).
     let bucket_re = regex::Regex::new(r"Cloud bucket `[^`]*`").unwrap();
     result = bucket_re
         .replace_all(&result, "Cloud bucket `[BUCKET]`")
         .to_string();
 
-    // The verdict line (cas-4df0) ends `· <canonical id> · <version>`. Temp
-    // fixtures have a generated folder id, so normalize that value
-    // independently of the cloud bucket row. An info count (cas-dd56's
-    // shipped-issues row reports Info when no GitHub repo resolves) sits
-    // between the ok count and the id.
     let project_re =
         regex::Regex::new(r"(?m)^(\[(?:OK|WARN|ERROR)\] [^·\n]+ · \d+ ok(?: · \d+ info)?) · [^·\n]+ ·")
             .unwrap();

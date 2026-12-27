@@ -14,8 +14,6 @@ use cas_types::{Agent, AgentRole, Dependency, DependencyType, TaskRisk, WorkTarg
 pub(super) use crate::mcp::test_fixtures::no_code_close::*;
 pub(super) use crate::mcp::test_fixtures::no_code_close::fixture;
 
-/// GH #1577/#1430: losing an implementer cannot waive a task's review,
-/// and an explicit waiver cannot replace an outstanding proof cycle.
 #[tokio::test]
 async fn retired_assignee_keeps_required_verification_cas_8826() {
     use cas_store::VerificationStore;
@@ -39,7 +37,6 @@ async fn retired_assignee_keeps_required_verification_cas_8826() {
                 let mut error = Verification::new("ver-prior-error".into(), id.into());
                 error.provenance = VerificationProvenance::System;
                 if prior == "legacy-wait" {
-                    // GH #1712: an earlier attempt's untyped wait, days old, with no typed dispatch.
                     error.status = VerificationStatus::Pending;
                     error.summary = "Dispatch requested - task-verifier subagent must be spawned".into();
                     error.created_at = chrono::Utc::now() - chrono::Duration::minutes(5946);
@@ -242,8 +239,6 @@ async fn repeat_review_admits_repair_without_published_table_cas_09b9() {
     assert_eq!(f.task(id).deliverables.work_target.as_ref(), Some(&work_target));
 }
 
-/// cas-4b3a2: seven outside reviews rejected one idea and each went back as an
-/// uncounted request_changes. The first two reasons here are its own.
 #[tokio::test]
 async fn a_second_outside_rejection_waits_for_a_ruling_on_the_approach_cas_1182() {
     let mut env = TestEnvGuard::temp_home();
@@ -371,9 +366,6 @@ async fn a_second_outside_rejection_waits_for_a_ruling_on_the_approach_cas_1182(
     assert!(!held(), "keep on the first rejection after an approval");
 }
 
-/// cas-0eb1e843: one delivery took 52 returns because `approach: simplify`
-/// released every one. Three failed rounds stop it whatever a reason says, and
-/// the operator's answer about this task buys exactly one more.
 #[tokio::test]
 async fn three_failed_rounds_stop_every_repair_until_the_operator_allows_one_cas_0eb1() {
     let mut env = TestEnvGuard::temp_home();
@@ -495,8 +487,6 @@ async fn three_failed_rounds_stop_every_repair_until_the_operator_allows_one_cas
     assert!(f.task(id).is_terminal());
 }
 
-/// cas-200efa20: without a factory no supervisor can rule, so the session that
-/// owns the task does. A factory worker's own note still settles nothing.
 #[tokio::test]
 async fn a_session_without_a_factory_rules_on_its_own_repeated_rejections_cas_200efa20() {
     let mut env = TestEnvGuard::temp_home();
@@ -594,8 +584,6 @@ async fn a_session_without_a_factory_rules_on_its_own_repeated_rejections_cas_20
     assert_eq!(stops, 1, "a refused close tells the operator: {asked:?}");
 }
 
-/// Ordinary parks must make all close-reason proof portable before handing
-/// the delivery to a verifier on another machine (cas-dae1).
 #[tokio::test(flavor = "multi_thread")]
 async fn ordinary_park_requires_every_cited_local_proof_cas_dae1() {
     use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -677,9 +665,6 @@ async fn ordinary_park_requires_every_cited_local_proof_cas_dae1() {
     }
 }
 
-/// cas-7c35 (GH #2322, #2371): a re-park through the real close handler on a
-/// task that already carries an older evidence summary replaces that summary,
-/// keeps unrelated history, and never requires a file for prose naming target.
 #[tokio::test(flavor = "multi_thread")]
 async fn repark_replaces_older_evidence_summary_cas_7c35() {
     let mut env = TestEnvGuard::temp_home();
@@ -710,9 +695,6 @@ async fn repark_replaces_older_evidence_summary_cas_7c35() {
     assert!(task.notes.contains("keep this decision"), "{}", task.notes);
 }
 
-/// cas-6897 (GH #2442): a no-code close that supplies its portable proof inline
-/// parks although its own evidence publication advanced the task clock, while a
-/// scope or ownership change that lands before the park write still refuses it.
 #[tokio::test(flavor = "multi_thread")]
 async fn inline_no_code_park_survives_its_own_evidence_sync_gh2442() {
     let mut env = TestEnvGuard::temp_home();
@@ -765,10 +747,6 @@ async fn inline_no_code_park_survives_its_own_evidence_sync_gh2442() {
     }
 }
 
-/// cas-fd1c (GH #2212): a no-code delivery with a portable external_ref, whose
-/// bundle files an earlier publication already receipted, parks through the
-/// real close handler without uploading those files again, and the nested raw
-/// and private request tree nothing cites is listed, never published.
 #[tokio::test(flavor = "multi_thread")]
 async fn no_code_park_reuses_published_bundle_and_skips_nested_raw_files_gh2212() {
     use wiremock::matchers::{body_partial_json, method, path};
@@ -921,9 +899,6 @@ async fn integrated_squash_receipt_survives_large_source_history_gh1454() {
     assert_eq!(f.task(id).status, TaskStatus::Closed, "{response}");
 }
 
-/// GH #1442: task A parks and lands as a squash; the worker then commits task
-/// B on top of A, with A's tip as B's start base. A's merged receipt still
-/// closes A, whether B shares A's lane or A's merged lane was deleted.
 #[tokio::test]
 async fn merged_receipt_closes_after_next_task_commits_gh1442() {
     let mut env = TestEnvGuard::temp_home();
@@ -1008,8 +983,6 @@ async fn explicit_staging_scope_fix_survives_epic_child_close_gh1452() {
     assert_eq!(f.task(id).status, TaskStatus::Closed, "{response}");
 }
 
-/// cas-255b: a worker-created helper never allocated a lane or delivered code.
-/// HEAD happens to be a previous UI merge; that is not the helper's delivery.
 #[tokio::test]
 async fn empty_helper_closes_without_qa_or_factory_branch_cas_255b() {
     let mut env = TestEnvGuard::temp_home();
@@ -1095,7 +1068,6 @@ async fn empty_helper_closes_without_qa_or_factory_branch_cas_255b() {
             "action": "close", "id": id, "reason": "Simulator released", "no_delivery": true,
         })).await;
         assert_ne!(f.task(id).status, TaskStatus::Closed, "{recorded}");
-        // Without a baseline, naming the current row replaces all of it (cas-d209).
         original.baseline = Default::default();
         open_task_store(&f.cas_dir()).unwrap().update_if_current(&original, &f.task(id)).unwrap();
         let broken_ref = repo.join(".git/refs/heads").join(format!("{LANE}-{id}"));
@@ -1210,8 +1182,6 @@ async fn empty_helper_closes_without_qa_or_factory_branch_cas_255b() {
     }
 }
 
-/// GH #1370: held A and later integrated C belong to separate deliveries;
-/// neither can turn B's empty task lane into a code delivery.
 #[tokio::test]
 async fn no_delivery_isolates_held_and_integrated_sibling_lanes_gh1370() {
     let mut env = TestEnvGuard::temp_home();
@@ -1285,9 +1255,6 @@ async fn no_delivery_isolates_held_and_integrated_sibling_lanes_gh1370() {
     }
 }
 
-/// GH #1939 (cas-aac3, cas-f45f): both retarget paths, `task update epic=`
-/// and a `dep_add` parent link (cas-361e's case), carry an unchanged empty
-/// source to the new target, so its no-delivery close is not refused G-47.
 #[tokio::test]
 async fn epic_retarget_rebinds_unchanged_started_source_before_no_delivery_close() {
     let mut env = TestEnvGuard::temp_home();
@@ -1407,8 +1374,6 @@ async fn no_delivery_keeps_generic_source_work_despite_empty_task_ref_gh1370() {
     }
 }
 
-/// GH #1133: a deploy-only task targeting `main`, started on a lane whose tip
-/// is another task's delivery. The worker declares no-code at close.
 #[tokio::test]
 async fn deploy_task_closes_on_no_code_proof_over_a_foreign_lane_gh1133() {
     let mut env = TestEnvGuard::temp_home();
@@ -1544,8 +1509,6 @@ async fn close_refuses_terminal_write_over_a_concurrent_proof_scope_fix_cas_c202
     }
 }
 
-/// cas-d209: the close holds the row it read at its start, so an edit made
-/// while its checks ran must stay on the closed task.
 #[tokio::test]
 async fn close_keeps_an_edit_made_while_it_ran_cas_d209() {
     let mut env = TestEnvGuard::temp_home();
@@ -1571,7 +1534,6 @@ async fn close_keeps_an_edit_made_while_it_ran_cas_d209() {
     assert_eq!(task.acceptance_criteria, "Edited criteria");
 }
 
-/// cas-d209: the worker learns which field stopped its close.
 #[tokio::test]
 async fn close_names_the_field_someone_else_changed_cas_d209() {
     let mut env = TestEnvGuard::temp_home();
@@ -1761,8 +1723,6 @@ async fn worker_no_code_train_child_parks_for_live_owner_cas_141a() {
     }
 }
 
-/// GH #1147: a no-code spike created under a code epic inherits the epic's
-/// WorkTarget. The worker's close must not park it for the epic branch.
 #[tokio::test]
 async fn no_code_spike_under_a_code_epic_closes_without_parking_gh1147() {
     let mut env = TestEnvGuard::temp_home();
@@ -1800,11 +1760,6 @@ async fn no_code_spike_under_a_code_epic_closes_without_parking_gh1147() {
     assert_closed_without_lane(&f, id, &response);
 }
 
-/// GH #1151: a no-code chore on a lane ending in another task's delivery,
-/// already stuck from an earlier park that anchored that delivery. The
-/// supervisor clears the code target and the worker's re-close succeeds; an
-/// artifact-only twin closes by supervisor evidence_only with a `branch:`
-/// reference and no commits of its own.
 #[tokio::test]
 async fn no_code_chore_on_a_foreign_lane_closes_after_target_clear_and_by_evidence_gh1151() {
     let mut env = TestEnvGuard::temp_home();
@@ -1830,7 +1785,6 @@ async fn no_code_chore_on_a_foreign_lane_closes_after_target_clear_and_by_eviden
     )
     .await;
     assert!(f.task(id).deliverables.work_target.is_none(), "{cleared}");
-    // cas-3b42: the clear is recorded, so the target is absent by review.
     assert!(f.task(id).deliverables.work_target_cleared, "{cleared}");
     let response = call(
         &f.worker,
@@ -1862,9 +1816,6 @@ async fn no_code_chore_on_a_foreign_lane_closes_after_target_clear_and_by_eviden
     assert_ne!(evidence.commit_sha, f.foreign_tip);
 }
 
-/// A no-code declaration does not hide this task's own commits: a lane commit
-/// naming the task, or an unnamed one that may be its work (cas-2387), keeps
-/// the lane measured, and it must merge.
 #[tokio::test]
 async fn no_code_task_with_possible_own_lane_commits_still_requires_merge() {
     for (id, subject) in [
@@ -1896,10 +1847,6 @@ async fn no_code_task_with_possible_own_lane_commits_still_requires_merge() {
     }
 }
 
-/// GH #1167 (1): a no-code spike whose target branch exists only on origin
-/// (the main checkout tracks it remotely) closes on its proof. The lane's
-/// commits all belong to another task; an unreadable local target must not
-/// make them look like this task's.
 #[tokio::test]
 async fn no_code_spike_closes_when_its_target_exists_only_on_origin_gh1167() {
     let mut env = TestEnvGuard::temp_home();
@@ -1919,8 +1866,6 @@ async fn no_code_spike_closes_when_its_target_exists_only_on_origin_gh1167() {
     assert_closed_without_lane(&f, id, &response);
 }
 
-/// cas-afd2: a dead verifier must not permanently jail either a source
-/// delivery or a no-code report. An active cycle remains immutable.
 #[tokio::test]
 async fn expired_task_close_renews_verification_with_corrected_proof_cas_afd2() {
     use cas_types::{VerificationDispatchState as State, VerificationProofBoundary};
@@ -2009,9 +1954,6 @@ async fn expired_task_close_renews_verification_with_corrected_proof_cas_afd2() 
     }
 }
 
-/// GH #1766, #1817: a no-code spike's audit report is named LEDGER.md. Start
-/// announces how close classifies that file; close accepts the report unless
-/// it declares the canonical QA matrix, which stays validated.
 #[tokio::test]
 async fn no_code_audit_ledger_closes_unless_it_declares_the_qa_matrix_gh1766() {
     let mut env = TestEnvGuard::temp_home();
@@ -2037,8 +1979,6 @@ async fn no_code_audit_ledger_closes_unless_it_declares_the_qa_matrix_gh1766() {
         &f.cas_dir(), config.factory().artifacts_root.as_deref(),
     ).task_dirs(id)[0];
     std::fs::create_dir_all(dir).unwrap();
-    // The two original report shapes: #1766's cost tables with source links
-    // and #1817's id-keyed audit rows (`L2`).
     let cost_report = "# Test audit\n\n| item | cost |\n|---|---|\n| [a.rs:1](https://example.test/a.rs) | 3m |\n";
     let value_report = "# Test audit\n\n| layer | cost | where |\n|---|---|---|\n| unit | 3m | ci |\n\n\
         | id | item | verdict | tests | evidence | fix | covering | confidence |\n\
@@ -2067,11 +2007,6 @@ async fn no_code_audit_ledger_closes_unless_it_declares_the_qa_matrix_gh1766() {
     }
 }
 
-/// GH #1167 (3): after the supervisor clears the code target
-/// (proof_scope_fix target_repo=""), the no-code spike closes on its proof
-/// with no branch resolution and no merge-tree preflight, even though the
-/// lane holds an unnamed commit. (A retained delivery anchor would stay
-/// binding: cas-3067.)
 #[tokio::test]
 async fn cleared_target_no_code_spike_closes_without_branch_or_merge_tree_gh1167() {
     let mut env = TestEnvGuard::temp_home();
@@ -2092,7 +2027,6 @@ async fn cleared_target_no_code_spike_closes_without_branch_or_merge_tree_gh1167
     )
     .await;
     assert!(f.task(id).deliverables.work_target.is_none(), "{cleared}");
-    // cas-3b42: the clear is recorded, so the target is absent by review.
     assert!(f.task(id).deliverables.work_target_cleared, "{cleared}");
     let response = call(
         &f.worker,
@@ -2111,7 +2045,6 @@ async fn cleared_target_no_code_spike_closes_without_branch_or_merge_tree_gh1167
     );
 }
 
-/// GH #1901: a completed documentation delivery is not the current artifact.
 #[tokio::test]
 async fn artifact_scope_fix_retires_parked_docs_and_refuses_code_cas_3ff6() {
     for (code, already_cleared) in [(false, false), (true, false), (false, true), (true, true)] {
@@ -2178,7 +2111,6 @@ async fn artifact_scope_fix_retires_parked_docs_and_refuses_code_cas_3ff6() {
     }
 }
 
-/// GH #1167 (4): unnamed lane work still keeps ordinary delivery gates.
 #[tokio::test]
 async fn unnamed_lane_commit_still_gates_code_and_worker_no_code_closes_gh1167() {
     for (id, no_code) in [("cas-c206", false), ("cas-c207", true)] {
@@ -2206,9 +2138,6 @@ async fn unnamed_lane_commit_still_gates_code_and_worker_no_code_closes_gh1167()
     }
 }
 
-/// cas-b38a: a parked operations task with no commit of its own closes when
-/// the supervisor declares it no-code on the merged pull request that did
-/// the work. Nothing of the lane is attributed to it.
 #[tokio::test]
 async fn parked_ops_task_closes_no_code_on_its_pull_request_cas_b38a() {
     let mut env = TestEnvGuard::temp_home();

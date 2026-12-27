@@ -288,14 +288,6 @@ async fn pending_delivery_blocks_spawn_until_supervisor_declines_cas_b5b7() {
     assert_eq!(queued.len(), 1);
     assert_eq!(queued[0].task_id.as_deref(), Some(delivery.id.as_str()));
 
-    // cas-5bb2: shutting down or losing a worker mid-repair with an unmerged
-    // pending delivery (anchored or start-only open PR, InProgress or Blocked)
-    // must park it to AwaitingMerge using the single verified branch+tip via
-    // record_park (preserving existing anchors, worktrees, and ordinary
-    // verification gates), keep it out of released/recovered Open lists in
-    // shutdown receipts and death relays, support both request_changes ->
-    // reassignment and merge/reconciliation, and still return ordinary tasks
-    // to Open/ready while rejecting start-base-only parks.
     use crate::ui::factory::app::render_and_ops::epic_workers::{
         CrashCleanup, WorkerRetirement, assign_task_to_new_worker, crash_cleanup_io,
         settle_retired_worker_bindings_reporting,

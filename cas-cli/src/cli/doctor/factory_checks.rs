@@ -99,10 +99,6 @@ pub(super) fn session_start_budget_check() -> Check {
     session_start_budget_check_for(crate::builtins::supervisor_guidance().len())
 }
 
-// Queue diagnostics never initialize or migrate the database they inspect
-// (cas-d6b9). A project that has never queued anything has no prompt_queue
-// table yet: that is health, not a fault (cas-5b0b). A queue that exists but
-// can't be read is still a warning, said in plain words without SQL text.
 
 /// Whether the prompt queue has never been created, asked read-only. An
 /// unreadable database answers `false`, so the caller reports the failure.
@@ -265,9 +261,6 @@ mod tests {
 
     #[test]
     fn doctor_queue_checks_read_an_absent_queue_as_healthy_without_creating_it_cas_5b0b() {
-        // cas-5b0b: a project that has never queued anything has no
-        // prompt_queue table. That reads as healthy, and doctor still creates
-        // nothing in the database it inspects (cas-d6b9).
         let temp = TempDir::new().unwrap();
         let db = temp.path().join("cas.db");
         rusqlite::Connection::open(&db)

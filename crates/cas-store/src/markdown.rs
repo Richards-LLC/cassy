@@ -33,7 +33,6 @@ impl MarkdownStore {
     }
 
     fn parse_entry(content: &str) -> Result<Entry> {
-        // Split frontmatter and content
         let parts: Vec<&str> = content.splitn(3, "---").collect();
         if parts.len() < 3 {
             return Err(StoreError::Parse("Invalid markdown format".to_string()));
@@ -42,7 +41,6 @@ impl MarkdownStore {
         let frontmatter = parts[1].trim();
         let body = parts[2].trim();
 
-        // Parse YAML frontmatter
         #[derive(serde::Deserialize)]
         struct Frontmatter {
             id: String,
@@ -330,7 +328,6 @@ impl Store for MarkdownStore {
     }
 
     fn list_unreviewed_learnings(&self, limit: usize) -> Result<Vec<Entry>> {
-        // Filter list() for unreviewed learnings
         Ok(self
             .list()?
             .into_iter()

@@ -482,13 +482,6 @@ pub(crate) fn execute_sync_with_output(
             print_backfill_notice(cli, &outcome);
         }
 
-        // cas-c117 (operator directive): the team identity is already known
-        // locally by this point — `/api/me` filled `teams[]` and the backfill
-        // above set `default_team_id` — so a logged-in user must not have to
-        // run `cas cloud team set` / `team auto on` before their project is
-        // scoped to their team. Adopt it here, BEFORE the personal-scope
-        // notice (which then correctly says nothing) and before execute_push
-        // opens the syncing stores that read `active_team_id()`.
         match crate::cloud::maybe_adopt_team_scope(cas_root) {
             Ok(adoption) if emit_output => print_team_scope_adoption(cli, &adoption),
             Ok(_) => {}
@@ -510,13 +503,6 @@ pub(crate) fn execute_sync_with_output(
         }
     }
 
-    // cas-c117: make the project↔team registration explicit and verified
-    // BEFORE anything prints "✓ Push complete". Registration used to be a
-    // side effect of a non-empty team push, so a machine with nothing queued
-    // synced "successfully" while the server never learned about the project,
-    // and `cas cloud team-memories` then told the user to run the sync they
-    // had just run. This step either confirms the registration or fails the
-    // whole command with the real reason.
     let cloud_config = CloudConfig::load_from_cas_dir_inheriting_user_credentials(cas_root)?;
     let team_id = cloud_config.active_team_id();
     let team_linked = team_id.is_some();
@@ -578,10 +564,6 @@ pub(crate) fn execute_sync_with_output(
                 push_summary.merge_team_summary(&team_summary);
             }
         }
-        // cas-25c1: a team-linked sync never runs the personal push, so its
-        // receipt used to report "0 pending, 0 failed/parked" while the
-        // personal queue held thousands of rejected rows. Read the real
-        // backlog the queue commands count, after the team push settled.
         if let Some(team_id) = team_id.as_deref()
             && let Some(push_summary) = summaries.first_mut()
             && let Err(error) = refresh_team_linked_backlog(
@@ -594,7 +576,6 @@ pub(crate) fn execute_sync_with_output(
             tracing::warn!(%error, "could not read the held queue backlog for the sync summary");
         }
 
-        // cas-421e: a team-linked project pulls in team scope only.
         let mut pull_summary = if team_linked {
             execute_team_only_pull_with_output(args.full, cli, cas_root, operation_output)?
         } else {
@@ -822,9 +803,6 @@ fn ensure_team_project_registration_with_output(
         }
     }
 
-    // cas-8ca5 contract §5 — same remote the team push sends, so the server's
-    // resolver maps us onto the team's existing bucket rather than forking a
-    // new one.
     let git_remote = crate::cloud::normalized_git_remote_for_push(cas_root);
 
     let pinned_canonical_id = crate::cloud::canonical_id_from_config_toml(cas_root);

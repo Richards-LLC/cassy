@@ -1,6 +1,5 @@
 use super::*;
 
-// ---- cas-7a01 (GH #155): wake observability + turn-start surfacing ----
 
 /// AC1. `wake: unobserved` used to be a constant with no backing column,
 /// so a nudge that fired, one that failed and one that was never attempted
@@ -80,11 +79,6 @@ fn a_failure_after_a_fire_is_recorded() {
     );
 }
 
-/// AC2/AC3, the reproduction. A message enqueued seconds AFTER the worker
-/// drained its inbox to "No unread messages" is the exact shape reported in
-/// GH #155: the drain consumed nothing because nothing had arrived yet, and
-/// the row then had no path to the worker. It must surface at the next turn
-/// start.
 #[test]
 fn a_message_arriving_just_after_a_drain_surfaces_at_the_next_turn() {
     let (_temp, store) = create_test_store();
@@ -211,8 +205,6 @@ fn source_filtered_surface_leaves_unrelated_startup_mail_unread() {
     );
 }
 
-/// The GH #124 / cas-ceae storm guard, stated as the supervisor required:
-/// a receipted row is never injected again, on any later turn.
 #[test]
 fn a_receipted_row_is_never_injected_into_a_second_turn() {
     let (_temp, store) = create_test_store();

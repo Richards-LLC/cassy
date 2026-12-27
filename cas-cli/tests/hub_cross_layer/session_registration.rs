@@ -49,7 +49,6 @@ async fn conversation_catalog_uses_recorded_accounts_and_session_read_scope_cas_
             env.remove("CLAUDE_CONFIG_DIR");
             env.remove("CODEX_HOME");
         }
-        // cas-8604: only the supervisor New session started on the home gateway reports that route.
         if *name == "claude" {
             env.set(cas_mux::gateway::TRANSPORT_ENV, "gateway");
         } else {
@@ -176,8 +175,6 @@ async fn conversation_catalog_uses_recorded_accounts_and_session_read_scope_cas_
     assert_eq!(on_gateway["grok"]["source"], "Grok's usage panel", "Grok has no gateway");
     assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 1, "one dashboard read for every session");
 
-    // cas-e8ac: neutral-dir (`~/.cas/claude-base`) gateway supervisor with zero local OAuth files
-    // shows live Home Gateway usage on Commander's Usage card without extra dashboard reads.
     let claude_base = crate::accounts::Provider::Claude.base_dir(&home);
     std::fs::create_dir_all(&claude_base).unwrap();
     let mut neutral = cas_types::Agent::new("catalog-neutral-gw".into(), "neutral-gw".into());

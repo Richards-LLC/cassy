@@ -51,8 +51,6 @@ fn codex_spawn_requires_selected_account_cas_cba9() {
         !error.contains(logged_out.to_str().unwrap()),
         "logged-out home must not be offered: {error}"
     );
-    // cas-2ece: a transiently missing usage report must not send the
-    // spawn back to the logged-out default when one home is logged in.
     let default = env.home().join(".codex");
     std::fs::create_dir_all(&default).unwrap();
     let mut unresolved = vec![spec.clone()];
@@ -85,10 +83,6 @@ fn codex_spawn_requires_selected_account_cas_cba9() {
         .expect("consecutive calls resolve the same authenticated default");
 }
 
-/// cas-9ab7: parallel spawns refused for a missing default Codex home
-/// right after a single spawn succeeded. Their concurrent `codex login
-/// status` probes outlast the 2 s timeout, so no registry read confirms
-/// the account the single spawn took.
 #[cfg(unix)]
 #[test]
 fn parallel_codex_spawns_resolve_the_single_spawn_account_cas_9ab7() {

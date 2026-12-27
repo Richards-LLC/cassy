@@ -45,7 +45,6 @@ impl InvocationClassifier for CliInvocationClassifier {
     }
 }
 
-/// cas-3c26: the operator-only action a parsed `cas` command performs.
 fn operator_only_cas_invocation(command: &Commands) -> Option<&'static str> {
     match command {
         Commands::Hub(hub) => match hub.command.as_ref()? {
@@ -89,7 +88,6 @@ fn operator_only_cas_invocation(command: &Commands) -> Option<&'static str> {
     }
 }
 
-/// An operator-only `cas config` write (cas-3147, cas-0d4f0, cas-b181).
 fn operator_config_write(command: Commands) -> Option<InvocationClass> {
     let Commands::Config(command) = command else {
         return None;
@@ -127,7 +125,6 @@ mod tests {
         }
     }
 
-    /// cas-3c26: operator-only `cas` invocations, by the real CLI parser.
     #[test]
     fn cas_3c26_operator_only_cas_invocations_are_classified_by_the_cli_parser() {
         for line in [

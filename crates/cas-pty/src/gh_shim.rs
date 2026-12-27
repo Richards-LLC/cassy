@@ -52,7 +52,6 @@ mod tests {
     use crate::test_env_guard::TestEnvGuard;
     use crate::{Pty, PtyConfig};
 
-    /// cas-3b4e: a test run pointed the machine's `gh` at its libtest binary.
     #[tokio::test]
     async fn an_agent_launched_by_another_program_leaves_gh_alone_cas_3b4e() {
         let env = TestEnvGuard::temp_home();

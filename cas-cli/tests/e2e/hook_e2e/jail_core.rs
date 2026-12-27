@@ -6,7 +6,6 @@ use super::*;
 fn test_pending_verification_allows_unrelated_tools() {
     let env = HookTestEnv::new();
 
-    // Create a task
     let task_id = env.create_task("Test task for verification jail");
     println!("Created task: {}", task_id);
 
@@ -60,7 +59,6 @@ fn test_subagent_start_does_not_clear_pending_tasks() {
 fn test_no_jail_allows_tools() {
     let env = HookTestEnv::new();
 
-    // Create a task but DON'T set pending_verification
     let task_id = env.create_task("Normal task without jail");
     println!("Created task (no jail): {}", task_id);
 
@@ -82,7 +80,6 @@ fn test_no_jail_allows_tools() {
 fn test_pending_verification_does_not_change_unrelated_tool_permission() {
     let env = HookTestEnv::new();
 
-    // Create a task and set it to jailed
     let task_id = env.create_task("Task for jail release test");
     env.set_pending_verification(&task_id, true);
     println!("Created jailed task: {}", task_id);
@@ -149,9 +146,6 @@ fn test_agent_tool_spawns_task_verifier_without_clearing_pending() {
     );
 }
 
-// =============================================================================
-// Worktree Merge Jail Tests
-// =============================================================================
 
 /// Test that worktree merge jail blocks tool use when task has pending_worktree_merge
 #[test]
@@ -162,7 +156,6 @@ fn test_worktree_merge_jail_blocks_tools() {
     // Enable worktrees (required for worktree merge jail)
     env.enable_worktrees();
 
-    // Create a task (simulating an epic that would have a worktree)
     let task_id = env.create_task("Epic for worktree merge jail");
     println!("Created task: {}", task_id);
 
@@ -170,7 +163,6 @@ fn test_worktree_merge_jail_blocks_tools() {
     env.set_pending_worktree_merge(&task_id, true);
     println!("Set pending_worktree_merge=true for {}", task_id);
 
-    // Verify the flag was set
     let (_, pending_merge) = env.get_task_jail_state(&task_id);
     assert!(
         pending_merge,
@@ -188,7 +180,6 @@ fn test_worktree_merge_jail_blocks_tools() {
         stdout
     );
 
-    // Verify message mentions worktree
     assert!(
         stdout.to_lowercase().contains("worktree"),
         "Worktree jail message should mention 'worktree': {}",
@@ -204,12 +195,10 @@ fn test_worktree_merge_jail_release() {
 
     env.enable_worktrees();
 
-    // Create a task and set it to worktree merge jail
     let task_id = env.create_task("Task for worktree merge release test");
     env.set_pending_worktree_merge(&task_id, true);
     println!("Created worktree-jailed task: {}", task_id);
 
-    // Verify blocked
     let (_, stdout1) = env.run_pre_tool_use_read("test.txt");
     let was_blocked = stdout1.contains("deny");
     println!("Before release: blocked={}", was_blocked);
@@ -234,9 +223,6 @@ fn test_worktree_merge_jail_release() {
     );
 }
 
-// =============================================================================
-// Agent Isolation Tests
-// =============================================================================
 
 /// Test that verification jail for one agent doesn't affect other agents
 #[test]
@@ -244,7 +230,6 @@ fn test_worktree_merge_jail_release() {
 fn test_jail_agent_isolation() {
     let env = HookTestEnv::new();
 
-    // Create a task jailed for a DIFFERENT agent
     let task_id = env.create_task("Task jailed for other agent");
     env.set_task_assignee(&task_id, "other-agent-session-id");
     env.set_pending_verification(&task_id, true);
@@ -262,9 +247,6 @@ fn test_jail_agent_isolation() {
     );
 }
 
-// =============================================================================
-// Combined Jail Tests
-// =============================================================================
 
 /// Test both verification and worktree jails together
 #[test]
@@ -319,9 +301,6 @@ fn test_both_jails_block_tools() {
     );
 }
 
-// =============================================================================
-// Bug-Finding Tests: Edge Cases and Race Conditions
-// =============================================================================
 
 // BUG TEST: Multiple tasks jailed - clearing ONE should NOT release jail.
 // This tests that jail is global across ALL tasks with pending_verification.

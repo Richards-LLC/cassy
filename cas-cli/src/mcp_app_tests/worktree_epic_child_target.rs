@@ -2,8 +2,6 @@
 
 use tempfile::TempDir;
 
-/// GH #2210: explicit create/update targets survive the same effective-target
-/// resolution used by show/start and merge; only defaults follow lane renames.
 #[tokio::test]
 async fn explicit_epic_child_target_survives_lifecycle_cas_e721() {
     use cas_store::{AgentStore, TaskStore};

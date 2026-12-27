@@ -118,9 +118,6 @@ async fn fresh_peer_at_worker_cap_is_not_routed_cas_a92f() {
     config.factory.get_or_insert_with(Default::default).max_workers = Some(2);
     config.save(&root).unwrap();
 
-    // cas-2f10: an idle project publishes since when and the two workers its
-    // project limit admits, not the machine's twenty; the episode holds
-    // until one of its workers lives.
     publish_capacity(&root, &mut sender);
     let idle: serde_json::Value = serde_json::from_str(&sender.metadata[CAPACITY_META]).unwrap();
     publish_capacity(&root, &mut sender);
@@ -159,10 +156,6 @@ async fn fresh_peer_at_worker_cap_is_not_routed_cas_a92f() {
     assert_eq!(sample["worker_slots"], 0, "two workers fill the project's limit of 2");
 }
 
-/// cas-2f10: Dec 16 the crown holder filled 8/8 workers while its own peer on
-/// prowl sat at 0 workers for 149 minutes, and nothing told it. It hears once
-/// per idle episode, only while work this project can staff waits, and default
-/// status keeps the split hint however many stale peers follow it.
 #[tokio::test(flavor = "multi_thread")]
 async fn crown_holder_hears_once_per_idle_peer_episode_cas_2f10() {
     use rmcp::handler::server::wrapper::Parameters;
@@ -527,8 +520,6 @@ async fn accepted_route_releases_local_dispatch_when_peer_departs() {
     }
 }
 
-/// cas-db5c: a parked task whose accepted route points at a receiver last seen days ago.
-/// The spawn must refuse naming that receiver and its age, not echo the old route as live.
 #[tokio::test(flavor = "multi_thread")]
 async fn spawn_on_parked_task_refuses_a_route_whose_receiver_is_gone_cas_db5c() {
     let server = MockServer::start().await;
@@ -732,7 +723,6 @@ async fn cas_d1fe_routes_admission_overflow_once_and_preserves_local_fallbacks()
         serde_json::from_str(behind["metadata"][CAPACITY_META].as_str().unwrap()).unwrap();
     capacity["pulled_at"] = (Utc::now() - Duration::hours(2)).to_rfc3339().into();
     behind["metadata"][CAPACITY_META] = capacity.to_string().into();
-    // cas-23a6: the routed task's notes alone exceed Cloud's body cap.
     let long_notes = "qa impact row\n".repeat(5_000);
     for (case, peers, off, note, expect_route) in [
         (
@@ -749,7 +739,6 @@ async fn cas_d1fe_routes_admission_overflow_once_and_preserves_local_fallbacks()
         ("absent", vec![], false, "", false),
         ("pinned-here", vec![], false, "", false),
         ("stale", vec![peer("best", 3, 4.0, 91)], false, "", false),
-        // cas-25ad: Dec 16 8:12 AM, a peer gone 1,131 s is no receiver to wait for.
         ("departed", vec![peer("best", 3, 4.0, 1131)], false, "", false),
         ("future", vec![peer("best", 3, 4.0, -30)], false, "", false),
         ("old-sample", vec![sample_only(91)], false, "", false),

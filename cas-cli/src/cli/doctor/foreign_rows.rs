@@ -52,13 +52,6 @@ pub(super) fn foreign_rows_check_with_classifier_error(
         if evidence_count == purge_count {
             message.push_str(" — counts agree");
         } else if evidence_count > purge_count {
-            // GH #697 (cas-a869): the printed number must describe the list
-            // that follows it. This used to print `evidence_count -
-            // purge_count` and then list `retained_foreign_tasks`, a different
-            // set, so an operator read "cannot reach 4" above six ids and had
-            // no way to tell which number was wrong. When the two genuinely
-            // disagree, both are real and both are stated — neither stands in
-            // for the other.
             let gap = evidence_count - purge_count;
             let named = analysis.retained_foreign_tasks.len();
             if named > 0 {
@@ -108,9 +101,6 @@ pub(super) fn foreign_rows_check_with_classifier_error(
             ));
         }
         if analysis.unattributed_task_count > 0 || analysis.collision_count > 0 {
-            // Deliberately no longer says "neither category is deletable" and
-            // stops there: unattributed rows now have a reversible local
-            // remedy, and the remediation clause below states it (cas-4342).
             message.push_str(&format!(
                 ". purge excludes {} unattributed task row(s) and {} id collision(s) — deleting either would destroy real work",
                 analysis.unattributed_task_count,
@@ -150,11 +140,6 @@ pub(super) fn foreign_rows_check_with_classifier_error(
         ));
     }
     if !report.peers_skipped.is_empty() {
-        // cas-647c: informational, never a WARN driver. These roots opened
-        // cleanly and hold no `tasks` table — a factory artifact copy or probe
-        // fixture, not a broken project. The clause exists so the operator can
-        // see the registry row and remove it if they want to, which is why it
-        // names `cas known-repos forget` rather than a repair.
         let named = report
             .peers_skipped
             .iter()
@@ -394,9 +379,6 @@ pub(super) fn output_foreign_rows_detail(
         ))?;
     }
 
-    // Muted, not a warning: these roots opened cleanly and hold no tasks at
-    // all, so there is no repair to make — only a registry row to drop if the
-    // operator wants it gone (cas-647c).
     for peer in &report.peers_skipped {
         fmt.write_muted(&format!(
             "SKIPPED: {} ({}) — {}; drop the registry row with `cas known-repos forget {}`",
@@ -567,10 +549,6 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
-    /// GH #697 defect (b): the line said "cannot reach 4 evidence row(s)" and
-    /// then listed six ids, because the number was an arithmetic gap over one
-    /// set while the ids came from another. The printed count must describe
-    /// the list actually printed.
     #[test]
     fn unreachable_row_count_matches_the_rows_it_lists() {
         use crate::cli::cloud::{
@@ -632,10 +610,6 @@ mod tests {
         assert_eq!(listed, 6, "fixture must list six ids: {}", check.message);
     }
 
-    /// GH #701 (cas-4342): the check has to say how many rows are
-    /// unattributed, how many are already quarantined, and why collisions are
-    /// excluded — the old wording stopped at "neither category is deletable",
-    /// which left the operator with a count and no move.
     #[test]
     fn cross_project_check_reports_quarantine_counts_and_the_collision_rekey_recommendation() {
         use crate::cli::foreign_rows::{ForeignRowReport, IdCollision, UnattributedRow};
@@ -765,9 +739,7 @@ mod tests {
         assert_eq!(ids, vec!["cas-open"]);
     }
 
-    // ── cas-f699 / GH #134: canonical-id doctor rows ─────────────────────
 
-    // ── cas-fc6fa / GH #133: cross-project contamination doctor row ──────
 
     #[test]
     fn foreign_rows_check_reports_counts_and_a_safe_remediation_path_cas_fc6fa() {
@@ -1067,9 +1039,6 @@ mod tests {
         assert!(check.message.contains(&report.peers_unreadable[0].project), "{}", check.message);
     }
 
-    /// cas-647c: a registry root that is not a project store at all is
-    /// coverage bookkeeping, not a defect. It must be named in the row and it
-    /// must not turn the row amber — the operator has no failure to clear.
     #[test]
     fn foreign_rows_check_stays_ok_when_a_registry_root_is_only_skipped_cas_647c() {
         use crate::cli::foreign_rows::{ForeignRowReport, SkippedPeer};

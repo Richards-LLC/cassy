@@ -5,9 +5,6 @@ use crate::ui::factory::daemon::runtime::delivery::*;
 use cas_mux::SupervisorCli;
 use crate::ui::factory::daemon::runtime::queue_and_events::subdir_test_hooks::subdir_hooks;
 
-/// cas-8cbe: the screenshot's two floods — a task_started relay and a
-/// peer copy — reach a pane-typed supervisor as two-line cards that keep
-/// the id and the command that reads the row whole.
 #[test]
 fn routine_supervisor_rows_become_cards_with_their_read_command() {
     let worker = cas_store::QueueOrigin::RegisteredAgent { agent_id: "a-1".into() };
@@ -55,10 +52,6 @@ fn routine_supervisor_rows_become_cards_with_their_read_command() {
     assert_eq!(named[0].prompt, copy);
 }
 
-/// cas-cdf9: the PTY wake is registered against the REAL notification id.
-/// It used to pass `None`, so `delivery_provenance::register` synthesised a
-/// timestamp id and nothing downstream could tie the typed turn back to the
-/// row it came from.
 #[test]
 fn pty_wake_provenance_carries_the_real_notification_id() {
     let temp = tempfile::TempDir::new().expect("temp cas root");

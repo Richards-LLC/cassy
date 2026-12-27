@@ -77,9 +77,6 @@ impl TestMachine {
     }
 }
 
-// =============================================================================
-// Local Multi-Agent Tests (No Cloud Required)
-// =============================================================================
 
 #[path = "distributed_factory_test_cases/tests.rs"]
 mod tests;

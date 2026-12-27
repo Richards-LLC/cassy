@@ -70,24 +70,19 @@ pub struct ConfigTuiApp {
     option_keys: Vec<String>,
     option_state: ListState,
 
-    // Current values cache
     values: HashMap<String, String>,
 
-    // View state
     mode: ViewMode,
     value_edit: Option<ValueEditState>,
 
-    // Show all (including advanced) options
     show_advanced: bool,
 
     // Unsaved changes indicator
     has_unsaved: bool,
     pending_resets: HashSet<String>,
 
-    // Status message
     status_message: Option<(String, bool)>, // (message, is_error)
 
-    // Should quit
     should_quit: bool,
 }
 
@@ -100,7 +95,6 @@ impl ConfigTuiApp {
 
         let values = crate::cli::config::editor_config_values(&config);
 
-        // Build section info
         let mut sections = Vec::new();
         for section in registry.sections() {
             let configs = registry.configs_in_section(section);
@@ -165,7 +159,6 @@ impl ConfigTuiApp {
         // Main loop
         let result = self.main_loop(&mut terminal);
 
-        // Restore terminal
         disable_raw_mode()?;
         execute!(terminal.backend_mut(), LeaveAlternateScreen)?;
 
@@ -222,7 +215,6 @@ impl ConfigTuiApp {
         self.render_body(frame, chunks[1]);
         self.render_footer(frame, chunks[2]);
 
-        // Render overlays
         match &self.mode {
             ViewMode::Help => self.render_help_overlay(frame, area),
             ViewMode::ResetConfirm => self.render_reset_confirm(frame, area),
@@ -564,8 +556,6 @@ impl ConfigTuiApp {
         self.save_config_with(crate::config::operator_policy::InvocationContext::from_process)
     }
 
-    /// cas-0d4f0: a change to a security-relevant key needs the operator;
-    /// from an agent context the save is refused and the edits stay unsaved.
     fn save_config_with(
         &mut self,
         context: impl FnOnce() -> crate::config::operator_policy::InvocationContext,
@@ -736,8 +726,6 @@ mod tests {
         assert_eq!(Config::load(&root).unwrap().get("notifications.webhook_url").as_deref(), Some(""));
     }
 
-    /// cas-0d4f0: the TUI refuses to save a security-relevant key from an
-    /// agent context and keeps the edit unsaved; ordinary keys save.
     #[test]
     fn cas_0d4f0_config_tui_refuses_operator_keys_from_agents() {
         let dir = tempfile::tempdir().unwrap();

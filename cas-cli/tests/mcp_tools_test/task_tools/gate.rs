@@ -1160,8 +1160,6 @@ async fn start_beside_a_branch_parked_for_another_target_preserves_its_tip_gh_10
     std::fs::write(repo.join("burn.txt"), "burn-down work\n").unwrap();
     git(&["add", "burn.txt"]);
     git(&["commit", "-q", "-m", "burn-down work"]);
-    // cas-aacc: the published epic tip is authoritative even when the
-    // supervisor's linked cut checkout advanced the shared local ref.
     let origin = tempfile::tempdir().unwrap();
     git(&["init", "--bare", "-q", origin.path().to_str().unwrap()]);
     git(&["config", &format!("url.{}.insteadOf", origin.path().display()), "https://github.com/example/gh1006-fixture.git"]);

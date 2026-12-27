@@ -50,9 +50,6 @@ fn test_sqlite_skill_store_full_lifecycle() {
     store.close().expect("Failed to close store");
 }
 
-// =============================================================================
-// SqliteEntityStore Integration Tests
-// =============================================================================
 
 #[test]
 fn test_sqlite_entity_store_full_lifecycle() {
@@ -184,9 +181,6 @@ fn test_sqlite_entity_store_relationships() {
     assert!(store.get_relationship(&rel_id).is_err());
 }
 
-// =============================================================================
-// Incremental Indexing Integration Tests
-// =============================================================================
 
 #[test]
 fn test_sqlite_store_pending_index_tracking() {

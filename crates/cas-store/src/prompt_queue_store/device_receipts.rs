@@ -90,12 +90,6 @@ impl SqlitePromptQueueStore {
                 "INSERT INTO operator_reply_device_receipts(prompt_id,factory_session,device_id,persisted_at) VALUES (?,?,?,?) ON CONFLICT DO NOTHING",
                 params![prompt_id, factory_session, device_id, Utc::now().to_rfc3339()],
             )?;
-            // Every authenticated viewer can store a reply. Only its addressee
-            // (or one viewer of an unaddressed/"*" broadcast) closes the delivery lane.
-            // Other devices replay durable history, with independent receipts.
-            // A receipt that lands after the delivery deadline proves the reply
-            // was received, so it supersedes the expiry instead of leaving the
-            // row reported abandoned (GH #1829).
             let closes = (processed_at.is_none() || expired)
                 && recipient.as_deref().is_none_or(|recipient| recipient == "*" || recipient == device_id);
             if closes {

@@ -357,7 +357,6 @@ pub(super) fn execute_status(cli: &Cli, cas_root: &Path) -> anyhow::Result<()> {
                         fmt.newline()?;
                     }
 
-                    // Show local queue stats
                     if let Ok(queue) = crate::cloud::SyncQueue::open(cas_root) {
                         if queue.init().is_ok() {
                             if let Ok(stats) = queue.stats(5) {

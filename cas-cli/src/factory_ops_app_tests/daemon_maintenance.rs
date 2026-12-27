@@ -15,7 +15,6 @@ fn test_maintenance_cycle_runs_pruning_and_checkpoint() {
     let temp = TempDir::new().unwrap();
     let cas_root = temp.path().to_path_buf();
 
-    // Initialize the stores so tables exist
     let _store = crate::store::open_store(&cas_root).unwrap();
     let _event_store = crate::store::open_event_store(&cas_root).unwrap();
     let _agent_store = crate::store::open_agent_store(&cas_root).unwrap();
@@ -84,9 +83,6 @@ fn maintenance_leaves_other_registered_projects_untouched_in_unit_tests() {
     assert!(host::last_report().is_none());
 }
 
-/// cas-9d8a: the maintenance cycle runs prompt-queue retention on the same
-/// schedule as the dead-agent purge, with the default 7-day window, and a
-/// project can disable it with factory.prompt_retention_days = 0.
 #[test]
 fn maintenance_cycle_prunes_aged_terminal_prompts_with_the_dead_agent_purge_cas_9d8a() {
     use tempfile::TempDir;
@@ -140,10 +136,6 @@ fn maintenance_cycle_prunes_aged_terminal_prompts_with_the_dead_agent_purge_cas_
     assert!(queue.message_delivery_report(recent).unwrap().is_some());
 }
 
-/// cas-e193: the maintenance cycle prunes aged telemetry events without the
-/// auto_prune opt-in (the embedded daemon hard-codes auto_prune=false), keeps
-/// lifecycle events at any age, and factory.event_telemetry_retention_days = 0
-/// disables it.
 #[test]
 fn maintenance_cycle_prunes_aged_telemetry_events_without_auto_prune_cas_e193() {
     use cas_types::{Event, EventEntityType, EventType};
@@ -361,10 +353,6 @@ fn maintenance_retires_unpromoted_drafts_and_keeps_history() {
     assert_eq!(history.list_versions("expired").unwrap().len(), 2);
 }
 
-/// Incident-shaped cas-66fd regression: a Codex worker on a named account
-/// can go 10+ minutes without a heartbeat because Codex has no hooks, but
-/// its live process still carries `CAS_AGENT_NAME`. Maintenance must not
-/// revoke its lease or park its task on heartbeat staleness alone.
 #[cfg(unix)]
 #[test]
 fn maintenance_keeps_named_account_codex_worker_with_live_env_identity() {

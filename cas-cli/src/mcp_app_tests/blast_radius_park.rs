@@ -87,8 +87,6 @@ async fn widening_covered_by_worker_receipts_keeps_the_parked_delivery_cas_d6eb(
     assert_eq!(f.task().proof_targets, ["unrelated", "widget::gear"]);
 }
 
-/// GH #1890: recovered deliveries keep receipts at the assigned worker's
-/// actual checkout even when its path and branch no longer follow conventions.
 #[tokio::test]
 async fn recovered_close_counts_supervisor_module_receipts_cas_231c() {
     let mut env = TestEnvGuard::temp_home();
@@ -146,9 +144,6 @@ async fn recovered_close_counts_supervisor_module_receipts_cas_231c() {
     assert_eq!(f.task().proof_targets, ["unrelated"], "receipts must not rewrite the declaration");
 }
 
-/// GH #2323: a record that outlives its response budget answered a bare
-/// "mutation UNKNOWN", and its retry could write the receipt again. It now
-/// answers a durable receipt, and an identical retry gets that receipt.
 #[tokio::test(flavor = "multi_thread")]
 async fn delayed_test_receipt_record_answers_a_durable_receipt_cas_c475() {
     use std::time::Duration;
@@ -358,8 +353,6 @@ async fn park_warns_for_missing_proof_without_red_first() {
     }
 }
 
-/// cas-28c5 / GH #1895: ef33 preserved its pushed checkpoint as a side
-/// parent after rebasing onto synced main. Proof belongs to the live merge tip.
 #[tokio::test]
 async fn checkpoint_rebase_merge_parks_live_proof_cas_28c5() {
     let mut env = TestEnvGuard::temp_home();
@@ -492,10 +485,6 @@ async fn rendered_fast_lane_batch_park_requires_visual_evidence() {
     assert_eq!(f.task().status, TaskStatus::InProgress, "{refusal}");
 }
 
-/// cas-7178: a park opens no QA round, so a fresh delivery has no QA row to
-/// publish a status from. With `qa.github_status` on, the park itself must put
-/// success on the pushed tip, or the required `cassy/independent-qa` check is
-/// never met and the PR cannot merge. With it off, nothing is published.
 #[cfg(unix)]
 #[tokio::test]
 async fn park_publishes_the_qa_not_required_status_only_when_enabled_cas_7178() {

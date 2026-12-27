@@ -392,7 +392,6 @@ fn launchd_publication_repair_adds_cli_path_to_older_plist() {
         ),
         "",
     );
-    // A plist installed before cas-6cc6 has no file limits either.
     let old = ["SoftResourceLimits", "HardResourceLimits"]
         .into_iter()
         .fold(old, |plist, limits| {
@@ -674,7 +673,6 @@ fn systemd_unit_is_a_secret_free_golden_with_loopback_only_bind() {
     assert!(unit.contains("StandardError=journal"));
 }
 
-/// The unit as generated before cas-621ec, with `Restart=on-failure` only.
 const LEGACY_SYSTEMD_UNIT: &str = "[Unit]\nDescription=Cassy Commander hub\nAfter=network-online.target tailscaled.service\nWants=network-online.target\n\n[Service]\nType=simple\nExecStart=/opt/cas/bin/cas hub serve --bind 127.0.0.1 --port 4173 --launched-by service --tailscale-serve --tailscale-serve-port 8443\nRestart=on-failure\nRestartSec=3\nStandardOutput=append:%h/.cas/hub/hub.log\nStandardError=append:%h/.cas/hub/hub.log\n\n[Install]\nWantedBy=default.target\n";
 
 fn service_lines(unit: &str) -> Vec<&str> {
@@ -721,8 +719,6 @@ fn legacy_systemd_unit_upgrades_to_the_current_template() {
         None,
         "upgrade is idempotent"
     );
-    // A unit from before cas-6cc6 already has the restart policy but no
-    // file limit, so it is stale too.
     let current = systemd_unit(Path::new("/opt/cas/bin/cas"), true, 8443);
     let pre_limit = current.replace("LimitNOFILE=8192\n", "");
     assert_eq!(
@@ -803,7 +799,7 @@ fn launchd_plist_keeps_the_hub_alive_after_any_exit() {
     // is launchd's equivalent of the systemd force-restart list.
     assert!(plist.contains("<key>KeepAlive</key>\n  <true/>"), "{plist}");
     // launchd's default soft limit of 256 files let the hub hit EMFILE
-    // under Commander bursts (cas-6cc6).
+    // under Commander bursts.
     for limits in ["SoftResourceLimits", "HardResourceLimits"] {
         assert!(
             plist.contains(&format!(
@@ -870,9 +866,6 @@ fn service_definition_detection_distinguishes_serve_arguments() {
     assert!(service_file_requests_tailscale(&published).unwrap());
 }
 
-/// cas-93356: `cas update` moves a hotfixed hub to the new release and clears
-/// the pin, so the drift check passes. A link it cannot prove is its own stays
-/// put, and that drift check still refuses it.
 #[test]
 fn update_advances_only_a_proven_hub_pin_cas_93356() {
     let dir = tempfile::tempdir().unwrap();
@@ -906,8 +899,6 @@ fn update_advances_only_a_proven_hub_pin_cas_93356() {
     assert!(!advance_managed_hub_pin_at(&current, &state, &installed).unwrap(), "nothing left to advance");
 }
 
-/// cas-889c: a rollback that finishes between the first check and the lock
-/// has already decided where the hub runs; the update must not overwrite it.
 #[test]
 fn update_rechecks_the_hub_pin_under_the_lock_cas_889c() {
     let dir = tempfile::tempdir().unwrap();
@@ -1008,8 +999,6 @@ fn inactive_detached_warning_only_flags_a_bypassed_service() {
         inactive_detached_warning_for(false, Some(false), true, Some("update")),
         None
     );
-    // cas-621ec: an inactive service with no hub at all is the state a
-    // SIGPIPE-killed service left behind; it is reported, not skipped.
     assert_eq!(
         inactive_detached_warning_for(true, Some(false), false, Some("update")),
         Some(INACTIVE_SERVICE_NO_HUB_ERROR)
@@ -1153,7 +1142,7 @@ exit 1
     env.set("CAS_NEW_RECORD", &new_record_path);
     env.set("CAS_NEW_LOCK", &new_lock_path);
 
-    // cas-24bd: this test was SIGTERMed on any host running a real hub.
+    // This test was SIGTERMed on any host running a real hub.
     // The stub reported the unit inactive, so restart took the detached-
     // hub takeover path; the old record (this test's own PID, on
     // DEFAULT_HUB_PORT) read as live because the real hub answered its
@@ -1298,8 +1287,7 @@ fn launchd_load_does_not_kickstart_the_job_bootstrap_just_started_cas_17f8() {
 
     launchd_load("gui/501", Path::new("/tmp/hub.plist")).unwrap();
 
-    // bootstrap starts the job (RunAtLoad). The old `kickstart -k` after
-    // it killed that job and cost a 10 s launchd throttle.
+    // `bootstrap` starts jobs configured with `RunAtLoad`.
     assert_eq!(
         fs::read_to_string(&log).unwrap(),
         "bootstrap gui/501 /tmp/hub.plist\n"

@@ -462,10 +462,6 @@ mod tests {
             .unwrap_or_default()
     }
 
-    /// Factory loop v2 C6 (cas-9db0b): a lane entered with
-    /// [`enforce_lane`] enforces. Under a test harness each blocking kind
-    /// panics, naming the call, lane, step and site; the guard restores the
-    /// thread when the panic unwinds; off a lane nothing is reported.
     #[test]
     fn flv2_enforce_mode_panics_on_each_blocking_kind_with_step_and_site() {
         assert!(enforced_violations_panic(), "cas-store's own tests panic");

@@ -562,10 +562,6 @@ mod tests {
         assert_eq!(serde_json::to_value(&r).unwrap()["test_smells"]["wait_for_timeout"], 2);
     }
 
-    /// cas-852b replay: five audits in 35 minutes spent the shared quota and
-    /// stalled merges. An audit leaves Cassy's floor, even when one run's
-    /// fan-out outgrows its estimate; it is logged; a repeat reads nothing,
-    /// even for the longest repository name GitHub allows.
     #[cfg(unix)]
     #[test]
     fn an_audit_keeps_the_merge_floor_and_a_repeat_costs_no_calls_cas_852b() {

@@ -303,8 +303,6 @@ fn receipts_for_task(
 pub const BRANCH_RECOVERY_COMPLETED: &str = "supervisor branch recovery completed at ";
 /// Release reason of a recovery that did not finish. Never a recovery record.
 pub const BRANCH_RECOVERY_INCOMPLETE: &str = "supervisor branch recovery incomplete";
-/// Written before cas-f739 for finished and failed recoveries alike,
-/// without the head.
 const LEGACY_BRANCH_RECOVERY: &str = "bounded supervisor branch recovery ended";
 
 /// One agent's only involvement in a task: moving a stranded branch at `head`.

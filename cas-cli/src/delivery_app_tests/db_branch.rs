@@ -91,8 +91,6 @@ fn the_start_line_hands_over_a_private_git_excluded_env_file_for_a_production_pr
     assert!(ignored.success(), "{READONLY_ENV_FILE} must be git-ignored");
 }
 
-/// cas-f205 (2): a cached login is handed over only when the project's explicit
-/// production branch is the one it was made for.
 #[test]
 fn a_cached_login_is_not_handed_over_without_a_matching_explicit_production_branch() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -122,8 +120,6 @@ fn a_cached_login_is_not_handed_over_without_a_matching_explicit_production_bran
     assert!(handed_over(start_line()));
 }
 
-/// cas-f205 (3): a worker that starts before the login exists is told, and the
-/// next start of the same task hands the login over with no supervisor request.
 #[test]
 fn a_start_before_the_login_exists_says_so_and_a_restart_picks_it_up() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -143,10 +139,6 @@ fn a_start_before_the_login_exists_says_so_and_a_restart_picks_it_up() {
 
 const DEV_ROWS: &str = "| **production branchId** | `br-prod` (name: `main`) |\n| **dev branchId** | `br-dev` (name: `dev`) |\n";
 
-/// cas-1163: a task start asks for one branch, the supervisor makes it from
-/// `dev`, a repeat start or a repeat request makes no second one, and the
-/// close teardown deletes it. A project with no non-production parent is left
-/// alone, and so is a task that already ended.
 #[tokio::test]
 async fn a_task_start_gets_one_dev_branch_that_the_close_teardown_deletes() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -192,10 +184,6 @@ async fn a_task_start_gets_one_dev_branch_that_the_close_teardown_deletes() {
     assert!(!request(TASK).exists());
 }
 
-/// cas-878f (domdms): the supervisor could not remake a read-only login recorded on the shared
-/// `cas_readonly` role. Once that role exists the branch has two roles, and this neonctl refuses
-/// to choose between them, so every attempt failed before it reached the database and workers
-/// were told to wait forever. Replayed with a fake neonctl that behaves the same way.
 #[cfg(unix)]
 #[tokio::test]
 async fn cas_878f_a_shared_role_login_is_remade_though_neonctl_cannot_pick_between_two_roles() {

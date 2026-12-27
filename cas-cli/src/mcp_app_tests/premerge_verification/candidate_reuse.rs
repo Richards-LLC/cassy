@@ -56,8 +56,6 @@ fn expired_dead_claim_merge_retry_preserves_candidate_cas_de6d() {
         }
         if case == "unknown" { child.pid = None; }
         if case == "foreign" { child.machine_id = Some("peer-machine".into()); }
-        // GH #2492: an expired hold that never bound a verifier is the
-        // state a close retry leaves behind; it has no capability to bind.
         let old_capability = (!matches!(case, "timedout-unclaimed" | "timedout-retired-owner")).then(|| cas_store::issue_and_bind_server_verifier_handoff(
             &root, &task.id, &dispatch.id, "old-attempt", &child,
         ).unwrap());
@@ -76,8 +74,6 @@ fn expired_dead_claim_merge_retry_preserves_candidate_cas_de6d() {
             continue;
         }
         if case == "question-sibling" {
-            // GH #2405: the verifier asked its question and exited, so the
-            // expired claim holds a supervisor_call, not a verdict.
             let asker = CasCore::with_daemon(root.clone(), None, None);
             asker.bind_agent_identity(child.id.clone(), crate::mcp::AgentIdentitySource::ServerInternal).unwrap();
             let request = serde_json::from_value(serde_json::json!({
@@ -117,8 +113,6 @@ fn expired_dead_claim_merge_retry_preserves_candidate_cas_de6d() {
             retry.bind_agent_identity(sibling.id, crate::mcp::AgentIdentitySource::ServerInternal).unwrap();
             retry
         } else if case == "timedout-retired-owner" {
-            // GH #2363: the owner's session ended and a claimed local
-            // successor retries; the retry adopts the expired hold.
             agents.unregister(&owner.id).unwrap();
             let mut next = cas_types::Agent::new_with_role("successor".into(), "successor".into(), cas_types::AgentRole::Supervisor);
             next.machine_id = owner.machine_id.clone();
@@ -265,7 +259,6 @@ async fn carried_review_uses_the_live_production_qa_candidate() {
         (fields.next() == Some("PRODUCTION_BATCH_QA_REQUIRED"))
             .then(|| fields.next()?.strip_prefix("candidate_sha=").map(str::to_owned)).flatten()
     };
-    // GH #2837: the hold names the batch QA the approved merge will need.
     let forecast = held.data.as_ref().and_then(|data| data["production_batch_qa"].as_str());
     assert_eq!(forecast.and_then(batch_qa_at).as_deref(), Some(initial.proof.head_commit.as_str()), "{held:?}");
     rusqlite::Connection::open(root.join("cas.db")).unwrap().execute(
@@ -286,8 +279,6 @@ async fn carried_review_uses_the_live_production_qa_candidate() {
     assert_eq!(fresh.target_sha, moved);
     let refused = core.worktree_merge(branch, false, Some(&task.id), true, Some(false), false, None).await.unwrap_err();
     assert_eq!(batch_qa_at(&*refused.message).as_deref(), Some(fresh.proof.head_commit.as_str()), "{refused:?}");
-    // GH #2837: the merge an approval continues reports every refusal to
-    // the supervisor as a merge_outcome, as a manual merge does.
     let refusals = || -> Vec<String> {
         crate::store::open_supervisor_queue_store(&root).unwrap().list_pending(&owner.id).unwrap().iter()
             .map(|row| serde_json::from_str::<serde_json::Value>(&row.payload).unwrap())
@@ -417,8 +408,6 @@ fn cas_da35c_expired_supervisor_approval_reuses_only_unchanged_candidate() {
         let reused = core.prepare_premerge_verification(&reparked, repo, "factory/worker", "epic/train").unwrap().unwrap();
         assert_eq!(reused.dispatch_id, dispatch.id);
         reused.validate_for_merge(&root, &reparked).unwrap();
-        // GH #2170: the administrative target correction invalidates the
-        // old cycle, but merging only the new train changes no reviewed patch.
         run(repo, &["checkout", "-q", "-b", "epic/next"]);
         commit_file(repo, "src/sibling.rs", "sibling train work\n", "successor train");
         let service = crate::mcp::CasService::new(core.clone(), None);

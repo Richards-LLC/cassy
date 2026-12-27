@@ -92,9 +92,6 @@ async fn a_landed_worker_ready_stays_state_after_the_alarm_threshold_cas_2961() 
     assert_eq!(named.iter().map(|row| row.id).collect::<Vec<_>>(), vec![id]);
 }
 
-/// cas-922d: a worker's ask is the conversation. Its seventh in an hour must
-/// not wait for the sender-pair cap, and it skips the 20 s burst debounce, so
-/// an idle supervisor wakes on the first pass.
 #[tokio::test(flavor = "current_thread")]
 async fn a_capped_worker_ask_wakes_the_idle_supervisor_at_once_cas_922d() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -138,18 +135,6 @@ async fn worker_sends(cas_dir: &std::path::Path, sender: &str, fields: serde_jso
     (id, receipt)
 }
 
-/// GH #2949: a worker's finished review waited 29 minutes for an idle Codex
-/// supervisor: never selected, no wake attempt, until an operator turn's hook
-/// showed it. The store files a quiet note and a non-blocked `kind=status` as
-/// state, which no daemon pass selects. An actionable status (its `need:` asks
-/// the supervisor to act) and an answer each wake the idle supervisor once.
-/// A receipt, a wake=false status with a real need and routine status stay
-/// quiet, and the later hook showing them is reported as passive, never as
-/// their wake.
-///
-/// cas-88792539: a QA handoff whose status says `need: none` stays routine even
-/// when its prose asks for a supervisor step. Its send result names the route
-/// that wakes, and the same worker taking that route wakes the supervisor once.
 #[tokio::test(flavor = "current_thread")]
 async fn an_actionable_review_wakes_the_idle_codex_supervisor_once_gh_2949() {
     use crate::ui::factory::daemon::runtime::supervisor_single_turn_tests::{fixture_child, fixture_for};
@@ -157,7 +142,6 @@ async fn an_actionable_review_wakes_the_idle_codex_supervisor_once_gh_2949() {
         return;
     }
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
-    // A fresh idle pane each: the current answer control, then the #2949 fix.
     let handoff = "status: partial\nproof: qa-evidence.md, 6 of 6 rows PASS\nneed: none\nPlease record the QA receipt for cas-21f1; only the supervisor can.";
     let actionable = [
         ("worker-id", serde_json::json!({"kind": "answer",
@@ -268,8 +252,6 @@ async fn supervisor_status(cas_dir: &std::path::Path, id: i64) -> String {
     result.content.iter().filter_map(|c| c.as_text().map(|t| t.text.clone())).collect()
 }
 
-/// GH #1780 part 1: answering a supervisor's ask must not require the worker
-/// to repeat kind=answer. Unsolicited status from that same worker stays capped.
 #[tokio::test(flavor = "current_thread")]
 async fn a_capped_workers_linked_reply_wakes_the_supervisor_cas_6c32() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();

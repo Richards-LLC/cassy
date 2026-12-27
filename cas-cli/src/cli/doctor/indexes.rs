@@ -13,8 +13,6 @@ pub(super) fn code_index_autofix(root: &Path) -> Option<Check> {
     code_index_autofix_as(root, &crate::daemon::canonical_code_index::code_index_role(root))
 }
 
-/// cas-8256: only the canonical checkout's process writes the code index, so
-/// `cas doctor --fix` run by a worker or in a linked worktree never reindexes.
 fn code_index_autofix_as(root: &Path, role: &crate::daemon::canonical_code_index::CodeIndexRole) -> Option<Check> {
     if !role.is_writer() { return None; }
     let state = gather_symbol_index_state(root);
@@ -27,8 +25,6 @@ fn code_index_autofix_as(root: &Path, role: &crate::daemon::canonical_code_index
     Some(code_index_autofix_outcome(crate::daemon::indexing::reconcile_code_tree(&files, &roots, root, false)))
 }
 
-/// cas-8256: one code index per project. Flags rows indexed under any
-/// repository other than the canonical checkout's (factory worktree copies).
 fn code_index_copies_check(counts: &[(String, usize)], canonical: &[String]) -> Check {
     let name = "code index copies";
     if canonical.is_empty() {
@@ -160,9 +156,6 @@ pub(super) fn search_index_autofix(root: &Path) -> Option<Check> {
 ///
 /// Returns `None` when there is no stray root — the clean case adds no row.
 pub(super) fn legacy_index_autofix(path: &Path) -> Option<Check> {
-    // Interactive: drain the whole legacy root rather than the daemon's
-    // bounded slice, but still bound the WALL CLOCK so a blocked reader in
-    // another process cannot hang the command (cas-25a9).
     let outcome = open_store(path).and_then(|store| {
         crate::hybrid_search::repair_legacy_index_bounded(
             path,
@@ -380,9 +373,6 @@ fn gather_symbol_index_state_for(cas_root: &Path, project_root: &Path) -> Symbol
             };
         }
     };
-    // Coverage, not queue rows: `stats()` reports what the queue happens to
-    // contain, which reads as "0 pending" for a store whose queue was emptied
-    // while thousands of symbols still have no vector (GH #696).
     let vectors = vector_store.coverage().unwrap_or_default();
     let scan = vector_store.index_state(&crate::daemon::indexing::code_scan_key(project_root)).ok().flatten();
     let current_head = crate::daemon::indexing::resolve_repository(project_root)
@@ -422,12 +412,6 @@ fn gather_symbol_index_state_for(cas_root: &Path, project_root: &Path) -> Symbol
     }
 }
 
-/// The skipped-files clause, or empty when nothing was skipped.
-///
-/// GH #698: skipped files are named, and deliberately carry NO remediation.
-/// They are excluded from the eligible denominator precisely because no rerun
-/// can change them, and printing "run `cas index code`" beside them is how the
-/// old warning trained operators to ignore doctor.
 fn skipped_files_clause(state: &SymbolIndexState) -> String {
     if state.skipped_files == 0 {
         return String::new();
@@ -470,10 +454,6 @@ fn code_vector_summary(state: &SymbolIndexState) -> String {
             state.vector_orphaned
         ));
     }
-    // A failure that survived a reconcile is a failure the reconcile refused to
-    // re-arm: its recorded error names input the provider rejects identically
-    // every time. Repeating "run `cas index code`" there is exactly the loop
-    // cas-8a03 is about, so the residual gets its own command.
     if state.vector_failed > 0 {
         summary.push_str(
             "; failed rows are re-armed by `cas index code`, and \
@@ -669,12 +649,6 @@ pub(super) fn gather_embedding_drain_state(cas_root: &Path) -> EmbeddingDrainSta
     state
 }
 
-/// One clause naming the refused units and how to re-arm them, or nothing.
-///
-/// Kept separate from the pending backlog in every branch: a quarantined unit
-/// is not draining on the next tick, and folding the two counts together is
-/// what let a permanent provider refusal read as an ordinary queue for three
-/// days (GH #695).
 fn quarantine_clause(state: &EmbeddingDrainState) -> String {
     if state.quarantined == 0 {
         return String::new();
@@ -1162,13 +1136,6 @@ mod tests {
         assert!(rate_limit.contains("Check GitHub access"), "{rate_limit}");
     }
 
-    /// cas-25a9 AC1, behaviourally: `cas doctor --fix` against a held lock must
-    /// return BOUNDED with a Warning, not hang.
-    ///
-    /// Before the fix the repair called `acquire_lock(&META_LOCK)`, an
-    /// unbounded blocking flock, so this scenario hung the command outright.
-    /// The assertion is on wall clock as well as on the rendered Check: a
-    /// regression that reintroduces the block fails here on elapsed time.
     #[test]
     fn doctor_fix_against_a_held_legacy_lock_warns_within_a_bounded_time() {
         use std::time::{Duration, Instant};
@@ -1258,7 +1225,6 @@ mod tests {
         assert!(matches!(after.status, CheckStatus::Ok));
     }
 
-    // ===== cas-499c: symbol index lag =====
 
     fn healthy_state() -> SymbolIndexState {
         SymbolIndexState {
@@ -1272,8 +1238,6 @@ mod tests {
         }
     }
 
-    /// A stale watermark must surface as a warning naming the catch-up command; before cas-499c
-    /// there was no line at all, so a symbol index days behind looked identical to a healthy one.
     #[test]
     fn symbol_index_check_warns_on_stale_watermark() {
         let now = chrono::Utc::now();
@@ -1321,9 +1285,6 @@ mod tests {
         }
     }
 
-    /// GH #696: an empty queue with unvectorized symbols used to read as
-    /// "0/0 vectorized, 0 pending" and pass. Coverage puts those symbols in the
-    /// denominator, so doctor now names the hole and points at the fix.
     #[test]
     fn symbol_index_check_reports_symbols_that_were_never_queued() {
         let now = chrono::Utc::now();
@@ -1373,9 +1334,6 @@ mod tests {
         assert!(matches!(check.status, CheckStatus::Warning));
     }
 
-    /// cas-8a03: every clause has to name a command that actually clears it.
-    /// Orphaned rows are dropped by `cas index code`; failed rows are re-armed
-    /// by it; the residual it deliberately refuses to re-arm names `--force`.
     #[test]
     fn symbol_index_check_names_a_command_for_every_vector_residual() {
         let now = chrono::Utc::now();
@@ -1441,8 +1399,6 @@ mod tests {
         }
     }
 
-    /// The acceptance shape from GH #696: nothing happened between two reads,
-    /// so the two messages must be identical — including the vector line.
     #[test]
     fn symbol_index_check_is_identical_across_two_reads_of_one_state() {
         let now = chrono::Utc::now();
@@ -1466,8 +1422,6 @@ mod tests {
         );
     }
 
-    /// cas-8256: every worker used to index its worktree into the shared
-    /// store. Doctor names each copy with its file count, and the canonical one.
     #[test]
     fn code_index_copies_check_flags_non_canonical_repositories_cas_8256() {
         let canonical = vec!["cassy".to_string()];
@@ -1498,7 +1452,6 @@ mod tests {
         let empty = code_index_copies_check(&[], &canonical);
         assert!(matches!(empty.status, CheckStatus::Ok), "{}", empty.message);
         assert!(!empty.message.is_empty());
-        // cas-415c: a code index row belongs in Indexes, not the Store fallback.
         assert!(matches!(check.group(), CheckGroup::Indexes));
     }
 
@@ -1567,10 +1520,6 @@ mod tests {
         assert!(matches!(check.status, CheckStatus::Warning));
     }
 
-    /// A drain failure must reach the operator here (EPIC cas-6212 / cas-db6e).
-    /// The tick has no command output of its own, so if this line stays quiet a
-    /// permanently-failing drain is indistinguishable from an empty queue —
-    /// which is exactly the cas-a924 shape.
     #[test]
     fn embedding_drain_check_surfaces_the_last_failure() {
         let check = embedding_drain_check(EmbeddingDrainState {
@@ -1600,9 +1549,6 @@ mod tests {
         assert!(check.message.contains("110"), "message: {}", check.message);
     }
 
-    /// GH #695: refused units are reported apart from the backlog, name the
-    /// provider's reason, and carry the command that re-arms them. An empty
-    /// queue with refusals in it is not a clean bill of health.
     #[test]
     fn embedding_drain_check_separates_quarantined_units_from_the_backlog() {
         let check = embedding_drain_check(EmbeddingDrainState {
@@ -1667,7 +1613,6 @@ mod tests {
         let key = crate::daemon::indexing::code_scan_key(&fixture.main);
         scans.record_scan(&key, 2, 2, 0, 0, None, None, Some("previous scan needs retry")).unwrap();
         let holder = fixture.hold_code_writer();
-        // cas-8256: a worker's or linked worktree's doctor never reindexes.
         let reader = crate::daemon::canonical_code_index::CodeIndexRole::Reader("factory worker".into());
         assert!(code_index_autofix_as(&fixture.cas_root, &reader).is_none());
         let writer = crate::daemon::canonical_code_index::CodeIndexRole::Writer;
@@ -1760,14 +1705,6 @@ mod tests {
         assert!(matches!(check.status, CheckStatus::Warning));
     }
 
-    // ===================================================================
-    // Code history index check (EPIC cas-6212 / cas-35b8, spec §10.1)
-    //
-    // The verdict is a pure function of gathered state, so every staleness
-    // shape below is SEEDED rather than waited for. A test that slept for a
-    // tick interval to observe staleness would be the slowest test in the
-    // suite and would still only prove one of these arms.
-    // ===================================================================
 
     /// The shape a healthy, caught-up index has. Each test below mutates one
     /// field, so what it is actually asserting is unambiguous.

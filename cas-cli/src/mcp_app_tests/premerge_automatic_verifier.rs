@@ -257,11 +257,6 @@ fn merge_retry(case: &'static str) {
     replacement.join().unwrap();
 }
 
-/// cas-4fd6: the retry class comes from the code the daemon names, read
-/// through the real request, not from words in the message. A NotLive owner
-/// and an old daemon are never retried; six contention refusals still leave
-/// the first attempt, then an exact-dispatch mismatch is terminal; a
-/// transient failure whose text merely mentions a permanent code is retried.
 #[cfg(target_os = "linux")]
 #[test]
 fn launch_retry_class_is_the_daemons_code_not_its_text_cas_4fd6() {
@@ -321,12 +316,6 @@ fn launch_retry_class_is_the_daemons_code_not_its_text_cas_4fd6() {
     }
 }
 
-/// cas-7caf (GH2241): on a loaded Mac the daemon took longer than the
-/// request's response deadline, the timed-out socket read surfaced as
-/// "Resource temporarily unavailable (os error 35)", and four attempts gave
-/// up while the daemon went on to launch the verifier anyway. A busy daemon
-/// is contention: the request waits and asks again, spending no attempt,
-/// and the replay sees the launch the daemon finished meanwhile.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_daemon_slower_than_the_response_deadline_is_waited_for_cas_7caf() {
@@ -376,13 +365,6 @@ fn a_daemon_slower_than_the_response_deadline_is_waited_for_cas_7caf() {
     daemon.join().unwrap();
 }
 
-/// cas-aeda replays cas-bf95 (Dec 4 3:48 PM ET): the daemon-owned review
-/// was still working when the deadline read at launch killed it, and its
-/// review was lost. A review whose output grows now runs past that
-/// deadline and records its verdict; a silent review, and one at the
-/// ceiling, are still stopped at their deadline before they print one.
-/// GH #2930: an attempt whose claim a replacement took, or proof drift
-/// retired, is stopped instead of running on another attempt's deadline.
 #[test]
 fn a_progressing_daemon_review_outlives_its_launch_deadline_until_the_ceiling_cas_aeda() {
     use crate::mcp::tools::core::workflow_bindings::test_fixtures::DISPATCH_CEILING;
@@ -473,10 +455,6 @@ fn a_progressing_daemon_review_outlives_its_launch_deadline_until_the_ceiling_ca
     }
 }
 
-/// cas-0b5b298b (Dec 22 8:49 AM ET): a reviewer printed its approval, but a
-/// `cat` it had left waiting kept it alive, and the verdict went unread for
-/// seven minutes. Claude starts such commands in their own session, so each
-/// leftover here does too.
 #[test]
 fn a_finished_verdict_is_recorded_while_a_leftover_command_runs_cas_0b5b298b() {
     let mut env = TestEnvGuard::temp_home();
@@ -553,11 +531,6 @@ fn a_finished_verdict_is_recorded_while_a_leftover_command_runs_cas_0b5b298b() {
 fn automatic_verifier_records_exact_dispatch_without_hand_launch_cas_381f() {
     let child = std::env::var_os("CAS_TEST_PREMERGE_ACCOUNT_CHILD").is_some();
     let mut env = TestEnvGuard::temp_home();
-    // cas-3f0a: the review broker binds the real GUI socket path,
-    // HOME/.cas/factory-<session>.gui.sock (ui/factory/session.rs:252).
-    // Production refuses an over-long one at startup (validate_daemon_start,
-    // session.rs:238); the fixture's HOME under the capped runner's deep
-    // TMPDIR exceeds macOS SUN_LEN, so HOME is a short alias of it.
     let socket_home = crate::test_paths::short_socket_tempdir();
     let home_alias = socket_home.path().join("h");
     std::os::unix::fs::symlink(env.home(), &home_alias).unwrap();
@@ -566,8 +539,6 @@ fn automatic_verifier_records_exact_dispatch_without_hand_launch_cas_381f() {
     std::fs::create_dir_all(&bin).unwrap();
     env.set("CAS_TEST_HUB_PATH", &bin);
     env.remove("CODEX_HOME");
-    // cas-c386: the default home is logged out and the logged-in account
-    // has no usage yet, so no account is recommended on capacity alone.
     std::fs::create_dir_all(env.home().join(".codex")).unwrap();
     let account = env.home().join(".codex-review");
     std::fs::create_dir_all(account.join("sessions")).unwrap();
@@ -626,7 +597,6 @@ cat "$CAS_TEST_VERIFIER_RESPONSE"
     )
     .unwrap();
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-    // cas-bdde: a logged-in Claude CLI, written before any child runs.
     let claude = bin.join("claude");
     std::fs::write(&claude, r#"#!/bin/sh
 [ "$1" = --version ] && { echo '9.9.9 (Claude Code)'; exit 0; }
@@ -651,9 +621,6 @@ echo '{"loggedIn":true}'
 "#.replace("STOCK_CLAUDE", &cas_factory::reviewer_recipe_for_cli(cas_mux::SupervisorCli::Claude).unwrap().model))
     .unwrap();
     std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
-    // cas-40040: the read-only sandbox preflight probes `bwrap` on PATH.
-    // This test proves dispatch recording, not the host's namespace
-    // policy, so the isolated PATH answers the probe as a capable host.
     let bwrap = bin.join("bwrap");
     std::fs::write(&bwrap, "#!/bin/sh\nexit 0\n").unwrap();
     std::fs::set_permissions(&bwrap, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -736,7 +703,6 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
             crate::mcp::AgentIdentitySource::ServerInternal,
         )
         .unwrap();
-        // cas-a79e: a Codex worker's delivery is reviewed by the Codex stub.
         let mut worker = cas_types::Agent::new_with_role("worker".into(), "worker".into(), cas_types::AgentRole::Worker);
         worker.metadata.insert("worker_cli".into(), "codex".into());
         core.open_agent_store().unwrap().register(&worker).unwrap();
@@ -789,9 +755,6 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
                 "confidence":0.95,"files_reviewed":"README.md","issues":issues,
                 "task_id":"cas-other","dispatch_id":"vdispatch-other", "verifier_capability":"forged",
                 "verification_type":"epic", "duration_ms":0}).to_string();
-            // cas-2b80b: `claude -p` prints the model's final text, which
-            // can lead with prose and fence the object (serde: "expected
-            // value at line 1 column 1"). The verdict is the last object.
             if verdict_status == "approved" {
                 format!("Review complete; {{draft}} preserved.\n\n```json\n{verdict}\n```\n")
             } else {
@@ -804,8 +767,6 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
         env.set("CAS_TEST_VERIFIER_GATE", &gate);
         env.set("CAS_TEST_VERIFIER_RESPONSE", &response_path);
         env.set("CAS_TEST_VERIFIER_STATUS", status);
-        // cas-f2dc: drive the real merge refusal with automatic review on;
-        // the refusal leaves the one running verifier's dispatch in place.
         let held = core.prepare_premerge_verification(&task, repo, "factory/worker", "epic/train")
             .err().unwrap_or_else(|| panic!("{status}: an unreviewed delivery cannot merge"));
         let dispatch = cas_store::get_latest_verification_dispatch(&root, &task.id)
@@ -830,9 +791,6 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
             tasks.update(&settled).unwrap();
         }
         if status == "target_move" {
-            // GH #1837: the approved review is about to finish against an
-            // old target. The adjacent edit touches the delivered path,
-            // so the stale result cannot approve or publish a new candidate.
             commit_file(repo, "README.md",
                 "new heading\n\nbase\n\nfooter\n", "target moved during review");
         }
@@ -843,8 +801,6 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
                     && agent.status == cas_types::AgentStatus::Active
             })
         };
-        // Supervisor notices only: the registered worker (cas-a79e) also
-        // receives its own close message, which is not a supervisor wake.
         let notices = || crate::store::open_prompt_queue_store(&root).unwrap().peek_all(20).unwrap()
             .into_iter()
             .filter(|prompt| prompt.target != worker.name && prompt.summary.as_deref() != Some("epic_close_held"))
@@ -929,7 +885,6 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
         assert!(body.contains(&candidate.proof.worktree_root));
         assert!(body.contains("preserve drafts"));
         assert!(body.contains("scoped worker proof"));
-        // cas-e17a: the verifier reads the evidence where park wrote it.
         let base = crate::config::resolved_factory_artifacts_root(None);
         let [evidence, _] = crate::config::factory_task_artifact_dirs(&root, &base, &task.id);
         assert!(body.contains(&evidence.display().to_string()), "{status}: {}", evidence.display());
@@ -942,8 +897,6 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
                 )
                 .is_empty()
             );
-            // GH #2365: the landed merge opens the supervisor's next step,
-            // so it wakes it exactly once.
             assert_eq!(prompts.len(), 1, "a landed automatic merge wakes the supervisor once: {prompts:?}");
             assert!(prompts[0].prompt.contains(&dispatch.id), "{prompts:?}");
         } else if status == "late_error" {
@@ -982,8 +935,6 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
             }
         }
         if status == "supervisor_call" {
-            // cas-d5bb / cas-44eb: an answer is context for the verifier,
-            // not a supervisor-authored final approval.
             let question = cas_store::get_verification_for_dispatch(&root, &dispatch.id)
                 .unwrap().unwrap().summary;
             let answer = "Scope reviewed: preserve drafts and use the existing scoped receipt.";
@@ -1035,8 +986,6 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
                 "confidence":0.95, "files_reviewed":"README.md", "issues":"[]",
             }).to_string()).unwrap();
             env.set("CAS_TEST_VERIFIER_STATUS", "approved");
-            // GH #2135: the first attempt's deadline lapses before the retry,
-            // so the replacement must refresh and review the same dispatch.
             rusqlite::Connection::open(root.join("cas.db")).unwrap().execute(
                 "UPDATE verification_dispatches SET deadline_at = ?2 WHERE id = ?1",
                 rusqlite::params![dispatch.id, (chrono::Utc::now() - chrono::Duration::minutes(1)).to_rfc3339()],
@@ -1068,11 +1017,6 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
             dispatch.id, candidate.proof.head_commit
         );
     }
-    // GH #1867: a no-code close dispatch has no candidate proof. The same
-    // daemon-owned verifier reviews it and records the exact verdict, and
-    // the owner hears about either outcome. GH #2383: an approval of a
-    // train delivery whose worker blocked on the wait closes it for the
-    // train owner; a real gate stays held and is recorded on the task.
     for case in ["approved", "foreign-train", "rejected", "candidate-lane"] {
         let status = if case == "rejected" { "rejected" } else { "approved" };
         let dir = tempfile::tempdir().unwrap();
@@ -1106,7 +1050,6 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
             "worker".into(), "worker".into(), cas_types::AgentRole::Worker,
         );
         worker.factory_session = owner.factory_session.clone();
-        // cas-a79e: a Codex worker's delivery is reviewed by the Codex stub.
         worker.metadata.insert("worker_cli".into(), "codex".into());
         core.open_agent_store().unwrap().register(&worker).unwrap();
         core.bind_agent_identity(worker.id.clone(), crate::mcp::AgentIdentitySource::ServerInternal).unwrap();
@@ -1209,7 +1152,6 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
         assert!(owns(&root, &dispatch));
         assert_ne!(dispatch.verifier_agent_id.as_deref(), Some(worker.id.as_str()));
         assert_ne!(dispatch.verifier_agent_id.as_deref(), Some(owner.id.as_str()));
-        // The worker records the documented verification wait (GH #2383).
         let wait = crate::mcp::tools::core::task::block_hold::verification_wait_note(&dispatch.id);
         let blocked = runtime.block_on(core.cas_task_update(rmcp::handler::server::wrapper::Parameters(
             serde_json::from_value(serde_json::json!({"id": task.id, "status": "blocked", "notes": wait})).unwrap(),
@@ -1255,10 +1197,6 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
     std::fs::write(&response, r#"{"status":"rejected","summary":"Fixture verdict","coverage":{"task goal":"findings"}}"#).unwrap();
     env.set("CAS_TEST_VERIFIER_ACCOUNTS", &launches);
     env.set("CAS_TEST_VERIFIER_RESPONSE", &response);
-    // cas-7323: Claude's refusal wording has drifted ("session limit", then
-    // "5-hour limit", then "weekly limit"), so a refused account hands over to
-    // the next one by what the run's own transcript records; the printed text
-    // is the fallback. (id, printed text, transcript record, hands over)
     let refusal = |api_error: Option<&str>, text: &str| {
         let mut record = serde_json::json!({"type": "assistant", "isApiErrorMessage": true, "error": "rate_limit",
             "message": {"content": [{"type": "text", "text": text}]}});
@@ -1281,16 +1219,10 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
     ids.push("cas-verifier-catalogue");
     let (_dir, core, _, dispatches) = contention_fixture(&ids);
     env.set("CAS_ROOT", &core.cas_root);
-    // cas-a79e (#597615): a delivery is reviewed by its own provider first.
-    // The fixture's tasks have no registered assignee, so they are Claude's;
-    // the Codex account cases below review a Codex worker's delivery.
     let mut codex_worker = cas_types::Agent::new_with_role("codex-delivery".into(), "codex-delivery".into(), cas_types::AgentRole::Worker);
     codex_worker.metadata.insert("worker_cli".into(), "codex".into());
     core.open_agent_store().unwrap().register(&codex_worker).unwrap();
     let codex = |task: &Task| Task { assignee: Some(codex_worker.name.clone()), ..task.clone() };
-    // cas-dddb: the preferred account lists no verifier model, so a second
-    // logged-in Codex account reviews before Claude, on its own catalogue's
-    // fallback model (cas-3857).
     let second = env.home().join(".codex-spare");
     std::fs::create_dir_all(second.join("sessions")).unwrap();
     std::fs::write(second.join("auth.json"), r#"{"auth_mode":"chatgpt"}"#).unwrap();
@@ -1371,9 +1303,6 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
     let eligible = crate::account_selection::launch_choice(&accounts, provider, now + chrono::Duration::hours(1), &policy);
     assert_eq!(eligible.recommended.unwrap().account.name, "main");
 
-    // cas-a79e (#597615): a Codex supervisor's or worker's delivery is
-    // reviewed by Codex first and a Claude delivery by Claude. Once every
-    // Claude account is spent, a Claude delivery falls back to Codex.
     use cas_mux::SupervisorCli::{Agy, Claude, Codex};
     let (task, dispatch) = quota_dispatches.last().unwrap();
     let mut supervisor = cas_types::Agent::new_with_role("codex-supervisor".into(), "codex-supervisor".into(), cas_types::AgentRole::Supervisor);
@@ -1400,7 +1329,6 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
     assert_eq!(std::fs::read_to_string(&launches).unwrap().lines().collect::<Vec<_>>(), [".claude-review", ".codex", ".codex-review"]);
     let verdict = cas_store::get_verification_for_dispatch(&core.cas_root, &dispatch.id).unwrap().unwrap();
     assert_eq!(verdict.status, VerificationStatus::Rejected);
-    // cas-416f: each model reads its own wording, also after a failover.
     let asked: Vec<_> = std::fs::read_dir(core.cas_root.join("verification-runs").join(&dispatch.id)).unwrap()
         .map(|attempt| std::fs::read_to_string(attempt.unwrap().path().join("prompt.txt")).unwrap().contains("review_areas")).collect();
     assert_eq!((asked.len(), asked.iter().filter(|asked| **asked).count()), (3, 1), "only Claude's attempt asks for review areas");

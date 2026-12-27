@@ -112,11 +112,6 @@ fn epic_close_accepts_merged_live_tip_when_recorded_anchor_was_superseded() {
     );
 }
 
-/// GH #404 / cas-32ee: an epic integration squash can carry a child's
-/// patch, followed by a routine bundle rebuild that changes the same file.
-/// The original factory anchor is no longer an ancestor, so epic close
-/// must re-anchor at the accepted squash and reuse child-close evolution
-/// proof instead of reporting the old anchor as stranded.
 #[test]
 fn epic_close_accepts_squash_then_evolved_child_and_uses_live_lane_count_cas_32ee() {
     let dir = init_epic_repo(&[]);

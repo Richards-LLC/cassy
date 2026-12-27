@@ -118,9 +118,6 @@ async fn fresh_peer_at_worker_cap_is_not_routed_cas_a92f() {
     config.factory.get_or_insert_with(Default::default).max_workers = Some(2);
     config.save(&root).unwrap();
 
-    // cas-2f10: an idle project publishes since when and the two workers its
-    // project limit admits, not the machine's twenty; the episode holds
-    // until one of its workers lives.
     publish_capacity(&root, &mut sender);
     let idle: serde_json::Value = serde_json::from_str(&sender.metadata[CAPACITY_META]).unwrap();
     publish_capacity(&root, &mut sender);
@@ -732,7 +729,6 @@ async fn cas_d1fe_routes_admission_overflow_once_and_preserves_local_fallbacks()
         serde_json::from_str(behind["metadata"][CAPACITY_META].as_str().unwrap()).unwrap();
     capacity["pulled_at"] = (Utc::now() - Duration::hours(2)).to_rfc3339().into();
     behind["metadata"][CAPACITY_META] = capacity.to_string().into();
-    // cas-23a6: the routed task's notes alone exceed Cloud's body cap.
     let long_notes = "qa impact row\n".repeat(5_000);
     for (case, peers, off, note, expect_route) in [
         (
@@ -749,7 +745,6 @@ async fn cas_d1fe_routes_admission_overflow_once_and_preserves_local_fallbacks()
         ("absent", vec![], false, "", false),
         ("pinned-here", vec![], false, "", false),
         ("stale", vec![peer("best", 3, 4.0, 91)], false, "", false),
-        // cas-25ad: Dec 16 8:12 AM, a peer gone 1,131 s is no receiver to wait for.
         ("departed", vec![peer("best", 3, 4.0, 1131)], false, "", false),
         ("future", vec![peer("best", 3, 4.0, -30)], false, "", false),
         ("old-sample", vec![sample_only(91)], false, "", false),

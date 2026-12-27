@@ -611,7 +611,6 @@ fn cleanup_single_file(path: &Path, dry_run: bool) -> anyhow::Result<CleanupActi
         }
     }
 
-    // Check if the file is now empty or only has empty objects
     let is_empty = settings
         .as_object()
         .map(|obj| {
@@ -660,7 +659,6 @@ fn find_settings_files_with_cas_hooks(
     protected: &[std::path::PathBuf],
     results: &mut Vec<std::path::PathBuf>,
 ) {
-    // Check this directory for .claude/settings.json
     let settings_path = dir.join(".claude").join("settings.json");
     if settings_path.exists() && !protected.contains(&settings_path) {
         if let Ok(content) = std::fs::read_to_string(&settings_path) {

@@ -166,9 +166,6 @@ async fn a_peer_machine_delivery_merges_from_origin_at_its_recorded_tip_cas_6b42
         .err().expect("a locally in-progress peer delivery is never merged here");
     assert!(refused.message.contains("prowl-machine-cas-6b42") && refused.message.contains("lively-eagle-82"), "{refused:?}");
 
-    // GH #2214: the train owner's later note must not hide the builder's
-    // completed park. Exercise actual stores and HTTP pull rather than
-    // fabricating AwaitingMerge in the merge owner's store.
     let builder = tempfile::tempdir().unwrap();
     let builder_root = crate::store::init_cas_dir(builder.path()).unwrap();
     let builder_tasks = crate::store::open_task_store_local(&builder_root).unwrap();
@@ -402,8 +399,6 @@ async fn an_epic_child_targeting_the_epic_base_merges_to_its_lane_gh_1689() {
     task.deliverables.parked_branch = Some(branch.clone());
     tasks.create_atomic(&task, &[], Some(&epic.id), None).unwrap();
 
-    // cas-eaaa: a failed origin read is reported as such, not as unpushed work.
-    // Only the first read fails; origin answers every later one.
     let failed = root.join("first-read-failed");
     git(path, &["config", "remote.origin.uploadpack", &format!(
         "f() {{ test -e '{0}' || {{ touch '{0}'; exit 1; }}; git upload-pack \"$@\"; }}; f", failed.display(),

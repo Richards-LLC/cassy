@@ -272,8 +272,6 @@ where
     G: FnOnce(&Path) -> Option<Duration>,
     H: FnOnce(u32) -> bool,
 {
-    // cas-5a88: no host process-tree read. A fixed test pid can exist on the
-    // CI host with live children, which flipped this classifier's verdict.
     classify_worker_with_probes(
         pid,
         transcript_path,
@@ -451,9 +449,6 @@ pub(crate) fn overlay_opencode_liveness(
     }
 }
 
-// ---------------------------------------------------------------------------
-// Subcommand execution — thin glue between clap args and the helpers above.
-// ---------------------------------------------------------------------------
 
 /// `cas factory is-wedged <worker>`: classify + print evidence + exit.
 /// `cas factory approve|deny <worker>` (cas-4143): answer a teammate
@@ -1061,8 +1056,6 @@ mod tests {
 
     #[test]
     fn classify_unverified_when_no_mtime_available() {
-        // cas-de95: missing/unresolved transcript is missing evidence, not
-        // Starved — even if a crash needle were claimed without a file.
         let got = classify_from_evidence(
             true,
             None,
@@ -1168,9 +1161,6 @@ mod tests {
     /// cas-c655: a stale-but-within-codex-window transcript is still Alive.
     #[test]
     fn classify_codex_window_keeps_3min_transcript_fresh() {
-        // cas-7e85: TRANSCRIPT_FRESH_WINDOW widened from 60s to 3min, so the
-        // fixture moved to 4min to keep sitting strictly between the two
-        // windows (Claude's widened 3min and Codex's 5min).
         let age = Duration::from_secs(4 * 60);
         assert!(
             age < CODEX_TRANSCRIPT_FRESH_WINDOW && age >= TRANSCRIPT_FRESH_WINDOW,
@@ -1356,7 +1346,6 @@ mod tests {
             |_: u32| false,
         );
         assert!(called.get(), "probe must be called when pid is Some");
-        // cas-de95: no transcript → Unverified (missing evidence), not Starved.
         assert_eq!(state, WorkerLivenessState::Unverified);
         assert_eq!(ev.pid, Some(1234));
         assert!(ev.pid_alive);

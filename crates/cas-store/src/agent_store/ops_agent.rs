@@ -605,7 +605,6 @@ impl SqliteAgentStore {
             {
                 return Err(StoreError::Other(format!("Registration changed for {}", agent.id)));
             }
-            // cas-ea31 (N1): a rename gets the registration namespace check.
             let stored_name: Option<String> = conn
                 .query_row("SELECT name FROM agents WHERE id = ?1", params![agent.id], |row| row.get(0))
                 .optional()?;
@@ -858,9 +857,6 @@ impl SqliteAgentStore {
     pub(crate) fn agent_heartbeat(&self, id: &str, expected: Option<&Agent>) -> Result<bool> {
         crate::shared_db::with_write_retry(|| {
             let conn = self.lock_conn()?;
-            // cas-1bc7: one write transaction for the heartbeat and both lease
-            // renewals, as cas-85d9 intended. Three autocommit statements took
-            // the write lock three times, each queued behind any other writer.
             let tx = ImmediateTx::new(&conn)?;
             if let Some(owner) = expected && !Self::owns_heartbeat(&tx, owner)? {
                 return Ok(false);

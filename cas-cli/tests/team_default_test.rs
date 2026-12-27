@@ -68,7 +68,6 @@ fn team_default_by_slug_writes_team_id() {
         "default_team_id must be the UUID of the matched team, not the slug"
     );
 
-    // Verify it persisted to disk.
     let loaded = CloudConfig::load_from_cas_dir(&dir).unwrap();
     assert_eq!(loaded.default_team_id, Some("tid-alpha".to_string()));
 }

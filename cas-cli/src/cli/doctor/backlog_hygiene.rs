@@ -152,7 +152,6 @@ mod tests {
         let idle_only = check_for(&BacklogReport { finished_epics: vec![], delivered: vec![], ..report() });
         assert!(matches!(idle_only.status, CheckStatus::Info), "idle alone informs: {}", idle_only.message);
 
-        // cas-d9038: kind 4 informs (review, never close) and stays bounded.
         let stale = |n: usize| StaleCitations {
             task_id: format!("cas-s{n}"),
             title: "z".repeat(120),

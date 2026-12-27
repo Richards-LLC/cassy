@@ -130,7 +130,6 @@ async fn a_hand_written_page_is_locked_so_distillation_cannot_overwrite_it() {
         "write should report the lock: {created}"
     );
 
-    // Assert against the store, not just the response text.
     let store = SqliteKnowledgeStore::open(&temp.path().join(".cas")).expect("store opens");
     let page = store
         .get_page_by_rel_path("architecture/build-system.md")

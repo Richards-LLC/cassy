@@ -500,10 +500,6 @@ fn worker_tip_merge_uses_its_integration_merge_range_gh1181() {
     std::fs::create_dir_all(temp.path().join(".cas")).unwrap();
     let mut task = Task::new("cas-8105".into(), "Backend delivery after sync".into());
     task.assignee = Some("worker".into());
-    // cas-cca7: measured from the pre-sync anchor (the task's last own
-    // commit), the first ancestry-path merge is the lane's own target
-    // sync, whose first-parent diff is the incoming epic UI. Both heads
-    // must resolve to the integration merge and the task-only paths.
     for head in [&worker_tip, &own_commit] {
         qa_evidence_close_gate(&temp.path().join(".cas"), &task, &repo, "main", Some(head))
             .expect("a worker sync merge must not adopt the epic's UI as its own delivery");
@@ -624,10 +620,6 @@ fn attributed_paths_judge_only_this_tasks_delivery_after_a_squash_merge() {
     )
     .expect("an attributed merge-only delivery has no UI change");
 
-    // cas-cab8: a spike that made no commits sits on the target's tip, whose
-    // last commit changed UI and a guard workflow. With nothing naming a
-    // delivery, that tip is not the spike's, so no journey or Tier 2 proof
-    // is owed.
     git(&repo, &["switch", "-q", "factory/worker"]);
     git(&repo, &["reset", "-q", "--hard", "origin/main"]);
     let spike = |id: &str| {

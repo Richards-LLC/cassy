@@ -21,7 +21,6 @@ impl CodeStore for SqliteCodeStore {
         Ok(())
     }
 
-    // ========== File Operations ==========
 
     fn generate_file_id(&self) -> Result<String> {
         let conn = crate::shared_db::lock_connection(&self.conn)?;
@@ -117,7 +116,6 @@ impl CodeStore for SqliteCodeStore {
         })
     }
 
-    // ========== Symbol Operations ==========
 
     fn generate_symbol_id(&self) -> Result<String> {
         let conn = crate::shared_db::lock_connection(&self.conn)?;
@@ -305,7 +303,6 @@ impl CodeStore for SqliteCodeStore {
         })
     }
 
-    // ========== Relationship Operations ==========
 
     fn generate_relationship_id(&self) -> Result<String> {
         let conn = crate::shared_db::lock_connection(&self.conn)?;
@@ -391,7 +388,6 @@ impl CodeStore for SqliteCodeStore {
         Ok(())
     }
 
-    // ========== Memory Link Operations ==========
 
     fn link_to_memory(&self, link: &CodeMemoryLink) -> Result<()> {
         let conn = crate::shared_db::lock_connection(&self.conn)?;
@@ -460,7 +456,6 @@ impl CodeStore for SqliteCodeStore {
         Ok(())
     }
 
-    // ========== Bulk Operations ==========
 
     fn add_symbols_batch(&self, symbols: &[CodeSymbol]) -> Result<()> {
         // Bounded retry on acquisition: a single `ImmediateTx::new` gave up the
@@ -547,7 +542,6 @@ impl CodeStore for SqliteCodeStore {
             .map_err(StoreError::from)
     }
 
-    // ========== Stats ==========
 
     fn count_files(&self) -> Result<usize> {
         let conn = crate::shared_db::lock_connection(&self.conn)?;

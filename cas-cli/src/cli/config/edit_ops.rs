@@ -192,7 +192,6 @@ fn execute_edit_line_based_with_input(
 
     // Save if changes were made
     if changes_made > 0 {
-        // cas-0d4f0: piped edits may not relax a security-relevant key.
         crate::cli::config::operator_ops::guard_operator_config(
             &original,
             &config,

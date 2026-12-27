@@ -46,8 +46,6 @@ fn reverted_delivery_is_held_at_release_closeout_cas_aeb3() {
     let mut anchors = BTreeMap::new();
     let mut foreign = None;
     let mut removals = BTreeMap::new();
-    // GH #2410 (v4.53.0): members unlinked from their train and linked again
-    // around the merge, with a sync-queue marker written while unlinked.
     let mut train = Task::new("cas-train".into(), "train".into());
     train.task_type = cas_types::TaskType::Epic;
     train.origin_project = Some("reverted".into());
@@ -112,11 +110,6 @@ fn reverted_delivery_is_held_at_release_closeout_cas_aeb3() {
             git(&["commit", "-qm", "delivery fixture"]);
         }
         if id == "cas-merged-revert" {
-            // GH #2410 (v4.53.0 cas-faa9): a train sibling's red control and
-            // its revert reach the lane through a merge, off its own
-            // first-parent work. They sit inside the delivered range, so the
-            // anchor already carries their net effect; they revert nothing
-            // the release shipped.
             let experiment = format!("{id}-experiment");
             git(&["checkout", "-qb", &experiment]);
             std::fs::write(repo.join(&source), "fn delivered() {}\nfn red_control() {}\n").unwrap();
@@ -126,9 +119,6 @@ fn reverted_delivery_is_held_at_release_closeout_cas_aeb3() {
             git(&["merge", "--no-ff", "-qm", "merge train sibling work", &experiment]);
         }
         if id == "cas-resynced" {
-            // cas-2430 (the cas-aeb3 shape): the delivery lands, main reverts
-            // it, and the lane's sync merge of main removes the source again.
-            // The sync is not the task's own restoration: still a revert.
             git(&["checkout", "-q", "main"]);
             git(&["merge", "--no-ff", "-qm", "first landing", id]);
             git(&["revert", "-m", "1", "--no-edit", "HEAD"]);
@@ -193,7 +183,6 @@ fn reverted_delivery_is_held_at_release_closeout_cas_aeb3() {
                 "version: 1\nbug_families: {}\njourneys: []\ninvariants: {}\n# Regenerated zeppelin\n").unwrap();
             git(&["commit", "-qam", "regenerate release docs"]);
             if id == "cas-doc-reverted" {
-                // cas-895d3: generated docs cannot hide a source revert.
                 git(&["revert", "--no-edit", &first]);
             }
         } else if id == "cas-reverted" {
@@ -201,8 +190,6 @@ fn reverted_delivery_is_held_at_release_closeout_cas_aeb3() {
         } else if id == "cas-partial" {
             git(&["revert", "--no-edit", &first]);
         } else if id == "cas-evolved" || id == "cas-merged-revert" {
-            // GH #2026: a train sibling's merge resolution rewrites the
-            // delivered line after it landed. That is evolution, not a revert.
             git(&["checkout", "-qb", &format!("{id}-sibling"), &base]);
             std::fs::write(repo.join(&source), "fn delivered() { sibling() }\n").unwrap();
             git(&["add", &source]);
@@ -218,16 +205,10 @@ fn reverted_delivery_is_held_at_release_closeout_cas_aeb3() {
             std::fs::write(repo.join("shared.rs"), "fn shared() { baseline() }\n").unwrap();
             git(&["commit", "-qam", "tidy shared"]);
         } else if id == "cas-superseded" || id == "cas-wrong-review" {
-            // cas-0489 (v4.28 cas-43ab): a later task's own commit deletes the
-            // delivered file outright. That is a drop; only a reviewed-drop
-            // naming a commit that really replaced it can accept it.
             git(&["rm", "-q", &source]);
             git(&["commit", "-qm", "fix(cas-9f9a): replace the helper"]);
             removals.insert(id.to_string(), git(&["rev-parse", "HEAD"]));
         } else if id == "cas-evolved-cut" {
-            // cas-7b48 (v4.56.0 cas-8a96): a later task's commit rewrites the
-            // delivered guide and drops its fixture in the same change. The
-            // fixture's deletion rides with evolved source: not a revert.
             std::fs::write(repo.join(format!("{id}.md")), "Sibling guide\n").unwrap();
             git(&["rm", "-q", &format!("{id}.log")]);
             git(&["commit", "-qam", "fix(cas-9f9b): rewrite guide, drop its fixture"]);
@@ -277,9 +258,6 @@ fn reverted_delivery_is_held_at_release_closeout_cas_aeb3() {
         "| --- | --- | --- | --- | --- | --- | --- | --- |\n",
         "| R09 | cas-ledger live working indicator | Reverted on this train and absent from the release | terminal: Reverted, not shipped | NOT A ROUTE | real-build | review/revert.txt | - |\n",
     ),
-        // cas-0489: a supervisor-reviewed drop names the commit that replaced the
-        // delivery; the same words naming a commit that never touched the file
-        // for another member do not release it.
         format!("| R10 | cas-superseded replaced by a later delivery | reviewed-drop: {} -- the helper moved into the shared module | terminal: superseded, shipped elsewhere | NOT A ROUTE | real-build | review/drop.txt | - |\n", removals["cas-superseded"]),
         format!("| R11 | cas-wrong-review replaced by a later delivery | reviewed-drop: {} -- the helper moved into the shared module | terminal: superseded, shipped elsewhere | NOT A ROUTE | real-build | review/drop.txt | - |\n", removals["cas-superseded"]),
     );
@@ -332,8 +310,6 @@ fn reverted_delivery_is_held_at_release_closeout_cas_aeb3() {
     for id in ["cas-retained", "cas-redrafted", "cas-evolved", "cas-evolved-cut", "cas-merged-revert", "cas-doc-evolved", "cas-superseded"] {
         assert_eq!(tasks.get(id).unwrap().status, TaskStatus::Closed, "{id}: {:?}", result.members.get(id));
     }
-    // GH #2410: a sync marker holds a member the release would still close,
-    // never one that already shipped closed. Unlinking and relinking is no loss.
     let quarantined = |id: &str| inventory.exceptions.iter()
         .any(|e| e.task_id == id && serde_json::to_value(&e.code).unwrap() == "quarantined");
     assert!(!quarantined("cas-relinked") && inventory.deliveries.iter().any(|d| d.task_id == "cas-relinked"), "{:?}", inventory.exceptions);
@@ -344,7 +320,6 @@ fn reverted_delivery_is_held_at_release_closeout_cas_aeb3() {
             task.deliverables.factory_branch_anchor.as_deref().unwrap(), &scope.final_release_sha),
             ["cas-retained", "cas-redrafted", "cas-evolved", "cas-merged-revert", "cas-doc-evolved"].contains(&id), "{id}");
     }
-    // cas-8f6f: the published tag consumes the same reviewed drop as closeout.
     for id in ["cas-retained", "cas-superseded"] {
         let verdict = prepare_release_tag_receipt(&root, &[id.into()], &tag).unwrap();
         assert_eq!(verdict.task_heads.get(id), anchors.get(id));
@@ -579,11 +554,6 @@ fn unregistered_reconcile_queues_parent_review_cas_d47d() {
         promotion_pr: None, release_tag: None, constituent_epic_ids: vec![parent.id.clone()],
         included_task_ids: vec![child.id.clone()], no_code_members: BTreeMap::new(), proof_refs: vec![],
     };
-    // GH #2456: a closed no-code report under the parent, bound by no cut, has
-    // no inventory delivery. It holds the parent until its own report holds an
-    // approved independent verdict.
-    // cas-7b48 (v4.56.0 cas-96db): a closed no-code chore with no report
-    // demo predates the review gate and never held its parent.
     let mut chore = Task::new("cas-chore".into(), "Closed no-code chore".into());
     chore.origin_project = parent.origin_project.clone();
     chore.task_type = cas_types::TaskType::Chore;
@@ -717,8 +687,6 @@ fn published_train_closes_members_independently_cas_734b() {
         tasks.add(&task).unwrap();
         tasks.add_dependency(&cas_types::Dependency::new(id.into(), train.id.clone(), cas_types::DependencyType::ParentChild)).unwrap();
     }
-    // cas-f0e7a: a closed no-code member, unlinked from the train, binds no
-    // report proof (bind_reports skips terminal members), as cas-928bf on the frozen train.
     let mut closed_report = Task::new("cas-closed-report".into(), "Shipped notes".into());
     closed_report.origin_project = Some("close-fixture".into());
     closed_report.execution_note = Some("no-code".into());
@@ -780,8 +748,6 @@ fn published_train_closes_members_independently_cas_734b() {
     // A newer task dispatch must not hide an approval of this delivery cycle.
     cas_store::create_verification_dispatch_bound(&root, "cas-approved", "worker", "supervisor",
         &cas_types::VerificationProofBoundary::task(), chrono::Utc::now() + chrono::Duration::hours(1), false).unwrap();
-    // cas-0d3f: a local premerge verdict binds a synthetic commit, with the
-    // delivery's source and reviewed tree in its immutable candidate manifest.
     let tree = git(&["rev-parse", &format!("{anchor}^{{tree}}")]);
     std::fs::write(repo.join("app.rs"), "fn never_shipped() {}\n").unwrap();
     git(&["add", "app.rs"]);
@@ -921,8 +887,6 @@ fn published_train_closes_members_independently_cas_734b() {
         let closed_now = matches!(result.members.get(id), Some(CassyMergeClose::Closed { .. }));
         assert_eq!(revision(id) - revisions[id], i64::from(closed_now));
     }
-    // cas-f0e7a: the frozen train's cut shape, three members already closed beside the
-    // closed no-code member with no inventory delivery, passes the cut gate.
     let mut cut = scope.clone();
     cut.included_task_ids = ["cas-approved", "cas-candidate", "cas-equal", "cas-closed-report"].map(str::to_string).to_vec();
     cut.no_code_members.clear();

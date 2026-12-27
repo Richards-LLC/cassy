@@ -515,8 +515,6 @@ async fn execute_sync_hits_each_pull_endpoint_exactly_once_when_team_configured(
     let (_tmp, cas_root) = make_migrated_cas_root();
     let queue = SyncQueue::open(&cas_root).unwrap();
     queue.init().unwrap();
-    // cas-421e: a personal-scope row already in the queue is left queued, not
-    // pushed and not discarded; it pushes only if the project goes personal.
     queue
         .enqueue(
             EntityType::Entry,
@@ -720,8 +718,6 @@ async fn execute_sync_full_ignores_personal_team_and_knowledge_watermarks() {
                 && (request.url.path() == "/api/sync/pull" || request.url.path() == team_pull_path)
         })
         .collect();
-    // cas-421e: a team-linked project makes no personal pull, so the team
-    // pull and the knowledge pull are the only two.
     assert_eq!(pull_requests.len(), 2, "team and knowledge pull only");
     assert!(
         pull_requests

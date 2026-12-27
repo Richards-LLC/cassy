@@ -46,7 +46,6 @@ fn deliverable_post_is_flagged_while_epic_verification_is_open_cas_f6ad() {
             "mcp__violet__violet_post",
             json!({"channel":"client-internal","kind":"message","text":"Report attached","deliverable":true,"task_id":"cas-pub-work"}),
         ),
-        // cas-1206 (GH #1154): the 2026-10-09 contract's other file routes.
         (
             "mcp__violet__violet_post",
             json!({"channel":"client-internal","kind":"file_external","step":"complete","epic_id":"cas-pub-epic",

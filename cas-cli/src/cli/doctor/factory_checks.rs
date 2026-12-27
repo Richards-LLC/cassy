@@ -265,9 +265,6 @@ mod tests {
 
     #[test]
     fn doctor_queue_checks_read_an_absent_queue_as_healthy_without_creating_it_cas_5b0b() {
-        // cas-5b0b: a project that has never queued anything has no
-        // prompt_queue table. That reads as healthy, and doctor still creates
-        // nothing in the database it inspects (cas-d6b9).
         let temp = TempDir::new().unwrap();
         let db = temp.path().join("cas.db");
         rusqlite::Connection::open(&db)

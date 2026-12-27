@@ -805,7 +805,6 @@ pub(super) mod tests {
                     t.status = TaskStatus::Cancelled;
                 }
                 "no_code_undeclared" => {
-                    // cas-d175: unstarted no-code task whose anchor is its start base.
                     t.status = TaskStatus::Open;
                     t.execution_note = Some("no-code".into());
                     t.deliverables.factory_branch_anchor = Some(base.clone());

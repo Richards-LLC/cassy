@@ -153,9 +153,6 @@ async fn retarget_empty_branch_rebind_then_start_gh1673() {
             assert_eq!(start.assignee, WORKER);
             assert!(task.deliverables.factory_branch_anchor.is_none());
             assert_eq!(git(&checkout, &["rev-parse", "HEAD"]), target_tip);
-            // cas-db91 (GH #1698): close judges the rebound lane, not the original.
-            // The approved empty replacement has no commits and is unpushed, so G-81
-            // refuses it by name, where the original lane would be named instead.
             assert_eq!(close_measured_factory_branch(repo, &f.task(id), WORKER).trim_start_matches("origin/"), replacement);
             let MergeRealityOutcome::Refuse(message) = check_close_merge_reality(repo, &f.task(id), WORKER, "new-target") else {
                 panic!("G-81 must judge the empty rebound lane");
@@ -491,8 +488,6 @@ async fn reused_lane_start_attributes_unnamed_delivery_cas_ead0() {
     for (lane, foreign_after_start, sync) in [
         (LANE, false, None),
         (LANE, true, None),
-        // cas-ff6c: a per-task lane is this task's own; start refuses
-        // another task's per-task branch rather than reusing it.
         ("factory/nocode-worker-cas-ead0", false, None),
         ("factory/nocode-worker-cas-ead0", true, None),
         (LANE, false, Some("rebase")),

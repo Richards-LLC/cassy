@@ -477,8 +477,6 @@ fn finish_builtin_reaches_accounts_and_preserves_customizations_cas_0e12() {
         std::fs::create_dir_all(root.join("commands")).unwrap();
         std::fs::write(root.join("commands/finish.md"), text).unwrap();
     }
-    // cas-fcdb: finish ships with Cassy, so the retired personal seed in the
-    // other harnesses must not sit beside the builtin and list /finish twice.
     let legacy = include_str!("../../../tests/data/finish-cas-f4ea.md");
     let codex_prompt = home.join(".codex-existing@example.com/prompts/finish.md");
     let opencode_command = home.join(".config/opencode/commands/finish.md");
@@ -1306,9 +1304,6 @@ fn cas_6718_update_preserves_project_edits_hooks_and_existing_staging() {
             .join(".claude/skills/cas-personal/SKILL.md")
             .is_file()
     );
-    // cas-c754: the preceding sync wrote and staged settings, but HEAD is
-    // still the project's old version. A new hook projection must recognize
-    // those prior Cassy bytes rather than blaming them on the operator.
     let config_path = root.join("config.toml");
     let mut config: toml_edit::DocumentMut = std::fs::read_to_string(&config_path).unwrap().parse().unwrap();
     config["hooks"]["pre_tool_use"]["timeout"] = toml_edit::value(300_000);
@@ -1480,8 +1475,6 @@ fn cas_6718_update_preserves_project_edits_hooks_and_existing_staging() {
                 .collect::<Vec<_>>();
             assert_eq!(rows.len(), 1, "{mode}: expected one JSON receipt:\n{output}");
             let receipt = &rows[0];
-            // cas-fd1e: the all-projects receipt owns each phase's documents;
-            // sync still reports managed files directly. Both preserve the refusal.
             let managed = if mode == "all-projects" {
                 receipt.pointer("/projects/0/phase_documents/skills/0/managed_files")
             } else {
@@ -1606,8 +1599,6 @@ fn retired_cassy_ignore_lines_are_repaired_and_real_conflicts_fail_cas_3199() {
     result.unwrap();
     cas_6718_git(&project, &["add", "-A"]);
     cas_6718_git(&project, &["commit", "-qm", "commit Cassy's managed block", "--allow-empty"]);
-    // cas-c754: bootstrap pre-receipt installs from the exact known statusline
-    // projection while unchanged old hooks stay equal to their committed base.
     let settings_path = project.join(".claude/settings.json");
     let current_settings = std::fs::read_to_string(&settings_path).unwrap();
     std::fs::write(&settings_path, current_settings.replace("cas statusline --with-session", "cas statusline")).unwrap();

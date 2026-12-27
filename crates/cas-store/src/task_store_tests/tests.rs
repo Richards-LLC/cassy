@@ -132,7 +132,6 @@ fn direct_write_receipt_binds_current_revision_cas_a836() {
 fn test_task_crud() {
     let (_temp, store) = create_test_store();
 
-    // Create task
     let id = store.generate_id().unwrap();
     let mut task = Task::new(id.clone(), "Test task".to_string());
     task.priority = Priority::HIGH;
@@ -947,8 +946,6 @@ fn awaiting_merge_conflict_rework_clears_all_parked_merge_state() {
     );
     assert!(resumed.deliverables.parked_branch.is_none());
     assert!(!resumed.deliverables.merge_conflicted);
-    // cas-eda0: a reworked delivery must park and merge again before Cassy
-    // may close it with a parked reason.
     assert!(resumed.deliverables.parked_close_reason.is_none());
     assert!(resumed.deliverables.green_merge_commit.is_none());
     assert!(resumed.deliverables.merge_ci_admission.is_none());
@@ -1002,17 +999,14 @@ fn test_dependencies() {
     let dep = Dependency::new(task1.id.clone(), task2.id.clone(), DependencyType::Blocks);
     store.add_dependency(&dep).unwrap();
 
-    // Check dependencies
     let deps = store.get_dependencies(&task1.id).unwrap();
     assert_eq!(deps.len(), 1);
     assert_eq!(deps[0].to_id, task2.id);
 
-    // Check dependents
     let dependents = store.get_dependents(&task2.id).unwrap();
     assert_eq!(dependents.len(), 1);
     assert_eq!(dependents[0].from_id, task1.id);
 
-    // Check blockers
     let blockers = store.get_blockers(&task1.id).unwrap();
     assert_eq!(blockers.len(), 1);
     assert_eq!(blockers[0].id, task2.id);
@@ -1027,7 +1021,6 @@ fn test_dependencies() {
 fn test_ready_tasks() {
     let (_temp, store) = create_test_store();
 
-    // Create tasks
     let task1 = Task::new(store.generate_id().unwrap(), "Task 1".to_string());
     store.add(&task1).unwrap();
     let task2 = Task::new(store.generate_id().unwrap(), "Task 2".to_string());
@@ -1092,7 +1085,6 @@ fn test_requires_start_tasks_are_not_ready_until_prerequisite_closes() {
 fn test_cycle_detection() {
     let (_temp, store) = create_test_store();
 
-    // Create tasks
     let task1 = Task::new(store.generate_id().unwrap(), "Task 1".to_string());
     store.add(&task1).unwrap();
     let task2 = Task::new(store.generate_id().unwrap(), "Task 2".to_string());
@@ -1117,7 +1109,6 @@ fn test_cycle_detection() {
 fn test_sibling_notes_and_parent_epic() {
     let (_temp, store) = create_test_store();
 
-    // Create epic
     let mut epic = Task::new(store.generate_id().unwrap(), "Test Epic".to_string());
     epic.task_type = TaskType::Epic;
     store.add(&epic).unwrap();
@@ -1159,7 +1150,6 @@ fn test_sibling_notes_and_parent_epic() {
     let siblings = store.get_sibling_notes(&epic.id, &subtask3.id).unwrap();
     assert_eq!(siblings.len(), 2); // subtask1 and subtask2 have notes
 
-    // Verify the notes content
     let notes_content: Vec<&str> = siblings.iter().map(|(_, _, n)| n.as_str()).collect();
     assert!(notes_content.iter().any(|n| n.contains("camelCase")));
     assert!(notes_content.iter().any(|n| n.contains("existing helper")));
@@ -1178,7 +1168,6 @@ fn test_sibling_notes_and_parent_epic() {
 fn test_delete_rolls_back_on_missing_task() {
     let (_temp, store) = create_test_store();
 
-    // Create a task and add a dependency to it
     let task1 = Task::new(store.generate_id().unwrap(), "Task 1".to_string());
     store.add(&task1).unwrap();
     let task2 = Task::new(store.generate_id().unwrap(), "Task 2".to_string());

@@ -52,13 +52,6 @@ pub(super) fn foreign_rows_check_with_classifier_error(
         if evidence_count == purge_count {
             message.push_str(" — counts agree");
         } else if evidence_count > purge_count {
-            // GH #697 (cas-a869): the printed number must describe the list
-            // that follows it. This used to print `evidence_count -
-            // purge_count` and then list `retained_foreign_tasks`, a different
-            // set, so an operator read "cannot reach 4" above six ids and had
-            // no way to tell which number was wrong. When the two genuinely
-            // disagree, both are real and both are stated — neither stands in
-            // for the other.
             let gap = evidence_count - purge_count;
             let named = analysis.retained_foreign_tasks.len();
             if named > 0 {
@@ -150,11 +143,6 @@ pub(super) fn foreign_rows_check_with_classifier_error(
         ));
     }
     if !report.peers_skipped.is_empty() {
-        // cas-647c: informational, never a WARN driver. These roots opened
-        // cleanly and hold no `tasks` table — a factory artifact copy or probe
-        // fixture, not a broken project. The clause exists so the operator can
-        // see the registry row and remove it if they want to, which is why it
-        // names `cas known-repos forget` rather than a repair.
         let named = report
             .peers_skipped
             .iter()

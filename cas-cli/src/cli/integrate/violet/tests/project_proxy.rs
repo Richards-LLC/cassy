@@ -208,9 +208,6 @@ auth = "env:{token}"
             .servers
             .contains_key(&violet_compatibility().retired_server)
     );
-    // GH #1164: the retired block pointed at this machine's hub with a
-    // per-machine token name, so it is not renamed into a project-level
-    // [servers.violet]; the machine registration supplies the server.
     assert!(!config.servers.contains_key(VIOLET_SERVER), "{config:?}");
     let note = &report.project_proxy.as_ref().unwrap().note;
     assert!(note.contains("same hub URL"), "{note}");
@@ -442,7 +439,6 @@ fn doctor_is_green_only_when_registered_exported_and_verified() {
     let row = doctor_row(None, &paths, &env, &FakeProbe(live_tools()));
     assert_eq!(row.severity, DoctorSeverity::Ok, "{row:?}");
     assert!(row.message.contains("violet_read"), "{row:?}");
-    // GH #1157: the row states `cas violet` readiness, not just registration.
 
     assert!(!row.message.contains(FAKE_TOKEN));
 }
@@ -1158,9 +1154,6 @@ fn unauthorized_hub_never_reaches_the_ok_row() {
     assert!(!row.message.contains(FAKE_TOKEN));
 }
 
-// -----------------------------------------------------------------------
-// GH #1164: same-URL project override loop; claude-code entry verification
-// -----------------------------------------------------------------------
 
 fn same_url_override_project(dir: &Path) -> PathBuf {
     write_project_proxy(

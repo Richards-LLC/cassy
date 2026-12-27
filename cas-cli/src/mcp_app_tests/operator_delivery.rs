@@ -176,8 +176,6 @@ async fn supervisor_operator_reply_is_held_until_reattach_and_keeps_one_thread_r
     let service = CasService::new(core, None);
     #[cfg(not(feature = "mcp-proxy"))]
     let service = CasService::new(core);
-    // cas-2f55: a secret saved to delete after use, bound to this
-    // Commander message, is removed by the supervisor's reply to it.
     let secret = temp.path().join("DEPLOY_KEY");
     std::fs::write(&secret, "dk-value").unwrap();
     Application::schedule_secret_after_use(

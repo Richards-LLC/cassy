@@ -332,7 +332,6 @@ fn post_tool_captures_claude_agy_codex_skill_reads_and_rejects_non_reads_and_fai
     }
 
     let store = cas_store::SqliteSurfacedArtifactStore::open(&cas_root).unwrap();
-    // Verify Seam B wrote the exact Agy normalized-command key Seam C matches on.
     assert_eq!(
         store
             .count_agy_hook_shell_reads(

@@ -240,7 +240,6 @@ pub(crate) fn update_config_in_place<T>(
         parsed.set_local_gateway_enabled_from_toml(&raw);
         parsed
     };
-    // GH #2922: report and keep the inherited value, as reset does.
     inherit_user_layer(&mut before, config);
     let mut after = before.clone();
     let result = update(&before, &mut after)?;

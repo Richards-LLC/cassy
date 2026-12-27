@@ -2331,12 +2331,7 @@ mod tests {
         assert_eq!(record_release(&cas_root, repo, &receipt).unwrap(), "v1.1.0");
         record_release(&cas_root, repo, &receipt).unwrap();
 
-        // cas-c28c: an already-consumed ejection relay predates the ledger.
-        // Backfill must recover its original time, then the report must count
-        // it even though the immutable release snapshot recorded zero.
         git_in(repo, &["remote", "add", "origin", "https://github.com/example/project.git"]);
-        // cas-df19: v3.94-3.98 already emitted this fact under its queue-exit
-        // alias. The append-only ledger retains that row across the upgrade.
         let mut old_ejection = NewQualityEvent::new(
             "merge_queue|cas-legacy|1447|queue-exit:2026-10-02T05:00:00Z:merge-group-run:41246801444",
             QualityPayload::CheckRun { review: None, check_id: crate::quality_ledger::MERGE_QUEUE_CHECK.into(),

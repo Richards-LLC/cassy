@@ -488,7 +488,6 @@ impl EventStore for SqliteEventStore {
         session_id: &str,
         since: DateTime<Utc>,
     ) -> Result<bool> {
-        // GH #1165: the factory daemon loop calls this; honour its wait budget.
         let conn = crate::shared_db::lock_connection(&self.conn)?;
         Ok(conn.query_row(
             "SELECT EXISTS (SELECT 1 FROM events

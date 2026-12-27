@@ -7,9 +7,6 @@ use crate::cli::Cli;
 
 use super::{Check, CheckStatus, DoctorArgs, confirm_doctor_consent};
 
-// ---------------------------------------------------------------------------
-// Stray user-level skills (cas-332f)
-// ---------------------------------------------------------------------------
 
 /// Skills that were once hand-installed into a user skills directory and are
 /// now owned by a builtin. Each entry names the builtin that supersedes it.
@@ -725,9 +722,6 @@ mod tests {
 
     use super::super::CheckGroup;
 
-    // -----------------------------------------------------------------
-    // Stale user-level skills (cas-332f)
-    // -----------------------------------------------------------------
 
     fn claude_names() -> std::collections::HashSet<String> {
         catalog_skill_names(crate::builtins::BUILTIN_SKILLS)

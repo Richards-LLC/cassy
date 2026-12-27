@@ -1,6 +1,5 @@
 use super::*;
 
-// ---- cas-7a01 (GH #155): wake observability + turn-start surfacing ----
 
 /// AC1. `wake: unobserved` used to be a constant with no backing column,
 /// so a nudge that fired, one that failed and one that was never attempted

@@ -271,9 +271,6 @@ async fn ordinary_park_publishes_cited_worktree_evidence_cas_dae1() {
         std::fs::write(owner.repo.join("target").join(leaf), bytes).unwrap();
     }
     std::fs::create_dir_all(owner.evidence_dir()).unwrap();
-    // cas-df37: prose punctuation around a cited path is not part of it,
-    // but a quoted path is verbatim and an existing exact path wins.
-    // cas-dfc3: a `path:LINE[:COL]` citation reads the file it points into.
     owner.task.deliverables.parked_close_reason = Some(format!(
         "VERIFIED (target/runner.log). Log: {}. Also `target/proof.log!` and (target/proof.log!). \
          Pass at target/runner.log:1 and (target/runner.log:1:5).", log.display()));
@@ -362,10 +359,6 @@ async fn routed_park_publishes_cited_evidence_when_an_uncited_copy_fails_gh2268(
             std::fs::create_dir_all(file.parent().unwrap()).unwrap();
             std::fs::write(file, bytes).unwrap();
         }
-        // GH #2203: a close that cites artifact ids and named evidence in
-        // prose, beside a `--cas-root` command, reads no checkout file. The
-        // citation scan admits only target/, the evidence directory and
-        // artifacts paths, and skips directories.
         for name in ["Cargo.toml", "README.md", "Dockerfile", "schema.sql", ".prettierrc"] {
             std::fs::write(parking.repo.join(name), "checkout file\n").unwrap();
         }

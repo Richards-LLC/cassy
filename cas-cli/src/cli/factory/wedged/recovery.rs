@@ -323,9 +323,6 @@ pub(crate) fn execute_kill(cas_root: Option<&Path>, worker: &str, force: bool) -
                             }
                             Err(e) => {
                                 summary.push(format!("SIGKILL failed for pid {group_pid}: {e}"));
-                                // cas-a91b: do NOT fall through to verify_death
-                                // on a failed/refused kill — a failure here
-                                // must never be treated as "confirmed dead".
                                 false
                             }
                         }
@@ -438,15 +435,6 @@ fn kill_verdict(pid: u32, expected_starttime: Option<u64>, force: bool) -> KillV
 }
 
 fn send_sigkill(pgid: u32) -> Result<()> {
-    // cas-f781: kill the process GROUP, not just the single recorded pid.
-    // Workers are spawned as session leaders (portable_pty calls setsid()
-    // before exec), so pid == pgid for the actual leader — killpg here also
-    // reaps any children the worker forked (e.g. an in-flight tool
-    // subprocess), where a bare `kill(pid)` would leave those running.
-    // `pgid` must already be a real process-group id by the time this is
-    // called — callers convert via `resolve_group_leader_pid` first
-    // (cas-a91b), since a raw resolved pid can be a descendant rather than
-    // the leader (see `find_worker_pid`'s environ-fallback ambiguity).
     // SAFETY: libc::killpg with SIGKILL has no side effects on this process.
     let rc = unsafe { libc::killpg(pgid as libc::pid_t, libc::SIGKILL) };
     if rc == 0 {

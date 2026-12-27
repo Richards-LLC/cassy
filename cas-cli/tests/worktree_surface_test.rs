@@ -125,8 +125,6 @@ fn test_env() -> TestEnvGuard {
             None => env.remove(key),
         }
     }
-    // cas-a9bd: code merges need successful code CI even when this fixture
-    // is testing worktree routing, cleanup or task authority instead of CI.
     env.set(cas::github_issue_attach::GH_BIN_ENV, ci_check_run::green_ci(&home));
     env
 }
@@ -142,9 +140,6 @@ fn init_cas_dir(path: &Path, _env: &mut TestEnvGuard) -> anyhow::Result<PathBuf>
     Ok(cas_root)
 }
 
-// =============================================================================
-// Test fixtures
-// =============================================================================
 
 struct GitRepo {
     _temp: TempDir,
@@ -654,9 +649,6 @@ async fn exercise_direct_close_delivery_state(state: WorkerDeliveryState, expect
     assert_eq!(transaction.state, WorkerDeliveryState::Delivered);
 }
 
-// =============================================================================
-// Tests
-// =============================================================================
 
 /// AC1 + AC2: `worktree_list` returns the factory (System B) worktrees and labels
 /// them `[factory]`, rather than returning the "experimental and disabled" gate
@@ -764,11 +756,6 @@ async fn test_worktree_list_no_disabled_message_when_no_factory_worktrees() {
     );
 }
 
-// =============================================================================
-// cas-d1a0: project-scoped git reconcile — sibling-session worktrees must
-// appear in worktree_list even with no WorktreeStore row (System B never
-// registers; epic worktrees often live outside .cas/worktrees).
-// =============================================================================
 
 /// Factory worktree under a *customized* `worktrees.base_path` (not the
 /// hardcoded `<cas_root>/worktrees` layout) must still appear in
@@ -921,11 +908,6 @@ async fn test_worktree_list_shows_sibling_session_factory_worktree_without_store
     );
 }
 
-// =============================================================================
-// cas-1d11: worktree_merge must agree with spawn isolate=true on
-// worktrees.enabled — a factory (System B) worktree must be mergeable
-// even when System A is off, since spawn never checked that flag either.
-// =============================================================================
 
 /// Scoped override of one env var, restored on drop (including unwind).
 ///
@@ -2157,14 +2139,6 @@ async fn test_worktree_merge_reports_not_found_not_disabled_when_nothing_matches
     );
 }
 
-// =============================================================================
-// cas-0938: worktree_merge's System-B fallback must target the worker's
-// TASK'S EPIC branch, not the repo trunk — merging an epic worker's commits
-// to trunk (then deleting the branch via cleanup_on_close) is a silent
-// wrong-target class of bug: worse than cas-1d11's pre-fix refusal, because
-// the close-gate still rejects AND unreviewed code now sits on trunk with
-// the only copy of it gone.
-// =============================================================================
 
 fn create_epic_and_worker_task(
     cas_root: &Path,
@@ -2181,7 +2155,6 @@ fn create_epic_and_worker_task(
     let mut worker_task = Task::new("worker-task-1".to_string(), "Worker task".to_string());
     // These shared routing/authority fixtures use local-only repositories.
     worker_task.delivery_mode = cas::types::DeliveryMode::LocalMerge;
-    // cas-bd5f: explicit task_id merges require assignee/lease belonging to the worker.
     if let Some(name) = assignee {
         worker_task.assignee = Some(name.to_string());
     }
@@ -2213,8 +2186,6 @@ async fn test_worktree_merge_targets_epic_branch_when_task_id_given() {
         disable_system_a(&cas_root);
 
         if origin_only {
-            // GH #1386: the unrelated supervisor tree gives the opposite
-            // validation result from the target being merged and pushed.
             std::fs::write(
                 repo.root.join("push-input.txt"),
                 if target_valid { "invalid" } else { "valid" },
@@ -2272,7 +2243,6 @@ async fn test_worktree_merge_targets_epic_branch_when_task_id_given() {
             git_stdout(remote.path(), &["rev-parse", "refs/heads/epic/foo"])
         });
 
-        // cas-bd5f: task must belong to alice (matching worker/task/epic).
         let (_epic_id, worker_task_id) =
             create_epic_and_worker_task(&cas_root, "epic/foo", Some("alice"));
 
@@ -2290,7 +2260,6 @@ async fn test_worktree_merge_targets_epic_branch_when_task_id_given() {
             task.deliverables.parked_branch = Some("factory/alice".into());
             task.deliverables.factory_branch_anchor = Some(git_stdout(&wt_path, &["rev-parse", "HEAD"]));
             tasks.update(&task).unwrap();
-            // cas-8a0b: the hook needs a gitignored tool installed only in the delivery's checkout.
             let exclude = repo.root.join(".git/info/exclude");
             std::fs::write(&exclude, std::fs::read_to_string(&exclude).unwrap_or_default() + "\nnode_modules/\n").unwrap();
             std::fs::create_dir_all(wt_path.join("node_modules/.bin")).unwrap();
@@ -2817,8 +2786,6 @@ async fn cas_e051_required_verification_precedes_publication_without_blocking_ex
         assert!(!recorded.is_error.unwrap_or(false), "{}", get_text(&recorded));
         assert_eq!(git_stdout(&fixture.repo.root, &["rev-parse", "epic/rebound"]), before);
         if local_merge {
-            // GH #1969: batch QA must not integrate an unreviewed local
-            // delivery, while an explicit candidate approval releases it.
             let continued = fixture.service.factory(Parameters(merge.clone())).await;
             if verdict == "approved" {
                 run_git(&["merge-base", "--is-ancestor", &fixture.tip, "epic/rebound"], &fixture.repo.root);
@@ -3038,8 +3005,6 @@ async fn cas_4af9_approval_survives_target_moves_that_keep_the_candidate_tree() 
         }
         // Only the target ref moves: A2 is already inside the reviewed source.
         let landed = if landing == "merge queue over target progress" {
-            // cas-c9ec: an independent delivery lands on the target after the
-            // review; the queue merges this tip on top of it (PR #1484 shape).
             let main = fixture.cas_root.join("queue-main");
             run_git(&["worktree", "add", "--detach", main.to_str().unwrap(), &shared[1]], &fixture.repo.root);
             std::fs::write(main.join("independent.txt"), "another delivery\n").unwrap();
@@ -3635,7 +3600,6 @@ async fn test_worktree_merge_refuses_stale_or_conflicting_rebound_ref_gh1397() {
 async fn remote_only_delivery_uses_normal_merge_gates_and_receipt_cas_efff() {
     let mut env = test_env();
     let fixture_cwd = std::env::current_dir().unwrap();
-    // cas-4fe8: task identity, not the spelling of its delivery ref, owns the merge.
     let long_task_id = "cas-c28b6df4a2b653af";
     let mut failures = Vec::new();
     for (branch, exact_sha, discover_with_bare) in [
@@ -3719,7 +3683,6 @@ async fn remote_only_delivery_uses_normal_merge_gates_and_receipt_cas_efff() {
             target_branch: "epic/peer".into(),
         });
         if branch.ends_with("-cas-0700") {
-            // cas-8001: start recorded this worker on its preceding task's name.
             task.deliverables.factory_branch_start = Some(cas_types::FactoryBranchStart {
                 work_target: task.deliverables.work_target.clone().unwrap(),
                 assignee: "peer-worker".into(),
@@ -3879,7 +3842,6 @@ async fn remote_only_delivery_uses_normal_merge_gates_and_receipt_cas_efff() {
 
         assert_eq!(git_stdout(&repo.root, &["rev-parse", "epic/peer"]), before);
         if branch == "factory/peer-worker" && !exact_sha {
-            // cas-8a0b: a leftover directory at the absent worker path lends no dependencies.
             std::fs::create_dir_all(cas_root.join("worktrees/peer-worker/node_modules")).unwrap();
             std::fs::create_dir_all(repo.root.join("node_modules/.bin")).unwrap();
             cas::test_paths::warm_stub(&repo.root.join("node_modules/.bin/lint"), "#!/bin/sh\nexit 0\n");
@@ -4575,16 +4537,11 @@ fn concurrent_worktree_merges_publish_and_retry_against_origin_cas_f438() {
     }
     assert!(results.iter().all(|result| result.as_ref().is_ok_and(|text| !text.contains("NOT PUSHED") && !text.contains("PUSH NOT CONFIRMED"))), "{results:#?}");
 
-    // cas-53f2: a rejected push preserves the shared target for the next lane.
     let before_failed_push = git_stdout(&repo.root, &["rev-parse", "refs/heads/epic/race"]);
     std::fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     let service = make_service(root.clone());
     let req = request("charlie");
-    // cas-3937: through the real response budget with no post-commit grace,
-    // so any phase after the push is "slow". A merge whose push failed has
-    // not committed anything a supervisor may leave alone: it must not answer
-    // COMMITTED, and keeps its NOT PUSHED next step.
     let rejected = runtime
         .block_on(service.factory_with_budget_for_testing(
             req.clone(),
@@ -4617,9 +4574,6 @@ fn concurrent_worktree_merges_publish_and_retry_against_origin_cas_f438() {
     let final_tip = git_stdout(remote.path(), &["rev-parse", "refs/heads/epic/race"]);
     run_git(&["merge-base", "--is-ancestor", &tips[2], &final_tip], &repo.root);
 
-    // GH #2167: independently parked deliveries introduce the same gate id
-    // in disjoint files. The second clean Git merge must not publish the
-    // invalid combined registry after the first delivery advances the train.
     for name in ["delta", "epsilon"] {
         let mut task = Task::new(format!("task-{name}"), "Registry delivery".into());
         task.assignee = Some(name.into());
@@ -4655,9 +4609,6 @@ fn concurrent_worktree_merges_publish_and_retry_against_origin_cas_f438() {
     assert_eq!(git_stdout(&repo.root, &["rev-parse", "refs/heads/epic/race"]), local_before, "the local target did not move");
     assert_eq!(git_stdout(remote.path(), &["for-each-ref"]), origin_refs, "origin did not move");
 
-    // cas-590a: origin is reachable but has no copy of the target, as for a
-    // local-only epic lane. The local target is then the authority, so an
-    // already-contained source is a no-op again rather than unverifiable.
     run_git(&["remote", "set-url", "origin", remote.path().to_str().unwrap()], &repo.root);
     run_git(&["branch", "-D", "epic/race"], remote.path());
     let origin_refs = git_stdout(remote.path(), &["for-each-ref"]);
@@ -4666,8 +4617,6 @@ fn concurrent_worktree_merges_publish_and_retry_against_origin_cas_f438() {
     assert!(!local_only.contains("CONTAINMENT COULD NOT BE VERIFIED"), "{local_only}");
     // pin: the existing contained receipt names the local authority.
     assert!(local_only.contains("Already contained"), "{local_only}");
-    // cas-8315: the local branch, not origin, is the named authority, and a
-    // no-op says nothing about an unverified merge or a rejected push.
     // pin: the receipt's Target line names the authority it was judged by.
     assert!(local_only.contains(&format!("Target: epic/race @ {local_before}")), "{local_only}");
     // pin: the misleading fetch-failure note must not decorate a no-op.
@@ -4741,8 +4690,6 @@ async fn cas_4221_contained_tip_is_not_a_merge_and_recorded_rework_is_resolved()
         assert_eq!(git_stdout(remote.path(), &["rev-parse", "refs/heads/main"]), before);
     }
 
-    // cas-e718: a worker-only request cannot guess among parked tasks,
-    // even when its stale lane happens to be contained already.
     let mut implicit = request.clone();
     implicit.task_id = None;
     for parked_count in [0, 2] {
@@ -4819,9 +4766,6 @@ async fn cas_4221_contained_tip_is_not_a_merge_and_recorded_rework_is_resolved()
         Err(error) => failures.push(format!("single parked worker delivery must merge: {error}")),
     }
 
-    // cas-a8dd: a later round lands in the train while the latest dispatch
-    // is still bound to the earlier round's candidate. Re-running the merge
-    // reports the parked tip as contained, not a review of a new candidate.
     let landed = format!("factory/alice-{}", task.id);
     run_git(&["switch", &landed], &worker);
     std::fs::write(worker.join("round3.rs"), "pub fn landed() {}\n").unwrap();
@@ -4845,8 +4789,6 @@ async fn cas_4221_contained_tip_is_not_a_merge_and_recorded_rework_is_resolved()
     }
     assert!(failures.is_empty(), "{failures:#?}");
 
-    // GH #1417: recovery of an integrated local delivery outlives its worker
-    // and needs neither origin nor a newly manufactured review authority.
     run_git(&["worktree", "remove", worker.to_str().unwrap()], &repo.root);
     open_agent_store(&root).unwrap().unregister("worker-noop").unwrap();
     run_git(&["remote", "remove", "origin"], &repo.root);
@@ -4876,7 +4818,6 @@ async fn cas_4221_contained_tip_is_not_a_merge_and_recorded_rework_is_resolved()
         tasks.update(&task).unwrap();
         let refused = service.factory(Parameters(recovery.clone())).await
             .expect_err("a push delivery still requires its recorded live origin");
-        // cas-eaaa: an unreadable origin is a failed lookup, not an unpushed branch.
         assert_eq!(refused.code.0, if configured_origin { -32603 } else { -32602 });
         task.delivery_mode = cas::types::DeliveryMode::LocalMerge;
         tasks.update(&task).unwrap();
@@ -5694,7 +5635,6 @@ async fn test_worktree_merge_refuses_when_task_id_does_not_exist() {
 
 #[tokio::test]
 async fn test_worktree_merge_refuses_silent_trunk_when_no_task_id_and_no_epic_context() {
-    // cas-0b32: without a parked task, worker-only input cannot select any delivery.
     let repo = GitRepo::new();
     let mut env = test_env();
     let cas_root = init_cas_dir(&repo.root, &mut env).expect("init_cas_dir");
@@ -6321,10 +6261,6 @@ async fn test_worktree_merge_honors_configured_base_path_not_hardcoded_conventio
     );
 }
 
-// =============================================================================
-// cas-bd5f: worktree_merge explicit task_id must belong to the worker being merged.
-// A foreign task_id must not redirect worker A's branch into another task's epic.
-// =============================================================================
 
 /// AC1: Matching worker + assigned task + parent epic resolves normally.
 #[tokio::test]
@@ -7577,9 +7513,6 @@ async fn terminal_task_rejects_fresh_completion_receipt_without_any_mutation() {
     );
 }
 
-// =============================================================================
-// cas-f102 (GH #140): worktree_cleanup gets the cas-1d11 System-B fallback
-// =============================================================================
 
 /// Commit something on the worktree's branch and merge it into the repo's
 /// default branch, so the factory branch is genuinely reachable from elsewhere

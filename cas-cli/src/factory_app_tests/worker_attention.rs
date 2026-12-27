@@ -37,9 +37,6 @@ fn idle_factory_wake_waits_for_a_free_worker_slot_cas_47d4() {
     crate::store::open_task_store_local(&cas_dir).unwrap()
         .add(&cas_types::Task::new("cas-ready".into(), "Ready work".into())).unwrap();
     assert!(matches!(relay(), WorkerAttentionRelayOutcome::Persisted { .. }));
-    // cas-244b8b12: the wake names what can start. On 2026-12-22 it named
-    // a focused epic whose children were all finished, three times, while
-    // ready work waited; it now names that work instead.
     let finished_focus = crate::ui::factory::director::DirectorEvent::SupervisorStalled {
         next_step: crate::ui::factory::director::SupervisorActionableState::AssembleGatePipeline { epic_id: "cas-done".into() },
         occurrence: (chrono::Utc::now() + chrono::Duration::seconds(1)).to_rfc3339(),
@@ -57,10 +54,6 @@ fn idle_factory_wake_waits_for_a_free_worker_slot_cas_47d4() {
         assert!(!wake.prompt.contains("cas-done"), "{}", wake.prompt);
     }
 
-    // cas-979c: the store-worker relay is the last place a wake can drop.
-    // A dropped one raises the flag the loop drains to release the key the
-    // tracker recorded, so the set wakes again one interval later; a
-    // delivered one raises nothing and keeps its key.
     use crate::ui::factory::director::{SupervisorActionableState, SupervisorStallDetector, SupervisorStallTracker};
     let now = chrono::Utc::now();
     let silent = Some(now - chrono::Duration::seconds(3600));
@@ -231,7 +224,6 @@ fn merge_queue_ejection_relays_to_supervisor_and_worker_once_and_notes_task() {
     );
     assert!(rows.iter().all(|row| row.factory_session.as_deref() == Some("delivery-owner")),
         "both notices must carry the delivery owner session: {rows:?}");
-    // cas-fd0a: one typed wake naming the PR and the failing job.
     assert!(rows.iter().any(|row| row.target == "supervisor"
         && row.prompt.contains("failed merge_group run 32386300052")
         && row.prompt.contains("PR #556")

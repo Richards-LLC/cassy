@@ -80,12 +80,10 @@ async fn replay_premerge_rejection(transactional: bool) {
     worker.factory_session = Some("ed08-fixture".into());
     worker.pid = Some(std::process::id());
     core.open_agent_store().unwrap().register(&worker).unwrap();
-    // cas-1909: a retired owner still bound to its task.
     let mut retired = cas_types::Agent::new_with_role("retired-id".into(), "retired-worker".into(), cas_types::AgentRole::Worker);
     retired.factory_session = Some("ed08-fixture".into());
     retired.status = cas_types::AgentStatus::Shutdown;
     core.open_agent_store().unwrap().register(&retired).unwrap();
-    // cas-24ce: a running process with a late heartbeat, registered in its own factory session.
     let mut stale = cas_types::Agent::new_with_role("stale-id".into(), "stale-worker".into(), cas_types::AgentRole::Worker);
     stale.factory_session = Some("stale-fixture".into());
     stale.pid = Some(std::process::id());
@@ -99,23 +97,18 @@ async fn replay_premerge_rejection(transactional: bool) {
     run(repo, &["checkout", "-q", "-b", "factory/w"]);
     let source = commit_file(repo, "work.txt", "delivery\n", "delivery");
     std::fs::write(root.join("config.toml"), "[project]\ncanonical_id='fixture'\n[verification]\nenabled=true\n").unwrap();
-    // cas-1909: every blocking rejection returns to its owner for the one
-    // repair round, behavioural findings and a dead owner included.
     let mut cases = vec![
         ("cas-2f46", vec![simplicity.clone()], true),
         ("cas-d740", vec![data_loss], true),
         // cas-9402 replays cas-a79e (Dec 16): the daemon verifier rejected a held
         // merge and nothing moved, yet the owner heard "delivery or target moved".
         ("cas-a79e", vec![simplicity.clone()], true),
-        // cas-25ad (Dec 16): main really moved after a rejecting review.
         ("cas-25ad", vec![simplicity.clone()], true),
         ("dead_owner", vec![simplicity.clone()], true),
         ("stale_owner", vec![simplicity.clone()], true),
         ("empty", vec![], false),
         ("unavailable", vec![simplicity.clone()], false),
         ("blocked", vec![simplicity.clone()], false),
-        // cas-fd7b: recorded failing tests with no class audit hold for the
-        // supervisor even on an otherwise eligible finding.
         ("failing_tests", vec![simplicity.clone()], false),
     ];
     for category in ["documentation", "evidence"] {
@@ -242,9 +235,6 @@ async fn replay_premerge_rejection(transactional: bool) {
                 assert!(crate::store::open_supervisor_queue_store(&root).unwrap().poll(&owner.id, 20).unwrap().is_empty());
                 continue;
             }
-            // cas-e4d3: the finished verifier reports the review it retired. Dec 16
-            // on soundwave, a rejection's automatic repair read as "the delivery or
-            // target moved"; it reads as the rejection, with no merge to retry.
             let main_moved = (name == "cas-25ad").then(|| {
                 run(repo, &["checkout", "-q", "main"]);
                 let moved = commit_file(repo, "sibling.txt", "unrelated\n", "main moves");
@@ -256,8 +246,6 @@ async fn replay_premerge_rejection(transactional: bool) {
                 .iter().map(|row| serde_json::from_str::<serde_json::Value>(&row.payload).unwrap())
                 .filter(|notice| notice["kind"] == "merge_outcome")
                 .map(|notice| notice["detail"].as_str().unwrap_or_default().to_string()).collect();
-            // cas-9402: the notice carries the verdict and its blocking finding, and
-            // names a move only when one happened.
             let moved = main_moved.as_ref().map(|moved| {
                 run(repo, &["update-ref", "refs/heads/main", &base]);
                 format!("Since the review, main moved from {} to {}.", &base[..12], &moved[..12])
@@ -282,8 +270,6 @@ async fn replay_premerge_rejection(transactional: bool) {
             assert_eq!(stale.data.as_ref().unwrap()["reason"], "premerge_repair_requires_new_commit");
             assert_eq!(cas_store::get_latest_verification_dispatch(&root, &task.id).unwrap().unwrap().id, dispatch.id);
             if matches!(name, "documentation" | "evidence") {
-                // cas-e54c: the unchanged tip reopens only for a live supervisor's decision
-                // made on amended criteria. Naming the rejected review is not enough.
                 let refuses = |current: &Task, step: &str| {
                     let refused = restarted.prepare_premerge_verification(current, repo, "factory/w", "main").unwrap_err();
                     assert_eq!(refused.data.as_ref().unwrap()["reason"], "premerge_repair_requires_new_commit", "{name} {step}");
@@ -310,9 +296,6 @@ async fn replay_premerge_rejection(transactional: bool) {
                 assert_ne!(reviewed.id, dispatch.id, "{name}");
             }
             if name == "artifact_repair" {
-                // cas-6ef5: a fresh non-revoked same-task repair artifact named by
-                // a live supervisor decision note unlocks same-commit re-review
-                // without amending G-29-locked acceptance criteria.
                 let config = crate::config::Config::load(&root).unwrap();
                 let base = crate::config::resolved_factory_artifacts_root(config.factory().artifacts_root.as_deref());
                 let [task_dir, _] = crate::config::factory_task_artifact_dirs(&root, &base, &task.id);
@@ -661,10 +644,8 @@ async fn replay_premerge_rejection(transactional: bool) {
             verdict.dispatch_id = Some(next.id.clone());
             record_supervisor_rejection(&root, &verdict, &next);
             let hold = crate::mcp::tools::core::task::repeat_review::settle(&root, &task.id).unwrap().unwrap();
-            // cas-1dbd: the hold names the shared failure and the next action, not only a count.
             assert!(hold.detail.contains("Common failure: blocking findings recur in scripts/ci-queue-flakes.py (2 of 2: unnecessary_complexity)."), "{}", hold.detail);
             assert!(hold.detail.contains("fix every finding in one repair"), "{}", hold.detail);
-            // cas-131a: the supervisor re-derives the design before directing the repair.
             assert!(hold.detail.contains("Before writing repair directions, re-derive the design from the source yourself"), "{}", hold.detail);
             assert_eq!(core.open_task_store().unwrap().get(&task.id).unwrap().status, task.status);
             let after = crate::store::open_prompt_queue_store(&root).unwrap().peek_all(200).unwrap();
@@ -1534,7 +1515,6 @@ fn approved_default_branch_delivery_asks_the_crown_holder_cas_fc18() {
     assert_eq!(merge_asks(&root), [format!("merge-ready:{}:{}", task.id, dispatch.id)]);
     let rows = crate::store::open_prompt_queue_store(&root).unwrap().peek_all(20).unwrap();
     assert!(!format!("{rows:?}").contains("G-177"), "the peer attempted the crown holder's merge: {rows:?}");
-    // cas-89f0: the receipt credits the hand-off, not a merge nobody ran here.
     assert_eq!(approval_receipt(&root, "handed-off", &dispatch).map(|receipt| receipt["handed_off_by"].clone()),
         Some(serde_json::json!("owner")));
     assert_eq!(approval_receipt(&root, "approved", &dispatch), None);
@@ -2125,7 +2105,6 @@ async fn slow_merge_candidate_returns_durable_receipt_and_later_notice_cas_f39e(
     assert!(directory.join("candidate.json").exists());
     assert_eq!(run(repo, &["rev-parse", "main"]), target);
 
-    // cas-cf53: a queued merge has one outcome, decided by one claim, whichever approval starts first.
     let dispatch = cas_store::get_latest_verification_dispatch(&root, "cas-f39e").unwrap().unwrap();
     let marker = queued_merge_marker(&root, &dispatch.id);
     let claimed = claimed_queued_merge(&root, &dispatch.id);

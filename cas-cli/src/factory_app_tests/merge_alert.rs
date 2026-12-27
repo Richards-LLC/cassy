@@ -212,9 +212,6 @@ fn remote_crown_gets_one_ready_wake_for_the_green_delivery() {
     assert_eq!(message.project_id, project);
     assert_eq!(crate::cloud::peer_mailbox::split_message_intent(&message.body).0, Some(crate::cloud::peer_mailbox::PeerMessageKind::Ready));
 
-    // cas-25ad: while the holder is live this supervisor's crown tick leaves
-    // it the crown. Once its presence lapses, the tick takes the crown, and
-    // the green delivery wakes this supervisor to merge it, not the holder.
     use crate::cloud::crown::{Standing, Supervisor, observe, test_cloud};
     crate::cloud::CloudConfig { endpoint: "http://127.0.0.1:9".into(), token: Some("token".into()), ..Default::default() }
         .save_to_cas_dir(&root)

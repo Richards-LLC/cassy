@@ -18,9 +18,6 @@
 //!
 //! Owner: cas-fc38 (cross-cutting hardening).
 
-// ---------------------------------------------------------------------------
-// Cell escaping
-// ---------------------------------------------------------------------------
 
 /// Escape a value for safe inclusion in a markdown table cell. Strips:
 ///
@@ -44,9 +41,6 @@ pub fn escape_md_cell_code(s: &str) -> String {
     escape_md_cell(s).replace('`', "")
 }
 
-// ---------------------------------------------------------------------------
-// `cas:full_name` identity tag
-// ---------------------------------------------------------------------------
 
 const TAG_PREFIX: &str = "<!-- cas:full_name=";
 const TAG_SUFFIX: &str = " -->";
@@ -92,7 +86,6 @@ pub fn parse_cas_full_name_tag(body: &str) -> Option<String> {
 mod tests {
     use super::*;
 
-    // --- escape_md_cell ------------------------------------------------------
 
     #[test]
     fn escape_md_cell_passes_through_plain() {
@@ -136,7 +129,6 @@ mod tests {
         assert!(!esc.contains("-->"));
     }
 
-    // --- cas:full_name tag ---------------------------------------------------
 
     #[test]
     fn emit_then_parse_round_trips_plain_value() {

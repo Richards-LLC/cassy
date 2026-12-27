@@ -860,10 +860,6 @@ fn execute_team_pull_with_output(
         }
     };
 
-    // cas-53d5: `pull_team` now takes the canonical project_id explicitly
-    // so its watermark is scoped per (team_id, project_id). Resolve here at
-    // the caller and bail with the same isolation contract if we can't —
-    // pull_team would otherwise have failed at its old internal resolve.
     let project_id = match crate::cloud::resolve_canonical_id_for_sync(cas_root) {
         Ok(id) => id,
         Err(e) => {

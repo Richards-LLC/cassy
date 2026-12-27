@@ -2187,9 +2187,6 @@ mod tests {
 
     #[test]
     fn locked_transaction_supports_independent_hook_state_mutation_and_read_back() {
-        // cas-3603: hooks-trust registration uses the same transaction as
-        // `[projects]`; this proves an unrelated config table is retained and
-        // must pass a fresh verifier before the transaction returns.
         let dir = TempDir::new();
         let config_path = dir.join("config.toml");
         std::fs::write(&config_path, "model = \"gpt-5\"\n").unwrap();
@@ -2624,8 +2621,6 @@ mod tests {
 
     #[test]
     fn missing_or_empty_account_hooks_fail_naming_the_file_cas_10af() {
-        // cas-10af: an absent account hooks.json was read as "" and surfaced
-        // only as "EOF while parsing a value at line 1 column 0".
         let dir = TempDir::new();
         let config_path = dir.join("config.toml");
         let hooks_path = dir.join("hooks.json");

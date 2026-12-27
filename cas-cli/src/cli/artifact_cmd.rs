@@ -365,8 +365,6 @@ fn execute_prune(
     let config = Config::load(cas_root).unwrap_or_default();
     let base = crate::config::resolved_factory_artifacts_root(config.factory().artifacts_root.as_deref());
     let root = crate::config::project_factory_artifacts_root(cas_root, &base);
-    // cas-6162: legacy `<base>/cas-<id>/` dirs and task-named simulators
-    // carry no project; prove the id is not another known project's.
     let others = crate::task_ownership::KnownProjects::load(cas_root);
     let tasks = crate::store::open_task_store(cas_root)
         .context("opening the task store")?

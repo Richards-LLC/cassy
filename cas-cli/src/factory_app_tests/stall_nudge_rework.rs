@@ -72,9 +72,6 @@ async fn a_codex_workers_first_wake_waits_for_its_cassy_tools_gh_2128() {
     }
     assert!(queue.queued_prompt(after_swap).unwrap().unwrap().processed_at.is_some(), "a backend swap does not hold the worker's wakes");
 
-    // GH #2185: an upgraded daemon adopts an idle Codex worker whose server listed its
-    // tools before any record existed and never lists again. Its message is typed in,
-    // and the worker's turn-start hook reads the turn that payload submitted.
     std::fs::remove_file(crate::factory_tools_ready::path_for_test(&cas_dir, &daemon.session_name, "worker-a")).unwrap();
     let body = "after the upgrade";
     let adopted = queue.enqueue("supervisor", "worker-a", body).unwrap();

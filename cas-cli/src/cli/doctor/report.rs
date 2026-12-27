@@ -711,10 +711,6 @@ mod tests {
             assert!(report.contains(&check.name), "{report}");
         }
         assert!(report.contains("cas index"), "{report}");
-        // GH #697 (cas-a869): counts render verbatim. The digit-grouping
-        // pass that produced `1,234,567` here also produced `cas-7,791` and
-        // comma-riddled UUIDs on real reports, so it is gone rather than
-        // narrowed.
         assert!(report.contains(&checks[1].message));
         assert!(!report.contains("1,234,567"));
     }

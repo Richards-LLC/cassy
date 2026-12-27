@@ -51,8 +51,6 @@ fn codex_spawn_requires_selected_account_cas_cba9() {
         !error.contains(logged_out.to_str().unwrap()),
         "logged-out home must not be offered: {error}"
     );
-    // cas-2ece: a transiently missing usage report must not send the
-    // spawn back to the logged-out default when one home is logged in.
     let default = env.home().join(".codex");
     std::fs::create_dir_all(&default).unwrap();
     let mut unresolved = vec![spec.clone()];

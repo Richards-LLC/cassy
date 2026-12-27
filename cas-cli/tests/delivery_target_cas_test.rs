@@ -41,10 +41,8 @@ mod ci_check_run;
 #[path = "fixtures/merge_outcome.rs"]
 mod merge_outcome;
 
-// =============================================================================
 // Fixtures (deliberately self-contained: cas-0a21 must not couple to the
 // shared worktree_surface_test helpers while cas-59c0 is editing that file)
-// =============================================================================
 
 fn run_git(args: &[&str], dir: &Path) {
     let out = Command::new("git")
@@ -345,8 +343,6 @@ async fn park_delivery(
     std::fs::write(worker_path.join(file), "worker change\n").unwrap();
     run_git(&["add", file], &worker_path);
     run_git(&["commit", "-m", "worker delivery commit"], &worker_path);
-    // cas-ffa990b8: a file only the lane's own history holds. The task moves
-    // it (split-move), or the lane's sync merge loses it (lane-loss).
     let lane_loss = worker.ends_with("lane-loss");
     if lane_loss || worker.ends_with("split-move") {
         std::fs::write(worker_path.join("split.txt"), "split out body\n").unwrap();
@@ -555,8 +551,6 @@ async fn cas8d38_worktree_merge_records_observed_work_target_delivery() {
     });
     task_store.add(&task).unwrap();
 
-    // GH #2209: refused release work on the local train must not ride out
-    // with the worker's independent delivery. Equal/behind remain supported.
     let mut unpublished = Vec::new();
     if matches!(shape, "ahead" | "diverged") {
         run_git(&["switch", "integration"], &repo.root);
@@ -570,8 +564,6 @@ async fn cas8d38_worktree_merge_records_observed_work_target_delivery() {
     }
     let incoming = "remote-only-file.txt";
     let operator_contents = "unsaved operator work\n";
-    // cas-43d5b: files the operator holds where origin's progress ("README.md",
-    // the incoming file) or the delivery itself ("delivered.txt") also writes.
     let held: &[&str] = match shape {
         "tracked" => &["README.md"],
         "untracked" | "ignored" => &["delivered.txt", incoming],
@@ -601,7 +593,6 @@ async fn cas8d38_worktree_merge_records_observed_work_target_delivery() {
         if shape == "ignored" {
             std::fs::write(repo.root.join(".git/info/exclude"), format!("{incoming}\ndelivered.txt\n")).unwrap();
         }
-        // GH #2866: an edit the incoming range never touches must not block.
         for path in held.iter().copied().chain((shape == "disjoint").then_some("README.md")) {
             std::fs::write(repo.root.join(path), operator_contents).unwrap();
         }
@@ -1241,10 +1232,6 @@ async fn premerge_record_then_merge(rows: &[(&str, &str, Option<&str>, bool)]) {
         let merged = if row == "green-approved" {
             // A close slower than the post-commit grace, deterministically.
             env.set("CAS_TEST_POST_MERGE_DELAY_MS", "300");
-            // cas-3937: under the real response budget with no post-commit
-            // grace, the published merge answers COMMITTED with its merge
-            // and push state, and the close after it finishes in the
-            // background, recording its result on the task.
             let response = supervisor
                 .factory_with_budget_for_testing(merge, std::time::Duration::from_secs(50),
                     std::time::Duration::ZERO)
@@ -1311,9 +1298,6 @@ async fn premerge_record_then_merge(rows: &[(&str, &str, Option<&str>, bool)]) {
     }
 }
 
-// =============================================================================
-// Regressions
-// =============================================================================
 
 #[tokio::test]
 async fn transactional_merge_retry_reuses_receipt_while_git_push_waits() {
@@ -1625,8 +1609,6 @@ fn supervisor_merge_through_close_stays_under_stack_budget_cas_6a57() {
     merge.task_id = Some(task.id.clone());
     merge.allow_trunk = Some(true);
     merge.cleanup = Some(false);
-    // cas-c744: candidate review is a separate phase; keep the painted
-    // measurement on the approved publication through ordinary close.
     let held = runtime.block_on(supervisor.factory(Parameters(merge.clone())))
         .expect_err("prepare the pre-merge candidate");
 
@@ -1671,8 +1653,6 @@ async fn red_ci_worktree_merge_refuses_supervisor_override_cas_9587() {
     // PATH stays untouched (factory_mcp_ops_test PATH-isolation lint).
     env.set(cas::github_issue_attach::GH_BIN_ENV, &gh);
     let fixture = arm_delivery("redcioverride", "red-ci-override", &mut env).await;
-    // cas-28c8: origin maps to a renamed canonical repo; upstream/default must
-    // not select CI. The fake refuses every noncanonical endpoint.
     run_git(&["remote", "add", "upstream", "https://github.com/codingagentsystem/cas.git"], &fixture.repo.root);
     env.set("GH_REPO", "codingagentsystem/cas");
     let supervisor_service = delivery_service(&fixture.cas_root, &fixture.supervisor_id);
@@ -2013,7 +1993,6 @@ cat "$CAS_CI_RETRY_TEST_RESPONSE"
         assert_eq!(delivery_state(&fixture), TaskStatus::AwaitingMerge);
         let request = fixture.cas_root.join("merge-ci-retries").join(format!("{}.json", fixture.task_id));
         assert!(request.exists(), "pending CI refusal must survive a daemon restart: {refusal}");
-        // cas-7a05: the machine reason an automatic merge reads to hold quietly.
         assert!(refusal.contains("ci_pending_retry_armed"), "{outcome}: {refusal}");
         let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&request).unwrap()).unwrap();
         assert_eq!(saved["sha"],fixture.receipt.commit_sha);
@@ -2365,8 +2344,6 @@ cat "$CAS_CI_RETRY_TEST_RESPONSE"
             assert!(cas_git_is_ancestor(&fixture.repo.root, &fixture.receipt.commit_sha, "refs/remotes/origin/main"),
                 "{outcome}: the armed tip must be published");
             assert!(notices.is_empty(), "green retries must not wake a model: {notices:?}");
-            // cas-ffa990b8: a split-then-moved delivery closes itself; a close
-            // the content gate refuses reaches the supervisor once, with its reason.
             if matches!(outcome, "green-split-move" | "green-lane-loss") {
                 let held: Vec<_> = cas::store::open_prompt_queue_store(&fixture.cas_root).unwrap().peek_all(100).unwrap()
                     .into_iter().filter(|row| row.prompt.contains("post_merge_close_recovery")).collect();
@@ -2381,8 +2358,6 @@ cat "$CAS_CI_RETRY_TEST_RESPONSE"
                     assert!(held[0].prompt.contains("Dropped path(s): split.txt"), "{held:?}");
                 }
             }
-            // cas-5d8d8: landing is delivered quietly to its owning supervisor,
-            // including a replay after merge committed but before intent cleanup.
             let landed = git_stdout(&fixture.repo.root, &["rev-parse", "main"]);
             let queue = cas::store::open_prompt_queue_store(&fixture.cas_root).unwrap();
             for replay in [false, true] {
@@ -2410,8 +2385,6 @@ cat "$CAS_CI_RETRY_TEST_RESPONSE"
             assert_eq!(notices.len(), 1, "{outcome}: stopped lanes each send one notice");
             assert_eq!(notices[0].factory_session.as_deref(), Some(session.as_str()));
             if let Some(dispatch) = held_dispatch {
-                // cas-c744: a new pending review holds publication, rather
-                // than allowing the old post-merge close-held scenario.
                 // pin: this stop notice identifies review admission, not a red CI result.
                 assert!(notices[0].prompt.contains("PRE-MERGE VERIFICATION"), "{notices:?}");
                 assert_eq!(cas_store::get_latest_verification_dispatch(&fixture.cas_root, &fixture.task_id).unwrap().unwrap().id,

@@ -108,7 +108,6 @@ async fn shared_lane_red_green_close_checks_pushed_tip_cas_2bec() {
             &["commit", "-qm", &format!("test({TASK}): RED regression")],
         );
         let red = git(&f.worker_path, &["rev-parse", "HEAD"]);
-        // cas-93d7: pre-push refuses the first delivery before origin updates.
         let remote = tempfile::tempdir().unwrap();
         git(remote.path(), &["init", "-q", "--bare"]);
         git(
@@ -1436,8 +1435,6 @@ async fn pr_into_develop_reconciles_through_post_merge_verifier_gh2282() {
     let repo = f.dir.path();
     let root = &supervisor.cas_root;
     let agents = open_agent_store(root).unwrap();
-    // cas-01081: the newer observer missed heartbeats but the stale sweep
-    // hasn't run yet. The original supervisor still heartbeats.
     let now = chrono::Utc::now();
     let live = "supervisor-session";
     rusqlite::Connection::open(root.join("cas.db")).unwrap().execute(
@@ -1513,8 +1510,6 @@ async fn manual_epic_merge_with_approval_closes_on_reconcile_gh2282() {
     let mut env = TestEnvGuard::temp_home();
     let (f, supervisor, tasks) = parked_for(&mut env, "epic/gabber-train").await;
     let repo = f.dir.path();
-    // cas-9b06: on trunk but not on its epic, the close gate would refuse it,
-    // so the pass opens no review.
     merge_into(repo, "main", BRANCH, "merge recovered worker into trunk");
     crate::factory_delivery_wake::reconcile_contained(&repo.join(".cas"), "reconcile-fixture").await.unwrap();
     assert!(cas_store::get_latest_verification_dispatch(&repo.join(".cas"), TASK).unwrap().is_none());

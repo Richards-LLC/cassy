@@ -464,9 +464,6 @@ fn init_cas(dir: &TempDir) {
         .success();
 }
 
-// ============================================================================
-// Piped output tests — stdout is not a TTY (assert_cmd captures it)
-// ============================================================================
 
 #[test]
 fn doctor_piped_no_ansi() {
@@ -522,9 +519,6 @@ fn status_no_color_env() {
     validate_piped_report(&output, ReportKind::Plain).expect("successful complete plain report");
 }
 
-// ============================================================================
-// Content assertions for piped output
-// ============================================================================
 
 
 
@@ -550,17 +544,11 @@ fn help_piped_no_ansi() {
     validate_piped_report(&output, ReportKind::Help).expect("successful complete plain report");
 }
 
-// ============================================================================
-// Snapshot tests for CLI output
-// ============================================================================
 
 
 
 
 
-// ============================================================================
-// PtyRunner integration tests — real terminal (TTY) output
-// ============================================================================
 
 fn cas_bin_path() -> String {
     cas::test_paths::cas_binary().to_string_lossy().to_string()
@@ -624,9 +612,6 @@ fn pty_doctor_has_expected_sections() {
     assert!(checks.iter().any(|check| check["group"] == "config"));
 }
 
-// ============================================================================
-// Redaction helpers for snapshot stability
-// ============================================================================
 
 /// Redact dynamic values from CLI output for stable snapshots.
 ///

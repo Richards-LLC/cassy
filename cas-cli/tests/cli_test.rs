@@ -366,8 +366,6 @@ fn qa_candidate_build_from_checkout_without_script_uses_revision_cas_31c95() {
     assert_eq!(plan["revision"].as_str().unwrap().len(), 40);
     assert!(!candidate.exists(), "planning must not build or create evidence");
 
-    // cas-d0e6: the receipt names the short form, and a worker resolves the
-    // binary by task id alone instead of typing the hashed artifacts path.
     let text_plan = cas_cmd(root)
         .current_dir(root)
         .args(["qa", "candidate", "build", "--task", "cas-0227", "--plan"])
@@ -1564,7 +1562,6 @@ fn test_not_initialized_error() {
         .assert()
         .failure();
 
-    // cas-d6ab: styling follows the destination stream, independently of stdout.
     #[cfg(unix)]
     let config_project = TempDir::new().unwrap();
     #[cfg(unix)]
@@ -1574,8 +1571,6 @@ fn test_not_initialized_error() {
         (true, false, false, false),
         (false, true, false, false),
         (true, true, true, false),
-        // cas-62e0: the command's own stderr formatter must follow the pipe,
-        // just like the top-level error formatter covered by the other rows.
         (true, false, false, true),
     ] {
         use std::fs::File;
@@ -1866,7 +1861,6 @@ fn test_config_get_set() {
         .success()
         .stdout(predicate::str::contains("sync.enabled"));
 
-    // Verify the value was set
     cas_cmd(temp.path())
         .current_dir(&temp)
         .args(["config", "get", "sync.enabled"])
@@ -2265,7 +2259,6 @@ fn test_config_export_import() {
         .assert()
         .success();
 
-    // Verify exported config contains our modification
     let stdout = String::from_utf8_lossy(&export_output.get_output().stdout);
     assert!(stdout.contains("6000"));
 }
@@ -2515,9 +2508,6 @@ fn test_doctor_not_initialized() {
         .success();
 }
 
-// ---------------------------------------------------------------------------
-// `cas knowledge` — the distilled project wiki (cas-ee3d)
-// ---------------------------------------------------------------------------
 
 /// Seed one distilled page directly through the store, so the CLI round-trip
 /// can be exercised without an LLM. `cas knowledge build` is the production
@@ -3061,9 +3051,6 @@ fn cas_root_override_of_a_differing_cwd_root_is_announced_on_stderr() {
         "the working-directory store must be untouched.\ncopy config: {copy_config}"
     );
 
-    // cas-008b (GH #1905): an explicit `--store here` has chosen, so the
-    // CAS_ROOT-default notice (which names both store paths) must not print.
-    // The write lands in the working-directory store, read back below.
     let output = cas_cmd(temp.path())
         .current_dir(&copy)
         .env("CAS_ROOT", &live_root)
@@ -3112,10 +3099,6 @@ fn cas_root_override_of_a_differing_cwd_root_is_announced_on_stderr() {
         "a factory agy hook runs from $HOME, so the factory-set CAS_ROOT must not warn"
     );
 
-    // cas-db72 (GH #1918): `factory worker-check --cas-root B` under CAS_ROOT=A
-    // runs a permitted named check in a fixture worktree of B, writes its receipt
-    // under B and none under A, and prints no CAS_ROOT-override notice (which
-    // names both stores' paths).
     let worktree = copy_root.join("worktrees").join("fixture");
     std::fs::create_dir_all(worktree.join("src")).unwrap();
     std::fs::write(
@@ -3645,7 +3628,6 @@ fn qa_ledger_init_check_and_no_overwrite() {
     assert_eq!(init["rows"][0]["id"], "FLOW-J1");
     let path = std::path::Path::new(init["path"].as_str().unwrap());
     let original = std::fs::read(path).unwrap();
-    // cas-6354: catch missing or wrong coverage before publishing the report.
     let original_text = String::from_utf8(original.clone()).unwrap();
     let without_coverage = original_text.lines().filter(|line| !line.starts_with("covers:"))
         .collect::<Vec<_>>().join("\n");
@@ -3674,7 +3656,6 @@ fn qa_ledger_init_check_and_no_overwrite() {
     let primary_head = git(&["rev-parse", "HEAD"]);
     assert!(String::from_utf8_lossy(&original).contains(&format!("build: {primary_head}")));
     cas_cmd(root).current_dir(root).args(["qa", "ledger", "check", path.to_str().unwrap(), "--task", &task.id]).assert().success();
-    // GH #1758: rerunning init resumes a valid ledger, byte for byte.
     let resumed = cas_cmd(root).current_dir(root).args(["qa", "ledger", "init", "--task", &task.id, "--covers", "cas-delivery-a,cas-delivery-b", "--json"]).output().unwrap();
     assert!(resumed.status.success(), "{}", String::from_utf8_lossy(&resumed.stderr));
     let resumed: serde_json::Value = serde_json::from_slice(&resumed.stdout).unwrap();
@@ -3691,8 +3672,6 @@ fn qa_ledger_init_check_and_no_overwrite() {
     assert_eq!(report["ok"], false);
     assert!(report["diagnostics"].as_array().unwrap().iter().any(|d| d["row_id"] == "FLOW-J1" && d["field"] == "verdict"));
 
-    // cas-6e4a: the source is the persisted task branch, independent of the
-    // primary checkout, stale parked receipt, tag ambiguity or caller cwd.
     let worker = root.join("worker checkout");
     let source = "factory/ledger-worker-cas-ledger-source";
     git(&["worktree", "add", "-qb", source, worker.to_str().unwrap()]);

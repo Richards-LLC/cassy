@@ -82,10 +82,6 @@ async fn no_code_dispatch_survives_a_sibling_merge_into_its_epic_cas_defb() {
     let retry = cas_store::get_latest_verification_dispatch(&cas_dir, &task.id).unwrap().unwrap();
     assert_eq!(retry.id, dispatch.id, "close retries must reuse the no-code dispatch");
 
-    // cas-f43d (GH #1513 ask 4): a read-only investigation declared with
-    // no_delivery, without the no-code note, is pinned the same way: the
-    // epic tip moving and the checkout's uncommitted files changing must
-    // not stale its dispatch.
     let mut sweep = Task::new("cas-f43d-sweep".into(), "read-only sweep".into());
     sweep.status = TaskStatus::InProgress;
     sweep.assignee = Some(worker.into());

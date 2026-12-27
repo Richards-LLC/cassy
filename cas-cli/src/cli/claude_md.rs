@@ -104,7 +104,6 @@ pub fn execute(args: &ClaudeMdArgs, cli: &Cli) -> anyhow::Result<()> {
     }
 }
 
-// ─── Discovery ───────────────────────────────────────────────────────────────
 
 /// Find the nearest CLAUDE.md (project root, then .claude/, then global).
 fn discover_nearest(cwd: &Path) -> Vec<PathBuf> {
@@ -188,7 +187,6 @@ fn discover_hierarchy(cwd: &Path) -> Vec<PathBuf> {
     files
 }
 
-// ─── Analysis ────────────────────────────────────────────────────────────────
 
 struct Report {
     path: PathBuf,
@@ -506,7 +504,6 @@ fn analyze(content: &str, path: &Path) -> Report {
     }
 }
 
-// ─── Helpers ─────────────────────────────────────────────────────────────────
 
 /// Rough token estimation: ~1 token per 4 characters for English/code mixed content.
 /// Adjusted up slightly for markdown syntax overhead.
@@ -619,7 +616,6 @@ fn calculate_score(line_count: usize, token_estimate: usize, findings: &[Finding
     score.clamp(0, 100) as u8
 }
 
-// ─── Output ──────────────────────────────────────────────────────────────────
 
 fn output_json(reports: &[Report]) -> anyhow::Result<()> {
     let json_reports: Vec<_> = reports

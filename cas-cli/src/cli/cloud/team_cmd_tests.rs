@@ -736,7 +736,6 @@ fn sync_summary_prints_pull_errors_in_non_verbose_mode() {
 
     assert!(tf.output().contains("Pull incomplete · 1 errors"));
     assert!(!tf.output().contains("nothing newer"));
-    // cas-581f: the exit code agrees with the rendered verdict.
     assert!(require_complete_pull(&summary).is_err());
     assert!(require_complete_pull(&SyncSummary::pull(&Default::default(), true)).is_ok());
     assert!(tf.output().lines().all(|line| line.chars().count() <= 80));
@@ -778,7 +777,6 @@ fn sync_summary_merges_team_counts_conflicts_and_healed_edges() {
         "[OK] Pull complete · 4 entries · 12 conflicts resolved · team 3 entries, 1 task · edges 6 pushed, 10 pulled · team + personal\n"
     );
 
-    // cas-45f4: both pull scopes can report the same durable guard.
     let guard = "Task cas-peer: remote closed skipped; local awaiting_merge";
     let result = crate::cloud::SyncResult {
         errors: vec![guard.to_string()],

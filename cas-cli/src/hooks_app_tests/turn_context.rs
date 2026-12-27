@@ -121,8 +121,6 @@ fn ct2_p1_teams_supervisor_owns_inbox_but_its_subagent_does_not() {
     )
     .unwrap();
     let queue = crate::store::open_prompt_queue_store(dir.path()).unwrap();
-    // cas-ca02: two status messages arrive at one busy supervisor tool
-    // boundary. Both fit an empty block; only one fits this block.
     let bodies = [
         format!("Candidate already prepared: {}", "a".repeat(3_000)),
         format!("Final green tip ready for candidate; Cargo released: {}", "b".repeat(3_000)),

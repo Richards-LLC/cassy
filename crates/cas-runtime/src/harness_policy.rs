@@ -476,9 +476,6 @@ mod alias_receipt_tests {
 mod tests {
     use super::*;
 
-    // ----------------------------------------------------------------------
-    // Role-helper tests (field-first, env-fallback).
-    // ----------------------------------------------------------------------
     //
     // Most cases don't touch the env at all — they drive agent_role on
     // HookInput. The env-fallback tests serialize through a local mutex to
@@ -530,9 +527,6 @@ mod tests {
         assert!(!is_worker(&input_with_role(Some("supervisor"))));
     }
 
-    // ----------------------------------------------------------------------
-    // Existing matrix tests for verification_policy.
-    // ----------------------------------------------------------------------
 
     #[test]
     fn matrix_claude_claude() {
@@ -574,13 +568,7 @@ mod tests {
         assert!(p.epic_required());
     }
 
-    // ----------------------------------------------------------------------
-    // cas-8aaf: MCP alias helpers
-    // ----------------------------------------------------------------------
 
-    // ----------------------------------------------------------------------
-    // EPIC cas-8888 (cas-fd9f): own_harness_from_env / own_tool_prefix
-    // ----------------------------------------------------------------------
 
     #[test]
     fn own_tool_prefix_defaults_to_claude_when_no_role_set() {

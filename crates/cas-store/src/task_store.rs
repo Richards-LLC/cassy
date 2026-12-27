@@ -403,9 +403,6 @@ impl SqliteTaskStore {
                 guard(&*tx).map_err(StoreError::WriteGuardRefused)?;
             }
 
-            // cas-d209: the caller read this row some time ago. Keep whatever
-            // others changed since, and refuse a field both sides changed, or
-            // any difference in a copy that was not read from here.
             let caller = task;
             let read_row = || -> Result<Option<Task>> {
                 Ok(tx.query_row(
@@ -455,8 +452,6 @@ impl SqliteTaskStore {
             let mut persisted_deliverables = task.deliverables.clone();
             let mut stored_anchor = None;
             let mut stored_closed_at = None;
-            // cas-faa9: every retarget keeps the target it left, whichever
-            // writer moved it. A stale in-memory copy cannot drop entries.
             if let Some((stored, closed_at)) = tx
                 .query_row(
                     "SELECT deliverables, closed_at FROM tasks WHERE id = ?1",
@@ -494,12 +489,6 @@ impl SqliteTaskStore {
                 && task.deliverables.factory_branch_anchor.is_some()
                 && task.deliverables.factory_branch_anchor != stored_anchor;
             if reopening_terminal || resuming_merge_conflict {
-                // cas-ed9a: a close-cycle anchor is evidence for that completed
-                // cycle only. Enforce invalidation at the persistence choke point
-                // so every Closed -> non-Closed path (MCP update, reopen, UI,
-                // recovery, and future callers) gets the same protection.
-                // cas-5054 extends that invariant to conflict rework: the parked
-                // anchor must not satisfy or false-reject the eventual re-close.
                 if !fresh_synced_park {
                     persisted_deliverables.retain_factory_branch_anchor_as_history();
                 }
@@ -516,24 +505,17 @@ impl SqliteTaskStore {
                 persisted_deliverables.parked_branch = None;
                 persisted_deliverables.merge_conflicted = false;
             }
-            // cas-46ea: a hold on a merged delivery (awaiting_merge ->
-            // blocked) keeps its merge fact for the verdict close; leaving
-            // the cycle from the park or from that hold clears it.
             let leaving_park = matches!(prev_status.as_deref(), Some("awaiting_merge" | "blocked"))
                 && !matches!(
                     task.status,
                     TaskStatus::Closed | TaskStatus::Blocked | TaskStatus::AwaitingMerge
                 );
             if (reopening_terminal && !fresh_synced_park) || leaving_park {
-                // cas-eda0: both describe one park/merge cycle; a new cycle
-                // must re-park and re-merge before Cassy may close for it.
                 persisted_deliverables.parked_close_reason = None;
                 persisted_deliverables.green_merge_commit = None;
                 persisted_deliverables.merge_ci_admission = None;
             }
 
-            // cas-50b2: a local reopen ends the delivery cycle. A synced row
-            // already carries the advanced cycle from the machine that reopened.
             if reopening_terminal && !from_sync {
                 persisted_deliverables.delivery_cycle = crate::delivery_cycle::end_delivery_cycle_with_conn(
                     &tx, &task.id, persisted_deliverables.delivery_cycle, now,
@@ -552,11 +534,6 @@ impl SqliteTaskStore {
             ).optional()?;
             let prior_notes = prior.as_ref().map(|(notes, ..)| notes.as_str());
             let mut safe_notes = crate::task_note_markers::neutralize_new_markers(&task.notes, prior_notes);
-            // cas-3045: a start/spawn writer can hold a Task while another
-            // writer successfully appends notes. Preserve that timeline inside
-            // this write transaction. Callers sometimes refresh updated_at, so
-            // any differing clock requires reconciliation, not just an older one.
-            // Fresh edits and guarded/sync writes retain replacement semantics.
             if !from_sync && expected.is_none()
                 && let Some((notes, clock, ..)) = prior.as_ref()
                 && Self::parse_datetime(clock) != Some(task.updated_at)
@@ -625,8 +602,6 @@ impl SqliteTaskStore {
             if rows == 0 {
                 return Err(StoreError::TaskNotFound(task.id.clone()));
             }
-            // cas-50b2: every anchor write, local or synced, mints or appends
-            // its delivery cycle in this transaction.
             let project = task.origin_project.as_deref()
                 .or(prior.as_ref().and_then(|(_, _, project)| project.as_deref()))
                 .or(self.origin_project.as_deref())
@@ -933,7 +908,6 @@ impl SqliteTaskStore {
         };
         let safe_notes = crate::task_note_markers::neutralize_new_markers(&task.notes, prior_notes.as_deref());
         let safe_notes = crate::task_note_markers::compact_gate_notes(&safe_notes);
-        // cas-50b2: reopening a terminal task ends its delivery cycle.
         let mut deliverables = task.deliverables.clone();
         if matches!(expected_status, TaskStatus::Closed | TaskStatus::Cancelled) && !task.is_terminal() {
             deliverables.delivery_cycle = crate::delivery_cycle::end_delivery_cycle_with_conn(
@@ -1264,8 +1238,6 @@ impl SqliteTaskStore {
                 task.review_dispatch_id,
             ],
         )?;
-        // cas-50b2: a create that carries an anchor (local or a synced
-        // insert) mints its cycle, numbered by the row's replicated counter.
         Self::mint_cycle_with_conn(
             conn, task, &task.deliverables, task.origin_project.as_deref().unwrap_or_default(), false, task.created_at,
         )?;
@@ -1571,12 +1543,7 @@ impl TaskStore for SqliteTaskStore {
                         .insert(state);
                 }
             }
-            // cas-50b2: anchor writes mint cycles inside task transactions;
-            // the backfill is read-only once every open anchored task has one.
             crate::delivery_cycle::backfill_with_conn(&conn, self.origin_project.as_deref())?;
-            // cas-0e57: the revision backfill is a write and takes the write
-            // lock even when it inserts nothing. Run it only when a task lacks
-            // its row.
             let missing_revision: bool = conn.query_row(
                 "SELECT EXISTS(SELECT 1 FROM tasks t WHERE NOT EXISTS (
                      SELECT 1 FROM task_mutation_revisions r WHERE r.entity_id = t.id))",

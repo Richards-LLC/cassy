@@ -872,7 +872,6 @@ mod tests {
         assert!(git_commit_is_ancestor(&repo, &side, "main"));
     }
 
-    // --- URL parsing -------------------------------------------------------
 
     #[test]
     fn parse_https_with_dot_git() {
@@ -949,7 +948,6 @@ mod tests {
         );
     }
 
-    // --- RepoRef::from_owner_slash_repo ------------------------------------
 
     #[test]
     fn from_flag_simple() {

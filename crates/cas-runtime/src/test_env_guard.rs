@@ -62,9 +62,6 @@ pub fn is_scrubbed_ambient_env_key(key: &str) -> bool {
     ) {
         return false;
     }
-    // cas-c7c7: real-cloud run controls for the distributed tests. Only test
-    // code reads them, and scrubbing them made guarded tests fall back to the
-    // in-process fake silently.
     if key.starts_with("CAS_TEST_CLOUD_") {
         return false;
     }
@@ -375,9 +372,6 @@ impl std::ops::DerefMut for CurrentDirGuard<'_> {
 impl Drop for CurrentDirGuard<'_> {
     fn drop(&mut self) {
         let saved = std::mem::take(&mut self.saved);
-        // cas-3fc8: a failing test may already have deleted the saved
-        // directory. A panic here, during that test's unwind, would abort the
-        // whole test binary; TestEnvGuard::drop still restores the original.
         if saved.is_dir() {
             self.env.set_current_dir(saved);
         } else {
@@ -543,8 +537,6 @@ mod ambient_scrub_tests {
 
     #[test]
     fn real_cloud_run_controls_survive_because_only_tests_read_them() {
-        // cas-c7c7: a guarded distributed test must still see that this run
-        // targets the real cloud, or it silently falls back to the fake.
         for key in [
             "CAS_TEST_CLOUD_TOKEN_FILE",
             "CAS_TEST_CLOUD_ENDPOINT",
@@ -564,9 +556,6 @@ mod ambient_scrub_tests {
 
     #[test]
     fn the_init_watchdog_budget_survives_because_it_is_only_a_clock() {
-        // cas-c0411: scrubbing this put a test's child `cas init` back on the
-        // 300s default that a saturated release gate had just raised, and the
-        // gate failed on wall clock rather than on anything about the tree.
         assert!(!is_scrubbed_ambient_env_key(AMBIENT_INIT_TIMEOUT_SECS));
     }
 

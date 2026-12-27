@@ -1193,7 +1193,6 @@ mod cas_bf890_notice_digest_tests {
             )
             .unwrap()
             .id();
-        // cas-2961: a ready that names no tip may be a new delivery; it keeps its wake.
         let tipless = store
             .enqueue_worker_action_with_outcome(
                 "w", "lead-sup", &ready.replace(&format!("tip: {}\n", "a".repeat(9)), ""), "w", SESSION, None, None, false, &worker,
@@ -1303,8 +1302,6 @@ mod cas_bf890_notice_digest_tests {
             }
         }
 
-        // cas-8681: request_changes ends the delivery cycle, so a re-park at the same
-        // tip is its own merge-ready transition and wakes; a repeat of that park is not.
         store.conn.lock().unwrap().execute("DELETE FROM verification_dispatches WHERE id='auto-review'", []).unwrap();
         crate::request_changes_for_parked_delivery(temp.path(), &task.id, "lead-sup", "rework").unwrap();
         store.conn.lock().unwrap().execute(
@@ -1417,7 +1414,6 @@ mod cas_bf890_notice_digest_tests {
         assert!(picked.contains(&lifecycle) && picked.contains(&blocker) && !picked.contains(&ended));
         let rendered = drain(&store, HookDrain::Unseen);
         assert_eq!(rendered, vec![lifecycle, blocker]);
-        // cas-7aca: the ended notice is state, so the digest takes nothing.
         assert!(drain(&store, HookDrain::NoticeDigest).is_empty());
     }
 

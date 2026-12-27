@@ -16,10 +16,8 @@ fn setup_cas() -> CasDir {
     CasDir { _tmp: tmp, root }
 }
 
-// -------------------------------------------------------------------------
 // AC#5: inject direction preserved — handle_pre_compact still returns
 //       a non-empty systemMessage even after flush is wired in
-// -------------------------------------------------------------------------
 #[test]
 fn test_handle_pre_compact_inject_direction_preserved() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -59,7 +57,6 @@ fn test_handle_pre_compact_inject_direction_preserved() {
         .find(|row| row["event"] == "pre_compact_fired").unwrap();
     assert_eq!(record["session_id"], "inject-test-session");
     assert_eq!(record["agent"], "native-supervisor");
-    // cas-36ded6aa: the supervisor's handoff is saved before Claude compacts.
     let entries = crate::store::open_store(&cas.root).unwrap().list().unwrap();
     let lineage = cas_core::memory::handoff::HandoffLineage::for_agent(&supervisor);
     let handoff = cas_core::memory::handoff::current_handoff(&entries, "supervisor", Some(&lineage)).unwrap();

@@ -382,9 +382,6 @@ pub fn execute(args: &UpdateArgs, cli: &Cli, cas_root: Option<&Path>) -> anyhow:
         return Ok(());
     }
 
-    // cas-49c0: a factory worker refreshes only its own worktree. Its
-    // `--sync` used to rewrite the supervisor's main checkout, and the
-    // host-wide modes walk every registered project.
     let worker_scope = {
         let clone_path = std::env::var_os("CAS_CLONE_PATH").map(PathBuf::from);
         worker_update_plan(crate::harness_policy::is_worker_from_env(), clone_path.as_deref(), UpdateMode::of(args))
@@ -457,8 +454,6 @@ pub fn execute(args: &UpdateArgs, cli: &Cli, cas_root: Option<&Path>) -> anyhow:
         steps.run("Applying schema updates", || {
             run_schema_migrations(args, cli, cas_root)
         })?;
-        // GH #1170: `--schema-only` that found no initialized store migrated
-        // nothing. Exiting 0 told scripts the store was current.
         if args.schema_only
             && !args.dry_run
             && !cas_root.is_some_and(crate::store::detect::cas_store_present)
@@ -631,9 +626,6 @@ fn run_full_update(
     }
     let hub_restart = hub_restart.unwrap_or_default();
 
-    // cas-91ba: after a swap the installed binary has already run the
-    // post-install phases. Re-running them here would replay the pre-update
-    // image's behaviour and overwrite an accurate receipt with a stale one.
     if let Some(refresh) = outcome.post_install_refresh {
         if cli.json {
             println!(
@@ -655,8 +647,6 @@ fn run_full_update(
     let refreshed = refresh_after_hub_restart(hub_restart, |error| {
         run_refresh_phase(&mut steps, cli, false, || refresh(error, &hub_proof))
     });
-    // cas-be05: one document. The binary's receipt carries the refresh it
-    // led to, as the post-swap path above already does (cas-91ba).
     if cli.json {
         let refresh = match &refreshed {
             Ok((report, _)) => report.json_receipt.as_ref(),
@@ -1331,8 +1321,6 @@ fn render_project_phase_details(
                 ));
             } else {
                 selected.push_str(output);
-                // cas-91a3: a failed phase's own words (the cause, who holds
-                // the store, what to do) are not always in what it printed.
                 if phase.failed() && !output.contains(phase.detail()) {
                     if !output.ends_with('\n') {
                         selected.push('\n');
@@ -1730,7 +1718,6 @@ fn run_refresh_phase(
             let mut fmt = Formatter::stdout(&mut out, ActiveTheme::default());
             print_sweep(&mut fmt, report, cli.verbose)?;
         } else if print_json && let Some(receipt) = &report.json_receipt {
-            // cas-be05: the one document `--json` prints, failed or not.
             println!("{receipt}");
         }
     }
@@ -1795,7 +1782,6 @@ fn project_refresh_receipt_json(
         })
         .zip(receipts)
         .map(|(mut project, receipt)| {
-            // cas-be05: under --json, what each phase printed, by phase.
             if receipt.documents.iter().any(|(_, documents)| !documents.is_empty()) {
                 project["phase_documents"] = receipt
                     .documents
@@ -1808,9 +1794,6 @@ fn project_refresh_receipt_json(
         })
         .collect::<Vec<_>>();
     let mut receipt = serde_json::json!({
-        // cas-91ba: name the binary that actually performed this refresh. A
-        // receipt from the pre-update image is what made an operator's first
-        // `cas update` look converged when it was not.
         "refresh_binary_version": env!("CARGO_PKG_VERSION"),
         "refresh_status": if hub_restart.is_some_and(|hub| hub.action == "failed")
             || receipts.iter().any(|receipt| receipt.failed())
@@ -1909,10 +1892,6 @@ fn render_project_refresh_summary(
                 &receipt.cloud,
             ]
             .into_iter()
-            // cas-8030: a skipped phase ("not cloud-linked") is already
-            // explained by the table's note, so it earns no details block.
-            // A dry run's planned phases do (cas-937a): their block is the
-            // only place the compact view says "DRY RUN" and what would run.
             .any(|phase| {
                 matches!(
                     phase,
@@ -2034,7 +2013,6 @@ fn run_schema_migrations(
 
     let project_root = cas_root.parent().unwrap_or(&cas_root);
 
-    // Verify the database is initialized before attempting migrations
     let db_path = cas_root.join("cas.db");
     if db_path.exists() {
         let conn = rusqlite::Connection::open(&db_path)?;
@@ -2045,11 +2023,6 @@ fn run_schema_migrations(
                 |row| row.get(0),
             )
             .unwrap_or(0);
-        // cas-3af4: a legacy store (rules/entries from before the task store
-        // and the migration ledger) is still ours. Install the missing base
-        // tables so the migration chain can bring it current, instead of
-        // calling it uninitialized, reporting the phase ok, and leaving the
-        // skills phase to fail on a column a migration adds.
         let legacy: i64 = conn
             .query_row(
                 "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('entries', 'rules')",
@@ -2160,7 +2133,6 @@ fn run_schema_migrations(
     // Run migrations
     let result = run_migrations(&cas_root, false)?;
 
-    // Check if migrations succeeded
     if !result.errors.is_empty() {
         // Migrations failed - rollback
         if !cli.json {

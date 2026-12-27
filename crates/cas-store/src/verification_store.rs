@@ -111,9 +111,6 @@ fn validate_verification_authority_with_conn(
             let issuer_id = verification.issuer_agent_id.as_deref().ok_or_else(fail)?;
             let dispatch_id = verification.dispatch_id.as_deref().ok_or_else(fail)?;
             let capability_id = verification.capability_id.as_deref().ok_or_else(fail)?;
-            // cas-8999: the dispatch's live owner vouches for the claim. That is
-            // the issuer, or a supervisor that adopted the claim unchanged
-            // across a restart; the verdict still names the original issuer.
             let valid: i64 = conn.query_row(
                 "SELECT EXISTS(
                     SELECT 1 FROM verification_capabilities c
@@ -1904,10 +1901,6 @@ pub fn adopt_orphaned_verification_dispatches(
         if !may_adopt {
             continue;
         }
-        // cas-f9d7: a daemon-owned verifier runs in the factory daemon and
-        // survives a supervisor restart. Revoking its claim refused its verdict.
-        // cas-8999: its parent is the claim's issuer, which an earlier restart
-        // may already have replaced as owner.
         let daemon_verifier_running: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM agents WHERE id = ?1 AND machine_id = ?3
              AND parent_id = (SELECT issuer_agent_id FROM verification_capabilities WHERE id = ?2 AND verifier_agent_id = ?1)
@@ -2197,8 +2190,6 @@ pub fn recover_expired_dead_verifier_dispatch(
             owner.pid_starttime.map(|v| v as i64), owner.factory_session, owner.metadata.get("pid_starttime")],
         |row| row.get(0),
     )?;
-    // cas-f9d7: a restart moves only the owner of a running verifier's claim,
-    // so its child's parent may be the owner that bound this dispatch.
     let child_matches: bool = match dead_child {
         Some(dead_child) => tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM agents WHERE id=?1 AND name='task-verifier'
@@ -2223,8 +2214,6 @@ pub fn recover_expired_dead_verifier_dispatch(
         "SELECT EXISTS(SELECT 1 FROM tasks WHERE id=?1 AND status IN ('in_progress','awaiting_merge','blocked'))",
         [&dispatch.task_id], |row| row.get(0),
     )?;
-    // GH #2405: the child's own unanswered question is not a verdict. It
-    // exited after asking, so its expired claim is as dead as an errored one.
     let unanswered_question: bool = match dead_child {
         Some(dead_child) => tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM (SELECT status,status_detail,agent_id,provenance FROM verifications
@@ -2846,11 +2835,6 @@ fn correct_parked_delivery_proof_scope_inner(
         ));
     }
 
-    // GH #2045: clearing methodology changes no reviewed code. Retain only
-    // the resolved approval for this unchanged delivery/scope; close still
-    // checks the live source and exact candidate landing independently.
-    // cas-ed55: risk on a merged delivery is likewise close-gate evidence,
-    // not reviewed code or review tier.
     let execution_note_only = allow_merged_delivery && !require_merged_delivery
         && original.execution_note.is_some() && corrected_task.execution_note.is_none()
         && original.risk == corrected_task.risk;
@@ -3321,7 +3305,6 @@ fn request_changes_for_parked_delivery_impl(
     deliverables.decline_factory_branch_anchor();
     deliverables.parked_branch = None;
     deliverables.merge_conflicted = false;
-    // cas-46ea: the declined delivery's merge no longer authorizes a close.
     deliverables.green_merge_commit = None;
     deliverables.merge_ci_admission = None;
     deliverables.review_envelope = None;
@@ -3428,8 +3411,6 @@ fn request_changes_for_parked_delivery_impl(
     }
     let prior_notes: String = tx.query_row("SELECT notes FROM tasks WHERE id = ?1", params![task_id], |row| row.get(0))?;
     let safe_notes = crate::task_note_markers::neutralize_new_markers(&notes, Some(&prior_notes));
-    // cas-50b2: request-changes ends the delivery cycle; the corrective
-    // delivery's first anchor write mints the next one.
     deliverables.delivery_cycle = crate::delivery_cycle::end_delivery_cycle_with_conn(
         &tx, task_id, deliverables.delivery_cycle, now,
     )?;
@@ -4747,9 +4728,6 @@ mod tests {
         assert_eq!(receipt.repair_cycle, returned.deliverables.delivery_cycle);
         assert_eq!(get_verification_dispatch(dir.path(), &dispatch.id).unwrap().state, VerificationDispatchState::Invalidated);
         assert!(grant("owner", &dispatch.id, &"a".repeat(40)).is_none());
-        // cas-6ef5: already-reopened task accepts idempotent request_changes without
-        // mutating delivery_cycle or premerge_repair, and revoking a newer named
-        // artifact does not resurrect an older superseded copy.
         premerge_repair::assert_cas_6ef5_reopened_and_named_artifacts(dir.path(), &task.id, &receipt);
         // A new corrected dispatch still has the same consumed budget.
         returned = tasks.get(&task.id).unwrap();
@@ -5176,7 +5154,6 @@ mod tests {
             .unwrap();
         assert!(latest.is_none());
 
-        // Add a task-type verification
         let mut v1 = Verification::approved(
             "ver-task-1".to_string(),
             "cas-1234".to_string(),
@@ -5185,7 +5162,6 @@ mod tests {
         v1.verification_type = VerificationType::Task;
         store.add(&v1).unwrap();
 
-        // Add an epic-type verification
         let mut v2 = Verification::rejected(
             "ver-epic-1".to_string(),
             "cas-1234".to_string(),

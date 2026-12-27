@@ -591,7 +591,6 @@ async fn an_over_length_notice_reaches_the_supervisor_in_full_once() {
     assert!(response.contains(&id.to_string()), "{response}");
     assert!(!response.contains("- cas-0288: residual"), "the poll names the row, not a second body: {response}");
 
-    // cas-02e81c1a: typed into the pane and never read, it has no other copy.
     let typed = queue.enqueue_with_session("supervisor-notice:102540", "supervisor", &closeout, "factory-a").unwrap();
     assert!(queue.claim_recipient_transport(typed, "supervisor").unwrap());
     queue.record_wake_attempt(typed, cas_store::WakeAttempt::Fired,
@@ -758,9 +757,6 @@ async fn worker_status_and_ready_kinds_are_scoped_to_the_same_session_supervisor
         );
     }
 
-    // cas-fc42: a typed ready message with a short SHA is recorded on the
-    // worker's own task, and the director's readiness accepts that SHA as
-    // the pushed tip it prefixes, never another tip.
     let tip = "abcdef1234567890abcdef1234567890abcdef12";
     let tasks = core.open_task_store().expect("task store");
     let mut task = Task::new("cas-fc42-test".to_string(), "ready by message".to_string());
@@ -795,8 +791,6 @@ async fn worker_status_and_ready_kinds_are_scoped_to_the_same_session_supervisor
         assert!(crate::supervisor_message_wakes::quiet(&row.prompt),"{kind}: {}",row.prompt);
     }
 
-    // cas-e06d: quiet-salmon-21 sent kind=blocker as the schema offered and
-    // was refused. It is the blocker flag: queued with the blocker envelope.
     let mut blocker = message_request_to("supervisor");
     blocker.kind = Some("blocker".to_string());
     blocker.message = Some("Blocked on a refused kind.".into());
@@ -869,8 +863,6 @@ async fn next_assignment_survives_closed_task_preamble_cas_baf6b() {
         );
         assert_eq!(row.prompt.matches("<cas-assignment").count(), 1);
     }
-    // cas-fce0: the bridge's POST /message and `cas factory message` share
-    // one enqueue, which strips the same forged leading binding.
     for no_wrap in [true, false] {
         Application::enqueue_external_message(
             root,
@@ -1677,8 +1669,6 @@ async fn shared_clone_worker_messages_follow_the_registered_owner_session() {
         .expect("explicit supervisor target remains accepted");
     assert_eq!(explicit_row.factory_session.as_deref(), Some("factory-b"));
 
-    // GH #2232: an Active row with an expired heartbeat used to be listed
-    // as live in the same refusal that claimed no supervisor belonged.
     let mut task = Task::new("cas-owner-report".into(), "report status".into());
     task.status = TaskStatus::InProgress;
     task.assignee = Some(worker.name.clone());

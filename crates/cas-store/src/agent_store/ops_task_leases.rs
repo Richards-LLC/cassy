@@ -92,7 +92,6 @@ impl SqliteAgentStore {
         let snapshot = tx.as_deref().unwrap_or(&conn);
         let now = Utc::now();
 
-        // Check if task is already claimed with an active, non-expired lease
         let existing: Option<(String, String, String, i64)> = snapshot
             .query_row(
                 "SELECT agent_id, status, expires_at, epoch FROM task_leases WHERE task_id = ?",
@@ -203,7 +202,6 @@ impl SqliteAgentStore {
         let conn = self.lock_conn()?;
         let tx = ImmediateTx::new(&conn)?;
 
-        // Verify the agent owns this lease and get epoch
         let lease_info: Option<(String, i64)> = tx
             .query_row(
                 "SELECT agent_id, epoch FROM task_leases WHERE task_id = ? AND status = 'active'",

@@ -57,16 +57,11 @@ pub(super) fn explicit_class(kind: &str) -> Option<DeliveryClass> {
         | "delivery_stalled_notice" | "batch_close_hold" | "repeat-review-train-detached"
         | "auto_clear_done" | "supervisor_boot_prompt"
         | "release_train_cut" | "worker_boot_prompt"
-        // cas-f5dc: task start is the acceptance itself, and an approved merge held on
-        // pending CI with its retry armed lands on green; neither has a supervisor action.
         | "task_started" | "premerge_retry_armed"
         | "peer_message:status" | "peer_message:receipt" | "peer_message:quiet" | "agent_msg:status"
         | "supervisor-wake-cap" | "delivery-watchdog-unchanged"
         | "progress" | "state" | "notice_digest" | "supervisor_digest" | "worker_peer_copy" => State,
         _ if is_state_kind(kind) => State,
-        // cas-5a84: one rule for every CAS supervisor notice: it wakes. A
-        // per-kind list here stored merge_outcome as state, so an idle
-        // supervisor learned of a landed merge 64 min late.
         _ if kind.starts_with("notice:") || kind.starts_with("merge_ready:") || kind.starts_with("cut_ready:")
             || kind.starts_with("stall_alert:") || kind.starts_with("reminder_fired:event:") => Wake,
         _ => return None,
@@ -206,8 +201,6 @@ pub(super) fn event(conn: &Connection, source: &str, prompt: &str, daemon: bool)
     } else if daemon && prompt.starts_with("<cas-peer-message ") {
         let tag = prompt.lines().next().unwrap_or_default();
         let kind = attribute(tag, "kind");
-        // cas-7aca: a reply id makes an answer of an ask, never of a
-        // receipt or status (worker-peer copies keep the original's id).
         if !matches!(kind, Some("status" | "receipt" | "quiet"))
             && attribute(tag, "in_reply_to").is_some_and(|id| !id.is_empty())
         {
@@ -258,8 +251,6 @@ pub(super) fn event(conn: &Connection, source: &str, prompt: &str, daemon: bool)
             .map(|(task, tip)| (task.into(), tip.into()));
         notice.into()
     } else if daemon && let Some(id) = crate::parse_reminder_delivery_id(prompt) {
-        // cas-3866: a fired reminder is the wake its owner armed, so a green
-        // ci_completed wakes as surely as a red one.
         let event: Option<Option<String>> = if table_exists(conn, "reminders")? {
             conn.query_row("SELECT trigger_event FROM reminders WHERE id=?1 AND trigger_type='event'", [id],
                 |row| row.get(0)).optional()?
@@ -296,8 +287,6 @@ pub(super) fn event(conn: &Connection, source: &str, prompt: &str, daemon: bool)
     } else if daemon && cas_types::parse_ci_red_run_envelope(prompt).is_some() {
         "director_ci_failed".into()
     } else if prompt.contains("<cas-worker-action kind=\"status\"") {
-        // GH #2949: a status whose `need:` asks the supervisor to act wakes
-        // it; routine progress stays state.
         if status_needs_supervisor(prompt) { "worker_status:need" } else { "agent_msg:status" }.into()
     } else if daemon && prompt.contains("<cas-director-ready>") {
         "director_ready_to_merge".into()
@@ -388,8 +377,6 @@ mod tests {
             ("context_reset_notice", "reset".into(), None, DeliveryClass::Delete),
             ("director", "restart".into(), Some(("factory_binary_skew", serde_json::json!({}))), DeliveryClass::State),
             ("director", "capacity".into(), Some(("capacity_wait", serde_json::json!({"decision_required":true}))), DeliveryClass::Wake),
-            // cas-5a84: every notice kind wakes; merge_outcome is the refused merge
-            // an idle supervisor heard of 47 min late.
             ("director", "capacity".into(), Some(("capacity_wait", serde_json::json!({}))), DeliveryClass::Wake),
             ("director", "batch hold".into(), Some(("batch_close_hold", serde_json::json!({}))), DeliveryClass::Wake),
             ("director", "batch receipt".into(), Some(("batch_receipt_offer", serde_json::json!({}))), DeliveryClass::Wake),
@@ -397,7 +384,6 @@ mod tests {
             ("director", "merge held".into(), Some(("merge_outcome", serde_json::json!({"task_status":"awaiting_merge","no_action":true}))), DeliveryClass::State),
             ("delivery-watchdog-unchanged", "message 7 is still unread; no second nudge is typed".into(), None, DeliveryClass::State),
             ("director", "sync".into(), Some(("train_main_sync", serde_json::json!({"rebase_required":true}))), DeliveryClass::Wake),
-            // cas-f5dc: the task start is the acceptance, so its relay is state.
             ("director", format!("<task-lifecycle transition=\"task_started\" task_id=\"cas-x\" old=\"open\" new=\"in_progress\" actor=\"w\" occurrence=\"{at}\">started</task-lifecycle>"), None, DeliveryClass::State),
         ];
         for (kind, class) in [
@@ -416,7 +402,6 @@ mod tests {
         let peer = |kind| format!(
             "<cas-peer-message v=\"1\" id=\"pm-{kind}\" from=\"remote\" from_agent=\"remote-sup\" machine=\"box\" session=\"remote-session\" repo=\"github.com/acme/widgets\" kind=\"{kind}\"/>\nPlease coordinate."
         );
-        // cas-7aca: a worker-peer receipt copy keeps the original's reply id.
         for (kind, class) in [("receipt", DeliveryClass::State), ("ask", DeliveryClass::Wake)] {
             cases.push(("peer:remote@box", peer(kind).replacen(" kind=", " in_reply_to=\"pm-ask\" kind=", 1), None, class));
         }
@@ -539,7 +524,6 @@ mod tests {
         assert_eq!(queue.count_unseen_for_recipient("supervisor", Some("session")).unwrap(), wakes.len());
         let rows = queue.surface_for_recipient_within_budget("supervisor", Some("session"), HookDrain::Unseen, 100, 100_000).unwrap().rows;
         assert_eq!(rows.iter().map(|row| row.id).collect::<Vec<_>>(), wakes);
-        // cas-c2d5c: of the state rows only a worker's status note digests; daemon records stay out.
         let digest = queue.surface_for_recipient_within_budget("supervisor", Some("session"), HookDrain::NoticeDigest, 100, 100_000).unwrap().rows;
         assert_eq!(digest.iter().map(|row| row.id).collect::<Vec<_>>(), worker_state);
         assert_eq!(queue.poll_named_for_recipient("supervisor", Some("session"), &state).unwrap().len(), state.len());

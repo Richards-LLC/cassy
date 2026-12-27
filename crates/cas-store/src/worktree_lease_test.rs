@@ -147,9 +147,6 @@ mod tests {
         workspace
     }
 
-    // ============================================
-    // TEST: WorktreeLease type basics
-    // ============================================
 
     #[test]
     fn test_worktree_lease_new() {
@@ -200,15 +197,11 @@ mod tests {
         assert!(!lease.is_valid());
     }
 
-    // ============================================
-    // TEST: Worktree lease storage - claim
-    // ============================================
 
     #[test]
     fn test_try_claim_worktree_success() {
         let (_temp, agent_store, worktree_store) = create_test_stores();
 
-        // Register agent
         let agent = Agent::new("agent-1".to_string(), "Test Agent".to_string());
         agent_store.register(&agent).unwrap();
 
@@ -287,9 +280,6 @@ mod tests {
         assert!(lease2.expires_at > lease1.expires_at);
     }
 
-    // ============================================
-    // TEST: Worktree lease storage - release
-    // ============================================
 
     #[test]
     fn test_release_worktree_lease() {
@@ -310,7 +300,6 @@ mod tests {
             .release_worktree_lease(&worktree.id, "agent-1")
             .unwrap();
 
-        // Verify no active lease
         let lease = agent_store.get_worktree_lease(&worktree.id).unwrap();
         assert!(lease.is_none());
 
@@ -345,9 +334,6 @@ mod tests {
         assert!(result.is_err());
     }
 
-    // ============================================
-    // TEST: Worktree lease storage - renewal
-    // ============================================
 
     #[test]
     fn test_renew_worktree_lease() {
@@ -380,9 +366,6 @@ mod tests {
         assert_eq!(after.renewal_count, 1);
     }
 
-    // ============================================
-    // TEST: Worktree lease storage - expiry
-    // ============================================
 
     #[test]
     fn test_expired_worktree_lease_allows_new_claim() {
@@ -426,14 +409,10 @@ mod tests {
         let count = agent_store.reclaim_expired_worktree_leases().unwrap();
         assert_eq!(count, 1);
 
-        // Verify no active lease
         let lease = agent_store.get_worktree_lease(&worktree.id).unwrap();
         assert!(lease.is_none());
     }
 
-    // ============================================
-    // TEST: List operations
-    // ============================================
 
     #[test]
     fn test_list_agent_worktree_leases() {
@@ -479,9 +458,6 @@ mod tests {
         assert_eq!(leases.len(), 2);
     }
 
-    // ============================================
-    // TEST: Agent death releases worktree leases
-    // ============================================
 
     #[test]
     fn test_mark_dead_releases_worktree_leases() {
@@ -499,7 +475,6 @@ mod tests {
         // Mark agent as stale
         agent_store.mark_stale("agent-dead").unwrap();
 
-        // Verify no active worktree lease
         let lease = agent_store.get_worktree_lease(&worktree.id).unwrap();
         assert!(lease.is_none());
 
@@ -513,9 +488,6 @@ mod tests {
         assert!(result.is_success());
     }
 
-    // ============================================
-    // TEST: Graceful shutdown releases worktree leases
-    // ============================================
 
     #[test]
     fn test_graceful_shutdown_releases_worktree_leases() {
@@ -533,14 +505,10 @@ mod tests {
         // Graceful shutdown
         agent_store.graceful_shutdown("agent-shutdown").unwrap();
 
-        // Verify no active worktree lease
         let lease = agent_store.get_worktree_lease(&worktree.id).unwrap();
         assert!(lease.is_none());
     }
 
-    // ============================================
-    // TEST: Get worktree lease for epic
-    // ============================================
 
     #[test]
     fn test_get_worktree_lease_for_epic() {
@@ -569,9 +537,6 @@ mod tests {
         assert!(lease.is_none());
     }
 
-    // ============================================
-    // TEST: Check if agent can work on epic
-    // ============================================
 
     #[test]
     fn test_can_agent_work_on_epic() {

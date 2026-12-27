@@ -161,11 +161,6 @@ async fn task_focused_context_surfaces_preferences_and_task_content_matches() {
         .await;
     }
 
-    // cas-d518: CasCore's write path and task-focused context must use the
-    // same rich search schema. The former once cached cas-core's legacy
-    // six-field index while HybridContextScorer expected cas-cli's 15-field
-    // schema at the same path. Opening context then destructively rebuilt a
-    // live index and could fail with ENOTEMPTY under suite concurrency.
     let index = tantivy::Index::open_in_dir(cas::hybrid_search::tantivy_index_dir(
         &temp.path().join(".cas"),
     ))
@@ -626,7 +621,6 @@ async fn proxy_management_resolves_displayed_safe_and_unsafe_identifiers() {
         cmcp_core::config::Config::load_from(&temp.path().join(".cas/proxy.toml")).unwrap();
     assert!(config.servers.is_empty());
 
-    // cas-1a9d: a flag or URL scheme as the stdio command is refused, nothing written.
     for (command, args) in [("--help", "[]"), ("https", "[\"--help\"]")] {
         let junk: SystemRequest = serde_json::from_value(serde_json::json!({
             "action": "proxy_add",

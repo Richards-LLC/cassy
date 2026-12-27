@@ -138,9 +138,6 @@ fn build_factory_daemon_args(
         "--workers".into(),
         workers.to_string().into(),
     ];
-    // cas-ef1d: omit --supervisor-cli when unspecified so `cas factory daemon`
-    // inherits user/project [llm.supervisor] and [factory.supervisor] config
-    // instead of treating a synthetic default as an explicit Claude override.
     if let Some(supervisor_cli) = start
         .supervisor_cli
         .as_deref()

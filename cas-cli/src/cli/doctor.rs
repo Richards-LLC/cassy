@@ -319,9 +319,6 @@ fn confirm_doctor_consent(cli: &Cli, yes: bool, summary: &str) -> bool {
 pub fn execute(args: &DoctorArgs, cli: &Cli, cas_root: Option<&Path>) -> anyhow::Result<()> {
     let started = Instant::now();
     let mut checks = Vec::new();
-    // GH #700: doctor took 76s across 30 checks with no way to tell which one
-    // spent it. Every block below closes with a `mark`, so `--verbose` and
-    // `--json` can name the cost instead of leaving the operator to guess.
     let mut recorder = PhaseRecorder::new();
     let mut resolved_cas_root = cas_root.map(Path::to_path_buf);
 
@@ -439,7 +436,6 @@ pub fn execute(args: &DoctorArgs, cli: &Cli, cas_root: Option<&Path>) -> anyhow:
     { checks.extend(extended_autofixes(path)); }
 
     recorder.mark("startup", &checks);
-    // Check 1: .cas directory exists
     let cas_root = match resolved_cas_root {
         Some(path) => {
             checks.push(Check {
@@ -498,7 +494,6 @@ pub fn execute(args: &DoctorArgs, cli: &Cli, cas_root: Option<&Path>) -> anyhow:
     recorder.mark("prompt hook", &checks);
     checks.push(session_start_budget_check());
     recorder.mark("SessionStart budget", &checks);
-    // Check 2: Store type and database
     let store_type = detect_store_type(&cas_root);
     match store_type {
         StoreType::Sqlite => {
@@ -528,7 +523,6 @@ pub fn execute(args: &DoctorArgs, cli: &Cli, cas_root: Option<&Path>) -> anyhow:
     }
 
     recorder.mark("store and database", &checks);
-    // Check 3: Schema migrations
     checks.push(schema_check(&cas_root));
 
     recorder.mark("schema migrations", &checks);
@@ -582,9 +576,7 @@ pub fn execute(args: &DoctorArgs, cli: &Cli, cas_root: Option<&Path>) -> anyhow:
     // budget and dies, which is the only window in which anyone can act.
     checks.push(delivery_retries_check(&cas_root));
     checks.push(communication::check(&cas_root));
-    // cas-e8d1 (GH #1233): open work the record says is done.
     checks.push(backlog_hygiene::check(&cas_root));
-    // cas-dc08 (N1): worker names that share a factory/ branch namespace.
     checks.push(worker_names::check(&cas_root));
 
     recorder.mark("message handoff", &checks);
@@ -601,7 +593,6 @@ pub fn execute(args: &DoctorArgs, cli: &Cli, cas_root: Option<&Path>) -> anyhow:
     }
 
     recorder.mark("schema tables", &checks);
-    // Check 4: Store can be opened
     match open_store(&cas_root) {
         Ok(store) => match store.list() {
             Ok(entries) => {
@@ -631,7 +622,6 @@ pub fn execute(args: &DoctorArgs, cli: &Cli, cas_root: Option<&Path>) -> anyhow:
     checks.push(memory_secrets::check(&cas_root));
 
     recorder.mark("store open", &checks);
-    // Check 4: Search index
     checks.push(legacy_search_index_check(&cas_root));
     if let Some(check) = legacy_versioned_search_index_check(&cas_root) {
         checks.push(check);
@@ -703,7 +693,6 @@ pub fn execute(args: &DoctorArgs, cli: &Cli, cas_root: Option<&Path>) -> anyhow:
     checks.push(history_index_check(gather_history_index_state(&cas_root)));
 
     recorder.mark("history index", &checks);
-    // Check 5: Config
     if args.fix {
         let config_path = cas_root.join("config.toml");
         if config_path.is_file() {
@@ -754,7 +743,6 @@ pub fn execute(args: &DoctorArgs, cli: &Cli, cas_root: Option<&Path>) -> anyhow:
     checks.extend(provisioned_mcp::checks(&cas_root));
 
     recorder.mark("config and proxy", &checks);
-    // Check 6: Sync target
     let config = Config::load(&cas_root).unwrap_or_default();
     if config.sync.enabled {
         let project_root = cas_root.parent().unwrap_or(Path::new("."));
@@ -785,7 +773,6 @@ pub fn execute(args: &DoctorArgs, cli: &Cli, cas_root: Option<&Path>) -> anyhow:
     }
 
     recorder.mark("sync target", &checks);
-    // Check 7: Memory statistics by type
     if let Ok(store) = open_store(&cas_root) {
         if let Ok(entries) = store.list() {
             // BTreeMap, not HashMap: doctor output is snapshot-tested (GH #92)
@@ -846,7 +833,6 @@ pub fn execute(args: &DoctorArgs, cli: &Cli, cas_root: Option<&Path>) -> anyhow:
     }
 
     recorder.mark("memory statistics", &checks);
-    // Check 8: Rule status check
     if let Ok(rule_store) = open_rule_store(&cas_root) {
         if let Ok(rules) = rule_store.list() {
             let mut by_status: BTreeMap<String, usize> = BTreeMap::new();
@@ -887,7 +873,6 @@ pub fn execute(args: &DoctorArgs, cli: &Cli, cas_root: Option<&Path>) -> anyhow:
     }
 
     recorder.mark("rule status", &checks);
-    // Check 9: Task health check
     if let Ok(task_store) = open_task_store(&cas_root) {
         if let Ok(tasks) = task_store.list(None) {
             use crate::types::TaskStatus;
@@ -920,7 +905,6 @@ pub fn execute(args: &DoctorArgs, cli: &Cli, cas_root: Option<&Path>) -> anyhow:
                 blocked_count,
                 &health,
             ));
-            // cas-dd56: issues still open although their fixes shipped.
             let repo_root = cas_root.parent().unwrap_or(cas_root.as_path()).to_path_buf();
             checks.push(shipped_issues_check(
                 &tasks,
@@ -932,7 +916,6 @@ pub fn execute(args: &DoctorArgs, cli: &Cli, cas_root: Option<&Path>) -> anyhow:
     }
 
     recorder.mark("task health", &checks);
-    // Check 10: Vector store / embeddings
     let vectors_path = cas_root.join("vectors.hnsw");
     if vectors_path.exists() {
         checks.push(Check {
@@ -949,7 +932,6 @@ pub fn execute(args: &DoctorArgs, cli: &Cli, cas_root: Option<&Path>) -> anyhow:
     }
 
     recorder.mark("vector store", &checks);
-    // Check 11: Models directory
     let models_path = cas_root.join("models");
     if models_path.exists() {
         let model_count = std::fs::read_dir(&models_path)
@@ -966,14 +948,11 @@ pub fn execute(args: &DoctorArgs, cli: &Cli, cas_root: Option<&Path>) -> anyhow:
     }
 
     recorder.mark("models directory", &checks);
-    // Check 12: Claude Code MCP configuration
     let project_root = cas_root.parent().unwrap_or(Path::new("."));
     let mcp_check = check_claude_code_mcp(project_root);
     checks.push(mcp_check);
 
     recorder.mark("mcp config", &checks);
-    // Check 13: Integration ID staleness (vercel/neon/github)
-    // ------------------------------------------------------------------
     // Phase 3 / cas-3efe: surface stale platform IDs without the user
     // having to remember `cas integrate <p> verify`. Severity capped at
     // Warning so an MCP outage doesn't fail `cas doctor` in CI.
@@ -1004,7 +983,6 @@ pub fn execute(args: &DoctorArgs, cli: &Cli, cas_root: Option<&Path>) -> anyhow:
             }, row.message));
         }
     }
-    // cas-a897: Violet push-wake watches and the Cloud relay claim loop.
     checks.extend(violet_wake_check(&cas_root, chrono::Utc::now()));
     checks.extend(violet_claim_check(&cas_root, chrono::Utc::now()));
     checks.extend(violet_consumer_check(&cas_root));

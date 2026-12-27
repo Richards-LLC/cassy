@@ -968,7 +968,6 @@ pub fn begin_immediate_pooled_bounded(
     let last_busy = loop {
         attempts += 1;
         let conn = lock_connection_mutex(shared)?;
-        // GH #1165: a thread under a store wait budget never waits past it.
         let attempt_busy = match crate::wait_budget::remaining_wait() {
             Some(left) if left.is_zero() => {
                 drop(conn);
@@ -2278,7 +2277,6 @@ mod tests {
         let temp = TempDir::new().unwrap();
         let db_path = temp.path().join("contention.db");
 
-        // Set up the database
         let setup_conn = Connection::open(&db_path).unwrap();
         setup_conn
             .execute_batch(
@@ -2389,7 +2387,6 @@ mod tests {
         let completed: Vec<_> = handles.into_iter().map(|h| h.join().unwrap()).collect();
         assert_eq!(completed.len(), num_threads);
 
-        // Verify totals are consistent (no lost updates)
         let verify = Connection::open(&db_path).unwrap();
         let a: i64 = verify
             .query_row("SELECT balance FROM ledger WHERE account = 'A'", [], |r| {
@@ -2457,7 +2454,6 @@ mod tests {
                 .unwrap();
         }
 
-        // Verify isolation between logical stores
         let guard = conn1.lock().unwrap();
         let a_count: i64 = guard
             .query_row("SELECT COUNT(*) FROM store_a", [], |r| r.get(0))
@@ -2539,7 +2535,6 @@ mod tests {
             h.join().unwrap();
         }
 
-        // Verify all writes landed
         let guard = conn.lock().unwrap();
         let count: i64 = guard
             .query_row("SELECT COUNT(*) FROM stress", [], |r| r.get(0))

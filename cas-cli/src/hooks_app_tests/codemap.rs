@@ -81,8 +81,6 @@ fn cas_2aab_freshness_uses_worktree_task_target_instead_of_stale_store() {
     let overview = project_overview::check_freshness(&worker, None).unwrap();
     assert!(matches!(overview, Some(project_overview::ProjectOverviewStaleness::Stale { total_changes: 1, .. })), "{overview:?}");
 
-    // cas-dc98: each row exercises the real reader/handler, sharing this
-    // worktree/store fixture rather than duplicating a new test per case.
     let mut failures = Vec::new();
     let pending = CodemapPending {
         changes: vec![CodemapChange { change_type: "A".into(), path: "src/ledger.rs".into(), old_path: None }],

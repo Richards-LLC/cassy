@@ -107,7 +107,6 @@ fn release_closures_count_issues_closed_after_generation_starts() {
 /// with every stage's earlier releases read from their receipts.
 #[test]
 fn pipeline_latency_section_fails_an_over_budget_stage_with_its_trend() {
-    // cas-692a: with no latency receipt there is nothing it "records".
     let absent = pipeline_latency_section(&ReleaseEvidence::default());
     assert!(absent.contains("no latency receipt was found"), "{absent}");
     assert!(!absent.contains("records"), "{absent}");
@@ -510,7 +509,6 @@ Dev reply
     ));
     let report = assemble_markdown(Path::new("."), "2.4.0", "v2.4.0", &sources);
 
-    // cas-a629: the whole wall clock and each blocker's cost.
 
     sources.release_evidence.record_latency(&parse_key_values(
         "PUBLISH_START_KIND=gate-green\nPUBLISH_LATENCY_SECONDS=626\nBUDGET_SECONDS=600\nWITHIN_BUDGET=false\n",
@@ -525,7 +523,6 @@ Dev reply
     sources.release_evidence.main_to_published_seconds = Some(616);
     let main_landed_report = assemble_markdown(Path::new("."), "2.4.0", "v2.4.0", &sources);
 
-    // cas-9734: the release's lesson recurrence rate.
 
     let recorded: LessonRecurrence = serde_json::from_str(
         r#"{"version":"9.98.0","rescues":4,"recurrences":2,"rate":0.5,"classes":["scratch-base","version-literals"]}"#,
@@ -849,8 +846,6 @@ fn changelog_changes_group_by_area_without_zero_rows() {
         vec!["Typing during cleanup", "Loaded-proof receipts", "Peer ownership board"]
     );
 
-    // cas-3388: published 3.84.0 ends with Upgrade notes, which instruct
-    // readers about changes already counted above them.
     let section = parse_changelog_section(include_str!("../../../../CHANGELOG.md"), "3.84.0")
         .expect("published 3.84.0 section");
     let mut kinds = std::collections::BTreeMap::<String, usize>::new();

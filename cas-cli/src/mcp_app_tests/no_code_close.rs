@@ -39,7 +39,6 @@ async fn retired_assignee_keeps_required_verification_cas_8826() {
                 let mut error = Verification::new("ver-prior-error".into(), id.into());
                 error.provenance = VerificationProvenance::System;
                 if prior == "legacy-wait" {
-                    // GH #1712: an earlier attempt's untyped wait, days old, with no typed dispatch.
                     error.status = VerificationStatus::Pending;
                     error.summary = "Dispatch requested - task-verifier subagent must be spawned".into();
                     error.created_at = chrono::Utc::now() - chrono::Duration::minutes(5946);
@@ -314,8 +313,6 @@ async fn same_file_repeat_rejection_requires_flow_md_at_repark_cas_60ea() {
             assert_eq!(recorded.blocking_count(), usize::from(case != "warnings_only"), "{case} round {idx}");
         }
 
-        // cas-1182: nothing goes back to the worker until the supervisor rules on
-        // the approach, and keeping it needs a reason.
         for reason in ["Fix the defect class", "approach: keep"] {
             let held = f.supervisor.task(Parameters(serde_json::from_value(serde_json::json!({
                 "action": "request_changes", "id": id, "reason": reason,
@@ -2027,7 +2024,6 @@ async fn no_code_chore_on_a_foreign_lane_closes_after_target_clear_and_by_eviden
     )
     .await;
     assert!(f.task(id).deliverables.work_target.is_none(), "{cleared}");
-    // cas-3b42: the clear is recorded, so the target is absent by review.
     assert!(f.task(id).deliverables.work_target_cleared, "{cleared}");
     let response = call(
         &f.worker,
@@ -2289,7 +2285,6 @@ async fn cleared_target_no_code_spike_closes_without_branch_or_merge_tree_gh1167
     )
     .await;
     assert!(f.task(id).deliverables.work_target.is_none(), "{cleared}");
-    // cas-3b42: the clear is recorded, so the target is absent by review.
     assert!(f.task(id).deliverables.work_target_cleared, "{cleared}");
     let response = call(
         &f.worker,

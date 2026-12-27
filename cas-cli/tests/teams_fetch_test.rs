@@ -67,7 +67,6 @@ async fn fetch_teams_happy_path_persists_teams_to_user_config() {
         "expected Updated with team_count 2"
     );
 
-    // Verify teams were written to the user cas dir.
     let cfg = CloudConfig::load_from_cas_dir(tmp.path()).unwrap();
     assert_eq!(
         cfg.teams.len(),

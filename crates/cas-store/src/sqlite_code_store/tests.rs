@@ -192,7 +192,6 @@ fn test_symbol_crud() {
 fn test_relationship_operations() {
     let (_temp, store) = setup_test_db();
 
-    // Create file and symbols
     let file = CodeFile {
         id: store.generate_file_id().unwrap(),
         path: "src/lib.rs".to_string(),

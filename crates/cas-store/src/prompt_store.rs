@@ -708,7 +708,6 @@ mod tests {
             )
             .unwrap();
 
-        // Verify update
         let updated = store.get("prompt-1").unwrap().unwrap();
         assert_eq!(updated.messages.len(), 2);
         assert_eq!(updated.messages[0].content, "Hello");

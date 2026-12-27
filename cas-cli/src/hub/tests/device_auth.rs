@@ -440,9 +440,6 @@ async fn cas_d636_the_401_carries_a_machine_readable_reason_and_the_hub_clock() 
         .unwrap();
     assert_eq!(fresh.status(), StatusCode::OK, "the retry with a fresh proof recovers");
 
-    // cas-cb94: prowl's hub ran out of file descriptors and its auth-store IO
-    // failure came back as a bare 401, which Commander read as revoked. A store
-    // failure is a retryable 503 that names itself; the pairing is intact.
     let store = temp.path().join("hub/auth.json");
     let aside = temp.path().join("hub/auth.json.aside");
     std::fs::rename(&store, &aside).unwrap();

@@ -548,11 +548,6 @@ pub const BUILTIN_SKILLS: &[BuiltinFile] = &[
         path: "skills/cas-worker/references/discipline.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/cas-worker/references/discipline.md"),
     },
-    // verify-before-claim skill (cas-5b2a, EPIC cas-ebea third-brain borrow).
-    // Pre-close agent-discipline layer that forces workers to name, run, and
-    // capture a proof command before claiming done. Advisory in v1; the
-    // verification_store + close-gate.md self-checks remain the mechanical
-    // gate underneath.
     BuiltinFile {
         path: "skills/verify-before-claim/SKILL.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/verify-before-claim/SKILL.md"),
@@ -589,16 +584,10 @@ pub const BUILTIN_SKILLS: &[BuiltinFile] = &[
         path: "skills/cas-ideate/references/post-ideation-workflow.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/cas-ideate/references/post-ideation-workflow.md"),
     },
-    // project-overview skill (EPIC cas-19a2b): generates
-    // docs/PRODUCT_OVERVIEW.md for any project and writes a thin memory
-    // pointer so Cassy search surfaces the doc.
     BuiltinFile {
         path: "skills/project-overview/SKILL.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/project-overview/SKILL.md"),
     },
-    // codemap skill (cas-4d84): remediation skill for the codemap
-    // freshness gate. Generates .claude/CODEMAP.md so SessionStart and
-    // PreToolUse stop nagging.
     BuiltinFile {
         path: "skills/codemap/SKILL.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/codemap/SKILL.md"),
@@ -619,8 +608,6 @@ pub const BUILTIN_SKILLS: &[BuiltinFile] = &[
         path: "skills/cas-commander-themes/SKILL.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/cas-commander-themes/SKILL.md"),
     },
-    // cas-1219: MCP installation and diagnosis guidance from the field-tested
-    // operator runbook. The linked diagnosis reference ships with it.
     BuiltinFile {
         path: "skills/mcp-integration/SKILL.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/mcp-integration/SKILL.md"),
@@ -713,7 +700,6 @@ pub const BUILTIN_SKILLS: &[BuiltinFile] = &[
         path: "skills/cas-html-reports/references/examples/benchmark-small-multiples.why.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/cas-html-reports/references/examples/benchmark-small-multiples.why.md"),
     },
-    // cas-1e7e: cross-harness data visualization guidance for static evidence artifacts.
     BuiltinFile {
         path: "skills/cas-dataviz/SKILL.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/cas-dataviz/SKILL.md"),
@@ -738,15 +724,10 @@ pub const BUILTIN_SKILLS: &[BuiltinFile] = &[
         path: "skills/cas-dataviz/examples/send-backs-dot-strip.why.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/cas-dataviz/examples/send-backs-dot-strip.why.md"),
     },
-    // design-spec skill (GH #64): generates DESIGN.md — the UI/UX source of
-    // truth (normative token frontmatter + 8 sections). Design counterpart to
-    // codemap (structure) and project-overview (domain).
     BuiltinFile {
         path: "skills/design-spec/SKILL.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/design-spec/SKILL.md"),
     },
-    // cas-d967: the Petrastella design language every project inherits through
-    // design-spec and overrides in DESIGN.md; tokens are the machine-readable twin.
     BuiltinFile {
         path: "skills/design-spec/references/petrastella-design-language.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/design-spec/references/petrastella-design-language.md"),
@@ -763,9 +744,6 @@ pub const BUILTIN_SKILLS: &[BuiltinFile] = &[
         path: "skills/design-spec/references/design-md-first.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/design-spec/references/design-md-first.md"),
     },
-    // cas-ui-craft skill (cas-d967) : concept brief before any render,
-    // first-three-seconds rule, form vocabulary, scored critique rubric with a
-    // merge floor, and four annotated exemplars.
     BuiltinFile {
         path: "skills/cas-ui-craft/SKILL.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/cas-ui-craft/SKILL.md"),
@@ -802,7 +780,6 @@ pub const BUILTIN_SKILLS: &[BuiltinFile] = &[
         path: "skills/cas-ui-craft/scripts/visual-qa.mjs",
         content: include_str!("../../../cas-cli/src/builtins/skills/cas-ui-craft/scripts/visual-qa.mjs"),
     },
-    // cas-21dc: demo-statement exploration matrix and durable evidence ledger.
     BuiltinFile {
         path: "skills/cas-qa-craft/SKILL.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/cas-qa-craft/SKILL.md"),
@@ -839,13 +816,10 @@ pub const BUILTIN_SKILLS: &[BuiltinFile] = &[
         path: "skills/cas-qa-craft/references/evidence-bundle.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/cas-qa-craft/references/evidence-bundle.md"),
     },
-    // cas-619f: the independent reviewer's procedure for a qa-pass task.
     BuiltinFile {
         path: "skills/cas-qa-craft/references/independent-pass.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/cas-qa-craft/references/independent-pass.md"),
     },
-    // cas-0bf6: verification kit generator, maintenance sweep, feature-map
-    // template and its static check.
     BuiltinFile {
         path: "skills/cas-qa-craft/references/verify-harness.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/cas-qa-craft/references/verify-harness.md"),
@@ -885,14 +859,6 @@ pub const BUILTIN_SKILLS: &[BuiltinFile] = &[
         path: "skills/cas-release-notes/references/RUBRIC-template.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/cas-release-notes/references/RUBRIC-template.md"),
     },
-    // violet skill (cas-945f, GH #687): the default Slack transport for
-    // every harness. The Violet hub holds the Slack bot credential
-    // server-side and exposes the primary violet_read/violet_post pair over
-    // one authenticated MCP endpoint (plus deprecated aliases for one release).
-    // so a Codex or Grok worker posts on the same footing as Claude. The skill
-    // owns channel resolution, the two-check preflight, ordered thread posting
-    // with 1s pacing, the POSTED receipt, and the env-only credential rules;
-    // release-notes still owns what the message says.
     BuiltinFile {
         path: "skills/violet/SKILL.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/violet/SKILL.md"),
@@ -917,19 +883,11 @@ pub const BUILTIN_SKILLS: &[BuiltinFile] = &[
         path: "skills/violet/references/push-wake.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/violet/references/push-wake.md"),
     },
-    // slack-formatting (cas-d47fd750acf1df00): readable Slack bodies for every
-    // violet post, thread and push-wake reply, with the operator's hard rules
-    // (attached files only; times in CT).
     BuiltinFile {
         path: "skills/slack-formatting/SKILL.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/slack-formatting/SKILL.md"),
     },
     // One-release managed redirect; sync replaces installed legacy bodies.
-    // cas-github-issues skill (cas-ff2f, GH #94): the recurring GitHub Issues
-    // sweep — dedupe double-filings, verify-and-close fixed claims, task new
-    // issues into the active epic (successor epic when none is open), unblock
-    // chained tasks whose lane merged, and file observed defects. The hourly
-    // cron prompt invokes this skill by name, so it must resolve after sync.
     BuiltinFile {
         path: "skills/cas-github-issues/SKILL.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/cas-github-issues/SKILL.md"),
@@ -941,16 +899,10 @@ pub const BUILTIN_SKILLS: &[BuiltinFile] = &[
             "../../../cas-cli/src/builtins/skills/cas-playwright-tests/references/nuxt-quasar-firebase.md"
         ),
     },
-    // cas-playwright-debug skill: current-stable failure diagnosis
-    // failure triage — trace CLI, `--debug=cli` stepping, flake control.
-    // Optional project skill, detected from a Playwright dependency/config.
     BuiltinFile {
         path: "skills/cas-playwright-debug/SKILL.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/cas-playwright-debug/SKILL.md"),
     },
-    // cas-frontend-engineering skill: project-agnostic implementation craft
-    // for component boundaries, state, accessibility, performance, tokens,
-    // motion, and Playwright acceptance.
     BuiltinFile {
         path: "skills/cas-frontend-engineering/SKILL.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/cas-frontend-engineering/SKILL.md"),
@@ -1269,9 +1221,6 @@ pub const CODEX_BUILTIN_SKILLS: &[BuiltinFile] = &[
         path: "skills/cas-task-tracking/SKILL.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/cas-task-tracking.md"),
     },
-    // session-learn (cas-39f5, EPIC cas-ebea) — Codex mirror. Kept
-    // byte-identical to the .claude copy by regression test in
-    // `test_session_learn_mirrors_are_identical`.
     BuiltinFile {
         path: "skills/session-learn/SKILL.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/session-learn/SKILL.md"),
@@ -1473,8 +1422,6 @@ pub const CODEX_BUILTIN_SKILLS: &[BuiltinFile] = &[
         path: "skills/cas-worker/references/discipline.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/cas-worker/references/discipline.md"),
     },
-    // verify-before-claim skill (cas-5b2a) — codex mirror. See claude-side
-    // entry above for context.
     BuiltinFile {
         path: "skills/verify-before-claim/SKILL.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/verify-before-claim/SKILL.md"),
@@ -1539,7 +1486,6 @@ pub const CODEX_BUILTIN_SKILLS: &[BuiltinFile] = &[
         path: "skills/cas-commander-themes/SKILL.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/cas-commander-themes/SKILL.md"),
     },
-    // cas-1219: byte-identical Codex mirror of the field-tested MCP guidance.
     BuiltinFile {
         path: "skills/mcp-integration/SKILL.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/mcp-integration/SKILL.md"),
@@ -1661,8 +1607,6 @@ pub const CODEX_BUILTIN_SKILLS: &[BuiltinFile] = &[
         path: "skills/design-spec/SKILL.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/design-spec/SKILL.md"),
     },
-    // cas-d967: the Petrastella design language every project inherits through
-    // design-spec and overrides in DESIGN.md; tokens are the machine-readable twin.
     BuiltinFile {
         path: "skills/design-spec/references/petrastella-design-language.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/design-spec/references/petrastella-design-language.md"),
@@ -1718,7 +1662,6 @@ pub const CODEX_BUILTIN_SKILLS: &[BuiltinFile] = &[
         path: "skills/cas-ui-craft/scripts/visual-qa.mjs",
         content: include_str!("../../../cas-cli/src/builtins/skills/cas-ui-craft/scripts/visual-qa.mjs"),
     },
-    // cas-21dc: Codex mirror of the demo-statement QA skill.
     BuiltinFile {
         path: "skills/cas-qa-craft/SKILL.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/cas-qa-craft/SKILL.md"),
@@ -1755,13 +1698,10 @@ pub const CODEX_BUILTIN_SKILLS: &[BuiltinFile] = &[
         path: "skills/cas-qa-craft/references/evidence-bundle.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/cas-qa-craft/references/evidence-bundle.md"),
     },
-    // cas-619f: the independent reviewer's procedure for a qa-pass task.
     BuiltinFile {
         path: "skills/cas-qa-craft/references/independent-pass.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/cas-qa-craft/references/independent-pass.md"),
     },
-    // cas-0bf6: verification kit generator, maintenance sweep, feature-map
-    // template and its static check.
     BuiltinFile {
         path: "skills/cas-qa-craft/references/verify-harness.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/cas-qa-craft/references/verify-harness.md"),
@@ -2413,12 +2353,6 @@ pub const GROK_BUILTIN_SKILLS: &[BuiltinFile] = &[
             "../../../cas-cli/src/builtins/skills/cas-ideate/references/post-ideation-workflow.md"
         ),
     },
-    // cas-20f2: full GENERAL-skill parity — Grok now owns twins for every
-    // general Cassy skill Claude/Codex expose (session-learn, codemap,
-    // project-overview, fallow, cas-codex-exec), so a Grok
-    // session never has to fall back to `~/.claude`. Twins are the Claude
-    // sources with the `mcp__cas__` → `cas__` swap; fallow/cas-codex-exec
-    // make no CAS MCP calls so their twins are byte-identical.
     BuiltinFile {
         path: "skills/session-learn/SKILL.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/session-learn/SKILL.md"),
@@ -2444,7 +2378,6 @@ pub const GROK_BUILTIN_SKILLS: &[BuiltinFile] = &[
         path: "skills/cas-commander-themes/SKILL.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/cas-commander-themes/SKILL.md"),
     },
-    // cas-1219: byte-identical Grok mirror of the field-tested MCP guidance.
     BuiltinFile {
         path: "skills/mcp-integration/SKILL.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/mcp-integration/SKILL.md"),
@@ -2566,8 +2499,6 @@ pub const GROK_BUILTIN_SKILLS: &[BuiltinFile] = &[
         path: "skills/design-spec/SKILL.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/design-spec/SKILL.md"),
     },
-    // cas-d967: the Petrastella design language every project inherits through
-    // design-spec and overrides in DESIGN.md; tokens are the machine-readable twin.
     BuiltinFile {
         path: "skills/design-spec/references/petrastella-design-language.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/design-spec/references/petrastella-design-language.md"),
@@ -2623,7 +2554,6 @@ pub const GROK_BUILTIN_SKILLS: &[BuiltinFile] = &[
         path: "skills/cas-ui-craft/scripts/visual-qa.mjs",
         content: include_str!("../../../cas-cli/src/builtins/skills/cas-ui-craft/scripts/visual-qa.mjs"),
     },
-    // cas-21dc: Grok mirror of the demo-statement QA skill.
     BuiltinFile {
         path: "skills/cas-qa-craft/SKILL.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/cas-qa-craft/SKILL.md"),
@@ -2660,13 +2590,10 @@ pub const GROK_BUILTIN_SKILLS: &[BuiltinFile] = &[
         path: "skills/cas-qa-craft/references/evidence-bundle.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/cas-qa-craft/references/evidence-bundle.md"),
     },
-    // cas-619f: the independent reviewer's procedure for a qa-pass task.
     BuiltinFile {
         path: "skills/cas-qa-craft/references/independent-pass.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/cas-qa-craft/references/independent-pass.md"),
     },
-    // cas-0bf6: verification kit generator, maintenance sweep, feature-map
-    // template and its static check.
     BuiltinFile {
         path: "skills/cas-qa-craft/references/verify-harness.md",
         content: include_str!("../../../cas-cli/src/builtins/skills/cas-qa-craft/references/verify-harness.md"),
@@ -3222,8 +3149,6 @@ pub const GENERAL_PARITY_CAPABILITIES: &[RequiredCapability] = &[
         note: "",
     },
     RequiredCapability {
-        // cas-7c93 (GH #87): sanctioned server lifecycle. Every harness needs
-        // it — an agent on any CLI can leave an orphaned dev server behind.
         id: "cas-servers",
         claude: Some("skills/cas-servers"),
         codex: Some("skills/cas-servers"),
@@ -3240,8 +3165,6 @@ pub const GENERAL_PARITY_CAPABILITIES: &[RequiredCapability] = &[
         note: "",
     },
     RequiredCapability {
-        // GH #64: design source of truth (DESIGN.md). Same shape as
-        // codemap/project-overview — every harness owns its own twin.
         id: "design-spec",
         claude: Some("skills/design-spec"),
         codex: Some("skills/design-spec"),
@@ -3249,8 +3172,6 @@ pub const GENERAL_PARITY_CAPABILITIES: &[RequiredCapability] = &[
         note: "",
     },
     RequiredCapability {
-        // cas-57dc: API/DX taste and the public-surface critique rubric are
-        // project-agnostic guidance shared by every harness.
         id: "cas-codebase-design",
         claude: Some("skills/cas-codebase-design"),
         codex: Some("skills/cas-codebase-design"),
@@ -3258,8 +3179,6 @@ pub const GENERAL_PARITY_CAPABILITIES: &[RequiredCapability] = &[
         note: "",
     },
     RequiredCapability {
-        // GH #65: release-notes rubric + Slack announcement workflow. Named
-        // cas-release-notes: Grok ships a built-in /release-notes command.
         id: "cas-release-notes",
         claude: Some("skills/cas-release-notes"),
         codex: Some("skills/cas-release-notes"),
@@ -3267,9 +3186,6 @@ pub const GENERAL_PARITY_CAPABILITIES: &[RequiredCapability] = &[
         note: "",
     },
     RequiredCapability {
-        // cas-945f (GH #687): the Violet Slack transport. Parity is the
-        // whole point — before the hub, only the signed-in Claude profile had a
-        // Slack connector, so Codex and Grok workers had no transport at all.
         id: "violet",
         claude: Some("skills/violet"),
         codex: Some("skills/violet"),
@@ -3277,8 +3193,6 @@ pub const GENERAL_PARITY_CAPABILITIES: &[RequiredCapability] = &[
         note: "",
     },
     RequiredCapability {
-        // cas-d47fd750acf1df00: every harness that posts through Violet
-        // formats its Slack bodies with the same rules.
         id: "slack-formatting",
         claude: Some("skills/slack-formatting"),
         codex: Some("skills/slack-formatting"),
@@ -3293,9 +3207,6 @@ pub const GENERAL_PARITY_CAPABILITIES: &[RequiredCapability] = &[
         note: "",
     },
     RequiredCapability {
-        // cas-ff2f (GH #94): the recurring GitHub Issues sweep. The hourly cron
-        // prompt invokes it by name, and any harness can be the one holding the
-        // pane when it fires — so all three need the twin.
         id: "cas-github-issues",
         claude: Some("skills/cas-github-issues"),
         codex: Some("skills/cas-github-issues"),
@@ -3303,10 +3214,6 @@ pub const GENERAL_PARITY_CAPABILITIES: &[RequiredCapability] = &[
         note: "",
     },
     RequiredCapability {
-        // cas-b176: report deliverables ship as self-contained HTML beside their
-        // markdown source. Any harness can be the one writing the report, so all
-        // three own a twin. The skill makes no CAS MCP tool calls, so the twins
-        // are byte-identical to the claude source.
         id: "cas-html-reports",
         claude: Some("skills/cas-html-reports"),
         codex: Some("skills/cas-html-reports"),
@@ -3315,7 +3222,6 @@ pub const GENERAL_PARITY_CAPABILITIES: &[RequiredCapability] = &[
     },
     RequiredCapability { id: "cas-cli-craft", claude: Some("skills/cas-cli-craft"), codex: Some("skills/cas-cli-craft"), grok: Some("skills/cas-cli-craft"), note: "" },
     RequiredCapability {
-        // cas-1e7e: all harnesses need the same claim-first visualization guidance.
         id: "cas-dataviz",
         claude: Some("skills/cas-dataviz"),
         codex: Some("skills/cas-dataviz"),
@@ -3323,8 +3229,6 @@ pub const GENERAL_PARITY_CAPABILITIES: &[RequiredCapability] = &[
         note: "",
     },
     RequiredCapability {
-        // cas-d967: the UI/UX craft gate (concept brief, critique rubric) applies
-        // to every human-facing surface regardless of which harness renders it.
         id: "cas-ui-craft",
         claude: Some("skills/cas-ui-craft"),
         codex: Some("skills/cas-ui-craft"),
@@ -3332,8 +3236,6 @@ pub const GENERAL_PARITY_CAPABILITIES: &[RequiredCapability] = &[
         note: "",
     },
     RequiredCapability {
-        // cas-21dc: every harness needs the same demo-statement evidence pass;
-        // the skill is byte-identical because its procedure is tool-neutral.
         id: "cas-qa-craft",
         claude: Some("skills/cas-qa-craft"),
         codex: Some("skills/cas-qa-craft"),
@@ -3344,8 +3246,6 @@ pub const GENERAL_PARITY_CAPABILITIES: &[RequiredCapability] = &[
     RequiredCapability { id: "cas-android-qa", claude: Some("skills/cas-android-qa"), codex: Some("skills/cas-android-qa"), grok: Some("skills/cas-android-qa"), note: "" },
     RequiredCapability { id: "cas-playwright-tests", claude: Some("skills/cas-playwright-tests"), codex: Some("skills/cas-playwright-tests"), grok: Some("skills/cas-playwright-tests"), note: "" },
     RequiredCapability {
-        // cas-5e54: failure triage is tool-neutral shell work, so every
-        // harness ships the same byte-identical procedure.
         id: "cas-playwright-debug",
         claude: Some("skills/cas-playwright-debug"),
         codex: Some("skills/cas-playwright-debug"),
@@ -3568,7 +3468,6 @@ pub fn preview_builtin(
             return Ok(None);
         }
 
-        // Check if content is the same
         if existing == content {
             return Ok(None);
         }
@@ -3641,7 +3540,6 @@ pub fn sync_builtin_detailed(
         std::fs::create_dir_all(parent)?;
     }
 
-    // Check if file exists and whether we should overwrite
     if target.exists() {
         let existing = std::fs::read_to_string(&target)?;
 
@@ -3666,7 +3564,6 @@ pub fn sync_builtin_detailed(
             return Ok(SyncOutcome::SkippedNotManaged);
         }
 
-        // Check if content is the same
         if existing == content {
             return Ok(SyncOutcome::Unchanged);
         }
@@ -3884,7 +3781,6 @@ fn skill_dir_child(path: &str) -> Option<(&str, &str)> {
     (!skill_dir.is_empty() && !child_path.is_empty()).then_some((skill_dir, child_path))
 }
 
-/// True when `skills` carries a managed `SKILL.md` for `skill_dir`.
 fn skill_dir_is_managed(skill_dir: &str, skills: &[BuiltinFile]) -> bool {
     let body_path = format!("skills/{skill_dir}/SKILL.md");
     skills
@@ -3963,10 +3859,6 @@ fn sync_owned_reference(
                     .files
                     .get(builtin.path)
                     .is_some_and(|baseline| baseline == &destination_hash);
-            // cas-0c0a: no baseline is not evidence of a local edit. If the
-            // destination content is a version Cassy previously shipped, it is
-            // stale Cassy content and must be upgraded — otherwise every
-            // pre-ledger install keeps its Jun-2026 copy forever.
             let is_stale_shipped_version = !matches_baseline
                 && is_shipped_builtin_reference_version(builtin.path, &destination_hash);
             if !matches_baseline && !is_stale_shipped_version {
@@ -4074,7 +3966,6 @@ pub fn render_for_scope(content: &str, cas_src: bool) -> std::borrow::Cow<'_, st
     std::borrow::Cow::Owned(out)
 }
 
-/// A harness dir belongs to the cas-src checkout (or one of its worktrees).
 fn cas_src_target(target_dir: &Path) -> bool {
     target_dir.parent().is_some_and(authoring)
 }
@@ -5595,9 +5486,6 @@ pub fn preview_all_builtins_for_project(
     Ok(changes)
 }
 
-// =============================================================================
-// Factory Guidance Functions (for HooksConfig)
-// =============================================================================
 
 /// Extract the body content from a skill markdown file, stripping YAML frontmatter
 ///
@@ -5879,8 +5767,6 @@ This is the body content."#;
             assert_eq!(contract.content, source, "{label} catalog source drifted");
         }
 
-        // cas-1e52: Commander renders diagrams, callouts, colored code and
-        // tables, so the shared contract must teach their syntax, not ban it.
         let contract = include_str!("../../../cas-cli/src/builtins/skills/cas-supervisor/references/operator-reply.md");
         // pin: the retired sentence that kept every supervisor to plain bullets.
 
@@ -5986,8 +5872,6 @@ This is the body content."#;
         for retired in [
             "agents/git-history-analyzer.md",
             "agents/issue-intelligence-analyst.md",
-            // cas-228e (audit D12, L2 P1-58): the Stop-hook maintenance jobs
-            // are one body each in `crate::maintenance_jobs`, not subagents.
             "agents/learning-reviewer.md",
             "agents/rule-reviewer.md",
             "agents/duplicate-detector.md",
@@ -6089,8 +5973,6 @@ This is the body content."#;
             let why = get("skills/cas-why/SKILL.md");
             assert_eq!(why, WHY, "{label} cas-why drifted");
             assert!(is_managed_by_cas(why), "{label} cas-why is unmanaged");
-            // cas-3b9f: the test audit skill ships its SKILL.md and every
-            // reference it links, in every harness.
             for file in ["SKILL.md", "references/detectors.md", "references/ci-timing.md", "references/ledger.md"] {
                 get(&format!("skills/cas-test-audit/{file}"));
             }
@@ -6186,7 +6068,6 @@ This is the body content."#;
                 "{label} cas-servers SKILL.md must be managed_by: cas"
             );
 
-            // cas-8563b: server_* moved from coordination to factory.
 
             bodies.push((label, entry.content));
         }
@@ -6571,9 +6452,7 @@ This is the body content."#;
                 "{label} cas-qa-craft exceeds 120 lines"
             );
 
-            // cas-c3b8: the Playwright evidence bundle the close gate consumes.
 
-            // cas-9be7: the journey contract every user-facing epic follows.
 
             if label == "claude" {
                 claude_bodies = FILES.iter().map(|path| (*path, get(path))).collect();
@@ -6968,10 +6847,6 @@ This is the body content."#;
                 "{label} cli-routing SKILL.md must be managed_by: cas"
             );
 
-            // cas-37f6: the account gate is operator policy read from config,
-            // and the Slack transport belongs to the project's release-notes
-            // rubric. Neither an operator address nor a link to a document
-            // that is not shipped with the skill may appear here.
         }
     }
 
@@ -7019,7 +6894,6 @@ This is the body content."#;
 
     #[test]
     fn test_builtin_agents_contains_task_verifier() {
-        // Verify task-verifier agent is in BUILTIN_AGENTS and will be synced
         let has_task_verifier = BUILTIN_AGENTS
             .iter()
             .any(|b| b.path == "agents/task-verifier.md");
@@ -7031,7 +6905,6 @@ This is the body content."#;
 
     #[test]
     fn test_task_verifier_has_correct_frontmatter() {
-        // Verify task-verifier content has required frontmatter fields
         let task_verifier = BUILTIN_AGENTS
             .iter()
             .find(|b| b.path.contains("task-verifier"))
@@ -7512,9 +7385,6 @@ This is the body content."#;
         }
     }
 
-    // ---------------------------------------------------------------------
-    // cas-57c02: install sync and prune
-    // ---------------------------------------------------------------------
 
     const WP4_BODY: &str = "---\nname: cas-test\nmanaged_by: cas\n---\n# Test\n";
     const WP4_BODY_FILE: BuiltinFile = BuiltinFile {
@@ -8009,7 +7879,6 @@ This is the body content."#;
 
     #[test]
     fn test_sync_all_builtins_includes_agents() {
-        // Verify sync_all_builtins syncs agents (which includes task-verifier)
         use tempfile::tempdir;
 
         let temp = tempdir().unwrap();
@@ -8024,7 +7893,6 @@ This is the body content."#;
             "sync_all_builtins should sync agents"
         );
 
-        // Verify task-verifier file was created
         let task_verifier_path = claude_dir.join("agents/task-verifier.md");
         assert!(
             task_verifier_path.exists(),
@@ -8286,15 +8154,10 @@ This is the body content."#;
             claude.content, codex.content,
             "model-selection.md .claude and .codex copies must be identical (audit D1: one catalog)",
         );
-        // cas-b342: the Grok twin is a third normalized mirror — identical to
-        // the Claude copy apart from the cas__ tool prefix.
         assert_eq!(
             claude.content, grok.content,
             "model-selection.md .claude and .grok copies must be identical (audit D1: one catalog)",
         );
-        // cas-a7d1: route values and copyable commands are golden-tested from
-        // the embedded registry, rather than maintained as hand-pinned marker
-        // lists that can drift from enforcement.
         let registry = embedded_registry().expect("embedded registry validates");
         let generated_table = render_route_table().expect("route table renders");
         let canonical_workflow =
@@ -8382,10 +8245,6 @@ This is the body content."#;
             !stripped.contains("model=gpt-5.6") && !stripped.contains("codex/gpt-5.6"),
             "model-selection.md must not use a bare gpt-5.6 spawn recipe"
         );
-        // cas-b4ea: GPT-5.5 is no longer a positive supervisor worker route.
-        // Keep this scoped to the supervisor rubric files so unrelated
-        // code-review/cas-codex-exec persona tests may continue documenting
-        // their own model choices.
 
         // cas-b342/cas-96ea: a spawn recipe that forces one model (rather than
         // passing `lane=`) must be complete, so every `spawn_workers` recipe line in the rubric — including
@@ -8458,7 +8317,6 @@ This is the body content."#;
         ] {
             let lines: Vec<_> = content.lines().collect();
             for (index, line) in lines.iter().enumerate() {
-                // cas-5597: `lane=` (preferred) resolves cli/model/effort with fallbacks.
                 if line.contains("factory action=spawn_workers") && !line.contains("lane=") {
                     for argument in ["cli=", "model=", "effort="] {
                         assert!(
@@ -8536,9 +8394,6 @@ This is the body content."#;
     /// and the SessionStart guidance swaps that line for a single-prefix form
     /// that `remap_tool_prefix` rewrites to the reader's own spelling.
 
-    // cas-1532: the user-level prune must drop removed managed cas-* builtins
-    // while preserving unmanaged user skills and current builtins. Covers all
-    // three guard branches plus idempotency.
     #[test]
     fn test_prune_stale_cas_skill_dirs_removed_managed_and_unmanaged_kept() {
         use std::collections::HashSet;
@@ -8723,8 +8578,6 @@ This is the body content."#;
         assert!(personal.exists());
     }
 
-    // cas-e0d1: builtin_skill_dir_names extracts `<dir>` from `skills/<dir>/...`
-    // paths so the real builtin set protects those dirs from the prune.
     #[test]
     fn test_builtin_skill_dir_names_extracts_dirs_and_excludes_retired_stubs() {
         let names = builtin_skill_dir_names(BUILTIN_SKILLS);
@@ -8732,8 +8585,6 @@ This is the body content."#;
             names.contains("cas-playwright-tests"),
             "builtin skill dir set should contain cas-playwright-tests"
         );
-        // cas-5e54: the formerly orphaned cas-playwright-debug is a managed
-        // builtin again, so the prune keep set must protect it.
         assert!(
             names.contains("cas-playwright-debug"),
             "builtin skill dir set should contain cas-playwright-debug"
@@ -8836,9 +8687,6 @@ This is the body content."#;
         }
     }
 
-    // =========================================================================
-    // EPIC cas-8888 (cas-6f46, Phase 5): Grok config wiring + skill twins
-    // =========================================================================
 
     #[test]
     fn test_sync_all_grok_builtins_includes_agents_and_skills() {
@@ -9008,9 +8856,6 @@ This is the body content."#;
         }
     }
 
-    // ---------------------------------------------------------------------
-    // cas-0fa1 (WP10): design and report skills
-    // ---------------------------------------------------------------------
 
     const WP10_SKILLS: [&str; 9] = [
         "cas-html-reports",
@@ -9217,9 +9062,6 @@ This is the body content."#;
         }
     }
 
-    // ---------------------------------------------------------------------
-    // cas-6b97 (WP12b): harness projection and D6
-    // ---------------------------------------------------------------------
 
     /// Every harness's project sync writes its own tree, with text whose tool
     /// names resolve for that harness, and nothing else.

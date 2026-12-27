@@ -210,7 +210,6 @@ fn linked_worktree_trusts_the_main_checkout_hooks_codex_0_162_loads() {
         }
     }
 
-    // cas-6591: an unparseable main-checkout file is a named failure.
     std::fs::write(&main_hooks, "{ not json").unwrap();
     let message = prepare_codex_project_hooks_in(&config_path, &linked, &legacy())
         .unwrap_err()
@@ -328,8 +327,6 @@ fn stale_main_checkout_hooks_fail_the_spawn_untrusted_and_unrewritten() {
         "{config}"
     );
 
-    // cas-4e22: quoted paths can still inject controls or reorder the
-    // diagnostic. Refuse a pasteable command rather than change its argv.
     let mut previous_main = main;
     for (suffix, visible, prefix) in [
         ("\u{85}\u{202e}", "\\u{85}\\u{202e}", "codex_hooks_invalid:"),

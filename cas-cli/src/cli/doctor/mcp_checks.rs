@@ -180,9 +180,6 @@ pub(super) fn proxy_upstream_reachability_check(cas_root: &Path) -> Check {
         }
     };
 
-    // cas-7a98 (GH #1128): the machine registrations a project block may be
-    // shadowing. Read separately because the merged view has already replaced
-    // them with the project definitions.
     let machine_path = cmcp_core::config::Scope::User.config_path().ok();
     let machine_servers = machine_path
         .as_deref()
@@ -247,7 +244,6 @@ pub(super) fn proxy_upstream_reachability_check(cas_root: &Path) -> Check {
 pub(super) fn check_claude_code_mcp(project_root: &Path) -> Check {
     let mcp_json_path = project_root.join(".mcp.json");
 
-    // Check if .mcp.json exists
     if !mcp_json_path.exists() {
         return Check {
             name: "mcp config".to_string(),
@@ -279,7 +275,6 @@ pub(super) fn check_claude_code_mcp(project_root: &Path) -> Check {
         }
     };
 
-    // Check for mcpServers.cas entry
     let has_cas = config
         .pointer("/mcpServers/cas")
         .map(|v| v.is_object())
@@ -293,7 +288,6 @@ pub(super) fn check_claude_code_mcp(project_root: &Path) -> Check {
         };
     }
 
-    // Check if the cas config has the correct command
     let correct_command = config
         .pointer("/mcpServers/cas/command")
         .and_then(|v| v.as_str())

@@ -23,7 +23,6 @@ fn wake_named_ids_reads_the_daemons_pointer_wake() {
     // cas-7aca: a typed wake line, as Claude wraps a pasted turn.
     let pasted = "<pasted_content id=\"1\">wake: status from w (msg 77) · state below</pasted_content>";
     assert_eq!(wake_named_ids(pasted), vec![77]);
-    // cas-7a05: an operator quoting a handle mid-sentence names no wake.
     assert!(wake_named_ids("it said wake: status from w (msg 9) · state below").is_empty());
 }
 

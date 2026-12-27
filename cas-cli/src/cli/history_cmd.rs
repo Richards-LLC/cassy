@@ -245,7 +245,6 @@ fn execute_embed(args: &EmbedArgs, cas_root: &Path) -> anyhow::Result<()> {
         0
     };
 
-    // cas-ba66: code vectors belong to the canonical code-index writer.
     let code = crate::cloud::CodeVectorDrain::for_writer(
         crate::daemon::canonical_code_index::code_index_role(cas_root).is_writer(),
     );

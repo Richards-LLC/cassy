@@ -617,7 +617,6 @@ fn two_supervisors_discover_claim_message_reply_and_release() {
     let rows_a = inbox(&alpha);
     assert_eq!(rows_a.len(), 1);
     let envelope = parse_envelope(&rows_a[0].prompt).unwrap();
-    // cas-c7c7: the sender's label, not its registered machine id.
     assert_eq!(
         (envelope.sender_name.as_str(), envelope.machine.as_str()),
         ("sup-b", "beta-host")
@@ -776,8 +775,6 @@ async fn coordination_message_to_a_peers_worker_is_never_routed_to_the_peer() {
             .coordination(rmcp::handler::server::wrapper::Parameters(request))
             .await;
         let error = outcome.expect_err("remote workers are not routable peer supervisors");
-        // cas-9f53: the refusal names the worker's own supervisor, under its
-        // machine label, as the relay channel.
 
         assert!(
             open_prompt_queue_store(&alpha.cas_dir)

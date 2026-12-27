@@ -41,11 +41,6 @@ async fn isolated_spawn_retries_generated_branch_collisions_before_binding_cas_b
         "action":"spawn_workers","count":1,"cli":"grok","isolate":true,"worker_names":name
     })).unwrap();
     let ctx = FleetContext::operator("collision-fixture");
-    // cas-dc08 (N1): generated names also skip any that would share a
-    // custom-named worker's namespace (registered `swift`, origin
-    // `factory/brave-hawk`) or own another's branch
-    // (`factory/calm-lark-3-hotfix`); a branch of the same name's own
-    // known task does not block it.
     crate::store::open_agent_store(&root).unwrap().register(&cas_types::Agent::new_with_role(
         "swift-id".into(), "swift".into(), cas_types::AgentRole::Worker)).unwrap();
     git(&["update-ref", "refs/remotes/origin/factory/brave-hawk", "HEAD"]);
@@ -151,9 +146,6 @@ async fn ct2_p3_spawn_brief_is_stored_on_the_preassigned_task() {
         "{notes}"
     );
 
-    // cas-5bf1: a compliant brief carries no testing-policy warning; one that
-    // asks for message-text assertions and a test per item warns with the
-    // rules' codes and is still delivered.
     assert!(crate::gates::codes_in(&text).iter().all(|code| !matches!(*code, "N-106" | "N-107")), "{text}");
     task_store
         .add(&Task::new("cas-brief2".to_string(), "Fix the other sweep".to_string()))

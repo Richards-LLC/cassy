@@ -822,7 +822,6 @@ mod tests {
         assert_eq!(retrieved.argument_hint, "[title] [priority?]");
     }
 
-    // cas-5be8: disallowed_tools round-trip
     #[test]
     fn test_skill_disallowed_tools_roundtrip() {
         let (_temp, store) = create_test_store();

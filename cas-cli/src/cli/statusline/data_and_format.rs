@@ -34,7 +34,6 @@ pub(crate) fn collect_status_data(
     cas_root: std::path::PathBuf,
 ) -> anyhow::Result<StatusLineData> {
     let current_version = env!("CARGO_PKG_VERSION");
-    // Open stores
     let store = open_store(&cas_root)?;
     let rule_store = open_rule_store(&cas_root)?;
     let task_store = open_task_store(&cas_root)?;
@@ -225,7 +224,6 @@ pub(crate) fn collect_status_data(
         status,
     };
 
-    // Build agent context for multi-agent awareness
     let agent_context = {
         // Agent ID is the session_id (1:1 mapping)
         // The statusline runs as a separate process, so its PID differs from the MCP server's PID

@@ -102,8 +102,6 @@ fn non_merges_are_ignored() {
 
 #[test]
 fn data_heredoc_bodies_are_not_merges_but_shell_heredocs_are() {
-    // cas-0169: a file written through a data heredoc whose body quotes a
-    // merge command.
     let edit =
         "cat > fixture.rs <<'EOF'\nrefusal = run(\"gh pr merge 77 --squash\")\nEOF\necho done";
     assert!(github_merges_in(edit).is_empty(), "{edit}");

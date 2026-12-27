@@ -1194,9 +1194,6 @@ pub(super) fn inspect_purge_state(
         include_unknown,
     )?;
     let proven_rule_count = count_proven_attributed_rules(&conn, &analysis.delete_set)?;
-    // cas-7e38: team-linked sync writes only the team+project watermark.
-    // Never let a frozen (or freshly unrelated) personal pull authorize this
-    // scope. Missing keys remain unknown; config/schema/read failures abort.
     let cloud = CloudConfig::load_from_cas_dir(cas_root)?;
     cloud.validate_team_only().map_err(anyhow::Error::msg)?;
     let key = pull_watermark_key(cloud.active_team_id().as_deref(), project_id);
@@ -1321,17 +1318,10 @@ fn execute_purge_foreign_with_output(
     let project_id = resolve_canonical_id_for_sync(cas_root)
         .map_err(|error| anyhow::anyhow!(error.to_string()))?;
 
-    // cas-7fbb: delete + re-pull must use local openers so the re-pull does
-    // not re-feed SyncQueue.
     let store = open_store_local(cas_root)?;
     let task_store = open_task_store_local(cas_root)?;
     let rule_store = open_rule_store_local(cas_root)?;
     let skill_store = open_skill_store_local(cas_root)?;
-    // cas-bba4: extra stores required by the extended `CloudSyncer::pull`
-    // signature. purge-foreign only deletes content entities (entries/tasks/
-    // rules/skills), so these are passed through purely to satisfy the
-    // scoped pull contract — the 5 new entity kinds are repopulated from
-    // cloud after the local content wipe.
     let spec_store = open_spec_store(cas_root)?;
     let event_store = open_event_store(cas_root)?;
     let prompt_store = open_prompt_store(cas_root)?;

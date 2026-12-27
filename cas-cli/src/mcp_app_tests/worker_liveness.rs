@@ -116,9 +116,6 @@ impl Drop for CpuTree {
     }
 }
 
-// GH #1606: a live child writes passing tests without updating its owner's
-// transcript. Exercise status, director health and the progress watchdog on
-// the same owned tree; then leave it alive but silent until recovery is due.
 #[cfg(target_os = "linux")]
 #[test]
 fn advancing_child_logs_prevent_false_recovery_cas_8a87() {
@@ -193,9 +190,6 @@ fn advancing_child_logs_prevent_false_recovery_cas_8a87() {
     assert_eq!(rows.iter().filter(|row| row.target == "supervisor").count(), 2);
     assert_eq!(rows.iter().filter(|row| row.target == "operator").count(), 1);
 
-    // cas-0125: once the turn has finished, the worker reads waiting_for_input
-    // only while no child it owns is advancing; a background build or test it
-    // started keeps it executing. Same real tree and sampling boundary.
     let finished_at = now + chrono::Duration::minutes(290);
     let done = serde_json::json!({"timestamp":finished_at.to_rfc3339(),"type":"event_msg","payload":{"type":"task_complete"}});
     std::fs::write(&rollout, format!("{meta}\n{start}\n{done}\n")).unwrap();

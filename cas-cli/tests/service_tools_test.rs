@@ -5,9 +5,6 @@
 use cas::mcp::tools::service::*;
 use serde_json::json;
 
-// ============================================================================
-// Request Type Tests
-// ============================================================================
 
 #[test]
 fn test_memory_request_deserialization() {
@@ -189,9 +186,6 @@ fn test_system_request_defaults() {
     assert!(req.force.is_none());
 }
 
-// ============================================================================
-// Action Validation Tests
-// ============================================================================
 
 #[test]
 fn test_all_memory_actions_recognized() {
@@ -336,9 +330,6 @@ fn test_all_system_actions_recognized() {
     }
 }
 
-// ============================================================================
-// Edge Case Tests
-// ============================================================================
 
 #[test]
 fn test_empty_optional_fields() {

@@ -105,7 +105,6 @@ async fn ci_workflow_selector_is_resolved_before_registration_cas_4329e() {
         let completed = FactoryTestHost::ci_completed_runs(&transport, filter).unwrap().unwrap();
         assert_eq!(completed.iter().map(|run| run.id).collect::<Vec<_>>(), vec![101]);
     }
-    // cas-a746: a single run under the shared name disambiguates an explicit selector.
     let mut with_lane = runs("completed");
     with_lane["workflow_runs"].as_array_mut().unwrap().push(serde_json::json!(
         {"id": 103, "workflow_id": 19, "name": "CI", "head_branch": "main", "head_sha": sha,
@@ -191,7 +190,6 @@ fn external_reminder_validation_requires_restart_safe_scope_and_filter() {
         validate_external_reminder("branch_contained_in", Some(&filter), false, 0).is_err()
     );
     assert!(validate_external_reminder("branch_contained_in", None, true, 0).is_err());
-    // GH #1207: `sha` names the commit for branch_contained_in too.
     let sha = serde_json::json!({"sha": "abc123", "target_branch": "main"});
     assert!(validate_external_reminder("branch_contained_in", Some(&sha), true, 0).is_ok());
     // Director events keep free-form subset filters.
@@ -353,7 +351,6 @@ async fn worker_remind_supervisor_target_uses_owning_factory_session() {
     assert_eq!(self_reminders.len(), 3);
     assert!(self_reminders.iter().all(|row| row.target_id == worker.id));
 
-    // cas-ddae: a plain time reminder is a time backstop, whatever it says.
     let request = serde_json::from_value(serde_json::json!({
         "action": "remind", "remind_message": "Recheck CI and the peer review", "remind_delay_secs": 180
     })).unwrap();

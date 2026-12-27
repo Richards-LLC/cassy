@@ -18,9 +18,6 @@ fn cas_project_dir() -> PathBuf {
     cas::test_paths::workspace_root()
 }
 
-// =============================================================================
-// SessionStart Hook Tests
-// =============================================================================
 
 mod basic_sessions;
 mod direct_hook;

@@ -177,12 +177,9 @@ pub fn execute(args: &StatusArgs, cli: &Cli, cas_root: &Path) -> anyhow::Result<
             fmt.warning("Sync disabled via environment")?;
         }
 
-        // cas-e477: supervisors of this repo on any machine, via Cassy Cloud.
-        // Verbose only: the one-line summary and --json stay offline.
         fmt.newline()?;
         fmt.subheading("Peers")?;
         section_rule(&mut fmt)?;
-        // cas-f707: never list the session running this command as its own peer.
         let self_id = crate::cloud::peers::cli_self_id(cas_root);
         for line in crate::cloud::peers::peers_section(cas_root, self_id.as_deref()).lines() {
             fmt.write_raw(&format!("  {line}"))?;

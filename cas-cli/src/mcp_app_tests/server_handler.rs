@@ -1307,7 +1307,6 @@ async fn concurrent_timeout_receipts_do_not_turn_unknown_into_committed_cas_e4a8
     assert_eq!(committed["notification_id"], 42);
     let unknown = unknown.unwrap_err();
     let data = unknown.data.unwrap();
-    // cas-cd0f: the uncommitted send keeps running under its continuation.
     assert_eq!(data["mutation_outcome"], "IN_PROGRESS");
     assert!(data["notification_id"].is_null());
     assert_eq!(data["budget_ms"], 10);

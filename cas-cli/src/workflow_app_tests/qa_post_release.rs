@@ -165,7 +165,6 @@ async fn batch_receipt_offer_names_live_parked_deliveries_once_per_set_cas_3a25(
     }
     assert_eq!(offer_batch_receipts(&cas).unwrap(), 1);
     assert_eq!(offer_batch_receipts(&cas).unwrap(), 0);
-    // cas-8863: unrelated integrations move the target, not its live task set.
     let mut target_tip = live.clone();
     for name in ["unrelated-one", "unrelated-two"] {
         git(&["checkout", "-qb", name, &target_tip]);
@@ -199,8 +198,6 @@ async fn batch_receipt_offer_names_live_parked_deliveries_once_per_set_cas_3a25(
     );
     assert!(rows.iter().all(|row| !row.payload.contains("cas-unpushed")), "{rows:?}");
 
-    // cas-0f7b: an ownership transfer after queue selection invalidates
-    // the old recipient at the actual transport claim, not just emission.
     let queue = crate::store::open_prompt_queue_store(&cas).unwrap();
     let old = queue.peek_all(10).unwrap();
     assert!(old.iter().all(|row| row.target == supervisor.name && row.factory_session == supervisor.factory_session));
@@ -214,17 +211,14 @@ async fn batch_receipt_offer_names_live_parked_deliveries_once_per_set_cas_3a25(
     assert!(crate::store::open_supervisor_queue_store(&cas).unwrap().list_pending(&supervisor.id).unwrap().is_empty());
     epic.epic_verification_owner = Some(unrelated.id.clone());
     tasks.update(&epic).unwrap();
-    // cas-3e412: once per set; a new owner does not get a second copy.
     for _ in 0..2 {
         assert_eq!(offer_batch_receipts(&cas).unwrap(), 0);
     }
     assert!(queue.peek_all(10).unwrap().iter().all(|row| row.target != unrelated.name));
 
-    // GH #1656: both delivered tasks remain covered after their worker retires.
     let mut retired = tasks.get("cas-live").unwrap();
     retired.id = "cas-retired".into();
     tasks.add(&retired).unwrap();
-    // cas-d31ab: two members share one hold kind, alongside review holds.
     for id in ["cas-held-a", "cas-held-b"] {
         let mut held = retired.clone();
         held.id = id.into();
@@ -293,12 +287,10 @@ async fn batch_receipt_offer_names_live_parked_deliveries_once_per_set_cas_3a25(
     // A new receipt gets one grouped notice; replay of that receipt stays quiet.
     let qa = text(service.verify(request("task")).await.unwrap());
     assert_eq!(pending_holds().len(), 2);
-    // cas-809a: an epic takes no receipt of its own, so its status names the child receipts covering it.
     let mut train = Task::new("cas-train".into(), "train".into());
     train.task_type = cas_types::TaskType::Epic;
     tasks.add(&train).unwrap();
     tasks.add_dependency(&cas_types::Dependency::new("cas-live".into(), "cas-train".into(), cas_types::DependencyType::ParentChild)).unwrap();
-    // cas-c041: once a post-merge reopen retires the active anchor, close reads the same receipt qa_status does.
     let mut reopened = tasks.get("cas-live").unwrap();
     let retired = reopened.deliverables.factory_branch_anchor.take().unwrap();
     reopened.deliverables.historical_factory_branch_anchors.push(retired);

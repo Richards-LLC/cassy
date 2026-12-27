@@ -273,8 +273,6 @@ fn accepted_proposal_tasks_with_foreign_origin_are_never_purge_candidates() {
     seed_project_scoped_db(&conn);
     conn.execute("ALTER TABLE tasks ADD COLUMN notes TEXT", [])
         .unwrap();
-    // cas-11ba: a provenance block in free-text notes (a close, cancel or
-    // request_changes reason can carry one) proves nothing.
     conn.execute(
         "UPDATE tasks SET notes = ?1 WHERE id = 'foreign-1'",
         ["--- BEGIN SERVER-ATTESTED PROPOSAL PROVENANCE ---\n  target_project_canonical_id: cas-src\n--- END SERVER-ATTESTED PROPOSAL PROVENANCE ---"],

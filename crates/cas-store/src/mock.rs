@@ -25,9 +25,6 @@ impl IdCounter {
     }
 }
 
-// =============================================================================
-// MockStore - Entry storage
-// =============================================================================
 
 /// In-memory mock implementation of the Store trait
 #[derive(Debug)]
@@ -321,9 +318,6 @@ impl Store for MockStore {
     }
 }
 
-// =============================================================================
-// MockRuleStore - Rule storage
-// =============================================================================
 
 /// In-memory mock implementation of the RuleStore trait
 #[derive(Debug)]
@@ -444,9 +438,6 @@ impl RuleStore for MockRuleStore {
     }
 }
 
-// =============================================================================
-// MockSkillStore - Skill storage
-// =============================================================================
 
 /// In-memory mock implementation of the SkillStore trait
 #[derive(Debug)]

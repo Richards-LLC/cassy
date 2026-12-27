@@ -13,9 +13,6 @@ fn cas_cmd(root: &Path) -> Command {
     let xdg = root.join(".test-xdg-config");
     std::fs::create_dir_all(&home).unwrap();
     std::fs::create_dir_all(&xdg).unwrap();
-    // cas-937a: scrub every inherited CAS_* variable. Run from a factory
-    // worker, CAS_AGENT_ROLE=worker leaked through and cas-49c0's worker
-    // refusal rejected every `cas update --all-projects` these tests drive.
     for (key, _) in std::env::vars_os() {
         if key.to_string_lossy().starts_with("CAS_") {
             cmd.env_remove(key);
@@ -135,8 +132,6 @@ fn all_projects_dry_run_is_non_mutating_then_syncs_every_discovered_project() {
         .current_dir(root)
         .env("CAS_ROOT", first.join(".cas"))
         .env("CAS_PROJECT_ROOTS", &projects)
-        // cas-c738: both projects are refreshed at once, each in a worker
-        // process, and the receipt says how long every phase took.
         .env("CAS_UPDATE_JOBS", "2")
         .args(["--json", "update", "--all-projects"])
         .assert()
@@ -313,8 +308,6 @@ fn all_projects_runs_migrations_against_the_user_level_store() {
         .success();
     let output = String::from_utf8_lossy(&update.get_output().stdout);
 
-    // cas-be05: --json prints exactly one document, the refresh receipt, and
-    // what each phase printed is nested in it rather than printed beside it.
     let documents = output
         .lines()
         .filter(|line| !line.trim().is_empty())

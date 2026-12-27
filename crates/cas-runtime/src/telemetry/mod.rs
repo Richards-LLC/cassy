@@ -260,11 +260,9 @@ pub fn init(cas_root: &Path) -> Result<(), MemError> {
     let config = Config::load(cas_root)?;
     let telemetry_config = config.telemetry.clone().unwrap_or_default();
 
-    // Check global consent first - no telemetry until user explicitly opts in
     let global_consent = crate::config::get_telemetry_consent();
     let consent_given = global_consent.unwrap_or(false);
 
-    // Check environment override: CAS_TELEMETRY=1 enables, takes precedence
     let env_enabled = std::env::var("CAS_TELEMETRY")
         .map(|v| v == "1" || v.to_lowercase() == "true")
         .unwrap_or(false);
@@ -427,7 +425,6 @@ mod tests {
     #[test]
     fn test_uuid_v4_format() {
         let id = uuid_v4();
-        // Check format: 8-4-4-4-12
         let parts: Vec<&str> = id.split('-').collect();
         assert_eq!(parts.len(), 5);
         assert_eq!(parts[0].len(), 8);
@@ -436,7 +433,6 @@ mod tests {
         assert_eq!(parts[3].len(), 4);
         assert_eq!(parts[4].len(), 12);
 
-        // Check version nibble (should be 4)
         assert!(parts[2].starts_with('4'));
     }
 

@@ -29,9 +29,6 @@ pub(super) fn cloud_team_only_check(cas_root: &Path) -> Check {
             }
         }
         Ok(config) => {
-            // cas-25c1: the cloud already said this project is team-owned.
-            // A checkout that never got `cloud.team_only` keeps queueing
-            // personal rows the cloud refuses; name the exact fix.
             let mismatch = crate::cloud::SyncQueue::open_read_only(cas_root)
                 .ok()
                 .and_then(|queue| {

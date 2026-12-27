@@ -566,8 +566,6 @@ fn automatic_verifier_records_exact_dispatch_without_hand_launch_cas_381f() {
     std::fs::create_dir_all(&bin).unwrap();
     env.set("CAS_TEST_HUB_PATH", &bin);
     env.remove("CODEX_HOME");
-    // cas-c386: the default home is logged out and the logged-in account
-    // has no usage yet, so no account is recommended on capacity alone.
     std::fs::create_dir_all(env.home().join(".codex")).unwrap();
     let account = env.home().join(".codex-review");
     std::fs::create_dir_all(account.join("sessions")).unwrap();
@@ -626,7 +624,6 @@ cat "$CAS_TEST_VERIFIER_RESPONSE"
     )
     .unwrap();
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-    // cas-bdde: a logged-in Claude CLI, written before any child runs.
     let claude = bin.join("claude");
     std::fs::write(&claude, r#"#!/bin/sh
 [ "$1" = --version ] && { echo '9.9.9 (Claude Code)'; exit 0; }
@@ -736,7 +733,6 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
             crate::mcp::AgentIdentitySource::ServerInternal,
         )
         .unwrap();
-        // cas-a79e: a Codex worker's delivery is reviewed by the Codex stub.
         let mut worker = cas_types::Agent::new_with_role("worker".into(), "worker".into(), cas_types::AgentRole::Worker);
         worker.metadata.insert("worker_cli".into(), "codex".into());
         core.open_agent_store().unwrap().register(&worker).unwrap();
@@ -804,8 +800,6 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
         env.set("CAS_TEST_VERIFIER_GATE", &gate);
         env.set("CAS_TEST_VERIFIER_RESPONSE", &response_path);
         env.set("CAS_TEST_VERIFIER_STATUS", status);
-        // cas-f2dc: drive the real merge refusal with automatic review on;
-        // the refusal leaves the one running verifier's dispatch in place.
         let held = core.prepare_premerge_verification(&task, repo, "factory/worker", "epic/train")
             .err().unwrap_or_else(|| panic!("{status}: an unreviewed delivery cannot merge"));
         let dispatch = cas_store::get_latest_verification_dispatch(&root, &task.id)
@@ -830,9 +824,6 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
             tasks.update(&settled).unwrap();
         }
         if status == "target_move" {
-            // GH #1837: the approved review is about to finish against an
-            // old target. The adjacent edit touches the delivered path,
-            // so the stale result cannot approve or publish a new candidate.
             commit_file(repo, "README.md",
                 "new heading\n\nbase\n\nfooter\n", "target moved during review");
         }
@@ -929,7 +920,6 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
         assert!(body.contains(&candidate.proof.worktree_root));
         assert!(body.contains("preserve drafts"));
         assert!(body.contains("scoped worker proof"));
-        // cas-e17a: the verifier reads the evidence where park wrote it.
         let base = crate::config::resolved_factory_artifacts_root(None);
         let [evidence, _] = crate::config::factory_task_artifact_dirs(&root, &base, &task.id);
         assert!(body.contains(&evidence.display().to_string()), "{status}: {}", evidence.display());
@@ -942,8 +932,6 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
                 )
                 .is_empty()
             );
-            // GH #2365: the landed merge opens the supervisor's next step,
-            // so it wakes it exactly once.
             assert_eq!(prompts.len(), 1, "a landed automatic merge wakes the supervisor once: {prompts:?}");
             assert!(prompts[0].prompt.contains(&dispatch.id), "{prompts:?}");
         } else if status == "late_error" {
@@ -1035,8 +1023,6 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
                 "confidence":0.95, "files_reviewed":"README.md", "issues":"[]",
             }).to_string()).unwrap();
             env.set("CAS_TEST_VERIFIER_STATUS", "approved");
-            // GH #2135: the first attempt's deadline lapses before the retry,
-            // so the replacement must refresh and review the same dispatch.
             rusqlite::Connection::open(root.join("cas.db")).unwrap().execute(
                 "UPDATE verification_dispatches SET deadline_at = ?2 WHERE id = ?1",
                 rusqlite::params![dispatch.id, (chrono::Utc::now() - chrono::Duration::minutes(1)).to_rfc3339()],
@@ -1068,11 +1054,6 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
             dispatch.id, candidate.proof.head_commit
         );
     }
-    // GH #1867: a no-code close dispatch has no candidate proof. The same
-    // daemon-owned verifier reviews it and records the exact verdict, and
-    // the owner hears about either outcome. GH #2383: an approval of a
-    // train delivery whose worker blocked on the wait closes it for the
-    // train owner; a real gate stays held and is recorded on the task.
     for case in ["approved", "foreign-train", "rejected", "candidate-lane"] {
         let status = if case == "rejected" { "rejected" } else { "approved" };
         let dir = tempfile::tempdir().unwrap();
@@ -1106,7 +1087,6 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
             "worker".into(), "worker".into(), cas_types::AgentRole::Worker,
         );
         worker.factory_session = owner.factory_session.clone();
-        // cas-a79e: a Codex worker's delivery is reviewed by the Codex stub.
         worker.metadata.insert("worker_cli".into(), "codex".into());
         core.open_agent_store().unwrap().register(&worker).unwrap();
         core.bind_agent_identity(worker.id.clone(), crate::mcp::AgentIdentitySource::ServerInternal).unwrap();
@@ -1281,16 +1261,10 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
     ids.push("cas-verifier-catalogue");
     let (_dir, core, _, dispatches) = contention_fixture(&ids);
     env.set("CAS_ROOT", &core.cas_root);
-    // cas-a79e (#597615): a delivery is reviewed by its own provider first.
-    // The fixture's tasks have no registered assignee, so they are Claude's;
-    // the Codex account cases below review a Codex worker's delivery.
     let mut codex_worker = cas_types::Agent::new_with_role("codex-delivery".into(), "codex-delivery".into(), cas_types::AgentRole::Worker);
     codex_worker.metadata.insert("worker_cli".into(), "codex".into());
     core.open_agent_store().unwrap().register(&codex_worker).unwrap();
     let codex = |task: &Task| Task { assignee: Some(codex_worker.name.clone()), ..task.clone() };
-    // cas-dddb: the preferred account lists no verifier model, so a second
-    // logged-in Codex account reviews before Claude, on its own catalogue's
-    // fallback model (cas-3857).
     let second = env.home().join(".codex-spare");
     std::fs::create_dir_all(second.join("sessions")).unwrap();
     std::fs::write(second.join("auth.json"), r#"{"auth_mode":"chatgpt"}"#).unwrap();
@@ -1371,9 +1345,6 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
     let eligible = crate::account_selection::launch_choice(&accounts, provider, now + chrono::Duration::hours(1), &policy);
     assert_eq!(eligible.recommended.unwrap().account.name, "main");
 
-    // cas-a79e (#597615): a Codex supervisor's or worker's delivery is
-    // reviewed by Codex first and a Claude delivery by Claude. Once every
-    // Claude account is spent, a Claude delivery falls back to Codex.
     use cas_mux::SupervisorCli::{Agy, Claude, Codex};
     let (task, dispatch) = quota_dispatches.last().unwrap();
     let mut supervisor = cas_types::Agent::new_with_role("codex-supervisor".into(), "codex-supervisor".into(), cas_types::AgentRole::Supervisor);
@@ -1400,7 +1371,6 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
     assert_eq!(std::fs::read_to_string(&launches).unwrap().lines().collect::<Vec<_>>(), [".claude-review", ".codex", ".codex-review"]);
     let verdict = cas_store::get_verification_for_dispatch(&core.cas_root, &dispatch.id).unwrap().unwrap();
     assert_eq!(verdict.status, VerificationStatus::Rejected);
-    // cas-416f: each model reads its own wording, also after a failover.
     let asked: Vec<_> = std::fs::read_dir(core.cas_root.join("verification-runs").join(&dispatch.id)).unwrap()
         .map(|attempt| std::fs::read_to_string(attempt.unwrap().path().join("prompt.txt")).unwrap().contains("review_areas")).collect();
     assert_eq!((asked.len(), asked.iter().filter(|asked| **asked).count()), (3, 1), "only Claude's attempt asks for review areas");

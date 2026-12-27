@@ -421,9 +421,6 @@ env_vars = ["OPERATOR_EXTRA", "NODE_COMPILE_CACHE"]
 
     let updated = std::fs::read_to_string(codex_dir.join("config.toml")).unwrap();
     let config: toml::Value = toml::from_str(&updated).unwrap();
-    // cas-8a20: a Cassy entry under a non-canonical key migrates to `cs` so
-    // it merges with the project and spawn-injected `cs` layers instead of
-    // starting a second `cas serve`.
     assert!(
         config
             .get("mcp_servers")
@@ -797,7 +794,6 @@ fn committed_codex_hooks_file_regenerates_without_byte_changes() {
 // Note: configure_mcp_server tests removed because they require the claude CLI
 // which isn't available in test environments. The function now uses `claude mcp add`.
 
-// =============================================================================
 // Characterization tests for hook emission format (shell-form)
 //
 // get_cas_hooks_config emits shell-form `"command": "cas hook <Event>"`
@@ -815,7 +811,6 @@ fn committed_codex_hooks_file_regenerates_without_byte_changes() {
 // Both legacy on-disk forms (malformed exec-form `args[0]=="cas"` and
 // shell-form) remain recognised by has_cas_hook_entries / strip_cas_hooks so
 // users upgrade cleanly on the next `cas init`.
-// =============================================================================
 
 /// Extract the first hook entry's "command" value for a given event name.
 /// Returns None when the event is absent or the hook has no "command" key
@@ -1145,18 +1140,6 @@ fn legacy_forms_still_detected_and_stripped() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// cas-fda1 — sealed verifier handoff hook installation is an ATOMIC
-// configuration invariant.
-//
-// PreToolUse is the only route that can issue a sealed task-verifier handoff.
-// SubagentStart binds it; PostToolUseFailure and PermissionDenied are the two
-// terminal cleanup routes for a still-unbound handoff. Before this fix those
-// three hung off `stop.enabled`, `post_tool_use.enabled`, and
-// `permission_request.enabled` — flags independent of `pre_tool_use.enabled` —
-// so valid configurations could issue a handoff that could never bind or be
-// cleaned up, wedging every later verifier spawn until expiry.
-// ---------------------------------------------------------------------------
 
 /// Build a HookConfig with the four independent flags that used to gate the
 /// sealed-handoff lifecycle set explicitly. Everything else stays at default.
@@ -1348,14 +1331,12 @@ fn unrelated_hooks_still_track_their_own_flags() {
     }
 }
 
-// ---------------------------------------------------------------------------
 // cas-5b96: multi-config-dir awareness
 //
 // Claude Code reads `$CLAUDE_CONFIG_DIR/settings.json` when the variable is set
 // and `~/.claude/settings.json` otherwise. Treating hooks in `~/.claude` as
 // covering *every* session silently stripped project hooks and left alt-dir
 // sessions with zero Cassy hooks.
-// ---------------------------------------------------------------------------
 
 use crate::cli::hook::config_gen::{config_dir_has_cas_hooks, config_dirs_missing_cas_hooks};
 use crate::cli::hook::configure_claude_hooks_with_config_dirs;

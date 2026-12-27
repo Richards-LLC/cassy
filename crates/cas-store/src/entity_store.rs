@@ -293,7 +293,6 @@ impl EntityStore for SqliteEntityStore {
             return Ok(Some(entity));
         }
 
-        // Check aliases (search in JSON array)
         let type_filter = entity_type
             .map(|t| format!(" AND type = '{t}'"))
             .unwrap_or_default();
@@ -310,7 +309,6 @@ impl EntityStore for SqliteEntityStore {
             .filter_map(|r| r.ok())
             .collect();
 
-        // Check each entity's aliases for exact match
         for entity in entities {
             if entity.matches_name(name) {
                 return Ok(Some(entity));

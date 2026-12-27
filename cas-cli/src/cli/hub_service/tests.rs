@@ -1008,8 +1008,6 @@ fn inactive_detached_warning_only_flags_a_bypassed_service() {
         inactive_detached_warning_for(false, Some(false), true, Some("update")),
         None
     );
-    // cas-621ec: an inactive service with no hub at all is the state a
-    // SIGPIPE-killed service left behind; it is reported, not skipped.
     assert_eq!(
         inactive_detached_warning_for(true, Some(false), false, Some("update")),
         Some(INACTIVE_SERVICE_NO_HUB_ERROR)

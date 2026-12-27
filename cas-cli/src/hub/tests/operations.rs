@@ -276,7 +276,6 @@ async fn cas_1996_secret_answer_saves_a_private_file_and_sends_only_its_path() {
 
     let file = fixture._temp.path().join("creds/project/STRIPE_KEY");
     assert_eq!(body["path"], file.display().to_string(), "{body}");
-    // cas-2f55: auto-delete is off unless chosen: nothing is listed for deletion.
     assert!(body["auto_delete"].is_null(), "{body}");
     assert!(!fixture.cas_dir.join("secret-auto-delete.json").exists());
     // pin: the file holds exactly the pasted value, with surrounding whitespace trimmed.
@@ -328,7 +327,6 @@ async fn cas_1996_secret_answer_saves_a_private_file_and_sends_only_its_path() {
     assert!(!fixture._temp.path().join("creds/project/NPM_TOKEN").exists());
     assert!(queue.queued_prompt(declined).unwrap().unwrap().acked_at.is_some(), "a decline answers the request");
 
-    // cas-2f55: chosen on the card, the file goes once the supervisor answers the "saved" reply.
     let chosen = record_secret_request(&fixture.cas_dir, OperatorTurnKind::Secret, "DEPLOY_KEY");
     let (status, body) = fixture
         .call("POST", &format!("/v1/sessions/{OPS_SESSION}/secrets/{chosen}"), Some(serde_json::json!({"value": "dk-value", "auto_delete": "after_use"})))
@@ -457,7 +455,6 @@ async fn cas_1996_secret_answer_refuses_unscoped_devices_and_other_turns() {
         .call("POST", &format!("/v1/sessions/{OPS_SESSION}/secrets/{secret}"), Some(serde_json::json!({"value": "sk", "decline": true})))
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-    // cas-2f55: an unknown deletion choice is refused before anything is saved.
     let (status, body) = fixture
         .call("POST", &format!("/v1/sessions/{OPS_SESSION}/secrets/{secret}"), Some(serde_json::json!({"value": "sk", "auto_delete": "forever"})))
         .await;

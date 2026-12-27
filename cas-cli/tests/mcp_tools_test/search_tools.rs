@@ -439,7 +439,6 @@ async fn artifact_fixture_content_is_searchable_after_backfill() {
     let (temp, service) = setup_cas(&mut test_env);
     let artifacts_root = temp.path().join("durable-artifacts");
     let task_id = "cas-artifact-fixture";
-    // cas-6ebf: search discovers the project-scoped artifact namespace.
     let artifact = cas::config::project_factory_artifacts_root(&temp.path().join(".cas"), &artifacts_root)
         .join(task_id)
         .join("SEND-LOG.md");

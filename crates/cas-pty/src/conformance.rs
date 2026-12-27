@@ -748,7 +748,6 @@ mod tests {
             status("liveness_from_agy_transcript").status,
             ConformanceStatus::NotCovered
         );
-        // cas-ef31: measured live, but only a turn-start delivery, not mid-turn.
         for id in ["turn_start_message_delivery", "urgent_esc_interrupt_and_inject"] {
             assert!(!status(id).required, "{id}");
             assert_eq!(status(id).status, ConformanceStatus::Pass, "{id}");

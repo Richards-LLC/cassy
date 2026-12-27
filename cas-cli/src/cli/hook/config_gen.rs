@@ -614,7 +614,6 @@ pub fn get_cas_mcp_permissions() -> Vec<String> {
     vec![
         "mcp__cas__task".to_string(),
         "mcp__cas__coordination".to_string(),
-        // cas-8563b (D2): supervisor fleet control, split out of coordination.
         "mcp__cas__factory".to_string(),
         "mcp__cas__memory".to_string(),
         "mcp__cas__search".to_string(),
@@ -678,7 +677,6 @@ pub fn configure_mcp_server(project_root: &Path) -> anyhow::Result<bool> {
     // Write back with pretty formatting
     let formatted = canonical_json_pretty(&config)?;
 
-    // Check if content actually changed
     if existing_content.as_ref() == Some(&formatted) {
         return Ok(false);
     }

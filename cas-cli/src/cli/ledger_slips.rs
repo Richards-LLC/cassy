@@ -429,7 +429,6 @@ mod tests {
             row("17:49:26", "cas-c454", gate("pass", incident_merge)),
             row("17:49:26", "cas-c454", override_merge()),
             row("17:51:39", "cas-c454", verdict("fail", "ver-2", "dc-c454", "independent", Some(2.7))),
-            // cas-28f7: two rejections, each after its own pre-merge dispatch.
             row("18:31:23", "cas-28f7", verdict("fail", "ver-3", "dc-28f7", "independent", Some(3.1))),
             row("19:02:09", "cas-28f7", verdict("fail", "ver-4", "dc-28f7", "independent", Some(2.8))),
             // A cycle with no supervisor dispatch, a supervisor-direct verdict and another project's row never count.

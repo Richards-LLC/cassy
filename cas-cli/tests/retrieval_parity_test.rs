@@ -196,9 +196,6 @@ fn delete_entry(dir: &Path, id: &str) {
     assert_eq!(n, 1, "test setup must delete exactly one row");
 }
 
-// --------------------------------------------------------------------------
-// Acceptance criterion 1 + 3: capture then replay against an unchanged store.
-// --------------------------------------------------------------------------
 
 #[test]
 fn replay_against_an_unchanged_store_reports_full_parity() {
@@ -231,9 +228,6 @@ fn capture_is_deterministic() {
     );
 }
 
-// --------------------------------------------------------------------------
-// Acceptance criterion 4: the failure path is proven, not assumed.
-// --------------------------------------------------------------------------
 
 #[test]
 fn replay_detects_a_deleted_memory() {
@@ -356,9 +350,6 @@ fn a_generous_tolerance_forgives_the_same_rank_drop() {
     );
 }
 
-// --------------------------------------------------------------------------
-// Acceptance criterion 2: coverage of every type and tier in the corpus.
-// --------------------------------------------------------------------------
 
 #[test]
 fn capture_refuses_a_query_set_with_coverage_gaps() {
@@ -414,9 +405,6 @@ fn the_committed_query_set_parses_and_covers_all_types_and_tiers() {
     );
 }
 
-// --------------------------------------------------------------------------
-// Acceptance criterion 5: no writes, in either mode.
-// --------------------------------------------------------------------------
 
 #[test]
 fn the_read_only_connection_rejects_writes() {
@@ -500,13 +488,7 @@ fn a_missing_search_index_is_never_created_by_a_run() {
     );
 }
 
-// --------------------------------------------------------------------------
-// Baseline round-tripping.
-// --------------------------------------------------------------------------
 
-// --------------------------------------------------------------------------
-// Fixture exclusion (mapping-spec §3: 994/1696 rows are five test strings).
-// --------------------------------------------------------------------------
 
 /// Seed a store that also contains fixture rows, as the live databases do.
 fn seed_with_fixtures(dir: &Path) {
@@ -642,9 +624,6 @@ fn excluded_rows_do_not_shift_the_ranks_of_real_rows() {
     }
 }
 
-// --------------------------------------------------------------------------
-// SessionStart merge path (inventory §3.1).
-// --------------------------------------------------------------------------
 
 #[test]
 fn session_merge_prefers_project_over_global_on_the_stripped_id() {

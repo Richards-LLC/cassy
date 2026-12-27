@@ -80,9 +80,6 @@ fn run(
     retrieval_eval::run_all(fixture).expect("harness run")
 }
 
-// --------------------------------------------------------------------------
-// Acceptance criterion 1: the fixture is real, labeled, and self-contained.
-// --------------------------------------------------------------------------
 
 #[test]
 fn the_committed_fixture_is_well_formed_and_self_contained() {
@@ -285,15 +282,6 @@ fn the_fixture_carries_the_real_tier_skew_it_claims_to_measure() {
     );
 }
 
-// --------------------------------------------------------------------------
-// cas-b06c: the PRODUCTION Helpful-Memories path.
-//
-// cas-e0ed's `helpful_memories` selector passes `ContextStores::empty()`, so
-// `build_start.rs` falls back to `BasicContextScorer`. Production does not:
-// `cas-cli/src/hooks/context.rs` opens `HybridContextScorer::open_with_graph`
-// and passes it as `entry_scorer`. Everything below measures that real path
-// and keeps the Basic selector as the labelled fallback control.
-// --------------------------------------------------------------------------
 
 fn the_production_selector_is_measured_and_gated_in_every_mode(
     fixture: &EvalFixture,
@@ -860,9 +848,6 @@ fn distinct_rankings(
         .len()
 }
 
-// --------------------------------------------------------------------------
-// The measured findings, pinned so a future change has to notice them.
-// --------------------------------------------------------------------------
 
 #[test]
 fn helpful_memories_returns_the_same_ranking_for_every_prompt_context() {
@@ -951,9 +936,6 @@ fn the_two_tier_modes_agree_today_and_the_harness_says_why(
     }
 }
 
-// --------------------------------------------------------------------------
-// Acceptance criterion 2 + 3: report the metrics, gate on the baseline.
-// --------------------------------------------------------------------------
 
 fn harness_reports_precision_and_recall_and_holds_the_committed_baseline(
     fixture: &EvalFixture,
@@ -1024,9 +1006,6 @@ fn harness_reports_precision_and_recall_and_holds_the_committed_baseline(
     );
 }
 
-// --------------------------------------------------------------------------
-// Acceptance criterion 3: the failure path is proven, not assumed.
-// --------------------------------------------------------------------------
 
 fn the_gate_fires_on_a_deliberate_corpus_regression(
     fixture: &EvalFixture,
@@ -1167,9 +1146,6 @@ fn a_dropped_selector_is_reported_rather_than_skipped() {
     assert!(missing[0].key.starts_with(SELECTOR_HELPFUL_MEMORIES));
 }
 
-// --------------------------------------------------------------------------
-// Acceptance criterion 4: the documented re-baseline path is the real one.
-// --------------------------------------------------------------------------
 
 #[test]
 // pin: The retrieval evaluation procedure documents unreplicated inputs and its public rebaseline switch alongside runtime coverage.
@@ -1186,9 +1162,6 @@ fn the_documented_rebaseline_switch_is_the_one_the_harness_reads() {
     );
 }
 
-// --------------------------------------------------------------------------
-// helpers
-// --------------------------------------------------------------------------
 
 fn metrics_stub(precision: f64, recall: f64) -> retrieval_eval::SelectorMetrics {
     retrieval_eval::SelectorMetrics {

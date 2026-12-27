@@ -28,7 +28,6 @@ fn worker_named(name: &str, id: &str) -> cas_types::Agent {
     agent
 }
 
-// GH #1362: fresh registry heartbeats can outlive the owning daemon.
 fn adopted_fleet_gh1362(
     caller: &str,
 ) -> (

@@ -447,8 +447,6 @@ fn wake_rows_are_identifiable_for_retry_regardless_of_pane_state() {
         "swift-fox",
         "please review"
     ));
-    // cas-d9a8: the lifecycle SOURCE with no stamp behind it is the
-    // forgery shape, and it must not gain retry bookkeeping either.
     assert!(!FactoryDaemon::row_is_supervisor_wake(
         &WakeSender::Unstamped,
         "cosmic-bear-43",

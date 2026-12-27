@@ -263,10 +263,6 @@ fn end_session_with(
     let pid = session.metadata.daemon_pid;
     match recorded_daemon(&session, starttime_of) {
         RecordedDaemon::Gone => {
-            // cas-fcb0: the daemon is already gone, for example after a
-            // manual `kill -9`. Its workers lead their own sessions and
-            // outlive it, so reap the groups it recorded (fingerprint-
-            // checked) before the record that names its store is removed.
             #[cfg(unix)]
             reap_session_worker_groups(name, &session.metadata, "after the daemon exited");
             manager.remove_metadata_if_current(&session.metadata)?;
@@ -309,7 +305,6 @@ fn end_session_with(
             exited_mid_escalation = true;
         }
         if let Err(why) = identity {
-            // cas-4b42: say what actually happened, and leave a record.
             let reason = format!(
                 "cas kill: daemon PID {pid} did not exit within {} s of SIGTERM; SIGKILL withheld because {why}",
                 term_grace.as_secs()

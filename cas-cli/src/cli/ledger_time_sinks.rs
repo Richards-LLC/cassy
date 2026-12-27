@@ -1200,7 +1200,6 @@ mod tests {
                          duration: f64,
                          no_op: bool,
                          supersedes: Option<String>| {
-            // cas-2589: a turn the provider refused never ran.
             let failure = key.ends_with("-refused").then_some(cas_store::TurnFailure::ProviderPolicy);
             let mut event = NewQualityEvent::new(
                 key,

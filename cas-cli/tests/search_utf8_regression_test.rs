@@ -41,11 +41,9 @@ const CRASH_FIXTURE: &str =
 /// contain it by accident.
 const FIXTURE_PREVIEW_MARKER: &str = "build_configs_for_mux";
 
-// ============================================================================
 // JSON-RPC plumbing (copied from mcp_protocol_test.rs to keep this
 // regression test self-contained; cross-file test-util extraction is
 // tracked as a separate refactor under the EPIC).
-// ============================================================================
 
 #[derive(Debug, Serialize)]
 struct JsonRpcRequest {
@@ -209,9 +207,6 @@ fn is_tool_error(result: &Value) -> bool {
         .unwrap_or(false)
 }
 
-// ============================================================================
-// The regression
-// ============================================================================
 
 #[test]
 fn search_with_multibyte_boundary_content_does_not_crash_server() {

@@ -35,7 +35,6 @@ async fn reload_cassy_requires_a_replacement_live_registry_pid_and_version() {
     use cas_store::HistoryStore;
     if !fixture_child("factory_app_tests::supervisor_commands::reload_cassy_requires_a_replacement_live_registry_pid_and_version") { return; }
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
-    // cas-8c4f: proof is the installed build, so the fixture names one.
     *crate::factory_binary_skew::INSTALLED_VERSION_FOR_TEST.lock().unwrap() = Some("9.99.2".into());
     // The fixture servers record this test binary's own build hash.
     *crate::factory_binary_skew::INSTALLED_BUILD_FOR_TEST.lock().unwrap() = known_build_hash().map(str::to_owned);
@@ -133,8 +132,6 @@ async fn reload_cassy_requires_a_replacement_live_registry_pid_and_version() {
         let writes = std::fs::read(root.path().join("input")).unwrap();
         assert_eq!(String::from_utf8_lossy(&writes).matches("/mcp reconnect cas").count(), 1, "one native command, even on replay");
         daemon.app.mux.get_mut(&name).unwrap().feed("\x1bcSuccessfully reconnected to cas\r\n❯".as_bytes()).unwrap();
-        // cas-7894: a brief holder of the shared connection, on a pass whose
-        // budget is spent, must not turn this poll into a failure.
         let shared = cas_store::shared_db::shared_connection(&daemon.app.cas_dir().join("cas.db")).unwrap();
         let (held_tx, held) = std::sync::mpsc::channel();
         let holder = std::thread::spawn(move || {
@@ -160,10 +157,6 @@ async fn reload_cassy_requires_a_replacement_live_registry_pid_and_version() {
         record(&daemon, stale.0.id(), Some("9.99.0"));
         assert!(matches!(reload_observation(daemon.app.cas_dir(), &daemon.session_name, &name, &[old.0.id()], sent), Some((Phase::Unconfirmed, _))));
         record(&daemon, replacement.0.id(), None);
-        // GH #2183: the replacement records its startup epoch while
-        // another factory process holds the write lock. Daemon startup
-        // logs a failed epoch write and serves on (daemon.rs:1096), so
-        // the outcome is judged by what status and Reload Cassy see.
         let db = daemon.app.cas_dir().join("cas.db");
         let (held, release) = std::sync::mpsc::channel();
         let writer = std::thread::spawn(move || {
@@ -219,7 +212,6 @@ async fn reload_cassy_requires_a_replacement_live_registry_pid_and_version() {
             while daemon.app.supervisor_cassy_badge.is_none() { tokio::task::yield_now().await; daemon.refresh_supervisor_cassy_badge(); }
         }).await.expect("status bar badge");
         assert!(daemon.app.supervisor_cassy_badge.as_deref().is_some_and(|badge| badge.contains("9.99.2")));
-        // cas-724e: a rebuild installed at the same version is not current.
         *crate::factory_binary_skew::INSTALLED_BUILD_FOR_TEST.lock().unwrap() = Some("another-build".into());
         let rebuilt = daemon.dispatch_supervisor_command(Request::Run { command, confirmed: false }, "reload-rebuild".into(), owner.clone()).await.unwrap();
         assert!(matches!(rebuilt, DaemonMessage::SupervisorCommandReceipt { receipt } if receipt.phase != Phase::Observed));

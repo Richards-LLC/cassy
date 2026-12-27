@@ -19,7 +19,6 @@ fn test_agent_crud() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (_temp, store) = create_test_store(&mut env);
 
-    // Register agent
     let agent = Agent::new("agent-test".to_string(), "Test Agent".to_string());
     store.register(&agent).unwrap();
 
@@ -46,7 +45,6 @@ fn test_agent_crud() {
     assert!(store.get("agent-test").is_err());
 }
 
-// --- cas-b157: typed pid_starttime field round-trips through INSERT/UPDATE/SELECT
 
 #[test]
 fn test_agent_pid_starttime_round_trips_through_register_and_update() {
@@ -605,7 +603,6 @@ fn test_lease_claim_and_release() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (_temp, store) = create_test_store(&mut env);
 
-    // Register agent
     let agent = Agent::new("agent-1".to_string(), "Agent 1".to_string());
     store.register(&agent).unwrap();
 
@@ -620,7 +617,6 @@ fn test_lease_claim_and_release() {
     assert_eq!(lease.agent_id, "agent-1");
     assert_eq!(lease.claim_reason, Some("Testing".to_string()));
 
-    // Verify agent's active task count
     let agent = store.get("agent-1").unwrap();
     assert_eq!(agent.active_tasks, 1);
 
@@ -670,8 +666,6 @@ fn test_lease_renewal() {
     assert!(after.expires_at > before.expires_at);
     assert_eq!(after.renewal_count, 1);
 
-    // cas-eb7ff: the registry accepts canonical ids and legacy names, but
-    // renewal belongs only to the currently assigned, running task.
     let peer = Agent::new("peer-id".into(), "peer-name".into());
     store.register(&peer).unwrap();
     for role in [
@@ -923,14 +917,12 @@ fn test_expired_lease_reclaim() {
     let count = store.reclaim_expired_leases().unwrap();
     assert_eq!(count, 1);
 
-    // Verify no active lease exists (get_lease only returns active leases)
     let lease = store.get_lease("task-expire").unwrap();
     assert!(
         lease.is_none(),
         "Expired lease should not be returned by get_lease"
     );
 
-    // Verify expiration was logged in history
     let history = store.get_lease_history("task-expire", None).unwrap();
     assert_eq!(history[0].event_type, "expired");
     assert_eq!(history.len(), 2);
@@ -961,7 +953,6 @@ fn test_list_agent_leases() {
     let leases = store.list_agent_leases("agent-list").unwrap();
     assert_eq!(leases.len(), 3);
 
-    // Verify agent's active task count
     let agent = store.get("agent-list").unwrap();
     assert_eq!(agent.active_tasks, 3);
 }
@@ -981,18 +972,15 @@ fn test_mark_stale_releases_leases() {
     // Mark agent as stale
     store.mark_stale("agent-stale").unwrap();
 
-    // Verify agent is stale
     let agent = store.get("agent-stale").unwrap();
     assert_eq!(agent.status, AgentStatus::Stale);
 
-    // Verify no active lease exists (get_lease only returns active leases)
     let lease = store.get_lease("task-stale").unwrap();
     assert!(
         lease.is_none(),
         "Revoked lease should not be returned by get_lease"
     );
 
-    // Verify revocation was logged in history
     let history = store.get_lease_history("task-stale", Some(1)).unwrap();
     assert!(!history.is_empty());
     assert_eq!(history[0].event_type, "revoked");
@@ -1098,7 +1086,6 @@ fn test_lease_history_audit_log() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (temp, store) = create_test_store(&mut env);
 
-    // Register agent
     let agent = Agent::new("agent-history".to_string(), "History Test".to_string());
     store.register(&agent).unwrap();
     let tasks = SqliteTaskStore::open(temp.path()).unwrap();
@@ -1113,7 +1100,6 @@ fn test_lease_history_audit_log() {
         .try_claim("task-history", "agent-history", 600, Some("Starting work"))
         .unwrap();
 
-    // Verify claim is logged
     let history = store.get_lease_history("task-history", None).unwrap();
     assert_eq!(history.len(), 1);
     assert_eq!(history[0].event_type, "claimed");
@@ -1126,7 +1112,6 @@ fn test_lease_history_audit_log() {
         .renew_lease("task-history", "agent-history", 120)
         .unwrap();
 
-    // Verify renewal is logged
     let history = store.get_lease_history("task-history", None).unwrap();
     assert_eq!(history.len(), 2);
     assert_eq!(history[0].event_type, "renewed"); // Most recent first
@@ -1137,7 +1122,6 @@ fn test_lease_history_audit_log() {
         .release_lease("task-history", "agent-history")
         .unwrap();
 
-    // Verify release is logged
     let history = store.get_lease_history("task-history", None).unwrap();
     assert_eq!(history.len(), 3);
     assert_eq!(history[0].event_type, "released");
@@ -1165,7 +1149,6 @@ fn test_lease_history_revoked() {
     // Mark agent as stale (revokes lease)
     store.mark_stale("agent-revoke-hist").unwrap();
 
-    // Verify revoked event is logged
     let history = store.get_lease_history("task-revoke-hist", None).unwrap();
     assert_eq!(history.len(), 2);
     assert_eq!(history[0].event_type, "revoked");
@@ -1361,11 +1344,9 @@ fn test_worker_can_takeover_supervisor_task() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (_temp, store) = create_test_store(&mut env);
 
-    // Create supervisor agent
     let supervisor = Agent::new("supervisor-1".to_string(), "Supervisor".to_string());
     store.register(&supervisor).unwrap();
 
-    // Create worker agent with supervisor as parent
     let mut worker = Agent::new("worker-1".to_string(), "Worker".to_string());
     worker.parent_id = Some("supervisor-1".to_string());
     store.register(&worker).unwrap();
@@ -1376,7 +1357,6 @@ fn test_worker_can_takeover_supervisor_task() {
         .unwrap();
     assert!(matches!(result, ClaimResult::Success(_)));
 
-    // Verify supervisor has the lease
     let lease = store.get_lease("task-1").unwrap().unwrap();
     assert_eq!(lease.agent_id, "supervisor-1");
 
@@ -1386,12 +1366,10 @@ fn test_worker_can_takeover_supervisor_task() {
         .unwrap();
     assert!(matches!(result, ClaimResult::Success(_)));
 
-    // Verify worker now has the lease
     let lease = store.get_lease("task-1").unwrap().unwrap();
     assert_eq!(lease.agent_id, "worker-1");
     assert_eq!(lease.epoch, 2); // Epoch incremented
 
-    // Check lease history shows transfer
     let history = store.get_lease_history("task-1", None).unwrap();
     let transfer_event = history.iter().find(|e| e.event_type == "transferred");
     assert!(transfer_event.is_some(), "Should have a transfer event");
@@ -1450,7 +1428,6 @@ fn test_non_child_cannot_takeover_task() {
     let result = store.try_claim("task-1", "agent-2", 600, None).unwrap();
     assert!(matches!(result, ClaimResult::AlreadyClaimed { .. }));
 
-    // Verify agent 1 still has the lease
     let lease = store.get_lease("task-1").unwrap().unwrap();
     assert_eq!(lease.agent_id, "agent-1");
 }
@@ -1460,7 +1437,6 @@ fn test_list_failed_startup_detects_unconfirmed_agents() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (temp, store) = create_test_store(&mut env);
 
-    // Register an agent (startup_confirmed defaults to 0)
     let agent = Agent::new("agent-crashed".to_string(), "Crashed Worker".to_string());
     store.register(&agent).unwrap();
 
@@ -1508,7 +1484,6 @@ fn test_list_failed_startup_ignores_recent_registrations() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (_temp, store) = create_test_store(&mut env);
 
-    // Register an agent just now (no heartbeat yet, but within grace period)
     let agent = Agent::new("agent-new".to_string(), "New Worker".to_string());
     store.register(&agent).unwrap();
 
@@ -1553,7 +1528,6 @@ fn test_re_registration_preserves_startup_confirmed() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (temp, store) = create_test_store(&mut env);
 
-    // Register agent, heartbeat to confirm startup
     let agent = Agent::new(
         "agent-reregister".to_string(),
         "ReRegister Test".to_string(),
@@ -1561,7 +1535,6 @@ fn test_re_registration_preserves_startup_confirmed() {
     store.register(&agent).unwrap();
     store.heartbeat("agent-reregister").unwrap();
 
-    // Verify startup_confirmed = 1
     let conn = rusqlite::Connection::open(temp.path().join("cas.db")).unwrap();
     let confirmed: i64 = conn
         .query_row(
@@ -1698,11 +1671,9 @@ fn test_lease_release_atomically_decrements_active_tasks() {
         "active_tasks should decrement atomically on release"
     );
 
-    // Verify lease status changed
     let lease = store.get_lease("task-a").unwrap();
     assert!(lease.is_none(), "Released lease should not be active");
 
-    // Verify release was logged
     let history = store.get_lease_history("task-a", Some(1)).unwrap();
     assert_eq!(history[0].event_type, "released");
 }
@@ -1735,7 +1706,6 @@ fn test_lease_release_for_task_atomically_decrements_active_tasks() {
         "active_tasks should decrement atomically on task-close release"
     );
 
-    // Verify release was logged with a dedicated "Task closed" reason
     let history = store.get_lease_history("task-close", Some(1)).unwrap();
     assert_eq!(history[0].event_type, "released");
     assert_eq!(history[0].reason.as_deref(), Some("Task closed"));
@@ -2050,7 +2020,6 @@ fn cas_8069_open_operator_asks_carry_across_restarts_with_answer_and_retarget_ch
         sup
     };
 
-    // --- Scenario 1: multi-hop inheritance, negative controls, ordinary reply ---
     let s1 = make_sup(machine, "sup-1", "s1-sup", "factory-1", base);
     store.register(&s1).unwrap();
 
@@ -2312,7 +2281,6 @@ fn cas_8069_open_operator_asks_carry_across_restarts_with_answer_and_retarget_ch
     assert_eq!(s3_end.operator_asks[0]["status"], "unanswered");
     assert_eq!(s3_end.operator_asks[0]["at"], t2.to_rfc3339());
 
-    // --- Scenario 2: older retargeted Commander row never overwrites a newer request ---
     let ret_machine = "machine-cas-8069-retarget";
     let r1 = make_sup(ret_machine, "ret-sup-1", "r1-sup", "ret-1", base + Duration::minutes(3));
     store.register(&r1).unwrap();
@@ -2549,7 +2517,6 @@ fn cas_8069_open_operator_asks_carry_across_restarts_with_answer_and_retarget_ch
     assert_eq!(rotate_r4[0]["status"], "unanswered");
     assert!(rotate_r4[0]["answered_at"].is_null());
 
-    // --- Scenario 3: ordinary unbound reply closes repeated retargeted ask (FC-3B) ---
     let rep_machine = "machine-cas-8069-repeat-unbound";
     let u1 = make_sup(rep_machine, "u-sup-1", "u1-sup", "u-1", base + Duration::minutes(7));
     store.register(&u1).unwrap();
@@ -2717,7 +2684,6 @@ fn cas_8069_open_operator_asks_carry_across_restarts_with_answer_and_retarget_ch
         u3_end.operator_asks
     );
 
-    // --- Scenario 4: same-session (F1 == F1) unbound-answered terminal ask never resurrects (FC-3A sibling) ---
     let same_machine = "machine-cas-8069-same-session";
     let f1 = make_sup(same_machine, "f-sup-1", "f-sup", "same-f1", base + Duration::minutes(9));
     store.register(&f1).unwrap();
@@ -2779,7 +2745,6 @@ fn cas_8069_open_operator_asks_carry_across_restarts_with_answer_and_retarget_ch
         f4_end.operator_asks
     );
 
-    // --- Scenario 5: stale S1 snapshot sees late predecessor-session answer (FC-7) ---
     let stale_machine = "machine-cas-8069-stale-snapshot";
     let st1 = make_sup(stale_machine, "st-sup-1", "st1-sup", "stale-1", base + Duration::minutes(13));
     store.register(&st1).unwrap();

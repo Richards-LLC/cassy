@@ -198,7 +198,6 @@ mod tests {
         assert!(first.windows.is_empty() && first.note == second.note);
         let cache_key = (CACHE_PROVIDER, key.path().to_owned());
         let age = |seconds| super::super::usage_cache().lock().unwrap().get_mut(&cache_key).unwrap().observed_at = Some(Utc::now() - chrono::Duration::seconds(seconds));
-        // cas-6c6a: a one-minute answer launched agy once a minute, all day.
         age(2 * 60);
         cached(key.path(), &read);
         assert_eq!(calls.get(), 1, "a two-minute-old answer still serves");

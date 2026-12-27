@@ -254,7 +254,6 @@ fn own_call_forms(harness: SupervisorCli) -> [&'static str; 2] {
 pub fn evaluate_cell(harness: SupervisorCli, role: ContractRole) -> ParityCell {
     let mut stages = Vec::new();
 
-    // --- Stage 1: catalog ---------------------------------------------------
     {
         let skills = skill_catalog_for_harness(harness);
         let agents = agent_catalog_for_harness(harness);
@@ -293,10 +292,8 @@ pub fn evaluate_cell(harness: SupervisorCli, role: ContractRole) -> ParityCell {
         });
     }
 
-    // --- Resolve the real launch instruction once (used by stages 2-5) ------
     let launch = launch_instruction_text(harness, role);
 
-    // --- Stage 2: instruction_source ---------------------------------------
     let source_name = match harness {
         SupervisorCli::Codex => "--config developer_instructions",
         SupervisorCli::Grok => "--rules",
@@ -313,7 +310,6 @@ pub fn evaluate_cell(harness: SupervisorCli, role: ContractRole) -> ParityCell {
         Err(e) => StageResult::fail("instruction_source", e.clone()),
     });
 
-    // --- Stage 3: launch_args ----------------------------------------------
     stages.push(match &launch {
         Ok(text) if !text.trim().is_empty() => StageResult::pass(
             "launch_args",
@@ -331,7 +327,6 @@ pub fn evaluate_cell(harness: SupervisorCli, role: ContractRole) -> ParityCell {
 
     let surface = rendered_surface_or_launch(harness, role, &launch);
 
-    // --- Stage 4: prefix ----------------------------------------------------
     stages.push(match &surface {
         Ok(text) => {
             let own = own_call_forms(harness);

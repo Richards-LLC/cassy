@@ -93,7 +93,6 @@ fn remember_dual_enqueues_via_user_level_default_team_id() {
     };
     store.add(&entry).expect("store.add must succeed");
 
-    // Verify the entry landed in the team queue for USER_DEFAULT_TEAM.
     let queue_rows = queue_len_for_team(project_temp.path(), USER_DEFAULT_TEAM);
     assert!(
         queue_rows > 0,
@@ -167,7 +166,6 @@ fn project_team_id_beats_user_default_in_open_store() {
     env.set("CAS_USER_CLOUD_JSON", &user_cloud_json);
 
     let project_temp = TempDir::new().unwrap();
-    // Build a project config WITH an explicit team_id.
     let mut project_cfg = make_project_cloud_config_no_team();
     project_cfg.set_team(PROJECT_TEAM, "project-team");
     project_cfg.save_to_cas_dir(project_temp.path()).unwrap();

@@ -27,9 +27,6 @@ use std::time::{Duration, Instant};
 
 use crate::fixtures::new_cas_instance;
 
-// =============================================================================
-// Helpers
-// =============================================================================
 
 fn cas_binary() -> String {
     cas::test_paths::binary("cas", option_env!("CARGO_BIN_EXE_cas").map(Into::into))
@@ -207,9 +204,6 @@ fn shutdown_factory(runner: &mut PtyRunner) {
     }
 }
 
-// =============================================================================
-// Test: Full factory lifecycle — spawn workers and verify registration
-// =============================================================================
 
 /// Spawns a real factory TUI, has the supervisor spawn 2 workers,
 /// and verifies workers register as agents in the database.
@@ -225,7 +219,6 @@ fn test_real_factory_spawn_workers() {
         .unwrap_or_else(|_| cas.temp_dir.path().to_path_buf());
     let cas_root = cwd.join(".cas");
 
-    // Create epic (required before spawning workers)
     create_epic(&cas_root);
 
     let mut runner = spawn_factory(&cwd, &cas_root);
@@ -270,7 +263,6 @@ fn test_real_factory_spawn_workers() {
         }
     }
 
-    // Verify agent store
     let store = open_agent_store(&cas_root).expect("open agent store");
     let agents = store.list(None).expect("list agents");
     let workers: Vec<_> = agents
@@ -290,9 +282,6 @@ fn test_real_factory_spawn_workers() {
     shutdown_factory(&mut runner);
 }
 
-// =============================================================================
-// Test: Full round-trip messaging — supervisor → workers → supervisor
-// =============================================================================
 
 /// Spawns a real factory TUI, has the supervisor spawn 2 workers,
 /// sends a message to all workers with a unique token, and verifies
@@ -309,7 +298,6 @@ fn test_real_factory_message_round_trip() {
         .unwrap_or_else(|_| cas.temp_dir.path().to_path_buf());
     let cas_root = cwd.join(".cas");
 
-    // Create epic (required before spawning workers)
     create_epic(&cas_root);
 
     let mut runner = spawn_factory(&cwd, &cas_root);
@@ -374,7 +362,6 @@ fn test_real_factory_message_round_trip() {
     let start = Instant::now();
     let mut reply_count = 0;
     while start.elapsed() < Duration::from_secs(180) {
-        // Check PTY output for message XML tags
         let output = runner.get_output();
         let output_str = output.as_str_lossy();
         reply_count = output_str

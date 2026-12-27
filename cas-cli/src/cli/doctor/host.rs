@@ -149,8 +149,6 @@ pub(super) fn host_checks(current: Option<&Path>) -> Vec<Check> {
 
 fn host_hub_service_check() -> Check {
     match crate::cli::hub_service::doctor_warning() {
-        // cas-621ec: an inactive installed service means nothing restarts the
-        // hub after a crash or reboot; the message carries the fix command.
         Ok(Some(finding)) => Check::new("hub service", CheckStatus::Error, finding),
         Ok(None) => Check::new(
             "hub service",

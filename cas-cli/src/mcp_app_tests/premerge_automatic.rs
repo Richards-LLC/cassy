@@ -128,8 +128,6 @@ fn rereview_prompt_scopes_repair_and_expands_changed_scope_cas_8e19() {
             chrono::Utc::now() + chrono::Duration::minutes(10), false,
         ).unwrap();
         let input = context(&task, &dispatch);
-        // GH #2969: a review outside the daemon gets the same areas over the whole
-        // delivery, with the earlier findings, from Cassy alone.
         let independent = independent_prompt(&core, &task).unwrap().lines()
             .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
             .find(|value| value.get("review").is_some()).unwrap();
@@ -138,7 +136,6 @@ fn rereview_prompt_scopes_repair_and_expands_changed_scope_cas_8e19() {
         assert_eq!(independent["review"]["head"], next, "{change}");
         assert!(independent["review"]["base"].is_string(), "{change}");
         assert_eq!(independent["review"]["earlier_reviews"][0]["findings"].as_array().unwrap().len(), 1, "{change}");
-        // cas-1182: a repeat review in either mode reads every rejection and its repair.
         assert_eq!(input["review"]["earlier_reviews"], independent["review"]["earlier_reviews"], "{change}");
         // A round from before scopes were recorded has no known head.
         let reviewed = if change == "legacy" { serde_json::Value::Null } else { serde_json::json!(head) };
@@ -176,7 +173,6 @@ async fn peer_artifacts_are_verified_before_dispatch_cas_f6ca() {
         (true, "good"), (true, "corrupt"), (true, "missing"),
         (true, "revoked"), (true, "foreign-artifact"),
         (true, "foreign-project"), (true, "id-only"), (true, "unreferenced"),
-        // GH #2397 (Nov 23): the epic's prose names an artifact another in-scope task published.
         (true, "other-task"),
     ] {
         let server = MockServer::start().await;
@@ -299,7 +295,6 @@ async fn peer_artifacts_are_verified_before_dispatch_cas_f6ca() {
                 assert!(!expected.exists());
                 assert!(server.received_requests().await.unwrap().is_empty());
             } else if matches!(mode, "foreign-artifact" | "id-only") {
-                // GH #2397: a mention no in-scope task owns is missing context, not a refusal.
                 assert!(prepared.is_some(), "an unresolvable mention refused the merge: {mode}");
                 assert!(!expected.exists());
                 assert!(server.received_requests().await.unwrap().is_empty());
@@ -858,7 +853,6 @@ fn a_rejection_records_only_with_every_review_area_gh_2969() {
     for (id, answers, expected) in [
         ("cas-2969-absent", vec![answer("rejected", None), answer("rejected", Some(&whole))], Rejected),
         ("cas-2969-partial", vec![answer("rejected", Some(&partial)), answer("rejected", Some(&whole))], Rejected),
-        // cas-1182: a second rejection also judges the approach; an approval owes nothing.
         ("cas-1182-repeat", vec![judged(Some(&whole), serde_json::json!({"stands":false})),
             judged(Some(&whole), serde_json::json!({"stands":false, "why":why, "simplest":simplest}))], Rejected),
         // Codex is never asked for coverage (cas-416f), but still judges the approach.

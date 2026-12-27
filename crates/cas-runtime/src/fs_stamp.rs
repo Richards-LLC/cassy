@@ -356,7 +356,6 @@ mod tests {
         );
     }
 
-    // --- atomic_write --------------------------------------------------------
 
     #[test]
     fn atomic_write_creates_new_file() {

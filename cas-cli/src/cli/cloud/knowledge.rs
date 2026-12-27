@@ -71,8 +71,6 @@ pub(super) fn sync_project_knowledge_with_output(
     }
 
     let Some(_lease) = crate::cloud::sync_lease::SyncLease::try_acquire_knowledge(cas_root)? else {
-        // cas-2c75: the caller's summary says so; silence would read as
-        // "nothing new". Quality events ride in this round, so they wait too.
         return Ok(KnowledgeSyncSummary { knowledge_deferred: true, quality_deferred: true, ..Default::default() });
     };
 

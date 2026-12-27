@@ -342,9 +342,6 @@ fn gate_check(context: &RunContext<'_>, post: &Value) -> Result<(), VioletError>
     }
 }
 
-// ---------------------------------------------------------------------------
-// post
-// ---------------------------------------------------------------------------
 
 fn run_post(
     args: &PostArgs,
@@ -378,11 +375,6 @@ fn run_post(
         }])?;
     }
     let route = choose_route(&files);
-    // cas-8239 (GH #1300): a reply into a thread this session claimed and
-    // registered a reply intent for carries that intent, so the hub posts it
-    // as the managed reply. Without one the fields stay off and a managed
-    // thread still enforces its remote authority. Known managed threads fail
-    // locally when the caller has no live intent, before any upload is begun.
     let managed = reply_to.as_deref().map(|reply_to| (context.reply_claim)(reply_to)).transpose()?.flatten();
     let managed = args.coordination_operation_id.as_ref().zip(args.expected_generation)
         .map(|(id, generation)| json!({"coordination_operation_id":id,"expected_generation":generation}))
@@ -617,9 +609,6 @@ fn upload_slots(
     Err(bad("has no files[] for a batch"))
 }
 
-// ---------------------------------------------------------------------------
-// thread
-// ---------------------------------------------------------------------------
 
 /// One reply as given on the command line: text, files, or both.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -969,9 +958,6 @@ fn confirm_reply_files(receipt: Value, channel: &str, replies: &[ReplyPlan]) -> 
     Ok(receipt)
 }
 
-// ---------------------------------------------------------------------------
-// read
-// ---------------------------------------------------------------------------
 
 fn run_read(
     args: &ReadArgs,
@@ -1052,9 +1038,6 @@ pub fn omit_file_content(receipt: &mut Value) {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Human output
-// ---------------------------------------------------------------------------
 
 fn str_at<'a>(value: &'a Value, pointer: &str) -> Option<&'a str> {
     value

@@ -277,9 +277,6 @@ fn serve_report_fails_when_route_target_does_not_match_live_shim() {
         render_transport_status(&report)
     );
 
-    // GH #1258: after a reboot the route still names the recorded target,
-    // but no live hub owns a shim behind it. Equal targets are not a
-    // mismatch; the shim is missing.
     let orphaned = classify_tailscale_serve(
         Some(&live),
         false,
@@ -315,7 +312,6 @@ fn transport_status_renders_healthy_route_loopback_and_unavailable_shapes() {
     let unavailable = HubTransportReport::ok(
         "hub is loopback-only; Tailscale Serve publication was unavailable: tailscale is not installed",
     );
-    // cas-f461: the cause rides on its own row; assert it is carried, not its wording.
     let rendered = render_transport_status(&unavailable);
     assert!(rendered.starts_with("Tailscale Serve: WARN"), "{rendered}");
     assert!(rendered.contains("tailscale is not installed"), "cause dropped: {rendered}");

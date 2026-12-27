@@ -40,13 +40,9 @@ async fn queue_landed_premerge_candidate_closes_cas_192b0() {
         let p = dir.path();
         git(p, &["config", "user.name", "CAS fixture"]);
         git(p, &["config", "user.email", "cas@example.test"]);
-        // cas-e06c: source and target independently edit nearby lines. The
-        // reviewed merge lands intact, but reversing the source patch at
-        // the merge-base fails because target changed its patch context.
         git(p, &["checkout", "-q", "main"]);
         std::fs::write(p.join("seed.txt"), "old\nmiddle\nbase\n").unwrap();
         git(p, &["commit", "-qam", "shared context before delivery"]);
-        // cas-f822: generated output the delivery and the moved target both rewrite.
         let bundle = p.join("hub-web/dist/app.js");
         if row.starts_with("moved-base") {
             std::fs::create_dir_all(bundle.parent().unwrap()).unwrap();
@@ -75,8 +71,6 @@ async fn queue_landed_premerge_candidate_closes_cas_192b0() {
             std::fs::write(p.join("changelog.d/cas-fee3.md"), "### Fixed\n- proof entry\n").unwrap();
             git(p, &["add", ".claude/CODEMAP.md", "changelog.d/cas-fee3.md"]);
         }
-        // cas-b811: the worker parked A, then pushed correction B onto
-        // the lane; the candidate reviewed and the merge landed B.
         let parked = row.starts_with("corrected").then(|| {
             std::fs::write(p.join("first.rs"), "// first parked delivery\n").unwrap();
             git(p, &["add", "first.rs"]);
@@ -354,8 +348,6 @@ async fn queue_landed_premerge_candidate_closes_cas_192b0() {
                 let later = crate::qa_batch::release_close::ReleaseClose::for_receipt(&root, p, &snapshot, &later_receipt);
                 let loss = later.scope(async { delivery_content_presence_on_target_for_task(p, &source, &head_sha(p), &task.id) }).await;
                 assert!(matches!(loss, DeliveryContentPresence::Dropped { ref paths } if paths.contains(&"early.rs".into())));
-                // cas-734b: recorded member approval survives a stale
-                // whole-release proof; publication does not revalidate it.
                 let mut stale_proof = inventory.clone(); stale_proof.scope.proof_refs[0].sha256 = "0".repeat(64);
                 let outcomes = core.close_release_inventory_outcomes(&stale_proof).await;
                 assert!(matches!(outcomes.get(&task.id), Some(crate::mcp::tools::core::task::lifecycle::merge_close::CassyMergeClose::Closed { .. })));
@@ -467,7 +459,6 @@ async fn approved_correction_must_land_after_rejected_anchor_cas_53bb() {
     assert_ne!(parked.status, TaskStatus::Closed, "{text}");
     assert!(handoff && text.contains(&b), "{text}");
     assert_eq!(parked.deliverables.factory_branch_anchor.as_deref(), Some(b.as_str()), "{text}");
-    // cas-50b2: the reviewed correction appends B to the parked cycle.
     let cycle = cas_store::delivery_cycles(&root, &task.id).unwrap();
     assert_eq!(cycle.iter().map(|c| (c.cycle, c.anchors.clone(), c.ended)).collect::<Vec<_>>(),
         [(1, vec![a.clone(), b.clone()], false)]);
@@ -604,9 +595,6 @@ esac
         repo_selector: "project:cas-4386-fixture".into(),
         target_branch: if case == "non-default-target" { "staging" } else { "main" }.into(),
     });
-    // cas-fe831: replay cas-d4310's evidence at supervisor close: the
-    // worker tested its exact tip, then the queue landed the delivery.
-    // Its capped receipt deliberately has no SCOPED_PROOF base/head.
     task.notes = format!("WORKER TEST test: PASS {delivery} cas test(queue_proof) 1");
     if automatic {
         task.deliverables.green_merge_commit = Some(landed);

@@ -308,8 +308,6 @@ fn a_release_promoted_changelog_fragment_is_not_a_dropped_delivery_cas_7f95() {
         git(&p, &["checkout", "-q", "main"]);
         write("CHANGELOG.md", &format!("# Changelog\n\n## [Unreleased]\n\n## [1.0.0] - 2026-11-01\n\n- The base release.\n{older}"));
         write("scripts/release_changelog.py", PROMOTER);
-        // cas-799e5: the cas-af35 shape also ships overview and bug-family
-        // fragments plus rebuilt dist, which the release consolidates.
         write("docs/PRODUCT_OVERVIEW.md", "# Product overview\n\n## Factory\n\n- Existing capability.\n");
         write("docs/qa/journeys.yaml", "bug_families: {}\n");
         write("hub-web/dist/app.js", "bundle(1);\n");

@@ -14,9 +14,6 @@
 use crate::fixtures::HookTestEnv;
 use cas_claude::{Message, QueryOptions, session};
 
-// =============================================================================
-// Helpers
-// =============================================================================
 
 fn peek_prompts_for(env: &HookTestEnv, target: &str) -> Vec<cas::store::QueuedPrompt> {
     let cas_root = env.dir().join(".cas");
@@ -35,9 +32,6 @@ fn peek_spawn_requests(env: &HookTestEnv) -> Vec<cas::store::SpawnRequest> {
     queue.peek(20).expect("peek")
 }
 
-// =============================================================================
-// Test 1: Supervisor creates epic and spawns workers
-// =============================================================================
 
 #[tokio::test]
 #[ignore]
@@ -83,7 +77,6 @@ async fn test_supervisor_creates_epic_and_spawns_workers() {
             let text = r.result.as_deref().unwrap_or("");
             println!("\nFinal result: {}", text);
 
-            // Verify spawn queue
             let entries = peek_spawn_requests(&env);
             println!("Spawn queue entries: {}", entries.len());
             for entry in &entries {
@@ -107,7 +100,6 @@ async fn test_supervisor_creates_epic_and_spawns_workers() {
                 entries[0].worker_names
             );
 
-            // Verify epic was created
             let tasks = env.get_tasks();
             let epic = tasks
                 .iter()
@@ -118,9 +110,6 @@ async fn test_supervisor_creates_epic_and_spawns_workers() {
     }
 }
 
-// =============================================================================
-// Test 2: Supervisor injects message to worker
-// =============================================================================
 
 #[tokio::test]
 #[ignore]
@@ -166,7 +155,6 @@ async fn test_supervisor_injects_message_to_worker() {
             let text = r.result.as_deref().unwrap_or("");
             println!("\nFinal result: {}", text);
 
-            // Verify prompt queue
             let prompts = peek_prompts_for(&env, "alpha");
             println!("Prompts for alpha: {}", prompts.len());
             for p in &prompts {
@@ -192,9 +180,6 @@ async fn test_supervisor_injects_message_to_worker() {
     }
 }
 
-// =============================================================================
-// Test 3: Worker sends message to supervisor
-// =============================================================================
 
 #[tokio::test]
 #[ignore]
@@ -245,7 +230,6 @@ async fn test_worker_sends_message_to_supervisor() {
             let text = r.result.as_deref().unwrap_or("");
             println!("\nFinal result: {}", text);
 
-            // Verify prompt queue has message targeting the supervisor
             let prompts = peek_prompts_for(&env, "boss-fox");
             println!("Prompts for boss-fox: {}", prompts.len());
             for p in &prompts {
@@ -270,9 +254,6 @@ async fn test_worker_sends_message_to_supervisor() {
     }
 }
 
-// =============================================================================
-// Test 4: Full message round trip (supervisor → worker → supervisor)
-// =============================================================================
 
 #[tokio::test]
 #[ignore]
@@ -284,7 +265,6 @@ async fn test_full_message_round_trip() {
     env.register_agent_with_role("sup-rt-id", "boss-fox", "supervisor");
     env.register_agent_with_role("wrk-rt-id", "alpha", "worker");
 
-    // Create epic for factory context
     let epic_id = env
         .cas
         .create_task_with_options("Round Trip Epic", Some("epic"), None, false);
@@ -294,7 +274,6 @@ async fn test_full_message_round_trip() {
     println!("Test environment: {:?}", env.dir());
     println!("Round-trip token: {}", token);
 
-    // === Phase 1: Supervisor sends message ===
     println!("\n=== Phase 1: Supervisor injects message ===");
     let token_clone = token.clone();
     let result = session(
@@ -347,7 +326,6 @@ async fn test_full_message_round_trip() {
     );
     println!("Checkpoint passed: message with token found in prompt queue");
 
-    // === Phase 2: Worker receives and responds ===
     println!("\n=== Phase 2: Worker responds ===");
     let cas_root_str = env.dir().join(".cas").to_string_lossy().to_string();
     let token_clone2 = token.clone();
@@ -415,9 +393,6 @@ async fn test_full_message_round_trip() {
     println!("Supervisor → alpha (prompt queue) → Worker → boss-fox (prompt queue)");
 }
 
-// =============================================================================
-// Test 5: Worker status reflects registered agents
-// =============================================================================
 
 #[tokio::test]
 #[ignore]
@@ -478,9 +453,6 @@ async fn test_worker_status_reflects_registered_agents() {
     }
 }
 
-// =============================================================================
-// Test 6: Supervisor shuts down workers
-// =============================================================================
 
 #[tokio::test]
 #[ignore]
@@ -526,7 +498,6 @@ async fn test_supervisor_shutdown_workers() {
             let text = r.result.as_deref().unwrap_or("");
             println!("\nFinal result: {}", text);
 
-            // Verify spawn queue has shutdown entry
             let entries = peek_spawn_requests(&env);
             println!("Spawn queue entries: {}", entries.len());
             for entry in &entries {

@@ -1565,9 +1565,6 @@ fn verify_updated_hub(
             remedy: None,
         });
     }
-    // GH #1643: a service restart records the pending placeholder and
-    // publishes in the background. Let that attempt settle, so a route that
-    // is published is probed below instead of reported inactive.
     let record = settle_pending_publication(paths, record, PUBLICATION_SETTLE);
     if let Some(warning) = record.transport_warning.as_deref() {
         spec.transport_mode.require_publication(false).with_context(|| warning.to_owned())?;
@@ -1755,12 +1752,8 @@ pub(crate) fn restart_stale_hub(
     binary_version: &str,
     cli: &Cli,
 ) -> Result<HubRestartOutcome> {
-    // cas-621ec: rewrite an installed unit to the current restart policy
-    // before any early return below, so a hub that needs no restart, or is
-    // not running at all, still gets the new policy on this update.
     let transport_mode = host_transport_mode()?;
     let tailscale_serve = transport_mode.publishes();
-    // cas-93356: this update installed a newer release, which supersedes a hotfix pin.
     let pin_advanced = hub_service::advance_managed_hub_pin()
         .context("cannot advance the hub pin; see `scripts/hub-pin.sh inspect` before retrying `cas update`")?;
     // Never restart through a definition we could not validate or refresh:

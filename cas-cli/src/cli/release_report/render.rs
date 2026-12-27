@@ -446,8 +446,6 @@ pub(super) fn assemble_markdown(
     output.push_str(&receipt_reference_line(
         sources.release_evidence.receipt_reference.as_ref(),
     ));
-    // cas-2bef: the renderer fixes the top-level sections, so the stage
-    // budgets are a subsection of the evidence.
     output.push_str(&pipeline_latency_section(&sources.release_evidence));
     if sources.warnings.is_empty() {
         output.push_str("No source warnings.\n");

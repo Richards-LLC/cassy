@@ -1411,7 +1411,6 @@ mod focused_epic_tests {
         assert_eq!(row["progress"]["merged"], 1);
         assert_eq!(row["progress"]["merges_per_hour"], 1);
         assert!(chrono::DateTime::parse_from_rfc3339(row["progress"]["last_merged_at"].as_str().unwrap()).is_ok());
-        // cas-9b99: every epic carries the TUI's open / in-progress / merged split.
         assert_eq!(row["counts"], serde_json::json!({"open": 1, "in_progress": 3, "merged": 0}));
         // The hub refreshes status every few seconds. Over unchanged refs a
         // minute of refreshes asks git nothing.
@@ -1421,7 +1420,6 @@ mod focused_epic_tests {
             assert_eq!(task(&steady, "cas-landed")["delivery_state"], "merged");
             assert!(gits.is_empty(), "{gits:#?}");
         }
-        // cas-c5fa: the release keeps priority after its last active worker parks.
         let mut active = store.get("cas-active").unwrap();
         active.status = TaskStatus::AwaitingMerge;
         store.update(&active).unwrap();
@@ -1541,7 +1539,6 @@ mod focused_epic_tests {
         .unwrap();
         assert_eq!(status_json()["focused_epic"], "cas-epic-9b08");
 
-        // cas-cb94: every status read shares the project's one task store.
         let first = status_task_store(&cas_root).unwrap();
         assert!(std::sync::Arc::ptr_eq(
             &first,

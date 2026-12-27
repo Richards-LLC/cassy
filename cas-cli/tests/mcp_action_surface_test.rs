@@ -363,7 +363,6 @@ fn memory_guidance_uses_content_frontmatter_and_live_names() {
     }
 }
 
-// ============================================================================
 // Call-shape surface (cas-dc1b, cas-043b)
 //
 // The call-shape lint itself is scripts/check-call-shapes.py, a no-build
@@ -372,7 +371,6 @@ fn memory_guidance_uses_content_frontmatter_and_live_names() {
 // only published fields, and the fields its handler requires. It reads the
 // accepted surface from scripts/mcp-call-surface.json; the test below keeps
 // that snapshot equal to the live surface.
-// ============================================================================
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -490,8 +488,6 @@ fn call_shape_surface_comes_from_the_published_action_lists() {
             "coordination action set leaked {bogus}"
         );
     }
-    // cas-8563b (D2): fleet control is only on `factory`, messaging only on
-    // `coordination`.
     for moved in ["spawn_workers", "worktree_merge", "epic_status", "server_start"] {
         assert!(!surface.actions["coordination"].contains(moved), "{moved}");
     }
@@ -533,9 +529,6 @@ fn call_shape_surface_comes_from_the_published_action_lists() {
     assert!(!surface.fields["verification"].contains("files_reviewed"));
 }
 
-// ============================================================================
-// Published tool surface (tools/list)
-// ============================================================================
 
 /// Claude Code cuts tool descriptions at 2 KB without warning.
 const CLAUDE_CODE_DESCRIPTION_CAP: usize = 2_048;
@@ -677,10 +670,6 @@ fn published_action_enums_equal_their_dispatch_tables() {
             .map(|value| value.as_str().expect("enum values are strings").to_string())
             .collect();
 
-        // cas-2d86: coordination() and factory() route on the registry list
-        // they publish (cas-269ab), so their own match holds no literals. What
-        // they can dispatch is that list, narrowed to the actions that reach a
-        // handler arm in the shared `coordination_dispatch` table.
         let mut dispatched: BTreeSet<String> = match shared_registry_routing(&name) {
             Some(registry) => {
                 let routing = tool_function(&source, &name);
@@ -728,8 +717,6 @@ fn published_action_enums_equal_their_dispatch_tables() {
         call_shape_action_lists().len(),
         "every multi-action tool publishes an action enum"
     );
-    // cas-2d86: and the reverse: every handler arm in the shared table is
-    // published by coordination or factory, so nothing dispatchable hides.
     let shared: BTreeSet<String> = cas_mcp::actions::COORDINATION_ACTIONS
         .iter()
         .chain(cas_mcp::actions::FACTORY_ACTIONS)
@@ -836,7 +823,6 @@ fn tools_list_carries_no_schema_boilerplate() {
         );
     }
     if payload.len() > TOOLS_LIST_BUDGET_BYTES {
-        // cas-78ee: name what to trim, largest first.
         let descriptions: Vec<(usize, String)> = tools
             .iter()
             .map(|tool| (tool.description.as_ref().map_or(0, |text| text.len()), tool.name.to_string()))
@@ -877,7 +863,6 @@ fn agent_visible_tool_text_has_no_ticket_ids_or_stale_values() {
     ] {
         assert!(!payload.contains(stale), "stale tool text {stale:?}");
     }
-    // cas-8563b (D2): spawn and sync parameters are published on `factory`.
     let coordination = published_tools()
         .into_iter()
         .find(|tool| tool.name == "factory")

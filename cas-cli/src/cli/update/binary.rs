@@ -35,7 +35,6 @@ pub(super) fn check_for_updates(
 ) -> anyhow::Result<()> {
     use self_update::backends::github::Update;
 
-    // Check binary updates
     let mut builder = Update::configure();
     builder
         .repo_owner(REPO_OWNER)
@@ -51,7 +50,6 @@ pub(super) fn check_for_updates(
     let latest_version = latest.version.trim_start_matches('v');
     let binary_update_available = is_newer(latest_version, current_version);
 
-    // Check schema migrations - only if cas_root is provided (Cassy is initialized)
     let schema_status = cas_root_param.and_then(|path| check_migrations(path).ok());
 
     let pending_migrations = schema_status.as_ref().map(|s| s.pending.len()).unwrap_or(0);
@@ -338,7 +336,6 @@ pub(super) fn perform_update(
     // report the old process image as `/path/cas (deleted)`.
     let installed_binary = strip_deleted_suffix(updater.bin_install_path());
 
-    // Check what we're updating to
     let latest = updater.get_latest_release()
         .map_err(|error| binary_install_failure(cli, current_version, error.into()))?;
     crate::timings::update_mark("release_check");
@@ -348,9 +345,6 @@ pub(super) fn perform_update(
         .map(|v| v.trim_start_matches('v').to_string())
         .unwrap_or_else(|| latest.version.trim_start_matches('v').to_string());
 
-    // cas-70a8: the confirmation is CAS's own, in the phase's grammar.
-    // self_update's prompt came with an unwrapped release-status block, and
-    // its release check printed chatter around the phase line.
     if !update_interactivity(args, cli, io::stdin().is_terminal()).no_confirm {
         if !is_newer(&target_version, current_version) && args.version.is_none() {
             return Ok(BinaryUpdateOutcome {
@@ -388,10 +382,6 @@ pub(super) fn perform_update(
         crate::timings::update_mark("macos_identity");
     }
 
-    // cas-91ba: once the binary is swapped, THIS process is the old image.
-    // Everything the new release changes — discovery, the user-level store,
-    // migration repair — must run in the installed binary, so the remaining
-    // phases are delegated to it and its receipt is the authoritative one.
     let mut post_install_refresh = None;
     let mut pending_post_swap = None;
     if matches!(&status, Status::Updated(_)) && !cli.json {
@@ -666,7 +656,6 @@ impl std::error::Error for PostSwapRefreshFailure {}
 pub(super) fn execute_post_swap(args: &UpdateArgs, cli: &Cli, current_version: &str) -> anyhow::Result<()> {
     crate::timings::update_adopt();
     crate::timings::update_mark("first_exec");
-    // cas-bacf: Commander shows "Updating" until the reloaded MCPs register.
     let _updating = (!args.dry_run).then(|| crate::factory_binary_skew::UpdateInFlight::begin(current_version));
     let first_launch_ms = post_swap_first_launch_ms()?;
     // Keep the old version available to the internal protocol and future

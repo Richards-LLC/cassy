@@ -425,8 +425,6 @@ async fn peer_verdicts_reopen_the_owning_store_cas_a836() {
         id: parked.id.clone(), reason: decision.into(),
     })).await.unwrap();
 
-    // cas-08e0: transport the real queue before any later note can mask a
-    // missing verdict, then repeat with the actual AC-update handler.
     let remote = Arc::new(std::sync::Mutex::new(std::collections::BTreeMap::new()));
     let writing = remote.clone();
     Mock::given(method("POST")).and(path("/api/teams/review-team/sync/push"))
@@ -548,9 +546,6 @@ async fn peer_verdicts_reopen_the_owning_store_cas_a836() {
     assert_eq!(invalidated.status, TaskStatus::InProgress);
     assert!(!invalidated.pending_verification);
 
-    // GH #2105: the builder received request_changes through the real pull.
-    // Re-park through the production syncing writer, then advance the owner's
-    // body clock before its real HTTP pull observes that completed delivery.
     let builder_tasks: Arc<dyn crate::store::TaskStore> = Arc::from(crate::store::open_task_store_local(&owner).unwrap());
     let builder_queue = Arc::new(SyncQueue::open(&owner).unwrap());
     let builder_config = Arc::new(CloudConfig {
@@ -929,8 +924,6 @@ async fn parked_retarget_converges_and_resolves_a_retained_legacy_reopen() {
     assert!(queue.list_conflicts(10).unwrap().iter().any(|row|
         row.strategy == "task_lifecycle_guard" && row.discarded_row_json.contains("lifecycle_timestamp")));
 
-    // cas-7702: the scope fix retargeted a started task, and a later no-op write
-    // kept the receiver's row newer than the park. The refused park is restored.
     let replay_target = |branch: &str| WorkTarget {
         repo_selector: format!("project:{project}"), target_branch: branch.into(),
     };

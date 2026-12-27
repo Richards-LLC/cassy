@@ -20,7 +20,6 @@ use tempfile::TempDir;
 /// Serialises `CAS_USER_CLOUD_JSON` mutations within this test binary.
 static USER_CLOUD_LOCK: Mutex<()> = Mutex::new(());
 
-// ─── helpers ────────────────────────────────────────────────────────────────
 
 fn make_cli_json() -> Cli {
     Cli { json: true, full: false, verbose: false, command: None }
@@ -43,7 +42,6 @@ fn read_user_config(cas_dir: &std::path::Path) -> CloudConfig {
     CloudConfig::load_from_cas_dir(cas_dir).unwrap()
 }
 
-// ─── tests ──────────────────────────────────────────────────────────────────
 
 /// Single-team user with no default set → auto-picks the sole team, marks notified.
 #[test]

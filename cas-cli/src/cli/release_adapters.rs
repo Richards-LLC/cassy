@@ -26,7 +26,6 @@ use std::{
     fs,
     path::{Path, PathBuf}};
 
-// ---- The one release reconciliation (close-at-release #3). ----
 
 /// The two release-operation calls the adapters make; tests use a recording double.
 pub(crate) trait Reconciler {
@@ -106,7 +105,6 @@ impl std::fmt::Display for ReleaseCloseoutCounts {
     }
 }
 
-// ---- One operation per release identity. ----
 
 /// Run one trigger. The first trigger for a release identity reconciles once;
 /// any later trigger reuses #3's completed record, and a publish or install
@@ -202,7 +200,6 @@ fn send_notice(root: &Path, scope: &ReleaseScope, receipt: &ReleaseReconcileRece
     Ok(())
 }
 
-// ---- Scope evidence shared by both adapters. ----
 
 fn reviewed_proofs(root: &Path, repo: &Path, project: &str, final_sha: &str, audited_sha: Option<&str>) -> Result<(String, Vec<ReleaseProofRef>)> {
     let receipts = crate::qa_batch::release_close::read_receipts(root, project).map_err(anyhow::Error::msg)?;
@@ -299,7 +296,6 @@ fn recover_with(
     reconcile_once(root, &repo, &scope, trigger, reconciler)
 }
 
-// ---- Publish adapter: the host's existing install-on-publish read. ----
 
 #[derive(Debug, Args)]
 pub struct PublishedArgs {
@@ -340,7 +336,6 @@ pub fn published(args: &PublishedArgs, current_root: Option<&Path>) -> Result<()
     Ok(())
 }
 
-// ---- Promotion adapter: one read of the merged staging→main PR. ----
 
 #[derive(Debug, Args)]
 pub struct PromotedArgs {
@@ -475,7 +470,6 @@ fn observe_promotion_merge_with(
     (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
-// ---- Pending promotion: the daemon's existing landing observer finishes it. ----
 
 /// Message prefix of the `branch_contained_in` reminder that carries a
 /// pending promotion; the daemon runs [`promotion_from_reminder`] before firing it.
@@ -577,7 +571,6 @@ fn spawn_promoted(cas_root: &Path, cwd: &Path, pr: u64) -> Result<()> {
     Ok(())
 }
 
-// ---- Release review blocks: what the reviewer's published ledger carries. ----
 
 const MAINTAINED_VIEWS: [(&str, &str); 3] = [
     (".claude/CODEMAP.md", "codemap"),

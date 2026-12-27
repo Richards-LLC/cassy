@@ -715,8 +715,6 @@ fn spawn_onto_declined_delivery_starts_on_its_tip_cas_0299() {
         }
     }
 
-    // cas-7cf0 (Nov 30: cas-cc6b, cas-624d6, cas-11dd): a retired worker's
-    // delivery meets a fresh spawn right after the stale-assignee reset.
     let mut takeover = |id: &str, worker: &str, branch: &str, delivery: &str| {
         let mut task = task_with(id, Some("retired-worker"), TaskStatus::Open);
         task.deliverables.work_target = Some(target.clone());

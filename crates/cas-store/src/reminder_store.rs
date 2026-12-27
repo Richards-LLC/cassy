@@ -719,7 +719,6 @@ pub fn expire_stale_bounded(
         Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
     };
 
-    // GH #1165: never wait past the calling thread's own store wait budget.
     let busy_budget = crate::wait_budget::remaining_wait()
         .map_or(busy_budget, |left| busy_budget.min(left));
     if busy_budget.is_zero() && crate::wait_budget::wait_deadline().is_some() {
@@ -806,10 +805,6 @@ impl ReminderStore for SqliteReminderStore {
             .filter(|s| !s.is_empty())
             .map(str::to_string);
 
-        // GH #2218: admission retries a foreign write lock on the pooled
-        // budget (releasing the process mutex between attempts) instead of
-        // failing after one busy window. The INSERT runs once, inside the
-        // opened transaction, so a retry can never duplicate the reminder.
         crate::shared_db::with_immediate_write_txn_pooled(&self.conn, |tx| {
             tx.execute(
                 "INSERT INTO reminders (supervisor_id, message, trigger_type, trigger_at, trigger_event, trigger_filter, ttl_secs, created_at, target_id, session_id, origin_session_id, cross_session, task_id)
@@ -2007,10 +2002,6 @@ mod tests {
             expire_stale_bounded(temp.path(), Duration::from_millis(50)).unwrap(),
             ReminderExpiryOutcome::DeferredBusy
         );
-        // GH #92: this bound only discriminates "deferred promptly" from
-        // "inherited the shared 5s SQLITE_BUSY_TIMEOUT". Keep it far below 5s
-        // but wide enough that a scheduler stall on a saturated test host
-        // cannot fail a correct run.
         assert!(
             local_started.elapsed() < Duration::from_millis(2000),
             "in-process connection contention must defer without waiting"
@@ -2026,9 +2017,6 @@ mod tests {
         let elapsed = started.elapsed();
 
         assert_eq!(outcome, ReminderExpiryOutcome::DeferredBusy);
-        // GH #92: same discrimination as above — 50ms budget vs the 5s shared
-        // timeout. 2s tolerates load-induced stalls while still proving the
-        // budget was not inherited.
         assert!(
             elapsed < Duration::from_millis(2000),
             "50ms SQLite budget must not inherit the shared 5s timeout; elapsed={elapsed:?}"

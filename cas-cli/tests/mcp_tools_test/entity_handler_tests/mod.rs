@@ -146,7 +146,6 @@ async fn test_entity_list_sort_by_name() {
         .unwrap();
     let text = extract_text(result);
 
-    // Verify order: Alpha should appear before Middle, Middle before Zebra
     let alpha_pos = text.find("Alpha").expect("Alpha should exist");
     let middle_pos = text.find("Middle").expect("Middle should exist");
     let zebra_pos = text.find("Zebra").expect("Zebra should exist");
@@ -306,7 +305,6 @@ async fn test_entity_extract_scope_filter() {
     entry1.scope = Scope::Global;
     store.add(&entry1).unwrap();
 
-    // Create a project entry
     let id2 = gen_entry_id(&*store);
     let mut entry2 = Entry::new(id2, "Project entry mentioning Go".to_string());
     entry2.scope = Scope::Project;
@@ -452,7 +450,6 @@ async fn test_entity_list_combined_filters() {
     assert!(text.contains("Vue"), "Should find Vue (frontend)");
     assert!(!text.contains("Django"), "Should NOT find Django (backend)");
 
-    // Verify sort order
     let react_pos = text.find("React").expect("React should exist");
     let vue_pos = text.find("Vue").expect("Vue should exist");
     assert!(

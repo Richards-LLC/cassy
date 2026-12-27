@@ -21,7 +21,6 @@ use cas::cli::cloud::check_canonical_id_rehome;
 use cas::cloud::SyncQueue;
 use tempfile::TempDir;
 
-// ─── Helpers ────────────────────────────────────────────────────────────────
 
 /// Open a fresh, initialized SyncQueue in a temp directory.
 fn fresh_queue() -> (TempDir, SyncQueue) {
@@ -31,7 +30,6 @@ fn fresh_queue() -> (TempDir, SyncQueue) {
     (tmp, queue)
 }
 
-// ─── AC6: Rehome guard ───────────────────────────────────────────────────────
 
 /// First push ever: no stored canonical_id → push is always allowed, regardless
 /// of the `rehome` flag. The guard has nothing to compare against.

@@ -426,8 +426,6 @@ async fn review_waits_for_the_changed_crates_tests_cas_311ba680() {
             // One named test in the crate is not the crate's suite.
             passed("widget", "test(gear::other)");
             passed("cas", "test(gates::registry_tests::)");
-            // cas-cd3f2570: the commit never changes, so only a hold tells a new
-            // ready from a repeat, also when it names the same suites again.
             let tip = run(lane, &["rev-parse", "HEAD"]);
             for repeat in [false, true, false, true] {
                 if !repeat { waits(&["widget --lib"]); }

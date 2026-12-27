@@ -526,10 +526,6 @@ impl SqliteAgentStore {
             .get_ref(12)
             .map(Self::parse_active_tasks)
             .unwrap_or_default();
-        // cas-b157: typed pid_starttime at column 14. Nullable, so any
-        // SELECT that forgot to project the column (or pre-migration
-        // rows) falls back to None and the liveness gate picks up the
-        // legacy metadata fallback in the daemon.
         let pid_starttime = row
             .get_ref(14)
             .ok()

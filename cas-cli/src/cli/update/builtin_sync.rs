@@ -434,8 +434,6 @@ pub(super) fn sync_claude_files_into(
     // Sync database rules
     let rule_store = open_rule_store(&cas_root)?;
     let mut rules = rule_store.list()?;
-    // cas-caae (skills audit M27): keep rules naming another registered
-    // project out of this project's Claude Code rules.
     crate::store::foreign_project_guard::ForeignProjectGuard::for_project_root(project_root)
         .retain_syncable_rules(&mut rules);
     let rule_syncer = Syncer::with_defaults(project_root);
@@ -756,7 +754,6 @@ pub(super) fn sync_user_builtins_with_discovery(
     // `~/.gemini` also holds the operator's own instruction files, which are
     // never written here.
     let agy_dir = home.join(".gemini").join("config");
-    // cas-fcdb: the retired personal /finish command would list beside the builtin skill.
     crate::builtins::remove_legacy_opencode_finish()?;
 
     let theme = ActiveTheme::default();

@@ -61,8 +61,6 @@ fn cli_session_start_persists_surface_ledger_for_injected_rules_and_skills() {
     let context = build_context_with_token_budget(&input, 10, &cas_root, None).unwrap();
     assert!(context.contains("Surface this rule"));
     assert!(context.contains("Surface this skill"));
-    // cas-71b2: memories are pull-only by default, so the friction ledger's
-    // session_context feature records nothing a session never saw.
     assert!(!context.contains("unlisted-memory"), "{context}");
     let recorded: i64 = Connection::open(cas_root.join("cas.db"))
         .unwrap()

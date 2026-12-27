@@ -512,7 +512,6 @@ fn test_recent_resurfaces_an_old_entry_updated_later() {
     };
     let newer_at = store.recent_timestamp(&newer).unwrap();
 
-    // GH #2919: a decay/access sweep rewrites the row but is not an edit.
     let mut swept_old = store.get(&old.id).unwrap();
     let revision = store.recent_timestamp(&swept_old).unwrap();
     swept_old.stability = 0.1;
@@ -1138,7 +1137,6 @@ fn test_signals_outcome_summary() {
     store.init().unwrap();
     add_session_signal_columns(&store);
 
-    // Create sessions with different outcomes
     let session1 = cas_types::Session::new(
         "session-1".to_string(),
         "/test".to_string(),

@@ -236,7 +236,6 @@ mod tests {
     use crate::test_env_guard::TestEnvGuard;
     use serde_json::json;
 
-    // --- unwrap_envelope --------------------------------------------------
 
     #[test]
     fn unwrap_envelope_passes_bare_object_through() {
@@ -306,7 +305,6 @@ mod tests {
         assert_eq!(unwrap_envelope(&v).unwrap(), v);
     }
 
-    // --- ProxyClient lifecycle (no live MCP) ------------------------------
 
     #[test]
     fn new_does_not_construct_engine() {

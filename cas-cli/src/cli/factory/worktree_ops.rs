@@ -174,7 +174,6 @@ pub(super) fn execute_cleanup(args: &FactoryArgs) -> Result<()> {
         fmt.newline()?;
     }
 
-    // cas-2879: never delete a branch's only copy of its commits silently.
     for (name, work) in &report.rescued {
         StatusLine::warning(format!("{name}: {}", work.describe())).render(&mut fmt)?;
     }
@@ -243,9 +242,6 @@ pub(super) fn execute_check_staleness(branch: Option<&str>, fetch: bool) -> Resu
         }
     }
 
-    // cas-f8bc (GH #106): count only commits whose content this worktree
-    // lacks. A plain `HEAD..<epic>` counts the merge of this worker's OWN
-    // lane, so a worker was told it was stale by its own landed work.
     let Some(behind_count) = crate::mcp::tools::count_unheld_behind(&cwd, &sync_ref) else {
         return Ok(());
     };

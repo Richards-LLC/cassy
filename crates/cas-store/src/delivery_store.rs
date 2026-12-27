@@ -731,11 +731,6 @@ fn create_worker_delivery_with_dispatch_for_lease_bound(
                 .unwrap_or(false)
     });
     if !valid {
-        // cas-0081d: two exact submissions of one receipt by the lease owner
-        // both read the lease before either wrote. The first persists the
-        // boundary and releases the lease, so the second arrives here with no
-        // lease to match. It is an exact replay of a boundary this session
-        // already persisted, which a lease-less retry may always re-read.
         if let Some(replay) = exact_receipt_replay_with_conn(&tx, receipt, actor_agent_id)? {
             if repository.is_some() && replay.1.repository.as_ref() != repository {
                 return Err(StoreError::Parse("immutable delivery candidate proof mismatch".into()));
@@ -1226,8 +1221,6 @@ mod tests {
         task.deliverables.delivery_pr_merged_at = Some(Utc::now());
         task.pending_worktree_merge = true;
         task_store.add(&task).unwrap();
-        // cas-50b2: creating an anchored task mints its open cycle. A delivery
-        // parked before cycles existed gets the same one cycle at store open.
         let cycles = || crate::delivery_cycles(root.path(), &task.id).unwrap();
         let shape = || cycles().into_iter().map(|c| (c.cycle, c.anchors, c.ended)).collect::<Vec<_>>();
         assert_eq!(shape(), [(1, vec!["a".repeat(40)], false)]);
@@ -1265,8 +1258,6 @@ mod tests {
             connection.execute("UPDATE verification_dispatches SET receipt_id=?1,delivery_transaction_id=NULL WHERE id=?2",params![cycles()[0].cycle_id,dispatch.id]).unwrap();
         }
 
-        // GH #1276: deterministically pause a close retry after its read,
-        // then let the supervisor commit request_changes before it writes.
         let stale_park = task_store.get(&task.id).unwrap();
         let invalid = crate::request_changes_for_parked_delivery_with_merge_sources(
             root.path(), &task.id, "supervisor-session", "required import", &["release/moving".into()],

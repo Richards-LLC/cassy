@@ -39,9 +39,6 @@ fn test_trace_builder() {
     assert!(trace.session_id.is_some());
 }
 
-// =========================================================================
-// TraceEventType tests
-// =========================================================================
 
 #[test]
 fn test_trace_event_type_display() {
@@ -118,9 +115,6 @@ fn test_trace_event_type_from_str() {
     assert_eq!(TraceEventType::parse("invalid"), None);
 }
 
-// =========================================================================
-// ToolTrace tests
-// =========================================================================
 
 #[test]
 fn test_tool_trace_new() {
@@ -292,9 +286,6 @@ fn test_tool_trace_is_dep_path() {
     assert!(!ToolTrace::is_dep_path("/app/lib/my_code.js"));
 }
 
-// =========================================================================
-// TraceBuilder tests
-// =========================================================================
 
 #[test]
 fn test_trace_builder_finish_error() {
@@ -331,9 +322,6 @@ fn test_trace_builder_finish_custom() {
     assert_eq!(trace.error, Some("timeout".to_string()));
 }
 
-// =========================================================================
-// TraceStore additional tests
-// =========================================================================
 
 #[test]
 fn test_trace_store_get() {
@@ -485,9 +473,6 @@ fn test_trace_store_observation_buffer() {
     assert_eq!(count_after, 0);
 }
 
-// =========================================================================
-// TraceTimer tests
-// =========================================================================
 
 #[test]
 fn test_trace_timer() {
@@ -503,9 +488,6 @@ fn test_trace_timer_default() {
     assert!(timer.elapsed_ms() < 1000);
 }
 
-// =========================================================================
-// generate_trace_id tests
-// =========================================================================
 
 #[test]
 fn test_generate_trace_id() {

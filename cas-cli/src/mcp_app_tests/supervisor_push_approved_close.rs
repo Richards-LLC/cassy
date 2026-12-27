@@ -52,7 +52,6 @@ async fn approved_no_delivery_alert_explains_held_auto_close_cas_26d0() {
     // pin: no-delivery approval finishes close automatically; a hold requires supervisor repair, never a worker retry.
     assert!(alerts[0].prompt.contains("no-delivery") && !alerts[0].prompt.contains("worker has not retried close"),
         "held auto-close must name the action its supervisor owns: {}", alerts[0].prompt);
-    // GH #2383: the alert relays the exact gate the held close recorded.
     let notes = tasks.get(&task.id).unwrap().notes;
     let gate = crate::mcp::tools::core::task::lifecycle::merge_close::no_delivery_close_hold(&notes, &dispatch.id).expect("held close records its gate");
     assert!(alerts[0].prompt.contains(gate), "{}", alerts[0].prompt);

@@ -2340,10 +2340,6 @@ fn plain_stop_never_reports_success_while_a_hub_still_holds_the_lock() {
 fn concurrent_start_and_restart_leave_exactly_one_lock_owner() {
     use cas::hub::HubRuntimePaths;
 
-    // cas-036b: a stop can acquire the machine lock between the launcher
-    // releasing it and the new foreground hub acquiring it. Force a real
-    // failed first acquisition, then either finish cleanup or hold it through
-    // the bounded startup wait so the caller receives the specific failure.
     for cleanup_finishes in [true, false] {
         let home = private_home();
         let bin = home.path().join("bin");

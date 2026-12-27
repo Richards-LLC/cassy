@@ -352,8 +352,6 @@ fn h5_session_worker_roster_comes_from_the_live_registry_not_the_session_file() 
     assert_eq!(mapped.epic_id.as_deref(), Some("cas-5d94"));
     assert_eq!(mapped.liveness, DaemonLiveness::Live);
 
-    // cas-0699: Commander reads the same per-session marker as the daemon,
-    // and the next catalog read reflects Resume without caching standby.
     let model = LocalSessionReadModel::default();
     let catalog_row = || serde_json::to_value(model.project(std::slice::from_ref(&session)).remove(0)).unwrap();
     assert_eq!(catalog_row()["standby"], false);
@@ -891,7 +889,6 @@ fn supervisor_mcp_versions_stay_bound_to_the_live_session_cas_8125() {
                 let row = model.project(std::slice::from_ref(&session)).remove(0);
                 assert_eq!(serde_json::to_value(row).unwrap()["mcp_reload_needed"], reload_needed);
             }
-            // cas-8c4f: a reload's new MCP front makes the cached pre-reload version stale at once.
             std::fs::create_dir_all(root.join("mcp-fronts")).unwrap();
             std::fs::write(root.join("mcp-fronts").join(format!("{}.json", std::process::id())), "{}").unwrap();
             let row = model.project(std::slice::from_ref(&session)).remove(0);

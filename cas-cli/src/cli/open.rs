@@ -230,7 +230,6 @@ mod tests {
     fn test_scan_ignores_files() {
         let tmp = TempDir::new().unwrap();
 
-        // Create a file (not a directory)
         std::fs::write(tmp.path().join("some-file.txt"), "hello").unwrap();
 
         // Create a git repo
@@ -274,7 +273,6 @@ mod tests {
     fn test_projects_sorted_alphabetically() {
         let tmp = TempDir::new().unwrap();
 
-        // Create repos in non-alphabetical order
         for name in &["zebra", "apple", "mango"] {
             std::fs::create_dir_all(tmp.path().join(name).join(".git")).unwrap();
         }

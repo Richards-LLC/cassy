@@ -32,7 +32,6 @@ async fn ct2_p3_spawn_message_carries_the_supervisor_brief() {
         repo_selector: "project:reviewed-initial-queue".into(),
         target_branch: "main".into(),
     });
-    // cas-d8295: only a stakeholder rule's citation asks for markers.
     let mut rule = cas_types::Rule::new("rule-177".into(), "Only SMS sends".into());
     rule.paths = "**/*.rs".into();
     rule.stakeholder = Some(cas_types::StakeholderAttribution {

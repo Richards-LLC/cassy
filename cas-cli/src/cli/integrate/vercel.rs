@@ -70,9 +70,6 @@ const KEEP_IDS_BLOCK: &str = "vercel-ids";
 /// Cap on bytes read from user-controlled markdown / JSON files.
 /// Defends against `dd`-style accidents and symlinks to `/dev/zero`.
 
-// ---------------------------------------------------------------------------
-// Public types
-// ---------------------------------------------------------------------------
 
 /// A summary of a Vercel project as returned by the list endpoint.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -97,9 +94,6 @@ pub trait VercelClient {
     fn get_project(&self, id: &str) -> anyhow::Result<Option<ProjectSummary>>;
 }
 
-// ---------------------------------------------------------------------------
-// Detection
-// ---------------------------------------------------------------------------
 
 /// Detection signal for Vercel usage in a repo.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -149,9 +143,6 @@ fn package_json_has_at_vercel_dep(package_json: &Path) -> bool {
     false
 }
 
-// ---------------------------------------------------------------------------
-// Fuzzy match
-// ---------------------------------------------------------------------------
 
 /// Result of matching the repo basename against a list of Vercel projects.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -202,9 +193,6 @@ pub fn match_project(repo_basename: &str, projects: &[ProjectSummary]) -> MatchO
     }
 }
 
-// ---------------------------------------------------------------------------
-// Template rendering
-// ---------------------------------------------------------------------------
 
 /// Render context: variables interpolated into the template.
 #[derive(Debug, Clone)]
@@ -262,9 +250,6 @@ fn render_ids_table(projects: &[ProjectSummary]) -> String {
 
 use super::md::{escape_md_cell, escape_md_cell_code};
 
-// ---------------------------------------------------------------------------
-// Init / Refresh / Verify
-// ---------------------------------------------------------------------------
 
 /// Public CLI entry point. Routes to the correct sub-action.
 ///
@@ -530,11 +515,6 @@ pub fn verify(
         return Ok(outcome);
     }
 
-    // cas-fc38: distinguish IntegrationStatus::TransportError ("we couldn't
-    // reach Vercel") from IntegrationStatus::Stale ("Vercel answered, the
-    // recorded id no longer exists"). When both are observed, drift wins —
-    // a confirmed-missing project is more actionable than a transport blip
-    // on another id.
     let mut statuses: BTreeMap<String, IdStatus> = BTreeMap::new();
     let mut any_stale = false;
     let mut any_transport_error = false;
@@ -637,9 +617,6 @@ pub fn verify_report(repo_root: &Path, client: &dyn VercelClient) -> VerifyRepor
     report
 }
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
 
 fn repo_basename(repo_root: &Path) -> String {
     repo_root
@@ -703,9 +680,6 @@ fn parse_recorded_ids(body: &str) -> Vec<String> {
 
 use super::fs::{is_regular_file, read_capped};
 
-// ---------------------------------------------------------------------------
-// Default client factory (mcp-proxy gated)
-// ---------------------------------------------------------------------------
 
 /// Production [`VercelClient`] factory. Exposed for the orchestration layer
 /// (`integrations::run`) so it can construct a client per `cas init`
@@ -802,9 +776,6 @@ mod mcp_proxy_client {
 }
 
 
-// ---------------------------------------------------------------------------
-// MCP response parsers (fixture-testable, transport-independent).
-// ---------------------------------------------------------------------------
 
 /// Parse the response from `mcp__vercel__list_projects` into a vec of
 /// [`ProjectSummary`]. Tolerant of:
@@ -903,9 +874,6 @@ fn project_from_value(v: &serde_json::Value) -> Option<ProjectSummary> {
     Some(ProjectSummary { id, name, team_id })
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 pub(crate) mod test_support {
@@ -969,7 +937,6 @@ mod tests {
         (tmp, root)
     }
 
-    // --- Detection ------------------------------------------------------
 
     #[test]
     fn detect_vercel_finds_vercel_json() {
@@ -1024,7 +991,6 @@ mod tests {
         assert!(!detect_vercel(&root).detected());
     }
 
-    // --- Fuzzy match ---------------------------------------------------
 
     #[test]
     fn match_project_strong_unique_exact() {
@@ -1074,7 +1040,6 @@ mod tests {
         }
     }
 
-    // --- Render ---------------------------------------------------------
 
     #[test]
     fn render_skill_claude_includes_named_keep_blocks() {
@@ -1109,7 +1074,6 @@ mod tests {
         assert!(!doc.contains("references/common-tasks.md"));
     }
 
-    // --- Init -----------------------------------------------------------
 
     #[test]
     fn init_writes_three_files_with_mock_client() {
@@ -1161,9 +1125,6 @@ mod tests {
 
     #[test]
     fn verify_routes_get_project_error_to_transport_error_status() {
-        // cas-fc38: Verify must not collapse a transport blip into Stale.
-        // Bespoke client returns Err on get_project; status must be
-        // TransportError, not Stale.
         struct ErrClient {
             inner: MockVercelClient,
         }
@@ -1231,9 +1192,6 @@ mod tests {
 
     #[test]
     fn init_emits_cas_full_name_tag_in_keep_block() {
-        // cas-fc38: every handler emits the canonical cas:full_name tag
-        // inside its IDs keep block. For vercel the value is the repo
-        // basename (matched against project names).
         let (_tmp, root) = make_repo_with_name("acme-app");
         std::fs::write(root.join("vercel.json"), "{}").unwrap();
         let client = MockVercelClient::new(vec![proj("prj_1", "acme-app", "team_a")]);
@@ -1295,7 +1253,6 @@ mod tests {
         assert_eq!(*client.list_calls.borrow(), 0);
     }
 
-    // --- Refresh --------------------------------------------------------
 
     #[test]
     fn refresh_skipped_when_skill_md_absent() {
@@ -1352,7 +1309,6 @@ mod tests {
         );
     }
 
-    // --- Verify ---------------------------------------------------------
 
     #[test]
     fn verify_skipped_when_skill_md_absent() {
@@ -1399,7 +1355,6 @@ mod tests {
         assert_eq!(outcome.status, IntegrationStatus::Skipped);
     }
 
-    // --- ID parsing -----------------------------------------------------
 
     #[test]
     fn parse_recorded_ids_extracts_prj_tokens() {
@@ -1439,7 +1394,6 @@ mod tests {
         assert!(parse_recorded_ids("no ids here").is_empty());
     }
 
-    // --- Detection edge cases ------------------------------------------
 
     #[test]
     fn detect_vercel_finds_at_vercel_dep_in_peer_dependencies() {
@@ -1477,7 +1431,6 @@ mod tests {
         assert!(!detect_vercel(&root).has_at_vercel_dep);
     }
 
-    // --- match_project: short generic name guard -----------------------
 
     #[test]
     fn match_project_does_not_match_short_generic_project_into_long_basename() {
@@ -1486,7 +1439,6 @@ mod tests {
         assert_eq!(match_project("myapp-web", &projects), MatchOutcome::None);
     }
 
-    // --- Render escaping ------------------------------------------------
 
     #[test]
     fn render_skill_escapes_pipe_and_html_comment_in_project_name() {
@@ -1515,7 +1467,6 @@ mod tests {
         keep_block::extract(&doc).expect("empty-projects doc must round-trip");
     }
 
-    // --- Init: multi-match ---------------------------------------------
 
     #[test]
     fn init_writes_all_candidates_when_match_is_ambiguous() {
@@ -1532,7 +1483,6 @@ mod tests {
         assert!(claude.contains("prj_be"));
     }
 
-    // --- Init: empty SKILL.md is treated as fresh ----------------------
 
     #[test]
     fn init_treats_empty_existing_skill_md_as_fresh() {
@@ -1549,7 +1499,6 @@ mod tests {
         assert!(after.contains("prj_1"));
     }
 
-    // --- Refresh: cursor-side orphan detection -------------------------
 
     #[test]
     fn refresh_surfaces_orphaned_keep_blocks_in_cursor_skill_too() {
@@ -1576,7 +1525,6 @@ mod tests {
         );
     }
 
-    // --- Verify: mixed-staleness + empty ID block ----------------------
 
     #[test]
     fn verify_classifies_mixed_ok_and_stale_per_id() {
@@ -1614,7 +1562,6 @@ mod tests {
         assert_eq!(outcome.status, IntegrationStatus::Skipped);
     }
 
-    // --- read_capped: symlink + size guards -----------------------------
 
     #[test]
     fn read_capped_rejects_symlinks() {
@@ -1628,7 +1575,6 @@ mod tests {
         let err = read_capped(&link).unwrap_err().to_string();
     }
 
-    // --- MCP response parsers ------------------------------------------
 
     #[test]
     fn parse_list_projects_handles_mcp_text_envelope() {
@@ -1712,7 +1658,6 @@ mod tests {
         assert!(parse_get_project(&empty_envelope).unwrap().is_none());
     }
 
-    // --- ProxyVercelClient lifecycle (no live MCP) -----------------------
     //
     // These tests exercise the per-call → lazy-init refactor (cas-2dc9
     // item 2). Full fixture-spawned end-to-end is bounded to a follow-on
@@ -1774,7 +1719,6 @@ mod tests {
         assert!(parse_get_project(&v).is_err());
     }
 
-    // --- locate_repo_root sentinel -------------------------------------
 
     #[test]
     fn locate_repo_root_errors_outside_a_project() {
@@ -1805,7 +1749,6 @@ mod tests {
         let _ = locate_repo_root().unwrap();
     }
 
-    // --- Preseed init path ---------------------------------------------
 
     #[test]
     fn init_with_preseed_writes_files_when_id_resolves() {
@@ -1839,7 +1782,6 @@ mod tests {
         assert_eq!(outcome.status, IntegrationStatus::Skipped);
     }
 
-    // --- verify_report (cas-3efe) ----------------------------------------
 
     #[test]
     fn verify_report_not_configured_when_skill_absent() {

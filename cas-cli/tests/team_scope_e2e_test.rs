@@ -313,7 +313,6 @@ async fn e2e_no_team_personal_only_no_queue_rows() {
         "no team queue rows must exist when teams[] is empty"
     );
 
-    // Verify user config on disk has empty teams.
     let cfg = CloudConfig::load_from_cas_dir(user_tmp.path()).unwrap();
     assert!(cfg.teams.is_empty(), "user config must have empty teams");
     // teams_fetched_at should still be stamped (we did fetch — just got 0 members).

@@ -16,9 +16,6 @@ use tempfile::TempDir;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 
-// =============================================================================
-// Types (matching CLI cas-cli/src/auth/mod.rs)
-// =============================================================================
 
 /// CLI AuthUser struct (from cas-cli/src/auth/mod.rs)
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -41,9 +38,6 @@ struct CliAuthToken {
     user: CliAuthUser,
 }
 
-// =============================================================================
-// Types (matching Desktop cas-desktop/src-tauri/src/auth.rs)
-// =============================================================================
 
 /// Desktop AuthUser struct (from cas-desktop/src-tauri/src/auth.rs)
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -65,9 +59,6 @@ struct DesktopAuthToken {
     user: DesktopAuthUser,
 }
 
-// =============================================================================
-// Test Helpers
-// =============================================================================
 
 fn create_temp_auth_dir() -> (TempDir, PathBuf) {
     let temp = TempDir::new().expect("Failed to create temp directory");
@@ -105,9 +96,6 @@ fn create_desktop_test_token() -> DesktopAuthToken {
     }
 }
 
-// =============================================================================
-// Token Format Compatibility Tests
-// =============================================================================
 
 #[test]
 fn test_cli_token_can_be_read_by_desktop() {
@@ -123,7 +111,6 @@ fn test_cli_token_can_be_read_by_desktop() {
     let loaded_json = fs::read_to_string(&auth_path).unwrap();
     let desktop_token: DesktopAuthToken = serde_json::from_str(&loaded_json).unwrap();
 
-    // Verify fields match
     assert_eq!(desktop_token.access_token, cli_token.access_token);
     assert_eq!(desktop_token.refresh_token, cli_token.refresh_token);
     assert_eq!(desktop_token.user.id, cli_token.user.id);
@@ -135,7 +122,6 @@ fn test_cli_token_can_be_read_by_desktop() {
     assert_eq!(desktop_token.user.email, cli_token.user.email);
     assert_eq!(desktop_token.user.avatar_url, cli_token.user.avatar_url);
 
-    // Verify expires_at is parseable
     let parsed_expires: DateTime<Utc> = desktop_token.expires_at.parse().unwrap();
     assert!(parsed_expires > Utc::now());
 }
@@ -154,7 +140,6 @@ fn test_desktop_token_can_be_read_by_cli() {
     let loaded_json = fs::read_to_string(&auth_path).unwrap();
     let cli_token: CliAuthToken = serde_json::from_str(&loaded_json).unwrap();
 
-    // Verify fields match
     assert_eq!(cli_token.access_token, desktop_token.access_token);
     assert_eq!(cli_token.refresh_token, desktop_token.refresh_token);
     assert_eq!(cli_token.user.id, desktop_token.user.id);
@@ -166,13 +151,11 @@ fn test_desktop_token_can_be_read_by_cli() {
     assert_eq!(cli_token.user.email, desktop_token.user.email);
     assert_eq!(cli_token.user.avatar_url, desktop_token.user.avatar_url);
 
-    // Verify expires_at was parsed correctly
     assert!(cli_token.expires_at > Utc::now());
 }
 
 #[test]
 fn test_token_roundtrip_cli_to_desktop_to_cli() {
-    // Verify token can survive multiple write/read cycles between CLI and Desktop
     let (_temp, auth_path) = create_temp_auth_dir();
 
     // Step 1: CLI writes token
@@ -193,15 +176,11 @@ fn test_token_roundtrip_cli_to_desktop_to_cli() {
     let loaded_json = fs::read_to_string(&auth_path).unwrap();
     let final_cli_token: CliAuthToken = serde_json::from_str(&loaded_json).unwrap();
 
-    // Verify modification persisted
     assert_eq!(final_cli_token.access_token, "modified_by_desktop");
     // But other fields unchanged
     assert_eq!(final_cli_token.user.id, original_cli_token.user.id);
 }
 
-// =============================================================================
-// Token Expiry Tests
-// =============================================================================
 
 #[test]
 fn test_cli_expired_token() {
@@ -266,9 +245,6 @@ fn test_desktop_expiry_validation() {
     assert!(valid_dt > Utc::now(), "Valid time should be in the future");
 }
 
-// =============================================================================
-// File Permission Tests (Unix only)
-// =============================================================================
 
 #[test]
 #[cfg(unix)]
@@ -284,7 +260,6 @@ fn test_auth_file_permissions() {
     let perms = fs::Permissions::from_mode(0o600);
     fs::set_permissions(&auth_path, perms).unwrap();
 
-    // Verify permissions
     let metadata = fs::metadata(&auth_path).unwrap();
     let mode = metadata.permissions().mode() & 0o777;
     assert_eq!(mode, 0o600, "Auth file should have 0600 permissions");
@@ -296,22 +271,17 @@ fn test_auth_directory_permissions() {
     let temp = TempDir::new().expect("Failed to create temp directory");
     let cas_dir = temp.path().join(".cas");
 
-    // Create directory
     fs::create_dir_all(&cas_dir).unwrap();
 
     // Set permissions to 0700 (as CLI and Desktop should do)
     let perms = fs::Permissions::from_mode(0o700);
     fs::set_permissions(&cas_dir, perms).unwrap();
 
-    // Verify permissions
     let metadata = fs::metadata(&cas_dir).unwrap();
     let mode = metadata.permissions().mode() & 0o777;
     assert_eq!(mode, 0o700, "Auth directory should have 0700 permissions");
 }
 
-// =============================================================================
-// Optional Fields Tests
-// =============================================================================
 
 #[test]
 fn test_token_without_optional_fields() {
@@ -368,9 +338,6 @@ fn test_desktop_token_with_null_fields() {
     assert!(cli_token.user.avatar_url.is_none());
 }
 
-// =============================================================================
-// Error Handling Tests
-// =============================================================================
 
 #[test]
 fn test_load_nonexistent_token() {
@@ -411,9 +378,6 @@ fn test_load_incomplete_token() {
     assert!(result.is_err(), "Parsing incomplete token should error");
 }
 
-// =============================================================================
-// Date Format Compatibility Tests
-// =============================================================================
 
 #[test]
 fn test_various_date_formats() {

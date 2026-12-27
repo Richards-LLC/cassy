@@ -619,9 +619,6 @@ async fn adopted_train_reseals_remote_parks_for_the_owner_slot_successor_cas_435
     let (corrected, _) = tokio::task::spawn_blocking(move || deliver_train_mail(&root, "prowl:owner-session", "worker-a", correction)).await.unwrap();
     assert_eq!(corrected.delivered, 1, "{corrected:?}");
 
-    // cas-a142: the owner returns A and a worker of the owner's own host
-    // redelivers it. The returned remote park must not hold that delivery,
-    // but only this host's claim history proves where it was parked.
     cas_store::request_changes_for_parked_delivery(&owner.cas, "cas-park-a", "owner-2", "redeliver locally").unwrap();
     owner.register("local-worker", "local", AgentRole::Worker, "owner-session");
     let mut worker = owner_agents.get("local-worker").unwrap();

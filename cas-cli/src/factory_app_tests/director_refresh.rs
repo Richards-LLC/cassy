@@ -450,7 +450,6 @@ async fn b8916_owned_verification_block_is_a_non_waking_receipt() {
             }})).unwrap();
         }
         if cause == "reminded" {
-            // cas-d511: the worker named its own wake for this task.
             use cas_store::ReminderStore;
             let reminders = cas_store::SqliteReminderStore::open(&cas_dir).unwrap();
             reminders.init().unwrap();
@@ -876,7 +875,6 @@ async fn cas_91bab_merge_after_batch_check_never_reaches_teammate_inbox() {
             let id = rows[0].id;
             assert!(rows[0].prompt.contains(&expected_text));
             assert!(teams_messages(&daemon).is_empty(), "green readiness uses the queue");
-            // cas-7aca: the live demand is typed as its one-line wake.
             let wake = format!("(msg {id})");
 
             let completed = tokio::time::timeout(Duration::from_secs(10), async {

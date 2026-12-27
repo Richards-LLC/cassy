@@ -336,8 +336,6 @@ fn cas_1e7e2_pair_cap_holds_messages_and_surfaces_a_notice() {
     let named = queue.poll_named_for_recipient("supervisor", Some("wake-session"), &[notices[0].id]).unwrap();
     assert_eq!(named.len(), 1);
 
-    // cas-eea8: actionable worker messages must start a turn at arrival,
-    // even after six status wakes. Status remains capped; wake=false stays quiet.
     use crate::prompt_revalidation::{
         MergeRequestDecision, MergeRequestEnvelope, WorkerActionKind,
         attach_blocker_envelope, attach_merge_request_envelope, attach_worker_action_envelope,

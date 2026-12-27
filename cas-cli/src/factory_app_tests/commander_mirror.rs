@@ -481,8 +481,6 @@ fn agy_supervisor_answer_reaches_commander_once_cas_1e46() {
     scan(&agent, &mut state);
     assert_eq!(bound(), [Some(first)], "a daemon restart must not mirror it again");
 
-    // cas-461f: each agy turn is one turn row: its planner responses' usage,
-    // model and settled tool calls. A failed call is no action.
     let turns = || cas_store::quality_events_after(&root, 0, 20).unwrap().into_iter()
         .map(|row| serde_json::to_value(row.payload).unwrap()).collect::<Vec<_>>();
     let recorded = turns();

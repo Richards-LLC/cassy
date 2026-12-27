@@ -1319,9 +1319,6 @@ pub(crate) fn inactive_detached_warning_for(
         return None;
     }
     if !hub_live {
-        // cas-621ec: an installed service that is not running leaves nothing
-        // to restart the hub on the next crash or reboot, so it is reported
-        // even when no detached hub is covering for it.
         return Some(INACTIVE_SERVICE_NO_HUB_ERROR);
     }
     (launched_by != Some("service")).then_some(INACTIVE_DETACHED_HUB_WARNING)

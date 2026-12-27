@@ -45,9 +45,6 @@ mod worker_caps;
 #[path = "factory_mcp_ops_test/worker_context_status_tests.rs"]
 mod worker_context_status_tests;
 
-// =============================================================================
-// Test Fixture
-// =============================================================================
 
 struct FactoryTestEnv {
     _temp: TempDir,
@@ -1400,9 +1397,6 @@ async fn test_factory_focus_epic_routes_clear_field() {
     assert_eq!(metadata.pinned_epic_id, None);
 }
 
-// =============================================================================
-// spawn_workers tests
-// =============================================================================
 
 /// Staffing receipts warn about published release history without refusing work.
 #[tokio::test]
@@ -1726,8 +1720,6 @@ async fn test_spawn_workers_requires_epic() {
     assert!(result.is_err(), "Should fail without epic");
     let err = result.unwrap_err();
 
-    // cas-549c (GH #96): the error must point at the no-epic escape hatch
-    // instead of only demanding an epic.
     assert!(
         err.message.contains("task_id=<task-id>"),
         "Error should offer the task_id path for standalone work: {}",
@@ -1768,7 +1760,6 @@ async fn test_spawn_workers_enqueues_with_epic_in_isolated_child() {
         "no-brief spawn receipt must state delivery status: {text}"
     );
 
-    // Verify queue
     let entries = env.spawn_queue().peek(10).expect("peek");
     assert_eq!(entries.len(), 1, "Should have 1 spawn queue entry");
     assert_eq!(entries[0].action, cas_store::SpawnAction::Spawn);
@@ -2339,7 +2330,6 @@ async fn test_spawn_workers_task_id_rejects_closed_task() {
 async fn test_spawn_workers_closed_epic_not_counted() {
     let env = FactoryTestEnv::new();
 
-    // Create an epic and close it
     let epic_id = env.create_epic("Closed Epic");
     let store = env.task_store();
     let mut task = store.get(&epic_id).expect("get epic");
@@ -2352,7 +2342,6 @@ async fn test_spawn_workers_closed_epic_not_counted() {
     assert!(result.is_err(), "Closed epic should not count as active");
 }
 
-// cas-2992: spawn_workers with cli/model/effort overrides
 #[test]
 fn test_spawn_workers_codex_available_enqueues_codex_spec() {
     run_isolated_codex_test(
@@ -2758,9 +2747,6 @@ async fn test_spawn_workers_worker_llm_config_reaches_queue_and_receipt_in_isola
     assert_eq!(spec.effort, Some(cas_mux::Effort::High));
 }
 
-// =============================================================================
-// shutdown_workers tests
-// =============================================================================
 
 #[tokio::test]
 async fn test_shutdown_workers_rejects_unsupported_known_param_without_queueing() {
@@ -2781,8 +2767,6 @@ async fn test_shutdown_workers_rejects_unsupported_known_param_without_queueing(
         "a rejected destructive request must queue nothing"
     );
 
-    // cas-07f4: the read-only claim_status lookup still rejects task_id, but
-    // names its request_id key instead of reusing the destructive label.
     let (destructive_label, _) = err.message.split_once('`').expect("refusal quotes the action");
     let mut lookup = coord_req("claim_status");
     lookup.task_id = Some("cas-c9b8".to_string());
@@ -2807,8 +2791,6 @@ async fn test_shutdown_workers_id_targets_exact_worker() {
     env.register_worker("bob");
 
     let mut req = coord_req("shutdown_workers");
-    // GH #197's incident shape: id carried the display name. Before the fix
-    // this field was ignored and the empty selector expanded to ALL.
     req.id = Some("alice".to_string());
 
     let result = env
@@ -3711,9 +3693,6 @@ async fn test_recycle_worker_refuses_dirty_worktree() {
     );
 }
 
-// =============================================================================
-// worker_status tests
-// =============================================================================
 
 #[tokio::test]
 async fn worker_status_usage_limit_names_each_provider() {
@@ -5148,9 +5127,6 @@ async fn test_9829_worker_status_marks_stalled_worker_with_in_progress_task() {
 #[path = "factory_mcp_ops_test/quiet_worker_status.rs"]
 mod quiet_worker_status;
 
-// =============================================================================
-// cas-2e81: orphan InProgress + death/lease-expiry signal
-// =============================================================================
 
 /// Simulated kill of a lease holder after start: worker_status prune must
 /// park the InProgress task Open with an audit note (non-silent recovery).
@@ -5358,9 +5334,6 @@ async fn test_2e81_orphan_recovery_skips_awaiting_merge_tasks() {
     );
 }
 
-// cas-3dcb (GH #168): worker death reaches the supervisor's PROMPT path,
-// exactly once per death incident
-// =============================================================================
 
 /// All prompt-queue rows that are worker-death relays.
 fn worker_died_prompt_rows(cas_root: &std::path::Path) -> Vec<cas_store::QueuedPrompt> {
@@ -5714,9 +5687,6 @@ async fn test_3dcb_a_second_genuine_death_is_reported_again() {
     );
 }
 
-// =============================================================================
-// worker_activity tests
-// =============================================================================
 
 #[tokio::test]
 async fn test_worker_activity_empty() {
@@ -5931,9 +5901,6 @@ async fn test_worker_activity_codex_tool_call_uses_worker_status_rollout_signal(
     );
 }
 
-// =============================================================================
-// clear_context tests
-// =============================================================================
 
 /// Fixture for a Claude worker whose transcripts CAS can locate: a temp Claude
 /// config dir with `projects/<cwd-slug>/`, plus a registered worker agent
@@ -6452,9 +6419,6 @@ async fn test_clear_context_all_workers_fans_out_to_live_workers() {
     assert_eq!(rows[0].target, "wolf");
 }
 
-// =============================================================================
-// my_context tests
-// =============================================================================
 
 #[tokio::test]
 async fn test_my_context_shows_agent_info() {
@@ -6476,9 +6440,6 @@ async fn test_my_context_shows_agent_info() {
     assert!(text.contains("None (idle)"), "Should show no tasks: {text}");
 }
 
-// =============================================================================
-// gc_report tests
-// =============================================================================
 
 /// Retired factory aliases fail before dispatch and name the live route.
 #[tokio::test]
@@ -6661,10 +6622,6 @@ async fn test_gc_report_default_is_bounded_and_pages_large_inventory() {
             .expect("register stale agent");
     }
 
-    // cas-fe7d: host scans change between page requests (a stale temp root
-    // is reaped, a process exits). Stand in for that with checkouts whose
-    // gitdir is missing: listed for the first page, gone for the rest. Their
-    // lines must not shift the stale-agent rows between pages.
     let vanishing: Vec<_> = (0..3)
         .map(|index| env.cas_root.join("worktrees").join(format!("vanishing-{index}")))
         .collect();
@@ -6879,8 +6836,6 @@ async fn test_gc_process_cleanup_preserves_task_artifacts_without_opt_in_gh_1248
 
     #[cfg(target_os = "macos")]
     {
-        // cas-c334: prove successful native named reclaim also returns before
-        // ordinary GC. Its aged closed-task media would otherwise be pruned.
         let target = orphan.join("target");
         std::fs::create_dir_all(&target).unwrap();
         std::fs::write(target.join("output.rlib"), b"regenerable").unwrap();
@@ -7249,9 +7204,6 @@ async fn test_target_cache_gc_public_dry_run_and_explicit_cleanup() {
     assert_eq!(std::fs::read(worker.join("source.rs")).unwrap(), source);
 }
 
-// =============================================================================
-// gc_cleanup tests
-// =============================================================================
 
 /// A real verdict frees disposable build output immediately, keeping the small
 /// source checkout available for the existing two-hour audit grace period.
@@ -8021,8 +7973,6 @@ exec "$REVIEW_GC_REAL_GIT_75AE" "$@"
         "late-dirty checkout registration removed"
     );
 
-    // cas-f1b7: the host retention collector must repeat the source check too;
-    // its earlier inventory snapshot is not permission to delete later work.
     let host_checkout = env.cas_root.join("worktrees/host-late-write");
     std::fs::create_dir_all(host_checkout.parent().unwrap()).unwrap();
     git_stdout(project, &["worktree", "add", "-b", "factory/host-late-write", host_checkout.to_str().unwrap(), "HEAD"]);
@@ -8335,9 +8285,6 @@ async fn test_gc_cleanup_preserves_stale_supervisors() {
     );
 }
 
-// =============================================================================
-// Sequence tests
-// =============================================================================
 
 #[tokio::test]
 async fn test_spawn_then_shutdown_sequence() {
@@ -8377,9 +8324,6 @@ async fn test_unknown_action() {
     let err = result.unwrap_err();
 }
 
-// =============================================================================
-// cas-337e: worker-side inbox polling handler
-// =============================================================================
 
 #[tokio::test]
 async fn inbox_poll_uses_registered_identity_and_session_and_claims_processed_unacked_rows() {
@@ -8893,9 +8837,6 @@ async fn inbox_poll_applies_default_limit_and_hard_cap() {
     );
 }
 
-// =============================================================================
-// cas-c931: urgent (interrupt-and-redirect) message routing
-// =============================================================================
 
 /// cas-8725: a TaskRequest built from JSON, so a test names only the fields it
 /// cares about.
@@ -9417,8 +9358,6 @@ async fn test_worker_response_confirms_consumed_supervisor_message() {
     env.prompt_queue()
         .mark_transport_delivered(instruction)
         .expect("deliver supervisor instruction");
-    // cas-99d2: the surfacing receipt — the worker pulled the row through its
-    // own inbox, so CAS observed the content reaching it.
     env.prompt_queue()
         .poll_unseen_for_recipient("swift-fox", None, 10)
         .expect("worker inbox drain");
@@ -9526,9 +9465,6 @@ async fn cas_85fd_answered_urgent_does_not_block_later_unrelated_close() {
         "the reply alone must remain weaker than confirmation: {urgent_report:?}"
     );
 
-    // cas-dcf2: keep cas-85fd's important no-collateral-halt contract, but
-    // discharge only after the worker explicitly acknowledges this exact
-    // urgent. The old reply-only assertion would weaken honest staging.
     let mut acknowledge = coord_msg("message_ack", "unused", "unused", None);
     acknowledge.notification_id = Some(urgent_id);
     worker_service
@@ -10080,8 +10016,6 @@ async fn test_coordination_message_returned_notification_id_drives_status_query(
         "status response must describe the same returned ID: {status_text}"
     );
 
-    // cas-6021: the same local id given as `id` is this queue's message,
-    // not a peer-mailbox lookup that answers 404.
     let mut by_id = coord_msg("message_status", "swift-fox", "unused", None);
     by_id.id = Some(notification_id.to_string());
     let by_id_text = get_text(
@@ -10554,14 +10488,6 @@ async fn test_coordination_interrupt_action_is_urgent() {
     );
 }
 
-// =============================================================================
-// cas-efc4: Heterogeneous Claude+Codex smoke regression tests
-//
-// Covers the surfaces landed by cas-8aaf / cas-a3ca / cas-4491 / cas-dbbb:
-// heterogeneous spawn config (AC1+AC2), model/effort spec propagation (AC2),
-// and worker_status metadata for both harness types (AC4).
-// The prompt-layer heterogeneous tests (AC3, AC5) live in director/prompts.rs.
-// =============================================================================
 
 /// cas-efc4 AC1+AC2: Spawning a Codex worker followed by a Claude worker in the
 /// same supervisor session must queue two distinct resolved worker specs.
@@ -10589,7 +10515,6 @@ async fn test_efc4_heterogeneous_codex_then_claude_spawn_queued_correctly_in_iso
     );
     env.create_epic("Heterogeneous Smoke Epic");
 
-    // --- Codex worker with model + effort overrides ---
     let mut codex_req = factory_req("spawn_workers");
     codex_req.count = Some(1);
     codex_req.cli = Some("codex".to_string());
@@ -10601,7 +10526,6 @@ async fn test_efc4_heterogeneous_codex_then_claude_spawn_queued_correctly_in_iso
         .await
         .expect("codex spawn should succeed");
 
-    // --- Claude worker with no overrides (session defaults) ---
     let mut claude_req = factory_req("spawn_workers");
     claude_req.count = Some(1);
     claude_req.worker_names = Some("claude-beta".to_string());
@@ -10814,9 +10738,6 @@ async fn test_efc4_worker_status_shows_clone_path_for_both_harnesses() {
     );
 }
 
-// =============================================================================
-// cas-062d: task lifecycle → owning supervisor push
-// =============================================================================
 
 /// Happy path + isolation: blocked creates a durable `task_lifecycle` event
 /// only for the owning factory session's supervisor. A start relays nothing
@@ -11042,9 +10963,6 @@ async fn test_062d_lifecycle_close_pushes_closed() {
     );
 }
 
-// =============================================================================
-// cas-a844: awaiting_merge is a dead end when the merge cannot succeed
-// =============================================================================
 
 /// AC1: a worker CAN start a conflicted `awaiting_merge` task — it transitions
 /// back to `in_progress`, records the rework decision, and invalidates all
@@ -11527,7 +11445,6 @@ async fn rebind_branch_recovers_rewritten_delivery_cas_88c1() {
         "squashed-anchor",
         "reset-to-origin",
         "per-task-branch",
-        // cas-d9d38: cas-cab9's suffixed re-delivery lane.
         "redelivery-suffix",
         "empty",
         "foreign",
@@ -11540,8 +11457,6 @@ async fn rebind_branch_recovers_rewritten_delivery_cas_88c1() {
         let retargeted = shape.starts_with("target-");
         let _guard = EnvGuard::set_optional(&[("CAS_FACTORY_SESSION", Some("session-88c1")), ("CAS_AGENT_ROLE", None)]);
         let env = FactoryTestEnv::with_server_supervisor();
-        // cas-b403: a logged-in project, so the rebind writes through the
-        // production SyncingTaskStore rather than the bare SQLite store.
         std::fs::write(env.cas_root.join("cloud.json"), r#"{"token":"test-token"}"#).unwrap();
         let worker = "rebind-worker";
         let path = init_pushed_worker_repo(&env, worker);
@@ -11818,8 +11733,6 @@ async fn rebind_branch_recovers_rewritten_delivery_cas_88c1() {
             lease
         );
         if shape == "reset-to-origin" {
-            // cas-5e29d: with the lane rebound, the assignee restarts without
-            // rewriting any commit message, and the replacement tip is intact.
             let restarted = worker_service.task(Parameters(start_request())).await
                 .expect("the assignee restarts a rebound replacement lane");
             assert!(!restarted.is_error.unwrap_or(false), "{}", get_text(&restarted));
@@ -11830,13 +11743,6 @@ async fn rebind_branch_recovers_rewritten_delivery_cas_88c1() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-// ===========================================================================
-// cas-0a6f (GH #103): sync_all_workers must not rebase a worktree that is
-// dirty or whose assignee is mid-task, and a stranded stash must reach both
-// the worker and the supervisor. These drive the real MCP handler against
-// real linked worktrees — the pure-unit tests in factory_ops.rs cover the
-// decision table, these cover the wiring.
-// ===========================================================================
 
 fn sync_env_with_worker(session: &str, worker: &str) -> (FactoryTestEnv, PathBuf, EnvGuard) {
     let home = TempDir::new().expect("home tempdir");
@@ -12063,17 +11969,6 @@ async fn test_sync_all_workers_notifies_worker_and_supervisor_on_stranded_stash_
     );
 }
 
-// ===========================================================================
-// cas-f8bc (GH #106): the circular authorization deadlock.
-//
-//   worker closes A → produces a standalone fix for new task B on its branch
-//   → worktree_merge refuses (task B has no assignee/lease)
-//   → assignment refuses ("N commits behind epic")
-//   → but it is behind ONLY because the worker's own lane was merged, and the
-//     assignment it is refusing is the prerequisite the merge path asked for.
-//
-// These drive the real assignment gate through the MCP surface.
-// ===========================================================================
 
 /// Build the exact post-merge state from the live repro: the worker's own lane
 /// is merged into the epic, so the epic is one merge commit "ahead".
@@ -12221,8 +12116,6 @@ async fn test_clean_idle_worker_behind_target_assigns_and_starts_cas_c54f() {
         let worker = "c54f-idle-worker";
         // The task's explicit branch differs from its parent epic's branch.
         let worker_path = init_sync_repo(&env, worker);
-        // cas-17e34: the previous delivery is merged, but this owned branch is
-        // still behind the target. Both the base lane and per-task lane qualify.
         if worker_branch != format!("factory/{worker}") {
             git_stdout(&worker_path, &["checkout", "-b", worker_branch]);
         }
@@ -12300,9 +12193,6 @@ async fn test_clean_idle_worker_behind_target_assigns_and_starts_cas_c54f() {
         assert!(dirty.contains("commits behind"), "{dirty}");
         git_stdout(&worker_path, &["checkout", "--", "README"]);
 
-        // cas-dd0e: unmerged commits (an earlier PR, open or squash-merged)
-        // no longer make a clean idle worker wait: start cuts this task's own
-        // branch beside them.
         std::fs::write(worker_path.join("unmerged.txt"), "earlier PR work\n").unwrap();
         git_stdout(&worker_path, &["add", "unmerged.txt"]);
         git_stdout(&worker_path, &["commit", "-m", "unmerged worker change"]);
@@ -12404,8 +12294,6 @@ async fn test_clean_idle_worker_behind_target_assigns_and_starts_cas_c54f() {
         );
         agents.update(&agent).unwrap();
 
-        // cas-21db: assignment and start straddle another worker's merge. Keep
-        // the local epic ref stale, as it is in an idle worker's private clone.
         let project = env.cas_root.parent().unwrap();
         let remote = home.path().join("origin.git");
         git_stdout(project, &["init", "--bare", remote.to_str().unwrap()]);
@@ -12464,9 +12352,6 @@ async fn test_clean_idle_worker_behind_target_assigns_and_starts_cas_c54f() {
             "action": "start", "id": task_b
         }))
         .unwrap();
-        // cas-ff6c: the cas-8001 shape. Another task's merged per-task branch
-        // is never reused or reset. cas-dd0e: a fresh task gets its own cut
-        // from the target instead of a refusal, leaving that branch unchanged.
         let started_on = if worker_branch == format!("factory/{worker}") {
             let started = get_text(&env.service.task(Parameters(start)).await.unwrap());
             assert!(started.contains("REUSED FACTORY BRANCH RESET"), "{started}");
@@ -12924,8 +12809,6 @@ async fn test_review_hold_resume_preserves_own_commits_refuses_foreign_cas_5eb1a
         if after.starts_with("fresh-") {
             let project = env.cas_root.parent().unwrap();
             if after == "fresh-transferred-dirty" {
-                // cas-32fa: transferred from another worker, whose delivery
-                // anchor is not on this worker's branch.
                 git_stdout(project, &["checkout", "-B", "transferred-side", &base]);
                 git_stdout(
                     project,
@@ -12938,7 +12821,6 @@ async fn test_review_hold_resume_preserves_own_commits_refuses_foreign_cas_5eb1a
                 git_stdout(project, &["checkout", "main"]);
             }
             if after == "fresh-sync-dirty" {
-                // cas-32fa: ahead of the target only by a target-sync merge.
                 std::fs::write(project.join("target.txt"), "new target work\n").unwrap();
                 git_stdout(project, &["add", "target.txt"]);
                 git_stdout(project, &["commit", "-m", "target advances"]);
@@ -13358,8 +13240,6 @@ async fn test_epic_status_flags_a_stale_stacked_successor_cas_fd4c() {
         "{clean}"
     );
 
-    // cas-6a32: inspect the last-fetched tips, not whichever local ref was
-    // encountered first. Keep every outcome so RED exposes all three defects.
     let mut failures = Vec::new();
     let remote_predecessor = commit("pred-3.txt", "origin advances further");
     git(&["push", "origin", "epic/{a,b}!e"]);
@@ -13387,8 +13267,6 @@ async fn test_epic_status_flags_a_stale_stacked_successor_cas_fd4c() {
     assert_eq!(git(&["rev-parse", "epic/succ"]), local_successor, "status must not advance a local ref");
     assert_eq!(git(&["rev-parse", "origin/epic/succ"]), remote_successor);
 
-    // cas-4d34: a stale merge probed against origin must first advance the
-    // local successor; otherwise the suggested push is non-fast-forward.
     git(&["checkout", "-b", "epic/{a,b}!e", "origin/epic/{a,b}!e"]);
     let next_predecessor = commit("pred-4.txt", "predecessor advances again");
     git(&["push", "origin", "epic/{a,b}!e"]);
@@ -13666,11 +13544,6 @@ async fn test_epic_status_and_close_use_declared_target_branch_cas_50fe() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// cas-99d2 (GH #126 / GH #127): message-confirmation truth and duplicate
-// assignment redelivery. Fixtures reproduce the real records from factory
-// session cas-src-noble-salmon-99 (2026-08-06).
-// ---------------------------------------------------------------------------
 
 /// cas-99d2 AC3 (GH #126): the false-confirm shape, asserted through the
 /// surface a supervisor actually reads.
@@ -14381,9 +14254,6 @@ async fn cas098d_inbox_poll_returns_the_woken_message_not_old_replays_gh904() {
     );
 }
 
-// =============================================================================
-// cas-5087 / cas-15f2: cross-session supervisor delivery, end to end
-// =============================================================================
 
 /// A pane that has settled: no operator draft, ready for injection, silent
 /// long enough for even an active-looking recipient, no outstanding tool call.
@@ -14470,7 +14340,6 @@ async fn cas_5087_a_supervisor_message_crosses_sessions_and_wakes_the_recipient(
         .expect("register supervisor A");
     env.register_supervisor_in_session("noble-lynx-44", "cas-src-vivid-sparrow-8");
 
-    // cas-7dd1d: an untyped peer message wakes the peer; wake=false stays quiet.
     let agents = env.agent_store().list(None).unwrap();
     for (wake, wakes) in [(None, true), (Some(false), false)] {
         let mut fyi = coord_msg("message", "noble-lynx-44", "FYI: the release notes are drafted.", None);
@@ -14550,9 +14419,6 @@ async fn cas_5087_a_supervisor_message_crosses_sessions_and_wakes_the_recipient(
         "the row must name the SENDING supervisor; a collapsed \"supervisor\" source \
          resolves to no roster row and can never wake a pane"
     );
-    // cas-d9a8: the row must carry a SERVER-STAMPED origin, written by the MCP
-    // send path from the sender's registered session — not derived from
-    // `row.source`, which `cas factory message --from …` lets a caller set.
     let origin = row.origin.clone().expect(
         "the MCP message path must stamp the sending agent's registry id; without it the \
          gate below can never allow a peer-supervisor wake in production",
@@ -14664,9 +14530,6 @@ async fn cas_5087_a_supervisor_message_crosses_sessions_and_wakes_the_recipient(
     );
 }
 
-// =============================================================================
-// cas-8725: CAS-emitted blocker and verification-dispatch envelopes
-// =============================================================================
 
 /// THE MEASURED STALL. A worker's blocker is one of exactly two messages a lane
 /// cannot make progress without, and it was free text — so it stayed
@@ -15021,9 +14884,6 @@ async fn cas_5087_an_unaddressed_broadcast_still_cannot_cross_sessions() {
     );
 }
 
-// =============================================================================
-// GH #699: two live supervisor sessions sharing one clone
-// =============================================================================
 
 /// The reported hazard: a second supervisor starts on the same checkout, and
 /// `worker_status` shows the caller only itself under Supervisors while the
@@ -15213,9 +15073,6 @@ async fn gh_699_spawn_preflight_warns_when_a_second_supervisor_shares_the_clone(
     );
 }
 
-// =============================================================================
-// cas-bebc (GH #1023 finding 9): two supervisors on one clone
-// =============================================================================
 
 /// Switch the calling session for the rest of a test that already holds the
 /// fixture's EnvGuard (which restores the original value on drop).

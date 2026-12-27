@@ -600,7 +600,6 @@ mod tests {
         let cas_dir = project_root.join(".cas");
         fs::create_dir_all(&cas_dir).unwrap();
 
-        // Create a file to modify
         let test_file = project_root.join("test.txt");
         fs::write(&test_file, "original content").unwrap();
 
@@ -634,7 +633,6 @@ mod tests {
         let cas_dir = project_root.join(".cas");
         fs::create_dir_all(&cas_dir).unwrap();
 
-        // Create a file to modify
         let test_file = project_root.join("test.txt");
         fs::write(&test_file, "original").unwrap();
 
@@ -666,7 +664,6 @@ mod tests {
         let cas_dir = project_root.join(".cas");
         fs::create_dir_all(&cas_dir).unwrap();
 
-        // Create a file to modify
         let test_file = project_root.join("test.txt");
         fs::write(&test_file, "original content").unwrap();
 
@@ -686,7 +683,6 @@ mod tests {
             assert_eq!(tx.state(), TransactionState::BackedUp);
             tx.apply_file_changes().unwrap();
 
-            // Verify file was modified
             assert_eq!(fs::read_to_string(&test_file).unwrap(), "modified content");
 
             // Drop tx here WITHOUT calling commit() or rollback()

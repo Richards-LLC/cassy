@@ -510,7 +510,6 @@ esac
         .clone();
     let result: Value = serde_json::from_slice(&output).unwrap();
     assert_eq!(result["green_to_published_seconds"], 300, "{result}");
-    // cas-1a83: Evidence URLs are links in the HTML, not escaped `<…>` text.
     let html = fs::read_to_string(project.path().join("docs/release-reports/v3.19.0.html")).unwrap();
     assert!(
         html.contains(r#"<a href="https://github.com/example/project/pull/901">"#),

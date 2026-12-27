@@ -538,7 +538,6 @@ pub(crate) fn render_sync_summary(
                 }
                 details.push(format!("knowledge {}", knowledge.join(", ")));
             }
-            // cas-2c75: a deferred round is stale data, not "nothing new".
             if summary.knowledge_deferred {
                 details.push("knowledge deferred (another sync is running)".to_string());
             }
@@ -718,8 +717,6 @@ pub(crate) fn render_sync_summary(
                     }
                     fmt.warning(&format!("Push incomplete{separator}{}", parts.join(&separator)))?;
                 }
-                // cas-25c1: never let a clean team receipt stand alone over a
-                // personal queue of parked or rejected rows.
                 if let Some((true, line)) = held_personal_line(summary, &separator) {
                     fmt.warning(&line)?;
                 }

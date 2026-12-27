@@ -24,7 +24,6 @@ fn parse_fixture(s: &str) -> serde_json::Value {
     serde_json::from_str(s).expect("fixture must be valid JSON")
 }
 
-// --- list_organizations -----------------------------------------------------
 
 #[test]
 fn parse_list_organizations_handles_canonical_envelope() {
@@ -78,7 +77,6 @@ fn parse_list_organizations_errors_on_malformed_text_envelope() {
     let err = parse_list_organizations(&v).unwrap_err();
 }
 
-// --- list_projects ----------------------------------------------------------
 
 #[test]
 fn parse_list_projects_handles_canonical_envelope() {

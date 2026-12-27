@@ -227,15 +227,12 @@ fn worker_filename_discovery_under_home_is_not_a_credential_read_cas_47e1() {
     env.set("CAS_CLONE_PATH", project.path());
     let cwd = &project;
     let cas_root = crate::store::init_cas_dir(project.path()).unwrap();
-    // GH #1838 and GH #1700: names only, no file is opened.
     for listing in [
         "rg --files /Applications/Postgres.app /opt /usr/local ~/.local/share ~/Library/pnpm 2>/dev/null",
         "find ~ -path '*cas-worker/references/discipline.md' 2>/dev/null",
         "find node_modules -maxdepth 3 -type l -lname '*apps/*'",
         "find apps/frontend/node_modules apps/backend/node_modules -maxdepth 2 -type l -lname '/*'",
         "find apps/frontend/node_modules apps/backend/node_modules -maxdepth 2 -type l -name '/*'",
-        // GH #2119, #2061, #2123: the listing sits in a compound command, and
-        // its pipe consumers only filter the names.
         "ls /opt; tail -5 install.log && rg --files ~/.local /opt -g initdb -g postgres -g pg_ctl",
         "rg --files /usr/lib/postgresql ~/.local 2>/dev/null | rg '/(initdb|pg_ctl|postgres)$'",
         "cat brief.md && printf '\\n--- SKILL PATHS ---\\n' && find ~ -path '*/cas-worker/SKILL.md' -print 2>/dev/null | head -20",
@@ -356,7 +353,6 @@ fn a_worker_reaches_production_only_through_the_read_only_login() {
     for command in PRODUCTION_REACH {
         assert!(refused(command, cwd.as_path()), "{command}");
     }
-    // cas-fc54: the refusal offers the read-only login only while the worktree holds its file.
     std::fs::create_dir(worktree.path().join(".git")).unwrap();
     for provisioned in [false, true] {
         if provisioned {
@@ -599,8 +595,6 @@ fn worker_unresolved_credential_cwd_is_refused_cas_707a2() {
             "cd ~; (cd {p}; cd \"$UNSET_DIR\"; :); cat .config/neonctl/credentials.json",
             "cd ~; if false; then cd {p}; cd \"$UNSET_DIR\"; fi; cat .config/neonctl/credentials.json",
             "cd \"$UNSET_DIR\"; cat .config/neonctl/credentials.json",
-            // cas-7639: a piped group keeps its own directory change unsure,
-            // and a loop directory is judged at each value.
             "cd {p}; { cd ~; cd {p}; } | cat; cd ~; for f in a; do echo $f | cat; done; cat .config/neonctl/credentials.json",
             "cd {p}; { cd ~; :; } && for f in a; do echo $f | cat; done; cat .config/neonctl/credentials.json",
             "for d in {p} ~; do cd $d; cat .config/neonctl/credentials.json; done",
@@ -618,8 +612,6 @@ fn worker_unresolved_credential_cwd_is_refused_cas_707a2() {
         &[
             "cd \"$UNSET_DIR\" && git status",
             "cd ~; cd {p}; cd ~; for f in a; do grep x $f | head; done; cd - >/dev/null; rg -n needle .",
-            // GH #2473, #2497: a known return directory and a payload
-            // argument are not unresolved credential directories.
             "cd {p}; cd ~; cd \"$OLDPWD\" && rg -n needle .",
             "A={p}; bash -c 'cat \"$1/README.md\"' bash \"$A\"",
             "cd ~/.cas/*/x && grep -rn needle .",
@@ -685,7 +677,6 @@ fn worker_dependency_logging_after_a_literal_cd_is_allowed_gh_2171() {
     let (project_dir, artifacts) = (project.path().display(), config_home.path().join("artifacts"));
     let audit = format!("A='{}'; cd '{project_dir}'; {logging}", artifacts.display());
     assert_eq!(denial(run(&audit)), None, "{audit}");
-    // cas-7639: the assignment also binds after another statement.
     let after_cd = format!("cd '{project_dir}'; A='{}'; {logging}", artifacts.display());
     assert_eq!(denial(run(&after_cd)), None, "{after_cd}");
     // cas-9bae: a PATH definition leaves no name bound.
@@ -698,7 +689,6 @@ fn worker_dependency_logging_after_a_literal_cd_is_allowed_gh_2171() {
         // A later, command-local or piped rebinding cannot clear the refusal.
         "F=credentials.json; cat \"$HOME/.config/neonctl/$F\"; F=../../../harmless",
         "F=credentials.json; F=../../../harmless true; cat \"$HOME/.config/neonctl/$F\"",
-        // cas-9bae: a command-local prefix leaves the prior value possible.
         "F=.config/neonctl/credentials.json; F=README.md true; cat \"$HOME/$F\"",
         "F=credentials.json; true | F=../../../harmless; cat \"$HOME/.config/neonctl/$F\"",
         "printf '%s\\n' F=../../../harmless; cat \"$HOME/.config/neonctl/$F\"",

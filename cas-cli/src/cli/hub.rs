@@ -580,7 +580,6 @@ fn render_status(
             .map(str::to_owned)
             .unwrap_or_else(|| format!("http://{}:{}", record.bind, record.port));
         let local = local_pairing_origin(record);
-        // cas-b790: name the origin a local browser pairs with, never the shim.
         let shim = record
             .tailscale_serve_target
             .as_deref()
@@ -996,9 +995,6 @@ fn pair_device(args: &HubPairArgs, cli: &Cli) -> Result<()> {
         .iter()
         .map(|scope| Scope::parse(scope))
         .collect::<Result<_>>()?;
-    // cas-e719: the launch smoke runs under a throwaway HOME, whose hub the
-    // gate below would not consider the operator's, so it checks the gate
-    // itself rather than through `pairing_targets_operator_hub`.
     if args.check_launch {
         if let Some(refusal) = crate::config::operator_policy::operator_action_refusal(
             "Pairing a Commander device",
@@ -1226,8 +1222,6 @@ fn status(cli: &Cli) -> Result<()> {
     let live = state == HubDisplayState::Running;
     let service_warning = super::hub_service::inactive_detached_warning(&paths, Some(&record))?;
     let transport = hub_transport_report(&paths, Some(&record));
-    // cas-0140: a failing audit writer refuses every audited request and
-    // used to be visible only as a log that fell silent.
     let audit = crate::hub::audit_writer_report(paths.root(), chrono::Utc::now());
     let open_files = crate::hub::open_files::OpenFilesReport::for_process(
         pid,
@@ -1287,8 +1281,6 @@ fn status_verdict(
         anyhow::bail!("Tailscale Serve publication failed; see status above");
     }
     anyhow::ensure!(live, "cas hub is not ready; see status above");
-    // cas-621ec: a hub serving outside its installed service has no restart
-    // supervision; that is an error, not a footnote.
     if let Some(warning) = service_warning {
         anyhow::bail!("cas hub {warning}");
     }
@@ -1395,10 +1387,6 @@ fn render_audit_status(report: &crate::hub::AuditWriterReport) -> String {
         "unknown" => "WARN",
         _ => "OK",
     };
-    // cas-cfea: the healthy idle explanation ("last row Nh ago; a hub writes
-    // rows only for authenticated requests") overran 80 columns on one line.
-    // Keep the verdict and age on the status line and indent the explanation
-    // beneath it; `--json` keeps the one-line message.
     if report.status == "ok"
         && let Some((age, why)) = report.message.split_once("; ")
     {
@@ -1477,8 +1465,6 @@ fn render_transport_status(report: &HubTransportReport) -> String {
             report.message.trim_start_matches("hub machine lock: ")
         )]
     } else if report.message.ends_with(NO_LIVE_SHIM) {
-        // GH #1258: a route left behind with no live shim is missing, even
-        // when it still names the recorded target.
         vec!["Tailscale Serve: FAIL - the hub owns no live Serve shim for its route".to_owned()]
     } else if report.expected_target.is_some() && report.actual_target.is_some() {
         vec!["Tailscale Serve: FAIL - route target differs from the live hub shim".to_owned()]

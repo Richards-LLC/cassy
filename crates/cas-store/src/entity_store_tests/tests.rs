@@ -206,7 +206,6 @@ fn test_connected_entities() {
     let connected = store.get_connected_entities("ent-001").unwrap();
     assert_eq!(connected.len(), 2);
 
-    // Check the connections
     let names: Vec<&str> = connected.iter().map(|(e, _)| e.name.as_str()).collect();
     assert!(names.contains(&"Bob"));
     assert!(names.contains(&"CAS"));

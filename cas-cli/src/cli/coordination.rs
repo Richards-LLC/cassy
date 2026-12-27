@@ -305,8 +305,6 @@ impl VioletThreadResolver for CliViolet {
             )
             .await
         });
-        // cas-85c1: the shared mapping, so a CLI claim or reconcile retries a
-        // reconnecting upstream exactly as the MCP and daemon paths do.
         crate::coordination::external_work::violet_proxy_outcome(result)
     }
 }

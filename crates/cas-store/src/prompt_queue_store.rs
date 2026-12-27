@@ -2102,11 +2102,6 @@ impl SqlitePromptQueueStore {
                         } else {
                             "handoff delayed after daemon selection"
                         };
-                        // cas-acb6e (GH #2231): a hold recorded late explains
-                        // only the time after it began, not the whole delay.
-                        // GH #1731 §2: a row queued long after its occurrence
-                        // was late before the queue held it; that is a known
-                        // cause, and the queue's own wait starts at enqueue.
                         let enqueue_lag_secs = (prompt.created_at - envelope.occurrence).num_seconds().max(0);
                         let enqueued_late = enqueue_lag_secs >= LIFECYCLE_DELIVERY_WINDOW_SECS;
                         let started = if enqueued_late {
@@ -4390,8 +4385,6 @@ impl SqlitePromptQueueStore {
             |row| Ok((Self::prompt_from_row(row)?, row.get::<_, String>(21)?)),
         )?;
         let mut matched = Vec::new();
-        // cas-e13c: one row past the cap is read only to learn whether the
-        // scan truly stopped short; it is never filtered or returned.
         let mut scanned = 0usize;
         for row in rows {
             scanned += 1;
@@ -4882,8 +4875,6 @@ impl SqlitePromptQueueStore {
                 return Ok(());
             }
         }
-        // GH #1829: an authenticated device receipt that arrives after the
-        // operator-lane deadline proves delivery, so it supersedes that expiry.
         let late_receipt = current == DeliveryStage::Abandoned
             && proposed == DeliveryStage::Delivered
             && tx
@@ -4969,13 +4960,6 @@ impl SqlitePromptQueueStore {
             ],
         )?;
 
-        // cas-ac7e (GH #130): a Delivered stamp must leave a recipient-side
-        // record, not just a writer-side column. Same transaction, so the two
-        // truths cannot diverge: if `message_status` reports stage=delivered
-        // for a direct row, `prompt_queue_recipient_transport` holds the
-        // matching (row, addressed recipient) stamp. INSERT OR IGNORE keeps
-        // re-stamping idempotent and preserves the FIRST handoff instant,
-        // mirroring the COALESCE on `transport_delivered_at` above.
         if stamp_transport {
             tx.execute(
                 "INSERT OR IGNORE INTO prompt_queue_recipient_transport
@@ -5062,8 +5046,6 @@ impl SqlitePromptQueueStore {
         else {
             return Ok(None);
         };
-        // GH #1196: legacy abandonments also need device evidence instead of
-        // the roster's session-membership reason.
         if is_operator_target(&target) {
             reason = receipt.expiry_detail().to_owned();
         }
@@ -5167,8 +5149,6 @@ impl SqlitePromptQueueStore {
             else {
                 continue;
             };
-            // cas-757f: a daemon state record was never meant to be delivered,
-            // so its age is no failure and nobody gets a notice about it.
             if daemon_record && !surfaced {
                 tx.execute(
                     "UPDATE prompt_queue
@@ -5220,8 +5200,6 @@ impl SqlitePromptQueueStore {
     ) -> Result<()> {
         use std::collections::{BTreeMap, BTreeSet};
 
-        // GH #1196: Commander and agent abandonments are separate episodes.
-        // cas-bf890: so are a supervisor's notices about ended recipients.
         let mut groups: BTreeMap<(String, Option<String>, bool, bool), Vec<AbandonedSenderNotice>> =
             BTreeMap::new();
         let mut recoveries: BTreeMap<(String, Option<String>), Vec<AbandonedSenderNotice>> =
@@ -5590,8 +5568,6 @@ impl SqlitePromptQueueStore {
         } else {
             "delivery-abandoned:%"
         };
-        // cas-7aca: state, so neither transported nor digested. cas-757f: a
-        // quarantine sweep's notice is inbox-only, never a wake.
         let kind = if digest {
             Some("state:delivery_abandoned_ended")
         } else {
@@ -6217,10 +6193,6 @@ fn supervisor_delivery_kind(
                 let rows = stmt.query_map(params![worker, agent_id, attribute("task_id")], |row|
                     Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)))?
                     .collect::<std::result::Result<Vec<_>, _>>()?;
-                // cas-2961: only a ready reporting the parked tip itself
-                // repeats the parked delivery. One naming another tip, or none,
-                // may be new work: binding it to the parked anchor digested
-                // message 2868195 (PR #4200) and stranded it for 8 h.
                 if rows.len() == 1 && let Some(head) = &rows[0].1
                     && head.len() == 40 && head.bytes().all(|b| b.is_ascii_hexdigit())
                     && reported_tip(prompt).is_some_and(|tip| head.to_ascii_lowercase().starts_with(&tip))
@@ -6256,9 +6228,6 @@ fn supervisor_delivery_kind(
     if delivery_classification::automatic_merge_pending(conn, &task, &head)? {
         return Ok(Some(delivery_classification::stored_state_kind("merge_ready_automatic")));
     }
-    // cas-8681: request_changes advances the task's delivery cycle, so a re-park
-    // at the same tip after it is a new episode with its own wake. Cycle 1 keeps
-    // the original three-part key.
     let cycle: i64 = if has_tasks {
         conn.query_row(
             "SELECT COALESCE(CASE WHEN json_valid(deliverables) THEN json_extract(deliverables,'$.delivery_cycle') END, 0)
@@ -6270,8 +6239,6 @@ fn supervisor_delivery_kind(
     let cycle_key = if cycle > 1 { cycle } else { 0 };
     if cycle > 1 { key.push(serde_json::json!(cycle)); }
     let episode = format!("merge_ready:{}", serde_json::Value::Array(key));
-    // cas-cd3f2570: a merge held for tests that never ran leaves the commit
-    // unchanged, so only a worker's ready sent before that hold is repeated.
     let held_at: String = if !daemon && delivery_classification::table_exists(conn, "delivery_reasons")? {
         conn.query_row(
             "SELECT COALESCE(MAX(at), '') FROM delivery_reasons WHERE task_id=?1 AND reason='held:tests_not_run'",
@@ -6500,13 +6467,6 @@ impl SqlitePromptQueueStore {
         }
 
         let now = Utc::now().to_rfc3339();
-        // cas-bf890: digest notices are never selected for transport, so no
-        // Teams pointer or pane write ever wakes a recipient for one; the
-        // turn's hook shows them as one digest line (`HookDrain::NoticeDigest`).
-        // cas-d047 (GH #69): a row this old was never consumed by anyone;
-        // delivering it now would hand a live worker an instruction from a
-        // session that ended long ago. Withheld here even before the sweep
-        // that formally quarantines it has run.
         let stale_cutoff =
             (Utc::now() - chrono::Duration::seconds(PROMPT_QUEUE_STALE_TTL_SECS)).to_rfc3339();
 
@@ -6735,11 +6695,6 @@ impl SqlitePromptQueueStore {
             let conn = crate::shared_db::lock_connection(&self.conn)?;
             let cutoff = (sweep_at - chrono::Duration::seconds(older_than_secs)).to_rfc3339();
             let selection_cutoff = (sweep_at - chrono::Duration::seconds(PROMPT_RETRY_MAX_AGE_SECS)).to_rfc3339();
-            // cas-1bc7: every inbox poll runs this sweep. Look for a candidate
-            // without the write lock first, so a sweep with nothing to expire
-            // never queues behind another writer. A row that turns stale after
-            // this read is expired by the next sweep, and is already filtered
-            // out of delivery meanwhile (cas-d047).
             let any_candidate: bool = conn.query_row(
                 &format!(
                     "SELECT EXISTS(SELECT 1 FROM prompt_queue
@@ -6819,12 +6774,6 @@ impl SqlitePromptQueueStore {
                 ),
                 params![now, cutoff],
             )?;
-            // cas-f7b0 (contract v2, P3.1/P1.3): the operator lane owns its
-            // rows, so this roster-independent expiry skips them as the roster
-            // sweep does. The rest are classified the same way: surfaced rows
-            // settle as delivered, unread rows for a real recipient end
-            // recipient_ended_unread, and only unresolved addresses keep
-            // abandoned_unknown_target.
             let candidates: Vec<QueuedPrompt> = {
                 let mut stmt = tx.prepare_cached(&format!(
                     "SELECT id, source, target, prompt, created_at, processed_at, summary, priority, acked_at, urgent, factory_session, origin_agent_id, origin_kind, operator_label, operator_device_id, operator_device_label, operator_scopes, operator_verified
@@ -6893,10 +6842,6 @@ impl SqlitePromptQueueStore {
             let now = Utc::now().to_rfc3339();
             let prio: i32 = priority.unwrap_or(NotificationPriority::Normal).into();
 
-            // cas-d9a8: stamped on insert only. A replay that hits the
-            // IGNORE keeps the FIRST writer's stamp — a later caller must not
-            // be able to re-attribute a row that already exists by resending
-            // its dedupe key.
             let origin_kind = origin.map(QueueOrigin::kind_str);
             let origin_agent_id = origin.and_then(QueueOrigin::agent_id);
             let kind = supervisor_delivery_kind(&tx, source, target, prompt, factory_session, urgent, origin)?;
@@ -6949,18 +6894,6 @@ impl PromptQueueStore for SqlitePromptQueueStore {
                 !crate::shared_db::column_exists(&conn, "prompt_queue", "highest_stage");
             schema::ensure_schema(&conn)?;
 
-            // cas-dcf2 (GH #390): historical reply inference was stored as a
-            // full acknowledgement. Preserve the activity timestamp but
-            // demote it on upgrade: no historical row has transcript evidence
-            // solely because a later outbound message happened.
-            //
-            // cas-1bc7: every open runs init, and an UPDATE takes the write
-            // lock even when it matches nothing. Nothing writes this value any
-            // more, so read first and write only while such rows remain. The
-            // read scans prompt_queue, and a tool call opens the queue more
-            // than once, so it runs once per database per process: rows an
-            // older binary still writes are demoted by the next process that
-            // opens the database.
             let demotion_key = historical_demotion_key(&conn);
             let historical_inference: bool = if historical_demotion_pending(demotion_key.as_deref())
             {
@@ -7377,18 +7310,6 @@ impl PromptQueueStore for SqlitePromptQueueStore {
                 ],
             )?;
             let id = tx.last_insert_rowid();
-            // cas-6021 (#4206302): coalescing keeps one pending wake, never
-            // fewer messages. Each superseded row's body travels in the newer
-            // row, oldest first, so a question sent just before the worker's
-            // next status still reaches the supervisor. A row whose body would
-            // push the combined message past the cap (in bytes) stays pending
-            // on its own.
-            //
-            // cas-6021 review: a pending row that is itself a fold keeps its
-            // labelled blocks as they are, and only its own text, after the
-            // fold's closing line, is labelled, so every label sits directly
-            // above its own body. A fold is quiet only when every message in
-            // it is; the marker is never left inside a body.
             const WORKER_ACTION_FOLD_CAP_BYTES: usize = 8_000;
             // The text before the trailing action envelope; empty for an
             // envelope-only message.
@@ -7547,8 +7468,6 @@ impl PromptQueueStore for SqlitePromptQueueStore {
                 params![source, supervisor, supervisor_copy, now_text, factory_session, summary, priority, origin_agent_id, origin_kind, "state:worker_peer_copy"],
             )?;
             let supervisor_copy_id = tx.last_insert_rowid();
-            // cas-7aca: the original is classified like any other enqueue, so
-            // a peer's status or receipt is state for its recipient too.
             let kind = supervisor_delivery_kind(&tx, source, recipient, prompt, Some(factory_session), urgent, origin)?;
             tx.execute(
                 "INSERT INTO prompt_queue (source, target, prompt, created_at, factory_session, summary, priority, urgent, origin_agent_id, origin_kind, kind) \
@@ -7663,9 +7582,6 @@ impl PromptQueueStore for SqlitePromptQueueStore {
             }
 
             let attribution_json = attribution.map(serde_json::to_string).transpose()?;
-            // cas-d9a8: the stamp comes from the `origin` argument only. It is
-            // never read back off `source` or `attribution_json` — both of
-            // those are what the sender said about itself.
             let origin_kind = origin.map(QueueOrigin::kind_str);
             let origin_agent_id = origin.and_then(QueueOrigin::agent_id);
             let kind = supervisor_delivery_kind(&tx, source, target, prompt, factory_session, urgent, origin)?;
@@ -7935,17 +7851,6 @@ impl PromptQueueStore for SqlitePromptQueueStore {
         // untyped legacy rows and explicit asks/blockers monitored; transport
         // delivery alone is still not a recipient read or acknowledgment.
         let conn = crate::shared_db::lock_connection(&self.conn)?;
-        // cas-f7b0 (communication contract v2, P1.7): an unread notice must
-        // agree with what the recipient has already done. If the recipient
-        // claimed or released a task lease after this message was enqueued
-        // (it started, closed or parked a task), the row is not a candidate:
-        // it stays as it is, and no "unread on idle worker" or "delivery
-        // stalled" notice is built from it. This is the 2026-10-14 case:
-        // "Verification approved: retry close" was reported unread after the
-        // worker had already closed both tasks. A later read from the same
-        // sender is deliberately NOT evidence: a claimed but unrendered
-        // earlier row is still unread, and its sender must hear that it
-        // stalled (cas-b5ad).
         let lease_history: bool = conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'task_lease_history')",
             [],
@@ -8236,9 +8141,6 @@ impl PromptQueueStore for SqlitePromptQueueStore {
             (now - chrono::Duration::seconds(PROMPT_QUEUE_STALE_TTL_SECS)).to_rfc3339();
         let alias_slots = vec!["?"; aliases.len()].join(", ");
         let conn = crate::shared_db::lock_connection(&self.conn)?;
-        // cas-2961: a worker's direct message is escalated like a relay,
-        // including one CAS filed as a digest. Rows the sender marked as
-        // needing no response (receipt, informational, quiet) stay out.
         let worker_rows = if agents_table_exists(&conn)? {
             "OR (q.origin_kind = 'registered_agent'
                  AND COALESCE(q.kind, '') NOT IN ('state', 'delete', 'receipt', 'informational', 'notice_digest', 'worker_peer_copy')
@@ -9276,8 +9178,6 @@ impl PromptQueueStore for SqlitePromptQueueStore {
         let released = crate::shared_db::with_write_retry(|| {
             let conn = crate::shared_db::lock_connection(&self.conn)?;
             let changed = conn.execute(
-                // cas-1f0c: once the Teams body fallback has sent the body,
-                // the receipt must stay, or hooks would surface the row again.
                 "DELETE FROM prompt_queue_recipient_seen
                  WHERE prompt_id = ? AND recipient = ? AND source = 'transport_claimed'
                    AND seen_at = ? AND teams_body_fallback_at IS NULL",
@@ -9285,8 +9185,6 @@ impl PromptQueueStore for SqlitePromptQueueStore {
             )?;
             Ok(changed == 1)
         })?;
-        // GH #2062: as in `park_for_busy_recipient`, a released row needs a
-        // fresh signal for the tool boundary that checked during the claim.
         if released {
             self.signal_inbox(recipient);
         }
@@ -9526,9 +9424,6 @@ impl PromptQueueStore for SqlitePromptQueueStore {
             } else {
                 "AND factory_session IS NULL"
             };
-            // cas-99d2 (GH #126): candidate selection first, then the two
-            // evidence gates evaluated in Rust.
-            //
             // Timestamps are compared after `parse_datetime`, never as SQL
             // string inequalities: the column holds a mix of `to_rfc3339()`
             // output ("…+00:00") and literal "Z" spellings, and "Z" sorts
@@ -9755,11 +9650,6 @@ impl PromptQueueStore for SqlitePromptQueueStore {
         };
 
         let commander_receipt = is_operator_target(&target).then_some(receipt);
-        // cas-ac7e (GH #130): the recipient-side corroboration of
-        // `delivered_at`. Absent only on rows delivered before this table
-        // existed, or on `all_workers` (whose per-recipient transport is the
-        // broadcast counts). A direct row reporting stage=delivered with this
-        // field empty is the exact contradiction #130 reported.
         let (recipient_transport_at, recipient_transport_device_id) = conn
             .query_row(
                 "SELECT delivered_at, device_id FROM prompt_queue_recipient_transport
@@ -9781,17 +9671,6 @@ impl PromptQueueStore for SqlitePromptQueueStore {
             })
             .unwrap_or((None, None));
 
-        // cas-7a01 (GH #155): the only concrete artifact CAS holds that a turn
-        // actually carried this row's content — the `hook_surfaced` receipt
-        // written synchronously by the recipient's own `UserPromptSubmit`
-        // surfacing. This is what finally makes `wake` a measurement instead
-        // of the hardcoded `Unobserved` constant it was for three incidents.
-        //
-        // Note the deliberate asymmetry with `wake_attempt`: an `inbox_poll`
-        // receipt does NOT raise `wake`. A recipient that polled its inbox
-        // demonstrably took a turn on its own; the question `wake` answers is
-        // whether CAS put the content in front of a recipient that would
-        // otherwise never have looked.
         let hook_surfaced_at: Option<DateTime<Utc>> = conn
             .query_row(
                 "SELECT seen_at FROM prompt_queue_recipient_seen
@@ -10271,10 +10150,6 @@ impl PromptQueueStore for SqlitePromptQueueStore {
                 }
             }
         }
-        // cas-bd5d: an answered secret request settles every request in the
-        // session with its name and reason, earlier or asked again later.
-        // cas-948d7: once its saved file is gone, only those asked before
-        // the answer stay settled; a re-ask after that waits again.
         let answered: Vec<_> = secrets
             .iter()
             .filter_map(|(id, key)| Some((acknowledged.get(id).copied()?, *id, key)))
@@ -10661,11 +10536,6 @@ impl PromptQueueStore for SqlitePromptQueueStore {
                 reason.implied_stage(),
                 AtomicStampOpts::reason(reason, detail),
             )?;
-            // cas-94a1 (GH #169): the counter and the reason that earned it are
-            // stamped in ONE transaction, so the two can never disagree — the
-            // way they did for all 1,121 historical rows that carry a reason
-            // with a 0 counter. Only a spent transport attempt counts; see
-            // `PendingReason::counts_as_delivery_attempt`.
             if reason.counts_as_delivery_attempt() {
                 tx.execute(
                     "UPDATE prompt_queue
@@ -11273,8 +11143,6 @@ impl PromptQueueStore for SqlitePromptQueueStore {
         let conn = crate::shared_db::lock_connection(&self.conn)?;
         let prompt_id = conn
             .query_row(
-                // cas-5871: a kind-prefixed relay (`lifecycle-wake:integration:<id>`,
-                // a sweep notice) is acknowledged by the same durable id.
                 "SELECT id FROM prompt_queue
                  WHERE (source = ?1 OR source LIKE 'lifecycle-wake:%:' || ?2)
                    AND target IN ('supervisor', ?3)
@@ -11401,9 +11269,6 @@ impl PromptQueueStore for SqlitePromptQueueStore {
                 [],
                 |row| row.get(0),
             )?;
-            // cas-194c: m153 creates the table without `prompt_delivered_at`;
-            // m267 or `SupervisorQueueStore::init` adds it. Never reference
-            // the column on a store that lacks it.
             let has_delivery_marker: bool = has_supervisor_queue
                 && tx.query_row(
                     "SELECT EXISTS(SELECT 1 FROM pragma_table_info('supervisor_queue')
@@ -11469,8 +11334,6 @@ impl PromptQueueStore for SqlitePromptQueueStore {
                 "prune_terminal_older_than requires a positive window".to_string(),
             ));
         }
-        // cas-f207: bounded IMMEDIATE batches instead of one transaction over
-        // the whole backlog, so a sweep never holds the write lock for long.
         let mut pruned = 0;
         loop {
             let deleted = self
@@ -11668,10 +11531,6 @@ impl SqlitePromptQueueStore {
                     WHERE ack.prompt_id = q.id AND ack.recipient = {})", sql_literal(recipient))
             };
             let terminal_stage_sql = if named_read {
-                // cas-66c9: the daemon's stale-TTL sweep retains the row but
-                // marks it abandoned with a cas-d047 detail. An explicit read
-                // of that exact retained notification may still retrieve it;
-                // dropped, suppressed and other abandoned rows remain hidden.
                 "AND (q.highest_stage IS NULL
                      OR q.highest_stage NOT IN ('dropped', 'suppressed', 'abandoned')
                      OR (q.highest_stage = 'abandoned'
@@ -11689,9 +11548,6 @@ impl SqlitePromptQueueStore {
             } else {
                 ""
             };
-            // cas-bf890: digest notices render only through their own drain,
-            // as one line; every other rendering drain skips them, so they
-            // never take a body slot from a message that needs reading.
             let digest_sql = if matches!(transport, TransportEligibility::NoticeDigest) {
                 ONLY_NOTICE_DIGEST_Q_SQL
             } else if source == SurfacingSource::HookSurfaced {
@@ -11702,14 +11558,7 @@ impl SqlitePromptQueueStore {
             let project_hold_sql = if crate::project_hold::held_on_connection(&conn) {
                 crate::project_hold::inbox_exclusion_sql()
             } else { String::new() };
-            // cas-6853: a broadcast reaches only its real audience.
             let audience_sql = broadcast_audience_sql(recipient, agents_table_exists(&conn)?);
-            // cas-1f0c: once a Teams body fallback carries the row, no hook
-            // renders it: any marker for a direct row, this recipient's for a
-            // broadcast.
-            // The turn recorder's unbudgeted wake drain and inbox_poll still
-            // reach the row; every other hook drain (turn start, tool
-            // boundary, the task-start gate) does not.
             let renders = source == SurfacingSource::HookSurfaced
                 && !(matches!(transport, TransportEligibility::WakeNamed) && budget_chars.is_none());
             let fallback_sql = if renders {
@@ -11741,13 +11590,6 @@ impl SqlitePromptQueueStore {
                 TransportEligibility::PolledBefore(at) => vec![at.to_rfc3339()],
                 _ => Vec::new(),
             };
-            // cas-098d (GH #904): an inbox poll hands over rows no transport
-            // has delivered first, oldest first, then transport-delivered
-            // rows newest delivery first. A wake names a row the transport
-            // just delivered; under a plain id order it sat behind a limit's
-            // worth of older, already-handled deliveries and never came back.
-            // Other drains keep the delivery order they were built on.
-            // cas-757f: the next-turn digest line lists rows as created.
             let order_sql = if source == SurfacingSource::InboxPoll {
                 INBOX_POLL_ORDER_SQL
             } else if matches!(transport, TransportEligibility::NoticeDigest) {
@@ -11878,11 +11720,6 @@ impl SqlitePromptQueueStore {
                     )
                 };
 
-            // cas-1bc7: inbox polls and turn hooks drain an empty inbox most of
-            // the time. Probe with the same query, without the write lock,
-            // and take the lock only when there is a row to receipt. The
-            // selection is re-run under the lock, so a row another drain
-            // took in between is not handed out twice.
             let any_row = {
                 let mut stmt = conn.prepare_cached(&sql)?;
                 let mut rows = stmt.query(rusqlite::params_from_iter(
@@ -11922,8 +11759,6 @@ impl SqlitePromptQueueStore {
                     .map(RecipientDelivery::into_prompt)
             }).collect::<Result<Vec<_>>>()?;
 
-            // cas-1f0c: keep only what the caller can render whole; a row
-            // that does not fit gets no receipt and stays unread.
             let mut over_budget: Vec<(i64, usize)> = Vec::new();
             let prompts: Vec<QueuedPrompt> = match budget_chars {
                 None => prompts,
@@ -11968,7 +11803,6 @@ impl SqlitePromptQueueStore {
                         | TransportEligibility::After(_)
                         | TransportEligibility::NoneRecorded
                 );
-                // cas-6ccb: the resurfacing takes over the poll's receipt.
                 let resurfaces_poll =
                     matches!(transport, TransportEligibility::PolledBefore(_));
                 for prompt in &prompts {
@@ -11986,11 +11820,6 @@ impl SqlitePromptQueueStore {
                 }
                 drop(stmt);
 
-                // cas-7a01 (GH #155): a hook surfacing is a per-message,
-                // per-recipient record that this content entered a turn, so it
-                // confirms the row. The inbox-poll path deliberately does NOT
-                // ack here — that has always been the recipient's own
-                // `message_ack` decision, and changing it is out of scope.
                 if source == SurfacingSource::HookSurfaced {
                     let mut ack_stmt = tx.prepare_cached(
                         "UPDATE prompt_queue
@@ -12010,14 +11839,6 @@ impl SqlitePromptQueueStore {
                     drop(ack_stmt);
                 }
 
-                // cas-d047 (GH #70): a direct row the addressed recipient just
-                // pulled has been *received* — a stronger fact than transport
-                // handoff. Stamp it in the same transaction so it leaves the
-                // pending set; leaving it `processed_at IS NULL` is what let a
-                // later daemon tick re-write it to the inbox and re-type it
-                // into an idle pane. `all_workers` is excluded: its read state
-                // is per-recipient, so one drain must not consume the row for
-                // peers.
                 for prompt in &prompts {
                     if prompt.reference_only {
                         if resurfaces_poll {
@@ -12051,16 +11872,6 @@ impl SqlitePromptQueueStore {
                         continue;
                     }
 
-                    // cas-aac2: the hook path acked this row a few lines up, so
-                    // stopping at Delivered/awaiting_ack left the raw row saying
-                    // it was waiting for an ack it already holds, and naming the
-                    // inbox poll as the source of a hook surfacing. Raise it to
-                    // Confirmed with an accurate detail. The Delivered stamp
-                    // above still runs first, so transport_delivered_at,
-                    // processed_at and the per-recipient transport receipt
-                    // (cas-ac7e) are written exactly as before. The inbox-poll
-                    // path is untouched: it does not ack, so awaiting_ack is a
-                    // true statement about it.
                     if source == SurfacingSource::HookSurfaced
                         && let Err(error) = Self::atomic_stage_stamp_in_tx(
                             &tx,
@@ -12489,9 +12300,6 @@ mod tests {
 
         assert_eq!(pending_wakes, 1, "five statuses leave one pending wake");
         assert_eq!(superseded, 4, "each older status records its replacement");
-        // cas-6021 (#4206302): coalescing keeps one wake, never fewer
-        // messages. A worker's earlier question, superseded before transport
-        // by its next status, still reaches the supervisor in that one wake.
         let surviving: String = conn
             .query_row(
                 "SELECT prompt FROM prompt_queue
@@ -13037,8 +12845,6 @@ mod tests {
         assert!(found.is_empty(), "the answer is beyond a 3-row scan: {found:?}");
         assert!(hit_cap, "a scan stopped by its cap says so");
 
-        // cas-e13c: exactly `cap` rows read with too few matches is not a
-        // truncation; only a row beyond the cap is.
         let (found, hit_cap) = scan_with(4, "nothing matches this");
         assert!(found.is_empty());
         assert!(!hit_cap, "all 4 rows were read; nothing was cut off");
@@ -13958,8 +13764,6 @@ mod tests {
         );
         assert_eq!(QueueOrigin::Daemon.agent_id(), None);
         assert_eq!(QueueOrigin::Unattributed.kind_str(), "unattributed");
-        // cas-7f81: a verified operator stamp round-trips through the same
-        // two columns and names the device, never a client label.
         let device = QueueOrigin::PairedDevice { device_id: "dev-42".into() };
         assert_eq!(device.kind_str(), "paired_device");
         assert_eq!(device.agent_id(), Some("dev-42"));
@@ -14246,7 +14050,6 @@ mod tests {
             .enqueue_with_session("supervisor", "worker-1", "do the thing", "factory-7")
             .unwrap();
 
-        // cas-55a4: factory-7's thread is only factory-7's rows.
         let history = store
             .conversation_history("factory-7", "phone-7", None, 20)
             .unwrap();
@@ -14312,7 +14115,6 @@ mod tests {
         }
         assert!(store.conversation_open_attention("factory-8", "phone-7").unwrap().is_empty());
         assert!(store.conversation_open_attention("factory-7", "").unwrap().is_empty());
-        // cas-1996: a secret request waits on the operator like an ask.
         let secret = store.enqueue_with_session("supervisor", "operator", r#"{"kind":"secret"}"#, "factory-9").unwrap();
         assert_eq!(store.conversation_open_attention("factory-9", "phone-7").unwrap().iter().map(|row| row.id).collect::<Vec<_>>(), vec![secret]);
         for (suffix, source, verified, processed, header, closes_ask, closes_blocker) in [
@@ -16478,7 +16280,6 @@ mod tests {
             )
             .unwrap();
         store.mark_transport_delivered(consumed).unwrap();
-        // cas-99d2: reply-inference also needs a surfacing receipt for the row.
         record_seen(&store, consumed, "worker-1", Utc::now());
 
         let assumed_seen = store
@@ -17627,7 +17428,6 @@ mod tests {
              FROM operator_delivery_outbox WHERE prompt_id = ?", params![snapshot, mirrors[0]], |row| row.get(0),
         ).unwrap();
         assert!(outbox_pending, "the independent durable delivery snapshot still retries");
-        // cas-0afdd: expiry of a completed pane copy is not a lost operator ask.
         let notice_count: i64 = conn.query_row(
             "SELECT COUNT(*) FROM prompt_queue WHERE dedupe_key LIKE 'operator-mirror-undelivered:%'",
             [], |row| row.get(0),
@@ -18345,8 +18145,6 @@ mod tests {
                 .stage,
             DeliveryStage::Abandoned
         );
-        // cas-757f: a quarantine notice is inbox-only, so the next turn's
-        // digest line names it and no rendering drain takes its body.
         assert!(store
             .surface_unseen_for_recipient_without_transport_delivery("supervisor", Some("sess"), 10)
             .unwrap()
@@ -18680,8 +18478,6 @@ mod tests {
                 .unwrap(),
             PromptRetryDisposition::Abandoned { .. }
         ));
-        // GH #1196: the second abandonment folds into the still-unread
-        // notice, but each keeps its own individual line.
         let notices = store.poll_unseen_for_recipient("sender", None, 10).unwrap();
         assert_eq!(notices.len(), 1);
         assert!(
@@ -18762,7 +18558,6 @@ mod tests {
     fn test_priority_ordering() {
         let (_temp, store) = create_test_store();
 
-        // Enqueue in reverse priority order: normal first, then critical
         store
             .enqueue_full(
                 "supervisor",
@@ -18796,7 +18591,6 @@ mod tests {
 
         let prompts = store.peek_all(10).unwrap();
         assert_eq!(prompts.len(), 3);
-        // Critical (0) should come first, then High (1), then Normal (2)
         // pin: priority order is asserted through each stored prompt body.
         assert_eq!(prompts[0].prompt, "Critical blocker");
         assert_eq!(prompts[0].priority, NotificationPriority::Critical);
@@ -18850,7 +18644,6 @@ mod tests {
             .peek_for_targets(&["supervisor"], Some("session-1"), 10)
             .unwrap();
         assert_eq!(prompts.len(), 2);
-        // High priority should come first
         // pin: the selected blocker body and order are this test's contract.
         assert_eq!(prompts[0].prompt, "BLOCKED: need help");
         // pin: the lower-priority follow-up stays second.
@@ -18863,16 +18656,13 @@ mod tests {
 
         let id = store.enqueue("supervisor", "worker-1", "Do task").unwrap();
 
-        // Initially pending
         let status = store.message_status(id).unwrap();
         assert_eq!(status, Some(MessageStatus::Pending));
 
-        // Mark as processed (delivered)
         store.mark_processed(id).unwrap();
         let status = store.message_status(id).unwrap();
         assert_eq!(status, Some(MessageStatus::Delivered));
 
-        // Ack (confirmed)
         store.ack(id).unwrap();
         let status = store.message_status(id).unwrap();
         assert_eq!(status, Some(MessageStatus::Confirmed));
@@ -18880,7 +18670,6 @@ mod tests {
         // Ack is idempotent
         store.ack(id).unwrap();
 
-        // Peek shows acked_at is set
         let prompts = store.poll_for_target("worker-1", 10).unwrap();
         assert!(prompts.is_empty()); // already processed
     }
@@ -18907,11 +18696,9 @@ mod tests {
         let id1 = store.enqueue("supervisor", "worker-1", "Msg 1").unwrap();
         let id2 = store.enqueue("supervisor", "worker-2", "Msg 2").unwrap();
 
-        // Process both
         store.mark_processed(id1).unwrap();
         store.mark_processed(id2).unwrap();
 
-        // Ack only one
         store.ack(id2).unwrap();
 
         // With timeout=0, all delivered-but-unacked messages should appear
@@ -19512,7 +19299,6 @@ mod tests {
             .expect("threshold validation must happen before and not poison the queue mutex");
     }
 
-    // ---- cas-c931: urgent (interrupt-and-redirect) flag ----
 
     #[test]
     fn test_enqueue_full_defaults_urgent_false() {
@@ -19627,7 +19413,6 @@ mod tests {
             "legacy rows must read back urgent=false"
         );
 
-        // New urgent inserts work after migration.
         store
             .enqueue_urgent("s", "w", "new urgent", None, None, None, true)
             .unwrap();
@@ -19885,7 +19670,6 @@ mod tests {
             session_seen += sess_in_batch;
             legacy_seen += leg_in_batch;
 
-            // Within each lane contribution, FIFO by id.
             let sess_ids: Vec<i64> = batch
                 .iter()
                 .filter(|p| p.factory_session.as_deref() == Some("session-a"))
@@ -19905,7 +19689,6 @@ mod tests {
                 "legacy lane FIFO violated: {leg_ids:?}"
             );
 
-            // Priority non-decreasing across the merged delivery set.
             for window in batch.windows(2) {
                 assert!(window[0].priority as u8 <= window[1].priority as u8);
             }
@@ -19986,7 +19769,6 @@ mod tests {
         }
     }
 
-    /// Pure merge helper: global priority before same-priority lane fairness.
     #[test]
     fn test_merge_two_lane_peeks_quota_contract() {
         fn row(id: i64, session: Option<&str>, priority: u8) -> QueuedPrompt {
@@ -20011,7 +19793,6 @@ mod tests {
             }
         }
 
-        // Equal priority both lanes full, limit 10 → 5+5 lane fairness.
         let session: Vec<_> = (1..=20).map(|i| row(i, Some("s"), 2)).collect();
         let legacy: Vec<_> = (100..=119).map(|i| row(i, None, 2)).collect();
         let merged = SqlitePromptQueueStore::merge_two_lane_peeks(session, legacy, 10);
@@ -20073,7 +19854,6 @@ mod tests {
                 .all(|p| p.priority == NotificationPriority::Critical)
         );
 
-        // limit=1: Critical legacy beats Normal session.
         let session = vec![row(2, Some("s"), 2)];
         let legacy = vec![row(1, None, 0)];
         let merged = SqlitePromptQueueStore::merge_two_lane_peeks(session, legacy, 1);
@@ -20081,7 +19861,6 @@ mod tests {
         assert_eq!(merged[0].id, 1);
         assert_eq!(merged[0].priority, NotificationPriority::Critical);
 
-        // limit=1 equal priority → session preferred (same-priority fairness).
         let session = vec![row(2, Some("s"), 2)];
         let legacy = vec![row(1, None, 2)];
         let merged = SqlitePromptQueueStore::merge_two_lane_peeks(session, legacy, 1);
@@ -20318,7 +20097,6 @@ mod tests {
         );
         assert!(r.delivered_at.is_none());
 
-        // Authoritative handoff.
         store.mark_transport_delivered(id).unwrap();
         let r = store.message_delivery_report(id).unwrap().unwrap();
         assert_eq!(r.stage, DeliveryStage::Delivered);
@@ -21445,9 +21223,6 @@ mod tests {
         );
     }
 
-    // ---------------------------------------------------------------------
-    // cas-d047 — message-queue hygiene (GH #70 redelivery, GH #69 stale items)
-    // ---------------------------------------------------------------------
 
     /// Backdate a row's `created_at` so age-based rules can be exercised
     /// without sleeping.

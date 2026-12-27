@@ -93,9 +93,6 @@ impl VioletError {
 impl std::fmt::Display for VioletError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}: {}", self.code, self.message)?;
-        // cas-d47fd750acf1df00: a `format_unreadable` refusal (from the hub or
-        // the local draft check) lists each violation as given, so the agent
-        // can apply its fix without a second round trip.
         let violations = self
             .envelope
             .as_ref()
@@ -224,9 +221,6 @@ pub fn connect_error(code: &str) -> VioletError {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Production transport
-// ---------------------------------------------------------------------------
 
 /// Resolve the production connect configuration before any network activity.
 #[cfg(feature = "mcp-proxy")]

@@ -210,9 +210,6 @@ pub(super) fn refresh_all_projects_with_user_refresh(
         }
     }
 
-    // cas-bacf: a running session's daemon needs only its own store migrated to
-    // re-exec. Do that before the host-wide discovery and the project loop,
-    // which on prowl took minutes; the loop reuses each result.
     let mut live_daemons = (hub_restart.is_some() && !args.dry_run && args.render_fixture.is_none())
         .then(reexec::LiveDaemonUpdate::new);
     let mut early: BTreeMap<PathBuf, ProjectHead> = BTreeMap::new();
@@ -253,11 +250,6 @@ pub(super) fn refresh_all_projects_with_user_refresh(
     let total = discovery.projects.len();
     let projects_started = Instant::now();
 
-    // cas-c738: refresh several projects at once, each in a worker process of
-    // its own, because a phase captures the whole process's output. A project
-    // whose head already ran ahead of the sweep (a running session's daemon is
-    // waiting on it) is refreshed here, first, and so is every project when
-    // the host runs one at a time.
     let store_key = |project: &Path| {
         let cas_root = project.join(".cas");
         cas_root.canonicalize().unwrap_or(cas_root)
@@ -670,7 +662,6 @@ pub(super) fn finish_project_refresh(
     }
     receipt["daemon_reexec"] = serde_json::to_value(&daemon_outcomes)?;
     receipt["daemon_reexec_status"] = serde_json::json!(if daemon_outcomes.iter().any(|outcome| outcome.error.is_some()) { "partial" } else { "complete" });
-    // cas-be05: what the user-level phase printed, by kind.
     if !user_documents.is_empty() {
         let (migration, builtins): (Vec<_>, Vec<_>) = user_documents
             .into_iter()

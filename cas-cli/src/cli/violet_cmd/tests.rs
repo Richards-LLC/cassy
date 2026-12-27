@@ -186,9 +186,6 @@ fn no_gate(_: &Value) -> Option<String> {
     None
 }
 
-// ---------------------------------------------------------------------------
-// Route selection at the 1 MiB boundary
-// ---------------------------------------------------------------------------
 
 #[test]
 fn exactly_one_mebibyte_goes_inline_in_one_call() {
@@ -347,9 +344,6 @@ fn more_than_ten_files_is_refused_before_any_connection() {
     assert_eq!(hub.connects(), 0);
 }
 
-// ---------------------------------------------------------------------------
-// Text vs base64
-// ---------------------------------------------------------------------------
 
 #[test]
 fn text_and_binary_are_detected_from_the_bytes() {
@@ -410,9 +404,6 @@ fn an_empty_or_missing_file_is_a_local_error() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// Thread
-// ---------------------------------------------------------------------------
 
 #[test]
 fn replies_keep_their_order_and_their_files() {
@@ -829,9 +820,6 @@ fn an_external_thread_uploads_first_and_sends_only_metadata() {
     assert_eq!(error.to_json()["uploads_begun"], json!(["F8"]));
 }
 
-// ---------------------------------------------------------------------------
-// Errors
-// ---------------------------------------------------------------------------
 
 #[test]
 fn hub_error_codes_pass_through_and_fail_the_run() {
@@ -1009,9 +997,6 @@ fn the_publication_gate_refuses_a_file_post_before_connecting() {
     assert_eq!(seen.borrow()[1]["epic_id"],"cas-epic");
 }
 
-// ---------------------------------------------------------------------------
-// No bytes on stdout
-// ---------------------------------------------------------------------------
 
 #[test]
 fn no_file_bytes_reach_stdout() {
@@ -1081,9 +1066,6 @@ fn no_file_bytes_reach_stdout() {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Read
-// ---------------------------------------------------------------------------
 
 #[test]
 fn read_requests_are_bounded_and_scoped() {
@@ -1140,9 +1122,6 @@ fn a_partial_read_names_its_cursor() {
     assert!(out.contains("--cursor opaque-cursor"), "{out}");
 }
 
-// ---------------------------------------------------------------------------
-// Documentation
-// ---------------------------------------------------------------------------
 
 /// The violet skill documents the command and every code it raises itself,
 /// so an agent can act on any failure without reading this source.
@@ -1191,9 +1170,6 @@ fn every_local_code_is_documented_in_the_violet_skill() {
     }
 }
 
-// ---------------------------------------------------------------------------
-// cas-d47fd750acf1df00: readable posts (format_unreadable)
-// ---------------------------------------------------------------------------
 
 /// The hub's final `format_unreadable` refusal (violet_ps cas-dbea,
 /// 4b6fd1143c70), verbatim in shape: the sample's first_line violation plus a

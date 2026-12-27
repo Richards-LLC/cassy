@@ -290,8 +290,6 @@ fn attributed_shared_helper_survival_close_and_epic_cas_5f0b() {
             ],
         );
         let branch = if rebound {
-            // GH #2168: a carry-over is rebound onto a fresh branch cut from
-            // the moved target, retaining its original start for audit.
             git(repo, &["checkout", "-qb", "factory/rebound", "main"]);
             git(repo, &["merge", "--no-ff", "factory/worker", "-m", "carry over cas-test1"]);
             "factory/rebound"

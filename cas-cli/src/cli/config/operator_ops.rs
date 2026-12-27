@@ -125,8 +125,6 @@ pub(crate) fn execute_set_write_roots(value: &str, cli: &Cli, cas_root: &Path) -
         );
         return Ok(());
     }
-    // cas-f0ea0: from a directory whose store is ~/.cas (such as $HOME), the
-    // roots are the user-level list every project uses.
     let (file, scope) = if crate::config::operator_policy::is_user_store(cas_root) {
         ("~/.cas/config.toml", "Agents in every project")
     } else {

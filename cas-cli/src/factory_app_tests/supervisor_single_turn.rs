@@ -309,7 +309,6 @@ async fn cas_7aca_bounded_event_has_one_wake_turn_and_no_relay_copy() {
     let (root, mut daemon) = supervisor_single_turn_tests::fixture().await;
     let id = event(&daemon, BODY);
     daemon.process_prompt_queue().await.unwrap();
-    // cas-7aca: one wake line naming the row; the body stays in the store.
     let typed = typed_once(&root, &mut daemon, &format!("(msg {id})")).await;
     assert!(!typed.contains(BODY), "{typed:?}");
     assert!(typed.chars().count() <= 120 + "\x1b[200~\x1b[201~\r".len(), "{typed:?}");

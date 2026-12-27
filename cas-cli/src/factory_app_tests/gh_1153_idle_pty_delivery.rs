@@ -36,11 +36,8 @@ async fn idle_pty_recipient_without_a_turn_is_nudged_then_reported_not_delivered
 
     assert_eq!(probe.nudges, 1);
 
-    // cas-badb: every nudge lands only as echo until they run out.
     drain_for(&mut daemon, Duration::from_millis(800)).await;
 
-    // cas-765e: a repeat with nothing changed since that nudge types
-    // nothing; it is one inbox-only state row, not a second wake.
     let nudged_at = report.wake_attempt_at;
     daemon.normal_delivery_probes.get_mut(&row).unwrap().next_check_at =
         Instant::now().checked_sub(Duration::from_secs(1));

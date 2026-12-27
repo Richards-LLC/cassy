@@ -17,7 +17,6 @@ fn test_mcp_stop_hook_blocks_incomplete_epic() {
     let agent_id = HOOK_TEST_SESSION_ID.to_string();
     env.register_agent(&agent_id, "test-agent-mcp-epic", "primary");
 
-    // Create an epic with 2 subtasks
     let epic_id =
         env.cas
             .create_task_with_options("E2E Test Epic", Some("epic"), None, false);
@@ -41,7 +40,6 @@ fn test_mcp_stop_hook_blocks_incomplete_epic() {
     env.cas.close_task(&subtask1_id);
     println!("Agent closed subtask 1");
 
-    // Write session file and enable exit blockers
     let session_file = env.dir().join(".cas").join("current_session");
     std::fs::write(&session_file, &agent_id).expect("Failed to write session file");
 
@@ -53,7 +51,6 @@ fn test_mcp_stop_hook_blocks_incomplete_epic() {
     let (_, stop_stdout) = env.run_stop_hook();
     println!("Stop hook stdout: {}", stop_stdout);
 
-    // Verify subtask 2 is still open
     let tasks = env.get_tasks();
     println!("\nTasks in database:");
     for (id, title, status) in &tasks {
@@ -67,7 +64,6 @@ fn test_mcp_stop_hook_blocks_incomplete_epic() {
         "Subtask 2 should still be open (not closed)"
     );
 
-    // Verify Stop hook output indicates blocking
     if let Ok(json) = serde_json::from_str::<serde_json::Value>(&stop_stdout) {
         let decision = json.get("decision").and_then(|d| d.as_str());
         println!("Decision: {:?}", decision);
@@ -111,7 +107,6 @@ async fn test_mcp_verification_jail_allows_task_verifier() {
 
     println!("Test environment created at: {:?}", env.dir());
 
-    // Create a task and set it to pending_verification using direct SQLite
     let task_id = env.cas.create_task_with_options("Task for verification test", None, None, true);
     println!("Created task: {}", task_id);
 
@@ -187,7 +182,6 @@ async fn test_mcp_basic_task_operations() {
             .allow_tool("mcp__cas__memory")
             .allow_tool("mcp__cas__search"),
         |mut sess| async move {
-            // Create a task
             println!("\n=== Creating task via MCP ===");
             sess.send(
                 "Use the mcp__cas__task tool with action='create' and title='MCP Test Task'. \
@@ -239,7 +233,6 @@ async fn test_mcp_basic_task_operations() {
             println!("\n=== Test passed ===");
             println!("Final result: {:?}", r.result);
 
-            // Verify task was created and started
             let tasks = env.get_tasks();
             println!("\nTasks in database:");
             for (id, title, status) in &tasks {
@@ -303,7 +296,6 @@ async fn test_session_based_agent_identification() {
         Ok(_r) => {
             println!("\n=== Session completed, verifying session-based agent ID ===");
 
-            // Check agents in database
             let db_path = env.dir().join(".cas").join("cas.db");
             let conn = rusqlite::Connection::open(&db_path).expect("Failed to open database");
 
@@ -359,9 +351,6 @@ async fn test_session_based_agent_identification() {
     }
 }
 
-// =============================================================================
-// Hook Command E2E Tests (Direct hook invocation, no Claude API needed)
-// =============================================================================
 
 // Test that PreToolUse hook blocks Read when in verification jail.
 // This test directly invokes the hook command to verify the jail blocking logic.

@@ -162,9 +162,6 @@ esac
         assert_eq!(tasks.get(TASK).unwrap().status, TaskStatus::Open);
         assert!(tasks.get_execution_state(TASK).unwrap().unwrap().get("class_audit").is_none());
     }
-    // cas-adca: decode the structural field and enter the real spawn handler,
-    // rather than calling the class helper with an already-recorded answer.
-    // This store-level recovery fixture needs the peer outbox used by spawn routing.
     let conn = rusqlite::Connection::open(root.join("cas.db")).unwrap();
     for sql in crate::migration::MIGRATIONS.iter().find(|m| m.id == 268).unwrap().up {
         conn.execute_batch(sql).unwrap();

@@ -118,8 +118,6 @@ fn restarted_supervisor_takes_over_errored_questioned_and_running_dispatches_cas
     let questioned = dispatch_for("cas-bb5c-question", Some(cas_types::VerificationStatus::SupervisorCall), true);
     let claimed = cas_store::get_verification_dispatch(&root, &questioned.id).unwrap();
     assert_eq!(claimed.state, cas_types::VerificationDispatchState::Claimed);
-    // cas-f9d7: pulse-card's 5:02 PM auto-restart revoked a daemon verifier
-    // still reviewing in the factory daemon, so its verdict was refused.
     let running = |task_id: &str, daemon: bool| {
         let dispatch = dispatch_for(task_id, None, false);
         let mut child = cas_types::Agent::new_sub_agent(
@@ -137,7 +135,6 @@ fn restarted_supervisor_takes_over_errored_questioned_and_running_dispatches_cas
     };
     let (reviewing, daemon_child) = running("cas-f9d7-daemon", true);
     let (native, native_child) = running("cas-f9d7-native", false);
-    // cas-8999: its REJECTED verdict was then refused: the claim's issuer had shut down.
     let (judged, judge) = running("cas-8999-verdict", true);
     let verifier = crate::mcp::CasCore::with_daemon(root.clone(), None, None);
     verifier.set_agent_id_for_testing(judge.clone());

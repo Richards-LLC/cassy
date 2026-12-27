@@ -1258,7 +1258,6 @@ mod tests {
         assert!(matches!(after.status, CheckStatus::Ok));
     }
 
-    // ===== cas-499c: symbol index lag =====
 
     fn healthy_state() -> SymbolIndexState {
         SymbolIndexState {
@@ -1498,7 +1497,6 @@ mod tests {
         let empty = code_index_copies_check(&[], &canonical);
         assert!(matches!(empty.status, CheckStatus::Ok), "{}", empty.message);
         assert!(!empty.message.is_empty());
-        // cas-415c: a code index row belongs in Indexes, not the Store fallback.
         assert!(matches!(check.group(), CheckGroup::Indexes));
     }
 
@@ -1667,7 +1665,6 @@ mod tests {
         let key = crate::daemon::indexing::code_scan_key(&fixture.main);
         scans.record_scan(&key, 2, 2, 0, 0, None, None, Some("previous scan needs retry")).unwrap();
         let holder = fixture.hold_code_writer();
-        // cas-8256: a worker's or linked worktree's doctor never reindexes.
         let reader = crate::daemon::canonical_code_index::CodeIndexRole::Reader("factory worker".into());
         assert!(code_index_autofix_as(&fixture.cas_root, &reader).is_none());
         let writer = crate::daemon::canonical_code_index::CodeIndexRole::Writer;
@@ -1760,14 +1757,12 @@ mod tests {
         assert!(matches!(check.status, CheckStatus::Warning));
     }
 
-    // ===================================================================
     // Code history index check (EPIC cas-6212 / cas-35b8, spec §10.1)
     //
     // The verdict is a pure function of gathered state, so every staleness
     // shape below is SEEDED rather than waited for. A test that slept for a
     // tick interval to observe staleness would be the slowest test in the
     // suite and would still only prove one of these arms.
-    // ===================================================================
 
     /// The shape a healthy, caught-up index has. Each test below mutates one
     /// field, so what it is actually asserting is unambiguous.

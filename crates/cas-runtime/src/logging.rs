@@ -108,8 +108,6 @@ struct ActiveLogFile {
 
 impl Drop for ActiveLogFile {
     fn drop(&mut self) {
-        // cas-cef2: a rotated handle may have been inherited across fork;
-        // close-only release would keep the old log undeletable.
         if let Err(error) = FileExt::unlock(&self.file) {
             // Do not emit through tracing while dropping tracing's own file
             // writer. That can recurse into this writer during rotation or
@@ -318,8 +316,6 @@ fn cleanup_old_logs_with_hooks(
                 }
                 hook(&path, CleanupStage::BeforeRemove);
                 let remove_result = fs::remove_file(&path);
-                // cas-cef2: attempt LOCK_UN on every remove outcome before
-                // returning or continuing through the cleanup scan.
                 let unlock_result = FileExt::unlock(&candidate);
                 match remove_result {
                     Ok(()) => removed += 1,

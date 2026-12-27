@@ -744,8 +744,6 @@ exec "$@" > target/raw.log 2>&1"#);
     assert_eq!(invocations.lines().count(), 2);
     assert!(invocations.lines().next().unwrap().contains("delivery_touches_audited_site"), "{invocations}");
     assert!(!invocations.contains("test(gates::registry_tests)"), "probe answered 0: {invocations}");
-    // cas-70b8: consume the ordinary runner's capture, without extracting
-    // or rewriting its bytes, through the supervisor receipt handler.
     let head = fixture_head(&repo);
     let receipt_path = test_receipt_path(&root, &repo.canonicalize().unwrap(), &head, &targeted_test(&args).unwrap());
     let receipt: serde_json::Value = serde_json::from_slice(&std::fs::read(&receipt_path).unwrap()).unwrap();
@@ -823,8 +821,6 @@ exec "$@" > target/raw.log 2>&1"#);
     guarded_cargo(r#"echo '     Summary [ 0.01s] 0 tests run: 0 passed, 0 skipped'"#);
     assert!(execute_at(&root, &args, &repo, &fake).is_err(), "passing guards cannot hide an empty requested selection");
     assert!(passing_test_receipts(&root, &repo, &fixture_head(&repo)).is_empty());
-    // cas-2517 (cas-c95b): gates::registry_tests is absent on an old base,
-    // so only the union's other term runs; its nonzero count is no PASS.
     guarded_cargo(r#"printf '        PASS [ 0.01s] (1/1) cas::integration_factory codex_trust::tests::spawn\n'
 printf '     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped\n'"#);
     let empty_term = "test(gates::registry_tests)";
@@ -846,10 +842,6 @@ printf '     Summary [ 0.01s] 0 tests run: 0 passed, 0 skipped\n'"#);
     assert_eq!(std::fs::read(&selected).unwrap(), b"\x1b[32m     Summary [ 0.01s] 2 tests run: 2 passed, 0 skipped\x1b[0m\n", "failed retries must preserve earlier capture bytes");
     // pin: the failing external invocation must be the fixed guard selection.
     assert!(std::fs::read_to_string(repo.join("target/failed-guard")).unwrap().contains("test_support::"));
-    // cas-19792: cas-978ed's unclassified bool parameter went red only in
-    // lane CI. The guard's run of the real selection probe
-    // (gates::registry_tests) reads the committed fixture diff; an audited
-    // change adds the registry scan to the ordinary guarded run.
     env.set("CAS_TEST_SELECTION_PROBE", std::env::current_exe().unwrap());
     env.set("CAS_TEST_WORKSPACE_ROOT", dir.path());
     env.set("NEXTEST_WORKSPACE_ROOT", dir.path());
@@ -1421,8 +1413,6 @@ fn leaked_test_child_does_not_lock_the_worktree_out_cas_4ad0() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join(".cas");
     let variable = crate::factory_target_cache::owner::host_runner_env().unwrap();
-    // cas-edeb: nested checks can inherit a capped outer test's runner.
-    // Check must clear it; test mode must install its own release runner.
     env.set(&variable, "/inherited/outer-test-runner");
     let fake = dir.path().join("fake-cargo");
     fake_cargo(
@@ -1598,7 +1588,6 @@ fn cas_c0ec_documented_redirect_passes_clean_gate_without_compilation() {
     execute_at(&root, &args, &repo, &fake).unwrap();
     assert!(passing_receipt(&root, &repo, &head).is_some());
     let canonical = repo.canonicalize().unwrap();
-    // cas-23114: a --lib compile keeps its own receipt and never stands for --tests.
     execute_at(&root, &["-p", "cas", "--lib"].map(str::to_string), &repo, &fake).unwrap();
     let checks = passing_receipt(&root, &repo, &head).unwrap();
     assert!(checks.contains("packages=cas target=--tests") && checks.contains("packages=cas target=--lib"), "{checks}");
@@ -1679,7 +1668,6 @@ fn passing_test_identities(
     repo: &Path,
     head: &str,
 ) -> Vec<(String, String, String, u64)> {
-    // cas-7b2d: inspect receipt data independently of display provenance.
     passing_test_records(root, repo, head, None).0
         .into_iter()
         .map(|(head, package, test)| (head, package.expect("fixture records a Rust package"), test.filter, test.count))
@@ -1914,8 +1902,6 @@ printf '     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped\n'
 "#, home=home.to_str().unwrap()));
     let scope = dir.path().join("scope");
     fake_scope(&scope, "while [ \"$1\" != -- ]; do shift; done; shift; exec \"$@\"");
-    // cas-b538: workers no longer reach this runner through the hook; the
-    // `--test-env` specs the CLI accepts still reach the capped child.
     let cargo_args = ["nextest", "run", "-p", "cas", "--lib", "-E", "test(worker)"].map(str::to_string);
     let test_env: Vec<String> = [
         format!("HOME={}", home.display()), "CARGO_HOME=/fixture/cargo".into(), "RUSTUP_HOME=/fixture/rustup".into(),
@@ -1994,8 +1980,6 @@ printf '     Summary [ 0.01s] 2 tests run: 2 passed, 0 skipped\n'"#,
     env.set("CAS_SESSION_ID", "worker-env-fixture");
     env.set("CAS_CLONE_PATH", &repo);
     env.set("CAS_HOOK_HARNESS", "claude");
-    // cas-b538: workers no longer reach this runner through the hook; the
-    // CLI's isolated runner still strips credentials from the child.
     let cargo_args = args.clone();
     let isolated_test_env = Some(xdg.clone());
     let detached = detached_runner_command(Path::new("cas"), &root, &cargo_args, isolated_test_env.as_deref());
@@ -2035,7 +2019,6 @@ printf '     Summary [ 0.01s] 2 tests run: 2 passed, 0 skipped\n'
     other[5] = "test(other)".into();
     execute_at(&root, &other, &repo, &fake).unwrap();
     assert_eq!(passing_test_receipts(&root, &repo, &head).len(), 2);
-    // cas-b38a: the close gate reads the tested packages, once each.
     assert_eq!(passing_test_packages(&root, &repo, &head), ["cas"]);
     assert!(passing_test_packages(&root, &repo, &"b".repeat(40)).is_empty());
     fake_cargo(

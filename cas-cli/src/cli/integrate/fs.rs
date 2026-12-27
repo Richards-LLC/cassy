@@ -76,9 +76,6 @@ pub fn atomic_write_create_dirs(path: &Path, contents: &str) -> anyhow::Result<(
     atomic_write(path, contents)
 }
 
-// ---------------------------------------------------------------------------
-// Repo-root resolution with git -C discipline
-// ---------------------------------------------------------------------------
 
 /// Resolve the repo root for a `cas integrate` invocation, starting from
 /// `start`. Tries, in order:
@@ -150,7 +147,6 @@ mod tests {
     use super::*;
     use tempfile::TempDir;
 
-    // --- read_capped ---------------------------------------------------------
 
     #[test]
     fn read_capped_returns_contents_for_regular_file() {
@@ -212,7 +208,6 @@ mod tests {
         assert_eq!(fs::read_to_string(&p).unwrap(), "deep");
     }
 
-    // --- is_regular_file -----------------------------------------------------
 
     #[test]
     fn is_regular_file_true_for_regular() {
@@ -247,7 +242,6 @@ mod tests {
         assert!(!is_regular_file(&tmp.path().join("nope.txt")));
     }
 
-    // --- locate_repo_root_from -----------------------------------------------
 
     #[test]
     fn locate_repo_root_from_returns_inner_git_toplevel_in_real_repo() {

@@ -98,7 +98,6 @@ async fn assignment_attaches_the_cited_issue_and_the_worker_reads_it_from_disk_c
             .await,
     )
     .await;
-    // cas-6ebf: new attachments live under the project-scoped artifacts dir.
     let dir = cas::github_issue_attach::attachment_dir(
         &cas::config::project_factory_artifacts_root(&cas_dir, &artifacts),
         &task.id,

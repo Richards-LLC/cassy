@@ -1377,7 +1377,6 @@ mod status_render_tests {
                 vec!["#violet-internal (C09F) · watching 4m · last human 4m ago · next sweep in 1m"
                     .to_string()],
             )),
-            // cas-ef94: consumer evidence wraps instead of truncating.
             violet_consumer: Some(vec![
                 "unknown · local evidence, not a Cloud attestation".to_string(),
                 "daemon pid 4242 (build abc1234) wrote no consumer receipt: it predates consumer reporting; restart the factory to report it".to_string(),

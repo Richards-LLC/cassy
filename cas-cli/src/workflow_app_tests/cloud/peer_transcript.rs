@@ -92,11 +92,6 @@ fn a_supervisor_reads_its_own_worker_only() {
     agent("cas-sup-1", "sup", AgentRole::Supervisor, "fs-1", "agy");
     agent("cas-wrk-1", "mine", AgentRole::Worker, "fs-1", "agy");
     agent("cas-wrk-2", "theirs", AgentRole::Worker, "fs-2", "agy");
-    // cas-8681a: a factory Codex worker is registered under a synthetic
-    // session and runs under a named CODEX_HOME. Codex names each rollout by
-    // its own UUIDv7 thread. The worker's thread is older than the 200 newest
-    // rollouts, all foreign threads sharing its cwd, and a newer file carries
-    // its thread's name over another thread's metadata.
     let codex = "codex-golden-sparrow-18-6f1c2d3e-5b4a-4c3d-9e8f-7a6b5c4d3e2f";
     agent(codex, "codex", AgentRole::Worker, "fs-1", "codex");
     let named_home = env.home().join("codex-named");

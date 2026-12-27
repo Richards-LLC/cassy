@@ -515,9 +515,6 @@ fn resolve_profile_env(
         warn_about_profile_state(&profile, &profile_dir, login_state);
     }
 
-    // cas-05cee: a session on a folder without its shared links has no
-    // skills, agents, hooks or settings. Link empty slots before launch.
-    // The repair never moves the folder; launch what it re-read.
     let profile_dir = crate::account_links::prelaunch(
         crate::accounts::Provider::Codex,
         &home,

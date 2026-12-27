@@ -20,7 +20,6 @@ fn codex_window_pressure_hands_off_silently_at_first_idle_boundary() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     for (window, cap, threshold, hard_limit) in [
         (200_000, Some(300_000), 160_000, false),
-        // GH #2922: without an explicit cap the 300,000 default no longer truncates.
         (475_000, None, 380_000, false),
         (200_000, None, 160_000, true),
     ] {
@@ -181,7 +180,6 @@ fn handoff_receipt_and_injection_keep_only_live_work_and_readable_pending_rows()
     tasks.add(&parked).unwrap();
     let pending = SqliteSupervisorQueueStore::open(&lane.root).unwrap();
     pending.init().unwrap();
-    // cas-c7ed: 120 day-old idle/lifecycle notices queued before the live asks.
     for index in 0..120 {
         let kind = if index % 2 == 0 { "task_lifecycle" } else { "worker_idle" };
         pending.notify(&lane.agents[0].id, kind, &json!({"actor":"stale-otter-1", "task_id":"cas-parked"}).to_string(),

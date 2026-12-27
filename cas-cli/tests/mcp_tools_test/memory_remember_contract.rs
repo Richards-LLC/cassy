@@ -40,9 +40,6 @@ fn base_request(content: String, title: &str, tags: &str) -> RememberRequest {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Runtime tests — drive the handler and inspect CallToolResult
-// ---------------------------------------------------------------------------
 
 #[tokio::test]
 async fn created_low_overlap_returns_structured_created() {
@@ -216,9 +213,6 @@ async fn mode_unknown_value_errors() {
         .expect_err("unknown mode should error");
 }
 
-// ---------------------------------------------------------------------------
-// Pure serde round-trip snapshots — lock the wire format
-// ---------------------------------------------------------------------------
 
 #[test]
 fn snapshot_created_low_overlap() {

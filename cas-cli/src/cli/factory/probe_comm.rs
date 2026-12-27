@@ -328,9 +328,6 @@ pub(crate) fn run_probe_comm_with_parent(
         })?;
     }
 
-    // GH #704: a generated root is ours and must not outlive the run — on the
-    // success path or any of the error paths below. `_scratch` owns that
-    // removal; an operator-supplied `--cas-root` is left alone.
     let (run_root, _scratch) = match cas_root {
         Some(path) => (path, ScratchRootGuard::borrowed()),
         None => {

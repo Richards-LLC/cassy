@@ -523,9 +523,6 @@ pub(super) fn provision_credentials_with_cloud_token(
     Ok((actual_label, CredentialValues { token, bypass }))
 }
 
-// ---------------------------------------------------------------------------
-// Channel → project mapping (cas-a897)
-// ---------------------------------------------------------------------------
 
 /// What `--channel`, `--channel-replace` and `--channel-remove` asked for.
 #[derive(Debug, Clone, PartialEq, Eq)]

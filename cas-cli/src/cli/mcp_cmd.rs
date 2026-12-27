@@ -1303,7 +1303,6 @@ mod tests {
         .unwrap();
         assert!(matches!(sse.server_config, ServerConfig::Sse { .. }));
         assert!(parse_add_args(&[]).is_err());
-        // cas-1a9d: a trailing `--help` or a bare URL scheme is not a command.
         for raw in [&["serve", "--help"][..], &["canva", "https", "--help"]] {
             let raw: Vec<String> = raw.iter().map(|arg| arg.to_string()).collect();
             assert!(parse_add_args(&raw).is_err(), "{raw:?} is refused");

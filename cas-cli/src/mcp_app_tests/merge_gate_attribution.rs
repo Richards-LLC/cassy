@@ -308,8 +308,6 @@ fn parked_anchor_never_advances_to_an_unpushed_commit_cas_43d2() {
     core.advance_awaiting_merge_anchor(&store, &parked, p, "main", Some(&own)).unwrap();
     assert_eq!(anchor(&store), Some(parked_at), "an unpushed commit is not the delivery");
     git(p, &["push", "-q", "origin", "factory/worker"]);
-    // cas-16e1: the lane's own origin branch answers before any scan of
-    // every remote ref.
     let trace = temp.path().join("git-trace.log");
     let mut env = crate::test_env_guard::TestEnvGuard::new();
     env.set("GIT_TRACE", &trace);

@@ -20,10 +20,6 @@ pub(crate) mod reexec;
 mod remote_attach;
 #[cfg(test)]
 mod session_tests;
-// cas-728b: pub(crate) (not private) so the director's stall-detection
-// confirmation step (ui/factory/director/events.rs) can call
-// resolve_worker/transcript_mtime_age directly — the same transcript-mtime
-// liveness signal `cas factory is-wedged` reads (cas-4513).
 pub(crate) mod wedged;
 mod worktree_ops;
 
@@ -755,7 +751,6 @@ pub fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&std::path::Path>
                 cargo_args,
             } => {
                 let execute = || crate::factory_worker_check::execute(cas_root, cargo_args, isolated_test_env.as_deref(), test_env);
-                // cas-22c6: a foreground check holds its checkout like a detached one.
                 let id = match completion_id {
                     Some(id) => Some(id.clone()),
                     None => crate::factory_worker_runs::attend(
@@ -1068,8 +1063,6 @@ pub fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&std::path::Path>
     let (mut effective_args, supervisor_cli_from_cli, worker_cli_explicit) =
         apply_config_cli_defaults(args, effective_cas_dir);
 
-    // cas-7f2c: persist the chosen provider to ~/.cas/config.toml when
-    // --default is set.
     if effective_args.set_default {
         let chosen = args.supervisor_cli.as_deref().unwrap_or(effective_args.supervisor_cli_or_default());
         // A malformed host config stops the launch; a failed write only warns.
@@ -1147,8 +1140,6 @@ pub fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&std::path::Path>
 
     let cas_config = Config::load(&preflight.cas_root).unwrap_or_default();
     let auto_prompt = cas_config.orchestration().auto_prompt;
-    // cas-9829: activity-based stall detection threshold, `[factory]
-    // stall_threshold_secs` in `.cas/config.toml`.
     let stall_threshold_secs = cas_config.factory().stall_threshold_secs;
 
     // cas-0bf4: the factory.cargo_build_jobs + factory.nice_cargo config
@@ -1284,8 +1275,6 @@ fn plan_factory_launch(
     };
     let is_minions = theme_variant == crate::ui::theme::ThemeVariant::Minions;
 
-    // cas-dc08 (N1): generated worker names skip any that would share a
-    // registered worker's or a factory branch's namespace.
     let mut names = crate::factory_isolation::WorkerNameRegistry::load(&preflight.cas_root, project_root)
         .map_err(|error| anyhow::anyhow!("cannot launch: {error}"))?;
     let (supervisor_name, mut worker_names) = initial_fleet_names(
@@ -2101,7 +2090,6 @@ fn check_factory_launch(
         }
     }
 
-    // Check if .claude/ is committed (required for worktree-based workers)
     if enable_worktrees && !missing_git_repo && !missing_initial_commit {
         let claude_tracked = crate::bounded_process::Command::new("git")
             .args(["ls-files", "--error-unmatch", ".claude/settings.json"])
@@ -2128,7 +2116,6 @@ fn check_factory_launch(
         }
     }
 
-    // Check if .mcp.json is committed (required for worktree-based workers)
     if enable_worktrees && !missing_git_repo && !missing_initial_commit {
         let mcp_tracked = crate::bounded_process::Command::new("git")
             .args(["ls-files", "--error-unmatch", ".mcp.json"])
@@ -2723,7 +2710,6 @@ mod tests {
         assert!(!args.start_new, "--new should default to false");
     }
 
-    // cas-2992: --worker-spec flag integration
     #[test]
     fn test_factory_args_worker_spec_field_defaults_empty() {
         let args = FactoryArgs::default();
@@ -2788,9 +2774,6 @@ mod tests {
         assert!(args.start_new);
     }
 
-    // ------------------------------------------------------------------
-    // cas-c614: single-thread precondition guard tests
-    // ------------------------------------------------------------------
     //
     // Scope: `check_single_threaded_precondition` and its parser helper.
     // We do **not** exercise `apply_resource_contention_env` directly

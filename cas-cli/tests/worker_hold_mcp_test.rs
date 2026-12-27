@@ -110,8 +110,6 @@ async fn hold_and_release_update_session_state_and_worker_status_cas_60dd() {
         .unwrap();
     assert_eq!(reminders.list_pending_for_target(&worker_id).unwrap().len(), 1);
 
-    // cas-c5ab: before the session metadata exists the hold cannot be
-    // persisted, and the failed hold changes no reminder.
     env.service
         .factory(Parameters(request("hold_worker", worker)))
         .await
@@ -119,8 +117,6 @@ async fn hold_and_release_update_session_state_and_worker_status_cas_60dd() {
     assert_eq!(reminders.list_pending_for_target(&worker_id).unwrap().len(), 1);
     let path = write_metadata(&env, session, &[worker.to_string()]);
 
-    // cas-5f4b: when suspending fails after the hold is saved, the hold is
-    // rolled back and the reminder stays pending.
     let db = rusqlite::Connection::open(env.cas_root.join("cas.db")).unwrap();
     db.execute_batch(
         "CREATE TRIGGER refuse_suspend BEFORE UPDATE OF status ON reminders \
@@ -145,7 +141,6 @@ async fn hold_and_release_update_session_state_and_worker_status_cas_60dd() {
     let hold_result = result_text(&result);
     assert!(hold_result.contains(worker));
     assert!(reminders.list_pending_for_target(&worker_id).unwrap().is_empty());
-    // cas-c5ab: the suspended reminder is still listed, labelled held.
     let listed = env
         .service
         .coordination(Parameters(serde_json::from_value(serde_json::json!({"action": "remind_list"})).unwrap()))
@@ -172,7 +167,6 @@ async fn hold_and_release_update_session_state_and_worker_status_cas_60dd() {
     let released: cas::ui::factory::SessionMetadata =
         serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
     assert!(released.held_workers.is_empty());
-    // cas-73b89: release re-arms the suspended reminder.
     assert_eq!(reminders.list_pending_for_target(&worker_id).unwrap().len(), 1);
 }
 

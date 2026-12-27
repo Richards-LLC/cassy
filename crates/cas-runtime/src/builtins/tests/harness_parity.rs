@@ -1,6 +1,5 @@
 use super::*;
 
-// ----------------------------------------------------------------------
 // cas-cc8c: cross-harness required-capability parity (semantic).
 //
 // These normalize ONLY intentional differences — the twin-spelling per
@@ -9,7 +8,6 @@ use super::*;
 // capability/agent missing from a harness's own catalog, a referenced
 // twin whose SKILL.md is absent, or a catalog leaking the wrong harness's
 // MCP tool prefix.
-// ----------------------------------------------------------------------
 
 /// Every required capability resolves to a present `SKILL.md` in each
 /// harness's OWN catalog (not by inheriting another harness's home). This is

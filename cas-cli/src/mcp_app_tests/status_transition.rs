@@ -26,7 +26,6 @@ async fn finding_priority_stays_derived_and_the_reply_says_why_gh1636() {
     task.labels = vec!["from-finding".into(), "severity:broken".into(), "reach:secondary".into()];
     tasks.add(&task).unwrap();
 
-    // GH #1781: mismatched priority rejects the whole mixed-field update.
     for requested in [1, 0] {
         let request: TaskUpdateRequest = serde_json::from_value(serde_json::json!({
             "id": task.id, "priority": requested, "labels": "incident", "design": "x",

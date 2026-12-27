@@ -177,9 +177,6 @@ pub fn detect_repo(repo_root: &Path) -> anyhow::Result<Option<RepoRef>> {
     Ok(parse_origin_url(&url))
 }
 
-// ---------------------------------------------------------------------------
-// Template rendering & file IO.
-// ---------------------------------------------------------------------------
 
 fn render_template(template: &str, repo: &RepoRef) -> String {
     // The cas:full_name tag goes through `super::md::emit_cas_full_name_tag`
@@ -476,7 +473,6 @@ fn write_one(
     summary: &mut Vec<String>,
 ) -> anyhow::Result<bool> {
     let path = repo_root.join(rel);
-    // cas-fc38: symlink-rejecting + size-capped read.
     let existing_str = if path.exists() {
         Some(super::fs::read_capped(&path)?)
     } else {
@@ -524,16 +520,12 @@ fn write_one(
     Ok(changed)
 }
 
-// ===========================================================================
-// Tests
-// ===========================================================================
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use tempfile::TempDir;
 
-    // --- git remote -v parsing --------------------------------------------
 
     #[test]
     fn parse_remote_v_picks_origin() {
@@ -574,7 +566,6 @@ origin\thttps://github.com/me/foo.git (push)
         );
     }
 
-    // --- File-level init / refresh ----------------------------------------
 
     fn read(p: &Path) -> String {
         fs::read_to_string(p).unwrap()
@@ -653,7 +644,6 @@ origin\thttps://github.com/me/foo.git (push)
         assert_eq!(outcome.status, IntegrationStatus::Skipped);
     }
 
-    // --- verify ------------------------------------------------------------
 
     #[test]
     fn verify_missing_skill_is_skipped() {
@@ -709,7 +699,6 @@ name: github-repo
         assert_eq!(recorded_full_name("# no keep block here\n").unwrap(), None);
     }
 
-    // --- orphan surfacing --------------------------------------------------
 
     #[test]
     fn init_writes_distinct_cursor_template_content() {
@@ -891,9 +880,6 @@ name: github-repo
 
     #[test]
     fn refresh_rejects_symlinked_skill_md() {
-        // cas-fc38: github verify/refresh now read SKILL.md via read_capped
-        // which refuses symlinks. Plant a symlink at the SKILL path and
-        // confirm refresh bails rather than silently following.
         #[cfg(not(unix))]
         return;
         let tmp = TempDir::new().unwrap();
@@ -915,9 +901,6 @@ name: github-repo
 
     #[test]
     fn init_emits_cas_full_name_tag_in_keep_block() {
-        // cas-fc38: every handler emits the `<!-- cas:full_name=... -->`
-        // identity tag so downstream tooling can recover the canonical
-        // identity without parsing template-internal markdown layout.
         let tmp = TempDir::new().unwrap();
         let _ = init_at(tmp.path(), Some("Richards-LLC/gabber-studio")).unwrap();
         let claude = read(&tmp.path().join(CLAUDE_SKILL_REL));
@@ -1005,7 +988,6 @@ hand-edited notes
         );
     }
 
-    // --- verify_report (cas-3efe) ----------------------------------------
 
     #[test]
     fn verify_report_not_configured_when_skill_absent() {

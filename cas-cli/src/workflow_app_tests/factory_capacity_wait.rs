@@ -59,8 +59,6 @@ fn capacity_notices_aggregate_disk_and_silence_priority_queue_cas_ed71() {
     for name in ["capacity-first", "capacity-second", "/fixture/retired-cache"] {
         assert!(prompt.contains(name)); // Fixture identities, not human-readable wording.
     }
-    // cas-234d: the notice carries a disk reading measured now, not only
-    // the figure the first refusal recorded.
     assert!(prompt.contains("disk_available="));
     // One worker can finish a build and rejoin while another still
     // waits: the waiting set and pressure episode have not changed.

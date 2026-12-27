@@ -124,4 +124,17 @@ addEventListener("message", event => {
             assert!(!shot.graphics.gpu_disabled_by_sandbox);
         }
     }
+
+    // Soft raised shadows are what left the desktop tabs unpainted.
+    let mut spec = serde_json::json!({
+        "name": "Tabs", "seeds": {"canvas":"#F4F5F7", "accent":"#3B5BDB"}, "surface": {"shadow.raised":"soft"},
+        "scene": "<!doctype html><style>body {background: #2d6e8a}</style><body></body>",
+    });
+    themes.preview(spec.clone(), chrono::Utc::now()).unwrap();
+    spec["css"] = "@media (min-width: 1000px) { .conversation-tabs, #conversation-tab, #team-tab { background:#888888 !important; color:#888888 !important; } }".into();
+    let refusal = themes.preview(spec, chrono::Utc::now()).unwrap_err();
+    let mut lines: Vec<_> = refusal.pairs.iter().map(|pair| (pair.fg.as_str(), pair.bg.as_str(), pair.floor)).collect();
+    lines.sort_by_key(|line| (line.1, line.0));
+    let expected = ["dark", "light"].map(|scheme| format!("the page (desktop, {scheme})"));
+    assert_eq!(lines, expected.iter().flat_map(|page| [("button Conversation", page.as_str(), 4.5), ("button Team", page.as_str(), 4.5)]).collect::<Vec<_>>());
 }

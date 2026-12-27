@@ -398,7 +398,9 @@ fn launch(browser: Browser<'_>, configure: impl FnOnce(&mut Command)) -> Result<
     let mut log = tempfile::tempfile().map_err(no_file)?;
     let mut command = Command::new(browser.path);
     if browser.marker.is_some() && !browser.fallback {
-        command.args(["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"]);
+        // SwiftShader is for the scene's WebGL. Rastering the page through it as well
+        // leaves the top of a desktop page with soft raised shadows unpainted.
+        command.args(["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--disable-gpu-rasterization"]);
     } else {
         command.args(["--disable-gpu", "--disable-webgl", "--no-sandbox"]);
     }
@@ -786,6 +788,13 @@ mod tests {
         }
         assert_eq!(run(&browser, stub_assets, &previews, &choice).unwrap(), shots);
         assert_eq!(runs(faded.path()), 20);
+
+        let blank = tempfile::tempdir().unwrap();
+        let (browser, previews) = (checking_browser(blank.path(), [255; 3]), blank.path().join("previews"));
+        let mut encoder = png::Encoder::new(File::create(blank.path().join("plain-ink.png")).unwrap(), 4, 4);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.write_header().unwrap().write_image_data(&[0; 64]).unwrap();
+        assert!(run(&browser, stub_assets, &previews, &custom("Blank")).is_err(), "an unpainted baseline must not lower the floor");
     }
 
     #[test]
@@ -837,7 +846,7 @@ mod tests {
         assert_eq!(runs.lines().count(), 20, "four captures, then an ink and a ground shot of each, with the scene and without");
         let flags = dir.path().join("flags.log");
         for args in std::fs::read_to_string(&flags).unwrap().lines() {
-            assert!(args.contains("--use-angle=swiftshader") && !args.contains("--no-sandbox"), "{args}");
+            assert!(args.contains("--use-angle=swiftshader") && args.contains("--disable-gpu-rasterization") && !args.contains("--no-sandbox"), "{args}");
         }
         let refusal = dir.path().join("refusal");
         std::fs::write(&refusal, "unrelated startup failure").unwrap();

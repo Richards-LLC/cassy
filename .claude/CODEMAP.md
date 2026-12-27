@@ -51,6 +51,7 @@
 - `cas-cli/src/cli/` — subcommands: `init.rs`, `setup.rs`, `first_run.rs`, `doctor/`, `update.rs`, `factory/`, `hub.rs`, `task_cmd.rs`, `ledger.rs`, `ci_audit.rs` and `ci_audit/` (collection and job verdicts), `fixy_cmd.rs`, `theme_cmd.rs`, `tools_cmd.rs`, `integrate/`, `violet_cmd/`, `wait.rs`, `release_automation.rs`, `release_precheck.rs`.
 - `cas-cli/src/cli/qa_android.rs`, `cas-cli/src/cli/qa_android/` — `cas qa android` dispatch, emulator leases, numbered UI actions, recipe walks and release checks.
 - `cas-cli/src/builtins/` — canonical builtin skills (`skills/cas-supervisor/`, `skills/cas-cut-release/`, `skills/violet/`, `skills/cas-writing-tests/`, `skills/cas-qa-craft/`), agents and reference-history manifest.
+- `cas-cli/src/cli/ci_audit/queue.rs` and `cas-cli/src/cli/ci_audit/landings.rs` — queue time and required checks at landing.
 - `cas-cli/src/bridge/server/`, `cas-cli/src/hub/`, `cas-cli/src/mcp/`, `cas-cli/src/ui/` — CLI-side bridge, hub/MCP/UI facades and host bindings.
 - `cas-cli/src/*_app_tests/`, `cas-cli/tests/` — application-level integration tests (`hooks_app_tests/`, `mcp_app_tests/`, `workflow_app_tests/`, `factory_app_tests/`, `factory_ops_app_tests/`, `delivery_app_tests/`).
 
@@ -81,8 +82,12 @@
 - `crates/cas-factory-runtime/src/factory/daemon/runtime/` — daemon entrypoint (`mod.rs`), the merge line's staging and closeout passes (`merge_line.rs`, sharing state through `crates/cas-workflow/src/landing_line.rs`), `delivery/`, `queue_and_events/` (`delivery_wakes.rs`), `commander_mirror/`, `violet_intake.rs`, `progress_watchdog.rs`, `supervisor_commands/`.
 - `crates/cas-hub/src/` — `hub.rs`, `server.rs` (router), `server/`, `projects.rs` (bounded discovery), `command_receipts.rs`, `composer_upload.rs`, `gateway_accounts.rs`, `auth/`.
 - `hub-web/src/` — Commander UI (`main.ts`, `connection.ts`, `conversation-store.ts`, `project-navigation.ts`, `project-crown.ts`, `project-lanes.ts`, `markdown-renderer.ts`, `appearance-panel.ts`, `theme.ts`, `launch-session.ts`).
+- `crates/cas-delivery/src/theme/` — scene files and assets in `assets.rs`, browser previews in `capture.rs`, contrast probes in `render.rs` and team transfers in `library/manifest.rs` and `library/transfer.rs`.
+- `crates/cas-hub/src/theme_routes.rs`, `hub-web/src/scene-layer.ts`, `hub-web/src/tank-mode.ts` — scene tickets, frame loading and heartbeat checks, idle entry and wake controls.
+- `hub-web/fixtures/theme-specimen.ts` — preview page for desktop and phone theme captures.
 - `hub-web/src/stage.ts`, `hub-web/src/stage-image.ts`, `hub-web/src/stage-video.ts`, `hub-web/src/stage-audio.ts` — unified Stage, image comparisons and the Video and Audio Studio players.
 - `hub-web/src/rich-deck.ts`, `hub-web/src/reply-images.ts`, `hub-web/src/reply-documents.ts` — deck playback, contact sheets and reply document cards.
+- `crates/cas-hub/src/local_image.rs` — checks local reply media paths and file types on the machine that owns the session.
 - `crates/cas-hub/src/server/artifact_views.rs`, `crates/cas-hub/src/visual_pages.rs` — hub page tickets, sandbox policy and sibling assets for published pages, local pages and live HTML.
 - `hub-web/src/broadcast-panel.ts`, `crates/cas-hub/src/server/broadcast.rs` — preview and delivery of one message to multiple supervisor sessions.
 - `hub-web/e2e/journeys/`, `hub-web/preview/` — Playwright journeys, protocol doubles and real-hub fixtures.

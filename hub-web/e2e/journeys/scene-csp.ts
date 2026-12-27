@@ -2,7 +2,7 @@
  * The policy a theme's scene is served under. Mirrors `scene_csp` in
  * crates/cas-hub/src/visual_pages.rs, which pins the same string.
  */
-export const sceneCsp = (frameAncestor: string) => `sandbox allow-scripts; script-src 'unsafe-inline'; default-src 'none'; img-src data:; media-src data:; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors ${frameAncestor}`;
+export const sceneCsp = (frameAncestor: string) => `sandbox allow-scripts; script-src 'unsafe-inline'; default-src 'none'; worker-src blob:; img-src data:; media-src data:; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors ${frameAncestor}`;
 
 export function sceneWrapperCsp(origin: string, scriptHash: string): string {
   const hash = scriptHash.replaceAll("-", "+").replaceAll("_", "/");

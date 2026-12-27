@@ -5788,11 +5788,6 @@ async fn test_worktree_merge_uses_assignee_epic_when_no_task_id_cas_0b32() {
     );
 }
 
-/// cas-b86e: a stale session focus is a TUI attention hint, never merge
-/// authority. Reproduce the live incident: the worker finished a task in epic
-/// A, was reassigned to a standalone task, epic A was closed, and the session
-/// remained focused on A. Explicit `allow_trunk=true` must merge the worker's
-/// new commits to trunk rather than contaminating the closed epic branch.
 #[tokio::test]
 async fn test_worktree_merge_reassignment_ignores_closed_focused_epic_and_honors_trunk() {
     let repo = GitRepo::new();

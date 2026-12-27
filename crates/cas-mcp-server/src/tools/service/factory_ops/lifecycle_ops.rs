@@ -434,7 +434,7 @@ impl CasService {
         let force = req.force.unwrap_or(false);
         let unsafe_snapshots: Vec<&ShutdownWorkerSnapshot> = snapshots
             .iter()
-            .filter(|snapshot| snapshot.unsafe_worktree || task_state_error.is_some())
+            .filter(|snapshot| snapshot.unsafe_worktree)
             .collect();
         // gate[G-136 shutdown]: Active worker work must be preserved before forced shutdown
         if !force && !unsafe_snapshots.is_empty() {

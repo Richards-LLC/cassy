@@ -18,7 +18,6 @@ export function stableReleaseVersion(version: string | undefined): string | unde
   return release && !release.prerelease ? release.parts.join(".") : undefined;
 }
 
-/** Only a real, stable published release can suggest an upgrade. */
 export function isNewerRelease(current: string | undefined, latest: string | undefined): boolean {
   const installed = parsed(current), release = parsed(latest);
   if (!installed || !release || release.prerelease) return false;
@@ -28,7 +27,6 @@ export function isNewerRelease(current: string | undefined, latest: string | und
   return installed.prerelease;
 }
 
-/** A session's MCP process, compared only with the binary installed on its own machine. */
 export function supervisorVersion(running: string | undefined, installed?: string): { version: string; update: boolean; description: string } | undefined {
   if (!parsed(running)) return undefined;
   const version = running!.trim().replace(/^v/, "");
@@ -39,29 +37,21 @@ export function supervisorVersion(running: string | undefined, installed?: strin
   return { version, update, description };
 }
 
-/**
- * The durable Reload Cassy result (cas-8c4f): the build this supervisor's live
- * MCP process loaded, and when, in Eastern time. It derives from the live
- * catalog, so it survives refreshes and redraws and changes only on a reload.
- */
 export function cassyLoadedBadge(running: string | undefined, loadedAt: string | undefined): string | undefined {
   const parts = cassyLoaded(running, loadedAt);
   return parts && `cassy ${parts.version} · loaded ${parts.time} ET`;
 }
 
-/** The badge's version and Eastern load time, for compact placements such as a supervisor card. */
 export function cassyLoaded(running: string | undefined, loadedAt: string | undefined): { version: string; time: string } | undefined {
   const at = loadedAt ? new Date(loadedAt) : undefined;
   if (!parsed(running) || !at || !Number.isFinite(at.getTime())) return undefined;
   return { version: running!.trim().replace(/^v/, ""), time: easternTime(at) };
 }
 
-/** The same Eastern clock time every machine fact uses ("9:01 AM"). */
 export function easternTime(at: number | Date): string {
   return new Date(at).toLocaleTimeString("en-US", { timeZone: "America/New_York", hour: "numeric", minute: "2-digit", hour12: true });
 }
 
-/** cas-bacf: while an install reloads a machine's supervisors they read as updating, never as a warning. */
 export function supervisorBuildNotice(build: SupervisorBuildBadge | undefined): string | undefined {
   return build?.state === "updating" ? (build.version ? `Updating to ${build.version}` : "Updating") : undefined;
 }
@@ -72,12 +62,6 @@ export function supervisorBuildWarning(build: SupervisorBuildBadge | undefined):
   return undefined;
 }
 
-/**
- * The hub's own running version beside the binary installed on its machine.
- * A hub older than the installed binary is named as such, with the button
- * that restarts it when this pairing may; a published release is offered
- * only beyond what is installed (cas-d786).
- */
 export function machineVersionMarkup(runtime: string | undefined, latest?: string, unknownLabel = "Version unknown", installed?: string, restart?: HubRestartState): string {
   const known = typeof runtime === "string" && runtime && runtime !== "unknown";
   const stale = known && isNewerRelease(runtime, installed);
@@ -88,24 +72,19 @@ export function machineVersionMarkup(runtime: string | undefined, latest?: strin
   return `<span class="machine-version" data-testid="machine-version"><span class="machine-version-installed${known ? "" : " unknown"}">${label}</span>${action}${update ? ` <span class="machine-version-update">Update available → ${escapeHtml(latest!.replace(/^v/, ""))}</span>` : ""}</span>`;
 }
 
-/** A press of Restart hub: waiting for the hub to come back, or refused. */
 export type HubRestartState = "idle" | "restarting" | "failed";
 
-/** The one control that restarts a machine's lagging hub on its installed binary (cas-b01a); a refused press says so beside it. */
 export function hubRestartMarkup(state: HubRestartState): string {
   return `${state === "failed" ? '<span data-testid="hub-restart-failed">did not restart</span> ' : ""}<button type="button" class="hub-restart" data-hub-restart="${state}"${state === "restarting" ? " disabled" : ""}>${state === "restarting" ? "Restarting…" : "Restart hub"}</button>`;
 }
 
-/** Persist attempts as well as successes: offline reloads never hammer GitHub.
- * A failed check keeps the last known release. Web Locks serialize tab checks.
- */
 export class LatestRelease {
   private cache?: ReleaseCache;
   private pending?: Promise<void>;
   private storage?: Storage;
 
   constructor() {
-    try { this.storage = localStorage; } catch { /* Memory-only on restricted browsers. */ }
+    try { this.storage = localStorage; } catch {  }
     this.read();
   }
 
@@ -118,11 +97,11 @@ export class LatestRelease {
         const version = typeof value.version === "string" && parsed(value.version) && !parsed(value.version)!.prerelease ? value.version : undefined;
         this.cache = { checkedAt: value.checkedAt, version };
       }
-    } catch { /* A corrupt cache is disposable. */ }
+    } catch {  }
   }
 
   private save(): void {
-    try { this.storage?.setItem(CACHE_KEY, JSON.stringify(this.cache)); } catch { /* In-memory throttle remains. */ }
+    try { this.storage?.setItem(CACHE_KEY, JSON.stringify(this.cache)); } catch {  }
   }
 
   check(): Promise<void> {
@@ -134,7 +113,6 @@ export class LatestRelease {
       this.cache = { checkedAt: now, version: this.version };
       this.save();
       try {
-        // No machine address, credential, or pairing data accompanies this request.
         const response = await fetch(LATEST_RELEASE_URL, { credentials: "omit", referrerPolicy: "no-referrer", signal: AbortSignal.timeout(5000) });
         if (!response.ok) return;
         const release = await response.json() as { tag_name?: string; prerelease?: boolean; draft?: boolean };
@@ -142,7 +120,7 @@ export class LatestRelease {
         if (release.prerelease || release.draft || typeof version !== "string" || !parsed(version) || parsed(version)!.prerelease) return;
         this.cache.version = version.replace(/^v/, "");
         this.save();
-      } catch { /* Keep the last known release without alarming or blocking the operator. */ }
+      } catch {  }
     };
     const locks = globalThis.navigator?.locks;
     this.pending = (async () => { if (locks) await locks.request(CACHE_KEY, run); else await run(); })().finally(() => { this.pending = undefined; });

@@ -120,10 +120,6 @@ impl DirectorRefreshRequest {
     ) -> DirectorRefreshLoad {
         let fingerprint = CasDbFingerprint::from_cas_dir(&self.cas_dir);
         let db_changed = self.previous_fingerprint != Some(fingerprint);
-        // cas-df315: the identity was resolved once at startup, so a corrected
-        // [project] pin or remote kept the factory scoped to the old project
-        // and hid the pinned epic. Re-resolve it here, off the loop, with a
-        // database change or on the git cadence; a change forces a full read.
         let corrected = (self.project_id.is_some() && (db_changed || self.identity_due))
             .then(|| crate::cloud::resolve_canonical_id(&self.cas_dir))
             .flatten()
@@ -418,7 +414,6 @@ impl DeliveryRequest {
                         wait.recheck(repo);
                     }
                 }
-                // cas-979c: asked only here, where a wake is about to be delivered.
                 progress.idle_wake_blocked =
                     crate::factory::daemon::runtime::lifecycle::idle_wake_blocked(&self.cas_dir);
                 Some(progress)
@@ -865,12 +860,7 @@ impl FactoryApp {
             DirectorLoad::Loaded(loaded) => {
                 self.director_data =
                     merge_director_data_preserving_git(&self.director_data, loaded?, git_due);
-                // cas-dbbe: snapshot the fresh, still-unfiltered load BEFORE
-                // `filter_director_agents_to_current_session()` mutates
-                // `self.director_data` in place. Change detection and the
-                // TaskCompleted safety net read this canonical copy.
                 self.unfiltered_director_data = unfiltered_snapshot_from(&self.director_data);
-                // cas-ae6d: the only place `director_data` is genuinely re-read.
                 self.director_data_loaded_at = chrono::Utc::now();
                 if git_due {
                     self.last_git_refresh = Instant::now();
@@ -888,11 +878,6 @@ impl FactoryApp {
                     self.refresh_branch_visibility_cache()
                 });
                 self.last_refresh = Instant::now();
-                // Worker holds live in session metadata rather than cas.db.
-                // They must be reconciled even on the unchanged-DB path;
-                // otherwise a just-written hold leaks one more WorkerIdle
-                // event before unrelated database activity occurs.
-                // cas-3b16: read with the snapshot, off the loop.
                 timed("worker holds", || self.apply_snapshot_worker_holds());
                 let mut events: Vec<_> = timed("supervisor stall", || self.detect_supervisor_stall())
                     .into_iter().collect();
@@ -908,9 +893,6 @@ impl FactoryApp {
         self.last_db_fingerprint = Some(load.fingerprint);
         self.last_refresh = Instant::now();
 
-        // cas-4491f: the agents and the epic focus arrived with the snapshot
-        // job; nothing here reads a store or a file.
-        // Sync session_id → pane_name mappings from the registered agents.
         if let Some(agents) = load.all_agents.as_deref() {
             timed("session mappings", || self.sync_session_mappings_from(agents));
         }
@@ -919,15 +901,10 @@ impl FactoryApp {
         }
         timed("worker holds", || self.apply_snapshot_worker_holds());
 
-        // cas-e98e AC3: drop phantom worker panes when registry says the
-        // worker is no longer supervision-live. Their teardown requests are
-        // queued off the loop.
         if db_changed && let Some(phantoms) = load.phantom_workers {
             timed("phantom panes", || self.reconcile_phantom_worker_panes_from(phantoms));
         }
 
-        // Detect state changes against the UNFILTERED snapshot (cas-dbbe), and
-        // gate `EpicStarted` on the tracked epic (cas-4181).
         let mut events = timed("change detection", || {
             self.event_detector
                 .detect_changes(&self.unfiltered_director_data, self.epic_state.epic_id())

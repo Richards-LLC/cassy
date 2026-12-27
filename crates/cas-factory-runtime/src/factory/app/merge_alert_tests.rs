@@ -461,9 +461,6 @@ pub fn cas_97dc_new_assignment_after_task_complete_gets_no_pending_delivery_rela
         DirectorEvent::WorkerIdle { active_task: Some(active), .. } => Some(active.task_id.as_str()),
         _ => None,
     }).collect();
-    // GH #1731 §3: the relay was detected on the parked delivery. It stays
-    // about that delivery and never names the new assignment, whose idle
-    // basis would be the previous task's task_complete.
     assert_eq!(targets, ["cas-9efb-test"], "the stale relay must stay about its parked delivery: {events:?}");
     assert!(prompts.iter().all(|prompt| prompt.retract_task.as_deref() != Some("cas-9efb-next")
             && !prompt.text.contains("cas-9efb-next")),
@@ -493,7 +490,6 @@ pub fn cas_619c_in_progress_pushed_green_tip_without_worker_ready_is_not_merge_r
     assert!(f.relay().iter().all(|prompt| !prompt.is_merge_ready()),
         "an ordinary in-progress task has not declared completion merely by pushing green CI");
 
-    // cas-fc42: the worker's ready contract usually names a short SHA.
     task.notes = format!("[2026-10-29 09:07] 📝 PROGRESS status: ready\ntip: {} on factory/merge-w; worktree: clean", &tip[..9]);
     store.update(&task).unwrap();
     assert_eq!(f.relay().iter().filter(|prompt| prompt.is_merge_ready()).count(), 1,
@@ -751,8 +747,6 @@ pub fn cas_74b8_in_progress_worker_waits_on_self_reminder_build_or_ci_cas_e390()
     f.ci(Some("success"));
     assert_eq!(f.relay().len(), 1, "settled CI restores the lifecycle alert");
 
-    // cas-0ea7: a changed condition always relays; only an identical repeat is
-    // held, and only the worker's latest no-need status for this task holds it.
     let cas_dir = f.app.cas_dir.clone();
     let queue = crate::store::open_prompt_queue_store(&cas_dir).unwrap();
     let message = |at: chrono::DateTime<Utc>, text: &str| {
@@ -979,7 +973,6 @@ pub fn cas_3f728_release_uses_original_delivery_and_labels_request_changes() {
                 "already-integrated tip must not borrow the next lane tip: {}",
                 prompt.text
             ),
-            // cas-3e412: a declined tip's signal is dropped, not relabelled.
             "superseded" => assert!(!deliver, "superseded tip must not be sent: {}", prompt.text),
             "refs_converged" | "refs_diverged" => {
                 assert!(deliver, "a pending merge or push still releases");
@@ -1263,7 +1256,6 @@ pub fn cas_9efb_docs_only_and_cancelled_ci_have_terminal_decisions() {
     assert!(f.relay().is_empty());
     f.app.merge_alert_retries.now = Some(docs_now + chrono::Duration::minutes(10));
     assert!(f.relay().is_empty(), "docs-only work has no missing-CI decision");
-    // cas-0f70: Markdown compiled into the binary is code, so its missing CI is.
     let docs_tip = git(f.repo.path(), &["rev-parse", "HEAD"]);
     let skill = f.repo.path().join("cas-cli/src/builtins/skills/guide.md");
     std::fs::create_dir_all(skill.parent().unwrap()).unwrap();
@@ -1428,7 +1420,6 @@ pub fn cas_c926_held_worker_gets_no_merge_retry_relay_until_release() {
         "a held worker gets no relay: {prompts:?}"
     );
     f.app.event_detector.clear_worker_hold("merge-w");
-    // Release restores the merge relay.
     let (_, prompts, _) = f.app.revalidate_and_prompt_for_delivery(&retries);
     assert_eq!(prompts.len(), 1);
 }
@@ -1630,7 +1621,6 @@ pub fn cas_3d12_ready_to_merge_relay_uses_live_dispatch_and_pipeline_state_on_ma
         f
     };
 
-    // 1. Parked delivery with active verification dispatch + queued_on_verdict marker.
     {
         let mut f = setup_main_fixture();
         let dispatch = cas_store::create_verification_dispatch_bound(
@@ -1664,7 +1654,6 @@ pub fn cas_3d12_ready_to_merge_relay_uses_live_dispatch_and_pipeline_state_on_ma
         assert!(!has_gh_pr_op(text, "create") && !has_gh_pr_op(text, "merge"), "{text}");
     }
 
-    // 2. Parked delivery whose verifier already rejected the dispatch (cas-89f0).
     {
         let mut f = setup_main_fixture();
         let dispatch = cas_store::create_verification_dispatch_bound(

@@ -167,6 +167,7 @@ fn library_apply_requires_a_matching_preview_on_this_machine() {
                 background_image: None,
                 scene_assets: Default::default(),
                 scene_source: None,
+                thumbnails: None,
             },
             None,
             id.into(),

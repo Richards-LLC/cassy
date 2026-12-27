@@ -192,7 +192,6 @@ pub fn teammate_spawn_restores_deleted_team_before_join_flags() {
     assert!(std::path::Path::new(flags.settings_path.as_ref().unwrap()).is_file());
 }
 
-// ---- cas-3585: team dir must follow the active CLAUDE_CONFIG_DIR ----
 
 /// AC1 + AC3: with `CLAUDE_CONFIG_DIR=~/.claude-alt` the team dir, inbox
 /// dir and every `--settings` path handed to `claude` live under the alt
@@ -236,11 +235,10 @@ pub fn team_paths_follow_non_default_config_dir() {
         assert!(path.is_file(), "{name} settings file was not pre-written");
     }
 
-    // GH #239: the director-message/team-spawn shape launches the
-    // supervisor with this alt-profile `--settings` file. It must retain
-    // the same SessionStart hook that a directly launched session gets,
-    // or `handle_session_start` (and thus session context) has no
-    // chance to run at all.
+    // The director-message/team-spawn shape launches the supervisor with this alt-profile
+    // `--settings` file. It must retain the same SessionStart hook that a directly launched
+    // session gets, or `handle_session_start` (and thus session context) has no chance to run at
+    // all.
     let supervisor_settings = std::fs::read_to_string(
         alt_team_dir.join("supervisor-settings.json"),
     )
@@ -286,8 +284,6 @@ pub fn team_paths_default_to_dot_claude_without_override() {
     );
 }
 
-// ---- cas-c73d (GH #177): deliver into the RECIPIENT's config dir --------
-//
 // Live specimen (2026-08-08, v2.52.0): spawn_queue id=605 spawned
 // zen-merlin-47 with `config_dir: "~/.claude"` while the daemon ran under
 // `~/.claude-alt`. Its inbox rows were written to the alt tree; its harness
@@ -371,9 +367,6 @@ pub fn normal_delivery_reaches_a_config_dir_workers_own_inbox_cas_c73d() {
             .exists(),
         "nothing may be written into the daemon's tree for a worker that never reads it"
     );
-    // The presence check the deferred-consume path runs (cas-ceae) must
-    // agree with the write, or a row the recipient has not seen is
-    // consumed as delivered.
     assert!(
         view.inbox_has_unread_copy(worker, DIRECTOR_AGENT_NAME, "start cas-aecf"),
         "the receipt check must read the same tree the delivery wrote"
@@ -527,7 +520,6 @@ pub fn inbox_lock_releases_after_post_lock_write_error_with_forked_child() {
         "the injected post-lock failure must remain an I/O error: {error:#}"
     );
 
-    // cas-c312: writers serialize on the stable sibling lock file.
     let contender = std::fs::OpenOptions::new()
         .read(true)
         .write(true)
@@ -907,7 +899,6 @@ pub fn build_configs_for_mux_sets_settings_path_on_every_worker() {
         );
     }
 
-    // Cleanup
     let root = TeamsManager::supervisor_settings_path_for(&uniq);
     if let Some(dir) = root.parent() {
         let _ = std::fs::remove_dir_all(dir);
@@ -949,7 +940,6 @@ pub fn build_configs_for_mux_writes_worker_settings_files_eagerly() {
         "worker-b settings must be written eagerly at {worker_b_path:?}"
     );
 
-    // Cleanup
     if let Some(dir) = worker_a_path.parent() {
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -1037,10 +1027,6 @@ pub fn init_team_config_writes_supervisor_settings_file() {
         .expect("permissions.allow array present");
 
     let names: Vec<&str> = allow.iter().filter_map(|v| v.as_str()).collect();
-    // Every filesystem tool family the routing deadlock is observed on.
-    // The list was expanded from the original 4 (Write/Edit/Bash/
-    // NotebookEdit) after cas-e15d: Read/Glob/Grep were also hanging
-    // when the supervisor audited `.claude/settings.json`.
     for tool in ["Read", "Write", "Edit", "Glob", "Grep", "Bash", "NotebookEdit"] {
         assert!(
             names.contains(&tool),
@@ -1080,7 +1066,6 @@ pub fn build_configs_for_mux_sets_supervisor_settings_path() {
         "settings_path should live under the session's team dir, got {path}"
     );
 
-    // Cleanup
     let root = TeamsManager::supervisor_settings_path_for(&uniq);
     if let Some(dir) = root.parent() {
         let _ = std::fs::remove_dir_all(dir);
@@ -1123,7 +1108,6 @@ pub fn build_configs_for_mux_writes_settings_file_eagerly() {
          nothing when the supervisor PTY spawns"
     );
 
-    // Cleanup
     if let Some(dir) = expected_path.parent() {
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -1219,7 +1203,6 @@ pub fn write_to_inbox_dedup_is_per_sender() {
     );
 }
 
-// --- cas-ed6c: write_to_inbox_for_worker_idle + prune_stale_idle_alerts -
 
 /// A tagged write carries `retract_worker` in the persisted row so a
 /// later sweep can find it.
@@ -1408,7 +1391,6 @@ pub fn prune_stale_idle_alerts_never_touches_read_rows() {
     assert_eq!(removed, 0, "a read row must never be retracted");
 }
 
-// --- cas-e48f: write_to_inbox_for_merge_alert + prune_stale_merge_alerts
 
 /// A tagged merge-alert write carries `retract_task` in the persisted
 /// row, and deliberately does NOT set `retract_worker` — the two tags
@@ -1804,7 +1786,6 @@ pub fn write_to_inbox_prunes_messages_older_than_retention() {
     assert_eq!(inbox[0].text, "fresh");
 }
 
-// ---- SessionStart + turn-start hooks must be installed ----
 
 /// A handler that never fires is not a fix. Factory settings used to omit
 /// both SessionStart (ambient context, cas-bd5c / GH #239) and the

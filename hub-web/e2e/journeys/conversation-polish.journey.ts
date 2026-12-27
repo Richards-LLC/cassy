@@ -4,7 +4,6 @@ import { ATLAS, PELICAN } from "./world";
 import { writeFileSync } from "node:fs";
 
 const conversationList = (page: Page) => page.getByRole("navigation", { name: "Choose a supervisor" });
-// A row is named "<project> on <machine>, …"; the row's own controls are not.
 const conversationRow = (page: Page, project: string) => conversationList(page).getByRole("button", { name: new RegExp(`^${project} on `) });
 const pinnedAsk = (page: Page) => page.getByRole("region", { name: /^Waiting on you: question from / });
 const pinnedExpand = (page: Page) => pinnedAsk(page).getByRole("button", { name: /^Waiting on you:/ });
@@ -15,8 +14,6 @@ const statusAgents = (page: Page) => page.getByTestId("status-agent");
 const statusTasks = (page: Page) => page.getByTestId("status-task");
 const releaseProgress = (page: Page) => page.getByTestId("release-progress");
 
-// Independent goals enter the same rendered conversation with a fresh live ask.
-// Capturing four rendering modes must not spend the reply goal's test budget.
 async function openQuestionless(page: Page, journey: Journey) {
   const workers = ["young-otter-14", "rapid-kestrel-30", "steady-stork-35", "ready-owl-88", "warm-phoenix-6", "keen-otter-80"];
   const hub = await journey.hub({ machines: [{ ...ATLAS, sessions: [{ ...ATLAS.sessions[0]!, workers }] }], paired: ["atlas"], fleet: { [PELICAN]: {
@@ -57,8 +54,6 @@ test("HUB-J7 question and progress across light, dark, desktop and phone", journ
         await page.setViewportSize({ width, height: width === 390 ? 844 : 800 });
         if (width === 390) await clickConversationHeaderAction(page, "#conversation-fleet");
         await page.screenshot({ path: testInfo.outputPath(`${scheme}-${width}.png`) });
-        // Preserve the actual rendered build DOM and exact build CSS for
-        // offline strict mechanical QA; no reconstructed fixture markup.
         const dom = await page.evaluate(() => {
           const clone = document.documentElement.cloneNode(true) as HTMLElement;
           clone.querySelectorAll("script, link").forEach(node => node.remove());
@@ -79,7 +74,6 @@ test("HUB-J7 actual options and truthful progress (cas-6e3a)", journeyPart, asyn
     await expect(page.getByRole("button", { name: "Hold", exact: true })).toHaveCount(0);
     await expect(askCard(page, "Which plan should we use?")).toHaveCount(1);
     await expect(pinnedAsk(page).getByRole("group")).toHaveCount(0);
-    // cas-97d58 F09: the rail lists both open questions, each without markdown.
     for (const entry of await page.getByTestId("context-text").all()) await expect(entry).not.toContainText("**");
     await expect(pinnedAsk(page)).not.toContainText("**");
     await expect(statusView(page)).toContainText("6");
@@ -121,7 +115,6 @@ test("HUB-J7 actual options and truthful progress (cas-6e3a)", journeyPart, asyn
     await expect(grip).toBeHidden();
     expect(await page.getByTestId("conversation-shell").evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     await page.setViewportSize({ width: 1280, height: 800 });
-    // Restore the default width so the rest of this conversation stays comparable.
     await grip.focus(); await page.keyboard.press("Home");
 
   });
@@ -157,8 +150,6 @@ test("HUB-J7 actual options and truthful progress (cas-6e3a)", journeyPart, asyn
   });
 });
 
-// Adjacent empty session and long identifiers cannot borrow another session's
-// worker detail or widen the context rail.
 test("HUB-J7 empty roster and long unreported work (cas-6e3a)", journeyPart, async ({ page, journey }) => {
   const name = "worker-" + "long".repeat(40);
   const hub = await journey.hub({ machines: [{ ...ATLAS, sessions: [
@@ -174,12 +165,9 @@ test("HUB-J7 empty roster and long unreported work (cas-6e3a)", journeyPart, asy
     await expect(statusView(page)).toBeVisible();
     await expect(statusAgents(page)).toHaveCount(1);
     expect(await statusView(page).evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
-    // The ask needs the session's socket, which can open after the rail draws.
     await expect.poll(() => hub.hasSocket(PELICAN), { timeout: 15_000 }).toBe(true);
     hub.supervisorSays(PELICAN, "Choose a route with a readable question.\n\n" + "More detail about this decision. ".repeat(60), { kind: "ask", options: [] });
     await expect(pinnedExpand(page)).toBeVisible();
-    // cas-053c (cas-d043): hovering the bar keeps its amber fill in both
-    // schemes; the generic hover wash put its text at 1.17:1 in dark.
     for (const scheme of ["light", "dark"] as const) {
       await page.emulateMedia({ colorScheme: scheme });
       await page.mouse.move(0, 0);

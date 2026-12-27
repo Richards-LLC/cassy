@@ -1001,8 +1001,6 @@ pub async fn ct2_p2_requested_shutdown_one_receipt_cas_b06f() {
     held.assignee = Some("idle-claude".into());
     held.status = cas_types::TaskStatus::InProgress;
     tasks.add(&held).unwrap();
-    // cas-7f48: an assignee stored as the worker's id is the same hold. The
-    // idle-codex of another session keeps its own task.
     daemon.app.set_factory_session_name_for_test(SESSION);
     for (name, _) in &pids {
         let agents = open_agent_store(&cas_dir).unwrap();
@@ -1056,8 +1054,6 @@ pub async fn ct2_p2_requested_shutdown_one_receipt_cas_b06f() {
             .map(|notice| &notice.event_type)
             .collect::<Vec<_>>()
     );
-    // cas-3e412: the outcome is recorded on the request row (and the spawn
-    // audit), not sent to the supervisor who asked for it.
     assert!(wait_until(Duration::from_secs(10), || shutdown_row_state(&cas_dir, request_id).1.is_some()));
     let detail = shutdown_row_state(&cas_dir, request_id).1.unwrap();
     for (name, _) in &pids {
@@ -1195,8 +1191,6 @@ pub async fn dead_pane_recycle_preserves_resume_after_store_worker_catches_up_ca
     release_tx.send(()).unwrap();
     assert!(store_worker.wait_idle(Duration::from_secs(10)), "delayed cleanup completed");
     assert_eq!(agents.get(&old.id).unwrap().status, cas_types::AgentStatus::Shutdown);
-    // cas-c71e: selection runs while the old registration is Shutdown and
-    // the new same-name pane exists, but has not registered yet.
     daemon.process_prompt_queue().await.unwrap();
     assert_ne!(queue.message_delivery_report(brief.id).unwrap().unwrap().pending_reason,
         Some(cas_store::PendingReason::ShutdownCancelled),
@@ -1434,8 +1428,6 @@ pub async fn recover_worker(recycle: bool, death: Option<cas_types::AgentStatus>
     } else {
         // The named spawn consumer uses this same prepare/provision/finish path.
         let prep = daemon.app.prepare_worker_spawn(Some(name), true, None).unwrap();
-        // cas-59af: replay the queue runner's low-disk condition regardless of
-        // the filesystem hosting this fixture.
         let prepared = crate::factory::app::with_spawn_available_bytes_for_test(
             5 * 1024 * 1024 * 1024,
             || prep.run(),
@@ -1564,7 +1556,6 @@ pub async fn long_transcript_recycle(register_replacement: bool, cli: cas_mux::S
     daemon.session_name = factory_session.clone();
     register_idle_worker(&cas_dir, NAME);
     let tasks = crate::store::open_task_store_local(&cas_dir).unwrap();
-    // cas-83b8: the checkpoint the old worker left for its replacement.
     let handoff = {
         let artifacts = crate::config::resolved_factory_artifacts_root(
             crate::config::Config::load(&cas_dir).unwrap_or_default().factory().artifacts_root.as_deref(),
@@ -1677,8 +1668,6 @@ pub async fn long_transcript_recycle(register_replacement: bool, cli: cas_mux::S
     if register_replacement {
         if cli == cas_mux::SupervisorCli::Claude {
             assert_eq!(std::fs::read_to_string(cas_dir.join("replacement-root")).unwrap().trim(), cas_dir.to_str().unwrap());
-            // cas-83b8: the replacement's launch prompt already names the task it
-            // holds and its checkpoint, so it resumes without a supervisor message.
             let launch_brief = std::fs::read_to_string(cas_dir.join("replacement-brief"))
                 .expect("a Claude replacement is launched with the resume brief");
             assert!(launch_brief.contains("cas-recycled-held"), "{launch_brief}");

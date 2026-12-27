@@ -59,7 +59,6 @@ pub struct Palette {
     pub priority_low: Color,
     pub priority_backlog: Color,
 
-    // Entity types
     pub entity_id: Color,
     pub entity_type: Color,
     pub entity_skill: Color,
@@ -82,7 +81,6 @@ pub struct Palette {
     pub rule_stale: Color,
     pub rule_retired: Color,
 
-    // Verification
     pub verification_approved: Color,
     pub verification_rejected: Color,
     pub verification_error: Color,
@@ -113,7 +111,6 @@ pub struct Palette {
     pub bar_error: Color,
     pub bar_info: Color,
 
-    // Heatmap
     pub heatmap_empty: Color,
     pub heatmap_low: Color,
     pub heatmap_medium: Color,
@@ -125,23 +122,8 @@ pub struct Palette {
     pub hint_key_primary: Color,
     pub hint_description: Color,
 
-    // Chip/badge foreground — fixed near-black, used for short badge labels
-    // (mode indicators, banners) rendered on saturated chip backgrounds
-    // (status_info/warning/success/accent). Those backgrounds are
-    // medium-bright in BOTH theme modes, so a fixed dark foreground beats
-    // reusing text_primary (which flips to near-white in dark mode and
-    // fails contrast against a medium-bright chip fill — see cas-7bf4).
     pub chip_fg: Color,
 
-    // Keybind hint-key foreground — status_info/success/warning/error/accent
-    // rendered as short (often bold) key labels directly on bg_elevated
-    // (the status bar's right-side hint row), NOT as a chip background.
-    // In dark mode these equal the status/accent colors unchanged (already
-    // ≥4.5:1 there). In light mode the status/accent colors themselves are
-    // too pale against bg_elevated (as low as 1.54:1) — these are darker
-    // variants of the SAME hue reserved for this foreground-on-bg_elevated
-    // role, split out precisely so status_info/success/warning/error/accent
-    // can stay bright for their OTHER role as chip backgrounds (cas-7bf4).
     pub hint_info: Color,
     pub hint_success: Color,
     pub hint_warning: Color,
@@ -187,7 +169,6 @@ impl Palette {
             selection_bg: colors.gray_700,
             highlight_bg: colors.primary_500,
 
-            // Status
             status_success: colors.success,
             status_warning: colors.warning,
             status_error: colors.error,
@@ -200,7 +181,6 @@ impl Palette {
             task_blocked: colors.warning,
             task_closed: colors.success,
 
-            // Priority
             priority_critical: colors.error,
             priority_high: Color::Rgb(255, 120, 100),
             priority_medium: colors.warning,
@@ -230,13 +210,11 @@ impl Palette {
             rule_stale: colors.warning,
             rule_retired: colors.error,
 
-            // Verification
             verification_approved: colors.success,
             verification_rejected: colors.error,
             verification_error: colors.purple,
             verification_skipped: colors.gray_500,
 
-            // Worktree
             worktree_active: colors.success,
             worktree_merged: colors.cyan,
             worktree_abandoned: colors.error,
@@ -261,7 +239,6 @@ impl Palette {
             bar_error: colors.error,
             bar_info: colors.info,
 
-            // Heatmap
             heatmap_empty: colors.gray_800,
             heatmap_low: Color::Rgb(70, 140, 70),
             heatmap_medium: Color::Rgb(80, 160, 80),
@@ -273,12 +250,8 @@ impl Palette {
             hint_key_primary: colors.primary_400,
             hint_description: colors.gray_400,
 
-            // Chip/badge foreground (cas-7bf4 contrast fix)
             chip_fg: Color::Rgb(15, 16, 20),
 
-            // Keybind hint-key foreground (cas-7bf4 contrast fix) — dark
-            // mode's status/accent colors already clear 4.5:1 against
-            // bg_elevated, so these are unchanged aliases.
             hint_info: colors.info,
             hint_success: colors.success,
             hint_warning: colors.warning,
@@ -324,7 +297,6 @@ impl Palette {
             selection_bg: colors.gray_700,
             highlight_bg: colors.primary_500,
 
-            // Status
             status_success: colors.success,
             status_warning: colors.warning,
             status_error: colors.error,
@@ -337,7 +309,6 @@ impl Palette {
             task_blocked: colors.warning,
             task_closed: colors.success,
 
-            // Priority
             priority_critical: colors.error,
             priority_high: Color::Rgb(200, 80, 60),
             priority_medium: colors.warning,
@@ -367,13 +338,11 @@ impl Palette {
             rule_stale: colors.warning,
             rule_retired: colors.error,
 
-            // Verification
             verification_approved: colors.success,
             verification_rejected: colors.error,
             verification_error: colors.purple,
             verification_skipped: colors.gray_500,
 
-            // Worktree
             worktree_active: colors.success,
             worktree_merged: colors.cyan,
             worktree_abandoned: colors.error,
@@ -398,7 +367,6 @@ impl Palette {
             bar_error: colors.error,
             bar_info: colors.info,
 
-            // Heatmap
             heatmap_empty: colors.gray_300,
             heatmap_low: Color::Rgb(150, 220, 150),
             heatmap_medium: Color::Rgb(100, 180, 100),
@@ -410,19 +378,8 @@ impl Palette {
             hint_key_primary: colors.primary_400,
             hint_description: colors.gray_500,
 
-            // Chip/badge foreground (cas-7bf4 contrast fix) — same fixed
-            // near-black as dark; chip backgrounds are medium-bright in
-            // both modes so one dark foreground covers both.
             chip_fg: Color::Rgb(15, 16, 20),
 
-            // Keybind hint-key foreground (cas-7bf4 contrast fix) — light
-            // mode's info/success/warning/error/primary_400 are too pale
-            // against bg_elevated when used directly as this foreground
-            // (as low as 1.54:1); these are darker same-hue variants
-            // reserved for the hint-key role, each ≥4.5:1 against
-            // bg_elevated(198,200,210). The status/accent colors
-            // themselves stay unchanged so their chip-background role
-            // (fixed in this same task) is unaffected.
             hint_info: Color::Rgb(29, 87, 122),
             hint_success: Color::Rgb(24, 96, 48),
             hint_warning: Color::Rgb(113, 76, 27),
@@ -486,12 +443,6 @@ mod contrast_guard {
         );
     }
 
-    /// The chip/badge foreground must be legible against every saturated
-    /// background it's actually painted on (status bar mode indicators,
-    /// error banner, feedback selector, Cassy/TERM badges) in both theme
-    /// modes. Before cas-7bf4 these used `text_primary`, which is
-    /// near-white in dark mode and failed badly here (~1.7-2.1:1) — chip_fg
-    /// is a fixed near-black chosen to work against both.
     #[test]
     fn chip_fg_passes_against_all_chip_backgrounds() {
         for (mode, colors, is_dark) in [
@@ -564,9 +515,6 @@ mod contrast_guard {
         }
     }
 
-    /// text_muted is rendered directly on bg_elevated (status bar hint
-    /// suffixes, the [SUP]/branch segment). Before cas-7bf4: dark 3.36:1,
-    /// light 2.52:1 — both below AA.
     #[test]
     fn text_muted_passes_against_bg_elevated() {
         for (mode, colors, is_dark) in [
@@ -583,8 +531,6 @@ mod contrast_guard {
         }
     }
 
-    /// status_error (text_error / disconnected-worker messaging) rendered
-    /// on bg_elevated. Before cas-7bf4: dark 4.02:1 — below AA.
     #[test]
     fn status_error_passes_against_bg_elevated() {
         let p = Palette::from_colors(ColorPalette::dark(), true);
@@ -611,13 +557,6 @@ mod contrast_guard {
         );
     }
 
-    /// Keybind hint-key colors (status bar right-side hint row: ^P focus,
-    /// ^Q quit, etc) rendered directly on bg_elevated. Before cas-7bf4 this
-    /// used text_info/success/warning/error/accent directly — dark mode
-    /// already cleared 4.5:1 (5.48-6.64), but light mode read as low as
-    /// 1.54:1 since those tokens are also used as bright chip backgrounds
-    /// elsewhere and can't be darkened without breaking that role. hint_*
-    /// are the split-out, foreground-only variants.
     #[test]
     fn hint_key_colors_pass_against_bg_elevated_both_modes() {
         for (mode, colors, is_dark) in [

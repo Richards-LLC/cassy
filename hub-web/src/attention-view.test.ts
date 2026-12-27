@@ -29,7 +29,6 @@ describe("attention timeline", () => {
     expect(empty.classList.contains("outage")).toBe(true);
     expect(empty.querySelector("p")?.textContent).toBe("Not all clear. Atlas · Linux is reconnecting.");
 
-    // Events still win over the empty state: the outage line is for an empty rail only.
     const busy = document.createElement("div");
     renderAttentionPanel(busy, [event("1")], callbacks(), { now, outage: "Not all clear. Atlas · Linux is reconnecting." });
     expect(busy.querySelector(".attention-empty")).toBeNull();
@@ -49,8 +48,6 @@ describe("attention timeline", () => {
     expect(stamp.textContent).toMatch(new RegExp("(?=[\\s\\S]*9)(?=[\\s\\S]*07)"));
     expect(stamp.textContent).not.toMatch(/\d+\/\d+\/\d+|:32/);
 
-    // On a later day it names the day, as thread times do, and a redraw with
-    // nothing new still moves the label over midnight.
     const tomorrow = at.getTime() + 86_400_000;
     const later = document.createElement("div");
     renderAttentionPanel(later, items, callbacks(), { now: tomorrow });
@@ -119,15 +116,12 @@ describe("heartbeat redraws (cas-a5c6 QA F03)", () => {
     const details = root.querySelector<HTMLDetailsElement>("details")!;
     details.open = true;
     dismiss.focus();
-    // The 5 s heartbeat: same items, same minute.
     renderAttentionPanel(root, [event("1")], callbacks(), { now: now + 5_000 });
     expect(root.querySelector("[data-role='dismiss']")).toBe(dismiss);
     expect(document.activeElement).toBe(dismiss);
     expect(details.open).toBe(true);
-    // A new item is a real change.
     renderAttentionPanel(root, [event("1"), event("2")], callbacks(), { now: now + 10_000 });
     expect(root.querySelector("[data-role='dismiss']")).not.toBe(dismiss);
-    // The next minute is not a redraw: the ages move on in place (round 3).
     const before = root.querySelector("[data-role='dismiss']");
     renderAttentionPanel(root, [event("1"), event("2")], callbacks(), { now: now + 70_000 });
     expect(root.querySelector("[data-role='dismiss']")).toBe(before);
@@ -164,14 +158,12 @@ describe("redraws keep each notice's state by its key (cas-a5c6 QA round 3)", ()
     expect(document.activeElement).toBe(copy);
     expect(details.open).toBe(true);
     expect(time.textContent).not.toBe(before);
-    // A measured outage changes the panel header, not this notice's Details.
     const refreshedCallbacks = callbacks();
     renderAttentionPanel(root, [a], refreshedCallbacks, { now: now + 61_000, outage: "Connection unsteady — checking…" });
     copy.click();
     expect(refreshedCallbacks.copy).toHaveBeenCalledWith(card(root, "a").querySelector("pre")!.textContent);
     expect(card(root, "a").querySelector("[data-role='copy']")).toBe(copy);
     expect(document.activeElement).toBe(copy);
-    // A real change redraws, and the opened Details stays open on its notice.
     renderAttentionPanel(root, [a, warn("b", "2026-09-07T11:59:30Z")], callbacks(), { now: now + 62_000 });
     expect(card(root, "a").querySelector("details")!.open).toBe(true);
     expect(card(root, "b").querySelector("details")!.open).toBe(false);
@@ -189,7 +181,6 @@ describe("a rebuilt page keeps the Attention panel as the operator left it (cas-
     renderAttentionPanel(first, [warn("a")], callbacks(), { now });
     first.querySelector("details")!.open = true;
     first.querySelector<HTMLElement>("[data-role='copy']")!.focus();
-    // A wake from sleep rebuilds the shell: a fresh, empty panel element.
     const second = panel(); document.body.replaceChildren(second);
     expect(document.activeElement).toBe(document.body);
     renderAttentionPanel(second, [warn("a")], callbacks(), { now: now + 600_000 });
@@ -232,8 +223,6 @@ describe("Attention notice labels (cas-7cb3)", () => {
   });
 });
 
-// cas-ed87: a delivery notice's Details reads as the message, never as the
-// {summary, message} object cas-7cb3 keeps for it.
 describe("delivery notice Details (cas-ed87)", () => {
   const SUMMARY = "Supervisor hasn't seen: worker died: daring-robin-43 (9m)";
   const MESSAGE = "The supervisor (happy-cheetah-1, Codex) was told 9 minutes ago that worker died: daring-robin-43, and the message never reached it.";

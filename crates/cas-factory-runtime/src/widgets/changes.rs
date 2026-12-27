@@ -224,7 +224,6 @@ pub fn build_changes_items_with_types(
         let display_name = source.agent_name.as_ref().unwrap_or(&source.source_name);
         let source_color = get_agent_color(display_name);
 
-        // Source header
         let header_text = if let Some(ref agent) = source.agent_name {
             format!("{} ({})", source.source_name, agent)
         } else {
@@ -361,7 +360,6 @@ impl FileTreeNode {
         let dir_count = dir_names.len();
         let file_count = self.files.len();
 
-        // Render directories first
         for (i, dir_name) in dir_names.iter().enumerate() {
             if items.len() >= max_lines {
                 return;
@@ -412,7 +410,6 @@ impl FileTreeNode {
             }
         }
 
-        // Render files
         for (i, change) in self.files.iter().enumerate() {
             if items.len() >= max_lines {
                 return;
@@ -632,7 +629,6 @@ pub fn render_compact_changes_list_with_state(
     frame.render_widget(block, area);
 
     let config = ChangesConfig::compact();
-    // Build ALL items - List widget handles scrolling
     let (items, item_types) =
         build_changes_items_with_types(sources, theme, &config, collapsed_dirs, usize::MAX);
 

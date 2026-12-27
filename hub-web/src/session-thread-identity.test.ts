@@ -1,8 +1,4 @@
 // @vitest-environment jsdom
-// cas-55a4: a session's Commander thread is its own conversation. Other
-// sessions' turns sit beside it, collapsed and labelled; a session that has
-// not written yet says so and shows what it is doing; a project's live
-// sessions are grouped with the most recent one marked.
 import { describe, expect, it, vi } from "vitest";
 import { ConversationHistory, sessionCodename } from "./conversation-history";
 import { applyActionAvailability, conversationHeaderMarkup } from "./conversation-shell";
@@ -22,20 +18,17 @@ describe("session-bound thread history (cas-55a4)", () => {
   it("keeps only the attached session's turns in the thread and files the rest by session", () => {
     const history = new ConversationHistory();
     history.currentSession = "gabber-studio-calm-puma-34";
-    // A project-wide page, as a daemon before cas-55a4 still sends it.
     history.hydrateSend(send(1, "Old question", "gabber-studio-noble-cheetah-84", at(29, 21, 30)));
     history.hydrateReply(said(2, "Old answer", "gabber-studio-noble-cheetah-84", at(29, 21, 41)));
     history.hydrateReply(said(3, "Watchdog notice", "", at(30, 17, 20), "blocker"));
     history.hydrateReply(said(4, "Mine", "gabber-studio-calm-puma-34", at(30, 9, 0)));
     history.hydrateSend(send(5, "Stamp-less row from an old daemon", undefined, at(30, 9, 5)));
     expect(history.events.map((event) => event.kind === "send" ? event.value.text : event.value.message)).toEqual(["Mine", "Stamp-less row from an old daemon"]);
-    // Another session's question never waits on the operator here.
     expect(history.waiting()).toEqual([]);
     expect(history.preview()).toContain("Stamp-less row from an old daemon");
     const earlier = history.earlierSessions();
     expect(earlier.map((entry) => entry.session)).toEqual(["", "gabber-studio-noble-cheetah-84"]);
     expect(earlier[1]!.events.map((event) => event.kind)).toEqual(["send", "reply"]);
-    // Re-hydrating the same page (a reconnect) does not duplicate anything.
     history.hydrateReply(said(2, "Old answer", "gabber-studio-noble-cheetah-84", at(29, 21, 41)));
     expect(history.earlierSessions()[1]!.events).toHaveLength(2);
   });
@@ -71,9 +64,7 @@ describe("session-bound thread history (cas-55a4)", () => {
     const time = details.querySelector("time")!;
     expect(time.textContent).toMatch(/ 9:20 PM$/);
     expect(time.textContent).not.toBe("9:20 PM");
-    // Nothing in an earlier section is an object to act on.
     expect(details.querySelectorAll("button")).toHaveLength(0);
-    // The section sits above the thread, and an opened section stays open on repaint.
     expect(section.nextElementSibling?.classList.contains("conversation-load-earlier")).toBe(true);
     history.hydrateReply(said(12, "Still going.", "Accounting-rapid-gazelle-52", at(30, 9, 5)));
     view.update();
@@ -92,18 +83,13 @@ describe("session-bound thread history (cas-55a4)", () => {
     const empty = view.element.querySelector<HTMLElement>(".empty")!;
     expect(empty.hidden).toBe(false);
     expect(empty.querySelector(".said")?.textContent).toBeTruthy();
-    // cas-010f: no product codename and no queue jargon; one quiet line
-    // holds the activity, and nothing offers a terminal (cas-0546).
 
     expect(empty.textContent).not.toContain("→");
     expect(empty.querySelector(".empty-activity")?.textContent).toContain("3m");
     expect(empty.querySelector(".empty-foot")?.textContent).toContain("3m");
     expect(empty.querySelector("button")).toBeNull();
-    // The supervisor's own terminal output, when that is newest.
     activity = { at: now - 60_000, label: "terminal output", terminal: true }; view.update();
     expect(empty.querySelector(".empty-activity")?.textContent).toContain("1m");
-    // The other session's thread is not shown as this one's: it is the
-    // collapsed section under the card.
     expect(view.element.querySelector('[role="log"]')!.textContent).not.toContain("Old answer");
     const section = view.element.querySelector<HTMLElement>("section.earlier-sessions")!;
     expect(section.hidden).toBe(false);
@@ -118,9 +104,7 @@ describe("session-bound thread history (cas-55a4)", () => {
     document.body.replaceChildren(view.element);
     view.update();
     const empty = view.element.querySelector<HTMLElement>(".empty")!;
-    // Live, page on its way: the loading line, never "No messages".
     expect(empty.dataset.state).toBe("loading");
-    // Not live and the page cannot come: say why.
     connection = "Needs pairing"; view.update();
     expect(empty.dataset.state).toBe("waiting");
     expect(empty.querySelector(".said")?.textContent).toBeTruthy();
@@ -168,7 +152,6 @@ describe("grouped project sessions (cas-55a4)", () => {
     expect(active(minute + 2_000, minute + 3_000)).toBe("calm-puma-34");
     expect(active(minute + 4_000, minute + 3_000)).toBe("calm-puma-34");
     expect(active(minute + 4_000, minute + 5_000)).toBe("calm-puma-34");
-    // Activity in a later minute can move the marker; the old leader is never stuck.
     expect(active(minute + 4_000, minute + 61_000)).toBe("wild-shark-68");
   });
 
@@ -182,7 +165,6 @@ describe("grouped project sessions (cas-55a4)", () => {
     expect(rows.map(item => parse(item).querySelector(".conversation-preview"))).toEqual([null, null]);
     const ended = row("watchful-heron-16", 50, { ended: { at: "2026-10-29T10:00:00Z", reason: "prompt_input_exit", workers_stopped: [], orphans: [] } });
     expect(parse(ended).querySelector(".conversation-preview")?.textContent).toBeTruthy();
-    // A lone session on its machine needs no codename: its card names the project.
     expect(parse(row("solo", 1)).querySelector(".conversation-supervisor-name")).toBeNull();
   });
 
@@ -226,9 +208,6 @@ describe("grouped project sessions (cas-55a4)", () => {
   });
 
   it("opens the confirmation at once in a list rebuilt since the control was made, focused on Cancel (cas-d6bf)", () => {
-    // The shell rebuilds #conversation-list when a conversation opens; the
-    // End control is kept across that render. Its repaint once went to the
-    // detached list and emptied the live one until the next catalog poll.
     const list = new ConversationList();
     const rows = groupConversationRows([row("calm-puma-34", 300, { canEnd: true }), row("noble-cheetah-84", 100, { canEnd: true })]);
     const before = document.createElement("nav"); before.id = "conversation-list"; document.body.replaceChildren(before);
@@ -244,7 +223,6 @@ describe("grouped project sessions (cas-55a4)", () => {
     expect(control.dataset.state).toBe("confirm");
     expect(control.querySelector(".conversation-end-question")?.textContent).toContain("noble-cheetah-84");
     expect(document.activeElement).toBe(control.querySelector(".conversation-end-cancel"));
-    // Cancel hands focus back to End session.
     control.querySelector<HTMLButtonElement>(".conversation-end-cancel")!.click();
     expect(live.querySelectorAll(".conversation-row")).toHaveLength(2);
     expect(document.activeElement).toBe(control.querySelector(".conversation-end-ask"));
@@ -266,19 +244,15 @@ describe("grouped project sessions (cas-55a4)", () => {
     const retry = control.querySelector<HTMLButtonElement>(".conversation-end-ask")!;
     const error = control.querySelector<HTMLElement>(".conversation-end-error")!;
     expect(error.textContent).toContain(rows[1]!.supervisor);
-    // cas-9ae6: focus is back on End session, which reads the failure as its
-    // description; the line is not also an alert, so it is said once.
     expect(error.hasAttribute("role")).toBe(false);
     expect(document.activeElement).toBe(retry);
     expect(retry.getAttribute("aria-describedby")).toBe(error.id);
     expect(error.id).not.toBe("");
     expect(container.querySelectorAll(".conversation-row")).toHaveLength(2);
     expect(container.querySelectorAll(".conversation-row")[1]).toBe(keptRow);
-    // A catalog heartbeat keeps the actionable error and keyboard position.
     list.render(container, rows, open, end);
     expect(document.activeElement).toBe(retry);
     expect(container.querySelector(".conversation-ended")).toBeNull();
-    // Retrying still asks for confirmation; Cancel does not send another request.
     retry.click();
     expect(control.dataset.state).toBe("confirm");
     expect(document.activeElement).toBe(control.querySelector(".conversation-end-cancel"));
@@ -301,7 +275,6 @@ describe("grouped project sessions (cas-55a4)", () => {
     await Promise.resolve();
     expect(document.activeElement).toBe(elsewhere);
     expect(container.querySelector(".conversation-end-error")?.textContent).toBeTruthy();
-    // Focus stayed elsewhere, so nothing reads the description: the failure is an alert (cas-9ae6).
     expect(container.querySelector(".conversation-end-error")?.getAttribute("role")).toBe("alert");
     expect(container.querySelectorAll(".conversation-row")).toHaveLength(1);
   });
@@ -321,7 +294,6 @@ describe("grouped project sessions (cas-55a4)", () => {
     const list = new ConversationList();
     let live = [row("calm-puma-34", 300, { canEnd: true }), row("wild-shark-68", 200, { canEnd: true }), row("noble-cheetah-84", 100, { canEnd: true })];
     const open = vi.fn();
-    // Hold the hub response so completion cannot be inferred from elapsed time.
     let completeEnd!: () => void;
     const end = vi.fn(async (ended: ConversationRow) => {
       await new Promise<void>(resolve => { completeEnd = resolve; });
@@ -335,7 +307,6 @@ describe("grouped project sessions (cas-55a4)", () => {
       const confirm = control.querySelector<HTMLButtonElement>(".conversation-end-confirm")!;
       confirm.focus();
       confirm.click();
-      // While it ends, focus waits on the status line, not the page.
       expect(document.activeElement?.textContent).toContain(String(session));
       completeEnd();
       await vi.waitFor(() => expect(document.activeElement?.matches(".conversation-row")).toBe(true));
@@ -344,7 +315,6 @@ describe("grouped project sessions (cas-55a4)", () => {
     await endFromKeyboard("wild-shark-68");
     expect((document.activeElement as HTMLElement).dataset.threadKey).toBe("atlas:noble-cheetah-84");
     await endFromKeyboard("noble-cheetah-84");
-    // The last row ended: the one before it. One session left is no longer a group.
     expect((document.activeElement as HTMLElement).dataset.threadKey).toBe("atlas:calm-puma-34");
     expect(container.querySelector(".conversation-group-head")).toBeNull();
     expect(document.activeElement).not.toBe(document.body);
@@ -353,19 +323,14 @@ describe("grouped project sessions (cas-55a4)", () => {
   it("dates a machine-stamped activity in this browser's time when the machine clock runs ahead (cas-24fe)", () => {
     const now = new Date(2026, 9, 1, 12, 0).getTime();
     const AHEAD = 5 * 60_000;
-    // With the lead measured, the stamp less the lead: three minutes ago reads 3m, not "now".
     expect(machineActivityAt(now - 3 * 60_000 + AHEAD, AHEAD, undefined, now)).toEqual({ at: now - 3 * 60_000 });
     expect(activityTime(machineActivityAt(now - 3 * 60_000 + AHEAD, AHEAD, undefined, now).at, now).short).toBe("3m");
-    // A lead never puts the activity after now.
     expect(machineActivityAt(now + AHEAD + 60_000, AHEAD, undefined, now)).toEqual({ at: now });
-    // A stamp in the past with no lead known is its own time.
     expect(machineActivityAt(now - 60_000, undefined, undefined, now)).toEqual({ at: now - 60_000 });
-    // With no lead known, a future stamp dates from when this page first saw it, so the row ages.
     const first = machineActivityAt(now + 2 * 60_000, undefined, undefined, now);
     expect(first).toEqual({ at: now, seen: { stamp: now + 2 * 60_000, seen: now } });
     const fiveLater = machineActivityAt(now + 2 * 60_000, undefined, first.seen, now + 5 * 60_000);
     expect(activityTime(fiveLater.at, now + 5 * 60_000).short).toBe("5m");
-    // A newer stamp is new activity.
     expect(machineActivityAt(now + 9 * 60_000, undefined, first.seen, now + 5 * 60_000)).toEqual({ at: now + 5 * 60_000, seen: { stamp: now + 9 * 60_000, seen: now + 5 * 60_000 } });
   });
 
@@ -377,17 +342,14 @@ describe("grouped project sessions (cas-55a4)", () => {
     const click = (node: Element, detail: number) => node.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail }));
     click(control.querySelector(".conversation-end-ask")!, 1);
     expect(control.querySelectorAll("button")).toHaveLength(2);
-    // The double-click's second press keeps focus on Cancel and selects nothing.
     const press = new MouseEvent("mousedown", { bubbles: true, cancelable: true, detail: 2 });
     control.querySelector(".conversation-end-question")!.dispatchEvent(press);
     expect(press.defaultPrevented).toBe(true);
-    // The double-click's second click, wherever it lands, does nothing.
     click(control.querySelector(".conversation-end-confirm")!, 2);
     click(control.querySelector(".conversation-end-cancel")!, 2);
     click(control.querySelector(".conversation-end-confirm")!, 3);
     expect(end).not.toHaveBeenCalled();
     expect(control.dataset.state).toBe("confirm");
-    // A deliberate click, or a key (detail 0), ends it.
     click(control.querySelector(".conversation-end-confirm")!, 0);
     expect(end).toHaveBeenCalledOnce();
   });
@@ -407,7 +369,6 @@ describe("grouped project sessions (cas-55a4)", () => {
         list.render(container, groupConversationRows(live), open, end);
       });
       list.render(container, groupConversationRows(live), open, end);
-      // The live region is beside the list from the first render, empty, so its first sentence is announced.
       const status = container.nextElementSibling as HTMLElement;
       expect(status.getAttribute("role")).toBe("status");
       expect(status.classList.contains("sr-only")).toBe(true);
@@ -419,7 +380,6 @@ describe("grouped project sessions (cas-55a4)", () => {
       expect(status.textContent).toContain("wild-shark-68");
       expect([...container.querySelector(".conversation-group")!.children].map((node) => node.className.split(" ")[0])).toEqual(["conversation-group-head", "conversation-row", "conversation-end", "conversation-ended", "conversation-row", "conversation-end"]);
       expect(container.querySelector(".conversation-ended")?.textContent).toContain("wild-shark-68");
-      // A catalog poll keeps it in place.
       list.render(container, groupConversationRows(live), open, end);
       expect(container.querySelector(".conversation-ended")?.previousElementSibling?.previousElementSibling?.textContent).toContain("calm-puma-34");
       await vi.advanceTimersByTimeAsync(ENDED_NOTICE_MS);
@@ -439,22 +399,18 @@ describe("grouped project sessions (cas-55a4)", () => {
     expect(activityTime(now - 20 * 60_000, now)).toEqual({ short: "20m", spoken: "20 minutes ago" });
     expect(activityTime(now - 3 * 3_600_000, now)).toEqual({ short: "3h", spoken: "3 hours ago" });
     expect(activityTime(now - 2 * 86_400_000, now)).toEqual({ short: "2d", spoken: "2 days ago" });
-    // A machine clock ahead never reads as the future.
     expect(activityTime(now + 30_000, now).short).toBe("now");
     const markup = conversationRowMarkup(row("calm-puma-34", 300, { when: "20m", whenSpoken: "20 minutes ago", freshness: "Last activity 20m ago" }));
     expect(markup).toContain('<span class="conversation-when" data-testid="conversation-when" title="Last activity 20m ago" aria-hidden="true">20m</span>');
     expect(markup).toContain('<span class="sr-only">, 20 minutes ago</span>');
-    // No activity, no time: never a catalog-check "now".
     expect(conversationRowMarkup(row("idle-otter-1"))).not.toContain("conversation-when");
   });
 
   it("marks the newest-started session Most recent when none has activity (cas-6acf)", () => {
     const rows = groupConversationRows([row("old-owl-1", undefined, { startedAt: 100 }), row("new-newt-2", undefined, { startedAt: 300 }), row("mid-mole-3", undefined, { startedAt: 200 })]);
     expect(rows.map((item) => [item.session, item.group?.active])).toEqual([["new-newt-2", true], ["mid-mole-3", false], ["old-owl-1", false]]);
-    // Any activity outranks start times.
     const active = groupConversationRows([row("old-owl-1", 50, { startedAt: 100 }), row("new-newt-2", undefined, { startedAt: 300 })]);
     expect(active[0]).toMatchObject({ session: "old-owl-1", group: { active: true } });
-    // Neither activity nor start: nothing is claimed.
     expect(groupConversationRows([row("a-b-1"), row("c-d-2")]).some((item) => item.group?.active)).toBe(false);
   });
 
@@ -478,7 +434,6 @@ describe("cas-0546: the header's Interrupt and Raw output say why they can't run
     expect(button.dataset.disabledReason).toBe(reason);
     expect(button.title).toBe(reason);
     expect(document.getElementById(button.getAttribute("aria-describedby")!)?.textContent).toBe(reason);
-    // A hidden description node: named by aria-describedby, never read twice as page text.
     expect(note.hidden).toBe(true);
     expect(button.getAttribute("aria-label")).toContain("cas-src");
     expect(button.textContent).toBeTruthy();

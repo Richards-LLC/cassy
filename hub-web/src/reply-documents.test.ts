@@ -36,11 +36,9 @@ it("frames an HTML file from the machine's page route and renews the ticket when
     const card = inlineAttachment(document.createElement("span"), file, fetchView);
     document.body.append(card);
     const frame = await vi.waitFor(() => { const found = card.querySelector("iframe"); expect(found).not.toBeNull(); return found!; });
-    // The file's own response policy governs it: Commander neither reads nor rewrites its markup.
     expect([frame.getAttribute("sandbox"), frame.getAttribute("allow"), frame.getAttribute("referrerpolicy"), frame.hasAttribute("srcdoc")]).toEqual([PAGE_SANDBOX, "", "no-referrer", false]);
     expect(frame.src).toBe("https://machine.test/v1/pages/T1/file-report?theme=dark");
     expect(fetch).not.toHaveBeenCalled();
-    // A returning frame loads its address again, which a ticket that ran out no longer opens.
     card.remove(); document.body.append(card);
     expect(card.querySelector("iframe")).toBe(frame);
     card.remove();

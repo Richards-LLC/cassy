@@ -1556,9 +1556,9 @@ impl WorkEventIndex {
             });
         let boundary = |life: &WorkLifecycle| millis(life.ended_at.as_deref().or(life.started_at.as_deref()).unwrap_or(""));
         let turn = indexes.iter().filter_map(|index| index.native_turn.as_ref()).max_by_key(|turn| boundary(turn));
-        // A tool lifecycle is one step of the native turn enclosing it: its end
-        // is not the turn's end (cas-c3377). Only a newer boundary outside an
-        // open turn, such as compaction after the turn ended, replaces it.
+        // A tool lifecycle is one step of the native turn enclosing it: its end is not the turn's
+        // end. Only a newer boundary outside an open turn, such as compaction after the turn
+        // ended, replaces it.
         let (event_id, kind, mut lifecycle) = match (turn, latest) {
             (Some(turn), Some(event)) if turn.stage == "end"
                 && event.lifecycle.as_ref().is_some_and(|life| boundary(life) > boundary(turn)) =>

@@ -70,7 +70,7 @@ fn execute_status(measurement: &Measurement) -> anyhow::Result<()> {
                 .collect::<Vec<_>>()
                 .join("\n");
             if !clean.trim().is_empty() {
-                println!("\n  Hook message: {}", clean.trim());
+                println!("\n  Detail: {}", clean.trim());
             }
         }
     }

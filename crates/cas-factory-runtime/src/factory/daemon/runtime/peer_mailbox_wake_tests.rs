@@ -58,9 +58,9 @@ pub async fn peer_fixture() -> (tempfile::TempDir, FactoryDaemon) {
         &name,
         cas_mux::PtyConfig {
             command: "/bin/sh".into(),
-            // cas-ac6c: consume input like a harness. A sleeping child leaves
-            // the cooked PTY buffer full when two peer replies are batched,
-            // so payload/submit receipts cannot settle within the test bound.
+            // Consume input like a harness. A sleeping child leaves the cooked PTY buffer full
+            // when two peer replies are batched, so payload/submit receipts cannot settle within
+            // the test bound.
             args: vec![
                 "-c".into(),
                 "stty raw -echo; printf ready; exec cat > \"$1\"".into(),
@@ -264,8 +264,6 @@ pub async fn untyped_peer_mail_wakes_idle_supervisor_prowl_rows_cas_7dd1d() {
     }
 }
 
-/// cas-73f7: also with this sender pair's hourly wake cap already spent, as on
-/// prowl at 9:24 AM ET Nov 5; the cap holds status chatter, never these.
 async fn action_wakes(kind: &str, wakes: bool) {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (_root, mut daemon) = peer_fixture().await;

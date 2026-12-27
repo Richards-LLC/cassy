@@ -82,13 +82,11 @@ impl FactoryApp {
         let dialog_area = Rect::new(dialog_x, dialog_y, dialog_width, dialog_height);
         self.prune_full_pane_hyperlinks(dialog_area);
 
-        // Clear area behind dialog
         frame.render_widget(Clear, dialog_area);
 
         let target_name = self.inject_target.as_deref().unwrap_or("unknown");
         let target_color = get_agent_color(target_name);
 
-        // Calculate available width for input
         let input_width = dialog_width.saturating_sub(6) as usize;
         let display_buffer = if self.inject_buffer.len() > input_width {
             &self.inject_buffer[self.inject_buffer.len() - input_width..]
@@ -151,7 +149,6 @@ impl FactoryApp {
             return;
         }
 
-        // Copy theme values to avoid borrow conflicts with diff_view_state
         let styles_bg_secondary = self.theme().styles.bg_secondary;
         let styles_bg_elevated = self.theme().styles.bg_elevated;
         let text_muted = self.theme().styles.text_muted;
@@ -173,7 +170,6 @@ impl FactoryApp {
         let dialog_area = Rect::new(dialog_x, dialog_y, dialog_width, dialog_height);
         self.prune_full_pane_hyperlinks(dialog_area);
 
-        // Clear area behind dialog
         frame.render_widget(Clear, dialog_area);
 
         let (_source_path, file_path, source_name, agent_name) = match &self.changes_dialog_file {
@@ -201,7 +197,6 @@ impl FactoryApp {
             _ => "unified",
         };
 
-        // Build title with stats
         let mut title_spans = vec![
             Span::styled(" ", Style::default()),
             Span::styled(
@@ -282,7 +277,6 @@ impl FactoryApp {
             (diff_area_full, None)
         };
 
-        // Render DiffWidget if metadata is available, else legacy fallback
         if let Some(ref diff) = self.diff_metadata {
             let diff = diff.clone();
             let mut widget = DiffWidget::new(&diff, self.diff_display_style)
@@ -300,7 +294,6 @@ impl FactoryApp {
             frame.render_widget(msg, diff_area);
         }
 
-        // Render search input if in search mode
         if let Some(search_rect) = search_area {
             let cursor = "\u{2588}";
             let search_line = Line::from(vec![
@@ -312,7 +305,6 @@ impl FactoryApp {
             frame.render_widget(search_widget, search_rect);
         }
 
-        // Render footer
         let sep_width = footer_area.width as usize;
         let total_lines =
             self.diff_metadata
@@ -379,8 +371,6 @@ impl FactoryApp {
         use ratatui::text::{Line, Span};
         use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph, Wrap};
 
-        // GH #1165: the task is read once per open on a helper thread; the
-        // renderer only takes a finished result and never touches the store.
         self.task_dialog_load.poll();
 
         let area = frame.area();
@@ -399,7 +389,6 @@ impl FactoryApp {
         let dialog_area = Rect::new(dialog_x, dialog_y, dialog_width, dialog_height);
         self.prune_full_pane_hyperlinks(dialog_area);
 
-        // Clear area behind dialog
         frame.render_widget(Clear, dialog_area);
 
         let task_id = match &self.task_dialog_id {
@@ -439,7 +428,6 @@ impl FactoryApp {
             }
         };
 
-        // Determine task color based on type
         let task_color = match task.task_type {
             cas_types::TaskType::Epic => palette.accent,
             cas_types::TaskType::Feature => palette.status_success,
@@ -447,7 +435,6 @@ impl FactoryApp {
             _ => palette.status_info,
         };
 
-        // Build content lines
         let mut lines: Vec<Line> = Vec::new();
 
         // Header with ID and Type
@@ -546,7 +533,6 @@ impl FactoryApp {
             lines.extend(render_markdown(&task.notes, self.theme()));
         }
 
-        // Labels
         if !task.labels.is_empty() {
             lines.push(Line::from(vec![
                 Span::styled("Labels: ", styles.text_muted),
@@ -575,7 +561,6 @@ impl FactoryApp {
 
         let total_content_lines = lines.len();
 
-        // Render block border separately so we can split inner area
         let block = Block::default()
             .title(format!(" Task: {} ", task.title))
             .title_style(Style::default().fg(task_color).add_modifier(Modifier::BOLD))
@@ -599,14 +584,12 @@ impl FactoryApp {
         let content_area = chunks[0];
         let footer_area = chunks[1];
 
-        // Render scrollable content with Paragraph::scroll
         let scroll = self.task_dialog_scroll;
         let content = Paragraph::new(lines)
             .scroll((scroll, 0))
             .wrap(Wrap { trim: false });
         frame.render_widget(content, content_area);
 
-        // Render fixed footer (always visible)
         let sep_width = footer_area.width as usize;
         let content_height = content_area.height as usize;
         let max_scroll = total_content_lines.saturating_sub(content_height) as u16;
@@ -789,7 +772,6 @@ impl FactoryApp {
             )));
         }
 
-        // Fired event data
         if let Some(ref event_data) = reminder.fired_event {
             lines.push(Line::from(""));
             lines.push(Line::from(vec![Span::styled(
@@ -853,7 +835,6 @@ impl FactoryApp {
             .wrap(Wrap { trim: false });
         frame.render_widget(content, content_area);
 
-        // Footer
         let sep_width = footer_area.width as usize;
         let footer = Paragraph::new(vec![
             Line::styled("─".repeat(sep_width), styles.text_muted),
@@ -896,10 +877,8 @@ impl FactoryApp {
         let dialog_area = Rect::new(dialog_x, dialog_y, dialog_width, dialog_height);
         self.prune_full_pane_hyperlinks(dialog_area);
 
-        // Clear area behind dialog
         frame.render_widget(Clear, dialog_area);
 
-        // Build category selector line
         let categories: Vec<Span> = crate::factory::input::FeedbackCategory::all()
             .iter()
             .enumerate()
@@ -921,7 +900,6 @@ impl FactoryApp {
             })
             .collect();
 
-        // Show feedback text with cursor
         let display_text = if self.feedback_buffer.is_empty() {
             Span::styled("Type your feedback here...", styles.text_muted)
         } else {
@@ -931,7 +909,6 @@ impl FactoryApp {
         use ratatui::layout::{Constraint, Layout};
         use ratatui::widgets::Padding;
 
-        // Render block separately for Layout split
         let block = Block::default()
             .title(" Send Feedback ")
             .title_style(
@@ -948,13 +925,11 @@ impl FactoryApp {
         let inner = block.inner(dialog_area);
         frame.render_widget(block, dialog_area);
 
-        // Split inner area: content + footer
         let chunks = Layout::vertical([Constraint::Min(1), Constraint::Length(2)]).split(inner);
 
         let content_area = chunks[0];
         let footer_area = chunks[1];
 
-        // Render content (without footer lines)
         let content_lines = vec![
             Line::from(""),
             Line::from(vec![Span::styled("Category: ", styles.text_muted)]),
@@ -968,7 +943,6 @@ impl FactoryApp {
             content_area,
         );
 
-        // Render fixed footer
         let sep_width = footer_area.width as usize;
         let footer = Paragraph::new(vec![
             Line::styled("─".repeat(sep_width), styles.text_muted),
@@ -994,7 +968,6 @@ impl FactoryApp {
             return;
         }
 
-        // Copy theme values to avoid borrow conflicts
         let palette_text_primary = self.theme().palette.text_primary;
         let palette_accent = self.theme().palette.accent;
         let bg_secondary = self.theme().styles.bg_secondary;
@@ -1013,7 +986,6 @@ impl FactoryApp {
         let dialog_area = Rect::new(dialog_x, dialog_y, dialog_width, dialog_height);
         self.prune_full_pane_hyperlinks(dialog_area);
 
-        // Clear area behind dialog
         frame.render_widget(Clear, dialog_area);
 
         let block = Block::default()
@@ -1041,7 +1013,6 @@ impl FactoryApp {
                 let _ = pane.resize(content_height, content_width);
             }
 
-            // Render terminal content
             if let Some(pane) = self.mux.get(&name) {
                 let lines: Vec<Line> = (0..content_height)
                     .map(|row| pane.row_as_line(row).unwrap_or_default())
@@ -1053,7 +1024,6 @@ impl FactoryApp {
             }
         }
 
-        // Render footer hints
         let footer_area = Rect::new(
             inner.x,
             inner.y + inner.height.saturating_sub(1),
@@ -1198,7 +1168,6 @@ impl FactoryApp {
         let inner = block.inner(help_area);
         frame.render_widget(block, help_area);
 
-        // Split inner area: content + footer
         let chunks = Layout::vertical([Constraint::Min(1), Constraint::Length(2)]).split(inner);
 
         let content_area = chunks[0];

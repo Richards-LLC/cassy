@@ -59,14 +59,12 @@ describe("fleet actions send the brief's operations with their preconditions (ca
   it("focuses an epic with Undo back to the previous one, and adds 1-4 workers optionally on a ready task", () => {
     expect(focusEpicAction({ id: "cas-f29b", title: "Current build" }, { id: "cas-c4d3", title: "Previous build" }).request).toEqual({ op: { kind: "focus_epic", epic_id: "cas-f29b" }, expected: { epic_id: "cas-c4d3" } });
     expect(focusEpicAction({ id: "cas-f29b", title: "Current build" }, { id: "cas-c4d3", title: "Previous build" }).inverse!().request.op).toEqual({ kind: "focus_epic", epic_id: "cas-c4d3" });
-    // With no focus before, Undo clears it (focus_epic clear=true, cas-566b).
     expect(focusEpicAction({ id: "cas-f29b", title: "Current build" }, null).inverse!().request).toEqual({ op: { kind: "focus_epic", clear: true }, expected: { epic_id: "cas-f29b" } });
     expect(spawnAction(9, "cas-2001").request.op).toEqual({ kind: "spawn_workers", count: 4, task_id: "cas-2001" });
     expect(spawnAction(1).inverse).toBeUndefined();
   });
 
   it("shows the exact merge message before it is sent, generated from the task", () => {
-    // The hub's own template (ops::fleet::request_merge_text), so the preview is what is sent.
     const preview = mergeRequestMessage(parked);
     for (const value of [parked.id, parked.title, parked.branch, parked.tip]) expect(preview).toContain(value);
     expect(requestMergeAction(parked).request).toEqual({ op: { kind: "request_merge", task_id: "cas-1999" }, expected: { status: "awaiting_merge", tip: "9ffb3897" } });
@@ -89,7 +87,6 @@ describe("menu, confirm and undo state (cas-a474)", () => {
     state.choose("agent:swift-lark-3", stopAction(lark));
     expect(state.confirmed()?.id).toBe("stop:swift-lark-3");
     expect(state.confirmed()).toBeUndefined();
-    // A reversible choice runs at once.
     expect(state.choose("agent:swift-lark-3", holdAction(lark))?.id).toBe("pause:swift-lark-3");
   });
 
@@ -114,13 +111,11 @@ describe("menu, confirm and undo state (cas-a474)", () => {
     const undone = state.takeUndo(2_500)!;
     expect(undone.request.op).toMatchObject({ hold: false });
     expect(state.takeUndo(2_600)).toBeUndefined();
-    // cas-97d58 F12: the Undo itself succeeds with no Undo of its own.
     state.succeeded("agent:swift-lark-3", undone, 2_700);
     expect(state.announcement).toBe(undone.done);
     expect(state.currentUndo(2_700)).toBeUndefined();
     state.succeeded("agent:swift-lark-3", stopAction(lark), 3_000);
     expect(state.currentUndo(3_000)).toBeUndefined();
-    // cas-97d58 F12: a destructive result stays visible for the Undo window instead.
     expect(state.currentResult(3_000)?.label).toBe(stopAction(lark).done);
     expect(state.currentResult(3_000 + UNDO_WINDOW_MS)).toBeUndefined();
     state.succeeded("header", spawnAction(2), 3_000);
@@ -194,7 +189,6 @@ describe("the rail's controls draw that state (cas-a474)", () => {
     const stop = items[2]!;
     expect(stop.getAttribute("aria-disabled")).toBe("true");
     expect(view.querySelector(`#${stop.getAttribute("aria-describedby")!}`)?.textContent).toBeTruthy();
-    // A separator sets the destructive items apart.
     expect(view.querySelector("hr")).not.toBeNull();
   });
 
@@ -222,8 +216,6 @@ describe("the rail's controls draw that state (cas-a474)", () => {
     const asked = taskControls(document, { ...context(CONTROL), asked: new Map([["cas-1999", 1]]) }, parked)!;
     expect(asked.querySelector(".fleet-ops-asked")?.textContent).toContain("2m");
     expect(asked.querySelector(".fleet-ops-ask")?.textContent).toBeTruthy();
-    // A close gate can keep an integrated delivery parked. Neither screen
-    // size may offer another merge, even if its preview was already open.
     for (const phone of [false, true]) {
       for (const evidence of [{ delivery_state: "merged" as const }, { merge_check_pending: true }]) {
         const controls = taskControls(document, { ...context(CONTROL, state), phone }, { ...parked, ...evidence });

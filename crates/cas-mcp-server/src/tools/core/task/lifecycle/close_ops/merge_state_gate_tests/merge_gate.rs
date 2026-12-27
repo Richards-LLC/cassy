@@ -994,9 +994,7 @@ fn worker_task_close_skipped_for_no_assignee() {
 fn worker_task_close_handles_missing_factory_branch() {
     // Worker convention is `factory/<assignee>`, but for a fresh
     // repo where no such branch ref exists, the guard must
-    // Proceed (treat-as-merged) instead of false-rejecting. This
-    // mirrors check_additive_only_branch_violations' graceful
-    // degradation when git can't reason about history.
+    // Proceed (treat-as-merged) instead of false-rejecting.
     let dir = tempfile::tempdir().unwrap();
     let p = dir.path();
     git(p, &["init", "-q", "-b", "main"]);

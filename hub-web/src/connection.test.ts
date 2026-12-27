@@ -34,7 +34,6 @@ describe("a refused hub request says what the hub said (cas-d382, fleet-operatio
     const refused = await connection.status("patient-pelican-9").catch((error: unknown) => error);
     expect(refused).toBeInstanceOf(HubRequestError);
     expect(refused).toMatchObject({ status: 409, code: "stale", detail: "swift-lark-3 already restarted" });
-    // The message keeps its old wording for anything that logs it.
   });
 
   it("reads `reason` as the detail, and leaves both unset for a body that is not JSON", async () => {

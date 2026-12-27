@@ -14,8 +14,6 @@ test("HUB-J12 opaque authenticated requests recover without re-pairing (cas-b85a
   let blocked = false;
   let blockedRequests = 0;
   await page.route("https://atlas.test/v1/**", route => {
-    // Chrome exposes a blocked preflight/LNA request as an opaque fetch
-    // rejection. The credential-free health check can still succeed.
     if (blocked && new URL(route.request().url()).pathname !== "/v1/health") {
       blockedRequests++;
       return route.abort("failed");
@@ -35,10 +33,6 @@ test("HUB-J12 opaque authenticated requests recover without re-pairing (cas-b85a
     await hub.down("atlas", { sockets: "close" });
     await hub.up("atlas");
     await clock.advance(1_000);
-    // cas-ee74: an opaque HTTP failure does not condemn a machine whose
-    // independent transport/health still responds. Recovery may already be
-    // Live at this tick; the contract is retained pairing, not a mandatory
-    // dwell in Reconnecting. Prove the blocked route was actually exercised.
     expect(blockedRequests).toBeGreaterThan(0);
     await expect(header).toHaveAttribute("data-phase", /^(?:live|backoff|resolving|dialing|auth|attaching)$/);
     expect(hub.exchanges).toHaveLength(pairingExchanges);
@@ -60,7 +54,7 @@ test("HUB-J12 opaque authenticated requests recover without re-pairing (cas-b85a
     expect((await accepted).text).toBe("After the browser block clears");
     hub.answerLatest(PELICAN, "The connection recovered.");
     await expect.poll(async () => {
-      await clock.advance(32); // drive the coalesced presentation with the protocol clock
+      await clock.advance(32);
       return page.getByRole("log").getByText("The connection recovered.", { exact: true }).isVisible();
     }).toBe(true);
     expect(hub.sends).toHaveLength(1);

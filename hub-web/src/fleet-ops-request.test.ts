@@ -24,7 +24,6 @@ describe("fleet async selection/request ownership (cas-5bef0)", () => {
     [401, "expired"],
   ])("explains the actual connection request's auth refusal (%s %s)", async (status, reason) => {
     const connection = new HubConnectionSupervisor({ expiresAt: "2099-01-01T00:00:00Z" } as StoredMachine, {} as HubCallbacks);
-    // Stub the authenticated transport, preserving request's real error class.
     Object.assign(connection, { authorizedFetch: vi.fn().mockResolvedValue({ response: new Response(null, { status }), refusal: { reason, retryable: false } }) });
     const state = new FleetOpsState(); state.select("atlas:PELICAN");
     await runFleetOperation(state, row, holdAction(agent), (request) => connection.request("POST", "/v1/sessions/PELICAN/operations", request), vi.fn());
@@ -95,7 +94,6 @@ describe("fleet async selection/request ownership (cas-5bef0)", () => {
     const run = runFleetOperation(state, row, action, () => response.promise, vi.fn());
     const epoch = state.selectionEpoch;
     document.body.innerHTML = '<div id="status-view"></div>';
-    // renderStatus synchronizes from state identity: a new element has no lifetime authority.
     expect(state.select("atlas:PELICAN")).toBe(false);
     expect(state.selectionEpoch).toBe(epoch); expect(state.pending.get(row)).toBe(action);
     response.reject(stale()); expect(await run).toBe("failed");

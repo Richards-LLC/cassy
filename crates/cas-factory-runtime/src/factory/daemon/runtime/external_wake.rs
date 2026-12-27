@@ -600,8 +600,6 @@ pub mod tests {
         let live_target = create("dead", "live", EXTERNAL_BRANCH_CONTAINED_EVENT);
         let process_backed = create("zombie", "zombie", EXTERNAL_BRANCH_CONTAINED_EVENT);
         let director_event = create("pruned", "pruned", "task_completed");
-        // cas-c634: a retired worker's reminder to itself that also expires
-        // on its own TTL is left to that TTL, but counted as orphaned.
         let director_with_ttl = reminders
             .create_with_scope(
                 "pruned", Some("pruned"), "wake", cas_store::ReminderTriggerType::Event, None,
@@ -626,8 +624,6 @@ pub mod tests {
         }
 
         let process_alive = |agent: &cas_types::Agent| agent.id == "zombie";
-        // cas-c634: the never-expiring internal-event reminder of a retired
-        // worker (director_event) is expired with the external ones.
         let mut ttl_orphan_count = 0;
         assert_eq!(
             expire_dead_session_reminders(&cas_dir, now, &process_alive, &mut ttl_orphan_count),

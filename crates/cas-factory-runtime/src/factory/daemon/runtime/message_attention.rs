@@ -90,12 +90,6 @@ impl AttentionInputs {
                 decisions.insert(row.id, MessageAttention::Satisfied);
                 continue;
             }
-            // cas-37b8: a store-stamped peer copy or a daemon-stamped
-            // non-waking lifecycle relay asks nothing of its reader, so it is
-            // never unanswered mail. The same server-stamped facts (never the
-            // text) that card it for the pane decide here; it stays unread
-            // and unacked in the inbox.
-            // The stall scan's rows omit the stamped kind; classify the full row.
             let stamped = queue.queued_prompt(row.id).ok().flatten();
             if stamped.as_ref().is_some_and(|row| {
                 crate::factory::daemon::runtime::delivery::compact_routine_supervisor_body(row)
@@ -125,9 +119,6 @@ impl AttentionInputs {
                 decisions.insert(row.id, MessageAttention::Satisfied);
                 continue;
             }
-            // cas-0cdaa: explicit work after the handoff retires the alarm
-            // even when a Codex transcript cannot be bound. Keep this separate
-            // from per-message read/ack evidence; transport alone is insufficient.
             if queue
                 .recipient_action_satisfies_alarm(row.id)
                 .unwrap_or(false)
@@ -185,10 +176,9 @@ impl AttentionInputs {
                     }
                     let cli =
                         cas_factory_ops::worker_cli::worker_cli_from_agent(&recipient);
-                    // cas-c1598: an eagerly registered Codex supervisor has a
-                    // synthetic id until its rollout binds. Find that rollout
-                    // the way the Commander mirror does, so a natively answered
-                    // message is not reported as never read.
+                    // An eagerly registered Codex supervisor has a synthetic id until its rollout
+                    // binds. Find that rollout the way the Commander mirror does, so a natively
+                    // answered message is not reported as never read.
                     let session_id = recipient.cc_session_id.as_deref().unwrap_or(&recipient.id);
                     if recipient.role == cas_types::AgentRole::Supervisor
                         && cli == cas_mux::SupervisorCli::Codex
@@ -246,8 +236,6 @@ impl AttentionInputs {
                         .is_some_and(|task| {
                             let ended_after_row =
                                 task.closed_at.unwrap_or(task.updated_at) > row.created_at;
-                            // GH #1196: a cancelled task asks nothing more of
-                            // anyone; a closed one must also carry the merge.
                             (task.status == cas_types::TaskStatus::Cancelled && ended_after_row)
                                 || (task.status == cas_types::TaskStatus::Closed
                                     && task.closed_at.is_some_and(|at| at > row.created_at)

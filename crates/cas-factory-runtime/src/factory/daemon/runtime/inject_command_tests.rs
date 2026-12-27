@@ -510,9 +510,6 @@ pub async fn flv2_inject_path_claims_in_two_phases_with_no_lane_violation() {
 
     let (_root, cas_dir) = project_with_worker();
     let mut daemon = super::provisioning_tests::daemon(&cas_dir);
-    // cas-a8dc: a writer of its own, as a daemon process has. On the shared
-    // test-binary StoreWorker the claim queued behind other tests' writes and
-    // the payload missed the 8 s window.
     daemon.queue_jobs = super::prompt_queue_jobs::QueueJobs::start_with_private_writer(
         cas_dir.clone(),
         daemon.app.project_scope(),
@@ -522,9 +519,6 @@ pub async fn flv2_inject_path_claims_in_two_phases_with_no_lane_violation() {
     ready_claude_worker(&mut daemon).await;
     let id = enqueue_urgent(&cas_dir, "urgent redirect C4A-LANES");
 
-    // C6 (cas-9db0b, review M2): the lane is held as `run` holds it for the
-    // inject and queue pass: the loop's report-mode attachment with its
-    // `enforce_here` scope, enforced violations set to panic.
     let progress = super::loop_watchdog::LoopProgress::new();
     let lane = super::loop_watchdog::enforced_daemon_step(
         &progress,

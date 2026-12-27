@@ -11,13 +11,11 @@ interface Chart {
   labels: string[];
   series: Series[];
 }
-/** One hover or focus target: where the cursor sits and what the readout says. A rule is a full-height guide. */
 interface Stop { x: number; y: number; text: string; rule?: [number, number] }
 type Add = (parent: Element, tag: string, attrs: Record<string, string | number>, text?: string) => SVGElement;
 
 const MAX_SOURCE = 65_536, MAX_POINTS = 256, MAX_SERIES = 8;
 const NS = "http://www.w3.org/2000/svg";
-/** Series identity never rests on colour: a mark shape and line style repeat it, and bars, stacks and slices are numbered in drawing order. */
 const GLYPHS = ["●", "■", "▲", "◆", "○", "□", "△", "◇"];
 const DASHES = ["none", "5 3", "2 2", "8 3 2 3", "1 3", "10 4", "5 2 1 2", "3 5"];
 const ORDINALS = ["1st", "2nd", "3rd", "4th", "5th", "6th", "7th", "8th"];
@@ -34,10 +32,6 @@ function finite(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && Math.abs(value) <= 1e12;
 }
 
-/** A small JSON-only dialect: bounded before parsing and before drawing.
- * v1 (line and bar over shared labels) reads unchanged. v2 adds area, stacked, donut and sparkline over the same
- * shape, and scatter, whose series carry `points: [[x, y], …]` instead of `values` over `labels`.
- */
 function parseChart(source: string): Chart {
   if (source.length > MAX_SOURCE || new TextEncoder().encode(source).length > MAX_SOURCE) throw new Error("Chart source exceeds 64 KiB");
   const data: unknown = JSON.parse(source);
@@ -59,7 +53,6 @@ function parseChart(source: string): Chart {
       if (!values.every(point => Array.isArray(point) && point.length === 2 && point.every(finite))) throw new Error("Invalid chart points");
       return { name: item.name, values: [], points: values as Array<[number, number]> };
     }
-    // Parts of a whole cannot be negative, and a whole cannot be nothing.
     if (!values.every(finite) || whole && values.some(value => value < 0)) throw new Error("Invalid chart values");
     return { name: item.name, values, points: [] };
   });
@@ -76,7 +69,6 @@ function tick(value: number): string {
     ? value.toExponential(1) : new Intl.NumberFormat("en", { maximumSignificantDigits: 3 }).format(value);
 }
 
-/** A readable axis over a set of values, from zero when asked: round bounds, and about five even steps of 1, 2, 2.5 or 5 times a power of ten. */
 function axis(values: number[], zero: boolean): number[] {
   let low = Math.min(...values, ...(zero ? [0] : [])), high = Math.max(...values, ...(zero ? [0] : []));
   if (low === high) { low -= zero ? 0 : 1; high += 1; }
@@ -86,7 +78,6 @@ function axis(values: number[], zero: boolean): number[] {
   return Array.from({ length: Math.ceil(high / step) - first + 1 }, (_, index) => (first + index) * step);
 }
 
-/** One of four shapes, filled for the first four series and hollow for the rest. */
 function mark(add: Add, parent: Element, series: number, x: number, y: number): void {
   const r = 2.5, hollow: Record<string, string> = series < 4 ? {} : { class: "chart-hollow" };
   if (series % 4 === 0) add(parent, "circle", { cx: x, cy: y, r, ...hollow });
@@ -95,7 +86,6 @@ function mark(add: Add, parent: Element, series: number, x: number, y: number): 
   else add(parent, "polygon", { points: `${round(x)},${round(y - r - 1)} ${round(x + r + 1)},${round(y)} ${round(x)},${round(y + r + 1)} ${round(x - r - 1)},${round(y)}`, ...hollow });
 }
 
-/** Line, area, grouped bar, stacked bar and scatter share one frame: a zero-based value axis and a category or number axis. */
 function cartesian(data: Chart, add: Add, svg: Element, width: number, height: number): Stop[] {
   const { kind, labels, series } = data;
   const scatter = kind === "scatter", stacked = kind === "stacked";
@@ -118,11 +108,9 @@ function cartesian(data: Chart, add: Add, svg: Element, width: number, height: n
   add(svg, "text", { x: left, y: 14 }, data.yLabel);
   add(svg, "text", { x: (left + right) / 2, y: height - 8, "text-anchor": "middle" }, data.xLabel);
   if (scatter) {
-    // Every other step when the plot is too narrow for all of them.
     const every = Math.ceil(xTicks.length * 48 / (right - left));
     xTicks.forEach((value, index) => { if (index % every === 0) add(svg, "text", { x: px(value), y: bottom + 18, "text-anchor": "middle", class: "chart-figure" }, tick(value)); });
   } else {
-    // As many category names as fit, at an even stride; the data table keeps every one.
     const slot = Math.min(10, Math.max(...labels.map(name => name.length))) * 6.5 + 12;
     const every = Math.ceil(labels.length * slot / (right - left));
     labels.forEach((name, index) => { if (index % every === 0) add(add(svg, "text", { x: x(index), y: bottom + 18, "text-anchor": "middle" }, short(name, 10)), "title", {}, name); });
@@ -150,7 +138,6 @@ function cartesian(data: Chart, add: Add, svg: Element, width: number, height: n
   return labels.map((name, index) => ({ x: x(index), y: top, rule: [top, bottom], text: [name, ...series.map(item => `${item.name} ${item.values[index]}`)].join(" · ") }));
 }
 
-/** Parts of one whole, clockwise from the top, each a dashed stroke of one ring so a single full slice needs no special arc. */
 function donut(data: Chart, add: Add, svg: Element, width: number, height: number): Stop[] {
   const values = data.series[0]!.values;
   const total = values.reduce((sum, value) => sum + value, 0);
@@ -165,14 +152,12 @@ function donut(data: Chart, add: Add, svg: Element, width: number, height: numbe
     start += share;
     return { x: cx + r * Math.sin(middle), y: cy - r * Math.cos(middle), text: `${data.labels[index]} · ${value} · ${round(share * 100)}%` };
   });
-  // Each slice wide enough to hold it carries its number from the key, so no slice is told apart by colour alone.
   stops.forEach((stop, index) => { if (values[index]! / total >= 0.04) add(svg, "text", { x: stop.x, y: stop.y + 4, "text-anchor": "middle", class: "chart-figure chart-number" }, String(index + 1)); });
   add(svg, "text", { x: cx, y: cy + 2, "text-anchor": "middle", class: "chart-figure chart-total" }, tick(total));
   add(svg, "text", { x: cx, y: cy + 18, "text-anchor": "middle" }, short(data.yLabel, 14));
   return stops;
 }
 
-/** One row per series, each on its own scale: a sparkline shows shape, and the last value states the level. */
 function sparkline(data: Chart, add: Add, svg: Element, width: number, row: number): Stop[] {
   const { labels, series } = data;
   const name = Math.min(120, width * 0.3), left = name + 8, right = width - 76;
@@ -191,7 +176,6 @@ function sparkline(data: Chart, add: Add, svg: Element, width: number, row: numb
   return labels.map((text, index) => ({ x: x(index), y: 0, rule: [0, end], text: [text, ...series.map(item => `${item.name} ${item.values[index]}`)].join(" · ") }));
 }
 
-/** The exact values, always one disclosure away: a row per category, or per point for a scatter. */
 function dataTable(document: Document, data: Chart): HTMLElement {
   const scatter = data.kind === "scatter";
   const details = document.createElement("details");
@@ -224,10 +208,6 @@ function dataTable(document: Document, data: Chart): HTMLElement {
   return details;
 }
 
-/** All source strings enter text nodes; there is no SVG/HTML source injection.
- * The figure is self-contained (`data-stage-kind="chart"`) and redraws to the width it is given, so a stage mounts
- * the same call full-bleed.
- */
 export function chart(document: Document, source: string): HTMLElement {
   const data = parseChart(source);
   const { kind, series } = data;
@@ -260,7 +240,6 @@ export function chart(document: Document, source: string): HTMLElement {
     if (stop?.rule) add(svg, "line", { x1: stop.x, x2: stop.x, y1: stop.rule[0], y2: stop.rule[1], class: "chart-cursor" });
     else if (stop) add(svg, "circle", { cx: stop.x, cy: stop.y, r: 7, class: "chart-cursor" });
   };
-  /** Drawn in CSS pixels at the width on offer, so type stays its size and the plot takes the room. */
   const draw = (offered: number): void => {
     const next = Math.max(240, Math.round(offered));
     if (next === width) return;
@@ -275,10 +254,8 @@ export function chart(document: Document, source: string): HTMLElement {
     show(active);
   };
   draw(640);
-  // A hidden figure reports no width; it keeps its last drawing until it is shown again.
   if (typeof ResizeObserver !== "undefined") new ResizeObserver(entries => { const offered = entries[0]?.contentRect.width; if (offered) draw(offered); }).observe(figure);
 
-  /** The stop under the pointer: the slice it is on, else the nearest category (by x) or point. */
   const at = (event: MouseEvent): number => {
     const hit = event.target instanceof Element ? event.target.closest("[data-stop]") : null;
     if (hit) return Number(hit.getAttribute("data-stop"));
@@ -293,7 +270,6 @@ export function chart(document: Document, source: string): HTMLElement {
     return nearest;
   };
   for (const type of ["pointermove", "pointerdown"]) svg.addEventListener(type, event => show(at(event as PointerEvent)));
-  // A finger leaves as it lifts; its reading stays until the chart loses focus.
   svg.addEventListener("pointerleave", event => { if (event.pointerType === "mouse") show(-1); });
   svg.addEventListener("focus", () => { if (active < 0) show(0); });
   svg.addEventListener("blur", () => show(-1));
@@ -304,7 +280,6 @@ export function chart(document: Document, source: string): HTMLElement {
     show(Math.min(stops.length - 1, Math.max(0, next)));
   });
 
-  // A sparkline names each row itself; every other kind needs a key.
   if (kind !== "sparkline") {
     const legend = document.createElement("ul");
     legend.className = "chart-legend";
@@ -316,7 +291,6 @@ export function chart(document: Document, source: string): HTMLElement {
       const key = document.createElement("span");
       key.className = `chart-key chart-series-${index}`;
       key.textContent = drawn ? "■" : GLYPHS[index]!;
-      // Position identifies bars, stacks and slices; shape and line style identify lines.
       const cue = names.length === 1 ? "" : !drawn ? kind === "line" && names.length === 2 ? index === 0 ? "Solid: " : "Dashed: " : ""
         : kind === "bar" && names.length === 2 ? index === 0 ? "Left: " : "Right: " : `${ORDINALS[index]}: `;
       item.append(key, ` ${cue}${name}`);

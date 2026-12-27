@@ -1,12 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 
-// cas-8951 QA F01/F02: installed on an iPhone (display: standalone with the
-// black-translucent status bar), the page draws under the status bar and
-// env(safe-area-inset-top) is about 47px. Every top-anchored surface on a
-// phone must keep its controls below that inset. Chromium's CDP override
-// supplies the inset on the fixture site (real src/ builders and styles).
 const STATUS_BAR = 47;
-const NOTCH = 44; // landscape: the notch side inset
+const NOTCH = 44;
 
 async function installedInsets(page: Page, insets: { top: number; left?: number; right?: number }) {
   const cdp = await page.context().newCDPSession(page);

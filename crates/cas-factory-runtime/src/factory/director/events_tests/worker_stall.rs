@@ -1,8 +1,5 @@
 use super::*;
 
-// ---------------------------------------------------------------------------
-// cas-9829: activity-based WorkerStalled detection
-// ---------------------------------------------------------------------------
 
 /// Build an agent with an in-progress task, a configurable heartbeat age,
 /// and an optional `latest_activity` age (`None` = no activity ever
@@ -34,9 +31,9 @@ pub fn make_agent_working_stalled(
     }
 }
 
-/// Set `effort` on an already-built agent summary (cas-09d0). Kept as a
-/// small wrapper rather than adding a parameter to `make_agent_working_stalled`
-/// so the 9 existing call sites of that helper don't need touching.
+/// Set `effort` on an already-built agent summary. Kept as a small wrapper rather than adding a
+/// parameter to `make_agent_working_stalled` so the 9 existing call sites of that helper don't
+/// need touching.
 fn with_effort(mut agent: AgentSummary, effort: cas_mux::Effort) -> AgentSummary {
     agent.effort = Some(effort);
     agent
@@ -457,7 +454,6 @@ pub fn test_728b_transcript_confirms_stall_for_path_freshness_decision() {
     use cas_mux::SupervisorCli;
     let tmp = tempfile::tempdir().unwrap();
 
-    // cas-de95: unresolved path is missing evidence — do not confirm stall.
     assert!(
         !transcript_confirms_stall_for_path(None, SupervisorCli::Claude),
         "missing transcript path must NOT confirm stall (telemetry absence ≠ starvation)"
@@ -478,10 +474,6 @@ pub fn test_728b_transcript_confirms_stall_for_path_freshness_decision() {
         "a transcript written moments ago must suppress the stall verdict"
     );
 
-    // Resolved cold transcript — positive evidence of inactivity; confirm.
-    // cas-7e85: TRANSCRIPT_FRESH_WINDOW widened 60s -> 3min, so 200s (past
-    // the widened window, still within Codex's 5m — covered by the cas-ab80
-    // harness-window tests below) replaces the old 120s fixture.
     let stale = tmp.path().join("stale.jsonl");
     std::fs::write(&stale, b"{}").unwrap();
     let old_mtime = filetime::FileTime::from_system_time(
@@ -560,9 +552,6 @@ pub fn test_9829_worker_stalled_threshold_is_configurable() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// cas-09d0: transcript-mtime activity, effort-aware thresholds, holds
-// ---------------------------------------------------------------------------
 
 /// AC (a): a fresh transcript (< TRANSCRIPT_FRESH_WINDOW) must suppress the
 /// stall alert even though the checkpoint-class `latest_activity` signal is
@@ -816,8 +805,6 @@ pub fn test_09d0_transcript_confirms_stall_for_age_pure_cases() {
         ),
         "fresh age must NOT confirm the stall (i.e. suppress it)"
     );
-    // cas-7e85: TRANSCRIPT_FRESH_WINDOW widened 60s -> 3min, so the "stale"
-    // fixture moved from 120s to 200s to stay past the window.
     assert!(
         transcript_confirms_stall_for_age(
             Some(std::time::Duration::from_secs(200)),
@@ -826,13 +813,10 @@ pub fn test_09d0_transcript_confirms_stall_for_age_pure_cases() {
         ),
         "stale age must confirm (proceed with) the stall verdict"
     );
-    // cas-de95: unknown age is missing evidence, not a stall confirmation.
     assert!(
         !transcript_confirms_stall_for_age(None, transcript_fresh_window, false),
         "unknown age (no telemetry) must NOT confirm stall — absence ≠ starvation"
     );
-    // cas-7e85 AC1: an in-flight tool call suppresses unconditionally, even
-    // with an age that would otherwise confirm the stall.
     assert!(
         !transcript_confirms_stall_for_age(
             Some(std::time::Duration::from_secs(10 * 60)),
@@ -876,8 +860,6 @@ pub fn test_ab80_harness_specific_transcript_window_matches_is_wedged() {
         cas_observe::transcript_evidence::activity_fresh_window(SupervisorCli::Claude),
         cas_observe::transcript_evidence::TRANSCRIPT_FRESH_WINDOW
     );
-    // cas-7e85: Grok kept at its own (unwidened) constant — deliberately NOT
-    // the same value as Claude's TRANSCRIPT_FRESH_WINDOW anymore.
     assert_eq!(
         cas_observe::transcript_evidence::activity_fresh_window(SupervisorCli::Grok),
         cas_observe::transcript_evidence::GROK_TRANSCRIPT_FRESH_WINDOW
@@ -892,8 +874,6 @@ pub fn test_ab80_harness_specific_transcript_window_matches_is_wedged() {
         ),
         "Codex transcript active within 5m window must NOT confirm stall"
     );
-    // cas-7e85: TRANSCRIPT_FRESH_WINDOW widened 60s -> 3min, so this
-    // sub-case needs an age past 3min (not 120s) to still confirm for Claude.
     let past_claude_window = std::time::Duration::from_secs(200);
     assert!(
         transcript_confirms_stall_for_age(
@@ -1088,7 +1068,6 @@ pub fn test_09d0_effective_stall_threshold_secs_scaling_table() {
         effective_stall_threshold_secs(300, Some(cas_mux::Effort::XHigh)),
         900
     );
-    // cas-556a: max has no token ceiling, so it earns the widest window.
     assert_eq!(
         effective_stall_threshold_secs(300, Some(cas_mux::Effort::Max)),
         1200
@@ -1100,8 +1079,6 @@ pub fn test_09d0_effective_stall_threshold_secs_scaling_table() {
 /// should contact the worker until release.
 #[test]
 pub fn cas_6de2e_own_task_bound_reminder_is_a_declared_wait_not_a_stall() {
-    // GH #1728: an in-progress worker set a 60-minute remind bound to its task
-    // and ended its turn; worker_stalled still fired at 10 minutes.
     let base_utc = chrono::Utc::now();
     let mut detector =
         DirectorEventDetector::new(vec!["lively-crow".to_string()], "supervisor".to_string());

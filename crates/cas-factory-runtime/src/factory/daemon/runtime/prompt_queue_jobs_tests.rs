@@ -253,8 +253,6 @@ pub fn flv2_queue_stamps_on_writer() {
     let writer = TestWriter::start(false);
     let mut jobs = jobs_on(&writer);
 
-    // QueueSelect reads on the select lane, writes on the writer, and
-    // returns the batch (cas-b355).
     let select_threads = Arc::new(Mutex::new(Vec::new()));
     let recorded = Arc::clone(&select_threads);
     jobs.submit_select(request(&cas_dir), move |request, generation| {
@@ -1397,9 +1395,6 @@ pub async fn reexec_flush_refusal_names_writes_stuck_behind_the_store_writer_gh2
     writer.open();
     jobs.flush_for_reexec(&cas_dir, Duration::from_secs(5)).await.unwrap();
 
-    // cas-55e9: replaceable reads, running or queued, rerun after reexec and
-    // so never hold it. Prowl gabber refused every reexec behind a delivery
-    // read running 103 s with resubmits and refresh probes queued behind it.
     let (release, released) = std::sync::mpsc::channel::<()>();
     let released = Arc::new(Mutex::new(released));
     let gated = |released: &Arc<Mutex<std::sync::mpsc::Receiver<()>>>| {

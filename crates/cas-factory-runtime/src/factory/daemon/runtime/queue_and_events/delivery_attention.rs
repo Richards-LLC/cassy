@@ -133,20 +133,18 @@ pub(in super::super) fn idle_unacked_relay_due(
     }
 }
 
-/// cas-913c: how long a recipient may sit idle with a message it has not
-/// acknowledged before the supervisor is told.
+/// How long a recipient may sit idle with a message it has not acknowledged before the supervisor
+/// is told.
 pub(in super::super) const IDLE_UNACKED_RELAY_AFTER: std::time::Duration =
     std::time::Duration::from_secs(5 * 60);
 
-/// GH #894: a supervisor lifecycle relay (awaiting merge, blocked, close
-/// rejected, completion, worker death) that has not reached the supervisor
-/// after this long is escalated to the operator. The check rides the 60s
-/// prompt sweep, so the operator hears within 10 minutes of the relay.
+/// A supervisor lifecycle relay (awaiting merge, blocked, close rejected, completion, worker
+/// death) that has not reached the supervisor after this long is escalated to the operator. The
+/// check rides the 60s prompt sweep, so the operator hears within 10 minutes of the relay.
 pub(in super::super) const RELAY_OPERATOR_ESCALATION_AFTER_SECS: i64 = 9 * 60;
 
-/// Operator-facing summary and message for one relay the supervisor never
-/// received (GH #894). Plain language: the operator reads this in Commander
-/// or a desktop notification, not in a log.
+/// Operator-facing summary and message for one relay the supervisor never received. Plain
+/// language: the operator reads this in Commander or a desktop notification, not in a log.
 pub(in super::super) fn undelivered_relay_operator_alert(
     queued: &cas_store::QueuedPrompt,
     envelope: Option<&crate::prompt_revalidation::LifecycleEnvelope>,
@@ -167,7 +165,6 @@ pub(in super::super) fn undelivered_relay_operator_alert(
                 .clone()
                 .filter(|summary| !summary.trim().is_empty());
             match (&queued.origin, summary) {
-                // cas-2961: a worker's own message, not a factory event.
                 (Some(cas_store::QueueOrigin::RegisteredAgent { .. }), summary) => format!(
                     "{} sent \"{}\"",
                     queued.source,
@@ -261,7 +258,6 @@ pub(in super::super) fn undelivered_supervisor_relay_candidates(
     let task_store = crate::store::open_task_store_local(cas_dir).ok();
     candidates
         .into_iter()
-        // cas-2961: a worker's bare acknowledgement asks for nothing.
         .filter(|queued| !crate::supervisor_message_wakes::pure_ack(&queued.prompt))
         .filter(|queued| relay_task_still_current(task_store.as_deref(), queued))
         .collect()
@@ -288,9 +284,8 @@ fn relay_task_still_current(
     }
 }
 
-/// The escalation write's re-check of each candidate the read found
-/// (cas-4491f review L5): still undelivered, and its task still current.
-/// An unreadable row is kept: it must not hide a lost relay.
+/// The escalation write's re-check of each candidate the read found : still undelivered, and its
+/// task still current. An unreadable row is kept: it must not hide a lost relay.
 pub(in super::super) fn still_undelivered_relays(
     cas_dir: &std::path::Path,
     queue: &dyn cas_store::PromptQueueStore,
@@ -331,9 +326,6 @@ pub(in super::super) fn record_undelivered_relay_alerts(
         {
             continue;
         }
-        // cas-2961: the alarm's wake. A worker message CAS filed as a digest
-        // goes back to ordinary delivery, which wakes the idle supervisor once
-        // with the whole message; the alert's dedupe keeps the alarm single.
         if let Err(error) = queue.release_stranded_supervisor_digest(queued.id) {
             tracing::warn!(prompt_id = queued.id, %error, "cas-2961: failed to release a stranded digest");
         }
@@ -422,15 +414,11 @@ impl FactoryDaemon {
         self.enqueue_delivery_stalled_bounces(queue);
         self.relay_idle_unacked_messages(queue);
         self.escalate_undelivered_supervisor_relays();
-        // cas-7456 (GH #1302 B): an expired verification dispatch wakes the
-        // supervisor instead of lapsing silently; store work, off the loop.
         let dispatch_dir = self.app.cas_dir().to_path_buf();
         self.relay_jobs.submit_write(&mut self.queue_jobs, "expired-verification-dispatches", None, move || {
             super::super::lifecycle::escalate_expired_verification_dispatches(&dispatch_dir, chrono::Utc::now());
             super::super::relay_jobs::RelayOutput::ProbeWritten
         });
-        // cas-0e5bcabf: reviews that outlived the daemon image waiting on them,
-        // and cas-5f88: launches whose requesting MCP exited; off the writer.
         let (launch_dir, launch_session) = (self.app.cas_dir().to_path_buf(), self.session_name.clone());
         self.relay_jobs.submit_verifier_launch_retry(&mut self.queue_jobs, move || {
             let _budget = cas_store::wait_budget::bound_waits_for(
@@ -443,8 +431,6 @@ impl FactoryDaemon {
             super::super::relay_jobs::RelayOutput::ProbeWritten
         });
         self.submit_progress_watchdog();
-        // cas-786a6 (H3): the two pure-store sweeps run on the store
-        // worker, off the loop.
         let cas_dir = self.app.cas_dir().to_path_buf();
         let session = self.session_name.clone();
         let targets: Vec<String> = valid_targets.to_vec();
@@ -466,13 +452,6 @@ impl FactoryDaemon {
                 }
             }
 
-            // cas-d047 (GH #69): the sweep above only covers rows tagged with
-            // THIS session whose target left the roster. The item that was
-            // actually delivered months late was neither — an untagged
-            // (NULL-session) row addressed to a worker name that a later
-            // session happened to reuse. Age is the property that makes such a
-            // row undeliverable, so bound it directly and name every row that
-            // gets quarantined.
             match queue.expire_stale_pending(cas_store::PROMPT_QUEUE_STALE_TTL_SECS) {
                 Ok(stale) => {
                     for row in &stale {
@@ -536,10 +515,6 @@ impl FactoryDaemon {
     }
 
     fn teams_pointer_recipients(&self) -> Vec<String> {
-        // GH #1231: supervisor events now carry their body in the sole PTY
-        // wake (or wait for a hook). Oversized bodies already travel whole.
-        // The timed Teams-pointer fallback belongs only to worker pointers;
-        // treating an inline handoff as a pointer would append a second body.
         self.app.worker_names().iter()
             .filter(|name| !self.dead_workers.contains(*name))
             .filter(|name| self.app.harness_for(name) == cas_mux::SupervisorCli::Claude)
@@ -695,14 +670,11 @@ impl FactoryDaemon {
         }
     }
 
-    /// cas-e829: tell Commander once when a relay-watchdog notice it showed is
-    /// over, so its attention item retires instead of waiting for a dismissal.
-    /// Broadcast the open operator notices the escalation read found
-    /// resolved (cas-4491f: read off the loop with the escalation scan).
-    ///
-    /// Only the notices the read asked about (`asked`) can be resolved by it:
-    /// one opened while the read was in flight is not in its answer, and is
-    /// not resolved (cas-4491f review M1).
+    /// Tell Commander once when a relay-watchdog notice it showed is over, so its attention item
+    /// retires instead of waiting for a dismissal. Broadcast the open operator notices the
+    /// escalation read found resolved (read off the loop with the escalation scan).
+    /// Only the notices the read asked about (`asked`) can be resolved by it: one opened while the
+    /// read was in flight is not in its answer, and is not resolved.
     pub(in super::super) fn announce_resolved_operator_notices(
         &mut self,
         asked: &[i64],
@@ -731,11 +703,10 @@ impl FactoryDaemon {
         }
     }
 
-    /// cas-913c: tell the supervisor, once per message, when a worker has sat
-    /// idle for [`IDLE_UNACKED_RELAY_AFTER`] with a direct message it never
-    /// read or acknowledged. Notification 3539008 sat 22 minutes on an idle
-    /// worker; the sender bounce waits 30 minutes for a normal message and
-    /// cannot tell an idle recipient from a busy one.
+    /// Tell the supervisor, once per message, when a worker has sat idle for
+    /// [`IDLE_UNACKED_RELAY_AFTER`] with a direct message it never read or acknowledged.
+    /// Notification 3539008 sat 22 minutes on an idle worker; the sender bounce waits 30 minutes
+    /// for a normal message and cannot tell an idle recipient from a busy one.
     pub(super) fn relay_idle_unacked_messages(&mut self, _queue: &dyn cas_store::PromptQueueStore) {
         use super::super::relay_jobs::{Relay, RelayOutput};
         self.drain_relay_jobs();
@@ -822,7 +793,7 @@ impl FactoryDaemon {
         self.drain_relay_jobs();
     }
 
-    /// Decide on an escalation read (cas-4491f).
+    /// Decide on an escalation read.
     pub(in super::super) fn decide_undelivered_supervisor_relays(
         &mut self,
         basis: u64,
@@ -845,9 +816,6 @@ impl FactoryDaemon {
             .submit_write(&mut self.queue_jobs, "escalation", Some(basis), move || {
                 let alerts = match crate::store::open_prompt_queue_store(&cas_dir) {
                     Ok(queue) => {
-                        // Review L5: a relay delivered (or whose task moved
-                        // on) since the read is not escalated; each candidate
-                        // is re-checked under the write.
                         let candidates = still_undelivered_relays(&cas_dir, queue.as_ref(), candidates);
                         record_undelivered_relay_alerts(
                             queue.as_ref(),

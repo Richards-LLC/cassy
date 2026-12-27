@@ -23,10 +23,9 @@ pub(super) fn commander_epoch() -> u64 {
     })
 }
 
-/// Encode a DaemonMessage as a WebSocket Binary frame (raw JSON, no length prefix).
-/// Messages that only move terminal bytes, focus or geometry. They run in the
-/// daemon loop's store-free input region (GH #1165); every other client
-/// message is an operator command allowed to touch the store.
+/// Encode a DaemonMessage as a WebSocket Binary frame (raw JSON, no length prefix). Messages that
+/// only move terminal bytes, focus or geometry. They run in the daemon loop's store-free input
+/// region; every other client message is an operator command allowed to touch the store.
 pub(super) fn is_terminal_io(msg: &ClientMessage) -> bool {
     matches!(
         msg,
@@ -147,7 +146,6 @@ impl FactoryDaemon {
 
             let (mut sink, stream) = futures_util::StreamExt::split(ws_stream);
 
-            // Build and send Welcome message
             let state = self.build_session_state();
             let pane_bootstrap = self.commander_pane_bootstrap(&state);
             let scrollback = self.build_scrollback(&state);
@@ -192,7 +190,6 @@ impl FactoryDaemon {
 
         for client_id in client_ids {
             if let Some(client) = self.ws_clients.get_mut(&client_id) {
-                // Try to receive messages without blocking (poll once)
                 loop {
                     match futures_util::StreamExt::next(&mut client.stream).now_or_never() {
                         Some(Some(Ok(msg))) => match msg {
@@ -259,9 +256,6 @@ impl FactoryDaemon {
             }
         }
 
-        // cas-bcf50: sends that lost the store on an earlier pass go first,
-        // so a client's sends stay in order. A gone client's waiting sends go
-        // with it, like its other unanswered frames.
         let clients = &self.ws_clients;
         self.deferred_commander_sends.retain(|(client, _)| clients.contains_key(client));
         if !self.deferred_commander_sends.is_empty() {
@@ -308,7 +302,7 @@ impl FactoryDaemon {
         }
     }
 
-    /// Answer a work-events request from the blocking job lane (cas-8f88).
+    /// Answer a work-events request from the blocking job lane.
     fn submit_work_events(
         &mut self,
         client_id: usize,
@@ -350,8 +344,8 @@ impl FactoryDaemon {
         }
     }
 
-    /// Probe the stream for clients that follow it, and hand finished
-    /// work-event answers and change notices to their clients (cas-ff22).
+    /// Probe the stream for clients that follow it, and hand finished work-event answers and
+    /// change notices to their clients.
     pub(super) fn deliver_work_events(&mut self) {
         let now = std::time::Instant::now();
         let clients = &self.ws_clients;
@@ -373,7 +367,6 @@ impl FactoryDaemon {
     pub(super) fn ws_broadcast(&mut self, msg: &DaemonMessage) {
         if let Some(frame) = ws_encode(msg) {
             for client in self.ws_clients.values_mut() {
-                // feed() buffers without flushing — flush happens in flush_ws_client_output()
                 let _ = client.sink.feed(frame.clone()).now_or_never();
             }
         }
@@ -382,8 +375,6 @@ impl FactoryDaemon {
     /// Handle a single ClientMessage from a WebSocket client.
     /// Reuses handle_gui_message logic but routes responses to the WS client.
     pub async fn handle_ws_message(&mut self, client_id: usize, msg: ClientMessage) {
-        // GH #1165: operator commands (replies, history, spawn, inject) may
-        // touch the store under the pass wait budget; terminal IO may not.
         let _operator_command =
             (!is_terminal_io(&msg)).then(cas_store::wait_budget::permit_store_access);
         let relay_trusted = self
@@ -577,8 +568,6 @@ impl FactoryDaemon {
             }
             ClientMessage::Input { pane_id, data } => {
                 let actual = self.resolve_pane_name(&pane_id);
-                // Unified KeyStream submit API (cas-7f6f). Paste/drop are not
-                // delivered on this message path.
                 let _ = self
                     .app
                     .mux
@@ -619,10 +608,6 @@ impl FactoryDaemon {
                 if let Some(client) = self.ws_clients.get_mut(&client_id) {
                     client.pane_sizes.insert(actual.clone(), (cols, rows));
                 }
-                // The size a viewer asks for is a request, not a command: while
-                // the operator's dashboard is attached it owns the geometry.
-                // Tell the viewer the authoritative size so it renders that
-                // instead of retrying the resize (cas-37f8).
                 if let Some(decision) = self.apply_effective_pane_size(&actual)
                     && (decision.cols != cols || decision.rows != rows)
                 {
@@ -652,8 +637,8 @@ impl FactoryDaemon {
                             request_id: None,
                             isolate: false,
                             spec,
-                            // cas-6913: task_id pre-assignment is MCP-only for
-                            // now — the WS client protocol has no task_id field.
+                            // Task_id pre-assignment is MCP-only for now — the WS client protocol
+                            // has no task_id field.
                             task_id: None,
                         });
                     }
@@ -687,10 +672,9 @@ impl FactoryDaemon {
             } => {
                 let actual = self.resolve_pane_name(&pane_id);
                 if urgent {
-                    // Urgent: interrupt-and-redirect by name via the PTY,
-                    // bypassing the inbox even in teams mode (cas-c931).
-                    // cas-ab80: frame Codex payloads with the same sender
-                    // contract as normal delivery (director is the inject source).
+                    // Urgent: interrupt-and-redirect by name via the PTY, bypassing the inbox even
+                    // in teams mode. Frame Codex payloads with the same sender contract as normal
+                    // delivery (director is the inject source).
                     let harness = self.app.harness_for(&actual);
                     let payload = super::delivery::prepare_pty_machine_delivery(
                         self.app.cas_dir(),
@@ -701,15 +685,9 @@ impl FactoryDaemon {
                         None,
                     );
                     let settle = self.urgent_settle_duration(&actual);
-                    // cas-786a6: a command; the payload follows the settle on
-                    // a later pass and its outcome is logged there.
                     self.begin_operator_urgent_inject(&actual, &payload, settle)
                         .await;
                 } else {
-                    // Recipient-aware routing (cas-b68a): inject reaches a Codex pane
-                    // via PTY even when the supervisor runs Claude teams.
-                    // color=Some(DIRECTOR_AGENT_COLOR): D-4 (cas-405f) — match the
-                    // director's config.json color so the inbox bubble isn't misattributed.
                     let _ = self
                         .deliver_to_worker(
                             &actual,

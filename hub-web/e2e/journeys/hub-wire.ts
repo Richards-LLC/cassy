@@ -2,25 +2,18 @@ import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
 import generated from "../../test/fixtures/hub-wire.schema.json" with { type: "json" };
 
-// The generated schemas bound each field. What the producer guarantees about a
-// whole event, and the two stream markers (plain json! literals, so no Rust
-// type), are written here from cas-cli/src/hub/events.rs and server.rs `events`.
 const count = { type: "integer", minimum: 0 };
 const schemas = {
   ...generated,
   MachineEvent: {
     ...generated.MachineEvent,
     allOf: [
-      // The bus numbers events from 1 (`MachineEventBus::from_history`).
       { properties: { sequence: { minimum: 1 } } },
-      // `observe_daemon` gives a pane event its pane; `daemon_disconnected` its cause.
       { if: { required: ["kind"], properties: { kind: { enum: ["pane_added", "pane_exited", "pane_removed"] } } }, then: { properties: { pane_id: { type: "string" } } } },
       { if: { required: ["kind"], properties: { kind: { const: "daemon_disconnected" } } }, then: { required: ["diagnostic"] } },
-      // Only a daemon_error awaits enrichment (`emit`).
       { if: { required: ["enrichment_pending"] }, then: { properties: { kind: { const: "daemon_error" } } } },
     ],
   },
-  // `events` opens every stream with one of each marker, nothing more.
   StreamMetadata: {
     $id: "urn:cassy:hub:StreamMetadata",
     type: "object",

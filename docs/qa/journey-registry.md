@@ -468,10 +468,10 @@ row runs `cas qa journeys --check --base <lane base>` on lanes that touch the
 registry, a bug family or a `surfaces` path, and fails when no validator is
 available ([documentation upkeep](docs-upkeep.md#lane-lint)): the full
 validator plus G1 (registry problems the diff caused; deletions that orphan a
-glob or spec) and G2 (added or renamed surface files without an owner, owner
-group or ignore match; `strict` also checks modified files). The header
-`enforce` policy applies as before: `observe` reports without failing and
-`off` skips. On registry or bug-family changes the row also runs
+glob or spec), which fails the row, and G2 (added or renamed surface files
+without an owner, owner group or ignore match; `strict` also lists modified
+files), which is printed and never fails it. The header `enforce` policy
+applies to G1 as before: `observe` reports without failing and `off` skips. On registry or bug-family changes the row also runs
 `python3 scripts/doc-fragments.py check`.
 See [documentation upkeep](docs-upkeep.md) for how release prep
 compiles the family files into this registry.

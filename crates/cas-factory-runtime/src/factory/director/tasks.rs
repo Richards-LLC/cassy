@@ -27,10 +27,6 @@ impl ScopedTaskView {
     pub fn new(data: &DirectorData, focused_epic_id: Option<&str>) -> Self {
         let (epic_groups, standalone) = data.tasks_by_epic();
 
-        // cas-6185c: apply the same session-visibility gate the FACTORY-panel
-        // overview uses (epic_is_renderable_source_blind) — without it this
-        // hint leaked a cross-project epic's id/title whenever the session
-        // shared a Cassy project's task DB with another session/project.
         let unfocused_live_epics = if focused_epic_id.is_none() {
             data.live_epic_groups()
                 .iter()
@@ -184,7 +180,6 @@ pub fn render_with_focus(
         styles.border_default
     };
 
-    // If collapsed, just render the header
     if collapsed {
         super::panel::render_collapsed_header(
             frame,
@@ -201,25 +196,21 @@ pub fn render_with_focus(
         return;
     }
 
-    // Filter standalone by agent if needed
     let filtered_standalone: Vec<_> = scoped
         .standalone
         .iter()
         .filter(|t| task_matches_agent_filter(t, data, agent_filter))
         .collect();
 
-    // Build list items with epic grouping
     let mut items: Vec<ListItem> = Vec::new();
 
     for group in &scoped.epic_groups {
-        // Filter subtasks by agent if needed
         let filtered_subtasks: Vec<_> = group
             .subtasks
             .iter()
             .filter(|t| task_matches_agent_filter(t, data, agent_filter))
             .collect();
 
-        // Skip epic if no visible subtasks after filtering
         if agent_filter.is_some() && filtered_subtasks.is_empty() {
             continue;
         }
@@ -270,7 +261,6 @@ pub fn render_with_focus(
 
     // Standalone tasks
     if !filtered_standalone.is_empty() {
-        // Add separator if we had epics
         if !scoped.epic_groups.is_empty() && !items.is_empty() {
             items.push(ListItem::new(Line::from(vec![Span::styled(
                 "─ Standalone ",
@@ -329,7 +319,6 @@ fn render_task_item(
     // Task assignees store agent names directly (not IDs)
     let agent_name = task.assignee.clone();
 
-    // Color by assignee agent's name
     let task_color = agent_name
         .as_ref()
         .map(|name| get_agent_color(name))
@@ -362,7 +351,6 @@ fn render_task_item(
 
     let indent = if indented { "  " } else { "" };
     let indent_len = if indented { 2 } else { 0 };
-    // Calculate overhead: indent + icon(2) + space + P#(2) + space + task_id + space + worker_badge + border(2)
     let worker_badge_len = worker_badge.as_ref().map(|b| b.len()).unwrap_or(0) as u16;
     let overhead = indent_len + 2 + 1 + 2 + 1 + task.id.len() as u16 + 1 + worker_badge_len + 2;
     let title_truncated = truncate(&task.title, width.saturating_sub(overhead) as usize);
@@ -378,7 +366,6 @@ fn render_task_item(
         Span::styled(title_truncated, Style::default().fg(task_color)),
     ];
 
-    // Add assignee badge
     if let Some(badge) = worker_badge {
         spans.push(Span::styled(badge, Style::default().fg(palette.text_muted)));
     }
@@ -388,12 +375,11 @@ fn render_task_item(
 
 /// Build the ListItems shown when the panel has nothing to render.
 ///
-/// cas-6945: previously this always rendered a flat "No tasks" line, which
-/// looked identical whether the session genuinely had no work OR the panel
-/// was simply unfocused with live epics sitting undisplayed (the reported
-/// "active task went invisible" regression). When unfocused and at least one
-/// epic still has live subtasks, surface them plus the `focus_epic` pin hint
-/// instead of a silent empty panel.
+/// Previously this always rendered a flat "No tasks" line, which looked identical whether the
+/// session genuinely had no work OR the panel was simply unfocused with live epics sitting
+/// undisplayed (the reported "active task went invisible" regression). When unfocused and at least
+/// one epic still has live subtasks, surface them plus the `focus_epic` pin hint instead of a
+/// silent empty panel.
 fn empty_state_items(
     agent_filter: Option<&str>,
     focused_epic_id: Option<&str>,
@@ -675,10 +661,6 @@ pub mod tests {
                 "Live subtask",
                 TaskType::Task,
                 Some("cas-live"),
-                // cas-6185c: must be session-visible (unassigned, here) for
-                // the hint to include it post-privacy-gate — an assignee
-                // outside `agent_id_to_name` would now be correctly
-                // filtered as a foreign epic.
                 None,
             )],
             in_progress_tasks: Vec::new(),

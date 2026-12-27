@@ -97,7 +97,6 @@ pub fn event_type_color(event_type: &cas_types::EventType, palette: &Palette) ->
         EventType::WorkerCompleted => palette.status_success,
         EventType::SupervisorNotified => palette.status_warning,
         EventType::SupervisorInjected => palette.accent,
-        // Worker activity events
         EventType::WorkerSubagentSpawned => palette.status_info,
         EventType::WorkerSubagentCompleted => palette.status_success,
         EventType::WorkerFileEdited | EventType::WorkerActivity => palette.text_primary,
@@ -105,10 +104,8 @@ pub fn event_type_color(event_type: &cas_types::EventType, palette: &Palette) ->
         EventType::WorkerVerificationBlocked => palette.status_warning,
         EventType::WorkerPushBlocked => palette.status_error,
         EventType::EpicSubtasksComplete => palette.status_success,
-        // Verification lifecycle events
         EventType::VerificationStarted => palette.status_info,
         EventType::VerificationAdded => palette.status_success,
-        // Audit / integrity events
         EventType::AuditTrailGap => palette.status_error,
         EventType::GateRefused | EventType::GateOverridden | EventType::GateFalsePositive | EventType::GateShadowed => palette.status_warning,
     }

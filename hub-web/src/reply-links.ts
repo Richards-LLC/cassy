@@ -3,7 +3,6 @@ import { statusLabel, type ProgressTask } from "./progress-model";
 
 type ReplyLink = { kind: "reply"; text: string } | { kind: "task"; id: string } | { kind: "time"; instant: string };
 
-/** Cassy links carry data, never a browser navigation destination. */
 export function parseReplyLink(url: string): ReplyLink | undefined {
   const match = /^(reply|task|time):(.*)$/i.exec(url);
   if (!match) return undefined;
@@ -14,7 +13,6 @@ export function parseReplyLink(url: string): ReplyLink | undefined {
     case "reply": return { kind: "reply", text: value };
     case "task": return /^cas-[a-z0-9]+$/.test(value) ? { kind: "task", id: value } : undefined;
     case "time": {
-      // A zone is mandatory: a zone-less wall clock is not an instant.
       const parts = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,3})?)?(Z|[+-](\d{2}):(\d{2}))$/.exec(value);
       if (!parts || !Number.isFinite(Date.parse(value))) return undefined;
       const [, year, month, day, hour, minute, second] = parts;
@@ -27,7 +25,6 @@ export function parseReplyLink(url: string): ReplyLink | undefined {
   return undefined;
 }
 
-/** Undefined means a normal URL; malformed Cassy links still consume their label. */
 export function replyLinkElement(document: Document, label: string, url: string): HTMLElement | undefined {
   if (!/^(reply|task|time):/i.test(url)) return undefined;
   const link = parseReplyLink(url);
@@ -57,7 +54,6 @@ function settledSend(event: ConversationEvent): event is Extract<ConversationEve
     && (event.value.state === "acknowledged" || event.value.state === "delivered" || event.value.state === "replied");
 }
 
-/** Reconstructed from durable thread events, so chosen options and free-form answers survive reload too. */
 export function replyLinksAnswer(events: readonly ConversationEvent[], notificationId: number): string | undefined {
   const index = events.findIndex(event => event.kind === "reply" && event.value.notification_id === notificationId);
   if (index < 0) return undefined;
@@ -70,7 +66,6 @@ export function replyLinksAnswer(events: readonly ConversationEvent[], notificat
     if (!after && at > index && (session === undefined || event.session === session)) after = event;
   }
   if (!after) return undefined;
-  // A later send aimed at a different prompt retires these chips without marking one chosen here.
   return after.value.replyTo == null ? after.value.text : "";
 }
 
@@ -81,7 +76,8 @@ export function hydrateReplyLinks(nodes: readonly HTMLElement[], options: {
   tasks?: readonly ProgressTask[];
   openTask?: (id: string) => void;
 }): void {
-  const buttons = nodes.flatMap(node => [...node.querySelectorAll<HTMLButtonElement>("button[data-reply-text]")]);
+  const own = <T extends HTMLElement>(selector: string): T[] => nodes.flatMap(node => [...node.querySelectorAll<T>(selector)]).filter(node => !node.closest(".reply-markdown-document"));
+  const buttons = own<HTMLButtonElement>("button[data-reply-text]");
   const update = () => {
     const answer = options.answer();
     const answered = answer !== undefined;
@@ -100,21 +96,22 @@ export function hydrateReplyLinks(nodes: readonly HTMLElement[], options: {
     for (const option of buttons) option.disabled = true;
     try { await options.respond(button.dataset.replyText!); } finally { update(); }
   };
-  for (const node of nodes.flatMap(node => [...node.querySelectorAll<HTMLElement>("[data-reply-task]")])) {
+  for (const node of own("[data-reply-task]")) {
     const task = options.tasks?.find(task => task.id === node.dataset.replyTask);
-    if (!task) continue;
+    const drawn = node.querySelector<HTMLButtonElement>(":scope > .reply-task");
+    if (!task) { drawn?.replaceWith(node.dataset.label!); continue; }
+    const label = `· ${task.delivery_state === "merged" ? "Merged" : statusLabel(task.status)}`;
+    if (drawn) { drawn.querySelector(".reply-task-status")!.textContent = label; continue; }
     const button = node.ownerDocument.createElement("button");
     button.type = "button";
     button.className = "reply-task";
     const status = node.ownerDocument.createElement("span");
     status.className = "reply-task-status";
-    status.textContent = `· ${task.delivery_state === "merged" ? "Merged" : statusLabel(task.status)}`;
+    status.textContent = label;
     button.append(`${node.dataset.label} `, status);
     button.disabled = !options.openTask;
     button.onclick = () => options.openTask?.(task.id);
-    node.replaceChildren(button);
-    // cas-239c: an opening bracket before the tag and closing punctuation after
-    // it break with the tag, never onto a line of their own.
+    [...node.childNodes].find(child => child.textContent === node.dataset.label)?.replaceWith(button);
     node.classList.add("reply-task-ref");
     const before = node.previousSibling, after = node.nextSibling;
     const open = before instanceof Text ? /[([{]+$/.exec(before.data)?.[0] : undefined;

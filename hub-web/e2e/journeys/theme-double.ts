@@ -1,18 +1,12 @@
+import { createHash } from "node:crypto";
 import { journeyNow } from "./clock";
 import type { AppliedTheme, Author, Intent, LibraryEntry, LibrarySave, SolvedTheme, ThemeState } from "../../src/theme";
 
-/**
- * One machine's theme store as the journeys see it (cas-cli/src/theme/store.rs,
- * routes in cas-cli/src/hub/theme_routes.rs). Every browser context that pairs
- * the machine shares one instance, so a choice made in one is read by the other;
- * `watch` is the hub's ThemeChanged announcement. Mood gating is not doubled.
- */
 const COLOURWAYS = ["slate", "petrol", "graphite", "midnight", "moss"];
 const HISTORY_LIMIT = 10;
 const OPERATOR: Author = { name: "operator", role: "operator" };
 
-/** A solved agent theme whose light canvas (#eef2ea) is easy to read back from the page. */
-const roles = (canvas: string, surface: string, ink: string, action: string, link: string) =>
+export const roles = (canvas: string, surface: string, ink: string, action: string, link: string) =>
   ({ canvas, mark: surface, surface, sunken: canvas, line: ink, edge: ink, ink, ink2: ink, off: canvas, action, "on-action": canvas, link, select: surface, you: action, "on-you": canvas });
 export const FOREST: SolvedTheme = {
   solver: 1, name: "Forest night", light: roles("#eef2ea", "#f8faf5", "#1b2a22", "#2f6b4a", "#1f5f7a"), dark: roles("#101a15", "#17251d", "#e4efe6", "#6fcf97", "#7cc4e6"),
@@ -27,8 +21,9 @@ type SavedEntry = LibraryEntry & { id: string };
 
 const refused = (message: string): Answer => ({ status: 422, json: { code: "out_of_bounds", message } });
 const savedEntry = (entry: LibraryEntry): SavedEntry => ({ ...entry, id: `cloud:${entry.name}` });
+const pictureKey = (entry: SavedEntry): string => createHash("sha256").update(`${entry.id}\0${entry.name}`).digest("hex").slice(0, 16);
+type Pictures = Record<"light" | "dark", Buffer>;
 const PREVIEW_ID = "ef055a60c84f7244";
-/** The dark half of a background pair: one opaque navy pixel. */
 const DARK_PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGPgkDAAAAB8AFF9da37AAAAAElFTkSuQmCC";
 const PREVIEW_PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGNgAAIAAAUAAen63NgAAAAASUVORK5CYII=";
 
@@ -41,15 +36,15 @@ export class ThemeDouble {
   private deleteHistoryWarning?: string;
   private libraryEntries: SavedEntry[];
   private libraryCandidate?: SolvedTheme;
+  private readonly pictures = new Map<string, Pictures>();
+  readonly picturesAsked: string[] = [];
 
-  /** `noBrowserFirst`: the first library preview has no screenshot, as on a machine without a headless browser. */
   constructor(readonly machine: string, library?: { entries: LibraryEntry[]; candidate: SolvedTheme; noBrowserFirst?: { why: string; fix: string } }) {
     this.libraryUnavailable = library?.noBrowserFirst;
     this.libraryEntries = library?.entries.map(savedEntry) ?? [];
     this.libraryCandidate = library?.candidate;
   }
 
-  /** Calls `listener` with `{revision, set_at}` after every change, as the hub's event stream does. */
   watch(listener: (announcement: ThemeAnnouncement) => void): void {
     this.listeners.add(listener);
   }
@@ -64,13 +59,23 @@ export class ThemeDouble {
     return background.light.id === id ? Buffer.from(PREVIEW_PNG, "base64") : background.dark.id === id ? Buffer.from(DARK_PNG, "base64") : undefined;
   }
 
-  /** The scene stored with the theme `id` (the hub's ThemeStore::scene). */
+  photographed(name: string, pictures: Pictures): void {
+    this.pictures.set(`cloud:${name}`, pictures);
+  }
+
+  picture(query: URLSearchParams): Buffer | undefined {
+    const entry = this.libraryEntries.find(theme => theme.name === query.get("name"));
+    const scheme = query.get("scheme");
+    if (!entry || pictureKey(entry) !== query.get("key") || (scheme !== "light" && scheme !== "dark")) return undefined;
+    this.picturesAsked.push(`${entry.name}:${scheme}`);
+    return this.pictures.get(entry.id)?.[scheme];
+  }
+
   scene(id: string): string | undefined {
     const choice = this.state.history.find(item => item.id === id)?.choice;
     return choice && "custom" in choice ? choice.custom.scene : undefined;
   }
 
-  /** An agent's `theme set`: a solved custom theme, applied under `author`. */
   agentSets(theme: SolvedTheme, author: Author, intent: Intent = "requested"): void {
     this.set({ custom: theme }, `custom:${theme.name}`, author, intent);
   }
@@ -94,7 +99,7 @@ export class ThemeDouble {
   }
 
   private libraryAnswer(method: string, body: Record<string, unknown>): Answer {
-    if (method === "GET") return { status: 200, json: { themes: this.libraryEntries.map(({ name, description, palette }) => ({ name, description, palette })) } };
+    if (method === "GET") return { status: 200, json: { themes: this.libraryEntries.map(entry => ({ name: entry.name, description: entry.description, palette: entry.palette, thumbnail: pictureKey(entry) })) } };
     const entry = this.libraryEntries.find(theme => theme.name === body.name);
     if (method !== "POST" || !entry) return { status: 404, json: { code: "library_not_found" } };
     if (body.action === "delete") {

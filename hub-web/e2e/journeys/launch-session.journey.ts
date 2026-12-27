@@ -5,20 +5,16 @@ import { SCOPES, type LaunchWorld, type Machine } from "./hub-double";
 import { PELICAN } from "./world";
 import type { Locator, Page } from "@playwright/test";
 
-// A row is named "<project> on <machine>, …"; the row's own controls are not.
 const casSrcRow = (page: Page) => page.getByRole("navigation", { name: "Choose a supervisor" }).getByRole("button", { name: /^cas-src on / });
 const newSession = (page: Page) => page.getByRole("button", { name: "New session", exact: true });
-// The sheet's own state hooks: the machine line, the rail's three steps and the supervisor step's accounts.
 const machineLine = (sheet: Locator) => sheet.getByTestId("launch-machine");
 const railStep = (sheet: Locator, step: 1 | 2 | 3) => sheet.getByTestId("launch-rail").locator(`li[data-step="${step}"]`);
 const accounts = (sheet: Locator) => sheet.locator("[data-launch-accounts]");
 const footer = (sheet: Locator, name: "Cancel" | "Back" | "Next" | "Start") => sheet.getByRole("button", { name, exact: true });
 const closeSheet = (sheet: Locator) => sheet.getByRole("button", { name: "Close new session", exact: true });
-// A refusal and an unavailable machine have no border: only a fill unlike the sheet's makes them a card.
 const fill = (node: Locator) => node.evaluate(el => getComputedStyle(el).backgroundColor);
 const expectCard = async (sheet: Locator, card: Locator) => expect(await fill(card), "card fill differs from the sheet").not.toBe(await fill(sheet));
 
-/** Atlas with one live supervisor on cas-src; ledger-api and old-notes are idle projects. */
 const ATLAS: Machine = {
   id: "atlas",
   label: "Atlas · Linux",
@@ -40,7 +36,6 @@ function atlasLaunch(): LaunchWorld {
       "root-code:clients": { path: "clients", entries: [{ name: "acme-portal", path: "clients/acme-portal", launchable: true, project_id: null, target: { kind: "browse", root_id: "root-code", path: "clients/acme-portal" } }] },
     },
     refuse: { "p-old": { status: 422, error: "not_logged_in", detail: "claude: not logged in for profile main (run `claude /login`)" } },
-    // cas-9666: every Claude account on the machine, one logged out, one a long address.
     profiles: {
       claude: { installed: true, profiles: [
         { name: "main", logged_in: true, is_default: true },
@@ -99,7 +94,6 @@ for (const [width, colorScheme, phone] of [[1280, "light", false], [390, "dark",
       const projects = sheet.locator('[data-launch-list="known"]');
       await journey.stage("Next without a project stays on step 1 and says so beside the list", async () => {
         await newSession(page).click();
-        // Nothing to start yet, so Start is off; Next is the press that can be wrong.
         await expect(footer(sheet, "Start")).toBeDisabled();
         await expect(projects.getByRole("radio").first()).toBeVisible();
         await footer(sheet, "Next").click();
@@ -119,7 +113,6 @@ for (const [width, colorScheme, phone] of [[1280, "light", false], [390, "dark",
   });
 }
 
-// Independent goals have their own budget; each still enters through Commander.
 test("HUB-J13 grant launch and keep the permission across a reload", journeyPart, async ({ page, journey }) => {
   const hub = await journey.hub({ machines: [structuredClone(ATLAS)], paired: ["atlas"], launch: { atlas: atlasLaunch() } });
   const sheet = page.getByRole("dialog", { name: "New session" });
@@ -127,8 +120,6 @@ test("HUB-J13 grant launch and keep the permission across a reload", journeyPart
   await journey.stage("A paired controller enables launch from Commander", async () => {
     await journey.open();
     await expect(casSrcRow(page)).toBeVisible();
-    // cas-865c: New session is named by its goal before the permission too; it
-    // opens the sheet, whose machine line explains what is asked.
     const toggle = newSession(page);
     await expect(toggle).toBeVisible();
     await expect(toggle).toHaveAttribute("data-launch-grant", "true");
@@ -138,8 +129,6 @@ test("HUB-J13 grant launch and keep the permission across a reload", journeyPart
     await expect(sheet.getByRole("button", { name: "Allow starting sessions on Atlas · Linux" })).toBeVisible();
     await expect(sheet.getByRole("button", { name: "Allow starting sessions on Atlas · Linux" })).toBeFocused();
     await sheet.getByRole("button", { name: "Allow starting sessions on Atlas · Linux" }).tap();
-    // cas-e123: this single deliberate Allow grants the named machine.
-    // A second consent would leave the project picker hidden.
     await expect(sheet.getByRole("button", { name: /^Allow starting sessions/ })).toHaveCount(0);
     await expect(machineLine(sheet)).toHaveAttribute("data-state", "ok");
     await expect(sheet.getByRole("radio", { name: /ledger-api/ })).toBeVisible();
@@ -165,7 +154,6 @@ test("HUB-J13 attach to an already running project", journeyPart, async ({ page,
 
   await journey.stage("A running project attaches instead of starting again", async () => {
     await page.getByRole("button", { name: "New session", exact: true }).tap();
-    // One session per project: a running one is not a choice in the list, it is opened.
     const open = sheet.getByRole("button", { name: "Open cas-src", exact: true });
     await expect(open).toBeVisible();
     await expect(sheet.locator('input[name="launch-project"][value="p-cas"]')).toHaveCount(0);
@@ -185,7 +173,6 @@ test("HUB-J13 recover from a refused launch by browsing a folder", journeyPart, 
   await journey.stage("A launch refused by the machine stays on the step that caused it, with a button", async () => {
     await page.getByRole("button", { name: "New session", exact: true }).tap();
     await sheet.getByRole("radio", { name: /old-notes/ }).check();
-    // The project's accounts are in before Start, so the launch names the default account.
     await expect(accounts(sheet)).toHaveAttribute("data-state", "list");
     await expect(railStep(sheet, 1)).toHaveAttribute("data-state", "current");
     await footer(sheet, "Start").tap();
@@ -215,9 +202,7 @@ test("HUB-J13 recover from a refused launch by browsing a folder", journeyPart, 
     await footer(sheet, "Start").tap();
     await expect(sheet).toBeHidden({ timeout: 15_000 });
     await expect(page.getByRole("button", { name: "Send to the acme-portal supervisor", exact: true })).toBeVisible();
-    // The account the machine just refused stays out for the next project too; the recommended one goes instead.
     expect(hub.launches.at(-1)?.body).toEqual({ target: { kind: "browse", root_id: "root-code", path: "clients/acme-portal" }, supervisor_cli: "claude", profile: "support@petrastella.io" });
-    // cas-64fb9: the landed launch told the machine how long the dialog took, click to accepted and click to close.
     await expect.poll(() => hub.launchTimings.length).toBe(1);
     const { machine, body } = hub.launchTimings[0]!;
     expect([machine, body.session, Object.keys(body).sort()]).toEqual(["atlas", "bright-heron-21", ["click_to_accepted_ms", "click_to_close_ms", "session"]]);
@@ -230,9 +215,6 @@ test("HUB-J13 a read-only pairing is offered Pair again on a phone", journeyPart
   const sheet = page.getByRole("dialog", { name: "New session" });
 
   await journey.stage("A read-only pairing cannot allow launch from here: the machine line offers Pair again, with no command", async () => {
-    // cas-cee5 (journey F31) kept the grant command on whole tokens at 390px.
-    // The sheet no longer shows a command at all: a pairing without control
-    // gets one button, which opens Pair a machine for this machine.
     await journey.open();
     await expect(newSession(page)).toHaveAttribute("data-launch-grant", "true");
     await newSession(page).tap();
@@ -240,7 +222,6 @@ test("HUB-J13 a read-only pairing is offered Pair again on a phone", journeyPart
     await expectCard(sheet, machineLine(sheet));
     await expect(sheet.getByRole("button", { name: /^Allow starting sessions/ })).toHaveCount(0);
     await expect(sheet.locator("code, pre")).toHaveCount(0);
-    // Nothing can be chosen or started until the machine allows it.
     await expect(footer(sheet, "Start")).toBeDisabled();
     await expect(footer(sheet, "Next")).toBeDisabled();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "no sideways scrolling").toBe(true);
@@ -269,18 +250,10 @@ test("HUB-J13 allow launch with a long machine name on a phone", journeyPart, as
     await expect(footer(sheet, "Cancel")).toBeVisible();
     expect(await allow.evaluate((button) => button.getBoundingClientRect().right <= innerWidth), "the long button fits the viewport").toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "no sideways scroll").toBe(true);
-    // cas-84a2: on a loaded queue runner the tap's touch dispatch never came
-    // back while the sheet was still settling after the reload. Tap only once
-    // every finite time-based animation on the page has finished (the sheet's
-    // own state, not a wall-clock wait; a scroll-driven one never finishes,
-    // cas-6c0d), and give the tap its own deadline so a stall names the tap
-    // instead of eating the whole test timeout.
     await page.evaluate(() => Promise.all(document.getAnimations()
       .filter((animation) => animation.timeline === document.timeline && animation.effect?.getComputedTiming().iterations !== Infinity)
       .map((animation) => animation.finished.catch(() => undefined))));
     await allow.tap({ timeout: 15_000 });
-    // The machine already runs ledger-api: consent must reveal its live
-    // supervisor, rather than an idle-project radio.
     await expect(sheet.getByRole("button", { name: "Open ledger-api", exact: true })).toBeVisible();
     await expect(sheet.locator('input[name="launch-project"][value="p-ledger"]')).toHaveCount(0);
     await expect(sheet.getByRole("searchbox", { name: "Filter projects" })).toBeFocused();
@@ -289,8 +262,6 @@ test("HUB-J13 allow launch with a long machine name on a phone", journeyPart, as
   });
 });
 
-// cas-e123: the consent is the only permission decision, across input and
-// display modes. Keep cancellation and read-only invitations explicit.
 const consentCells = [
   { id: "M01", width: 1280, dark: false },
   { id: "M02", width: 390, dark: false, long: true },
@@ -313,14 +284,12 @@ for (const cell of consentCells) {
     await journey.stage(`${cell.id} the machine permission is readable before consent`, async () => {
       await page.getByRole("button", { name: "New session", exact: true }).click();
       await expect(sheet).toBeVisible();
-      // The machine line names the machine and what it asks: the consent, or pairing again for a read-only pairing.
       await expect(machineLine(sheet)).toHaveAttribute("data-state", cell.readonly ? "invite" : "grant");
       await expect(machineLine(sheet)).toContainText(machine.label);
       expect(hub.scopesFor("atlas")).not.toContain("session-launch");
       const allow = sheet.getByRole("button", { name: `Allow starting sessions on ${machine.label}` });
       if (cell.readonly) {
         await expect(allow).toHaveCount(0);
-        // No command to run on the machine: one button opens Pair a machine.
         await expect(sheet.locator("code, pre")).toHaveCount(0);
         await expect(machineLine(sheet).locator('[data-launch-action="pair-again"]')).toBeFocused();
       } else {
@@ -355,7 +324,6 @@ for (const cell of consentCells) {
       await expect(sheet.getByRole("radio", { name: /ledger-api/ })).toBeVisible();
       await expect(sheet.getByRole("button", { name: /^Allow starting sessions/ })).toHaveCount(0);
       await expect(machineLine(sheet)).toHaveAttribute("data-state", "ok");
-      // Allowing starts nothing and chooses nothing: Start waits for a project.
       await expect(footer(sheet, "Start")).toBeDisabled();
       await expect(search).toHaveAccessibleName(/\S/);
       expect(hub.scopesFor("atlas")).toContain("session-launch");
@@ -365,8 +333,6 @@ for (const cell of consentCells) {
   });
 }
 
-// The usage check lives in Accounts; New session shows each account's reading
-// and never switches the account because of a check. Provider data is a fixture.
 test("HUB-J13 check native account usage before starting without switching", journeyPart, async ({ page, journey }) => {
   const launch = atlasLaunch();
   const hub = await journey.hub({ machines: [structuredClone(ATLAS)], paired: ["atlas"], scopes: { atlas: [...SCOPES, "session-launch", "factory-manage"] }, launch: { atlas: launch } });
@@ -398,12 +364,10 @@ test("HUB-J13 check native account usage before starting without switching", jou
         await page.keyboard.press("Escape");
         await expect(trigger).toBeFocused();
         await expect(menu).toBeHidden();
-        // A phone row keeps its width for the name: the check sits in the ⋯ menu there.
         if (width === 390) {
           await trigger.press("Enter");
           await first.press("Enter");
         } else await dialog.getByRole("button", { name: `Check usage for ${provider}:main`, exact: true }).click();
-        // The check's windows land on the row's meters as "% left"; its reason reaches the status.
         const row = dialog.locator(`[data-account-key="${provider}:main"]`);
         await expect(row.locator('[data-testid="account-meter"][data-window="5h"]')).toHaveAttribute("data-left", "77");
         await expect(row.locator('[data-testid="account-meter"][data-window="week"]')).toHaveAttribute("data-left", "56");
@@ -419,7 +383,6 @@ test("HUB-J13 check native account usage before starting without switching", jou
       await footer(dialog, "Next").click();
       await expect(railStep(dialog, 2)).toHaveAttribute("data-state", "current");
       await expect(accounts(dialog)).toHaveAttribute("data-state", "list");
-      // The check in Accounts did not move the choice, and the sheet has no check of its own.
       await expect(dialog.locator('input[name="launch-account"][value="main"]')).toBeChecked();
       await expect(dialog.locator('input[name="launch-account"][value="old@petrastella.io"]')).toHaveCount(0);
       await expect(dialog.locator('[data-account="old@petrastella.io"] [data-launch-action="sign-in"]')).toBeVisible();
@@ -432,12 +395,8 @@ test("HUB-J13 check native account usage before starting without switching", jou
   expect(calls).toContain("claude:main"); expect(calls).toContain("codex:main");
 });
 
-// Home-gateway routing: New session enforces the gateway route when enabled,
-// hides local accounts and Direct bypass, and pins the route on the launch;
-// Accounts keeps hub accounts apart from native profiles, read-only.
 test("HUB-J13 choose the home gateway for the session and read the hub's accounts", journeyPart, async ({ page, journey }) => {
   const launch = atlasLaunch();
-  // The incident: the project's gateway is on and ready, and every Claude account reads signed out.
   launch.profiles!.claude!.profiles = launch.profiles!.claude!.profiles.map(profile => ({ ...profile, logged_in: false }));
   const hub = await journey.hub({ machines: [structuredClone(ATLAS)], paired: ["atlas"], scopes: { atlas: [...SCOPES, "session-launch"] }, launch: { atlas: launch } });
   const headers = { "access-control-allow-origin": "*", "access-control-allow-headers": "authorization,dpop,content-type", "access-control-allow-methods": "GET,OPTIONS" };
@@ -464,7 +423,6 @@ test("HUB-J13 choose the home gateway for the session and read the hub's account
       await sheet.getByRole("radio", { name: /ledger-api/ }).click();
       await footer(sheet, "Next").click();
       await expect(railStep(sheet, 2)).toHaveAttribute("data-state", "current");
-      // Unified gateway mode: Home gateway is enforced with no local account picker or Direct bypass.
       await expect(route).toBeVisible();
       const gatewayRow = route.getByTestId("launch-route-gateway");
       await expect(gatewayRow).toBeVisible();

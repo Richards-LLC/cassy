@@ -335,8 +335,6 @@ pub fn cancelled_spawn_enqueues_supervisor_visible_notice() {
     assert_eq!(prompts.len(), 1);
     assert_eq!(prompts[0].source, "director");
     assert_eq!(prompts[0].target, "keen-crane");
-    // cas-7a05: the supervisor asked for the shutdown, so the receipt is
-    // state: inbox_poll reads it and it never wakes.
     let row = queue.queued_prompt(prompts[0].id).unwrap().unwrap();
     assert_eq!(row.kind.as_deref(), Some("state:supervisor_digest:quiet"));
 }
@@ -381,8 +379,6 @@ pub fn spawn_audit_persists_queryable_lifecycle_state() {
     assert_eq!(row.state, SpawnLifecycleState::Launched);
     assert_eq!(row.worker_name.as_deref(), Some("brave-otter-9"));
 
-    // Registration timeout is the silence GH #60 reported — it must land
-    // as FAILED with a reason, not leave the row at `launched` forever.
     append_spawn_audit(
         &cas_dir,
         "session-a",
@@ -566,10 +562,6 @@ pub fn notices_that_ask_nothing_are_not_sent_cas_73fa() {
     assert!(preserved_only.prompt.contains("task action=request_changes"), "{}", preserved_only.prompt);
 }
 
-// -----------------------------------------------------------------------
-// cas-2702 (GH #58 / #59): the spawn-queue consumer must never wedge, and
-// every queued request must end in a launch or a supervisor-visible FAILED.
-// -----------------------------------------------------------------------
 
 /// GH #59: worktree provisioning that never returns (hung `git`, blocked
 /// hook, stuck FD) leaves `spawn_task` occupied forever. Because the FIFO
@@ -759,13 +751,6 @@ pub fn preassign_that_did_not_stick_is_reported_with_a_reason() {
     );
 }
 
-// -----------------------------------------------------------------------
-// cas-28a4 (GH #84): the pre-assignment promised in the spawn receipt must
-// actually execute once the worker registers — or fail loudly. Reproduced
-// live in session cas-src-mighty-crane-74 (requests 414-416): three
-// task_id spawns booted healthy workers, every pre-assignment no-oped, and
-// nothing was surfaced to the supervisor.
-// -----------------------------------------------------------------------
 
 /// Registration-time pre-assignment binds a free task and reports the
 /// title, so the worker can be briefed with real context.
@@ -829,7 +814,6 @@ pub async fn registration_retries_an_assignment_it_could_not_read() {
         cas_runtime::process_liveness::stamp_pid_fingerprint(&mut agent, std::process::id());
         agents.register(&agent).unwrap();
     }
-    // The second worker's task really went to someone else.
     for (worker, task_id, owner) in [
         ("owning-worker", "cas-owned", "owning-worker"),
         ("idle-worker", "cas-taken", "other-worker"),
@@ -838,7 +822,6 @@ pub async fn registration_retries_an_assignment_it_could_not_read() {
         let mut task = Task::new(task_id.into(), "promised task".into());
         task.assignee = Some(worker.into());
         tasks.add(&task).unwrap();
-        // Launch already briefed the worker.
         deliver_worker_task_brief(
             &cas_dir, &daemon.session_name, worker, task_id, &task.title, daemon.app.harness_for(worker), None,
         ).unwrap();
@@ -1394,14 +1377,14 @@ pub fn spawn_verification_carries_the_task_id_to_registration() {
 #[tokio::test]
 pub async fn first_prompt_timeout_is_task_bound_and_preserves_live_progress_cas_3b23() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
-    // The last case is GH #2338: a long first turn still running, whose
-    // turn-start record has scrolled out of the transcript's tail window.
+    // The last case is a long first turn still running, whose turn-start record has scrolled out
+    // of the transcript's tail window.
     for (has_pane, takes_prompt, long_turn) in
         [(true, false, false), (false, false, false), (true, true, false), (true, true, true)]
     {
-        // GH #2343: Claude stores a `petra_stella_tools` checkout in a
-        // `petra-stella-tools` folder. The fixture below spells that rule
-        // out itself; it is not derived from the resolver under test.
+        // Claude stores a `petra_stella_tools` checkout in a `petra-stella-tools` folder. The
+        // fixture below spells that rule out itself; it is not derived from the resolver under
+        // test.
         let temp = tempfile::Builder::new().prefix("a_b").tempdir().unwrap();
         let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
         let mut daemon = super::super::provisioning_tests::daemon(&cas_dir);
@@ -1667,6 +1650,5 @@ pub fn codex_hook_review_prompt_fails_boot_with_named_reason() {
     assert!(detail.starts_with("codex_hook_trust_unrecognized:"), "{detail}");
     assert!(detail.contains("2 hooks are new or changed"), "{detail}");
     assert!(boot_hook_review_detail(cas_mux::SupervisorCli::Claude, false, Some(tail)).is_none());
-    // cas-6591: a registered worker is never failed by the marker.
     assert!(boot_hook_review_detail(cas_mux::SupervisorCli::Codex, true, Some(tail)).is_none());
 }

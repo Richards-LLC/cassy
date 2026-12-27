@@ -129,8 +129,6 @@ impl VioletThreadResolver for DaemonVioletResolver {
             )
             .await
         });
-        // cas-85c1: the MCP resolver's classification, so a daemon reconcile
-        // retries a reconnecting drop exactly as a supervisor's claim does.
         crate::coordination::external_work::violet_proxy_outcome(result)
     }
 

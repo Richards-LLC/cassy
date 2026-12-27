@@ -8,13 +8,11 @@ import { join } from "node:path";
 
 const pairDialog = (page: Page) => page.getByRole("dialog", { name: "Pair a machine", exact: true });
 const pairedMachinesDialog = (page: Page) => page.getByRole("dialog", { name: "Paired machines", exact: true });
-// The footer opener reads "<machine> <state>", or "Paired machines Loading…" before the catalog.
 const pairedMachinesToggle = (page: Page) => page.getByRole("complementary", { name: "Supervisor conversations" })
   .getByRole("button", { name: /^(Atlas\b|Paired machines )/ });
 const inventorySheet = (page: Page) => page.getByRole("dialog", { name: / browser installations$/ });
 const inventoryRows = (page: Page) => inventorySheet(page).getByTestId("installation-inventory-row");
 const inventoryClose = (page: Page) => inventorySheet(page).getByRole("button", { name: "Close", exact: true });
-/** A row's "Technical details" disclosure and its toggle. */
 const technicalDetails = (row: Locator) => row.getByRole("group");
 const technicalToggle = (technical: Locator) => technical.getByText("Technical details", { exact: true });
 const conversationRows = (page: Page) => page.getByRole("navigation", { name: "Choose a supervisor" }).getByRole("button", { name: /^\S+ on / });
@@ -37,7 +35,6 @@ async function inventory(page: Page): Promise<void> {
   await expect(inventorySheet(page).getByRole("status")).toBeVisible();
 }
 
-/** Protocol evidence remains available, but never leads the default sheet. */
 async function expectGeneration(page: Page, generation: number): Promise<void> {
   const technical = technicalDetails(inventoryRows(page));
   await technicalToggle(technical).click();
@@ -46,13 +43,7 @@ async function expectGeneration(page: Page, generation: number): Promise<void> {
   await expect(technical).not.toHaveAttribute("open", "");
 }
 
-// cas-f7c5: HUB-J2's installation journey ran as one test of five stages,
-// about 54 s idle against a 60 s budget, so a loaded host timed it out. Every
-// action is traced with screen snapshots, so time goes with the number of
-// actions; each part now starts from its own one-pairing setup and carries
-// its own budget. The assertions are the original stages' own.
 
-/** One pairing from the link: the installation every later stage acts on. */
 async function pairedInstallation(page: Page, hub: HubDouble): Promise<string> {
   await pair(page, "1".repeat(43));
   expect(hub.installations.size).toBe(1);
@@ -85,8 +76,6 @@ test("HUB-J2 another IndexedDB tab adopts the accepted repair (cas-5e53)", journ
   await journey.open();
   await pairedInstallation(page, hub);
   const peer = await context.newPage();
-  // Force stale-request adoption rather than letting BroadcastChannel update
-  // the peer first. Both clients still share the real IDB and real Web Lock.
   await peer.addInitScript(() => { Object.defineProperty(window, "BroadcastChannel", { value: undefined }); });
   await hub.install(peer);
   await peer.goto(page.url());
@@ -182,7 +171,6 @@ test("HUB-J2 the installation inventory on keyboard and phone, and exact-device 
     await inventorySheet(page).getByRole("button", { name: "Revoke this browser's access", exact: true }).click();
     await expect(inventorySheet(page)).toHaveCount(0);
     expect(hub.installations.get(id!)!.revoked_at).not.toBeNull();
-    // cas-d043 G09: the page says what happened and lands on the next step.
     await expect(page.getByRole("status", { name: "Notice" })).toBeVisible();
     await expect(page.locator(":focus")).toHaveAccessibleName(/\S/);
     await page.reload();
@@ -192,14 +180,9 @@ test("HUB-J2 the installation inventory on keyboard and phone, and exact-device 
   });
 });
 
-/** An ordinary or admin pairing link for Atlas (cas-5e53 F08). */
 const link = (token: string, scopes: string) => `pair=${token}&hub=atlas&hub_url=https%3A%2F%2Fatlas.test&machine=Atlas&scopes=${scopes}`;
 const ordinary = "machine:read,session:read,pane:read,pane:input,message:send,pane:interrupt";
 
-// cas-5e53 independent QA F08: an ordinary admin invitation (`cas hub pair
-// --scopes …,hub:admin`) must let the operator reach and revoke ANOTHER, old
-// installation through the real pairing entry path, with hub:admin held only
-// by explicit consent.
 test("HUB-J2 an admin invitation offers hub:admin unticked, and its consent reads whole at every size (cas-5e53 F08)", journeyPart, async ({ page, journey }) => {
   await journey.hub({ machines: [ATLAS] });
   await journey.open();
@@ -210,8 +193,6 @@ test("HUB-J2 an admin invitation offers hub:admin unticked, and its consent read
     const admin = dialog.getByRole("checkbox", { name: /See and revoke other browsers on Atlas/ });
     await expect(admin).toBeVisible();
     await expect(admin, "admin is never pre-ticked: it needs explicit consent").not.toBeChecked();
-    // cas-d043 G08: plain words naming the machine, not the raw "hub:admin";
-    // the summary claims the power only once the box is ticked.
     await expect(dialog.getByRole("group", { name: "Hub administration", exact: true })).toContainText("Atlas");
     await expect(dialog.getByTestId("pair-summary-admin")).toBeHidden();
     await dialog.getByRole("textbox", { name: "Your name" }).fill("Operator");
@@ -235,14 +216,6 @@ test("HUB-J2 an admin invitation offers hub:admin unticked, and its consent read
 
 });
 
-/**
- * cas-4634: the hub records an installation as enrolled only after verifying
- * the cloud's enrollment assertion (hub/auth/account.rs). The inventory then
- * says so in plain words, on a desktop and a phone, light and dark.
- * With QA_ARTIFACTS set, the part that renders the row at every size also
- * writes the cas-qa-craft polish evidence: a standalone snapshot of the
- * dialog and the three a11y modes.
- */
 test("HUB-J2 an installation the hub verified reads as in the operator inbox (cas-4634)", journeyPart, async ({ page, journey }) => {
   const hub = await journey.hub({ machines: [ATLAS] });
   await journey.open();

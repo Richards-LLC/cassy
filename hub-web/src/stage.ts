@@ -5,61 +5,39 @@ import { bindModal, closeModal, dismissModal, openModal } from "./modal";
 import { compareViewer, imageViewer, SWIPE } from "./stage-image";
 import type { ArtifactRef } from "./types";
 
-/** A file and how to ask its machine for a current address. */
 export interface StageSource {
   file: ArtifactRef;
   fetchView: () => Promise<ArtifactViewResult | undefined>;
-  /** A picture of it the thread already shows, for the filmstrip. */
   thumb?: string;
 }
 
-/** One thing the Stage shows: the image viewer's old gallery entry, and more. */
 export interface StageItem extends StageSource {
-  /** The viewer to use; the file's type decides when this is absent. */
   kind?: string;
-  /** A comparison: this is Before and the item's own file is After. */
   before?: StageSource;
-  /** The stored copy "Open original" opens, when it is not the view itself. */
   fetchOriginal?: () => Promise<ArtifactViewResult | undefined>;
-  /** What a fence wrote: its viewer draws from this text, and no stored copy exists to open. */
   source?: string;
-  /** A deck's own name for the item, shown in place of the file's. */
   title?: string;
-  /** A deck's line about the item, shown under the well. */
   caption?: string;
 }
 
 export interface StageHost {
   readonly density: "card" | "stage";
-  /** The viewer's own controls, drawn in Commander's bar under the well. */
   readonly tools: HTMLElement;
-  /** Aborts when the Stage moves to another item or closes. */
   readonly signal: AbortSignal;
-  /** A current address for the item or one of its parts; rejects when the machine refuses it. */
   url(source?: StageSource): Promise<string>;
-  /** Walk the turn's items, as ← and → do. */
   step(by: number): void;
 }
 
 export interface StageViewer {
   unmount?(): void;
-  /** True when the viewer used the key, so the Stage leaves it alone. */
   key?(event: KeyboardEvent): boolean;
-  /** The viewer's own keys, said after the Stage's. */
   help?: string;
 }
 
-/**
- * Draws one item into `viewport`; a rejection is shown as the item's failure.
- * `viewport` and `host.tools` belong to this one showing of the item: once the
- * Stage moves on they are out of the document, so a late write lands nowhere.
- * A viewer still stops its own downloads and timers when `host.signal` aborts.
- */
 export type StageViewerFactory = (viewport: HTMLElement, item: StageItem, host: StageHost) => StageViewer | void | Promise<StageViewer | void>;
 
 const viewers = new Map<string, StageViewerFactory>();
 
-/** Name the viewer for a kind of item; a later registration replaces an earlier one. */
 export function registerStageViewer(kind: string, factory: StageViewerFactory): void {
   viewers.set(kind, factory);
 }
@@ -88,7 +66,6 @@ registerStageViewer("pdf", async (viewport, item, host) => {
   const { mountPdfViewer } = await import("./rich-pdf");
   if (host.signal.aborted) return;
   const viewer = mountPdfViewer(viewport, { url, name: item.file.name }, { density: host.density });
-  // Leaving the item or the Stage stops the download and the parse at once.
   host.signal.addEventListener("abort", viewer.unmount, { once: true });
   try { await viewer.ready; } catch (error) { viewer.unmount(); throw error; }
   return { unmount: viewer.unmount };
@@ -102,7 +79,6 @@ for (const tag of ["video", "audio"] as const) registerStageViewer(tag, async (v
   const loaded = new Promise<void>((resolve, reject) => {
     player.addEventListener("loadedmetadata", () => resolve(), { once: true });
     player.addEventListener("error", () => reject(new Error("Clip unavailable")), { once: true });
-    // A clip left before it answered stops buffering.
     host.signal.addEventListener("abort", () => { stop(); reject(new Error("Clip left")); }, { once: true });
   });
   player.src = url; viewport.replaceChildren(player);
@@ -110,7 +86,6 @@ for (const tag of ["video", "audio"] as const) registerStageViewer(tag, async (v
   return { unmount: stop };
 });
 
-// What a fence drew in the reply, drawn again from its source at the Stage's size.
 for (const kind of ["diagram", "chart", "diff"] as const) registerStageViewer(kind, async (viewport, item, host) => {
   const { fenceFigure } = await import("./rich-code");
   const figure = await fenceFigure(viewport.ownerDocument, kind, item.source ?? "");
@@ -118,7 +93,6 @@ for (const kind of ["diagram", "chart", "diff"] as const) registerStageViewer(ki
   if (host.signal.aborted) return;
   const sheet = viewport.ownerDocument.createElement("div"); sheet.className = "stage-figure";
   sheet.append(figure); viewport.replaceChildren(sheet);
-  // A long diff is folded in a reply to spare the thread; the Stage was opened to read it.
   const fold = figure.querySelector<HTMLDetailsElement>(":scope > details");
   if (fold) fold.open = true;
 });
@@ -129,19 +103,11 @@ registerStageViewer("live", async (viewport, item, host) => {
   viewport.replaceChildren(page);
 });
 
-/** A deck names its items; a comparison is named for both of its pictures. */
 const nameOf = (item: StageItem) => item.title ?? (item.before ? `${item.before.file.name} / ${item.file.name}` : item.file.name);
 
 const stages = new WeakMap<Document, () => void>();
 const HELP = "← → items · Escape close";
 
-/**
- * Show one turn's items full-bleed. Commander owns the chrome: the name, the
- * position, Close, Open original and the filmstrip; a viewer draws only inside
- * the well and its tool bar. Addresses and viewer state live only in this dialog.
- * A deck is the same walk told in order: each item's caption sits under the
- * well and a progress rail stands where the filmstrip would.
- */
 export function openStage(opener: HTMLElement, items: readonly StageItem[], selected: number, { deck = false } = {}): void {
   if (!items.length) return;
   const document = opener.ownerDocument;
@@ -153,7 +119,6 @@ export function openStage(opener: HTMLElement, items: readonly StageItem[], sele
     return node;
   };
   const button = (className: string, text: string) => { const node = element("button", className, text); node.type = "button"; return node; };
-  // `image-viewer` is the theme surface this dialog answers to (surface-tokens.json).
   const dialog = element("dialog", "stage image-viewer");
   dialog.setAttribute("aria-labelledby", "stage-title");
   const title = element("h2", "stage-title"); title.id = "stage-title";
@@ -177,12 +142,10 @@ export function openStage(opener: HTMLElement, items: readonly StageItem[], sele
 
   const tiles = items.map((item, at) => {
     const mime = item.file.mime;
-    // A rail step is a bare segment; a tile says what kind of thing it holds.
     const tile = deck ? button("stage-step", "") : button("stage-tile", item.before ? "A | B" : item.source !== undefined ? kindOf(item).toUpperCase() : mime.endsWith("/*") ? "IMG" : attachmentTypeMark(mime, item.file.name));
     tile.setAttribute("aria-label", `${nameOf(item)}, ${at + 1} of ${items.length}`);
     if (item.thumb && !deck) {
       const thumb = element("img", ""); thumb.alt = ""; thumb.draggable = false; thumb.referrerPolicy = "no-referrer";
-      // An address the thread no longer holds leaves the type mark showing.
       thumb.onerror = () => thumb.remove();
       thumb.src = item.thumb; tile.append(thumb);
     }
@@ -196,7 +159,7 @@ export function openStage(opener: HTMLElement, items: readonly StageItem[], sele
   let life: AbortController | undefined, viewer: StageViewer | undefined;
   const unmount = () => {
     life?.abort(); life = undefined;
-    try { viewer?.unmount?.(); } catch { /* A viewer that failed to leave is gone with its nodes. */ }
+    try { viewer?.unmount?.(); } catch {  }
     viewer = undefined;
   };
   const step = (by: number) => {
@@ -206,17 +169,14 @@ export function openStage(opener: HTMLElement, items: readonly StageItem[], sele
   const show = async () => {
     const turn = ++generation;
     const item = items[index]!;
-    // Focus inside a viewer leaves with it; the keyboard stays in the dialog.
     const held = viewport.contains(document.activeElement) || tools.contains(document.activeElement);
     unmount();
-    // Each showing gets a well and a bar of its own: a viewer the Stage has left keeps only the nodes that left with it.
     const fresh = element("div", "stage-viewport"), bar = element("div", "stage-tools");
     viewport.replaceWith(fresh); tools.replaceWith(bar); viewport = fresh; tools = bar;
     if (held) (film.hidden ? close : tiles[index]!).focus({ preventScroll: true });
     title.textContent = nameOf(item);
     position.textContent = `${index + 1} / ${items.length}`;
     caption.textContent = item.caption ?? "";
-    // A fence has no stored copy: its source is in the reply.
     original.hidden = item.source !== undefined;
     tiles.forEach((tile, at) => {
       if (at === index) tile.setAttribute("aria-current", "true"); else tile.removeAttribute("aria-current");
@@ -231,7 +191,6 @@ export function openStage(opener: HTMLElement, items: readonly StageItem[], sele
       density: "stage", tools: bar, signal: mine.signal, step,
       url: async (source = item) => {
         const result = await source.fetchView();
-        // A viewer the Stage has moved on from stops here, before it draws over its successor.
         if (mine.signal.aborted || !result?.ok || result.view.artifact_id !== source.file.artifact_id) throw new Error("File unavailable");
         return result.view.url;
       },
@@ -252,7 +211,6 @@ export function openStage(opener: HTMLElement, items: readonly StageItem[], sele
       retry.hidden = !factory;
     }
   };
-  // The shared modal returns focus when the dialog closes, ahead of this scroll restore.
   const teardown = () => {
     if (closed) return;
     closed = true; generation++; unmount();
@@ -279,13 +237,11 @@ export function openStage(opener: HTMLElement, items: readonly StageItem[], sele
   };
   dialog.addEventListener("keydown", event => {
     if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
-    // A field, a slider and a playing clip keep their own arrow keys.
     if (event.target instanceof Element && event.target.closest("input, textarea, select, video, audio, [contenteditable]")) return;
     if (viewer?.key?.(event)) { event.preventDefault(); return; }
     if (!event.shiftKey && (event.key === "ArrowLeft" || event.key === "ArrowRight")) { event.preventDefault(); step(event.key === "ArrowLeft" ? -1 : 1); }
   });
   if (deck) {
-    // A sideways touch on the deck's bar walks it: a page, a diagram or a diff in the well keeps its own touches.
     let from: { id: number; x: number; y: number } | undefined, swiped = false;
     bar.addEventListener("pointerdown", event => { swiped = false; from = event.pointerType === "touch" ? { id: event.pointerId, x: event.clientX, y: event.clientY } : undefined; });
     bar.addEventListener("pointercancel", () => { from = undefined; });
@@ -295,7 +251,6 @@ export function openStage(opener: HTMLElement, items: readonly StageItem[], sele
       if (Math.abs(across) < SWIPE || Math.abs(across) <= 2 * Math.abs(event.clientY - start!.y)) return;
       swiped = true; step(across < 0 ? 1 : -1);
     });
-    // The lift that ends a swipe is not also a press on the step under it.
     bar.addEventListener("click", event => { if (swiped) { swiped = false; event.stopPropagation(); } }, true);
   }
   document.body.append(dialog);

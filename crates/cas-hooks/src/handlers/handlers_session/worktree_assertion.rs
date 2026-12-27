@@ -1,4 +1,3 @@
-// ── Worker worktree assertion (cas-bea2, LAYER 3) ─────────────────────────
 
 /// Prepend a critical warning to `context` if the session cwd of an isolated
 /// factory worker is:
@@ -21,7 +20,6 @@ pub(crate) fn build_worker_worktree_assertion(cwd: &str, context: String) -> Str
 
     let mut warnings: Vec<String> = Vec::new();
 
-    // Check 1: session cwd is inside the assigned worktree
     let cwd_path = std::path::Path::new(cwd);
     let worktree_path = std::path::Path::new(&clone_path);
     if !cwd_path.starts_with(worktree_path) {
@@ -66,9 +64,6 @@ pub(crate) fn build_worker_worktree_assertion(cwd: &str, context: String) -> Str
                 Switch first:\n   {switch}"
             ));
         }
-        // cas-dc08: a factory branch is allowed only when the one ownership
-        // resolver calls it this worker's own; a sibling's or an unrecognized
-        // suffix warns like any other wrong branch.
         Some(ref branch) => {
             let registered = crate::store::find_cas_root_ignoring_env(cwd_path)
                 .map(|root| crate::factory_isolation::registered_factory_names(&root))

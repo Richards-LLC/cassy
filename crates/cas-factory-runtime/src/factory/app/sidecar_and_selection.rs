@@ -1,8 +1,5 @@
 use crate::factory::app::imports::*;
 
-// =============================================================================
-// Scroll dispatch types and constants
-// =============================================================================
 
 /// Outcome returned by [`FactoryApp::handle_scroll_up`] /
 /// [`FactoryApp::handle_scroll_down`].
@@ -154,9 +151,6 @@ pub fn full_mode_pty_content(outer: Rect) -> Rect {
 }
 
 impl FactoryApp {
-    // ========================================================================
-    // Sidecar navigation
-    // ========================================================================
 
     /// Toggle sidecar focus (enter if None, exit if focused)
     pub fn toggle_sidecar_focus(&mut self) {
@@ -178,7 +172,6 @@ impl FactoryApp {
     pub fn next_sidecar_panel(&mut self) {
         let has_reminders = !self.director_data.reminders.is_empty();
         self.sidecar_focus = self.sidecar_focus.next_with_reminders(has_reminders);
-        // Initialize selection for the new panel if needed
         self.init_panel_selection();
     }
 
@@ -245,15 +238,12 @@ impl FactoryApp {
             .insert(session_id.to_string(), pane_name.to_string());
     }
 
-    /// Sync session_id → pane_name mappings from the registered agents, as
-    /// the director snapshot job read them (cas-4491f: never on the loop).
+    /// Sync session_id → pane_name mappings from the registered agents, as the director snapshot
+    /// job read them (never on the loop).
     pub(super) fn sync_session_mappings_from(&mut self, agents: &[cas_types::Agent]) {
-        // Build mapping from agent session_id (agent.id) to agent.name
         // Agent IDs in Cassy are typically the Claude session ID
         for agent in agents {
-            // Skip agents we already have mapped
             if !self.session_to_pane.contains_key(&agent.id) {
-                // Check if this agent name matches a pane we have
                 if self.mux.get(&agent.name).is_some()
                     || agent.name == self.supervisor_name
                     || self.worker_names.contains(&agent.name)
@@ -306,7 +296,6 @@ impl FactoryApp {
 
         // Compact has no worker tabs / sidecar — only supervisor content.
         if geometry == ClientGeometryMode::Full {
-            // Check worker tab bar clicks (switches tab without focusing)
             if self.is_tabbed {
                 if let Some(tab_area) = self.worker_tab_bar_area {
                     if tab_area.contains((col, row).into()) {
@@ -351,7 +340,6 @@ impl FactoryApp {
                 }
             }
 
-            // Check sidecar area clicks
             if let Some(sidecar_area) = self.sidecar_area {
                 if sidecar_area.contains((col, row).into()) {
                     if self.sidecar_focus == SidecarFocus::None {
@@ -362,25 +350,21 @@ impl FactoryApp {
             }
         }
 
-        // Check pane clicks using geometry-mode hit testing
         if let Some(pane_name) = self.pane_at_screen_for(col, row, geometry) {
             let already_focused = self.mux.focused_id() == Some(pane_name.as_str());
             let _ = self.mux.focus(&pane_name);
             self.sidecar_focus = SidecarFocus::None;
 
-            // Update selected worker tab when clicking a worker in tabbed mode
             if geometry == ClientGeometryMode::Full && self.is_tabbed {
                 if let Some(idx) = self.worker_names.iter().position(|n| n == &pane_name) {
                     self.selected_worker_tab = idx;
                 }
             }
 
-            // cas-7f6f: forward click into an already-focused Grok alt-screen
-            // so Stop (and other in-TUI controls) receive the event.
-            // cas-4cd6: the same applies to any alt-screen child that asked
-            // for SGR mouse reports. Claude Code's fullscreen TUI does
-            // (?1000/1002/1003/1006h), and its auto-opened diff sidebar ✕ is
-            // only closable by click.
+            // Forward click into an already-focused Grok alt-screen so Stop (and other in-TUI
+            // controls) receive the event. The same applies to any alt-screen child that asked for
+            // SGR mouse reports. Claude Code's fullscreen TUI does (?1000/1002/1003/1006h), and
+            // its auto-opened diff sidebar ✕ is only closable by click.
             if already_focused
                 && self.mux.get(&pane_name).is_some_and(|p| {
                     p.is_in_alt_screen()
@@ -503,7 +487,6 @@ impl FactoryApp {
         let _ = self.mux.focus(&target);
         self.sidecar_focus = SidecarFocus::None;
 
-        // Sync worker tab selection
         if let Some(idx) = self.worker_names.iter().position(|n| n == &target) {
             self.selected_worker_tab = idx;
         }
@@ -531,7 +514,6 @@ impl FactoryApp {
         let _ = self.mux.focus(&target);
         self.sidecar_focus = SidecarFocus::None;
 
-        // Sync worker tab selection
         if let Some(idx) = self.worker_names.iter().position(|n| n == &target) {
             self.selected_worker_tab = idx;
         }
@@ -592,10 +574,6 @@ impl FactoryApp {
         } else if self.sidecar_focus != SidecarFocus::None {
             self.sidecar_scroll_up();
         } else {
-            // No dialog, active MC panel, or sidecar consuming the scroll.
-            // Suppress alt-screen forwarding when the help overlay is open or
-            // when Mission Control is active at the overview level (mc_focus ==
-            // None) — in both cases fall through to normal host scrollback.
             let suppress_alt = self.show_help || self.is_mission_control();
             if !suppress_alt && self.mux.focused_is_in_alt_screen() {
                 return ScrollAction::AltScreen;
@@ -642,14 +620,12 @@ impl FactoryApp {
     pub fn pane_at_screen(&self, x: u16, y: u16) -> Option<String> {
         let point = (x, y);
 
-        // Check supervisor area
         if let Some(sup_area) = self.supervisor_area {
             if sup_area.contains(point.into()) {
                 return Some(self.supervisor_name.clone());
             }
         }
 
-        // Check worker areas
         if self.is_tabbed {
             if let Some(content_area) = self.worker_content_area {
                 if content_area.contains(point.into()) {
@@ -701,15 +677,12 @@ impl FactoryApp {
                     }
                 }
                 SidecarFocus::Tasks => {
-                    // Open task detail dialog
                     self.open_task_dialog();
                 }
                 SidecarFocus::Reminders => {
-                    // Open reminder detail dialog
                     self.open_reminder_dialog();
                 }
                 SidecarFocus::Changes => {
-                    // Open file changes dialog for selected change
                     self.open_changes_dialog();
                 }
                 SidecarFocus::Activity => {
@@ -762,19 +735,16 @@ impl FactoryApp {
 
     /// Handle Escape key - return to overview or unfocus sidecar
     pub fn handle_escape(&mut self) -> bool {
-        // Close task dialog if open
         if self.show_task_dialog {
             self.close_task_dialog();
             return true;
         }
 
-        // Close reminder dialog if open
         if self.show_reminder_dialog {
             self.close_reminder_dialog();
             return true;
         }
 
-        // Close changes dialog if open
         if self.show_changes_dialog {
             self.close_changes_dialog();
             return true;
@@ -956,9 +926,6 @@ impl FactoryApp {
         self.detail_scroll = self.detail_scroll.saturating_add(1);
     }
 
-    // ========================================================================
-    // Mission Control navigation
-    // ========================================================================
 
     /// Check if we are in Mission Control mode.
     pub fn is_mission_control(&self) -> bool {
@@ -1034,7 +1001,6 @@ impl FactoryApp {
 
     /// Handle Escape in Mission Control view. Returns true if something was closed.
     pub fn mc_handle_escape(&mut self) -> bool {
-        // Close any open dialog first
         if self.show_task_dialog {
             self.close_task_dialog();
             return true;
@@ -1047,12 +1013,10 @@ impl FactoryApp {
             self.close_changes_dialog();
             return true;
         }
-        // If a panel is focused, unfocus it
         if self.mc_focus != crate::factory::renderer::MissionControlFocus::None {
             self.mc_focus = crate::factory::renderer::MissionControlFocus::None;
             return true;
         }
-        // Otherwise switch back to Panes view
         self.factory_view_mode = crate::factory::renderer::FactoryViewMode::Panes;
         true
     }
@@ -1117,9 +1081,6 @@ impl FactoryApp {
     }
 }
 
-// =============================================================================
-// Unit tests for scroll dispatch guard logic (cas-d5fa / cas-5cfd)
-// =============================================================================
 #[cfg(test)]
 pub mod tests {
     use super::*;
@@ -1246,9 +1207,6 @@ pub mod tests {
         );
     }
 
-    // -------------------------------------------------------------------------
-    // Baseline: AltScreen returned when nothing blocks forwarding
-    // -------------------------------------------------------------------------
 
     #[test]
     pub fn scroll_returns_alt_screen_when_clear() {
@@ -1265,9 +1223,7 @@ pub mod tests {
         );
     }
 
-    // -------------------------------------------------------------------------
     // P2 #4: show_help guard
-    // -------------------------------------------------------------------------
 
     /// When the help overlay is open, wheel events must NOT be forwarded to the
     /// PTY even if the focused pane is in alt-screen.
@@ -1293,9 +1249,6 @@ pub mod tests {
         );
     }
 
-    // -------------------------------------------------------------------------
-    // P1 #1: Mission Control guard (any MC state, including mc_focus == None)
-    // -------------------------------------------------------------------------
 
     /// When Mission Control is active with mc_focus == None (overview, no panel
     /// focused), scroll must NOT be forwarded to the background worker PTY.
@@ -1327,13 +1280,11 @@ pub mod tests {
         );
     }
 
-    // -------------------------------------------------------------------------
     // PgUp/PgDn dispatch pre-condition tests
     //
     // The actual byte dispatch happens in `client_input.rs`; these tests verify
     // that `handle_scroll_up/down` returns the correct signal for the
     // PgUp/PgDn branch.
-    // -------------------------------------------------------------------------
 
     /// When the focused pane is in alt-screen and no overlay is active,
     /// `handle_scroll_up()` returns `AltScreen` — the PgUp dispatch path in
@@ -1369,7 +1320,6 @@ pub mod tests {
         let pane = Pane::director("test-pane", 24, 80).unwrap();
         app.mux.add_pane(pane);
         app.mux.focus("test-pane");
-        // Normal screen (no alt-screen entry)
         assert!(!app.mux.focused_is_in_alt_screen());
 
         assert_eq!(
@@ -1392,7 +1342,6 @@ pub mod tests {
         let pane = Pane::director("test-pane", 24, 80).unwrap();
         app.mux.add_pane(pane);
         app.mux.focus("test-pane");
-        // Feed some content to create scrollback
         if let Some(p) = app.mux.get_mut("test-pane") {
             for i in 0..50 {
                 p.feed(format!("Line {i}\r\n").as_bytes()).unwrap();
@@ -1405,42 +1354,6 @@ pub mod tests {
         );
     }
 
-    // =========================================================================
-    // cas-72c3: daemon-dispatch coverage
-    //
-    // The daemon's MouseScrollUp/Down branch in
-    // `cas-cli/src/ui/factory/daemon/runtime/client_input.rs` lines 157-187
-    // is:
-    //
-    //   ControlEvent::MouseScrollUp => {
-    //       if self.app.show_changes_dialog {
-    //           self.app.diff_scroll_up();
-    //       } else if self.app.handle_scroll_up() == ScrollAction::AltScreen {
-    //           let _ = self.app.mux.send_input(SCROLL_UP_ARROWS).await;
-    //       }
-    //   }
-    //
-    // That sequence is tightly nested inside a long `tokio::select!` in the
-    // client loop, so the dispatch itself is impractical to call from a
-    // unit test without spinning up the full daemon. Instead, we pin the
-    // pre- and post-conditions the daemon relies on:
-    //
-    //   1. `SCROLL_UP_ARROWS` / `SCROLL_DOWN_ARROWS` have the exact byte
-    //      shape (`\x1b[5~` / `\x1b[6~`) the daemon documents and sends.
-    //      A typo in either constant would silently break the wheel
-    //      forwarding without any production assertion firing.
-    //   2. `show_changes_dialog` shortcuts the daemon's outer `if` — it
-    //      consumes the wheel event even when the focused pane is in
-    //      alt-screen. We verify this by asserting `handle_scroll_up`
-    //      returns `Done` (not `AltScreen`) when both conditions hold,
-    //      which is the property the daemon's early-return relies on to
-    //      avoid forwarding arrow bytes to the wrong consumer.
-    //   3. The decision tree itself, expressed as a small local helper
-    //      that mirrors the daemon's three-way branch and is asserted
-    //      against the FactoryApp state for every leaf. If anyone changes
-    //      either the daemon dispatch *or* `handle_scroll_up`'s return
-    //      contract without updating this mirror, the table test fails.
-    // =========================================================================
 
     /// AC #3 (cas-72c3, point 1): the wheel byte constants must match the
     /// documented shape — PgUp (`\x1b[5~`) for up, PgDn (`\x1b[6~`) for
@@ -1486,7 +1399,7 @@ pub mod tests {
             "Grok payload must not contain PgUp"
         );
 
-        // Claude/Codex: single PgUp/PgDn (cas-f93a regression pin).
+        // Claude/Codex: single PgUp/PgDn.
         assert_eq!(
             alt_screen_wheel_bytes(cas_mux::SupervisorCli::Claude, true),
             SCROLL_UP_ARROWS
@@ -1549,9 +1462,6 @@ pub mod tests {
         );
     }
 
-    // =========================================================================
-    // cas-7f6f: Grok Stop click + Esc cancel path
-    // =========================================================================
 
     /// SGR left-click is press (M) + release (m) at the given 1-based cell.
     #[test]
@@ -1613,9 +1523,6 @@ pub mod tests {
         );
     }
 
-    // =========================================================================
-    // cas-4cd6: clicks reach mouse-reporting Claude panes (fullscreen diff ✕)
-    // =========================================================================
 
     /// App with an unfocused placeholder plus a Claude supervisor pane of
     /// `rows`×`cols` whose full-mode content rect starts at screen (1,1).
@@ -1831,7 +1738,6 @@ while True:
             .spawn("python3", &["-c", FAKE_DIFF_SIDEBAR_TUI])
             .expect("spawn fake fullscreen TUI (python3)");
 
-        // Open: unprompted overlay with ✕ in the top-right cell.
         let rows = pump_until(&mut runner, &mut app, "overlay open", overlay_open);
         assert_eq!(
             rows[0].trim_end().chars().last(),
@@ -1948,7 +1854,6 @@ while True:
         assert!(!app.focused_grok_turn_in_flight());
         assert_eq!(app.focused_grok_esc_action(), GrokEscAction::ForwardRaw);
 
-        // Submit starts in-flight.
         assert!(cas_mux::Pane::is_true_prompt_submit(b"\r"));
         assert!(cas_mux::Pane::key_stream_is_submit(b"hello\r"));
         assert!(!cas_mux::Pane::is_true_prompt_submit(
@@ -2196,7 +2101,6 @@ while True:
             ScrollAction::Done,
             "show_changes_dialog must consume wheel (no alt-screen forward, up)"
         );
-        // Reset alt-screen — handle_scroll_up may have touched the pane.
         app.mux
             .get_mut("test-pane")
             .unwrap()
@@ -2209,13 +2113,6 @@ while True:
         );
     }
 
-    /// AC #3 (cas-72c3, point 3): table-driven mirror of the daemon's
-    /// `ControlEvent::MouseScrollUp` decision tree in client_input.rs.
-    /// Each row pins the FactoryApp state shape that drives one of the
-    /// daemon's three terminal actions:
-    ///   - "diff" — `show_changes_dialog == true` ⇒ call `diff_scroll_up()`
-    ///   - "alt" — alt-screen + no dialog/MC/sidecar/help ⇒ send arrow bytes
-    ///   - "noop" — `handle_scroll_up` already absorbed the event internally
     fn daemon_mouse_scroll_up_label(app: &mut FactoryApp) -> &'static str {
         if app.show_changes_dialog {
             "diff"

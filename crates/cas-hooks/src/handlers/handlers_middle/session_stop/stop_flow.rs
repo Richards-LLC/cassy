@@ -36,15 +36,12 @@ pub fn handle_stop(input: &HookInput, cas_root: Option<&Path>) -> Result<HookOut
         None => return Ok(HookOutput::empty()),
     };
 
-    // cas-f3e3: Claude Code sets `stop_hook_active: true` when the session is
-    // ALREADY continuing because a previous Stop hook returned
-    // decision: "block". The harness's documented loop-prevention contract is
-    // that a Stop hook must not block again in that state — a blocker the model
-    // cannot clear by continuing (e.g. draft rules it will not review) would
-    // otherwise re-block on every stop, forever. Cassy blocks Stop in five places
-    // below and, until this change, declared and read the field nowhere, so it
-    // had no brake at all.
-    //
+    // Claude Code sets `stop_hook_active: true` when the session is ALREADY continuing because a
+    // previous Stop hook returned decision: "block". The harness's documented loop-prevention
+    // contract is that a Stop hook must not block again in that state — a blocker the model cannot
+    // clear by continuing (e.g. Draft rules it will not review) would otherwise re-block on every
+    // stop, forever. Cassy blocks Stop in five places below and, until this change, declared and
+    // read the field nowhere, so it had no brake at all.
     // Honest scope note: no live loop was ever reproduced. This wires the
     // documented brake; it is not a fix for a measured incident.
     let stop_is_reentrant = input.stop_hook_is_reentrant();
@@ -53,7 +50,6 @@ pub fn handle_stop(input: &HookInput, cas_root: Option<&Path>) -> Result<HookOut
     // Skip for factory agents (Worker, Supervisor, Director) - supervisor manages task reassignment
     let config = Config::load(cas_root).unwrap_or_default();
     if config.block_exit_on_open() && !stop_is_reentrant {
-        // Check if this is a factory agent
         let is_factory_agent = if let Ok(agent_store) = open_agent_store(cas_root) {
             let agent_id = current_agent_id(input);
             agent_store
@@ -90,14 +86,12 @@ pub fn handle_stop(input: &HookInput, cas_root: Option<&Path>) -> Result<HookOut
                 }
                 Ok(_) => {} // No blockers, continue with stop
                 Err(e) => {
-                    // Log error but don't block stop on failure to check
                     eprintln!("cas: Warning: Failed to check exit blockers: {e}");
                 }
             }
         }
     }
 
-    // Check for active loop - if present, handle iteration
     if let Ok(loop_store) = open_loop_store(cas_root) {
         if let Ok(Some(mut active_loop)) = loop_store.get_active_for_session(&input.session_id) {
             return handle_loop_iteration(input, cas_root, loop_store, &mut active_loop);
@@ -106,13 +100,10 @@ pub fn handle_stop(input: &HookInput, cas_root: Option<&Path>) -> Result<HookOut
 
     let store = open_store(cas_root)?;
 
-    // Get observations for title generation before ending session
     let session_entries = store.list_by_session(&input.session_id)?;
     let session_obs_for_title: Vec<&Entry> = session_entries.iter().take(20).collect();
 
-    // End session for analytics and generate title
     if let Ok(sqlite_store) = SqliteStore::open(cas_root) {
-        // Generate title before ending (if not already set)
         if let Ok(Some(session)) = sqlite_store.get_session(&input.session_id) {
             if session.title.is_none() && !session_obs_for_title.is_empty() {
                 match generate_session_title_sync(&session_obs_for_title) {
@@ -128,7 +119,6 @@ pub fn handle_stop(input: &HookInput, cas_root: Option<&Path>) -> Result<HookOut
         }
 
         if sqlite_store.end_session(&input.session_id).is_ok() {
-            // Get session duration for logging
             if let Ok(Some(session)) = sqlite_store.get_session(&input.session_id) {
                 if let Some(duration) = session.duration_secs {
                     let mins = duration / 60;
@@ -150,7 +140,6 @@ pub fn handle_stop(input: &HookInput, cas_root: Option<&Path>) -> Result<HookOut
     // NOTE: Agent cleanup is deferred until after all blocking checks pass.
     // See end of function for cleanup_agent_leases and related cleanup.
 
-    // === BLAME V2: Capture conversation transcript for prompts ===
     // This enables rich context in `cas blame --verbose` by storing
     // the full conversation (minus tool results) with each prompt.
     capture_transcript_for_prompts(cas_root, input);
@@ -162,7 +151,6 @@ pub fn handle_stop(input: &HookInput, cas_root: Option<&Path>) -> Result<HookOut
     let total_obs_count = session_entries.len();
     let obs_count = session_observations.len();
 
-    // Load config to check settings
     let config = Config::load(cas_root).unwrap_or_default();
     #[allow(unused_variables)]
     let generate_summaries = config
@@ -171,10 +159,8 @@ pub fn handle_stop(input: &HookInput, cas_root: Option<&Path>) -> Result<HookOut
         .map(|h| h.generate_summaries)
         .unwrap_or(false);
 
-    // Build summary content from observations using structured extraction
     let mut summary_parts = Vec::new();
 
-    // Categorize observations by tool and extract patterns
     let mut writes: Vec<&str> = Vec::new();
     let mut edits: Vec<&str> = Vec::new();
     let mut bash_cmds: Vec<&str> = Vec::new();
@@ -187,7 +173,6 @@ pub fn handle_stop(input: &HookInput, cas_root: Option<&Path>) -> Result<HookOut
         if content.starts_with("Write:") {
             let file = content.strip_prefix("Write: ").unwrap_or(content);
             writes.push(file);
-            // Detect architectural files
             if is_architectural_file(file) {
                 architectural_changes.push(format!("Created: {file}"));
             }
@@ -200,9 +185,7 @@ pub fn handle_stop(input: &HookInput, cas_root: Option<&Path>) -> Result<HookOut
         } else if content.starts_with("Bash:") {
             let cmd = content.strip_prefix("Bash: ").unwrap_or(content);
             bash_cmds.push(cmd);
-            // Detect failed tests or builds as unresolved issues
             if cmd.contains("cargo test") || cmd.contains("npm test") || cmd.contains("pytest") {
-                // Check if there was a test-related failure captured
                 if obs
                     .tags
                     .iter()
@@ -219,7 +202,6 @@ pub fn handle_stop(input: &HookInput, cas_root: Option<&Path>) -> Result<HookOut
         }
     }
 
-    // Build structured summary
     if !writes.is_empty() {
         summary_parts.push(format!(
             "**Files Created ({}):** {}",
@@ -249,7 +231,6 @@ pub fn handle_stop(input: &HookInput, cas_root: Option<&Path>) -> Result<HookOut
         ));
     }
 
-    // Add architectural changes section
     if !architectural_changes.is_empty() {
         summary_parts.push(String::new()); // blank line
         summary_parts.push("**Architectural Changes:**".to_string());
@@ -258,7 +239,6 @@ pub fn handle_stop(input: &HookInput, cas_root: Option<&Path>) -> Result<HookOut
         }
     }
 
-    // Add unresolved issues section (important for future context!)
     if !unresolved_issues.is_empty() {
         summary_parts.push(String::new());
         summary_parts.push("**Unresolved Issues:**".to_string());
@@ -267,12 +247,9 @@ pub fn handle_stop(input: &HookInput, cas_root: Option<&Path>) -> Result<HookOut
         }
     }
 
-    // Store session summary if we have observations
     if obs_count > 0 {
         let session_short = &input.session_id[..8.min(input.session_id.len())];
 
-        // Check if this session already has summaries to avoid duplicates
-        // session_entries already contains only this session's entries
         let has_activity_summary = session_entries
             .iter()
             .any(|e| e.tags.iter().any(|t| t == "session-activity"));
@@ -280,10 +257,8 @@ pub fn handle_stop(input: &HookInput, cas_root: Option<&Path>) -> Result<HookOut
             .iter()
             .any(|e| e.tags.iter().any(|t| t == "session-summary"));
 
-        // Only generate AI-powered summary if enabled and no existing summary
         if generate_summaries && obs_count >= 3 && !has_ai_summary {
             if let Ok(ai_summary) = generate_session_summary_sync(&session_observations) {
-                // Store AI-generated summary
                 let id = store.generate_id()?;
                 let mut content = format!(
                     "## Session {} Summary\n\n{}\n",
@@ -323,7 +298,6 @@ pub fn handle_stop(input: &HookInput, cas_root: Option<&Path>) -> Result<HookOut
                 };
 
                 if store.add(&entry).is_ok() {
-                    // Index the summary
                     let index_dir = crate::hybrid_search::tantivy_index_dir(cas_root);
                     if let Ok(search) = SearchIndex::open(&index_dir) {
                         let _ = search.index_entry(&entry);
@@ -333,10 +307,8 @@ pub fn handle_stop(input: &HookInput, cas_root: Option<&Path>) -> Result<HookOut
             }
         }
 
-        // Extract learnings from transcript if available
         if generate_summaries {
             if let Some(ref transcript_path) = input.transcript_path {
-                // Collect file paths from session observations for context
                 let file_paths: Vec<String> = session_observations
                     .iter()
                     .filter_map(|e| {
@@ -356,10 +328,8 @@ pub fn handle_stop(input: &HookInput, cas_root: Option<&Path>) -> Result<HookOut
                             learnings.len()
                         );
 
-                        // Open rule store for adding rules
                         if let Ok(rule_store) = open_rule_store(cas_root) {
                             for learning in learnings {
-                                // Check for duplicate rules using BM25 search
                                 if find_similar_rule(cas_root, &learning.content) {
                                     eprintln!(
                                         "cas: Skipping similar rule: {}",
@@ -368,7 +338,6 @@ pub fn handle_stop(input: &HookInput, cas_root: Option<&Path>) -> Result<HookOut
                                     continue;
                                 }
 
-                                // Create a new rule from the learning
                                 let rule_id = match rule_store.generate_id() {
                                     Ok(id) => id,
                                     Err(_) => continue,
@@ -392,7 +361,6 @@ pub fn handle_stop(input: &HookInput, cas_root: Option<&Path>) -> Result<HookOut
                         }
                     }
                     Ok(_) => {
-                        // No learnings found, that's fine
                     }
                     Err(e) => {
                         eprintln!("cas: Learning extraction failed: {e}");
@@ -401,10 +369,6 @@ pub fn handle_stop(input: &HookInput, cas_root: Option<&Path>) -> Result<HookOut
             }
         }
 
-        // session-learn: 7-signal memory classifier (cas-6156 / EPIC cas-ebea)
-        // Gated on [memory] session_learn_auto = true in .cas/config.toml.
-        // The obs_count >= 5 guard mirrors the SKILL.md "< 5 tool calls = skip"
-        // floor so we never pay a model call on a trivial session.
         let session_learn_auto = config.memory.as_ref().is_some_and(|m| m.session_learn_auto);
 
         if session_learn_auto && obs_count >= 5 {
@@ -465,7 +429,6 @@ pub fn handle_stop(input: &HookInput, cas_root: Option<&Path>) -> Result<HookOut
                                     && d.dedup_hits.is_empty()
                                     && !d.content.trim().is_empty()
                             }) {
-                                // BM25 overlap-detection gate
                                 if find_similar_entry(cas_root, &draft.content) {
                                     eprintln!(
                                         "cas: session-learn: skipping near-duplicate: {}",
@@ -522,7 +485,6 @@ pub fn handle_stop(input: &HookInput, cas_root: Option<&Path>) -> Result<HookOut
                             }
                         }
                         Ok(_) => {
-                            // No drafts — trivial session or no signal-worthy findings
                         }
                         Err(e) => {
                             eprintln!("cas: session-learn failed: {e}");
@@ -537,7 +499,6 @@ pub fn handle_stop(input: &HookInput, cas_root: Option<&Path>) -> Result<HookOut
             }
         }
 
-        // Store a basic activity summary if we don't have one yet
         if !summary_parts.is_empty() && !has_activity_summary {
             let id = store.generate_id()?;
             let content = format!(
@@ -567,7 +528,6 @@ pub fn handle_stop(input: &HookInput, cas_root: Option<&Path>) -> Result<HookOut
         }
 
         // Archive raw observations after creating summary (they're now redundant)
-        // Keep only the last few for debugging
         let obs_to_archive: Vec<_> = session_observations
             .iter()
             .filter(|e| e.entry_type == EntryType::Observation)
@@ -602,7 +562,6 @@ pub fn handle_stop(input: &HookInput, cas_root: Option<&Path>) -> Result<HookOut
         }
     }
 
-    // Record trace if dev mode is enabled
     if let Some(tracer) = DevTracer::get() {
         if tracer.should_trace_hooks() {
             let input_json = serde_json::json!({
@@ -724,9 +683,6 @@ pub fn handle_stop(input: &HookInput, cas_root: Option<&Path>) -> Result<HookOut
         }
     }
 
-    // cas-5c0a (B3): Emit final git-state event for factory workers so the
-    // supervisor can see branch/HEAD/pushed-ref/PR without manual forensics.
-    // Fires on the normal-stop path (i.e. not on blocked loop-iteration returns).
     if is_factory_worker {
         let worker_name = std::env::var("CAS_AGENT_NAME").unwrap_or_else(|_| "unknown".to_string());
         let cwd_path = if input.cwd.is_empty() {
@@ -754,7 +710,6 @@ pub fn handle_stop(input: &HookInput, cas_root: Option<&Path>) -> Result<HookOut
     // Stop hooks don't support hookSpecificOutput.additionalContext in Claude
     // Code's schema — route via systemMessage instead.
     let notices = [
-        super::reply_evidence::notice(input),
         supervisor_turn_leaves_messaged_workers_uncovered(cas_root, input),
     ]
     .into_iter()

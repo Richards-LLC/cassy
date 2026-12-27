@@ -6,8 +6,6 @@ function scheduler() {
   const queued: (() => void)[] = [];
   const instance = new DeferredRenderScheduler({
     render,
-    // The real one is a macrotask, which lands after the click that a pointerup
-    // is about to produce.
     afterGesture: (run) => { queued.push(run); },
   });
   return { instance, render, drain: () => { for (const run of queued.splice(0)) run(); } };
@@ -41,11 +39,6 @@ describe("deferred shell rebuild", () => {
     expect(render).toHaveBeenCalledTimes(1);
   });
 
-  /**
-   * The regression this class exists for: pointerdown moves focus off a field,
-   * focusout fires, and rebuilding there replaces the button under the finger,
-   * so the click never completes on the node that carried the handler.
-   */
   it("does not rebuild between pointerdown and the click it will produce", () => {
     const { instance, render } = scheduler();
     instance.defer();
@@ -145,8 +138,7 @@ describe("deferred shell rebuild", () => {
 /**
  * A touch tap: the browser fires pointerup when the finger lifts, then the
  * tap's mousedown (which moves focus off the field) and its click in later
- * tasks. Released on pointerup, focusout flushed the rebuild between them and
- * replaced the control under the finger (cas-207a, pairing Technical details).
+ * tasks.
  */
 describe("deferred shell rebuild under a touch tap", () => {
   function touchScheduler() {
@@ -174,7 +166,6 @@ describe("deferred shell rebuild under a touch tap", () => {
     instance.gestureStarted();
     instance.touchEnded();
     drain();
-    // The tap's mousedown moves focus to the tapped control.
     instance.focusLeft();
 
     expect(render).not.toHaveBeenCalled();
@@ -217,7 +208,6 @@ describe("deferred shell rebuild under a touch tap", () => {
     instance.touchEnded();
     expect(windows).toHaveLength(2);
 
-    // The first tap's window runs out while the second is still lifting.
     windows[0]!();
     drain();
     instance.focusLeft();

@@ -41,11 +41,9 @@ pub fn run_boot_screen_client(
 
     let mut screen = BootScreen::new_themed(boot_config.skip_animation, boot_config.minions_theme)?;
 
-    // Draw logo and get starting row
     let box_start = screen.draw_logo()?;
     screen.steps_row = box_start;
 
-    // Draw the box
     screen.draw_box(
         &boot_config.session_name,
         &boot_config.cwd,
@@ -53,21 +51,17 @@ pub fn run_boot_screen_client(
         boot_config.worker_names.len(),
     )?;
 
-    // Calculate row positions with better spacing
     let step_base = screen.steps_row + 7;
     let separator_row = step_base + 6; // 5 steps in fork-first mode with spacing
     screen.agent_row = separator_row + 2;
 
-    // Connect to daemon socket with retry
     let stream = connect_with_retry(sock_path, Duration::from_secs(30))?;
     stream.set_read_timeout(Some(Duration::from_millis(100)))?;
 
-    // Track state for rendering
     let mut current_step: u16 = 0;
     let mut agent_rows: AgentMap<String, u16> = AgentMap::new();
     let mut next_agent_row = screen.agent_row;
 
-    // Process messages until InitComplete
     let mut read_buf = Vec::new();
     let mut temp_buf = [0u8; 4096];
 
@@ -77,10 +71,8 @@ pub fn run_boot_screen_client(
             screen.spin_step(step_base + current_step, 1)?;
         }
 
-        // Try to read data
         match (&stream).read(&mut temp_buf) {
             Ok(0) => {
-                // Connection closed
                 anyhow::bail!("Daemon closed connection during initialization");
             }
             Ok(n) => {
@@ -99,7 +91,6 @@ pub fn run_boot_screen_client(
             }
         }
 
-        // Process all complete messages in buffer
         while read_buf.len() >= FRAME_HEADER_SIZE {
             let len = protocol::decode_length(read_buf[..FRAME_HEADER_SIZE].try_into().unwrap());
             if len > MAX_MESSAGE_SIZE {
@@ -111,14 +102,11 @@ pub fn run_boot_screen_client(
                 break;
             }
 
-            // Extract and parse message
             let msg_data = &read_buf[FRAME_HEADER_SIZE..FRAME_HEADER_SIZE + len];
             let msg: DaemonMessage = serde_json::from_slice(msg_data)?;
 
-            // Remove processed message from buffer
             read_buf = read_buf[FRAME_HEADER_SIZE + len..].to_vec();
 
-            // Handle message
             match msg {
                 DaemonMessage::InitProgress {
                     step,
@@ -139,12 +127,10 @@ pub fn run_boot_screen_client(
                     progress,
                     ready,
                 } => {
-                    // Draw separator with AGENTS label before first agent
                     if agent_rows.is_empty() {
                         screen.draw_section_divider(separator_row, "AGENTS")?;
                     }
 
-                    // Get or allocate row for this agent
                     let row = *agent_rows.entry(name.clone()).or_insert_with(|| {
                         let r = next_agent_row;
                         next_agent_row += 1;
@@ -160,11 +146,9 @@ pub fn run_boot_screen_client(
                     }
                 }
                 DaemonMessage::InitComplete => {
-                    // Show ready
                     let final_row = next_agent_row + 1;
                     screen.show_ready(final_row)?;
 
-                    // Cleanup screen
                     screen.cleanup()?;
                     return Ok(());
                 }

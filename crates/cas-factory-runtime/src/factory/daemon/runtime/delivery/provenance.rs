@@ -163,15 +163,7 @@ pub fn register_pty_machine_payload(
             }
         }
     };
-    // cas-786a6 review M5: the envelope write (create_dir_all, prune,
-    // sync_data, rename) never runs on a daemon lane. It goes to a writer
-    // thread of its own, which takes milliseconds; the hook reads the
-    // envelope only after the payload is typed and submitted (an urgent
-    // inject's settle, or a normal inject's 150-500 ms submit delay). Off a
-    // lane (the CLI, tests) it runs at once, as before.
     if cas_store::lane_guard::current_lane().is_some() {
-        // Review round 2, L1: the recipient's next submit CR waits (in its
-        // detached task, at most 2 s) until the envelope is written.
         let gate = cas_mux::submit_gate::SubmitGate::new();
         cas_mux::submit_gate::hold_next_submit(recipient, gate.clone());
         provenance_writer().submit(Box::new(move || {

@@ -14,13 +14,13 @@ use serde_json::{Value, json};
 use super::capture::{self, Capture, CapturesUnavailable, Shots};
 use super::library::{
     LibraryDraft, LibrarySpec, LibraryTheme, MAX_LIBRARY_SCENE_BYTES, MAX_LIBRARY_SPEC_BYTES,
-    ThemeFile, ThemeFiles, ThemeLibrary,
+    ThemeFile, ThemeFiles, ThemeLibrary, Thumbnail, compact,
 };
 use super::show::{self, ShowStore};
 use super::store::{AppliedTheme, Author, Intent, RevertTo, ThemeChoice, ThemeState, ThemeStore, mood_interval};
 use super::{
-    ContrastReport, PerScheme, Refusal, RefusalCode, Role, RoleOverrides, Seeds, Solved, SolvedTheme,
-    ThemeSpec, colourways, contrast, default_colourway, solve, surface,
+    ContrastReport, PerScheme, Refusal, RefusalCode, Role, RoleOverrides, Scheme, Seeds, Solved, SolvedTheme,
+    ThemeSpec, colourways, contrast, default_colourway, css, solve, surface,
 };
 use crate::host::Application;
 
@@ -176,6 +176,10 @@ impl Themes {
         self.store.dir().join("previews")
     }
 
+    fn thumbnails(&self) -> PathBuf {
+        self.store.dir().join("thumbnails")
+    }
+
     /// The current theme, who set it, the history, the built-in colourways
     /// and the vocabulary a spec is written in.
     pub fn read(&self, now: DateTime<Utc>) -> Result<Value, Refusal> {
@@ -270,12 +274,23 @@ impl Themes {
     fn preview_solved(
         &self,
         spec: ThemeSpec,
-        mut solved: Solved,
+        solved: Solved,
         images: Option<PerScheme<ThemeFile>>,
         assets: super::assets::Bundle,
         now: DateTime<Utc>,
         shoot: impl FnOnce(&Path, &ThemeChoice) -> Result<Shots, CapturesUnavailable>,
     ) -> Result<Preview, Refusal> {
+        let previews = self.previews();
+        self.photograph(solved, images, assets, |solved| Self::capture_preview(&previews, spec, solved, now, shoot))
+    }
+
+    fn photograph<T>(
+        &self,
+        mut solved: Solved,
+        images: Option<PerScheme<ThemeFile>>,
+        assets: super::assets::Bundle,
+        shoot: impl FnOnce(Solved) -> Result<T, Refusal>,
+    ) -> Result<T, Refusal> {
         for image in images.iter().flat_map(PerScheme::values) {
             image.check_decodes()?;
         }
@@ -291,11 +306,87 @@ impl Themes {
             for image in images.iter().flat_map(PerScheme::values) {
                 self.keep_image(image)?;
             }
-            Self::capture_preview(&previews, spec, solved, now, shoot)
+            shoot(solved)
         });
         capture::prune(&previews);
         self.prune_files();
         result
+    }
+
+    /// The gallery picture of the team theme `name` in `scheme`: this hub's
+    /// copy, else the one saved with the entry, else a desktop capture made
+    /// here. `None` when `key` names an older version of the entry, or no
+    /// browser can photograph it.
+    pub fn library_thumbnail(&self, library: &ThemeLibrary, name: &str, key: &str, scheme: Scheme) -> Result<Option<Thumbnail>, Refusal> {
+        self.library_thumbnail_with(library, name, key, scheme, capture::capture_desktop)
+    }
+
+    /// [`Self::library_thumbnail`] with the capture step given, so a test needs no browser.
+    pub fn library_thumbnail_with(
+        &self,
+        library: &ThemeLibrary,
+        name: &str,
+        key: &str,
+        scheme: Scheme,
+        shoot: impl FnOnce(&Path, &ThemeChoice) -> Result<Shots, CapturesUnavailable>,
+    ) -> Result<Option<Thumbnail>, Refusal> {
+        if key.len() != 16 || !key.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Ok(None);
+        }
+        let dir = self.thumbnails();
+        let file = |scheme: Scheme| dir.join(format!("{key}-{}", if scheme == Scheme::Light { "light" } else { "dark" }));
+        let kept = |scheme| {
+            let bytes = std::fs::read(file(scheme)).ok()?;
+            let media_type = css::still_image(&bytes).ok()?;
+            Some((bytes, media_type.to_owned()))
+        };
+        let keep = |scheme, bytes: &[u8]| {
+            std::fs::create_dir_all(&dir).map_err(unwritable)?;
+            let temporary = tempfile::NamedTempFile::new_in(&dir).map_err(unwritable)?;
+            std::fs::write(temporary.path(), bytes).map_err(unwritable)?;
+            temporary.persist(file(scheme)).map(drop).map_err(unwritable)
+        };
+        if let Some(picture) = kept(scheme) {
+            return Ok(Some(picture));
+        }
+        let entry = library.get(name)?;
+        if entry.metadata.thumbnail_key() != key {
+            return Ok(None);
+        }
+        if let Some(saved) = entry.content.saved_thumbnail(library, scheme) {
+            keep(scheme, &saved.0)?;
+            return Ok(Some(saved));
+        }
+        let solved = entry.content.solve()?;
+        let (images, assets) = entry.content.download(library)?;
+        self.photograph(solved, images, assets, |solved| {
+            if let Some(picture) = kept(scheme) {
+                return Ok(Some(picture));
+            }
+            let choice = ThemeChoice::Custom(solved.theme);
+            let Ok(shots) = shoot(&dir, &choice) else { return Ok(None) };
+            let mut wanted = None;
+            for capture in shots.captures.iter().filter(|capture| capture.viewport == capture::Viewport::Desktop) {
+                let Some(picture) = std::fs::read(&capture.path).ok().and_then(|still| compact(&still)) else { continue };
+                keep(capture.scheme, &picture.bytes)?;
+                if capture.scheme == scheme {
+                    wanted = Some((picture.bytes, "image/jpeg".to_owned()));
+                }
+            }
+            let _ = std::fs::remove_dir_all(dir.join(choice.id()));
+            Ok(wanted)
+        })
+    }
+
+    /// Forgets the gallery pictures of entries that left the library or changed.
+    pub fn keep_thumbnails(&self, keys: &[String]) {
+        for entry in std::fs::read_dir(self.thumbnails()).into_iter().flatten().flatten() {
+            let name = entry.file_name();
+            let stale = name.to_str().and_then(|name| name.split_once('-')).is_some_and(|(key, _)| !keys.iter().any(|kept| kept == key));
+            if stale {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
     }
 
     fn capture_preview(
@@ -344,22 +435,26 @@ impl Themes {
     }
 
     pub fn library_spec(&self, preview_id: Option<&str>) -> Result<LibraryDraft, Refusal> {
-        let (theme, spec) = if let Some(id) = preview_id {
+        let (id, theme, spec) = if let Some(id) = preview_id {
             let saved = self.read_preview(id)?;
-            (saved.theme, saved.spec)
+            (id.to_owned(), saved.theme, saved.spec)
         } else {
             let current = self.store.read().map_err(unwritable)?.current;
             let Some(AppliedTheme { id, choice: ThemeChoice::Custom(theme), .. }) = current else {
                 return Err(out_of_bounds("preview a custom theme and save its preview_id, or apply a custom theme before saving the current theme"));
             };
             let spec = self.read_preview(&id).ok().and_then(|saved| saved.spec);
-            (theme, spec)
+            (id, theme, spec)
         };
-        self.spec_from_theme(theme, spec)
+        self.spec_for(&id, theme, spec)
     }
 
     pub(super) fn spec_for_save(&self, id: &str, theme: SolvedTheme) -> Result<LibraryDraft, Refusal> {
-        self.spec_from_theme(theme, self.read_preview(id).ok().and_then(|saved| saved.spec))
+        self.spec_for(id, theme, self.read_preview(id).ok().and_then(|saved| saved.spec))
+    }
+
+    fn spec_for(&self, id: &str, theme: SolvedTheme, spec: Option<ThemeSpec>) -> Result<LibraryDraft, Refusal> {
+        Ok(self.spec_from_theme(theme, spec)?.with_preview(&self.previews().join(id)))
     }
 
     fn spec_from_theme(&self, theme: SolvedTheme, spec: Option<ThemeSpec>) -> Result<LibraryDraft, Refusal> {
@@ -956,7 +1051,7 @@ mod tests {
         // The same valid paths are never meaningful in a library entry.
         for patch in [file(&html), asset("mesh", &bin)] {
             let spec = serde_json::from_value(input(&patch)).unwrap();
-            let remote = LibrarySpec { spec, background_image: None, scene_assets: Default::default(), scene_source: None };
+            let remote = LibrarySpec { spec, background_image: None, scene_assets: Default::default(), scene_source: None, thumbnails: None };
             assert!(remote.solve().is_err());
             assert!(LibraryDraft::from(remote.spec).prepare(None).is_err());
         }

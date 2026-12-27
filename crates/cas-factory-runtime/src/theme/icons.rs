@@ -21,7 +21,6 @@ impl Icons {
     pub const INFO: &'static str = "\u{2139}"; // ℹ
     pub const QUESTION: &'static str = "?";
 
-    // Circles
     pub const CIRCLE_FILLED: &'static str = "\u{25CF}"; // ●
     pub const CIRCLE_EMPTY: &'static str = "\u{25CB}"; // ○
     pub const CIRCLE_HALF: &'static str = "\u{25D0}"; // ◐
@@ -41,7 +40,6 @@ impl Icons {
     pub const PROGRESS_MEDIUM: &'static str = "\u{2593}"; // ▓
     pub const PROGRESS_FULL: &'static str = "\u{2588}"; // █
 
-    // Arrows
     pub const ARROW_RIGHT: &'static str = "\u{2192}"; // →
     pub const ARROW_LEFT: &'static str = "\u{2190}"; // ←
     pub const ARROW_UP: &'static str = "\u{2191}"; // ↑
@@ -49,13 +47,11 @@ impl Icons {
     pub const ARROW_UP_RIGHT: &'static str = "\u{2197}"; // ↗
     pub const ARROW_DOWN_RIGHT: &'static str = "\u{2198}"; // ↘
 
-    // Chevrons
     pub const CHEVRON_RIGHT: &'static str = "\u{203A}"; // ›
     pub const CHEVRON_LEFT: &'static str = "\u{2039}"; // ‹
     pub const CHEVRON_DOWN: &'static str = "\u{02C5}"; // ˅
     pub const CHEVRON_UP: &'static str = "\u{02C4}"; // ˄
 
-    // Triangles
     pub const TRIANGLE_RIGHT: &'static str = "\u{25B8}"; // ▸
     pub const TRIANGLE_DOWN: &'static str = "\u{25BE}"; // ▾
     pub const TRIANGLE_UP: &'static str = "\u{25B4}"; // ▴
@@ -89,7 +85,6 @@ impl Icons {
     pub const BOX_HORIZONTAL: &'static str = "\u{2500}"; // ─
     pub const BOX_VERTICAL: &'static str = "\u{2502}"; // │
 
-    // Separators
     pub const SEPARATOR: &'static str = "\u{2500}"; // ─
     pub const SEPARATOR_DOUBLE: &'static str = "\u{2550}"; // ═
     pub const VERTICAL_LINE: &'static str = "\u{2502}"; // │

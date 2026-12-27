@@ -38,7 +38,6 @@ function cell(text: string, overrides: CellOverrides = {}): TranscriptCell {
   };
 }
 
-/** A row of `cols` cells holding `text`, padded with blanks like the real grid. */
 function row(
   text: string,
   options: { cols?: number; wrapsToNext?: boolean; isWrapContinuation?: boolean; cells?: readonly TranscriptCell[] } = {},
@@ -132,8 +131,6 @@ describe("transcript hanging indent", () => {
   });
 
   it("indents past an agent gutter marker so a wrap never lands at column 0", () => {
-    // The defect: "› Message from @dan (ctrl+o to" wrapped and dropped
-    // "expand)" to column 0, outside the › gutter.
     const lines = transcriptLines([row("› Message from @dan (ctrl+o to expand)")], theme);
 
     expect(lines[0]!.indent).toBe(2);

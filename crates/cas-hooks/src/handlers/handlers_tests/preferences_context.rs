@@ -11,9 +11,6 @@ fn test_is_preference_prompt_edge_cases() {
     assert!(!is_preference_prompt("always")); // Just the keyword
 }
 
-// =========================================================================
-// Extracted preference structure tests
-// =========================================================================
 
 #[test]
 fn test_extracted_preference_deserialize() {
@@ -62,9 +59,6 @@ fn test_compute_content_hash_consistency() {
     assert_ne!(hash1, hash3); // Different content = different hash
 }
 
-// =============================================================================
-// GIT COMMIT DETECTION TESTS
-// =============================================================================
 
 #[test]
 fn test_is_git_commit_command_simple() {
@@ -169,9 +163,6 @@ fn test_extract_commit_message_no_message() {
     assert_eq!(extract_commit_message("git status"), None);
 }
 
-// =========================================================================
-// build_session_summary_context tests
-// =========================================================================
 
 #[test]
 fn test_build_session_summary_context_disabled() {
@@ -209,7 +200,6 @@ fn test_build_session_summary_context_enabled() {
 fn test_build_session_summary_context_already_has_summary() {
     use crate::store::mock::MockStore;
 
-    // Create a store with an existing session summary
     let mut entry = Entry::new(
         "entry-001".to_string(),
         "Previous session summary".to_string(),
@@ -232,7 +222,6 @@ fn test_build_session_summary_context_already_has_summary() {
 fn test_build_session_summary_context_different_session() {
     use crate::store::mock::MockStore;
 
-    // Create a store with a summary for a different session
     let mut entry = Entry::new("entry-001".to_string(), "Other session summary".to_string());
     entry.session_id = Some("other-session".to_string());
     entry.tags = vec!["session-summary".to_string()];
@@ -252,7 +241,6 @@ fn test_build_session_summary_context_different_session() {
 fn test_build_session_summary_context_has_summary_tag() {
     use crate::store::mock::MockStore;
 
-    // Create a store with an entry that has just the "summary" tag
     let mut entry = Entry::new("entry-001".to_string(), "Summary entry".to_string());
     entry.session_id = Some("test-session".to_string());
     entry.tags = vec!["summary".to_string()];
@@ -273,7 +261,6 @@ fn test_build_session_summary_context_store_error() {
     use crate::store::mock::MockStore;
     use cas_store::StoreError;
 
-    // Create a store and inject an error
     let store = MockStore::new();
     store.inject_error(StoreError::Other("Test store error".to_string()));
 
@@ -299,9 +286,6 @@ fn test_build_session_summary_context_store_error() {
     );
 }
 
-// =========================================================================
-// build_learning_review_context tests
-// =========================================================================
 
 #[test]
 fn test_build_learning_review_context_disabled() {
@@ -320,7 +304,6 @@ fn test_build_learning_review_context_below_threshold() {
     use crate::store::mock::MockStore;
     use crate::types::EntryType;
 
-    // Create 3 unreviewed learnings (below threshold of 5)
     let entries: Vec<Entry> = (0..3)
         .map(|i| {
             let mut entry = Entry::new(format!("entry-{i}"), format!("Learning {i}"));
@@ -347,7 +330,6 @@ fn test_build_learning_review_context_at_threshold() {
     use crate::store::mock::MockStore;
     use crate::types::EntryType;
 
-    // Create 5 unreviewed learnings (at threshold of 5)
     let entries: Vec<Entry> = (0..5)
         .map(|i| {
             let mut entry = Entry::new(format!("entry-{i}"), format!("Learning {i}"));
@@ -384,7 +366,6 @@ fn test_build_learning_review_context_above_threshold() {
     use crate::store::mock::MockStore;
     use crate::types::EntryType;
 
-    // Create 10 unreviewed learnings (above threshold of 5)
     let entries: Vec<Entry> = (0..10)
         .map(|i| {
             let mut entry = Entry::new(format!("entry-{i}"), format!("Learning {i}"));

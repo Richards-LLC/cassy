@@ -3,12 +3,12 @@
 //! GH #1133, #1147, #1151: a no-code task with no commit of its own closes on
 //! its portable proof. The worker's lane may end in another task's delivery;
 //! that delivery is never measured, parked or anchored as this task's.
-use cas_types::{Rule, Task, TaskStatus, TaskType};
+use cas_types::{Task, TaskStatus, TaskType};
 use rmcp::handler::server::wrapper::Parameters;
 
 use crate::mcp::tools::core::task::lifecycle::close_ops::{VerificationSkipReason, lifecycle_race_hook};
 use crate::mcp::{CasCore, CasService};
-use crate::store::{open_agent_store, open_rule_store, open_task_store};
+use crate::store::{open_agent_store, open_task_store};
 use crate::test_env_guard::TestEnvGuard;
 use cas_types::{Agent, AgentRole, Dependency, DependencyType, TaskRisk, WorkTarget};
 pub(super) use crate::mcp::test_fixtures::no_code_close::*;
@@ -237,151 +237,6 @@ async fn repeat_review_admits_repair_without_published_table_cas_09b9() {
     call(&receiver_service, serde_json::json!({"action":"start", "id":id})).await;
     assert_eq!(f.task(id).status, TaskStatus::InProgress);
     assert_eq!(f.task(id).deliverables.work_target.as_ref(), Some(&work_target));
-}
-
-#[tokio::test]
-async fn same_file_repeat_rejection_requires_flow_md_at_repark_cas_60ea() {
-    use cas_types::{
-        FindingReach, FindingTriage, IssueSeverity, ReviewImpact, VerificationIssue,
-        VerificationStatus,
-    };
-
-    let mut env = TestEnvGuard::temp_home();
-    let target = "epic/flow-fixture";
-    let blocking = |file: &str, category: &str, problem: &str| VerificationIssue {
-        impact: Some(ReviewImpact::Correctness),
-        triage: FindingTriage {
-            reach: FindingReach::Secondary,
-            repro: Some("reproduced in fixture".into()),
-            ..FindingTriage::default()
-        },
-        ..VerificationIssue::new(file.into(), category.into(), problem.into())
-    };
-    let warning = |file: &str, problem: &str| VerificationIssue {
-        impact: Some(ReviewImpact::Improvement),
-        severity: IssueSeverity::Warning,
-        ..VerificationIssue::new(file.into(), "style".into(), problem.into())
-    };
-    for case in ["same_file", "different_files", "warnings_only"] {
-        let f = fixture(&mut env, target);
-        let id = "cas-60ea-repark";
-        env.set("CAS_AGENT_ROLE", "worker");
-        park_for_repeat_review_gh2373(&f, id, target).await;
-        let checkout = f.cas_dir().join("worktrees").join(WORKER);
-
-        env.set("CAS_AGENT_ROLE", "supervisor");
-        let issue_sets: [Vec<VerificationIssue>; 2] = match case {
-            "same_file" => [
-                vec![blocking("feature.rs", "correctness", "Missing guard")],
-                vec![blocking("feature.rs", "edge_case", "Reverse transition")],
-            ],
-            "different_files" => [
-                vec![blocking("feature.rs", "correctness", "Missing guard")],
-                vec![blocking("other.rs", "correctness", "Unrelated file")],
-            ],
-            "warnings_only" => [
-                vec![warning("feature.rs", "Minor style 1")],
-                vec![warning("feature.rs", "Minor style 2")],
-            ],
-            _ => unreachable!(),
-        };
-        for (idx, issues) in issue_sets.into_iter().enumerate() {
-            let owner = "nocode-supervisor-session";
-            let dispatch = cas_store::create_verification_dispatch_bound(
-                &f.cas_dir(), id, owner, owner, &cas_types::VerificationProofBoundary::task(),
-                chrono::Utc::now() + chrono::Duration::minutes(10), false,
-            ).unwrap();
-            let summary = if case == "warnings_only" {
-                format!("AC1: NOT VERIFIED (round {idx})")
-            } else {
-                format!("Rejection {idx}")
-            };
-            let req = serde_json::json!({
-                "action": "add",
-                "task_id": id,
-                "dispatch_id": dispatch.id,
-                "coverage":r#"{"task goal":"findings"}"#, "approach":r#"{"stands":true,"why":"One slip","simplest":"Delete the queue"}"#, "status": "rejected",
-                "summary": summary,
-                "issues": serde_json::to_string(&issues).unwrap(),
-            });
-            let response = f.supervisor.verification(Parameters(serde_json::from_value(req).unwrap())).await.unwrap();
-            assert_ne!(response.is_error, Some(true), "{case}: {response:?}");
-            let recorded = cas_store::get_verification_for_dispatch(&f.cas_dir(), &dispatch.id).unwrap().unwrap();
-            assert_eq!(recorded.status, VerificationStatus::Rejected, "{case} round {idx}");
-            assert_eq!(recorded.blocking_count(), usize::from(case != "warnings_only"), "{case} round {idx}");
-        }
-
-        for reason in ["Fix the defect class", "approach: keep"] {
-            let held = f.supervisor.task(Parameters(serde_json::from_value(serde_json::json!({
-                "action": "request_changes", "id": id, "reason": reason,
-            })).unwrap())).await.unwrap_err();
-            assert_eq!(crate::gates::codes_in(&held.message), ["G-172"], "{case}: {held}");
-            assert_eq!(f.task(id).status, TaskStatus::AwaitingMerge, "{case}: {reason}");
-        }
-        let notices = crate::store::open_supervisor_queue_store(&f.cas_dir()).unwrap().poll("nocode-supervisor-session", 20).unwrap();
-        assert!(notices.iter().any(|notice| notice.payload.contains("Approach stands: One slip")
-            && notice.payload.contains("Simplest safe version: Delete the queue")), "{case}: {notices:?}");
-        let req_changes = call(&f.supervisor, serde_json::json!({
-            "action": "request_changes", "id": id, "reason": "approach: keep the queue is needed offline\nFix the defect class",
-        })).await;
-        assert_eq!(f.task(id).status, TaskStatus::Open, "{case}: {req_changes}");
-        let prompts = crate::store::open_prompt_queue_store(&f.cas_dir()).unwrap().peek_all(50).unwrap();
-        let worker_prompt = prompts.iter().rev().find(|row| row.target == WORKER).unwrap();
-        assert!(worker_prompt.prompt.contains("FIX_THE_CLASS:"), "{case}: {}", worker_prompt.prompt);
-        assert_eq!(worker_prompt.prompt.contains("FLOW.md"), case == "same_file", "{case}: {}", worker_prompt.prompt);
-
-        let agents = open_agent_store(&f.cas_dir()).unwrap();
-        let mut registration = agents.get("nocode-worker-session").unwrap();
-        registration.metadata.insert("clone_path".into(), checkout.display().to_string());
-        agents.update(&registration).unwrap();
-        env.set("CAS_AGENT_ROLE", "worker");
-        f.worker.coordination(Parameters(serde_json::from_value(serde_json::json!({
-            "action": "inbox_poll",
-        })).unwrap())).await.unwrap();
-        let started = call(&f.worker, serde_json::json!({"action": "start", "id": id})).await;
-        assert_eq!(f.task(id).status, TaskStatus::InProgress, "{case}: {started}");
-
-        std::fs::write(checkout.join("feature.rs"), format!("pub fn feature() -> &'static str {{ \"{case}\" }}\n")).unwrap();
-        git(&checkout, &["add", "feature.rs"]);
-        git(&checkout, &["commit", "-qm", &format!("fix({id}): repair {case}")]);
-        git(&checkout, &["push", "-q", "origin", "HEAD"]);
-
-        let first_attempt = call(&f.worker, serde_json::json!({
-            "action": "close", "id": id, "reason": "Repair delivered",
-        })).await;
-        if case != "same_file" {
-            assert_eq!(f.task(id).status, TaskStatus::AwaitingMerge, "{case}: {first_attempt}");
-            continue;
-        }
-
-        // Same-file 2nd rejection: refused without FLOW.md.
-        assert_eq!(f.task(id).status, TaskStatus::InProgress, "{first_attempt}");
-        assert_eq!(crate::gates::codes_in(&first_attempt), ["G-184"], "{first_attempt}");
-        assert!(first_attempt.contains("FLOW.md"), "{first_attempt}");
-
-        // Negative control: stub FLOW.md without a 3-column table is still refused.
-        let evidence_dir = crate::mcp::tools::core::task::lifecycle::qa_evidence_gate::task_evidence_dir(
-            &f.cas_dir(), &f.task(id),
-        ).unwrap();
-        std::fs::create_dir_all(&evidence_dir).unwrap();
-        let flow_path = evidence_dir.join("FLOW.md");
-        std::fs::write(&flow_path, "stub without table\n").unwrap();
-        let stub_attempt = call(&f.worker, serde_json::json!({
-            "action": "close", "id": id, "reason": "Repair delivered",
-        })).await;
-        assert_eq!(f.task(id).status, TaskStatus::InProgress, "{stub_attempt}");
-        assert_eq!(crate::gates::codes_in(&stub_attempt), ["G-184"], "{stub_attempt}");
-
-        // Valid FLOW.md table admits re-park.
-        std::fs::write(
-            &flow_path,
-            "| Outcome | Required result | Code line |\n| --- | --- | --- |\n| 2nd same-file rejection | Refuse re-park | feature.rs:1 |\n",
-        ).unwrap();
-        let accepted = call(&f.worker, serde_json::json!({
-            "action": "close", "id": id, "reason": "Repair delivered",
-        })).await;
-        assert_eq!(f.task(id).status, TaskStatus::AwaitingMerge, "{accepted}");
-    }
 }
 
 #[tokio::test]
@@ -1539,56 +1394,6 @@ async fn deploy_task_closes_on_no_code_proof_over_a_foreign_lane_gh1133() {
     assert_eq!(task.execution_note.as_deref(), Some("no-code"));
     assert_eq!(task.external_ref.as_deref(), Some(PROOF));
     assert!(task.notes.contains(PROOF), "{}", task.notes);
-}
-
-#[tokio::test]
-async fn rule_gate_accepts_explicit_empty_sites_only_for_no_code_gh2430() {
-    let mut env = TestEnvGuard::temp_home();
-    for (id, no_code, changes_source) in [
-        ("cas-c080", true, false),
-        ("cas-c081", false, true),
-        ("cas-c082", true, true),
-    ] {
-        let f = fixture(&mut env, "main");
-        let scope = "Review findings before delivery";
-        let mut rule = Rule::new("rule-197".into(), scope.into());
-        rule.paths = "**/*.rs".into();
-        rule.stakeholder = Some(cas_types::StakeholderAttribution {
-            approval: None,
-            name: "Operator".into(),
-            quote: scope.into(),
-            scope: scope.into(),
-        });
-        open_rule_store(&f.cas_dir()).unwrap().add(&rule).unwrap();
-        let (checkout, lane) = issue_delivery(&f, id, "main");
-        let mut task = f.task(id);
-        task.description = "Follow rule-197 for this delivery".into();
-        task.execution_note = no_code.then(|| "no-code".into());
-        task.external_ref = no_code.then(|| PROOF.into());
-        f.put(&task);
-        if changes_source {
-            std::fs::write(checkout.join("own.rs"), "pub fn own() {}\n").unwrap();
-            git(&checkout, &["add", "own.rs"]);
-            git(&checkout, &["commit", "-qm", &format!("fix({id}): own delivery")]);
-            git(&checkout, &["push", "-q", "origin", &lane]);
-        } else {
-            let refused = call(&f.worker, serde_json::json!({
-                "action": "close", "id": id, "reason": "Findings recorded",
-            })).await;
-            assert!(crate::gates::codes_in(&refused).contains(&"G-48"), "{refused}");
-            assert_eq!(f.task(id).status, TaskStatus::InProgress, "{refused}");
-        }
-
-        let response = call(&f.worker, serde_json::json!({
-            "action": "close", "id": id, "reason": "Delivery recorded\nRule-driven sites: []",
-        })).await;
-        if changes_source {
-            assert!(crate::gates::codes_in(&response).contains(&"G-48"), "{response}");
-            assert_eq!(f.task(id).status, TaskStatus::InProgress, "{response}");
-        } else {
-            assert_eq!(f.task(id).status, TaskStatus::Closed, "{response}");
-        }
-    }
 }
 
 #[tokio::test]

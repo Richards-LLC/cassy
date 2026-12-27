@@ -77,14 +77,6 @@ pub fn render_with_focus(
         return;
     }
 
-    // cas-6185c AC2: decide once whether this frame needs the unfocused
-    // live-epics overview data — either because nothing is focused, or
-    // because the focused epic fails the source-blind/existence check and
-    // `render_epic_progress` falls back to the overview below. Computing
-    // `unfocused_live_epic_groups` (which rebuilds the clone-heavy
-    // `tasks_by_epic()` grouping) exactly once here, instead of separately
-    // inside the sizing branch AND the render branch, is the fix — same
-    // pattern cas-eb7f already applied to the TASKS panel.
     let focused_epic_is_renderable = focused_epic_id.is_some_and(|id| {
         crate::factory::director::tasks::epic_is_renderable_source_blind(data, id)
             && data.epic_tasks.iter().any(|e| e.id == id)
@@ -96,12 +88,6 @@ pub fn render_with_focus(
     };
 
     // Layout: epic progress/placeholder, worker list, summary
-    //
-    // cas-582d: unfocused used to get a fixed 2-line placeholder no matter
-    // how much there was to show. It now renders a live-epics overview
-    // (header + one row per live epic + pin-hint footer), so give it room
-    // scaled to that content — capped so the worker list, the other primary
-    // orientation source, never starves.
     let epic_height = if focused_epic_is_renderable {
         if focused_epic_branch_status.is_some() { 3 } else { 2 }
     } else {
@@ -146,7 +132,6 @@ pub fn render_with_focus(
     frame.render_widget(Paragraph::new(sep), chunks[chunk_idx]);
     chunk_idx += 1;
 
-    // Worker list
     render_worker_list(
         frame,
         chunks[chunk_idx],
@@ -157,17 +142,15 @@ pub fn render_with_focus(
     );
     chunk_idx += 1;
 
-    // Summary bar
     render_summary_bar(frame, chunks[chunk_idx], data, theme, supervisor_name);
 }
 
 /// Render epic status bar
 ///
-/// `live_groups` is the pre-computed unfocused-overview data (cas-6185c
-/// AC2) — built once by the caller (`render_with_focus`) via
-/// `unfocused_live_epic_groups` and threaded through here rather than
-/// recomputed. Only consulted on the unfocused/fallback paths below; the
-/// normal focused-and-renderable path ignores it entirely.
+/// `live_groups` is the pre-computed unfocused-overview data — built once by the caller
+/// (`render_with_focus`) via `unfocused_live_epic_groups` and threaded through here rather than
+/// recomputed. Only consulted on the unfocused/fallback paths below; the normal
+/// focused-and-renderable path ignores it entirely.
 #[allow(clippy::too_many_arguments)]
 fn render_epic_progress(
     frame: &mut Frame,
@@ -200,7 +183,6 @@ fn render_epic_progress(
         return;
     };
 
-    // Count tasks for this epic
     let in_progress_count = data
         .in_progress_tasks
         .iter()
@@ -300,20 +282,6 @@ fn render_unfocused_epic_placeholder(frame: &mut Frame, area: Rect, theme: &Acti
 const MAX_UNFOCUSED_EPIC_ROWS: usize = 4;
 
 /// Live, session-visible epics for the unfocused overview.
-///
-/// Reuses `data.tasks_by_epic()` (the same primitive backing the TASKS
-/// panel's own unfocused hint, cas-6945) filtered through the shared
-/// `epic_is_renderable_source_blind` gate (also cas-582d's own privacy
-/// check for the focused-epic path above, and — cas-6185c — the TASKS
-/// panel's unfocused hint too) so a session never surfaces a cross-project
-/// epic's id/title/counts it has no assignee-based claim to.
-///
-/// cas-6185c AC2: callers must compute this ONCE per frame and thread the
-/// result into both the sizing (`unfocused_epic_progress_height`) and
-/// render (`render_unfocused_overview`) steps — it used to be called
-/// independently by both, rebuilding the same clone-heavy grouping twice
-/// per frame (the exact pattern cas-eb7f deduped next door in the TASKS
-/// panel).
 fn unfocused_live_epic_groups(data: &DirectorData) -> Vec<cas_factory::EpicGroup> {
     data.live_epic_groups()
         .into_iter()
@@ -332,16 +300,9 @@ fn unfocused_live_epic_groups(data: &DirectorData) -> Vec<cas_factory::EpicGroup
 /// line) — the header and pin-hint footer are reserved separately by every
 /// caller and never counted here.
 ///
-/// cas-6185c AC4: used by BOTH `unfocused_epic_progress_height` (deciding
-/// how much height to REQUEST, with a generous "space is not the
-/// constraint" budget) and `render_unfocused_overview` (rendering within
-/// whatever height it actually GOT), so the two can never disagree at the
-/// boundary.
-///
-/// cas-6185c AC3: because the header+hint are reserved by the caller
-/// *before* this is consulted, the pin hint can never be starved out by
-/// overflow-line accounting the way it used to be (a >4-epic overview
-/// could silently drop the hint entirely).
+/// AC4: used by BOTH `unfocused_epic_progress_height` (deciding how much height to REQUEST, with a
+/// generous "space is not the constraint" budget) and `render_unfocused_overview` (rendering
+/// within whatever height it actually GOT), so the two can never disagree at the boundary.
 fn plan_unfocused_epic_rows(live_epic_count: usize, available_rows: usize) -> (usize, bool) {
     if live_epic_count == 0 || available_rows == 0 {
         // No room for any row (or nothing to show) — the header's own
@@ -371,10 +332,6 @@ fn plan_unfocused_epic_rows(live_epic_count: usize, available_rows: usize) -> (u
 /// back to the original 2-line placeholder height when there is nothing to
 /// show. Never claims more than half the panel so the worker list — the
 /// other primary orientation source — always keeps room.
-///
-/// Takes the already-computed `live_groups` (cas-6185c AC2 — callers build
-/// this once per frame via `unfocused_live_epic_groups` and pass it to both
-/// this and `render_unfocused_overview`) rather than `data` directly.
 fn unfocused_epic_progress_height(live_groups: &[cas_factory::EpicGroup], panel_height: u16) -> u16 {
     if live_groups.is_empty() {
         return 2;
@@ -392,16 +349,11 @@ fn unfocused_epic_progress_height(live_groups: &[cas_factory::EpicGroup], panel_
     (desired as u16).min(panel_height / 2).max(2)
 }
 
-/// Render the unfocused epic-progress chunk as a live-epics overview
-/// instead of a bare placeholder: a header, one row per live epic (id,
-/// truncated title, active/queued subtask counts), a "+K more" line if the
-/// list is longer than fits, and the focus_epic pin hint as a one-line
-/// footer — the hint always renders (cas-6185c AC3), even when overflow
-/// does. Falls back to the original single-line placeholder when there are
-/// no session-visible live epics to show.
-///
-/// Takes the already-computed `live_groups` (cas-6185c AC2, see
-/// `unfocused_epic_progress_height`) rather than `data` directly.
+/// Render the unfocused epic-progress chunk as a live-epics overview instead of a bare
+/// placeholder: a header, one row per live epic (id, truncated title, active/queued subtask
+/// counts), a "+K more" line if the list is longer than fits, and the focus_epic pin hint as a
+/// one-line footer — the hint always renders, even when overflow does. Falls back to the original
+/// single-line placeholder when there are no session-visible live epics to show.
 fn render_unfocused_overview(
     frame: &mut Frame,
     area: Rect,
@@ -425,8 +377,6 @@ fn render_unfocused_overview(
         styles.text_info.add_modifier(Modifier::BOLD),
     )));
 
-    // Header + hint are always reserved; plan_unfocused_epic_rows decides
-    // rows/overflow within whatever's left (cas-6185c AC3/AC4).
     let available_rows = (area.height as usize).saturating_sub(2);
     let (shown_count, needs_overflow) =
         plan_unfocused_epic_rows(live_groups.len(), available_rows);
@@ -505,7 +455,6 @@ fn render_worker_list(
             styles.text_primary
         };
 
-        // Build task info
         let current_task = agent_helpers::find_agent_in_progress_task(agent, data);
         let task_info = if let Some(task) = current_task {
             format!("▸ {} {}", task.id, task.title)
@@ -586,13 +535,11 @@ fn render_summary_bar(
     let styles = &theme.styles;
     let palette = &theme.palette;
 
-    // Count agent statuses
     let status_counts = agent_helpers::count_agent_statuses(&data.agents);
     let active = status_counts.active;
     let idle = status_counts.idle;
     let mut dead = status_counts.dead;
 
-    // Include missing supervisor as dead
     if !supervisor_name.is_empty()
         && !data
             .agents
@@ -638,7 +585,6 @@ fn render_summary_bar(
         ),
     ];
 
-    // Show blocked count if any
     if blocked_count > 0 {
         spans.extend([
             Span::raw(" │ "),
@@ -1170,7 +1116,6 @@ pub mod tests {
         );
     }
 
-    // --- cas-6185c: plan_unfocused_epic_rows / sizing-render agreement ---
 
     /// cas-6185c AC4: exhaustive coverage of the shared row-planning
     /// predicate, including the exact boundary that used to make sizing

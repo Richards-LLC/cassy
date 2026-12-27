@@ -2,9 +2,6 @@ import type { PairingRelayDelivery, PendingInvitation, PendingRelayRequest } fro
 import type { Scope } from "./types";
 import { withRequestDeadline } from "./request-deadline";
 
-// The relay may only request these Cassy Cloud scopes. The machine-side
-// `cas hub authorize` prompt is the consent boundary: it displays the origin
-// and requested/granted scopes and may narrow, but never elevate, this set.
 export const DEFAULT_PAIRING_SCOPES: Scope[] = ["machine-read", "session-read", "pane-read", "pane-input", "message-send", "pane-interrupt"];
 const USER_CODE = /^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/;
 const CREATE_PATH = "/api/hub/pairing/requests";
@@ -20,11 +17,6 @@ export class PairingRelayError extends Error {
   }
 }
 
-/**
- * Validate the reviewed, static-bundle relay boundary. Relay metadata is an
- * HTTPS origin only: paths, credentials, query strings, and fragments could
- * redirect pairing capabilities to an unreviewed endpoint and fail closed.
- */
 export function pairingRelayOrigin(value: string | null): string | null {
   if (!value) return null;
   try {
@@ -42,7 +34,6 @@ function relayEndpoint(origin: string, path: string): URL {
   return new URL(path, canonical);
 }
 
-/** Normalize a safe hub root URL to the origin used by authenticated traffic. */
 export function normalizeHubOrigin(value: string): string {
   try {
     const parsed = new URL(value);
@@ -112,7 +103,6 @@ async function createBoundedPairingRequest(fetcher: Fetcher, relayOrigin: string
   const response = await fetcher(relayEndpoint(relayOrigin, CREATE_PATH), {
     method: "POST", headers: { "Content-Type": "application/json" }, credentials: "omit", body: JSON.stringify(body), signal,
   });
-  // The relay caps codes per minute; any 429 here is that cap, whatever its body.
   if (response.status === 429) throw new PairingRelayError("rate_limited", "Too many codes just now — try again in a minute.");
   const value = await jsonRecord(response);
   if (response.status !== 201) throw relayError(response.status, value.error);

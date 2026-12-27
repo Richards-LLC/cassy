@@ -59,19 +59,15 @@ pub(crate) fn extract_activity_entity_id(tool_name: &str, input: &HookInput) -> 
 pub(crate) fn track_session_file(cas_root: &std::path::Path, file_path: &str) {
     let session_files_path = cas_root.join("session_files.json");
 
-    // Read existing files
     let mut files: Vec<String> = std::fs::read_to_string(&session_files_path)
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default();
 
-    // Add new file if not already present
     if !files.contains(&file_path.to_string()) {
         files.insert(0, file_path.to_string());
-        // Keep only recent files
         files.truncate(MAX_RECENT_FILES);
 
-        // Write back
         let _ = std::fs::write(
             &session_files_path,
             serde_json::to_string(&files).unwrap_or_default(),
@@ -112,10 +108,9 @@ pub(crate) fn current_agent_id(input: &HookInput) -> String {
 
 /// Clear session files (called on Stop and session end)
 ///
-/// The list is archived first. Stop fires after every assistant turn, so
-/// without the archive `get_session_files` was empty at essentially every
-/// SessionStart, and the file signal in the context query never existed
-/// (cas-3b80).
+/// The list is archived first. Stop fires after every assistant turn, so without the archive
+/// `get_session_files` was empty at essentially every SessionStart, and the file signal in the
+/// context query never existed.
 pub(crate) fn clear_session_files(cas_root: &std::path::Path) {
     super::session_query::archive_session_files(cas_root);
     let session_files_path = cas_root.join("session_files.json");
@@ -161,9 +156,8 @@ pub fn cleanup_agent_leases(
     cleanup_agent_leases_for_end(cas_root, session_id, None)
 }
 
-/// Whether a harness SessionEnd only replaced the conversation: Claude Code
-/// reports `reason: "clear"` for `/clear`, after which the same process
-/// starts a new session and keeps running (cas-e9fc).
+/// Whether a harness SessionEnd only replaced the conversation: Claude Code reports `reason:
+/// "clear"` for `/clear`, after which the same process starts a new session and keeps running.
 fn conversation_reset(end_reason: Option<&str>) -> bool {
     end_reason.is_some_and(|reason| reason.trim().eq_ignore_ascii_case("clear"))
 }
@@ -232,10 +226,9 @@ pub fn cleanup_observed_agent_leases(
         return Some(Vec::new());
     }
     crate::quality_ledger::session_ended(cas_root, session_id, Some(&agent.name));
-    // cas-ec5f (GH #1215): a supervisor's `/clear` keeps its identity too. Its
-    // MCP server outlives the conversation and still caches this row's id;
-    // tearing the row down made that server resurrect it as
-    // "Primary (re-registered)" beside the SessionStart's fresh row.
+    // A supervisor's `/clear` keeps its identity too. Its MCP server outlives the conversation and
+    // still caches this row's id; tearing the row down made that server resurrect it as "Primary
+    // (re-registered)" beside the SessionStart's fresh row.
     if conversation_reset(end_reason)
         && matches!(
             agent.role,
@@ -298,11 +291,9 @@ pub fn cleanup_observed_agent_leases(
             "SessionEnd unregister failed; durable cloud cleanup retained");
     }
 
-    // Add interruption note to tasks that were in progress (don't reset status)
     if let Ok(task_store) = open_task_store(cas_root) {
         for task_id in &released_task_ids {
             if let Ok(mut task) = task_store.get(task_id) {
-                // Only add note if task was in progress
                 if task.status == TaskStatus::InProgress {
                     add_interruption_note(&mut task, &agent.id);
                     let _ = task_store.update(&task);
@@ -338,7 +329,6 @@ pub fn cleanup_orphaned_tasks(cas_root: &std::path::Path) -> usize {
         Err(_) => return 0,
     };
 
-    // Get all in_progress tasks
     let in_progress = match task_store.list(Some(TaskStatus::InProgress)) {
         Ok(tasks) => tasks,
         Err(_) => return 0,
@@ -348,7 +338,6 @@ pub fn cleanup_orphaned_tasks(cas_root: &std::path::Path) -> usize {
         return 0;
     }
 
-    // Get all active leases
     let Ok(active_leases) = agent_store.list_active_leases() else {
         return 0;
     };
@@ -497,7 +486,6 @@ impl ExitBlockers {
                 "Wait for child agents to complete, then finish remaining tasks.".to_string(),
             );
         } else {
-            // Count tasks by status
             let open_count = self
                 .claimed_tasks
                 .iter()
@@ -522,8 +510,6 @@ impl ExitBlockers {
             lines.push("To exit, complete all remaining tasks:".to_string());
 
             if open_count > 0 {
-                // EPIC cas-8888 (cas-fd9f): own_tool_prefix() — reminder
-                // text describing what THIS agent should call.
                 let prefix = crate::harness_policy::own_tool_prefix();
                 lines.push(format!("  {open_count} open task(s): Start with {prefix}task action: start, implement, then close"));
             }
@@ -541,8 +527,6 @@ impl ExitBlockers {
     }
 }
 
-/// Whether `text` names task `id` as a whole token (`cas-ab12` is not named
-/// by `cas-ab123`).
 fn names_task_id(text: &str, id: &str) -> bool {
     let is_id_char = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
     !id.is_empty()
@@ -596,18 +580,15 @@ pub(crate) fn get_exit_blockers(
     let mut epic_ids = std::collections::HashSet::new();
 
     if let Some(ref agent) = agent {
-        // 1. Check for active child agents
         blockers
             .active_children
             .extend(agent_store.get_active_children(&agent.id)?);
 
-        // 2. Get claimed tasks (active leases)
         if let Ok(leases) = agent_store.list_agent_leases(&agent.id) {
             for lease in &leases {
                 if let Ok(task) = task_store.get(&lease.task_id) {
                     // Only include open tasks as blockers
                     if !task.is_terminal() {
-                        // Track epics for subtask check (directly claimed epics)
                         if task.task_type == TaskType::Epic {
                             epic_ids.insert(task.id.clone());
                         }
@@ -621,7 +602,6 @@ pub(crate) fn get_exit_blockers(
             }
         }
 
-        // 3. Get working_epics - epics the agent is actively working on
         if let Ok(working_epics) = agent_store.get_working_epics(&agent.id) {
             for epic_id in working_epics {
                 epic_ids.insert(epic_id);
@@ -634,7 +614,6 @@ pub(crate) fn get_exit_blockers(
     // used for working_epics will always match the session_id in Stop hook.
     // No need to check other agents' working_epics.
 
-    // 5. Get subtasks of all relevant epics
     let claimed_ids: std::collections::HashSet<_> = blockers
         .claimed_tasks
         .iter()
@@ -642,7 +621,6 @@ pub(crate) fn get_exit_blockers(
         .collect();
 
     for epic_id in &epic_ids {
-        // Skip epics that are already closed
         if let Ok(epic) = task_store.get(epic_id) {
             if epic.is_terminal() {
                 // Clean up stale working_epics entry
@@ -655,7 +633,6 @@ pub(crate) fn get_exit_blockers(
 
         if let Ok(subtasks) = task_store.get_subtasks(epic_id) {
             for subtask in subtasks {
-                // Include all non-closed subtasks - agent must complete the entire epic
                 if !subtask.is_terminal() && !claimed_ids.contains(subtask.id.as_str()) {
                     blockers
                         .subtask_epics
@@ -866,8 +843,6 @@ mod cas_85d9_lease_renewal_tests {
         CasDir { _tmp: tmp, root }
     }
 
-    /// A pulled InProgress task has no lease on this machine. SessionStart
-    /// must not turn that replica into a new Open write (GH #1896).
     #[test]
     fn session_start_preserves_peer_tasks_without_local_ownership_cas_0ff3() {
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -902,13 +877,6 @@ mod cas_85d9_lease_renewal_tests {
         }
     }
 
-    /// cas-85d9 AC3: a task held by a live, heartbeating worker past the
-    /// lease duration must still be observable as in-progress — proven at
-    /// the level that actually bit us (docs/requests wave-2 report):
-    /// `cleanup_orphaned_tasks`, which used to treat "no active lease" as
-    /// unconditional proof of a crashed session and silently reopen the
-    /// task to `Open`, corrupting ownership for a worker that was still
-    /// actively working it.
     #[test]
     fn heartbeating_worker_past_original_lease_duration_is_not_reopened() {
         let cas = setup_cas();
@@ -933,10 +901,6 @@ mod cas_85d9_lease_renewal_tests {
         // what production does every ~5-30s via the daemon tick.
         agent_store.heartbeat("agent-85d9").expect("heartbeat");
 
-        // Wait past the ORIGINAL 1s claim duration. Before cas-85d9, the
-        // lease would now be expired and `cleanup_orphaned_tasks` would
-        // reopen the task on the next SessionStart despite the worker
-        // being alive and having just heartbeated.
         std::thread::sleep(std::time::Duration::from_secs(2));
 
         // Model the same production reclaim-sweep timing as the sibling

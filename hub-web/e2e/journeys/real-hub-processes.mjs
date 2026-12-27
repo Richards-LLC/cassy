@@ -30,8 +30,6 @@ export async function darwinOwnedProcesses(root, remembered) {
   const table = await processTable(["-ax"]);
   const owned = new Set(table.some(row => row.pid === root?.pid && row.starttime === root.starttime)
     ? [root.pid] : []);
-  // Carry previously captured identities across reparenting, without admitting
-  // a recycled PID. The root is the Node ChildProcess owned by this fixture.
   for (const row of table)
     if (remembered.get(row.pid)?.starttime === row.starttime) owned.add(row.pid);
   let added;
@@ -49,8 +47,6 @@ export async function darwinOwnedProcesses(root, remembered) {
   return rows;
 }
 
-// Linux: this fixture's unique HOME marks its processes, including PTY
-// children that lead their own session or were reparented when the reaper exited.
 export async function linuxProcessIdentity(pid) {
   try {
     const stat = await readFile(`/proc/${pid}/stat`, "utf8");
@@ -87,9 +83,6 @@ async function signalOwned(identity, signal, identify) {
   catch (error) { if (error.code !== "ESRCH") throw error; }
 }
 
-// Stop every captured owned process, and return only once none remains.
-// With a leader, its children (the daemon) stop first so the leader (the
-// reaper) can wait for them and finish its exit receipt.
 export async function stopOwnedProcesses(list, identify, leader) {
   let processes = await list();
   const exited = async () => {
@@ -106,8 +99,6 @@ export async function stopOwnedProcesses(list, identify, leader) {
       await signalOwned(child, "SIGTERM", identify);
     if (await exited()) return;
   }
-  // Each signal is bounded to a PID that is still owned with the same start
-  // fingerprint, including a provider detached into its own process group.
   for (const signal of ["SIGTERM", "SIGKILL"]) {
     for (const child of processes) await signalOwned(child, signal, identify);
     if (await exited()) return;
@@ -115,10 +106,6 @@ export async function stopOwnedProcesses(list, identify, leader) {
   throw Error("owned launch processes did not exit; fixture retained");
 }
 
-// Linux cleanup before the fixture HOME is removed. A daemon writes lifecycle
-// records into HOME while it tears down, so every HOME-owned process must be
-// gone first. The launch shim records the hub-started reaper in launched-pid
-// only after it starts, so a launch caught mid-start has no record: sweep then.
 export async function stopLinuxFixtureProcesses(home) {
   const launched = join(home, "launched-pid");
   let leader;

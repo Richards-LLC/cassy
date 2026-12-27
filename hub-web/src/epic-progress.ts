@@ -1,13 +1,10 @@
 import { splitBar, splitText } from "./progress-view";
 import type { ProjectEpic } from "./progress-model";
 
-/** Rows shown before "Show N more". */
 export const LIVE_EPIC_ROWS = 5;
 
 interface ProjectSession { readonly name: string; readonly project?: string; readonly project_dir?: string }
 
-/** The running sessions whose status feeds Live epics: the selected project's
- * only, on every machine. Other projects' sessions are never read for it. */
 export function projectSessions<T extends ProjectSession>(sessions: ReadonlyMap<string, readonly T[]>, project: string | undefined,
   key: (machineId: string, session: T) => string): { machineId: string; session: T }[] {
   if (!project) return [];
@@ -18,17 +15,13 @@ export interface LiveEpicsOptions {
   readonly project: string;
   readonly live: readonly ProjectEpic[];
   readonly quiet: number;
-  /** Only a project on two machines names the machine on each task. */
   readonly multiMachine: boolean;
   readonly explorerHref?: string | null;
-  /** "Checking prowl…" while a peer's first status is on its way. */
   readonly pending: readonly string[];
-  /** Peers whose status failed, with their last-known time. */
   readonly failed: readonly { label: string; at?: number }[];
   readonly retry: () => void;
 }
 
-// Disclosure state belongs to the browser and survives every status re-render.
 const expanded = new Set<string>();
 const showingAll = new Set<string>();
 const stateKey = (project: string, epic: string) => JSON.stringify([project, epic]);
@@ -51,7 +44,6 @@ function taskList(document: Document, rows: readonly ProjectEpic["rows"][number]
   const list = element(document, "ul", "live-epic-task-list");
   for (const row of rows) {
     const item = element(document, "li", `live-epic-task${row.state === "Blocked" ? " is-blocked" : ""}`);
-    // The task's plain title, never its id.
     item.append(element(document, "span", "live-epic-task-title", row.task.title?.trim() || "Untitled task"));
     const meta = element(document, "span", "live-epic-task-meta");
     meta.append(element(document, "span", "live-epic-task-worker", row.worker ?? "Unassigned"));
@@ -118,8 +110,6 @@ function epicRow(document: Document, epic: ProjectEpic, index: number, options: 
   const mergedRows = epic.rows.filter(row => row.group === "Merged");
   const mergedCount = epic.counts?.merged ?? mergedRows.length;
   if (mergedCount) {
-    // Closed tasks are not part of the status snapshot: Merged lists the
-    // merged deliveries it has and points at the full board for the rest.
     const merged = element(document, "details", "live-epic-group live-epic-merged");
     const summary = element(document, "summary", "live-epic-group-label", `Merged · ${mergedCount}`); summary.dataset.testid = "live-epic-group-label";
     merged.append(summary);
@@ -145,7 +135,6 @@ function epicRow(document: Document, epic: ProjectEpic, index: number, options: 
   return item;
 }
 
-/** Live epics for the selected project. Absent when there are none. */
 export function liveEpicsSection(document: Document, options: LiveEpicsOptions): HTMLElement | undefined {
   if (!options.live.length && !options.pending.length && !options.failed.length && !options.quiet) return undefined;
   const section = element(document, "section", "live-epics"); section.dataset.testid = "live-epics";

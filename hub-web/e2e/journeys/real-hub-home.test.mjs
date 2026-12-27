@@ -13,7 +13,6 @@ test('macOS real-hub HOME keeps the native daemon socket within its 103-byte lim
   await mkdir(longTmp);
   const home = await createRealHubHome({ platform: 'darwin', temporaryDirectory: longTmp });
   t.after(() => rm(home, { recursive: true, force: true }));
-  // validate_daemon_start checks the longer GUI path before the TUI socket.
   const socket = join(home, '.cas', 'factory-real-hub-journey.gui.sock');
   assert.ok(Buffer.byteLength(socket) <= 103, `native socket is ${Buffer.byteLength(socket)} bytes: ${socket}`);
   await mkdir(join(home, '.cas'));

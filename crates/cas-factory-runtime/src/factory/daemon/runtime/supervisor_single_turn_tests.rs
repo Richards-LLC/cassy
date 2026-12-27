@@ -291,8 +291,6 @@ pub async fn named_supervisor_notice_without_a_turn_requests_one_guarded_restart
     assert_eq!(queue.message_delivery_report(id).unwrap().unwrap().wake_attempt, cas_store::WakeAttempt::Failed);
     let pid = daemon.app.mux.pane_process_group_id(&name);
     daemon.app.mux.get(&name).unwrap().deliver_user_input(b"unsent operator draft", cas_mux::UserInputKind::KeyStream).await.unwrap();
-    // cas-30db (Prowl #597289): the draft defers each restart, never types over
-    // it or replaces the pane, and the still-unsettled row asks again, bounded.
     let mut asked = 1;
     loop {
         daemon.take_supervisor_restart_request();
@@ -844,9 +842,8 @@ pub async fn cas_3f90_fyi_and_forged_wake_stay_quiet_and_readable() {
     assert_eq!(explicit[0].prompt, body);
 }
 
-/// A blocker body over the hook budget, or one that fits alone but not with
-/// row framing, takes the Teams relay with the body untruncated (cas-7aca:
-/// blockers stay whole).
+/// A blocker body over the hook budget, or one that fits alone but not with row framing, takes the
+/// Teams relay with the body untruncated (blockers stay whole).
 async fn over_budget_event_relays_the_whole_body(padding: impl Fn(usize) -> String, fits_alone: bool) {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (_root, mut daemon) = fixture().await;
@@ -1128,8 +1125,6 @@ pub async fn cas_aa152_codex_dispatch_enforces_sender_policy_during_tools_and_id
                 assert!(inputs.has_transcript, "{context}: dispatch must read the native rollout");
                 assert_eq!(inputs.tool_call == super::queue_and_events::ToolCallEvidence::InFlight, busy, "{context}");
                 if expected {
-                    // cas-7aca: the operator's body arrives whole; any other
-                    // sender's wake is one line plus the state snapshot.
                     if sender == "operator" {
                         typed_once(&root, &mut daemon, &body).await;
                     } else {
@@ -1206,8 +1201,6 @@ pub async fn cas_bc4d_directed_batches_preserve_budget_and_legacy_guards() {
         settle_injected_writes(&mut daemon).await;
         let inbox = teams_messages(&daemon);
         if budget {
-            // cas-7aca: an oversized directed burst is one turn of wake lines
-            // on either harness, never a Teams copy of the bodies.
             let typed = tokio::time::timeout(Duration::from_secs(5), async {
                 loop {
                     daemon.process_prompt_queue().await.unwrap();
@@ -1316,7 +1309,6 @@ pub async fn cas_062b_commander_send_waits_only_for_a_live_pane_draft() {
     daemon.pane_silent_since.insert(supervisor.clone(), Instant::now() - Duration::from_secs(600));
     daemon.app.mux.get(&supervisor).unwrap()
         .deliver_user_input(b"you ar", cas_mux::UserInputKind::KeyStream).await.unwrap();
-    // cas-1837: focus out and in, and an empty paste, leave the draft's length known.
     daemon.process_input(b"\x1b[O\x1b[I").await.unwrap();
     daemon.app.mux.get(&supervisor).unwrap()
         .deliver_user_input(b"\x1b[200~\x1b[201~", cas_mux::UserInputKind::StructuredPaste).await.unwrap();
@@ -1335,9 +1327,6 @@ pub async fn cas_062b_commander_send_waits_only_for_a_live_pane_draft() {
     let queue = crate::store::open_prompt_queue_store(daemon.app.cas_dir()).unwrap();
     assert!(queue.message_delivery_report(id).unwrap().unwrap().delivered_at.is_none(),
         "a live draft is never typed over");
-    // cas-1837: TUI reads split anywhere, even right after an Esc and with a pass that reads
-    // nothing between them: a focus report and wheel ticks keep the draft's length, and a factory
-    // scroll frame types nothing.
     daemon.listener.set_nonblocking(true).unwrap();
     let mut client = std::os::unix::net::UnixStream::connect(daemon.app.cas_dir().join("test.sock")).unwrap();
     daemon.accept_clients().unwrap();
@@ -1462,8 +1451,8 @@ pub async fn cas_062b_commander_send_waits_only_for_a_live_pane_draft() {
     assert!(!daemon.shutdown.load(std::sync::atomic::Ordering::Relaxed));
 }
 
-/// Send `input` from an attached TUI client in two writes, split at every point, each read by
-/// a pass followed by a pass that reads nothing (cas-1837).
+/// Send `input` from an attached TUI client in two writes, split at every point, each read by a
+/// pass followed by a pass that reads nothing.
 async fn read_split_everywhere(daemon: &mut FactoryDaemon, client: &mut std::os::unix::net::UnixStream, input: &[u8]) {
     use std::io::Write;
     for split in 1..input.len() {

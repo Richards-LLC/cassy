@@ -20,7 +20,7 @@ fn queue_frame(client: &mut GuiConnection, frame: &[u8]) {
 pub(super) fn commander_control_from_gui_message(
     message: &ClientMessage,
 ) -> Option<super::delivery::CommanderControl> {
-    // cas-ca22: the GUI socket carries no relay authentication.
+    // The GUI socket carries no relay authentication.
     super::delivery::commander_control_from_message(message, false)
 }
 
@@ -82,7 +82,6 @@ impl FactoryDaemon {
                     let client_id = self.next_gui_client_id;
                     self.next_gui_client_id += 1;
 
-                    // Build and send Welcome message with current state
                     let state = self.build_session_state();
                     let scrollback = self.build_scrollback(&state);
                     let welcome = DaemonMessage::Welcome {
@@ -140,7 +139,6 @@ impl FactoryDaemon {
 
         for client_id in client_ids {
             if let Some(client) = self.gui_clients.get_mut(&client_id) {
-                // Read available bytes
                 let mut buf = [0u8; 4096];
                 loop {
                     match client.stream.get_mut().read(&mut buf) {
@@ -159,7 +157,6 @@ impl FactoryDaemon {
                     }
                 }
 
-                // Parse complete messages from the read buffer
                 loop {
                     if client.read_buf.len() < FRAME_HEADER_SIZE {
                         break;
@@ -213,9 +210,9 @@ impl FactoryDaemon {
 
     /// Flush pending output to all GUI clients.
     pub fn flush_gui_client_output(&mut self) {
-        // A failed output write does not imply an empty input half. A sender
-        // can send Input and close after this pass's input read (cas-b235).
-        // Only process_gui_client_input may remove it, after draining frames.
+        // A failed output write does not imply an empty input half. A sender can send Input and
+        // close after this pass's input read. Only process_gui_client_input may remove it, after
+        // draining frames.
         for client in self.gui_clients.values_mut() {
             if client.write_buf.is_empty() {
                 continue;
@@ -322,8 +319,6 @@ impl FactoryDaemon {
 
     /// Handle a single ClientMessage from a GUI client.
     pub async fn handle_gui_message(&mut self, client_id: usize, msg: ClientMessage) {
-        // GH #1165: operator commands may touch the store under the pass
-        // wait budget; terminal IO may not.
         let _operator_command = (!super::ws_client::is_terminal_io(&msg))
             .then(cas_store::wait_budget::permit_store_access);
         if let Some(control) = commander_control_from_gui_message(&msg) {
@@ -357,8 +352,6 @@ impl FactoryDaemon {
                 let root = self.app.cas_dir().to_path_buf();
                 let session = self.session_name.clone();
                 let dispatch = dispatch_id.clone();
-                // Claim and authority checks stay exact, but never inherit the
-                // client-input thread's 50 ms pass budget (cas-d0f6).
                 let submitted = self.queue_jobs.submit_external(JobSpec {
                     kind: "VerifierLaunch",
                     key: format!("VerifierLaunch:{client_id}:{dispatch_id}"),
@@ -466,8 +459,6 @@ impl FactoryDaemon {
             }
             ClientMessage::Input { pane_id, data } => {
                 let actual = self.resolve_pane_name(&pane_id);
-                // Unified KeyStream submit API (cas-7f6f). Paste/drop are not
-                // delivered on this message path.
                 let _ = self
                     .app
                     .mux
@@ -506,14 +497,10 @@ impl FactoryDaemon {
             } => {
                 let actual = self.resolve_pane_name(&pane_id);
 
-                // Store this client's size for the pane
                 if let Some(client) = self.gui_clients.get_mut(&client_id) {
                     client.pane_sizes.insert(actual.clone(), (cols, rows));
                 }
 
-                // A viewer's size is a request, not a command (cas-37f8): reply
-                // with the authoritative size whenever it differs so the client
-                // renders that instead of retrying.
                 if let Some(decision) = self.apply_effective_pane_size(&actual)
                     && (decision.cols != cols || decision.rows != rows)
                 {
@@ -543,8 +530,8 @@ impl FactoryDaemon {
                             request_id: None,
                             isolate: false,
                             spec,
-                            // cas-6913: task_id pre-assignment is MCP-only for
-                            // now — the GUI client protocol has no task_id field.
+                            // Task_id pre-assignment is MCP-only for now — the GUI client protocol
+                            // has no task_id field.
                             task_id: None,
                         });
                     }
@@ -578,10 +565,9 @@ impl FactoryDaemon {
             } => {
                 let actual = self.resolve_pane_name(&pane_id);
                 if urgent {
-                    // Urgent: interrupt-and-redirect by name via the PTY,
-                    // bypassing the inbox even in teams mode (cas-c931).
-                    // cas-ab80: frame Codex payloads with the same sender
-                    // contract as normal delivery (director is the inject source).
+                    // Urgent: interrupt-and-redirect by name via the PTY, bypassing the inbox even
+                    // in teams mode. Frame Codex payloads with the same sender contract as normal
+                    // delivery (director is the inject source).
                     let harness = self.app.harness_for(&actual);
                     let payload = super::delivery::prepare_pty_machine_delivery(
                         self.app.cas_dir(),
@@ -592,15 +578,9 @@ impl FactoryDaemon {
                         None,
                     );
                     let settle = self.urgent_settle_duration(&actual);
-                    // cas-786a6: a command; the payload follows the settle on
-                    // a later pass and its outcome is logged there.
                     self.begin_operator_urgent_inject(&actual, &payload, settle)
                         .await;
                 } else {
-                    // Recipient-aware routing (cas-b68a): inject reaches a Codex pane
-                    // via PTY even when the supervisor runs Claude teams.
-                    // color=Some(DIRECTOR_AGENT_COLOR): D-4 (cas-405f) — match the
-                    // director's config.json color so the inbox bubble isn't misattributed.
                     let _ = self
                         .deliver_to_worker(
                             &actual,
@@ -665,7 +645,6 @@ impl FactoryDaemon {
         let focused = self.app.mux.focused().map(|p| p.id().to_string());
         let mut panes = Vec::new();
 
-        // Add supervisor
         let sup_name = self.app.supervisor_name().to_string();
         let sup_exited = self.app.mux.get(&sup_name).is_some_and(|p| p.has_exited());
         let (input_bytes_received, input_bytes_written) = self.app.mux.get(&sup_name)
@@ -680,7 +659,6 @@ impl FactoryDaemon {
             input_bytes_written,
         });
 
-        // Add workers
         for name in self.app.worker_names() {
             let exited = self.app.mux.get(name).is_some_and(|p| p.has_exited());
             let (input_bytes_received, input_bytes_written) = self.app.mux.get(name)
@@ -762,7 +740,6 @@ impl FactoryDaemon {
     /// Recalculate effective pane sizes after a GUI client disconnects.
     /// The disconnected client may have been the smallest, so panes can expand.
     fn reconcile_after_gui_disconnect(&mut self) {
-        // Collect all pane IDs that any remaining GUI or WS client has sizes for
         let mut pane_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
         for client in self.gui_clients.values() {
             pane_ids.extend(client.pane_sizes.keys().cloned());
@@ -780,13 +757,6 @@ impl FactoryDaemon {
 
     /// The size the operator's local dashboard has allocated to this pane, or
     /// `None` when no local dashboard is attached (headless / remote-only).
-    ///
-    /// The allocation is read from the app's live layout on every call. It
-    /// used to come from a snapshot refreshed only on terminal resizes, which
-    /// went stale when workers spawned, the sidecar toggled or the split
-    /// changed; the next viewer attach then re-applied the old width
-    /// (cas-06a2). The live full-mode client check is what makes a
-    /// remote-only session fall back to viewer-driven geometry (cas-37f8).
     pub(super) fn local_dashboard_pane_size(&self, pane_id: &str) -> Option<(u16, u16)> {
         let dashboard_attached = self
             .clients
@@ -810,10 +780,10 @@ impl FactoryDaemon {
     /// Calculate and apply the effective size for a pane across all client types
     /// (TUI, GUI, WebSocket/hub).
     ///
-    /// While the operator's local dashboard is attached it owns the geometry:
-    /// remote viewers render the authoritative size on their side and can never
-    /// shrink the PTY (cas-37f8). With no dashboard attached, the smallest
-    /// viewer wins so every viewer can display the content without clipping.
+    /// While the operator's local dashboard is attached it owns the geometry: remote viewers
+    /// render the authoritative size on their side and can never shrink the PTY. With no dashboard
+    /// attached, the smallest viewer wins so every viewer can display the content without
+    /// clipping.
     pub(super) fn apply_effective_pane_size(&mut self, pane_id: &str) -> Option<PaneSizeDecision> {
         let mut viewers: Vec<(u16, u16)> = Vec::new();
         for client in self.gui_clients.values() {

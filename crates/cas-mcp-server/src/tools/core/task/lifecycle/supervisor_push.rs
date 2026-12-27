@@ -504,25 +504,9 @@ fn failure_classes(cas_root: &Path, task_id: &str) -> Option<String> {
 }
 
 fn repair_class_guidance(cas_root: &Path, task_id: &str) -> String {
-    let recurring = crate::tools::core::task::repeat_review::recurring_blocking_files(cas_root, task_id)
-        .unwrap_or_default();
-    let instruction = match failure_classes(cas_root, task_id) {
+    match failure_classes(cas_root, task_id) {
         Some(classes) => format!("Failure class: {classes}. {REPAIR_CLASS_FIX_INSTRUCTION}"),
         None => REPAIR_CLASS_FIX_INSTRUCTION.to_string(),
-    };
-    if recurring.is_empty() {
-        instruction
-    } else {
-        let files = recurring
-            .iter()
-            .take(3)
-            .map(|entry| entry.file.as_str())
-            .collect::<Vec<_>>()
-            .join(", ");
-        format!(
-            "{instruction} Repeated blocking findings in {files} require `{}` (outcomes × required result × code line) in the task artifacts directory before re-park.",
-            crate::tools::core::task::repeat_review::FLOW_FILE_NAME,
-        )
     }
 }
 

@@ -11,8 +11,7 @@ import { customActive } from "./theme-paint";
 import { authorLabel, choiceName, instant, themeVerdict, type AppliedTheme, type Choice, type LibraryCatalog, type LibraryEdit, type LibraryEntry, type LibraryPreview, type LibrarySave, type ThemeController } from "./theme";
 import { PHONE_MEDIA_QUERY } from "./viewport";
 
-/** Everything the sheet needs from the theme controller; fixtures pass a still one. */
-export type AppearanceSource = Pick<ThemeController, "snapshot" | "onChange" | "chooseColourway" | "restoreDefault" | "applyHistory" | "revertPrevious" | "setMoodThemes" | "handBack" | "library" | "previewLibrary" | "applyLibrary" | "editLibrary">;
+export type AppearanceSource = Pick<ThemeController, "snapshot" | "onChange" | "chooseColourway" | "restoreDefault" | "applyHistory" | "revertPrevious" | "setMoodThemes" | "handBack" | "library" | "libraryThumbnail" | "previewLibrary" | "applyLibrary" | "editLibrary">;
 
 const SCHEMES: ReadonlyArray<readonly [SchemePreference, string]> = [["system", "System"], ["light", "Light"], ["dark", "Dark"]];
 const CHIP_ROLES = ["canvas", "surface", "ink", "action", "link"] as const;
@@ -24,6 +23,17 @@ function chipColours(choice: Choice, scheme: "light" | "dark"): string[] {
 
 const chips = (colours: string[]): SafeHtml => html`<span class="appearance-chips" aria-hidden="true">${colours.map((hex, at) => html`<span class="appearance-chip" data-chip="${hex}" data-role="${CHIP_ROLES[at]}"></span>`)}</span>`;
 
+const THUMBNAIL_CONCURRENCY = 2;
+const pictureId = (key: string, scheme: "light" | "dark"): string => `${key}:${scheme}`;
+
+function frame(entry: LibraryEntry, scheme: "light" | "dark", picture?: string | null): SafeHtml {
+  const [canvas, surface, ink, action] = entry.palette?.[scheme] ?? [];
+  return html`<span class="appearance-thumb" aria-hidden="true" ${canvas ? html`data-chip="${canvas}"` : ""} ${entry.thumbnail ? html`data-picture="${entry.thumbnail}"` : ""}>
+    ${canvas ? html`<span class="appearance-thumb-rail" data-chip="${surface}"></span><span class="appearance-thumb-line" data-chip="${ink}"></span><span class="appearance-thumb-action" data-chip="${action}"></span>` : ""}
+    ${picture ? html`<img src="${picture}" alt="">` : ""}
+  </span>`;
+}
+
 interface Selection {
   hub: string;
   entry: LibraryEntry;
@@ -34,7 +44,6 @@ interface Selection {
   edit?: { action: LibraryEdit["action"]; draft: string; busy?: boolean; error?: string };
 }
 
-/** What identifies a control across a rebuild: its marked name, or for a field's choice its group and value. */
 const focusKey = (control: Element | null): string | undefined =>
   (control as HTMLElement | null)?.dataset?.focus ??
   (control instanceof HTMLInputElement && control.name ? `${control.name}=${control.value}` : undefined);
@@ -42,7 +51,6 @@ const focusKey = (control: Element | null): string | undefined =>
 const savedThemes = (history: readonly AppliedTheme[]): string[] =>
   history.flatMap(item => item.library_save?.status === "saved" ? [item.library_save.name] : []);
 
-/** The Appearance sheet: the one place a theme is both named and shown. Lazy, body-mounted, renders from the controller. */
 export class AppearanceSheet {
   private dialog?: HTMLDialogElement;
   private release?: () => void;
@@ -51,6 +59,8 @@ export class AppearanceSheet {
   private loading?: AbortController;
   private selection?: Selection;
   private libraryNotice?: string;
+  private readonly pictures = new Map<string, string | null>();
+  private thumbnailLoad?: { stop: AbortController; scheme: "light" | "dark"; catalog: LibraryCatalog };
   private readonly deletedWithWarning = new Set<string>();
   constructor(private readonly source: AppearanceSource, private readonly doc: Document = document) {}
 
@@ -61,7 +71,6 @@ export class AppearanceSheet {
     this.libraryNotice = undefined;
     this.deletedWithWarning.clear();
     this.render();
-    // A repaint from another browser, or another machine, updates the open sheet in place.
     let { history } = this.source.snapshot();
     this.release?.();
     this.release = this.source.onChange(() => {
@@ -70,7 +79,6 @@ export class AppearanceSheet {
       const previous = history;
       history = snapshot.history;
       const saves = savedThemes(previous), current = savedThemes(history);
-      // A directly applied theme has a library link without an autosave label.
       const unlinked = history.some(item => !item.library_id && previous.some(old =>
         old.library_id && old.id === item.id && old.set_at === item.set_at));
       this.catalogStale ||= unlinked || current.some(entry => !saves.includes(entry)) || saves.some(entry => !current.includes(entry));
@@ -100,6 +108,9 @@ export class AppearanceSheet {
       this.loading = undefined;
       this.selection?.request.abort();
       this.selection = undefined;
+      this.stopPictures();
+      for (const url of this.pictures.values()) if (url) URL.revokeObjectURL(url);
+      this.pictures.clear();
     });
     this.doc.body.append(dialog);
     this.dialog = dialog;
@@ -161,6 +172,7 @@ export class AppearanceSheet {
     if (!catalog || !entry) return;
     const selection: Selection = { hub: catalog.hub, entry, request: new AbortController() };
     this.selection = selection;
+    this.stopPictures();
     const scheme = this.doc.documentElement.dataset.scheme === "dark" ? "dark" : "light";
     const viewport = this.doc.defaultView?.matchMedia(PHONE_MEDIA_QUERY).matches ? "phone" : "desktop";
     this.render();
@@ -172,6 +184,34 @@ export class AppearanceSheet {
       selection.error = "Couldn’t prepare this theme’s preview.";
     }
     if (this.selection === selection && dialog.open && !selection.edit) this.render();
+  }
+
+  private stopPictures(): void {
+    this.thumbnailLoad?.stop.abort();
+    this.thumbnailLoad = undefined;
+  }
+
+  private loadPictures(catalog: LibraryCatalog, scheme: "light" | "dark"): void {
+    if (this.thumbnailLoad?.catalog === catalog && this.thumbnailLoad.scheme === scheme) return;
+    this.stopPictures();
+    const run = this.thumbnailLoad = { stop: new AbortController(), scheme, catalog };
+    const queue = catalog.themes.flatMap(({ name, thumbnail: key }) => key && !this.pictures.has(pictureId(key, scheme)) ? [{ name, key, scheme }] : []);
+    const fetchNext = async (): Promise<void> => {
+      for (let picture = queue.shift(); picture; picture = queue.shift()) {
+        const blob = await this.source.libraryThumbnail(catalog.hub, picture, run.stop.signal).catch(() => undefined);
+        if (run.stop.signal.aborted) return;
+        const url = blob ? URL.createObjectURL(blob) : null;
+        this.pictures.set(pictureId(picture.key, scheme), url);
+        const card = this.thumbnailLoad === run && this.dialog?.querySelector(`[data-picture="${picture.key}"]`);
+        if (url && card && !card.querySelector("img")) {
+          const image = this.doc.createElement("img");
+          image.alt = "";
+          image.src = url;
+          card.append(image);
+        }
+      }
+    };
+    for (let worker = 0; worker < THUMBNAIL_CONCURRENCY; worker++) void fetchNext();
   }
 
   private backToLibrary(selection: Selection): void {
@@ -246,7 +286,8 @@ export class AppearanceSheet {
     return html`<section aria-labelledby="appearance-library"><h3 id="appearance-library">Team theme library</h3>
       ${this.libraryNotice ? html`<p class="appearance-reason" role="status" tabindex="-1" data-focus="library-notice">${this.libraryNotice}</p>` : ""}
       ${entries?.length ? html`<ul class="appearance-library" role="list">${entries.map((entry, index) => html`<li>
-        <button class="appearance-swatch" type="button" data-act="preview" data-id="${entry.name}" data-focus="swatch-${entry.name}" aria-label="${entry.name}" ${entry.description ? html`aria-describedby="appearance-description-${index}"` : ""}>
+        <button class="appearance-card" type="button" data-act="preview" data-id="${entry.name}" data-focus="swatch-${entry.name}" aria-label="${entry.name}" ${entry.description ? html`aria-describedby="appearance-description-${index}"` : ""}>
+          ${frame(entry, scheme, entry.thumbnail ? this.pictures.get(pictureId(entry.thumbnail, scheme)) : undefined)}
           ${entry.palette ? chips(entry.palette[scheme]) : ""}
           <strong>${entry.name}</strong>${entry.description ? html`<span id="appearance-description-${index}" class="appearance-description">${entry.description}</span>` : ""}
         </button>
@@ -263,6 +304,7 @@ export class AppearanceSheet {
     return html`<header class="appearance-heading"><h2 id="appearance-title">Preview ${entry.name}</h2>
       <button type="button" data-act="preview-back" data-focus="preview-back">Back</button></header>
       ${result?.image ? html`<img class="appearance-preview-image" src="data:image/png;base64,${result.image}" alt="Commander in ${entry.name}">` : entry.palette ? chips(entry.palette[scheme]) : ""}
+      ${entry.description ? html`<p class="appearance-preview-description">${entry.description}</p>` : ""}
       ${status ? html`<p class="appearance-reason" role="status">${status}</p>` : ""}
       <div class="appearance-actions">
         ${result?.can_apply ? html`<button class="primary" type="button" data-act="library-apply" data-focus="library-apply" ${applying ? "disabled" : ""}>Apply theme</button>` :
@@ -296,7 +338,6 @@ export class AppearanceSheet {
     }
   }
 
-  /** Rebuild in place and put focus back on the same control. */
   private render(): void {
     const dialog = this.dialog!;
     const focused = focusKey(this.doc.activeElement);
@@ -345,5 +386,6 @@ export class AppearanceSheet {
     // Chip colours are set through the CSSOM: an inline style attribute would not pass the hosted CSP.
     for (const chip of dialog.querySelectorAll<HTMLElement>("[data-chip]")) chip.style.setProperty("--chip", chip.dataset.chip!);
     if (focused) this.focus(focused);
+    if (!this.selection && this.catalog) this.loadPictures(this.catalog, scheme);
   }
 }

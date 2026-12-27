@@ -1,11 +1,9 @@
-/** An sRGB colour, as the daemon's style runs carry it. */
 export interface TranscriptColor {
   readonly r: number;
   readonly g: number;
   readonly b: number;
 }
 
-/** How a cell occupies the grid: a wide glyph's trailing half carries no text. */
 export const TRANSCRIPT_CELL_WIDE = {
   narrow: 0,
   wide: 1,
@@ -13,7 +11,6 @@ export const TRANSCRIPT_CELL_WIDE = {
   spacerHead: 3,
 } as const;
 
-/** One styled run of a pane row: a single cell, or several sharing a style. */
 export interface TranscriptCell {
   readonly text: string;
   readonly wide: number;
@@ -26,31 +23,18 @@ export interface TranscriptCell {
   readonly underline: boolean;
 }
 
-/** One row of a pane's screen, with its soft-wrap links when they are known. */
 export interface TranscriptRow {
   readonly cells: readonly TranscriptCell[];
   readonly text: string;
   readonly isWrapContinuation: boolean;
-  /** Whether this row soft-wraps onto the next row. */
   readonly wrapsToNext: boolean;
 }
 
 
-/**
- * The transcript is the reflowed reading view of a pane: the emulator's own
- * logical lines rendered as wrapping text at UI size, instead of a fixed grid
- * squeezed into a phone's CSS width.
- *
- * It is built client-side from rows of the pane's screen: the daemon's own
- * rendered rows (cas-f285), whose style runs carry ANSI colour and weight, and
- * soft-wrap links where a source knows them. See hub-web/DESIGN.md for the
- * seam decision.
- */
 
 export interface TranscriptSegment {
   readonly text: string;
   readonly foreground: TranscriptColor;
-  /** Null when the cell keeps the theme background; a colour when it highlights. */
   readonly background: TranscriptColor | null;
   readonly bold: boolean;
   readonly italic: boolean;
@@ -61,10 +45,6 @@ export interface TranscriptSegment {
 export interface TranscriptLine {
   readonly segments: readonly TranscriptSegment[];
   readonly text: string;
-  /**
-   * Columns a wrapped continuation must be pushed by so it stays inside the
-   * line's own gutter rather than falling back to column 0.
-   */
   readonly indent: number;
   readonly blank: boolean;
 }
@@ -74,15 +54,10 @@ export interface TranscriptTheme {
   readonly background: TranscriptColor;
 }
 
-/**
- * Gutter glyphs agent TUIs use to open a block whose continuation lines are
- * indented under it. A wrap inside such a line has to clear the gutter too.
- */
 const GUTTER_MARKERS = new Set([
   "›", ">", "⎿", "•", "·", "▪", "▸", "▶", "●", "○", "⏺", "✻", "✽", "✢", "-", "*", "+", "│", "|", "┃",
 ]);
 
-/** A hanging indent wide enough to swallow a phone line is worse than none. */
 const MAX_INDENT = 10;
 
 function sameColor(left: TranscriptColor, right: TranscriptColor): boolean {
@@ -104,10 +79,6 @@ function sameStyle(left: TranscriptSegment, cell: TranscriptCell, background: Tr
     && left.strikethrough === cell.strikethrough;
 }
 
-/**
- * Columns to hang a wrapped continuation by: the line's own leading whitespace,
- * plus a gutter marker and the whitespace that follows it.
- */
 export function transcriptIndent(text: string): number {
   const characters = [...text];
   let index = 0;
@@ -165,11 +136,6 @@ function buildLine(cells: readonly TranscriptCell[], theme: TranscriptTheme): Tr
   };
 }
 
-/**
- * Reflowable logical lines for a grid snapshot. Rows the emulator soft-wrapped
- * are rejoined, blank padding is trimmed, and interior blank runs collapse to a
- * single break so a redrawn TUI screen reads as a transcript rather than a form.
- */
 export function transcriptLines(rows: readonly TranscriptRow[], theme: TranscriptTheme): TranscriptLine[] {
   const groups: TranscriptCell[][] = [];
   let previousWraps = false;
@@ -192,10 +158,6 @@ export function transcriptLines(rows: readonly TranscriptRow[], theme: Transcrip
   return collapsed;
 }
 
-/**
- * Identity of a rendered line. Streaming re-renders only the lines whose key
- * changed, so a chatty build does not rebuild the whole transcript each frame.
- */
 export function transcriptLineKey(line: TranscriptLine): string {
   return line.segments
     .map((segment) => [
@@ -219,15 +181,10 @@ export interface TranscriptViewport {
  */
 const TAIL_TOLERANCE_PX = 2;
 
-/** Whether the transcript should keep pinning its tail as new output arrives. */
 export function shouldFollowTail(viewport: TranscriptViewport): boolean {
   return viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop <= TAIL_TOLERANCE_PX;
 }
 
-/**
- * Reaching the top of the current screen pages the emulator's own scrollback
- * back, which is where transcript history lives; there is no second copy.
- */
 export function shouldPageScrollback(state: { scrollTop: number; hasScrollbackAbove: boolean }): boolean {
   return state.hasScrollbackAbove && state.scrollTop <= TAIL_TOLERANCE_PX;
 }

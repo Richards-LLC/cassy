@@ -12,9 +12,9 @@ fn target_repo_root(cas_dir: &std::path::Path, target: &cas_types::WorkTarget) -
         .map(|repo| repo.repo_root)
 }
 
-/// Withdraw obsolete task alarms at the probe cadence, even for a busy pane.
-/// Whether a daemon stall nudge's worker no longer holds its task (read
-/// only; the withdrawal is a stamp). cas-786a6: read in the selecting job.
+/// Withdraw obsolete task alarms at the probe cadence, even for a busy pane. Whether a daemon
+/// stall nudge's worker no longer holds its task (read only; the withdrawal is a stamp). Read in
+/// the selecting job.
 fn stall_nudge_task_stale(
     tasks: &dyn cas_store::TaskStore,
     row: &cas_store::QueuedPrompt,
@@ -50,7 +50,6 @@ fn stall_nudge_resumed(
 ) -> anyhow::Result<bool> {
     let worker = agents.iter().filter(|agent| agent.name == row.target)
         .max_by_key(|agent| (agent.status == cas_types::AgentStatus::Active, agent.registered_at));
-    // Read the subject's own history; fleet traffic cannot hide its progress.
     let event_activity = if let Some(worker) = worker {
         events.latest_worker_activity(&worker.id, &worker.name)?
             .is_some_and(|event| event.created_at > row.created_at)
@@ -245,7 +244,6 @@ pub fn read_row_facts(
                     crate::prompt_revalidation::revalidate_merge_request(&repo_root, &evidence.factory_tip, &target.target_branch),
                     crate::prompt_revalidation::MergeRequestDecision::AlreadyIntegrated { .. }
                 ));
-                // cas-3e412: a declined or replaced tip is withdrawn, not retained.
                 let superseded = task.deliverables.declined_factory_anchors().contains(&evidence.factory_tip)
                     || task.deliverables.factory_branch_anchor.as_ref().is_some_and(|anchor|
                         task.status == cas_types::TaskStatus::AwaitingMerge && anchor != &evidence.factory_tip);
@@ -294,9 +292,6 @@ pub fn read_row_facts(
             .and_then(|prompt| prompt.merge_alert)
         && let Some(task) = tasks.and_then(|tasks| tasks.get(&alert.task_id).ok())
         && let Some((holder, _)) = crate::factory_delivery_wake::crown_merge(cas_dir, &task)
-        // cas-25ad: the row names a supervisor and the crown names an agent.
-        // As the merge relay does, the holder is the row's recipient only when
-        // this registry has it under that name.
         && holder.agent_id != row.target
         && crate::store::open_agent_store(cas_dir).is_ok_and(|agents|
             agents.get(&holder.agent_id).ok().is_none_or(|agent| agent.name != row.target))
@@ -341,7 +336,6 @@ pub fn run_queue_select(
     generation: u64,
 ) -> anyhow::Result<super::super::prompt_queue_jobs::QueueSelection> {
     let session = request.session_name.as_str();
-    // Review round 1, M4: this job thread opens each store once.
     let queue = super::super::prompt_queue_jobs::job_thread_prompt_queue(&request.cas_dir)?;
     let registered_agents = super::super::prompt_queue_jobs::job_thread_store(
         "agent",
@@ -384,7 +378,6 @@ pub fn run_queue_select(
         .map(|agent| agent.name.clone())
         .collect();
     let registered_session_agents = registered_prompt_sweep_agents(&registered_agents, session);
-    // cas-73c8: `director` is a valid target (see prompt_poison_sweep_targets).
     let valid_target_names = prompt_poison_sweep_targets(
         &request.supervisor_name,
         &request.worker_names,
@@ -395,11 +388,6 @@ pub fn run_queue_select(
         .filter(|target| !native_agents.contains(target))
         .collect();
     targets.sort_unstable();
-    // cas-20ac: stale cleanup can expose many registration UUIDs for one
-    // logical worker. Task-free duplicate deaths collapse BEFORE the delivery
-    // batch is selected, otherwise each UUID steals a supervisor turn even
-    // though none carries work. The scan is a read; only a scan that finds
-    // duplicates takes the writer to collapse them.
     let coalesce_deaths = !targets.is_empty() && {
         let target_refs: Vec<&str> = targets.iter().map(String::as_str).collect();
         cas_recovery::worker_deaths::has_coalescible_worker_deaths(&queue.peek_for_targets(
@@ -454,8 +442,6 @@ pub fn run_queue_select(
                 false
             })
     });
-    // cas-786a6 (H3): the decision reads for each row, here, so control
-    // decides without a store.
     let tasks = super::super::prompt_queue_jobs::job_thread_store("task_local", &request.cas_dir, |dir| {
         Ok(crate::store::open_task_store_local(dir)?)
     })
@@ -470,10 +456,6 @@ pub fn run_queue_select(
         );
         selection.facts.insert(row.id, facts);
     }
-    // cas-1d2a: `operator_replies` is true on every pass while Commander is
-    // connected, so this second writer hop (two uncached store opens, each
-    // running its schema init, to adopt notices) ran on every pass even with
-    // nothing to read or adopt. Look first, on the select lane.
     if (request.operator_replies && operator_work_pending(request, queue.as_ref()))
         || !selection.rows.is_empty()
     {
@@ -517,9 +499,9 @@ pub fn run_queue_select(
         selection.rows = rows;
         selection.facts = facts;
     }
-    // cas-7aca: a Codex supervisor has no turn-start hook, so its typed wake
-    // carries the snapshot. Rendered here, off the control lane, and only
-    // when a supervisor row can become a wake (cas-7a05): whole rows carry none.
+    // A Codex supervisor has no turn-start hook, so its typed wake carries the snapshot. Rendered
+    // here, off the control lane, and only when a supervisor row can become a wake : whole rows
+    // carry none.
     if request.supervisor_cli == cas_mux::SupervisorCli::Codex
         && selection.rows.iter().any(|row| {
             (row.target == "supervisor" || row.target == request.supervisor_name)
@@ -540,9 +522,8 @@ pub fn run_queue_select(
     Ok(selection)
 }
 
-/// Whether the operator half of a selection has a reply to read or a notice to
-/// adopt (cas-1d2a). Reads only. An error counts as pending, so the writer hop
-/// then does what it always did.
+/// Whether the operator half of a selection has a reply to read or a notice to adopt. Reads only.
+/// An error counts as pending, so the writer hop then does what it always did.
 fn operator_work_pending(
     request: &super::super::prompt_queue_jobs::QueueSelectRequest,
     queue: &dyn cas_store::PromptQueueStore,
@@ -567,7 +548,7 @@ fn operator_work_pending(
         .map_or(true, |pending| !pending.is_empty())
 }
 
-/// cas-20ac: collapse task-free duplicate worker deaths. Runs on the writer.
+/// Collapse task-free duplicate worker deaths. Runs on the writer.
 fn coalesce_worker_deaths(
     cas_dir: &std::path::Path,
     queue: &dyn cas_store::PromptQueueStore,

@@ -3,12 +3,7 @@ import { test, expect, journeyPart } from "./journey";
 import { SCOPES, type HubDouble, type PaneWorld } from "./hub-double";
 import { ATLAS, STUDIO, PELICAN } from "./world";
 
-// cas-0546: Conversations is Commander's only surface. The supervisor's
-// Interrupt and its read-only Raw output live in the conversation header.
-// cas-f285: Raw output reads the daemon's rendered rows; no pane host or
-// terminal surface stands behind the thread.
 
-/** Tab, from wherever focus is, until `target` has it: a keyboard-only route. */
 async function tabTo(page: Page, target: Locator, max = 60): Promise<number> {
   for (let presses = 0; presses <= max; presses++) {
     if (await target.evaluate((node) => node === document.activeElement)) return presses;
@@ -17,7 +12,6 @@ async function tabTo(page: Page, target: Locator, max = 60): Promise<number> {
   throw new Error(`Tab did not reach ${target} in ${max} presses`);
 }
 
-// A row is named "<project> on <machine>, …"; the row's own controls are not.
 const conversationList = (page: Page) => page.getByRole("navigation", { name: "Choose a supervisor" });
 const conversationRow = (page: Page, project: string) => conversationList(page).getByRole("button", { name: new RegExp(`^${project} on `) });
 const toastOf = (page: Page) => page.getByRole("status", { name: "Notice" });
@@ -27,17 +21,14 @@ const controlHolder = (page: Page) => page.getByTestId("conversation-control");
 
 const interrupts = (hub: HubDouble) => hub.frames.filter((frame) => frame.kind === "InterruptPane");
 
-/** Only the thread shows, and the pane's text is unspoken. */
 async function expectOnlyTheThread(page: Page): Promise<void> {
   await expect(page.getByTestId("conversation-thread-slot")).toBeVisible();
   await expect(page.getByTestId("conversation-thread")).toBeVisible();
   expect(await page.locator("body").ariaSnapshot(), "the pane's text is not in the accessibility tree").not.toContain("The supervisor is ready.");
-  // No Terminal view anywhere: not a button, a link, a palette command or a word on screen.
   await expect(page.getByRole("button", { name: /terminal/i, includeHidden: true })).toHaveCount(0);
   await expect(page.getByRole("link", { name: /terminal/i })).toHaveCount(0);
 }
 
-/** Raw output opens by keyboard, reads the supervisor's pane, is read-only, and Escape returns focus. */
 async function readRawOutput(page: Page, hub: HubDouble, sheet: boolean): Promise<void> {
   const raw = page.getByRole("button", { name: "Raw output", exact: true });
   await raw.focus();
@@ -49,12 +40,9 @@ async function readRawOutput(page: Page, hub: HubDouble, sheet: boolean): Promis
   await expect(drawer).toHaveAccessibleDescription(/\S/);
   const transcript = drawer.getByRole("log", { name: "Raw output" });
   await expect(transcript).toBeVisible();
-  // The pane is quiet: its newest row is read without any output arriving.
   await expect(transcript).toContainText("The supervisor is ready.");
   await expect(drawer.getByRole("status")).toBeHidden();
-  // Focus moved into the drawer, and the drawer is the only thing on top.
   expect(await drawer.evaluate((dialog) => dialog.contains(document.activeElement))).toBe(true);
-  // Read-only: nothing in it takes text, and typing in it sends nothing.
   await expect(drawer.locator("input, textarea, [contenteditable]:not([contenteditable=false])")).toHaveCount(0);
   await expect(drawer.getByRole("textbox")).toHaveCount(0);
   const sends = hub.sends.length;
@@ -93,7 +81,6 @@ test("HUB-J18 interrupt or read the supervisor from its conversation", async ({ 
     await expect(page.getByRole("button", { name: "Raw output", exact: true })).toBeVisible();
     for (const action of [interrupt, page.getByRole("button", { name: "Raw output", exact: true })]) await expect(action).not.toHaveAttribute("aria-disabled", "true");
     await expectOnlyTheThread(page);
-    // Nor does the palette offer one.
     await page.getByRole("button", { name: "Appearance & commands" }).click();
     await expect(commandPalette(page)).toBeVisible();
     await expect(commandPalette(page).getByRole("menuitem", { name: /terminal/i, includeHidden: true })).toHaveCount(0);
@@ -103,14 +90,10 @@ test("HUB-J18 interrupt or read the supervisor from its conversation", async ({ 
 
   await journey.stage("Interrupt the supervisor from the keyboard", async () => {
     await page.getByRole("searchbox", { name: "Search conversations" }).focus();
-    // cas-d043 G02/H11: the first stop after the search skips to the
-    // conversation, so Interrupt is three keys away, not 12 Tabs; every stop
-    // on the way shows its ring.
     await page.keyboard.press("Tab");
     const skip = page.getByRole("button", { name: "Skip to the conversation", exact: true });
     await expect(skip).toBeFocused();
     await expect(skip).toBeVisible();
-    // Each ring is polled as a whole condition, not read once (cas-c4b2).
     const ring = (locator: Locator) => locator.evaluate((node) => { const style = getComputedStyle(node); return style.outlineStyle !== "none" && parseFloat(style.outlineWidth) > 0; });
     await expect.poll(() => ring(skip), { message: "the skip link shows its focus ring" }).toBe(true);
     await page.keyboard.press("Enter");
@@ -129,24 +112,14 @@ test("HUB-J18 interrupt or read the supervisor from its conversation", async ({ 
   });
 
   await journey.stage("Take control from another device to interrupt", async () => {
-    // Studio iPad takes control of the session; reopening the conversation
-    // reads who holds it.
     hub.holdLease(PELICAN, "Studio iPad");
     await conversationRow(page, "gabber-studio").click();
     await expect(conversationTitle(page)).toHaveText("gabber-studio");
-    // cas-97d58 F11: the cas-src toast belongs to cas-src; it does not stay up
-    // (or stay in the accessibility tree) under gabber-studio's own Interrupt.
     await conversationRow(page, "cas-src").click();
     await expect(conversationTitle(page)).toHaveText("cas-src");
-    // The reopened conversation has read who holds control before the press:
-    // with the holder still unknown, the take is not forced (queue run
-    // 38742699142, a slow lease read on a shard's first test).
     await expect(controlHolder(page)).toBeVisible();
     await expect(interrupt).not.toHaveAttribute("aria-disabled", "true");
     await interrupt.click();
-    // Taking it over is never silent: this hub-admin pairing forces the
-    // take, and the toast names the device control was taken from.
-    // pin: the confirmation must name the device taken over and the interrupted supervisor.
     await expect(toast).toBeVisible();
     expect(hub.leaseTakes.filter((take) => take.force)).toEqual([{ machine: "atlas", session: PELICAN, force: true, status: 200 }]);
     await expect.poll(() => interrupts(hub).length).toBe(2);
@@ -228,11 +201,7 @@ for (const [width, colorScheme] of [[390, "light"], [1280, "dark"]] as const) {
     test.use({ viewport: { width, height: width === 390 ? 844 : 800 }, colorScheme });
     test(`HUB-J18 ${width} ${colorScheme}: interrupt and read the raw output by keyboard`, journeyPart, async ({ page, journey }) => {
       const phone = width === 390;
-      // The light phone pairing may not force a take: it is told who holds control instead.
       const admin = !(phone && colorScheme === "light");
-      // cas-42fc: the hub replays the Welcome it cached when the session's
-      // upstream connected, so the end row it announces is far from where
-      // this quiet pane ends now.
       const pane: PaneWorld = { rows: [...Array.from({ length: 39 }, (_, index) => `earlier line ${index + 1}`), "The supervisor is ready."], announcedEndRow: 5_000 };
       const hub = await journey.hub({ machines: [ATLAS], paired: ["atlas"], scopes: { atlas: admin ? [...SCOPES, "hub-admin"] : SCOPES.filter((scope) => scope !== "message-send") }, panes: { [PELICAN]: pane } });
       const interrupt = page.getByRole("button", { name: "Interrupt the cas-src supervisor", exact: true });
@@ -253,9 +222,6 @@ for (const [width, colorScheme] of [[390, "light"], [1280, "dark"]] as const) {
           await expect(reason).toBeVisible();
           await expect(send).toHaveAccessibleDescription(await reason.innerText());
         }
-        // Both stay reachable in the one-row header at every width, each a
-        // full target under its full name; a narrow header draws them as
-        // icons (cas-bcf0, DESIGN.md phone layout invariants).
         for (const action of [interrupt, raw]) {
           await expect(action).toBeInViewport({ ratio: 1 });
           const box = (await action.boundingBox())!;
@@ -263,7 +229,6 @@ for (const [width, colorScheme] of [[390, "light"], [1280, "dark"]] as const) {
         }
         await expect(interrupt).toHaveAccessibleName(/\S/);
         await expect(raw).toHaveAccessibleName(/\S/);
-        // The two read apart in either scheme: Interrupt in the critical tone.
         const colours = await Promise.all([interrupt, raw].map((action) => action.evaluate((node) => getComputedStyle(node).color)));
         expect(colours[0], "Interrupt is drawn in its own tone").not.toBe(colours[1]);
       });
@@ -281,15 +246,11 @@ for (const [width, colorScheme] of [[390, "light"], [1280, "dark"]] as const) {
 
       await journey.stage(`Another device in control at ${width} in ${colorScheme}`, async () => {
         hub.holdLease(PELICAN, "Studio iPad");
-        // The page re-reads who holds control when it reloads.
         await page.reload();
         const back = page.getByRole("button", { name: "Conversations", exact: true });
-        // Phone startup restores the conversation asynchronously. Wait for
-        // Back instead of sampling visibility before the phone shell is ready.
         if (phone) await back.click();
         await conversationRow(page, "cas-src").click();
         await expect(interrupt).toBeVisible();
-        // cas-d043 G02: the header names the device in control before any take.
         await expect(controlHolder(page)).toBeVisible();
         await expect(controlHolder(page)).toBeVisible();
         await interrupt.focus();
@@ -310,8 +271,6 @@ for (const [width, colorScheme] of [[390, "light"], [1280, "dark"]] as const) {
         await expectOnlyTheThread(page);
       });
 
-      // cas-42fc: with no text to show, the drawer says where its read of the
-      // terminal stands, and reads again without waiting for new output.
       const drawer = page.getByRole("dialog", { name: "Raw output" });
       const notice = drawer.getByRole("status");
       const transcript = drawer.getByRole("log", { name: "Raw output" });
@@ -331,7 +290,6 @@ for (const [width, colorScheme] of [[390, "light"], [1280, "dark"]] as const) {
         await page.clock.fastForward(6_000);
         await expect(transcript).toContainText("The supervisor is ready.");
         await expect(notice).toBeHidden();
-        // A restarted daemon refuses the old generation; its next Welcome is read at once.
         pane.epoch = 1;
         pane.rows = ["The supervisor restarted."];
         hub.announce(PELICAN);

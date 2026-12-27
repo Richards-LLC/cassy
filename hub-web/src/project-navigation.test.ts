@@ -41,7 +41,6 @@ describe("project-first navigation", () => {
     const navigation = new ProjectNavigation();
     const reload = vi.fn();
     const open = vi.fn();
-    // The row reads the Reload entry the supervisor's own command list carries, whatever its harness.
     const entry = (harness: string): CommandEntry => ({ id: "mcp", label: "Reload Cassy", available: true, destructive: harness !== "claude", ...(harness === "claude" ? {} : { confirm: `restart:${harness}` }) });
     for (const harness of ["claude", "codex", "grok", "agy"] as const) {
       const supervisor = row("reload", { harness, machine_online: true, mcp_version: "4.0.0", installed_version: "4.1.0", reloadCommand: entry(harness) });
@@ -57,7 +56,6 @@ describe("project-first navigation", () => {
         action.focus(); navigation.render(nav, [supervisor], open, undefined, { reload });
         expect(document.activeElement).toBe(action);
       } else {
-        // cas-8c4f: these restart their supervisor, so the card asks first, in the words the command list gave.
         action.click();
         expect(reload).not.toHaveBeenCalled();
         expect(nav.querySelector(".conversation-reload")!.classList.contains("confirming")).toBe(true);
@@ -68,12 +66,10 @@ describe("project-first navigation", () => {
         expect(reload).toHaveBeenLastCalledWith(expect.objectContaining({ key: supervisor.key }));
       }
     }
-    // A supervisor not yet opened has no list: the card offers Reload and the question comes once it is open.
     reload.mockClear();
     navigation.render(nav, [row("reload", { harness: "grok", machine_online: true, mcp_version: "4.0.0", installed_version: "4.1.0" })], open, undefined, { reload });
     nav.querySelector<HTMLButtonElement>('[data-reload-cassy="direct"]')!.click();
     expect(reload).toHaveBeenCalledTimes(1);
-    // What the supervisor's list marks unavailable stays disabled, with its reason.
     navigation.render(nav, [row("reload", { harness: "grok", machine_online: true, mcp_version: "4.0.0", installed_version: "4.1.0", reloadCommand: { ...entry("grok"), available: false, reason: "unavailable:grok" } })], open, undefined, { reload });
     expect(nav.querySelector<HTMLButtonElement>('[data-reload-cassy="direct"]')!.disabled).toBe(true);
     expect(nav.querySelector(".conversation-reload-receipt")!.textContent).toBe("unavailable:grok");
@@ -148,11 +144,9 @@ describe("project-first navigation", () => {
       expect([updating.dataset.laneState, updating.dataset.updateVersion, updating.dataset.updateProgress]).toEqual(["updating", "4.76.0", "1/3"]);
       expect(lane(nav, "prowl").dataset.laneState).toBe("steady");
       expect(["a", "b", "c", "d"].map(key => word(key)?.buildState)).toEqual(["loaded", "next", "loading", undefined]);
-      // Every supervisor on the new build: the line and the words are gone.
       list.render(nav, rows.map(item => ({ ...item, mcp_reload_needed: false, supervisor_build: item.supervisor_build && { state: "current" as const, version: "4.76.0" } })), vi.fn(), undefined, { now: NOW });
       expect(lane(nav, "soundwave").dataset.laneState).toBe("steady");
       expect(nav.querySelector("[data-build-state]")).toBeNull();
-      // Past the window, a supervisor that never loaded the build is behind, not updating.
       list.render(nav, [rows[0]!, { ...rows[1]!, supervisor_build: { state: "restart_needed", version: "4.75.0" } }], vi.fn(), undefined, { now: NOW + 20 * 60_000 });
       expect(lane(nav, "soundwave").dataset.laneState).toBe("steady");
       expect([word("b")?.buildState, word("b")?.buildVersion]).toEqual(["behind", "4.75.0"]);
@@ -161,18 +155,15 @@ describe("project-first navigation", () => {
     it("names the supervisor to reload once the install is over, on its row, its machine line and the fleet line (cas-cc14)", () => {
       const nav = setup(); const list = new ProjectNavigation();
       const installed_at = new Date(NOW - 5 * 60_000).toISOString();
-      // The install ended; a busy supervisor still serves the old build (the Dec 8 incident).
       const rows = [
         live("a", { installed_at, mcp_version: "4.76.0", mcp_loaded_at: installed_at, supervisor_build: { state: "current", version: "4.76.0" } }),
         live("b", { installed_at, mcp_version: "4.75.0", mcp_reload_needed: true, supervisor_build: { state: "restart_needed", version: "4.75.0" }, projectDir: "/projects/pulse-card" }),
       ];
       list.render(nav, rows, vi.fn(), undefined, { now: NOW });
       const lanes = [...nav.querySelectorAll<HTMLElement>("[data-lane-state]")];
-      // The card whose supervisors all run the new build has nothing to say; the other names the one to reload.
       expect(lanes.map(node => [node.dataset.laneState, node.querySelector('[data-testid="lane-state"]')?.textContent ?? ""])).toEqual([["steady", ""], ["reload", "1 supervisor needs Reload Cassy"]]);
       expect(nav.querySelector<HTMLElement>('[data-thread-key="b"] [data-testid="conversation-word"]')?.textContent).toBe("needs Reload Cassy");
       expect(nav.querySelector('[data-testid="fleet-update"]')?.textContent).toBe("1 supervisor needs Reload Cassy · soundwave 1");
-      // Reloaded: the line settles instead of lingering as an update.
       list.render(nav, rows.map(item => ({ ...item, mcp_reload_needed: false, supervisor_build: { state: "current" as const, version: "4.76.0" } })), vi.fn(), undefined, { now: NOW });
       expect([...nav.querySelectorAll<HTMLElement>("[data-lane-state]")].map(node => node.dataset.laneState)).toEqual(["steady", "steady"]);
     });
@@ -213,37 +204,28 @@ describe("project-first navigation", () => {
     const cards = nav.querySelectorAll(".project-card");
     expect(cards).toHaveLength(2);
     expect(cards[0]!.querySelectorAll(".conversation-row")).toHaveLength(2);
-    // cas-b01a: each machine's rows sit under its line, machines in name order; an offline one says so there.
     const lanes = [...cards[0]!.querySelectorAll<HTMLElement>(".project-lane")];
     expect(lanes.map(lane => [lane.dataset.machine, lane.dataset.laneState, lane.dataset.versionShown])).toEqual([["prowl", "offline", "false"], ["soundwave", "steady", "false"]]);
     expect(lanes.map(lane => lane.nextElementSibling?.getAttribute("data-thread-key"))).toEqual(["mighty-eagle-86", "nimble-fox-66"]);
     expect(cards[0]!.querySelector('[data-thread-key="mighty-eagle-86"]')?.classList.contains("machine-off")).toBe(true);
     expect(cards[0]!.querySelectorAll(".project-machine-chip")[0]!.getAttribute("aria-label")).toContain("prowl");
-    // cas-da546: one status line — the train, workers and blocked — and a version only on skew.
     expect(cards[0]!.querySelector(".project-card-summary")?.textContent).toContain("1/5");
     expect(cards[0]!.querySelector(".project-card-summary .split-bar")).not.toBeNull();
-    // cas-c071: two supervisors' copies of one board count each blocked task once.
     expect(parseInt(cards[0]!.querySelector(".project-card-blocked")!.textContent!, 10)).toBe(3);
     expect(cards[0]!.classList.contains("is-quiet")).toBe(false);
-    // DESIGN.md Avatars: the provider's drawn mark, never a tiny glyph.
     expect(cards[0]!.querySelector('[data-harness="codex"]')?.getAttribute("title")).toBe("OpenAI");
     expect(cards[0]!.querySelector('[data-harness="codex"] svg.provider-mark')).not.toBeNull();
     expect(cards[0]!.querySelector('[data-thread-key="nimble-fox-66"]')?.getAttribute("aria-label")).toContain("operator@example.test");
-    // The same email is the row's visible "(email)" line, spoken once; a row without one has no line and no empty parens.
     expect(cards[0]!.querySelector('[data-thread-key="nimble-fox-66"]')?.getAttribute("aria-label")?.split("operator@example.test")).toHaveLength(2);
     expect(cards[0]!.querySelector('[data-thread-key="nimble-fox-66"] .conversation-account')?.textContent).toBe("(operator@example.test)");
     expect(cards[0]!.querySelector('[data-thread-key="mighty-eagle-86"] .conversation-account')).toBeNull();
-    // cas-8604: a supervisor the home gateway carries says so on that line, and in its spoken name.
     expect(cards[1]!.querySelector('[data-thread-key="solo"] .conversation-account')?.textContent).toBe("(Home gateway)");
     expect(cards[1]!.querySelector('[data-thread-key="solo"]')?.getAttribute("aria-label")).toContain("through the home gateway");
     expect(cards[1]!.textContent).not.toMatch(/undefined|Unknown harness/);
-    // A quiet project without a reported train steps back.
     expect(cards[1]!.classList.contains("is-quiet")).toBe(true);
     expect(cards[1]!.querySelector(".project-machine-chip")?.getAttribute("aria-label")).toContain("soundwave");
-    // One machine: its line folds into the card head.
     expect(cards[1]!.querySelector(".project-lane")).toBeNull();
     expect(cards[1]!.querySelector<HTMLElement>(".project-card-head [data-lane-state]")?.dataset.machine).toBe("soundwave");
-    // Both provider marks and machine-monogram fallbacks expose the same state contract.
     for (const [key, state] of [["nimble-fox-66", "Working"], ["solo", "Idle"], ["mighty-eagle-86", "Offline"]]) {
       const dot = nav.querySelector(`[data-thread-key="${key}"] .supervisor-state`)!;
       expect(dot.classList.contains(state!.toLowerCase())).toBe(true);
@@ -284,7 +266,6 @@ describe("project-first navigation", () => {
     ]);
     navigation.render(nav, rows(1), vi.fn(), undefined, { machines });
     const first = layout();
-    // cas-b01a: prowl's lane precedes soundwave's, so its row leads the card.
     expect(first).toEqual([["Atlas", "amber-fox-1"], ["cassy", "quiet-heron-7", "bright-lynx-4"], ["widget", "zesty-otter-2"]]);
     const nodes = [...nav.querySelectorAll(".conversation-row")];
     const recent = () => nav.querySelector<HTMLElement>('[data-most-recent="true"]')?.dataset.threadKey;
@@ -364,12 +345,10 @@ describe("project-first navigation", () => {
     nav.querySelector<HTMLButtonElement>('.project-machine-chip[data-project-machine="prowl"]')!.click();
     expect(nav.querySelectorAll(".conversation-row")).toHaveLength(1);
     expect((nav.querySelector(".conversation-row") as HTMLElement).dataset.threadKey).toBe("merge-me");
-    // cas-38fff165: the machine filter gives way to a waiting conversation it hides, and to nothing else.
     expect(list.waitingShortcut("only-unread")).toBeUndefined();
     expect(nav.querySelectorAll(".conversation-row")).toHaveLength(1);
     list.render(nav, [rows[0]!], open);
     expect(nav.querySelector(".project-nav-empty")?.textContent).toBeTruthy();
-    // The filter left nobody waiting on the page: the shortcut drawn before it is not the request in sight.
     expect(list.waitingShortcut("answer-me")?.isConnected).toBe(true);
     expect(nav.querySelector(".needs-you-question")?.textContent).toBe("Ship now, or hold?");
     list.setFilter("machine:prowl");

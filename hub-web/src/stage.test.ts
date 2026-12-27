@@ -4,7 +4,6 @@ import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import type { ArtifactViewResult } from "./artifact-open";
 import { openStage, registerStageViewer, type StageItem } from "./stage";
 
-// The PDF viewer's contract without pdf.js: it draws into the viewport it was given once its bytes arrive, unless it was unmounted first.
 const pdf = vi.hoisted(() => ({ mounted: 0, arrive: () => {}, unmount: vi.fn() }));
 vi.mock("./rich-pdf", () => ({
   mountPdfViewer: (viewport: HTMLElement) => {
@@ -18,7 +17,6 @@ vi.mock("./rich-pdf", () => ({
 beforeAll(() => {
   HTMLDialogElement.prototype.showModal = function () { this.open = true; };
   HTMLDialogElement.prototype.close = function () { if (!this.open) return; this.open = false; this.dispatchEvent(new Event("close")); };
-  // A viewer that draws the item's name once the machine has answered for it.
   registerStageViewer("note", async (viewport, item, host) => {
     const url = await host.url();
     const note = document.createElement("p"); note.textContent = `${item.file.name} at ${url}`;
@@ -48,7 +46,6 @@ it("walks a turn by arrow keys and the filmstrip, says n / N, and Escape returns
   await ready();
   const dialog = stage(), tiles = [...dialog.querySelectorAll<HTMLButtonElement>(".stage-tile")];
   expect(dialog.open).toBe(true);
-  // The dialog is named by the item it shows; focus starts on Close, a control.
   expect(document.getElementById(dialog.getAttribute("aria-labelledby")!)!.textContent).toBe("one.txt");
   expect(document.activeElement?.textContent).toBe("Close");
   expect(text(".stage-position")).toBe("1 / 3");
@@ -63,7 +60,6 @@ it("walks a turn by arrow keys and the filmstrip, says n / N, and Escape returns
   tiles[2]!.click(); await ready();
   expect(text(".stage-position")).toBe("3 / 3");
   expect(text(".stage-viewport")).toContain("three.txt");
-  // The turn ends; it does not wrap.
   key("ArrowRight");
   expect(text(".stage-position")).toBe("3 / 3");
   key("ArrowLeft"); await ready();
@@ -119,7 +115,6 @@ it("never lets a viewer the Stage has left draw over its successor, and a later 
   expect(text(".stage-viewport")).toBe("fast.txt at https://files.example/fast.txt");
   expect(stage().dataset.state).toBe("ready");
 
-  // Opening again replaces the Stage; the viewer registered last for a kind is the one that draws.
   const unmount = vi.fn();
   registerStageViewer("first-then-second", viewport => { viewport.textContent = "first"; });
   registerStageViewer("first-then-second", viewport => { viewport.textContent = "second"; return { unmount, help: "S save" }; });
@@ -128,7 +123,6 @@ it("never lets a viewer the Stage has left draw over its successor, and a later 
   expect(document.querySelectorAll("dialog.stage")).toHaveLength(1);
   expect(text(".stage-viewport")).toBe("second");
   expect(text(".stage-help")).toContain("S save");
-  // One item needs no filmstrip.
   expect(stage().querySelector<HTMLElement>(".stage-filmstrip")!.hidden).toBe(true);
   stage().close();
   expect(unmount).toHaveBeenCalledTimes(1);
@@ -146,19 +140,16 @@ it("stops an item left while it loads, and gives it nowhere to draw over its suc
     expect(stage().dataset.state).toBe("ready");
   };
 
-  // A PDF still downloading when the reader steps on: the step stops it, and its pages never arrive in the next item's well.
   openStage(opener, [typed("report.pdf", "application/pdf"), item("shot.txt")], 0);
   await vi.waitFor(() => expect(pdf.mounted).toBe(1));
   key("ArrowRight");
   expect(pdf.unmount).toHaveBeenCalled();
   await ready(); pdf.arrive(); await successor();
-  // Closing the Stage stops one too.
   openStage(opener, [typed("report.pdf", "application/pdf")], 0);
   await vi.waitFor(() => expect(pdf.mounted).toBe(2));
   pdf.unmount.mockClear(); stage().close();
   expect(pdf.unmount).toHaveBeenCalled();
 
-  // A clip that has not answered stops buffering.
   vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
   vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
   openStage(opener, [typed("clip.webm", "video/webm"), item("shot.txt")], 0);
@@ -168,7 +159,6 @@ it("stops an item left while it loads, and gives it nowhere to draw over its suc
   await ready(); await successor();
   stage().close();
 
-  // A viewer that ignores the signal and draws late writes only to the well and the bar that left with it.
   let arrive!: () => void;
   registerStageViewer("late", async (viewport, _item, host) => {
     await new Promise<void>(resolve => { arrive = resolve; });
@@ -201,13 +191,11 @@ it("plays a deck in order: each item's own title and caption, a progress rail, a
   expect([text(".stage-title"), text(".stage-caption"), text(".stage-viewport"), walked()]).toEqual(["How it merges", "", "drawn from flowchart LR", ["shown", "now", "ahead"]]);
   expect(original.hidden).toBe(true);
 
-  // A touch dragged left across the bar is the next item; the lift is not also a press on the step under it.
   const bar = stage().querySelector<HTMLElement>(".stage-deck")!;
   const touch = (type: string, x: number, target: Element = bar) => target.dispatchEvent(Object.assign(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: 10 }), { pointerId: 7, pointerType: "touch" }));
   touch("pointerdown", 200, steps[0]); touch("pointerup", 120, steps[0]); steps[0]!.click();
   await ready();
   expect([text(".stage-title"), text(".stage-caption"), walked()]).toEqual(["after.png", "One line now.", ["shown", "shown", "now"]]);
-  // → stops at the end; a step is still a way back.
   key("ArrowRight"); await ready();
   expect(text(".stage-position")).toBe("3 / 3");
   steps[0]!.click(); await ready();

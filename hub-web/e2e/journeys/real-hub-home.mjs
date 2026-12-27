@@ -1,4 +1,3 @@
-// Disposable HOME allocation shared by the native fixture and its path-budget test.
 import { mkdtemp, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';

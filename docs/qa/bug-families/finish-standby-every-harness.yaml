@@ -1,0 +1,4 @@
+title: Finish and Standby confirm from each harness's own turn end, and a long wrap-up reads as running instead of Unconfirmed
+tasks: [cas-2280c5b6]
+invariants: [HUB-J27-OBSERVED-OUTCOME]
+journeys: [HUB-J27]

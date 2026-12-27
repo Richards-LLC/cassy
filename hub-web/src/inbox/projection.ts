@@ -1,24 +1,8 @@
-// Project stored inbox events into Commander's conversation model (cas-9b7d S3).
-//
-// A hub-produced event's plaintext carries the m263 frozen snapshot of one
-// prompt-queue row. Its `prompt_id` is the same durable notification id the
-// hub's own history page uses, so a turn that arrives both directly and from
-// the cloud is one bubble: Commander already merges history rows by
-// `(machine, notification_id)`. Identity is never text or timestamp.
-//
-// A device-produced command history event has no prompt id yet (the machine
-// may still be off); it projects as a queued operator message keyed by its
-// command ID.
-//
-// Observer notices are not conversation turns. They are stored, verified,
-// and left to the presence UI (cas-e3dd).
-
 import type { InboxEvent } from "./store";
 
 export interface InboxMessage {
   kind: "message";
   hubId: string;
-  /** Routing IDs of the conversation, for read marks and offline replies. */
   projectId: string;
   sessionId: string;
   session: string;
@@ -35,7 +19,6 @@ export interface InboxMessage {
 export interface InboxReply {
   kind: "reply";
   hubId: string;
-  /** Routing IDs of the conversation, for read marks and offline replies. */
   projectId: string;
   sessionId: string;
   session: string;
@@ -55,7 +38,6 @@ export interface InboxReply {
 export interface InboxQueuedCommand {
   kind: "command";
   hubId: string;
-  /** Routing IDs of the conversation, for read marks and offline replies. */
   projectId: string;
   sessionId: string;
   session: string;
@@ -83,7 +65,6 @@ function positiveInt(value: unknown): number | undefined {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : undefined;
 }
 
-/** Mirrors and explicit replies freeze the wire payload as the queue prompt. */
 function replyPayload(prompt: unknown): Record<string, unknown> | null {
   if (typeof prompt !== "string") return null;
   try {
@@ -94,7 +75,6 @@ function replyPayload(prompt: unknown): Record<string, unknown> | null {
   }
 }
 
-/** One verified session event as a conversation turn, or null when it is not one. */
 export function projectInboxEvent(event: InboxEvent): InboxTurn | null {
   if (event.verification !== "verified" || event.scope !== "session") return null;
   const plain = asRecord(event.plaintext);
@@ -134,7 +114,6 @@ export function projectInboxEvent(event: InboxEvent): InboxTurn | null {
       attachments: Array.isArray(attachments) ? attachments : [],
     };
   }
-  // Terminal history has local provenance, not a paired-device credential.
   const terminal = snapshot.source === "terminal" && target === "terminal-history";
   if (operator || terminal) {
     return {
@@ -149,7 +128,6 @@ export function projectInboxEvent(event: InboxEvent): InboxTurn | null {
   return null;
 }
 
-/** All turns of one machine, grouped by session, in feed order. */
 export function inboxThreads(events: readonly InboxEvent[], hubId: string): Map<string, InboxTurn[]> {
   const threads = new Map<string, InboxTurn[]>();
   const seen = new Set<string>();

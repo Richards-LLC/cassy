@@ -1,27 +1,13 @@
-/**
- * Inline images in supervisor replies (cas-85bfb).
- *
- * `![alt](artifact:<id>)` names a published artifact; `![alt](<path>)` names an
- * image file: an absolute path under any project write root, as a file card
- * does, or one relative to the project's artifacts directory.
- * Both resolve only through the publishing machine's session media ticket,
- * which re-proves the file on the machine. `![alt](https://…)` loads straight
- * from its address. Any other scheme stays literal text, and an image that is
- * refused or doesn't load falls back to that same text.
- */
 import type { ArtifactViewResult } from "./artifact-open";
 import type { ArtifactRef } from "./types";
 import { contactSheet, imageCompare } from "./image-compare";
 import { pairClips } from "./rich-attachment";
 import type { StageItem, StageSource } from "./stage";
 
-/** A reply's openers and what each shows, so its pictures and file cards share the Stage's filmstrip. */
 type Openers = Map<HTMLElement, () => StageItem | undefined>;
 const replyOpeners = new WeakMap<readonly HTMLElement[], Openers>();
-/** The rendering each opener was drawn by. A card outlives it when its bubble is redrawn around it. */
 const drawnBy = new WeakMap<HTMLElement, Openers>();
 const pairs = new WeakMap<Element, StageItem>();
-/** What holds one reply's pictures and cards: a turn's bubble, or a Markdown file drawn as a document. */
 const REPLY = ".reply-markdown-document, .conversation-turn";
 const OPENER = ".markdown-image, .reply-file-card, .code-frame";
 
@@ -35,33 +21,24 @@ function register(openers: Openers, node: HTMLElement, item: () => StageItem | u
   openers.set(node, item); drawnBy.set(node, openers);
 }
 
-/** A fence drawn after its reply was hydrated (a diagram, a chart, a diff, live HTML) joins the reply's walk. */
 export function registerReplyOpener(node: HTMLElement, item: () => StageItem | undefined): void {
   register(new Map(), node, item);
 }
 
-/**
- * The reply's items in the order drawn, and where the pressed one sits among
- * them. The reply is read from the page as it stands, so a card kept through a
- * redraw of its bubble still walks with the pictures drawn around it; nodes
- * outside any bubble fall back to the rendering that drew the pressed one.
- */
 export function replyStage(pressed: HTMLElement): { items: StageItem[]; index: number } {
   const reply = pressed.closest(REPLY);
   const drawn = reply
     ? [...reply.querySelectorAll<HTMLElement>(OPENER)].filter(node => drawnBy.has(node) && node.closest(REPLY) === reply)
     : [...drawnBy.get(pressed)?.keys() ?? []].filter(node => node.isConnected)
-      .sort((a, b) => a.compareDocumentPosition(b) & 4 /* b follows a */ ? -1 : 1);
+      .sort((a, b) => a.compareDocumentPosition(b) & 4  ? -1 : 1);
   const items: StageItem[] = []; let index = 0;
   for (const node of drawn) {
     const item = drawnBy.get(node)!.get(node)!();
     if (!item) continue;
-    // Both halves of a comparison open the one comparison.
     let at = items.indexOf(item);
     if (at < 0) at = items.push(item) - 1;
     if (node === pressed) index = at;
   }
-  // Either clip of a Before and After pair opens the one comparison.
   const chosen = items[index], paired = pairClips(items);
   return { items: paired, index: Math.max(0, paired.findIndex(item => item === chosen || item.before === chosen || item.file === chosen?.file)) };
 }
@@ -76,20 +53,16 @@ export function base64Url(text: string): string {
   return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-/** The machine-side reference an image URL names, or undefined to keep it as text. */
 export function imageReference(url: string): string | undefined {
   const value = url.trim();
   if (!value || /[\s<>"]/.test(value) || value.length > 2_048) return undefined;
   const artifact = /^artifact:([A-Za-z0-9_-]{1,200})$/.exec(value);
   if (artifact) return artifact[1];
   if (REMOTE_IMAGE.test(value)) return value;
-  // Any other scheme (http:, data:, file:, javascript:) or a protocol-relative URL is never fetched.
   if (/^[a-z][a-z0-9+.-]*:/i.test(value) || value.startsWith("//") || !IMAGE_PATH.test(value)) return undefined;
-  // The machine admits an absolute path by the file-card rules, alone or in a comparison.
   return fileReference(value) ?? `local-${base64Url(value)}`;
 }
 
-/** The machine path a `local-…` or `file-…` reference names. */
 export function referencePath(reference: string): string | undefined {
   const encoded = /^(?:local|file)-([A-Za-z0-9_-]+)$/.exec(reference)?.[1];
   if (!encoded) return undefined;
@@ -98,7 +71,6 @@ export function referencePath(reference: string): string | undefined {
   } catch { return undefined; }
 }
 
-/** Give a loaded image's box the image's own shape; a raster is never drawn past its own size. */
 export function showNaturalAspect(box: HTMLElement, image: HTMLImageElement, vector = false): void {
   const { naturalWidth: width, naturalHeight: height } = image;
   if (!width || !height) return;
@@ -134,18 +106,12 @@ function watchImage(button: HTMLElement): void {
     button.dataset.state = "ready";
     const vector = /\.svg\b/i.test(button.dataset.imageSource ?? "");
     showNaturalAspect(button, image, vector);
-    // A pair shares one stage, shaped by its wider image.
     const compare = button.closest<HTMLElement>(".image-compare");
     if (compare && image.naturalWidth / image.naturalHeight > Number(compare.style.getPropertyValue("--media-ratio") || 0)) showNaturalAspect(compare, image, vector);
   };
   image.onerror = () => showAsText(button);
 }
 
-/**
- * The placeholder the Markdown renderer emits; a machine's image loads once the
- * machine resolves it, an `https` one at once. `.markdown-image` reserves a box
- * until the image arrives with its own shape.
- */
 export function imagePlaceholder(document: Document, alt: string, reference: string, source: string): HTMLElement {
   const button = document.createElement("button");
   button.type = "button"; button.className = "markdown-image"; button.dataset.imageRef = reference; button.dataset.imageSource = source;
@@ -157,10 +123,6 @@ export function imagePlaceholder(document: Document, alt: string, reference: str
   return button;
 }
 
-/**
- * Only whitespace may separate a Before image from its After image, or the
- * three or more pictures of a contact sheet.
- */
 export function pairReplyImages(nodes: HTMLElement[]): HTMLElement[] {
   const document = nodes[0]?.ownerDocument;
   if (!document) return nodes;
@@ -169,13 +131,10 @@ export function pairReplyImages(nodes: HTMLElement[]): HTMLElement[] {
   const adjacent = (first: HTMLElement, second: HTMLElement) => {
     const gap = document.createRange(); gap.setStartAfter(first); gap.setEndBefore(second);
     const between = gap.cloneContents();
-    // A blank line may cross paragraphs, but never prose, code or list boundaries.
     return !between.textContent?.trim() && [...between.querySelectorAll("*")].every(node => node.tagName === "P");
   };
-  /** Draw `together` where its first image stood; paragraphs it emptied go. */
   const gather = (together: readonly HTMLElement[], arrange: () => HTMLElement) => {
     const parents = together.map(image => image.parentElement!);
-    // The line breaks that sat between them would each draw as an empty line.
     for (let at = 1; at < together.length; at++) {
       const gap = document.createRange(); gap.setStartAfter(together[at - 1]!); gap.setEndBefore(together[at]!);
       gap.deleteContents();
@@ -197,7 +156,6 @@ export function pairReplyImages(nodes: HTMLElement[]): HTMLElement[] {
   return [...fragment.children] as HTMLElement[];
 }
 
-/** Point each placeholder at its machine-issued URL; a refusal becomes the reply's own text. */
 export function hydrateReplyImages(nodes: readonly HTMLElement[], resolveOnMachine: (reference: string) => Promise<ArtifactViewResult | undefined>): void {
   const buttons = nodes.flatMap(node => [...(node.matches(".markdown-image") ? [node] : []), ...node.querySelectorAll<HTMLButtonElement>(".markdown-image")]);
   const openers = openersOf(nodes);
@@ -234,7 +192,6 @@ export function hydrateReplyImages(nodes: readonly HTMLElement[], resolveOnMachi
   }
 }
 
-/** A deck or live HTML fence draws once its reply has a machine to ask; without one it stays source. */
 export function hydrateReplyFences(nodes: readonly HTMLElement[], resolve: (reference: string, page?: boolean) => Promise<ArtifactViewResult | undefined>): void {
   for (const pre of nodes.flatMap(node => [...node.querySelectorAll<HTMLPreElement>("pre[data-fence]")])) {
     void import("./rich-code").then(({ enhanceCode }) => enhanceCode(pre, pre.dataset.fence!, resolve)).catch(() => { pre.dataset.richState = "fallback"; });
@@ -245,7 +202,6 @@ export function isLocalFilePath(path: string): boolean {
   return path.startsWith("/") && !path.startsWith("//") && !PATH_CONTROL.test(path);
 }
 
-/** Strip the URL fragment before decoding so encoded hashes remain part of the path. */
 export function localFileUrlPath(target: string): string | undefined {
   const match = /^file:\/\/(?:localhost)?(\/[^?#\\]*)(?:#.*)?$/i.exec(target);
   if (!match || PATH_CONTROL.test(target)) return undefined;
@@ -257,14 +213,12 @@ export function localFileUrlPath(target: string): string | undefined {
   }
 }
 
-/** File cards accept absolute machine paths; the machine decides roots and type. */
 export function fileReference(path: string): string | undefined {
   return isLocalFilePath(path) && path.length <= 2_048
     && !/[<>]/.test(path) && /\.(png|jpe?g|webp|gif|avif|svg|mp4|m4v|webm|mp3|wav|m4a|ogg|opus|pdf|html?|md|markdown)$/i.test(path)
     ? `file-${base64Url(path)}` : undefined;
 }
 
-/** Bare paths stop at whitespace; spaces belong in inline code or a link target. */
 export function bareFilePathAt(source: string, index: number): string | undefined {
   if (index > 0 && !/[\s(]/.test(source[index - 1]!)) return undefined;
   const path = /^\/[^\s<>"`\[\]]+/.exec(source.slice(index))?.[0]?.replace(/[.,;:!?)*]+$/, "");
@@ -280,7 +234,6 @@ export function filePlaceholder(document: Document, path: string, fallback: Node
   return holder;
 }
 
-/** Upgrade only after the owning machine admits the path; refusals keep the original DOM. */
 export function hydrateReplyFiles(nodes: readonly HTMLElement[], resolve: (reference: string, page?: boolean) => Promise<ArtifactViewResult | undefined>): void {
   const holders = nodes.flatMap(node => [...(node.matches(".reply-file-pending") ? [node] : []), ...node.querySelectorAll<HTMLElement>(".reply-file-pending")]);
   const openers = openersOf(nodes);
@@ -294,11 +247,8 @@ export function hydrateReplyFiles(nodes: readonly HTMLElement[], resolve: (refer
       const { inlineAttachment } = await import("./rich-attachment");
       const document = holder.ownerDocument;
       const name = document.createElement("span"); name.className = "reply-file-name"; name.textContent = file.name;
-      // GH #2987: an HTML file is framed from the machine's page route, never read as media.
       const page = file.mime === "text/html";
-      // A Markdown file asks for the images it names through the same session.
       const view = (image?: string) => image ? resolve(image) : resolve(reference, page);
-      // An offscreen preview may start after the admission ticket expired.
       let initial: ArtifactViewResult | undefined = page ? undefined : result;
       const fetchView = (image?: string) => {
         if (image) return view(image);
@@ -308,7 +258,6 @@ export function hydrateReplyFiles(nodes: readonly HTMLElement[], resolve: (refer
       };
       const preview = inlineAttachment(name, file, fetchView, { gallery: () => replyStage(preview).items });
       preview.classList.add("reply-file-card");
-      // The card's own picture, or a PDF's first page, is its filmstrip tile.
       register(openers, preview, () => ({ file, fetchView: view, thumb: preview.querySelector<HTMLImageElement>("commander-media-preview img")?.src }));
       preview.dataset.filePath = holder.dataset.filePath!;
       const original = [...holder.childNodes];

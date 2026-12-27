@@ -164,7 +164,7 @@ fn activation(channel: &str, activated_at: Option<&str>) -> Value {
     }]})
 }
 
-/// cas-b94d: logs each quarantined delivery into the shared timeline.
+/// Logs each quarantined delivery into the shared timeline.
 struct Quarantined<'a>(&'a FixtureCloud);
 impl Quarantine for Quarantined<'_> {
     fn hold(&self, delivery: &ClaimedDelivery, class: Withheld, _: DateTime<Utc>) -> Result<(), NamedRefusal> {
@@ -294,8 +294,6 @@ pub fn claimed_mention_occurrence_links_the_managed_reply_intent() {
         .expect("claimed occurrence in wake");
     assert_eq!(selected, occurrence);
 
-    // GH #2242: the wake names the claimed thread, so reply_intent needs no
-    // id the supervisor cannot see (it once passed delivery_id: unknown_resource).
     let field = |name: &str| prompt.split_whitespace()
         .find_map(|part| part.strip_prefix(name)).unwrap_or_else(|| panic!("{name} in wake: {prompt}"));
     let target = &cloud.claim["deliveries"][0]["target"];
@@ -519,12 +517,8 @@ pub fn successor_recovers_each_admission_once_and_never_retypes_an_uncertain_ask
     cloud.registration_id = SUCCESSOR;
     cloud.claim["deliveries"][0]["delivery"]["registration_id"] = json!(SUCCESSOR);
     cloud.ack_response = None;
-    // cas-3f9b: keep different-width seconds eligible for actual delivery,
-    // so their timeline distinguishes numeric sorting from text sorting.
     cloud.activation = Some(activation("C08COORD01", Some("1970-01-01T00:00:00.000Z")));
     cloud.recover = fixture(RECOVER, "successor on another machine");
-    // cas-30c0: a disorderly recovery batch, including equal numeric times
-    // written with different fractional precision and a duplicate admission.
     let pending = cloud.recover["admissions"][0].clone();
     let notice = cloud.recover["admissions"][1].clone();
     let early = "0000de10-1111-4111-8111-00000000de10";
@@ -654,7 +648,7 @@ pub fn strict_activation_refusal_is_named_and_unmanaged_keeps_legacy() {
     assert!(read_managed_on(&fresh, &cloud, REGISTRATION, temp.path(), &io, Utc::now()).is_none());
 }
 
-/// cas-b94d: counts body fetches, so a withheld delivery provably has none.
+/// Counts body fetches, so a withheld delivery provably has none.
 struct CountingBody(AtomicUsize);
 impl BodySource for CountingBody {
     fn fetch_body(&self, target: &Value) -> Result<String, NamedRefusal> {

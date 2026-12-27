@@ -1,6 +1,4 @@
 // @vitest-environment jsdom
-// cas-eaa3: Commander ↔ Explorer. The switcher reaches Explorer on the cloud
-// origin for the current project and never carries a credential.
 import { describe, expect, it, vi } from "vitest";
 import { DEFAULT_EXPLORER_ORIGIN, EXPLORER_TARGET, appSwitcherMarkup, closeAppSwitcherAfterFollow, cloudProjectId, explorerOrigin, explorerUrl } from "./app-switcher";
 import { cloudBrandSwitcher } from "./cloud-brand";
@@ -56,7 +54,6 @@ describe("appSwitcherMarkup", () => {
     const button = node(cloudBrandSwitcher());
     expect([button.tagName, button.id, button.getAttribute("popovertarget")]).toEqual(["BUTTON", "app-switcher-toggle", "app-switcher"]);
     expect(button.getAttribute("aria-label")).toBeTruthy();
-    // Label in name: the visible wordmark is part of the accessible name.
     expect(button.textContent).toBeTruthy();
     expect(button.querySelector("svg.cloud-brand-mark")!.getAttribute("aria-hidden")).toBe("true");
   });
@@ -68,8 +65,6 @@ describe("appSwitcherMarkup", () => {
 });
 
 describe("closeAppSwitcherAfterFollow", () => {
-  // cas-2a26 (journey eval 3.51.0 F02): Explorer opens in its own tab, so the
-  // menu closes in Commander's tab and focus returns to the apps button.
   it("hides the switcher and refocuses the apps button when Explorer is followed", () => {
     document.body.innerHTML = cloudBrandSwitcher() + appSwitcherMarkup(explorerUrl(DEFAULT_EXPLORER_ORIGIN));
     const nav = document.getElementById("app-switcher")!;

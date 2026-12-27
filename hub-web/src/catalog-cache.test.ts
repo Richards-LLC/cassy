@@ -31,7 +31,6 @@ describe("cached session catalog (cas-9846)", () => {
       { name: "cas-src", supervisor: "supervisor", workers: ["worker-1"], liveness: "live", project_dir: "/repo/cas-src", ws_port: 4100, last_activity_at: "2026-10-16T15:00:00Z" },
     ]);
     expect(reloaded.load("pelican")).toBeUndefined();
-    // An empty catalog removes the machine's entry.
     reloaded.save("atlas", []);
     expect(reloaded.load("atlas")).toBeUndefined();
   });
@@ -72,7 +71,6 @@ describe("footer count before any machine answers (cas-9846)", () => {
     expect(meta(machineFooterMarkup([], 1, "b", false, true))).toMatch(/\b1\b/);
     expect(meta(machineFooterMarkup([], 3, "b", false, true))).toMatch(/\b3\b/);
     expect(meta(machineFooterMarkup([], 3, "b"))).toMatch(/\b3\b/);
-    // cas-c552: a live machine's conversations are not last known beside a reconnecting one's.
     expect(meta(machineFooterMarkup([], 2, "b", false, 1))).toMatch(/\b2\b[\s\S]*\b1\b/);
     expect(meta(machineFooterMarkup([], 2, "b", false, 2))).toMatch(/\b2\b/);
   });

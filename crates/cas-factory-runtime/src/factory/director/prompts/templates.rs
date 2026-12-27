@@ -91,7 +91,6 @@ pub fn generate_prompt_at(
     merge_alert_evidence: Option<&MergeAlertEvidence>,
     snapshot_at: chrono::DateTime<chrono::Utc>,
 ) -> Option<Prompt> {
-    // Check global enable flag first
     if !config.enabled {
         return None;
     }
@@ -140,11 +139,6 @@ pub fn generate_prompt_at(
                 retract_task: None,
                 retract_epic: None,
                 drop_if_worker_assigned: None,
-                // cas-ae6d (GH #100): the assignment wake-up is the one prompt
-                // whose loss strands a worker — the detector announces a
-                // (task, assignee) pair exactly once, so a swallowed PTY write
-                // is permanent. Make it durable so a Codex/Grok worker whose
-                // pane isn't ready still gets woken by the retrying queue lane.
                 stall_nudge_task: None,
                 durable_retry: true,
             })
@@ -162,28 +156,6 @@ pub fn generate_prompt_at(
                 return None;
             }
 
-            // cas-6aaf: check current task state before emitting guidance.
-            //
-            // `TaskCompleted` fires when a task disappears from `in_progress_tasks`,
-            // which happens when it transitions to `Closed`. However, lease churn
-            // can also cause a task to temporarily regress to `Open` (lease expired
-            // → status reset to Open). We check the current snapshot to distinguish
-            // the two cases and avoid emitting "please close" guidance for a task
-            // the worker has already closed.
-            //
-            // cas-dbbe: deliberately re-check against `unfiltered_data`, not
-            // `data`. `data` may be epic-scoped to whatever epic the director
-            // currently tracks; a task belonging to a SECOND epic being worked
-            // concurrently in the same session would be absent from `data`'s
-            // ready/in_progress lists regardless of its true status, which
-            // would make this safety net rubber-stamp a false "has closed"
-            // instead of catching it.
-            //
-            // State resolution:
-            //   - task absent from ready+in_progress → terminal or otherwise
-            //     unavailable; actor-aware close notices come from lifecycle
-            //   - task in ready_tasks as Open       → lease expired, still needs close
-            //   - task in in_progress_tasks         → still being worked (edge case)
             let in_ready = unfiltered_data
                 .ready_tasks
                 .iter()
@@ -208,12 +180,6 @@ pub fn generate_prompt_at(
                 // Still in progress — stale event, nothing to do.
                 return None;
             } else {
-                // GH #1124: disappearance from active sets carries the old
-                // assignee, not the closing actor (and may be cancellation).
-                // Actual closes already use the durable lifecycle relay, which
-                // records the authenticated actor and suppresses supervisor
-                // self-echoes. Do not add a second, falsely attributed notice
-                // or recommend assigning work to a possibly shut-down assignee.
                 return None;
             };
 
@@ -242,37 +208,14 @@ pub fn generate_prompt_at(
                 return None;
             }
 
-            // Guard (cas-c790): supervisor / team-lead is never an idle worker.
-            // The event detector filters this at the source (is_worker_agent_name),
-            // but defense-in-depth here catches any path that bypasses the upstream
-            // gate (e.g. supervisor name in worker_names on resume/reconnect — the
-            // recurrence described in cas-c790 / cas-b67d).
             if worker == supervisor_name {
                 return None;
             }
 
-            // Defense-in-depth for stale queued events: only emit an idle nudge
-            // when the current authoritative snapshot still contains this worker.
-            // If the worker was shut down, crashed, or belonged to another session,
-            // a stale WorkerIdle event must not tell the supervisor to assign into
-            // the void.
-            // Liveness gate only — the assignee interpolation below uses the
-            // display name (`worker`), not this session ID. `task mine` matches
-            // on display name, and `task update assignee=<session-id>` gets
-            // silently normalized back to the display name (update.rs:176-186,
-            // cas-dbbb). Advertising the session id here just adds a spurious
-            // normalization warning on every assignment.
             let Some(_worker_session_id) = live_worker_session_id(data, worker) else {
                 return None;
             };
 
-            // Guard (cas-889d / cas-dbbb): suppress idle nudge if the worker already
-            // has an active in_progress task OR an assigned-but-not-yet-started Open
-            // task in the current snapshot. Checking in_progress_tasks alone misses
-            // the window between `task.update assignee=<name>` (status stays Open)
-            // and the worker calling `task start` (status becomes InProgress) — the
-            // director would incorrectly re-fire WorkerIdle during that gap.
-            //
             // Blocked tasks are EXCLUDED: `ready_tasks` contains both Open and Blocked
             // tasks, but a worker with only a Blocked task is genuinely stalled and may
             // still need an idle nudge. Including Blocked tasks here would suppress
@@ -281,14 +224,6 @@ pub fn generate_prompt_at(
             // Checking by both display-name assignee (canonical DB path) and session-ID
             // assignee (legacy assignment path via agent_id_to_name) makes this robust
             // to either convention.
-            //
-            // cas-ae6d (GH #100): checked against `unfiltered_data` — the
-            // delivery-time read — so an assignment outside the tracked epic
-            // still counts as busy. Defense-in-depth only: the primary guard is
-            // `revalidate_event_for_delivery_with_context`, which applies the
-            // same predicate to the same snapshot before this function is
-            // called. This arm is what remains reachable when the event carried
-            // an `active_task` whose lease has since expired.
             let worker_is_busy = unfiltered_data
                 .in_progress_tasks
                 .iter()
@@ -331,14 +266,6 @@ pub fn generate_prompt_at(
                     )
                 };
 
-                // cas-e48f: MERGE REQUIRED alerts are tagged with
-                // `retract_task` (this task's own live merge state), NOT
-                // `retract_worker` (the named worker's assignment state) —
-                // the two can diverge in both directions (see `Prompt::
-                // retract_task` doc). The plain informational close-rejected
-                // wording (the `else` branch above, e.g. Blocked parks) is
-                // still genuinely about worker idleness, so it keeps
-                // `retract_worker`.
                 let (retract_worker, retract_task) = if is_merge_required_idle(task) {
                     (None, Some(task.task_id.clone()))
                 } else {
@@ -360,16 +287,6 @@ pub fn generate_prompt_at(
 
             // Count only truly-dispatchable tasks (Open + unassigned). See
             // `dispatchable_ready_count` for why `ready_tasks.len()` is wrong.
-            //
-            // cas-ae6d (GH #100): deliberately still `data`, NOT
-            // `unfiltered_data`. The epic/session scoping is load-bearing here:
-            // `unfiltered_data` is the whole task DB, so counting from it makes
-            // every backlog task in the store — other epics, abandoned earlier
-            // sessions — read as dispatchable work for THIS worker, and the
-            // stand-down branch below becomes unreachable in any repo with a
-            // backlog. `data` is reloaded on this same tick whenever the DB
-            // changed (`refresh_data`), and `snapshot_at` below names exactly
-            // when that read happened.
             let ready_count = dispatchable_ready_count(data, gated_task_ids);
             let idle_summary = if data
                 .agents
@@ -385,8 +302,6 @@ pub fn generate_prompt_at(
             };
 
             let text = if ready_count > 0 {
-                // D-3 (cas-405f): do NOT embed the snapshot count here.
-                //
                 // `ready_count` comes from the director's epic-filtered snapshot
                 // (app::filter_director_agents_to_current_session), which tracks
                 // only tasks visible to the current epic scope. The live global
@@ -395,18 +310,12 @@ pub fn generate_prompt_at(
                 // gap. Advertising a stale number causes the supervisor to
                 // under-assign or over-assign, so we remove the specific count and
                 // direct them to the live command instead.
-                //
                 format!(
                     "{idle_summary}\n\
                      Ready tasks exist — check live: `{supervisor_prefix}task action=ready`\n\
                      Assign work: {supervisor_prefix}task action=update id=<task-id> assignee={worker}"
                 )
             } else {
-                // Do NOT suggest "closing the epic" here — the task snapshot may
-                // be stale (cas-b67d D-3): the director refresh window is 2s, and
-                // recently-created tasks may not yet be visible. Obeying "close the
-                // epic" advice from a stale snapshot would orphan live open work.
-                // Direct the supervisor to verify with a live query instead.
                 format!(
                     "{idle_summary}\n\
                      No dispatchable tasks in current snapshot ({}) — verify with \
@@ -439,9 +348,6 @@ pub fn generate_prompt_at(
                 return None;
             }
 
-            // Guard (cas-c790 pattern): supervisor is never a "worker" for
-            // this purpose; and only nudge/escalate for a worker that's
-            // still in the live snapshot (stale queued event otherwise).
             if worker == supervisor_name || live_worker_session_id(data, worker).is_none() {
                 return None;
             }
@@ -477,8 +383,6 @@ pub fn generate_prompt_at(
             }
 
             if !escalate {
-                // First detection: auto-nudge the worker directly — a
-                // single re-poke often unsticks a stalled agent (cas-9829).
                 let text = format!(
                     "You have gone quiet on task {task_id} for about {elapsed_mins}m \
                      (heartbeat is fine, but no tool calls/file edits/commits observed).\n\n\
@@ -502,16 +406,6 @@ pub fn generate_prompt_at(
                 })
             } else {
                 // Still stalled after the nudge — escalate to the supervisor.
-                //
-                // cas-728b: the old advice ("consider shutdown + respawn
-                // (safe if the worktree is clean)") pointed at the exact
-                // anti-pattern that destroyed in-flight work before
-                // (silent-owl-56, 2026-04-23): a clean worktree mid-task
-                // means un-persisted work + full in-flight context loss, not
-                // "safe". Point at the actual triage triad instead —
-                // `is-wedged` classifies before anyone kills anything.
-                // cas-73b89: a worker with nothing pending to wake it will
-                // not resume on its own; say so, so a message is the obvious fix.
                 let pending_wake = data.agents.iter().any(|agent| {
                     agent.name == *worker
                         && events::worker_has_pending_wake(data, agent)
@@ -563,12 +457,6 @@ pub fn generate_prompt_at(
                 return None;
             }
 
-            // Guard (cas-889d / cas-dbbb): suppress registration nudge if the
-            // newly-registered worker already has an active in_progress task OR an
-            // assigned-but-not-yet-started Open task (reconnect after session restart,
-            // or assignment during the registration window). Check both ID-keyed and
-            // name-keyed assignees for the same reason as WorkerIdle above.
-            //
             // Blocked tasks are EXCLUDED (see WorkerIdle guard comment above).
             let worker_already_busy = data
                 .in_progress_tasks
@@ -583,9 +471,6 @@ pub fn generate_prompt_at(
                 return None;
             }
 
-            // cas-ae6d: same scoping rule as WorkerIdle above — session/epic
-            // scope is load-bearing for dispatch advice; the notice is stamped
-            // with when that snapshot was read instead.
             let ready_count = dispatchable_ready_count(data, gated_task_ids);
             let text = if ready_count > 0 {
                 format!(
@@ -643,13 +528,6 @@ pub fn generate_prompt_at(
                 return None;
             }
 
-            // cas-9fff: stamp ownership in the payload. Hard suppress only when
-            // epic_verification_owner is an explicit other agent — full
-            // session-affinity / focus routing lives in
-            // `revalidate_event_for_delivery_with_focus` (which has focus
-            // context). generate_prompt may be called without focus, so it
-            // must not re-suppress session-affinity deliveries that already
-            // passed revalidation.
             let factory_session = std::env::var("CAS_FACTORY_SESSION").ok();
             let ctx = epic_completion_context(unfiltered_data, epic_id, supervisor_name, None);
             if let Some(ref owner) = ctx.owner {

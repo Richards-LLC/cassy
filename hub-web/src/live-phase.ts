@@ -1,9 +1,6 @@
-/** A presentation of daemon facts; never an elapsed estimate from history. */
 export interface PhaseLine {
   readonly label: string;
-  /** Idle only from a fresh, reported turn end; missing or old facts are unknown. */
   readonly state: "busy" | "idle" | "waiting" | "unknown";
-  /** The open turn's running tool name. */
   readonly step?: string;
   readonly lastActivityAt?: string;
   readonly elapsed?: string;
@@ -15,13 +12,10 @@ export interface PhaseContext {
   stale?: boolean;
   waiting?: boolean;
   working?: boolean;
-  /** The session's daemon: a stopped one leaves the transcript's last turn open. */
   daemonRunning?: boolean;
-  /** Browser monotonic clock, paired with the moment status arrived. */
   now: number;
   receivedAt?: number;
 }
-/** Status follows each machine heartbeat (5 s); three missed reads may be a stuck daemon. */
 export const PHASE_FRESH_MS = 15_000;
 function record(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === "object" ? value as Record<string, unknown> : undefined;
@@ -37,7 +31,6 @@ export function livePhase(value: unknown, context: PhaseContext): PhaseLine | un
   const phase = reported ? lifecycle.phase : undefined;
   const ended = lifecycle?.stage === "end" || typeof lifecycle?.outcome === "string" || phase === "compacted";
   const sourceRunning = reported && !ended && ["start", "phase"].includes(lifecycle.stage as string);
-  // An old unanswered ask must not override a newer executing lifecycle.
   const waiting = (context.waiting && !sourceRunning) || ["waiting", "waiting_on_you", "waiting_for_input", "awaiting_approval"].includes(String(phase));
   let label: string | undefined;
   let running = false;

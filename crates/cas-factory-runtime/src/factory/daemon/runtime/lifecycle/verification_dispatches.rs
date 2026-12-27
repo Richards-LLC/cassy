@@ -49,12 +49,11 @@ fn extend_progressing_verification_dispatches(
         .count()
 }
 
-/// cas-5f88: the requesting MCP process retries a verifier launch on its own
-/// thread, so a requester that exits leaves its dispatch Pending. The daemon
-/// is the durable owner: each sweep launches this session's dispatches that
-/// were never launched and are past the requester's own first attempt. The
-/// claim inside the launch admits one verifier per dispatch, so a requester
-/// still retrying cannot double it. Returns how many reviews were started.
+/// The requesting MCP process retries a verifier launch on its own thread, so a requester that
+/// exits leaves its dispatch Pending. The daemon is the durable owner: each sweep launches this
+/// session's dispatches that were never launched and are past the requester's own first attempt.
+/// The claim inside the launch admits one verifier per dispatch, so a requester still retrying
+/// cannot double it. Returns how many reviews were started.
 pub(in super::super) fn launch_unlaunched_verification_dispatches(
     cas_dir: &std::path::Path,
     session: &str,
@@ -153,8 +152,6 @@ pub fn escalate_expired_verification_dispatches(
         .into_iter()
         .take(RELAYS_PER_SWEEP)
         .filter(|dispatch| {
-            // GH #2405: a verifier that asked a question left a supervisor_call,
-            // not silence; the retry reclaims its expired claim on this dispatch.
             let asked = cas_store::get_verification_for_dispatch(cas_dir, &dispatch.id)
                 .ok().flatten().is_some_and(|verdict| verdict.status == cas_types::VerificationStatus::SupervisorCall);
             let detail = if asked {
@@ -166,8 +163,6 @@ pub fn escalate_expired_verification_dispatches(
                     cas_review_facts::verdict::direct_verdict(dispatch),
                 )
             } else {
-                // cas-aeda: deadlines move only on observed progress, up to one
-                // ceiling, so a held claim that expired names which stopped it.
                 let why = if dispatch.deadline_at >= dispatch.requested_at + DISPATCH_CEILING {
                     format!(" (verifier_review_ceiling: its verifier reached the {}-minute review ceiling)", DISPATCH_CEILING.num_minutes())
                 } else if dispatch.verifier_agent_id.is_some() {

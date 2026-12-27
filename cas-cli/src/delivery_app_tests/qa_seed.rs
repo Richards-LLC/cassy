@@ -7,7 +7,7 @@ use crate::qa_registry;
 use crate::test_env_guard::TestEnvGuard;
 use std::{fs, path::Path};
 
-fn git(repo: &Path, args: &[&str]) {
+fn git(repo: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
         .args(args)
         .current_dir(repo)
@@ -18,6 +18,7 @@ fn git(repo: &Path, args: &[&str]) {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
+    String::from_utf8(out.stdout).unwrap().trim().into()
 }
 fn write(repo: &Path, path: &str, text: &str) {
     let path = repo.join(path);
@@ -215,4 +216,53 @@ fn qa_seed_merge_adds_route_without_rewriting_curated_entry() {
         merged,
         "merge must be idempotent"
     );
+}
+
+#[test]
+fn qa_journeys_lane_check_passes_an_unowned_surface_and_fails_a_broken_registry() {
+    let mut env = TestEnvGuard::temp_home();
+    let repo = env.home().join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "--initial-branch=main"]);
+    let commit = |path: &str, text: &str| {
+        write(&repo, path, text);
+        git(&repo, &["add", path]);
+        git(
+            &repo,
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@example.test",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-qm",
+                "fixture",
+            ],
+        );
+        git(&repo, &["rev-parse", "HEAD"])
+    };
+    let registry = "version: 1\nupdated: '2026-10-21'\nenforce: enforce\nsurfaces: ['src/pages/**']\ninvariants:\n  INV: {statement: Arrived, check: Read state}\njourneys:\n  - id: signup\n    status: live\n    seeded: true\n    entry: {url: /signup, trigger: Open}\n    owners: ['src/pages/signup.ts']\n";
+    commit("src/pages/signup.ts", "signup");
+    let base = commit(qa_registry::DEFAULT_PATH, registry);
+    env.set_current_dir(&repo);
+
+    let unowned = commit("src/pages/email.ts", "new entry");
+    let upkeep =
+        crate::qa_upkeep::for_diff(&repo, &Default::default(), &base, &unowned).unwrap();
+    assert!(
+        upkeep.findings.iter().any(|f| f.detail.contains("src/pages/email.ts")),
+        "{upkeep:?}"
+    );
+    journeys(&["--check", "--base", &base]).unwrap();
+
+    commit(
+        qa_registry::DEFAULT_PATH,
+        &registry.replace(
+            "invariants:",
+            "bug_families:\n  ghost: {title: Ghost, journeys: [missing]}\ninvariants:",
+        ),
+    );
+    assert!(journeys(&["--check", "--base", &base]).is_err());
 }

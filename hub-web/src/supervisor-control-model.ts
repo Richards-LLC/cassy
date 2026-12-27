@@ -13,7 +13,6 @@ export interface SessionModels {
   read_at?: string;
   stale?: boolean;
 }
-/** One command the running supervisor's CLI can take, as its daemon listed it on Welcome. */
 export interface CommandEntry { id: string; label: string; destructive: boolean; available: boolean; reason?: string; confirm?: string }
 
 export function commandEntries(value: unknown): CommandEntry[] {
@@ -25,7 +24,6 @@ export function commandEntries(value: unknown): CommandEntry[] {
 
 const WINDOW_WORDS = (name: string): string => /week|7d|seven/i.test(name) ? "this week" : /^5h$|five|session/i.test(name) ? "per 5 hours" : name === "Context" ? "of context" : name.toLowerCase();
 
-/** The header pill's words: the least share left, or a neutral "Usage" when no window has a reading. */
 export function usagePillText(usage: SessionUsage | undefined, now = Date.now()): string {
   const known = namedReadings(usage?.windows ?? [], usage?.read_at, now).flatMap(({ name, reading }) => "left" in reading ? [{ name, left: reading.left }] : []);
   const least = known.sort((a, b) => a.left - b.left)[0];

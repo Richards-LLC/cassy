@@ -1,16 +1,6 @@
-/**
- * The whole picture (cas-ff22): which work-event pages Commander reads and
- * when. A thread with Show work off reads nothing. With it on, the open
- * thread reads its newest page once, an older page only when the loaded
- * history reaches further back than the loaded work, and a detail only when
- * a row is opened. A daemon that pushes `WorkEventsAppended` says when to
- * read the newest page again; an older one is re-read on a slow timer, and
- * only while a view that shows work is open.
- */
 import type { WorkRowsContext } from "./work-rows-view";
 import { WorkEventStream, type WorkEvent, type WorkEventDetail, type WorkEventsPage, type WorkEventSupport } from "./work-events";
 
-/** What the controller needs of a machine connection. */
 export interface WorkEventTransport {
   workEvents(session: string): WorkEventSupport;
   requestWorkEvents(session: string, options?: { before?: string; agent?: string; limit?: number }): string | undefined;
@@ -19,9 +9,7 @@ export interface WorkEventTransport {
 
 export interface WorkPictureDeps {
   transport(machineId: string): WorkEventTransport | undefined;
-  /** Repaint the thread(s) of one session; never a shell render. */
   repaintThread(machineId: string, session: string): void;
-  /** Repaint the open worker timeline, if any. */
   repaintTimeline(): void;
   storage?: Pick<Storage, "getItem" | "setItem" | "removeItem">;
   setInterval?: (run: () => void, ms: number) => number;
@@ -29,7 +17,6 @@ export interface WorkPictureDeps {
 }
 
 export const SHOW_WORK_KEY = "commander.showWork";
-/** How often a daemon without change notices is re-read while work is on screen. */
 export const PULL_REFRESH_MS = 10_000;
 
 interface Watch { machineId: string; session: string; agent?: string }
@@ -40,7 +27,6 @@ function streamKey(machineId: string, session: string, agent?: string): string {
 
 export class WorkPicture {
   private readonly streams = new Map<string, WorkEventStream>();
-  /** A live notice newer than the page currently being read. */
   private readonly invalidated = new Set<WorkEventStream>();
   private readonly open = new Map<string, boolean>();
   private show: boolean;
@@ -54,22 +40,19 @@ export class WorkPicture {
 
   get showWork(): boolean { return this.show; }
 
-  /** Turn Show work on or off on this device. */
   setShowWork(on: boolean): void {
     if (on === this.show) return;
     this.show = on;
-    try { this.deps.storage?.setItem(SHOW_WORK_KEY, on ? "1" : "0"); } catch { /* private mode: this visit only */ }
+    try { this.deps.storage?.setItem(SHOW_WORK_KEY, on ? "1" : "0"); } catch {  }
     if (on && this.thread) this.readNewest(this.thread);
     this.syncPoll();
     if (this.thread) this.deps.repaintThread(this.thread.machineId, this.thread.session);
   }
 
-  /** Whether the session's daemon serves work events at all. */
   supported(machineId: string, session: string): boolean {
     return (this.deps.transport(machineId)?.workEvents(session) ?? "none") !== "none";
   }
 
-  /** Whether one agent's own timeline can be read (a daemon with change notices). */
   timelineSupported(machineId: string, session: string): boolean {
     return this.deps.transport(machineId)?.workEvents(session) === "live";
   }
@@ -81,17 +64,11 @@ export class WorkPicture {
     return stream;
   }
 
-  /** The thread's work, or undefined while Show work is off. */
   threadWork(machineId: string, session: string): readonly WorkEvent[] | undefined {
     if (!this.show || !this.supported(machineId, session)) return undefined;
     return this.stream(machineId, session).events;
   }
 
-  /**
-   * The open thread, on every render. Coming to a thread (first time or
-   * back from another) reads its newest work: notices that arrived while it
-   * was not on screen were not acted on, and an idle supervisor sends no more.
-   */
   watchThread(machineId: string | undefined, session: string | undefined): void {
     const previous = this.thread;
     this.thread = machineId && session ? { machineId, session } : undefined;
@@ -100,17 +77,12 @@ export class WorkPicture {
     this.syncPoll();
   }
 
-  /** A worker timeline opened (or closed, with undefined). */
   watchTimeline(watch: Watch | undefined): void {
     this.timeline = watch;
     if (watch) this.readNewest(watch);
     this.syncPoll();
   }
 
-  /**
-   * The thread's loaded history reaches back to `oldestTurnAt`: read older
-   * work while the loaded work starts later, one page at a time.
-   */
   coverHistory(machineId: string, session: string, oldestTurnAt: number | undefined): void {
     if (!this.show || oldestTurnAt === undefined) return;
     const stream = this.stream(machineId, session);
@@ -120,7 +92,6 @@ export class WorkPicture {
     this.readOlder({ machineId, session });
   }
 
-  /** "Load older" on a timeline. */
   readOlder(watch: Watch): void {
     const stream = this.stream(watch.machineId, watch.session, watch.agent);
     if (stream.pending("older") || stream.cursor === undefined) return;
@@ -143,7 +114,7 @@ export class WorkPicture {
         const current = this.open.get(`${prefix}\u0000${key}`);
         if (current !== undefined) return current;
         const saved = savedKey(key);
-        try { if (saved && this.deps.storage?.getItem(saved) === "1") return true; } catch { /* storage unavailable */ }
+        try { if (saved && this.deps.storage?.getItem(saved) === "1") return true; } catch {  }
         return false;
       },
       setOpen: (key, open) => {
@@ -152,12 +123,11 @@ export class WorkPicture {
         try { if (saved) {
           if (open) this.deps.storage?.setItem(saved, "1");
           else this.deps.storage?.removeItem(saved);
-        } } catch { /* this visit only */ }
+        } } catch {  }
       },
     };
   }
 
-  /* ---- connection callbacks ------------------------------------------ */
 
   page(machineId: string, session: string, page: WorkEventsPage): void {
     for (const stream of this.sessionStreams(machineId, session)) {
@@ -186,7 +156,6 @@ export class WorkPicture {
     }
   }
 
-  /** The daemon's stream grew: re-read the newest page of what is on screen. */
   appended(machineId: string, session: string): void {
     for (const watch of this.watching()) {
       if (watch.machineId === machineId && watch.session === session) {
@@ -196,7 +165,6 @@ export class WorkPicture {
     }
   }
 
-  /** The session's socket closed: answers in flight will never come. */
   disconnected(machineId: string, session: string): void {
     for (const stream of this.sessionStreams(machineId, session)) {
       stream.abandon();
@@ -204,7 +172,6 @@ export class WorkPicture {
     }
   }
 
-  /** A reattach: re-read the newest page of what is on screen. */
   reattached(machineId: string, session: string): void {
     for (const stream of this.sessionStreams(machineId, session)) {
       stream.reconnected();
@@ -214,7 +181,6 @@ export class WorkPicture {
     this.syncPoll();
   }
 
-  /* ---- internals ----------------------------------------------------- */
 
   private watching(): Watch[] {
     const watches: Watch[] = [];
@@ -237,7 +203,6 @@ export class WorkPicture {
     if (request !== undefined) this.invalidated.delete(stream);
   }
 
-  /** Coalesce notices during a newest/gap read into one follow-up, only while visible. */
   private refreshInvalidated(machineId: string, session: string, stream: WorkEventStream): void {
     if (!this.invalidated.has(stream) || stream.pending("newest")) return;
     const watch = this.visibleWatch(machineId, session, stream);
@@ -254,7 +219,6 @@ export class WorkPicture {
     else if (this.timeline && this.timeline.machineId === machineId && this.timeline.session === session && this.timeline.agent === stream.agent) this.deps.repaintTimeline();
   }
 
-  /** Poll only a pull-only daemon, and only while work is on screen. */
   private syncPoll(): void {
     const pulled = this.watching().filter((watch) => this.deps.transport(watch.machineId)?.workEvents(watch.session) === "pull");
     if (pulled.length === 0) {

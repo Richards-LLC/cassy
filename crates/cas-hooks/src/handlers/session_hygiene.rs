@@ -600,8 +600,8 @@ pub fn build_session_start_wip_banner_sized(cas_root: &Path) -> Option<SessionSt
     }
 }
 
-/// Pure renderer for the WIP banner — separated from the git scan so the
-/// SessionStart budget test (cas-b114) can drive a worst-case summary.
+/// Pure renderer for the WIP banner — separated from the git scan so the SessionStart budget test
+/// can drive a worst-case summary.
 pub(crate) fn render_wip_banner(summary: &WipSummary) -> SessionStartBanner {
     let prefix_for_compact = crate::harness_policy::own_tool_prefix();
     let compact = format!(
@@ -640,8 +640,6 @@ pub(crate) fn render_wip_banner(summary: &WipSummary) -> SessionStartBanner {
     }
     if total > shown {
         let extra = total - shown;
-        // EPIC cas-8888 (cas-fd9f): own_tool_prefix() — this banner is read
-        // by the supervisor telling itself what to run next.
         let prefix = crate::harness_policy::own_tool_prefix();
         out.push_str(&format!(
             "  ... and {extra} more — run `{prefix}factory action=gc_report` for the full list.\n",
@@ -654,7 +652,7 @@ pub(crate) fn render_wip_banner(summary: &WipSummary) -> SessionStartBanner {
     SessionStartBanner { full: out, compact }
 }
 
-/// Maximum orphan rows the SessionStart banner renders inline (cas-b7dd).
+/// Maximum orphan rows the SessionStart banner renders inline.
 const ORPHAN_BANNER_MAX_ENTRIES: usize = 10;
 
 /// SessionStart banner for leftovers from dead sessions (cas-b7dd, GH #88).
@@ -969,8 +967,8 @@ fn scan_factory_orphans(root: &Path) -> OrphanReport {
     orphan_gc::scan(root, &live_sessions, &live_worker_pgids, &HashSet::new())
 }
 
-/// Pure renderer for the orphan banner — separated from the process scan so the
-/// SessionStart budget test (cas-b114) can drive a worst-case report.
+/// Pure renderer for the orphan banner — separated from the process scan so the SessionStart
+/// budget test can drive a worst-case report.
 pub(crate) fn render_orphan_banner(report: &OrphanReport) -> SessionStartBanner {
     let prefix = crate::harness_policy::own_tool_prefix();
     let ports = report.squatted_ports();
@@ -1209,11 +1207,6 @@ mod tests {
         );
     }
 
-    /// G-110 (cas-ef98): a worker's session end shares the main checkout's
-    /// `.cas`, so it used to inspect and record the main checkout, and a killed
-    /// default `git status` there left a holderless `index.lock` that blocked
-    /// every fast-forward of main. It must report its own worktree, leave main's
-    /// index alone, and not rewrite even its own index (optional locks off).
     #[test]
     fn worker_session_end_inspects_own_worktree_and_takes_no_index_lock() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1437,11 +1430,6 @@ mod tests {
         );
     }
 
-    /// When `cas_root` lives under a linked worktree (the factory layout:
-    /// `<repo>/.cas/worktrees/<name>/.cas`), `main_worktree_path` must resolve
-    /// to the main repo — not the linked worktree — otherwise the hygiene
-    /// manifest attributes the worker's own WIP as "main worktree" and
-    /// inverts the supervisor triage promise (cas-a9ab adversarial finding).
     #[test]
     fn main_worktree_path_resolves_to_main_repo_from_linked_worktree() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1566,11 +1554,6 @@ mod tests {
         assert_eq!(attribute_file_to_task(repo, "b.txt"), None);
     }
 
-    /// On a pathological dirty tree (hundreds of files) the banner must
-    /// cap its inline rows and direct the supervisor to `gc_report` for
-    /// the overflow. Guards against SessionStart latency regressions —
-    /// every rendered row spawns `git log -1`, so an uncapped banner
-    /// stalls session boot (cas-aeec adversarial P1).
     #[test]
     fn build_session_start_wip_banner_caps_rows_on_large_wip_trees() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1777,10 +1760,6 @@ mod tests {
         assert_eq!(run_git(&checkout, &["rev-parse", "HEAD"]), head);
     }
 
-    /// cas-20f27 detector 1: staged reports at the `docs/requests/` root are
-    /// invisible to everyone outside the checkout. The banner must name the
-    /// count and the remediation skill; an empty or archive-only directory must
-    /// stay silent so the detector never cries wolf.
     #[test]
     fn unfiled_reports_banner_counts_staged_reports_and_ignores_the_archive() {
         let tmp = tempfile::tempdir().unwrap();

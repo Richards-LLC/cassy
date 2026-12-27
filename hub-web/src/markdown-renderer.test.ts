@@ -69,7 +69,6 @@ describe("supervisor markdown subset", () => {
     };
     const cached = "const retainedCacheEntry = true;";
     paint(cached);
-    // Fits the source/span budgets, but its source plus runs exceed cache bytes.
     paint("let ".repeat(SYNTAX_LIMITS.spans).padEnd(SYNTAX_LIMITS.sourceUnits, " "));
     const tokenize = vi.spyOn(String.prototype, "matchAll");
     try {
@@ -202,7 +201,6 @@ describe("supervisor markdown subset", () => {
     const preview = plainTextMarkdown(source);
     for (const marker of [">", "---", "* *", "[x]", "~~old"]) expect(preview).not.toContain(marker);
     for (const kept of ["old plan new plan", "shipped pending", "plain [ ] text"]) expect(preview).toContain(kept);
-    // Depth is bounded, so a wall of markers can't exhaust the stack.
     root.replaceChildren(...renderMarkdown(document, `${">".repeat(20_000)} deep`));
     expect(root.querySelectorAll("blockquote")).toHaveLength(8);
   });
@@ -326,7 +324,6 @@ describe("supervisor markdown subset", () => {
   });
 });
 
-// The real Markdown entry point must keep readable source until the lazy renderer succeeds.
 it("renders Mermaid through sanitized SVG and keeps invalid diagrams as source", async () => {
   const root = document.createElement("div"); document.body.append(root);
   // jsdom has no canvas font metrics; the browser journey proves real layout.
@@ -371,7 +368,6 @@ it("keeps a diagram's links, HTML labels and motion, and never its scripts, hand
     const [runbook, trap, local, older] = drawn.querySelectorAll("a");
     expect([runbook!.getAttribute("href"), runbook!.getAttribute("target"), runbook!.getAttribute("rel")]).toEqual(["https://example.com/runbook", "_blank", "noopener noreferrer"]);
     expect([trap!.hasAttribute("href"), trap!.hasAttribute("target")]).toEqual([false, false]);
-    // Only a link that leaves Commander opens beside it, however its address is spelt.
     expect([local!.getAttribute("href"), local!.hasAttribute("target")]).toEqual(["#step-2", false]);
     expect([older!.getAttribute("xlink:href"), older!.getAttribute("target"), older!.getAttribute("rel")]).toEqual(["https://example.com/older", "_blank", "noopener noreferrer"]);
     expect(drawn.querySelector("animateTransform")).not.toBeNull();
@@ -409,7 +405,6 @@ it("renders unified diff lines literally and collapses long changes", async () =
 });
 
 it("pairs only consecutive Before/After image alt text, including admitted file-card paths", () => {
-  // The literal example every verified Commander message carries.
   const taught = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../../crates/cas-notices/src/provenance.rs"), "utf8").match(/(?:^!\[.*\n){2}/m)![0];
   for (const [source, count] of [
     ["![Before desktop](artifact:art-before)\n\n![aFtEr desktop](artifact:art-after)", 1],
@@ -442,11 +437,9 @@ it("renders artifact, artifacts-directory and https images, and falls back to th
   const root = document.createElement("div");
   root.append(...renderMarkdown(document, lines.join("\n\n")));
   const refs = [...root.querySelectorAll<HTMLElement>(".markdown-image")].map(node => node.dataset.imageRef);
-  // An absolute path asks by file reference, which the machine admits under any project write root.
   const checkout = `file-${btoa("/repo/shot.png").replace(/=+$/, "")}`;
   expect(refs).toEqual(["art-1", `local-${btoa("cas-1/after/phone.png").replace(/=+$/, "")}`, `file-${btoa("/etc/shadow.png").replace(/=+$/, "")}`, "https://example.com/x.png", checkout]);
   for (const literal of lines.slice(2, 6)) expect(root.textContent).toContain(literal);
-  // Only the https image loads without the machine.
   expect([...root.querySelectorAll("img[src]")].map(image => image.getAttribute("src"))).toEqual(["https://example.com/x.png"]);
   const resolve = vi.fn(async (reference: string) => reference === "art-1" || reference === checkout
     ? { ok: true as const, view: { artifact_id: reference, url: `https://machine.test/v1/sessions/s/artifacts/${reference}/content?t=x` } }
@@ -508,7 +501,6 @@ it("upgrades admitted bare, code and file URL paths while preserving refused mar
   }
   expect(writeText).toHaveBeenCalledTimes(paths.length);
   expect(root.querySelector('[aria-label="Open report.html"]')).not.toBeNull();
-  // Local clips, sound and drawings become cards of their own kind.
   const media = { "/repo/walk.mp4": "video/mp4", "/repo/walk.webm": "video/webm", "/repo/note.mp3": "audio/mpeg", "/repo/note.opus": "audio/ogg", "/repo/chart.svg": "image/svg+xml", "/repo/shot.avif": "image/avif" };
   root.replaceChildren(...renderMarkdown(document, Object.keys(media).join("\n\n")));
   document.body.append(root);
@@ -527,7 +519,6 @@ it("leaves a deck or live HTML fence as source until a machine answers, and keep
   root.append(...renderMarkdown(document, `\`\`\`deck Walkthrough\n${deck}\n\`\`\`\n\n\`\`\`deck\n[{"src":"ftp://nowhere"}]\n\`\`\`\n\n\`\`\`html live Explorer\n<h1>Hi</h1>\n\`\`\`\n\n\`\`\`html\n<h1>Plain</h1>\n\`\`\``));
   document.body.append(root);
   const sources = [...root.querySelectorAll<HTMLElement>("pre")];
-  // Nothing draws, and no script chunk is asked for, without a machine: a plain `html` fence is never a page.
   expect(sources.map(pre => pre.dataset.fence)).toEqual(["deck", "deck", "live", undefined]);
   expect(root.querySelectorAll("iframe, .rich-deck")).toHaveLength(0);
   hydrateReplyFences([root], async () => ({ ok: false, status: 404 }));
@@ -542,7 +533,7 @@ it("draws every chart and deck example the supervisor's reply reference teaches"
   const { readFileSync } = await import("node:fs");
   const { chart } = await import("./rich-chart");
   const { deckCard } = await import("./rich-deck");
-  const guide = readFileSync("../cas-cli/src/builtins/skills/cas-supervisor/references/operator-reply.md", "utf8"); // vitest runs in hub-web
+  const guide = readFileSync("../cas-cli/src/builtins/skills/cas-supervisor/references/operator-reply.md", "utf8");
   const examples = [...guide.matchAll(/^```(chart|deck)[^\n]*\n([\s\S]*?)\n```$/gm)].map(match => [match[1]!, match[2]!] as const);
   expect(examples.map(([kind]) => kind)).toEqual(["chart", "chart", "chart", "deck"]);
   for (const [kind, source] of examples) {

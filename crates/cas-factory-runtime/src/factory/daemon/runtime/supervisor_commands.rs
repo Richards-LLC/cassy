@@ -119,6 +119,7 @@ pub struct Record {
     pub menu: Option<Menu>,
     /// The harness's own reload did not start a new Cassy: the supervisor restarts once its prompt is quiet.
     reload_restart: bool,
+    turn_running: bool,
 }
 
 /// A send's moment on the monotonic and wall clocks, both read when it happened.
@@ -143,6 +144,10 @@ fn current_birth() -> Birth {
 }
 
 impl Record {
+    fn outcome_overdue(&self) -> bool {
+        self.receipt.phase == Phase::Submitted
+            && self.started.elapsed() > if self.turn_running { REPLAY_WINDOW } else { COMMAND_OUTCOME_DEADLINE }
+    }
     /// When Reload Cassy was sent, on the process-start clock. While its Enter or panel key is
     /// pending, after either failed, or before the old supervisor is torn down, nothing was sent
     /// and no Cassy proves the reload (cas-b8ab).
@@ -278,7 +283,7 @@ impl FactoryDaemon {
             self.supervisor_commands.records.insert(owner, Record { receipt: saved.receipt,
                 started: Instant::now().checked_sub(elapsed).unwrap_or_else(Instant::now), at: saved.at,
                 before: saved.before, before_command: saved.before_command, reload_before: saved.reload_before.into_iter().collect(), sent: None, birth: saved.birth,
-                write: None, hook: None, last_key: None, output_from: 0, shell: None, model_pick: None, menu: panel.then(Menu::restored), reload_restart: false });
+                write: None, hook: None, last_key: None, output_from: 0, shell: None, model_pick: None, menu: panel.then(Menu::restored), reload_restart: false, turn_running: false });
         }
         self.persist_supervisor_commands()?;
         self.supervisor_commands.restored = true;
@@ -701,38 +706,82 @@ fn record_supervisor_model(root: &std::path::Path, session: &str, supervisor: &s
     crate::agent_model::record(root, &agent.id, model, effort);
 }
 
+fn skill_name(command: Command) -> Option<&'static str> {
+    match command { Command::Finish => Some("finish"), Command::Standby => Some("standby"), _ => None }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SkillTurn { Unseen, Running, Completed }
+
+fn row_time(row: &serde_json::Value) -> Option<DateTime<Utc>> {
+    row["timestamp_us"].as_i64().and_then(DateTime::from_timestamp_micros)
+        .or_else(|| row["timestamp"].as_i64().and_then(|secs| DateTime::from_timestamp(secs, 0)))
+        .or_else(|| cas_observe::harness_observation::json_timestamp(row))
+        .or_else(|| cas_observe::harness_observation::agy_step_time(row))
+}
+
+fn row_since(row: &serde_json::Value, cli: cas_mux::SupervisorCli, after: DateTime<Utc>) -> bool {
+    let whole = match cli {
+        cas_mux::SupervisorCli::Agy => true,
+        cas_mux::SupervisorCli::Grok => row["timestamp_us"].is_null() && row["timestamp"].is_i64(),
+        _ => false,
+    };
+    row_time(row).is_some_and(|at| if whole { at.timestamp() >= after.timestamp() } else { at >= after })
+}
+
 /// A recorded request alone is still only submission. Observe its own native
 /// turn end; never interpret the model's prose as proof of a successful wrap-up.
-fn finish_turn_handled(rows: &[serde_json::Value], cli: cas_mux::SupervisorCli, after: DateTime<Utc>, skill: &str) -> bool {
+fn skill_turn(rows: &[serde_json::Value], cli: cas_mux::SupervisorCli, after: DateTime<Utc>, skill: &str) -> SkillTurn {
+    use cas_observe::harness_observation::{AgyStep, agy_step, claude_is_turn_end, codex_turn_end_kind};
+    let typed = |text: &str| { let text = text.trim(); text.strip_prefix('/').unwrap_or(text) == skill };
     let mut requested = false;
     for row in rows {
-        if row["isSidechain"] == true || !row["timestamp"].as_str()
-            .and_then(|s| DateTime::parse_from_rfc3339(s).ok()).is_some_and(|at| at >= after) { continue; }
+        if row["isSidechain"] == true || !row_since(row, cli, after) { continue; }
         match cli {
             cas_mux::SupervisorCli::Claude => {
                 if row["type"] == "user" && row["isMeta"] != true {
-                    if let Some(text) = row.pointer("/message/content").and_then(|v| v.as_str()) {
-                        requested = text.contains(&format!("<command-name>/{skill}</command-name>"));
-                    }
+                    requested |= row.pointer("/message/content").and_then(|v| v.as_str())
+                        .is_some_and(|text| text.contains(&format!("<command-name>/{skill}</command-name>")));
                 }
-                if requested && row["type"] == "assistant" && row.pointer("/message/stop_reason").is_some_and(|v| v == "end_turn") { return true; }
+                if requested && row["type"] == "assistant" && row.pointer("/message/stop_reason").is_some_and(|v| v == "end_turn") { return SkillTurn::Completed; }
+                if claude_is_turn_end(row) { requested = false; }
             }
             cas_mux::SupervisorCli::Codex => {
                 if row["type"] == "response_item" && row["payload"]["type"] == "message" && row["payload"]["role"] == "user" {
                     let text = row["payload"]["content"].as_array().map(|blocks| blocks.iter()
                         .filter_map(|block| block["text"].as_str()).collect::<Vec<_>>().join("\n")).unwrap_or_default();
-                    requested = text.trim() == skill || text.trim().strip_prefix('$') == Some(skill);
+                    requested |= text.trim() == skill || text.trim().strip_prefix('$') == Some(skill);
                 }
-                if requested && row["type"] == "event_msg" && row["payload"]["type"] == "task_complete" { return true; }
+                if requested && row["type"] == "event_msg" && row["payload"]["type"] == "task_complete" { return SkillTurn::Completed; }
+                let started = row["type"] == "event_msg" && matches!(row["payload"]["type"].as_str(), Some("task_started" | "turn_started"));
+                if started || codex_turn_end_kind(row).is_some() { requested = false; }
             }
             cas_mux::SupervisorCli::OpenCode => {
-                if row["type"] == "prompt" { requested = row["text"].as_str().is_some_and(|text| text.trim() == skill); }
-                if requested && row["type"] == "turn_ended" && row["outcome"] == "succeeded" { return true; }
+                if row["type"] == "prompt" { requested |= row["text"].as_str().is_some_and(|text| text.trim() == skill); }
+                if row["type"] == "turn_ended" {
+                    if requested && row["outcome"] == "succeeded" { return SkillTurn::Completed; }
+                    requested = false;
+                }
             }
-            _ => return false,
+            cas_mux::SupervisorCli::Agy => {
+                if row["type"] == "USER_INPUT" {
+                    let text = row["content"].as_str().unwrap_or_default();
+                    requested |= typed(text.split_once("<USER_REQUEST>").and_then(|(_, rest)| rest.split_once("</USER_REQUEST>")).map_or(text, |(body, _)| body));
+                }
+                if requested && agy_step(row) == AgyStep::TurnEnd { return SkillTurn::Completed; }
+                if row["type"] == "PLANNER_RESPONSE" && row["status"] == "CANCELED" { requested = false; }
+            }
+            cas_mux::SupervisorCli::Grok => {
+                let update = &row["params"]["update"];
+                if update["sessionUpdate"] == "user_message_chunk" { requested |= update["content"]["text"].as_str().is_some_and(typed); }
+                if update["sessionUpdate"] == "turn_completed" {
+                    if requested && update["stop_reason"].as_str().is_some_and(|reason| !matches!(reason, "cancelled" | "error")) { return SkillTurn::Completed; }
+                    requested = false;
+                }
+            }
         }
     }
-    false
+    if requested { SkillTurn::Running } else { SkillTurn::Unseen }
 }
 
 fn registered_supervisor(cas_dir: &std::path::Path, session: &str, supervisor: &str) -> Option<cas_types::Agent> {
@@ -853,25 +902,32 @@ fn native_turn_idle(path: &std::path::Path, cli: cas_mux::SupervisorCli) -> Opti
     else { None }
 }
 
-/// The newest rows of the supervisor's own transcript.
-fn transcript_rows(cas_dir: &std::path::Path, session: &str, supervisor: &str, cli: cas_mux::SupervisorCli) -> Option<Vec<serde_json::Value>> {
-    use std::io::{Read, Seek, SeekFrom};
-    let path = supervisor_transcript(cas_dir, session, supervisor, cli)?;
-    let mut file = std::fs::File::open(path).ok()?;
-    let start = file.metadata().ok()?.len().saturating_sub(512 * 1024);
-    file.seek(SeekFrom::Start(start)).ok()?;
-    let mut bytes = Vec::new(); file.take(512 * 1024).read_to_end(&mut bytes).ok()?;
-    Some(String::from_utf8_lossy(&bytes).lines().skip(usize::from(start > 0))
-        .filter_map(|line| serde_json::from_str(line).ok()).collect())
+fn transcript_rows(cas_dir: &std::path::Path, session: &str, supervisor: &str, cli: cas_mux::SupervisorCli, after: DateTime<Utc>) -> Option<Vec<serde_json::Value>> {
+    rows_since(&supervisor_transcript(cas_dir, session, supervisor, cli)?, cli, after)
 }
 
-fn finish_observation(cas_dir: &std::path::Path, session: &str, supervisor: &str, cli: cas_mux::SupervisorCli, after: DateTime<Utc>, skill: &str) -> Option<String> {
-    let rows = transcript_rows(cas_dir, session, supervisor, cli)?;
-    finish_turn_handled(&rows, cli, after, skill).then(|| format!("The harness completed the {skill} request. Review its reply for the wrap-up result; this does not imply the session exited."))
+fn rows_since(path: &std::path::Path, cli: cas_mux::SupervisorCli, after: DateTime<Utc>) -> Option<Vec<serde_json::Value>> {
+    const MAX_WINDOW: u64 = 64 * 1024 * 1024;
+    let mut window = 512 * 1024;
+    loop {
+        let (start, tail) = cas_observe::worker_liveness::read_jsonl_tail(path, window)?;
+        let rows: Vec<serde_json::Value> = tail.lines().filter_map(|line| serde_json::from_str(line).ok()).collect();
+        let reached = rows.iter().find(|row| row_time(row).is_some()).is_some_and(|row| !row_since(row, cli, after));
+        if start == 0 || reached || window >= MAX_WINDOW { return Some(rows); }
+        window *= 2;
+    }
+}
+
+fn finish_observation(cas_dir: &std::path::Path, session: &str, supervisor: &str, cli: cas_mux::SupervisorCli, after: DateTime<Utc>, skill: &str) -> Option<(Phase, String)> {
+    match skill_turn(&transcript_rows(cas_dir, session, supervisor, cli, after)?, cli, after, skill) {
+        SkillTurn::Unseen => None,
+        SkillTurn::Running => Some((Phase::Submitted, format!("The supervisor is running /{skill}; its turn has not ended."))),
+        SkillTurn::Completed => Some((Phase::Observed, format!("The harness completed the {skill} request. Review its reply for the wrap-up result; this does not imply the session exited."))),
+    }
 }
 
 fn opencode_compacted(cas_dir: &std::path::Path, session: &str, supervisor: &str, after: DateTime<Utc>) -> Option<String> {
-    transcript_rows(cas_dir, session, supervisor, cas_mux::SupervisorCli::OpenCode)?.iter()
+    transcript_rows(cas_dir, session, supervisor, cas_mux::SupervisorCli::OpenCode, after)?.iter()
         .any(|row| row["type"] == "compacted" && cas_observe::harness_observation::json_timestamp(row).is_some_and(|at| at >= after))
         .then(|| "Context compaction confirmed by the supervisor's harness.".into())
 }
@@ -1316,7 +1372,7 @@ impl FactoryDaemon {
     pub fn record_command(&mut self, owner: Owner, command: Command, reload_before: Vec<u32>, phase: Phase, detail: String, replaces: Option<&Owner>) -> anyhow::Result<DaemonMessage> {
         let queued = phase == Phase::Queued;
         let receipt = Receipt { device_id: owner.0.clone(), client_ref: owner.1.clone(), command, phase, detail, output: String::new(), interactive: false };
-        let record = Record { receipt, started: Instant::now(), at: Utc::now(), before: String::new(), before_command: String::new(), write: None, hook: None, last_key: None, output_from: 0, reload_before, sent: None, birth: current_birth(), shell: None, model_pick: None, menu: None, reload_restart: false };
+        let record = Record { receipt, started: Instant::now(), at: Utc::now(), before: String::new(), before_command: String::new(), write: None, hook: None, last_key: None, output_from: 0, reload_before, sent: None, birth: current_birth(), shell: None, model_pick: None, menu: None, reload_restart: false, turn_running: false };
         anyhow::ensure!(durable::write(self.app.cas_dir(), &self.session_name, self.app.supervisor_name(), &record.saved()?, durable::Write::Reserve)?, "Command reference is already recorded; read its receipt before retrying.");
         if let Some(replaced) = replaces { self.cancel_held(replaced, &format!(" by {}", slash(command))); }
         self.supervisor_commands.records.insert(owner.clone(), record);
@@ -1392,6 +1448,20 @@ impl FactoryDaemon {
         }
         result
     }
+    async fn refresh_skill_turns(&mut self) {
+        let Some(cli) = self.app.mux.supervisor().map(|pane| pane.harness()) else { return };
+        let pending: Vec<_> = self.supervisor_commands.records.iter()
+            .filter(|(_, record)| record.receipt.phase == Phase::Submitted)
+            .filter_map(|(owner, record)| Some((owner.clone(), record.at, skill_name(record.receipt.command)?))).collect();
+        for (owner, after, skill) in pending {
+            let (root, session, supervisor) = (self.app.cas_dir().to_path_buf(), self.session_name.clone(), self.app.supervisor_name().to_owned());
+            let seen = tokio::task::spawn_blocking(move || finish_observation(&root, &session, &supervisor, cli, after, skill)).await.ok().flatten();
+            let Some(record) = self.supervisor_commands.records.get_mut(&owner) else { continue };
+            record.hook = None;
+            record.turn_running = matches!(seen, Some((Phase::Submitted, _)));
+            if let Some((phase, detail)) = seen { record.receipt.phase = phase; record.receipt.detail = detail; }
+        }
+    }
     async fn dispatch_supervisor_command_inner(&mut self, request: Request, client_ref: String, attribution: MessageAttribution) -> anyhow::Result<DaemonMessage> {
         let device = attribution.device_id.as_deref().filter(|s| !s.is_empty()).ok_or_else(|| anyhow::anyhow!("missing command owner"))?;
         anyhow::ensure!(!client_ref.is_empty() && client_ref.len() <= 128 && client_ref.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'), "Invalid command reference.");
@@ -1403,6 +1473,7 @@ impl FactoryDaemon {
             _ => None,
         };
         if let Some((command, confirmed)) = &run {
+            self.refresh_skill_turns().await;
             // A chooser may have been closed in the native pane after Commander
             // stopped polling its observed receipt. Refresh it before admission.
             let live = self.app.mux.supervisor().filter(|pane| !pane.has_exited()).map(screen);
@@ -1412,7 +1483,7 @@ impl FactoryDaemon {
                     record.receipt.interactive = false;
                     record.receipt.detail = "The native chooser is no longer open. No additional change was confirmed.".into();
                 }
-                if record.receipt.phase == Phase::Submitted && record.started.elapsed() > COMMAND_OUTCOME_DEADLINE {
+                if record.outcome_overdue() {
                     record.receipt.phase = Phase::Unconfirmed;
                     record.receipt.detail = if record.receipt.command == Command::ReloadCassy {
                         "Cassy reload timed out: no replacement live MCP process on the installed build was recorded. Check the supervisor pane, then Reload Cassy again."
@@ -1429,8 +1500,9 @@ impl FactoryDaemon {
             // Exit takes the place of a queued command, which typed nothing and may never be
             // typable; the operator who wants out is not sent to Dismiss first (cas-47995).
             let replaceable = |r: &Record| *command == Command::Exit && r.receipt.phase == Phase::Queued && !r.receipt.interactive;
+            let outlasted = |r: &Record| *command == Command::Exit && r.turn_running && r.started.elapsed() > COMMAND_OUTCOME_DEADLINE;
             if let Some(blocking) = self.supervisor_commands.records.values()
-                .find(|r| (matches!(r.receipt.phase, Phase::Queued | Phase::Submitted) || r.receipt.interactive) && !replaceable(*r)) {
+                .find(|r| (matches!(r.receipt.phase, Phase::Queued | Phase::Submitted) || r.receipt.interactive) && !replaceable(*r) && !outlasted(*r)) {
                 let name = slash(blocking.receipt.command);
                 if blocking.receipt.phase == Phase::Submitted {
                     anyhow::bail!("{name} has been submitted and is awaiting an outcome. Wait for it to finish; Dismiss cannot cancel a submitted command.");
@@ -1485,7 +1557,7 @@ impl FactoryDaemon {
             };
             let sent = (*command == Command::ReloadCassy).then(|| Sent::Key(write.clone()));
             if let Some(replaced) = &replaced { self.cancel_held(replaced, &format!(" by {}", slash(*command))); }
-            self.supervisor_commands.records.insert(owner, Record { receipt: receipt.clone(), started: Instant::now(), at: Utc::now(), before_command: before.clone(), before, write: Some(write), hook: None, last_key: None, output_from, reload_before, sent, birth: current_birth(), shell: shell_input, model_pick: pick, menu: None, reload_restart: false });
+            self.supervisor_commands.records.insert(owner, Record { receipt: receipt.clone(), started: Instant::now(), at: Utc::now(), before_command: before.clone(), before, write: Some(write), hook: None, last_key: None, output_from, reload_before, sent, birth: current_birth(), shell: shell_input, model_pick: pick, menu: None, reload_restart: false, turn_running: false });
             return Ok(DaemonMessage::SupervisorCommandReceipt { receipt });
         }
         anyhow::ensure!(self.supervisor_commands.records.contains_key(&owner), "The original command receipt is unavailable. Do not resend an uncertain command.");
@@ -1606,7 +1678,9 @@ impl FactoryDaemon {
                 record.receipt.interactive = interactive;
                 record.receipt.output = super::work_events::redact(&current).chars().take(8 * 1024).collect();
             } else if record.hook.as_ref().is_some_and(|job| job.is_finished()) {
-                if let Some(Ok(Some((phase, detail, output)))) = record.hook.take().map(|job| futures_util::FutureExt::now_or_never(job)).flatten() {
+                let seen = record.hook.take().and_then(futures_util::FutureExt::now_or_never);
+                record.turn_running = matches!(seen, Some(Ok(Some((Phase::Submitted, ..)))));
+                if let Some(Ok(Some((phase, detail, output)))) = seen {
                     record.receipt.phase = phase;
                     record.receipt.detail = detail;
                     if !output.is_empty() { record.receipt.output = output; }
@@ -1629,20 +1703,21 @@ impl FactoryDaemon {
                 record.hook = Some(tokio::task::spawn_blocking(move || {
                     if command == Command::ReloadCassy { return reload_observation(&root, &session, &supervisor, &reload_before, sent).map(|(phase, detail)| (phase, detail, String::new())); }
                     if command == Command::Shell {
-                        let rows = transcript_rows(&root, &session, &supervisor, cli)?;
+                        let rows = transcript_rows(&root, &session, &supervisor, cli, after)?;
                         let opencode = cli == cas_mux::SupervisorCli::OpenCode;
                         let read = if opencode { opencode_shell_output } else { shell_output };
                         let output = read(&rows, after, shell?.as_str())?;
                         return Some((Phase::Observed, shell_detail(&output, !opencode), super::work_events::redact(&output).chars().take(8 * 1024).collect::<String>()));
                     }
+                    if let Some(skill) = skill_name(command) {
+                        return finish_observation(&root, &session, &supervisor, cli, after, skill).map(|(phase, detail)| (phase, detail, String::new()));
+                    }
                     let detail = if command == Command::Compact && cli == cas_mux::SupervisorCli::OpenCode { opencode_compacted(&root, &session, &supervisor, after) }
-                    else if command == Command::Finish { finish_observation(&root, &session, &supervisor, cli, after, "finish") }
-                    else if command == Command::Standby { finish_observation(&root, &session, &supervisor, cli, after, "standby") }
                     else { hook_observation(&root, &session, &supervisor, command, after) };
                     detail.map(|detail| (Phase::Observed, detail, String::new()))
                 }));
             }
-            if record.receipt.phase == Phase::Submitted && record.started.elapsed() > COMMAND_OUTCOME_DEADLINE {
+            if record.outcome_overdue() {
                 record.receipt.phase = Phase::Unconfirmed;
                 record.receipt.detail = if record.receipt.command == Command::ReloadCassy {
                     "Cassy reload timed out: no replacement live MCP process on the installed build was recorded. Check the supervisor pane, then Reload Cassy again."

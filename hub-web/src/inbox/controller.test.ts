@@ -69,7 +69,7 @@ describe("operator inbox controller", () => {
     await inbox.runOnce();
     expect((await inbox.snapshot()).presence?.machines[0].presence).toBe("unobserved");
     expect((await inbox.snapshot()).replay).toMatchObject({ kind: "unavailable", reason: expect.stringContaining("history") });
-    expect(inbox.current().kind).toBe("ready"); // Authentication still drives the retry loop.
+    expect(inbox.current().kind).toBe("ready");
     feedUnavailable = false;
     await inbox.runOnce();
     expect((await inbox.snapshot()).replay?.kind).toBe("ready");
@@ -105,8 +105,6 @@ describe("operator inbox controller", () => {
     expect(manager.canManageMonitoring()).toBe(true);
     await manager.setMonitoring(machine.id, true);
     expect((await manager.snapshot()).presence?.machines[0]).toMatchObject({ monitoring: "enabled", monitoringGeneration: "1", presence: "pending_first_report" });
-    // Another authority changes the generation; the stale browser must not
-    // silently disable a newer decision or retry its CAS with a new body.
     cloud.presence.set(machine.id, { monitoring: "enabled", monitoring_generation: "2", presence: "pending_first_report" });
     await expect(manager.setMonitoring(machine.id, false)).rejects.toMatchObject({ code: "monitoring_generation_conflict" });
     expect((await manager.snapshot()).presence?.machines[0].monitoringGeneration).toBe("2");
@@ -299,7 +297,6 @@ describe("Cloud reply grant upgrades (proposal #174)", () => {
     const history = await reader.store.events(before.accountId, before.feedGeneration);
     const id = before.deviceId;
     const request = await reader.inbox.askToReply(target);
-    // A read-only caller cannot use the owner decision route.
     await expect(reader.inbox.client.request({ method: "POST", path: `/api/operator/reply-grant-requests/${request.request_id}/decision`, auth: "grant", body: { wire_version: 1, decision_id: crypto.randomUUID(), decision: "approve", expected_grant_generation: "1" } })).rejects.toMatchObject({ status: 403 });
     await owner.inbox.runOnce();
     expect((await owner.inbox.snapshot()).replyGrants!.requests).toHaveLength(1);

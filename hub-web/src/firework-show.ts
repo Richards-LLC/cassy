@@ -2,18 +2,15 @@ import { FRAME_BUDGET_MS, PRESETS, checkedShow, durationOf, type Show } from "./
 import { lookOf, paint, prepare, type Look } from "./firework-paint";
 import "./firework-show.css";
 
-/** What a show needs from the page; the tests stand in for it. */
 export type Host = {
   reducedMotion(): boolean;
   hidden(): boolean;
   look(): Look;
-  /** A fresh transparent surface over the whole window, or undefined if it cannot be had. */
   mount(): { ctx: CanvasRenderingContext2D; width: number; height: number; scale: number; remove(): void } | undefined;
   requestFrame(callback: (now: number) => void): number;
   cancelFrame(id: number): void;
 };
 
-/** Frames averaged before a slow show is stopped, and the longest gap that still counts as the page being drawn. */
 const BUDGET_FRAMES = 10;
 const LONGEST_GAP_MS = 1000;
 const MOST_PIXELS_PER_CSS_PIXEL = 2;
@@ -46,26 +43,16 @@ const browser: Host = {
   cancelFrame: id => cancelAnimationFrame(id),
 };
 
-/**
- * Plays firework shows over the page, one at a time. A show plays nothing under
- * reduced motion or in a hidden tab, takes no clicks, and ends the moment the
- * page cannot keep up with it.
- */
 export class FireworkShows {
   private stopCurrent: (() => void) | undefined;
 
   constructor(private readonly host: Host = browser) {}
 
-  /** A hub's announcement of a fired show, `{ seq, author, fired_at, show }`: plays it when the show is whole. */
   announced(record: unknown): boolean {
     const show = checkedShow((record as { show?: unknown } | null)?.show);
     return show !== undefined && this.play(show);
   }
 
-  /**
-   * Starts `show`, else the release's own, replacing one still playing. False when it plays nothing.
-   * The default lives here so the first page never loads the show table (cas-a103).
-   */
   play(show: Show = PRESETS.release!): boolean {
     this.stopCurrent?.();
     if (this.host.reducedMotion() || this.host.hidden()) return false;

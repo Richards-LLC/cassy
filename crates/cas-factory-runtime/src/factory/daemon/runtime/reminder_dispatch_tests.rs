@@ -136,10 +136,10 @@ fn age_delivered(daemon: &FactoryDaemon, queue: &dyn cas_store::PromptQueueStore
         .unwrap();
 }
 
-/// cas-3866: give the fixture's idle Claude supervisor a real transcript whose
-/// last turn ran one tool call to completion and ended. Claude Code replays the
-/// call's `tool_use` in an `api-request-blob` record after its `tool_result`;
-/// the transcript has been quiet for ten minutes, as an idle pane's is.
+/// Give the fixture's idle Claude supervisor a real transcript whose last turn ran one tool call
+/// to completion and ended. Claude Code replays the call's `tool_use` in an `api-request-blob`
+/// record after its `tool_result`; the transcript has been quiet for ten minutes, as an idle
+/// pane's is.
 fn idle_transcript_replaying_a_finished_call(root: &tempfile::TempDir, daemon: &FactoryDaemon) {
     let call = r#"{"type":"tool_use","id":"toolu_3866","name":"Bash","input":{"command":"gh run view 42"}}"#;
     write_supervisor_transcript(root, daemon, &[
@@ -193,10 +193,9 @@ pub fn write_agent_transcript(
     path
 }
 
-/// cas-3866: an idle Claude supervisor is woken by a fired `ci_completed`
-/// reminder or a `supervisor_stalled` relay although its transcript replays a
-/// finished tool call. Before the fix the replay read as "recipient has a tool
-/// call in flight" and the gate declined both kinds for 12.6 h.
+/// An idle Claude supervisor is woken by a fired `ci_completed` reminder or a `supervisor_stalled`
+/// relay although its transcript replays a finished tool call. Before the fix the replay read as
+/// "recipient has a tool call in flight" and the gate declined both kinds for 12.6 h.
 async fn idle_supervisor_with_replayed_call_wakes(stalled: bool) {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (root, mut daemon) = fixture().await;
@@ -225,7 +224,6 @@ async fn idle_supervisor_with_replayed_call_wakes(stalled: bool) {
             .unwrap();
         body
     } else {
-        // cas-7aca: a routine reminder is typed as its one-line wake.
         format!("(msg {})", dispatch(&mut daemon, true, false).0)
     };
     if stalled {
@@ -286,9 +284,9 @@ pub async fn cas_c0d0_repainting_idle_supervisor_wakes_once_for_its_own_reminder
     assert_eq!(std::fs::read_to_string(root.path().join("input")).unwrap(), typed, "no second injection");
 }
 
-/// cas-e6d7: the cas-c0d0 bypass needs a turn end actually seen after the
-/// last turn start. A tail with no turn record (a turn longer than the 256 KiB
-/// read window) or one still mid-turn keeps a repainting pane's reminder held.
+/// The bypass needs a turn end actually seen after the last turn start. A tail with no turn record
+/// (a turn longer than the 256 KiB read window) or one still mid-turn keeps a repainting pane's
+/// reminder held.
 async fn reminder_held_without_turn_end(lines: &[String]) {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (root, mut daemon) = fixture().await;
@@ -419,8 +417,6 @@ pub async fn cas_f265_delegated_reminder_retains_sender_and_failure_accounting()
         .lifecycle_redelivery_counts
         .insert(rows[0].id, LIFECYCLE_MAX_RENUDGE_ATTEMPTS);
     daemon.process_prompt_queue().await.unwrap();
-    // cas-af23: the inter-agent wake failure stays visible, but a spent
-    // budget cannot prove a delegated reminder's premise expired.
     let report = queue.message_delivery_report(rows[0].id).unwrap().unwrap();
     assert_ne!(report.stage, cas_store::DeliveryStage::Abandoned, "{report:?}");
     let detail = report.pending_detail.unwrap();

@@ -1,6 +1,4 @@
 #!/usr/bin/env node
-// A registry-owned test server. All hub/daemon children live under this one
-// process and use a private HOME/project. No live factory or hosted relay.
 import { spawn, execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { createServer, request as httpRequest } from "node:http";
@@ -129,8 +127,6 @@ async function cleanup() {
   }
   const root = state.home;
   if (existsSync(root)) {
-    // rm may remove the marker before failing elsewhere. Retain ownership as
-    // well as state so a later explicit cleanup can finish that partial delete.
     state.rootOwned ||= existsSync(join(root, ".real-hub-fixture"));
     if (!state.rootOwned) throw Error("fixture ownership marker missing");
     await rm(root, { recursive: true, force: true });
@@ -165,8 +161,6 @@ function startDaemon(session = state.session) {
   }
   return daemon;
 }
-// Real daemon processes create both stale metadata and an end receipt; no
-// catalog payloads are fabricated for the stopped-session regression.
 async function stoppedSessions() {
   const result = [];
   state.extraDaemons ??= [];
@@ -183,7 +177,7 @@ async function stoppedSessions() {
       for (const file of await readdir(dir)) {
         try { const value = JSON.parse(await readFile(join(dir, file), "utf8"));
           if (value.name === name && value.ws_port) metadata = value;
-        } catch { /* The writer may be replacing metadata. */ }
+        } catch {  }
       }
       if (metadata) break;
       if (daemon.exitCode !== null) throw Error(`${kind} fixture daemon exited early`);
@@ -214,9 +208,6 @@ async function reset({ messageControl = false, newSession = false, nativeCommand
   );
   if (newSession || messageControl) await writeFile(join(bin, "claude"), realHubProviderScript(cli), { mode: 0o700 });
   await mkdir(join(home, ".claude"));
-  // The user-service manager is the sole host boundary: retain this fixture's
-  // HOME and containment instead of asking the real login manager to launch
-  // into the operator's HOME. The hub's actual reaper, daemon and PTY execute.
   if (newSession) await writeFile(join(bin, "systemd-run"), `#!/usr/bin/python3
 import sys,os,subprocess,json
 args=sys.argv[1:]
@@ -236,7 +227,6 @@ with open(os.path.join(os.environ['HOME'],'launched-pid'),'w') as f: json.dump(d
     "[factory.ai_enrichment]\nenabled = false\n",
   );
   if (newSession) {
-    // Match the production user service: a machine hub has no CAS_ROOT.
     delete state.env.CAS_ROOT;
     await writeFile(join(home, ".cas", "config.toml"), `[hub]\nlaunch_roots = [${JSON.stringify(home)}]\n`);
   }
@@ -287,8 +277,6 @@ with open(os.path.join(os.environ['HOME'],'launched-pid'),'w') as f: json.dump(d
     },
     proxyToHub,
   );
-  // A transparent TLS transport to the actual hub. Application frames are
-  // neither fabricated nor decoded; actual upstream shutdown drops sockets.
   state.sockets = new Set();
   tls.on("connection", (socket) => {
     state.sockets.add(socket);
@@ -318,7 +306,6 @@ with open(os.path.join(os.environ['HOME'],'launched-pid'),'w') as f: json.dump(d
     tls.listen(tlsPort, "127.0.0.1", ok);
   });
   await startHub();
-  // Native cells load the hub's embedded document and its headers directly.
   const commanderOrigin = nativeCommander ? `http://127.0.0.1:${hubPort}` : origin;
   const pairingHubUrl = nativeCommander ? commanderOrigin : hubUrl;
   const pair = JSON.parse(
@@ -327,7 +314,6 @@ with open(os.path.join(os.environ['HOME'],'launched-pid'),'w') as f: json.dump(d
         "--json",
         "hub",
         "pair",
-        // endSession: HUB-J14 ends its supervisor from Commander, which needs factory:manage.
         ...(newSession ? ["--scopes", "machine:read,session:read,pane:read,pane:input,message:send,session-launch"] : endSession ? ["--scopes", "machine:read,session:read,pane:read,pane:input,message:send,factory:manage"] : messageControl ? ["--scopes", "machine:read,session:read,pane:read,pane:input,message:send"] : []),
         "--origin",
         commanderOrigin,
@@ -391,7 +377,6 @@ async function ask() {
 async function answers(notificationId) {
   if (!Number.isSafeInteger(notificationId) || notificationId <= 0)
     throw Error("a positive ask notification id is required");
-  // Independent read-back from the actual store; no fixture-authored answers.
   const { stdout } = await run("python3", ["-c", `
 import sqlite3,json,sys
 c=sqlite3.connect('file:'+sys.argv[1]+'?mode=ro',uri=True)

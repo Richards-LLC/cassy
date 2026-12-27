@@ -30,15 +30,12 @@ pub struct MarkdownRenderer<'a> {
     // Style tracking
     style_stack: Vec<Style>,
 
-    // List state
     list_stack: Vec<ListContext>,
     pending_list_prefix: Option<String>,
 
-    // Code block state
     in_code_block: bool,
     code_block_content: Vec<String>,
 
-    // Table state
     table_builder: Option<TableBuilder>,
     in_table_head: bool,
 
@@ -73,7 +70,6 @@ impl<'a> MarkdownRenderer<'a> {
             self.process_event(event);
         }
 
-        // Flush any remaining content
         self.flush_line();
 
         self.lines
@@ -147,7 +143,6 @@ impl<'a> MarkdownRenderer<'a> {
             | Event::Start(Tag::DefinitionListDefinition)
             | Event::End(TagEnd::DefinitionListDefinition) => {}
 
-            // Math (render as inline code for now)
             Event::InlineMath(text) => self.add_inline_code(&text),
             Event::DisplayMath(text) => {
                 self.flush_line();
@@ -161,9 +156,6 @@ impl<'a> MarkdownRenderer<'a> {
         }
     }
 
-    // =========================================================================
-    // Style Management
-    // =========================================================================
 
     fn current_style(&self) -> Style {
         self.style_stack
@@ -191,9 +183,6 @@ impl<'a> MarkdownRenderer<'a> {
         self.style_stack.pop();
     }
 
-    // =========================================================================
-    // Line Management
-    // =========================================================================
 
     fn flush_line(&mut self) {
         if self.current_spans.is_empty() {
@@ -210,24 +199,20 @@ impl<'a> MarkdownRenderer<'a> {
 
     fn add_text(&mut self, text: &str) {
         if self.in_code_block {
-            // Accumulate code block content
             self.code_block_content.push(text.to_string());
             return;
         }
 
         if let Some(ref mut table) = self.table_builder {
-            // Accumulate table cell content
             table.add_cell_text(text);
             return;
         }
 
-        // Handle list prefix if pending
         if let Some(prefix) = self.pending_list_prefix.take() {
             self.current_spans
                 .push(Span::styled(prefix, self.theme.styles.text_muted));
         }
 
-        // Add blockquote prefix if at start of line and in blockquote
         if self.current_spans.is_empty() && self.blockquote_depth > 0 {
             let prefix = "│ ".repeat(self.blockquote_depth);
             self.current_spans
@@ -251,9 +236,6 @@ impl<'a> MarkdownRenderer<'a> {
         ));
     }
 
-    // =========================================================================
-    // Headings
-    // =========================================================================
 
     fn start_heading(&mut self, level: HeadingLevel) {
         let style = match level {
@@ -270,24 +252,17 @@ impl<'a> MarkdownRenderer<'a> {
         self.add_empty_line();
     }
 
-    // =========================================================================
-    // Paragraphs
-    // =========================================================================
 
     fn end_paragraph(&mut self) {
         self.flush_line();
         self.add_empty_line();
     }
 
-    // =========================================================================
-    // Code Blocks
-    // =========================================================================
 
     fn start_code_block(&mut self, _kind: CodeBlockKind) {
         self.in_code_block = true;
         self.code_block_content.clear();
 
-        // Add top border for code block
         self.lines.push(Line::from(Span::styled(
             "───────────────────────────────────",
             self.theme.styles.border_muted,
@@ -297,7 +272,6 @@ impl<'a> MarkdownRenderer<'a> {
     fn end_code_block(&mut self) {
         self.in_code_block = false;
 
-        // Join accumulated code content and split by lines
         let code = std::mem::take(&mut self.code_block_content).join("");
 
         for line in code.lines() {
@@ -307,7 +281,6 @@ impl<'a> MarkdownRenderer<'a> {
             ]));
         }
 
-        // Add bottom border
         self.lines.push(Line::from(Span::styled(
             "───────────────────────────────────",
             self.theme.styles.border_muted,
@@ -316,9 +289,6 @@ impl<'a> MarkdownRenderer<'a> {
         self.add_empty_line();
     }
 
-    // =========================================================================
-    // Lists
-    // =========================================================================
 
     fn start_list(&mut self, first_item: Option<u64>) {
         let indent_level = self.list_stack.len();
@@ -333,7 +303,6 @@ impl<'a> MarkdownRenderer<'a> {
     fn end_list(&mut self) {
         self.list_stack.pop();
 
-        // Add spacing after top-level list
         if self.list_stack.is_empty() {
             self.add_empty_line();
         }
@@ -357,9 +326,6 @@ impl<'a> MarkdownRenderer<'a> {
         self.flush_line();
     }
 
-    // =========================================================================
-    // Blockquotes
-    // =========================================================================
 
     fn start_blockquote(&mut self) {
         self.blockquote_depth += 1;
@@ -372,9 +338,6 @@ impl<'a> MarkdownRenderer<'a> {
         self.flush_line();
     }
 
-    // =========================================================================
-    // Tables
-    // =========================================================================
 
     fn start_table(&mut self, alignments: Vec<pulldown_cmark::Alignment>) {
         self.table_builder = Some(TableBuilder::new(alignments));
@@ -406,17 +369,11 @@ impl<'a> MarkdownRenderer<'a> {
         }
     }
 
-    // =========================================================================
-    // Links
-    // =========================================================================
 
     fn start_link(&mut self, _url: &str) {
         self.push_style(self.theme.styles.md_link);
     }
 
-    // =========================================================================
-    // Horizontal Rules
-    // =========================================================================
 
     fn add_rule(&mut self) {
         self.flush_line();
@@ -427,9 +384,6 @@ impl<'a> MarkdownRenderer<'a> {
         self.add_empty_line();
     }
 
-    // =========================================================================
-    // Task Lists
-    // =========================================================================
 
     fn add_task_marker(&mut self, checked: bool) {
         let marker = if checked { "[x] " } else { "[ ] " };

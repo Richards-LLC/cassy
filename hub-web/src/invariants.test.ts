@@ -41,9 +41,6 @@ describe("binding Cassy Cloud browser invariants", () => {
     expect(await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, imported, decode(encodedSignature), new TextEncoder().encode(`${encodedHeader}.${encodedClaims}`))).toBe(true);
   });
 
-  // Contract: keeps retrying opaque authenticated reads without claiming a pairing refusal.
-  // Consumer: Commander application render and event handlers (main.ts), operating the pairing dialog.
-  // Historical regression retained; see cas-9d89 inventory for behavioural coverage gaps.
   it("keeps retrying opaque authenticated reads without claiming a pairing refusal", async () => {
     vi.stubGlobal("window", globalThis);
     const { privateKey, publicKey } = await createDeviceKey();
@@ -71,13 +68,9 @@ describe("binding Cassy Cloud browser invariants", () => {
     expect(callbacks.onAuthFailure).not.toHaveBeenCalled();
     expect(supervisor.snapshot().authFailure).toBeUndefined();
     expect(callbacks.onState).toHaveBeenCalledWith(expect.objectContaining({ phase: "backoff" }));
-    // A successful public probe does not classify an opaque fetch rejection.
     expect(fetchMock.mock.calls.map(([input]) => new URL(String(input)).pathname)).toEqual([
       "/v1/health", "/v1/machine",
     ]);
-    // Recovery actions are exercised through the DOM for every auth failure
-    // by connection-state-view.test.ts, rather than pinning an enumeration
-    // that omitted expired credentials (cas-8e01).
     supervisor.stop();
   });
 
@@ -129,9 +122,7 @@ describe("binding Cassy Cloud browser invariants", () => {
 
       const snapshot = supervisor.attachSnapshot("factory-a");
       expect(snapshot).toMatchObject({ phase: "failed", fatal: true });
-      // The overlay states it and offers the escape hatch on the first frame.
       expect(connectingView(snapshot!, Date.now())).toMatchObject({ step: snapshot?.reason, actionsAvailable: true });
-      // No retry is scheduled, and the failure is not misreported as revoked.
       expect(internals.attachRetryTimers.size).toBe(0);
       expect(callbacks.onSocketError).toHaveBeenCalledWith("factory-a", snapshot?.reason);
       expect(callbacks.onSocketError).toHaveBeenCalledTimes(1);
@@ -164,8 +155,6 @@ describe("binding Cassy Cloud browser invariants", () => {
     await vi.advanceTimersByTimeAsync(30_000);
 
     const latest = supervisor.snapshot();
-    // `since` is rewritten by every transition — that is what froze the
-    // overlay at 0s — while the connecting anchor holds the true start.
     expect(latest.since).toBeGreaterThan(startedAt);
     expect(latest.connectingSince).toBe(startedAt);
     expect(connectingView(latest, Date.now())).toMatchObject({ actionsAvailable: true });
@@ -280,7 +269,6 @@ describe("binding Cassy Cloud browser invariants", () => {
     expect(socket.sent.map((value) => JSON.parse(value))).toEqual(expect.arrayContaining([
       { proto: 2 },
       { channel: "events", subscribe: true },
-      // Supervisors only (cas-6261): the hub never streams workers, so the subscribe names none.
       { channel: "pty:factory-a", subscribe: true },
       { channel: "pty:factory-b", subscribe: true },
     ]));
@@ -296,8 +284,6 @@ describe("binding Cassy Cloud browser invariants", () => {
         pane_bootstrap: [{ pane_id: "supervisor", epoch: 1788970165000, cols: 100, rows: 28, scrollback_start_row: 0, scrollback_end_row: 412 }],
       } },
     }));
-    // cas-f285: no terminal runs here, so no keyframe is asked for; the pane's
-    // rows are read through its announced generation instead.
     expect(socket.sent.some((value) => value.includes("RequestPaneKeyframe"))).toBe(false);
     expect(callbacks.onSessionState).toHaveBeenCalledWith("factory-a", expect.objectContaining({ focused_pane: "supervisor" }), undefined);
     expect(supervisor.paneBootstrap("factory-a", "supervisor")).toMatchObject({ epoch: 1788970165000, scrollback_end_row: 412 });
@@ -395,13 +381,6 @@ describe("binding Cassy Cloud browser invariants", () => {
   });
 });
 
-/**
- * cas-d636: on soundwave a phone's proofs were signed before it slept and sent
- * when it woke, 266 s later; the hub refused them and every 401 read as a
- * revoked pairing, so Commander went dark until a reload. A refusal now says
- * why: a retryable one is tried again with a fresh proof on the hub's clock,
- * and only a definitive one ends the pairing.
- */
 describe("a refused DPoP proof is not a lost pairing (cas-d636)", () => {
   afterEach(() => { vi.unstubAllGlobals(); });
 
@@ -433,7 +412,6 @@ describe("a refused DPoP proof is not a lost pairing (cas-d636)", () => {
     const hubNow = 1_800_000_000;
     const clock = vi.spyOn(Date, "now");
     try {
-      // Recover within the hub's proof window, including small fast clocks.
       for (const ahead of [-60, 1, 2, 3, 4]) {
         clock.mockReturnValue(hubNow * 1000 + ahead * 1000 + 750);
         const { supervisor, fetchMock } = await supervisorWith((_path, _call, init) => claims(init).iat !== hubNow
@@ -445,7 +423,6 @@ describe("a refused DPoP proof is not a lost pairing (cas-d636)", () => {
         expect(first!.iat).toBe(hubNow + ahead);
         expect(second!.iat).toBe(hubNow);
         expect(second!.jti).not.toBe(first!.jti);
-        // Subsequent requests retain the correction without another refusal.
         await supervisor.request("GET", "/v1/machine");
         expect(fetchMock).toHaveBeenCalledTimes(3);
       }
@@ -487,8 +464,6 @@ describe("a refused DPoP proof is not a lost pairing (cas-d636)", () => {
     await expect(key.supervisor.request("GET", "/v1/machine")).rejects.toMatchObject({ kind: "revoked" });
   });
 
-  // cas-2904: a hub's internal failure also answered a bare 401, and reading
-  // it as "revoked" purged and permanently fenced a live pairing.
   it("reads a bare 401 as needs pairing, never as a revocation, after one fresh proof", async () => {
     const { supervisor, fetchMock } = await supervisorWith(() => reply(401, { error: "unauthorized" }));
     await expect(supervisor.request("GET", "/v1/machine")).rejects.toMatchObject({ kind: "needs-pairing" });

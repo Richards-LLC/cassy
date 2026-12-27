@@ -4,7 +4,6 @@ import type { AccountWindow, UsageSource } from "./accounts-model";
 export interface CheckedAccountUsage {
   checked_at: string; observed_at: string | null; source: string;
   windows: AccountWindow[]; reason: string | null;
-  /** The home gateway's reading when it's on (see `UsageSource`); absent when it's off. */
   usage_source?: UsageSource; usage_last_read_at?: string;
 }
 export type CheckAccountUsage = (machine: string, account: string, signal: AbortSignal) => Promise<CheckedAccountUsage>;
@@ -17,20 +16,13 @@ function usageFailure(error: unknown): string {
   return typeof detail === "string" ? detail : error.message;
 }
 
-/** One owner for explicit checks in either sheet; never changes account selection. */
 export class AccountUsageChecks {
   private states = new Map<string, CheckState>();
   private controller = new AbortController();
   constructor(private request: CheckAccountUsage, private root: () => HTMLElement | undefined, private completed: () => void) {}
   reset(): void { this.controller.abort(); this.controller = new AbortController(); this.states.clear(); }
   private key(machine: string, account: string): string { return JSON.stringify([machine, account]); }
-  /** The latest explicit check for this account; callers draw its windows as meters. */
   result(machine: string, account: string): CheckedAccountUsage | undefined { return this.states.get(this.key(machine, account))?.result; }
-  /**
-   * The ↻ control and its live status. It never selects or changes an account.
-   * The `menu` variant is the same check as a ⋯ menu item, for rows too
-   * narrow for an icon beside the name; only the icon owns the live status.
-   */
   markup(machine: string, account: string, variant: "icon" | "menu" = "icon"): string {
     const state = this.states.get(this.key(machine, account)) ?? {};
     const status = state.pending ? "Refreshing usage" : state.error ? state.error : state.result ? `Usage refreshed${state.result.reason ? `. ${state.result.reason}` : ""}` : "";

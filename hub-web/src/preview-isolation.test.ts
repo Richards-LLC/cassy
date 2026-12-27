@@ -4,9 +4,6 @@ import { tmpdir } from "node:os";
 import { describe, expect, it } from "vitest";
 import { build } from "vite";
 
-// cas-675e: the clickable preview (hub-web/preview) runs the production bundle
-// against an in-page fixture hub. That shim, and the journey HubDouble it
-// wraps, must never reach the shipped bundle in hub-web/dist.
 const dist = join(__dirname, "..", "dist");
 const MARKERS = [
   "PreviewPage", "PreviewSocket", "PreviewRoute", "installTransport", "preview guard",

@@ -8,10 +8,8 @@ use crate::config::{QaMode, RegistryEnforcement};
 const OVERVIEW_FRAGMENT_DIR: &str = "docs/product-overview.d";
 
 /// Whether the task's title or description asks to refresh CODEMAP or
-/// PRODUCT_OVERVIEW. C-42 (`scripts/doc-fragments.py`) applies the same rule
-/// to a lane's commit messages, so the two agree on what a refresh lane is: the
-/// first line matches a refresh, once clauses matching the second, a negation
-/// such as "do not regenerate CODEMAP", are removed.
+/// PRODUCT_OVERVIEW: the first line matches a refresh, once clauses matching
+/// the second, a negation such as "do not regenerate CODEMAP", are removed.
 fn refreshes_generated_docs(task: &Task) -> bool {
     let mut rule = include_str!("../../../../../../../../scripts/generated-docs-refresh.re")
         .lines()
@@ -85,10 +83,9 @@ pub fn is_merge_handoff(refusal: &str) -> bool {
 /// Start-advisory lines the brief start response cuts when it would not fit,
 /// lowest value first. Each restates the launch brief or is reported again at
 /// park; START CONTEXT keeps them all.
-const CUT_FIRST: [(&str, &str); 4] = [
+const CUT_FIRST: [(&str, &str); 3] = [
     ("🧪 ", "test principle"),
     ("- Proof: ", "Proof"),
-    ("- Dead code: ", "Dead code"),
     ("- Close reason: ", "Close reason"),
 ];
 
@@ -201,42 +198,6 @@ impl CasCore {
             "Close reason: cite a run id, artifact id or receipt path beside a third-party or future proof claim, or write \"deferred to <stage>\"."
                 .to_string(),
         );
-        if let Ok(recurring) =
-            super::super::super::repeat_review::recurring_blocking_files(&self.cas_root, id)
-            && !recurring.is_empty()
-        {
-            let files = recurring
-                .iter()
-                .take(3)
-                .map(|entry| entry.file.as_str())
-                .collect::<Vec<_>>()
-                .join(", ");
-            lines.push(format!(
-                "Repair flow table: repeated blocking findings in {files} require `{}` (outcomes × required result × code line) in this task's artifacts directory before re-park.",
-                super::super::super::repeat_review::FLOW_FILE_NAME,
-            ));
-        }
-        if crate::rule_refs::task_context(task).contains("rule-")
-            && let Ok(store) = self.open_rule_store()
-            && let Ok(rules) = store.list()
-        {
-            let ids = crate::rule_refs::task_rule_ids(task, &rules);
-            if !ids.is_empty() {
-                lines.push(format!("Rule references: declare causal code and test sites for {} in the brief or close receipt. Each Rule-driven sites row needs the rule ID, path, exact anchor and verbatim scope.", ids.into_iter().collect::<Vec<_>>().join(", ")));
-            }
-        }
-        if receipt_scope::has_changelog_fragments_at(&repo, "HEAD") {
-            lines.push(format!(
-                "Changelog: product or developer source needs a titled entry in its own `{}/{id}.md` fragment (not in CHANGELOG.md), or a decision note \"no changelog: <reason>\".",
-                receipt_scope::CHANGELOG_FRAGMENT_DIR,
-            ));
-        } else if receipt_scope::has_unreleased_section_at_head(&repo, "HEAD") {
-            lines.push(
-                "Changelog: product or developer source needs a titled `## [Unreleased]` entry, or a decision note \"no changelog: <reason>\"."
-                    .to_string(),
-            );
-        }
-        lines.push("Dead code: park names every function, method, export, type or CSS class the delivery leaves without a caller; delete it or keep its caller.".to_string());
         if !receipt_scope::workspace_package_dirs(&repo).is_empty() {
             // Not labelled `Proof`, which CUT_FIRST drops from the brief start response.
             lines.push(match crate::tools::core::workflow::premerge_verification::lane_command(&repo, "HEAD", target.as_deref().unwrap_or("<target>")) {
@@ -257,23 +218,12 @@ impl CasCore {
         }
         let registry_on = qa.registry.enforce != RegistryEnforcement::Off
             || crate::qa_impact::io::git(&repo, &["cat-file", "-e", &format!("HEAD:{}", qa.registry.path)]).is_ok();
-        // cas-4b33: shared docs are generated at release prep from per-task
-        // fragments, so a delivery writes only its own fragment files.
-        let overview_fragments = receipt_scope::has_fragment_dir_at(&repo, "HEAD", OVERVIEW_FRAGMENT_DIR);
-        if registry_on || overview_fragments {
-            let mut docs = Vec::new();
-            if registry_on && task.task_type == TaskType::Bug {
-                docs.push(format!("a fix touching a live journey adds `docs/qa/bug-families/<slug>.yaml` naming {id} (or decision note \"no bug family: <reason>\")"));
-            }
-            if overview_fragments {
-                docs.push(format!("product changes go in `{OVERVIEW_FRAGMENT_DIR}/{id}.md` (or decision note \"no overview: <reason>\")"));
-            }
-            if refreshes_generated_docs(task) {
-                docs.push("this task refreshes CODEMAP/PRODUCT_OVERVIEW: edit them and name the refresh in the commit message (\"docs: refresh CODEMAP\"), which C-42 reads".into());
+        if registry_on || receipt_scope::has_fragment_dir_at(&repo, "HEAD", OVERVIEW_FRAGMENT_DIR) {
+            lines.push(if refreshes_generated_docs(task) {
+                "Docs: this task refreshes CODEMAP/PRODUCT_OVERVIEW: edit them."
             } else {
-                docs.push("never edit .claude/CODEMAP.md or docs/PRODUCT_OVERVIEW.md; release prep regenerates them".into());
-            }
-            lines.push(format!("Docs: {}.", docs.join("; ")));
+                "Docs: never edit .claude/CODEMAP.md or docs/PRODUCT_OVERVIEW.md; release prep regenerates them."
+            }.to_string());
         }
         if !task.proof_targets.is_empty() || task.risk.contains(&TaskRisk::BlastRadius) {
             lines.push(format!(
@@ -290,11 +240,6 @@ impl CasCore {
             if task.risk.contains(&risk) {
                 lines.push(format!("Risk: supervisor assembly owns the {proof}."));
             }
-        }
-        match task.execution_note.as_deref() {
-            Some("additive-only") => lines.push("Method: additive-only refuses modified, deleted or renamed files.".to_string()),
-            Some("value-only") => lines.push("Method: value-only refuses added, deleted, copied or renamed files.".to_string()),
-            _ => {}
         }
         format!("\n\n📋 Close checks (park reports every failure at once):\n- {}", lines.join("\n- "))
     }

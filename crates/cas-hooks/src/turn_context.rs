@@ -14,10 +14,9 @@ use sha2::{Digest, Sha256};
 use super::HookInput;
 
 const TAIL_BYTES: u64 = 256 * 1024;
-/// cas-a1ed: how far back a tool-boundary mail check looks for the start of
-/// the current turn. A long working turn writes far more than [`TAIL_BYTES`]
-/// of tool output after its first line (golden-stork-66 had none of 23 tool
-/// boundaries' turn starts inside the tail), and a check that cannot place the
+/// How far back a tool-boundary mail check looks for the start of the current turn. A long working
+/// turn writes far more than [`TAIL_BYTES`] of tool output after its first line (golden-stork-66
+/// had none of 23 tool boundaries' turn starts inside the tail), and a check that cannot place the
 /// turn cannot tell a held message from the turn's own prompt.
 const TURN_START_SCAN_LIMIT_BYTES: u64 = 64 * 1024 * 1024;
 const RECENT_TURNS: usize = 32;
@@ -127,7 +126,7 @@ fn latest_turn_with_start(path: &Path, session: &str) -> Option<TranscriptTurn> 
     latest_turn_within(path, session, TAIL_BYTES)
 }
 
-/// The newest turn start in the transcript's last `limit` bytes (cas-a1ed).
+/// The newest turn start in the transcript's last `limit` bytes.
 fn latest_turn_within(path: &Path, session: &str, limit: u64) -> Option<TranscriptTurn> {
     scan_turn_starts(path, session, |size| size.saturating_sub(limit))
         .and_then(|scan| scan.hit)
@@ -325,9 +324,8 @@ pub fn fallback_context(root: &Path, input: &HookInput) -> Option<String> {
     fallback_context_within(root, input, 0)
 }
 
-/// [`fallback_context`] for an output that already carries `reserved`
-/// characters of other context (cas-1f0c: PostToolUse lessons and guardrail
-/// warnings), so the whole stays within Claude Code's hook cap.
+/// [`fallback_context`] for an output that already carries `reserved` characters of other context
+/// (PostToolUse lessons and guardrail warnings), so the whole stays within Claude Code's hook cap.
 pub(crate) fn fallback_context_within(
     root: &Path,
     input: &HookInput,
@@ -366,10 +364,9 @@ pub(crate) fn fallback_context_within(
     let Some(mut receipt) = Receipt::open(root, &input.session_id) else { return snapshot; };
     let mut parts = Vec::new();
     let mut changed = false;
-    // cas-1f0c: one render budget for every block this output carries.
     let mut budget = super::handlers::handlers_middle::factory_inbox::hook_body_budget(reserved);
 
-    // cas-1f0c: the rows this turn's own prompt names come first, and before
+    // The rows this turn's own prompt names come first, and before
     // the turn is recorded below, so only an earlier surfacing reads as
     // "already shown". A Claude Teams copy is a pointer, and its teammate turn
     // fires no UserPromptSubmit; a pointer turn whose turn-start hook failed
@@ -378,8 +375,6 @@ pub(crate) fn fallback_context_within(
     if let Some((key, prompt, started_at)) = &turn {
         let first_boundary = !receipt.state.delivered.contains(key);
         let pending = names_wake_pointer(prompt) && !receipt.state.pointers_resolved.contains(key);
-        // cas-6ccb: this turn's polled-but-unacknowledged rows go in the
-        // same block, so a row gets one note.
         let polled_before = (*started_at).filter(|_| !receipt.state.polled_checked.contains(key));
         if (first_boundary || pending)
             && let Some(outcome) =
@@ -397,9 +392,8 @@ pub(crate) fn fallback_context_within(
         }
     }
 
-    // cas-6ccb (GH #1215): once per turn, independent of new mail, a row
-    // read with inbox_poll before this turn and never acknowledged is shown
-    // once more (a teammate-message turn fires no turn-start hook).
+    // Once per turn, independent of new mail, a row read with inbox_poll before this turn and
+    // never acknowledged is shown once more (a teammate-message turn fires no turn-start hook).
     if let Some((key, _, Some(started_at))) = &turn
         && !receipt.state.polled_checked.contains(key)
         && let Some(outcome) = surface_polled_unacked(root, input, *started_at, &mut budget)
@@ -409,9 +403,6 @@ pub(crate) fn fallback_context_within(
         changed = true;
     }
 
-    // GH #1924: inclusive. Mail committed after the query but stamped in its
-    // millisecond equals the cursor; re-checking is safe because the store's
-    // receipts never show a row twice.
     if let Some(signal) = signal
         && signal >= receipt.state.mail_checked_at
     {
@@ -419,8 +410,6 @@ pub(crate) fn fallback_context_within(
         // this cursor only after every selected body fits; otherwise the next
         // tool boundary must retry the overflow even without another enqueue.
         let checked_at = chrono::Utc::now().timestamp_millis();
-        // cas-a1ed: deep in a long turn its first line is outside the tail;
-        // look further back before checking mail without a turn.
         let deep;
         let turn_for_mail = if turn.is_some() {
             turn.as_ref()
@@ -450,7 +439,6 @@ pub(crate) fn fallback_context_within(
     if let Some((key, prompt, _)) = &turn
         && !receipt.state.delivered.contains(key)
     {
-        // cas-7bfa: a teammate-message turn is a delivery; record it once.
         super::handlers::handlers_middle::factory_inbox::record_turn_prompt_envelopes(
             root, input, prompt,
         );
@@ -458,8 +446,6 @@ pub(crate) fn fallback_context_within(
         receipt.state.silent_prompts = receipt.state.silent_prompts.saturating_add(1);
         changed = true;
     }
-    // cas-1f0c: a failed save must not drop mail that is already receipted;
-    // the turn is then simply re-examined at the next tool call.
     if changed && receipt.save().is_none() {
         tracing::warn!(
             target: "cas::coordination",
@@ -508,8 +494,6 @@ mod tests {
         );
     }
 
-    /// cas-a1ed: the turn's first line may sit anywhere behind a long run of
-    /// tool output, including across a block boundary of the backward read.
     #[test]
     fn a_turn_start_far_behind_the_tail_is_found_across_block_boundaries_cas_a1ed() {
         let dir = tempfile::tempdir().unwrap();
@@ -543,9 +527,6 @@ mod tests {
         }
     }
 
-    /// cas-a1ed review M1: the deep scan reads the transcript back once and
-    /// afterwards only the bytes appended since; tool results are skipped
-    /// without being parsed.
     #[test]
     fn the_deep_turn_scan_resumes_where_it_stopped_cas_a1ed() {
         let dir = tempfile::tempdir().unwrap();
@@ -658,11 +639,10 @@ mod tests {
         )
     }
 
-    /// Communication contract v2, P1.2/P1.7 (cas-7bfa, GH #1209): Claude Code
-    /// delivers a held Teams copy as a teammate-message turn, and that turn
-    /// fires no UserPromptSubmit. The turn's first tool boundary records each
-    /// `[cas #N]` row in its prompt as surfaced, so the row leaves `gated` and
-    /// can no longer raise a false "delivery stalled" notice.
+    /// Communication contract v2, P1.2/P1.7 : Claude Code delivers a held Teams copy as a
+    /// teammate-message turn, and that turn fires no UserPromptSubmit. The turn's first tool
+    /// boundary records each `[cas #N]` row in its prompt as surfaced, so the row leaves `gated`
+    /// and can no longer raise a false "delivery stalled" notice.
     #[test]
     fn ct2_p1_teammate_turn_prompt_records_its_envelopes() {
         let _env = teams_env();
@@ -727,8 +707,6 @@ mod tests {
         assert!(undelivered.confirmed_at.is_none());
     }
 
-    /// cas-7bfa review: a Teams member now reaches the inbox-signal check, so
-    /// its served-turn no-op must stay cheap with a large transcript.
     #[test]
     fn teams_served_turn_noop_with_large_transcript_is_under_50ms() {
         let _env = teams_env();

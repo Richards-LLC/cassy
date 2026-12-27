@@ -4,7 +4,6 @@ import { createSheetHost, findByFocusKey, focusKey, modalAbove, returnRail, seat
 
 const RAIL = '<aside class="conversation-context" aria-label="Conversation context"><button class="context-sheet-close">×</button><section data-section="attention"><button class="dismiss">Dismiss</button></section><section data-section="progress"><h2 id="context-progress-heading">Tasks</h2><p class="context-sheet-where" id="context-sheet-where">cas-src on Atlas</p></section></aside>';
 
-/** The page as render() leaves it: the app holds a shell, whose last child but the grip is the rail. */
 function page(): { app: HTMLElement; shell: HTMLElement; rail: HTMLElement } {
   document.body.innerHTML = `<div id="app"><div class="conversation-shell thread-open"><main class="conversation-main"></main>${RAIL}<div class="context-resize"></div></div></div>`;
   const app = document.querySelector<HTMLElement>("#app")!;
@@ -16,19 +15,16 @@ describe("phone context sheet host (cas-9169)", () => {
     const { app, shell, rail } = page();
     const host = createSheetHost(app);
     expect(sheetHost(document)).toBe(host);
-    // Ahead of the app, so a palette or pairing dialog opened over it is still the last open dialog.
     expect(host.nextElementSibling).toBe(app);
 
     seatRail(host, rail, "attention");
     expect(seatedRail(host)).toBe(rail);
     expect(shell.querySelector(".conversation-context")).toBeNull();
-    // The dialog is the landmark and the name; the rail no longer announces itself again.
     expect(rail.getAttribute("role")).toBe("none");
     expect(rail.hasAttribute("aria-label")).toBe(false);
     expect(host.dataset.section).toBe("attention");
     expect(host.getAttribute("aria-label")).toBeTruthy();
 
-    // A redraw rebuilds the app and its shell; the dialog is outside it. The new rail takes the old one's place.
     app.innerHTML = `<div class="conversation-shell thread-open"><main class="conversation-main"></main>${RAIL}<div class="context-resize"></div></div>`;
     const nextShell = app.querySelector<HTMLElement>(".conversation-shell")!;
     const next = app.querySelector<HTMLElement>(".conversation-context")!;
@@ -37,7 +33,6 @@ describe("phone context sheet host (cas-9169)", () => {
     expect(host.querySelectorAll(".conversation-context")).toHaveLength(1);
     expect(seatedRail(host)).toBe(next);
     expect(rail.isConnected).toBe(false);
-    // Seating the rail already seated moves nothing: focus inside it is not dropped.
     next.querySelector<HTMLElement>(".dismiss")!.focus();
     seatRail(host, next, "attention");
     expect(document.activeElement).toBe(next.querySelector(".dismiss"));
@@ -84,20 +79,16 @@ describe("phone context sheet host (cas-9169)", () => {
     const notice = (id: string) => `<article data-attention-id="${id}"><button data-role="dismiss">Dismiss</button></article>`;
     section.innerHTML = notice("A") + notice("B");
     const key = focusKey(section.querySelector<HTMLElement>("[data-attention-id='B'] button")!);
-    // A redraw with a new notice above: position would say A's Dismiss is B's.
     section.innerHTML = notice("NEW") + notice("A") + notice("B");
     const found = findByFocusKey(rail, key, () => true)!;
     expect(found.closest<HTMLElement>("[data-attention-id]")!.dataset.attentionId).toBe("B");
-    // B is gone: nothing matches, and the caller falls back to Close, never a sibling's Dismiss.
     section.innerHTML = notice("NEW") + notice("A");
     expect(findByFocusKey(rail, key, () => true)).toBeUndefined();
-    // A key several controls share (one Actions button among many rows) names none of them.
     section.innerHTML = '<button class="row-action">A</button><button class="row-action">B</button>';
     const shared = focusKey(section.querySelector<HTMLElement>("button")!);
     expect(findByFocusKey(rail, shared, () => true)).toBeUndefined();
     section.innerHTML = '<button class="row-action">A</button>';
     expect(findByFocusKey(rail, shared, () => true)).toBe(section.querySelector("button"));
-    // Row controls that name themselves are told apart, so the one that opened the palette is the one found again.
     const trigger = (row: string) => `<button class="fleet-ops-trigger" data-fleet-focus="agent:${row}:trigger">${row}</button>`;
     section.innerHTML = trigger("a") + trigger("b");
     const second = focusKey(section.querySelectorAll<HTMLElement>("button")[1]!);

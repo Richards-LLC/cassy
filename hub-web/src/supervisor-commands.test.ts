@@ -140,7 +140,6 @@ describe("supervisor slash commands", () => {
       }
       commands.dispose();
     }
-    // An alias needs its slash: "\\reload-cassy" is ordinary chat text.
     document.body.innerHTML = '<section><textarea></textarea></section>';
     const input = document.querySelector("textarea")!;
     const run = vi.fn();
@@ -176,7 +175,6 @@ describe("supervisor slash commands", () => {
         expect(document.querySelector('[role="status"]')?.textContent).toContain(refusal);
       }
     }
-    // The output is the point of a ! line: its card stays, titled for the line, with the output open.
     const receipt: CommandReceipt = { client_ref: "cmd-1", command: "shell", phase: "observed", detail: "The harness ran the shell command. Its output is below.", output: "hi", interactive: false };
     const settled = vi.fn();
     const session = new SupervisorCommandSession({ unavailable: () => undefined, control: async () => {}, send: () => true, changed: () => {}, settled });
@@ -285,7 +283,6 @@ describe("supervisor slash commands", () => {
     expect(run).not.toHaveBeenCalled();
     const confirm = document.querySelector<HTMLButtonElement>("[data-command-confirm]")!;
     expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain("test supervisor");
-    // Heading navigation reaches the confirmation's title, and the dialog is named by it.
     const dialog = document.querySelector<HTMLElement>('[role="alertdialog"]')!;
     expect(document.getElementById(dialog.getAttribute("aria-labelledby")!)?.tagName).toBe("H2");
     confirm.click(); await Promise.resolve();
@@ -444,7 +441,6 @@ describe("supervisor slash commands", () => {
     expect(row.querySelector("p")?.textContent).toBe(detail);
     expect(row.querySelector("unsafe")).toBeNull();
     expect(row.querySelector("pre")?.textContent).toBe("<unsafe>");
-    // cas-8c4f: Reload Cassy animates only while it waits for a quiet moment or its proof.
     for (const [phase, waiting] of [["queued", true], ["submitted", true], ["observed", false], ["unconfirmed", false]] as const) {
       expect(Boolean(commandReceiptNode({ client_ref: "r", command: "mcp", phase, detail: "", output: "", interactive: false }).querySelector(".reload-wait"))).toBe(waiting);
     }
@@ -536,8 +532,6 @@ describe("supervisor command receipts", () => {
         commands.receive(receipt);
         await commands.dismiss(ref);
         expect(send).toHaveBeenLastCalledWith({ SupervisorCommandCancel: { client_ref: ref } });
-        // The daemon advanced Finish before Cancel reached it, but its
-        // submitted receipt has not reached the client yet.
         if (cancellation === "refused") commands.reject(ref, `${COMMAND_ERROR_PREFIX} already submitted`);
         else await vi.advanceTimersByTimeAsync(96_000);
         await expect(commands.run("exit", true)).rejects.toThrow(Error);
@@ -670,8 +664,6 @@ describe("supervisor command receipts", () => {
       ended.receive({ ...refused, phase: "queued" });
       ended.ended("prompt_input_exit");
       expect(ended.receipts.get(ref)?.phase).toBe("unconfirmed");
-      // Only a per-command daemon refusal proves this queued command was
-      // abandoned without typing; generic session-end evidence cannot.
       ended.receive(refused);
       ended.ended("prompt_input_exit");
       ended.receive({ ...refused, phase: "submitted", detail: "Late pending status" });
@@ -696,7 +688,6 @@ describe("supervisor command receipts", () => {
         const ref = [...session.receipts.keys()][0];
         const queued: CommandReceipt = { client_ref: ref, command: "compact", phase: "queued", detail: "Queued", output: "", interactive: false };
         session.receive(queued);
-        // The daemon may still be tearing down: the hub answers 409 first.
         answers = ["retry", retained === "refused" ? { ...queued, phase: "refused", detail: "Command not sent." } : undefined];
         session.ended("daemon_stopped");
         session.ended("daemon_stopped");
@@ -727,7 +718,6 @@ describe("supervisor command receipts", () => {
       commands.receive({ client_ref: accepted, command: "usage", phase: "submitted", detail: "Command submitted.", output: "", interactive: false });
       expect([...commands.receipts.values()].map(({ command, phase }) => [command, phase])).toEqual([["model", "refused"], ["usage", "submitted"]]);
 
-      // After a receipt the command may have run, so the same error stays uncertain.
       commands.reject(accepted, `${COMMAND_ERROR_PREFIX} The original command receipt is unavailable.`);
       expect(commands.receipts.get(accepted)?.phase).toBe("unconfirmed");
     } finally { vi.clearAllTimers(); vi.useRealTimers(); }
@@ -779,6 +769,31 @@ describe("supervisor command receipts", () => {
       const expired = send.mock.calls.length;
       await vi.advanceTimersByTimeAsync(10_000);
       expect(send).toHaveBeenCalledTimes(expired);
+    } finally { vi.clearAllTimers(); vi.useRealTimers(); }
+  });
+
+  it.each(["finish", "standby"] as const)("keeps a running /%s requested while the daemon reports it, then unconfirmed on silence, then observed late", async command => {
+    vi.useFakeTimers();
+    try {
+      let answering = true;
+      const session: SupervisorCommandSession = new SupervisorCommandSession({ unavailable: () => undefined, control: async () => {}, changed: () => {}, send: message => {
+        const status = (message as { SupervisorCommandStatus?: { client_ref: string } }).SupervisorCommandStatus;
+        if (status && answering) session.receive({ client_ref: status.client_ref, command, phase: "submitted", detail: "Running", output: "", interactive: false });
+        return true;
+      } });
+      await session.run(command, true);
+      const ref = [...session.receipts.keys()][0]!;
+      await vi.advanceTimersByTimeAsync(200_000);
+      expect(session.receipts.get(ref)?.phase).toBe("submitted");
+      answering = false;
+      await vi.advanceTimersByTimeAsync(97_000);
+      expect(session.receipts.get(ref)?.phase).toBe("unconfirmed");
+      answering = true;
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(session.receipts.get(ref)?.phase).toBe("submitted");
+      await session.run("exit", true);
+      session.receive({ client_ref: ref, command, phase: "observed", detail: "Done", output: "", interactive: false });
+      expect(session.visibleReceipts.map(receipt => receipt.command)).toEqual(["exit"]);
     } finally { vi.clearAllTimers(); vi.useRealTimers(); }
   });
 });

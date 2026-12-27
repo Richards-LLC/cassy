@@ -6,23 +6,16 @@ import { ATLAS, STUDIO, PELICAN, OTTER } from "./world";
 import { SCOPES } from "./hub-double";
 
 const conversationList = (page: Page) => page.getByRole("navigation", { name: "Choose a supervisor" });
-// A row is named "<project> on <machine>, …"; the row's own controls are not.
 const conversationRow = (page: Page, project: string) => conversationList(page).getByRole("button", { name: new RegExp(`^${project} on `) });
-// The context rail's "Waiting on you" list and its jumps, told apart by their data-kind.
-// includeHidden: these count what the rail holds, as the CSS did, whether or not its sheet is shown.
 const waitingOnYou = (page: Page) => page.getByRole("complementary", { name: "Conversation context", includeHidden: true }).getByTestId("context-waiting");
-// Counting by kind has no attribute assertion, so the kind is a data-* filter on the jump's test id.
 const waitingJumps = (page: Page, kind: "ask" | "blocker" | "secret") => waitingOnYou(page).getByTestId("context-jump").and(page.locator(`[data-kind="${kind}"]`));
-// A thread object (ask, blocker, secret) is its own turn; the fixture text names which.
 const threadObject = (page: Page, text: string) => page.getByRole("log").getByTestId("conversation-turn").filter({ hasText: text });
 const pinnedAsk = (page: Page) => page.getByRole("region", { name: `Waiting on you: question from ${PELICAN}`, exact: true });
 const pinnedBar = (page: Page) => pinnedAsk(page).getByRole("button", { name: /^Waiting on you:/ });
-// A turn's visible time (aria-hidden, so includeHidden) and its "machine clock ahead" hint.
 const turnTimes = (page: Page) => page.getByRole("log").getByRole("group").getByRole("time", { includeHidden: true });
 const clockAhead = (page: Page) => page.getByRole("log").getByTestId("clock-ahead");
 const daySeparators = (page: Page) => page.getByRole("log").getByTestId("day");
 
-/** The operator's latest message group: its label time, and the day separator above it. */
 async function lastSend(page: Page): Promise<{ label: string; day: string }> {
   return page.evaluate(() => {
     const groups = [...document.querySelectorAll<HTMLElement>('.msgs [role="group"][aria-label^="You, "]')];
@@ -32,11 +25,9 @@ async function lastSend(page: Page): Promise<{ label: string; day: string }> {
     return { label: group.getAttribute("aria-label") ?? "", day };
   });
 }
-/** The thread as painted, top to bottom: day and session lines by text, message groups by their spoken label. */
 async function threadOrder(page: Page): Promise<string[]> {
   return page.getByRole("log").evaluate((log) => [...log.children].filter((node) => node.matches(".day, .session-divider, [role=group]")).map((node) => node.getAttribute("role") === "group" ? node.getAttribute("aria-label") ?? "" : node.textContent ?? ""));
 }
-/** A finger swiping `element` sideways by `dx` (touch pointer events, as a phone sends them). */
 async function swipeAway(target: Locator, dx: number): Promise<void> {
   await target.evaluate((element, dx) => {
     const box = element.getBoundingClientRect();
@@ -59,19 +50,13 @@ function youNow(): string[] {
 
 test("HUB-J7 answer a question in the thread", async ({ page, journey }) => {
   if (await phoneLayout(page)) { await phoneAsk(page, journey); return; }
-  // The machine's clock runs five minutes ahead of this browser's, and its
-  // durable history holds an open blocker (cas-ce17).
   const ahead = journeyStamp(300_000);
-  // The second machine's clock runs a whole day ahead (cas-ac1f).
   const dayAhead = journeyStamp(86_400_000);
   const hub = await journey.hub({
     machines: [ATLAS, STUDIO],
     paired: ["atlas", "studio"],
-    // Everything each machine stamps comes from its own clock.
     clockAheadMs: { [PELICAN]: 300_000, [OTTER]: 86_400_000 },
     history: {
-      // cas-16eed: a question the previous supervisor session asked and never
-      // had answered here (it was settled in the pane) sits before the blocker.
       [PELICAN]: [{ has_earlier: false, messages: [], replies: [
         { notification_id: 899, reply_to: null, message: "All waves are done; the full suite passes.\n\n- **Ask:** open the PR to main and cut a release?", summary: "", device_id: "journey-device", kind: "ask", attachments: [], session: "patient-pelican-8", at: journeyStamp(-60_000) },
         { notification_id: 900, reply_to: null, message: "The release gate went red; the train is held.", summary: "", device_id: "journey-device", kind: "blocker", attachments: [], at: ahead },
@@ -90,17 +75,12 @@ test("HUB-J7 answer a question in the thread", async ({ page, journey }) => {
   });
 
   await journey.stage("A question from an ended session does not wait", async () => {
-    // cas-16eed, cas-55a4: the previous session's release question is
-    // history, not a pinned demand and not this session's thread. It sits in
-    // the collapsed "Earlier session" section, offers no choices; nothing is
-    // pinned and the rail lists only the live blocker.
     await expect(page.getByRole("log")).not.toContainText("open the PR to main and cut a release?");
     const earlier = page.getByRole("region", { name: "Earlier sessions" }).getByRole("group");
     await expect(earlier.locator("summary")).toContainText("patient-pelican-8");
     await expect(earlier).not.toHaveAttribute("open", /.*/);
     await earlier.locator("summary").click();
     await expect(earlier).toContainText("open the PR to main and cut a release?");
-    // cas-8d52 (journey F13): the ended session's turn is its own supervisor's.
     await expect(earlier.getByRole("listitem").getByText("patient-pelican-8", { exact: true })).toHaveText("patient-pelican-8");
     await expect(earlier.getByRole("button")).toHaveCount(0);
     await earlier.locator("summary").click();
@@ -113,36 +93,21 @@ test("HUB-J7 answer a question in the thread", async ({ page, journey }) => {
     ask = hub.supervisorSays(PELICAN, "The gate failed on one clippy warning. Fix it in the train, or ship with it allowlisted?", { kind: "ask", options: ["Fix in-train", "Ship with allowlist"] });
     await expect(pinned).toBeVisible();
     await expect(page.getByRole("log").getByRole("button", { name: "Fix in-train" })).toBeVisible();
-    // One full question in the flow; the composer bookmark carries no choices.
     const question = threadObject(page, "Fix it in the train, or ship with it allowlisted?");
     await expect(question).toContainText("Fix it in the train, or ship with it allowlisted?");
     await expect(question.getByRole("button")).toHaveCount(2);
     await expect(pinned.getByRole("group")).toHaveCount(0);
-    // The rail lists the hydrated blocker; the pinned question shows in its
-    // bubble and the bookmark only, never a third time (operator, 2026-10-29).
     await expect(waiting.getByRole("listitem", { includeHidden: true })).toHaveCount(1);
     await expect(waitingJumps(page, "blocker")).toHaveCount(1);
     await expect(waitingJumps(page, "ask")).toHaveCount(0);
-    // The waiting blocker says how it clears, in the thread and in the rail (journey F12).
     await expect(page.getByRole("log").getByTestId("conversation-turn").filter({ has: page.getByTestId("blk-hint") })).toHaveAttribute("data-waiting", "true");
     await expect(page.getByRole("log").getByTestId("blk-hint")).toContainText(/\S/);
     await expect(waitingJumps(page, "blocker").getByTestId("context-hint")).toBeVisible();
-    // cas-1f13: the blocker the machine stamped five minutes ahead sorts at its
-    // arrival, above the question that came after it, and says its machine's
-    // clock is ahead instead of showing a time from the future. cas-8d52
-    // (journey F13): it carries no session, so it is this session's own turn:
-    // no "session … started" line opens below it, and it is labelled by this
-    // session's supervisor.
     const order = await threadOrder(page);
-    // cas-d8a5 (journey F32): groups are spoken "cas-src supervisor, …", the codename their description.
     const blockerAt = order.findIndex((label) => label.startsWith("cas-src supervisor, ") && label.endsWith(", machine clock ahead"));
     expect(blockerAt, `blocker marked clock-ahead in ${JSON.stringify(order)}`).toBeGreaterThanOrEqual(0);
     expect(order.filter((label) => label.startsWith("session ")), "the thread is this session's: no session line").toEqual([]);
     await expect(page.getByRole("log").getByRole("group", { name: `Blocker from ${PELICAN}` }).filter({ hasText: "The release gate went red" })).toHaveCount(1);
-    // The question arrives live from the same machine, so it is marked the
-    // same way a reload would mark it (cas-1f13 review F02).
-    // With no session line between them (cas-8d52) the blocker and the
-    // question are one turn group under one marked time.
     await expect(clockAhead(page)).toHaveCount(1);
     const times = await turnTimes(page).evaluateAll((nodes) => nodes.map((node) => node.firstChild?.textContent ?? ""));
     expect(times, "times read in order down the thread").toEqual([...times].sort());
@@ -153,14 +118,9 @@ test("HUB-J7 answer a question in the thread", async ({ page, journey }) => {
     await page.getByRole("log").getByRole("button", { name: "Fix in-train" }).click();
     expect(await sent).toMatchObject({ text: "Fix in-train", in_reply_to: ask });
     await expect(pinned).toBeHidden();
-    // The question stays in the thread with the chosen answer and no open
-    // choices; a kept reply carries no visible receipt (cas-97d58 F05).
     const reply = page.getByRole("log").getByRole("group", { name: `Question from ${PELICAN}` }).filter({ hasText: "clippy warning" });
     await expect(reply.getByRole("group", { name: "You replied: Fix in-train" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Ship with allowlist" })).toHaveCount(0);
-    // Handled, the question quiets to the supervisor's colour and keeps the
-    // tick on the chosen answer (journey F12); the answer also acknowledged
-    // the earlier blocker, which drops its hint.
     const answered = threadObject(page, "clippy warning");
     await expect(answered).toHaveAttribute("data-answered", "true");
     const quiet = await answered.evaluate((object) => {
@@ -173,10 +133,6 @@ test("HUB-J7 answer a question in the thread", async ({ page, journey }) => {
     expect(quiet.edge, "no attention edge").toBe("0px");
     await expect(answered.getByTestId("sent").getByRole("img", { includeHidden: true })).toBeVisible();
     await expect(page.getByRole("log").getByTestId("blk-hint")).toHaveCount(0);
-    // cas-71af (aac8 QA F01): the earlier blocker stops waiting too. It
-    // quiets to the supervisor's colour instead of staying a red alarm, but
-    // the answer went to the question, not to it: it says only that the
-    // operator has written since, never that they replied (cas-e829).
     const handled = page.getByRole("log").getByRole("group", { name: `Blocker from ${PELICAN}, you've written since` });
     const handledLine = handled.getByTestId("blk-later");
     await expect(handledLine).toBeVisible();
@@ -186,9 +142,7 @@ test("HUB-J7 answer a question in the thread", async ({ page, journey }) => {
       const supervisor = getComputedStyle(probe).backgroundColor; probe.remove();
       return getComputedStyle(object.querySelector(".obj-body")!).backgroundColor === supervisor;
     }), "acknowledged blocker background").toBe(true);
-    // The answer comes after everything shown, so nothing is left waiting in the rail (cas-ce17).
     await expect(waiting).toBeHidden();
-    // It sorts after the machine's future-stamped blocker, but shows the time it was sent, under today (cas-ac1f).
     const sent5 = await lastSend(page);
     expect(youNow()).toContain(sent5.label);
     expect(sent5.day).toBe("Today");
@@ -197,7 +151,6 @@ test("HUB-J7 answer a question in the thread", async ({ page, journey }) => {
   await journey.stage("See the supervisor act on the answer", async () => {
     hub.answerLatest(PELICAN, "Fixing the warning in the train now.");
     await expect(page.getByRole("log").getByText("Fixing the warning in the train now.")).toBeVisible();
-    // A new blocker after the answer does wait: the answer does not reach forward in time.
     hub.supervisorSays(PELICAN, "A second gate went red; the train is still held.", { kind: "blocker" });
     await expect(waiting.getByRole("listitem", { includeHidden: true })).toHaveCount(1);
     await expect(waiting).toContainText("A second gate went red");
@@ -247,9 +200,6 @@ test("HUB-J7 answer a question in the thread", async ({ page, journey }) => {
     const sent = hub.nextSend();
     await page.getByRole("button", { name: "Send to the gabber-studio supervisor", exact: true }).click();
     await sent;
-    // cas-1f13: the machine's turn is not filed under tomorrow above Today. It
-    // sits under Today at its arrival, marked "machine clock ahead", and the
-    // send follows it under today at the time it was sent.
     const reply = await lastSend(page);
     expect(youNow()).toContain(reply.label);
     expect(reply.day).toBe("Today");
@@ -258,20 +208,14 @@ test("HUB-J7 answer a question in the thread", async ({ page, journey }) => {
     const machineTurn = order.findIndex((label) => label.startsWith("gabber-studio supervisor, ") && label.endsWith(", machine clock ahead"));
     expect(machineTurn, `machine turn marked clock-ahead in ${JSON.stringify(order)}`).toBeGreaterThanOrEqual(0);
     expect(order.lastIndexOf(reply.label), "the send sits below the machine's turn").toBeGreaterThan(machineTurn);
-    // cas-8d52 (journey F13): the machine's sessionless turn is this session's; no line splits it from the send.
     expect(order.filter((label) => label.startsWith("session ")), JSON.stringify(order)).toEqual([]);
   });
 
   await journey.stage("Reopen the page", async () => {
-    // cas-1f13 review F01: a reload rebuilds the thread from history alone,
-    // with the machine's stamps. Every turn keeps the place the visit gave it,
-    // in the machine's sequence, and no time reads later than a turn below it.
     const shape = (labels: string[]) => labels.map((label) => label.replace(/\d{1,2}:\d{2}/g, "HH:MM"));
     await conversationRow(page, "cas-src").click();
     await expect(page.getByRole("log").getByText("A second gate went red; the train is still held.")).toBeVisible();
     const before = await threadOrder(page);
-    // cas-8d52 (journey F11): the reload comes minutes later; every turn keeps
-    // the time the visit showed, not the reload's.
     await page.clock.fastForward(180_000);
     await page.reload();
     await conversationRow(page, "cas-src").click();
@@ -286,11 +230,6 @@ test("HUB-J7 answer a question in the thread", async ({ page, journey }) => {
 });
 
 test("HUB-J7 a machine clock ahead: the first visit and a reload agree, and the row ages (cas-9e33, cas-24fe)", journeyPart, async ({ page, journey }) => {
-  // The machine's clock runs five minutes ahead, and nothing in the thread has
-  // shown it yet: no history, one answer arriving live.
-  // The machine's clock moves with the browser's: when the page skips ahead,
-  // so do its stamps. Otherwise a stored copy that lands before the live answer
-  // dates that answer by a stamp the skip left behind.
   let skipped = 0;
   const time = { now: () => journeyNow() + skipped, delay: (callback: () => void, ms: number) => void setTimeout(callback, ms) };
   const skip = async (ms: number) => { await page.clock.fastForward(ms); skipped += ms; };
@@ -308,7 +247,6 @@ test("HUB-J7 a machine clock ahead: the first visit and a reload agree, and the 
     await sent;
     hub.answerLatest(PELICAN, "Yes, the gate is green.");
     await expect(log.getByText("Yes, the gate is green.")).toBeVisible();
-    // The visit cannot know the machine's lead yet: the answer shows its arrival, unmarked.
     await expect(clockAhead(page)).toHaveCount(0);
     before = await threadOrder(page);
     await showConversationList(page);
@@ -320,13 +258,8 @@ test("HUB-J7 a machine clock ahead: the first visit and a reload agree, and the 
     await page.reload();
     await openConversation(page, "cas-src");
     await expect(log.getByText("Yes, the gate is green.")).toBeVisible();
-    // cas-9e33: the reload rebuilds the answer from the machine's stamp and
-    // shows it exactly as the visit did: the same time, and no mark the visit
-    // never showed.
     await expect(clockAhead(page)).toHaveCount(0);
     expect(await threadOrder(page), "the reload shows the thread the visit showed").toEqual(before);
-    // cas-24fe: the row dates the answer from its arrival, not from the
-    // machine's stamp in this browser's future.
     await showConversationList(page);
     await expect(list.getByTestId("conversation-when")).toHaveText("3m");
   });
@@ -334,7 +267,6 @@ test("HUB-J7 a machine clock ahead: the first visit and a reload agree, and the 
   await journey.stage("Come back five minutes later", async () => {
     await skip(300_000);
     await expect(list.getByTestId("conversation-when")).toHaveText("8m");
-    // The reload measured the lead, so the next live answer says the clock is ahead.
     await openConversation(page, "cas-src");
     hub.answerLatest(PELICAN, "Tagging 3.26.0 now.");
     await expect(log.getByText("Tagging 3.26.0 now.")).toBeVisible();
@@ -344,7 +276,6 @@ test("HUB-J7 a machine clock ahead: the first visit and a reload agree, and the 
   });
 });
 
-// The waiting bookmark never turns into a choice tray under a double tap.
 test("HUB-J7 double-tapping the bookmark jumps without answering (cas-450b, cas-6e3a)", journeyPart, async ({ page, journey }) => {
   const hub = await journey.hub({ machines: [ATLAS], paired: ["atlas"] });
   let ask = 0;
@@ -392,12 +323,10 @@ test("HUB-J7 save a secret an agent asked for (cas-1996)", journeyPart, async ({
     await card().getByRole("button", { name: "Save securely" }).click();
     await expect(card().getByTestId("sent")).toContainText("/home/operator/.cas/private/creds/cassy/CRATES_TOKEN");
     expect(hub.secrets).toMatchObject([{ session: PELICAN, notification_id: request, body: { value: VALUE }, status: 200 }]);
-    // The value went only to the secrets route: no frame, send or stored page state carries it.
     expect(JSON.stringify(hub.frames.slice(framesBefore))).not.toContain(VALUE);
     expect(JSON.stringify(hub.sends)).not.toContain(VALUE);
     expect(await page.evaluate(() => JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage }))).not.toContain(VALUE);
     await expect(page.getByRole("log")).not.toContainText(VALUE);
-    // Saved, it no longer waits on the operator.
     await expect(waitingJumps(page, "secret")).toHaveCount(0);
   });
 });

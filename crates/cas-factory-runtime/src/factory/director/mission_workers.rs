@@ -75,7 +75,6 @@ pub fn render_workers_panel_with_focus(
         let name_pad = 12usize.saturating_sub(name_width).max(1);
         let pad_str = " ".repeat(name_pad);
 
-        // === LINE 1: status + name + task/idle info + elapsed ===
         let (task_spans, elapsed_span) = if is_disconnected {
             let elapsed = agent
                 .last_heartbeat
@@ -136,7 +135,6 @@ pub fn render_workers_panel_with_focus(
             (vec![Span::styled("idle", styles.text_muted)], None)
         };
 
-        // Build line 1
         let mut row1_spans = vec![
             Span::styled(
                 selection_marker,
@@ -167,11 +165,9 @@ pub fn render_workers_panel_with_focus(
         }
         lines.push(row1);
 
-        // === LINE 2: detail line (activity + file changes) ===
         let indent = " ".repeat(2 + 2 + 1 + name_width + name_pad); // align under task info
         let mut detail_spans: Vec<Span> = vec![Span::raw(indent)];
 
-        // File change stats for this worker
         let worker_changes = data
             .changes
             .iter()
@@ -187,7 +183,6 @@ pub fn render_workers_panel_with_focus(
         }
 
         if !is_disconnected {
-            // Latest activity description
             if let Some((ref desc, _)) = agent.latest_activity {
                 let max_desc = if total_files > 0 {
                     (inner.width as usize)

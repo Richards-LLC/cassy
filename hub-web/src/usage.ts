@@ -1,19 +1,6 @@
-/**
- * Commander usage counter (cas-0b3d): how often each journey's defining act
- * happens, so the most-used flows are tested and fixed first.
- *
- * Counts stay in this browser, per UTC day, as cumulative totals of named
- * actions: no session, project, machine, message text or timing. Each paired
- * machine has its own sent cursor and receives every changed day, so any one
- * hub's ledger covers every browser that reached it; the hub keeps the highest
- * count it has seen, so a repeated post never double counts. Nothing is sent
- * anywhere but the operator's own paired machines.
- */
-
 import { NOTICE_KIND } from "./operator-notices";
 import type { AttentionItem } from "./types";
 
-/** Each counted action and the registry journey (docs/qa/journeys.yaml) it measures. */
 export const USAGE_ACTIONS = {
   "pair.code": "HUB-J1",
   "pair.link": "HUB-J2",
@@ -58,14 +45,11 @@ export interface UsageEntry {
 }
 
 interface UsageState {
-  /** day -> action -> cumulative count */
   days: Record<string, Record<string, number>>;
-  /** machine id -> day -> that day's total as last accepted by the machine */
   sent: Record<string, Record<string, number>>;
 }
 
 export const USAGE_STORAGE_KEY = "commander.usage.v1";
-/** Days kept and reported; the hub refuses older days. */
 export const USAGE_RETENTION_DAYS = 35;
 
 type Store = Pick<Storage, "getItem" | "setItem">;
@@ -74,7 +58,6 @@ function day(now: Date): string {
   return now.toISOString().slice(0, 10);
 }
 
-/** A day's total over the actions this build counts, so a retired action name never forces a resend. */
 function total(actions: Record<string, number> | undefined): number {
   return Object.entries(actions ?? {}).reduce((sum, [action, count]) => sum + (action in USAGE_ACTIONS && count > 0 ? count : 0), 0);
 }
@@ -86,7 +69,7 @@ export class UsageCounter {
     try {
       const parsed = JSON.parse(this.store?.getItem(USAGE_STORAGE_KEY) ?? "null") as Partial<UsageState> | null;
       if (parsed && typeof parsed.days === "object" && typeof parsed.sent === "object") return { days: parsed.days ?? {}, sent: parsed.sent ?? {} };
-    } catch { /* A corrupt record starts over. */ }
+    } catch {  }
     return { days: {}, sent: {} };
   }
 
@@ -94,7 +77,7 @@ export class UsageCounter {
     const oldest = day(new Date(this.clock().getTime() - (USAGE_RETENTION_DAYS - 1) * 86_400_000));
     for (const key of Object.keys(state.days)) if (key < oldest) delete state.days[key];
     for (const days of Object.values(state.sent)) for (const key of Object.keys(days)) if (key < oldest) delete days[key];
-    try { this.store?.setItem(USAGE_STORAGE_KEY, JSON.stringify(state)); } catch { /* Counting is best effort. */ }
+    try { this.store?.setItem(USAGE_STORAGE_KEY, JSON.stringify(state)); } catch {  }
   }
 
   count(action: UsageAction): void {
@@ -105,7 +88,6 @@ export class UsageCounter {
     this.write(state);
   }
 
-  /** Every action of every day whose total this machine has not yet accepted. */
   pending(machineId: string): UsageEntry[] {
     const state = this.read();
     const sent = state.sent[machineId] ?? {};
@@ -120,7 +102,6 @@ export class UsageCounter {
     return entries;
   }
 
-  /** Record what a machine accepted, so unchanged days are not sent again. */
   accepted(machineId: string, entries: readonly UsageEntry[]): void {
     const state = this.read();
     const sent = (state.sent[machineId] ??= {});
@@ -132,17 +113,11 @@ export class UsageCounter {
 
   private queue: Promise<void> = Promise.resolve();
 
-  /**
-   * Queue a flush to the machines `machines()` names when it runs. Requests
-   * never merge: a machine that comes online while an earlier flush is still
-   * posting gets its own turn, with the machines live at that moment.
-   */
   flushQueued(machines: () => readonly { id: string; post: (entries: UsageEntry[]) => Promise<unknown> }[]): Promise<void> {
     this.queue = this.queue.then(() => this.flush(machines()));
     return this.queue;
   }
 
-  /** Post each machine's pending days; a failed post is retried next time. */
   async flush(machines: readonly { id: string; post: (entries: UsageEntry[]) => Promise<unknown> }[]): Promise<void> {
     for (const machine of machines) {
       const entries = this.pending(machine.id);
@@ -150,7 +125,7 @@ export class UsageCounter {
       try {
         await machine.post(entries);
         this.accepted(machine.id, entries);
-      } catch { /* Kept for the next flush. */ }
+      } catch {  }
     }
   }
 }
@@ -159,14 +134,12 @@ function safeLocalStorage(): Store | null {
   try { return typeof localStorage === "undefined" ? null : localStorage; } catch { return null; }
 }
 
-/** The page's counter. */
 export const usage = new UsageCounter();
 
 export function countUsage(action: UsageAction): void {
   usage.count(action);
 }
 
-/** Count explicit rich-content inspection independently of asynchronous paints. */
 export function bindRichInspectionUsage(root: HTMLElement, counter: Pick<UsageCounter, "count"> = usage): void {
   // Native toggle tasks coalesce: a quick open/close can report only closed.
   // Summary activation (including keyboard) sees the state before the default
@@ -181,7 +154,6 @@ export function bindRichInspectionUsage(root: HTMLElement, counter: Pick<UsageCo
   });
 }
 
-/** Count a delivered notice being retired, once for the still-open group. */
 export function countAttentionDelivery(items: readonly Pick<AttentionItem, "kind" | "acknowledgedAt">[], counter: Pick<UsageCounter, "count"> = usage): void {
   if (items.some(item => item.kind === NOTICE_KIND && !item.acknowledgedAt)) counter.count("attention.delivery");
 }

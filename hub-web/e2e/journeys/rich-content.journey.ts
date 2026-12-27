@@ -14,9 +14,7 @@ const variants = [
   { name: "phone dark", width: 390, height: 844, scheme: "dark" },
 ] as const;
 
-// The hub's own response policy for Commander (crates/cas-hub/src/server.rs `security_headers`).
 const HUB_CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob: https:; media-src 'self'; font-src 'self'; connect-src 'self' https: wss: http://127.0.0.1:* ws://127.0.0.1:* https://petra-stella-cloud.vercel.app/api/operator/; frame-src 'self' https: http://127.0.0.1:*; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; worker-src 'self'; manifest-src 'self'";
-/** The static harness gets the candidate's policy. A real hub run always uses its actual response header, untouched. */
 const underHubPolicy = async (page: Page, origin: string) => {
   if (process.env.HUB_RICH_HUB_URL) return;
   await page.route(`${origin}/commander/`, async (route) => {
@@ -25,9 +23,7 @@ const underHubPolicy = async (page: Page, origin: string) => {
   });
 };
 
-// A row is named "<project> on <machine>, …"; the row's own controls are not.
 const conversationRow = (page: Page) => page.getByRole("navigation", { name: "Choose a supervisor" }).getByRole("button", { name: /^cas-src on / });
-// The header's connection chip; attribute checks read it even while it carries no words.
 const connection = (page: Page) => page.getByRole("status", { name: "Connection", exact: true, includeHidden: true });
 const readingThread = (page: Page) => page.getByTestId("conversation-thread");
 const holdReplyStorage = (page: Page) => page.evaluate(() => new Promise<void>((ready, fail) => {
@@ -43,13 +39,11 @@ const holdReplyStorage = (page: Page) => page.evaluate(() => new Promise<void>((
   };
 }));
 const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-// An attachment's card is a link named "<file name>, <type>, <size>, from …. Open".
 const attachmentLink = (scope: Page | Locator, name: string) => scope.getByRole("link", { name: new RegExp(`^${literal(name)}[,.]`) });
 const attachmentCard = (page: Page, name: string) => page.getByRole("log").getByTestId("rich-attachment").filter({ has: attachmentLink(page, name) });
 const previewNote = (link: Locator) => link.getByRole("status", { name: "Preview status", exact: true });
 const codeFrames = (page: Page) => page.getByRole("log").getByTestId("code-frame");
 const codeFrame = (page: Page, label: string) => codeFrames(page).filter({ has: page.getByRole("button", { name: `Copy source from ${label}`, exact: true }) });
-// A rendered diagram is the frame's figure; it stays mounted (hidden) while the source shows.
 const diagram = (scope: Page | Locator) => scope.getByRole("figure", { includeHidden: true });
 
 for (const variant of variants) {
@@ -153,8 +147,6 @@ test("HUB-J22 a cached failed thumbnail recovers after an offscreen reconnect", 
   });
   const cached = (await preview.elementHandle())!;
   await journey.stage("Scroll the failed card out of the DOM, then reconnect the machine", async () => {
-    // More than twenty groups makes the real thread window cache the first
-    // card; fewer than sixty keeps that same node available for restoration.
     for (let i = 0; i < 84; i++) hub.supervisorSays(PELICAN, `Later update ${i + 1}: the operator is reading the latest work.`);
     const thread = readingThread(page);
     await thread.evaluate(node => { node.scrollTop = node.scrollHeight; node.dispatchEvent(new Event("scroll")); });
@@ -169,8 +161,6 @@ test("HUB-J22 a cached failed thumbnail recovers after an offscreen reconnect", 
     expect(attempts).toBe(beforeReconnect);
   });
   await journey.stage("Scroll back to the same cached card and decode its recovered image", async () => {
-    // Keep the failure real until the machine has reconnected offscreen.
-    // Initial catalog paints may reattach the card before it leaves the DOM.
     recover = true;
     await readingThread(page).evaluate(node => { node.scrollTop = 0; node.dispatchEvent(new Event("scroll")); });
     await expect(preview).toHaveCount(1);
@@ -227,7 +217,6 @@ for (const [index, variant] of variants.entries()) {
         });
         release();
         await expect(frame.getByTestId("markdown-code")).toHaveAttribute("data-syntax-state", "ready");
-        // The first keyword token in source order is the declaration.
         await expect(frame.getByTestId("syntax-keyword").first()).toHaveText("const");
         await expect(frame.getByTestId("syntax-comment")).toHaveText("// Literal source stays selectable");
         await expect(frame.getByTestId("syntax-string")).toContainText("<script>");
@@ -247,7 +236,6 @@ for (const [index, variant] of variants.entries()) {
         await expect(frame.getByRole("status")).toBeVisible();
         if (index === 0) expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(source);
         await expect(codeFrame(page, "unknown").getByTestId("code-frame-label")).toHaveText("unknown");
-        // A refused browser clipboard produces a visible recovery action.
         await page.evaluate(() => { Object.defineProperty(navigator.clipboard, "writeText", { configurable: true, value: () => Promise.reject(new Error("Permission denied")) }); });
         await copy.click();
 
@@ -263,7 +251,6 @@ for (const [index, variant] of variants.entries()) {
         await source.focus(); await page.keyboard.press("Enter");
         await expect(frame.getByTestId("markdown-code")).toBeVisible();
         await expect(diagram(frame)).toBeHidden();
-        // Only the source can overflow or wrap, so only the source view offers Expand and Wrap.
         const wrap = frame.getByRole("button", { name: "Wrap lines in mermaid" });
         await expect(wrap).toBeVisible();
         const expand = frame.getByRole("button", { name: /^(?:Expand|Collapse) mermaid$/ });
@@ -279,12 +266,10 @@ for (const [index, variant] of variants.entries()) {
         await expect(fallback).toHaveAttribute("data-rich-state", "fallback");
         await expect(fallback).toHaveText("invalid diagram source");
         expect(richRequests.some((url) => url.includes("chunk-rich-diagram"))).toBe(true);
-        // The reply guidance's own flowchart shows whole, with no action to reach its end.
         hub.supervisorSays(PELICAN, "```mermaid\nflowchart TD\n  A[Worker parks the task] --> B[Supervisor merges to the epic]\n  B --> C[Merge queue runs the suite]\n  C -->|green| D[main]\n  C -->|red| B\n```");
         const flow = codeFrames(page).filter({ hasText: "mermaid" }).filter({ has: page.getByText("Merge queue runs the suite") });
         const flowchart = diagram(flow).getByRole("img");
         await expect(flowchart).toBeVisible();
-        // The SVG can be visible and still have no box for a moment on a fast runner.
         await expect.poll(async () => (await flowchart.boundingBox())?.height ?? 0, { timeout: 5_000 }).toBeGreaterThan(288);
         expect(await flow.getByTestId("code-frame-content").evaluate((node) => node.scrollHeight - node.clientHeight)).toBe(0);
       });
@@ -299,12 +284,10 @@ for (const [index, variant] of variants.entries()) {
         await expect(diffLines.filter({ hasText: "+launchWithEvidence()" })).toHaveAttribute("data-change", "add");
         await expect(diffLines.filter({ hasText: "-launchWithoutEvidence()" })).toHaveAttribute("data-change", "remove");
         await summary.click();
-        // Counts stay local until the ordinary batched flush; read that journal.
         await expect.poll(() => page.evaluate(() => {
           const stored = JSON.parse(localStorage.getItem("commander.usage.v1") ?? "null") as { days?: Record<string, Record<string, number>> } | null;
           return Object.values(stored?.days ?? {}).some((actions) => (actions["rich-content.inspect"] ?? 0) >= 2);
         })).toBe(true);
-        // The same stage, written by hand with no @@ line, tints its changes too.
         hub.supervisorSays(PELICAN, "Delivery got faster.\n\n```diff\n- delivered after 11.5 minutes\n+ delivered in about 1 second\n```");
         const handwritten = log.getByTestId("rich-diff").filter({ hasText: "delivered in about 1 second" });
         const tint = (change: string) => handwritten.locator(`[data-change="${change}"]`).evaluate((node) => getComputedStyle(node).backgroundColor);
@@ -331,8 +314,6 @@ for (const [index, variant] of variants.entries()) {
         hub.supervisorSays(PELICAN, "The screenshot is attached.", { attachments: [file("art-inline-image", "Evidence screenshot.png", "image/png")] });
         const image = log.getByRole("img", { name: "Evidence screenshot.png", exact: true });
         try {
-          // Preview tickets are visibility-driven; inspect the attachment before
-          // waiting for its request, even after a tall wrapped code block.
           await attachmentCard(page, "Evidence screenshot.png").scrollIntoViewIfNeeded();
           await expect.poll(() => attempts).toBe(1);
           hub.hold(PELICAN); hub.drop(PELICAN);
@@ -360,7 +341,6 @@ for (const [index, variant] of variants.entries()) {
         const mime = "image/svg+xml";
         await page.route(content("art-svg-chart"), route => route.fulfill({
           contentType: mime,
-          // No pixel size, as charting tools write it: the browser reports a size it doesn't draw.
           body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 640"><path fill="steelblue" d="M80 580V360h120v220zm160 0V260h120v320zm160 0V60h120v520z"/><path fill="crimson" d="M0 0h40v40H0zM600 0h40v40h-40zM0 600h40v40H0zM600 600h40v40h-40z"/></svg>',
         }));
         hub.supervisorSays(PELICAN, "The release chart is attached.", { attachments: [file("art-svg-chart", name, mime)] });
@@ -376,7 +356,6 @@ for (const [index, variant] of variants.entries()) {
         const chart = viewer.getByRole("img", { name, exact: true });
         await expect(chart).toBeVisible();
         await page.screenshot({ path: testInfo.outputPath("svg-viewer.png") });
-        // How far each edge of the chart lies outside the canvas; the whole chart fits before zooming.
         const outside = () => chart.evaluate(node => {
           const drawn = node.getBoundingClientRect(), canvas = node.parentElement!.getBoundingClientRect();
           return { near: Math.max(canvas.left - drawn.left, canvas.top - drawn.top), far: Math.max(drawn.right - canvas.right, drawn.bottom - canvas.bottom) };
@@ -442,7 +421,6 @@ for (const [index, variant] of variants.entries()) {
         for (const name of ["Evidence video.webm", "Evidence audio.wav"]) {
           const attachment = attachmentCard(page, name);
           const preview = attachment.getByTestId("rich-media");
-          // Exercise an unfocused reader's scroll while the preview is lazy.
           const thread = readingThread(page);
           const box = (await thread.boundingBox())!;
           const delta = await preview.evaluate(node => {
@@ -452,13 +430,9 @@ for (const [index, variant] of variants.entries()) {
           await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
           await page.mouse.wheel(0, delta);
           await expect(preview).toHaveAttribute("data-preview-state", "ready");
-          // The player is named for its file, as the card's preview box names "<file> preview".
-          // A sound clip's player is unseen: its own strip stands in for the browser's controls.
           const player = log.getByLabel(name, { exact: true });
           const play = name.endsWith(".wav") ? preview.getByRole("button", { name: "Play", exact: true }) : undefined;
           await expect(play ?? player).toBeVisible();
-          // The card reads how long the clip runs before it plays, and a video says so.
-          // The video's first ticket has expired, so this is its replacement.
           await expect.poll(() => player.evaluate((node: HTMLMediaElement) => node.duration)).toBeGreaterThan(0);
           if (play) await play.click();
           else {
@@ -473,19 +447,14 @@ for (const [index, variant] of variants.entries()) {
         }
         expect(videoRanges.some((range) => range.startsWith("bytes="))).toBe(true);
         const unavailable = attachmentCard(page, "Local screenshot.png");
-        // Claim this card as the reader's destination before scrolling: a pending
-        // thread resize can otherwise restore the previous reading anchor.
         await unavailable.getByRole("link").focus();
         await unavailable.scrollIntoViewIfNeeded();
         await expect(previewNote(unavailable.getByTestId("rich-media"))).toBeVisible();
         await expect(unavailable.getByRole("link")).toBeVisible();
-        // Read back the transport: exactly one renewal, for the expired video only.
         for (const id of ["art-inline-image", "art-inline-video", "art-inline-audio", "art-local-preview"]) expect(hub.previewTicketRequests.filter((value) => value === id)).toHaveLength(id === "art-inline-video" ? 2 : 1);
         expect(hub.artifactRequests).toEqual([]);
         const csp = await page.evaluate(() => (window as unknown as { richCspViolations: Array<{ directive: string; source: string; blocked: string }> }).richCspViolations);
         await testInfo.attach("csp-events", { body: JSON.stringify(csp, null, 2), contentType: "application/json" });
-        // Playwright's anonymous screencast overlay injects a blocked <style>.
-        // Keep that automation evidence; no application/attribute violation is exempt.
         expect(csp.filter((event) => !(event.directive === "style-src-elem" && event.source === ""))).toEqual([]);
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       });
@@ -524,17 +493,14 @@ for (const variant of variants) {
     test(`HUB-J22 inline reply images · ${variant.name}`, journeyPart, async ({ page, journey }, testInfo) => {
       const hub = await journey.hub({ machines: [ATLAS], paired: ["atlas"] });
       const png = readFileSync(new URL("../media/evidence.png", import.meta.url));
-      // An absolute path anywhere under the write roots, and one relative to the artifacts directory.
       const shown = "/repo/qa/desktop.png", relative = "cas-85bfb/after/desktop.png";
       const admitted = [`file-${Buffer.from(shown).toString("base64url")}`, `local-${Buffer.from(relative).toString("base64url")}`];
       const tickets: string[] = [];
-      // The machine re-proves each reference; here it admits those two only.
       await page.route(`**/v1/sessions/${PELICAN}/artifacts/*/ticket`, route => {
         const id = decodeURIComponent(new URL(route.request().url()).pathname.split("/")[5]!);
         tickets.push(id);
         return admitted.includes(id) ? route.fulfill({ json: { ticket: "fixture-local", expires_at: new Date(journeyNow() + 60_000).toISOString() } }) : route.fulfill({ status: 404, json: { error: "not_found" } });
       });
-      // cas-b8a0: the bytes wait for the test, so the loading state is observed before they arrive.
       let releaseBytes!: () => void;
       const bytesHeld = new Promise<void>(resolve => { releaseBytes = resolve; });
       for (const id of admitted) await page.route(`**/v1/sessions/${PELICAN}/artifacts/${id}/content?*`, async route => { await bytesHeld; await route.fulfill({ contentType: "image/png", body: png, headers: { "cache-control": "private, no-store" } }); });
@@ -551,12 +517,10 @@ for (const variant of variants) {
         await expect(log.getByRole("button", { name: "Epic progress at desktop width. Enlarge image" })).toHaveAttribute("data-state", "loading");
         await page.screenshot({ path: testInfo.outputPath(`inline-reply-image-${variant.width}-${variant.scheme}-before-load.png`) });
         releaseBytes();
-        // cas-a16f: visible passes on the placeholder; the opener turns ready on the image's load event.
         await expect(log.getByRole("button", { name: "Epic progress at desktop width. Enlarge image" })).toHaveAttribute("data-state", "ready");
         expect(await image.evaluate(node => (node as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
         await expect(log).toContainText("![Outside the write roots](/etc/shadow.png)");
         await expect(log).toContainText("![Remote](http://example.com/x.png)");
-        // An https image loads from its own address, never through the machine, in its own shape.
         const phone = log.getByRole("button", { name: "Phone screen. Enlarge image" });
         await expect(phone).toHaveAttribute("data-state", "ready");
         const shape = (await phone.boundingBox())!;
@@ -672,7 +636,6 @@ for (const variant of variants) {
       await journey.stage("Read one comparison while different-sized screenshots load without moving the reply", async () => {
         await journey.open(); await conversationRow(page).click();
         await expect(connection(page)).toHaveAttribute("data-phase", "live"); await hub.socketOpen(PELICAN);
-        // Initial history can rebuild a just-arrived reply between geometry reads.
         await expect(readingThread(page).getByTestId("empty")).toHaveAttribute("data-state", "empty");
         hub.supervisorSays(PELICAN, `Review the change.\n\n![Before: conversation](${refs[0]})\n\n![After: conversation](${refs[1]})\n\nThe next line stays in place.`);
         await expect(compare).toBeVisible();
@@ -707,8 +670,6 @@ for (const variant of variants) {
             return [r!, g!, b!] as const;
           }, [`data:image/png;base64,${shot.toString("base64")}`, fx, fy] as [string, number, number]);
         };
-        // Before (640x360) paints purple on the left and dark green on the right edge-to-edge;
-        // After (320x360, object-fit: contain) shows neutral --bg-raised bars on both outer quarters.
         const isPurple = ([r, g, b]: readonly [number, number, number]) => b - g > 80 && r < 150;
         const isGreen = ([r, g, b]: readonly [number, number, number]) => g - r > 35 && g - b > 20;
         const isNeutralBar = ([r, g, b]: readonly [number, number, number]) => Math.max(r, g, b) - Math.min(r, g, b) <= 25;
@@ -778,8 +739,6 @@ for (const variant of variants) {
         expect(beforeSideBox.x + beforeSideBox.width).toBeLessThan(left.x + left.width);
         expect(afterSideBox.x).toBeGreaterThanOrEqual(right.x);
         expect(afterSideBox.x + afterSideBox.width).toBeLessThan(right.x + right.width);
-        // The thread's comparison is narrower than 30rem at both sizes, so 2-up stacks:
-        // Before over After, each at the full width in the wider picture's shape, so neither is a sliver.
         expect(Math.abs(left.x - right.x)).toBeLessThanOrEqual(1);
         expect(Math.abs(left.y + left.height - right.y)).toBeLessThanOrEqual(1);
         expect(beforeSideBox.y + beforeSideBox.height).toBeLessThan(afterSideBox.y);
@@ -787,7 +746,6 @@ for (const variant of variants) {
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
         await capture("side");
 
-        // Onion skin fades the whole of After over Before; the slider is its opacity.
         const stageEl = compare.locator(".image-compare-stage");
         const sample = async (fx: number, fy: number, target = stageEl) => {
           const shot = await target.screenshot();
@@ -803,7 +761,6 @@ for (const variant of variants) {
         const onion = compare.getByRole("button", { name: "Onion skin", exact: true });
         await onion.click(); await expect(onion).toHaveAttribute("aria-pressed", "true"); await expect(toggle).toHaveAttribute("aria-pressed", "false");
         await expect(slider).toBeEnabled(); await expect(slider).toHaveValue("50");
-        // Only 2-up changes the reply's height; every other mode keeps the box.
         expect((await compare.boundingBox())!.height).toBe(height);
         await expect(slider).toHaveAttribute("aria-valuetext", "After at 50% over Before");
         await expect(afterPicture).toHaveCSS("opacity", "0.5");
@@ -815,11 +772,8 @@ for (const variant of variants) {
         await expect(slider).toHaveValue("50");
         await capture("onion");
 
-        // Difference blends After into Before: where the two agree the picture goes black,
-        // and Before shows through untouched outside the narrower After.
         const difference = compare.getByRole("button", { name: "Difference", exact: true });
         await difference.click(); await expect(difference).toHaveAttribute("aria-pressed", "true"); await expect(onion).toHaveAttribute("aria-pressed", "false");
-        // Hidden with nothing to slide, so it is found by class, not by role.
         await expect(compare.locator(".image-compare-slider")).toBeDisabled();
         await expect(afterPicture).toHaveCSS("mix-blend-mode", "difference");
         await expect(afterPicture).toHaveCSS("opacity", "1");
@@ -829,18 +783,15 @@ for (const variant of variants) {
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
         await capture("difference");
 
-        // Either picture opens the one comparison in the Stage, with the same four ways to compare.
         const opener = compare.getByRole("button", { name: "After: conversation. Enlarge image" });
         if (isPhone) await opener.tap(); else await opener.click();
         const viewer = page.getByRole("dialog", { name: "Before: conversation / After: conversation", exact: true });
         await expect(viewer).toBeVisible(); await expect(viewer.getByRole("img", { name: "After: conversation" })).toBeVisible();
         const large = viewer.getByRole("group", { name: "Before and after screenshots" });
         for (const mode of ["2-up", "Onion skin", "Difference"]) await expect(large.getByRole("button", { name: mode, exact: true })).toHaveAttribute("aria-pressed", "false");
-        // Swiped all the way to After, the bars beside the narrower After are the well's ground: Before never shows through them.
         const largeStage = large.locator(".image-compare-stage");
         const room = (await largeStage.boundingBox())!;
         const [beforeWide, afterWide] = [640, 320].map(width => width * Math.min(room.width / width, room.height / 360)) as [number, number];
-        // On the phone After stands as wide as Before, so there is no bar to read.
         if (beforeWide - afterWide > 40) {
           const between = 0.5 - (beforeWide + afterWide) / 4 / room.width;
           const largeSlider = large.getByRole("slider", { name: "Before and after divider" });
@@ -864,8 +815,6 @@ for (const variant of variants) {
   });
 }
 
-// GH #2987: a report as a supervisor writes one to disk. Its styling, drawing,
-// picture and clips are embedded; its script and data are files beside it.
 const evidence = (name: string) => readFileSync(new URL(`../media/${name}`, import.meta.url)).toString("base64");
 const REPORT = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="color-scheme" content="light dark"><title>Report</title>
@@ -911,13 +860,11 @@ for (const variant of variants) {
         { path: "/repo/docs/notes.md", name: "notes.md", mime: "text/markdown", body: Buffer.from("# Markdown report ready\n\n**Reviewed** on the owning machine.\n\n- [x] Checked\n\n![Evidence beside the notes](../evidence.png)") },
       ].map(file => ({ ...file, id: `file-${Buffer.from(file.path).toString("base64url")}` }));
       const report = files[2]!;
-      // The machine serves the HTML file from its page route, under the file's own response policy.
       const hub = await journey.hub({ machines: [ATLAS], paired: ["atlas"], baseUrls: { atlas: origin }, visualPages: { [report.id]: { mime: "text/html; charset=utf-8", body: REPORT }, ...REPORT_FILES } });
       const later = { ...files[0]!, path: "/repo/later.png", name: "Later screenshot.png", id: `file-${Buffer.from("/repo/later.png").toString("base64url")}` };
       const named = { ...files[0]!, path: "/repo/evidence.png", name: "evidence.png", id: `file-${Buffer.from("/repo/evidence.png").toString("base64url")}` };
       const previews = [...files, later, named];
       const tickets: string[] = [];
-      // Both views frame the same page: its own styling, drawing, picture and clips, its script and the files beside it.
       const readReport = async (frame: Locator, scheme: "light" | "dark" = variant.scheme) => {
         await expect(frame).toHaveAttribute("sandbox", PAGE_SANDBOX);
         await expect(frame).toHaveAttribute("allow", "");
@@ -979,7 +926,6 @@ for (const variant of variants) {
         const content = await reportCard.contentFrame().locator("html").evaluate(root => Math.ceil(root.getBoundingClientRect().height));
         await expect.poll(() => reportCard.evaluate(frame => frame.getBoundingClientRect().height), { message: "the card is as tall as the report, up to 80% of the screen" }).toBeCloseTo(Math.min(content, variant.height * 0.8), 0);
         await expect.poll(() => log.getByRole("img", { name: "Evidence beside the notes" }).evaluate((image: HTMLImageElement) => image.naturalWidth), { message: "the notes show the picture they name" }).toBeGreaterThan(0);
-        // No file markup ever enters Commander's own document.
         await expect(page.locator("iframe[srcdoc]")).toHaveCount(0);
         await expect(log).toContainText("/outside/refused.png");
         await expect(log).toContainText("/repo/.env");
@@ -991,9 +937,12 @@ for (const variant of variants) {
         await page.mouse.wheel(0, -1200);
         await firstCopy.scrollIntoViewIfNeeded();
         await expect(firstCopy).toBeInViewport();
+        const report = log.locator('iframe[title="report.html preview"]').contentFrame().locator("html");
+        await report.evaluate(() => { (window as unknown as { kept: boolean }).kept = true; });
         hub.supervisorSays(PELICAN, `Later screenshot to inspect.\n\n\`${later.path}\``);
         await expect(log.getByText("Later screenshot to inspect.", { exact: true })).toBeAttached();
-        // The first reply folds as the new one arrives, which can bring the new card's edge into view.
+        await expect(log.getByRole("button", { name: "Show all", exact: true })).toHaveCount(0);
+        expect(await report.evaluate(() => (window as unknown as { kept?: boolean }).kept === true)).toBe(true);
         await firstCopy.evaluate(node => node.scrollIntoView({ block: "end" }));
         const card = log.locator(".reply-file-card").filter({ has: page.getByRole("button", { name: `Open ${later.name}`, exact: true }) });
         await expect(card.getByTestId("rich-media")).toHaveAttribute("data-preview-state", "ready");
@@ -1008,7 +957,6 @@ for (const variant of variants) {
         expect(tickets.filter(id => id === later.id)).toHaveLength(1);
       });
       await journey.stage("Copy the machine path and open every type full-screen", async () => {
-        await log.getByRole("button", { name: "Show all", exact: true }).click();
         for (const file of files) {
           const copy = log.getByRole("button", { name: `Copy path for ${file.name}`, exact: true });
           await copy.click();
@@ -1042,14 +990,12 @@ for (const variant of variants) {
             const opened = viewer.locator("iframe");
             await readReport(opened);
             if (variant.width > 850) {
-              // The reported width: an unstyled report was 1328 px wide in an 850 px frame.
               const width = await opened.evaluate(node => node.clientWidth);
               await page.setViewportSize({ width: variant.width - (width - 850), height: variant.height });
               expect(await opened.evaluate(node => node.clientWidth)).toBe(850);
               await readReport(opened);
               await page.setViewportSize({ width: variant.width, height: variant.height });
             }
-            // Both open frames follow a change of Commander's scheme.
             const other = variant.scheme === "light" ? "dark" : "light";
             await page.emulateMedia({ colorScheme: other });
             await readReport(opened, other);
@@ -1067,7 +1013,6 @@ for (const variant of variants) {
   });
 }
 
-// What a reply writes in a `html live` fence: a canvas, a control that grows the page, and what the page could read.
 const LIVE = `<!doctype html>
 <meta charset="utf-8">
 <style>:root { color-scheme: light dark; } body { margin: 0; padding: 12px; background: Canvas; color: CanvasText; font: 14px system-ui; }</style>
@@ -1146,7 +1091,6 @@ for (const variant of variants) {
           () => expect(stage.getByTestId("rich-diff").getByText("launchWithEvidence()")).toBeVisible(),
           () => expect(stage.getByRole("img", { name: /Page 1 of/ })).toBeVisible(),
         ];
-        // A touch dragged left across the deck's bar; the keyboard's → on a desktop.
         const next = () => isPhone ? stage.locator(".stage-deck").evaluate(bar => {
           const { top, width } = bar.getBoundingClientRect();
           const touch = (type: string, x: number) => bar.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 1, pointerType: "touch", clientX: x, clientY: top + 4 }));
@@ -1163,7 +1107,6 @@ for (const variant of variants) {
           await shot(page, testInfo, `deck-${at + 1}`);
           await next();
         }
-        // The deck ends on its last item; a step on the rail is the way back.
         await expect(stage.locator(".stage-position")).toHaveText("5 / 5");
         await rail.getByRole("button", { name: "The header today, 1 of 5", exact: true }).click();
         await expect(stage.locator(".stage-position")).toHaveText("1 / 5");
@@ -1175,11 +1118,11 @@ for (const variant of variants) {
     test(`HUB-J22 live HTML runs in the reply behind the page wall and opens in the Stage · ${variant.name}`, journeyPart, async ({ page, journey, baseURL }, testInfo) => {
       const origin = new URL(baseURL!).origin;
       await underHubPolicy(page, origin);
-      const hub = await journey.hub({ machines: [ATLAS], paired: ["atlas"], baseUrls: { atlas: origin } });
+      const machine = { ...ATLAS, sessions: ATLAS.sessions.map(session => ({ ...session })) };
+      const hub = await journey.hub({ machines: [machine], paired: ["atlas"], baseUrls: { atlas: origin } });
       const log = page.getByRole("log");
       const uploads: string[] = [];
       page.on("request", request => { if (request.method() !== "GET" && /\/artifacts\//.test(request.url())) uploads.push(`${request.method()} ${new URL(request.url()).pathname.split("/").slice(-2).join("/")} ${request.postData() ?? ""}`); });
-      // The same page in the reply and in the Stage: it runs, it draws, and it reads nothing of Commander's.
       const runs = async (frame: Locator) => {
         await expect(frame).toHaveAttribute("sandbox", LIVE_SANDBOX);
         await expect(frame).toHaveAttribute("allow", "");
@@ -1198,10 +1141,8 @@ for (const variant of variants) {
         const card = codeFrame(page, "Latency explorer");
         const frame = card.locator("iframe");
         await runs(frame);
-        // Nothing was uploaded: the only write is the ticket request, which has no body.
         expect(uploads).toEqual(["POST stage-live/page "]);
         await expect(page.locator("iframe[srcdoc], iframe[src^='blob:'], iframe[src^='data:']")).toHaveCount(0);
-        // The frame is as tall as the page says, up to 80% of the screen, and follows it when the page grows.
         const height = () => frame.evaluate(node => node.getBoundingClientRect().height);
         const content = () => frame.contentFrame().locator("html").evaluate(root => Math.ceil(root.getBoundingClientRect().height));
         const before = await content();
@@ -1209,7 +1150,6 @@ for (const variant of variants) {
         await frame.contentFrame().getByRole("button", { name: "Show more" }).click();
         await expect.poll(content).toBeGreaterThan(before + 250);
         await expect.poll(height).toBeCloseTo(Math.min(await content(), variant.height * 0.8), 0);
-        // The page written into the frame still takes Commander's scheme from the bridge.
         const other = variant.scheme === "light" ? "dark" : "light";
         await expect.poll(() => scheme(frame)).toBe(variant.scheme);
         await page.emulateMedia({ colorScheme: other });
@@ -1219,6 +1159,27 @@ for (const variant of variants) {
         expect(await fits(page)).toBe(true);
         await card.screenshot({ animations: "disabled", path: testInfo.outputPath(`live-card-${variant.width}-${variant.scheme}.png`) });
         if (process.env.REPLY_STAGE_QA) { mkdirSync(process.env.REPLY_STAGE_QA, { recursive: true }); await card.screenshot({ animations: "disabled", path: `${process.env.REPLY_STAGE_QA}/live-card-${variant.width}-${variant.scheme}.png` }); }
+      });
+      await journey.stage("The page keeps running while the thread and the shell around it change", async () => {
+        const inside = codeFrame(page, "Latency explorer").locator("iframe").contentFrame().locator("html");
+        await inside.evaluate(() => { (window as unknown as { kept: boolean }).kept = true; });
+        const kept = () => inside.evaluate(() => (window as unknown as { kept?: boolean }).kept === true);
+        const header = page.locator(".conversation-heading");
+        await header.evaluate(node => { node.setAttribute("data-before", ""); });
+        await readingThread(page).hover();
+        await page.mouse.wheel(0, -2000);
+        const jump = page.getByRole("button", { name: "Jump to latest", exact: true });
+        await jump.focus();
+        machine.sessions.push({ ...machine.sessions[0]!, name: "calm-peer-7", supervisor: "calm-peer-7", project_dir: "/projects/peer" });
+        await hub.emitMachineEvent("atlas", "session_added", "calm-peer-7");
+        await expect(page.locator(".conversation-heading[data-before]")).toHaveCount(0);
+        await expect(header).toHaveCount(1);
+        await expect(jump).toBeFocused();
+        expect(await kept()).toBe(true);
+        await page.keyboard.press("Enter");
+        for (let turn = 1; turn <= 3; turn++) hub.supervisorSays(PELICAN, `Update ${turn}.`);
+        await expect(log.getByText("Update 3.")).toBeVisible();
+        expect(await kept()).toBe(true);
       });
       await journey.stage("Read its source, then open it in the Stage", async () => {
         const card = codeFrame(page, "Latency explorer");
@@ -1257,7 +1218,6 @@ for (const variant of variants) {
         await expect(tiles).toHaveText(["DIAGRAM", "CHART", "DIFF"]);
         await expect(page.getByRole("dialog", { name: "merge-flow", exact: true })).toBeVisible();
         await expect(stage.getByRole("figure", { name: "Zoomable diagram" }).getByRole("img", { name: "Mermaid diagram" })).toBeVisible();
-        // The diagram fills the well it is given.
         const well = (await stage.locator(".stage-well").boundingBox())!, drawing = (await stage.getByRole("img", { name: "Mermaid diagram" }).boundingBox())!;
         expect(drawing.height).toBeGreaterThan(well.height * 0.5);
         await expect(stage.getByRole("button", { name: "Open original" })).toBeHidden();

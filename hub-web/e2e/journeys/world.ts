@@ -1,5 +1,3 @@
-// The world every journey starts from: two machines a real operator has,
-// each running one live supervisor.
 import type { Machine } from "./hub-double";
 
 export const ATLAS: Machine = {

@@ -4,10 +4,6 @@ use crate::handle_pre_tool_use;
 use crate::store::{open_agent_store, open_task_store};
 use crate::types::{Agent, AgentRole, Task};
 
-/// cas-beaf incident (cas-06f53): the daemon's bound verifier claimed the
-/// dispatch, then the factory supervisor spawned a second task-verifier.
-/// That spawn is refused while the bound verifier runs, and allowed again
-/// once it has finished.
 #[test]
 fn factory_verifier_spawn_waits_for_the_running_bound_verifier_cas_beaf() {
     let _env = crate::test_fixtures::app::home_env();

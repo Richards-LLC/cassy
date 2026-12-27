@@ -4,7 +4,6 @@ import { lookOf } from "./firework-paint";
 import { PRESETS, durationOf } from "./firework-pattern";
 import { FireworkShows, type Host } from "./firework-show";
 
-/** A page that draws on the test's schedule: `run` delivers animation frames `step` milliseconds apart. */
 function page(options: { reduced?: boolean; hidden?: boolean } = {}) {
   const queue: ((now: number) => void)[] = [];
   const state = { reduced: options.reduced ?? false, hidden: options.hidden ?? false, mounted: 0, removed: 0, painted: 0 };
@@ -15,7 +14,6 @@ function page(options: { reduced?: boolean; hidden?: boolean } = {}) {
     mount() {
       state.mounted++;
       const { ctx, calls } = recordingCanvas();
-      // One clearRect opens each painted frame.
       return { ctx, width: 1280, height: 800, scale: 1, remove: () => { state.painted += calls.filter(call => call.startsWith("clearRect")).length; state.removed++; } };
     },
     requestFrame: callback => queue.push(callback),

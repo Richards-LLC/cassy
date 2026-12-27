@@ -10,7 +10,6 @@ describe("sending a pairing code to whoever runs the machine (cas-a56c)", () => 
     expect(writeText).not.toHaveBeenCalled();
     expect(await sendPairingCode({ clipboard: { writeText } }, "run cas hub authorize KQ7M-4XTR")).toBe("copied");
     expect(writeText).toHaveBeenCalledWith("run cas hub authorize KQ7M-4XTR");
-    // Dismissing the share sheet is not a failure, and copies nothing behind the person's back.
     const dismissed = vi.fn(async () => { throw new DOMException("Share canceled", "AbortError"); });
     expect(await sendPairingCode({ share: dismissed, clipboard: { writeText } }, "x")).toBe("cancelled");
     expect(await sendPairingCode({ clipboard: { writeText: async () => { throw new Error("denied"); } } }, "x")).toBe("failed");

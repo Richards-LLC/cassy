@@ -1,12 +1,3 @@
-// Journey fixture: one test per catalog journey (docs/qa/journeys.md), one
-// stage per test.step, and a receipt directory per journey:
-//   <receipts>/<ID>/receipt.webm      screencast, one chapter per stage
-//   <receipts>/<ID>/J01.png, J02.png  the screen at the end of each stage
-//   <receipts>/<ID>/final.aria.yml    aria snapshot of the goal state (+ .json)
-//   <receipts>/<ID>/result.json       id, title, status, per-stage timings
-// scripts/journey-eval.sh keeps one passing trace per bundle for qa_evidence,
-// keeps failed or incomplete diagnostics, and writes bundle.json (producer
-// "journey"). Redundant passing traces are discarded.
 import { test as base, errors, expect, type Page, type Response } from "@playwright/test";
 import { writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
@@ -25,16 +16,6 @@ export { expect };
 // journey-eval.sh passes its own fresh JOURNEY_RECEIPTS directory.
 export const RECEIPTS = resolve(process.env.JOURNEY_RECEIPTS ?? join(process.env.JOURNEY_OUTPUT ?? fileURLToPath(new URL("../.results", import.meta.url)), "journeys"));
 
-/**
- * Whether this run records the visual receipt: the screencast with its chapter
- * and action overlays, and a screenshot per stage (cas-c4b2). journey-eval.sh
- * (worker and QA evidence) always asks for receipts with JOURNEY_RECEIPTS, and
- * a local run records by default. A CI run that asks for none, the merge
- * queue, skips them: nothing reads them there, and on a 4-vCPU hosted runner
- * the encoder and each overlay's fixed pause (a second per chapter) pushed
- * multi-stage journeys past the test timeout. JOURNEY_RECORD=1|0 overrides.
- * The assertions, result.json, aria snapshots and frame checks always run.
- */
 export const RECORD = process.env.JOURNEY_RECORD !== undefined
   ? process.env.JOURNEY_RECORD === "1"
   : process.env.JOURNEY_RECEIPTS !== undefined || !process.env.CI;
@@ -54,18 +35,11 @@ type Stage = { title: string; slug: string; ms: number; screenshot?: string; cap
 
 export type Journey = {
   id: string;
-  /** Run one user-visible stage: a test.step, a screencast chapter, a timing and a screenshot. */
   stage(title: string, body: () => Promise<void>): Promise<void>;
-  /** Install the hub double; seeds paired machines when `paired` is set. */
   hub(options: DoubleOptions): Promise<HubDouble>;
-  /** Open Cassy Commander the way a user does: its /commander/ URL. */
   open(): Promise<void>;
 };
 
-/**
- * Marks a test as one part of a catalog journey that runs as several tests
- * (cas-1f7e): `test("HUB-J12 …", JOURNEY_PART, async ({ page, journey }) => …)`.
- */
 export const JOURNEY_PART = { type: "journey-part", description: "one part of a catalog journey run as several tests" } as const;
 export const journeyPart = { annotation: JOURNEY_PART };
 
@@ -73,17 +47,6 @@ function slug(text: string): string {
   return text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 48);
 }
 
-/**
- * The keyboard platform a journey's browser declares (cas-2a33). Commander
- * names the palette chord from navigator.userAgentData.platform, else
- * navigator.platform (applePlatform): "⌘K" on Apple, "Ctrl K" elsewhere.
- * The Desktop Chrome device only overrides the user agent, so what a run saw
- * depended on the host: a Windows UA beside a real "MacIntel" platform, and
- * on some Chromium builds no userAgentData at all, so a macOS host read ⌘K
- * where a Linux CI host read Ctrl K. Every journey now declares one platform,
- * consistently in both properties: Linux by default, and macOS where a test
- * asks for it with test.use({ journeyPlatform: "mac" }).
- */
 export type JourneyPlatform = "linux" | "mac";
 
 const PLATFORM_NAMES: Record<JourneyPlatform, { platform: string; uaPlatform: string }> = {
@@ -111,8 +74,6 @@ export const test = base.extend<{ journey: Journey; journeyPlatform: JourneyPlat
       Object.defineProperty(navigator, "platform", { get: () => platform, configurable: true });
       Object.defineProperty(navigator, "userAgentData", { get: () => data, configurable: true });
     }, PLATFORM_NAMES[journeyPlatform]);
-    // Install before navigation; time flows normally from a known instant.
-    // Freezing Date would stop the app aging receipts and heartbeat deadlines.
     await page.clock.install({ time: startJourneyClock() });
     try {
       await use(page);
@@ -123,18 +84,10 @@ export const test = base.extend<{ journey: Journey; journeyPlatform: JourneyPlat
   journey: async ({ page }, use, testInfo) => {
     const id = /^([A-Z]+-J[0-9]+)\b/.exec(testInfo.title)?.[1];
     if (!id) throw new Error(`journey test titles must start with a catalog id: "${testInfo.title}"`);
-    // cas-1f7e: one catalog journey can run as several tests (HUB-J12's
-    // network switches). Each extra test is marked with JOURNEY_PART and
-    // writes its receipts under <ID>/parts/<slug>-<identity>/, so no test overwrites
-    // another's; journey-bundles.py folds the parts into the <ID> bundle.
     const identity = { project: testInfo.project.name, titlePath: testInfo.titlePath };
     const part = testInfo.annotations.some((annotation) => annotation.type === JOURNEY_PART.type)
       ? receiptPartName(testInfo.title, identity)
       : undefined;
-    // Concurrent repeats must keep their captures instead of clearing another
-    // attempt's files through claimReceiptDirectory's retry cleanup.
-    // CLI --repeat-each does not change project.repeatEach. The first attempt
-    // keeps the ordinary bundle path; every later repeat has its own root.
     const root = testInfo.repeatEachIndex > 0 ? join(RECEIPTS, `repeat-${testInfo.repeatEachIndex + 1}`) : RECEIPTS;
     const dir = part ? join(root, id, "parts", part) : join(root, id);
     claimReceiptDirectory(dir, testInfo.title, identity);
@@ -176,8 +129,6 @@ export const test = base.extend<{ journey: Journey; journeyPlatform: JourneyPlat
           } else {
             await captureStageScreenshot(page, join(dir, screenshot), CAPTURE_MASK, CAPTURE_HTML_BYTES);
           }
-          // Hash the bytes this page actually loaded, including after a reload. The
-          // server headers bind those bytes to journey-eval's verified snapshot.
           const entry = await page.evaluate(() => [...document.querySelectorAll<HTMLScriptElement>('script[type="module"][src]')].map(script => script.src));
           const main = entry.length === 1 ? scripts.get(entry[0]) : undefined;
           let capture: Stage["capture"];
@@ -251,11 +202,6 @@ export const test = base.extend<{ journey: Journey; journeyPlatform: JourneyPlat
   },
 });
 
-/**
- * The focused field draws the standard focus ring whole: its outline (width
- * plus offset) fits inside the nearest clipping ancestor, so no side is cut
- * off into stray bars (cas-b2e4 F03).
- */
 export async function expectWholeFocusRing(field: import("@playwright/test").Locator, options: { vertical?: boolean } = {}): Promise<void> {
   await expect(field).toBeFocused();
   const ring = await field.evaluate((el, vertical) => {
@@ -272,49 +218,29 @@ export async function expectWholeFocusRing(field: import("@playwright/test").Loc
     const top = bounds.top + parseFloat(clipStyle.borderTopWidth);
     const bottom = bounds.bottom - parseFloat(clipStyle.borderBottomWidth);
     const across = box.left - extent >= left - 0.5 && box.right + extent <= right + 0.5;
-    // A control that fills a clipping heading (a clipped title) loses
-    // its ring top and bottom as well (cas-cf10 QA F01).
     const down = !vertical || (box.top - extent >= top - 0.5 && box.bottom + extent <= bottom + 0.5);
     return { outline: style.outlineStyle, fits: across && down };
   }, options.vertical === true);
   expect(ring, "the focused field shows its whole focus ring").toEqual({ outline: "solid", fits: true });
 }
 
-/**
- * Hold the page clock a moment ahead of the page's own now (cas-c4b2). Time
- * then moves only through page.clock.runFor/fastForward, so a step that
- * stands for a measured delay is counted on the page clock alone, never
- * stretched by a loaded host. Resume with page.clock.resume().
- *
- * The page's now is its installed clock's origin plus the ticks run since
- * (journeys never set the system time). It is read just before the hold. The
- * clock keeps running until the hold lands, so a round trip slower than the
- * lead lets it pass the target; the next attempt leads by at least twice that
- * measured round trip instead of repeating a lead the host already outran.
- */
-export async function holdPageClock(page: Page, ahead = 250): Promise<void> {
-  for (let attempt = 1, lead = ahead; ; attempt += 1) {
-    const started = performance.now();
-    const now = await page.evaluate(() => performance.timeOrigin + performance.now());
+export async function holdPageClock(page: Page, leadMs = 250): Promise<void> {
+  for (let attempt = 1; ; attempt += 1) {
+    const attemptStartedAt = performance.now();
+    const pageNow = await page.evaluate(() => performance.timeOrigin + performance.now());
     try {
-      await page.clock.pauseAt(now + lead);
+      await page.clock.pauseAt(pageNow + leadMs);
       return;
     } catch (error) {
       if (attempt === 3 || !String(error).includes("Cannot fast-forward to the past")) throw error;
-      lead = Math.max(lead, 2 * (performance.now() - started));
+      const roundTripMs = performance.now() - attemptStartedAt;
+      leadMs = Math.max(leadMs, 2 * roundTripMs);
     }
   }
 }
 
-/** Two animation frames: let the UI paint before a screenshot. */
 export async function settle(page: Page): Promise<void> {
-  // Playwright polls native browser frames even when ProtocolClock holds the
-  // app's RAF callbacks. The first predicate runs immediately, then two paint
-  // opportunities follow. Keep the old 250ms budget on the native operation:
-  // a host Promise.race did not bound the finish/drain evaluations in finally.
-  // A busy renderer can use that budget without producing another frame.
-  // Capture what is painted then; no cleanup evaluation may wait on it.
-  // Closure/navigation and other errors still fail the journey (cas-fc03).
+  // Playwright polls native browser frames even while the page clock holds the app's animation callbacks.
   const painted = await page.waitForFunction((state) => ++state.frames === 3,
     { frames: 0 }, { polling: "raf", timeout: 250 }).catch((error: unknown) => {
       if (!(error instanceof errors.TimeoutError)) throw error;
@@ -323,24 +249,12 @@ export async function settle(page: Page): Promise<void> {
   await painted.dispose();
 }
 
-/**
- * Every animation frame that can show a change, on every page load: a
- * conversation must never show the terminal canvas (a near-black frame in the
- * light theme) and never sit on a bare panel (cas-04ee, journey evaluation F9/F13). A bare panel is allowed
- * for a moment while one view replaces another, not for 250 ms.
- */
 async function watchConversationFrames(page: Page): Promise<string[]> {
   const defects: string[] = [];
   await page.exposeFunction("__journeyFrameDefect", (defect: string) => { if (!defects.includes(defect)) defects.push(defect); });
   await page.addInitScript(() => {
     const report = (window as unknown as { __journeyFrameDefect: (defect: string) => void }).__journeyFrameDefect;
     let bareSince: number | undefined;
-    // Frames are watched only while something can change what they show: the
-    // DOM, the viewport, a transition or an animation. A quiet page queues no
-    // frame callback. A held page clock (ProtocolClock) fires every queued one,
-    // 125 per 2 s tick, and an always-on loop made the clock-heavy HUB-J12
-    // parts 4x slower and stall under load (cas-1f7e). A bare panel keeps being
-    // timed frame by frame until it fills or goes.
     let changed = true;
     let queued = false;
     const watch = () => {
@@ -374,10 +288,8 @@ async function watchConversationFrames(page: Page): Promise<string[]> {
   return defects;
 }
 
-/** Follow the visible phone overflow route before using a secondary header action. */
 export async function openConversationActions(page: Page): Promise<void> {
   const more = page.locator("#conversation-more");
-  // A compact-layout list click can yield before mounting the header.
   await more.waitFor({ state: "attached" });
   if (await more.isVisible() && !await page.locator("#conversation-more-menu").isVisible()) await more.click();
 }

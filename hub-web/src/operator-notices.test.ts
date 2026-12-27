@@ -4,7 +4,6 @@ import { conversationAttentionBadge } from "./conversation-shell";
 import { NoticePersistence, isOperatorNotice, NOTICE_KIND, noticeFingerprint, noticeTime, planNotice } from "./operator-notices";
 import type { OperatorReply } from "./types";
 
-// cas-e829: the operator's 2026-10-01 Accounting screenshot, row 3196301.
 const watchdog = (notice: OperatorReply["notice"]): OperatorReply => ({
   notification_id: 3196301,
   reply_to: null,
@@ -29,15 +28,12 @@ describe("system notices (cas-e829)", () => {
     if (first.action !== "raise") throw new Error("expected a raise");
     expect(first.content).toMatchObject({ severity: "warning", action: "view_pane" });
     known.add(first.fingerprint);
-    // The same relay again (a reload replays history): nothing new.
     expect(planNotice("atlas", "Accounting-rapid-gazelle-52", { ...watchdog({ source: "relay-watchdog", subject: 3196290 }), notification_id: 3196302 }, (fp) => known.has(fp)).action).toBe("none");
   });
 
   it("retires the item once the relay is resolved", () => {
     expect(planNotice("atlas", "s", watchdog({ source: "relay-watchdog", subject: 7, resolved: true }), () => true)).toEqual({ action: "resolve", fingerprint: "notice:atlas:s:7" });
-    // A resolution announced on its own lands on the same item.
     expect(noticeFingerprint("atlas", "s", 3196301, 7)).toBe("notice:atlas:s:7");
-    // A notice about no particular row is keyed by itself.
     expect(noticeFingerprint("atlas", "s", 3196301)).toBe("notice:atlas:s:3196301");
   });
 
@@ -56,7 +52,6 @@ describe("notice age (cas-5c22)", () => {
     expect(noticeTime("2026-09-30T19:49:00+02:00", now)).toBe("2026-09-30T17:49:00.000Z");
     expect(noticeTime(undefined, now)).toBeUndefined();
     expect(noticeTime("not a time", now)).toBeUndefined();
-    // A machine clock ahead of this browser never dates it in the future.
     expect(noticeTime(new Date(now + 600_000).toISOString(), now)).toBe(new Date(now).toISOString());
   });
   it("shows an earlier day's notice by its date, today's by its age", () => {
@@ -72,7 +67,6 @@ describe("notice age (cas-5c22)", () => {
   });
 });
 
-// cas-7cb3: a watchdog's relative age is a historical diagnostic, not current copy.
 describe("delivery notice copy", () => {
   it("keeps a stale age only in Details, and names the stopped worker plainly", () => {
     const raw = watchdog({ source: "relay-watchdog", subject: 3196290 });
@@ -83,8 +77,6 @@ describe("delivery notice copy", () => {
   });
 });
 
-// Storage completion and the active installation, rather than receipt arrival,
-// authorize a notice ACK. Calls for one session serialize live/history races.
 describe("notice application receipts", () => {
   it("waits for durable storage, repairs a failed replay and fences stale installations", async () => {
     const persistence = new NoticePersistence();
@@ -101,7 +93,6 @@ describe("notice application receipts", () => {
       started();
       await new Promise<void>(resolve => { release = resolve; });
     }, async () => current, ack);
-    // A history repeat cannot bypass the live frame's uncommitted write.
     const repeat = persistence.keep("atlas:s", reply, async () => { writes += 1; }, async () => current, ack);
     await writing;
     expect(writes).toBe(1); expect(acknowledgements).toEqual([]);

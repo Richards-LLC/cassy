@@ -3,21 +3,17 @@ pub use cas_project::ai_enrichment::redact_secrets;
 use crate::handlers::*;
 
 // MessageDisplay Hook Handler
-// ============================================================================
 //
 // CC 2.1.152+ fires MessageDisplay before assistant text reaches the terminal
 // renderer. Cassy uses this to:
 //
-//   1. Detect and defuse React-Ink Box-in-Text crash triggers (nested fenced
-//      code blocks) — see CLAUDE.md "Output hygiene" / cas-97ba.
-//   2. Redact secret-shaped tokens from assistant text (API keys, bearer
-//      tokens, etc.) when the guard is enabled.
-//
+//   1. Detect and defuse React-Ink Box-in-Text crash triggers (nested fenced code blocks) — see
+//   CLAUDE.md "Output hygiene" /. 2. Redact secret-shaped tokens from assistant text (API keys,
+//   bearer tokens, etc.) when the guard is enabled.
 // RISK: this hook rewrites assistant text. Fence/secret transforms are
 // DEFAULT OFF behind `[hooks] message_display_guard = true`.
 //
 // Invariants
-// ----------
 // - Never drops legitimate content: if the transform doesn't recognise a
 //   shape, it leaves the text alone.
 // - Fence/secret transforms modify offending spans.
@@ -37,13 +33,12 @@ pub fn handle_message_display(
 ) -> Result<HookOutput, MemError> {
     // Fast-path: no message text to inspect.
     //
-    // cas-f3e3: this reads `display_text()`, not `input.message` directly.
-    // Claude Code sends the assistant text under the wire key `delta` (now
-    // aliased onto `message`), so the previous direct read was `None` on every
-    // real MessageDisplay event and this handler returned here, unconditionally
-    // — the whole guard below was unreachable in production. `display_text`
-    // also declines non-final chunks, since a fence or a secret split across a
-    // streaming boundary cannot be judged from one chunk.
+    // This reads `display_text`, not `input.message` directly. Claude Code sends the assistant
+    // text under the wire key `delta` (now aliased onto `message`), so the previous direct read
+    // was `None` on every real MessageDisplay event and this handler returned here,
+    // unconditionally — the whole guard below was unreachable in production. `display_text` also
+    // declines non-final chunks, since a fence or a secret split across a streaming boundary
+    // cannot be judged from one chunk.
     let message = match input.display_text() {
         Some(m) => m,
         None => return Ok(HookOutput::empty()),
@@ -69,7 +64,6 @@ pub fn handle_message_display(
         modified = true;
     }
 
-    // 2. Redact secret-shaped tokens.
     if guard_enabled {
         let (redacted, secrets_found) = redact_secrets(text.clone());
         if secrets_found {
@@ -86,9 +80,6 @@ pub fn handle_message_display(
     }
 }
 
-// ============================================================================
-// Nested-fence detection & sanitization
-// ============================================================================
 
 /// Returns true when `text` contains a fenced code block (opened with ```)
 /// that itself contains another labeled fenced block (``` + language tag),
@@ -181,19 +172,12 @@ pub(crate) fn sanitize_nested_fences(text: String) -> String {
     result
 }
 
-// ============================================================================
-// Secret redaction
-// ============================================================================
 
-// ============================================================================
-// Unit tests (internal helpers)
-// ============================================================================
 
 #[cfg(test)]
 mod inner_tests {
     use super::*;
 
-    // --- has_nested_fence ---
 
     #[test]
     fn single_fence_no_nesting() {
@@ -217,17 +201,13 @@ mod inner_tests {
         assert!(!has_nested_fence("Hello world.\n"));
     }
 
-    // --- sanitize_nested_fences ---
 
     #[test]
     fn sanitize_removes_nested_labeled_fence() {
         let text = "```markdown\n# Heading\n```rust\nfn main() {}\n```\nend\n```\n".to_string();
         let out = sanitize_nested_fences(text);
-        // After sanitization no nested fence must remain.
         assert!(!has_nested_fence(&out));
-        // The outer fence markers must be preserved.
         assert!(out.contains("```markdown\n"), "outer opener preserved: {out}");
-        // The inner fence must be converted to tildes.
         assert!(out.contains("~~~rust\n"), "inner fence replaced: {out}");
         assert!(out.contains("~~~\n"), "inner closer replaced: {out}");
     }
@@ -240,7 +220,6 @@ mod inner_tests {
         assert_eq!(out, text);
     }
 
-    // --- redact_secrets ---
 
     #[test]
     fn sk_token_redacted_without_mangling_words_cas_c1ff() {

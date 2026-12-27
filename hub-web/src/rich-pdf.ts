@@ -4,26 +4,21 @@ import "./stage-pdf.css";
 
 GlobalWorkerOptions.workerSrc = workerUrl;
 
-/** CSS pixels per PDF point at 100%. */
 const ACTUAL_SIZE = 96 / 72;
 const MIN_ZOOM = ACTUAL_SIZE / 4;
 const MAX_ZOOM = ACTUAL_SIZE * 5;
-/** A wide window opens at a readable size rather than one page several screens tall. */
 const OPENING_ZOOM = ACTUAL_SIZE * 1.25;
 /** Safari refuses to draw a canvas with more pixels than this. */
 const MAX_CANVAS_PIXELS = 16_777_216;
 const THUMBNAIL_WIDTH = 72;
-/** Narrower than this, thumbnails start closed so the page keeps the screen. */
 const RAIL_MIN_WIDTH = 720;
 
 export interface PdfSource { url: string; name: string }
 export interface PdfViewer {
-  /** Settles once the first page (card) or the page list (stage) is in place; rejects with the HTTP `status` when there is one. */
   ready: Promise<void>;
   unmount(): void;
 }
 
-/** One page, or one thumbnail, that holds pixels only while it is near the reader. */
 interface Frame { number: number; box: HTMLElement; canvas?: HTMLCanvasElement; work?: AbortController }
 interface PageFrame extends Frame { width: number; height: number; unit: number; text?: { root: HTMLElement; layer: TextLayer; marked: Set<number> } }
 interface Match { page: number; start: number; end: number }
@@ -34,13 +29,11 @@ function element<K extends keyof HTMLElementTagNameMap>(document: Document, tag:
   return node;
 }
 
-/** Zeroing the size frees the backing store now instead of at the next collection. */
 function release(canvas?: HTMLCanvasElement): void {
   if (!canvas) return;
   canvas.width = canvas.height = 0; canvas.remove();
 }
 
-/** Render pixels only: no PDF actions, annotations, HTML or scripting layer. */
 async function raster(page: PDFPageProxy, cssWidth: number, document: Document, signal: AbortSignal): Promise<HTMLCanvasElement> {
   const size = page.getViewport({ scale: 1 });
   const cssHeight = cssWidth * size.height / size.width;
@@ -85,7 +78,6 @@ export function mountPdfViewer(viewport: HTMLElement, source: PdfSource, { densi
         if (density === "stage") { mountStage(viewport, source.name, pdf, first, signal); return; }
         await mountCard(viewport, source.name, pdf.numPages, first, signal);
       } catch (error) { destroy(); throw error; }
-      // A card keeps its pixels, not the document behind them.
       signal.removeEventListener("abort", destroy); destroy();
     } catch (error) { if (!signal.aborted) throw error; }
   };
@@ -98,7 +90,6 @@ async function mountCard(viewport: HTMLElement, name: string, total: number, pag
   const width = Math.min(viewport.clientWidth || 640, (viewport.clientHeight || 800) * size.width / size.height);
   const canvas = await raster(page, width, document, signal);
   if (signal.aborted) { release(canvas); return; }
-  // A still image: a conversation full of cards holds no live canvases.
   const image = element(document, "img");
   image.width = canvas.width; image.height = canvas.height; image.src = canvas.toDataURL("image/png"); release(canvas);
   image.alt = `${name} · PDF preview, page 1 of ${total}. Open the file below for a larger view.`;
@@ -123,8 +114,6 @@ function mountStage(viewport: HTMLElement, name: string, pdf: PDFDocumentProxy, 
   const body = element(document, "div", "pdf-body"); body.append(rail, scroll);
   const position = element(document, "span", "pdf-count");
 
-  // Every page starts at page 1's size and takes its own when it is first read,
-  // so opening a long document reads one page, not all of them.
   const opening = first.getViewport({ scale: 1 });
   const pages: PageFrame[] = []; const thumbs: Frame[] = [];
   for (let number = 1; number <= total; number++) {
@@ -166,7 +155,6 @@ function mountStage(viewport: HTMLElement, name: string, pdf: PDFDocumentProxy, 
   };
   const goTo = (number: number) => { scroll.scrollTop = pages[number - 1]!.box.offsetTop - pages[0]!.box.offsetTop; locate(); };
 
-  /** Resize every page, keeping the point under (x, y) where it is. */
   const layout = (x: number, y: number) => {
     const anchor = pages.find(page => page.box.getBoundingClientRect().bottom >= y) ?? pages[total - 1]!;
     const before = anchor.box.getBoundingClientRect();
@@ -178,7 +166,6 @@ function mountStage(viewport: HTMLElement, name: string, pdf: PDFDocumentProxy, 
     fit.setAttribute("aria-pressed", String(zoom === "fit"));
     actual.setAttribute("aria-pressed", String(zoom === ACTUAL_SIZE));
     locate();
-    // The old pixels stretch until the size settles, then the visible pages sharpen.
     clearTimeout(repaint);
     repaint = setTimeout(() => { for (const page of pages) if (page.work) void start(page, paintPage); }, 150);
   };
@@ -220,7 +207,7 @@ function mountStage(viewport: HTMLElement, name: string, pdf: PDFDocumentProxy, 
   };
   const leavePage = (frame: PageFrame) => {
     stop(frame); frame.text?.root.remove(); frame.text = undefined;
-    void pdf.getPage(frame.number).then(page => page.cleanup()).catch(() => { /* The document is already gone. */ });
+    void pdf.getPage(frame.number).then(page => page.cleanup()).catch(() => {  });
   };
   const paintThumb = async (frame: Frame, work: AbortSignal) => {
     const page = await pdf.getPage(frame.number);
@@ -241,7 +228,6 @@ function mountStage(viewport: HTMLElement, name: string, pdf: PDFDocumentProxy, 
     return observer;
   };
 
-  // Search reads page text in order and keeps it, so a second query costs no parsing.
   const texts = new Map<number, Promise<PageText>>();
   let matches: Match[] = []; let active = -1; let scanning = false;
   let search: AbortController | undefined; let typing: ReturnType<typeof setTimeout> | undefined;
@@ -282,7 +268,6 @@ function mountStage(viewport: HTMLElement, name: string, pdf: PDFDocumentProxy, 
     tally.textContent = !field.value.trim() ? "" : matches.length ? `${active + 1} / ${matches.length}${more}` : scanning ? "Searching…" : "No matches";
     previous.disabled = next.disabled = !matches.length;
   };
-  /** Bring the current match into view once its page has drawn its text. */
   const reveal = () => {
     const hit = revealing && matches[active] ? pages[matches[active]!.page - 1]!.box.querySelector<HTMLElement>("mark[data-active]") : null;
     if (!hit) return;
@@ -310,7 +295,7 @@ function mountStage(viewport: HTMLElement, name: string, pdf: PDFDocumentProxy, 
     const from = current;
     for (let number = 1; number <= total; number++) {
       let text = "";
-      try { ({ text } = await textOf(number)); } catch { /* An unreadable page has nothing to find. */ }
+      try { ({ text } = await textOf(number)); } catch {  }
       if (run.aborted || signal.aborted) return;
       const before = matches.length;
       for (const hit of text.matchAll(pattern)) matches.push({ page: number, start: hit.index, end: hit.index + hit[0].length });
@@ -340,7 +325,6 @@ function mountStage(viewport: HTMLElement, name: string, pdf: PDFDocumentProxy, 
   field.oninput = () => { clearTimeout(typing); typing = setTimeout(() => void find(), 200); };
   field.onkeydown = event => {
     if (event.key === "Enter" && matches.length) { event.preventDefault(); choose(active + (event.shiftKey ? -1 : 1)); }
-    // Escape empties a search first; the dialog around the viewer takes the next one.
     if (event.key === "Escape" && field.value) { event.preventDefault(); event.stopPropagation(); field.value = ""; void find(); }
   };
   // The browser's own find sees only the pages drawn so far.
@@ -391,7 +375,6 @@ function mountStage(viewport: HTMLElement, name: string, pdf: PDFDocumentProxy, 
   }, { once: true });
 }
 
-/** The reply card's entry; the Stage mounts the whole document itself (stage.ts). */
 export async function pdfPreview(viewport: HTMLElement, url: string, name: string): Promise<void> {
   await mountPdfViewer(viewport, { url, name }, { density: "card" }).ready;
 }

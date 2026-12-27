@@ -117,8 +117,6 @@ fn a_supervisor_stop_warns_once_for_workers_without_an_event_reminder() {
     let dir = tempfile::tempdir().unwrap();
     let cas_root = crate::store::init_cas_dir(dir.path()).unwrap();
     let stop = || handle_stop(&stop_payload(None), Some(&cas_root)).expect("handler ok");
-    // cas-2961 (gabber, Nov 3): an unrelated reminder hid that the supervisor
-    // had just messaged a mid-task worker with nothing to wake it but the reply.
     let mut worker = cas_types::Agent::new_with_role(
         "worker-id".into(), "patient-cheetah-32".into(), cas_types::AgentRole::Worker);
     worker.factory_session = Some("gh1302-session".into());

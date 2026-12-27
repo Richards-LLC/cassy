@@ -1499,7 +1499,6 @@ fn repair_and_request_changes_prompts_carry_class_fix_instruction_cas_60ea() {
         assert!(row.prompt.contains("FIX_THE_CLASS:"), "{}", row.prompt);
         assert!(row.prompt.contains("recovery.md"), "{}", row.prompt);
         assert!(row.prompt.contains("queue-time state trusted at delivery; unserialized concurrent write"), "{}", row.prompt);
-        assert!(!row.prompt.contains("FLOW.md"), "{}", row.prompt);
     }
 
     for id in ["ver-same-1", "ver-same-2"] {
@@ -1521,7 +1520,6 @@ fn repair_and_request_changes_prompts_carry_class_fix_instruction_cas_60ea() {
         .unwrap();
     assert_eq!(repeat_rows.len(), 1);
     assert!(repeat_rows[0].prompt.contains("FIX_THE_CLASS:"), "{}", repeat_rows[0].prompt);
-    assert!(repeat_rows[0].prompt.contains("FLOW.md"), "{}", repeat_rows[0].prompt);
 
     // Once a later review approves the repair, its class is no longer the worker's problem.
     let mut approved = Verification::new("ver-approved".into(), task.id.clone());

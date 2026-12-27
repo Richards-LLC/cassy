@@ -85,7 +85,6 @@ it("switches the scheme with colour transitions suspended for the flip (cas-97d5
   expect(root.hasAttribute("data-scheme-switching")).toBe(true);
   frames.shift()!(0);
   expect(root.hasAttribute("data-scheme-switching")).toBe(false);
-  // Choosing the scheme already in effect does not suspend anything.
   setScheme("dark");
   expect(root.hasAttribute("data-scheme-switching")).toBe(false);
 });

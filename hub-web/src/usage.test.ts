@@ -47,7 +47,6 @@ describe("usage counter (cas-0b3d)", () => {
     counter.count("reply.typed");
     counter.count("reply.typed");
     const resolved = { kind: "delivery_stall", acknowledgedAt: undefined as string | undefined };
-    // Self-resolution counts once; its replay and a resolution with no item do not.
     countAttentionDelivery([{ kind: "session_transport" }, resolved], counter);
     resolved.acknowledgedAt = now.toISOString();
     countAttentionDelivery([resolved], counter);

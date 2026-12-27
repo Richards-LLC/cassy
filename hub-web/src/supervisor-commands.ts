@@ -4,7 +4,6 @@ import { bindModal, closeModal, dismissModal, openModal } from "./modal";
 import { HARNESS_NAME, isHarness } from "./provider-mark";
 import type { CommandEntry, ModelPick } from "./supervisor-control-model";
 
-/** Fixed semantic controls; the hub and daemon independently enforce this list. */
 export type SupervisorCommand = "compact" | "clear" | "model" | "usage" | "exit" | "finish" | "standby" | "mcp" | "rewind" | "shell";
 export type CommandKey = "cancel";
 export interface CommandReceipt {
@@ -15,7 +14,6 @@ export interface CommandReceipt {
   output: string;
   interactive: boolean;
 }
-/** Commander's words for each command; which ones exist, and whether the CLI has them, is the daemon's list. */
 const COMMAND_COPY: Readonly<Record<string, { effect: string; confirm?: string }>> = {
   compact: { effect: "Summarize the supervisor's context" },
   usage: { effect: "Read how much is left" },
@@ -28,17 +26,14 @@ const COMMAND_COPY: Readonly<Record<string, { effect: string; confirm?: string }
   exit: { effect: "End the supervisor's harness", confirm: "Exit this supervisor? Its harness will end. Check its handoff before leaving." },
   shell: { effect: "Type ! and a command in the message box" },
 };
-/** Typed names that mean the same semantic command. */
 const COMMAND_ALIASES: Readonly<Record<string, string>> = { "reload-cassy": "mcp" };
 function commandMatches(id: string, query: string): boolean {
   return id.startsWith(query) || Object.entries(COMMAND_ALIASES).some(([alias, target]) => target === id && query.length > 0 && alias.startsWith(query));
 }
 
-/** Codex has no MCP reconnect, so its Reload Cassy restarts the supervisor (cas-8c4f). */
 export const CODEX_RELOAD_CONFIRM = "Reload Cassy? Codex reloads by restarting its supervisor on the installed build, with a fresh context. Workers keep running.";
 const CODEX_CLEAR_CONFIRM = `${COMMAND_COPY.clear!.confirm} Codex also returns to its default model.`;
 
-/** What running this entry asks the operator first, in the running harness's terms. */
 export function confirmText(entry: CommandEntry, harness: string | undefined): string | undefined {
   if (!entry.destructive) return undefined;
   if (entry.confirm) return entry.confirm;
@@ -51,7 +46,6 @@ interface Options {
   unavailable(): string | undefined;
   label(): string;
   session: SupervisorCommandSession;
-  /** Model and Usage open their own panel under the header control instead of typing a command. */
   openControl(view: "model" | "usage"): void;
 }
 
@@ -62,15 +56,12 @@ interface CommandIntent {
   command: SupervisorCommand;
   phase: "confirming" | "sending" | "failed";
   draft?: string;
-  /** The text after `!`: the one line a command carries. Never stored on a receipt. */
   input?: string;
-  /** The model, effort or speed a Model command asks for. */
   pick?: ModelPick;
   focus?: "cancel" | "confirm";
   message?: string;
 }
 
-/** Owns only the mounted composer's local menu, never session or lease state. */
 export class SlashCommands {
   private readonly panel: HTMLElement;
   private readonly items: HTMLElement;
@@ -155,7 +146,6 @@ export class SlashCommands {
     this.panel.classList.remove("supervisor-command-dropdown"); this.panel.removeAttribute("style");
     this.input.parentElement!.insertBefore(this.panel, this.input);
   }
-  /** An anchor inside a closed overflow menu stands in for its visible invoker (cas-e1db). */
   private visibleAnchor(anchor = this.anchor): HTMLElement | undefined {
     if (!anchor || anchor.getClientRects().length) return anchor;
     const invoker = anchor.closest("#conversation-more-menu") ? document.getElementById("conversation-more") : null;
@@ -172,7 +162,6 @@ export class SlashCommands {
     this.panel.style.top = `${top}px`;
     this.panel.style.maxHeight = `${Math.max(0, window.innerHeight - top - gap)}px`;
   }
-  /** A shell rebuild replaces the header and its Commands button; the open panel follows the new one. */
   private followAnchor(): void {
     const stale = this.anchor;
     if (!stale || stale.isConnected) return;
@@ -256,11 +245,8 @@ export class SlashCommands {
     }
     this.navigation.refresh();
   }
-  /** Claim only exact supported command tokens; other text uses the normal send. */
   submit(): boolean {
     if (this.input.value.startsWith("!")) return this.submitShell();
-    // The normal composer trims chat text; /mcp must stay semantic even
-    // when pasted with surrounding whitespace, rather than open Claude's menu.
     const trimmed = this.input.value.trim();
     const text = trimmed === "/mcp" || trimmed === "/reload-cassy" ? trimmed : this.input.value;
     const token = text.split(/\s/, 1)[0];
@@ -275,7 +261,6 @@ export class SlashCommands {
     if (text.trimEnd() === token && entry?.available) this.choose(entry);
     return true;
   }
-  /** `! <command>` runs in the harness's own shell mode, as typed at the pane (cas-4039). */
   private submitShell(): boolean {
     const intent = this.options.session.intent;
     if (intent && intent.phase !== "failed") return true;
@@ -319,7 +304,6 @@ export class SlashCommands {
     const draft = typed ? this.input.value : undefined;
     this.options.session.choose(entry.id as SupervisorCommand, !!confirmText(entry, this.options.harness()), this.anchor ? "header" : "composer", { draft });
   }
-  /** Open the confirmation, or update it in place: it never closes and reopens between phases. */
   private showConfirmation(command: CommandEntry, question: string, intent: CommandIntent): void {
     const sending = intent.phase === "sending";
     if (this.confirmation) { for (const button of this.confirmation.buttons) button.disabled = sending; return; }
@@ -328,7 +312,6 @@ export class SlashCommands {
     subject.id = `${this.panel.id}-subject`; dialog.setAttribute("aria-labelledby", subject.id);
     const consequence = document.createElement("p"); consequence.textContent = question;
     consequence.id = `${this.panel.id}-consequence`; dialog.setAttribute("aria-describedby", consequence.id);
-    // cas-c009: content-width actions, Cancel first and the command last.
     const actions = document.createElement("div"); actions.className = "supervisor-command-actions";
     const cancel = document.createElement("button"); cancel.type = "button"; cancel.className = "secondary"; cancel.textContent = "Cancel";
     cancel.onclick = () => { dismissModal(dialog); };
@@ -336,7 +319,6 @@ export class SlashCommands {
     confirm.textContent = command.label; confirm.onclick = () => this.options.session.confirm();
     cancel.disabled = confirm.disabled = sending;
     actions.append(cancel, confirm); dialog.append(subject, consequence, actions);
-    // Escape and Cancel both end the intent; the dialog then closes from reconcile.
     bindModal(dialog, { beforeDismiss: () => { this.dismiss(this.options.session.intent?.origin); return false; } });
     dialog.addEventListener("focusin", event => {
       const live = this.options.session.intent;
@@ -347,7 +329,6 @@ export class SlashCommands {
     openModal(dialog, { opener: this.returnTarget(intent.origin), focus: intent.focus === "confirm" ? confirm : cancel });
     dialog.addEventListener("close", () => dialog.remove());
   }
-  /** `handoff`: the composer is being rebuilt, so close at once and leave focus to the rebuild. */
   private closeConfirmation(handoff = false): void {
     const open = this.confirmation;
     if (!open) return;
@@ -357,9 +338,6 @@ export class SlashCommands {
   }
 }
 
-/** A timed-out Usage may still cover the native prompt. The daemon rechecks
- * the view before sending Escape; recovery never resends the command. */
-/** Reload Cassy's wait (cas-8c4f): three soft dots that breathe in turn; still under reduced motion. */
 export function reloadWaitNode(doc: Document): HTMLElement {
   const wait = doc.createElement("span"); wait.className = "reload-wait"; wait.setAttribute("aria-hidden", "true");
   for (let dot = 0; dot < 3; dot += 1) wait.append(doc.createElement("i"));
@@ -397,7 +375,6 @@ export function commandReceiptNode(receipt: CommandReceipt, step?: (key: Command
   return row;
 }
 
-/** Reconcile by command identity so a poll cannot erase disclosure or focus. */
 export function updateCommandReceipts(parent: HTMLElement, receipts: readonly CommandReceipt[], step: (ref: string, key: CommandKey) => void, dismiss?: (ref: string) => void): void {
   const kept = new Set<HTMLElement>();
   for (const receipt of receipts) {
@@ -428,32 +405,21 @@ interface SessionOptions {
   birth?(): string | undefined;
   clearDraft?(original: string): void;
   completed?(origin: CommandOrigin): void;
-  /** A finished command's one-line outcome, shown once as a self-clearing toast. */
   settled?(receipt: CommandReceipt): void;
-  /** The hub's retained receipt for a command whose daemon is gone (cas-b521);
-   * "retry" while its daemon may still run or the store is busy. */
   readRetained?(ref: string): Promise<CommandReceipt | "retry" | undefined>;
 }
-/** Waits before re-reading a retained receipt the hub could not answer yet. */
 const RETAINED_RETRY_MS = [1_000, 2_000, 4_000];
 const COMMAND_OUTCOME_WINDOW_MS = 95_000;
-// Finish can outlast the short confirmation window. Keep read-only recovery
-// within the daemon's ten-minute receipt retention; never resubmit the command.
 const FINISH_OUTCOME_WINDOW_MS = 10 * 60_000;
-/** Finish and a `!` line can outlast the short window; their daemon still observes them. */
-function outlastsWindow(command: SupervisorCommand): boolean { return command === "finish" || command === "shell"; }
+function outlastsWindow(command: SupervisorCommand): boolean { return command === "finish" || command === "standby" || command === "shell"; }
 function awaitsCommandOutcome(receipt: CommandReceipt): boolean {
   return receipt.phase === "queued" || receipt.phase === "submitted"
     || outlastsWindow(receipt.command) && receipt.phase === "unconfirmed";
 }
-/** The daemon's prefix on an error it answers a supervisor command with (`CommanderControl::error_prefix`). */
 export const COMMAND_ERROR_PREFIX = "supervisor command failed:";
-/** A finished command needs no card: its one-line outcome clears itself (cas-95ea).
- * Usage and a `!` line stay, because their card carries the output the operator asked for. */
 function settlesToToast(receipt: CommandReceipt): boolean {
   return receipt.phase === "observed" && !receipt.interactive && receipt.command !== "usage" && receipt.command !== "shell";
 }
-/** One conversation owns its mutations and polls only for their outcomes. */
 export class SupervisorCommandSession {
   private currentIntent?: CommandIntent;
   get intent(): CommandIntent | undefined {
@@ -501,7 +467,6 @@ export class SupervisorCommandSession {
   private readonly dismissed = new Set<string>();
   private readonly cancelling = new Set<string>();
   get visibleReceipts(): CommandReceipt[] { return [...this.receipts.values()].filter(receipt => !this.dismissed.has(receipt.client_ref)); }
-  /** Release queued work or chooser tracking only after the daemon confirms. */
   async dismiss(ref: string): Promise<void> {
     const receipt = this.receipts.get(ref);
     if (!receipt || this.cancelling.has(ref)) return;
@@ -519,17 +484,13 @@ export class SupervisorCommandSession {
     this.dismissed.add(ref); this.options.changed();
   }
   supported = false;
-  /** The commands this supervisor's CLI takes, from its Welcome frame; empty before one arrives. */
   entries: readonly CommandEntry[] = [];
   private readonly polls = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly endedCommands = new Map<string, string>();
-  /** A queued receipt can predate typing. Retain that uncertainty through
-   * disconnect errors until a newer per-command submission/outcome arrives. */
   private readonly queuedCommands = new Set<string>();
   private readonly exitSentAt = new Map<string, number>();
-  /** Commands the daemon has answered with a receipt, so a later error can't mean "never ran". */
+  private readonly runningAt = new Map<string, number>();
   private readonly acknowledged = new Set<string>();
-  /** How many refused attempts the one visible row for each command stands for. */
   private readonly refusals = new Map<SupervisorCommand, number>();
   private requesting = false;
   constructor(private readonly options: SessionOptions) {}
@@ -538,11 +499,10 @@ export class SupervisorCommandSession {
   }
   private async execute(command: SupervisorCommand, confirmed: boolean, intent?: CommandIntent): Promise<void> {
     const reason = this.options.unavailable(); if (reason) throw new Error(reason);
-    // Exit takes the place of a command the daemon still holds queued (cas-47995); one whose
-    // Dismiss is in flight or failed has an unknown phase and still blocks.
     const replaceable = (receipt: CommandReceipt) => command === "exit" && receipt.phase === "queued" && !receipt.interactive
       && this.queuedCommands.has(receipt.client_ref) && !this.cancelling.has(receipt.client_ref);
-    const blocking = [...this.receipts.values()].find(receipt => (receipt.phase === "queued" || receipt.phase === "submitted" || receipt.interactive) && !replaceable(receipt));
+    const running = (receipt: CommandReceipt) => command === "exit" && receipt.phase === "submitted" && this.runningAt.has(receipt.client_ref);
+    const blocking = [...this.receipts.values()].find(receipt => (receipt.phase === "queued" || receipt.phase === "submitted" || receipt.interactive) && !replaceable(receipt) && !running(receipt));
     if (blocking) throw new Error(blocking.phase === "submitted"
       ? `/${blocking.command} has been submitted. Wait for its outcome; Dismiss cannot cancel a submitted command.`
       : `/${blocking.command} is pending. Use Dismiss command status on its card to cancel it, or Close chooser to close its native view.`);
@@ -574,6 +534,7 @@ export class SupervisorCommandSession {
     else if (receipt.phase === "submitted" || receipt.phase === "observed") this.queuedCommands.delete(receipt.client_ref);
     this.receipts.set(receipt.client_ref, receipt);
     this.acknowledged.add(receipt.client_ref);
+    if (receipt.phase === "submitted" && outlastsWindow(receipt.command)) this.runningAt.set(receipt.client_ref, Date.now());
     if (settlesToToast(receipt) && !this.dismissed.has(receipt.client_ref)) {
       this.dismissed.add(receipt.client_ref); this.options.settled?.(receipt);
     }
@@ -586,11 +547,9 @@ export class SupervisorCommandSession {
     if (!awaitsCommandOutcome(receipt)) this.stopPoll(receipt.client_ref);
     this.options.changed();
   }
-  /** Only the authenticated catalog's ended receipt may settle a vanished pane. */
   ended(reason: string): void {
     for (const receipt of this.receipts.values()) {
       if (!this.canSettleEnded(receipt)) continue;
-      // A later, unrelated end is not evidence that an old Exit executed.
       if (receipt.command === "exit" && receipt.phase !== "queued") {
         const sentAt = this.exitSentAt.get(receipt.client_ref);
         if (sentAt === undefined || Date.now() - sentAt > COMMAND_OUTCOME_WINDOW_MS) continue;
@@ -602,8 +561,6 @@ export class SupervisorCommandSession {
     this.options.changed();
   }
   private readonly retainedReads = new Set<string>();
-  /** The daemon is gone; the receipt it left may still say how the command
-   * ended. This only reads: nothing is ever resent. */
   private readRetained(ref: string, attempt = 0): void {
     const read = this.options.readRetained;
     if (!read || (attempt === 0 && this.retainedReads.has(ref))) return;
@@ -630,15 +587,10 @@ export class SupervisorCommandSession {
   reject(ref: string, detail: string, retryable = false): boolean {
     const receipt = this.receipts.get(ref); if (!receipt) return false;
     if (this.cancelling.delete(ref)) {
-      // A failed Cancel does not settle the command. Keep reading its actual
-      // outcome, including when it advanced before the cancellation arrived.
       this.queuedCommands.delete(ref);
       receipt.detail = detail; this.poll(ref); this.options.changed(); return true;
     }
     if (receipt.phase === "observed" || receipt.phase === "refused" || receipt.phase === "rejected" || receipt.phase === "cancelled") return true;
-    // cas-6b21: a status read that met a reconnecting daemon link says nothing
-    // about a command the daemon already holds (a Codex reload restarts the
-    // supervisor meanwhile). Keep its own status and keep reading.
     if (retryable && this.acknowledged.has(ref) && (receipt.phase === "queued" || receipt.phase === "submitted")) return true;
     if (!this.acknowledged.has(ref) && detail.startsWith(COMMAND_ERROR_PREFIX)) {
       this.refuse(receipt, detail.slice(COMMAND_ERROR_PREFIX.length).trim());
@@ -651,7 +603,6 @@ export class SupervisorCommandSession {
     if (!awaitsCommandOutcome(receipt)) this.stopPoll(ref);
     this.options.changed(); return true;
   }
-  /** The daemon wrote nothing: one row per command stands for every refused attempt. */
   private refuse(receipt: CommandReceipt, reason: string): void {
     const attempts = (this.refusals.get(receipt.command) ?? 0) + 1;
     this.clearRefusals(receipt.command);
@@ -689,7 +640,9 @@ export class SupervisorCommandSession {
       const elapsed = Date.now() - started;
       if ((cancelling || receipt.phase !== "queued") && elapsed > COMMAND_OUTCOME_WINDOW_MS) {
         if (cancelling) { this.reject(ref, "Cancellation was not confirmed; reading the command outcome."); return; }
-        if (receipt.phase !== "unconfirmed") this.reject(ref, "Harness execution was not observed. Check Raw output before running another command.");
+        const heard = this.runningAt.get(ref);
+        const running = heard !== undefined && Date.now() - heard <= COMMAND_OUTCOME_WINDOW_MS && elapsed <= FINISH_OUTCOME_WINDOW_MS;
+        if (receipt.phase !== "unconfirmed" && !running) this.reject(ref, "Harness execution was not observed. Check Raw output before running another command.");
         if (!outlastsWindow(receipt.command) || elapsed > FINISH_OUTCOME_WINDOW_MS) { this.stopPoll(ref); return; }
       }
       this.options.send({ SupervisorCommandStatus: { client_ref: ref } });

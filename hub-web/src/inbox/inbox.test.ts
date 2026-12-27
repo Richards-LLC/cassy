@@ -1,7 +1,3 @@
-// cas-9b7d S1/S3: enrollment, epoch keys and replay against the protocol
-// double of the cloud contract (test/operator-cloud-double.ts). Real
-// IndexedDB is exercised by journeys; these tests use the same store contract
-// in memory.
 
 import { describe, expect, it } from "vitest";
 import { OperatorCloudDouble } from "../../test/operator-cloud-double";
@@ -136,8 +132,6 @@ describe("replay (§8.1–§8.3)", () => {
     expect(phoneEvents.every((event) => event.verification === "verified" && event.acked)).toBe(true);
     expect(cloud.acks.get(phone.identity.deviceId)?.size).toBe(3);
 
-    // A desktop enrolled later (the phone is now offline) gets everything too;
-    // the phone's ACKs and cursor do not suppress its replay.
     const desktop = await enroll(cloud, "desktop");
     await replayRound(desktop.context);
     expect((await desktop.store.events(cloud.accountId, "1")).map((event) => event.eventId)).toEqual(phoneEvents.map((event) => event.eventId));
@@ -209,7 +203,6 @@ describe("replay (§8.1–§8.3)", () => {
     expect(good).toMatchObject({ scope: "machine", verification: "verified", acked: true, projectId: null });
     expect((good.plaintext as { kind: string }).kind).toBe("machine_unobserved");
     expect(bad).toMatchObject({ verification: "unverified", failure: "plaintext_mismatch", acked: false, plaintext: null });
-    // Coverage still moves past the unverified row.
     expect(await device.store.loadCursor(cloud.accountId, "1")).toMatchObject({ cursor: "2" });
     expect(cloud.acks.get(device.identity.deviceId)?.size).toBe(1);
   });

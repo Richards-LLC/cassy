@@ -341,25 +341,13 @@ async fn park_warns_for_missing_proof_without_red_first() {
     let mut env = TestEnvGuard::temp_home();
     for method in [None, Some("test-first")] {
         let f = fixture(&mut env);
-        std::fs::create_dir_all(f.worker_path.join("docs/qa")).unwrap();
-        std::fs::create_dir_all(f.worker_path.join("docs/product-overview.d")).unwrap();
-        std::fs::write(f.worker_path.join("docs/product-overview.d/README.md"), "Fragments\n").unwrap();
-        std::fs::write(f.worker_path.join("docs/qa/journeys.yaml"),
-            "version: 1\njourneys:\n  - id: J-gear\n    name: Gear\n    status: live\n    owners: {frontend: [\"crates/widget/src/**\"]}\n").unwrap();
-        git(&f.worker_path, &["add", "docs"]);
-        git(&f.worker_path, &["commit", "-qm", &format!("fix({ID}): describe journey")]);
-        git(&f.worker_path, &["push", "-q", "origin", LANE]);
         let mut task = f.task();
-        task.task_type = TaskType::Bug;
         task.acceptance_criteria = "Gear turns both ways".into();
         task.execution_note = method.map(str::to_owned);
         open_task_store(&f.cas_dir()).unwrap().update(&task).unwrap();
         let reply = call(&f.worker, serde_json::json!({"action":"close", "id":ID, "reason":"Gear turns"})).await;
         let saved = f.task();
-        let codes = crate::gates::codes_in(&saved.notes);
-        for code in ["G-61", "G-167", "G-168"] {
-            assert!(codes.contains(&code), "{code}: {reply}\n{}", saved.notes);
-        }
+        assert!(crate::gates::codes_in(&saved.notes).contains(&"G-61"), "{reply}\n{}", saved.notes);
         assert_eq!(f.task().status, TaskStatus::AwaitingMerge, "{reply}");
         assert!(f.task().notes.contains("[G-61]"));
     }

@@ -23,7 +23,6 @@ pub fn render_with_focus(
     state: Option<&mut ListState>,
     collapsed_dirs: &HashSet<String>,
 ) -> Vec<TreeItemType> {
-    // If collapsed, just render the header
     if collapsed {
         let total_changes: usize = data.changes.iter().map(|s| s.changes.len()).sum();
         super::panel::render_collapsed_header(

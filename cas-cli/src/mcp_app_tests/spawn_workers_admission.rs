@@ -142,43 +142,6 @@ async fn ct2_p3_spawn_brief_is_stored_on_the_preassigned_task() {
         "{notes}"
     );
 
-    assert!(crate::gates::codes_in(&text).iter().all(|code| !matches!(*code, "N-106" | "N-107")), "{text}");
-    task_store
-        .add(&Task::new("cas-brief2".to_string(), "Fix the other sweep".to_string()))
-        .expect("add second task");
-    let asking: FactoryRequest = serde_json::from_value(serde_json::json!({
-        "action": "spawn_workers",
-        "count": 1,
-        "cli": "claude",
-        "task_id": "cas-brief2",
-        "spawn_brief": "Add a failing-first test per item and assert the PENDING message names the workflow."
-    }))
-    .expect("valid spawn request");
-    let warned = service.factory_spawn_workers(asking).await.expect("a warning never refuses");
-    let warned = warned
-        .content
-        .into_iter()
-        .filter_map(|content| match content {
-            rmcp::model::ContentBlock::Text(text) => Some(text.text),
-            _ => None,
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    let codes = crate::gates::codes_in(&warned);
-    assert!(codes.contains(&"N-106") && codes.contains(&"N-107"), "{warned}");
-    assert!(task_store.get("cas-brief2").expect("task").notes.contains("SPAWN BRIEF"), "the brief is still delivered");
-    // The same detector serves request_changes reasons and acceptance criteria.
-    for (text, expected) in [
-        ("Assert the error message text says the branch is stale.", vec!["N-106"]),
-        ("One test each for the three findings.", vec!["N-107"]),
-        ("The PENDING message must name the workflow.", vec!["N-106"]),
-        ("Add one test per item without changing production code.", vec!["N-107"]),
-        ("Assert the error message contains the workflow name, not just its code.", vec!["N-106"]),
-        ("Don't add a test per item.", vec![]),
-        ("Extend one existing test; assert behaviour, ids or codes; no message/text assertions; failing-first.", vec![]),
-    ] {
-        assert_eq!(crate::task_assignment::test_policy_warnings(text), expected, "{text}");
-    }
 }
 
 #[tokio::test]

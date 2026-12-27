@@ -36,7 +36,6 @@ pub fn render_status_strip(
         focused_epic_id.and_then(|epic_id| data.epic_tasks.iter().find(|e| e.id == epic_id));
 
     if let Some(epic) = active_epic {
-        // Count subtask statuses from live task lists
         let live_tasks: Vec<_> = data
             .in_progress_tasks
             .iter()
@@ -59,7 +58,6 @@ pub fn render_status_strip(
             .count();
         let total = done + live_tasks.len();
 
-        // Epic ID
         left_spans.push(Span::styled(
             format!(" {} ", epic.id),
             styles.text_info.add_modifier(Modifier::BOLD),
@@ -150,7 +148,6 @@ pub fn render_status_strip(
     }
     right_spans.push(Span::raw(" "));
 
-    // Build the line with padding between left and right
     let left_width: usize = left_spans.iter().map(|s| s.width()).sum();
     let right_width: usize = right_spans.iter().map(|s| s.width()).sum();
     let padding = (area.width as usize).saturating_sub(left_width + right_width);

@@ -4,10 +4,9 @@ use std::fs;
 use crate::handlers::session_hygiene::build_session_start_orphan_banner;
 use crate::test_env_guard::TestEnvGuard;
 
-/// cas-b7dd (GH #88): a session starting with a leftover registration from
-/// a dead session must be told, with the port named and an adopt-or-kill
-/// instruction — the alternative is inheriting it silently and meeting it
-/// as EADDRINUSE later.
+/// A session starting with a leftover registration from a dead session must be told, with the port
+/// named and an adopt-or-kill instruction — the alternative is inheriting it silently and meeting
+/// it as EADDRINUSE later.
 #[test]
 fn orphan_banner_names_dead_session_leftovers_and_never_kills() {
     use cas_runtime::process_liveness::pid_alive;

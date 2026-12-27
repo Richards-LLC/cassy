@@ -42,7 +42,6 @@ pub fn find_similar_rule(cas_root: &std::path::Path, content: &str) -> bool {
 
     match search.search_unified(&opts) {
         Ok(results) => {
-            // If any result has a high BM25 score, consider it a duplicate
             // BM25 scores vary but > 5.0 typically indicates strong match
             results.iter().any(|r| r.bm25_score > 5.0)
         }
@@ -115,14 +114,12 @@ pub fn is_architectural_file(path: &str) -> bool {
         "schema.prisma", // Database schema
     ];
 
-    // Check config files
     for pattern in config_patterns.iter() {
         if path.ends_with(pattern) || path.contains(pattern) {
             return true;
         }
     }
 
-    // Check architectural patterns
     for pattern in arch_patterns.iter() {
         if path.contains(pattern) {
             return true;

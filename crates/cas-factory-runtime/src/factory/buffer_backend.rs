@@ -158,31 +158,25 @@ impl Backend for BufferBackend {
         let mut active_link: Option<Arc<str>> = None;
 
         for (x, y, cell) in content {
-            // Move cursor if not contiguous
             if last_pos != Some((x.saturating_sub(1), y)) {
                 self.close_active_link(&mut active_link);
                 self.write_command(MoveTo(x, y))?;
             }
             last_pos = Some((x, y));
 
-            // Update foreground color if changed
             if cell.fg != last_fg {
                 self.write_command(SetForegroundColor(Self::to_crossterm_color(cell.fg)))?;
                 last_fg = cell.fg;
             }
 
-            // Update background color if changed
             if cell.bg != last_bg {
                 self.write_command(SetBackgroundColor(Self::to_crossterm_color(cell.bg)))?;
                 last_bg = cell.bg;
             }
 
-            // Update modifiers if changed
             if cell.modifier != last_modifier {
-                // Reset all attributes first
                 self.write_command(SetAttribute(Attribute::Reset))?;
 
-                // Reapply colors after reset
                 if last_fg != Color::Reset {
                     self.write_command(SetForegroundColor(Self::to_crossterm_color(last_fg)))?;
                 }
@@ -190,7 +184,6 @@ impl Backend for BufferBackend {
                     self.write_command(SetBackgroundColor(Self::to_crossterm_color(last_bg)))?;
                 }
 
-                // Apply new modifiers
                 if cell.modifier.contains(Modifier::BOLD) {
                     self.write_command(SetAttribute(Attribute::Bold))?;
                 }
@@ -221,13 +214,11 @@ impl Backend for BufferBackend {
                 }
             }
 
-            // Write the cell content
             self.write_command(Print(cell.symbol()))?;
         }
 
         self.close_active_link(&mut active_link);
 
-        // Reset attributes at the end
         self.write_command(SetAttribute(Attribute::Reset))?;
 
         Ok(())

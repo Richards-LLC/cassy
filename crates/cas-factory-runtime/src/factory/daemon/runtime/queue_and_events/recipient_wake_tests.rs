@@ -8,7 +8,6 @@ use crate::factory::director::{AgentSummary, DirectorData};
 use cas_types::AgentStatus;
 use std::collections::HashMap;
 
-// cas-893c: idle-nudge eligibility (`FactoryDaemon::worker_looks_idle`).
 
 pub fn agent_summary(
     name: &str,
@@ -881,10 +880,6 @@ pub fn a_worker_mid_turn_or_awaiting_approval_is_never_typed_into() {
     }
 }
 
-// ------------------------------------------------------------------
-// cas-9e81 (GH #177): unreadable transcript evidence must not be a
-// permanent veto.
-//
 // Live specimens: 34 of 35 post-restart rows recorded
 // `nudge_not_attempted` / "idle gate declined the wake for this pass"
 // across five different recipients, and the one wake that fired was a
@@ -892,7 +887,6 @@ pub fn a_worker_mid_turn_or_awaiting_approval_is_never_typed_into() {
 // cause was not any pane signal: `resolve_worker` resolved
 // `transcript_path = None` for every pane on this host, and the daemon
 // folded "no transcript" into "tool call in flight".
-// ------------------------------------------------------------------
 
 /// The fresh-boot-worker shape: spawned with a pre-assigned task, three
 /// messages waiting, no turn ever surfaced. Its transcript is unreadable
@@ -1115,9 +1109,7 @@ pub fn the_taskless_worker_path_keeps_its_original_bar() {
         },
         now,
     ));
-    // ...but an outstanding tool call vetoes even the registry-idle path:
-    // a worker blocked on an approval dialog is silent too, and the submit
-    // CR would answer it (cas-45c4 tightening of cas-893c).
+    // A worker blocked on an approval dialog can be silent. A submit CR would answer that dialog.
     assert!(!FactoryDaemon::delivery_should_nudge_pane(
         &data,
         "swift-fox",

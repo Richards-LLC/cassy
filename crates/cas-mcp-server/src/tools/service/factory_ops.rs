@@ -1325,8 +1325,7 @@ impl CasService {
                 })?;
                 format!(
                     "\nSupervisor brief: stored on {task_id} and quoted in the worker's spawn \
-                     message, so it is read before task start.{}",
-                    crate::task_assignment::test_policy_note(brief),
+                     message, so it is read before task start."
                 )
             }
             _ => "\nSupervisor brief: none supplied or delivered. Pass spawn_brief with task_id \

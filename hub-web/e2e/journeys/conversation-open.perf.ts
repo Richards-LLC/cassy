@@ -1,5 +1,3 @@
-// Opening flows replay captured real Commander rows; scroll reuses the frozen independent-QA fixture.
-// No real credentials; no sends, dismissals, control claims or live service writes.
 import { test, expect, type CDPSession, type Page } from "@playwright/test";
 import { createServer, type Server } from "node:http";
 import { readFile, writeFile, mkdir } from "node:fs/promises";
@@ -37,7 +35,6 @@ test.beforeAll(async () => {
 });
 test.afterAll(async () => { server.closeAllConnections(); await new Promise<void>((ok) => server.close(() => ok())); });
 
-// Browser-side measurements contain sizes/times only, never message bodies.
 function installProbe() {
   if (window !== window.top) return;
   const w = window as typeof window & { perfProbe: any };
@@ -92,7 +89,6 @@ function installProbe() {
       return super.send(data);
     }
   };
-  // The click event is the tap origin, excluding Playwright's actionability wait.
   document.addEventListener("click", (event) => {
     if ((event.target as Element).closest('nav[aria-label="Choose a supervisor"] button')) { probe.t0 = performance.now(); probe.active = true; }
   }, true);
@@ -102,7 +98,6 @@ function installProbe() {
       probe.lastMutation = performance.now();
       if (!probe.paintEnabled || !probe.active || scheduled) return;
       scheduled = true;
-      // Two rAFs: an opportunity for the changed DOM to be presented between them.
       requestAnimationFrame(() => requestAnimationFrame(() => {
         scheduled = false;
         const thread = document.querySelector<HTMLElement>(".conversation-reading.thread");
@@ -151,8 +146,6 @@ async function endProfile(cdp: CDPSession, directory: string, phase: string) {
   return { metrics, sourceSamples };
 }
 
-// Exclusive sampled leaf cost. Parent-inclusive values are separately labelled.
-// Decode the production bundle's source map rather than inventing function timings.
 async function attributeSamples(profile: any) {
   const parents = new Map<number, number>();
   for (const node of profile.nodes) for (const child of node.children ?? []) parents.set(child, node.id);
@@ -224,7 +217,6 @@ for (const profile of profiles) test(`${scrollFlow ? "HUB-J4 " : ""}conversation
   page.on("pageerror", (error) => errors.push(error.message));
   const drainPending = async () => {
     for (let index = 0; index < capture.pending_replies!.length; index += 10) {
-      // Real authenticated persistence ACKs remove pending daemon rows.
       const acked = new Set(hub.persistedReplies.map((reply) => reply.notification_id));
       for (const reply of capture.pending_replies!.slice(index, index + 10)) if (!acked.has(reply.notification_id as number)) hub.send(capture.session, { OperatorReply: reply });
       await page.evaluate(() => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok))));
@@ -254,8 +246,6 @@ for (const profile of profiles) test(`${scrollFlow ? "HUB-J4 " : ""}conversation
         input.value = ""; input.dispatchEvent(new Event("input", { bubbles: true }));
         return result;
       });
-      // First accepted input runs while pending replies are still draining.
-      // Keep the historical end-of-drain metric as a separate measurement.
       const firstInput = await acknowledgeInput();
       expect(firstInput.value_retained).toBe(true);
       await actionComplete;
@@ -320,8 +310,6 @@ for (const profile of profiles) test(`${scrollFlow ? "HUB-J4 " : ""}conversation
     });
     expect(results.initial.history_requests).toBe(1);
     if (scrollFlow) {
-      // Frozen independent-QA probe: unthrottled, wheel(-400), 60ms cadence,
-      // 1280x844 / 390x844, three pages of forty exchanges supplied by capture.
       const thread = page.locator(".conversation-reading.thread");
       const box = (await thread.boundingBox())!;
       await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
@@ -347,7 +335,6 @@ for (const profile of profiles) test(`${scrollFlow ? "HUB-J4 " : ""}conversation
         cpu: costs.sourceSamples, page_errors: errors };
       await writeFile(join(directory, "scroll.json"), JSON.stringify(receipt, null, 2));
       await page.screenshot({ path: join(directory, "paged.png") });
-      // Baselines retain their failing paging/latency evidence for comparison.
       if (process.env.CONVERSATION_PERF_BASELINE !== "1") {
         expect(requested, "scroll reaches the next history page").toBe(true);
         expect(paints.length, "measure the page's actual anchor").toBeGreaterThan(0);
@@ -361,8 +348,6 @@ for (const profile of profiles) test(`${scrollFlow ? "HUB-J4 " : ""}conversation
     if (showWork) {
       await expect(page.locator("#conversation-show-work")).toHaveAttribute("aria-pressed", "true");
       expect(results.initial.work_requests_total).toBeGreaterThan(0);
-      // Real work may precede the latest exchange. Exercise its reading window
-      // without moving captured timestamps or inserting synthetic tail events.
       await measure("work_window", async () => {
         for (let step = 0; step < 12 && await page.locator(".msgs .work-turn").count() === 0; step++) {
           await page.getByRole("button", { name: "Load earlier", exact: true }).click();
@@ -382,7 +367,6 @@ for (const profile of profiles) test(`${scrollFlow ? "HUB-J4 " : ""}conversation
           const first = await firstRow.elementHandle();
           try {
             await loadEarlier.click();
-            // The oldest cached row can be a day heading above the same first turn.
             await expect.poll(async () => hub.historyRequests.length > count ||
               await firstRow.evaluate((row, previous) => row !== previous, first),
             { message: `Show an older cached row or request history page ${index + 1}` }).toBe(true);
@@ -391,7 +375,6 @@ for (const profile of profiles) test(`${scrollFlow ? "HUB-J4 " : ""}conversation
           }
         }
         await expect.poll(() => hub.historyRequests.length).toBe(count + 1);
-        // Only a network page needs a paint barrier before paging again.
         const painted = await page.waitForFunction(olderPages => (window as any).perfProbe.historyPaints
           .filter((paint: { older: boolean }) => paint.older).length >= olderPages, index, { timeout: 5000 });
         await painted.dispose();
@@ -415,8 +398,6 @@ for (const profile of profiles) test(`${scrollFlow ? "HUB-J4 " : ""}conversation
         await expect(page.locator(".msgs .conversation-turn").first()).toBeAttached();
         await drainPending();
       });
-      // Record DOM size without requiring the baseline's bad behavior: the
-      // fix must be able to rerun this exact command with a bounded window.
     }
     expect(errors).toEqual([]);
   } finally {

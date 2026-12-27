@@ -1,6 +1,4 @@
-/* Accounts (DESIGN.md Cards and rows, Pills, Avatars): machine → provider → card. */
 .accounts-sheet { width: min(60rem, calc(100vw - var(--space-6))); max-height: calc(100dvh - var(--space-6)); overflow: auto; background: var(--bg-panel); color: var(--ink); }
-/* Beat the shell dialog[open] overflow rule so every account is reachable. */
 .accounts-sheet[open] { overflow: auto; }
 .accounts-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-4); }
 .accounts-heading h2 { margin: 0; }
@@ -13,9 +11,6 @@
 .accounts-machine { margin: 0; font: var(--weight-semibold) var(--fs-md)/var(--line-ui) var(--font-ui); }
 .accounts-provider-group { margin-top: var(--space-4); }
 .accounts-provider { margin: 0 0 var(--space-2); color: var(--ink-mid); font: var(--weight-semibold) var(--fs-xs)/var(--line-ui) var(--font-ui); letter-spacing: var(--tracking-label); font-variant-caps: all-small-caps; }
-/* Redesign (cas-87e9f238): one ledger grid for every provider and the hub.
-   Identity and actions, then the 5-hour and weekly windows, aligned across
-   rows, providers and the hub ledger; one hairline per row, no nested cards. */
 .accounts-sheet { --accounts-grid: minmax(0, 1.35fr) minmax(0, 1fr) minmax(0, 1fr); }
 .accounts-summary { display: grid; justify-items: start; gap: var(--space-2); margin: var(--space-1) 0 var(--space-3); }
 .accounts-cleanup-banner button { white-space: nowrap; }
@@ -41,8 +36,6 @@
 code.accounts-sub { font-family: var(--font-mono); }
 .accounts-next { padding: 0 var(--space-2); border-radius: var(--radius-tag); background: var(--bg-active); color: var(--color-verdict); font: var(--weight-semibold) var(--fs-xs)/calc(20 * var(--type-unit)) var(--font-ui); white-space: nowrap; }
 .accounts-cell { min-width: 0; }
-/* Desktop names the windows in the column heads; only the phone labels each meter.
-   Without a label column the bar starts flush with its header. */
 .accounts-row .meter-window { display: none; }
 .accounts-row .meter { grid-template-columns: minmax(3rem, 1fr) auto; grid-template-areas: "bar value" "when when"; }
 .accounts-row .accounts-windows .meter-window { display: block; }
@@ -76,7 +69,6 @@ code.accounts-sub { font-family: var(--font-mono); }
 .accounts-menu-popup { position: absolute; inset-inline-end: 0; z-index: 2; width: max-content; max-width: min(16rem, 65vw); padding: var(--space-2); border-radius: var(--radius-control); background: var(--bg-panel); box-shadow: var(--shadow-overlay); }
 .accounts-menu { display: grid; gap: var(--space-1); }
 .accounts-menu button { text-align: start; }
-/* The shared dialog form grid overrides the browser's [hidden] display. */
 .accounts-sheet .accounts-editor[hidden] { display: none; }
 .accounts-field input { width: 100%; box-sizing: border-box; border-radius: var(--radius-tag); }
 .accounts-sheet button:focus-visible, .accounts-field input:focus-visible { outline: var(--focus-ring-width) solid var(--color-focus); outline-offset: 2px; }
@@ -86,11 +78,9 @@ code.accounts-sub { font-family: var(--font-mono); }
   .accounts-cols { display: none; }
   .accounts-row .meter-window { display: block; }
   .accounts-row .meter { grid-template-columns: auto minmax(3rem, 1fr) auto; grid-template-areas: "label bar value" "label when when"; }
-  /* Each meter gets its own full-width line, starting under the name. */
   .accounts-row { grid-template-columns: minmax(0, 1fr); padding: var(--space-3) var(--space-1); }
   .accounts-row > .accounts-cell { padding-inline-start: calc(calc(40 * var(--space-unit)) + var(--space-3)); }
   .accounts-who, .accounts-span { grid-column: 1 / -1; }
-  /* The name keeps the width: ↻ moves into the ⋯ menu. */
   .accounts-actions > .account-usage-check { display: none; }
   .accounts-menu > .account-usage-menu { display: contents; }
   .accounts-cleanup-banner { flex-wrap: nowrap; }
@@ -105,12 +95,9 @@ code.accounts-sub { font-family: var(--font-mono); }
 }
 @media print { .accounts-actions, .accounts-login button, .accounts-editor, [data-accounts-close] { display: none; } }
 .accounts-flag code { font-family: var(--font-mono); font-size: var(--fs-xs); overflow-wrap: anywhere; }
-/* A phone keeps each meter's line to "in 2 h"; the reset instant is in its label. */
 @media (max-width: 600px) { .accounts-row .meter-at { display: none; } }
-/* A check's result lands on the row's meters; only a failure needs words beside ↻. */
 .accounts-actions .account-usage-result:not(.is-error) { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .accounts-tag { color: var(--ink-mid); font: var(--weight-medium) var(--fs-xs)/calc(20 * var(--type-unit)) var(--font-ui); white-space: nowrap; }
-/* Desktop keeps ↻ beside ⋯; the menu's copy of the check is for the phone. */
 @media (min-width: 601px) { .accounts-menu > .account-usage-menu { display: none; } }
 .accounts-duplicate { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); }
 .accounts-duplicate code { font-family: var(--font-mono); font-size: var(--fs-xs); }
@@ -119,5 +106,4 @@ code.accounts-sub { font-family: var(--font-mono); }
 .accounts-row .meter-value--none { color: var(--ink-mid); }
 .accounts-nowrap { white-space: nowrap; }
 .accounts-sub.accounts-why { white-space: normal; overflow: visible; }
-/* The summary hugs its lines; the cleanup confirmation under the banner takes the full width (the dialog form has no intrinsic width). */
 .accounts-summary > .accounts-editor { justify-self: stretch; }

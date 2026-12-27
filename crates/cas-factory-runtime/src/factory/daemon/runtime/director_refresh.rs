@@ -48,10 +48,9 @@ use crate::factory::director::{
     DirectorEvent, DirectorStores, Prompt, WorkerHealthReport, WorkerHealthRequest,
 };
 
-/// How many times a delivery read that came back without fresh data is
-/// retried before its events are delivered as detected (review round 2, M3).
-/// A batch gets one read plus this many retries: four reads in all
-/// (cas-3b16, review round 3, L-c).
+/// How many times a delivery read that came back without fresh data is retried before its events
+/// are delivered as detected (review round 2, M3). A batch gets one read plus this many retries:
+/// four reads in all.
 const MAX_DELIVERY_READ_RETRIES: u32 = 3;
 
 /// A gate a test holds every background read on, so a "slow" read finishes
@@ -201,8 +200,6 @@ impl PendingDeliverability {
     /// Deliver every prompt: the re-check never reported.
     fn uncertain(self) -> DeliverabilityBatch {
         DeliverabilityBatch {
-            // Review M4: never read, so read on the store worker, never
-            // delivered without its stale check.
             assignments: vec![
                 crate::factory::app::AssignmentRead::Unread;
                 self.prompts.len()
@@ -643,7 +640,6 @@ impl DirectorRefresh {
             .filter(|(_, pending)| pending.since.elapsed() >= deliverability_timeout)
             .map(|(generation, _)| *generation)
             .collect();
-        // Oldest first, so prompts keep their order (cas-3b16, L7).
         expired.sort_unstable();
         for generation in expired {
             if let Some(pending) = self.deliverability_pending.remove(&generation) {
@@ -774,8 +770,6 @@ impl DirectorRefresh {
         }
         let mut request: DeliveryRequest = app.delivery_request(&events);
         let external = request.needs_external_lane();
-        // cas-3b16: the liveness scan (agent store, transcripts, `/proc`)
-        // runs beside the read on the blocking lane, not on the read lane.
         let liveness = request.take_idle_liveness();
         let hook = self.hook.clone();
         #[cfg(any(test, feature = "test-support"))]
@@ -945,7 +939,6 @@ impl DirectorRefresh {
             move |stores: Option<&DirectorStores>| {
                 hook.run("prompt re-check");
                 let verdicts = request.read(stores, &mut prompts);
-                // cas-4491f: assignment wakes read their task here too.
                 let assignments = request.read_assignments(stores, &prompts);
                 Box::new(FactoryJobOutput::Deliverability(DeliverabilityBatch {
                     assignments,

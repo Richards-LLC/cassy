@@ -3,7 +3,6 @@ import type { openEmojiPicker } from "./emoji-picker";
 type PickerModule = { openEmojiPicker: typeof openEmojiPicker };
 const bound = new WeakSet<HTMLButtonElement>();
 
-/** Keep the dataset off the initial route; the ordinary input handler owns the draft. */
 export function bindEmojiComposer(field: HTMLTextAreaElement, trigger: HTMLButtonElement, load: () => Promise<PickerModule> = () => import("./emoji-picker")): void {
   if (bound.has(trigger)) return;
   bound.add(trigger);
@@ -24,8 +23,6 @@ export function bindEmojiComposer(field: HTMLTextAreaElement, trigger: HTMLButto
     try {
       const module = await load();
       if (attempt !== generation || !current()) return;
-      // A draft may have changed during the import (typing or dictation). Do not
-      // replace a stale selection in that newer text.
       if (field.value !== original) return;
       const previousError = field.closest(".message")?.querySelector<HTMLElement>("#message-status");
       if (previousError?.textContent === "Couldn't open emoji. Choose Insert emoji to try again.") { previousError.hidden = true; previousError.textContent = ""; }

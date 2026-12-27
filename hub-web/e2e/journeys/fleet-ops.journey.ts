@@ -3,24 +3,16 @@ import type { Locator, Page, Route } from "@playwright/test";
 import { SCOPES, type FleetWorld, type Machine } from "./hub-double";
 import { ATLAS, STUDIO, PELICAN, OTTER } from "./world";
 
-// Located by role, name or test id (cas-9fcc). A list row is named
-// "<project> on <machine>, …"; the fleet rail's rows are articles with test ids.
 const conversationRow = (page: Page, project: string) => page.getByRole("navigation", { name: "Choose a supervisor" }).getByRole("button", { name: new RegExp(`^${project} on `) });
 const statusRail = (page: Page) => page.getByTestId("status-view");
 const agentRow = (page: Page, name: string) => statusRail(page).getByTestId("status-agent").filter({ hasText: name });
 const actionSheet = (page: Page) => page.getByTestId("fleet-action-sheet");
 const taskRow = (page: Page, id: string) => statusRail(page).getByTestId("status-task").filter({ hasText: id });
-/** The one live region every fleet result is spoken in. */
 const fleetResults = (page: Page) => page.getByRole("status", { name: "Fleet results" });
-/** A row's inline Stop confirmation. */
 const stopConfirm = (row: Locator) => row.getByTestId("fleet-ops-confirm");
 const phoneNotice = (page: Page) => page.getByTestId("fleet-phone-undo");
-/** Whose tasks the phone sheet shows; it is the sheet's description. */
 const sheetWhere = (page: Page) => page.getByTestId("context-sheet-where");
 
-// cas-a474 (fleet-operations brief S5): the desktop rail runs the fleet. The
-// hub double serves the brief's operations endpoint (op_id dedupe, 409 stale,
-// FleetChanged), and every result is announced in one live region.
 const fleet = (): FleetWorld => ({
   agents: [
     { name: "swift-lark-3", status: "active", current_task: "cas-1234", generation: 2, latest_activity: { summary: "Writing the docs lane" } },
@@ -38,9 +30,6 @@ const fleet = (): FleetWorld => ({
   spawnNames: ["amber-heron-11", "copper-fox-2"],
 });
 
-// The catalog is the roster; fleet status supplies each worker's details.
-// Clone the shared worlds so later spawn/stop operations can update the roster
-// without leaking one journey's workers into another machine or test.
 const fleetMachine = (machine: Machine): Machine => ({
   ...machine,
   sessions: machine.sessions.map(session => ({
@@ -48,8 +37,6 @@ const fleetMachine = (machine: Machine): Machine => ({
   })),
 });
 
-// cas-d50a2: independent outcomes own fresh worlds and their own existing
-// test budget. Seven recorded stages in one case exhausted it under load.
 async function openFailureFleet(page: Page, journey: Journey, width: number) {
   await journey.hub({ machines: [fleetMachine(ATLAS)], paired: ["atlas"], scopes: { atlas: [...SCOPES, "factory-operate", "factory-manage"] }, fleet: { [PELICAN]: fleet() } });
   const row = agentRow(page, "swift-lark-3");
@@ -87,15 +74,12 @@ for (const width of [390, 1280]) for (const colorScheme of ["light", "dark"] as 
           const range = document.createRange(); range.selectNodeContents(element.querySelector(".fleet-ops-note")!);
           return Array.from(range.getClientRects()).every((rect) => rect.bottom <= trigger.top || rect.top >= trigger.bottom || rect.right <= trigger.left);
         }), "the action button does not cover error text").toBe(true);
-        // cas-d2df: the note's text uses the row's full content width, not a
-        // column narrowed by the trigger's width on every line.
         expect(await row.evaluate((element) => {
           const style = getComputedStyle(element);
           const content = element.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
           const note = element.querySelector<HTMLElement>(".fleet-ops-note")!;
           return Math.round(note.clientWidth - parseFloat(getComputedStyle(note).paddingRight) - content);
         }), "the failure note spans the row").toBe(0);
-        // cas-d2df: the note names its row in the row header's mono face.
         await expect(row.getByTestId("fleet-ops-note").getByText("swift-lark-3", { exact: true })).toHaveText("swift-lark-3");
         expect(await row.evaluate((element) => getComputedStyle(element.querySelector(".fleet-ops-note-subject")!).fontFamily
           === getComputedStyle(element.querySelector(".status-line .status-identifier")!).fontFamily), "same face as the row header").toBe(true);
@@ -145,7 +129,6 @@ for (const colorScheme of ["light", "dark"] as const) {
       const agent = agentRow(page, "swift-lark-3");
       const notice = page.getByTestId("fleet-phone-undo");
       const open = () => clickConversationHeaderAction(page, "#conversation-fleet");
-      /** Both boxes, once laid out: a status refresh redraws the notice, so a one-shot read can see it mid-replacement (cas-9fcc). */
       const boxes = async (...targets: Locator[]) => {
         const all = await Promise.all(targets.map((target) => target.boundingBox()));
         return all.every(Boolean) ? all as NonNullable<(typeof all)[number]>[] : undefined;
@@ -163,7 +146,6 @@ for (const colorScheme of ["light", "dark"] as const) {
           const laid = await boxes(task, notice);
           return laid && laid[0].y + laid[0].height <= laid[1].y;
         }, { message: "feedback reserves space after the last task" }).toBe(true);
-        // A status refresh replaces the row; each poll reads the current one.
         await expect.poll(() => task.evaluate((row) => {
           row.scrollIntoView({ block: "nearest" });
           const r = row.getBoundingClientRect();
@@ -180,7 +162,6 @@ for (const colorScheme of ["light", "dark"] as const) {
         }, { message: "feedback stays above the composer pill" }).toBe(true);
         const dismiss = notice.getByRole("button", { name: "Dismiss fleet notice", exact: true });
         await dismiss.focus(); await expect(dismiss).toBeFocused();
-        // Real status and shell replacements must retain this keyboard stop.
         world.tasks[0]!.title = "Docs lane refreshed";
         await hub.emitMachineEvent("atlas", "fleet_changed", PELICAN);
         await expect(rail.getByTestId("status-task").filter({ hasText: "cas-1234" })).toContainText("Docs lane refreshed");
@@ -210,7 +191,6 @@ for (const colorScheme of ["light", "dark"] as const) {
         const rail = statusRail(page);
         await expect(rail.getByTestId("status-agent")).toHaveCount(world.agents.length);
         for (const agent of world.agents) {
-          // The row header's name: the only element in the row whose whole text is the worker's name.
           await expect(agentRow(page, agent.name).getByText(agent.name, { exact: true })).toBeVisible();
         }
       };
@@ -277,8 +257,6 @@ for (const colorScheme of ["light", "dark"] as const) {
   });
 }
 
-// These desktop goals share an entry, not a whole-test budget. Each gets a
-// fresh fleet; the merge/permission goal keeps its cross-machine request.
 async function openDesktopFleet(page: Page, journey: Journey) {
   const hub = await journey.hub({
     machines: [fleetMachine(ATLAS), fleetMachine(STUDIO)],
@@ -290,7 +268,6 @@ async function openDesktopFleet(page: Page, journey: Journey) {
   const announcer = fleetResults(page);
   const row = (name: string) => agentRow(page, name);
   const task = (id: string) => taskRow(page, id);
-  /** Operations the double received for a session, by kind and status. */
   const sent = (session: string) => hub.operations.filter((call) => call.session === session).map((call) => `${String((call.body.op as Record<string, unknown>).kind)}:${call.status}`);
 
   await journey.stage("Open the conversation; the rail lists the fleet", async () => {
@@ -347,13 +324,11 @@ test("HUB-J17 run the fleet from a conversation", async ({ page, journey }) => {
     await trigger.press("Enter");
     await page.keyboard.press("Enter");
     await expect(announcer).toContainText(new RegExp("(?=[\\s\\S]*cas\\-2001)(?=[\\s\\S]*quiet\\-owl\\-7)"));
-    // cas-943b: the card shows the task title and keeps the id in its title attribute.
     await expect(row("quiet-owl-7").getByTitle("cas-2001", { exact: true })).toBeVisible();
     expect(hub.operations.at(-1)?.body).toMatchObject({ op: { kind: "assign_task", task_id: "cas-2001", assignee: "quiet-owl-7" }, expected: { assignee: null, updated_at: "2026-10-03T11:20:00Z" } });
   });
 
   await journey.stage("Add worker… opens a titled panel whose labelled fields stay inside the rail", async () => {
-    // cas-5d53: the panel reads like Write access: a heading, labels, and nothing past the rail's edge.
     const toggle = rail.getByRole("button", { name: "Add worker…" });
     await toggle.click();
     const panel = rail.getByRole("form", { name: "Add workers" });
@@ -374,7 +349,6 @@ test("HUB-J17 run the fleet from a conversation", async ({ page, journey }) => {
     const question = new RegExp("(?=[\\s\\S]*cas\\-1500)(?=[\\s\\S]*brisk\\-wren\\-9)");
     await expect(confirm.getByText(question)).toContainText(question);
     await expect(confirm.getByRole("button", { name: "Cancel" })).toBeFocused();
-    // Escape closes it, back to the opener; nothing was sent.
     await page.keyboard.press("Escape");
     await expect(confirm).toHaveCount(0);
     await expect(row("brisk-wren-9").getByRole("button", { name: "Actions for brisk-wren-9" })).toBeFocused();
@@ -384,17 +358,13 @@ test("HUB-J17 run the fleet from a conversation", async ({ page, journey }) => {
     await stopConfirm(row("brisk-wren-9")).getByRole("button", { name: "Stop", exact: true }).click();
     await expect(announcer).toContainText("brisk-wren-9");
     await expect(row("brisk-wren-9")).toHaveCount(0);
-    // cas-97d58 F12: the row is gone, so its result shows where an Undo would,
-    // in view and focused (never <body>, QA N1), and without an Undo.
     const result = rail.getByTestId("fleet-ops-result");
     await expect(result).toContainText("brisk-wren-9");
     await expect(result).toBeFocused();
     await expect(result).toBeInViewport();
     expect(hub.operations.length).toBe(before + 1);
     expect(hub.operations.at(-1)?.body).toMatchObject({ op: { kind: "shutdown_workers", workers: ["brisk-wren-9"] }, expected: { worker: "brisk-wren-9", generation: 4 } });
-    // No Undo for a destructive action.
     await expect(rail.getByTestId("fleet-ops-undo")).toHaveCount(0);
-    // cas-d043 G15: the task's chip says the word the confirmation promised.
     await expect(task("cas-1500").getByTestId("status-chip")).toBeVisible();
   });
 
@@ -405,7 +375,6 @@ test("HUB-J17 run the fleet from a conversation", async ({ page, journey }) => {
     await expect(announcer).toBeVisible();
     await expect(row("swift-lark-3")).toHaveCount(0);
     await expect(row("quiet-owl-7").getByRole("button", { name: "Actions for quiet-owl-7" })).toBeFocused();
-    // cas-d043 G06: with a row following, the result line is in view as well.
     await expect(page.getByTestId("conversation-context").getByTestId("fleet-ops-result")).toBeVisible();
     await expect(page.getByTestId("conversation-context").getByTestId("fleet-ops-result")).toBeInViewport();
     await expect(row("quiet-owl-7").getByRole("button", { name: "Actions for quiet-owl-7" })).toBeInViewport();
@@ -416,7 +385,6 @@ test("HUB-J17 run the fleet from a conversation", async ({ page, journey }) => {
 test("HUB-J17 a stale worker generation refuses Stop", journeyPart, async ({ page, journey }) => {
   const { hub, announcer, row, sent } = await openDesktopFleet(page, journey);
   await journey.stage("A stale stop says what changed", async () => {
-    // Another device restarted swift-lark-3 since this rail drew it.
     const world = (hub as unknown as { options: { fleet: Record<string, FleetWorld> } }).options.fleet[PELICAN]!;
     world.agents.find((agent) => agent.name === "swift-lark-3")!.generation = 3;
     await row("swift-lark-3").getByRole("button", { name: "Actions for swift-lark-3" }).click();
@@ -446,7 +414,6 @@ test("HUB-J17 a merge request stays on its machine and permissions explain refus
   await journey.stage("A pairing without factory:manage", async () => {
     await conversationRow(page, "gabber-studio").click();
     await expect(row("swift-lark-3")).toBeVisible();
-    // cas-d043 G13: the merge was asked on cas-src; the same task id here is another task.
     await expect(task("cas-1999")).toBeVisible();
     await expect(task("cas-1999").getByTestId("fleet-ops-asked")).toHaveCount(0);
     await row("swift-lark-3").getByRole("button", { name: "Actions for swift-lark-3" }).click();
@@ -454,12 +421,8 @@ test("HUB-J17 a merge request stays on its machine and permissions explain refus
     await expect(stop).toHaveAttribute("aria-disabled", "true");
     const reason = row("swift-lark-3").locator(`#${await stop.getAttribute("aria-describedby")}`);
     await expect(reason).toBeVisible();
-    // cas-97d58 F06: by what it allows, with one remedy; the command and its
-    // scope ids live in Paired machines (with Copy), never in a menu a 720px
-    // viewport cuts off.
     await expect(reason).toBeVisible();
     await expect(reason).not.toContainText(/factory:|--scopes/);
-    // Pause needs factory:operate, which this control pairing may allow itself.
     await expect(row("swift-lark-3").getByRole("menuitem", { name: "Pause" })).toHaveAttribute("aria-disabled", "true");
     await expect(row("swift-lark-3").getByTestId("fleet-ops-reason").first()).toBeVisible();
     const header = statusRail(page).getByTestId("fleet-ops-header");
@@ -472,7 +435,6 @@ test("HUB-J17 a merge request stays on its machine and permissions explain refus
     await permissions.getByTestId("fleet-permissions-summary").click();
     await expect(permissions).toBeVisible();
     await expect(stop).toHaveCount(0);
-    // The footer opener reads "<n> paired machines <state>" with two machines paired.
     await page.getByRole("complementary", { name: "Supervisor conversations" }).getByRole("button", { name: /^2 paired machines\b/ }).click();
     const paired = page.getByRole("dialog", { name: "Paired machines", exact: true });
     await expect(paired).toBeVisible();
@@ -480,7 +442,6 @@ test("HUB-J17 a merge request stays on its machine and permissions explain refus
     await expect(paired).toBeHidden();
   });
 
-  // cas-a103: a conversation opened on a phone draws no footer, so the link cannot lean on its button.
   await journey.stage("On a phone, the permissions link opens Paired machines", async () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.getByRole("button", { name: "Conversations", exact: true }).click();
@@ -498,8 +459,6 @@ test("HUB-J17 a merge request stays on its machine and permissions explain refus
   });
 });
 
-// Keep machine-switch routing together; Undo and picker interactions are a
-// separate goal with their own fresh fleet and entry through the first sheet.
 async function openPhoneFleet(page: Page, journey: Journey) {
   const hub = await journey.hub({ machines: [fleetMachine(ATLAS), fleetMachine(STUDIO)], paired: ["atlas", "studio"], scopes: { atlas: [...SCOPES, "factory-operate", "factory-manage"], studio: [...SCOPES, "factory-operate", "factory-manage"] }, fleet: { [PELICAN]: fleet(), [OTTER]: fleet() } });
   const rail = statusRail(page);
@@ -517,7 +476,6 @@ async function openPhoneFleet(page: Page, journey: Journey) {
     await conversationRow(page, "cas-src").click();
     await openConversationActions(page); await target(page.getByRole("menuitem", { name: "Tasks & progress", exact: true })); await openFleet();
     await expect(page.getByRole("dialog", { name: "Tasks & progress", exact: true })).toBeVisible();
-    // cas-d043 G01: the sheet covers the header, so it names whose tasks these are.
     await expect(sheetWhere(page)).toBeVisible();
     await expect(sheetWhere(page)).toBeVisible();
     await expect(page.getByRole("dialog", { name: "Tasks & progress", exact: true })).toHaveAccessibleDescription(/\S/);
@@ -557,7 +515,6 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 844, height: 390 }
         await page.keyboard.press("Escape");
         await expect(trigger).toBeFocused();
         await trigger.press("Enter");
-        // cas-5d53: the phone sheet names the worker it acts on.
         await expect(actions().getByRole("heading", { name: "Actions for brisk-wren-9" })).toBeVisible();
         await actions().getByRole("menuitem", { name: "Stop…" }).click();
         await expect(actions().getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
@@ -575,12 +532,10 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 844, height: 390 }
       await journey.stage("A stale Stop explains the second machine's changed generation", async () => {
         await agent("swift-lark-3").getByRole("button", { name: "Actions for swift-lark-3" }).click();
         await actions().getByRole("menuitem", { name: "Stop…" }).click();
-        // Double-only: change backend generation AFTER the operator read this row.
         (hub as any).options.fleet[OTTER].agents.find((worker: any) => worker.name === "swift-lark-3").generation = 3;
         await actions().getByRole("button", { name: "Stop", exact: true }).click();
         await expect(result).toContainText("swift-lark-3"); await expect(agent("swift-lark-3")).toBeVisible();
         expect(hub.operations.at(-1)).toMatchObject({ machine: "studio", session: OTTER, status: 409 });
-        // cas-2796a F02: the refusal is in view in the open sheet, landscape included.
         await expect(phoneNotice(page)).toBeVisible();
         await expect(phoneNotice(page)).toBeInViewport();
         await page.keyboard.press("Escape"); await expect(page.getByRole("button", { name: "More conversation actions", exact: true })).toBeFocused();
@@ -594,7 +549,6 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 844, height: 390 }
         await actions().getByRole("menuitem", { name: "Pause" }).click(); await expect(result).toContainText("swift-lark-3");
         await page.getByRole("button", { name: "Close tasks & progress" }).click();
         const undo = page.getByRole("button", { name: "Undo", exact: true }); await target(undo);
-        // cas-2796a F03: the × says what dismissing does to Undo.
         await expect(phoneNotice(page).getByRole("button", { name: "Dismiss; Undo stays in Tasks & progress", exact: true })).toBeVisible();
         await undo.focus(); await page.keyboard.press("Enter"); await expect(result).toContainText("swift-lark-3");
         await openFleet();
@@ -603,7 +557,6 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 844, height: 390 }
         await task("cas-2001").getByRole("button", { name: "Actions for cas-2001" }).click();
         await actions().getByRole("button", { name: "Assign…" }).click();
         const search = actions().getByRole("searchbox", { name: "Search" });
-        // cas-2796a F01: the picker names the task by its title, not its id alone.
         await expect(actions().getByText("Footer copy", { exact: false })).toBeVisible();
         await expect(search).toBeFocused(); await search.fill("absent"); await expect(actions().getByRole("status")).toBeVisible();
         await search.fill("quiet");
@@ -618,8 +571,6 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 844, height: 390 }
         await page.keyboard.press("Escape"); await expect(rail.getByRole("button", { name: "Focus epic…" })).toBeFocused();
       });
     });
-    // cas-9169: the sheet is one native dialog that outlives the shell. A catalog
-    // change rebuilds the whole shell and its context rail while the sheet is open.
     for (const colorScheme of ["light", "dark"] as const) {
       test(`HUB-J17 phone ${viewport.width}×${viewport.height} ${colorScheme}: the Tasks sheet stays open through a shell redraw`, journeyPart, async ({ page, journey }) => {
         await page.emulateMedia({ colorScheme });
@@ -635,11 +586,11 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 844, height: 390 }
           expect(before, "the sheet is scrolled down to the control").toBeGreaterThan(0);
           await page.evaluate(() => {
             document.querySelector("dialog.context-sheet")!.setAttribute("data-before-redraw", "");
-            document.querySelector(".conversation-shell")!.setAttribute("data-before-redraw", "");
+            document.querySelector(".conversation-heading")!.setAttribute("data-before-redraw", "");
           });
           hub.machine("atlas").sessions.push({ name: "Accounting-calm-wren-4", supervisor: "calm-wren-4", project_dir: "/projects/Payroll", workers: [], liveness: "live" });
           await hub.announceCatalog("atlas");
-          await expect(page.getByTestId("conversation-shell"), "the shell was rebuilt").not.toHaveAttribute("data-before-redraw");
+          await expect(page.locator(".conversation-heading"), "the shell was rebuilt").not.toHaveAttribute("data-before-redraw");
           await expect(sheet).toHaveAttribute("data-before-redraw", "");
           expect(await sheet.evaluate((node) => (node as HTMLDialogElement).open && node.matches(":modal")), "the same node is still a modal dialog").toBe(true);
           await expect(agent("swift-lark-3")).toBeVisible();
@@ -679,11 +630,6 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 844, height: 390 }
   });
 }
 
-// M12: retaining async ownership through a real shell replacement must also
-// retain usable navigation. Every render replaces the shell, and Raw output
-// opens a sheet over the conversation: a pending operation keeps its notice
-// through both, and a completion that lands while Raw output is open keeps its
-// inline Undo or refusal, reachable by keyboard once the sheet closes.
 for (const viewport of [{ width: 390, height: 844 }, { width: 844, height: 390 }]) {
   test.describe(`phone Raw output return ${viewport.width}×${viewport.height}`, () => {
     test.use({ viewport });
@@ -705,7 +651,6 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 844, height: 390 }
           await expect.poll(() => Boolean(request)).toBe(true);
           await page.getByRole("button", { name: "Close tasks & progress" }).click();
           await expect(phoneNotice(page)).toContainText("swift-lark-3");
-          // A catalog change re-renders, which replaces the shell.
           await hub.announceCatalog("atlas");
           await expect(phoneNotice(page)).toContainText("swift-lark-3");
           await expect(agent().getByRole("status", { name: "Fleet progress", exact: true, includeHidden: true })).toContainText("swift-lark-3");
@@ -726,7 +671,6 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 844, height: 390 }
           const text = disposition === "success" ? "swift-lark-3 paused." : "swift-lark-3 already restarted.";
           await expect(fleetResults(page)).toHaveText(text);
           await expect(agent().getByRole("status", { name: "Fleet progress", exact: true, includeHidden: true })).toHaveCount(0);
-          // On a phone the Undo sits above the composer, not in the sheet.
           if (disposition === "stale") await expect(agent().getByTestId("fleet-ops-note")).toHaveText(text);
           await page.keyboard.press("Escape");
           await expect(drawer()).toBeHidden();
@@ -735,18 +679,14 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 844, height: 390 }
           if (disposition === "success") {
             const undo = phoneNotice(page).getByRole("button", { name: "Undo", exact: true });
             await expect(undo).toBeVisible();
-            // The real hit target, not force-clicking through a fixed overlay.
             expect(await undo.evaluate((button) => {
               const box = button.getBoundingClientRect();
               return button.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
             })).toBe(true);
             await undo.focus();
             await expect(undo).toBeFocused();
-            // A new session changes the shell while Undo is the keyboard's
-            // next action. Wait for the catalog read-back, then check focus.
             machine.sessions.push({ ...machine.sessions[0]!, name: "calm-wren-2", supervisor: "calm-wren-2", project_dir: "/projects/new-project", workers: [] });
             await hub.announceCatalog("atlas", { added: ["calm-wren-2"] });
-            // Only a conversation row's name starts "<project> on <machine>, ".
             await expect(page.getByRole("navigation", { name: "Choose a supervisor", includeHidden: true }).getByRole("button", { name: /^\S+ on Atlas, /, includeHidden: true })).toHaveCount(2);
             await expect(undo).toBeFocused();
           }

@@ -130,8 +130,6 @@ pub async fn reexec_names_timed_out_cleanup_without_releasing_name_cas_624d2() {
     for identity in ["booting-worker", "4242", "held-worker", occurrence.as_str(), "queued-worker", "4343"] {
         assert!(error.contains(identity), "missing blocker {identity}: {error}");
     }
-    // GH #2356: a reservation no job carries cannot finish, so it neither
-    // blocks nor stays held.
     assert!(!error.contains("crashed-worker"), "{error}");
     assert!(!daemon.app.crash_cleanup_pending("crashed-worker"));
     assert!(!daemon.spawn_task.as_ref().unwrap().4.is_finished());
@@ -195,10 +193,6 @@ pub async fn reexec_names_timed_out_cleanup_without_releasing_name_cas_624d2() {
     daemon.app.prepare_handoff().await.unwrap();
     assert!(!daemon.app.crash_cleanup_pending("leaked-worker"));
 
-    // cas-c7bf: four cleanups wedged for 13 h refused every reexec. Past its
-    // deadline a job is marked failed, releases its name and is reported, not
-    // listed as a blocker. While its thread still runs, a recycle of that name
-    // fails at once instead of queueing behind it forever.
     let (_release_wedged, wedged) = std::sync::mpsc::channel::<()>();
     let job = WorkerCleanupJob::new("wedged-worker".into(), std::thread::spawn(move || {
         let _ = wedged.recv();

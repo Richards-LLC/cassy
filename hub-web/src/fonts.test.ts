@@ -1,8 +1,3 @@
-// cas-4427: Commander ships its own Inter and JetBrains Mono. tokens.css names
-// them first in --font-ui-base and --font-mono-base (the faces a theme's type.ui
-// and type.mono replace); without bundled faces every host
-// rendered its own fallback (DejaVu on hosted CI, Noto Sans on the supervisor
-// host), and journeys failed on font metrics alone.
 import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
@@ -28,7 +23,6 @@ describe("bundled UI and mono fonts", () => {
       const bytes = readFileSync(src(`./fonts/${url}`));
       expect(bytes.subarray(0, 4).toString("latin1"), url).toBe("wOF2");
     }
-    // Nothing but the bundled files: no remote font origin.
     expect(css()).not.toMatch(/https?:/);
   });
 
@@ -38,7 +32,6 @@ describe("bundled UI and mono fonts", () => {
       ["JetBrainsMono-latin-wght.woff2", 40404],
     ] as const;
     for (const [file, size] of pinned) {
-      // pin: the stated bundle-size increase; a font swap must restate it.
       expect(readFileSync(src(`./fonts/${file}`)).byteLength, file).toBe(size);
     }
     for (const license of ["LICENSE.Inter.txt", "LICENSE.JetBrainsMono.txt"]) {

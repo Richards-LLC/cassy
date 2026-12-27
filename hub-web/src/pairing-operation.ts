@@ -4,7 +4,6 @@ export interface PairingOperation {
   readonly controller: AbortController;
 }
 
-/** Owns the cancellation boundary for one logical pairing flow. */
 export class PairingOperationCoordinator {
   private generation = 0;
   private readonly active = new Set<AbortController>();
@@ -37,7 +36,6 @@ export class PairingOperationCoordinator {
   }
 }
 
-/** Await a result and commit it only while its pairing generation is current. */
 export async function commitPairingResult<T>(
   coordinator: PairingOperationCoordinator,
   operation: PairingOperation,

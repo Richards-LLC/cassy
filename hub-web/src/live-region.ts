@@ -1,10 +1,3 @@
-/**
- * cas-1380: live-region announcements. A region only speaks when its text
- * changes, so an identical result (the same refusal after Review grant
- * again) would be silent. With `repeat`, an unchanged text is cleared now
- * and set again on the next frame, so it is heard once more; a first or
- * changed text is set at once and heard exactly once.
- */
 export interface AnnounceOptions {
   readonly repeat?: boolean;
 }
@@ -21,7 +14,6 @@ export function announceTo(
   }
   if (!options.repeat || !text) return;
   region.textContent = "";
-  // A newer announcement in the meantime wins.
   nextFrame(() => { if (region.textContent === "") region.textContent = text; });
 }
 
@@ -33,7 +25,7 @@ function nextPaint(run: () => void): void {
 /**
  * The modal dialog that makes the rest of the page inert, if one is open. A
  * message written anywhere else is not read while it is, and on a phone the
- * dialog covers it as well (cas-5e11). Every Commander dialog opens with
+ * dialog covers it as well. Every Commander dialog opens with
  * showModal, so an open dialog is a modal one.
  */
 export function openModalDialog(doc: Document = document): HTMLDialogElement | undefined {
@@ -46,20 +38,8 @@ function announcerIn(host: HTMLElement, tone: Tone): HTMLElement | undefined {
   return [...host.children].find((child): child is HTMLElement => (child as HTMLElement).dataset?.announcer === tone);
 }
 
-/** Text waiting for a just-created region to be noticed; the newest call wins. */
 const settling = new WeakMap<HTMLElement, string>();
 
-/**
- * Commander's one announcer (cas-5e11). A polite region and an assertive one
- * persist in the open modal dialog, or in the page when none is open, and the
- * text only ever changes in them: a region is created empty and given its
- * first sentence a frame later, because a status node inserted with its text in
- * place is not reliably spoken. Only one tone holds text at a time, so the
- * same sentence can be heard again in either. An empty text clears.
- *
- * Failures are assertive; everything else is polite. Interstitial text such as
- * "Loading…" is not announced at all.
- */
 export function announce(
   text: string,
   options: AnnounceOptions & { readonly assertive?: boolean } = {},
@@ -78,8 +58,6 @@ export function announce(
   const region = host.ownerDocument.createElement("div");
   region.className = "sr-only";
   region.dataset.announcer = options.assertive ? "assertive" : "polite";
-  // The polite region is a bare aria-live: a role="status" here would also answer
-  // every lookup for the toast it speaks for.
   if (options.assertive) region.setAttribute("role", "alert");
   else { region.setAttribute("aria-live", "polite"); region.setAttribute("aria-atomic", "true"); }
   host.append(region);

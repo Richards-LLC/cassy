@@ -59,7 +59,6 @@ pub(super) fn prune_ready_receipts(cache: &ProbeCache, cas_dir: &Path, now: Date
         *last = Some(now);
     }
     let Ok(tasks) = crate::store::open_task_store_local(cas_dir) else { return; };
-    // cas-d49a: an idle episode retires with its task too.
     for entry in std::fs::read_dir(cas_dir.join("receipts/idle-signal")).into_iter().flatten().flatten() {
         if std::fs::read(entry.path()).ok()
             .and_then(|bytes| serde_json::from_slice::<IdleSignal>(&bytes).ok())
@@ -118,8 +117,6 @@ fn fingerprint(event: &DirectorEvent, data: &DirectorData, repo: &Path) -> Optio
     );
     let lease = data.agents.iter().find(|agent| agent.name == *worker)
         .and_then(|agent| agent.active_lease.as_ref()).map(|lease| lease.task_id.as_str());
-    // cas-43d2: batch staging and a declined tip settle reads without moving
-    // a ref, so they belong to the fingerprint that decides when to re-read.
     let staged = task.deliverables.integration_batch.is_some();
     let declined = tip.as_ref().is_some_and(|tip| task.deliverables.declined_factory_anchors().contains(tip));
     let marked_ready = tip.as_deref().is_some_and(|tip| {
@@ -131,9 +128,8 @@ fn fingerprint(event: &DirectorEvent, data: &DirectorData, repo: &Path) -> Optio
     Some((task.id, tip.unwrap_or_default(), refs, marked_ready, branch))
 }
 
-/// Missing CI is not an actionable merge decision for a no-code or
-/// documentation-only delivery, or for a branch no workflow at its tip runs
-/// on push (cas-0c47, GH #2273): that state can never resolve. Unknown Git
+/// Missing CI is not an actionable merge decision for a no-code or documentation-only delivery, or
+/// for a branch no workflow at its tip runs on push : that state can never resolve. Unknown Git
 /// evidence stays eligible so a failed read cannot silently hide a code delivery.
 fn suppress_unknown_ci(repo: &Path, data: &DirectorData, task_id: &str, branch: &str, tip: &str) -> bool {
     let Some(task) = crate::store::open_task_store_local(&repo.join(".cas"))
@@ -336,8 +332,8 @@ fn idle_signal_path(cas_dir: &Path, worker: &str) -> std::path::PathBuf {
     cas_dir.join("receipts/idle-signal").join(format!("{:x}.json", Sha256::digest(worker.as_bytes())))
 }
 
-/// cas-d49a: the admitted episode outlives a daemon restart. A failed write
-/// keeps the in-memory episode; it never withholds the relay.
+/// The admitted episode outlives a daemon restart. A failed write keeps the in-memory episode; it
+/// never withholds the relay.
 fn save_idle_signal(cas_dir: &Path, worker: &str, signal: &IdleSignal) {
     use std::io::Write;
     let path = idle_signal_path(cas_dir, worker);
@@ -529,8 +525,8 @@ pub(super) struct Ready {
 }
 
 impl Ready {
-    /// cas-33fb: an unread CI answer because GitHub or this machine's backoff
-    /// refused the lookup. That is temporary, unlike a missing workflow.
+    /// An unread CI answer because GitHub or this machine's backoff refused the lookup. That is
+    /// temporary, unlike a missing workflow.
     pub(super) fn lookup_throttled(&self) -> bool {
         self.ci == "unknown" && crate::gh_budget::names_rate_limit(&self.ci_source)
     }
@@ -601,8 +597,6 @@ pub(super) struct WorkerWait {
 fn worker_build_pending(data: &DirectorData, cas_dir: &Path, worker: &str) -> bool {
     use cas_runtime::agent_liveness::{RealProcessTable, find_worker_pid};
     let Some(agent) = data.agents.iter().find(|agent| agent.name == worker) else { return false; };
-    // cas-f767 (GH #2132): a refused capped check records a capacity wait and
-    // its scheduled retry; that exit is a routine wait, not an idle worker.
     if crate::factory_capacity_wait::view(cas_dir, &agent.id, Utc::now()).is_ok_and(|wait| wait.is_some()) {
         return true;
     }
@@ -701,10 +695,6 @@ fn read(event: &DirectorEvent, data: &DirectorData, repo: &Path, known: Option<&
     };
     let tip = evidence.factory_tip.clone();
     let (ci, ci_source) = tip_ci(&tip, repo);
-    // cas-e48d: the target can gain this delivery while GitHub answers the
-    // CI probe. Refresh containment too, so a completed-CI relay cannot quote
-    // the pre-CI target. This remains one bounded exact-target check on the
-    // external lane; an unavailable target defers the demand.
     let evidence = match check_merge_alert_freshness(event, data, repo) {
         MergeAlertFreshness::Fresh(evidence) => evidence,
         MergeAlertFreshness::Stale => { *observed_ci = "merged"; return None; }
@@ -747,8 +737,6 @@ fn read_active(worker: &str, task_id: &str, data: &DirectorData, repo: &Path, kn
         return None;
     }
     let known = known.filter(|known| known.task == task_id && known.tip.as_deref() == Some(&tip));
-    // cas-43d2: a rejected tip stays rejected until the worker commits, which
-    // moves the fingerprint; settle it instead of re-reading every minute.
     if task.deliverables.declined_factory_anchors().contains(&tip) {
         *observed_ci = "declined";
         return None;
@@ -758,9 +746,6 @@ fn read_active(worker: &str, task_id: &str, data: &DirectorData, repo: &Path, kn
         *observed_ci = "unpushed";
         return None;
     }
-    // cas-16e1: a refusal can also rest on state the fingerprint does not
-    // watch (assignee, task type), so "not-ready" settles only for the
-    // ordinary slow-retry interval, like a failed CI read.
     if cas_review_facts::pushed_delivery::pushed_delivery_tip(repo, &task, &branch, &tip).is_err()
         || !cas_landing::commit_identity::delivery_tip_belongs_to_task(repo, &task, &branch, &tip)
     {

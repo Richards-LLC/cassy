@@ -62,10 +62,6 @@ impl Notifier {
                 icon: "dialog-information",
                 urgency: Urgency::Low,
             }),
-            // Only surface a desktop notification once the stall is
-            // escalated to the supervisor — the first-detection auto-nudge
-            // is worker-directed and low-stakes, so it stays out of the
-            // desktop channel to avoid alert fatigue (cas-9829).
             DirectorEvent::WorkerStalled { escalate, .. } if *escalate => Some(NotificationMeta {
                 title: "Worker Stalled",
                 icon: "dialog-warning",
@@ -196,7 +192,6 @@ impl Notifier {
             }
         };
 
-        // If native notification failed, fall back to bell
         if let Err(e) = result {
             tracing::debug!("Native notification failed, falling back to bell: {}", e);
             self.send_bell();

@@ -27,7 +27,6 @@ describe('staffed session catalog', () => {
   it('hides dead, worker-only and unreachable rows; keeps live supervisors, with or without workers (cas-7103, cas-645e)', () => {
     const rows = [{ ...liveSession, name: 'ended', ended: { at: '2026-11-01T00:00:00Z', reason: 'exit', workers_stopped: [], orphans: [] } }, liveSession, { ...liveSession, name: 'dead', dormant: true, liveness: 'stale_metadata' as const }, { ...liveSession, name: 'empty', workers: [] }, { ...liveSession, name: 'worker', supervisor: '' }, { ...liveSession, name: 'missing', liveness: 'missing_endpoint' as const }];
     expect(visibleCatalog(rows).map(row => row.name)).toEqual(['live', 'empty']);
-    // Recovery cannot turn stopped processes into running conversations.
     expect(visibleCatalog(rows, true, true).map(row => row.name)).toEqual(['live', 'empty']);
   });
   it("removes only the worker host, even when a stale supervisor row preceded its ownership metadata", () => {

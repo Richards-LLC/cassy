@@ -86,8 +86,6 @@ impl FactoryDaemon {
     pub(in super::super) fn relay_worker_availability(&mut self) {
         const USAGE_LIMIT_SCAN_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
         use super::super::relay_jobs::{Relay, RelayOutput};
-        // cas-4491f: the agent store and transcript reads run as a
-        // `RelayRead` job; the decision and its dedupe stay here.
         self.drain_relay_jobs();
         let now = std::time::Instant::now();
         if self.relay_jobs.reading(Relay::UsageLimit)
@@ -108,7 +106,6 @@ impl FactoryDaemon {
             }
             Some((name.clone(), pane.harness_session_id()?, pane.process_group_id()?))
         }).collect();
-        // Review L3: a scan the runtime refused is retried on the next pass.
         let submitted = self.relay_jobs.submit_read(&mut self.queue_jobs, Relay::UsageLimit, move || {
             let active = crate::store::open_agent_store(&cas_dir)
                 .and_then(|agents| Ok(agents.list(None)?))
@@ -195,8 +192,6 @@ impl FactoryDaemon {
                     // episode. A failed rollout read must not reset dedupe.
                     self.reported_unavailable_workers.remove(&agent_id);
                 }
-                // Review L2: as before, an unreadable rollout keeps the
-                // episode and repeats its log line; a known episode is silent.
                 UsageLimitEvidence::Unavailable => {
                     if self.reported_unavailable_workers.contains_key(&agent_id) {
                         log_usage_limited_relay(&worker);
@@ -365,8 +360,6 @@ impl FactoryDaemon {
                             .filter(|current| **current == probe) else { continue };
                         match flag {
                             NormalFlag::Retry => current.next_check_at = Some(Instant::now() + NORMAL_DELIVERY_BUSY_RECHECK),
-                            // cas-30db: the restart can defer to a busy pane or a held draft.
-                            // The next check revalidates the row and its turn before asking again.
                             NormalFlag::RestartRequested
                                 if current.nudges + 1 < NORMAL_DELIVERY_MAX_NUDGES + SUPERVISOR_RESTART_REQUESTS =>
                             {
@@ -498,21 +491,17 @@ impl FactoryDaemon {
         }
     }
 
-    /// cas-4143: Claude Code re-checks a PreToolUse `allow` against its own
-    /// safety rules and, for shapes such as a heredoc, parks the call as a
-    /// teammate permission request in `team-lead.json`, a mailbox nobody
-    /// reads. Answer a request CAS already allowed for that exact call with
-    /// the approval the worker is waiting for. Surface anything else still
-    /// pending after [`crate::factory_permission_relay::APPROVAL_WAKE_AFTER_SECS`]
-    /// as one supervisor wake per request. The in-flight tool call that hides
-    /// this wait from the stall detectors does not suppress it here.
+    /// Claude Code re-checks a PreToolUse `allow` against its own safety rules and, for shapes
+    /// such as a heredoc, parks the call as a teammate permission request in `team-lead.json`, a
+    /// mailbox nobody reads. Answer a request CAS already allowed for that exact call with the
+    /// approval the worker is waiting for. Surface anything else still pending after
+    /// [`crate::factory_permission_relay::APPROVAL_WAKE_AFTER_SECS`] as one supervisor wake per
+    /// request. The in-flight tool call that hides this wait from the stall detectors does not
+    /// suppress it here.
     pub(in super::super) fn relay_worker_permission_requests(&mut self) {
         use crate::factory_permission_relay as relay;
         use super::super::relay_jobs::{PermissionCandidate, Relay, RelayOutput};
         const SCAN_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);
-        // cas-4491f: the agent store, Teams mailbox and allow-record reads run
-        // as a `RelayRead` job; answers and relays are written on the store
-        // worker.
         self.drain_relay_jobs();
         let now = std::time::Instant::now();
         if self.relay_jobs.reading(Relay::Permission)
@@ -582,8 +571,6 @@ impl FactoryDaemon {
             }
             RelayOutput::PermissionRead(candidates)
         });
-        // Review L3: a refused scan (and its first-scan prune) is retried on
-        // the next pass.
         if submitted {
             self.last_permission_request_scan = Some(now);
         }
@@ -639,9 +626,8 @@ impl FactoryDaemon {
         }
     }
 
-    /// Report a worker whose harness refused a turn because of its account,
-    /// and give its task back (cas-8a55).
-    ///
+    /// Report a worker whose harness refused a turn because of its account, and give its task
+    /// back.
     /// This failure is worse than a crash because it looks like health: the
     /// harness process stays up and keeps heartbeating, the MCP child stays
     /// registered, and the only evidence is one line in a transcript. In the
@@ -655,9 +641,6 @@ impl FactoryDaemon {
     pub(in super::super) fn relay_auth_failed_workers(&mut self) {
         const AUTH_FAILURE_SCAN_INTERVAL: std::time::Duration = std::time::Duration::from_secs(15);
         use super::super::relay_jobs::{Relay, RelayOutput};
-        // cas-4491f: the agent store and transcript reads run as a
-        // `RelayRead` job; the decision and its dedupe stay here, and the
-        // release, audit and notice are written on the store worker.
         self.drain_relay_jobs();
         let now = std::time::Instant::now();
         if self.relay_jobs.reading(Relay::AuthFailure)
@@ -693,7 +676,6 @@ impl FactoryDaemon {
                     .collect(),
             )
         });
-        // Review L3: a scan the runtime refused is retried on the next pass.
         if submitted {
             self.last_auth_failure_scan = Some(now);
         }

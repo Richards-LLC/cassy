@@ -1,4 +1,3 @@
-/* == cas-9b7d: Operator inbox dialog == */
 #operator-inbox-dialog[open] { width: min(40rem, calc(100vw - var(--space-6))); }
 .operator-inbox-body { display: flex; flex-direction: column; gap: var(--space-3); min-height: 0; overflow: auto; }
 .operator-inbox-heading { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
@@ -7,7 +6,6 @@
 .operator-inbox-warning, .operator-inbox-status { padding: var(--space-2); border-radius: var(--radius-tag); background: var(--bg-raised); color: var(--text-mid); }
 .operator-inbox-signin, .operator-inbox-approval, .operator-inbox-ready, .operator-inbox-thread-view { display: flex; flex-direction: column; gap: var(--space-3); }
 .operator-inbox-code { align-self: flex-start; }
-/* Machine leases and cloud notices stay separate from conversation turns. */
 .machine-presence { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
 .machine-presence h3 { font-size: var(--fs-md); margin: 0; }
 .machine-presence-history { display: flex; flex-direction: column; gap: var(--space-2); margin-block-start: var(--space-2); padding-block-start: var(--space-3); border-block-start: var(--line-width) var(--line-style) var(--line-subtle); }
@@ -27,11 +25,6 @@
 .operator-inbox-thread { width: 100%; display: grid; grid-template-columns: 1fr auto; gap: var(--space-1) var(--space-3); text-align: left; }
 .operator-inbox-thread .operator-inbox-preview { grid-column: 1; color: var(--text-mid); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .operator-inbox-thread time { grid-column: 2; grid-row: 1; color: var(--text-mid); }
-/* QA F01 (round 1): the thread speaks Commander's conversation language.
- * Bodies are bubbles in the thread's own inks (supervisor left on --sup-bg,
- * you right on --you-bubble-bg); author and age stay metadata in --ink-mid;
- * the reply's machine state is a semibold state line with a mark, not a
- * caption. `dialog p` is muted globally, so the bubbles restate their ink. */
 .operator-inbox { color: var(--ink); }
 .operator-inbox-thread strong { color: var(--ink); font-weight: var(--weight-semibold); }
 .operator-inbox-turns { gap: var(--space-4); padding-block: var(--space-2); }
@@ -60,7 +53,6 @@ dialog .operator-inbox-bubble, dialog .operator-inbox-bubble p { color: inherit;
 .operator-inbox-command-state[data-state="cancelled"] { color: var(--ink-mid); font-weight: var(--weight-medium); }
 .operator-inbox-back { align-self: flex-start; min-height: 32px; padding: 0 var(--space-3); border-radius: var(--radius-pill); font: var(--weight-medium) var(--fs-meta)/1.2 var(--font-ui); }
 .operator-inbox-thread-view > h3 { margin: 0; font: var(--weight-semibold) var(--fs-md)/1.25 var(--font-ui); color: var(--ink); }
-/* QA F03: a withheld envelope is named once, quietly, above the list. */
 .operator-inbox-withheld { color: var(--ink-mid); font-size: var(--fs-xs); }
 @media (forced-colors: active) {
   .operator-inbox-bubble { border: var(--line-width) var(--line-style) CanvasText; }

@@ -4,10 +4,6 @@ import { test, expect } from "./journey";
 import { journeyStamp } from "./clock";
 import { SCOPES, type FleetWorld, type Machine } from "./hub-double";
 
-// cas-da09: one project led from two machines. Atlas's supervisor holds the
-// crown; Prowl's two do not. The operator sees who leads, passes the crown to
-// Prowl from the keyboard, and later sees it counting down when Prowl goes
-// silent.
 const FIRST = "agile-hawk-33";
 const NEXT = "calm-otter-4";
 const THIRD = "brisk-lark-5";
@@ -17,7 +13,6 @@ const session = (supervisor: string): Machine["sessions"][number] => ({
   last_activity_at: journeyStamp(-MINUTE), last_activity: "supervisor → worker",
   crown: { holder: FIRST, machine: "Atlas", renewed_at: journeyStamp(-30_000), passes_at: journeyStamp(15 * MINUTE - 30_000), held_by_session: supervisor === FIRST },
 });
-/** A fresh world per run: bestow_crown moves the crown in it. */
 const machines = (): Machine[] => [
   { id: "atlas", label: "Atlas · Linux", sessions: [session(FIRST)] },
   { id: "prowl", label: "Prowl · macOS", sessions: [session(NEXT), session(THIRD)] },
@@ -32,10 +27,8 @@ test("HUB-J28 see who holds the project crown and pass it on", async ({ page, jo
   const row = (supervisor: string) => card.locator(".conversation-row").filter({ hasText: supervisor });
   const crowns = card.getByTestId("project-crown");
   const bestows = card.getByTestId("conversation-bestow");
-  /** The Bestow control that follows this supervisor's row. */
   const bestow = card.locator(`.conversation-row:has-text("${NEXT}") + [data-testid="conversation-bestow"]`);
   const countdown = card.getByTestId("crown-countdown");
-  /** The row's spoken name says what its crown's label says, and only that row's does. */
   const spoken = async (supervisor: string) => (await row(supervisor).getAttribute("aria-label"))!.toLowerCase();
 
   await journey.stage("The holder's row wears the one crown", async () => {
@@ -46,10 +39,8 @@ test("HUB-J28 see who holds the project crown and pass it on", async ({ page, jo
     const label = (await crowns.getAttribute("aria-label"))!.toLowerCase();
     expect(await spoken(FIRST)).toContain(label);
     for (const other of [NEXT, THIRD]) expect(await spoken(other)).not.toContain(label);
-    // A holder that renews has no countdown.
     await expect(countdown).toHaveAttribute("data-crown-state", "quiet");
     await expect(countdown).toBeHidden();
-    // This pairing has no factory:manage: it is never offered the crown to give.
     await expect(bestows).toHaveCount(0);
   });
 
@@ -61,11 +52,7 @@ test("HUB-J28 see who holds the project crown and pass it on", async ({ page, jo
     await expect(crowns).toHaveCount(1);
     await expect(bestows).toHaveCount(2);
     await expect(bestow).toHaveAttribute("data-state", "idle");
-    // Each control is its own target beside its row, at desktop and phone
-    // widths: on top at its centre, clear of the row's time and of End
-    // session, which stays on the row's own line.
     const targets = () => card.evaluate((node) => [...node.querySelectorAll<HTMLElement>(".conversation-bestow")].map((control) => {
-      // The list scrolls under its header (which now always carries the look chip): bring each control on screen before asking what is on top at its centre.
       control.scrollIntoView({ block: "nearest" });
       const target = control.previousElementSibling as HTMLElement;
       const ask = control.querySelector(".conversation-bestow-ask")!.getBoundingClientRect();
@@ -91,7 +78,6 @@ test("HUB-J28 see who holds the project crown and pass it on", async ({ page, jo
     const question = bestow.getByTestId("conversation-bestow-question");
     await expect(question).toContainText(FIRST);
     await expect(question).toContainText(NEXT);
-    // Cancel is first and focused: Enter alone never moves the crown.
     await expect(bestow.locator(".conversation-bestow-cancel")).toBeFocused();
     if (process.env.CROWN_QA) {
       await mkdir(process.env.CROWN_QA, { recursive: true });
@@ -112,11 +98,9 @@ test("HUB-J28 see who holds the project crown and pass it on", async ({ page, jo
     await expect(crowns).toHaveCount(1);
     await expect(row(FIRST).getByTestId("project-crown")).toHaveCount(0);
     expect(hub.operations.map(({ machine, session, body, status }) => ({ machine, session, op: body.op, status }))).toEqual([{ machine: "prowl", session: NEXT, op: { kind: "bestow_crown" }, status: 200 }]);
-    // Focus lands on the new holder; a screen reader is told the crown moved.
     await expect(row(NEXT)).toBeFocused();
     await expect(page.getByTestId("crown-status")).toHaveRole("status");
     await expect(page.getByTestId("crown-status")).toContainText(NEXT);
-    // The crown can now be given to either of the others, never to its holder.
     await expect(bestows).toHaveCount(2);
     await expect(bestow).toHaveCount(0);
   });
@@ -136,7 +120,6 @@ test("HUB-J28 see who holds the project crown and pass it on", async ({ page, jo
       const qa = process.env.CROWN_QA;
       await mkdir(qa, { recursive: true });
       const original = page.viewportSize()!;
-      // The resting list: no focus ring beside the crown.
       await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
       for (const [size, width, height] of [["desktop", 1280, 800], ["phone", 390, 844]] as const) {
         for (const colorScheme of ["light", "dark"] as const) {
@@ -153,14 +136,12 @@ test("HUB-J28 see who holds the project crown and pass it on", async ({ page, jo
   });
 
   await journey.stage("The crown is named where its holder's row is not", async () => {
-    // A search that hides the holder's row leaves the card saying who holds it.
     await page.getByRole("searchbox").fill(FIRST);
     await expect(row(NEXT)).toHaveCount(0);
     await expect(card.getByTestId("project-card-crown")).toContainText(NEXT);
     await expect(crowns).toHaveCount(1);
     await page.getByRole("searchbox").fill("");
     await expect(card.getByTestId("project-card-crown")).toBeHidden();
-    // Team, beside the holder's conversation, names the holder too.
     await row(NEXT).click();
     await page.getByRole("tab", { name: "Team", exact: true }).click();
     const team = page.getByTestId("team-crown");

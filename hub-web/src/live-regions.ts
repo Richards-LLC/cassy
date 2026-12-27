@@ -1,44 +1,22 @@
 import { fitComposerPlaceholder } from "./conversation-shell";
 
-/**
- * Everything a hub heartbeat changes, written into nodes that already exist.
- *
- * These are the values that used to arrive by way of `app.innerHTML`, taking
- * the composer, the dialogs and every focus state with them. Nothing here
- * creates or replaces a node in the shell: a five-second status frame must be
- * unable to close a phone keyboard.
- */
 
 export interface LiveRegionView {
-  /** Full sentence, or undefined when the hub is live. */
   readonly staleNotice?: string;
   readonly sendReason?: string;
-  /**
-   * Why this device can never send here (a read-only pairing, cas-b7c0). The
-   * composer is read-only and the sentence stands under it before anything is
-   * typed, instead of appearing only after a tap on Send.
-   */
   readonly readOnlyReason?: string;
   readonly messageStatus?: { readonly text: string; readonly error: boolean };
   readonly delivery?: string;
-  /**
-   * The pairing dialog's status sentence and busy state, written into the
-   * dialog that is already open. The form's nodes — and the caret in them —
-   * survive an exchange failure, so Pair is usable again the moment the error
-   * lands instead of after the next blur (F1).
-   */
   readonly pairing?: {
     readonly status?: string;
     readonly exchangeInFlight: boolean;
     readonly createInFlight: boolean;
-    /** A Retry cleanup is running; the button waits for it. */
     readonly cleanupRetryInFlight?: boolean;
   };
 }
 
 export const READ_ONLY_PLACEHOLDER = "Read only on this browser";
 
-/** A reason that is absent must clear the attributes, not leave a stale one. */
 function setDisabledReason(element: HTMLElement | null, reason: string | undefined): void {
   if (!element) return;
   if (reason === undefined) {
@@ -66,8 +44,6 @@ export function applyLiveRegions(root: ParentNode, view: LiveRegionView): void {
   const field = root.querySelector<HTMLTextAreaElement>("#message-text");
   if (field) {
     const readOnly = view.readOnlyReason !== undefined;
-    // cas-a56c (QA F01): a read-only field does not invite a message; writable
-    // again, it takes back its fitted wording.
     const wasReadOnly = field.readOnly;
     field.readOnly = readOnly;
     if (readOnly && field.placeholder !== READ_ONLY_PLACEHOLDER) field.placeholder = READ_ONLY_PLACEHOLDER;
@@ -81,8 +57,6 @@ export function applyLiveRegions(root: ParentNode, view: LiveRegionView): void {
 
   const status = root.querySelector<HTMLElement>("#message-status");
   if (status) {
-    // The current refusal must stay visible and describe Send, even when a
-    // previous send left a status. A pairing fact has no error tone.
     const reason = view.sendReason ?? view.readOnlyReason;
     const shown = reason === undefined ? view.messageStatus : { text: reason, error: false };
     status.textContent = shown?.text ?? "";
@@ -95,8 +69,6 @@ export function applyLiveRegions(root: ParentNode, view: LiveRegionView): void {
   const pairing = view.pairing;
   if (pairing) {
     const feedback = root.querySelector<HTMLElement>("#pair-dialog .pair-status");
-    // A failure is assertive; progress on its next attempt is polite. Reset
-    // before changing the text, including updates that retain the same node.
     if (pairing.exchangeInFlight || pairing.createInFlight || pairing.cleanupRetryInFlight || pairing.status === undefined) {
       feedback?.setAttribute("role", "status");
     }
@@ -113,8 +85,6 @@ export function applyLiveRegions(root: ParentNode, view: LiveRegionView): void {
       create.disabled = pairing.createInFlight;
       create.textContent = pairing.createInFlight ? "Creating…" : "Create pairing code";
     }
-    // Close becomes Cancel while a code is being minted: the handler reads the
-    // flag at click time, so only the label has to move.
     const close = root.querySelector<HTMLButtonElement>("#pair-close");
     if (close && close.dataset.role !== "cleanup") close.textContent = pairing.createInFlight ? "Cancel" : "Close";
     const retry = root.querySelector<HTMLButtonElement>("#pair-cleanup-retry");

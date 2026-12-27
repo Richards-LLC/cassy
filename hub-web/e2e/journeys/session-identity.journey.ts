@@ -7,13 +7,11 @@ import type { Page } from "@playwright/test";
 import { HEARTBEAT_INTERVAL_MS } from "../../src/connection-state";
 
 const conversationList = (page: Page) => page.getByRole("navigation", { name: "Choose a supervisor" });
-// A row is named "<project> on <machine>, …"; the row's own controls are not.
 const projectRows = (page: Page, project: string) => conversationList(page).getByRole("button", { name: new RegExp(`^${project} on `) });
 const connection = (page: Page) => page.getByRole("status", { name: "Connection", exact: true, includeHidden: true });
 const composer = (page: Page) => page.getByRole("textbox", { name: "Your message", exact: true });
 const sendButton = (page: Page) => page.getByRole("button", { name: /^Send to the .+ supervisor$/ });
 const turn = (page: Page, text: string) => page.getByRole("log").getByTestId("conversation-turn").filter({ hasText: text });
-// A held send's waiting line, by its test id.
 const heldLine = (page: Page) => page.getByRole("log").getByTestId("conversation-held");
 const backButton = (page: Page) => page.getByRole("button", { name: "Conversations", exact: true });
 const heading = (page: Page) => page.getByTestId("conversation-heading");
@@ -82,7 +80,6 @@ test(`HUB-J14 a ${evidence} catalog ${order === "catalog-first" ? "before" : "af
     machine.sessions[0]!.worker_host = { machine: "boreal", session: "restore-test", name: "supervisor" };
   } else machine.sessions[0]!.liveness = "stale_metadata";
   await page.addInitScript((order) => {
-    // A cold catalog makes the initial empty list observable before the reply.
     if (order === "catalog-first") localStorage.removeItem("cas-commander-conversation:catalog:v1");
     const fetch = window.fetch;
     let releaseCatalog!: () => void;
@@ -111,17 +108,14 @@ test(`HUB-J14 a ${evidence} catalog ${order === "catalog-first" ? "before" : "af
   await hub.up(machine.id); await page.reload();
   if (order === "journal-first") {
     await page.evaluate(() => (window as unknown as { releaseDelivery: () => void }).releaseDelivery());
-    // The cached conversation proves restoration finished before the catalog.
     await expect(heldLine(page)).toHaveCount(1);
     await showConversationList(page);
   }
   const stoppedCatalog = page.waitForResponse(response => response.url() === "https://atlas.test/v1/sessions" && response.ok());
   await page.evaluate(() => (window as unknown as { releaseCatalog: () => void }).releaseCatalog());
   await stoppedCatalog;
-  // Zero rows alone also matches the initial render before a catalog arrives.
   await expect(page.getByTestId("conversation-empty")).toHaveAttribute("data-state", "text");
   await expect(projectRows(page, "cas-src")).toHaveCount(0);
-  // Later polls fail: the first positive stopped response must be enough.
   await page.route("https://atlas.test/v1/sessions", route => route.abort("failed"));
   if (order === "catalog-first") await page.evaluate(() => (window as unknown as { releaseDelivery: () => void }).releaseDelivery());
   await journey.stage("Saved words survive both catalog and journal arrival orders", async () => {
@@ -166,7 +160,6 @@ test("HUB-J14 upgrading a running session preserves a legacy draft", journeyPart
   await journey.stage("Missing birth is unknown, not evidence of a stopped session", async () => {
     await expect(connection(page)).toHaveAttribute("data-phase", "live"); await expect(connection(page)).toHaveAttribute("data-degraded", "false");
     await expect(composer(page)).toHaveValue("Words written before birth tracking");
-    // No notice anywhere is a stopped draft: notices carry their identity in data-attention-id.
     const noticeIds = await page.getByRole("article", { includeHidden: true }).evaluateAll(nodes => nodes.map(node => (node as HTMLElement).dataset.attentionId ?? ""));
     expect(noticeIds.filter(id => id.includes(":stopped-draft:"))).toEqual([]);
     expect(hub.sends).toHaveLength(0);
@@ -191,7 +184,6 @@ test("HUB-J14 an old rejected send cannot settle the replacement's in-flight mes
   await journey.stage("New sends keep their own receipt state", async () => {
     await expect.poll(() => hub.sends.length).toBe(2);
     for (const text of ["New send A", "New send B"]) await expect(turn(page, text)).toHaveAttribute("data-state", "sending");
-    // None of the three sends is unconfirmed.
     for (const text of ["Old held words", "New send A", "New send B"]) await expect(turn(page, text)).not.toHaveAttribute("data-state", "unconfirmed");
   });
 });
@@ -221,18 +213,12 @@ test("HUB-J14 a failed stopped-draft archive retains its durable words", journey
   });
 });
 
-// cas-55a4: three live gabber-studio sessions on one machine, as the
-// operator's Pixel saw them on 2026-09-30. noble-cheetah-84 wrote to Commander
-// yesterday and is idle; calm-puma-34 is the busy one and has never written
-// to Commander; wild-shark-68 has its own short conversation.
 const NOBLE = "gabber-studio-noble-cheetah-84";
 const PUMA = "gabber-studio-calm-puma-34";
 const SHARK = "gabber-studio-wild-shark-68";
 const session = (name: string, supervisor: string, lastActivityAt: string, lastActivity: string) => ({
   name, supervisor, project_dir: "/projects/gabber-studio", workers: [], liveness: "live" as const, last_activity_at: lastActivityAt, last_activity: lastActivity,
 });
-// Stamped per test, never at file load: a stamp taken between tests picks up
-// the previous test's elapsed time and lands late (cas-4e52 mechanism).
 const atlas = (): Machine => ({
   id: "atlas",
   label: "Atlas · Linux",
@@ -246,7 +232,6 @@ const atlas = (): Machine => ({
 const you = (id: number, text: string, from: string, at: string) => ({ notification_id: id, target: "supervisor", text, state: "acknowledged", stamped: true, device_id: "journey-device", operator_label: "Pixel 10", session: from, at });
 const sup = (id: number, message: string, from: string, at: string, kind = "answer") => ({ notification_id: id, reply_to: null, message, summary: "", device_id: "journey-device", kind, attachments: [], session: from, at });
 
-// cas-6faf, cas-b6ed: minute ties hold the badge; later minutes move it in place.
 test("HUB-J14 Most recent moves without shifting sibling rows (cas-6faf)", journeyPart, async ({ page, journey }) => {
   const machine = atlas();
   machine.sessions = machine.sessions.slice(0, 2);
@@ -268,8 +253,6 @@ test("HUB-J14 Most recent moves without shifting sibling rows (cas-6faf)", journ
   for (const [index, width] of [390, 1280].entries()) {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 800 });
     await expect(rows).toHaveCount(2);
-    // Advance past each row's activity high-water mark, with a later minute
-    // still in the past. No stage rewinds activity seen by the live list.
     const minute = firstMinute + index * 120_000;
     for (const sibling of machine.sessions) sibling.last_activity_at = new Date(minute + 1_000).toISOString();
     machine.sessions[1]!.last_activity = `supervisor → ready-${width}`;
@@ -305,7 +288,6 @@ test("HUB-J14 Most recent moves without shifting sibling rows (cas-6faf)", journ
       await expect(row("thoughtful-chinchilla-84")).not.toHaveAccessibleName(/most recent/i);
       expect(await rects()).toEqual(before);
     });
-    // The Most recent row is the one marked data-most-recent="true".
     const currentKey = await rows.evaluateAll(nodes => nodes.find(node => (node as HTMLElement).dataset.mostRecent === "true")?.getAttribute("data-thread-key") ?? null);
     const next = machine.sessions.find(session => `atlas:${session.name}` !== currentKey)!;
     const nextRow = row(next.supervisor!);
@@ -330,8 +312,6 @@ test("HUB-J14 tell a project's live sessions apart", async ({ page, journey }) =
     paired: ["atlas"],
     scopes: { atlas: [...SCOPES, "factory-manage"] },
     history: {
-      // A daemon with session-bound history: no turns of its own, and the
-      // older session's thread beside the page, never in it.
       [PUMA]: [{ has_earlier: false, messages: [], replies: [],
         earlier_messages: [you(101, "Render the mixdown preview.", NOBLE, journeyDay(1, 21, 30))],
         earlier_replies: [
@@ -339,8 +319,6 @@ test("HUB-J14 tell a project's live sessions apart", async ({ page, journey }) =
           sup(103, "worker died: daring-robin-43", "", journeyDay(1, 17, 20), "blocker"),
         ] }],
       [SHARK]: [{ has_earlier: false, messages: [you(201, "Status on the stem export?", SHARK, journeyStamp(-45 * 60_000))], replies: [sup(202, "Stem export is at 60%.", SHARK, journeyStamp(-40 * 60_000))] }],
-      // A daemon from before cas-55a4 still sends the project-wide page:
-      // the other session's turn in it is filed beside the thread.
       [NOBLE]: [{ has_earlier: false,
         messages: [you(101, "Render the mixdown preview.", NOBLE, journeyDay(1, 21, 30)), you(201, "Status on the stem export?", SHARK, journeyStamp(-45 * 60_000))],
         replies: [sup(102, "Mixdown preview rendered: 3 stems.", NOBLE, journeyDay(1, 21, 41)), sup(202, "Stem export is at 60%.", SHARK, journeyStamp(-40 * 60_000))] }],
@@ -349,9 +327,7 @@ test("HUB-J14 tell a project's live sessions apart", async ({ page, journey }) =
   const list = page.getByRole("navigation", { name: "Choose a supervisor" });
   const log = page.getByRole("log");
   const earlier = page.getByRole("region", { name: "Earlier sessions" });
-  // Each earlier session is a disclosure; its summary leads with this label.
   const earlierLabels = earlier.getByTestId("earlier-label");
-  /** The list sits beside the thread on a desktop; a narrow layout goes back to it. */
   const backToList = async () => { const back = backButton(page); if (await back.isVisible()) await back.click(); };
   const rows = projectRows(page, "gabber-studio");
   const row = (codename: string) => rows.filter({ hasText: codename });
@@ -360,23 +336,17 @@ test("HUB-J14 tell a project's live sessions apart", async ({ page, journey }) =
     await journey.open();
     await expect(list.getByTestId("conversation-group-head")).toContainText("3");
     await expect(list.getByRole("group", { name: "gabber-studio · 3 conversations on Atlas", exact: true }).getByRole("button", { name: /^gabber-studio on / })).toHaveCount(3);
-    // cas-ade2: rows sort by supervisor name; Most recent marks the newest where it stands.
     const names = rows.getByTestId("conversation-role");
     await expect(names).toContainText(["calm-puma-34", "noble-cheetah-84", "wild-shark-68"]);
     await expect(row("calm-puma-34").getByTestId("conversation-session-mark")).toBeVisible();
     await expect(row("noble-cheetah-84").getByTestId("conversation-session-mark")).toBeHidden();
     await expect(row("calm-puma-34")).toHaveAttribute("data-most-recent", "true");
-    // Each row's time is its own session's last activity, not one shared time.
     await expect(rows.getByTestId("conversation-when")).toHaveText(["2m", /^\d+h$/, "40m"]);
     await expect(row("calm-puma-34").getByTestId("conversation-when")).toHaveAttribute("title", /2m[\s\S]*bright-robin-85/);
-    // cas-da546: one line a session; siblings on one machine read apart by
-    // codename, and what each last did is spoken, not shown.
     await expect(rows.getByTestId("conversation-preview")).toHaveCount(0);
     await expect(row("calm-puma-34")).toHaveAccessibleName(/bright-robin-85/);
     await expect(row("noble-cheetah-84").getByLabel("1 unread")).toBeVisible();
     await expect.poll(async () => ((await page.getByTestId("hub-footer-badges").getByTestId("hub-footer-sessions").innerText()).match(/\d+/g) ?? []).map(Number)).toEqual([3]);
-    // A useful incoming preview can grow the last row beyond the list's
-    // available height. Keep it reachable in the list's own scroll region.
     const incoming = rows.last();
     await incoming.scrollIntoViewIfNeeded();
     await expect(incoming).toBeInViewport({ ratio: 1 });
@@ -385,9 +355,6 @@ test("HUB-J14 tell a project's live sessions apart", async ({ page, journey }) =
   await journey.stage("Open a session that has not written yet", async () => {
     await row("calm-puma-34").click();
     const empty = emptyCard(page);
-    // cas-010f: plain words, no product codename or queue jargon. The card
-    // offers no way out of the conversation (cas-0546): the header carries
-    // Raw output and Interrupt.
     await expect(empty.getByRole("status")).toBeVisible();
     await expect(empty.getByTestId("empty-activity")).toContainText("2m");
     await expect(empty).not.toContainText("Commander");
@@ -395,7 +362,6 @@ test("HUB-J14 tell a project's live sessions apart", async ({ page, journey }) =
     await expect(empty.getByRole("button")).toHaveCount(0);
     await expect(page.getByTestId("conversation-thread").getByRole("log", { includeHidden: true })).not.toContainText("Mixdown preview rendered");
     await expect(page.getByRole("region", { name: /^Waiting on you: question from / })).toBeHidden();
-    // The older session's thread is a collapsed, labelled section, with dates.
     await expect(earlierLabels).toHaveText([/^Earlier session noble-cheetah-84, Yesterday/, /^Earlier messages with no session recorded, Yesterday/]);
     for (const group of await earlier.getByRole("group").all()) await expect(group).not.toHaveAttribute("open");
   });
@@ -413,8 +379,6 @@ test("HUB-J14 tell a project's live sessions apart", async ({ page, journey }) =
   });
 
   await journey.stage("Read the empty session's raw output", async () => {
-    // The session has not written to the operator, but its supervisor is
-    // running: Raw output shows what its terminal shows (cas-0546).
     const raw = rawOutput(page);
     await raw.click();
     const drawer = page.getByRole("dialog", { name: "Raw output" });
@@ -427,13 +391,8 @@ test("HUB-J14 tell a project's live sessions apart", async ({ page, journey }) =
   });
 
   await journey.stage("The empty thread follows the connection", async () => {
-    // cas-010f: off the network, the card says why nothing new can arrive;
-    // back on, it is the plain live copy again.
     const empty = emptyCard(page);
     const header = connection(page);
-    // cas-0546: the header's Raw output and Interrupt stay in place and say
-    // why they wait, to the eye (dashed, title) and to a screen reader
-    // (description); pressing one explains instead of acting.
     const raw = rawOutput(page);
     const interrupt = interruptButton(page);
     for (const action of [raw, interrupt]) await expect(action).not.toHaveAttribute("aria-disabled", "true");
@@ -464,9 +423,6 @@ test("HUB-J14 tell a project's live sessions apart", async ({ page, journey }) =
   });
 
   await journey.stage("On a phone, the header's Raw output and Interrupt are full-size targets", async () => {
-    // cas-6b75 (F01), carried to the header actions (cas-0546): at 390 each
-    // is at least 44 px each way, the coarse-pointer minimum, and Raw output
-    // still opens.
     const viewport = page.viewportSize()!;
     await page.setViewportSize({ width: 390, height: 844 });
     for (const action of [rawOutput(page), interruptButton(page)]) {
@@ -486,13 +442,9 @@ test("HUB-J14 tell a project's live sessions apart", async ({ page, journey }) =
 
   await journey.stage("Each session shows its own conversation", async () => {
     await backToList();
-    // cas-010f: a conversation with history never claims, even for a frame,
-    // that it has no messages while its first page is on its way.
     await page.evaluate(() => {
       const claims: string[] = [];
       (window as unknown as { emptyClaims: string[] }).emptyClaims = claims;
-      // Only wild-shark-68's own card counts: calm-puma-34's honest empty card
-      // can still be on screen for a frame while the switch mounts the next thread.
       const check = () => {
         for (const card of document.querySelectorAll<HTMLElement>(".thread .empty:not([hidden])")) {
           if (!card.querySelector(".proj2")?.textContent?.includes("wild-shark-68")) continue;
@@ -508,24 +460,18 @@ test("HUB-J14 tell a project's live sessions apart", async ({ page, journey }) =
     await expect(log).not.toContainText("Mixdown preview rendered");
     await expect(earlier).toBeHidden();
     await backToList();
-    // cas-5d2c: a lower row keeps its place when it opens; the list does
-    // not jump back to its top and leave it below the fold.
     await row("noble-cheetah-84").scrollIntoViewIfNeeded();
     await row("noble-cheetah-84").click();
     await expect(row("noble-cheetah-84")).toHaveAttribute("aria-current", "true");
     await expect(row("noble-cheetah-84")).toBeInViewport({ ratio: 1 });
     await expect(log).toContainText("Mixdown preview rendered: 3 stems.");
-    // The old daemon's project-wide page: wild-shark-68's turns are beside the thread.
     await expect(log).not.toContainText("Stem export is at 60%.");
     await expect(earlierLabels).toHaveText([/^Earlier session wild-shark-68, Today/]);
   });
 
   await journey.stage("End a stale session", async () => {
     await backToList();
-    // cas-ade2: noble-cheetah-84 is the second row by supervisor name.
     const end = list.getByTestId("conversation-end").nth(1);
-    // cas-f60a: a double-click on Exit opens the confirmation and
-    // nothing more. Its destructive button is never where the pointer was.
     const ask = end.getByRole("button", { name: "Exit noble-cheetah-84 on Atlas" });
     await expect(ask).toBeVisible();
     const box = (await ask.boundingBox())!;
@@ -533,16 +479,12 @@ test("HUB-J14 tell a project's live sessions apart", async ({ page, journey }) =
     await ask.dblclick();
     await expect(end.getByTestId("conversation-end-question")).toContainText("noble-cheetah-84");
     expect(hub.ends).toEqual([]);
-    // cas-488f: ask the hit test a yes/no question. Whatever is under the
-    // pointer (Cancel, the question, or nothing), it must not be Exit.
     const underPointer = await page.evaluate(({ x, y }) => {
       const hit = document.elementFromPoint(x, y);
       return { hit: hit ? `${hit.tagName.toLowerCase()}.${hit.className}` : "nothing", confirm: Boolean(hit?.closest(".conversation-end-confirm")) };
     }, point);
     expect(underPointer.confirm, `the confirm is not under the pointer (hit: ${underPointer.hit})`).toBe(false);
-    // Cancel comes first and Exit's confirmation directly after it.
     await expect(end.getByRole("button")).toHaveText(["Cancel", "Exit"]);
-    // cas-d6bf: a lower row's confirmation is in view and focused, and the list stays whole.
     await expect(end.getByRole("button", { name: "Cancel" })).toBeFocused();
     await expect(end.getByRole("button", { name: "Exit", exact: true })).toBeInViewport({ ratio: 1 });
     await expect(rows).toHaveCount(3);
@@ -551,19 +493,14 @@ test("HUB-J14 tell a project's live sessions apart", async ({ page, journey }) =
     await expect(row("noble-cheetah-84")).toHaveCount(0);
     expect(hub.ends).toEqual([{ machine: "atlas", session: NOBLE, scopes: [...SCOPES, "factory-manage"] }]);
     await expect(list.getByTestId("conversation-group-head")).toContainText("2");
-    // cas-f60a: the list says it ended where the row was, and so does a polite live region.
     await expect(list.getByTestId("conversation-ended")).toContainText("noble-cheetah-84");
     await expect(page.getByRole("status", { name: "Session ended" })).toContainText("noble-cheetah-84");
   });
 });
 
-// cas-f50f: on a phone the list and the thread take turns. Back from a lower
-// row's conversation returns the list to where it was, with that row in view
-// and focused, not the list's top with focus on its first row.
 test.describe("on a phone", () => {
   test.use({ viewport: { width: 390, height: 600 }, hasTouch: true, isMobile: true });
   test("HUB-J14 Back from a lower grouped row returns the list to that row (cas-f50f)", journeyPart, async ({ page, journey }) => {
-    // Enough live sessions in one project that a phone's list scrolls.
     const crowded = atlas();
     for (const [index, name] of ["amber-heron-11", "brisk-lynx-22", "copper-wren-33", "dusky-otter-44", "eager-finch-55", "fable-moth-66"].entries()) {
       crowded.sessions!.push(session(`gabber-studio-${name}`, name, journeyStamp(-(5 + index) * 60_000), "supervisor → Commander"));
@@ -606,7 +543,6 @@ test("HUB-J14 a project group ends before the next project's conversation (cas-6
     for (const width of [1280, 390]) for (const scheme of ["light", "dark", "forced-colors"] as const) {
       await page.setViewportSize({ width, height: width === 390 ? 844 : 800 });
       await page.emulateMedia({ colorScheme: scheme === "dark" ? "dark" : "light", forcedColors: scheme === "forced-colors" ? "active" : "none" });
-      // Cards sort by project name, so gabber-studio's card is the first.
       await expect(list.getByRole("group", { name: "gabber-studio · 2 conversations on Atlas", exact: true }).getByText("gabber-studio", { exact: true })).toBeVisible();
       await expect(rows).toHaveCount(3);
       if (process.env.GROUP_BOUNDARY_CAPTURE_DIR) await page.screenshot({ path: `${process.env.GROUP_BOUNDARY_CAPTURE_DIR}/${width}-${scheme}.png` });
@@ -614,7 +550,6 @@ test("HUB-J14 a project group ends before the next project's conversation (cas-6
     const group = list.getByRole("group", { name: "gabber-studio · 2 conversations on Atlas", exact: true });
     await expect(groupRows("gabber-studio")).toHaveCount(2);
     await expect(list.getByRole("group", { name: "pulse-card · 1 conversation on Atlas", exact: true }).getByRole("button", { name: /^pulse-card on / })).toHaveCount(1);
-    // Only the Most recent row shows its mark; the others' slots are hidden.
     await expect(group.getByTestId("conversation-session-mark").filter({ visible: true })).toHaveCount(1);
     await groupRows("gabber-studio").first().focus();
     await page.keyboard.press("Tab");
@@ -627,8 +562,6 @@ test("HUB-J14 a project group ends before the next project's conversation (cas-6
     await singleton.getByRole("button", { name: /^pulse-card on / }).focus();
     await page.keyboard.press("Enter");
     await expect(page.getByRole("button", { name: "Send to the pulse-card supervisor", exact: true })).toBeVisible();
-    // Exactly one row is the current conversation: the pulse-card one just
-    // opened. A phone hides the list behind the thread, so hidden rows count.
     const listed = page.getByRole("navigation", { name: "Choose a supervisor", includeHidden: true });
     await expect(listed.getByRole("button", { name: /^pulse-card on /, includeHidden: true })).toHaveAttribute("aria-current", "true");
     for (const other of await listed.getByRole("button", { name: /^gabber-studio on /, includeHidden: true }).all()) await expect(other).toHaveAttribute("aria-current", "false");

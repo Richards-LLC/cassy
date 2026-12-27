@@ -28,10 +28,8 @@ fn commit(repo: &Path, files: &[(&str, &str)]) -> String {
     git(repo, &["rev-parse", "HEAD"])
 }
 
-/// G-49 moved from park to the lane lint: the same diff-scoped G1/G2 findings,
-/// computed from base and head snapshots with no task.
 #[test]
-fn lane_upkeep_refuses_unowned_surface_and_registry_breakage_cas_4b33() {
+fn lane_upkeep_reports_an_unowned_surface_and_refuses_registry_breakage() {
     let repo = tempfile::tempdir().unwrap();
     git(repo.path(), &["init", "-q", "-b", "main"]);
     let base = commit(repo.path(), &[
@@ -42,7 +40,7 @@ fn lane_upkeep_refuses_unowned_surface_and_registry_breakage_cas_4b33() {
 
     let unowned = commit(repo.path(), &[("src/pages/email.ts", "new entry")]);
     let upkeep = for_diff(repo.path(), &qa, &base, &unowned).unwrap();
-    assert!(upkeep.refuses(), "{upkeep:?}");
+    assert!(!upkeep.refuses(), "{upkeep:?}");
     assert_eq!(upkeep.findings.iter().map(|f| f.gate).collect::<Vec<_>>(), ["G2"]);
 
     let owned = commit(repo.path(), &[(

@@ -7,6 +7,57 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [5.32.0] - 2026-12-28
+
+### Fixed — Factory
+
+- **Three failed review rounds now stop a task until the operator allows one more** — Was: from the third rejection, writing `approach: simplify` or `approach: drop` released another repair every time, and one delivery took 52 returns. Now: after three failed rounds since the last approval, no repair or review starts, whatever the reason says and whoever holds the task. The operator is told once, with the count, the last failure and the last decision. Their Commander reply "one more round" about that task allows one; cancelling still works. A supervisor's return counts as a failed round. The first two that name CI, failing tests, a rebase, a merge conflict or a merge source don't, except in the round the operator allowed.
+- **PR merge checks and QA waivers skip old deliveries** — The merge guard
+  reads the pull request once for CI, verification and production QA. Both
+  merge checks and waivers use one Git history walk to exclude closed
+  deliveries outside the candidate range.
+- **Grok starts through Home Gateway with an existing local login** — Supervisors and workers use the gateway key for both the model list and the first turn while keeping your local sign-in intact.
+
+### Changed — Fallow project support
+
+- **Fallow support for Rust projects** — `cas init` and `cas update` now install the Fallow 4.1 skill in Rust projects. `cas doctor` reports missing or outdated Fallow tools in JavaScript and TypeScript projects and missing `cargo-fallow` or `cargo-shear` in Rust projects. These advisories leave the exit status unchanged.
+
+### Fixed — Commander
+
+- **Finish and Standby confirm on every harness** — Was: on Antigravity and Grok
+  supervisors `/finish` and `/standby` always ended "Unconfirmed", and on any
+  harness a wrap-up over 90 seconds read "Unconfirmed" while it still ran. Now:
+  Commander reads each harness's own turn end, shows a long wrap-up as running and
+  confirms it on completion. A request the harness never recorded still turns
+  "Unconfirmed" after 90 seconds.
+- **HTML previews keep running while the conversation updates** — Was: a live
+  HTML block, HTML file card or HTML attachment flashed black and started over
+  when a new turn arrived, a task tag changed status, or another session
+  started. Now: it stays on the page and keeps its state through those updates.
+  A reply that shows an HTML file also no longer folds to "Show all" when a
+  newer reply arrives.
+
+### Changed — Commander
+
+- **Team themes show as a picture gallery** — Was: each saved theme in
+  Appearance was five colour chips above its whole description, so a look could
+  only be judged by opening its preview. Now: each card opens with a 16:9
+  picture of Commander's desktop page in that theme and the scheme on screen,
+  with the name and two lines of description below. The preview carries the
+  whole description. A machine with no picture of a theme shows a sketch of the
+  page in the theme's own colours.
+- **Saved themes can carry their pictures** — Was: a team library entry held
+  only the look and its files. Now: a save from a preview uploads a compact
+  light and dark picture when Cloud advertises `capabilities.theme_thumbnails`.
+  Until then each hub photographs a theme once and keeps its own copy.
+
+### Added — CI audit
+
+- **CI audit lists runs stuck in GitHub's queue** — Was: `cas ci audit` read only
+  runs created in its window, so a run queued for weeks never showed. Now: it
+  lists every run queued over 24 hours, whatever its date, with ids and age, or
+  says "unknown" when the queue was not read.
+
 ## [5.31.0] - 2026-12-27
 
 ### Fixed — Commander

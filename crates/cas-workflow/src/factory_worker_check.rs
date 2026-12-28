@@ -1571,7 +1571,6 @@ struct LogicalCheck {
     lane: Option<LaneLock>,
     head: Option<String>,
     withdrawn: Withdrawn,
-    owned: Vec<stability::Identity>,
 }
 
 struct TestRun {
@@ -1680,7 +1679,7 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
             requested.package(),
             |line| eprintln!("{line}"),
             || stability::rust::selected_inputs(&repo, base.as_deref().expect("test base"), &head, &requested, package_dir.as_deref()));
-        let (mut owned, uncertain_reason) = match classified {
+        let (owned, uncertain_reason) = match classified {
             Ok((tests, uncertain)) => (tests, uncertain.then(|| "widened:unclassified-rust-input".to_owned())),
             Err(error) if error.downcast_ref::<stability::rust::MissingTest>().is_some() => {
                 bail!(crate::gates::tag("G-61", format!("CHANGED_TEST_DISCOVERY_FAILED: {error:#}")));
@@ -1708,7 +1707,6 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
                 true,
             )
         } else if crate_run {
-            owned.clear();
             (
                 requested.widen(),
                 Some(requested.clone()),
@@ -1794,7 +1792,6 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
     }
     let identities = identities.into_iter().collect::<Vec<_>>();
     logical.withdrawn.extend(stability::invalidate(&cas_root, &repo, &head, &identities)?);
-    logical.owned.extend(identities);
     // Close carries ancestor receipts across docs-only commits, even for
     // selections with no changed tests for stability::invalidate to withdraw.
     if testing {
@@ -2086,7 +2083,8 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
     }
     // Validate all counts and captures before publishing any grouped result.
     let mut records = Vec::new();
-    let mut digests = Vec::new();
+    let mut executions = Vec::new();
+    let mut coalesced = BTreeSet::new();
     if let Some(ran) = check {
         let Selection::Check { package, target, no_default_features, workspace } = &ran else {
             unreachable!("compile selection");
@@ -2112,7 +2110,7 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
         let verified = std::fs::read_to_string(&run.count).context("missing verified-test count")?;
         let result: Option<(u64, bool, Inventory)> = serde_json::from_str(&verified).context("missing frozen test inventory")?;
         let Some((count, whole, inventory)) = result else {
-            // Another target in this group ran the complete crate.
+            coalesced.insert(run.ran.package().to_owned());
             continue;
         };
         if whole && run.ran.filter().is_some() {
@@ -2137,10 +2135,6 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
             owned.into_iter().map(|test| test.identity).collect(), started.elapsed().as_millis()));
         validate_run((&repo, &head), &run.ran, &inventory, &lines, count, proof.as_ref())
             .with_context(|| format!("Selected test evidence does not match {} ({})", run.ran.package(), selected_log.display()))?;
-        if crate_run && !crate_run_proves((&repo, &head), &log, run.ran.package(),
-                run.requested.as_ref().and_then(Selection::harness), &logical.owned) {
-            bail!("UNPROVEN_CHANGED_TEST: owning crate did not pass all requested changed tests");
-        }
         if let Some(filter) = run.ran.filter() {
             let mut empty = unmatched_filter_terms(filter, &log);
             if !empty.is_empty() {
@@ -2152,7 +2146,7 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
                     empty.join(", "), selected_log.display())));
             }
         }
-        digests.push(record_execution(&cas_root, &head, &run.ran, &batch_packages, &inventory, &selected_log, &log)?);
+        executions.push((run.ran.clone(), inventory, selected_log.clone(), log));
         let package = run.ran.package().to_owned();
         let filter = run.ran.filter().unwrap_or_default().to_owned();
         let harness = run.ran.harness().map(str::to_owned);
@@ -2180,6 +2174,15 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
             }),
         }));
     }
+    for package in coalesced {
+        if !grouped || !executions.iter().any(|(ran, ..)| ran.package() == package
+            && ran.test_target() == Some(&TestTarget::AllTargets)) {
+            bail!("no crate run for coalesced selection in {package}");
+        }
+    }
+    let digests = executions.into_iter().map(|(ran, inventory, log, contents)|
+        record_execution(&cas_root, &head, &ran, &batch_packages, &inventory, &log, &contents)
+    ).collect::<Result<Vec<_>>>()?;
     // This pass proved every test it withdrew, so other selections that share
     // them keep their receipts. Its own receipt below replaces any earlier one.
     for (receipt, record) in &records {

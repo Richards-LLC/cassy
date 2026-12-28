@@ -92,12 +92,14 @@ Suites that only use the changed code run first in the landing run.
 The planner keeps both sides of feature gates. Cargo resolves features across
 the batch, including the `cas` and `cas-runtime` guards. Nextest lists the tests
 in those binaries before running them. A union can include a feature-gated
-module absent from that list. An unknown name or an entirely empty selection
-still fails. Each selected guard runs once in its owning target.
+module absent from that list. If a selection consists only of disabled modules,
+the runner runs the owning crate under the same batch features. Unknown terms
+in a union still fail. The runner executes only the missing registry guards.
 
 Review and export check the selected log against the runner's record of the
-commit, build packages, binary, filter and passing tests. Keep the original
-selected logs available through review.
+commit, build packages, binaries and complete list of runnable test names.
+Keep the original selected logs available through review. Supervisor recording
+also requires the original selected log from a capped standalone run.
 If the runner cannot classify a changed input, run the indicated standalone
 `nextest run -p <crate> --all-targets` through worker-check, then rerun the
 printed batch to prove the named selections under the shared features.

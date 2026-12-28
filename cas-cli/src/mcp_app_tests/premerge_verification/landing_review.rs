@@ -388,8 +388,9 @@ async fn review_waits_for_the_changed_crates_tests_cas_311ba680() {
             commit_file(repo, "cas-cli/Cargo.toml", "[package]\nname='cas'\n[features]\ndefault=['dep:widget']\n[dependencies]\nwidget={path='../crates/widget',optional=true,features=['extra']}\n", "feature consumer");
             commit_file(repo, "Cargo.toml", "[workspace]\nresolver='2'\nmembers=['crates/widget','cas-cli','runtime']\n", "members");
             commit_file(repo, "scripts/check-test-shape.py", include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/check-test-shape.py")), "shape");
-            commit_file(repo, "runtime/Cargo.toml", "[package]\nname='cas-runtime'\n[target.'cfg(windows)'.dependencies]\nwidget={path='../crates/widget',features=['foreign']}\n", "runtime");
+            commit_file(repo, "runtime/Cargo.toml", "[package]\nname='cas-runtime'\n[features]\nextra=[]\n[target.'cfg(windows)'.dependencies]\nwidget={path='../crates/widget',features=['foreign']}\n", "runtime");
             commit_file(repo, "runtime/src/lib.rs", r#"
+#[cfg(feature = "extra")] mod gated;
 mod config { mod mod_tests { #[test] fn serialized_factory_fields_have_registry_entries_cas_f7b9() {} } }
 "#, "config guard");
             commit_file(repo, "cas-cli/src/lib.rs", r#"
@@ -398,6 +399,10 @@ mod test_support { #[test] fn lib_test_process_env_mutation_is_isolated() {} }
 mod gates { mod registry_tests {
     #[test] fn delivery_touches_audited_site() {
         std::fs::write(std::env::var("CAS_GATE_AUDIT_SELECT_OUT").unwrap(), "1").unwrap();
+    }
+    #[test] fn additional_audit() {
+        let path = std::path::PathBuf::from(std::env::var("CAS_TEST_WORKSPACE_ROOT").unwrap()).join("target/additional-audit");
+        std::fs::write(path, "passed").unwrap();
     }
     #[test] fn every_registered_refusal_site_emits_its_code() {
         std::fs::write(std::env::var("CAS_GATE_AUDIT_COMPLETE").unwrap(),
@@ -413,8 +418,7 @@ mod gates { mod registry_tests {
         if case == "carried" {
             let manifest = fs::read_to_string(lane.join("crates/widget/Cargo.toml")).unwrap();
             commit_file(lane, "crates/widget/Cargo.toml", &format!("{manifest}# test every module\n"), "whole widget");
-            let guard = fs::read_to_string(lane.join("runtime/src/lib.rs")).unwrap();
-            commit_file(lane, "runtime/src/lib.rs", &guard.replace("() {}", "() { std::hint::black_box(1); }"), "edit the only runtime guard");
+            commit_file(lane, "runtime/src/gated.rs", "#[test] fn unavailable() {}\n", "edit an inactive runtime module");
         }
         let tested = if case == "no_rust" {
             run(lane, &["checkout", "-q", "main", "--", "crates"]);
@@ -434,9 +438,14 @@ mod gates { mod registry_tests {
             env.set("CAS_FACTORY_DISABLE_TARGET_SEED", "1");
             env.set("CAS_FACTORY_BUILD_GUARD", "off");
             env.set("NEXTEST_PROFILE", "default");
+            fs::create_dir_all(lane.join("target")).unwrap();
+            let emission = ["nextest", "run", "-p", "cas", "--lib", "-E",
+                "test(=gates::registry_tests::every_registered_refusal_site_emits_its_code)"].map(str::to_owned);
+            execute_at(&root, &emission, lane, std::path::Path::new("cargo")).unwrap();
+            assert_eq!(fs::read_to_string(lane.join("target/additional-audit")).unwrap(), "passed");
             let args = ["nextest", "run", "-p", "cas", "--lib", "-E", "test(cli::tests::) | test(gates::registry_tests::)",
                 "--and", "nextest", "run", "-p", "widget", "--lib", "-E", WIDGET,
-                "--and", "nextest", "run", "-p", "cas-runtime", "--lib", "-E", "test(config::)"].map(str::to_owned);
+                "--and", "nextest", "run", "-p", "cas-runtime", "--lib", "-E", "test(gated::)"].map(str::to_owned);
             execute_at(&root, &args, lane, std::path::Path::new("cargo")).unwrap();
             let path = test_receipt_path(&root, &lane.canonicalize().unwrap(), &tested, &targeted_test(&args[8..15]).unwrap());
             let original = fs::read(&path).unwrap();

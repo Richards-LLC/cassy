@@ -49,22 +49,18 @@ impl Suite {
         format!("{} {}", self.package(), self.harness().unwrap_or("--lib"))
     }
 
-    /// Every printed name ran, in one receipt or several.
+    /// PassingTests has verified the full inventory and log for each execution.
+    /// A crate run includes every harness, but only under its own build roots.
     fn ran(&self, records: &[(String, Option<String>, TestReceipt)], batch_packages: &[String]) -> bool {
-        fn names(filter: &str) -> impl Iterator<Item = &str> { filter.split('|').map(str::trim) }
-        let expected_target = self
-            .harness()
+        let expected_target = self.harness()
             .map_or(TestTarget::Lib, |harness| TestTarget::Test(harness.to_owned()));
-        let ran: std::collections::BTreeSet<_> = records.iter()
-            .filter(|(_, package, test)| test.widened.is_none()
-                && test.batch_packages == batch_packages && test.workspace.is_none()
-                && package.as_deref() == Some(self.package())
-                && test.executed_target().as_ref() == Some(&expected_target))
-            .filter_map(|(_, _, test)| test.executed_filter())
-            .filter(|filter| !filter.contains('&'))
-            .flat_map(names)
-            .collect();
-        self.args.last().is_some_and(|filter| names(filter).all(|name| ran.contains(name)))
+        records.iter().any(|(_, package, test)| {
+            package.as_deref() == Some(self.package()) && test.workspace.is_none()
+                && test.batch_packages == batch_packages
+                && (test.executed_target() == Some(TestTarget::AllTargets)
+                    || (test.executed_target().as_ref() == Some(&expected_target)
+                        && test.executed_filter() == self.args.last().map(String::as_str)))
+        })
     }
 }
 

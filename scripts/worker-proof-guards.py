@@ -23,7 +23,7 @@ FIXED = {
     ('cas-runtime', 'config::mod_tests::serialized_factory_fields_have_registry_entries_cas_f7b9'),
     ('cas', PROBE),
 }
-REGISTRY = 'gates::registry_tests::'
+REGISTRY = 'gates::registry_tests'
 GUARD_BUILD = ['-p', 'cas', '-p', 'cas-runtime', '--lib']
 EMISSION_AUDIT = ('cas', 'gates::registry_tests::every_registered_refusal_site_emits_its_code')
 ZERO_SELECTION = 4
@@ -278,7 +278,7 @@ def main():
         if not FIXED <= passed:
             sys.exit(f'guards: missing selected guards {sorted(FIXED - passed)}')
         if not answer.is_file() or answer.read_text().strip() != '0':
-            required = {('cas', name) for name in guard_suites['cas'][1] if name.startswith(REGISTRY)}
+            required = {('cas', name) for name in guard_suites['cas'][1] if REGISTRY in name}
             if EMISSION_AUDIT not in required:
                 sys.exit('guards: missing registry emission audit in inventory')
             tests += guards(required - passed, 'registry')

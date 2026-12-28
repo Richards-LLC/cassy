@@ -692,6 +692,11 @@ path="tests/builtin_archive_portability_test.rs"
             split = impact.lane_split(self.root, dict(paths=[path], mode="scoped", commands=[]))
             self.assertIn("test(warning_hygiene_test::)", split["batch"])
 
+        self.put("cas-cli/tests/warning_hygiene_test.rs",
+                 'fn source() { root.join("crates/shared").join("src").join("daemon.rs"); }')
+        split = impact.lane_split(self.root, dict(paths=["crates/shared/src/daemon.rs"], mode="scoped", commands=[]))
+        self.assertIn("test(warning_hygiene_test::)", split["batch"])
+
     def test_directory_main_hooks_inventory(self):
         self.install_directory_main_inventory()
         mapping = impact.inventory(self.root, impact.workspace(self.root)[0]["cas"][1])

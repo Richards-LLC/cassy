@@ -15,8 +15,9 @@ specs. main.ts and shared fixture hunks use symbol ownership; styles.css uses
 changed selectors. Global tokens/base rules, runtime/build configuration and
 unattributed changes select the surface with an explanatory reason.
 With a base, catalog changes select changed entries and surfaces with changed
-wide globs or removed entries. Known additive panel wiring keeps its readers
-and the release journeys affected by changes to the shared shell.
+surface declarations or membership. Unattributed catalog edits stay broad.
+Known additive panel wiring keeps its readers and the release journeys
+affected by changes to the shared shell.
 
 Diff mode retains base...head semantics and reads the catalog/graph at head.
 For --paths/--check/--all from another checkout, set CAS_JOURNEYS_HEAD to the
@@ -173,7 +174,7 @@ class SourceTree:
             result = subprocess.run(["git", "-C", str(root), "ls-tree", "-r", "--name-only", revision], capture_output=True, text=True, check=True)
             self.paths = set(result.stdout.splitlines())
         else:
-            self.paths = {str(p.relative_to(root)) for folder in ("hub-web/src", "hub-web/e2e", "hub-web/scripts") for p in (root / folder).rglob("*") if p.is_file()}
+            self.paths = {str(p.relative_to(root)) for folder in ("hub-web/src", "hub-web/e2e", "hub-web/scripts", "hub-web/public") for p in (root / folder).rglob("*") if p.is_file()}
             self.paths.update(p for p in (CATALOG, REGISTRY, "hub-web/package.json", "hub-web/package-lock.json", "hub-web/vite.config.ts", "hub-web/index.html") if (root / p).is_file())
 
     def read(self, path: str) -> str:
@@ -194,6 +195,25 @@ class SourceTree:
         if path.endswith((".js", ".mjs")):
             candidates.extend([str(Path(path).with_suffix(".ts")), str(Path(path).with_suffix(".tsx"))])
         return next((p for p in candidates if p in self.paths), None)
+
+    @functools.cached_property
+    def app_sources(self) -> set[str]:
+        return {
+            p for p in self.paths if p == "hub-web/index.html" or (
+                p.startswith(("hub-web/src/", "hub-web/public/")) and p.endswith((".ts", ".tsx", ".js", ".mjs", ".html"))
+                and not p.endswith((".test.ts", ".spec.ts"))
+            )
+        }
+
+    @functools.cached_property
+    def app_tokens(self) -> set[str]:
+        return {token for p in self.app_sources for token in re.findall(r"[\w-]+", self.read(p))}
+
+    @functools.cached_property
+    def dom_tokens(self) -> set[str]:
+        declarations = re.compile(r"""\b(?:class|className|id|fieldClass)\s*[:=]\s*(['"])([^'"\n]+)\1""")
+        return {token for p in self.app_sources for _, value in declarations.findall(self.read(p))
+                for token in value.split() if re.fullmatch(r"[\w-]+", token)}
 
 
 # These are source import statements, not strings passed to page.goto. The
@@ -311,17 +331,47 @@ def closure(tree: SourceTree, roots: set[str]) -> set[str]:
     return visited
 
 
-def catalog_changes(before: SourceTree | None, surfaces: dict, journeys: list[dict]) -> set[str]:
+def catalog_sections(text: str) -> tuple[str, dict[str, str], dict[str, tuple[str, str]]]:
+    """Keep prose which the field parser does not need for validation."""
+    intro, *sections = re.split(r"(?=^#{2,3} )", text, flags=re.MULTILINE)
+    headers, blocks = {}, {}
+    surface = None
+    for section in sections:
+        heading = section.partition("\n")[0]
+        wide = re.findall(r"^\s*- \*\*Surface-wide:\*\*", section, flags=re.MULTILINE)
+        if heading.startswith("## "):
+            surface = heading[3:].strip()
+            if surface in headers or len(wide) != 1:
+                raise ValueError("ambiguous catalog surface")
+            headers[surface] = section.rstrip()
+        else:
+            ident = heading[4:].partition(" · ")[0].strip()
+            if surface is None or ident in blocks or not ID_RE.fullmatch(ident) or wide:
+                raise ValueError("ambiguous catalog journey")
+            blocks[ident] = (surface, section.rstrip())
+    return intro.rstrip(), headers, blocks
+
+
+def catalog_changes(before: SourceTree | None, after: SourceTree, journeys: list[dict]) -> set[str]:
+    current = {j["id"] for j in journeys}
     if not before:
-        return {j["id"] for j in journeys}
-    old_surfaces, old_journeys = parse(before.read(CATALOG))
-    old = {j["id"]: j for j in old_journeys}
-    current = {j["id"]: j for j in journeys}
-    if not old or len(old) != len(old_journeys) or any(not ID_RE.fullmatch(i) for i in old):
-        return set(current)
-    wide = {s for s in old_surfaces.keys() | surfaces.keys() if old_surfaces.get(s) != surfaces.get(s)}
-    wide.update(old[i]["surface"] for i in old.keys() - current.keys())
-    return {i for i, j in current.items() if j != old.get(i) or j["surface"] in wide}
+        return current
+    old_text, new_text = before.read(CATALOG), after.read(CATALOG)
+    try:
+        old_intro, old_headers, old = catalog_sections(old_text)
+        new_intro, new_headers, new = catalog_sections(new_text)
+    except ValueError:
+        return current
+    if not old or new.keys() != current or old_intro != new_intro:
+        return current
+    wide = {s for s in old_headers.keys() | new_headers.keys() if old_headers.get(s) != new_headers.get(s)}
+    wide.update(old[i][0] for i in old.keys() - new.keys())
+    for i in old.keys() & new.keys():
+        if old[i][0] != new[i][0]:
+            wide.update((old[i][0], new[i][0]))
+    changed = {i for i, block in new.items() if block != old.get(i) or block[0] in wide}
+    # For example, a surface order change is outside an individual block.
+    return changed or (current if old_text != new_text else set())
 
 
 def changed_lines(old: str, new: str) -> tuple[list[str], list[str]]:
@@ -362,32 +412,69 @@ def adds_shell_button(old: str, new: str) -> bool:
     return lines[1].count(condition) == 1 and lines[1].replace(condition, "") == removed[0]
 
 
-def added_lazy_panel(old: str, new: str, tree: SourceTree, path: str) -> str | None:
+def added_button(receiver: str, selector: str, before: SourceTree, after: SourceTree) -> bool:
+    if receiver == "document" and (by_id := re.fullmatch(r"#([\w-]+)", selector)):
+        attribute, value = "id", by_id[1]
+        if value in before.app_tokens:
+            return False
+    elif receiver == "palette" and (by_data := re.fullmatch(r"\[data-palette-action='([\w-]+)'\]", selector)):
+        attribute, value = "data-palette-action", by_data[1]
+    else:
+        return False
+    marker = rf"""(?<![\w-]){attribute}\s*=\s*(['"]){value}\1"""
+    if receiver == "palette":
+        old_controls = re.compile(marker + rf"""|\bpaletteAction['"]?\s*[:=]\s*['"]{value}['"]"""
+                                  + rf"""|['"]{attribute}['"]\s*,\s*['"]{value}['"]""")
+        if any(old_controls.search(before.read(p)) for p in before.app_sources):
+            return False
+    button = re.compile(rf"""<button\b[^<>]*\s{marker}(?=\s|/?>)[^<>]*>""")
+    definitions = [p for p in after.app_sources for _ in button.finditer(after.read(p))]
+    if len(definitions) != 1:
+        return False
+    source, = definitions
+    old, new = before.read(source), after.read(source)
+    if receiver == "document":
+        if source != "hub-web/src/conversation-shell.ts":
+            return False
+        return adds_shell_button(old, new)
+    if source != "hub-web/src/palette-commands.ts":
+        return False
+    removed, added = changed_lines(mask_comments(old), mask_comments(new))
+    return not removed and any(button.match(line.strip()) for line in added)
+
+
+def added_lazy_panel(before: SourceTree, after: SourceTree, path: str) -> str | None:
+    old, new = before.read(path), after.read(path)
     entries = re.finditer(
         r'^let (\w+): Promise<import\("([^"]+)"\)\.\w+> \| undefined;\n'
         r'function (\w+)\(\): void \{\n  \1 \?\?= import\("\2"\)\.',
         new, re.MULTILINE,
     )
     fresh = [entry for entry in entries if not re.search(rf"\b(?:{entry[1]}|{entry[3]})\b", old)]
-    if len(fresh) != 1 or not old:
+    if not fresh:
         return None
+    if len(fresh) != 1 or not old:
+        raise ValueError("unattributed new lazy entry points")
     entry, = fresh
     start = new.index("{\n", entry.start())
     clean = mask_comments(new, strings=True)
     if clean[:entry.start()].count("{") != clean[:entry.start()].count("}"):
-        return None
+        raise ValueError("new lazy panel declaration is not top-level")
     end = matching_brace(clean, start)
     remainder = new[:entry.start()] + new[end + 1:]
-    # A lazy entry point may only be called by new, optional DOM bindings.
-    # Other wiring (including eager startup) uses the normal composition analysis.
+    # New variable names do not prove that an existing control is untouched.
     binding = (
-        r'^  const (\w+) = (?:document|palette)\.querySelector<HTMLButtonElement>\("((?:#|\[)[^"\n]+)"\);\n'
+        r'^  const (\w+) = (document|palette)\.querySelector<HTMLButtonElement>\("([^"\n]+)"\);\n'
         rf'  if \(\1\) \1\.onclick = (?:{entry[3]}|\(\) => \{{ closePalette\(\); {entry[3]}\(\); \}});$'
     )
-    without_bindings = re.sub(binding, lambda m: m[0] if m[2] in old else "", remainder, flags=re.MULTILINE)
-    if without_bindings != remainder and nonblank_lines(without_bindings) == nonblank_lines(old):
-        return tree.resolve(path, entry[2])
-    return None
+    bindings = re.findall(binding, remainder, re.MULTILINE)
+    without_bindings = re.sub(binding, "", remainder, flags=re.MULTILINE)
+    if (not bindings or nonblank_lines(without_bindings) != nonblank_lines(old)
+            or any(not added_button(receiver, selector, before, after) for _, receiver, selector in bindings)):
+        raise ValueError("new lazy panel may change existing or unverified controls")
+    if module := after.resolve(path, entry[2]):
+        return module
+    raise ValueError("new lazy panel module cannot be resolved")
 
 
 def added_usage_journeys(old: str, new: str) -> set[str]:
@@ -415,6 +502,7 @@ def added_usage_journeys(old: str, new: str) -> set[str]:
 def css_rules(text: str) -> dict[tuple[tuple[str, ...], str], str]:
     """Retain conditional context; a changed media query changes its children."""
     text = mask_comments(text)
+    clean = mask_comments(text, strings=True)
     rules: dict[tuple[tuple[str, ...], str], str] = {}
     def parse_block(start: int, end: int, context: tuple[str, ...]):
         cursor = start
@@ -432,7 +520,7 @@ def css_rules(text: str) -> dict[tuple[tuple[str, ...], str], str]:
                     raise ValueError("Unparsed CSS trailing text")
                 break
             prelude = re.sub(r"\s+", " ", text[cursor:opening].strip())
-            closing = matching_brace(mask_comments(text, strings=True), opening)
+            closing = matching_brace(clean, opening)
             if closing >= end:
                 raise ValueError("Unbalanced CSS rule")
             if re.match(r"@(media|supports|container|layer|scope)\b", prelude):
@@ -686,34 +774,41 @@ class Impact:
             old, new = css_rules(self.before.read(path)), css_rules(self.after.read(path))
         except ValueError as error:
             return set(), f"surface-wide:unparsed-css:{error}"
-        changed = [key for key in old.keys() | new.keys() if old.get(key) != new.get(key)]
+        changed = sorted(key for key in old.keys() | new.keys() if old.get(key) != new.get(key))
         component = path != "hub-web/src/styles.css"
         ids = self.users(path) if component else set()
-        if component and not ids:
+        if component and (not ids or path in self.before.paths):
             return set(), f"surface-wide:unmapped-css:{path}"
         selectors = []
         for context, selector in changed:
             if component:
                 for part in selector.split(","):
-                    # A qualified descendant inherits its scope from its owner.
-                    # A print-only attribute selector may also hit other panels.
-                    plain = re.sub(r"\([^()]*\)", "", mask_comments(part, strings=True))
-                    anchors = set(re.findall(r"[.#]([\w-]+)", plain))
-                    owners = [self.anchor_users[anchor] for anchor in anchors if anchor in self.anchor_users]
+                    # Descendants stay in scope even when a later combinator
+                    # selects their sibling. An immediate sibling can escape.
+                    plain = re.sub(r"\([^()]*\)|\[[^\[\]]*\]", "", mask_comments(part, strings=True))
+                    anchors = set()
+                    for anchor in re.finditer(r"[.#]([\w-]+)", plain):
+                        combinator = re.search(r"\s*[>+~]|\s+", plain[anchor.end():])
+                        if not combinator or combinator[0][-1] not in "+~":
+                            anchors.add(anchor[1])
+                    fresh = (anchors & self.after.dom_tokens) - self.before.app_tokens
+                    if not plain.lstrip().startswith("@") and ":root" not in plain and not re.search(r"[()\[\]\\|]", plain) and fresh:
+                        ids.update(self.selector_users(fresh))
+                        continue
                     attr = re.fullmatch(r'\s*\[([\w-]+)="([\w-]+)"\]\s*', part)
                     if attr and context == ("@media print",):
                         literal = re.compile(rf"""\b{attr[1]}\s*=\s*["']{attr[2]}["']""")
                         readers = set().union(*(users for p, users in self.browser_owners.items() if any(literal.search(t.read(p)) for t in self.trees)))
                         if readers:
-                            owners.append(readers)
-                    if not owners or ":root" in part or part.lstrip().startswith("@"):
-                        return set(), f"surface-wide:unmapped-css:{selector}"
-                    ids.update(set.intersection(*owners) or set.union(*owners))
-                selectors.append(selector)
+                            ids.update(readers | self.print_readers)
+                            continue
+                    return set(), f"surface-wide:unmapped-css:{selector}"
                 continue
             if global_selector(selector):
                 return set(), f"surface-wide:css-base:{selector}"
             anchors = selector_anchors(selector)
+            if self.shared_control(anchors):
+                return set(), f"surface-wide:shared-css-control:{selector}"
             matches = self.selector_users(anchors)
             for model in self.models:
                 for module in model.selector_modules(anchors):
@@ -725,6 +820,20 @@ class Impact:
         reason = f"component-css:{path}" if component else "css-selectors:" + ";".join(sorted(selectors))
         return ids, reason
 
+    def shared_control(self, anchors: set[str]) -> bool:
+        if not anchors:
+            return False
+        pattern = re.compile(r"<(?:button|a|input|select|textarea|summary)\b[^<>]*\s(?:id|class)\s*=\s*['\"][^'\"]*\b(?:"
+                             + "|".join(map(re.escape, sorted(anchors))) + r")(?![\w-])")
+        return any(pattern.search(tree.read(p)) for tree in self.trees for p in tree.app_sources)
+
+    @functools.cached_property
+    def print_readers(self) -> set[str]:
+        print_usage = re.compile(r"""['"]print['"]|\.\s*(?:pdf|print)\s*\(""")
+        return {i for i, paths in self.reachable.items() if any(
+            print_usage.search(t.read(p)) for t in self.trees for p in paths if p.startswith("hub-web/e2e/")
+        )}
+
     def release_journeys(self) -> set[str]:
         # The checked-in QA registry also lists non-browser journeys. Only
         # catalog IDs are emitted by the selector.
@@ -735,7 +844,7 @@ class Impact:
     def lazy_panel(self) -> str | None:
         path = "hub-web/src/main.ts"
         if self.before:
-            return added_lazy_panel(self.before.read(path), self.after.read(path), self.after, path)
+            return added_lazy_panel(self.before, self.after, path)
         return None
 
     def connection_readers(self, path: str, methods: set[str]) -> set[str]:
@@ -868,6 +977,7 @@ class Impact:
         if module := self.lazy_panel:
             if ids := self.users(module):
                 return ids, f"lazy-panel:{module}"
+            return set(), f"surface-wide:unmapped-lazy-panel:{module}"
         ids: set[str] = set()
         for tree, other in ((self.before, self.after), (self.after, self.before)):
             text = tree.read(path)
@@ -912,14 +1022,11 @@ class Impact:
         return ids, "composition-identifiers:hub-web/src/main.ts"
 
 
-def select(paths: list[str], surfaces: dict[str, list[str]], journeys: list[dict], graph=None, before: SourceTree | None = None) -> list[dict]:
+def select(paths: list[str], surfaces: dict[str, list[str]], journeys: list[dict], after: SourceTree, before: SourceTree | None) -> list[dict]:
     # Only hub-web inputs read the import graph; any other delivery never builds it.
     @functools.cache
     def impact() -> Impact:
-        if graph:
-            return graph()
-        root = repo_root()
-        return Impact(root, journeys, None, SourceTree(root))
+        return Impact(after.root, journeys, before, after)
     chosen: dict[str, dict] = {}
     def add(ids: set[str], reason: str):
         for journey in journeys:
@@ -928,7 +1035,7 @@ def select(paths: list[str], surfaces: dict[str, list[str]], journeys: list[dict
     hub_ids = {j["id"] for j in journeys if j["surface"] == "hub-web"}
     for path in paths:
         if path == CATALOG:
-            add(catalog_changes(before, surfaces, journeys), "catalog-change")
+            add(catalog_changes(before, after, journeys), "catalog-change")
             continue
         if path.startswith("hub-web/dist/") or path.endswith((".test.ts", ".spec.ts")) and path.startswith("hub-web/src/"):
             continue
@@ -948,6 +1055,9 @@ def select(paths: list[str], surfaces: dict[str, list[str]], journeys: list[dict
             ids, reason = impact().fixture(path)
             add(hub_ids if reason.startswith("surface-wide:") else ids, reason)
             continue
+        for surface, wide in surfaces.items():
+            if any(fnmatch.fnmatchcase(path, p) for p in wide):
+                add({j["id"] for j in journeys if j["surface"] == surface}, f"surface-wide:{path}")
         if path.startswith("hub-web/src/") and path.endswith((".ts", ".tsx", ".js", ".mjs")) or path.startswith("hub-web/e2e/"):
             if before and path in ("hub-web/src/connection.ts", "hub-web/src/conversation-shell.ts", "hub-web/src/usage.ts"):
                 model = impact()
@@ -979,9 +1089,6 @@ def select(paths: list[str], surfaces: dict[str, list[str]], journeys: list[dict
         if path in ("hub-web/vite.config.ts", "hub-web/tsconfig.json", "hub-web/e2e/tsconfig.json"):
             add(hub_ids, f"surface-wide:build-config:{path}")
             continue
-        for surface, wide in surfaces.items():
-            if any(fnmatch.fnmatchcase(path, p) for p in wide):
-                add({j["id"] for j in journeys if j["surface"] == surface}, f"surface-wide:{path}")
         for journey in journeys:
             if path == suite_path(journey):
                 add({journey["id"]}, "suite")
@@ -1032,13 +1139,12 @@ def main(argv: list[str]) -> int:
             comparison_base = subprocess.run(["git", "-C", str(root), "merge-base", base, revision], capture_output=True, text=True, check=True).stdout.strip()
         before = SourceTree(root, comparison_base)
     try:
-        graph = lambda: Impact(root, journeys, before, tree)
         if argv[0] == "--all":
             selected = [row(j, "all") for j in journeys]
         elif argv[0] == "--paths":
-            selected = select(argv[1:], surfaces, journeys, graph, before)
+            selected = select(argv[1:], surfaces, journeys, tree, before)
         else:
-            selected = select(changed_paths(root, base, revision), surfaces, journeys, graph, before)
+            selected = select(changed_paths(root, base, revision), surfaces, journeys, tree, before)
     except ValueError as error:
         # An uncertain lexical/brace boundary cannot justify a narrow or empty
         # selection. Git/catalog failures still refuse outside this boundary.

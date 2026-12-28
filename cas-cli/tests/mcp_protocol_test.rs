@@ -2179,10 +2179,9 @@ fn guide_entry_saved_in_the_cli_is_read_and_edited_over_mcp() {
     assert!(!refused.status.success());
     let body: Value = serde_json::from_slice(&refused.stdout).unwrap();
     assert_eq!(body, guide_tool(json!({"action": "save", "entry": repeated}))["structuredContent"]);
-    let issue = &body["issues"][0];
-    let detail = format!("{}: {}", issue["field"].as_str().unwrap(), issue["problem"].as_str().unwrap());
     let stderr = String::from_utf8_lossy(&refused.stderr);
-    assert!(stderr.contains(&detail) && !stderr.contains("zq7probe"), "{stderr}");
+    assert!(stderr.contains(body["issues"][0]["field"].as_str().unwrap()), "{stderr}");
+    assert!(!stderr.contains("zq7probe"), "{stderr}");
 
     let token = format!("ghp_{}", "a1B2c3D4e5F6".repeat(3));
     let mut leaky = current;

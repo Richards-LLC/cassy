@@ -149,6 +149,8 @@ install() {
     elif [[ "$dest" == /etc/systemd/system/* ]]; then
         # Capture each unit exactly as it would land in /etc/systemd/system.
         cp "${@: -2:1}" "$TEST_ROOT/units/${dest##*/}"
+    elif [[ "$dest" == /usr/local/bin/sccache ]]; then
+        cp "${@: -2:1}" "$TEST_ROOT/sccache"
     fi
 }
 mv() {
@@ -232,8 +234,13 @@ for source in cassy-actions-runner-heavy.service.in run-cassy-actions-runner-hea
     cp "$script_dir/../ops/systemd/$source" "$fixture/repo/ops/systemd/"
 done
 rm -f "$fixture/configured" "$fixture/unit-calls"
+cat >"$fixture/sccache-source" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$TEST_ROOT/startup-calls"
+STUB
+chmod +x "$fixture/sccache-source"
 for slot in 3 4; do
-    if ! run_installer RUNNER_SLOT="$slot" HEAVY_SLOTS=3 SCCACHE_SOURCE="$fixture/id" >"$fixture/heavy-output" 2>&1; then
+    if ! run_installer RUNNER_SLOT="$slot" HEAVY_SLOTS=3 SCCACHE_SOURCE="$fixture/sccache-source" >"$fixture/heavy-output" 2>&1; then
         cat "$fixture/heavy-output" >&2
         exit 1
     fi
@@ -253,6 +260,7 @@ for line in "WorkingDirectory=$root/runner-3" \
     "Environment=CARGO_TARGET_DIR=$root/cache/cargo-target-3" \
     "Environment=SCCACHE_DIR=$root/cache/sccache-3" \
     Environment=SCCACHE_SERVER_PORT=4229 Environment=CARGO_BUILD_JOBS=10 \
+    Environment=RUSTC_WRAPPER=/usr/local/bin/sccache \
     Environment=CASSY_ACTIONS_RUNNER_SLOT=3 Environment=CASSY_ACTIONS_HEAVY_SLOTS=3 \
     Environment=ACTIONS_RUNNER_HOOK_JOB_STARTED=/var/lib/cassy-actions/cache-job-started.sh; do
     grep -Fxq -- "$line" "$heavy_unit" || { printf 'FAIL heavy slot 3 unit lacks %s\n' "$line" >&2; exit 1; }
@@ -265,6 +273,21 @@ cmp -s "$fixture/units/cassy-actions-runner-4.service" "$script_dir/../ops/syste
 grep -Fxq 'restart cassy-actions-runner-3.service' "$fixture/unit-calls"
 grep -Fxq 'enable --now cassy-actions-runner-4.service' "$fixture/unit-calls"
 printf 'PASS HEAVY_SLOTS=3 converts light slot 3 to heavy, keeps slot 4 light and confines moves to the fixture\n'
+
+# Provision the executable outside the Cargo cache. Exercise the real startup
+# wrapper with that installed file and intercept only the listener launch.
+grep -Fxq -- "-C -o root -g root -m 0755 $fixture/sccache-source /usr/local/bin/sccache" "$fixture/install-calls"
+if grep -Fq -- " $root/.cargo/bin/sccache" "$fixture/install-calls"; then
+    printf 'FAIL heavy installer still writes sccache into Cargo home\n' >&2
+    exit 1
+fi
+cat >"$fixture/listener-boundary" <<'STUB'
+exec() { printf '%s\n' "$*" >>"$TEST_ROOT/startup-calls"; }
+STUB
+BASH_ENV="$fixture/listener-boundary" TEST_ROOT="$fixture" RUSTC_WRAPPER="$fixture/sccache" \
+    bash "$script_dir/../ops/systemd/run-cassy-actions-runner-heavy.sh" /var/lib/cassy-actions/runner-3
+test "$(cat "$fixture/startup-calls")" = $'--start-server\n--show-stats\n/var/lib/cassy-actions/runner-3/bin/runsvc.sh'
+printf 'PASS heavy startup uses the provisioned sccache outside Cargo home before launching the listener\n'
 
 # A heavy slot refuses repository registration and a non-file sccache before
 # it stops or moves anything.

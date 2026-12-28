@@ -12,6 +12,6 @@ case "$runner_dir" in
     /var/lib/cassy-actions/runner|/var/lib/cassy-actions/runner-[2-8]) ;;
     *) echo "unexpected heavy runner directory: $runner_dir" >&2; exit 1 ;;
 esac
-sccache --start-server
-sccache --show-stats >/dev/null
+"${RUSTC_WRAPPER:?missing sccache executable}" --start-server
+"$RUSTC_WRAPPER" --show-stats >/dev/null
 exec "$runner_dir/bin/runsvc.sh"

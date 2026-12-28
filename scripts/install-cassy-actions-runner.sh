@@ -246,8 +246,8 @@ sudo -u "$runner_user" env HOME="$runner_root" CARGO_HOME="$runner_root/.cargo" 
 sudo -u "$runner_user" env HOME="$runner_root" CARGO_HOME="$runner_root/.cargo" \
     RUSTUP_HOME="$runner_root/.rustup" \
     "$runner_root/.cargo/bin/rustup" default stable
-install -o "$runner_user" -g "$runner_user" -m 0755 \
-    "$sccache_source" "$runner_root/.cargo/bin/sccache"
+# The Cargo cache can remove preexisting binaries in CARGO_HOME/bin.
+install -C -o root -g root -m 0755 "$sccache_source" /usr/local/bin/sccache
 
 if "$register"; then
     (

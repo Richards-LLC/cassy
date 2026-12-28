@@ -795,7 +795,7 @@ pub fn record_supervisor_test(
     }
     let (log_path, bytes, log, count) = read_selected_log(&evidence.log_path)?;
     let changed = (!identities.is_empty()).then(|| changed_proof(identities, 0));
-    let (_, digest, _) = verify_execution(&root, (&repo, &evidence.head), &ran, &[], &log_path, count, changed.as_ref())?;
+    let (_, digest, _) = verify_execution(&root, (&repo, &evidence.head), &ran, &[], &log_path, count, changed.as_ref(), None)?;
     let mut repeat_logs = Vec::new();
     let stability = if evidence.repeat_log_paths.is_empty() { changed } else {
         if owned.is_empty() {
@@ -822,7 +822,7 @@ pub fn record_supervisor_test(
             if seen.iter().any(|(seen_path, seen_hash)| *seen_path == path || *seen_hash == hash) {
                 bail!("each repeat must be its own run log");
             }
-            verify_execution(&root, (&repo, &evidence.head), &ran, &[], &path, count, changed.as_ref())?;
+            verify_execution(&root, (&repo, &evidence.head), &ran, &[], &path, count, changed.as_ref(), None)?;
             if count != owned.len() as u64 || !names_passed(&log) {
                 bail!("each repeat log must show exactly the changed tests passing");
             }
@@ -2150,7 +2150,7 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
                     empty.join(", "), selected_log.display())));
             }
         }
-        executions.push((run.ran.clone(), inventory, selected_log.clone(), log));
+        executions.push((run.ran.clone(), inventory, selected_log.clone(), log, run.widened.clone()));
         let package = run.ran.package().to_owned();
         let filter = run.ran.filter().unwrap_or_default().to_owned();
         let harness = run.ran.harness().map(str::to_owned);
@@ -2184,8 +2184,8 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
             bail!("no crate run for coalesced selection in {package}");
         }
     }
-    let digests = executions.into_iter().map(|(ran, inventory, log, contents)|
-        record_execution(&cas_root, &head, &ran, &batch_packages, &inventory, &log, &contents)
+    let digests = executions.into_iter().map(|(ran, inventory, log, contents, widened)|
+        record_execution(&cas_root, &head, &ran, &batch_packages, &inventory, &log, &contents, widened.as_ref())
     ).collect::<Result<Vec<_>>>()?;
     // This pass proved every test it withdrew, so other selections that share
     // them keep their receipts. Its own receipt below replaces any earlier one.

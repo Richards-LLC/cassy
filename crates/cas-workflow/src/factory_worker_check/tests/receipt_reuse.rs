@@ -155,6 +155,9 @@ fn ancestor_test_receipt_ignores_same_basename_outside_delivered_include_path() 
     .unwrap();
     fixture_commit_as(&repo, "unreferenced same-name asset");
     let delivered_head = fixture_head(&repo);
+    std::fs::write(repo.join("docs/release/update-managed-files.brief.md"), "release v3").unwrap();
+    fixture_commit_as(&repo, "another docs-only change");
+    let docs = fixture_head(&repo);
     std::fs::write(
         repo.join("docs/maintenance/update-managed-files.brief.md"),
         "maintenance v2\n",
@@ -185,6 +188,11 @@ fn ancestor_test_receipt_ignores_same_basename_outside_delivered_include_path() 
         )],
         "the delivered source refers to a different repo-relative path with the same basename"
     );
+    let synced = PassingTests::new(&root, &repo, &docs).portable();
+    assert_eq!(synced.len(), 1);
+    let retry = Selection::parse(&["nextest", "run", "-p", "cas", "--lib", "-E", "test(=cached)"].map(str::to_owned)).unwrap();
+    update_withdrawals(&root, &repo.canonicalize().unwrap(), &delivered_head, &[retry], None).unwrap();
+    assert!(PassingTests::new(&root, &repo, &docs).with_synced(&synced).records().is_empty());
 }
 
 /// GH #2288: cas-e705's five-pass proof was refused at a descendant that

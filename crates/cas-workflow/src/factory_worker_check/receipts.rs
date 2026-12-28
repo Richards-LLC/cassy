@@ -163,6 +163,31 @@ impl Withdrawals {
     }
 }
 
+// A docs-only commit can carry an older pass. It must also carry a
+// failed retry between the tested commit and the new tip.
+fn survived_retries(root: &Path, repo: &Path, tested: &str, head: &str, ran: &Selection,
+    digest: &str, lines: &str) -> bool {
+    if tested == head { return true; }
+    let path = receipt_path(root, repo, head);
+    let entries = match std::fs::read_dir(path.parent().expect("receipt directory")) {
+        Ok(entries) => entries,
+        Err(error) => return error.kind() == std::io::ErrorKind::NotFound,
+    };
+    for entry in entries {
+        let Ok(entry) = entry else { return false };
+        let name = entry.file_name();
+        let Some(at) = name.to_str().and_then(|name| name.strip_suffix(".withdrawn")) else { continue };
+        if at == head || !receipt_head_is_ancestor(repo, tested, at) || !receipt_head_is_ancestor(repo, at, head) {
+            continue;
+        }
+        let Ok(hidden) = withdrawals(&entry.path()) else { return false };
+        if !visible(&hidden, &selection_receipt_path(root, repo, at, ran)) || !hidden.visible(ran, digest, lines) {
+            return false;
+        }
+    }
+    true
+}
+
 pub(super) fn update_withdrawals(cas_root: &Path, repo: &Path, head: &str, selections: &[Selection],
     published: Option<&[String]>) -> Result<()> {
     let path = receipt_path(cas_root, repo, head).with_extension("withdrawn");
@@ -336,7 +361,8 @@ impl<'a> PassingTests<'a> {
                     } else {
                         valid_scope(&ran, widened.as_ref())
                             && hidden.visible(&ran, &synced.log_sha256, &synced.passing_run)
-                            && execution_digest(&synced.tested_head, &ran, &synced.batch_packages, &synced.inventory, &synced.passing_run) == synced.log_sha256
+                            && survived_retries(self.cas_root, &repo, &synced.tested_head, self.head, &ran, &synced.log_sha256, &synced.passing_run)
+                            && execution_digest(&synced.tested_head, &ran, &synced.batch_packages, &synced.inventory, &synced.passing_run, widened.as_ref()) == synced.log_sha256
                             && validate_run((self.repo, &synced.tested_head), &ran, &synced.inventory, &synced.passing_run,
                                             synced.count, stability.as_ref()).is_ok()
                     };
@@ -561,11 +587,12 @@ pub fn passing_test_records(
         .into_iter()
         .map(|((package, _, _, _), (receipt_head, test))| (receipt_head, package, test))
         // Validate only eligible logs, never every historical run in every checkout.
-        .filter(|(head, package, test)| if package.is_none() {
+        .filter(|(tested, package, test)| if package.is_none() {
             test.batch_packages.is_empty()
         } else {
-            checked_execution(cas_root, &repo, head, test).is_some_and(|(_, digest, lines)|
-                test.ran.as_ref().is_some_and(|ran| hidden.visible(ran, &digest, &lines)))
+            checked_execution(cas_root, &repo, tested, test).is_some_and(|(_, digest, lines)|
+                test.ran.as_ref().is_some_and(|ran| hidden.visible(ran, &digest, &lines)
+                    && survived_retries(cas_root, &repo, tested, head, ran, &digest, &lines)))
         })
         .collect();
     (records, voided)
@@ -611,8 +638,8 @@ pub(super) fn validate_run(tree: (&Path, &str), ran: &Selection, inventory: &Inv
     Ok(())
 }
 
-fn execution_digest(head: &str, ran: &Selection, roots: &[String], inventory: &Inventory, lines: &str) -> String {
-    hex::encode(Sha256::digest(serde_json::to_vec(&(head, ran, roots, inventory, lines)).expect("test execution")))
+fn execution_digest(head: &str, ran: &Selection, roots: &[String], inventory: &Inventory, lines: &str, widened: Option<&widened::Proof>) -> String {
+    hex::encode(Sha256::digest(serde_json::to_vec(&(head, ran, roots, inventory, lines, widened)).expect("test execution")))
 }
 
 // Only the capped runner publishes an inventory. Review and supervisor
@@ -626,21 +653,21 @@ fn execution_path(root: &Path, log: &Path, contents: &str) -> PathBuf {
 }
 
 pub(super) fn record_execution(root: &Path, head: &str, ran: &Selection, roots: &[String], inventory: &Inventory,
-    log: &Path, contents: &str) -> Result<String> {
+    log: &Path, contents: &str, widened: Option<&widened::Proof>) -> Result<String> {
     let path = execution_path(root, log, contents);
-    let digest = execution_digest(head, ran, roots, inventory, &passing_run_lines(contents));
+    let digest = execution_digest(head, ran, roots, inventory, &passing_run_lines(contents), widened);
     std::fs::create_dir_all(path.parent().context("execution directory")?)?;
     serde_json::to_writer(File::create_new(path)?, &(inventory, &digest))?;
     Ok(digest)
 }
 
 pub(super) fn verify_execution(root: &Path, tree: (&Path, &str), ran: &Selection, roots: &[String], path: &Path,
-    count: u64, proof: Option<&stability::Proof>) -> Result<(Inventory, String, String)> {
+    count: u64, proof: Option<&stability::Proof>, widened: Option<&widened::Proof>) -> Result<(Inventory, String, String)> {
     let log = std::fs::read_to_string(path)?;
     let (inventory, digest): (Inventory, String) = serde_json::from_slice(
         &std::fs::read(execution_path(root, path, &log)).context("use the Selected test log of a capped worker-check run")?)?;
     let lines = passing_run_lines(&log);
-    if execution_digest(tree.1, ran, roots, &inventory, &lines) != digest {
+    if execution_digest(tree.1, ran, roots, &inventory, &lines, widened) != digest {
         bail!("test log was recorded for another invocation");
     }
     validate_run(tree, ran, &inventory, &lines, count, proof)?;
@@ -649,7 +676,7 @@ pub(super) fn verify_execution(root: &Path, tree: (&Path, &str), ran: &Selection
 
 fn checked_execution(root: &Path, repo: &Path, head: &str, test: &TestReceipt) -> Option<(Inventory, String, String)> {
     verify_execution(root, (repo, head), test.ran.as_ref()?, &test.batch_packages,
-        test.selected_log.as_deref()?, test.count, test.stability.as_ref()).ok()
+        test.selected_log.as_deref()?, test.count, test.stability.as_ref(), test.widened.as_ref()).ok()
 }
 
 pub(super) fn worktree_receipt_entries(cas_root: &Path, repo: &Path, head: &str) -> impl Iterator<Item = (PathBuf, std::fs::DirEntry)> {
@@ -1292,7 +1319,7 @@ fn record_rust_target_pass_for_tests(
     std::fs::write(&log, &contents).unwrap();
     let inventory = Inventory::from([(binary.clone(), (binary, names.into_iter().map(str::to_owned).collect()))]);
     let _ = std::fs::remove_file(execution_path(cas_root, &log, &contents));
-    record_execution(cas_root, head, &ran, &[], &inventory, &log, &contents).unwrap();
+    record_execution(cas_root, head, &ran, &[], &inventory, &log, &contents, widened.as_ref()).unwrap();
     let record = CheckReceipt {
         no_default_features: false,
         target: None,
@@ -1330,5 +1357,5 @@ pub fn register_fixture_execution(root: &Path, head: &str, ran: &Selection, path
     for (binary, name) in pass_rows(&contents) {
         inventory.entry(binary.into()).or_insert_with(|| (binary.into(), vec![])).1.push(name.into());
     }
-    record_execution(root, head, ran, &[], &inventory, path, &contents).unwrap();
+    record_execution(root, head, ran, &[], &inventory, path, &contents, None).unwrap();
 }

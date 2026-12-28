@@ -171,6 +171,11 @@ struct Inventory<'a> {
     platforms: Option<BTreeSet<String>>,
 }
 
+fn feature_gate(attr: &str) -> bool {
+    let compact = attr.split_whitespace().collect::<String>();
+    (compact.starts_with("#[cfg(") || compact.starts_with("#![cfg(")) && compact.contains("feature=")
+}
+
 impl Inventory<'_> {
     fn file(&mut self, path: &str, prefix: &str, directory: &str, package: &str, harness: Option<&str>) -> Result<()> {
         if !self.visited.insert((path.into(), prefix.into(), package.into(), harness.map(str::to_owned))) {
@@ -190,9 +195,13 @@ impl Inventory<'_> {
         let outer = self.platforms.clone();
         let mut cursor = node.walk();
         let inner = node.named_children(&mut cursor).filter(|child| child.kind() == "inner_attribute_item")
-            .map(|child| cfg_platforms(text(child, source))).collect::<Vec<_>>();
-        self.platforms = narrow(outer.as_ref(), inner);
+            .map(|child| text(child, source)).collect::<Vec<_>>();
+        self.platforms = narrow(outer.as_ref(), inner.iter().map(|attr| cfg_platforms(attr)));
+        let first = self.tests.len();
         let result = self.walk(node, source, path, prefix, directory, package, harness);
+        if inner.iter().any(|attr| feature_gate(attr)) {
+            for test in &mut self.tests[first..] { test.feature_gated = true; }
+        }
         self.platforms = outer;
         result
     }
@@ -301,10 +310,7 @@ impl Inventory<'_> {
             Ok(())
             })();
             // Mark descendants of a gated module as well as gated functions.
-            if self.tests.len() > first && attrs.iter().any(|(_, attr)| {
-                let compact = attr.split_whitespace().collect::<String>();
-                compact.starts_with("#[cfg(") && compact.contains("feature=")
-            }) {
+            if self.tests.len() > first && attrs.iter().any(|(_, attr)| feature_gate(attr)) {
                 for test in &mut self.tests[first..] { test.feature_gated = true; }
             }
             if let Err(error) = result {

@@ -1329,7 +1329,7 @@ fn scratch_root_worker_check_builds_into_relocated_target() {
     echo run >> "$CARGO_TARGET_DIR/runs"
 else
     export {PROBE}={:?}
-    {:?} --exact workflow_app_tests::factory_worker_check::scratch_root_worker_check_builds_into_relocated_target --nocapture || exit 6
+    {:?} --exact workflow_app_tests::factory_worker_check::scratch_root_worker_check_builds_into_relocated_target --nocapture >/dev/null || exit 6
     printf 'PASS [ 0.01s] cas worker\n     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped\n'
 fi"#,
         expected.display().to_string(),

@@ -118,7 +118,7 @@ fn live_headful_profile_requires_reason_and_preserves_credentials_cas_7e12() {
 [ -d "$XDG_CONFIG_HOME" ] || exit 24
 [ "$CARGO_TARGET_DIR" = "$PWD/target" ] || exit 25
 case "$*" in *'--success-output immediate'*) ;; *) exit 26 ;; esac
-printf '     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped\n'"#);
+printf 'PASS [ 0.01s] cas::e2e_test e2e::factory_tui_headful::factory_tui_headful_reuse_window\n     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped\n'"#);
     execute_at(&root, &args, &repo, &cargo).unwrap();
     assert!(passing_test_receipts(&root, &repo, &fixture_head(&repo))[0].contains("operator live headful credential proof"));
 }

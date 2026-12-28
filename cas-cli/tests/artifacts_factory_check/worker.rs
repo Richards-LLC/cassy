@@ -29,6 +29,7 @@ async fn recycle_cleans_detached_capped_run_and_reports_real_lease_holder_cas_9f
 import os, pathlib, subprocess
 root = pathlib.Path.cwd().parent.parent
 if (root / "retry").exists():
+    print("PASS [ 0.01s] cas respawn")
     print("     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped", flush=True)
 else:
     child = subprocess.Popen(["sleep", "120"], close_fds=False)
@@ -127,7 +128,7 @@ fn supervisor_receipt_retry_reports_the_lane_holder_cas_ce10() {
     tasks.add(&task).unwrap();
 
     let log = env.home().join("selected.log");
-    std::fs::write(&log, "Summary [ 0.01s] 1 test run: 1 passed, 0 skipped\n").unwrap();
+    std::fs::write(&log, "PASS [ 0.01s] widget gear\nSummary [ 0.01s] 1 test run: 1 passed, 0 skipped\n").unwrap();
     let evidence = serde_json::json!({
         "head": head, "repo": repo, "log_path": log, "exit_code": 0,
         "cargo_args": ["nextest", "run", "-p", "widget", "--lib", "-E", "test(gear)"],
@@ -185,7 +186,7 @@ fn host_path_opt_out_is_reasoned_and_receipted_cas_a9fc() {
     fake_cargo(
         &cargo,
         r#"command -v cas > target/selected-cas || exit 23
-    printf '     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped\n'"#,
+    printf 'PASS [ 0.01s] cas selected\n     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped\n'"#,
     );
     let args = [
         "nextest",

@@ -2172,7 +2172,7 @@ fn guide_entry_saved_in_the_cli_is_read_and_edited_over_mcp() {
     assert_eq!(serde_json::from_slice::<Value>(&preview.stdout).ok(), Some(current.clone()), "{preview:?}");
 
     let mut repeated = current.clone();
-    let row = json!({"key": "same", "label": "Probe", "value": "zq7probe", "kind": "note"});
+    let row = json!({"key": "same", "label": "Probe", "value": "echo_probe_7", "kind": "note"});
     repeated["project"]["strings"] = json!([row, row]);
     std::fs::write(&file, repeated.to_string()).unwrap();
     let refused = command().args(["--json", "guide", "save", file.to_str().unwrap()]).output().unwrap();
@@ -2181,7 +2181,7 @@ fn guide_entry_saved_in_the_cli_is_read_and_edited_over_mcp() {
     assert_eq!(body, guide_tool(json!({"action": "save", "entry": repeated}))["structuredContent"]);
     let stderr = String::from_utf8_lossy(&refused.stderr);
     assert!(stderr.contains(body["issues"][0]["field"].as_str().unwrap()), "{stderr}");
-    assert!(!stderr.contains("zq7probe"), "{stderr}");
+    assert!(!stderr.contains("echo_probe_7"), "{stderr}");
 
     let token = format!("ghp_{}", "a1B2c3D4e5F6".repeat(3));
     let mut leaky = current;

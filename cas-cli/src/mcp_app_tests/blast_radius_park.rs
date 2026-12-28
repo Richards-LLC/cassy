@@ -122,8 +122,8 @@ async fn recovered_close_counts_supervisor_module_receipts_cas_231c() {
     let logs = tempfile::tempdir().unwrap();
     for module in ["gear", "registry", "receipts", "workflow", "lifecycle", "teams", "nested"] {
         let log = logs.path().join(format!("{module}.log"));
-        std::fs::write(&log, "Summary [ 0.01s] 1 test run: 1 passed, 0 skipped\n").unwrap();
         let package = if module == "nested" { "nested" } else { "widget" };
+        std::fs::write(&log, format!("PASS [ 0.01s] {package} {module}\nSummary [ 0.01s] 1 test run: 1 passed, 0 skipped\n")).unwrap();
         let mut cargo_args = vec!["nextest".into(), "run".into(), "-p".into(), package.into(), "--lib".into(), "-E".into(), format!("test({module})")];
         if module == "nested" {
             cargo_args.extend(["--manifest-path".into(), "app/Cargo.toml".into()]);
@@ -153,7 +153,7 @@ async fn delayed_test_receipt_record_answers_a_durable_receipt_cas_c475() {
     env.set("CAS_AGENT_ROLE", "supervisor");
     let tip = git(&f.worker_path, &["rev-parse", "HEAD"]);
     let log = f.dir.path().join("gear.log");
-    std::fs::write(&log, "Summary [ 0.01s] 1 test run: 1 passed, 0 skipped\n").unwrap();
+    std::fs::write(&log, "PASS [ 0.01s] widget gear\nSummary [ 0.01s] 1 test run: 1 passed, 0 skipped\n").unwrap();
     let proof = serde_json::json!({
         "head": tip, "repo": f.worker_path, "log_path": log, "exit_code": 0,
         "cargo_args": ["nextest", "run", "-p", "widget", "--lib", "-E", "test(gear)"],

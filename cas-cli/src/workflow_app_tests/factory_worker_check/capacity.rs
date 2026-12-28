@@ -505,7 +505,7 @@ fn concurrent_processes_respect_cap_and_audit_slot_lifetime() {
     // answer. Cargo's verified wrapper deliberately gives it null stdin.
     fake_cargo(&fake, r#"printf 'PAYLOAD_STARTED\n'
 IFS= read -r release < target/release.fifo
-printf '     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped\n'"#);
+printf 'PASS [ 0.01s] cas worker\n     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped\n'"#);
     let (sender, receiver) = std::sync::mpsc::channel();
     let mut children = Vec::new();
     let mut readers = Vec::new();

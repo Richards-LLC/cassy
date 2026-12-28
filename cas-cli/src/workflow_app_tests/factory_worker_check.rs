@@ -47,7 +47,7 @@ fi
 test "$PWD" = '{app}' && test -f widget/Cargo.toml || exit 1
 case "$*" in
     'check -p widget --tests') ;;
-    'nextest run -p widget --test smoke -E test(=smoke)'|'nextest run -p widget --test smoke -E test(=smoke) --status-level pass --retries 0')
+    'nextest run -p widget --test smoke -E test(=smoke) --status-level pass'|'nextest run -p widget --test smoke -E test(=smoke) --status-level pass --retries 0')
         printf '%s\n' 'PASS [ 0.01s] (1/1) widget::smoke smoke' 'Summary [ 0.01s] 1 test run: 1 passed, 0 skipped' ;;
     *) exit 1 ;;
 esac"#, app = app.display()));
@@ -424,7 +424,7 @@ PY"#);
     let captured = std::fs::read_to_string(repo.join("target/captured-argv")).unwrap();
     let lines: Vec<&str> = captured.lines().collect();
     assert_eq!(lines.len(), 2, "{captured}");
-    assert_eq!(lines[0], requested.cargo_args().join(" "));
+    assert_eq!(lines[0], format!("{} --status-level pass", requested.cargo_args().join(" ")));
     assert!(lines[1].starts_with(&widened_sel.cargo_args().join(" ")) && !lines[1].contains("-E"));
 
     // Failed widened retry removes BOTH hash(ran) and hash(requested).
@@ -503,8 +503,8 @@ PY"#);
     let captured = std::fs::read_to_string(urepo.join("target/captured-argv")).unwrap();
     let lines: Vec<&str> = captured.lines().collect();
     assert_eq!(lines.len(), 2, "{captured}");
-    assert_eq!(lines[0], "nextest run -p fixture --retries 0");
-    assert_eq!(lines[1], "nextest run -p fixture --test h -E test(class_) --retries 0");
+    assert_eq!(lines[0], "nextest run -p fixture --status-level pass --retries 0");
+    assert_eq!(lines[1], "nextest run -p fixture --test h -E test(class_) --status-level pass --retries 0");
 
     // A failing class run withdraws the earlier widened crate receipt too.
     std::fs::write(urepo.join("target/fail-class"), "").unwrap();
@@ -547,6 +547,7 @@ fn term_to_worker_check_parent_cleans_cargo_descendants() {
 import os, pathlib, subprocess
 root = pathlib.Path.cwd().parent.parent
 if (root / "retry").exists():
+    print("PASS [ 0.01s] cas cancel")
     print("     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped", flush=True)
 else:
     child = subprocess.Popen(["sleep", "120"], close_fds=False)
@@ -638,7 +639,7 @@ fn worker_test_logs_stay_in_receipt_directory_for_checkout_redirect_and_tty() {
         let repo = root.join("worktrees/worker");
         fixture_commit(&repo);
         std::fs::write(repo.join(".git/info/exclude"), "/.cas.log\n").unwrap();
-        fake_cargo(&root.join("cargo"), "printf '     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped\n'");
+        fake_cargo(&root.join("cargo"), "printf 'PASS [ 0.01s] cas worker\n     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped\n'");
 
         let mut drain = None;
         let stdout = if stdout_is_tty {
@@ -712,7 +713,20 @@ fn worker_proofs_include_fixed_guards_before_an_unrelated_filter() {
 fi
 [ "$CAS_TEST_WORKSPACE_ROOT" = "$PWD" ] && [ "$NEXTEST_WORKSPACE_ROOT" = "$PWD" ] || exit 14
 printf '%s\n' "$*" >> target/invocations
-if [ "$2" = list ]; then echo '{"binaries":[]}'; exit 0; fi
+if [ "$2" = list ]; then
+    if [ "$3" != --binaries-metadata ]; then echo '{"binaries":[]}'; exit 0; fi
+    python3 - <<'INVENTORY'
+import json
+from pathlib import Path
+tests = {'cas-hooks': ['selected_one', 'selected_two'], 'cas-project': ['selected_changed', 'selected_cases::case_1'],
+         'cas-hub': ['selected'], 'cas-project::other': ['selected']}
+if Path('target/omitted').exists():
+    tests['cas-hooks'].append('selected_extra')
+print(json.dumps({'rust-suites': {binary: {'binary-id': binary, 'binary-path': 'target/' + binary,
+    'testcases': {name: {'ignored': False} for name in names}} for binary, names in tests.items()}}))
+INVENTORY
+    exit $?
+fi
 if [ "$3" = --binaries-metadata ]; then [ -s "$4" ] || exit 16; fi
 if [ -n "${CAS_GATE_AUDIT_SELECT_OUT:-}" ]; then
     if [ -n "${CAS_TEST_SELECTION_PROBE:-}" ]; then
@@ -729,7 +743,7 @@ if [ -n "${CAS_GATE_AUDIT_SELECT_OUT:-}" ]; then
     exit 0
 fi
 "#, body].concat());
-    guarded_cargo(r#"printf '\033[32m     Summary [ 0.01s] 2 tests run: 2 passed, 0 skipped\033[0m\n'"#);
+    guarded_cargo(r#"printf 'PASS [ 0.01s] cas::integration_factory unrelated_one\nPASS [ 0.01s] cas::integration_factory unrelated_two\n\033[32m     Summary [ 0.01s] 2 tests run: 2 passed, 0 skipped\033[0m\n'"#);
     let scope = dir.path().join("scope");
     fake_scope(&scope, r#"while [ "$1" != -- ]; do shift; done
 shift
@@ -739,7 +753,7 @@ exec "$@" > target/raw.log 2>&1"#);
     let invocations = std::fs::read_to_string(repo.join("target/invocations")).unwrap();
     assert!(invocations.contains("test_support::lib_test_process_env_mutation_is_isolated"), "{invocations}");
     assert!(invocations.contains("serialized_factory_fields_have_registry_entries_cas_f7b9"), "{invocations}");
-    assert!(invocations.lines().last().unwrap().ends_with("test(unrelated)"), "{invocations}");
+    assert!(invocations.lines().last().unwrap().ends_with("test(unrelated) --status-level pass"), "{invocations}");
     assert_eq!(invocations.lines().count(), 2);
     assert!(invocations.lines().next().unwrap().contains("delivery_touches_audited_site"), "{invocations}");
     assert!(!invocations.contains("test(gates::registry_tests)"), "probe answered 0: {invocations}");
@@ -747,7 +761,7 @@ exec "$@" > target/raw.log 2>&1"#);
     let receipt_path = test_receipt_path(&root, &repo.canonicalize().unwrap(), &head, &targeted_test(&args).unwrap());
     let receipt: serde_json::Value = serde_json::from_slice(&std::fs::read(&receipt_path).unwrap()).unwrap();
     let selected = PathBuf::from(receipt["test"]["selected_log"].as_str().expect("runner must expose its selected-test log"));
-    assert_eq!(std::fs::read(&selected).unwrap(), b"\x1b[32m     Summary [ 0.01s] 2 tests run: 2 passed, 0 skipped\x1b[0m\n");
+    assert_eq!(std::fs::read(&selected).unwrap(), b"PASS [ 0.01s] cas::integration_factory unrelated_one\nPASS [ 0.01s] cas::integration_factory unrelated_two\n\x1b[32m     Summary [ 0.01s] 2 tests run: 2 passed, 0 skipped\x1b[0m\n");
     assert!(passing_test_receipts(&root, &repo, &head)[0].contains(selected.to_str().unwrap()));
     let raw = repo.join("target/raw.log");
     assert_eq!(std::fs::read_to_string(&raw).unwrap().matches("Summary [").count(), 2);
@@ -838,7 +852,7 @@ printf '     Summary [ 0.01s] 0 tests run: 0 passed, 0 skipped\n'"#);
     let new_captures = after_guard_failure.difference(&before_guard_failure).collect::<Vec<_>>();
     assert_eq!(new_captures.len(), 1, "every attempt needs a separate capture");
     assert!(std::fs::read(new_captures[0]).unwrap().is_empty(), "a refused guard must not populate selected output");
-    assert_eq!(std::fs::read(&selected).unwrap(), b"\x1b[32m     Summary [ 0.01s] 2 tests run: 2 passed, 0 skipped\x1b[0m\n", "failed retries must preserve earlier capture bytes");
+    assert_eq!(std::fs::read(&selected).unwrap(), b"PASS [ 0.01s] cas::integration_factory unrelated_one\nPASS [ 0.01s] cas::integration_factory unrelated_two\n\x1b[32m     Summary [ 0.01s] 2 tests run: 2 passed, 0 skipped\x1b[0m\n", "failed retries must preserve earlier capture bytes");
     // pin: the failing external invocation must be the fixed guard selection.
     assert!(std::fs::read_to_string(repo.join("target/failed-guard")).unwrap().contains("test_support::"));
     env.set("CAS_TEST_SELECTION_PROBE", std::env::current_exe().unwrap());
@@ -869,7 +883,7 @@ printf '     Summary [ 0.01s] 0 tests run: 0 passed, 0 skipped\n'"#);
     ).skip(1).map(str::to_owned).collect::<Vec<_>>();
     // Every grouped run names the shared build; its filter names the one test binary.
     guarded_cargo(r#"name=selected
-package=$(printf '%s' "$*" | sed -n 's/.*binary_id(=\([a-z-]*\)) & (test(.*/\1/p')
+package=$(printf '%s' "$*" | sed -n 's/.*binary_id(=\([a-z:-]*\)) & (test(.*/\1/p')
 if [ -n "${CAS_GATE_AUDIT_COMPLETE:-}" ]; then package=cas; fi
 case "${package:=$4}" in
     cas)
@@ -921,6 +935,8 @@ echo '     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped'"#);
         let invocations = std::fs::read_to_string(repo.join("target/invocations")).unwrap();
         let mut calls = invocations.lines();
         assert_eq!(calls.next().unwrap(), "nextest list -p cas -p cas-runtime -p cas-hooks -p cas-project -p cas-hub --lib --list-type binaries-only --message-format json");
+        let inventory = calls.next().unwrap();
+        assert!(inventory.starts_with("nextest list --binaries-metadata "));
         let fixed = calls.next().unwrap();
         let metadata = fixed.split(" --status-level").next().unwrap();
         assert!(metadata.starts_with("nextest run --binaries-metadata "), "{invocations}");
@@ -941,6 +957,25 @@ echo '     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped'"#);
     }
     let independent = ["nextest", "run", "-p", "cas-project", "--lib", "-E", "test(=independent)"].map(str::to_owned);
     execute_at(&root, &independent, &repo, &fake).unwrap();
+    let tip = fixture_head(&repo);
+    let standalone = test_receipt_path(&root, &repo.canonicalize().unwrap(), &tip, &targeted_test(&independent).unwrap());
+    let original = std::fs::read(&standalone).unwrap();
+    let mut receipt: serde_json::Value = serde_json::from_slice(&original).unwrap();
+    let log = PathBuf::from(receipt["test"]["selected_log"].take().as_str().unwrap());
+    let contents = std::fs::read(&log).unwrap();
+    let refused = || {
+        let passing = PassingTests::new(&root, &repo, &tip);
+        assert_eq!(passing.records().len(), 3);
+        assert_eq!(passing.portable().len(), 3);
+    };
+    std::fs::write(&standalone, serde_json::to_vec(&receipt).unwrap()).unwrap();
+    refused();
+    std::fs::write(&standalone, original).unwrap();
+    for bad in ["", "Summary [ 0.01s] 1 test run: 0 passed, 1 failed"] {
+        std::fs::write(&log, bad).unwrap();
+        refused();
+    }
+    std::fs::write(&log, contents).unwrap();
     std::fs::create_dir(repo.join("changelog.d")).unwrap();
     std::fs::write(repo.join("changelog.d/fixture.md"), "Fixture\n").unwrap();
     fixture_commit_as(&repo, "docs only");
@@ -976,7 +1011,7 @@ echo '     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped'"#);
     for (fault, expected_calls) in [
         ("zero", 4), ("fail", 4), ("empty", 4), ("missing", 1), ("no-audit", 2),
         ("no-completion", 2), ("decoy", 2), ("skipped", 5), ("suffix", 5), ("ambiguous", 5),
-        ("write-fault", 5), ("compiler-edit", 3), ("env-compiler-edit", 3), ("config-edit", 3), ("edit", 3),
+        ("omitted", 5), ("write-fault", 5), ("compiler-edit", 3), ("env-compiler-edit", 3), ("config-edit", 3), ("edit", 3),
     ] {
         let marker = repo.join("target").join(fault);
         std::fs::write(&marker, last.to_str().unwrap()).unwrap();
@@ -987,7 +1022,7 @@ echo '     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped'"#);
             assert!(error.contains("UNPROVEN_CHANGED_TEST") && error.contains(&unproven), "{error}");
         }
         let calls = std::fs::read_to_string(repo.join("target/invocations")).unwrap();
-        assert_eq!(calls.lines().count(), 1 + expected_calls, "{fault}: {calls}");
+        assert_eq!(calls.lines().count(), 2 + expected_calls, "{fault}: {calls}");
         check_close(false);
         std::fs::remove_file(marker).unwrap();
         if fault == "write-fault" {
@@ -1029,7 +1064,13 @@ echo '     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped'"#);
     // original batch must produce fresh named proofs with the shared roots.
     std::fs::remove_file(repo.join("target/park")).unwrap();
     git(&repo, &["update-ref", "refs/remotes/origin/main", &fixture_head(&repo)]).unwrap();
-    std::fs::write(repo.join(source_path), r#"#[path = "\u{0061}.rs"] mod nested;"#).unwrap();
+    std::fs::create_dir_all(repo.join("crates/cas-project/tests")).unwrap();
+    std::fs::write(repo.join("crates/cas-project/tests/other.rs"), "pub fn helper() {}").unwrap();
+    std::fs::write(repo.join("Cargo.toml"), "[workspace]\nmembers=['cas-cli','crates/cas-project']\n").unwrap();
+    std::fs::write(repo.join(source_path), "mod uncertain;\n#[test] fn selected_changed() { assert!(true); }").unwrap();
+    std::fs::write(repo.join("crates/cas-project/src/uncertain.rs"), r#"#[path = "\u{0061}.rs"] mod nested;"#).unwrap();
+    let mut group = group;
+    group.extend(["--and", "nextest", "run", "-p", "cas-project", "--test", "other", "-E", "test(selected)"].map(str::to_owned));
     fixture_commit_as(&repo, "escaped path");
     execute_at(&root, &group, &repo, &fake).unwrap_err();
     let wide = ["nextest", "run", "-p", "cas-project", "--all-targets"].map(str::to_owned);
@@ -1037,7 +1078,8 @@ echo '     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped'"#);
     execute_at(&root, &group, &repo, &fake).unwrap();
     let head = fixture_head(&repo);
     let recovered = PassingTests::new(&root, &repo, &head);
-    assert_eq!(recovered.portable().len(), 3);
+    assert_eq!(recovered.portable().len(), 4);
+    assert!(stability::missing(&recovered, &[required[0].clone()]).is_empty());
     assert!(widened::missing(&recovered, &[widened::Scope::Crate("cas-project".into())], &Default::default()).is_empty());
 }
 
@@ -1109,7 +1151,7 @@ fn named_test_path_hides_host_tools_beside_cargo_cas_a9fc() {
     command -v cas-a9fc-downstream-tool > /dev/null || exit 26
     command -v cas-1c4b-beside-harness-tool > /dev/null || exit 27
     printf '%s\n' "$PATH" > target/selected-path
-    printf '     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped\n'"#,
+    printf 'PASS [ 0.01s] cas selected\n     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped\n'"#,
     );
     let args = [
         "nextest",
@@ -1164,7 +1206,7 @@ fn real_rustup_cargo_cannot_restore_host_harness_path_cas_a9fc() {
         exit 23
     fi
 done
-printf '     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped\n'"#);
+printf 'PASS [ 0.01s] cas selected\n     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped\n'"#);
         let path = std::env::join_paths(
             std::iter::once(bin.clone()).chain(std::env::split_paths(&original)),
         ).unwrap();
@@ -1286,7 +1328,7 @@ fn scratch_root_worker_check_builds_into_relocated_target() {
 else
     export {PROBE}={:?}
     {:?} --exact workflow_app_tests::factory_worker_check::scratch_root_worker_check_builds_into_relocated_target --nocapture || exit 6
-    printf '     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped\n'
+    printf 'PASS [ 0.01s] cas worker\n     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped\n'
 fi"#,
         expected.display().to_string(),
         crate::factory_target_cache::owner::MARKER,
@@ -1382,7 +1424,7 @@ fn worker_memory_scope_keeps_targeted_test_receipts_and_lease() {
     fake_cargo(&cargo, r#"[ "$1" = nextest ] || exit 3
 [ -e "/proc/self/fd/$CAS_TARGET_LEASE_FD" ] || exit 4
 [ -n "$CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER$CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUNNER" ] || exit 5
-printf '     Summary [ 0.01s] 2 tests run: 2 passed, 0 skipped\n'"#);
+printf 'PASS [ 0.01s] cas worker_one\nPASS [ 0.01s] cas worker_two\n     Summary [ 0.01s] 2 tests run: 2 passed, 0 skipped\n'"#);
     let args = ["nextest", "run", "-p", "cas", "-E", "test(worker)"].map(str::to_string);
     execute_at_with_scope(&root, &args, &repo, &cargo, Some(&scope), None).unwrap();
     let receipts = passing_test_receipts(&root, &repo, &fixture_head(&repo));
@@ -1428,7 +1470,7 @@ for key in ('RUSTC_WRAPPER', 'RUSTC_WORKSPACE_WRAPPER'):
 (repo / 'target/observed').write_text('owned')
 PY
 if [ "$1" = nextest ]; then
-    printf '     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped\n'
+    printf 'PASS [ 0.01s] cas worker\n     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped\n'
 fi"#);
     for direct in [true, false] {
         let repo = root.join(format!("worktrees/worker-{direct}"));
@@ -1484,7 +1526,7 @@ leak = subprocess.Popen(['sleep', '30'], stdin=subprocess.DEVNULL, stdout=subpro
                         stderr=subprocess.DEVNULL, start_new_session=True)
 (repo / 'target/leaked-pid').write_text(str(leak.pid))
 PY
-printf '     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped
+printf 'PASS [ 0.01s] cas worker\n     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped
 '"#
         ),
     );
@@ -1553,7 +1595,7 @@ fn managed_review_test_does_not_inherit_host_runner_cas_edeb() {
             r#"[ "$1" = nextest ] || exit 2
 [ -z "${{{variable}:-}}" ] || {{ echo 'test command inherited host runner' >&2; exit 3; }}
 python3 -c 'import os, sys; sys.exit(0 if not os.environ.get("{variable}") else 4)'
-printf '     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped\n'"#
+printf 'PASS [ 0.01s] cas worker\n     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped\n'"#
         ),
     );
     let args = ["nextest", "run", "-p", "cas", "--lib", "-E", "test(worker)"]
@@ -1780,7 +1822,7 @@ fn runner_leaves_zig_discovery_to_the_build_script() {
         &fake,
         r#"[ -z "${ZIG:-}" ] || exit 9
 printf 'called\n' >> "$PWD/target/called"
-printf '     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped\n'"#,
+printf 'PASS [ 0.01s] cas worker\n     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped\n'"#,
     );
     std::fs::create_dir(repo.join("target")).unwrap();
     let args = vec!["-p".into(), "cas".into(), "--lib".into()];
@@ -1936,7 +1978,7 @@ assert os.environ.get('CAS_WORKER_NEXTEST_DISCOVERY_TIMEOUT_SECS') == '120'
 assert os.environ.get('CARGO_TARGET_DIR') == str(Path.cwd() / 'target')
 (Path.cwd() / 'target' / 'isolated-home-observed').write_text('done')
 PYENV
-printf '     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped\n'
+printf 'PASS [ 0.01s] cas worker\n     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped\n'
 "#, home=home.to_str().unwrap()));
     let scope = dir.path().join("scope");
     fake_scope(&scope, "while [ \"$1\" != -- ]; do shift; done; shift; exec \"$@\"");
@@ -1998,7 +2040,7 @@ fn targeted_runner_guards_counts_dirty_trees_and_failed_retries() {
         &fake,
         r#"[ "$CARGO_TARGET_DIR" = "$PWD/target" ] || exit 3
 [ "$1 $2 $3 $4 $5 $6" = 'nextest run -p cas --lib -E' ] || exit 4
-printf '     Summary [ 0.01s] 2 tests run: 2 passed, 0 skipped\n'"#,
+printf 'PASS [ 0.01s] cas worker_one\nPASS [ 0.01s] cas worker_two\n     Summary [ 0.01s] 2 tests run: 2 passed, 0 skipped\n'"#,
     );
     let args = vec![
         "nextest".into(),
@@ -2034,7 +2076,7 @@ assert os.environ.get('CARGO_TARGET_DIR') == str(Path.cwd() / 'target'), 'privat
 assert os.environ.get('CAS_WORKER_NEXTEST_DISCOVERY_TIMEOUT_SECS') == '120', 'discovery bound lost'
 (Path.cwd() / 'target' / 'environment-observed').write_text('credential-free private config')
 PYENV
-printf '     Summary [ 0.01s] 2 tests run: 2 passed, 0 skipped\n'
+printf 'PASS [ 0.01s] cas worker_one\nPASS [ 0.01s] cas worker_two\n     Summary [ 0.01s] 2 tests run: 2 passed, 0 skipped\n'
 "#, xdg=xdg.to_str().unwrap()));
     let scope = dir.path().join("scope");
     fake_scope(&scope, "while [ \"$1\" != -- ]; do shift; done; shift; exec \"$@\"");
@@ -2045,7 +2087,7 @@ printf '     Summary [ 0.01s] 2 tests run: 2 passed, 0 skipped\n'
     for key in ISOLATED_TEST_CREDENTIALS { assert!(std::env::var_os(key).is_some(), "parent {key} changed"); }
     assert_eq!(std::env::var_os("XDG_CONFIG_HOME"), Some(dir.path().join("inherited-xdg").into_os_string()));
     assert_eq!(std::env::var("CAS_SESSION_ID").as_deref(), Ok("worker-env-fixture"));
-    fake_cargo(&fake, "printf '     Summary [ 0.01s] 2 tests run: 2 passed, 0 skipped\\n'");
+    fake_cargo(&fake, "printf 'PASS [ 0.01s] cas other_one\nPASS [ 0.01s] cas other_two\n     Summary [ 0.01s] 2 tests run: 2 passed, 0 skipped\\n'");
     assert_eq!(
         passing_test_identities(&root, &repo, &head),
         [(head.clone(), "cas".into(), "test(worker)".into(), 2)]
@@ -2072,7 +2114,7 @@ printf '     Summary [ 0.01s] 2 tests run: 2 passed, 0 skipped\n'
     assert!(execute_at(&root, &args, &repo, &fake).is_err());
     fake_cargo(
         &fake,
-        "printf '     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped\\n'\nexit 12",
+        "printf 'PASS [ 0.01s] cas worker\n     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped\\n'\nexit 12",
     );
     assert!(execute_at(&root, &args, &repo, &fake).is_err());
     std::fs::write(repo.join("dirty.rs"), "// dirty").unwrap();
@@ -2083,7 +2125,7 @@ printf '     Summary [ 0.01s] 2 tests run: 2 passed, 0 skipped\n'
     std::fs::remove_file(repo.join("dirty.rs")).unwrap();
     fake_cargo(
         &fake,
-        "printf '     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped\\n'\nprintf dirty > changed.rs",
+        "printf 'PASS [ 0.01s] cas worker\n     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped\\n'\nprintf dirty > changed.rs",
     );
     assert!(execute_at(&root, &args, &repo, &fake).is_err());
     assert_eq!(passing_test_receipts(&root, &repo, &head).len(), 1);

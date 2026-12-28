@@ -50,9 +50,8 @@ else
     trap 'rm -f "${log}" "${clean_log}"; rm -rf "${codex_test_home}"' EXIT
 fi
 
-echo "Running: ${CARGO} $*"
-echo
-if [[ "${1:-}" == nextest && "${2:-}" == run && -n "${CAS_WORKER_NEXTEST_DISCOVERY_TIMEOUT_SECS:-}" ]]; then
+echo "Running: ${CARGO} $*" >&2
+if [[ "${1:-}" == nextest && ( "${2:-}" == run || "${2:-}" == list ) && -n "${CAS_WORKER_NEXTEST_DISCOVERY_TIMEOUT_SECS:-}" ]]; then
     # The capped worker runner sets this bound. Cargo may compile for much
     # longer. Metadata runs skip that build and start discovery immediately.
     # Otherwise start after Cargo’s Finished line. Disarm the clock when
@@ -102,7 +101,7 @@ def emit(message):
     write((message + "\n").encode(errors="replace"))
 
 def write(data):
-    os.write(1, data)
+    os.write(2 if listing else 1, data)
     os.write(3, data)
 
 def listing_child(root):
@@ -242,9 +241,10 @@ for watched in watched_signals:
 # Preserve the admitted target lease through the watchdog, while Popen still
 # closes every unrelated inherited descriptor before launching Cargo.
 lease_fd = os.environ.get("CAS_TARGET_LEASE_FD")
+listing = args[1] == "list"
 child = subprocess.Popen(
-    [cargo, *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-    stderr=subprocess.STDOUT, start_new_session=True,
+    [cargo, *args], stdin=subprocess.DEVNULL, stdout=None if listing else subprocess.PIPE,
+    stderr=subprocess.PIPE if listing else subprocess.STDOUT, start_new_session=True,
     pass_fds=(int(lease_fd),) if lease_fd else (),
 )
 if not hasattr(os, "waitid") and hasattr(select, "kqueue"):
@@ -260,7 +260,7 @@ if not hasattr(os, "waitid") and hasattr(select, "kqueue"):
         exit_queue = None
 if pending_signal is not None:
     forward_signal(pending_signal, None)
-selector.register(child.stdout, selectors.EVENT_READ)
+selector.register(child.stderr if listing else child.stdout, selectors.EVENT_READ)
 group_cleaned = False
 try:
     while True:
@@ -322,6 +322,7 @@ PY
     wait "${runner_pid}"
     cargo_status=$?
     trap - TERM INT HUP
+    if [[ "$2" == list ]]; then exit "${cargo_status}"; fi
 else
     (cd "${REPO_ROOT}" && "${CARGO}" "$@" 2>&1) | tee "${log}"
     cargo_status="${PIPESTATUS[0]}"

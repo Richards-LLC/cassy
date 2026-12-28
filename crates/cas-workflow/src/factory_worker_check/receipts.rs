@@ -217,32 +217,20 @@ impl<'a> PassingTests<'a> {
     /// This machine's passing receipts at the head, for the task row.
     pub fn portable(&self) -> Vec<cas_types::PortableTestReceipt> {
         self.records().iter().filter_map(|(tested_head, package, test)| {
-            let passing_run = test.selected_log.as_ref().and_then(|path| std::fs::read_to_string(path).ok())
-                .map(|log| passing_run_lines(&log)).unwrap_or_default();
-            let valid = match package {
-                Some(package) => test.widened.is_none()
-                    && matches_build(&passing_run, tested_head, &test.filter, &test.batch_packages)
-                    && test.executed_filter().is_some_and(|filter| {
-                        passing_run_proves(
-                            (self.repo, tested_head),
-                            &passing_run,
-                            package,
-                            test.harness.as_deref(),
-                            filter,
-                            test.count,
-                            test.stability.as_ref(),
-                        )
-                        .is_ok()
-                    }),
-                None => test.stability.as_ref().is_some_and(stability::valid) || test.widened.as_ref().is_some_and(widened::valid),
+            let (binary, log_sha256, passing_run) = match package {
+                Some(_) if test.widened.is_none() => checked_execution(self.cas_root, self.repo, tested_head, test)?,
+                None if test.stability.as_ref().is_some_and(stability::valid)
+                    || test.widened.as_ref().is_some_and(widened::valid) =>
+                    (String::new(), adapter_digest(&test.filter), String::new()),
+                _ => return None,
             };
-            valid.then(|| cas_types::PortableTestReceipt {
+            Some(cas_types::PortableTestReceipt {
                 head: self.head.to_string(), tested_head: tested_head.clone(),
                 package: package.clone().unwrap_or_default(), harness: test.harness.clone(),
                 workspace: test.workspace.clone(),
                 batch_packages: test.batch_packages.clone(),
                 filter: test.filter.clone(), count: test.count,
-                log_sha256: passing_run_digest(&test.filter, &passing_run, test.workspace.as_deref(), &test.batch_packages), passing_run,
+                binary, log_sha256, passing_run,
                 stability: test.stability.as_ref().and_then(|proof| serde_json::to_value(proof).ok()),
                 widened: test.widened.as_ref().and_then(|proof| serde_json::to_value(proof).ok()),
             })
@@ -282,6 +270,11 @@ impl<'a> PassingTests<'a> {
                 let Ok(stability) = synced.stability.clone().map(serde_json::from_value::<stability::Proof>).transpose() else { continue };
                 let Ok(widened) = synced.widened.clone().map(serde_json::from_value::<widened::Proof>).transpose() else { continue };
                 let adapter = synced.package.is_empty();
+                let synced_target = synced.harness.clone().map_or(TestTarget::Lib, TestTarget::Test);
+                let ran = Selection::Test {
+                    package: synced.package.clone(), target: synced_target.clone(),
+                    filter: Some(synced.filter.clone()), workspace: synced.workspace.clone(),
+                };
                 let admissible = synced.head == self.head
                     && valid_git_oid(&synced.head)
                     && valid_git_oid(&synced.tested_head)
@@ -294,13 +287,15 @@ impl<'a> PassingTests<'a> {
                     && stability.as_ref().is_none_or(stability::valid)
                     && widened.as_ref().is_none_or(widened::valid)
                     && synced.harness.as_deref().is_none_or(valid_package)
-                    && matches_build(&synced.passing_run, &synced.tested_head, &synced.filter, &synced.batch_packages)
-                    && passing_run_digest(&synced.filter, &synced.passing_run, synced.workspace.as_deref(), &synced.batch_packages) == synced.log_sha256
-                    && if adapter { stability.is_some() || widened.is_some() } else {
-                        passing_run_proves((self.repo, &synced.tested_head), &synced.passing_run, &synced.package,
-                            synced.harness.as_deref(), &synced.filter, synced.count, stability.as_ref()).is_ok()
+                    && if adapter {
+                        (stability.is_some() || widened.is_some()) && synced.batch_packages.is_empty()
+                            && synced.passing_run.is_empty() && synced.log_sha256 == adapter_digest(&synced.filter)
+                    } else {
+                        widened.is_none() && !synced.binary.is_empty()
+                            && execution_digest(&synced.tested_head, &ran, &synced.batch_packages, &synced.binary, &synced.passing_run) == synced.log_sha256
+                            && passing_run_proves((self.repo, &synced.tested_head), &synced.passing_run, &synced.package,
+                                synced.harness.as_deref(), &synced.filter, synced.count, stability.as_ref()).is_ok()
                     };
-                let synced_target = synced.harness.clone().map_or(TestTarget::Lib, TestTarget::Test);
                 let local = records.iter().any(|(_, package, test)| {
                     package.as_deref() == (!adapter).then_some(synced.package.as_str())
                         && test.workspace == synced.workspace
@@ -308,12 +303,7 @@ impl<'a> PassingTests<'a> {
                         && test.filter == synced.filter
                 });
                 if admissible && !local {
-                    let ran = (!adapter).then(|| Selection::Test {
-                        package: synced.package.clone(),
-                        target: synced_target,
-                        filter: Some(synced.filter.clone()),
-                        workspace: synced.workspace.clone(),
-                    });
+                    let ran = (!adapter).then_some(ran);
                     records.push((synced.tested_head.clone(), (!adapter).then(|| synced.package.clone()), TestReceipt {
                         batch_packages: synced.batch_packages.clone(),
                         filter: synced.filter.clone(),
@@ -519,26 +509,64 @@ pub fn passing_test_records(
         .into_iter()
         .map(|((package, _, _, _), (receipt_head, test))| (receipt_head, package, test))
         // Validate only eligible logs, never every historical run in every checkout.
-        .filter(|(head, package, test)| local_build_matches(&repo, head, package.as_deref(), test))
+        .filter(|(head, package, test)| if package.is_none() {
+            test.batch_packages.is_empty()
+        } else {
+            checked_execution(cas_root, &repo, head, test).is_some()
+        })
         .collect();
     (records, voided)
 }
 
-fn local_build_matches(repo: &Path, head: &str, package: Option<&str>, test: &TestReceipt) -> bool {
-    let Some(path) = &test.selected_log else {
-        // Legacy and adapter proofs cannot stand for a grouped build.
-        return test.batch_packages.is_empty();
-    };
-    let Ok(log) = std::fs::read_to_string(path) else { return false };
-    if test.batch_packages.is_empty() {
-        return matches_build(&log, head, &test.filter, &[]);
+fn adapter_digest(filter: &str) -> String {
+    hex::encode(Sha256::digest(format!("{filter}\n")))
+}
+
+fn execution_digest(head: &str, ran: &Selection, roots: &[String], binary: &str, lines: &str) -> String {
+    hex::encode(Sha256::digest(serde_json::to_vec(&(head, ran, roots, binary, lines)).expect("test execution")))
+}
+
+// Keep the runner's record separate from both the editable selection receipt
+// and the redirected log. Neither review nor export can mint a new execution.
+fn execution_path(root: &Path, log: &Path, contents: &str) -> PathBuf {
+    let mut key = Sha256::new();
+    key.update(log.as_os_str().as_encoded_bytes());
+    key.update([0]);
+    key.update(contents);
+    root.join("worker-checks/executions").join(hex::encode(key.finalize()))
+}
+
+pub(super) fn record_execution(root: &Path, head: &str, ran: &Selection, roots: &[String], binary: &str,
+    log: &Path, contents: &str) -> Result<()> {
+    let path = execution_path(root, log, contents);
+    let digest = execution_digest(head, ran, roots, binary, &passing_run_lines(contents));
+    let bytes = serde_json::to_vec(&(binary, digest))?;
+    std::fs::create_dir_all(path.parent().context("execution directory")?)?;
+    match File::create_new(&path) {
+        Ok(mut file) => std::io::Write::write_all(&mut file, &bytes)?,
+        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists && std::fs::read(&path)? == bytes => {}
+        Err(err) => return Err(err.into()),
     }
-    let Some(package) = package else { return false };
-    let run = passing_run_lines(&log);
-    test.ran.is_some() && test.widened.is_none() && test.workspace.is_none()
-        && matches_build(&run, head, &test.filter, &test.batch_packages)
-        && passing_run_proves((repo, head), &run, package, test.harness.as_deref(),
-            &test.filter, test.count, test.stability.as_ref()).is_ok()
+    Ok(())
+}
+
+fn checked_execution(root: &Path, repo: &Path, head: &str, test: &TestReceipt) -> Option<(String, String, String)> {
+    let ran = test.ran.as_ref()?;
+    let path = test.selected_log.as_ref()?;
+    let log = std::fs::read_to_string(path).ok()?;
+    let (binary, digest): (String, String) = serde_json::from_slice(
+        &std::fs::read(execution_path(root, path, &log)).ok()?).ok()?;
+    let lines = passing_run_lines(&log);
+    if binary.is_empty() || execution_digest(head, ran, &test.batch_packages, &binary, &lines) != digest {
+        return None;
+    }
+    if let Some(filter) = ran.filter() {
+        passing_run_proves((repo, head), &lines, ran.package(), ran.harness(), filter, test.count, test.stability.as_ref()).ok()?;
+    } else if !test.batch_packages.is_empty() || passing_summary_count(&lines).ok()? != test.count
+        || pass_rows(&lines).len() as u64 != test.count {
+        return None;
+    }
+    Some((binary, digest, lines))
 }
 
 pub(super) fn worktree_receipt_entries(cas_root: &Path, repo: &Path, head: &str) -> impl Iterator<Item = (PathBuf, std::fs::DirEntry)> {
@@ -1092,18 +1120,6 @@ pub fn record_passing_test_with_log_for_tests(
     filter: &str,
 ) {
     record_passing_test_for_tests(cas_root, repo, head, package, filter);
-    let repo = repo.canonicalize().expect("canonical repo");
-    let path = test_receipt_path(cas_root, &repo, head, &TargetedTest {
-        package: package.to_string(), harness: None, filter: filter.to_string(),
-    });
-    let mut record: CheckReceipt = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    let log = path.with_extension("log");
-    std::fs::write(&log, format!(
-        "    Starting 1 test across 1 binary\n        PASS [   0.010s] (1/1) {package} {}::tests::passes\n     Summary [   0.010s] 1 test run: 1 passed, 0 skipped\n",
-        filter.trim_start_matches("test(").trim_end_matches(')'),
-    )).unwrap();
-    record.test.as_mut().unwrap().selected_log = Some(log);
-    std::fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
 }
 
 /// Write the receipt a passing targeted run leaves, for tests of the gates
@@ -1163,6 +1179,19 @@ fn record_rust_target_pass_for_tests(
     let path = selection_receipt_path(cas_root, &repo, head, &ran);
     std::fs::create_dir_all(path.parent().expect("receipt directory"))
         .expect("create receipt directory");
+    let log = path.with_extension("log");
+    let binary = package.split('@').next().unwrap();
+    let binary = harness.map_or_else(|| binary.to_string(), |name| format!("{binary}::{name}"));
+    let names = filter.split('|').map(|term| term.trim().trim_start_matches("test(").trim_start_matches('=').trim_end_matches(')'))
+        .collect::<Vec<_>>();
+    let count = names.len() as u64;
+    let mut contents = format!("    Starting {count} tests across 1 binary\n");
+    for name in names {
+        contents.push_str(&format!("        PASS [   0.010s] {binary} {name}\n"));
+    }
+    contents.push_str(&format!("     Summary [   0.010s] {count} tests run: {count} passed, 0 skipped\n"));
+    std::fs::write(&log, &contents).unwrap();
+    record_execution(cas_root, head, &ran, &[], &binary, &log, &contents).unwrap();
     let record = CheckReceipt {
         no_default_features: false,
         target: None,
@@ -1175,13 +1204,13 @@ fn record_rust_target_pass_for_tests(
             batch_packages: Vec::new(),
             filter: filter.to_string(),
             harness: harness.map(str::to_owned),
-            count: 1,
+            count,
             workspace: None,
             ran: Some(ran),
             requested: None,
             stability,
             widened: None,
-            selected_log: None,
+            selected_log: Some(log),
             host_path_opt_out: None,
             supervisor_recorded: None,
         }),

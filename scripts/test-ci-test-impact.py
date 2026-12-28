@@ -347,22 +347,28 @@ mod untested;
         self.assertNotIn(archive, printed('docs/guide.md'))
 
     def test_grouped_dependencies_and_host_cfg(self):
-        for section in ("dependencies", "dev-dependencies"):
+        for section, optional in (("dependencies", True), ("target.'cfg(windows)'.dependencies", False)):
             self.put("cas-cli/Cargo.toml", f"""[package]
 name="cas"
+[features]
+default={('["dep:shared"]' if optional else '[]')}
 [{section}]
-shared={{path="../crates/shared",features=["extra"]}}
+shared={{path="../crates/shared",optional={str(optional).lower()},features=["extra"]}}
 """)
             self.put("crates/shared/Cargo.toml", '[package]\nname="shared"\n[features]\nextra=[]\n')
             self.put("crates/shared/src/lib.rs", """
 mod regular { #[test] fn ordinary() {} }
 #[cfg(feature="extra")] mod feature_only;
+#[cfg(not(feature="extra"))] mod inverse { #[test] fn inverse_case() {} }
 """)
             path = "crates/shared/src/feature_only.rs"
             self.put(path, '#[cfg(target_os="macos")] #[test] fn apple() {}\n#[cfg(not(target_os="linux"))] #[test] fn other() {}\n')
             for host in ("darwin", "linux"):
                 with patch.object(sys, "platform", host):
                     split = impact.lane_split(self.root, dict(paths=[path], mode="scoped", commands=[]))
+                    whole = impact.lane_split(self.root, dict(paths=["crates/shared/src/lib.rs"], mode="scoped", commands=[]))
+                    self.assertIn("test(inverse::)", whole["batch"])
+                    self.assertEqual("test(feature_only::)" in whole["batch"], host == "darwin")
                     self.assertEqual("test(feature_only::)" in split["batch"], host == "darwin", (host, section, split))
 
     def test_worker_command_runs_the_cas_suite_that_tests_another_crate_cas_ca385c0e(self):

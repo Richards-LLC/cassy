@@ -901,7 +901,10 @@ pub struct PortableTestReceipt {
     pub harness: Option<String>,
     pub filter: String,
     pub count: u64,
-    /// SHA-256 of the minting `filter`, a newline, `passing_run`, and optional NUL-delimited workspace and batch roots.
+    /// Runner identity of the selected binary (Nextest binary path for a frozen build).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub binary: String,
+    /// Digest of the tested commit, selection, build, and verified PASS and Summary rows.
     pub log_sha256: String,
     /// The run's nextest PASS and Summary lines from its selected-test log,
     /// so the receiving machine can check the run passed this filter.

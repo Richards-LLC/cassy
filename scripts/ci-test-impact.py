@@ -537,15 +537,15 @@ def rust_items(ts, ps, begin, end):
         index += 1
 
 
-def cfg_enabled(expr, features):
-    """Evaluate known host predicates. Unknown conditions cannot exclude an owner."""
+def cfg_enabled(expr):
+    """Only exclude known host mismatches. Cargo resolves features at build time."""
     host = {"darwin": "macos", "win32": "windows"}.get(sys.platform, sys.platform)
     if expr[:1] in (["all"], ["any"], ["not"]) and expr[1:2] == ["("]:
         parts, depth, start = [], 0, 2
         for i in range(2, len(expr)):
             if depth == 0 and expr[i] in {",", ")"}:
                 if i > start:
-                    parts.append(cfg_enabled(expr[start:i], features))
+                    parts.append(cfg_enabled(expr[start:i]))
                 start = i + 1
             depth += (expr[i] == "(") - (expr[i] == ")")
         if expr[0] == "not":
@@ -554,61 +554,25 @@ def cfg_enabled(expr, features):
         return decisive if decisive in parts else None if None in parts else not decisive
     if expr[:2] == ["target_os", "="]:
         return expr[2] == f'"{host}"'
-    if expr[:2] == ["feature", "="] and features is not None:
-        return expr[2].strip('"') in features
     return {"test": True, "unix": host != "windows", "windows": host == "windows"}.get("".join(expr))
 
 
-def runs_here(attributes, features=None):
+def runs_here(attributes):
     for row in attributes:
         if not row:
             continue
-        if row[0] == "ignore" or row[0] == "cfg" and cfg_enabled(row[2:-1], features) is False:
+        if row[0] == "ignore" or row[0] == "cfg" and cfg_enabled(row[2:-1]) is False:
             return False
-        if row[0] == "cfg_attr" and row[-3:] == [",", "ignore", ")"] and cfg_enabled(row[2:-3], features):
+        if row[0] == "cfg_attr" and row[-3:] == [",", "ignore", ")"] and cfg_enabled(row[2:-3]):
             return False
     return True
-
-
-def worker_features(root, crates, packages):
-    """Follow default and dependency feature edges from the test build roots."""
-    common = tomllib.loads((root / "Cargo.toml").read_text())["workspace"].get("dependencies", {})
-    features = {name: set() for name in crates}
-    pending = [(name, "default") for name in packages if name in crates]
-    while pending:
-        name, flag = pending.pop()
-        if flag in features[name]:
-            continue
-        features[name].add(flag)
-        manifest = crates[name][1]
-        if flag == "default":
-            for section in [manifest, *manifest.get("target", {}).values()]:
-                for kind in ("dependencies", "dev-dependencies"):
-                    if kind == "dev-dependencies" and name not in packages:
-                        continue
-                    for key, dep in section.get(kind, {}).items():
-                        dep = dep if isinstance(dep, dict) else {}
-                        shared = common.get(key, {}) if dep.get("workspace") else {}
-                        shared = shared if isinstance(shared, dict) else {}
-                        target = dep.get("package", shared.get("package", key))
-                        if target in crates and not dep.get("optional"):
-                            pending.extend((target, item) for item in [*shared.get("features", []), *dep.get("features", [])])
-                            if dep.get("default-features", shared.get("default-features", True)):
-                                pending.append((target, "default"))
-        for item in manifest.get("features", {}).get(flag, []):
-            dep, slash, feature = item.partition("/")
-            if not slash:
-                pending.append((name, item))
-            elif dep.rstrip("?") in crates:
-                pending.append((dep.rstrip("?"), feature))
-    return features
 
 
 def is_test(attributes):
     return any(row and row[0] not in {"cfg", "cfg_attr"} and "test" in row for row in attributes)
 
 
-def module_tests(source, directory, features, body=None, parsed=None):
+def module_tests(source, directory, body=None, parsed=None):
     """Whether a module holds a test that runs here (True), only others (False) or none (None)."""
     from rust_test_source import tokens, pairs
     if parsed is None:
@@ -619,26 +583,26 @@ def module_tests(source, directory, features, body=None, parsed=None):
         if kind == "fn":
             state = True if is_test(attributes) else None
         else:
-            state = child_tests(source, directory, name, attributes, inner, parsed, features)
+            state = child_tests(source, directory, name, attributes, inner, parsed)
         if state is not None:
-            found = found or (state and runs_here(attributes, features))
+            found = found or (state and runs_here(attributes))
             if found:
                 return True
     return found
 
 
-def child_tests(source, directory, name, attributes, inner, parsed, features):
+def child_tests(source, directory, name, attributes, inner, parsed):
     if inner:
-        return module_tests(source, directory / name, features, inner, parsed)
+        return module_tests(source, directory / name, inner, parsed)
     path = next((row[2].strip('"') for row in attributes if row[:2] == ["path", "="]), None)
     if path:
         child = source.parent / path
-        return module_tests(child, child.parent, features) if child.is_file() else None
+        return module_tests(child, child.parent) if child.is_file() else None
     child = next((file for file in (directory / f"{name}.rs", directory / name / "mod.rs") if file.is_file()), None)
-    return module_tests(child, directory / name, features) if child else None
+    return module_tests(child, directory / name) if child else None
 
 
-def root_tests(source, features=()):
+def root_tests(source):
     """Name filters covering every test of a library or harness, and the ones that cannot run here.
 
     The capped worker runs named tests only and refuses a name that matches
@@ -652,9 +616,9 @@ def root_tests(source, features=()):
         if kind == "fn":
             state = True if is_test(attributes) else None
         else:
-            state = child_tests(source, source.parent, name, attributes, inner, parsed, features)
+            state = child_tests(source, source.parent, name, attributes, inner, parsed)
         if state is not None:
-            (names if state and runs_here(attributes, features) else skipped).append(name + ("::" if kind == "mod" else ""))
+            (names if state and runs_here(attributes) else skipped).append(name + ("::" if kind == "mod" else ""))
     return names, skipped
 
 
@@ -725,7 +689,7 @@ def subject(module):
     return ROLE.sub("", stem) if ROLE.search(stem) else module.split("/", 1)[0]
 
 
-def named_module(source, features):
+def named_module(source):
     """The name a source file's tests carry, when its parent declares it plainly and this host builds it."""
     from rust_test_source import tokens
     module = source.parent if source.name == "mod.rs" else source.with_suffix("")
@@ -733,7 +697,7 @@ def named_module(source, features):
         declared = parent.is_file() and re.search(rf"((?:#\[[^]]*\]\s*)*)(?:pub(?:\([^)]*\))?\s+)?mod\s+{module.name}\s*;", parent.read_text())
         if declared:
             attrs = [[token.value for token in tokens(attr)] for attr in re.findall(r"#\[([^]]*)\]", declared[1])]
-            return module.name if runs_here(attrs, features) and not any(row[:1] == ["path"] for row in attrs) else None
+            return module.name if runs_here(attrs) and not any(row[:1] == ["path"] for row in attrs) else None
     return None
 
 
@@ -778,8 +742,8 @@ def lane_split(root, selection, *, cross_crate_readers=True):
     own = [row["filter"] for row in selection.get("file_contracts", [])] + embedded_filters
     local, unrun, worker = [], [], {}
     def suite_of(package, source):
-        names, skipped = root_tests(source, features[package])
-        unrun.extend(f"{package} {name}: every test in it is ignored or needs a feature or another OS" for name in skipped)
+        names, skipped = root_tests(source)
+        unrun.extend(f"{package} {name}: every test in it is ignored or needs another OS" for name in skipped)
         return names
     def prove(package, harness, *names):
         for name in names:
@@ -806,7 +770,6 @@ def lane_split(root, selection, *, cross_crate_readers=True):
     # Root modules bounding each crate's change; None runs the crate whole.
     scope = {name: None if selection["mode"] != "scoped" or name in embedded else changed_modules(root, crates[name][0], paths)
              for name in direct | (embedded & crates.keys())}
-    features = worker_features(root, crates, {*scope, "cas", "cas-runtime"}) if crates else {}
     sources = {}
     if cross_crate_readers and crates and path_owners:
         # The workspace fallback still emits scoped worker commands.
@@ -866,14 +829,13 @@ def lane_split(root, selection, *, cross_crate_readers=True):
                                    and "/src/" in path and not path.endswith(".md")):
                     # Its own tests first, then its named owners, else its root module's.
                     source = root / path
-                    flags = features[name]
                     directory = source.parent if source.name == "mod.rs" else source.with_suffix("")
-                    has_tests = path.endswith(".rs") and source.is_file() and module_tests(source, directory, flags)
-                    leaf = named_module(source, flags) if has_tests else None
+                    has_tests = path.endswith(".rs") and source.is_file() and module_tests(source, directory)
+                    leaf = named_module(source) if has_tests else None
                     if leaf in {"tests", "test"}:
                         parent = directory.parent
                         owner = parent.with_suffix(".rs")
-                        leaf = named_module(owner if owner.is_file() else parent / "mod.rs", flags)
+                        leaf = named_module(owner if owner.is_file() else parent / "mod.rs")
                     if has_tests or path not in owned:
                         module = leaf or path.split("/src/", 1)[1].split("/", 1)[0].removesuffix(".rs")
                         prove(name, None, module + "::")

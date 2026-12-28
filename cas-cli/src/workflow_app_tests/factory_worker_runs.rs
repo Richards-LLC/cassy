@@ -158,7 +158,7 @@ fn detached_runs_in_a_worker_package_or_its_task_scratch_wake_it_cas_c152() {
         std::fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
     };
-    script(&root.join("fake-cargo"), "printf '     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped\\n'");
+    script(&root.join("fake-cargo"), "printf 'PASS [ 0.01s] cas cas_c152_fixture\n     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped\\n'");
     let shim = root.join("cas-stand-in");
     script(&shim, &format!(
         "CAS_C152_ARGV=$(printf '%s\\n' \"$@\") CAS_C152_CHILD=produce exec \"$CAS_C152_EXE\" --exact {NAME} --nocapture --test-threads=1"

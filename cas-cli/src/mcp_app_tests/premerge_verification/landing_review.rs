@@ -379,7 +379,7 @@ async fn review_waits_for_the_changed_crates_tests_cas_311ba680() {
         }
         if case == "carried" {
             commit_file(repo, "crates/widget/Cargo.toml", "[package]\nname='widget'\n[features]\nextra=[]\n", "optional tests");
-            commit_file(repo, "cas-cli/Cargo.toml", "[package]\nname='cas'\n[dependencies]\nwidget={path='../crates/widget',features=['extra']}\n", "feature consumer");
+            commit_file(repo, "cas-cli/Cargo.toml", "[package]\nname='cas'\n[features]\ndefault=['dep:widget']\n[dependencies]\nwidget={path='../crates/widget',optional=true,features=['extra']}\n", "feature consumer");
             commit_file(repo, "Cargo.toml", "[workspace]\nmembers=['crates/widget','cas-cli','runtime']\n", "members");
             commit_file(repo, "scripts/check-test-shape.py", include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/check-test-shape.py")), "shape");
             commit_file(repo, "runtime/Cargo.toml", "[package]\nname='cas-runtime'\n", "runtime");
@@ -482,9 +482,14 @@ mod gates { mod registry_tests {
                 waits(&["widget --lib"]);
                 let (path, original) = grouped.unwrap();
                 let mut receipt: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+                let log = std::path::PathBuf::from(receipt["test"]["selected_log"].as_str().unwrap());
+                let standalone = fs::read_to_string(&log).unwrap();
+                fs::write(&log, format!("{standalone}worker-build {tested} cas,cas-runtime,widget test(gear::)\n")).unwrap();
                 receipt["test"]["batch_packages"] = serde_json::json!(["cas", "cas-runtime", "widget"]);
                 fs::write(&path, serde_json::to_vec(&receipt).unwrap()).unwrap();
                 waits(&["widget --lib"]);
+                assert!(!crate::factory_worker_check::PassingTests::new(&root, lane, &tested).portable()
+                    .iter().any(|r| r.package == "widget" && r.filter == "test(gear::)"));
                 fs::write(path, original).unwrap();
             }
             "ruled" => drop(call(&f.supervisor, note).await),
@@ -530,7 +535,7 @@ esac
                         "crate retry fails" => drop(check(exact).unwrap_err()),
                         "crate retry hides it" => check(exact).unwrap(),
                         "record fails" => drop(record(&passing, 100).unwrap_err()),
-                        _ => drop(record(&format!("{summary}\n"), 0).unwrap()),
+                        _ => drop(record(&format!("{summary}\n"), 0).unwrap_err()),
                     }
                     fs::remove_file(&fault).unwrap();
                     eprintln!("withdrawn when {lost}");

@@ -392,38 +392,10 @@ fn passing_run_lines(log: &str) -> String {
     let ansi = regex::Regex::new(r"\x1b\[[0-9;]*[A-Za-z]").expect("ANSI pattern");
     let log = ansi.replace_all(log, "");
     log.lines()
-        .filter(|line| line.starts_with("worker-build ") || is_pass_line(line) || line.trim_start().starts_with("Summary ["))
+        .filter(|line| is_pass_line(line) || line.trim_start().starts_with("Summary ["))
         .map(str::trim_end)
         .collect::<Vec<_>>()
         .join("\n")
-}
-
-/// The shared runner appends its build roots to each verified selected log.
-/// Standalone evidence never carries that line, even for the same filter.
-fn matches_build(run: &str, head: &str, filter: &str, packages: &[String]) -> bool {
-    let mut builds = run.lines().filter(|line| line.starts_with("worker-build "));
-    if packages.is_empty() {
-        return builds.next().is_none();
-    }
-    let expected = format!("worker-build {head} {} {}", packages.join(","), filter.trim_end());
-    builds.eq([expected.as_str()]) && unmatched_filter_terms(filter, run).is_empty()
-}
-
-/// cas-289b: whether carried run lines prove `count` passing tests, each of
-/// `package` (and `harness`) and selected by `filter`.
-/// cas-289b: digest of a carried run bound to the filter that minted it.
-fn passing_run_digest(filter: &str, passing_run: &str, workspace: Option<&Path>, batch_packages: &[String]) -> String {
-    let mut digest = Sha256::new();
-    digest.update(format!("{filter}\n{passing_run}"));
-    if let Some(workspace) = workspace {
-        digest.update(b"\0");
-        digest.update(workspace.as_os_str().as_encoded_bytes());
-    }
-    if !batch_packages.is_empty() {
-        digest.update(b"\0batch\0");
-        digest.update(batch_packages.join(","));
-    }
-    hex::encode(digest.finalize())
 }
 
 fn passing_run_proves(tree: (&Path, &str), run: &str, package: &str, harness: Option<&str>, filter: &str, count: u64,
@@ -435,7 +407,7 @@ fn passing_run_proves(tree: (&Path, &str), run: &str, package: &str, harness: Op
     };
     let passes = pass_rows(run);
     let summary = passing_summary_count(run)?;
-    if summary != count || passes.len() as u64 != count {
+    if summary != count || passes.len() as u64 != count || passes.iter().collect::<BTreeSet<_>>().len() != passes.len() {
         bail!("counted {count} passing tests, but the log has {} PASS lines and a summary of {summary}", passes.len());
     }
     if let Some(pass) = passes.iter().find(|pass| pass.0 != binary || !stability::rust::filter_matches(filter, pass.1)) {
@@ -874,6 +846,9 @@ pub fn record_supervisor_test(
     {
         bail!("task assignment or checkout changed while recording; no PASS receipt recorded");
     }
+    passing_run_proves((&repo, &evidence.head), &passing_run_lines(&log), &test.package,
+        test.harness.as_deref(), &test.filter, count, None)?;
+    record_execution(&root, &evidence.head, &ran, &[], ran.package(), &log_path, std::str::from_utf8(&bytes)?)?;
     let provenance = SupervisorRecordedProof {
         supervisor_id,
         task_id: task_id.to_string(),
@@ -1695,12 +1670,12 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
         .iter()
         .map(|sel| selection_receipt_path(&cas_root, &repo, &head, sel))
         .collect::<Vec<_>>();
-    if grouped {
-        update_withdrawals(&cas_root, &repo, &head, &initial_receipts, true)?;
-    }
+    let snapshot = PassingTests::new(&cas_root, &repo, &head);
+    let mut prerequisites = BTreeMap::new();
     let mut runs = Vec::new();
     let mut recoveries = BTreeSet::new();
     let mut missing = BTreeSet::new();
+    let mut identities = BTreeSet::new();
     for requested in tests {
         validate_harness(&workspace, &requested)?;
         let package_dir = nested_package(&repo, &workspace, requested.package())?;
@@ -1750,17 +1725,12 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
                 true,
             )
         } else if let Some(reason) = uncertain_reason {
-            let already_widened = widened::missing(
-                    &PassingTests::new(&cas_root, &repo, &head),
-                    std::slice::from_ref(&scope),
-                    &Default::default(),
-                )
-                .is_empty();
+            let already_widened = *prerequisites.entry(scope.clone()).or_insert_with(||
+                widened::missing(&snapshot, std::slice::from_ref(&scope), &Default::default()).is_empty());
             if grouped {
                 if !already_widened {
                     missing.insert(requested.package().to_owned());
                 }
-                recoveries.insert(scope.clone());
                 (requested.clone(), None, None, true)
             } else if already_widened {
                 (requested.clone(), None, None, true)
@@ -1776,23 +1746,10 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
             (requested.clone(), None, None, false)
         };
         let ran_receipt = selection_receipt_path(&cas_root, &repo, &head, &ran);
-        let requested_receipt = selection_receipt_path(&cas_root, &repo, &head, &requested);
-        let identities = owned.iter().map(|test| test.identity.clone()).collect::<Vec<_>>();
-        let prior = if grouped { Vec::new() } else {
-            stability::prior(&PassingTests::new(&cas_root, &repo, &head), &identities)
-        };
-        for stale in [&ran_receipt, &requested_receipt] {
-            match std::fs::remove_file(stale) {
-                Ok(()) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => return Err(error.into()),
-            }
-        }
-        if withdraw_crate_scope && !grouped {
-            logical.withdrawn.extend(widened::invalidate(&cas_root, &repo, &head, &scope)?);
-        }
-        logical.withdrawn.extend(stability::invalidate(&cas_root, &repo, &head, &identities)?);
-        logical.owned.extend(identities);
+        let owned_ids = owned.iter().map(|test| test.identity.clone()).collect::<Vec<_>>();
+        let prior = if grouped { Vec::new() } else { stability::prior(&snapshot, &owned_ids) };
+        if withdraw_crate_scope { recoveries.insert(scope); }
+        identities.extend(owned_ids);
         let directory = ran_receipt.parent().context("receipt directory")?.join("logs");
         #[cfg(unix)]
         let directory = stdout_log_path()
@@ -1816,6 +1773,28 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
             count,
         });
     }
+    if !missing.is_empty() {
+        let checks = missing.iter().map(|package| format!("nextest run -p {package} --all-targets"))
+            .collect::<Vec<_>>().join(", ");
+        bail!("Uncertain inputs. Run worker-check separately for {checks}, then retry this group");
+    }
+    // No target may withdraw a prerequisite while a peer is still planning.
+    if grouped {
+        update_withdrawals(&cas_root, &repo, &head, &initial_receipts, true)?;
+    }
+    for stale in initial_receipts.iter().chain(runs.iter().map(|run| &run.ran_receipt)).collect::<BTreeSet<_>>() {
+        match std::fs::remove_file(stale) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    for scope in recoveries {
+        logical.withdrawn.extend(widened::invalidate(&cas_root, &repo, &head, &scope)?);
+    }
+    let identities = identities.into_iter().collect::<Vec<_>>();
+    logical.withdrawn.extend(stability::invalidate(&cas_root, &repo, &head, &identities)?);
+    logical.owned.extend(identities);
     // Close carries ancestor receipts across docs-only commits, even for
     // selections with no changed tests for stability::invalidate to withdraw.
     if grouped {
@@ -1833,16 +1812,6 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => return Err(error.into()),
         }
-    }
-    if !missing.is_empty() {
-        let checks = missing.iter().map(|package| format!("nextest run -p {package} --all-targets"))
-            .collect::<Vec<_>>().join(", ");
-        bail!("Uncertain inputs. Run worker-check separately for {checks}, then retry this group");
-    }
-    // All harnesses of one crate share its prerequisite. Withdraw it once,
-    // after checking the entire batch, and restore only on success.
-    for scope in recoveries {
-        logical.withdrawn.extend(widened::invalidate(&cas_root, &repo, &head, &scope)?);
     }
     let host_path_opt_out = if testing { host_path_opt_out()? } else { None };
     let single = runs.first().filter(|_| !grouped).map(|run| &run.ran);
@@ -1990,9 +1959,7 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
             command.arg("--and").arg(&run.count).arg(run.log.path());
         }
         command.args(run.ran.cargo_args());
-        if grouped || !logical.owned.is_empty() {
-            command.args(["--status-level", "pass"]);
-        }
+        command.args(["--status-level", "pass"]);
         if live_headful {
             command.args(["--success-output", "immediate"]);
         }
@@ -2141,8 +2108,12 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
         Vec::new()
     };
     for run in runs {
-        let count: u64 = std::fs::read_to_string(&run.count)
-            .context("missing verified-test count")?.trim().parse()?;
+        let verified = std::fs::read_to_string(&run.count).context("missing verified-test count")?;
+        let (count, binary, expected): (u64, String, Vec<String>) = if grouped {
+            serde_json::from_str(&verified).context("missing frozen test inventory")?
+        } else {
+            (verified.trim().parse()?, run.ran.package().to_owned(), Vec::new())
+        };
         if count == 0 && !grouped && !crate_run {
             bail!(ZeroSelection("Worker test executed zero tests; no PASS receipt recorded".into()));
         }
@@ -2159,8 +2130,7 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
         let proof = (!run.owned.is_empty()).then(|| changed_proof(
             run.owned.into_iter().map(|test| test.identity).collect(), started.elapsed().as_millis()));
         if let Some(filter) = run.ran.filter() {
-            if (grouped || proof.is_some())
-                && let Err(cause) = passing_run_proves(
+            if let Err(cause) = passing_run_proves(
                     (&repo, &head),
                     &passing_run_lines(&log),
                     run.ran.package(),
@@ -2172,8 +2142,13 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
             {
                 bail!("Selected test evidence does not match {}: {cause:#} ({})", run.ran.package(), selected_log.display());
             }
-            if grouped && !matches_build(&log, &head, filter, &batch_packages) {
-                bail!("Selected log does not prove the requested build and filters for {}", run.ran.package());
+            if grouped {
+                let lines = passing_run_lines(&log);
+                let mut passed = pass_rows(&lines).into_iter().map(|(_, name)| name).collect::<Vec<_>>();
+                passed.sort_unstable();
+                if binary.is_empty() || passed != expected {
+                    bail!("Selected log does not match the frozen inventory for {}", run.ran.package());
+                }
             }
             let empty = unmatched_filter_terms(filter, &log);
             if !empty.is_empty() {
@@ -2182,6 +2157,7 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
                     empty.join(", "), selected_log.display())));
             }
         }
+        record_execution(&cas_root, &head, &run.ran, &batch_packages, &binary, &selected_log, &log)?;
         let package = run.ran.package().to_owned();
         let filter = run.ran.filter().unwrap_or_default().to_owned();
         let harness = run.ran.harness().map(str::to_owned);
@@ -2212,11 +2188,11 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
     }
     // This pass proved every test it withdrew, so other selections that share
     // them keep their receipts. Its own receipt below replaces any earlier one.
-    if proven { restore(std::mem::take(&mut logical.withdrawn))?; }
     for (receipt, record) in &records {
         std::fs::create_dir_all(receipt.parent().context("receipt directory")?)?;
         std::fs::write(receipt, serde_json::to_vec(record)?)?;
     }
+    if proven { restore(std::mem::take(&mut logical.withdrawn))?; }
     if testing {
         update_withdrawals(&cas_root, &repo, &head, &published_receipts, false)?;
     }

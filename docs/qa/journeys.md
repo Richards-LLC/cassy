@@ -1031,3 +1031,34 @@ The opt-in `hub-web/playwright.rich-content-hub.config.ts` repeats this named jo
 #### Edge paths
 
 - A machine that never answered shows "No answer" and offers Check again, which resends with the same `client_ref` so nobody gets the message twice.
+
+### HUB-J31 · Keep the project directory from Commander
+
+- **Entry:** `/commander/` at 1280 light and 390 dark, the conversation list header or Commands, on a browser paired with a machine that has the Guide checkout set up
+- **Goal:** add a project Cassy has registered to the shared directory after reviewing it, keep its owners and values current, copy what you need, and see when the checkout has drifted
+- **Touches:** `hub-web/src/guide-panel.ts`, `hub-web/src/guide-model.ts`, `hub-web/src/guide-panel.css`, `hub-web/src/connection.ts`, `hub-web/src/conversation-shell.ts`, `hub-web/src/palette-commands.ts`, `hub-web/src/main.ts`
+- **Suite:** `hub-web/e2e/journeys/guide.journey.ts`
+- **Gaps:** the journey routes `/v1/guide` with fixed answers shaped like the hub's. Project identity, revisions, validation, the secret check and the `projects.yaml` write are proven by the Rust hub and core tests.
+
+#### Steps
+
+1. Open the project directory — the sheet lists the machine's projects with owners and scope
+2. Read a project's deploy targets, rollback and runbooks — the entry shows owners, copyable values, iOS and Android targets, rollback, the audit date, procedures and vault names
+3. Import a project Cassy already knows — choosing one reads its repository and opens a review form with what was found; nothing is saved
+4. Review what was found, name the owners and add it — one save carries the whole entry with no base revision; the entry opens with its deploy targets
+5. Change the backup owner — Edit, Save; the save carries the revision the entry was read at
+6. Copy the repository URL — the button says Copied and the clipboard holds the URL
+7. Filter to internal, then client — each chip asks the machine for that scope
+8. After a reload the entry shows drift — a card lists what changed in the checkout since the entry was saved
+
+#### Expected experience
+
+- Nothing is written until Add to directory or Save; closing is refused while a draft has edits.
+- The sheet fits its viewport at both widths.
+
+#### Edge paths
+
+- A machine with no Guide checkout shows the setup command to run there, with Copy command and Check again.
+- A read-only pairing sees Import and Edit disabled with Allow editing beside them.
+- A stale save brings the machine's changes into untouched fields, keeps the operator's edits and names fields both changed.
+- A value that looks like a credential is cleared from the form and never shown again.

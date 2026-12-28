@@ -69,6 +69,7 @@ export function commandPaletteMarkup(input: {
         <section class="palette-group" data-palette-group="supervisors" role="group" aria-labelledby="palette-group-supervisors">
           <h3 id="palette-group-supervisors" class="palette-group-heading" data-testid="palette-group-heading">Supervisors</h3>
           <button type="button" class="palette-command" data-palette-action="broadcast"><span>Message all your supervisors</span><small>Broadcast to every live one you own</small></button>
+          <button type="button" class="palette-command" data-palette-action="guide"><span>Project directory</span><small>Owners, URLs, deploys and runbooks per project</small></button>
         </section>
         <details class="palette-group palette-advanced" data-palette-group="advanced">
           <summary class="palette-group-heading" data-testid="palette-group-heading">Advanced</summary>

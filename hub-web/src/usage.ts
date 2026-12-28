@@ -33,6 +33,7 @@ export const USAGE_ACTIONS = {
   "crown.bestow": "HUB-J28",
   "pairing.create": "HUB-J29",
   "broadcast.send": "HUB-J30",
+  "directory.open": "HUB-J31",
 } as const;
 
 export type UsageAction = keyof typeof USAGE_ACTIONS;

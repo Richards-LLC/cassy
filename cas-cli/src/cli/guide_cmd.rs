@@ -37,7 +37,7 @@ pub enum GuideCommands {
     Save {
         /// JSON file, or - for standard input
         file: PathBuf,
-        /// Registered Cassy project key, needed when the entry has no cassy_project
+        /// Registered Cassy project key, needed when the entry has no cassy_project_id
         #[arg(long)]
         project: Option<String>,
     },
@@ -81,7 +81,7 @@ fn print_list(value: &Value) {
             text("name"),
             text("scope"),
             text("primary_owner"),
-            text("cassy_project")
+            text("cassy_project_id")
         );
     }
 }

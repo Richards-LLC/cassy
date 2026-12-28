@@ -682,7 +682,7 @@ pub struct GuideRequest {
 
     /// Project to act on.
     #[schemars(
-        description = "Registered Cassy project key. show also takes a Guide slug. preview defaults to this project, save to the entry's cassy_project."
+        description = "Registered Cassy project key. show also takes a Guide slug. preview defaults to this project, save to the entry's cassy_project_id."
     )]
     #[serde(default)]
     pub project: Option<String>,

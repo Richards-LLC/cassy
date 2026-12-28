@@ -39,7 +39,7 @@ pub fn save(project: Option<&str>, document: &Value) -> Result<Value, GuideError
         _ => return Err(invalid("revision", "must be the revision that show or preview returned")),
     };
     let key = project
-        .or_else(|| body["cassy_project"].as_str())
+        .or_else(|| body["cassy_project_id"].as_str())
         .ok_or_else(|| invalid("project", "name the registered Cassy project this entry belongs to"))?;
     let saved: Entry =
         Guide::configured()?.save(&registered_root(key)?, revision, &parse_project(&body.to_string())?)?;

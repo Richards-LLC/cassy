@@ -32,7 +32,7 @@ cas guide save entry.json
 
 Change only `project`, and leave `revision` as it was. If someone saved the entry
 after you read it, the save is refused as stale: show it again and reapply your
-edit. An entry with no `cassy_project` needs `--project <project-key>` on its
+edit. An entry with no `cassy_project_id` needs `--project <project-key>` on its
 first save. Credentials are refused, so store the vault name instead.
 
 Over MCP, the `guide` tool takes the same steps: `action=preview` or
@@ -43,3 +43,14 @@ Over MCP, the `guide` tool takes the same steps: `action=preview` or
 A save changes only that entry in `projects.yaml`. Cassy never commits, pulls or
 pushes the Guide checkout. Pull before editing, then review, commit and push the
 change there so other machines and offline Guide builds get it.
+
+## Check for drift
+
+```bash
+cas guide preview <project-key>
+```
+
+For a saved project, preview prints its current entry with a `drift` list
+comparing it with the checkout: changed workflows or deploy config, environment
+names missing from `.env.op`, and broken or stale links. Fix the project, or edit
+`project` in that same output and save it.

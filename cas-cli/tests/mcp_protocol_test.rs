@@ -2149,7 +2149,7 @@ fn guide_entry_saved_in_the_cli_is_read_and_edited_over_mcp() {
     std::fs::write(&file, draft.to_string()).unwrap();
     entry(&["guide", "save", file.to_str().unwrap()]);
 
-    let key = entry(&["--json", "guide", "list", "--scope", "client"])["entries"][0]["project"]["cassy_project"].clone();
+    let key = entry(&["--json", "guide", "list", "--scope", "client"])["entries"][0]["project"]["cassy_project_id"].clone();
     let shown = entry(&["guide", "show", key.as_str().unwrap()]);
     assert_eq!(guide_tool(json!({"action": "show", "project": key}))["structuredContent"], shown);
 
@@ -2164,7 +2164,7 @@ fn guide_entry_saved_in_the_cli_is_read_and_edited_over_mcp() {
     assert_eq!((&stale["isError"], &stale["structuredContent"]["kind"]), (&json!(true), &json!("stale")));
     let token = format!("ghp_{}", "a1B2c3D4e5F6".repeat(3));
     let mut leaky = current;
-    leaky["project"]["copyables"] = json!([{"label": "Token", "value": token}]);
+    leaky["project"]["strings"] = json!([{"key": "token", "label": "Token", "value": token, "kind": "note"}]);
     let refused = guide_tool(json!({"action": "save", "entry": leaky}));
     assert_eq!(refused["structuredContent"]["kind"], "secret");
     assert!(!refused.to_string().contains(&token));

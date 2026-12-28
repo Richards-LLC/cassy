@@ -255,6 +255,9 @@ fn file_name(path: &str) -> &str {
 }
 
 fn is_config(path: &str) -> bool {
+    if path.split('/').any(|part| matches!(part, "vendor" | "third_party" | "node_modules")) {
+        return false;
+    }
     if let Some(name) = path.strip_prefix(WORKFLOWS) {
         return !name.contains('/') && (name.ends_with(".yml") || name.ends_with(".yaml"));
     }
@@ -355,7 +358,9 @@ fn read_workflow(path: &str, text: &str, scan: &mut Scan, targets: &mut Targets)
     let steps = steps.replace("\\\n", " ");
     for (step, provider, kind) in DEPLOY_STEPS {
         if steps.contains(step) {
-            targets.add(*kind, Some(provider), TargetStatus::Detected, path);
+            // These hosts serve sites and APIs alike; the step does not say which.
+            let status = if matches!(*provider, "vercel" | "cloudflare") { TargetStatus::Uncertain } else { TargetStatus::Detected };
+            targets.add(*kind, Some(provider), status, path);
         }
     }
     static EAS: LazyLock<Regex> = LazyLock::new(|| {
@@ -412,6 +417,9 @@ fn read_config(path: &str, text: &str, scan: &mut Scan, targets: &mut Targets) {
         targets.add(MobileIos, None, Uncertain, path);
     } else if name.starts_with("build.gradle") {
         targets.add(MobileAndroid, None, Uncertain, path);
+    } else if name.starts_with("capacitor.config.") || name.starts_with("app.config.") || (name == "app.json" && text.contains("\"expo\"")) {
+        targets.add(MobileIos, None, Uncertain, path);
+        targets.add(MobileAndroid, None, Uncertain, path);
     } else if name == "Fastfile" {
         for (step, provider, kind) in [
             ("upload_to_testflight", "testflight", MobileIos),
@@ -426,8 +434,8 @@ fn read_config(path: &str, text: &str, scan: &mut Scan, targets: &mut Targets) {
     static IDENTIFIERS: LazyLock<Vec<(&str, Regex)>> = LazyLock::new(|| {
         let id = r"([A-Za-z][A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]+)+)";
         [
-            ("ios_bundle_id", format!(r#"(?m)^\s*(?:"?bundleIdentifier"?\s*:\s*["']|PRODUCT_BUNDLE_IDENTIFIER = "?){id}["';]"#)),
-            ("android_package", format!(r#"(?m)^\s*(?:"?package"?\s*:\s*|applicationId\s*=?\s*)["']{id}["']"#)),
+            ("ios_bundle_id", format!(r#"(?m)(?:^|[\s{{,])(?:"?bundleIdentifier"?\s*:\s*["']|PRODUCT_BUNDLE_IDENTIFIER = "?){id}["';]"#)),
+            ("android_package", format!(r#"(?m)(?:^|[\s{{,])(?:"?package"?\s*:\s*|applicationId\s*=?\s*)["']{id}["']"#)),
             ("app_id", format!(r#"(?m)^\s*"?appId"?\s*:\s*["']{id}["']"#)),
             ("eas_project_id", r#"(?m)^\s*"?projectId"?\s*:\s*["']([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})["']"#.into()),
             ("supabase_project_id", r#"(?m)^project_id\s*=\s*"([A-Za-z0-9_-]+)""#.into()),
@@ -474,7 +482,7 @@ fn env_contract(root: &Path, deadline: Deadline, tracked: &BTreeSet<&str>, notes
 
     let mut args = vec!["grep", "-I", "-o", "-z", "-E", "-e", ENV_READS, "--"];
     args.extend(["*.ts", "*.tsx", "*.mts", "*.js", "*.jsx", "*.mjs", "*.cjs", "*.vue", "*.svelte", "*.py", "*.rs", "*.go"]);
-    args.extend([":(exclude)*.test.*", ":(exclude)*.spec.*", ":(exclude,glob)**/tests/**", ":(exclude,glob)**/__tests__/**"]);
+    args.extend([":(exclude)*.test.*", ":(exclude)*.spec.*", ":(exclude,glob)**/tests/**", ":(exclude,glob)**/__tests__/**", ":(exclude,glob)**/vendor/**", ":(exclude,glob)**/third_party/**"]);
     let mut readers: BTreeMap<String, String> = BTreeMap::new();
     for (path, hit) in git(root, deadline, &args)?.lines().filter_map(|line| line.split_once('\0')) {
         let name = hit.rsplit(|c: char| !(c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')).next().unwrap_or_default();

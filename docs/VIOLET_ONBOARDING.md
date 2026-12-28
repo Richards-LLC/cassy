@@ -124,14 +124,15 @@ entries, and finishes with an authenticated `tools/list` printed as the
 receipt. Every project on the machine inherits it — there is no per-project
 file to copy.
 
-Confirm:
+To confirm the connection, look in the `cas integrate violet` output for
+`authenticated tools/list: <count> tool(s): <names>`. The names come from the
+hub, for example `violet_read` and `violet_post`. If the probe says `refused`,
+`unreachable` or `skipped`, follow the command's diagnostic for that result.
 
-```bash
-cas doctor
-```
-
-The `violet` row under **Integrations** should be green and name the
-tools the hub answered with.
+Plain `cas doctor` summarizes host checks. For optional troubleshooting, use
+`cas doctor --host` for the machine's `host proxy` check. In a project with its
+own `.cas/proxy.toml`, `cas doctor` can also report a separate `violet` check
+for that project. See [Reading a red `violet` row](#reading-a-red-violet-row).
 
 ---
 
@@ -157,7 +158,7 @@ Useful flags:
   Codex alone.
 - `--dry-run` — report every planned change, write nothing.
 - `--skip-verify` — skip the hub round-trip when setting up offline. The
-  doctor row then stays amber until something has actually verified.
+  integration receipt reports the probe as `skipped`.
 - `--json` — print exactly one `VioletReport` JSON document on stdout instead
   of the human summary. The report includes the hub URL, credential variable
   names and states, planned or completed writes, probe result and remedy.

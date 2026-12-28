@@ -53,12 +53,17 @@ pub(super) fn reviewer_cli(reviewer: &LlmRoleConfig) -> Result<Option<cas_mux::S
     Ok(Some(cli))
 }
 
-/// The configured reviewer harness goes first; the rest stay as failover.
+/// Strict selection can remove candidates, never restore one excluded by quota.
 pub(super) fn reviewer_first(
     configured: Option<cas_mux::SupervisorCli>,
     mut order: Vec<cas_mux::SupervisorCli>,
+    strict: bool,
 ) -> Vec<cas_mux::SupervisorCli> {
-    order.sort_by_key(|cli| Some(*cli) != configured);
+    if strict {
+        order.retain(|cli| Some(*cli) == configured);
+    } else {
+        order.sort_by_key(|cli| Some(*cli) != configured);
+    }
     order
 }
 
@@ -100,7 +105,7 @@ mod tests {
         .unwrap();
         let reviewer = reviewer_settings(root).unwrap();
         assert_eq!(
-            reviewer_first(reviewer_cli(&reviewer).unwrap(), verifier_order(Codex).to_vec()),
+            reviewer_first(reviewer_cli(&reviewer).unwrap(), verifier_order(Codex).to_vec(), false),
             [Claude, Codex, Agy],
             "the configured reviewer goes first even on a Codex delivery"
         );
@@ -122,7 +127,7 @@ mod tests {
         let gateway = cas_mux::gateway::VerifierTransport::new_for_test(
             "http://127.0.0.1:8317".into(), "k".into(), vec![stock.model.clone()],
         );
-        let Err(LaunchFailure::Environment(refused)) = launch_gateway(&reviewer, Codex, &gateway, &HashMap::new(), None) else {
+        let Err(LaunchFailure::Environment(refused)) = launch_gateway(&reviewer, false, Codex, &gateway, &HashMap::new(), None) else {
             panic!("an unserved reviewer model must refuse, not fall back");
         };
         assert!(refused.contains("claude-nova-7") && refused.contains("llm.reviewer.model"), "{refused}");

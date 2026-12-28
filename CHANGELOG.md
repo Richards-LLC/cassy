@@ -7,6 +7,46 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [5.33.0] - 2026-12-28
+
+### Added — Commander
+
+- **The hub serves the Hitchhiker's Guide project directory** — Was: a paired device could not reach the Guide. Now: it can list projects, filter them by internal or client, read an entry with its current drift and preview an import from a project registered on that machine. Adding or editing an entry needs the `factory:operate` permission and is recorded in the hub's audit log. Requests name a project by its Cassy key or its git remote, never by a path.
+- **Project directory** — Was: each project's owners, URLs, deploy targets and
+  runbooks lived only in the Hitchhiker's Guide checkout. Now: Commander opens
+  the directory from the conversation list or Commands, imports a project Cassy
+  has registered after you review what it read from the repository, edits the
+  structured fields, copies non-secret values, filters internal and client
+  projects, and shows drift against the checkout.
+
+### Added — CLI and MCP
+
+- **Hitchhiker's Guide directory** — Was: project owners, links and release steps could only be edited in the Guide checkout. Now: `cas guide` and the `guide` MCP tool list, show, add and edit the same entries, starting from a preview of an existing Cassy project. Run `cas guide setup <checkout>` once per machine. Stale edits and credentials are refused.
+
+### Removed — Factory
+
+- **Park stops refusing for delivery paperwork** — Was: parking a delivery was refused, or carried a warning, for a missing rule-reference marker, changelog fragment, snapshot approval, product-overview fragment or bug-family entry, for a file added under an `additive-only` or `value-only` execution note, for code left without a caller, for test smells and for a missing FLOW.md table on a repeat review, and closing an epic warned about each source-spec criterion no child named. Now: none of those checks run. Park still checks the branch, the merge state, the proof and the review. `additive-only` and `value-only` remain accepted execution notes that nothing enforces.
+- **Task create and update ask for less** — Was: creating a task with a user-facing label and no demo statement was refused unless a supervisor overrode it, and requesting `reach:main` on a finding without a declared live main journey returned its own refusal. Now: a demo statement is optional. A `reach:main` request without a declared journey is still not stored, and the update says which label was dropped.
+- **The lane lint reports an unowned surface file instead of failing** — Was: `cas qa journeys --check --base <ref>` failed a lane that added a user-facing file no journey owns, and `scripts/doc-fragments.py lane-guard` failed a lane that edited the product overview or the codemap. Now: the unowned file is listed and the check passes; a registry problem the diff caused still fails it. The `lane-guard` command is gone.
+- **Five wording notices are gone** — Was: a brief, a `request_changes` reason or acceptance criteria that mentioned a test per item, a message-text assertion or a post-deploy measurement returned a warning; a supervisor reply that stated a time or a status without a matching read got a reminder; and every session start reported a stale product overview. Now: none of the five are sent. `cas project-overview status` still reports staleness on request.
+
+### Changed — Factory
+
+- **Task creation keeps moving** — Was: similar tasks, competing epic plans and unavailable Cloud inventory required a retry. Now: the create receipt reports overlaps and any missed Cloud check.
+- **Fewer supervisor overrides** — Was: reassigning another worker’s task, landing a standalone task without a target and stopping a clean worker mid-task required flags. Now: registered supervisors can reassign with an audit note, standalone work defaults to the configured trunk and clean, pushed workers can stop. Epic lanes and unsaved work stay protected.
+- **Longer task notes** — Was: notes defaulted to 1,500 characters. Now: the default is 4,000. Set `factory.note_max_chars` to choose another limit.
+
+### Changed — Commander development
+
+- **Clearer web source and tests** — Removed stale implementation notes across
+  Commander and gave connection, scroll, theme and input state clearer names.
+  The phone layout test now checks that CSS and JavaScript use the same breakpoint.
+
+### Added — Hitchhiker's Guide
+
+- **One project directory behind the CLI, MCP and Commander** — Was: Guide entries could only be edited by hand in the Guide checkout's `projects.yaml`. Now: Cassy reads that file through a checkout set by `CAS_GUIDE_DIR` or saved once per machine, finds a registered project's entry by its project key, its checkout origin or its repository, and saves an edit by rewriting only that entry. Other entries and the comments around them stay as they were; comments inside the edited entry are not kept. Data Cassy does not know is kept wherever it sits in the entry, and an edit that would remove it is refused. A save is also refused when the entry changed since it was read, when the result would break the Guide's own registry rules, or when a field looks like a credential, and the refusal names the field without repeating its text. A project's key and origin are stored without URL user info, query or fragment, and a checkout whose key still looks like a credential is not offered. Nothing is committed or pushed.
+- **Read deploy facts and drift from a project's repository** — Was: every Guide fact was typed by hand and went stale unnoticed. Now: the Guide scanner reads a checkout's GitHub origin, workflows, web and mobile deploy files, app IDs and `.env.op` names, and marks what it cannot confirm as uncertain. Compared with a saved entry, it reports changed workflows and deploy files, environment names missing from `.env.op`, and broken or outdated procedure links. It never returns environment values.
+
 ## [5.32.0] - 2026-12-28
 
 ### Fixed — Factory

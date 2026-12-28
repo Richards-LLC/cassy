@@ -55,7 +55,7 @@ Environment=SCCACHE_IDLE_TIMEOUT=0
 # CARGO_TARGET_DIR/.rustc_info.json and replays it in later jobs.
 Environment=CARGO_CACHE_RUSTC_INFO=0
 Environment=CARGO_BUILD_JOBS=@CARGO_BUILD_JOBS@
-Environment=RUSTC_WRAPPER=sccache
+Environment=RUSTC_WRAPPER=/usr/local/bin/sccache
 Environment=PATH=/var/lib/cassy-actions/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 # The listener needs network access and one writable state root. It does not

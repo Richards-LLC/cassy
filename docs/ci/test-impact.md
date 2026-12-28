@@ -89,10 +89,15 @@ own count, log and receipt. The command covers
 
 Suites that only use the changed code run first in the landing run.
 
-The runner accepts named tests only and refuses a name that matches nothing, so a
-suite is printed as the modules that hold tests. Cargo unifies features across
-the batch, including the `cas` and `cas-runtime` guards. Review requires receipts
-whose selected logs match those build packages and the requested filters.
+The planner keeps both sides of feature gates. Cargo resolves features across
+the batch, including the `cas` and `cas-runtime` guards. Nextest lists the tests
+in those binaries before running them. A union can include a feature-gated
+module absent from that list. An unknown name or an entirely empty selection
+still fails. Each selected guard runs once in its owning target.
+
+Review and export check the selected log against the runner's record of the
+commit, build packages, binary, filter and passing tests. Keep the original
+selected logs available through review.
 If the runner cannot classify a changed input, run the indicated standalone
 `nextest run -p <crate> --all-targets` through worker-check, then rerun the
 printed batch to prove the named selections under the shared features.

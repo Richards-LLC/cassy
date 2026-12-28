@@ -1,1 +1,8 @@
+//! The Hitchhiker's Guide project directory: one `projects.yaml` behind the CLI, MCP and Commander.
+
+mod model;
+mod registry;
 pub mod scan;
+
+pub use model::*;
+pub use registry::Guide;

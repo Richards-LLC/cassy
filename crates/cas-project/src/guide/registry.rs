@@ -411,35 +411,19 @@ fn merged(raw: Option<&Yaml>, current: Option<&Project>, project: &Project) -> R
 /// Replaces the lines of one list item, or appends one, and proves the result parses to exactly the intended document.
 fn splice(text: &str, doc: &Yaml, index: Option<usize>, entry: &Yaml) -> Result<String, GuideError> {
     let lines: Vec<&str> = text.split_inclusive('\n').collect();
-    let first = lines.iter().position(|line| line.trim_end() == "projects:").ok_or(LAYOUT)? + 1;
-    let after = lines[first..].iter().position(|line| !line.starts_with([' ', '-', '#', '\r', '\n']));
-    let after = after.map_or(lines.len(), |offset| first + offset);
-    let indent = |line: &str| line.len() - line.trim_start_matches(' ').len();
-    let pad = lines[first..after].iter().find(|line| line.trim_start_matches(' ').starts_with("- ")).map(|line| indent(line));
-    let pad = pad.ok_or(LAYOUT)?;
-    let starts: Vec<usize> =
-        (first..after).filter(|&n| indent(lines[n]) == pad && lines[n][pad..].starts_with("- ")).collect();
-    let between = |line: &str| line.trim().is_empty() || line.trim_start().starts_with('#') && indent(line) <= pad;
-    let end_of = |item: usize| {
-        let mut end = starts.get(item + 1).copied().unwrap_or(after);
-        while end > starts[item] + 1 && between(lines[end - 1]) {
-            end -= 1;
-        }
-        end
-    };
-    let (from, to) = match index {
-        Some(item) if item < starts.len() => (starts[item], end_of(item)),
-        Some(_) => return Err(LAYOUT),
-        None => {
-            let end = end_of(starts.len() - 1);
-            (end, end)
-        }
+    let empty = lines.iter().position(|line| line.trim_end() == "projects: []").filter(|_| index.is_none());
+    let (from, to, pad) = match empty {
+        Some(line) => (line, line + 1, 2),
+        None => item_lines(&lines, index)?,
     };
 
     let item = serde_yaml::to_string(&Yaml::Sequence(vec![entry.clone()])).map_err(|_| UNWRITABLE)?;
     let mut edited = lines[..from].concat();
     if !edited.is_empty() && !edited.ends_with('\n') {
         edited.push('\n');
+    }
+    if empty.is_some() {
+        edited.push_str("projects:\n");
     }
     for line in item.lines() {
         if !line.is_empty() {
@@ -460,6 +444,34 @@ fn splice(text: &str, doc: &Yaml, index: Option<usize>, entry: &Yaml) -> Result<
         return Err(LAYOUT);
     }
     Ok(edited)
+}
+
+/// Where item `index` of the `projects:` block list sits, or where the next item goes, and the list's indent.
+fn item_lines(lines: &[&str], index: Option<usize>) -> Result<(usize, usize, usize), GuideError> {
+    let first = lines.iter().position(|line| line.trim_end() == "projects:").ok_or(LAYOUT)? + 1;
+    let after = lines[first..].iter().position(|line| !line.starts_with([' ', '-', '#', '\r', '\n']));
+    let after = after.map_or(lines.len(), |offset| first + offset);
+    let indent = |line: &str| line.len() - line.trim_start_matches(' ').len();
+    let pad = lines[first..after].iter().find(|line| line.trim_start_matches(' ').starts_with("- ")).map(|line| indent(line));
+    let pad = pad.ok_or(LAYOUT)?;
+    let starts: Vec<usize> =
+        (first..after).filter(|&n| indent(lines[n]) == pad && lines[n][pad..].starts_with("- ")).collect();
+    let between = |line: &str| line.trim().is_empty() || line.trim_start().starts_with('#') && indent(line) <= pad;
+    let end_of = |item: usize| {
+        let mut end = starts.get(item + 1).copied().unwrap_or(after);
+        while end > starts[item] + 1 && between(lines[end - 1]) {
+            end -= 1;
+        }
+        end
+    };
+    match index {
+        Some(item) if item < starts.len() => Ok((starts[item], end_of(item), pad)),
+        Some(_) => Err(LAYOUT),
+        None => {
+            let end = end_of(starts.len() - 1);
+            Ok((end, end, pad))
+        }
+    }
 }
 
 fn parse(text: &str) -> Result<(Yaml, Vec<Project>), Vec<Issue>> {

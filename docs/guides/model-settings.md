@@ -28,6 +28,24 @@ default.
 
 A `lane=` spawn runs the lane's own recipe and ignores these settings.
 
+## Restrict automatic review to Codex
+
+Set both values in the project's `.cas/config.toml` for the next review.
+
+```toml
+[factory]
+strict_cli = true
+
+[llm.reviewer]
+harness = "codex"
+```
+
+With `strict_cli` enabled, automatic review uses only the harness selected by
+`llm.reviewer.harness` or its model. If no eligible account remains, Cassy
+reports the reason and releases the dispatch for retry. This applies to the
+Home Gateway and direct accounts. Without a reviewer selection, normal quota
+routing continues. The factory startup flag alone does not change reviews.
+
 ## When the model and harness do not match
 
 A model set without a harness picks its own harness. When both are set and the

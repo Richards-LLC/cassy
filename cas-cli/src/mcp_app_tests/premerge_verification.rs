@@ -2421,6 +2421,17 @@ printf '%s\n' '{"event":"result","result":{"conversation_id":"c1","status":"SUCC
     assert_eq!(fallback_verdict.status, VerificationStatus::Approved);
     assert_eq!(fallback_verdict.summary, "Claude fallback verdict");
 
+    // Direct Codex is still spent and Claude is healthy.
+    let config = root.join("config.toml");
+    let original = std::fs::read_to_string(&config).unwrap_or_default();
+    std::fs::write(&config, "[factory]\nstrict_cli = true\n[llm.reviewer]\nharness = \"codex\"\n").unwrap();
+    let (task, dispatch) = make_dispatch("cas-strict-direct", None);
+    std::fs::write(&log, "").unwrap();
+    automatic::launch_local(&core, &task, &dispatch).unwrap().unwrap().join().unwrap();
+    assert_eq!(std::fs::read_to_string(&log).unwrap(), "");
+    assert_eq!(cas_store::get_verification_dispatch(&root, &dispatch.id).unwrap().state, cas_types::VerificationDispatchState::Pending);
+    std::fs::write(&config, original).unwrap();
+
     std::fs::remove_file(&agy_bin).unwrap();
     crate::account_selection::mark_exhausted(&claude_home, chrono::Utc::now()).unwrap();
     let (task_missing_agy, dispatch_missing_agy) = make_dispatch("cas-3c8b-missing-agy", Some(&agy_worker.name));
@@ -2477,6 +2488,7 @@ echo '{"status":"approved","summary":"Gateway Claude verdict","confidence":0.95,
 [ "$1" = --version ] && { echo 'codex-cli 0.174.0'; exit 0; }
 [ "$1" = login ] && { echo 'Not logged in' >&2; exit 1; }
 printf 'codex\n' >> "$CAS_TEST_GW_LOG"
+[ "$CAS_TEST_GW_REFUSE" = 1 ] && { echo 'usage_limit_reached' >&2; exit 1; }
 [ "$CAS_GATEWAY_API_KEY" = "$CAS_TEST_GW_SECRET" ] && [ -z "$OPENAI_API_KEY$CODEX_API_KEY$CODEX_ACCESS_TOKEN" ] || {
     echo 'missing codex gateway env' >&2
     exit 2
@@ -2551,6 +2563,8 @@ printf '%s\n' '{"event":"result","result":{"conversation_id":"gw1","status":"SUC
     let expected_auth = format!("Authorization: Bearer {secret}");
     let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let stop_flag = stop.clone();
+    let quota = env.home().join("quota.json");
+    let dashboard = quota.clone();
     listener.set_nonblocking(true).unwrap();
     let server = std::thread::spawn(move || {
         let served = [cas_mux::SupervisorCli::Claude, cas_mux::SupervisorCli::Codex, cas_mux::SupervisorCli::Agy]
@@ -2563,6 +2577,11 @@ printf '%s\n' '{"event":"result","result":{"conversation_id":"gw1","status":"SUC
                     let mut buf = [0u8; 4096];
                     let n = stream.read(&mut buf).unwrap_or(0);
                     let req = String::from_utf8_lossy(&buf[..n]);
+                    let body = if req.contains("/v0/management/") {
+                        std::fs::read_to_string(&dashboard).unwrap()
+                    } else {
+                        body.clone()
+                    };
                     let resp = if req.contains(&expected_auth) {
                         format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
                     } else {
@@ -2658,6 +2677,51 @@ printf '%s\n' '{"event":"result","result":{"conversation_id":"gw1","status":"SUC
         VerificationStatus::Approved
     );
     env.remove(cas_mux::gateway::ROUTE_ENV);
+
+    // A single factory re-reads the reviewer settings on every dispatch.
+    let observed = chrono::Utc::now();
+    let reset = (observed + chrono::Duration::hours(2)).timestamp().to_string();
+    let claude = serde_json::json!({"provider":"claude", "email":"c@example.com", "quota":{"observed_at":observed, "signals":{
+        "Anthropic-Ratelimit-Unified-7d-Utilization":"0.10", "Anthropic-Ratelimit-Unified-7d-Reset":reset
+    }}});
+    let codex = |used: &str| serde_json::json!({"provider":"codex", "email":"x@example.com", "id_token":{"plan_type":"pro"},
+        "quota":{"observed_at":observed, "signals":{
+            "X-Codex-Primary-Window-Minutes":"300", "X-Codex-Primary-Used-Percent":used, "X-Codex-Primary-Reset-At":reset
+        }}});
+    for (case, settings, used, launches, cause) in [
+        ("quota-first", "", Some("60"), "claude\n", None),
+        ("available", "strict", Some("60"), "codex\n", None),
+        ("absent", "strict", None, "", Some("no account on hub")),
+        ("spent", "strict", Some("100"), "", Some("100%")),
+        ("refused", "strict", Some("60"), "codex\n", Some("usage limit exhausted")),
+        ("fallback", "prefer", Some("60"), "codex\nclaude\n", None),
+    ] {
+        let mut files = vec![claude.clone()];
+        files.extend(used.map(codex));
+        std::fs::write(&quota, serde_json::json!({"files":files}).to_string()).unwrap();
+        let reviewer = if settings.is_empty() { "" } else { "[llm.reviewer]\nharness = \"codex\"\n" };
+        std::fs::write(root.join("config.toml"), format!(
+            "{reviewer}[factory]\nstrict_cli = {}\n[factory.gateway]\nenabled = true\nendpoint = {endpoint:?}\nkey_file = {key_file:?}\ndashboard = {endpoint:?}\ndashboard_key_file = {key_file:?}\n",
+            settings == "strict"
+        )).unwrap();
+        env.set("CAS_TEST_GW_REFUSE", if matches!(case, "refused" | "fallback") { "1" } else { "0" });
+        let (task, dispatch) = make_dispatch(&format!("cas-gw-{case}"), Some(&codex_worker.name));
+        std::fs::write(&log, "").unwrap();
+        automatic::launch_local(&core, &task, &dispatch).unwrap().unwrap().join().unwrap();
+        let actual = std::fs::read_to_string(&log).unwrap();
+        assert_eq!(actual, launches, "{case}");
+        let verdict = cas_store::get_verification_for_dispatch(&root, &dispatch.id).unwrap();
+        if let Some(cause) = cause {
+            assert!(verdict.is_none(), "{case}");
+            let live = cas_store::get_verification_dispatch(&root, &dispatch.id).unwrap();
+            assert_eq!(live.state, cas_types::VerificationDispatchState::Pending, "{case}");
+            assert!(live.verifier_agent_id.is_none());
+            let notices = crate::store::open_prompt_queue_store(&root).unwrap().peek_all(20).unwrap();
+            assert!(notices.iter().any(|n| n.prompt.contains(&dispatch.id) && n.prompt.contains(cause)), "{case}: {notices:?}");
+        } else {
+            assert_eq!(verdict.unwrap().status, VerificationStatus::Approved, "{case}");
+        }
+    }
 
     stop.store(true, std::sync::atomic::Ordering::Relaxed);
     server.join().unwrap();

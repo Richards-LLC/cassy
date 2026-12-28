@@ -441,30 +441,53 @@ mode, endpoint = sys.argv[1:]
 repo = "example/repo"
 head = os.environ["FIXTURE_PR_HEAD"]
 branch = "epic/guide"
-if "/commits/" in endpoint:
+factory = mode.startswith("journeys-factory-")
+run_id = 792 if factory else 52360511933
+base = {"ref": "main", "sha": os.environ["FIXTURE_PR_BASE"], "repo": {"full_name": repo, "id": 25}}
+if factory and endpoint.endswith("/runs/792"):
+    payload = {"id": run_id, "event": "push", "head_branch": "factory/candidate/worker/abc",
+               "path": ".github/workflows/candidate.yml", "head_sha": head, "run_attempt": 1,
+               "repository": {"full_name": repo}, "head_repository": {"full_name": repo},
+               "status": "completed", "conclusion": "success"}
+elif "/commits/" in endpoint:
+    if factory:
+        print("[]")
+        sys.exit(0)
     payload = [{
-        "merge_commit_sha": os.environ["GITHUB_SHA"], "merged_at": "2026-12-28T19:08:03Z",
-        "base": {"ref": "main", "repo": {"full_name": repo}},
+        "number": 3002, "merge_commit_sha": os.environ["GITHUB_SHA"],
+        "created_at": "2026-12-28T18:41:17Z", "merged_at": "2026-12-28T19:08:03Z", "base": base,
         "head": {"ref": branch, "sha": head,
-                 "repo": {"full_name": "fork/repo" if mode == "journeys-fork" else repo}},
+                 "repo": {"full_name": "fork/repo" if mode == "journeys-fork" else repo, "id": 25}},
     }]
+elif endpoint == f"repos/{repo}/pulls":
+    payload = [{"number": 3002}]
+    if mode == "journeys-ambiguous":
+        payload.append({"number": 3003})
 elif f"actions/workflows/ci.yml/runs?event=pull_request&head_sha={head}&" in endpoint:
-    payload = {"workflow_runs": [{
-        "id": 52360511933, "run_attempt": 1, "event": "pull_request", "path": ".github/workflows/ci.yml",
+    associations = []
+    if mode in ("journeys-associated", "journeys-wrong-pr", "journeys-wrong-base"):
+        associations = [{"number": 3003 if mode == "journeys-wrong-pr" else 3002,
+                         "base": {**base, "sha": "c" * 40} if mode == "journeys-wrong-base" else base,
+                         "head": {"ref": branch, "sha": head, "repo": {"id": 25}}}]
+    payload = {"total_count": 1, "workflow_runs": [{
+        "id": run_id, "run_attempt": 1, "event": "pull_request", "path": ".github/workflows/ci.yml",
         "head_sha": head, "head_branch": branch, "repository": {"full_name": repo},
-        "head_repository": {"full_name": repo},
+        "head_repository": {"full_name": repo}, "pull_requests": associations,
+        "created_at": "2026-12-28T18:41:22Z", "updated_at": "2026-12-28T18:52:04Z",
         "status": "in_progress" if mode == "journeys-incomplete" else "completed",
         "conclusion": None if mode == "journeys-incomplete" else "success",
     }]}
-elif "actions/runs/52360511933/attempts/1/jobs?" in endpoint:
+elif f"actions/runs/{run_id}/attempts/1/jobs?" in endpoint:
     payload = {"jobs": []}
     for shard in ("1/2", "2/2"):
-        if shard == "2/2" and mode == "journeys-missing":
+        if mode == "journeys-factory-missing" or (shard == "2/2" and mode == "journeys-missing"):
             continue
         failed = shard == "2/2" and mode == "journeys-failed"
+        prefix = "Full lane / " if factory else ""
         payload["jobs"].append({
-            "name": f"Fast Validation — Commander journeys {shard}",
-            "head_sha": head, "run_id": 52360511933, "run_attempt": 1,
+            "name": f"{prefix}Fast Validation — Commander journeys {shard}",
+            "head_sha": head, "run_id": run_id,
+            "run_attempt": 2 if shard == "2/2" and mode == "journeys-mixed-attempt" else 1,
             "status": "completed", "conclusion": "failure" if failed else "success",
             "runner_group_name": "Self-hosted" if mode == "journeys-untrusted" else "GitHub Actions",
             "labels": ["ubuntu-latest"],
@@ -472,6 +495,9 @@ elif "actions/runs/52360511933/attempts/1/jobs?" in endpoint:
                        "conclusion": "skipped" if mode == "journeys-skipped" else
                        "failure" if failed else "success"}],
         })
+    if mode == "journeys-duplicate":
+        payload["jobs"].append(payload["jobs"][0])
+    payload["total_count"] = len(payload["jobs"]) + (mode == "journeys-partial-page")
 else:
     sys.exit(2)
 print(json.dumps(payload))
@@ -479,6 +505,7 @@ PY
 }
 
 case "${FAKE_GH_MODE:?}:$*" in
+  journeys-*:api\ -X\ GET\ *) journeys_fixture "$4" ;;
   journeys-*:*) journeys_fixture "$2" ;;
   hit:*actions/artifacts*) printf '%s\n' '{"artifacts":[{"expired":false,"workflow_run":{"id":123}}]}' ;;
   hit:*actions/runs/123*) printf '%s\n' '{"event":"pull_request","status":"completed","conclusion":"success","html_url":"https://example.test/actions/runs/123"}' ;;
@@ -573,26 +600,27 @@ require_text "$(<"$mutation_output")" 'run-fast-validation=false' 'the required-
 # trees. A distinct landing commit may have the same tree as the PR head.
 journeys_repo="$guard_tmp/journeys"
 git init -q "$journeys_repo"
-git -C "$journeys_repo" -c user.name=Fixture -c user.email=fixture@example.test \
-    commit -q --allow-empty -m 'PR head'
-pr_head="$(git -C "$journeys_repo" rev-parse HEAD)"
-git -C "$journeys_repo" -c user.name=Fixture -c user.email=fixture@example.test \
-    commit -q --allow-empty -m 'Same-tree landing'
-same_tree="$(git -C "$journeys_repo" rev-parse HEAD)"
+fixture_git=(git -C "$journeys_repo" -c user.name=Fixture -c user.email=fixture@example.test)
+"${fixture_git[@]}" commit -q --allow-empty -m 'Main base'
+pr_base="$("${fixture_git[@]}" rev-parse HEAD)"
+"${fixture_git[@]}" commit -q --allow-empty -m 'PR head'
+pr_head="$("${fixture_git[@]}" rev-parse HEAD)"
+same_tree="$("${fixture_git[@]}" commit-tree 'HEAD^{tree}' -p "$pr_base" -p "$pr_head" -m 'Same-tree landing')"
 echo changed >"$journeys_repo/input"
-git -C "$journeys_repo" add input
-git -C "$journeys_repo" -c user.name=Fixture -c user.email=fixture@example.test \
-    commit -q -m 'Different landing tree'
-changed_tree="$(git -C "$journeys_repo" rev-parse HEAD)"
+"${fixture_git[@]}" add input
+changed_tree="$("${fixture_git[@]}" commit-tree "$("${fixture_git[@]}" write-tree)" \
+    -p "$pr_base" -p "$pr_head" -m 'Different landing tree')"
 
 run_journeys_guard() {
-    local output="$guard_tmp/$1.output"
+    local output="$guard_tmp/$1.output" landing_tree
+    landing_tree="$(git -C "$journeys_repo" rev-parse "$2^{tree}")"
     : >"$output"
     (cd "$journeys_repo"
         GITHUB_OUTPUT="$output" GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/main \
             GITHUB_REPOSITORY=example/repo GITHUB_SERVER_URL=https://github.com GITHUB_SHA="$2" \
-            FAKE_GH_LOG="$guard_tmp/gh.log" FAKE_GH_MODE="$1" FIXTURE_PR_HEAD="$pr_head" \
-            PATH="$guard_tmp/bin:$PATH" bash "$repo_root/scripts/check-ci-pr-journeys.sh" >/dev/null)
+            MAIN_TREE="$landing_tree" FACTORY_RUN_ID="${3:-}" FIXTURE_PR_BASE="$pr_base" FIXTURE_PR_HEAD="$pr_head" \
+            FAKE_GH_LOG="$guard_tmp/gh.log" FAKE_GH_MODE="$1" \
+            PATH="$guard_tmp/bin:$PATH" bash "$repo_root/scripts/check-ci-journeys-reuse.sh" >/dev/null) || return 1
     cat "$output"
 }
 
@@ -600,12 +628,22 @@ journeys_hit="$(run_journeys_guard journeys-hit "$same_tree")"
 require_text "$journeys_hit" 'journeys-prior-url=https://github.com/example/repo/actions/runs/52360511933' \
     'Commander reuses both hosted native PR shard passes for the same tree'
 require_absent "$journeys_hit" 'run-fast-validation=' 'PR browser proof has no authority over Rust'
-require_absent "$(run_journeys_guard journeys-hit "$changed_tree")" 'journeys-prior-url=' \
+journeys_changed="$(run_journeys_guard journeys-hit "$changed_tree")"
+require_absent "$journeys_changed" 'journeys-prior-url=' \
     'a different landing tree cannot reuse the PR Commander shards'
-for mode in fork incomplete missing failed skipped untrusted; do
-    require_absent "$(run_journeys_guard "journeys-$mode" "$same_tree")" 'journeys-prior-url=' \
+journeys_associated="$(run_journeys_guard journeys-associated "$same_tree")"
+require_text "$journeys_associated" 'journeys-prior-url=' 'explicit matching PR association can vouch for the landing'
+for mode in fork incomplete missing failed skipped untrusted ambiguous wrong-pr wrong-base mixed-attempt duplicate partial-page; do
+    journeys_miss="$(run_journeys_guard "journeys-$mode" "$same_tree")"
+    require_absent "$journeys_miss" 'journeys-prior-url=' \
         "$mode PR evidence cannot skip the main Commander shards"
 done
+factory_journeys_hit="$(run_journeys_guard journeys-factory-hit "$same_tree" 792)"
+require_text "$factory_journeys_hit" 'journeys-prior-url=https://github.com/example/repo/actions/runs/792' \
+    'a qualifying factory proof with both native shards reuses Commander'
+factory_journeys_miss="$(run_journeys_guard journeys-factory-missing "$same_tree" 792)"
+require_absent "$factory_journeys_miss" 'journeys-prior-url=' \
+    'a qualifying factory proof without Commander shards needs the main browser matrix'
 rm -rf "$guard_tmp"
 
 all_actions="$(python3 "$policy_parser" scalars .github/actions/setup-rust-linux/action.yml .github/workflows/ci.yml .github/workflows/release.yml)"

@@ -208,14 +208,19 @@ jobs:
         run: scripts/check-ci-merge-queue-validation.sh
 
       - id: journeys-dedupe
-        name: Check for successful Commander journeys on the merged pull request
+        name: Check for successful Commander journeys on the landed tree
         if: >-
           github.event_name == 'push' && github.ref == 'refs/heads/main'
-          && steps.tree-dedupe.outputs.run-fast-validation == 'true'
+          && steps.classify-diff.outputs.class != 'docs-only'
           && steps.classify-diff.outputs.journeys-check-needed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bash scripts/check-ci-pr-journeys.sh
+          MAIN_TREE: ${{ steps.tree-dedupe.outputs.tree-hash }}
+          FACTORY_RUN_ID: ${{ steps.tree-dedupe.outputs.validating-run-id }}
+        run: |
+          if ! timeout 30s bash scripts/check-ci-journeys-reuse.sh; then
+            echo "::warning::Commander proof lookup could not finish; running the journeys normally."
+          fi
 
   docs-lint:
     name: Docs Lint
@@ -948,12 +953,12 @@ jobs:
       && github.base_ref == github.event.repository.default_branch
       && !startsWith(github.head_ref, 'release/v')
       && !startsWith(github.head_ref, 'factory/'))
+      || (github.event_name == 'push' && github.ref == 'refs/heads/main')
       || (needs.ci-diff.outputs.run-fast-validation == 'true'
       && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
       || github.event_name == 'merge_group'
       || (github.event_name == 'push'
-      && (github.ref == 'refs/heads/main'
-      || startsWith(github.ref, 'refs/heads/factory/')
+      && (startsWith(github.ref, 'refs/heads/factory/')
       || startsWith(github.ref, 'refs/tags/'))))))
     needs: [ci-diff]
     permissions:
@@ -1904,8 +1909,10 @@ jobs:
         if: >-
           github.event_name != 'pull_request'
           && needs.ci-diff.outputs.class != 'docs-only'
-          && needs.ci-diff.outputs.run-fast-validation == 'true'
+          && (needs.ci-diff.outputs.run-fast-validation == 'true'
+          || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
         env:
+          RUN_FAST_VALIDATION: ${{ needs.ci-diff.outputs.run-fast-validation }}
           SUITE_BUILD: ${{ needs.fast-validation-suite-build.result }}
           SHARDS: ${{ needs.fast-validation-suite-shards.result }}
           LIGHT: ${{ needs.fast-validation-light.result }}
@@ -1920,27 +1927,27 @@ jobs:
           # cas-9b47: a queue entry runs only its affected tests, so it needs the
           # workspace compile check, whatever its diff class. cas-4d76: a main
           # push archives the whole workspace, which compiles every test target.
-          if [[ "$SELECTED_SUITE_EVENT" == true ]]; then
-            test "$TEST_COMPILE" = success
-          fi
-          # cas-9b47: the scheduled and dispatched full suite gates nothing; a
-          # red run files one issue below. A selection with no affected test
-          # runs no shard.
-          if [[ "$FULL_SUITE_EVENT" != true ]]; then
-            test "$SUITE_BUILD" = success
-            [[ "$SHARDS" == success || ( "$SHARDS" == skipped && "$SUITE_SHARDS" == "[]" ) ]]
-          fi
           failed=0
+          if [[ "$RUN_FAST_VALIDATION" == true ]]; then
+            if [[ "$SELECTED_SUITE_EVENT" == true ]]; then
+              test "$TEST_COMPILE" = success
+            fi
+            # Scheduled and dispatched full suites file an issue instead.
+            if [[ "$FULL_SUITE_EVENT" != true ]]; then
+              test "$SUITE_BUILD" = success
+              [[ "$SHARDS" == success || ( "$SHARDS" == skipped && "$SUITE_SHARDS" == "[]" ) ]]
+            fi
+            case "$LIGHT" in
+              success|skipped) ;;
+              *) echo "::error title=Fast Validation::LIGHT lane is $LIGHT"; failed=1 ;;
+            esac
+          fi
           if [[ "$JOURNEYS" == skipped && -n "$JOURNEYS_PRIOR_URL" ]]; then
-            echo "Commander journeys reused both shards from [the merged pull request run]($JOURNEYS_PRIOR_URL)." >> "$GITHUB_STEP_SUMMARY"
+            echo "Commander journeys reused both shards from [a prior run of this tree]($JOURNEYS_PRIOR_URL)." >> "$GITHUB_STEP_SUMMARY"
           elif [[ "$JOURNEYS" != success && ( "$JOURNEYS" != skipped || "$JOURNEYS_NEEDED" != false ) ]]; then
             echo "::error title=Fast Validation::JOURNEYS lane is $JOURNEYS"
             failed=1
           fi
-          case "$LIGHT" in
-            success|skipped) ;;
-            *) echo "::error title=Fast Validation::LIGHT lane is $LIGHT"; failed=1 ;;
-          esac
           exit "$failed"
 
       # cas-9b47: a red weekly or dispatched full suite files or updates one
@@ -1979,8 +1986,8 @@ jobs:
           PRIOR_RUN_URL: ${{ needs.ci-diff.outputs.prior-run-url }}
           REUSE_SOURCE: ${{ needs.ci-diff.outputs.reuse-source }}
         run: |
-          echo "::notice title=Fast Validation deduplicated::Skipped the main-push suite because $REUSE_SOURCE run $VALIDATING_RUN_ID already validated this exact tree: $PRIOR_RUN_URL"
-          echo "Fast Validation reused successful $REUSE_SOURCE run [$VALIDATING_RUN_ID]($PRIOR_RUN_URL)." >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice title=Fast Validation deduplicated::Reused the main-push Rust suite from $REUSE_SOURCE run $VALIDATING_RUN_ID: $PRIOR_RUN_URL"
+          echo "The Rust suite reused successful $REUSE_SOURCE run [$VALIDATING_RUN_ID]($PRIOR_RUN_URL)." >> "$GITHUB_STEP_SUMMARY"
 
       # cas-ceca: a green factory push publishes the same exact-tree receipt,
       # so the main push of an identical merged tree reuses it. The factory

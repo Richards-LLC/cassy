@@ -74,7 +74,7 @@ for run_id in "${run_ids[@]}"; do
     run_url="$(jq -r '.html_url' <<<"$run")"
     if [[ "$run_url" == https://* ]]; then
         printf 'run-fast-validation=false\nreuse-source=factory\nvalidating-run-id=%s\nprior-run-url=%s\n' "$run_id" "$run_url" >>"$output"
-        echo "::notice title=Fast Validation deduplicated::Tree $tree_hash already passed every required job in factory run $run_id ($run_url); skipping duplicate main-push Fast Validation and macOS work."
+        echo "::notice title=Fast Validation deduplicated::Tree $tree_hash already passed every required job in factory run $run_id ($run_url); reusing its Rust proof."
         exit 0
     fi
 done

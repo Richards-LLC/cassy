@@ -76,6 +76,11 @@ function copyButton(label: string, value: string): SafeHtml {
   return html`<button type="button" class="btn btn-quiet btn-sm guide-copy" data-copy="${value}">Copy<span class="sr-only"> ${label}</span></button>`;
 }
 
+/** A stored address with its copy button; only an http(s) address becomes a link. */
+function itemLink(label: string, value: string): SafeHtml {
+  return html`<span class="guide-item-link">${isLink(value) ? html`<a href="${value}" target="_blank" rel="noopener noreferrer">${value}</a>` : html`<span>${value}</span>`}${copyButton(label, value)}</span>`;
+}
+
 function fact(label: string, value: string | null | undefined, mono = false, copy = true): SafeHtml {
   if (!value) return html`<div class="guide-fact"><dt>${label}</dt><dd class="guide-unset">Not set</dd></div>`;
   const shown = isLink(value) ? html`<a href="${value}" target="_blank" rel="noopener noreferrer">${value}</a>` : mono ? html`<code>${value}</code>` : html`${value}`;
@@ -117,9 +122,9 @@ function entryMarkup(entry: GuideEntry): SafeHtml {
     ${section("Copyable values", strings.length + (project.repo ? 1 : 0), html`<dl class="guide-facts">${fact("GitHub repository", project.repo, true)}${strings.map(row => fact(row.label, row.value, row.kind !== "note"))}</dl>`)}
     ${section("CI and deploy", undefined, html`<dl class="guide-facts">${fact("CI provider", ci?.ci_provider)}${fact("Last audited", ci?.last_audited && auditDate(ci.last_audited))}</dl>
       ${workflows.length > 0 && html`<p class="guide-sublabel">Workflows</p><ul class="guide-paths">${workflows.map(path => html`<li><code>${path}</code></li>`)}</ul>`}
-      <p class="guide-sublabel">Deploy targets</p>${targets.length ? html`<ul class="guide-items">${targets.map(target => html`<li data-platform="${target.platform}"><strong>${named(PLATFORMS, target.platform)} · ${target.environment}</strong><span>${target.method} · ${named(VERIFIED, String(target.verified === true))}</span>${target.notes && html`<span>${target.notes}</span>`}${target.url && html`<span class="guide-item-link"><a href="${target.url}" target="_blank" rel="noopener noreferrer">${target.url}</a>${copyButton(`${named(PLATFORMS, target.platform)} ${target.environment} URL`, target.url)}</span>`}</li>`)}</ul>` : html`<p class="guide-quiet">No deploy targets recorded.</p>`}
+      <p class="guide-sublabel">Deploy targets</p>${targets.length ? html`<ul class="guide-items">${targets.map(target => html`<li data-platform="${target.platform}"><strong>${named(PLATFORMS, target.platform)} · ${target.environment}</strong><span>${target.method} · ${named(VERIFIED, String(target.verified === true))}</span>${target.notes && html`<span>${target.notes}</span>`}${target.url && itemLink(`${named(PLATFORMS, target.platform)} ${target.environment} URL`, target.url)}</li>`)}</ul>` : html`<p class="guide-quiet">No deploy targets recorded.</p>`}
       <p class="guide-sublabel">Rollback</p>${ci?.rollback ? html`<p class="guide-prose">${ci.rollback}</p>` : html`<p class="guide-quiet">No rollback steps recorded.</p>`}`)}
-    ${section("Procedures and runbooks", procedures.length + project.docs.length, procedures.length + project.docs.length ? html`<ul class="guide-items">${procedures.map(procedure => html`<li><strong>${procedure.title}</strong><span>${named(VERIFIED, String(procedure.verified === true))}${procedure.summary && html` · ${procedure.summary}`}</span>${(procedure.steps?.length ?? 0) > 0 && html`<ol>${procedure.steps!.map(step => html`<li>${step}</li>`)}</ol>`}${procedure.doc_url && html`<span class="guide-item-link"><a href="${procedure.doc_url}" target="_blank" rel="noopener noreferrer">${procedure.doc_url}</a>${copyButton(`${procedure.title} link`, procedure.doc_url)}</span>`}</li>`)}${project.docs.map(doc => html`<li><strong>${doc.title}</strong><span>Link ${named(LINK_STATUSES, doc.link_status).toLowerCase()}</span><span class="guide-item-link"><a href="${doc.url}" target="_blank" rel="noopener noreferrer">${doc.url}</a>${copyButton(`${doc.title} link`, doc.url)}</span></li>`)}</ul>` : html`<p class="guide-quiet">No procedures or runbooks recorded.</p>`)}
+    ${section("Procedures and runbooks", procedures.length + project.docs.length, procedures.length + project.docs.length ? html`<ul class="guide-items">${procedures.map(procedure => html`<li><strong>${procedure.title}</strong><span>${named(VERIFIED, String(procedure.verified === true))}${procedure.summary && html` · ${procedure.summary}`}</span>${(procedure.steps?.length ?? 0) > 0 && html`<ol>${procedure.steps!.map(step => html`<li>${step}</li>`)}</ol>`}${procedure.doc_url && itemLink(`${procedure.title} link`, procedure.doc_url)}</li>`)}${project.docs.map(doc => html`<li><strong>${doc.title}</strong><span>Link ${named(LINK_STATUSES, doc.link_status).toLowerCase()}</span>${itemLink(`${doc.title} link`, doc.url)}</li>`)}</ul>` : html`<p class="guide-quiet">No procedures or runbooks recorded.</p>`)}
     ${section("Vault conventions", undefined, html`<dl class="guide-facts">${fact("Dev vault", project.vaults.dev, true)}${fact("Prod vault", project.vaults.prod, true)}${fact("Service account", project.service_account, true)}${fact("Env files", project.env_files.join(", "), true)}</dl><p class="guide-quiet">Names only. The vault contract assigns them; the secrets stay in 1Password.</p>`)}
     ${section("Guide record", undefined, html`<dl class="guide-facts">${fact("Classification", named(CLASSIFICATIONS, project.classification), false, false)}${fact("Reason", project.classification_reason)}${fact("Directory slug", project.slug, true)}${fact("Cassy project", project.cassy_project_id, true)}</dl>`)}`;
 }
@@ -436,9 +441,25 @@ export class GuideSheet {
     return parent instanceof HTMLTextAreaElement ? { control: parent, line: Number(line![2]) } : undefined;
   }
 
+  /** Marks what the form declares and nothing else checks: `bindForm` turns the browser's check off and the hub accepts a blank name, owner or title. */
+  private unmet(): number {
+    const unmet: [HTMLInputElement | HTMLTextAreaElement, string][] = [];
+    for (const control of this.body.querySelector<HTMLFormElement>("form")?.elements ?? []) {
+      if (!(control instanceof HTMLInputElement || control instanceof HTMLTextAreaElement)) continue;
+      const value = control.value.trim(), label = control.labels?.[0]?.firstChild?.textContent?.trim() || "This field";
+      if (control.required && !value) unmet.push([control, `${label} is required.`]);
+      else if (control.type === "url" && value && !isLink(value)) unmet.push([control, `${label} must start with http:// or https://.`]);
+    }
+    // Shown last to first, so focus lands on the first field that needs a look.
+    for (const [control, problem] of unmet.reverse()) fieldFeedback(control).show(problem);
+    return unmet.length;
+  }
+
   private async save(): Promise<void> {
     const view = this.view, machine = this.machine();
     if (view.kind !== "edit" || view.saving || !machine) return;
+    const unmet = this.unmet();
+    if (unmet) { this.notice(`Not saved. ${counted(unmet, "field")} ${unmet === 1 ? "needs" : "need"} another look.`, true); return; }
     view.saving = true;
     const submit = this.body.querySelector<HTMLButtonElement>("button[type='submit']")!;
     submit.disabled = true;

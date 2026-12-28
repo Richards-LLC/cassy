@@ -40,8 +40,9 @@ function setup(overrides: Partial<GuideHost> = {}, scopes: Scope[] = [...CONTROL
 const $ = <T extends HTMLElement = HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
 const shown = (selector: string) => vi.waitFor(() => { const node = document.querySelector<HTMLElement>(selector); expect(node).not.toBeNull(); return node!; });
 const type = (name: string, value: string) => { const input = $<HTMLInputElement>(`[name="${name}"]`); input.value = value; input.dispatchEvent(new Event("input", { bubbles: true })); };
-async function editOzer() {
+async function editOzer(read?: () => Promise<void>) {
   (await shown('[data-open="github.com/richards-llc/ozer-health"]')).click();
+  await read?.();
   await vi.waitFor(() => expect($<HTMLButtonElement>('[data-act="edit"]').disabled).toBe(false));
   $('[data-act="edit"]').click();
   await shown("form.guide-form");
@@ -94,6 +95,25 @@ it("keeps the operator's edit and brings in the machine's when a save is stale",
   expect(save.mock.calls[1]![1]).toMatchObject({ base_revision: "r2", project: { backup_owner: "Priya N", slack_channel: "ozer-ops" } });
 });
 
+it("holds a save until required fields and link addresses are filled in", async () => {
+  // A hand-edited directory can hold an address with no scheme: it reads as text, and the form asks for a real one.
+  const host = setup({ project: vi.fn(async () => entry({ ...OZER, docs: [{ title: "Runbook", url: "docs.example/runbook", link_status: "verified" }] })) });
+  await editOzer(async () => expect((await shown(".guide-item-link")).querySelector("a")).toBeNull());
+  type("backup_owner", "   ");
+  submit();
+  const owner = $<HTMLInputElement>('[name="backup_owner"]'), link = $<HTMLInputElement>('[name="docs[0].url"]');
+  expect(owner.getAttribute("aria-invalid")).toBe("true");
+  expect(link.getAttribute("aria-invalid")).toBe("true");
+  expect(document.activeElement).toBe(owner);
+  expect(host.save).not.toHaveBeenCalled();
+
+  type("backup_owner", "Priya N");
+  type("docs[0].url", "https://docs.example/runbook-2");
+  submit();
+  await vi.waitFor(() => expect(host.save).toHaveBeenCalledTimes(1));
+  expect(vi.mocked(host.save).mock.calls[0]![1]).toMatchObject({ project: { backup_owner: "Priya N", docs: [{ url: "https://docs.example/runbook-2" }] } });
+});
+
 it("clears a rejected credential and never repeats it", async () => {
   const secret = ["sk", "live", "NotARealKeyButShapedLikeOne"].join("_"); // assembled so secret scanners do not match the fixture
   const save = vi.fn<GuideHost["save"]>().mockRejectedValueOnce(new HubRequestError("POST /v1/guide/save failed (422)", 422, "secret", undefined, { error: "secret", field: "strings[0].value" })).mockImplementation(async (_machine, body) => entry(body.project, "r2"));
@@ -106,6 +126,7 @@ it("clears a rejected credential and never repeats it", async () => {
   expect(field.value).toBe("");
   expect(field.getAttribute("aria-invalid")).toBe("true");
   expect(document.body.innerHTML).not.toContain(secret);
+  type("strings[0].value", "https://staging.ozer.example"); // the cleared value is required, so the save waits for its replacement
   submit();
   await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(2));
   expect(JSON.stringify(save.mock.calls[1])).not.toContain(secret);

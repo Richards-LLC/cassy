@@ -932,6 +932,8 @@ fn cec1_session_end_projection_survives_cleanup_without_ending_a_replacement() {
 
 #[path = "accounts_route_tests.rs"]
 mod accounts_route_tests;
+#[path = "guide_route_tests.rs"]
+mod guide_route_tests;
 
 /// cas-b521: Commander reads a command's retained receipt after its daemon is gone.
 mod retained_command_receipts {

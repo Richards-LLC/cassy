@@ -188,6 +188,12 @@ cas
 
 ## Installation
 
+### Prerequisites
+
+Prebuilt binaries are available for Linux x86_64 and macOS Apple Silicon. For
+factory work, install Git and the agent CLI you plan to use, such as Claude Code,
+Codex or Grok. A [source build](#build-from-source) also needs Rust 1.88+ and Zig.
+
 ### Linux (x86_64)
 
 ```bash
@@ -245,6 +251,17 @@ cas update --schema-only  # apply pending database migrations only
 cas changelog           # release notes
 ```
 
+## Environment setup
+
+From your project directory, preview guided setup with
+`cas setup --dry-run --project "$PWD"`, then run `cas setup --project "$PWD"`
+to initialize the project and configure the integrations you use. For local
+project initialization alone, run `cas init`. Cassy can run offline, with Cloud
+sync available as an option.
+
+Set shared factory defaults in `.cas/config.toml` and personal defaults in
+`~/.cas/config.toml`. See the precedence rules in the [model settings guide](docs/guides/model-settings.md).
+
 ## CLI
 
 ```bash
@@ -288,6 +305,12 @@ cas cloud sync        # push + pull (optional)
 Cassy ships builtin skills (`cas-code-review`, `cas-worker`, `cas-github-issues`, `codemap`, …) in Claude, Codex and Grok flavors, kept in lockstep by a parity test. If they crowd your context, Claude Code's `skillOverrides` in `settings.json` can set any skill to `"off"`, `"user-invocable-only"`, or `"name-only"` without disabling Cassy.
 
 ## Diagnostics
+
+### Health check
+
+Run `cas --version` to confirm your shell finds the installed binary, then run
+`cas doctor` from the project directory and review its warnings. Before starting
+workers, run `cas factory preflight` for a readiness report without spawning them.
 
 ```bash
 cas doctor                # database, schema, index, config, sync target, MCP wiring
@@ -389,9 +412,41 @@ With devices registered (`cas device`), `cas attach --remote <device>:<factory-i
 
 ## Contributing
 
-This repository is where Cassy development happens; it began as a fork of a source-available upstream project and has moved a long way since. Bug reports and feature suggestions are welcome through [Issues](https://github.com/Richards-LLC/cassy/issues) and [Discussions](https://github.com/Richards-LLC/cassy/discussions); PRs are considered case by case.
+This repository is where Cassy development happens; it began as a fork of a source-available upstream project and has moved a long way since. PRs are considered case by case.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+### Testing
+
+For Rust changes, fetch `origin/main` and run
+`python3 scripts/ci-test-impact.py lane --base-sha origin/main` from the repository
+root. Run the scoped commands it prints on your final commit. The merge queue
+runs full integration checks on the landing tree. See the
+[worker checks and CI policy](cas-cli/docs/CONTRIBUTING.md#worker-checks-targeted-tests-and-merge-queue-integration).
+
+### Release and rollback
+
+Prepare releases on the epic branch with `scripts/release.sh`, or use
+`scripts/release.sh --hotfix` on a hotfix branch from `main`. The protected `main`
+landing triggers publication. Follow the [release procedure](docs/RELEASE_SLACK_RUBRIC.md#protected-main-landing-publishes-the-release).
+
+To roll back the installed binary, pick a known-good tag from [GitHub Releases](https://github.com/Richards-LLC/cassy/releases)
+and check database schema compatibility. From a Cassy source checkout, run
+`CAS_VERSION=vX.Y.Z bash scripts/cas-install.sh` with that tag. The installer
+replaces the binary, so use a compatible pre-upgrade backup if the schema also
+needs to be restored. Then confirm the version with `cas --version` and run
+`cas doctor`. For a failed or partial publication, follow the
+[release recovery procedure](docs/RELEASE_SLACK_RUBRIC.md#recovering-a-failed-or-partial-release).
+
+### Communication rules
+
+Use [GitHub Issues](https://github.com/Richards-LLC/cassy/issues) for bugs and to
+discuss larger changes before writing code. For bugs, include the steps to
+reproduce, expected and observed behavior, OS and `cas --version`.
+Inside a factory session, record progress and evidence in the
+Cassy task and use coordination messages for handoffs and blockers. After a
+runtime release is verified, follow the [Slack release rubric](docs/RELEASE_SLACK_RUBRIC.md#runtime-releases-two-top-level-posts)
+for the user and developer posts in `#cas-internal`.
 
 ## License
 

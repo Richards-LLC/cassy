@@ -14,6 +14,10 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::{DaemonLiveness, HubSession};
+use cas_project::cloud::{
+    CanonicalIdSource, LocalRootIdentity, detect_canonical_id_collisions,
+    normalized_git_remote_for_push, resolve_canonical_id_with_source,
+};
 use crate::config::Config;
 use crate::store::known_repos::{
     bounded_registry_read, host_cas_dir, open_host_known_repo_store, privacy_protected, registry_skip,
@@ -215,6 +219,50 @@ fn registry_rows() -> Result<Vec<KnownRepo>> {
 
 pub fn list_projects(sessions: &[HubSession]) -> Result<Vec<ProjectEntry>> {
     projects_from_rows(registry_rows()?, sessions, true)
+}
+
+/// A registered project addressed by its canonical Cassy key. The root stays
+/// on the host: Commander sends keys, never paths.
+#[derive(Debug, Clone)]
+pub struct KeyedProject {
+    pub key: String,
+    pub name: String,
+    pub root: PathBuf,
+    /// Different repositories on this host claim this key.
+    pub ambiguous: bool,
+}
+
+/// Registered projects by canonical key. Clones of one repository share a key,
+/// and the most recently used clone answers for it.
+pub fn keyed_projects() -> Result<Vec<KeyedProject>> {
+    let identities: Vec<_> = list_projects(&[])?
+        .into_par_iter()
+        .filter_map(|project| {
+            let cas_root = project.path.join(".cas");
+            let (key, source) = resolve_canonical_id_with_source(&cas_root)?;
+            if source == CanonicalIdSource::PathHash {
+                return None;
+            }
+            Some((project.name, LocalRootIdentity {
+                git_remote: normalized_git_remote_for_push(&cas_root),
+                canonical_id: key,
+                project_root: project.path,
+            }))
+        })
+        .collect();
+    let roots: Vec<_> = identities.iter().map(|(_, identity)| identity.clone()).collect();
+    let collisions = detect_canonical_id_collisions(&roots);
+    let mut seen = std::collections::HashSet::new();
+    Ok(identities
+        .into_iter()
+        .filter(|(_, identity)| seen.insert(identity.canonical_id.clone()))
+        .map(|(name, identity)| KeyedProject {
+            ambiguous: collisions.iter().any(|c| c.canonical_id == identity.canonical_id),
+            key: identity.canonical_id,
+            root: identity.project_root,
+            name,
+        })
+        .collect())
 }
 
 fn project_entry(main: &Path, last_touched_at: DateTime<Utc>) -> ProjectEntry {

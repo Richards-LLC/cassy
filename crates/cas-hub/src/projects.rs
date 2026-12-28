@@ -4,10 +4,9 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
-use crate::bounded_process::{Command, Deadline, run_command};
 
 use anyhow::{Context, Result, bail, ensure};
-use cas_store::{KnownRepo, KnownRepoStore};
+use cas_store::KnownRepo;
 use chrono::{DateTime, Utc};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -15,9 +14,8 @@ use sha2::{Digest, Sha256};
 
 use super::{DaemonLiveness, HubSession};
 use crate::config::Config;
-use crate::store::known_repos::{
-    bounded_registry_read, host_cas_dir, open_host_known_repo_store, privacy_protected, registry_skip,
-};
+use crate::store::known_repos::{bounded_registry_read, host_cas_dir, privacy_protected};
+use crate::store::registered_projects::{canonical_main_repo, is_disposable, registry_rows};
 
 const LIST_BUDGET: Duration = Duration::from_secs(4);
 const ROW_BUDGET: Duration = Duration::from_millis(500);
@@ -95,53 +93,6 @@ fn stable_id(prefix: &str, path: &Path) -> String {
     format!("{prefix}-{}", hex::encode(&digest[..16]))
 }
 
-fn git_output(path: &Path, args: &[&str]) -> Option<PathBuf> {
-    let output = run_command(
-        Command::new("git").arg("-C").arg(path).args(args),
-        Deadline::after(ROW_BUDGET),
-        ROW_BUDGET,
-    )
-    .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let value = std::str::from_utf8(&output.stdout).ok()?.trim();
-    if value.is_empty() {
-        return None;
-    }
-    Some(PathBuf::from(value))
-}
-
-/// A registered linked checkout resolves to its main root. A nested folder,
-/// bare repository, missing path, or separate gitdir layout is not selectable.
-fn canonical_main_repo(path: &Path) -> Option<PathBuf> {
-    let candidate = path.canonicalize().ok()?;
-    if !candidate.is_dir() {
-        return None;
-    }
-    let checkout = git_output(&candidate, &["rev-parse", "--show-toplevel"])?
-        .canonicalize()
-        .ok()?;
-    if checkout != candidate {
-        return None;
-    }
-    let common = git_output(&candidate, &["rev-parse", "--git-common-dir"])?;
-    let common = if common.is_absolute() {
-        common
-    } else {
-        candidate.join(common)
-    };
-    let common = common.canonicalize().ok()?;
-    if common.file_name()? != ".git" {
-        return None;
-    }
-    let main = common.parent()?.canonicalize().ok()?;
-    if !main.join(".git").is_dir() || main.join(".git").canonicalize().ok()? != common {
-        return None;
-    }
-    Some(main)
-}
-
 fn main_checkout_from_git_entries(path: &Path) -> Option<PathBuf> {
     let candidate = path.canonicalize().ok()?;
     let dot_git = candidate.join(".git");
@@ -190,27 +141,6 @@ fn find_known_project(
     })
     .filter(|main| listed(main.as_path()))
     .context("project is not available")
-}
-
-fn is_disposable(main: &Path) -> bool {
-    if privacy_protected(&main.join(".cas/config.toml"))
-        || privacy_protected(&main.join(".cas/config.yaml"))
-    {
-        return true;
-    }
-    registry_skip(main).is_some_and(|skip| {
-        !matches!(
-            skip,
-            crate::store::known_repos::RegistrySkip::BareFolderIdentity(_)
-        )
-    })
-}
-
-fn registry_rows() -> Result<Vec<KnownRepo>> {
-    if !host_cas_dir().join("cas.db").exists() {
-        return Ok(Vec::new());
-    }
-    open_host_known_repo_store()?.list().map_err(Into::into)
 }
 
 pub fn list_projects(sessions: &[HubSession]) -> Result<Vec<ProjectEntry>> {
@@ -440,6 +370,7 @@ fn browse_in(root: BrowseRoot, path: &str) -> Result<BrowseResult> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bounded_process::Command;
     use chrono::Duration;
 
     fn git(dir: &Path, args: &[&str]) {

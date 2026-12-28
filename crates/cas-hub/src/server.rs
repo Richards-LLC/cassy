@@ -36,6 +36,8 @@ mod composer_upload;
 pub(super) mod secret_request;
 #[path = "account_routes.rs"]
 mod account_routes;
+#[path = "guide_routes.rs"]
+mod guide_routes;
 #[path = "gateway_accounts.rs"]
 pub(super) mod gateway_accounts;
 #[path = "artifact_proxy.rs"]
@@ -271,6 +273,10 @@ pub fn router<R: SessionReadModel>(state: HubState<R>) -> Router {
         .route("/v1/accounts/usage", get(account_routes::check_usage::<R>).options(preflight::<R>))
         .route("/v1/accounts/gateway", get(account_routes::gateway::<R>).options(preflight::<R>))
         .route("/v1/accounts/operations", post(account_routes::operate::<R>).options(preflight::<R>))
+        .route("/v1/guide/projects", get(guide_routes::list::<R>).options(preflight::<R>))
+        .route("/v1/guide/project", get(guide_routes::show::<R>).options(preflight::<R>))
+        .route("/v1/guide/preview", get(guide_routes::preview::<R>).options(preflight::<R>))
+        .route("/v1/guide/save", post(guide_routes::save::<R>).options(preflight::<R>))
         .route("/v1/machine", get(machine::<R>).options(preflight::<R>))
         .route("/v1/machine/restart", post(restart_machine_hub::<R>).options(preflight::<R>))
         .route("/v1/theme", get(theme_routes::read::<R>).put(theme_routes::write::<R>).options(preflight::<R>))

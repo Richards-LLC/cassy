@@ -222,6 +222,7 @@ fn main() -> ExitCode {
                         | cas::cli::Commands::ReleaseReport(_)
                         | cas::cli::Commands::Release(cas::cli::ReleaseCommands::Report(_))
                         | cas::cli::Commands::Deliverable(_)
+                        | cas::cli::Commands::Guide(_)
                 )
             ));
     let init_command = matches!(cli.command.as_ref(), Some(cli::Commands::Init(_)));

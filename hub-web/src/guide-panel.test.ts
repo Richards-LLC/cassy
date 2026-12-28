@@ -1,0 +1,133 @@
+// @vitest-environment jsdom
+import { afterEach, beforeAll, expect, it, vi } from "vitest";
+import { HubRequestError } from "./connection";
+import type { GuideEntry, GuideProject } from "./guide-model";
+import { GUIDE_SETUP_COMMAND, GuideSheet, type GuideHost } from "./guide-panel";
+import type { Scope } from "./types";
+
+const CONTROL: Scope[] = ["machine-read", "session-read", "pane-read", "pane-input", "message-send", "pane-interrupt"];
+const OZER: GuideProject = {
+  slug: "ozer", name: "Ozer", repo: "Richards-LLC/ozer-health", classification: "assigned", classification_reason: "Core project",
+  scope: "client", cassy_project_id: "github.com/richards-llc/ozer-health", primary_owner: "Daniel V", backup_owner: "TBD", slack_channel: "ozer-internal",
+  vaults: { dev: "ps-ozer-dev", prod: "ps-ozer-prod" }, service_account: "sa-ps-ozer-dev", env_files: [".env.op"], docs: [], rehearsal_status: "unverified",
+  strings: [{ key: "staging_url", label: "Staging URL", value: "https://staging.ozer.example", kind: "url" }],
+};
+const SCAN: GuideEntry["scan"] = { repo: "Richards-LLC/ozer-health", workflows: [], targets: [], identifiers: [], env: { files: [".env.op"], declared: [], referenced: 0, missing: {} }, docs: [], notes: [] };
+// What the hub sends: a linked project with a checkout on the machine carries its scan; one without has scan null and no drift.
+const entry = (project: GuideProject = OZER, revision = "r1", scan: GuideEntry["scan"] = SCAN): GuideEntry => ({ revision, state: "linked", project, scan, scan_error: null, drift: [] });
+
+beforeAll(() => {
+  HTMLDialogElement.prototype.showModal = function() { this.setAttribute("open", ""); };
+  HTMLDialogElement.prototype.close = function() { this.removeAttribute("open"); this.dispatchEvent(new Event("close")); };
+});
+afterEach(() => { document.body.innerHTML = ""; });
+
+function setup(overrides: Partial<GuideHost> = {}, scopes: Scope[] = [...CONTROL, "factory-operate"]) {
+  const machine = { id: "atlas", label: "atlas", scopes };
+  const host: GuideHost = {
+    machines: () => [machine],
+    list: vi.fn(async () => ({ projects: [entry()], importable: [] })),
+    project: vi.fn(async () => entry()),
+    preview: vi.fn(async () => entry()),
+    save: vi.fn(async (_machine, body) => entry(body.project, "r2")),
+    allowEditing: vi.fn(async () => { machine.scopes = [...machine.scopes, "factory-operate"]; }),
+    copy: vi.fn(async () => {}),
+    ...overrides,
+  };
+  new GuideSheet(host).open();
+  return host;
+}
+const $ = <T extends HTMLElement = HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
+const shown = (selector: string) => vi.waitFor(() => { const node = document.querySelector<HTMLElement>(selector); expect(node).not.toBeNull(); return node!; });
+const type = (name: string, value: string) => { const input = $<HTMLInputElement>(`[name="${name}"]`); input.value = value; input.dispatchEvent(new Event("input", { bubbles: true })); };
+async function editOzer(read?: () => Promise<void>) {
+  (await shown('[data-open="github.com/richards-llc/ozer-health"]')).click();
+  await read?.();
+  await vi.waitFor(() => expect($<HTMLButtonElement>('[data-act="edit"]').disabled).toBe(false));
+  $('[data-act="edit"]').click();
+  await shown("form.guide-form");
+}
+const submit = () => $<HTMLFormElement>("form.guide-form").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+
+it("names the setup command when the machine has no Guide checkout", async () => {
+  const host = setup({ list: vi.fn(async () => { throw new HubRequestError("GET /v1/guide/projects failed (503)", 503, "not_configured"); }) });
+  const callout = await shown('[data-testid="guide-setup"]');
+  expect(callout.textContent).toContain("not set up on atlas");
+  expect(document.querySelector('[data-act="import"]')).toBeNull();
+  callout.querySelector<HTMLButtonElement>("[data-copy]")!.click();
+  expect(host.copy).toHaveBeenCalledWith(GUIDE_SETUP_COMMAND);
+});
+
+it("offers edit only with the editing permission and a checkout on the machine", async () => {
+  const elsewhere = entry({ ...OZER, slug: "violet", name: "Violet", cassy_project_id: "github.com/richards-llc/violet" }, "r1", null);
+  const host = setup({
+    list: vi.fn(async () => ({ projects: [entry(), elsewhere], importable: [] })),
+    project: vi.fn(async (_machine, key) => key === OZER.cassy_project_id ? entry() : elsewhere),
+  }, CONTROL);
+  (await shown('[data-open="github.com/richards-llc/ozer-health"]')).click();
+  await shown('[data-testid="guide-read-only"]');
+  expect($<HTMLButtonElement>('[data-act="edit"]').disabled).toBe(true);
+  $('[data-act="allow"]').click();
+  await vi.waitFor(() => expect($<HTMLButtonElement>('[data-act="edit"]').disabled).toBe(false));
+  expect(host.allowEditing).toHaveBeenCalledWith("atlas");
+  expect(document.querySelector('[data-testid="guide-read-only"]')).toBeNull();
+
+  $('[data-act="back"]').click();
+  (await shown('[data-open="github.com/richards-llc/violet"]')).click();
+  await shown('[data-testid="guide-unregistered"]');
+  expect($<HTMLButtonElement>('[data-act="edit"]').disabled).toBe(true);
+  expect(document.querySelector('[data-testid="guide-drift-clear"]')).toBeNull();
+});
+
+it("keeps the operator's edit and brings in the machine's when a save is stale", async () => {
+  const fresh = entry({ ...OZER, backup_owner: "Sam K", slack_channel: "ozer-ops" }, "r2");
+  const save = vi.fn<GuideHost["save"]>().mockRejectedValueOnce(new HubRequestError("POST /v1/guide/save failed (409)", 409, "stale")).mockImplementation(async (_machine, body) => entry(body.project, "r3"));
+  const project = vi.fn<GuideHost["project"]>().mockResolvedValueOnce(entry()).mockResolvedValue(fresh);
+  setup({ save, project });
+  await editOzer();
+  type("backup_owner", "Priya N");
+  submit();
+  await vi.waitFor(() => expect($(".guide-notice").textContent).toContain("You both changed Backup owner"));
+  expect($<HTMLInputElement>('[name="backup_owner"]').value).toBe("Priya N");
+  expect($<HTMLInputElement>('[name="slack_channel"]').value).toBe("ozer-ops");
+  submit();
+  await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+  expect(save.mock.calls[1]![1]).toMatchObject({ base_revision: "r2", project: { backup_owner: "Priya N", slack_channel: "ozer-ops" } });
+});
+
+it("holds a save until required fields and link addresses are filled in", async () => {
+  // A hand-edited directory can hold an address with no scheme: it reads as text, and the form asks for a real one.
+  const host = setup({ project: vi.fn(async () => entry({ ...OZER, docs: [{ title: "Runbook", url: "docs.example/runbook", link_status: "verified" }] })) });
+  await editOzer(async () => expect((await shown(".guide-item-link")).querySelector("a")).toBeNull());
+  type("backup_owner", "   ");
+  submit();
+  const owner = $<HTMLInputElement>('[name="backup_owner"]'), link = $<HTMLInputElement>('[name="docs[0].url"]');
+  expect(owner.getAttribute("aria-invalid")).toBe("true");
+  expect(link.getAttribute("aria-invalid")).toBe("true");
+  expect(document.activeElement).toBe(owner);
+  expect(host.save).not.toHaveBeenCalled();
+
+  type("backup_owner", "Priya N");
+  type("docs[0].url", "https://docs.example/runbook-2");
+  submit();
+  await vi.waitFor(() => expect(host.save).toHaveBeenCalledTimes(1));
+  expect(vi.mocked(host.save).mock.calls[0]![1]).toMatchObject({ project: { backup_owner: "Priya N", docs: [{ url: "https://docs.example/runbook-2" }] } });
+});
+
+it("clears a rejected credential and never repeats it", async () => {
+  const secret = ["sk", "live", "NotARealKeyButShapedLikeOne"].join("_"); // assembled so secret scanners do not match the fixture
+  const save = vi.fn<GuideHost["save"]>().mockRejectedValueOnce(new HubRequestError("POST /v1/guide/save failed (422)", 422, "secret", undefined, { error: "secret", field: "strings[0].value" })).mockImplementation(async (_machine, body) => entry(body.project, "r2"));
+  setup({ save });
+  await editOzer();
+  type("strings[0].value", secret);
+  submit();
+  await vi.waitFor(() => expect($(".guide-notice").textContent).toContain("looked like a credential"));
+  const field = $<HTMLInputElement>('[name="strings[0].value"]');
+  expect(field.value).toBe("");
+  expect(field.getAttribute("aria-invalid")).toBe("true");
+  expect(document.body.innerHTML).not.toContain(secret);
+  type("strings[0].value", "https://staging.ozer.example"); // the cleared value is required, so the save waits for its replacement
+  submit();
+  await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+  expect(JSON.stringify(save.mock.calls[1])).not.toContain(secret);
+});

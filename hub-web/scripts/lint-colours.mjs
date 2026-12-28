@@ -43,6 +43,7 @@ export const TOKEN_EXCEPTIONS = [
 export const FIXED_USES = [
   { file: 'accounts-panel.css', tokens: ['--state-warn', '--tint-warn', '--crit-bg'], reason: 'status: a profile that needs cleanup is warned, and Remove is critical' },
   { file: 'composer-uploads.css', tokens: ['--state-crit'], reason: 'status: a failed upload is critical' },
+  { file: 'guide-panel.css', tokens: ['--state-warn', '--state-crit'], reason: 'status: drift between a project and its directory entry is warned, and a save the machine refused is critical' },
   { file: 'inbox/inbox-view.css', tokens: ['--warn-text', '--state-ok', '--crit-bg'], reason: 'status: pending, enrolled and refused inbox devices' },
   { file: 'launch-session.css', tokens: ['--state-ok', '--state-warn'], reason: 'status: machine readiness and launch warnings' },
   { file: 'quality-panel.css', tokens: ['--state-ok', '--state-warn', '--state-crit'], reason: 'status: a rubric trend and a severity are better, warning or worse' },

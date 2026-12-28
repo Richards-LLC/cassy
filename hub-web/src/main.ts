@@ -1366,6 +1366,23 @@ function openAccounts(): void {
   });
 }
 
+let guideSheet: Promise<import("./guide-panel").GuideSheet> | undefined;
+function openGuide(): void {
+  guideSheet ??= import("./guide-panel").then(({ GuideSheet }) => new GuideSheet({
+    machines: () => [...machines.values()].map(machine => ({ id: machine.id, label: machine.label, scopes: machine.scopes })),
+    list: (machineId, scope, signal) => launchConnection(machineId).guideProjects(scope, signal),
+    project: (machineId, key, signal) => launchConnection(machineId).guideProject(key, signal),
+    preview: (machineId, key, signal) => launchConnection(machineId).guidePreview(key, signal),
+    save: (machineId, body) => launchConnection(machineId).saveGuideProject(body),
+    allowEditing: machineId => launchConnection(machineId).enableFactoryOperate(),
+    copy: text => navigator.clipboard.writeText(text),
+  }));
+  void guideSheet.then(sheet => { sheet.open(); countUsage("directory.open"); }).catch(() => {
+    guideSheet = undefined;
+    toast("Could not open the project directory. Try again or reload Commander.", { failure: true });
+  });
+}
+
 let broadcastSheet: Promise<import("./broadcast-panel").BroadcastSheet> | undefined;
 function openBroadcast(): void {
   broadcastSheet ??= import("./broadcast-panel").then(({ BroadcastSheet }) => new BroadcastSheet({
@@ -5547,6 +5564,8 @@ function bindEvents(): void {
   renderThemeChip();
   const accountsToggle = document.querySelector<HTMLButtonElement>("#accounts-toggle");
   if (accountsToggle) accountsToggle.onclick = openAccounts;
+  const guideToggle = document.querySelector<HTMLButtonElement>("#guide-toggle");
+  if (guideToggle) guideToggle.onclick = openGuide;
   fireworkPicker.bind(document.querySelector<HTMLButtonElement>("#fireworks-toggle"));
   const newSession = document.querySelector<HTMLButtonElement>("#new-session-toggle");
   if (newSession) newSession.onclick = openLaunchSheet;
@@ -5665,6 +5684,8 @@ function bindCommandPalette(palette: HTMLDialogElement): void {
   if (paletteAppearance) paletteAppearance.onclick = () => { closePalette(); openAppearance(); };
   const paletteBroadcast = palette.querySelector<HTMLButtonElement>("[data-palette-action='broadcast']");
   if (paletteBroadcast) paletteBroadcast.onclick = () => { closePalette(); openBroadcast(); };
+  const paletteGuide = palette.querySelector<HTMLButtonElement>("[data-palette-action='guide']");
+  if (paletteGuide) paletteGuide.onclick = () => { closePalette(); openGuide(); };
   const paletteDefaultTheme = palette.querySelector<HTMLButtonElement>("[data-palette-action='default-theme']");
   if (paletteDefaultTheme) paletteDefaultTheme.onclick = () => { void themes.restoreDefault(); markAppearanceCommands(palette); closePalette(); };
   const paletteDormant = palette.querySelector<HTMLButtonElement>("[data-palette-action='dormant']");

@@ -4963,6 +4963,9 @@ invariants:
   HUB-J30-GOAL:
     statement: An operator can message every live supervisor they own from one sheet that lists exactly who it reaches, sends nothing until confirmed, sends once to the listed targets, and reports a status for each supervisor; machines paired without message access are named as not included.
     check: Run HUB-J30 in broadcast.journey.ts at 1280 light and 390 dark; read the recipient count and list, that Escape sends nothing, that the one request carries the listed targets, and the four statuses. The Rust tests in crates/cas-hub/src/tests/broadcast.rs prove ownership, audit rows and client_ref replay.
+  HUB-J31-GOAL:
+    statement: An operator can open the project directory from Commander, import a project Cassy has registered after reviewing what was read from its repository, edit its structured fields, copy a non-secret value, filter by internal or client, and see drift against the checkout; nothing is saved before the review is confirmed and each save carries the revision it was read at.
+    check: Run HUB-J31 in guide.journey.ts at 1280 light and 390 dark; read that the preview saves nothing, the two save bodies (null then r1 base revision, whole project), the clipboard text, the scope sent by each filter and the drift card after reload. guide-panel.test.ts covers the setup, read-only, stale and rejected-credential refusals.
   HUB-J22-DECK-LIVE-STAGE:
     statement: A deck fence plays its items in order in the Stage with each item's title, caption and a progress rail, by arrow key and by a swipe on its bar, and stops at its ends. A live HTML fence runs in the reply in the machine's opaque page frame with nothing uploaded or stored, sized by the bridge up to 80dvh and following Commander's scheme after the HTML runs; it cannot read Commander's storage or document. A diagram, chart, diff and live page open in the Stage from their frame and walk with the reply's other items. A malformed deck, and live HTML on a machine with no live page, stay source.
     check: Run the HUB-J22 decks, live HTML and fences cases of rich-content.journey.ts at 1280x800 and 390x844, the deck case of stage.test.ts, the fence fallback and reply reference cases of markdown-renderer.test.ts, and visual_reply_page_is_ticketed_runs_in_an_opaque_sandbox_and_serves_its_thread. Set REPLY_STAGE_QA to the task artifacts directory for card and Stage screenshots.
@@ -7479,3 +7482,35 @@ journeys:
     basis: New control; no production traffic attribution yet.
   spec: hub-web/e2e/journeys/broadcast.journey.ts
   catalog_gaps: The journey routes /v1/broadcast; Rust tests own ownership, audit rows and replay.
+- id: HUB-J31
+  name: Keep the project directory from Commander
+  status: live
+  kind: commander
+  entry:
+    url: /commander/
+    trigger: Open Project directory from the conversation list header or Commands, at desktop or 390 px.
+  steps:
+  - Open the project directory
+  - Read a project's deploy targets, rollback and runbooks
+  - Import a project Cassy already knows
+  - Review what was found, name the owners and add it
+  - Change the backup owner
+  - Copy the repository URL
+  - Filter to internal, then client
+  - After a reload the entry shows drift
+  goal: The operator adds a registered project to the shared directory after reviewing it, keeps its owners and values current, copies what they need and sees when the checkout has drifted from the entry.
+  owner_groups: [commander_runtime]
+  owners:
+  - hub-web/src/guide-*
+  - hub-web/e2e/journeys/guide.journey.ts
+  edge_paths:
+  - A machine with no Guide checkout names the setup command instead of a list.
+  - A read-only pairing cannot import or edit until editing is allowed.
+  - A stale save re-reads the entry, keeps the operator's edits and names fields both sides changed.
+  - A value that looks like a credential is cleared and never repeated.
+  invariants: [HUB-J31-GOAL]
+  traffic:
+    share_pct: null
+    basis: New control; no production traffic attribution yet.
+  spec: hub-web/e2e/journeys/guide.journey.ts
+  catalog_gaps: The journey routes /v1/guide with fixed answers shaped like the hub's; the Rust hub and core tests own identity, revisions, validation and the YAML write.

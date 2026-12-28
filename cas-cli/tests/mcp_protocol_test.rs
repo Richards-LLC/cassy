@@ -2088,3 +2088,106 @@ fn partial_cas_with_only_proxy_toml_initializes_and_serves_gh_1170() {
         "serve must start after init --force: {response:?}"
     );
 }
+
+#[test]
+fn guide_entry_saved_in_the_cli_is_read_and_edited_over_mcp() {
+    let sandbox = CasSandbox::new();
+    let home = tempfile::TempDir::new_in(cas::test_paths::runtime_fixture_parent()).unwrap();
+    let project = home.path().join("acme");
+    let guide = home.path().join("guide");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::create_dir_all(&guide).unwrap();
+    for args in [&["init", "-q"][..], &["remote", "add", "origin", "git@github.com:org/acme.git"]] {
+        assert!(Command::new("git").args(args).current_dir(&project).status().unwrap().success());
+    }
+    let registry = guide.join("projects.yaml");
+    std::fs::write(
+        &registry,
+        concat!(
+            "schema_version: 1\n",
+            "vault_convention:\n",
+            "  dev_template: \"ps-{slug}-dev\"\n",
+            "  prod_template: \"ps-{slug}-prod\"\n",
+            "  shared_dev: \"ps-shared-dev\"\n",
+            "  service_account_template: \"sa-ps-{slug}-dev\"\n",
+            "projects: []\n",
+        ),
+    )
+    .unwrap();
+    let command = || {
+        let mut command = sandbox.command();
+        command
+            .current_dir(&project)
+            .env("HOME", home.path())
+            .env("CAS_ROOT", project.join(".cas"))
+            .env("CAS_DIR", project.join(".cas"))
+            .env("CLAUDE_PROJECT_DIR", &project);
+        command
+    };
+    let run = |args: &[&str]| {
+        let output = command().args(args).output().unwrap();
+        assert!(output.status.success(), "{args:?}: {}", String::from_utf8_lossy(&output.stderr));
+        output.stdout
+    };
+    let entry = |args: &[&str]| serde_json::from_slice::<Value>(&run(args)).unwrap();
+
+    run(&["init", "--yes", "--no-integrations"]);
+    let mut client = McpTestClient::spawn_command(command());
+    client.initialize();
+    let mut guide_tool = |arguments: Value| {
+        let response = client.call_tool("guide", arguments);
+        response.result.expect("guide answers")
+    };
+    assert_eq!(guide_tool(json!({"action": "list"}))["structuredContent"]["kind"], "not_configured");
+
+    run(&["guide", "setup", guide.to_str().unwrap()]);
+    let mut draft = entry(&["guide", "preview"]);
+    draft["project"]["scope"] = json!("client");
+    let file = home.path().join("entry.json");
+    std::fs::write(&file, draft.to_string()).unwrap();
+    entry(&["guide", "save", file.to_str().unwrap()]);
+
+    let key = entry(&["--json", "guide", "list", "--scope", "client"])["entries"][0]["project"]["cassy_project_id"].clone();
+    let shown = entry(&["guide", "show", key.as_str().unwrap()]);
+    assert_eq!(guide_tool(json!({"action": "show", "project": key}))["structuredContent"], shown);
+
+    let mut edited = shown.clone();
+    edited["project"]["primary_owner"] = json!("Dana");
+    guide_tool(json!({"action": "save", "entry": edited}));
+    let current = entry(&["guide", "show", key.as_str().unwrap()]);
+    assert_eq!(current["project"]["primary_owner"], "Dana");
+
+    let on_disk = std::fs::read(&registry).unwrap();
+    let stale = guide_tool(json!({"action": "save", "entry": shown}));
+    assert_eq!((&stale["isError"], &stale["structuredContent"]["kind"]), (&json!(true), &json!("stale")));
+    assert!(Command::new("git").args(["init", "-q"]).current_dir(&guide).status().unwrap().success());
+    let preview = command()
+        .args(["guide", "preview", key.as_str().unwrap()])
+        .current_dir(&guide)
+        .env_remove("CAS_ROOT")
+        .env_remove("CAS_DIR")
+        .env_remove("CLAUDE_PROJECT_DIR")
+        .output()
+        .unwrap();
+    assert_eq!(serde_json::from_slice::<Value>(&preview.stdout).ok(), Some(current.clone()), "{preview:?}");
+
+    let mut repeated = current.clone();
+    let row = json!({"key": "same", "label": "Probe", "value": "echo_probe_7", "kind": "note"});
+    repeated["project"]["strings"] = json!([row, row]);
+    std::fs::write(&file, repeated.to_string()).unwrap();
+    let refused = command().args(["--json", "guide", "save", file.to_str().unwrap()]).output().unwrap();
+    assert!(!refused.status.success());
+    let body: Value = serde_json::from_slice(&refused.stdout).unwrap();
+    assert_eq!(body, guide_tool(json!({"action": "save", "entry": repeated}))["structuredContent"]);
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(stderr.contains(body["issues"][0]["field"].as_str().unwrap()), "{stderr}");
+    assert!(!stderr.contains("echo_probe_7"), "{stderr}");
+
+    let token = format!("ghp_{}", "a1B2c3D4e5F6".repeat(3));
+    let mut leaky = current;
+    leaky["project"]["strings"] = json!([{"key": "token", "label": "Token", "value": token, "kind": "note"}]);
+    let refused = guide_tool(json!({"action": "save", "entry": leaky}));
+    assert_eq!(refused["structuredContent"]["kind"], "secret");
+    assert!(!refused.to_string().contains(&token));
+    assert_eq!(std::fs::read(&registry).unwrap(), on_disk);
+}

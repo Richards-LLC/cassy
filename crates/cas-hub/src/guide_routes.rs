@@ -2,27 +2,20 @@
 //! the checkout. Guide rules, redaction and validation live in `cas_project::guide`.
 use super::*;
 use axum::body::Bytes;
-use cas_project::guide::{Entry, Guide, GuideError, ProjectScope, parse_project};
-use cas_project::store::registered_projects::{KeyRefusal, KeyedProject, keyed_projects, resolve_project};
+use cas_project::guide::{Entry, Guide, GuideError, ProjectScope, parse_project, registered_root};
+use cas_project::store::registered_projects::keyed_projects;
 
 const SAVE_ENDPOINT: &str = "/v1/guide/save";
 
 #[derive(Debug)]
 enum Refusal {
     Guide(GuideError),
-    Key(KeyRefusal),
     Unavailable,
 }
 
 impl From<GuideError> for Refusal {
     fn from(error: GuideError) -> Self {
         Self::Guide(error)
-    }
-}
-
-impl From<KeyRefusal> for Refusal {
-    fn from(refusal: KeyRefusal) -> Self {
-        Self::Key(refusal)
     }
 }
 
@@ -37,13 +30,6 @@ impl IntoResponse for Refusal {
     fn into_response(self) -> Response {
         let error = match self {
             Self::Guide(error) => error,
-            Self::Key(refusal) => {
-                let (status, code) = match refusal {
-                    KeyRefusal::Unknown => (StatusCode::NOT_FOUND, "unknown_project"),
-                    KeyRefusal::Conflict => (StatusCode::CONFLICT, "conflict"),
-                };
-                return launch_error(status, code, &refusal.to_string());
-            }
             Self::Unavailable => return launch_error(StatusCode::SERVICE_UNAVAILABLE, "io", "The Guide request could not complete. Reload before trying again."),
         };
         let status = match &error {
@@ -60,10 +46,6 @@ impl IntoResponse for Refusal {
         }
         (status, Json(body)).into_response()
     }
-}
-
-fn registered(key: &str) -> Result<KeyedProject, Refusal> {
-    Ok(resolve_project(&keyed_projects()?, key)?.clone())
 }
 
 async fn read<R: SessionReadModel, T: Serialize + Send + 'static>(
@@ -147,22 +129,13 @@ pub(super) struct KeyQuery {
     key: String,
 }
 
-/// A linked project with a checkout here is read through `preview`, which
-/// carries current drift; any other entry is registry-only.
 pub(super) async fn show<R: SessionReadModel>(
     State(state): State<HubState<R>>,
     Query(query): Query<KeyQuery>,
     headers: HeaderMap,
 ) -> Response {
     read(&state, &headers, "/v1/guide/project", move || {
-        let guide = Guide::configured()?;
-        let entry = guide.show(&query.key)?;
-        let Some(key) = entry.project.cassy_project_id.as_deref() else { return Ok(entry) };
-        match registered(key) {
-            Ok(project) => Ok(guide.preview(&project.root)?),
-            Err(Refusal::Key(KeyRefusal::Unknown)) => Ok(entry),
-            Err(refusal) => Err(refusal),
-        }
+        Ok(Guide::configured()?.read(&query.key)?)
     })
     .await
 }
@@ -173,7 +146,7 @@ pub(super) async fn preview<R: SessionReadModel>(
     headers: HeaderMap,
 ) -> Response {
     read(&state, &headers, "/v1/guide/preview", move || {
-        Ok(Guide::configured()?.preview(&registered(&query.key)?.root)?)
+        Ok(Guide::configured()?.preview(&registered_root(&query.key)?)?)
     })
     .await
 }
@@ -209,14 +182,14 @@ pub(super) async fn save<R: SessionReadModel>(
     };
     let _lock = state.operations.lock().await;
     let result = tokio::task::spawn_blocking(move || {
-        let target = registered(&request.project_key)?;
+        let root = registered_root(&request.project_key)?;
         let audit = |outcome| {
-            auth.audit_operation(&context, outcome, "guide:save", Scope::FactoryOperate, "", Some(target.key.clone()), chrono::Utc::now())
+            auth.audit_operation(&context, outcome, "guide:save", Scope::FactoryOperate, "", Some(request.project_key.clone()), chrono::Utc::now())
         };
         auth.ensure_active_context(&context, chrono::Utc::now())?;
         audit("requested")?;
         let saved = parse_project(&request.project.to_string()).and_then(|project| {
-            Guide::configured()?.save(&target.root, request.base_revision.as_deref(), &project)
+            Guide::configured()?.save(&root, request.base_revision.as_deref(), &project)
         });
         audit(if saved.is_ok() { "allowed" } else { "failed" })?;
         Ok(saved?)

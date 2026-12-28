@@ -46,9 +46,9 @@ async fn paired_device_imports_a_registered_project_and_a_read_only_device_canno
     let repo = temp.path().join("ledger");
     std::fs::create_dir_all(repo.join(".cas")).unwrap();
     std::fs::write(repo.join(".cas/config.toml"), "[project]\ncanonical_id = \"ledger-key\"\n").unwrap();
-    for args in [&["init"][..], &["remote", "add", "origin", "git@github.com:Acme/Ledger.git"]] {
-        assert!(Command::new("git").arg("-C").arg(&repo).args(args).output().unwrap().status.success());
-    }
+    let git = |args: &[&str]| assert!(Command::new("git").arg("-C").arg(&repo).args(args).output().unwrap().status.success());
+    git(&["init"]);
+    git(&["remote", "add", "origin", "git@github.com:Acme/Ledger.git"]);
     crate::store::known_repos::ensure_host_schema().unwrap();
     crate::store::known_repos::register_repo_strict(&repo).unwrap();
 
@@ -83,10 +83,17 @@ async fn paired_device_imports_a_registered_project_and_a_read_only_device_canno
 
     std::fs::create_dir_all(repo.join(".github/workflows")).unwrap();
     std::fs::write(repo.join(".github/workflows/deploy.yml"), "on: push\njobs: {}\n").unwrap();
+    git(&["add", ".github"]);
     let core = json!(Guide::at(&guide_dir).unwrap().preview(&repo).unwrap());
     let (status, shown) = reader.call("GET", "/v1/guide/project?key=ledger", None).await;
     assert_eq!((status, &shown), (StatusCode::OK, &core));
     assert!(!shown["drift"].as_array().unwrap().is_empty(), "{shown}");
-    let (_, by_origin) = reader.call("GET", "/v1/guide/preview?key=github.com%2Facme%2Fledger", None).await;
-    assert_eq!(by_origin, core);
+    // The Guide stores origins as IDs; the registered key and the origin both open such an entry.
+    let text = std::fs::read_to_string(&registry).unwrap();
+    assert!(text.contains("cassy_project_id: ledger-key"), "{text}");
+    std::fs::write(&registry, text.replace("cassy_project_id: ledger-key", "cassy_project_id: github.com/acme/ledger")).unwrap();
+    for key in ["ledger-key", "github.com%2Facme%2Fledger"] {
+        let (status, shown) = reader.call("GET", &format!("/v1/guide/project?key={key}"), None).await;
+        assert_eq!((status, &shown["project"]["slug"]), (StatusCode::OK, &json!("ledger")), "{key}: {shown}");
+    }
 }

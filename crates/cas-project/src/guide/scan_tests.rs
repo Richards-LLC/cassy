@@ -25,6 +25,7 @@ fn fixture() -> tempfile::TempDir {
     put(root, "vercel.json", "{}");
     put(root, "apps/mobile/app.json", "{\n \"expo\": {\n  \"ios\": {\n   \"bundleIdentifier\": \"com.acme.shop\"\n  }\n }\n}");
     put(root, "android/app/build.gradle", "android {\n  applicationId \"com.acme.shop\"\n}\n");
+    put(root, "vendor/dep/project.pbxproj", "PRODUCT_BUNDLE_IDENTIFIER = com.vendor.dep;\n");
     put(root, ".env.op", &format!("API_KEY={SECRET}\nDATABASE_URL=op://ps-shop-dev/db/url\n"));
     put(root, ".env.production", &format!("OTHER={SECRET}\n"));
     put(root, "src/main.ts", "connect(process.env.DATABASE_URL, process.env.API_KEY, process.env.NODE_ENV)\n");

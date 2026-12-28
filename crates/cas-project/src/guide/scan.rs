@@ -194,9 +194,11 @@ pub fn drift(root: &Path, baseline: Option<&Files>, now: &Scan, links: &[Link<'_
     }
 
     let Ok(root) = root.canonicalize() else { return findings };
+    let refs = known_refs(&root);
+    let repo = now.repo.as_deref();
     for link in links {
-        let Some(candidates) = link_paths(link.target, now.repo.as_deref()) else { continue };
-        let Some(path) = candidates.iter().find(|path| is_inside(&root, path)) else {
+        let Some(path) = link_path(link.target, repo, &refs) else { continue };
+        if !is_inside(&root, &path) {
             findings.push(Finding {
                 kind: FindingKind::LinkBroken,
                 subject: link.title.into(),
@@ -204,9 +206,9 @@ pub fn drift(root: &Path, baseline: Option<&Files>, now: &Scan, links: &[Link<'_
                 evidence: None,
             });
             continue;
-        };
-        let Some(text) = read(&root, path) else { continue };
-        if let Some(cause) = changed.iter().find(|cause| mentions(&text, cause)) {
+        }
+        let Some(text) = read(&root, &path) else { continue };
+        if let Some(cause) = changed.iter().find(|cause| mentions(&root, &path, &text, cause, repo, &refs)) {
             findings.push(Finding {
                 kind: FindingKind::LinkStale,
                 subject: link.title.into(),
@@ -254,6 +256,10 @@ fn file_name(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 
+fn is_at(path: &str, tail: &str) -> bool {
+    path.strip_suffix(tail).is_some_and(|dir| dir.is_empty() || dir.ends_with('/'))
+}
+
 fn is_config(path: &str) -> bool {
     if path.split('/').any(|part| matches!(part, "vendor" | "third_party" | "node_modules")) {
         return false;
@@ -266,8 +272,8 @@ fn is_config(path: &str) -> bool {
         || matches!(name, "eas.json" | "app.json" | "Fastfile" | "Appfile" | "project.pbxproj")
         || name.starts_with("app.config.")
         || name.starts_with("capacitor.config.")
-        || path.ends_with("app/build.gradle")
-        || path.ends_with("app/build.gradle.kts")
+        || is_at(path, "app/build.gradle")
+        || is_at(path, "app/build.gradle.kts")
 }
 
 fn provider_of(path: &str) -> Option<&'static str> {
@@ -279,7 +285,7 @@ fn provider_of(path: &str) -> Option<&'static str> {
         "railway.json" | "railway.toml" => "railway",
         "wrangler.toml" | "wrangler.json" | "wrangler.jsonc" => "cloudflare",
         "firebase.json" => "firebase",
-        _ if path.ends_with("supabase/config.toml") => "supabase",
+        _ if is_at(path, "supabase/config.toml") => "supabase",
         _ => return None,
     })
 }
@@ -498,21 +504,84 @@ fn env_contract(root: &Path, deadline: Deadline, tracked: &BTreeSet<&str>, notes
     Ok(env)
 }
 
-fn link_paths(target: &str, repo: Option<&str>) -> Option<Vec<String>> {
+fn known_refs(root: &Path) -> Vec<String> {
+    let listing = git(root, Deadline::after(TIMEOUT), &["for-each-ref", "--format=%(refname)", "refs/heads", "refs/tags", "refs/remotes"]);
+    listing
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|name| {
+            let (kind, name) = name.strip_prefix("refs/")?.split_once('/')?;
+            Some(if kind == "remotes" { name.split_once('/')?.1 } else { name }.to_owned())
+        })
+        .collect()
+}
+
+fn link_path(target: &str, repo: Option<&str>, refs: &[String]) -> Option<String> {
     let target = target.split(['#', '?']).next()?.replace("%20", " ");
     let Some(rest) = target.strip_prefix("https://github.com/") else {
         let path = target.trim_start_matches("./");
-        return (!path.is_empty() && !path.contains(':')).then(|| vec![path.to_owned()]);
+        return (!path.is_empty() && !path.contains(':')).then(|| path.to_owned());
     };
     let (found, rest) = rest.split_once("/blob/")?;
     if !repo.is_some_and(|repo| repo.eq_ignore_ascii_case(found)) {
         return None;
     }
-    Some(rest.match_indices('/').map(|(at, _)| rest[at + 1..].to_owned()).collect())
+    refs.iter()
+        .filter_map(|name| rest.strip_prefix(name.as_str())?.strip_prefix('/'))
+        .min_by_key(|path| path.len())
+        .or_else(|| rest.split_once('/').map(|(_, path)| path))
+        .map(Into::into)
 }
 
-fn mentions(text: &str, path: &str) -> bool {
-    text.contains(path) || path.strip_prefix(WORKFLOWS).is_some_and(|name| text.contains(name))
+fn mentions(root: &Path, doc: &str, text: &str, path: &str, repo: Option<&str>, refs: &[String]) -> bool {
+    let name = file_name(path);
+    let is_word = |c: char| c.is_alphanumeric() || "_-/".contains(c);
+    text.match_indices(name).any(|(at, _)| {
+        let mut after = text[at + name.len()..].chars();
+        let ends = match after.next() {
+            Some('.') => !after.next().is_some_and(is_word),
+            next => !next.is_some_and(is_word),
+        };
+        let start = text[..at].rfind(|c: char| !(is_word(c) || ".@:%".contains(c))).map_or(0, |before| {
+            before + text[before..].chars().next().map_or(0, char::len_utf8)
+        });
+        ends && refers_to(root, doc, &text[start..at + name.len()], path, repo, refs)
+    })
+}
+
+fn refers_to(root: &Path, doc: &str, reference: &str, path: &str, repo: Option<&str>, refs: &[String]) -> bool {
+    if let Some(url) = reference.find("https://") {
+        return link_path(&reference[url..], repo, refs).as_deref() == Some(path);
+    }
+    let reference = reference.rsplit(':').next().unwrap_or(reference);
+    if let Some(from_root) = reference.strip_prefix('/') {
+        return from_root == path;
+    }
+    let dir = doc.rsplit_once('/').map_or("", |(dir, _)| dir);
+    let beside = resolve(dir, reference);
+    if beside.as_deref() == Some(path) {
+        return true;
+    }
+    if beside.is_some_and(|beside| is_inside(root, &beside)) {
+        return false;
+    }
+    let reference = reference.trim_start_matches("./");
+    reference == path
+        || path.strip_prefix(WORKFLOWS).is_some_and(|name| reference.strip_prefix("workflows/").unwrap_or(reference) == name)
+}
+
+fn resolve(dir: &str, reference: &str) -> Option<String> {
+    let mut parts: Vec<&str> = dir.split('/').filter(|part| !part.is_empty()).collect();
+    for part in reference.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            part => parts.push(part),
+        }
+    }
+    Some(parts.join("/"))
 }
 
 #[cfg(test)]

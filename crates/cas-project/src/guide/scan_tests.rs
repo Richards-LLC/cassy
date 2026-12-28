@@ -31,7 +31,10 @@ fn fixture() -> tempfile::TempDir {
     put(root, "src/main.ts", "connect(process.env.DATABASE_URL, process.env.API_KEY, process.env.NODE_ENV)\n");
     put(root, "docs/ship.md", "Run release.yml by hand.\n");
     put(root, "docs/rollback.md", "Promote the previous build.\n");
+    put(root, "README.md", "Deploys use apps/web/vercel.json and frontend-release.yml.\n");
+    put(root, "apps/web/README.md", "Web app.\n");
     commit(root);
+    assert!(Command::new("git").arg("-C").arg(root).args(["branch", "feature/x"]).status().unwrap().success());
     dir
 }
 
@@ -42,6 +45,8 @@ fn landed_changes_surface_as_drift_on_the_next_read() {
     let links = [
         Link { title: "Ship", target: "https://github.com/acme/shop/blob/feature/x/docs/ship.md#steps" },
         Link { title: "Rollback", target: "docs/rollback.md" },
+        Link { title: "Root readme", target: "README.md" },
+        Link { title: "Web readme", target: "https://github.com/Acme/shop/blob/main/apps/web/README.md" },
         Link { title: "Elsewhere", target: "https://example.com/runbook" },
     ];
 
@@ -63,7 +68,9 @@ fn landed_changes_surface_as_drift_on_the_next_read() {
 
     put(root, ".github/workflows/release.yml", &format!("name: {SECRET}\non: workflow_dispatch\njobs: {{}}\n"));
     put(root, "src/mail.ts", "send(process.env.MAIL_TOKEN)\n");
+    put(root, "vercel.json", "{\"version\": 2}");
     fs::remove_file(root.join("docs/rollback.md")).unwrap();
+    fs::remove_file(root.join("apps/web/README.md")).unwrap();
     commit(root);
 
     let now = scan(root).unwrap();
@@ -73,9 +80,11 @@ fn landed_changes_surface_as_drift_on_the_next_read() {
         seen,
         [
             (FindingKind::WorkflowChanged, ".github/workflows/release.yml", Some(".github/workflows/release.yml")),
+            (FindingKind::DeployConfigChanged, "vercel.json", Some("vercel.json")),
             (FindingKind::EnvNameMissing, "MAIL_TOKEN", Some("src/mail.ts")),
             (FindingKind::LinkStale, "Ship", Some("docs/ship.md")),
             (FindingKind::LinkBroken, "Rollback", None),
+            (FindingKind::LinkBroken, "Web readme", None),
         ]
     );
     let output = serde_json::to_string(&(&saved, &now, &findings)).unwrap();

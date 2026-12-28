@@ -518,8 +518,27 @@ pub fn passing_test_records(
     let records = exact
         .into_iter()
         .map(|((package, _, _, _), (receipt_head, test))| (receipt_head, package, test))
+        // Validate only eligible logs, never every historical run in every checkout.
+        .filter(|(head, package, test)| local_build_matches(&repo, head, package.as_deref(), test))
         .collect();
     (records, voided)
+}
+
+fn local_build_matches(repo: &Path, head: &str, package: Option<&str>, test: &TestReceipt) -> bool {
+    let Some(path) = &test.selected_log else {
+        // Legacy and adapter proofs cannot stand for a grouped build.
+        return test.batch_packages.is_empty();
+    };
+    let Ok(log) = std::fs::read_to_string(path) else { return false };
+    if test.batch_packages.is_empty() {
+        return matches_build(&log, head, &test.filter, &[]);
+    }
+    let Some(package) = package else { return false };
+    let run = passing_run_lines(&log);
+    test.ran.is_some() && test.widened.is_none() && test.workspace.is_none()
+        && matches_build(&run, head, &test.filter, &test.batch_packages)
+        && passing_run_proves((repo, head), &run, package, test.harness.as_deref(),
+            &test.filter, test.count, test.stability.as_ref()).is_ok()
 }
 
 pub(super) fn worktree_receipt_entries(cas_root: &Path, repo: &Path, head: &str) -> impl Iterator<Item = (PathBuf, std::fs::DirEntry)> {
@@ -576,17 +595,6 @@ pub(super) fn read_passing_test_record(
             .is_some_and(|harness| !valid_package(harness))
     {
         return None;
-    }
-    if !test.batch_packages.is_empty() {
-        let [package] = record.packages.as_slice() else { return None };
-        let run = passing_run_lines(&std::fs::read_to_string(test.selected_log.as_ref()?).ok()?);
-        if test.ran.is_none() || test.widened.is_some() || test.workspace.is_some()
-            || !matches_build(&run, &record.head, &test.filter, &test.batch_packages)
-            || passing_run_proves((repo, &record.head), &run, package, test.harness.as_deref(),
-                &test.filter, test.count, test.stability.as_ref()).is_err()
-        {
-            return None;
-        }
     }
     if let Some(ran) = &test.ran {
         let Selection::Test { package: ran_package, target, filter, workspace } = ran else {

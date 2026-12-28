@@ -92,7 +92,10 @@ Suites that only use the changed code run first in the landing run.
 The runner accepts named tests only and refuses a name that matches nothing, so a
 suite is printed as the modules that hold tests. Cargo unifies features across
 the batch, including the `cas` and `cas-runtime` guards. Review requires receipts
-from the same set of build packages. Rerun the printed batch if a selection fails.
+whose selected logs match those build packages and the requested filters.
+If the runner cannot classify a changed input, run the indicated standalone
+`nextest run -p <crate> --all-targets` through worker-check, then rerun the
+printed batch to prove the named selections under the shared features.
 
 For `cas` itself the app tests (`*_app_tests`) and `ui` run only when the delivery
 changes them. They cost more than they save (cas-7834), so the landing run is the

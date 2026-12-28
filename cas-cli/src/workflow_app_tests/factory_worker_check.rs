@@ -882,7 +882,7 @@ case "${package:=$4}" in
         [ ! -f target/edit ] || echo changed >> Cargo.toml
         [ ! -f target/config-edit ] || echo '# changed' >> "$CARGO_HOME/config.toml"
         [ ! -f target/compiler-edit ] && [ ! -f target/env-compiler-edit ] || echo '# replacement' >> "$CARGO_HOME/compiler"
-        case "$*" in *"--status-level pass"*|"nextest run -p cas-project --retries 0") ;; *) exit 13 ;; esac
+        case "$*" in *"--status-level pass"*) ;; *) exit 13 ;; esac
         echo '        PASS [ 0.01s] (1/2) cas-hooks selected_one'
         echo '        PASS [ 0.01s] (2/2) cas-hooks selected_two'
         echo '     Summary [ 0.01s] 2 tests run: 2 passed, 0 skipped'
@@ -1015,6 +1015,15 @@ echo '     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped'"#);
     std::fs::write(repo.join("target/park"), config.to_str().unwrap()).unwrap();
     execute_at(&root, &group, &repo, &fake).unwrap();
     assert_eq!(std::fs::read_to_string(&config).unwrap(), parked, "the run must have outlived the park");
+
+    // Stripping the roots cannot turn the same log into a standalone run.
+    let original = std::fs::read(&last).unwrap();
+    let mut stripped: serde_json::Value = serde_json::from_slice(&original).unwrap();
+    stripped["test"]["batch_packages"] = serde_json::json!([]);
+    std::fs::write(&last, serde_json::to_vec(&stripped).unwrap()).unwrap();
+    assert!(!passing_test_records(&root, &repo, &head, Some("main")).0.iter()
+        .any(|(_, package, _)| package.as_deref() == Some("cas-hub")));
+    std::fs::write(&last, original).unwrap();
 
     // An escaped module path needs one all-targets recovery, then the
     // original batch must produce fresh named proofs with the shared roots.

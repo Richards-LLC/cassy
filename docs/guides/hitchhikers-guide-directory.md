@@ -51,7 +51,7 @@ cas guide show <project-key>
 ```
 
 For a project registered on this machine, `show` compares the entry with the
-checkout and adds a `drift` list: changed workflows or deploy config, environment
-names missing from `.env.op`, and broken or stale links. Fix the project, or edit
-`project` in that output and save it. Without a registered checkout there is no
-`drift` list, because nothing was compared.
+checkout and lists differences under `drift`: changed workflows or deploy config,
+environment names missing from `.env.op`, and broken or stale links. Fix the
+project, or edit `project` in that output and save it. When `scan` is null,
+nothing was compared, so an empty `drift` list does not mean the entry is current.

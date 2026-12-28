@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use cas_project::guide::{Entry, Guide, GuideError, Issue, Scope, parse_project};
+use cas_project::guide::{Entry, Guide, GuideError, Issue, ProjectScope, parse_project};
 use cas_project::store::registered_projects::{KeyRefusal, keyed_projects, resolve_project};
 use serde_json::{Value, json};
 
@@ -11,13 +11,13 @@ use crate::tools::service::imports::*;
 
 pub fn list(scope: Option<&str>) -> Result<Value, GuideError> {
     let scope = scope
-        .map(|scope| serde_json::from_value::<Scope>(json!(scope)))
+        .map(|scope| serde_json::from_value::<ProjectScope>(json!(scope)))
         .transpose()
         .map_err(|_| invalid("scope", "must be internal or client"))?;
     Ok(json!({"entries": Guide::configured()?.list(scope)?}))
 }
 
-/// A project registered on this machine is read through its checkout, which adds drift.
+/// A project registered on this machine is read through its checkout, which adds its scan and drift.
 pub fn show(id: &str) -> Result<Value, GuideError> {
     let guide = Guide::configured()?;
     let saved = match guide.show(id) {
@@ -63,18 +63,18 @@ pub fn save(project: Option<&str>, document: &Value) -> Result<Value, GuideError
 
 fn registered_root(id: &str) -> Result<PathBuf, GuideError> {
     let projects = keyed_projects()
-        .map_err(|_| GuideError::Io { reason: "the registered project list could not be read".into() })?;
+        .map_err(|_| GuideError::Io { reason: "the registered project list could not be read" })?;
     match resolve_project(&projects, id) {
         Ok(project) => Ok(project.root.clone()),
         Err(KeyRefusal::Unknown) => Err(GuideError::UnknownProject),
         Err(KeyRefusal::Conflict) => {
-            Err(GuideError::Conflict { reason: "more than one project on this machine matches this ID".into() })
+            Err(GuideError::Conflict { reason: "more than one project on this machine matches this ID" })
         }
     }
 }
 
 fn invalid(field: &str, problem: &'static str) -> GuideError {
-    GuideError::Invalid { issues: vec![Issue { field: field.into(), problem: problem.into() }] }
+    GuideError::Invalid { issues: vec![Issue { field: field.into(), problem }] }
 }
 
 /// A refusal is a tool error whose structured content carries its `kind`.

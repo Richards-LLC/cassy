@@ -45,7 +45,7 @@ pub enum GuideCommands {
 
 pub fn execute(cmd: &GuideCommands, json: bool) -> Result<()> {
     let value = match cmd {
-        GuideCommands::Setup { checkout } => json!({"guide": Guide::remember(checkout)?.dir()}),
+        GuideCommands::Setup { checkout } => json!({"guide": Guide::remember(&std::path::absolute(checkout)?)?.dir()}),
         GuideCommands::List { scope } => guide_ops::list(scope.as_deref())?,
         GuideCommands::Show { project } => guide_ops::show(project)?,
         GuideCommands::Preview { project } => {

@@ -1019,6 +1019,11 @@ fn every_action_field_publishes_its_dispatch_list_as_an_enum() {
             owned(THEME_ACTIONS),
         ),
         (
+            "guide",
+            schemars::schema_for!(GuideRequest),
+            owned(GUIDE_ACTIONS),
+        ),
+        (
             "pattern",
             schemars::schema_for!(PatternRequest),
             owned(PATTERN_ACTIONS),

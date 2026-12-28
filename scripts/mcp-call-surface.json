@@ -218,6 +218,20 @@
         "workspace"
       ]
     },
+    "guide": {
+      "actions": [
+        "list",
+        "preview",
+        "save",
+        "show"
+      ],
+      "fields": [
+        "action",
+        "entry",
+        "project",
+        "scope"
+      ]
+    },
     "knowledge": {
       "actions": [
         "list",

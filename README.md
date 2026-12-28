@@ -109,7 +109,7 @@ the account you picked.
 `cas serve` speaks [MCP](https://modelcontextprotocol.io/). It exposes umbrella tools — each dispatching dozens of actions — plus the `mcp_search` and `mcp_execute` proxy tools when upstream MCP servers are configured:
 
 ```text
-artifact, coordination, factory, knowledge, memory, pattern, rule,
+artifact, coordination, factory, guide, knowledge, memory, pattern, rule,
 search, skill, spec, system, task, team, theme, verification
 ```
 

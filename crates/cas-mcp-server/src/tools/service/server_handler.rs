@@ -1515,6 +1515,7 @@ pub fn potentially_mutating_call(tool_name: &str, action: &str) -> bool {
                 | "db_branch_show"
         ),
         "theme" => !matches!(action, "read" | "preview" | "list"),
+        "guide" => !matches!(action, "list" | "show" | "preview"),
         "coordination" => !matches!(action, "show" | "list" | "status" | "members" | "peers"),
         "rule" | "skill" | "spec" | "verification" | "system" | "team" | "pattern"
         | "knowledge" | "artifact" => !matches!(action, "show" | "list" | "status" | "members"),

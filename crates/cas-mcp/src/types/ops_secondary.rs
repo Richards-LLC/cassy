@@ -673,6 +673,31 @@ pub struct ThemeRequest {
     pub new_name: Option<String>,
 }
 
+/// Hitchhiker's Guide project directory request.
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+pub struct GuideRequest {
+    /// Action to perform
+    #[schemars(schema_with = "crate::actions::guide_action_schema")]
+    pub action: String,
+
+    /// Project to act on.
+    #[schemars(
+        description = "Registered Cassy project key. show also takes a Guide slug. preview defaults to this project, save to the entry's cassy_project_id."
+    )]
+    #[serde(default)]
+    pub project: Option<String>,
+
+    /// Scope filter.
+    #[schemars(description = "list: internal|client")]
+    #[serde(default)]
+    pub scope: Option<String>,
+
+    /// Edited entry.
+    #[schemars(description = "save: the whole object from show or preview, with `project` edited and `revision` unchanged. No credentials.")]
+    #[serde(default)]
+    pub entry: Option<serde_json::Value>,
+}
+
 /// Unified team operations request
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 pub struct TeamRequest {

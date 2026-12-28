@@ -1336,7 +1336,7 @@ pub(crate) mod deser;
 mod ops_secondary;
 
 pub use crate::types::ops_secondary::{
-    ArtifactRequest, CoordinationRequest, ExecuteRequest, FactoryRequest, KnowledgeRequest,
+    ArtifactRequest, CoordinationRequest, ExecuteRequest, FactoryRequest, GuideRequest, KnowledgeRequest,
     SearchContextRequest, SystemRequest, TeamRequest, ThemeRequest, VerificationRequest,
 };
 

@@ -112,7 +112,7 @@ fn live_headful_profile_requires_reason_and_preserves_credentials_cas_7e12() {
     env.set("CLAUDE_CONFIG_DIR", "/fixture/selected-account");
     env.set("CLAUDE_CODE_OAUTH_TOKEN", "fixture-token");
     env.set("XDG_CONFIG_HOME", &xdg);
-    fake_cargo(&cargo, r#"[ "$CAS_HEADFUL_E2E" = 1 ] || exit 21
+    fake_nextest(&cargo, &[("cas::e2e_test", "e2e::factory_tui_headful::factory_tui_headful_reuse_window")], r#"[ "$CAS_HEADFUL_E2E" = 1 ] || exit 21
 [ "$CLAUDE_CONFIG_DIR" = /fixture/selected-account ] || exit 22
 [ "$CLAUDE_CODE_OAUTH_TOKEN" = fixture-token ] || exit 23
 [ -d "$XDG_CONFIG_HOME" ] || exit 24

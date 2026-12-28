@@ -773,9 +773,7 @@ pub fn record_supervisor_test(
     let package_dir = nested_package(&repo, &workspace, ran.package())?;
     let _lane = lock_supervisor_receipt_lane(&root, &repo)?;
     let path = selection_receipt_path(&root, &repo, &evidence.head, &ran);
-    update_withdrawals(&root, &repo, &evidence.head, std::slice::from_ref(&path), true)?;
-    // Just like an executed retry, failed evidence invalidates only this
-    // exact command's earlier receipt, never another selection's proof.
+    update_withdrawals(&root, &repo, &evidence.head, std::slice::from_ref(&ran), None)?;
     match std::fs::remove_file(&path) {
         Ok(()) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -796,11 +794,10 @@ pub fn record_supervisor_test(
         );
     }
     let (log_path, bytes, log, count) = read_selected_log(&evidence.log_path)?;
-    // A log that does not show every changed test passing revives nothing.
-    let proven = passing_run_proves((&repo, &evidence.head), &passing_run_lines(&log), &test.package,
-        test.harness.as_deref(), &test.filter, count, Some(&changed_proof(identities, 0))).is_ok();
+    let changed = (!identities.is_empty()).then(|| changed_proof(identities, 0));
+    let (_, digest, _) = verify_execution(&root, (&repo, &evidence.head), &ran, &[], &log_path, count, changed.as_ref())?;
     let mut repeat_logs = Vec::new();
-    let stability = if evidence.repeat_log_paths.is_empty() { None } else {
+    let stability = if evidence.repeat_log_paths.is_empty() { changed } else {
         if owned.is_empty() {
             bail!("this selection owns no changed tests; no stability evidence is needed");
         }
@@ -825,6 +822,7 @@ pub fn record_supervisor_test(
             if seen.iter().any(|(seen_path, seen_hash)| *seen_path == path || *seen_hash == hash) {
                 bail!("each repeat must be its own run log");
             }
+            verify_execution(&root, (&repo, &evidence.head), &ran, &[], &path, count, changed.as_ref())?;
             if count != owned.len() as u64 || !names_passed(&log) {
                 bail!("each repeat log must show exactly the changed tests passing");
             }
@@ -847,12 +845,6 @@ pub fn record_supervisor_test(
     {
         bail!("task assignment or checkout changed while recording; no PASS receipt recorded");
     }
-    passing_run_proves((&repo, &evidence.head), &passing_run_lines(&log), &test.package,
-        test.harness.as_deref(), &test.filter, count, None)?;
-    if !unmatched_filter_terms(&test.filter, &log).is_empty() {
-        bail!("selected log does not show every requested filter term passing");
-    }
-    record_execution(&root, &evidence.head, &ran, &[], ran.package(), &log_path, std::str::from_utf8(&bytes)?)?;
     let provenance = SupervisorRecordedProof {
         supervisor_id,
         task_id: task_id.to_string(),
@@ -904,9 +896,9 @@ pub fn record_supervisor_test(
         ),
     )?;
     std::fs::create_dir_all(path.parent().context("receipt directory")?)?;
-    if proven { restore(withdrawn)?; }
+    restore(withdrawn)?;
     std::fs::write(&path, serde_json::to_vec(&record)?)?;
-    update_withdrawals(&root, &record.repo, &record.head, &[path], false)?;
+    update_withdrawals(&root, &record.repo, &record.head, std::slice::from_ref(proof.ran.as_ref().expect("recorded selection")), Some(&[digest]))?;
     Ok(receipt)
 }
 
@@ -1680,7 +1672,7 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
     let mut recoveries = BTreeSet::new();
     let mut missing = BTreeSet::new();
     let mut identities = BTreeSet::new();
-    for requested in tests {
+    for requested in tests.iter().cloned() {
         validate_harness(&workspace, &requested)?;
         let package_dir = nested_package(&repo, &workspace, requested.package())?;
         let classified = with_classification_progress(
@@ -1782,9 +1774,13 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
             .collect::<Vec<_>>().join(", ");
         bail!("Uncertain inputs. Run worker-check separately for {checks}, then retry this group");
     }
+    let mut withdrawals = tests;
+    for run in &runs {
+        if !withdrawals.contains(&run.ran) { withdrawals.push(run.ran.clone()); }
+    }
     // No target may withdraw a prerequisite while a peer is still planning.
     if testing {
-        update_withdrawals(&cas_root, &repo, &head, &initial_receipts, true)?;
+        update_withdrawals(&cas_root, &repo, &head, &withdrawals, None)?;
     }
     for stale in initial_receipts.iter().chain(runs.iter().map(|run| &run.ran_receipt)).collect::<BTreeSet<_>>() {
         match std::fs::remove_file(stale) {
@@ -1896,21 +1892,23 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
     let mut command = if let Some(first) = runs.first() {
         // Embed the shared zero-test guard so projects need no cas-src scripts.
         let verified = include_str!("../../../scripts/run-verified-tests.sh");
-        let mut command = if guarded {
-            let mut guarded = Command::new("python3");
-            guarded.env("PYTHONDONTWRITEBYTECODE", "1");
-            guarded.arg("-c").arg(include_str!("../../../scripts/worker-proof-guards.py"))
-                .arg("--base").arg(base.as_ref().expect("test base"))
-                .arg("--verified-script").arg(verified)
-                .arg("--cargo").arg(cargo)
-                .arg("--count-file").arg(&first.count)
-                .arg("--");
-            guarded
-        } else {
-            let mut plain = Command::new("bash");
-            plain.arg("-c").arg(verified).arg("worker-verified-tests");
-            plain
-        };
+        let mut command = Command::new("python3");
+        command.env("PYTHONDONTWRITEBYTECODE", "1");
+        command.arg("-c").arg(include_str!("../../../scripts/worker-proof-guards.py"));
+        if guarded { command.arg("--base").arg(base.as_ref().expect("test base")); }
+        if grouped {
+            for run in &runs {
+                let mut terms = run.ran.filter().expect("named group").split('|').map(str::trim).collect();
+                if stability::rust::retain_required_terms(&repo, &head, &run.ran, &mut terms).is_ok() && terms.is_empty() {
+                    let name = package_selector(run.ran.package()).expect("package").0;
+                    command.arg("--conditional").arg(run.ran.harness().map_or_else(|| name.to_owned(), |h| format!("{name}::{h}")));
+                }
+            }
+        }
+        command.arg("--verified-script").arg(verified)
+            .arg("--cargo").arg(cargo)
+            .arg("--count-file").arg(&first.count)
+            .arg("--");
         // Match CI's caller environment at the test boundary. Admission and
         // lease handling still use the worker's own environment.
         for (key, _) in std::env::vars_os() {
@@ -2088,8 +2086,7 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
     }
     // Validate all counts and captures before publishing any grouped result.
     let mut records = Vec::new();
-    let mut published_receipts = Vec::new();
-    let mut proven = true;
+    let mut digests = Vec::new();
     if let Some(ran) = check {
         let Selection::Check { package, target, no_default_features, workspace } = &ran else {
             unreachable!("compile selection");
@@ -2111,52 +2108,42 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
     } else {
         Vec::new()
     };
-    for run in runs {
+    for mut run in runs {
         let verified = std::fs::read_to_string(&run.count).context("missing verified-test count")?;
-        let frozen = guarded && run.ran.filter().is_some();
-        let (count, binary, expected): (u64, String, Vec<String>) = if frozen {
-            serde_json::from_str(&verified).context("missing frozen test inventory")?
-        } else {
-            (verified.trim().parse()?, run.ran.package().to_owned(), Vec::new())
+        let result: Option<(u64, bool, Inventory)> = serde_json::from_str(&verified).context("missing frozen test inventory")?;
+        let Some((count, whole, inventory)) = result else {
+            // Another target in this group ran the complete crate.
+            continue;
         };
-        if count == 0 && !grouped && !crate_run {
-            bail!(ZeroSelection("Worker test executed zero tests; no PASS receipt recorded".into()));
-        }
-        if count == 0 {
-            bail!("Worker test executed zero tests; no PASS receipt recorded");
+        if whole && run.ran.filter().is_some() {
+            let ran = run.ran.widen();
+            let name = package_selector(ran.package()).expect("validated package selector").0;
+            run.widened = Some(widened::Proof {
+                runner: "nextest".into(), scope: widened::Scope::Crate(name.into()),
+                reason: widened::ZERO_SELECTION_REASON.to_owned(), configs: Default::default(),
+            });
+            run.ran_receipt = selection_receipt_path(&cas_root, &repo, &head, &ran);
+            run.requested = Some(std::mem::replace(&mut run.ran, ran));
         }
         let selected_log = run.log.keep()?.1;
         let log = std::fs::read_to_string(&selected_log)?;
-        // A focused run proves its changed tests below or fails the check.
-        if run.widened.is_some() {
-            let fallback_harness = run.requested.as_ref().and_then(Selection::harness);
-            proven &= crate_run_proves((&repo, &head), &log, run.ran.package(), fallback_harness, &logical.owned);
+        let lines = passing_run_lines(&log);
+        let mut owned = run.owned;
+        if whole && grouped {
+            (owned, _) = stability::rust::selected_inputs(&repo, base.as_deref().expect("test base"), &head, &run.ran, None)?;
         }
-        let proof = (!run.owned.is_empty()).then(|| changed_proof(
-            run.owned.into_iter().map(|test| test.identity).collect(), started.elapsed().as_millis()));
+        owned.retain(|test| test.enabled_in(&inventory));
+        let proof = (!owned.is_empty()).then(|| changed_proof(
+            owned.into_iter().map(|test| test.identity).collect(), started.elapsed().as_millis()));
+        validate_run((&repo, &head), &run.ran, &inventory, &lines, count, proof.as_ref())
+            .with_context(|| format!("Selected test evidence does not match {} ({})", run.ran.package(), selected_log.display()))?;
+        if crate_run && !crate_run_proves((&repo, &head), &log, run.ran.package(),
+                run.requested.as_ref().and_then(Selection::harness), &logical.owned) {
+            bail!("UNPROVEN_CHANGED_TEST: owning crate did not pass all requested changed tests");
+        }
         if let Some(filter) = run.ran.filter() {
-            if let Err(cause) = passing_run_proves(
-                    (&repo, &head),
-                    &passing_run_lines(&log),
-                    run.ran.package(),
-                    run.ran.harness(),
-                    filter,
-                    count,
-                    proof.as_ref(),
-                )
-            {
-                bail!("Selected test evidence does not match {}: {cause:#} ({})", run.ran.package(), selected_log.display());
-            }
-            if frozen {
-                let lines = passing_run_lines(&log);
-                let mut passed = pass_rows(&lines).into_iter().map(|(_, name)| name).collect::<Vec<_>>();
-                passed.sort_unstable();
-                if binary.is_empty() || passed != expected {
-                    bail!("Selected log does not match the frozen inventory for {}", run.ran.package());
-                }
-            }
             let mut empty = unmatched_filter_terms(filter, &log);
-            if frozen && !empty.is_empty() {
+            if !empty.is_empty() {
                 stability::rust::retain_required_terms(&repo, &head, &run.ran, &mut empty)?;
             }
             if !empty.is_empty() {
@@ -2165,11 +2152,10 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
                     empty.join(", "), selected_log.display())));
             }
         }
-        record_execution(&cas_root, &head, &run.ran, &batch_packages, &binary, &selected_log, &log)?;
+        digests.push(record_execution(&cas_root, &head, &run.ran, &batch_packages, &inventory, &selected_log, &log)?);
         let package = run.ran.package().to_owned();
         let filter = run.ran.filter().unwrap_or_default().to_owned();
         let harness = run.ran.harness().map(str::to_owned);
-        published_receipts.push(run.ran_receipt.clone());
         records.push((run.ran_receipt, CheckReceipt {
             no_default_features: false,
             target: None,
@@ -2186,7 +2172,7 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
                 workspace: workspace_id.map(Path::to_path_buf),
                 ran: Some(run.ran),
                 requested: run.requested,
-                stability: proof.filter(|_| proven),
+                stability: proof,
                 widened: run.widened,
                 selected_log: Some(selected_log),
                 host_path_opt_out: host_path_opt_out.clone(),
@@ -2200,9 +2186,9 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
         std::fs::create_dir_all(receipt.parent().context("receipt directory")?)?;
         std::fs::write(receipt, serde_json::to_vec(record)?)?;
     }
-    if proven { restore(std::mem::take(&mut logical.withdrawn))?; }
+    restore(std::mem::take(&mut logical.withdrawn))?;
     if testing {
-        update_withdrawals(&cas_root, &repo, &head, &published_receipts, false)?;
+        update_withdrawals(&cas_root, &repo, &head, &withdrawals, Some(&digests))?;
     }
     for (_, record) in records {
         if let Some(test) = record.test.as_ref() {

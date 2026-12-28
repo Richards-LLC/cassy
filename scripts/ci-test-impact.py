@@ -793,8 +793,13 @@ def lane_split(root, selection, *, cross_crate_readers=True):
     modules_read = {str(parent) for path in paths if path.endswith(".rs")
                     for parent in [Path(path).with_suffix(""), *Path(path).parents]
                     if len(parent.parts) >= 3 and parent.name not in {"src", "tests"}}
+    joined = re.compile(r'(?:\.join\(\s*"[^"]+"\s*\)\s*){2,}')
+    def reads_module(text):
+        if any(f'"{module}"' in text for module in modules_read):
+            return True
+        return any('/'.join(re.findall(r'"([^"]+)"', chain)) in paths for chain in joined.findall(text))
     for stem, files in sources.items():
-        if any(f'"{module}"' in text for text in files.values() for module in modules_read):
+        if any(reads_module(text) for text in files.values()):
             target = mapping[stem]
             prove("cas", target, *(suite_of("cas", roots[target]) if target == stem else [f"{stem}::"]))
     # A module-bounded source of another crate, by module path under src/: the

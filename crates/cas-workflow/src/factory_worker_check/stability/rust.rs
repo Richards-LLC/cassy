@@ -699,6 +699,15 @@ pub fn class_target_operands(
     Ok(map)
 }
 
+impl Test {
+    pub(in crate::factory_worker_check) fn enabled_in(&self, inventory: &super::super::Inventory) -> bool {
+        if !self.feature_gated { return true; }
+        let binary = self.harness.as_ref().map_or_else(|| self.package.clone(), |h| format!("{}::{h}", self.package));
+        inventory.get(&binary).is_some_and(|(_, names)| names.iter().any(|name|
+            name == &self.identity.name || self.parameterized && name.starts_with(&format!("{}::", self.identity.name))))
+    }
+}
+
 pub fn filter_matches(filter: &str, name: &str) -> bool {
     filter.split('|').any(|union| union.split('&').all(|intersection| {
         let value = intersection.trim().trim_start_matches("test(").trim_end_matches(')');

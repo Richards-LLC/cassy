@@ -517,7 +517,9 @@ mod gates { mod registry_tests {
                 let (cargo, fault, log) = (root.join("cargo"), root.join("fault"), root.join("record.log"));
                 let gear = "        PASS [ 0.01s] (1/1) widget gear::turns::case_1";
                 let summary = "     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped";
-                crate::test_paths::warm_stub(&cargo, &format!(r#"#!/bin/sh
+                cas_workflow::test_fixtures::factory_worker_check::fake_nextest(&cargo, &[
+                    ("widget", "gear::turns::case_1"), ("widget", "gear::spins"), ("widget", "cog::meshes")
+                ], &format!(r#"
 [ "$1" = locate-project ] && {{ echo '{}/Cargo.toml'; exit 0; }}
 cog='        PASS [ 0.01s] (1/1) widget cog::meshes'
 case "$*" in
@@ -536,27 +538,34 @@ esac
                 let check = |filter: &str| crate::factory_worker_check::execute_at(&root, &args(filter), lane, &cargo);
                 let head = run(lane, &["rev-parse", "HEAD"]);
                 let (suite, narrow, exact) = ("test(cog::) | test(gear::)", "test(gear::turns)", "test(=gear::turns)");
-                let record = |lines: &str, exit_code: i32| {
+                let record = |filter: &str, lines: &str, exit_code: i32| {
                     fs::write(&log, lines).unwrap();
                     crate::factory_worker_check::record_supervisor_test(&core, ID, &serde_json::json!({
-                        "head": head, "repo": lane, "log_path": log, "exit_code": exit_code, "cargo_args": args(narrow),
+                        "head": head, "repo": lane, "log_path": log, "exit_code": exit_code, "cargo_args": args(filter),
                     }).to_string())
                 };
                 let passing = format!("{gear}\n{summary}\n");
                 for lost in ["narrow fails", "crate retry fails", "crate retry hides it", "record fails", "record shows no test"] {
                     check(suite).unwrap();
+                    let mut task = f.task();
+                    task.deliverables.test_receipts = crate::factory_worker_check::PassingTests::new(&root, lane, &head).portable();
+                    assert!(task.deliverables.test_receipts.iter().any(|row| row.filter == suite));
+                    core.open_task_store().unwrap().update(&task).unwrap();
                     fs::write(&fault, if lost == "crate retry hides it" { "hide" } else { "fail" }).unwrap();
                     match lost {
                         "narrow fails" => drop(check(narrow).unwrap_err()),
                         "crate retry fails" => drop(check(exact).unwrap_err()),
-                        "crate retry hides it" => check(exact).unwrap(),
-                        "record fails" => drop(record(&passing, 100).unwrap_err()),
-                        _ => drop(record(&format!("{summary}\n"), 0).unwrap_err()),
+                        "crate retry hides it" => drop(check(exact).unwrap_err()),
+                        "record fails" => drop(record(narrow, &passing, 100).unwrap_err()),
+                        _ => drop(record(narrow, &format!("{summary}\n"), 0).unwrap_err()),
                     }
                     fs::remove_file(&fault).unwrap();
                     eprintln!("withdrawn when {lost}");
                     waits(&["widget --lib"]);
                 }
+                let partial = "PASS [ 0.01s] widget cog::meshes\nPASS [ 0.01s] widget gear::spins\nSummary [ 0.01s] 2 tests run: 2 passed, 0 skipped\n";
+                record(suite, partial, 0).unwrap_err();
+                waits(&["widget --lib"]);
                 check(suite).unwrap();
                 // A pass writes its own receipt and changes no other.
                 let others = || {
@@ -574,7 +583,12 @@ esac
                 assert_eq!(others(), before, "narrow pass");
                 check(exact).unwrap();
                 assert_eq!(others(), before, "crate retry pass");
-                record(&passing, 0).unwrap();
+                let ran = crate::factory_worker_check::Selection::parse(&args(narrow)).unwrap();
+                let path = crate::factory_worker_check::selection_receipt_path(&root, lane, &head, &ran);
+                let receipt: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+                crate::factory_worker_check::record_supervisor_test(&core, ID, &serde_json::json!({
+                    "head": head, "repo": lane, "log_path": receipt["test"]["selected_log"], "exit_code": 0, "cargo_args": args(narrow),
+                }).to_string()).unwrap();
                 assert_eq!(others(), before, "recorded pass");
             }
             _ => {}

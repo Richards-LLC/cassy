@@ -1005,8 +1005,12 @@ mod tests {
             let admitted = park_refusal(root.path(), repo.path(), &task, &paths, &head, "main", None);
             assert!(admitted.is_none(), "{runner}: {admitted:?}");
             let scope = if rust { widened::Scope::Crate("fixture".into()) } else { widened::Scope::Package(String::new()) };
-            widened::record(root.path(), repo.path(), &head, widened::Proof { runner: runner.into(),
-                scope: scope.clone(), reason: "widened:unclassified".into(), configs: Default::default() }, 1).unwrap();
+            if rust {
+                crate::factory_worker_check::record_widened_crate_pass_for_tests(root.path(), repo.path(), &head, "fixture");
+            } else {
+                widened::record(root.path(), repo.path(), &head, widened::Proof { runner: runner.into(),
+                    scope: scope.clone(), reason: "widened:unclassified".into(), configs: Default::default() }, 1).unwrap();
+            }
             for (fragment, body) in [("changelog.d/cas-9e02e.md", "### Fixed\n- fixture\n"),
                 ("docs/product-overview.d/cas-9e02e.md", "fixture\n"),
                 ("docs/qa/bug-families/fixture-family.yaml", "tasks:\n  - cas-9e02e\nsummary: fixture\n")] {
@@ -1517,8 +1521,7 @@ raise SystemExit(1 if failed else 0)
             if unknown.is_some() {
                 // This is the producer's expected crate receipt, independent
                 // of the scope the park classifier just returned.
-                widened::record(root.path(), repo.path(), &head,
-                    widened::Proof { runner: "nextest".into(), scope: expected_scope, reason: "widened:fixture-unclassified-input".into(), configs: Default::default() }, 1).unwrap();
+                factory_worker_check::record_widened_crate_pass_for_tests(root.path(), repo.path(), &head, "fixture");
             }
             let passing = PassingTests::new(root.path(), repo.path(), &head);
             assert!(widened::missing(&passing, &scopes, &Default::default()).is_empty(), "{row}");

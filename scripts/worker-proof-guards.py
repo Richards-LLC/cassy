@@ -23,7 +23,7 @@ FIXED = {
     ('cas-runtime', 'config::mod_tests::serialized_factory_fields_have_registry_entries_cas_f7b9'),
     ('cas', PROBE),
 }
-REGISTRY_FILTER = 'test(gates::registry_tests)'
+REGISTRY = 'gates::registry_tests::'
 GUARD_BUILD = ['-p', 'cas', '-p', 'cas-runtime', '--lib']
 EMISSION_AUDIT = ('cas', 'gates::registry_tests::every_registered_refusal_site_emits_its_code')
 ZERO_SELECTION = 4
@@ -111,11 +111,14 @@ def binary_id(selection):
 
 def frozen_inventory(args, directory, targets):
     """Compile once, then use the same metadata for bounded discovery and every run."""
+    directory.mkdir(exist_ok=True)
     metadata = directory / 'binaries.json'
+    start = time.monotonic()
     with metadata.open('wb') as output:
         subprocess.run([args.cargo, 'nextest', 'list', *targets,
                         '--list-type', 'binaries-only', '--message-format', 'json'],
                        stdout=output, check=True, close_fds=False)
+    built = time.monotonic()
     build = ['--binaries-metadata', str(metadata)]
     env = dict(os.environ, CARGO=args.cargo)
     for key in ('VERIFIED_TEST_LOG', 'VERIFIED_TEST_COUNT_FILE'):
@@ -123,7 +126,14 @@ def frozen_inventory(args, directory, targets):
     inventory = subprocess.check_output(
         ['bash', '-c', args.verified_script, 'worker-inventory', 'nextest', 'list',
          *build, '--message-format', 'json'], env=env, close_fds=False)
-    return build, json.loads(inventory)['rust-suites']
+    suites = json.loads(inventory)['rust-suites']
+    print(f'inventory: build={built-start:.3f}s discovery={time.monotonic()-built:.3f}s', flush=True)
+    for binary, suite in suites.items():
+        if binary != suite['binary-id'] or not suite['binary-path'] or suite.get('status', 'listed') != 'listed':
+            sys.exit(f'inventory: unresolved binary {binary}')
+    return build, {binary: (suite['binary-path'], sorted(
+        name for name, case in suite['testcases'].items() if not case['ignored']))
+        for binary, suite in suites.items()}
 
 
 def matches(expression, name):
@@ -141,7 +151,8 @@ def pass_rows(log):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--base', required=True)
+    parser.add_argument('--base')
+    parser.add_argument('--conditional', action='append', default=[])
     parser.add_argument('--verified-script', required=True)
     parser.add_argument('--cargo', required=True)
     parser.add_argument('--count-file', required=True)
@@ -153,7 +164,7 @@ def main():
     for key in ('CAS_GATE_AUDIT_COMPLETE', 'CAS_GATE_AUDIT_SELECT_ROOT',
                 'CAS_GATE_AUDIT_SELECT_BASE', 'CAS_GATE_AUDIT_SELECT_OUT'):
         os.environ.pop(key, None)
-    base = git(repo, 'merge-base', args.base, 'HEAD').strip()
+    base = args.base and git(repo, 'merge-base', args.base, 'HEAD').strip()
     requested = args.args[1:] if args.args[:1] == ['--'] else args.args
     started = time.monotonic()
     grouped = '--and' in requested
@@ -163,8 +174,9 @@ def main():
         if inputs is not None and guard_inputs(repo, args.cargo) != inputs:
             sys.exit('guards: inputs changed during grouped tests')
 
-    subprocess.run([sys.executable, str(repo / 'scripts/check-test-shape.py'),
-                    '--changed-since', base], check=True)
+    if base:
+        subprocess.run([sys.executable, str(repo / 'scripts/check-test-shape.py'),
+                        '--changed-since', base], check=True)
     with tempfile.TemporaryDirectory(prefix='worker-proof-guards-') as temporary:
         directory = Path(temporary)
         selections = {}
@@ -178,93 +190,105 @@ def main():
                 break
             count, log_path, *pending = pending[end + 1:]
 
-        build, suites = GUARD_BUILD, {}
         if grouped:
-            build, suites = frozen_inventory(args, directory, shared_build(requested))
-            selected_build = build
-        elif '-E' in requested:
-            # Keep standalone features independent of the guard packages.
-            selected_build, suites = frozen_inventory(args, directory, requested[2:requested.index('-E')])
+            targets = shared_build(requested)
+            # A conditional-only selection may need its entire owner. Include
+            # those targets in this build, before resolving enabled features.
+            if args.conditional:
+                targets = targets[:targets.index('--lib')]
+        else:
+            targets = requested[2:requested.index('-E') if '-E' in requested else 4]
+        build, suites = frozen_inventory(args, directory, targets)
 
-        def selected(binary, name):
-            if binary not in selections:
-                return False
-            command = selections[binary][0]
-            return '-E' not in command or matches(command[command.index('-E') + 1], name)
+        def resolve(binary, command):
+            if '-E' not in command:
+                return suites
+            expression = command[command.index('-E') + 1]
+            path, names = suites.get(binary, ('', []))
+            return {binary: (path, [name for name in names if matches(expression, name)])}
 
-        # Give each guard exactly one owner. When selected, its real PASS row
-        # belongs to that target, even if it is the only test selected.
-        fixed = {row for row in FIXED if not selected(*row)}
+        expected = {binary: resolve(binary, command) for binary, (command, _, _) in selections.items()}
+        for binary in args.conditional:
+            if binary not in expected or expected[binary][binary][1]:
+                continue
+            package = binary.split('::')[0]
+            owner = {key: value for key, value in suites.items() if key.split('::')[0] == package}
+            if not any(names for _, names in owner.values()):
+                sys.exit(f'inventory: no runnable tests for {package}')
+            for peer in list(selections):
+                if peer != binary and peer.split('::')[0] == package:
+                    _, count, _ = selections.pop(peer)
+                    Path(count).write_text('null')
+                    del expected[peer]
+            expected[binary] = owner
+            print(f'inventory: empty conditional {binary}, running all tests in {package}', flush=True)
+
+        def run_target(binary):
+            recheck()
+            command, count, log_path = selections[binary]
+            extra = {'VERIFIED_TEST_LOG': log_path}
+            if base and 'cas' in expected[binary]:
+                extra.update(probe_env, CAS_GATE_AUDIT_COMPLETE=str(completion))
+            start = time.monotonic()
+            wide = '-E' not in command or (binary in args.conditional and expected[binary] != resolve(binary, command))
+            selection = ['nextest', 'run', *build]
+            if '-E' in command:
+                at = command.index('-E')
+                expression = f'package(={command[3].split("@")[0]})' if wide else f'binary_id(={binary}) & ({command[at+1]})'
+                selection += ['-E', expression, *command[at+2:]]
+            else:
+                selection += command[4:]
+            total = verified(args.verified_script, args.cargo, selection, count, selected=not any(names for _, names in expected[binary].values()), extra=extra)
+            Path(count).write_text(json.dumps([total, wide, expected[binary]]))
+            print(f'selected: PASS package={binary} tests={total} elapsed={time.monotonic() - start:.3f}s', flush=True)
+            recheck()
+            return set(pass_rows(Path(log_path)))
+
+        if not base:
+            run_target(next(iter(selections)))
+            return
+
+        guard_build, guard_suites = (build, suites) if grouped else frozen_inventory(args, directory / 'guards', GUARD_BUILD)
+        selected = {(key, name) for rows in expected.values() for key, (_, names) in rows.items() for name in names}
         answer = directory / 'select'
         completion = directory / 'scanned-root'
         probe_env = {'CAS_GATE_AUDIT_SELECT_BASE': base, 'CAS_GATE_AUDIT_SELECT_ROOT': str(repo),
                      'CAS_GATE_AUDIT_SELECT_OUT': str(answer)}
-        tests, passed = 0, set()
-        if fixed:
-            expression = ' | '.join(f'(binary_id(={package}) & test(={name}))' for package, name in sorted(fixed))
-            log = directory / 'fixed.log'
-            tests = verified(args.verified_script, args.cargo,
-                             ['nextest', 'run', *build, '--status-level', 'pass', '-E', expression],
-                             directory / 'count', extra={**probe_env, 'VERIFIED_TEST_LOG': str(log)})
-            passed = set(pass_rows(log))
-            if tests != len(fixed) or passed != fixed:
-                sys.exit(f'guards: incomplete fixed selection, missing {sorted(fixed - passed)}')
+        passed = set()
 
-        def run_target(binary):
-            recheck()
-            selection, count, log_path = selections[binary]
-            extra = {'VERIFIED_TEST_LOG': log_path}
-            if binary == 'cas':
-                extra.update(probe_env, CAS_GATE_AUDIT_COMPLETE=str(completion))
-            start = time.monotonic()
-            if '-E' in selection:
-                at = selection.index('-E')
-                expression = selection[at + 1]
-                suite = suites[binary]
-                if suite['binary-id'] != binary or suite.get('status', 'listed') != 'listed':
-                    sys.exit(f'guards: missing binary {binary}')
-                expected = sorted(name for name, case in suite['testcases'].items()
-                                  if not case['ignored'] and matches(expression, name))
-                selection = ['nextest', 'run', *selected_build, '-E', f'binary_id(={binary}) & ({expression})',
-                             *selection[at + 2:]]
-            total = verified(args.verified_script, args.cargo, selection, count, selected=True, extra=extra)
-            if '-E' in selection:
-                Path(count).write_text(json.dumps([total, suite['binary-path'], expected]))
-            print(f'selected: PASS package={binary} tests={total} elapsed={time.monotonic() - start:.3f}s', flush=True)
-            recheck()
-            if binary in {'cas', 'cas-runtime'}:
-                passed.update(pass_rows(Path(log_path)))
+        def guards(rows, label):
+            if not rows:
+                return 0
+            expression = ' | '.join(f'(binary_id(={package}) & test(={name}))' for package, name in sorted(rows))
+            log = directory / f'{label}.log'
+            env = probe_env if label == 'fixed' else {'CAS_GATE_AUDIT_COMPLETE': str(completion)}
+            total = verified(args.verified_script, args.cargo,
+                             ['nextest', 'run', *guard_build, '--status-level', 'pass', '-E', expression],
+                             directory / 'count', extra={**env, 'VERIFIED_TEST_LOG': str(log)})
+            actual = set(pass_rows(log))
+            if total != len(rows) or actual != rows:
+                sys.exit(f'guards: incomplete {label} selection, missing {sorted(rows - actual)}')
+            passed.update(actual)
+            return total
 
-        # A selected probe decides whether a separate audit is necessary.
-        for binary in ('cas', 'cas-runtime'):
-            if binary in selections:
-                run_target(binary)
+        tests = guards(FIXED - selected, 'fixed')
+        early = [binary for binary, rows in expected.items() if {'cas', 'cas-runtime'} & rows.keys()]
+        for binary in early:
+            passed.update(run_target(binary))
         if not FIXED <= passed:
             sys.exit(f'guards: missing selected guards {sorted(FIXED - passed)}')
-        if EMISSION_AUDIT not in passed and (not answer.is_file() or answer.read_text().strip() != '0'):
-            print('guards: delivery touches an audited gate site; adding gates::registry_tests', flush=True)
-            audit_log = directory / 'registry.log'
-            expression = f'binary_id(=cas) & !test(={PROBE}) & {REGISTRY_FILTER}'
-            if 'cas' in selections:
-                command = selections['cas'][0]
-                if '-E' not in command:
-                    sys.exit('guards: missing registry audit in whole-crate run')
-                expression += f" - ({command[command.index('-E') + 1]})"
-            tests += verified(args.verified_script, args.cargo,
-                              ['nextest', 'run', *(build if grouped else ['-p', 'cas', '--lib']),
-                               '--status-level', 'pass', '-E', expression],
-                              directory / 'registry-count', extra={'VERIFIED_TEST_LOG': str(audit_log),
-                                                                  'CAS_GATE_AUDIT_COMPLETE': str(completion)})
-            passed.update(pass_rows(audit_log))
-            if EMISSION_AUDIT not in passed:
-                sys.exit(f'guards: missing registry audit {EMISSION_AUDIT[1]}')
+        if not answer.is_file() or answer.read_text().strip() != '0':
+            required = {('cas', name) for name in guard_suites['cas'][1] if name.startswith(REGISTRY)}
+            if EMISSION_AUDIT not in required:
+                sys.exit('guards: missing registry emission audit in inventory')
+            tests += guards(required - passed, 'registry')
         if EMISSION_AUDIT in passed:
             if not completion.is_file() or completion.read_bytes() != os.fsencode(repo):
                 sys.exit('guards: registry scan did not complete on this checkout')
             print(f'guards: registry scan completed on {repo}', flush=True)
         print(f'guards: PASS tests={tests} elapsed={time.monotonic() - started:.3f}s', flush=True)
         for binary in selections:
-            if binary not in {'cas', 'cas-runtime'}:
+            if binary not in early:
                 run_target(binary)
         recheck()
 

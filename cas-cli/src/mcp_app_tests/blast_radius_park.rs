@@ -128,6 +128,9 @@ async fn recovered_close_counts_supervisor_module_receipts_cas_231c() {
         if module == "nested" {
             cargo_args.extend(["--manifest-path".into(), "app/Cargo.toml".into()]);
         }
+        let ran = crate::factory_worker_check::Selection::parse(&cargo_args)
+            .unwrap().with_workspace((module == "nested").then(|| "app".into()));
+        crate::factory_worker_check::register_fixture_execution(&f.cas_dir(), &tip, &ran, &log);
         let proof = serde_json::json!({
             "head":tip, "repo":recovered,
             "cargo_args":cargo_args,
@@ -154,6 +157,8 @@ async fn delayed_test_receipt_record_answers_a_durable_receipt_cas_c475() {
     let tip = git(&f.worker_path, &["rev-parse", "HEAD"]);
     let log = f.dir.path().join("gear.log");
     std::fs::write(&log, "PASS [ 0.01s] widget gear\nSummary [ 0.01s] 1 test run: 1 passed, 0 skipped\n").unwrap();
+    let ran = crate::factory_worker_check::Selection::parse(&["nextest", "run", "-p", "widget", "--lib", "-E", "test(gear)"].map(str::to_owned)).unwrap();
+    crate::factory_worker_check::register_fixture_execution(&f.cas_dir(), &tip, &ran, &log);
     let proof = serde_json::json!({
         "head": tip, "repo": f.worker_path, "log_path": log, "exit_code": 0,
         "cargo_args": ["nextest", "run", "-p", "widget", "--lib", "-E", "test(gear)"],

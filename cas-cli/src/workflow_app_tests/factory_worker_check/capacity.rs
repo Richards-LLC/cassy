@@ -503,7 +503,7 @@ fn concurrent_processes_respect_cap_and_audit_slot_lifetime() {
     let fake = dir.path().join("fake-cargo");
     // A per-payload FIFO holds admitted slots until all N+1 processes
     // answer. Cargo's verified wrapper deliberately gives it null stdin.
-    fake_cargo(&fake, r#"printf 'PAYLOAD_STARTED\n'
+    fake_nextest(&fake, &[("cas", "worker")], r#"printf 'PAYLOAD_STARTED\n'
 IFS= read -r release < target/release.fifo
 printf 'PASS [ 0.01s] cas worker\n     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped\n'"#);
     let (sender, receiver) = std::sync::mpsc::channel();

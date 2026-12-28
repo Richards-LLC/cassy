@@ -901,9 +901,9 @@ pub struct PortableTestReceipt {
     pub harness: Option<String>,
     pub filter: String,
     pub count: u64,
-    /// Runner identity of the selected binary (Nextest binary path for a frozen build).
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub binary: String,
+    /// Nextest binary ID to executable path and all selected runnable names.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub inventory: std::collections::BTreeMap<String, (String, Vec<String>)>,
     /// Digest of the tested commit, selection, build, and verified PASS and Summary rows.
     pub log_sha256: String,
     /// The run's nextest PASS and Summary lines from its selected-test log,

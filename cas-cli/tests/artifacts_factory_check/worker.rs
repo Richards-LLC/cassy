@@ -25,7 +25,7 @@ async fn recycle_cleans_detached_capped_run_and_reports_real_lease_holder_cas_9f
     let repo = root.join("worktrees/respawn-worker");
     fixture_commit(&repo);
     env.set_current_dir(&repo);
-    fake_cargo(&root.join("cargo"), r#"exec python3 -c '
+    fake_nextest(&root.join("cargo"), &[("cas", "respawn")], r#"exec python3 -c '
 import os, pathlib, subprocess
 root = pathlib.Path.cwd().parent.parent
 if (root / "retry").exists():
@@ -129,6 +129,8 @@ fn supervisor_receipt_retry_reports_the_lane_holder_cas_ce10() {
 
     let log = env.home().join("selected.log");
     std::fs::write(&log, "PASS [ 0.01s] widget gear\nSummary [ 0.01s] 1 test run: 1 passed, 0 skipped\n").unwrap();
+    let ran = Selection::parse(&["nextest","run","-p","widget","--lib","-E","test(gear)"].map(str::to_owned)).unwrap();
+    register_fixture_execution(&root, &head, &ran, &log);
     let evidence = serde_json::json!({
         "head": head, "repo": repo, "log_path": log, "exit_code": 0,
         "cargo_args": ["nextest", "run", "-p", "widget", "--lib", "-E", "test(gear)"],
@@ -183,8 +185,8 @@ fn host_path_opt_out_is_reasoned_and_receipted_cas_a9fc() {
     let repo = root.join("worktrees/worker");
     fixture_commit(&repo);
     let cargo = dir.path().join("cargo");
-    fake_cargo(
-        &cargo,
+    fake_nextest(
+        &cargo, &[("cas", "selected")],
         r#"command -v cas > target/selected-cas || exit 23
     printf 'PASS [ 0.01s] cas selected\n     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped\n'"#,
     );

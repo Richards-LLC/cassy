@@ -437,9 +437,10 @@ fn portable_receipts_preserve_relative_stability_and_widened_claims_cas_b674() {
         runner:"nextest".into(), tests:vec![identity.clone()], consecutive_passes:5, elapsed_ms:42,
         inactive: Vec::new(),
     }).unwrap();
-    widened::record(&producer_root, &producer, &head, widened::Proof {
+    assert!(widened::record(&producer_root, &producer, &head, widened::Proof {
         runner:"nextest".into(), scope:scope.clone(), reason:"unclassified input".into(), configs: Default::default(),
-    }, 1).unwrap();
+    }, 1).is_err());
+    record_widened_crate_pass_for_tests(&producer_root, &producer, &head, "fixture");
     record_passing_test_with_log_for_tests(&producer_root, &producer, &head, "fixture", "test(owned)");
     let mut task = cas_types::Task::new("cas-portable".into(), "Portable proof".into());
     task.deliverables.test_receipts = PassingTests::new(&producer_root, &producer, &head).portable();
@@ -454,6 +455,11 @@ fn portable_receipts_preserve_relative_stability_and_widened_claims_cas_b674() {
     assert!(stability::missing(&passing, &[identity.clone()]).is_empty());
     assert!(widened::missing(&passing, &[scope.clone()], &Default::default()).is_empty());
     assert_eq!(passing.packages(), ["fixture"]);
+    let mut relabeled = task.deliverables.test_receipts.clone();
+    let proof = relabeled.iter_mut().find_map(|row| row.widened.as_mut()).unwrap();
+    proof["scope"]["Crate"] = "other".into();
+    let imported = PassingTests::new(&owner_root, &owner, &head).with_synced(&relabeled);
+    assert!(!widened::missing(&imported, &[widened::Scope::Crate("other".into())], &Default::default()).is_empty());
     // Worker-authored proof is scoped to the immutable Git inputs, and
     // neither relative traversal nor fewer than five passes grants credit.
     let mut changed = serde_json::to_value(&task).unwrap();

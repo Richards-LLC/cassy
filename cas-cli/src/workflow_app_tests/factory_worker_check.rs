@@ -38,7 +38,7 @@ fn nested_cargo_workspace_keeps_worktree_receipts_cas_1702() {
     git(&repo, &["update-ref", "refs/remotes/origin/main", &head]).unwrap();
     env.set_current_dir(&repo);
     let cargo = env.home().join("cargo-fixture");
-    fake_cargo(&cargo, &format!(r#"
+    fake_nextest(&cargo, &[("widget::smoke", "smoke")], &format!(r#"
 if [ "$1" = locate-project ]; then
     test "${{6}}" = '{app}/Cargo.toml' || test "${{6}}" = '{app}/widget/Cargo.toml' || exit 1
     printf '%s\n' '{app}/Cargo.toml'
@@ -47,7 +47,7 @@ fi
 test "$PWD" = '{app}' && test -f widget/Cargo.toml || exit 1
 case "$*" in
     'check -p widget --tests') ;;
-    'nextest run -p widget --test smoke -E test(=smoke) --status-level pass'|'nextest run -p widget --test smoke -E test(=smoke) --status-level pass --retries 0')
+    'nextest run --binaries-metadata '*' -E binary_id(=widget::smoke) & (test(=smoke)) --status-level pass'*)
         printf '%s\n' 'PASS [ 0.01s] (1/1) widget::smoke smoke' 'Summary [ 0.01s] 1 test run: 1 passed, 0 skipped' ;;
     *) exit 1 ;;
 esac"#, app = app.display()));
@@ -182,7 +182,7 @@ fn changed_tests_run_once_without_hiding_failures_cas_9e02e() {
         env.set_current_dir(&repo);
         let cargo = repo.join("target/fake-cargo");
         std::fs::create_dir_all(cargo.parent().unwrap()).unwrap();
-        fake_cargo(&cargo, &format!(r#"python3 - "$@" <<'PY'
+        fake_nextest(&cargo, &[("fixture", "owned_new"), ("fixture", "untouched"), ("fixture", "uncertain::nested::opaque")], &format!(r#"python3 - "$@" <<'PY'
 from pathlib import Path
 import sys
 p = Path('target/attempts')
@@ -293,13 +293,17 @@ fn rust_scope_receipt_table_cas_31eb() {
         let known_binary = if known == Some("tests/native.rs") { "fixture::native" } else { "fixture" };
         let unknown_binary = if unknown == Some("tests/uncertain.rs") { "fixture::uncertain" } else { "fixture" };
         let unknown_name = if unknown == Some("tests/uncertain.rs") { "nested::opaque" } else { "uncertain::nested::opaque" };
-        fake_cargo(&cargo, &format!(r#"python3 - "$@" <<'PY'
+        let mut cases = Vec::new();
+        if known.is_some() { cases.push((known_binary, "known")); }
+        if unknown.is_some() { cases.push((unknown_binary, unknown_name)); }
+        fake_nextest(&cargo, &cases, &format!(r#"python3 - "$@" <<'PY'
 import sys
 from pathlib import Path
 args = sys.argv[1:]
 with Path('target/captured-argv').open('a') as out:
     out.write(' '.join(args) + '\n')
-assert args[args.index('-p') + 1] == {selector:?}
+assert args[2] == '--binaries-metadata'
+assert Path(args[3]).read_text().startswith('nextest list -p ' + {selector:?} + ' ')
 assert args[args.index('--retries') + 1] == '0'
 wide = '-E' not in args
 names = []
@@ -333,11 +337,7 @@ PY"#, has_known=if known.is_some() { "True" } else { "False" }, has_unknown=if u
             "{row}"
         );
         let captured = std::fs::read_to_string(repo.join("target/captured-argv")).unwrap();
-        let executed_prefix = expected_ran.cargo_args().join(" ");
-        assert!(
-            captured.trim().starts_with(&executed_prefix),
-            "{row}: captured argv `{captured}` must start with ran Selection `{executed_prefix}`"
-        );
+        assert!(captured.starts_with("nextest run --binaries-metadata "), "{row}: {captured}");
         if unknown.is_some() {
             assert!(!selection_receipt_path(&root, &canonical, &head, &requested).exists(), "{row}");
             assert!(!captured.contains("-E"), "{row}: widened argv must not pass -E: {captured}");
@@ -380,7 +380,7 @@ fn widened_failure_removes_both_keys_and_guards_all_targets_cas_6803() {
 
     let cargo = repo.join("target/fake-cargo");
     std::fs::create_dir_all(cargo.parent().unwrap()).unwrap();
-    fake_cargo(&cargo, r#"python3 - "$@" <<'PY'
+    fake_nextest(&cargo, &[("fixture", "real")], r#"python3 - "$@" <<'PY'
 import sys
 from pathlib import Path
 args = sys.argv[1:]
@@ -424,8 +424,8 @@ PY"#);
     let captured = std::fs::read_to_string(repo.join("target/captured-argv")).unwrap();
     let lines: Vec<&str> = captured.lines().collect();
     assert_eq!(lines.len(), 2, "{captured}");
-    assert_eq!(lines[0], format!("{} --status-level pass", requested.cargo_args().join(" ")));
-    assert!(lines[1].starts_with(&widened_sel.cargo_args().join(" ")) && !lines[1].contains("-E"));
+    assert!(lines[0].ends_with("-E binary_id(=fixture) & (test(missing)) --status-level pass"));
+    assert!(lines[1].starts_with("nextest run --binaries-metadata ") && !lines[1].contains("-E"));
 
     // Failed widened retry removes BOTH hash(ran) and hash(requested).
     record_passing_test_for_tests(&root, &repo, &head, "fixture", "test(missing)");
@@ -467,7 +467,7 @@ PY"#);
 
     let ucargo = urepo.join("target/fake-cargo");
     std::fs::create_dir_all(ucargo.parent().unwrap()).unwrap();
-    fake_cargo(&ucargo, r#"python3 - "$@" <<'PY'
+    fake_nextest(&ucargo, &[("fixture", "uncertain::nested::opaque"), ("fixture::h", "class_case")], r#"python3 - "$@" <<'PY'
 import sys
 from pathlib import Path
 args = sys.argv[1:]
@@ -503,8 +503,8 @@ PY"#);
     let captured = std::fs::read_to_string(urepo.join("target/captured-argv")).unwrap();
     let lines: Vec<&str> = captured.lines().collect();
     assert_eq!(lines.len(), 2, "{captured}");
-    assert_eq!(lines[0], "nextest run -p fixture --status-level pass --retries 0");
-    assert_eq!(lines[1], "nextest run -p fixture --test h -E test(class_) --status-level pass --retries 0");
+    assert!(lines[0].ends_with(" --status-level pass --retries 0"));
+    assert!(lines[1].ends_with("-E binary_id(=fixture::h) & (test(class_)) --status-level pass --retries 0"));
 
     // A failing class run withdraws the earlier widened crate receipt too.
     std::fs::write(urepo.join("target/fail-class"), "").unwrap();
@@ -543,7 +543,7 @@ fn term_to_worker_check_parent_cleans_cargo_descendants() {
     let repo = root.join("worktrees/cancel-worker");
     fixture_commit(&repo);
     env.set_current_dir(&repo);
-    fake_cargo(&root.join("cargo"), r#"exec python3 -c '
+    fake_nextest(&root.join("cargo"), &[("cas", "cancel")], r#"exec python3 -c '
 import os, pathlib, subprocess
 root = pathlib.Path.cwd().parent.parent
 if (root / "retry").exists():
@@ -639,7 +639,7 @@ fn worker_test_logs_stay_in_receipt_directory_for_checkout_redirect_and_tty() {
         let repo = root.join("worktrees/worker");
         fixture_commit(&repo);
         std::fs::write(repo.join(".git/info/exclude"), "/.cas.log\n").unwrap();
-        fake_cargo(&root.join("cargo"), "printf 'PASS [ 0.01s] cas worker\n     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped\n'");
+        fake_nextest(&root.join("cargo"), &[("cas", "worker")], "printf 'PASS [ 0.01s] cas worker\n     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped\n'");
 
         let mut drain = None;
         let stdout = if stdout_is_tty {
@@ -714,13 +714,17 @@ fi
 [ "$CAS_TEST_WORKSPACE_ROOT" = "$PWD" ] && [ "$NEXTEST_WORKSPACE_ROOT" = "$PWD" ] || exit 14
 printf '%s\n' "$*" >> target/invocations
 if [ "$2" = list ]; then
-    if [ "$3" != --binaries-metadata ]; then echo '{"binaries":[]}'; exit 0; fi
-    python3 - <<'INVENTORY'
-import json
+    if [ "$3" != --binaries-metadata ]; then echo "$*"; exit 0; fi
+    python3 - "$4" <<'INVENTORY'
+import json, sys
 from pathlib import Path
-tests = {'cas-hooks': ['selected_one', 'selected_two'], 'cas-project': ['selected_changed', 'selected_cases::case_1', 'independent'],
+tests = {'cas': ['gates::registry_tests::delivery_touches_audited_site',
+                 'gates::registry_tests::every_registered_refusal_site_emits_its_code'],
+         'cas-hooks': ['selected_one', 'selected_two'], 'cas-project': ['selected_changed', 'selected_cases::case_1', 'independent'],
          'cas::integration_factory': ['unrelated_one', 'unrelated_two', 'codex_trust::tests::spawn'],
          'cas-hub': ['selected'], 'cas-project::other': ['selected']}
+if '-p cas-project --list-type' in Path(sys.argv[1]).read_text():
+    tests = {'cas-project': ['selected_changed', 'selected_cases::case_1']}
 if Path('target/omitted').exists():
     tests['cas-hooks'].append('selected_extra')
 print(json.dumps({'rust-suites': {binary: {'binary-id': binary, 'binary-path': 'target/' + binary,
@@ -755,8 +759,8 @@ exec "$@" > target/raw.log 2>&1"#);
     assert!(invocations.contains("test_support::lib_test_process_env_mutation_is_isolated"), "{invocations}");
     assert!(invocations.contains("serialized_factory_fields_have_registry_entries_cas_f7b9"), "{invocations}");
     assert!(invocations.lines().last().unwrap().ends_with("(test(unrelated)) --status-level pass"), "{invocations}");
-    assert_eq!(invocations.lines().count(), 4);
-    assert!(invocations.lines().nth(2).unwrap().contains("delivery_touches_audited_site"), "{invocations}");
+    assert_eq!(invocations.lines().count(), 6);
+    assert!(invocations.lines().nth(4).unwrap().contains("delivery_touches_audited_site"), "{invocations}");
     assert!(!invocations.contains("test(gates::registry_tests)"), "probe answered 0: {invocations}");
     let head = fixture_head(&repo);
     let receipt_path = test_receipt_path(&root, &repo.canonicalize().unwrap(), &head, &targeted_test(&args).unwrap());
@@ -887,6 +891,7 @@ printf '     Summary [ 0.01s] 0 tests run: 0 passed, 0 skipped\n'"#);
     guarded_cargo(r#"name=selected
 package=$(printf '%s' "$*" | sed -n 's/.*binary_id(=\([a-z:-]*\)) & (test(.*/\1/p')
 if [ -n "${CAS_GATE_AUDIT_COMPLETE:-}" ]; then package=cas; fi
+case "$*" in *"-E"*) ;; *) package=cas-project ;; esac
 case "${package:=$4}" in
     cas)
         name=gates::registry_tests::every_registered_refusal_site_emits_its_code
@@ -942,7 +947,7 @@ echo '     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped'"#);
         let fixed = calls.next().unwrap();
         let metadata = fixed.split(" --status-level").next().unwrap();
         assert!(metadata.starts_with("nextest run --binaries-metadata "), "{invocations}");
-        assert_eq!(calls.clone().next().unwrap().ends_with("test(gates::registry_tests)"), registry, "{path}: {invocations}");
+        assert_eq!(calls.clone().next().unwrap().contains("every_registered_refusal_site_emits_its_code"), registry, "{path}: {invocations}");
         assert_eq!(calls.clone().count(), 3 + usize::from(registry));
         assert!(calls.all(|line| line.starts_with(metadata)), "{invocations}");
         assert!(invocations.contains("-E binary_id(=cas-project) & (test(selected))"), "{invocations}");
@@ -1080,7 +1085,7 @@ echo '     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped'"#);
     execute_at(&root, &group, &repo, &fake).unwrap();
     let head = fixture_head(&repo);
     let recovered = PassingTests::new(&root, &repo, &head);
-    assert_eq!(recovered.portable().len(), 4);
+    assert_eq!(recovered.portable().len(), 5);
     assert!(stability::missing(&recovered, &[required[0].clone()]).is_empty());
     assert!(widened::missing(&recovered, &[widened::Scope::Crate("cas-project".into())], &Default::default()).is_empty());
 }
@@ -1140,8 +1145,8 @@ fn named_test_path_hides_host_tools_beside_cargo_cas_a9fc() {
     fixture_commit(&repo);
     let bin = PathBuf::from(bin);
     let cargo = bin.join("cargo");
-    fake_cargo(
-        &cargo,
+    fake_nextest(
+        &cargo, &[("cas", "selected")],
         r#"for tool in cas codex claude; do
     if command -v "$tool" > /dev/null; then
         printf 'host tool leaked: %s\n' "$tool" >&2
@@ -1202,7 +1207,7 @@ fn real_rustup_cargo_cannot_restore_host_harness_path_cas_a9fc() {
         for name in ["cas", "codex", "claude"] {
             fake_cargo(&bin.join(name), "exit 0");
         }
-        fake_cargo(&bin.join("cargo-nextest"), r#"for tool in cas codex claude; do
+        fake_nextest(&bin.join("cargo-nextest"), &[("cas", "selected")], r#"for tool in cas codex claude; do
     if command -v "$tool" > /dev/null; then
         printf 'rustup restored host tool: %s\n' "$tool" >&2
         exit 23
@@ -1322,7 +1327,7 @@ fn scratch_root_worker_check_builds_into_relocated_target() {
         .join(cas_types::factory_scratch::project_key(&root))
         .join("targets/worker");
     let cargo = dir.path().join("cargo");
-    fake_cargo(&cargo, &format!(
+    fake_nextest(&cargo, &[("cas", "worker")], &format!(
         r#"if [ "$1" = check ]; then
     [ "$CARGO_TARGET_DIR" = {:?} ] || exit 4
     [ -f "$CARGO_TARGET_DIR/{}" ] || exit 5
@@ -1423,7 +1428,7 @@ fn worker_memory_scope_keeps_targeted_test_receipts_and_lease() {
     let scope = dir.path().join("scope");
     fake_scope(&scope, "while [ \"$1\" != -- ]; do shift; done; shift; exec \"$@\"");
     let cargo = dir.path().join("cargo");
-    fake_cargo(&cargo, r#"[ "$1" = nextest ] || exit 3
+    fake_nextest(&cargo, &[("cas", "worker_one"), ("cas", "worker_two")], r#"[ "$1" = nextest ] || exit 3
 [ -e "/proc/self/fd/$CAS_TARGET_LEASE_FD" ] || exit 4
 [ -n "$CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER$CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUNNER" ] || exit 5
 printf 'PASS [ 0.01s] cas worker_one\nPASS [ 0.01s] cas worker_two\n     Summary [ 0.01s] 2 tests run: 2 passed, 0 skipped\n'"#);
@@ -1450,7 +1455,7 @@ fn capped_check_then_test_excludes_compiler_cache_and_keeps_target_lease_cas_4b1
     env.set("CARGO_BUILD_RUSTC_WRAPPER", &cache);
     env.set("CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER", &cache);
     let fake = dir.path().join("fake-cargo");
-    fake_cargo(&fake, r#"python3 - <<'PY'
+    fake_nextest(&fake, &[("cas", "worker")], r#"python3 - <<'PY'
 import json, os, subprocess
 from pathlib import Path
 repo = Path.cwd()
@@ -1501,8 +1506,8 @@ fn leaked_test_child_does_not_lock_the_worktree_out_cas_4ad0() {
     let variable = crate::factory_target_cache::owner::host_runner_env().unwrap();
     env.set(&variable, "/inherited/outer-test-runner");
     let fake = dir.path().join("fake-cargo");
-    fake_cargo(
-        &fake,
+    fake_nextest(
+        &fake, &[("cas", "worker")],
         &format!(
             r#"if [ "$1" != nextest ]; then
     [ -z "${{{variable}:-}}" ] || {{ echo 'check must not set a test runner' >&2; exit 3; }}
@@ -1591,8 +1596,8 @@ fn managed_review_test_does_not_inherit_host_runner_cas_edeb() {
     }
 
     let fake = dir.path().join("fake-cargo");
-    fake_cargo(
-        &fake,
+    fake_nextest(
+        &fake, &[("cas", "worker")],
         &format!(
             r#"[ "$1" = nextest ] || exit 2
 [ -z "${{{variable}:-}}" ] || {{ echo 'test command inherited host runner' >&2; exit 3; }}
@@ -1820,8 +1825,8 @@ fn runner_leaves_zig_discovery_to_the_build_script() {
         ("PATH", bin.to_str().unwrap()),
     ]);
     let fake = dir.path().join("fake-cargo");
-    fake_cargo(
-        &fake,
+    fake_nextest(
+        &fake, &[("cas", "worker")],
         r#"[ -z "${ZIG:-}" ] || exit 9
 printf 'called\n' >> "$PWD/target/called"
 printf 'PASS [ 0.01s] cas worker\n     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped\n'"#,
@@ -1959,7 +1964,7 @@ fn isolated_home_prefix_reaches_capped_test_child_gh1694() {
     let home = dir.path().join("isolated cargo home");
     std::fs::create_dir(&home).unwrap();
     let fake = dir.path().join("fake-cargo");
-    fake_cargo(&fake, &format!(r#"set -e
+    fake_nextest(&fake, &[("cas", "worker")], &format!(r#"set -e
 python3 - <<'PYENV'
 import os
 from pathlib import Path
@@ -2038,10 +2043,10 @@ fn targeted_runner_guards_counts_dirty_trees_and_failed_retries() {
     let repo = root.join("worktrees/worker");
     fixture_commit(&repo);
     let fake = dir.path().join("fake-cargo");
-    fake_cargo(
-        &fake,
+    fake_nextest(
+        &fake, &[("cas", "worker_one"), ("cas", "worker_two")],
         r#"[ "$CARGO_TARGET_DIR" = "$PWD/target" ] || exit 3
-[ "$1 $2 $3 $4 $5 $6" = 'nextest run -p cas --lib -E' ] || exit 4
+[ "$1 $2 $3 $5" = 'nextest run --binaries-metadata -E' ] || exit 4
 printf 'PASS [ 0.01s] cas worker_one\nPASS [ 0.01s] cas worker_two\n     Summary [ 0.01s] 2 tests run: 2 passed, 0 skipped\n'"#,
     );
     let args = vec![
@@ -2067,7 +2072,7 @@ printf 'PASS [ 0.01s] cas worker_one\nPASS [ 0.01s] cas worker_two\n     Summary
     let detached = detached_runner_command(Path::new("cas"), &root, &cargo_args, isolated_test_env.as_deref());
     let detached_args = detached.get_args().collect::<Vec<_>>();
     assert!(detached_args.windows(2).any(|pair| pair == [std::ffi::OsStr::new("--isolated-test-env"), xdg.as_os_str()]));
-    fake_cargo(&fake, &format!(r#"set -e
+    fake_nextest(&fake, &[("cas", "worker_one"), ("cas", "worker_two")], &format!(r#"set -e
 python3 - <<'PYENV'
 import os
 from pathlib import Path
@@ -2089,7 +2094,7 @@ printf 'PASS [ 0.01s] cas worker_one\nPASS [ 0.01s] cas worker_two\n     Summary
     for key in ISOLATED_TEST_CREDENTIALS { assert!(std::env::var_os(key).is_some(), "parent {key} changed"); }
     assert_eq!(std::env::var_os("XDG_CONFIG_HOME"), Some(dir.path().join("inherited-xdg").into_os_string()));
     assert_eq!(std::env::var("CAS_SESSION_ID").as_deref(), Ok("worker-env-fixture"));
-    fake_cargo(&fake, "printf 'PASS [ 0.01s] cas other_one\nPASS [ 0.01s] cas other_two\n     Summary [ 0.01s] 2 tests run: 2 passed, 0 skipped\\n'");
+    fake_nextest(&fake, &[("cas", "other_one"), ("cas", "other_two")], "printf 'PASS [ 0.01s] cas other_one\nPASS [ 0.01s] cas other_two\n     Summary [ 0.01s] 2 tests run: 2 passed, 0 skipped\\n'");
     assert_eq!(
         passing_test_identities(&root, &repo, &head),
         [(head.clone(), "cas".into(), "test(worker)".into(), 2)]
@@ -2103,8 +2108,8 @@ printf 'PASS [ 0.01s] cas worker_one\nPASS [ 0.01s] cas worker_two\n     Summary
     assert_eq!(passing_test_receipts(&root, &repo, &head).len(), 2);
     assert_eq!(passing_test_packages(&root, &repo, &head), ["cas"]);
     assert!(passing_test_packages(&root, &repo, &"b".repeat(40)).is_empty());
-    fake_cargo(
-        &fake,
+    fake_nextest(
+        &fake, &[("cas", "worker")],
         "printf '     Summary [ 0.01s] 0 tests run: 0 passed, 2 skipped\\n'",
     );
     assert!(execute_at(&root, &args, &repo, &fake).is_err());
@@ -2112,10 +2117,10 @@ printf 'PASS [ 0.01s] cas worker_one\nPASS [ 0.01s] cas worker_two\n     Summary
         passing_test_identities(&root, &repo, &head),
         [(head.clone(), "cas".into(), "test(other)".into(), 2)]
     );
-    fake_cargo(&fake, "printf 'no summary\\n'");
+    fake_nextest(&fake, &[("cas", "worker")], "printf 'no summary\\n'");
     assert!(execute_at(&root, &args, &repo, &fake).is_err());
-    fake_cargo(
-        &fake,
+    fake_nextest(
+        &fake, &[("cas", "worker")],
         "printf 'PASS [ 0.01s] cas worker\n     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped\\n'\nexit 12",
     );
     assert!(execute_at(&root, &args, &repo, &fake).is_err());
@@ -2125,8 +2130,8 @@ printf 'PASS [ 0.01s] cas worker_one\nPASS [ 0.01s] cas worker_two\n     Summary
             .to_string();
     assert!(execute_at(&root, &args, dir.path(), &fake).is_err());
     std::fs::remove_file(repo.join("dirty.rs")).unwrap();
-    fake_cargo(
-        &fake,
+    fake_nextest(
+        &fake, &[("cas", "worker")],
         "printf 'PASS [ 0.01s] cas worker\n     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped\\n'\nprintf dirty > changed.rs",
     );
     assert!(execute_at(&root, &args, &repo, &fake).is_err());

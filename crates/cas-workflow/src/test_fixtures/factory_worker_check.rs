@@ -67,3 +67,23 @@ pub fn fake_cargo(path: &Path, body: &str) {
     std::fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
+
+/// Supply Nextest discovery independently of the simulated run output.
+#[cfg(unix)]
+pub fn fake_nextest(path: &Path, tests: &[(&str, &str)], body: &str) {
+    let mut suites = serde_json::json!({});
+    for (binary, name) in tests {
+        suites[*binary]["binary-id"] = (*binary).into();
+        suites[*binary]["binary-path"] = format!("target/{binary}").into();
+        suites[*binary]["testcases"][*name]["ignored"] = false.into();
+    }
+    fake_cargo(path, &format!(r#"if [ "$1 $2" = 'nextest list' ]; then
+    if [ "$3" = --binaries-metadata ]; then
+        printf '%s\n' '{{"rust-suites":{suites}}}'
+    else
+        printf '%s\n' "$*"
+    fi
+    exit 0
+fi
+{body}"#));
+}

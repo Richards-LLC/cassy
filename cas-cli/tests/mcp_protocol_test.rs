@@ -2089,11 +2089,9 @@ fn partial_cas_with_only_proxy_toml_initializes_and_serves_gh_1170() {
     );
 }
 
-/// A project added in the terminal is the same entry, by key, through MCP.
 #[test]
 fn guide_entry_saved_in_the_cli_is_read_and_edited_over_mcp() {
     let sandbox = CasSandbox::new();
-    // The registry ignores projects under the system temp directory.
     let home = tempfile::TempDir::new_in(cas::test_paths::runtime_fixture_parent()).unwrap();
     let project = home.path().join("acme");
     let guide = home.path().join("guide");

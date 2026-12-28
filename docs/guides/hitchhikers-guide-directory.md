@@ -47,10 +47,11 @@ change there so other machines and offline Guide builds get it.
 ## Check for drift
 
 ```bash
-cas guide preview <project-key>
+cas guide show <project-key>
 ```
 
-For a saved project, preview prints its current entry with a `drift` list
-comparing it with the checkout: changed workflows or deploy config, environment
+For a project registered on this machine, `show` compares the entry with the
+checkout and adds a `drift` list: changed workflows or deploy config, environment
 names missing from `.env.op`, and broken or stale links. Fix the project, or edit
-`project` in that same output and save it.
+`project` in that output and save it. Without a registered checkout there is no
+`drift` list, because nothing was compared.

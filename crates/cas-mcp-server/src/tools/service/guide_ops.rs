@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use cas_project::guide::{Entry, Guide, GuideError, Issue, Scope, parse_project};
-use cas_project::store::registered_projects::keyed_projects;
+use cas_project::store::registered_projects::{KeyRefusal, keyed_projects, resolve_project};
 use serde_json::{Value, json};
 
 use crate::tools::service::imports::*;
@@ -17,8 +17,23 @@ pub fn list(scope: Option<&str>) -> Result<Value, GuideError> {
     Ok(json!({"entries": Guide::configured()?.list(scope)?}))
 }
 
-pub fn show(project: &str) -> Result<Value, GuideError> {
-    Ok(json!(Guide::configured()?.show(project)?))
+/// A project registered on this machine is read through its checkout, which adds drift.
+pub fn show(id: &str) -> Result<Value, GuideError> {
+    let guide = Guide::configured()?;
+    let saved = match guide.show(id) {
+        Err(GuideError::UnknownProject) => None,
+        saved => Some(saved?),
+    };
+    let key = saved.as_ref().and_then(|entry| entry.project.cassy_project_id.as_deref()).unwrap_or(id);
+    let entry = match (registered_root(key), saved) {
+        (Ok(root), _) => guide.preview(&root)?,
+        (Err(_), Some(saved)) => saved,
+        (Err(refusal), None) => return Err(refusal),
+    };
+    if entry.revision.is_none() {
+        return Err(GuideError::UnknownProject);
+    }
+    Ok(json!(entry))
 }
 
 /// `current` answers when no registered project key is given.
@@ -46,16 +61,16 @@ pub fn save(project: Option<&str>, document: &Value) -> Result<Value, GuideError
     Ok(json!(saved))
 }
 
-fn registered_root(key: &str) -> Result<PathBuf, GuideError> {
-    let project = keyed_projects()
-        .map_err(|_| GuideError::Io { reason: "the registered project list could not be read".into() })?
-        .into_iter()
-        .find(|project| project.key == key)
-        .ok_or(GuideError::UnknownProject)?;
-    if project.ambiguous {
-        return Err(GuideError::Conflict { reason: "different repositories claim this project key".into() });
+fn registered_root(id: &str) -> Result<PathBuf, GuideError> {
+    let projects = keyed_projects()
+        .map_err(|_| GuideError::Io { reason: "the registered project list could not be read".into() })?;
+    match resolve_project(&projects, id) {
+        Ok(project) => Ok(project.root.clone()),
+        Err(KeyRefusal::Unknown) => Err(GuideError::UnknownProject),
+        Err(KeyRefusal::Conflict) => {
+            Err(GuideError::Conflict { reason: "more than one project on this machine matches this ID".into() })
+        }
     }
-    Ok(project.root)
 }
 
 fn invalid(field: &str, problem: &'static str) -> GuideError {

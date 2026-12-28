@@ -169,7 +169,7 @@ pub enum RehearsalStatus {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum GuideError {
-    #[error("no Guide checkout is configured; set CAS_GUIDE_DIR or save one with Cassy")]
+    #[error("no Guide checkout is configured; run `cas guide setup <checkout>` or set CAS_GUIDE_DIR")]
     NotConfigured,
     #[error("the Guide checkout cannot be used: {reason}")]
     Unsafe { reason: &'static str },

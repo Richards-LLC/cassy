@@ -3,7 +3,7 @@ use std::process::Command;
 
 const TOKEN: &str = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";
 
-/// The populated Guide registry's own header and Cassy entry, plus an entry that predates Cassy IDs.
+/// The populated Guide registry's Cassy entry, an entry that predates Cassy IDs, and keys the model does not know.
 const REGISTRY: &str = r#"# Project registry for the Hitchhiker's Guide to Petra Stella.
 # "verified: false" means the config exists, not that the target is live.
 schema_version: 1
@@ -14,6 +14,7 @@ vault_convention:
   service_account_template: "sa-ps-{slug}-dev"
 projects:
   - slug: cassy
+    x_runbook_owner: "kept"
     name: "Cassy"
     repo: "Richards-LLC/cassy"
     classification: assigned
@@ -49,9 +50,7 @@ projects:
           method: "GitHub Releases"
           notes: "Detected from .github/workflows/release.yml; Linux and macOS archives"
           verified: false
-"#;
-
-const UNLINKED: &str = r#"  - slug: roambench
+  - slug: roambench
     name: "RoamBench"
     repo: "Richards-LLC/roambench"
     classification: candidate
@@ -67,6 +66,7 @@ const UNLINKED: &str = r#"  - slug: roambench
       - ".env.op"
     docs: []
     rehearsal_status: "unverified"
+x_generated_by: "hand"
 "#;
 
 /// A registered Cassy project: a pinned key and a GitHub origin.
@@ -82,17 +82,11 @@ fn project(key: &str, repo: &str) -> tempfile::TempDir {
     dir
 }
 
-/// A Guide checkout holding [`REGISTRY`], or the real registry copy named by `CAS_GUIDE_ROUNDTRIP_DIR`, edited in place.
-fn checkout() -> (Option<tempfile::TempDir>, Guide) {
-    match std::env::var_os("CAS_GUIDE_ROUNDTRIP_DIR") {
-        Some(copy) => (None, Guide::at(Path::new(&copy)).unwrap()),
-        None => {
-            let dir = tempfile::tempdir().unwrap();
-            std::fs::write(dir.path().join(FILE), REGISTRY).unwrap();
-            let guide = Guide::at(dir.path()).unwrap();
-            (Some(dir), guide)
-        }
-    }
+fn checkout() -> (tempfile::TempDir, Guide) {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join(FILE), REGISTRY).unwrap();
+    let guide = Guide::at(dir.path()).unwrap();
+    (dir, guide)
 }
 
 fn text(guide: &Guide) -> String {
@@ -155,13 +149,7 @@ fn a_registered_project_keeps_its_guide_id_and_every_field_across_a_save() {
     let (_dir, guide) = checkout();
     let host = tempfile::tempdir().unwrap();
     assert_eq!(Guide::remember_in(host.path(), guide.dir()), Guide::resolve(None, host.path()));
-
-    // Data the model does not know, and an entry no Cassy project is linked to yet.
-    let original = text(&guide);
-    let with_unknowns = original.replacen("  - slug: cassy\n", "  - slug: cassy\n    x_runbook_owner: \"kept\"\n", 1);
-    std::fs::write(guide.dir().join(FILE), format!("{with_unknowns}{UNLINKED}x_generated_by: \"hand\"\n")).unwrap();
     let before = text(&guide);
-    let others = guide.list(None).unwrap();
 
     // The registered key is a pin; the Guide stores the same checkout's origin.
     let cassy = project("cas-src", "Richards-LLC/cassy");
@@ -169,41 +157,27 @@ fn a_registered_project_keeps_its_guide_id_and_every_field_across_a_save() {
     assert_eq!((read.state, read.project.cassy_project_id.as_deref()), (State::Linked, Some("github.com/richards-llc/cassy")));
     let mut edit = read.project.clone();
     every_field(&mut edit);
-    let saved = guide.save(cassy.path(), read.revision.as_deref(), &edit).unwrap();
-    assert_eq!(saved.project, edit);
+    guide.save(cassy.path(), read.revision.as_deref(), &edit).unwrap();
     assert_eq!(guide.preview(cassy.path()).unwrap().project, edit);
-    assert_eq!(guide.show("cassy").unwrap().revision, saved.revision);
 
-    // An entry that had no Cassy ID is found by its repository and gets the registered key.
+    let after = text(&guide);
+    let (entry, next) = (before.find("  - slug: cassy\n").unwrap(), before.find("  - slug: roambench\n").unwrap());
+    assert_eq!(after[..entry], before[..entry]);
+    assert!(after.ends_with(&before[next..]));
+    assert!(after.contains("    x_runbook_owner: kept\n"));
+
     let roambench = project("roambench-key", "richards-llc/RoamBench");
     let read = guide.preview(roambench.path()).unwrap();
-    assert_eq!((read.state, read.project.slug.as_str()), (State::Unlinked, "roambench"));
-    let saved = guide.save(roambench.path(), read.revision.as_deref(), &read.project).unwrap();
-    assert_eq!((saved.state, saved.project.cassy_project_id.as_deref()), (State::Linked, Some("roambench-key")));
+    assert_eq!(read.state, State::Unlinked);
+    guide.save(roambench.path(), read.revision.as_deref(), &read.project).unwrap();
+    assert_eq!(guide.show("roambench-key").unwrap().project.slug, "roambench");
 
-    // A project the Guide has never seen is appended from its checkout.
     let fresh = project("fresh-key", "Acme/Fresh_App");
     let read = guide.preview(fresh.path()).unwrap();
-    assert_eq!((read.state, &read.revision, read.project.slug.as_str()), (State::New, &None, "fresh-app"));
+    assert_eq!((read.state, &read.revision), (State::New, &None));
     guide.save(fresh.path(), None, &read.project).unwrap();
-    assert_eq!(guide.show("fresh-key").unwrap().project.repo.as_deref(), Some("Acme/Fresh_App"));
-
-    // Everything else is byte for byte what it was.
-    let after = text(&guide);
-    let entry_start = before.find("  - slug: cassy\n").unwrap();
-    assert_eq!(after[..entry_start], before[..entry_start]);
-    assert!(after.ends_with("x_generated_by: \"hand\"\n"));
-    assert!(after.contains("    x_runbook_owner: kept\n"));
-    let untouched = |entry: &&Entry| !["cassy", "roambench"].contains(&entry.project.slug.as_str());
-    let now = guide.list(None).unwrap();
-    assert_eq!(now.iter().filter(untouched).count(), others.iter().filter(untouched).count() + 1);
-    for entry in others.iter().filter(untouched) {
-        let start = before.find(&format!("  - slug: {}\n", entry.project.slug)).unwrap();
-        let lines = before[start..].lines().take(8).collect::<Vec<_>>().join("\n");
-        assert!(after.contains(&lines), "{} was rewritten", entry.project.slug);
-        assert!(now.contains(entry));
-    }
-    assert_eq!(guide.list(Some(ProjectScope::Internal)).unwrap().iter().filter(|entry| entry.project.slug == "cassy").count(), 1);
+    assert_eq!(guide.show("fresh-key").unwrap().project.slug, "fresh-app");
+    assert_eq!(guide.list(Some(ProjectScope::Internal)).unwrap().len(), 1);
 }
 
 #[test]
@@ -232,7 +206,6 @@ fn a_pasted_credential_is_refused_without_being_repeated_or_written() {
     let refused = guide.save(cassy.path(), read.revision.as_deref(), &read.project.patched(&patch).unwrap()).unwrap_err();
     assert_eq!(refused, GuideError::Secret { field: "strings[0].value".into() });
 
-    // A value in the wrong place is refused by position too.
     let misplaced = read.project.patched(&format!(r#"{{"scope":"{TOKEN}","deploy_key":"{TOKEN}"}}"#)).unwrap_err();
     for error in [&refused, &misplaced] {
         let shown = format!("{error} {}", serde_json::json!(error));

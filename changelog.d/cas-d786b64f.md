@@ -1,0 +1,3 @@
+### Added — Hitchhiker's Guide
+
+- **One project directory behind the CLI, MCP and Commander** — Was: Guide entries could only be edited by hand in the Guide checkout's `projects.yaml`. Now: Cassy reads that file through a checkout set by `CAS_GUIDE_DIR` or saved once per machine, finds a registered project's entry by its project key, its checkout origin or its repository, and saves an edit by rewriting only that entry. Other entries, comments and fields Cassy does not know stay as they were. A save is refused when the entry changed since it was read, when the result would break the Guide's own registry rules, or when a field looks like a credential, and the refusal names the field without repeating its text. Nothing is committed or pushed.

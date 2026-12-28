@@ -24,6 +24,8 @@ const ROW_BUDGET: Duration = Duration::from_millis(500);
 #[derive(Debug, Clone)]
 pub struct KeyedProject {
     pub key: String,
+    /// Normalized origin, accepted as an alias of `key`.
+    pub remote: Option<String>,
     pub name: String,
     pub root: PathBuf,
     pub ambiguous: bool,
@@ -55,9 +57,30 @@ pub fn keyed_projects() -> Result<Vec<KeyedProject>> {
                 .to_string_lossy()
                 .into_owned(),
             key: identity.canonical_id,
+            remote: identity.git_remote,
             root: identity.project_root,
         })
         .collect())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum KeyRefusal {
+    #[error("this project is not registered with Cassy on this machine")]
+    Unknown,
+    #[error("more than one project on this machine matches this ID")]
+    Conflict,
+}
+
+/// The one registered project whose key or origin is `id`.
+pub fn resolve_project<'a>(projects: &'a [KeyedProject], id: &str) -> Result<&'a KeyedProject, KeyRefusal> {
+    let mut matches = projects
+        .iter()
+        .filter(|project| project.key == id || project.remote.as_deref() == Some(id));
+    let project = matches.next().ok_or(KeyRefusal::Unknown)?;
+    if project.ambiguous || matches.next().is_some() {
+        return Err(KeyRefusal::Conflict);
+    }
+    Ok(project)
 }
 
 fn identity(path: &Path) -> Option<LocalRootIdentity> {

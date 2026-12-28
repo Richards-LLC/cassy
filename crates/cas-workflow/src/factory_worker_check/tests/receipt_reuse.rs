@@ -15,7 +15,7 @@ fn target_merge_with_generated_resolution_keeps_receipt_cas_2bdf() {
     std::fs::write(repo.join("Cargo.toml"), "[package]\nname = \"cas\"\nversion = \"0.1.0\"\n").unwrap();
     std::fs::create_dir_all(repo.join("src")).unwrap();
     std::fs::create_dir_all(repo.join("hub-web/dist")).unwrap();
-    std::fs::write(repo.join("src/lib.rs"), "pub fn a() {}\n").unwrap();
+    std::fs::write(repo.join("src/lib.rs"), "pub fn a() {}\n#[test] fn cached() { a(); }\n").unwrap();
     std::fs::write(repo.join("hub-web/dist/app.js"), "base\n").unwrap();
     fixture_commit_as(&repo, "base");
     git(&repo, &["branch", "lane"]).unwrap();
@@ -24,20 +24,15 @@ fn target_merge_with_generated_resolution_keeps_receipt_cas_2bdf() {
     git(&repo, &["remote", "add", "origin", origin.to_str().unwrap()]).unwrap();
     git(&repo, &["push", "-q", "origin", "lane"]).unwrap();
     git(&repo, &["checkout", "-qb", "delivery"]).unwrap();
-    std::fs::write(repo.join("src/lib.rs"), "pub fn a() { let _ = 1; }\n").unwrap();
+    std::fs::write(repo.join("src/lib.rs"), "pub fn a() { let _ = 1; }\n#[test] fn cached() { a(); }\n").unwrap();
     std::fs::write(repo.join("hub-web/dist/app.js"), "mine\n").unwrap();
     fixture_commit_as(&repo, "delivery");
     let receipt_head = fixture_head(&repo);
-    record_passing_test_for_tests(&root, &repo, &receipt_head, "cas", "test(cached)");
     let identity = stability::Identity::exact("src/lib.rs", "cached");
-    let selection = TargetedTest { package: "cas".into(), harness: None, filter: "test(cached)".into() };
-    let path = test_receipt_path(&root, &repo.canonicalize().unwrap(), &receipt_head, &selection);
-    let mut receipt: CheckReceipt = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    receipt.test.as_mut().unwrap().stability = Some(stability::Proof {
+    record_rust_pass_for_tests(&root, &repo, &receipt_head, "cas", "test(cached)", Some(stability::Proof {
         runner: "nextest".into(), tests: vec![identity.clone()], consecutive_passes: 5, elapsed_ms: 0,
         inactive: Vec::new(),
-    });
-    std::fs::write(path, serde_json::to_vec(&receipt).unwrap()).unwrap();
+    }));
 
     git(&repo, &["checkout", "-q", "lane"]).unwrap();
     std::fs::write(repo.join("src/other.rs"), "pub fn b() {}\n").unwrap();
@@ -61,7 +56,7 @@ fn target_merge_with_generated_resolution_keeps_receipt_cas_2bdf() {
     // A Rust conflict resolved by taking one side whole leaves no
     // resolution diff, but it is still untested code.
     git(&repo, &["checkout", "-q", "lane"]).unwrap();
-    std::fs::write(repo.join("src/lib.rs"), "pub fn a() { let _ = 2; }\n").unwrap();
+    std::fs::write(repo.join("src/lib.rs"), "pub fn a() { let _ = 2; }\n#[test] fn cached() { a(); }\n").unwrap();
     fixture_commit_as(&repo, "target rewrites the delivered function");
     git(&repo, &["push", "-q", "origin", "lane"]).unwrap();
     git(&repo, &["checkout", "-q", "delivery"]).unwrap();
@@ -181,10 +176,12 @@ fn ancestor_test_receipt_ignores_same_basename_outside_delivered_include_path() 
     git(&repo, &["checkout", "--detach", &later_head]).unwrap();
     assert_ne!(fixture_head(&repo), delivered_head, "the worktree must be on a later HEAD");
 
+    let selection = TargetedTest { package: "cas".into(), harness: None, filter: "test(cached)".into() };
+    let log = test_receipt_path(&root, &repo.canonicalize().unwrap(), &receipt_head, &selection).with_extension("log");
     assert_eq!(
         passing_test_receipts(&root, &repo, &delivered_head),
         [format!(
-            "test: PASS {receipt_head} cas --lib test(cached) 1 rebound from {receipt_head} to {delivered_head}"
+            "test: PASS {receipt_head} cas --lib test(cached) 1 [selected log: {}] rebound from {receipt_head} to {delivered_head}", log.display()
         )],
         "the delivered source refers to a different repo-relative path with the same basename"
     );

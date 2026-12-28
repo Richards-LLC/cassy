@@ -458,10 +458,13 @@ fn receipt_is_bound_to_worktree_and_exact_commit() {
         "a passing dependency version cannot cover the workspace crate");
     record_passing_test_for_tests(root.path(), &repo, &head, "cas@0.25.0", "test(worker)");
     assert_eq!(passing_test_packages(root.path(), &repo, &head), ["cas"]);
-    assert_eq!(passing_test_receipts(root.path(), &repo, &head), [
-        format!("test: PASS {head} cas@0.25.0 --lib test(worker) 1"),
-        format!("test: PASS {head} cas@0.29.0 --lib test(worker) 1"),
-    ], "receipt identities and audit lines must retain each exact version");
+    let expected = ["cas@0.25.0", "cas@0.29.0"].map(|package| {
+        let selection = TargetedTest { package: package.into(), harness: None, filter: "test(worker)".into() };
+        let log = test_receipt_path(root.path(), &repo, &head, &selection).with_extension("log");
+        format!("test: PASS {head} {package} --lib test(worker) 1 [selected log: {}]", log.display())
+    });
+    assert_eq!(passing_test_receipts(root.path(), &repo, &head), expected,
+        "receipt identities and audit lines must retain each exact version");
 }
 
 /// cas-23114: the queued form of a refused run keeps its isolated test

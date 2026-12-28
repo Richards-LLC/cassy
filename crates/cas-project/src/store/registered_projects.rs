@@ -9,10 +9,7 @@ use cas_store::{KnownRepo, KnownRepoStore};
 use rayon::prelude::*;
 
 use crate::bounded_process::{Command, Deadline, run_command};
-use crate::cloud::{
-    CanonicalIdSource, LocalRootIdentity, detect_canonical_id_collisions,
-    normalized_git_remote_for_push, resolve_canonical_id_with_source,
-};
+use crate::cloud::{LocalRootIdentity, detect_canonical_id_collisions};
 use crate::store::known_repos::{
     RegistrySkip, bounded_registry_read, host_cas_dir, open_host_known_repo_store,
     privacy_protected, registry_skip,
@@ -85,13 +82,8 @@ pub fn resolve_project<'a>(projects: &'a [KeyedProject], id: &str) -> Result<&'a
 
 fn identity(path: &Path) -> Option<LocalRootIdentity> {
     let project_root = canonical_main_repo(path).filter(|main| !is_disposable(main))?;
-    let cas_root = project_root.join(".cas");
-    let (canonical_id, source) = resolve_canonical_id_with_source(&cas_root)?;
-    (source != CanonicalIdSource::PathHash).then(|| LocalRootIdentity {
-        git_remote: normalized_git_remote_for_push(&cas_root),
-        canonical_id,
-        project_root,
-    })
+    let (canonical_id, git_remote) = crate::guide::checkout_identity(&project_root.join(".cas"))?;
+    Some(LocalRootIdentity { git_remote, canonical_id, project_root })
 }
 
 fn git_output(path: &Path, args: &[&str]) -> Option<PathBuf> {

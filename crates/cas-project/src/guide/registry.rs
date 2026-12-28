@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use cas_runtime::fs_stamp::{atomic_write, atomic_write_if_unchanged};
-use cas_runtime::git_evidence::{git_origin_url, parse_origin_url};
+use cas_runtime::git_evidence::git_origin_url;
 use serde::Deserialize;
 use serde_json::Value as Json;
 use serde_yaml::{Mapping, Value as Yaml};
@@ -15,7 +15,8 @@ use sha2::{Digest, Sha256};
 use super::model::*;
 use super::scan::{self, Files, Link, Scan, ScanError, TargetKind, TargetStatus};
 use crate::cloud::config::{
-    CanonicalIdSource, canonical_project_id, normalized_git_remote_for_push, resolve_canonical_id_with_source,
+    CanonicalIdSource, canonical_project_id, normalize_git_remote_url, normalized_git_remote_for_push,
+    resolve_canonical_id_with_source,
 };
 use crate::store::known_repos::host_cas_dir;
 
@@ -23,30 +24,13 @@ const FILE: &str = "projects.yaml";
 const SETTING: &str = "guide-dir";
 /// Entry key holding the scanned file hashes that drift is measured against.
 const BASELINE: &str = "detected";
-const FIELDS: [&str; 18] = [
-    "slug",
-    "name",
-    "repo",
-    "classification",
-    "classification_reason",
-    "scope",
-    "cassy_project_id",
-    "primary_owner",
-    "backup_owner",
-    "slack_channel",
-    "vaults",
-    "service_account",
-    "env_files",
-    "docs",
-    "rehearsal_status",
-    "strings",
-    "ci_deploy",
-    "procedures",
-];
 const NO_REGISTRY: GuideError = GuideError::Unsafe { reason: "it has no regular projects.yaml" };
 const LAYOUT: GuideError = GuideError::Unsafe { reason: "projects.yaml is not a block list that can be edited in place" };
 const UNREADABLE: GuideError = GuideError::Io { reason: "could not be read" };
 const UNWRITABLE: GuideError = GuideError::Io { reason: "could not be written" };
+const UNKNOWN_DATA: GuideError =
+    GuideError::Conflict { reason: "the edit would remove or cannot place data Cassy does not know; change that part in projects.yaml" };
+const ITEM_KEYS: [&[&str]; 4] = [&["key"], &["platform", "environment"], &["url"], &["title"]];
 
 /// A Guide checkout the operator configured. Never built from a client-supplied path.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -167,28 +151,37 @@ impl Guide {
     /// Adds or replaces the entry of `project_root`. `base_revision` is the revision the edit was read at.
     pub fn save(&self, project_root: &Path, base_revision: Option<&str>, project: &Project) -> Result<Entry, GuideError> {
         let id = identity(project_root)?;
-        if let Some(field) = secret_field(project, |text| looks_like_secret(text) || cas_core::secrets::first_secret(text).is_some()) {
-            return Err(GuideError::Secret { field });
-        }
         let loaded = self.load()?;
         let index = target(&loaded.projects, &id)?;
+        let current = index.map(|i| &loaded.projects[i]);
+        let mut project = project.clone();
+        project.cassy_project_id = current.and_then(|current| current.cassy_project_id.clone()).or(Some(id.key));
+        if let Some(field) = secret_field(&project, is_credential) {
+            return Err(GuideError::Secret { field });
+        }
         if index.map(|i| revision(loaded.raw(i))).as_deref() != base_revision {
             return Err(GuideError::Stale);
         }
-        let current = index.map(|i| &loaded.projects[i]);
         if current.is_some_and(|current| current.slug != project.slug) {
             return Err(GuideError::Conflict { reason: "the slug of an existing entry cannot change" });
         }
-        let mut project = project.clone();
-        project.cassy_project_id = current.and_then(|current| current.cassy_project_id.clone()).or(Some(id.key));
 
+        let yaml = |project: &Project| serde_yaml::to_value(project).map_err(|_| UNWRITABLE);
+        let before = current.map(yaml).transpose()?;
+        let mut raw = graft(index.map(|i| loaded.raw(i)), before.as_ref(), &yaml(&project)?)?;
         let scanned = scan::scan(project_root);
-        let mut raw = merged(index.map(|i| loaded.raw(i)), current, &project)?;
-        if let Ok(scan) = &scanned {
-            let files = serde_yaml::to_value(&scan.files).map_err(|_| UNWRITABLE)?;
-            raw.insert(BASELINE.into(), Yaml::Mapping(Mapping::from_iter([("files".into(), files)])));
+        if let (Ok(scan), Some(entry)) = (&scanned, raw.as_mapping_mut()) {
+            let files: Files = scan.files.iter().filter(|(path, _)| !is_credential(path)).map(|(path, hash)| (path.clone(), hash.clone())).collect();
+            let files = serde_yaml::to_value(files).map_err(|_| UNWRITABLE)?;
+            match entry.get_mut(BASELINE).and_then(Yaml::as_mapping_mut) {
+                Some(detected) => {
+                    detected.insert("files".into(), files);
+                }
+                None => {
+                    entry.insert(BASELINE.into(), Yaml::Mapping(Mapping::from_iter([("files".into(), files)])));
+                }
+            }
         }
-        let raw = Yaml::Mapping(raw);
         let text = splice(&loaded.text, &loaded.doc, index, &raw)?;
         if let Err(issues) = parse(&text) {
             let own = format!("projects[{}].", index.unwrap_or(loaded.projects.len()));
@@ -267,13 +260,30 @@ fn identity(root: &Path) -> Result<Identity, GuideError> {
     if !root.is_absolute() || !cas_root.is_dir() {
         return Err(GuideError::UntrustedRoot { reason: "it is not a Cassy project root" });
     }
-    match resolve_canonical_id_with_source(&cas_root) {
-        Some((key, source)) if source != CanonicalIdSource::PathHash => Ok(Identity {
-            key,
-            origin: normalized_git_remote_for_push(&cas_root),
-            repo: git_origin_url(&cas_root).and_then(|url| parse_origin_url(&url)).map(|repo| repo.full_name()),
-        }),
-        _ => Err(GuideError::UntrustedRoot { reason: "it has no registered project key" }),
+    let (key, origin) = checkout_identity(&cas_root)
+        .ok_or(GuideError::UntrustedRoot { reason: "it has no registered project key that is safe to store" })?;
+    let repo = git_origin_url(&cas_root).and_then(|url| normalize_git_remote_url(&url)).and_then(|origin| {
+        let origin = bare(&origin);
+        let (host, repo) = origin.trim_end_matches('/').trim_end_matches(".git").split_once('/')?;
+        (host.eq_ignore_ascii_case("github.com") && repo.matches('/').count() == 1 && !is_credential(repo)).then(|| repo.to_owned())
+    });
+    Ok(Identity { key, origin, repo })
+}
+
+/// A checkout's registered key and normalized origin, for every Guide surface. URL user info, queries and
+/// fragments are dropped; a path hash or a key that still looks like a credential is no identity.
+pub(crate) fn checkout_identity(cas_root: &Path) -> Option<(String, Option<String>)> {
+    let safe = |id: String| canonical_project_id(&bare(&id)).filter(|id| !id.contains('@') && !is_credential(id));
+    let (key, source) = resolve_canonical_id_with_source(cas_root)?;
+    let key = (source != CanonicalIdSource::PathHash).then_some(key).and_then(safe)?;
+    Some((key, normalized_git_remote_for_push(cas_root).and_then(safe)))
+}
+
+fn bare(id: &str) -> String {
+    let id = id.split(['?', '#']).next().unwrap_or_default();
+    match id.split_once('/') {
+        Some((authority, path)) => format!("{}/{path}", authority.rsplit_once('@').map_or(authority, |(_, host)| host)),
+        None => id.to_owned(),
     }
 }
 
@@ -329,18 +339,19 @@ fn draft(id: &Identity, scan: Option<&Scan>) -> Project {
         project.strings.push(ProjectString { key: "repo_url".into(), label: "Repository".into(), value, kind: StringKind::Repo });
     }
     let Some(scan) = scan else { return project };
+    let safe = |paths: &[String]| -> Vec<String> { paths.iter().filter(|path| !is_credential(path)).cloned().collect() };
     if !scan.env.files.is_empty() {
-        project.env_files = scan.env.files.clone();
+        project.env_files = safe(&scan.env.files);
     }
     if let Some(repo) = &id.repo {
-        project.docs = scan.docs.iter().map(|path| DocLink {
+        project.docs = safe(&scan.docs).iter().map(|path| DocLink {
             title: path.clone(),
             url: format!("https://github.com/{repo}/blob/HEAD/{path}"),
             link_status: LinkStatus::Unverified,
         }).collect();
     }
     let mut keys: HashSet<String> = project.strings.iter().map(|string| string.key.clone()).collect();
-    for found in scan.identifiers.iter().filter(|found| !looks_like_secret(&found.value)) {
+    for found in scan.identifiers.iter().filter(|found| !is_credential(&found.value) && !is_credential(&found.label)) {
         let base = words(&found.label, "_");
         let key = (1..).map(|n| if n == 1 { base.clone() } else { format!("{base}_{n}") }).find(|key| keys.insert(key.clone()));
         project.strings.push(ProjectString {
@@ -350,6 +361,7 @@ fn draft(id: &Identity, scan: Option<&Scan>) -> Project {
             kind: StringKind::Identifier,
         });
     }
+    let workflows: Vec<String> = scan.workflows.iter().map(|workflow| workflow.path.clone()).collect();
     let targets: Vec<DeployTarget> = scan.targets.iter().map(|target| DeployTarget {
         platform: match target.kind {
             TargetKind::Web => DeployPlatform::Web,
@@ -364,14 +376,14 @@ fn draft(id: &Identity, scan: Option<&Scan>) -> Project {
         notes: Some(format!(
             "{} from {}",
             if target.status == TargetStatus::Detected { "Detected" } else { "Uncertain; inferred" },
-            target.evidence.join(", ")
+            safe(&target.evidence).join(", ")
         )),
         verified: false,
-    }).collect();
-    if !scan.workflows.is_empty() || !targets.is_empty() {
+    }).filter(|target| !is_credential(&target.method)).collect();
+    if !workflows.is_empty() || !targets.is_empty() {
         project.ci_deploy = Some(CiDeploy {
-            ci_provider: (!scan.workflows.is_empty()).then(|| "GitHub Actions".into()),
-            workflows: scan.workflows.iter().map(|workflow| workflow.path.clone()).collect(),
+            ci_provider: (!workflows.is_empty()).then(|| "GitHub Actions".into()),
+            workflows: safe(&workflows),
             targets,
             rollback: None,
             last_audited: None,
@@ -385,61 +397,92 @@ fn words(text: &str, separator: &str) -> String {
     lower.split(|c: char| !c.is_ascii_alphanumeric()).filter(|word| !word.is_empty()).collect::<Vec<_>>().join(separator)
 }
 
-/// The entry as YAML: fields the edit left alone keep their text on disk, and so does every key the model does not know.
-fn merged(raw: Option<&Yaml>, current: Option<&Project>, project: &Project) -> Result<Mapping, GuideError> {
-    let fields = |project: &Project| match serde_yaml::to_value(project) {
-        Ok(Yaml::Mapping(fields)) => Ok(fields),
-        _ => Err(UNWRITABLE),
-    };
-    let now = fields(project)?;
-    let before = current.map(fields).transpose()?.unwrap_or_default();
-    let mut entry = raw.and_then(Yaml::as_mapping).cloned().unwrap_or_default();
-    for field in FIELDS {
-        match now.get(field) {
-            value if value == before.get(field) => {}
-            Some(value) => {
-                entry.insert(field.into(), value.clone());
+/// `now` laid over what is on disk. `before` is the model's view of `raw`, so whatever `raw` holds beyond it is
+/// data Cassy does not know: it is carried over, and an edit that would drop or misplace it is refused.
+fn graft(raw: Option<&Yaml>, before: Option<&Yaml>, now: &Yaml) -> Result<Yaml, GuideError> {
+    match (raw, before, now) {
+        (Some(raw), Some(before), now) if before == now => Ok(raw.clone()),
+        (Some(Yaml::Mapping(raw)), Some(Yaml::Mapping(before)), Yaml::Mapping(now)) => {
+            let mut out = Mapping::new();
+            for (key, old) in raw {
+                match (now.get(key), before.get(key)) {
+                    (Some(value), known) => {
+                        out.insert(key.clone(), graft(Some(old), known, value)?);
+                    }
+                    (None, None) => {
+                        out.insert(key.clone(), old.clone());
+                    }
+                    (None, Some(known)) if holds_unknown(old, known) => return Err(UNKNOWN_DATA),
+                    (None, Some(_)) => {}
+                }
             }
-            None => {
-                entry.remove(field);
-            }
+            out.extend(now.iter().filter(|(key, _)| !raw.contains_key(key)).map(|(key, value)| (key.clone(), value.clone())));
+            Ok(Yaml::Mapping(out))
         }
+        (Some(Yaml::Sequence(raw)), Some(Yaml::Sequence(before)), Yaml::Sequence(now)) if raw.len() == before.len() => {
+            let mut from: Vec<Option<usize>> = vec![None; now.len()];
+            let mut taken = vec![false; raw.len()];
+            let mut pair = |unique: bool, same: &dyn Fn(&Yaml, &Yaml) -> bool| {
+                for n in (0..now.len()).filter(|&n| from[n].is_none()).collect::<Vec<_>>() {
+                    let mut found = (0..before.len()).filter(|&old| !taken[old] && same(&before[old], &now[n]));
+                    if let (Some(old), more) = (found.next(), found.next()) && !(unique && more.is_some()) {
+                        from[n] = Some(old);
+                        taken[old] = true;
+                    }
+                }
+            };
+            pair(false, &|old, new| old == new);
+            for keys in ITEM_KEYS {
+                pair(true, &|old, new| keys.iter().all(|key| old.get(key).is_some() && old.get(key) == new.get(key)));
+            }
+            if (0..raw.len()).any(|old| !taken[old] && holds_unknown(&raw[old], &before[old])) {
+                return Err(UNKNOWN_DATA);
+            }
+            let items = now.iter().zip(from).map(|(item, old)| match old {
+                Some(old) => graft(Some(&raw[old]), Some(&before[old]), item),
+                None => Ok(item.clone()),
+            });
+            Ok(Yaml::Sequence(items.collect::<Result<_, _>>()?))
+        }
+        _ => Ok(now.clone()),
     }
-    Ok(entry)
+}
+
+/// Whether `raw` holds a key with content that the model's view of it lacks. An empty or null key may simply be
+/// an optional field the Guide left blank.
+fn holds_unknown(raw: &Yaml, before: &Yaml) -> bool {
+    match (raw, before) {
+        (Yaml::Mapping(raw), Yaml::Mapping(before)) => raw.iter().any(|(key, value)| match before.get(key) {
+            Some(known) => holds_unknown(value, known),
+            None => match value {
+                Yaml::Null => false,
+                Yaml::String(text) => !text.is_empty(),
+                Yaml::Sequence(items) => !items.is_empty(),
+                Yaml::Mapping(fields) => !fields.is_empty(),
+                _ => true,
+            },
+        }),
+        (Yaml::Sequence(raw), Yaml::Sequence(before)) => raw.iter().zip(before).any(|(raw, before)| holds_unknown(raw, before)),
+        _ => false,
+    }
 }
 
 /// Replaces the lines of one list item, or appends one, and proves the result parses to exactly the intended document.
 fn splice(text: &str, doc: &Yaml, index: Option<usize>, entry: &Yaml) -> Result<String, GuideError> {
     let lines: Vec<&str> = text.split_inclusive('\n').collect();
-    let first = lines.iter().position(|line| line.trim_end() == "projects:").ok_or(LAYOUT)? + 1;
-    let after = lines[first..].iter().position(|line| !line.starts_with([' ', '-', '#', '\r', '\n']));
-    let after = after.map_or(lines.len(), |offset| first + offset);
-    let indent = |line: &str| line.len() - line.trim_start_matches(' ').len();
-    let pad = lines[first..after].iter().find(|line| line.trim_start_matches(' ').starts_with("- ")).map(|line| indent(line));
-    let pad = pad.ok_or(LAYOUT)?;
-    let starts: Vec<usize> =
-        (first..after).filter(|&n| indent(lines[n]) == pad && lines[n][pad..].starts_with("- ")).collect();
-    let between = |line: &str| line.trim().is_empty() || line.trim_start().starts_with('#') && indent(line) <= pad;
-    let end_of = |item: usize| {
-        let mut end = starts.get(item + 1).copied().unwrap_or(after);
-        while end > starts[item] + 1 && between(lines[end - 1]) {
-            end -= 1;
-        }
-        end
-    };
-    let (from, to) = match index {
-        Some(item) if item < starts.len() => (starts[item], end_of(item)),
-        Some(_) => return Err(LAYOUT),
-        None => {
-            let end = end_of(starts.len() - 1);
-            (end, end)
-        }
+    let empty = lines.iter().position(|line| line.trim_end() == "projects: []").filter(|_| index.is_none());
+    let (from, to, pad) = match empty {
+        Some(line) => (line, line + 1, 2),
+        None => item_lines(&lines, index)?,
     };
 
     let item = serde_yaml::to_string(&Yaml::Sequence(vec![entry.clone()])).map_err(|_| UNWRITABLE)?;
     let mut edited = lines[..from].concat();
     if !edited.is_empty() && !edited.ends_with('\n') {
         edited.push('\n');
+    }
+    if empty.is_some() {
+        edited.push_str("projects:\n");
     }
     for line in item.lines() {
         if !line.is_empty() {
@@ -460,6 +503,34 @@ fn splice(text: &str, doc: &Yaml, index: Option<usize>, entry: &Yaml) -> Result<
         return Err(LAYOUT);
     }
     Ok(edited)
+}
+
+/// Where item `index` of the `projects:` block list sits, or where the next item goes, and the list's indent.
+fn item_lines(lines: &[&str], index: Option<usize>) -> Result<(usize, usize, usize), GuideError> {
+    let first = lines.iter().position(|line| line.trim_end() == "projects:").ok_or(LAYOUT)? + 1;
+    let after = lines[first..].iter().position(|line| !line.starts_with([' ', '-', '#', '\r', '\n']));
+    let after = after.map_or(lines.len(), |offset| first + offset);
+    let indent = |line: &str| line.len() - line.trim_start_matches(' ').len();
+    let pad = lines[first..after].iter().find(|line| line.trim_start_matches(' ').starts_with("- ")).map(|line| indent(line));
+    let pad = pad.ok_or(LAYOUT)?;
+    let starts: Vec<usize> =
+        (first..after).filter(|&n| indent(lines[n]) == pad && lines[n][pad..].starts_with("- ")).collect();
+    let between = |line: &str| line.trim().is_empty() || line.trim_start().starts_with('#') && indent(line) <= pad;
+    let end_of = |item: usize| {
+        let mut end = starts.get(item + 1).copied().unwrap_or(after);
+        while end > starts[item] + 1 && between(lines[end - 1]) {
+            end -= 1;
+        }
+        end
+    };
+    match index {
+        Some(item) if item < starts.len() => Ok((starts[item], end_of(item), pad)),
+        Some(_) => Err(LAYOUT),
+        None => {
+            let end = end_of(starts.len() - 1);
+            Ok((end, end, pad))
+        }
+    }
 }
 
 fn parse(text: &str) -> Result<(Yaml, Vec<Project>), Vec<Issue>> {
@@ -563,6 +634,10 @@ fn secret_field(project: &Project, is_secret: impl Fn(&str) -> bool) -> Option<S
         }
     }
     find(&serde_json::json!(project), String::new(), &is_secret)
+}
+
+fn is_credential(text: &str) -> bool {
+    looks_like_secret(text) || cas_core::secrets::first_secret(text).is_some()
 }
 
 /// The Guide's credential test: a known token format, a private key, a secret query parameter or a URL with a password.

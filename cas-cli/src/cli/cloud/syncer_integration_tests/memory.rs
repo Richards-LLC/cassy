@@ -37,12 +37,12 @@ impl ReplicaCli for Replica {
         use crate::cli::cloud::{CloudSyncArgs, execute_sync_with_output};
         use clap::Parser;
 
-        let cli = Cli::parse_from(
-            ["cas", "cloud", "sync"].into_iter().chain(json.then_some("--json")),
-        );
         let args = CloudSyncArgs::parse_from(std::iter::once("sync").chain(flags.iter().copied()));
         let root = self.root.clone();
         tokio::task::spawn_blocking(move || {
+            let cli = Cli::parse_from(
+                ["cas", "cloud", "sync"].into_iter().chain(json.then_some("--json")),
+            );
             let mut output = Vec::new();
             let summaries = execute_sync_with_output(&args, &cli, &root, Some(&mut output))?;
             Ok((summaries, String::from_utf8(output)?))

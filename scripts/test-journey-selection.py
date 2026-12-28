@@ -323,63 +323,43 @@ class SelectionTests(unittest.TestCase):
                 self.write(path, contents)
                 self.assertEqual(self.ids(path, base=self.base), expected)
 
-    def test_lazy_panel_addition_retains_owners_and_release_readers(self):
-        path = 'docs/qa/journeys.md'
-        catalog = (self.root / path).read_text()
-        self.write(path, catalog.replace('`hub-web/src/reply.ts`', '`hub-web/src/reply.ts`, `hub-web/src/connection.ts`, `hub-web/src/conversation-shell.ts`'))
-        self.write('docs/qa/journeys.yaml', 'main_journeys: [HUB-J3, FACTORY-RELEASE]\n')
-        self.write('hub-web/src/pair.ts', 'import "./connection"; import "./conversation-shell"; import "./usage";\n'
-                   'export const existing = `<button id="new-session-toggle" data-palette-action="start">Start</button>`;')
-        connection = 'class Connection {\n  ping() { return this.request("GET", "/ping"); }\n}\n'
-        self.write('hub-web/src/connection.ts', connection)
-        shell = 'export function render(model: Model) {\n  return `<header></header>`;\n}\n'
-        self.write('hub-web/src/conversation-shell.ts', shell)
-        usage = 'export const USAGE_ACTIONS = {\n  "pair.open": "HUB-J2",\n} as const;\n'
-        self.write('hub-web/src/usage.ts', usage)
-        main = (self.root / 'hub-web/src/main.ts').read_text() + 'function bindEvents() {\n  bindPair();\n}\n'
-        self.write('hub-web/src/main.ts', main)
-        base = self.commit()
-        self.write(path, (self.root / path).read_text() + '\n' + self.entry(4, 'guide-panel'))
-        self.write('hub-web/e2e/guide-panel.journey.ts', 'test("HUB-J4 open Guide", () => {});')
-        self.write('hub-web/src/guide-panel.ts', 'import "./guide-panel.css";\nimport { guide } from "./guide-model";\nexport const markup = `<div class="guide-sheet">${guide}</div>`;')
-        self.write('hub-web/src/guide-model.ts', 'export const guide = "Guide";\nexport type Guide = object;')
-        self.write('hub-web/src/guide-panel.css', '.guide-sheet > li + li { color: green; }')
-        self.write('hub-web/src/connection.ts', 'import type { Guide } from "./guide-model";\n' + connection[:-2] +
-                   '\n  async guide(): Promise<Guide> {\n    return this.request("GET", "/guide");\n  }\n}\n')
-        self.write('hub-web/src/conversation-shell.ts', 'const GUIDE_BUTTON = \'<button id="guide-toggle">Guide</button>\';\n' +
-                   shell.replace('</header>', '${model.paired ? GUIDE_BUTTON : ""}</header>'))
-        self.write('hub-web/src/usage.ts', usage.replace('} as const;', '  "guide.open": "HUB-J4",\n} as const;'))
-        self.write('hub-web/src/main.ts', main.replace('function bindEvents()', '''let guideSheet: Promise<import("./guide-panel").GuideSheet> | undefined;
-function openGuide(): void {
-  guideSheet ??= import("./guide-panel").then(({ GuideSheet }) => new GuideSheet(() => connection.guide()));
-}
-function bindEvents()''').replace('  bindPair();', '''  bindPair();
-  const button = document.querySelector<HTMLButtonElement>("#guide-toggle");
-  if (button) button.onclick = openGuide;'''))
-        head = self.commit()
-        result = self.run_selector(base, head)
-        self.assertEqual({j['id'] for j in json.loads(result.stdout)['journeys']}, {'HUB-J1', 'HUB-J3', 'HUB-J4'}, result.stdout)
-        self.assertEqual(self.ids('hub-web/src/guide-model.ts', base=base, head=head), {'HUB-J4'})
-        self.assertEqual(self.ids('hub-web/src/connection.ts', base=base, head=head), {'HUB-J4'})
-        all_ids = {'HUB-J1', 'HUB-J2', 'HUB-J3', 'HUB-J4'}
+    def test_shared_additions_keep_existing_readers(self):
+        shell = 'hub-web/src/conversation-shell.ts'
+        shell_source = 'export function render(model: Model) {\n  return `<button id="voice">Voice</button>`;\n}\n'
+        self.write(shell, shell_source)
+        self.write('hub-web/src/reply.ts', 'import "./conversation-shell";\n')
+        self.write('hub-web/src/pair.ts', 'import "./conversation-shell";\n')
+        css = 'hub-web/src/terminal-actions.css'
+        catalog = 'docs/qa/journeys.md'
+        self.write(catalog, (self.root / catalog).read_text().replace(
+            '`hub-web/src/styles.css`', '`hub-web/src/styles.css`, `hub-web/src/terminal*`',
+        ).replace('`hub-web/src/reply.ts`', '`hub-web/src/reply.ts`, `hub-web/src/conversation-shell.ts`'))
+        self.write('docs/qa/journeys.yaml', 'main_journeys: [HUB-J3]\n')
         main_path = 'hub-web/src/main.ts'
-        guide_main = (self.root / main_path).read_text()
-        for selector in ('#app #new-session-toggle', '#new-session-toggle', "[data-palette-action='start']", '[data-projects', '#missing'):
+        main = (self.root / main_path).read_text() + 'function bindEvents() {\n  renderReply();\n}\n'
+        self.write(main_path, main)
+        base = self.commit()
+
+        self.write(shell, 'const EXTRA = \'<button id="voice">Extra</button>\';\n\n'
+                   + shell_source.replace('`<button', '`${model.paired ? EXTRA : ""}<button'))
+        self.assertEqual(self.ids(shell, base=base), {'HUB-J1', 'HUB-J2'})
+
+        all_ids = {'HUB-J1', 'HUB-J2', 'HUB-J3'}
+        for selector in ('#2fa-toggle', '#-2fa-toggle', '[data-projects', '#voice', '#app #voice'):
             with self.subTest(selector=selector):
-                contents = guide_main.replace('#guide-toggle', selector)
-                if selector.startswith('[data-palette-action='):
-                    contents = contents.replace('document.querySelector', 'palette.querySelector')
-                self.write(main_path, contents)
+                bind = f'  document.querySelector("{selector}").onclick = renderFleet;\n'
+                self.write(main_path, main.replace('  renderReply();\n', bind + '  renderReply();\n'))
                 self.assertEqual(self.ids(main_path, base=base), all_ids)
-        self.write(main_path, guide_main)
-        css = 'hub-web/src/guide-panel.css'
-        component = (self.root / css).read_text()
-        for selector in ('body', '#new-session-toggle', '.guide-sheet + #new-session-toggle', 'button:not(.guide-sheet)'):
-            with self.subTest(selector=selector):
-                self.write(css, component + f'\n{selector} {{ display: none; }}')
-                self.assertEqual(self.ids(css, base=base), all_ids)
-        self.write(css, component + '\n#new-session-toggle { display: none; }')
-        self.assertEqual(self.ids(css, base=head), all_ids)
+        for sheet in ('hub-web/src/palette-actions.css', css):
+            self.write(shell, f'import "./{Path(sheet).name}";\n' +
+                       shell_source.replace('id="voice"', 'id="voice" class="fresh-entry"'))
+            self.write(sheet, '.fresh-entry { display: none; }')
+            self.assertEqual(self.ids(sheet, base=base), all_ids)
+        rows = json.loads(self.run_selector('--paths', css, base=base).stdout)['journeys']
+        self.assertTrue(all(j['reason'] == f'surface-wide:{css}' for j in rows))
+        self.write('hub-web/src/terminal-actions.ts', 'export const terminalActions = true;\n')
+        self.write('hub-web/src/reply.ts', 'import "./terminal-actions";\n')
+        self.assertEqual(self.ids('hub-web/src/terminal-actions.ts', base=base), all_ids)
 
     def test_split_hub_handlers_retain_server_journeys(self):
         catalog = 'docs/qa/journeys.md'

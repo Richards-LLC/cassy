@@ -1,3 +1,3 @@
 ### Changed — Commander QA
 
-- **Scoped browser receipts** — Affected journey receipts select changed catalog entries and the readers of newly wired Commander panels. Global changes still select the full Commander surface.
+- **Scoped catalog updates** — Affected browser receipts select changed journey entries and retain surface-wide coverage for shared changes.

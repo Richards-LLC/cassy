@@ -600,6 +600,23 @@
         "worker-status": {}
       }
     },
+    "guide": {
+      "subcommands": {
+        "list": {},
+        "preview": {
+          "args": true
+        },
+        "save": {
+          "args": true
+        },
+        "setup": {
+          "args": true
+        },
+        "show": {
+          "args": true
+        }
+      }
+    },
     "history": {
       "subcommands": {
         "backfill": {},

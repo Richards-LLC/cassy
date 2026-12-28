@@ -93,6 +93,7 @@ mod status;
 pub(crate) mod statusline;
 pub mod store_choice;
 mod sync;
+mod guide_cmd;
 mod theme_cmd;
 mod timings_cmd;
 mod tools_cmd;
@@ -512,6 +513,10 @@ pub enum Commands {
     /// Commander's theme: read it, or revert an agent's change (agents: skill cas-commander-themes)
     #[command(subcommand)]
     Theme(theme_cmd::ThemeCommands),
+
+    /// The Hitchhiker's Guide project directory: set up, list, show, preview, save
+    #[command(subcommand)]
+    Guide(guide_cmd::GuideCommands),
 }
 
 #[derive(Subcommand)]
@@ -615,6 +620,7 @@ fn auth_requirement(command: &Option<Commands>) -> AuthRequirement {
         | Commands::RetrievalParity(_)
         | Commands::Tools(_)
         | Commands::Theme(_)
+        | Commands::Guide(_)
         | Commands::Wait(_)
         | Commands::Timings(_) => AuthRequirement::NotRequired,
 
@@ -976,6 +982,7 @@ fn get_command_name(cmd: &Option<Commands>) -> String {
         Commands::Timings(_) => "timings".to_string(),
         Commands::Tools(_) => "tools".to_string(),
         Commands::Theme(_) => "theme".to_string(),
+        Commands::Guide(_) => "guide".to_string(),
     }
 }
 
@@ -1173,6 +1180,7 @@ fn run_command(cli: &Cli, cas_root: Option<&Path>) -> anyhow::Result<()> {
         Commands::Timings(args) => timings_cmd::execute(args),
         Commands::Tools(cmd) => tools_cmd::execute(cmd, require_cas_root(cas_root)?),
         Commands::Theme(cmd) => theme_cmd::execute(cmd, cli.json),
+        Commands::Guide(cmd) => guide_cmd::execute(cmd, cli.json),
     }
 }
 

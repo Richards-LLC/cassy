@@ -13,6 +13,7 @@
 //! - cas_pattern: Personal patterns
 //! - cas_spec: Specifications
 //! - cas_artifact: Publish and inspect durable task artifacts
+//! - guide: List, show, preview and save Hitchhiker's Guide project entries
 //! - theme: Read, preview, set and revert Commander's theme
 //! - mcp_search: Search tools across connected upstream MCP servers
 //! - mcp_execute: Execute tool calls across connected upstream MCP servers
@@ -54,7 +55,7 @@ fn service_ui_host() -> &'static dyn ServiceUiHooks {
 }
 
 pub use cas_mcp::{
-    AgentRequest, ArtifactRequest, CoordinationRequest, ExecuteRequest, FactoryRequest,
+    AgentRequest, ArtifactRequest, CoordinationRequest, ExecuteRequest, FactoryRequest, GuideRequest,
     KnowledgeRequest, MemoryRequest, PatternRequest, RuleRequest, SearchContextRequest,
     SkillRequest, SpecRequest, SystemRequest, TaskRequest, TeamRequest, ThemeRequest,
     VerificationRequest,
@@ -1018,6 +1019,32 @@ impl CasService {
 
 
     #[tool(
+        description = "Hitchhiker's Guide project directory. Add a project: preview, then save. Edit: show, change `project`, then save."
+    )]
+    pub async fn guide(
+        &self,
+        Parameters(req): Parameters<GuideRequest>,
+    ) -> Result<CallToolResult, McpError> {
+        let this = self.clone();
+        panic_catch::dispatch_with_catch("guide", async move {
+            let action = req.action.clone();
+            let result = match action.as_str() {
+                "list" => this.guide_list(req).await,
+                "show" => this.guide_show(req).await,
+                "preview" => this.guide_preview(req).await,
+                "save" => this.guide_save(req).await,
+                _ => Err(Self::error(
+                    ErrorCode::INVALID_PARAMS,
+                    format!("Unknown guide action. Valid: {}", cas_mcp::actions::GUIDE_ACTIONS.join(", ")),
+                )),
+            };
+            crate::telemetry::track_mcp_tool("guide", &action, result.is_ok());
+            result
+        })
+        .await
+    }
+
+    #[tool(
         description = "Team membership and sync: teams you belong to, team details, members and roles."
     )]
     pub async fn team(
@@ -1751,6 +1778,7 @@ pub use server_handler::potentially_mutating_call;
 /// cas-7c93 (GH #87): server_start / server_stop / server_list.
 pub mod server_ops;
 mod spec_ops;
+pub mod guide_ops;
 mod theme_ops;
 mod tool_schema;
 pub mod worker_liveness;
@@ -1915,6 +1943,7 @@ mod tests {
             "spec",
             "artifact",
             "theme",
+            "guide",
         ] {
             assert!(
                 names.iter().any(|n| n == required),
@@ -1966,6 +1995,7 @@ mod tests {
             measure!(pattern, {"action": "list"}),
             measure!(spec, {"action": "list"}),
             measure!(theme, {"action": "read"}),
+            measure!(guide, {"action": "list"}),
             measure!(mcp_search, {"code": ""}),
             measure!(mcp_execute, {"code": ""}),
         ];

@@ -395,6 +395,7 @@ fn call_shape_action_lists() -> Vec<(&'static str, Vec<&'static str>)> {
         ("knowledge", accepted::KNOWLEDGE_ACTIONS.to_vec()),
         ("team", accepted::TEAM_ACTIONS.to_vec()),
         ("theme", accepted::THEME_ACTIONS.to_vec()),
+        ("guide", accepted::GUIDE_ACTIONS.to_vec()),
         ("pattern", accepted::PATTERN_ACTIONS.to_vec()),
         ("spec", accepted::SPEC_ACTIONS.to_vec()),
     ]

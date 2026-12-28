@@ -267,6 +267,8 @@ pub const THEME_ACTIONS: &[&str] = &[
     "save_show", "list_shows", "rename_show", "delete_show", "play_show",
 ];
 
+pub const GUIDE_ACTIONS: &[&str] = &["list", "show", "preview", "save"];
+
 pub const TEAM_ACTIONS: &[&str] = &["list", "show", "members", "sync"];
 
 pub const PATTERN_ACTIONS: &[&str] = &[
@@ -375,6 +377,10 @@ pub fn knowledge_action_schema(_: &mut SchemaGenerator) -> Schema {
 
 pub fn theme_action_schema(_: &mut SchemaGenerator) -> Schema {
     string_enum(THEME_ACTIONS)
+}
+
+pub fn guide_action_schema(_: &mut SchemaGenerator) -> Schema {
+    string_enum(GUIDE_ACTIONS)
 }
 
 pub fn team_action_schema(_: &mut SchemaGenerator) -> Schema {

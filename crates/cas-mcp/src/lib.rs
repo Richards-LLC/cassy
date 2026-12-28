@@ -23,7 +23,7 @@ pub mod types;
 pub use daemon::{ActivityTracker, EmbeddedDaemonConfig, EmbeddedDaemonStatus, MaintenanceResult};
 pub use types::{
     AgentRequest, ArtifactRequest, CoordinationRequest, ExecuteRequest, FactoryRequest,
-    KnowledgeRequest, MemoryRequest, PatternRequest, RuleRequest, SearchContextRequest,
+    GuideRequest, KnowledgeRequest, MemoryRequest, PatternRequest, RuleRequest, SearchContextRequest,
     SkillRequest, SpecRequest, SystemRequest, TaskRequest, TeamRequest, ThemeRequest,
     VerificationRequest,
 };

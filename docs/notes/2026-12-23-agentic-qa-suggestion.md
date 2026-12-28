@@ -378,3 +378,4 @@ ASSEMBLY_PROOF: head=3a4f17b37e10a9b740028fc81ce7afe325c676da result=PASS comman
 
 ASSEMBLY_PROOF: head=19c06e957a1c894d146736bba7631e91da43467a result=PASS command=cargo check --workspace log=/home/pippenz/.gemini/antigravity-cli/brain/68bb2e87-0a89-424b-bb2e-3d9e7588665c/scratch/assembly.log
 ASSEMBLY_PROOF: head=4f4232f077b3e6e578b38fd4fe18a0af88b358b3 result=PASS command=cargo check --workspace log=/home/pippenz/.gemini/antigravity-cli/brain/68bb2e87-0a89-424b-bb2e-3d9e7588665c/scratch/assembly.log
+ASSEMBLY_PROOF: head=570a9393aa86a930136e690eda149cdc6ef1b051 result=PASS command=cargo check --workspace log=/home/pippenz/.gemini/antigravity-cli/brain/68bb2e87-0a89-424b-bb2e-3d9e7588665c/scratch/assembly.log

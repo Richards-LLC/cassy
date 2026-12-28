@@ -96,6 +96,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      pull-requests: read
     outputs:
       comparison-base: ${{ steps.classify-diff.outputs.comparison-base }}
       class: ${{ steps.classify-diff.outputs.class }}
@@ -115,7 +116,7 @@ jobs:
       validating-run-id: ${{ steps.tree-dedupe.outputs.validating-run-id }}
       prior-run-url: ${{ steps.tree-dedupe.outputs.prior-run-url }}
       reuse-source: ${{ steps.tree-dedupe.outputs.reuse-source }}
-      journeys-prior-url: ${{ steps.tree-dedupe.outputs.journeys-prior-url }}
+      journeys-prior-url: ${{ steps.journeys-dedupe.outputs.journeys-prior-url }}
       receipt-head: ${{ steps.tree-dedupe.outputs.receipt-head }}
     steps:
       - uses: actions/checkout@v5
@@ -205,6 +206,16 @@ jobs:
           QUEUE_BASE_SHA: ${{ github.event.merge_group.base_sha }}
           MAIN_BASELINE: ${{ steps.classify-diff.outputs.main-baseline }}
         run: scripts/check-ci-merge-queue-validation.sh
+
+      - id: journeys-dedupe
+        name: Check for successful Commander journeys on the merged pull request
+        if: >-
+          github.event_name == 'push' && github.ref == 'refs/heads/main'
+          && steps.tree-dedupe.outputs.run-fast-validation == 'true'
+          && steps.classify-diff.outputs.journeys-check-needed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/check-ci-pr-journeys.sh
 
   docs-lint:
     name: Docs Lint
@@ -931,6 +942,7 @@ jobs:
     if: >-
       needs.ci-diff.outputs.class != 'docs-only'
       && needs.ci-diff.outputs.journeys-check-needed == 'true'
+      && needs.ci-diff.outputs.journeys-prior-url == ''
       && ((github.event_name == 'pull_request'
       && github.event.pull_request.head.repo.full_name == github.repository
       && github.base_ref == github.event.repository.default_branch
@@ -1898,6 +1910,8 @@ jobs:
           SHARDS: ${{ needs.fast-validation-suite-shards.result }}
           LIGHT: ${{ needs.fast-validation-light.result }}
           JOURNEYS: ${{ needs.fast-validation-journeys.result }}
+          JOURNEYS_NEEDED: ${{ needs.ci-diff.outputs.journeys-check-needed }}
+          JOURNEYS_PRIOR_URL: ${{ needs.ci-diff.outputs.journeys-prior-url }}
           TEST_COMPILE: ${{ needs.test-compile-guard.result }}
           SUITE_SHARDS: ${{ needs.fast-validation-suite-build.outputs.shards }}
           FULL_SUITE_EVENT: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
@@ -1916,15 +1930,17 @@ jobs:
             test "$SUITE_BUILD" = success
             [[ "$SHARDS" == success || ( "$SHARDS" == skipped && "$SUITE_SHARDS" == "[]" ) ]]
           fi
-          # Input-gated lanes: skipped when their inputs did not change, never
-          # failed or cancelled. Report every red lane, not just the first.
           failed=0
-          for lane in LIGHT JOURNEYS; do
-            case "${!lane}" in
-              success|skipped) ;;
-              *) echo "::error title=Fast Validation::$lane lane is ${!lane}"; failed=1 ;;
-            esac
-          done
+          if [[ "$JOURNEYS" == skipped && -n "$JOURNEYS_PRIOR_URL" ]]; then
+            echo "Commander journeys reused both shards from [the merged pull request run]($JOURNEYS_PRIOR_URL)." >> "$GITHUB_STEP_SUMMARY"
+          elif [[ "$JOURNEYS" != success && ( "$JOURNEYS" != skipped || "$JOURNEYS_NEEDED" != false ) ]]; then
+            echo "::error title=Fast Validation::JOURNEYS lane is $JOURNEYS"
+            failed=1
+          fi
+          case "$LIGHT" in
+            success|skipped) ;;
+            *) echo "::error title=Fast Validation::LIGHT lane is $LIGHT"; failed=1 ;;
+          esac
           exit "$failed"
 
       # cas-9b47: a red weekly or dispatched full suite files or updates one

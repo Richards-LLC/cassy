@@ -888,6 +888,15 @@ shutil.copyfile(os.environ['PRODUCER_CLI'], out/'cas')
                          'fast-validation-light', 'fast-validation-journeys', 'fast-validation'}.issubset(main))
         # The candidate adds only its no-build rows and script suites.
         self.assertEqual((factory - main, main - factory), ({'scoped-validation-fast'}, set()))
+        reuse = next(step for step in ci['jobs']['ci-diff']['steps'] if step.get('id') == 'journeys-dedupe')
+        lookup_context = {**context, 'steps.tree-dedupe.outputs.run-fast-validation': 'true',
+                          'steps.classify-diff.outputs.journeys-check-needed': 'true'}
+        self.assertTrue(self.gh_expr(reuse['if'], {**lookup_context, 'github.ref': 'refs/heads/main'}))
+        self.assertFalse(self.gh_expr(reuse['if'], {**lookup_context, 'github.ref': 'refs/tags/v9.99.7'}))
+        with_pr_proof = {**context, 'github.ref': 'refs/heads/main',
+                         'needs.ci-diff.outputs.journeys-prior-url': 'https://github.com/Richards-LLC/cassy/actions/runs/52360511933'}
+        self.assertEqual({name for name in main if not self.gh_expr(ci['jobs'][name].get('if', 'true'), with_pr_proof)},
+                         {'fast-validation-journeys'})
         for step_id in ('route', 'tree-dedupe'):
             step = next(s for s in ci['jobs']['ci-diff']['steps'] if s.get('id') == step_id)
             self.assertTrue(self.gh_expr(step['if'], {**context, 'github.ref': 'refs/heads/factory/candidate/w/abc',
@@ -1325,10 +1334,13 @@ shutil.copyfile(os.environ['FIXTURE_INSTALLER'],sys.argv[sys.argv.index('-o')+1]
         for key, value in itertools.product(results, ['failure', 'cancelled']):
             with self.subTest(dependency=key, verdict=value):
                 self.assertNotEqual(self.run_body(step['run'], {**healthy, key:value}).returncode, 0)
-        # Input-gated lanes may be skipped; the always-on lanes may not.
-        for key in ['LIGHT', 'JOURNEYS']:
-            with self.subTest(skipped=key):
-                self.assertEqual(self.run_body(step['run'], {**healthy, key: 'skipped'}).returncode, 0)
+        # Selected browser shards may be skipped only with the merged PR proof.
+        self.assertEqual(self.run_body(step['run'], {**healthy, 'LIGHT': 'skipped'}).returncode, 0)
+        for needed, url in [('false', ''), ('true', ''), ('true', 'https://github.com/example/repo/actions/runs/52360511933')]:
+            with self.subTest(journeys_needed=needed, prior=url):
+                env = {**healthy, 'JOURNEYS': 'skipped', 'JOURNEYS_NEEDED': needed, 'JOURNEYS_PRIOR_URL': url,
+                       'GITHUB_STEP_SUMMARY': str(self.root / 'summary')}
+                self.assertEqual(self.run_body(step['run'], env).returncode == 0, needed == 'false' or bool(url))
         for key in ['SUITE_BUILD', 'SHARDS', 'TEST_COMPILE']:
             with self.subTest(skipped=key):
                 self.assertNotEqual(self.run_body(step['run'], {**healthy, key: 'skipped'}).returncode, 0)

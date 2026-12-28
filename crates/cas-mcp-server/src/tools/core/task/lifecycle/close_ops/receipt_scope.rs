@@ -920,42 +920,7 @@ mod tests {
         crate::factory_worker_check::record_passing_harness_test_for_tests(
             &root, git_repo.path(), &head, "other-crate", Some("integration_factory"), class_filter,
         );
-        let widened_sel = crate::factory_worker_check::Selection::Test {
-            package: "cas".into(),
-            target: crate::factory_worker_check::TestTarget::AllTargets,
-            filter: None,
-            workspace: None,
-        };
-        let canonical = git_repo.path().canonicalize().unwrap();
-        let widened_path = crate::factory_worker_check::selection_receipt_path(&root, &canonical, &head, &widened_sel);
-        std::fs::create_dir_all(widened_path.parent().unwrap()).unwrap();
-        std::fs::write(&widened_path, serde_json::to_vec(&crate::factory_worker_check::CheckReceipt {
-            head: head.clone(),
-            repo: canonical,
-            packages: vec!["cas".into()],
-            workspace: None,
-            no_default_features: false,
-            target: None,
-            ran: None,
-            test: Some(crate::factory_worker_check::TestReceipt {
-                filter: String::new(),
-                harness: None,
-                count: 1,
-                workspace: None,
-                ran: Some(widened_sel),
-                requested: None,
-                stability: None,
-                widened: Some(crate::factory_worker_check::widened::Proof {
-                    runner: "nextest".into(),
-                    scope: crate::factory_worker_check::widened::Scope::Crate("cas".into()),
-                    reason: "widened:unclassified-rust-input".into(),
-                    configs: Default::default(),
-                }),
-                selected_log: None,
-                batch_packages: Vec::new(), host_path_opt_out: None,
-                supervisor_recorded: None,
-            }),
-        }).unwrap()).unwrap();
+        crate::factory_worker_check::record_widened_crate_pass_for_tests(&root, git_repo.path(), &head, "cas");
         let refusals = park_refusals(&root, git_repo.path(), &task, &changed, &head, "main", None);
         assert!(
             refusals.iter().any(|refusal| refusal.contains("CLASS_AUDIT_REQUIRED")),

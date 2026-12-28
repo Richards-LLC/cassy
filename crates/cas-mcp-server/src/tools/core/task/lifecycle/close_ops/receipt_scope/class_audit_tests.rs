@@ -73,37 +73,7 @@ fn uncertain_crate_class_audit_prescribes_both_and_requires_target_match_cas_680
     );
 
     // A widened whole-crate receipt clears the crate scope but never satisfies class_audit.
-    let canonical = repo.canonicalize().unwrap();
-    let path = crate::factory_worker_check::selection_receipt_path(&root, &canonical, &head, &widened_sel);
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    let record = crate::factory_worker_check::CheckReceipt {
-        head: head.clone(),
-        repo: canonical,
-        packages: vec!["fixture".into()],
-        workspace: None,
-        no_default_features: false,
-        target: None,
-        ran: None,
-        test: Some(crate::factory_worker_check::TestReceipt {
-            filter: String::new(),
-            harness: None,
-            count: 2,
-            workspace: None,
-            ran: Some(widened_sel),
-            requested: None,
-            stability: None,
-            widened: Some(crate::factory_worker_check::widened::Proof {
-                runner: "nextest".into(),
-                scope: crate::factory_worker_check::widened::Scope::Crate("fixture".into()),
-                reason: "widened:unclassified-rust-input".into(),
-                configs: Default::default(),
-            }),
-            selected_log: None,
-            batch_packages: Vec::new(), host_path_opt_out: None,
-            supervisor_recorded: None,
-        }),
-    };
-    std::fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
+    crate::factory_worker_check::record_widened_crate_pass_for_tests(&root, &repo, &head, "fixture");
     let after_widen = park_refusals(&root, &repo, &task, &changed, &head, "main", None);
     assert!(!after_widen.iter().any(|r| r.contains("FOCUSED PROOF REQUIRED")), "{after_widen:?}");
     assert!(after_widen.iter().any(|r| r.contains("CLASS_AUDIT_REQUIRED")), "{after_widen:?}");

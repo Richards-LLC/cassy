@@ -1151,7 +1151,7 @@ pub fn record_passing_harness_test_for_tests(
     harness: Option<&str>,
     filter: &str,
 ) {
-    record_rust_target_pass_for_tests(cas_root, repo, head, package, harness, filter, None);
+    record_rust_target_pass_for_tests(cas_root, repo, head, package, harness, Some(filter), None);
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -1163,7 +1163,12 @@ pub fn record_rust_pass_for_tests(
     filter: &str,
     stability: Option<stability::Proof>,
 ) {
-    record_rust_target_pass_for_tests(cas_root, repo, head, package, None, filter, stability);
+    record_rust_target_pass_for_tests(cas_root, repo, head, package, None, Some(filter), stability);
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub fn record_widened_crate_pass_for_tests(cas_root: &Path, repo: &Path, head: &str, package: &str) {
+    record_rust_target_pass_for_tests(cas_root, repo, head, package, None, None, None);
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -1173,14 +1178,24 @@ fn record_rust_target_pass_for_tests(
     head: &str,
     package: &str,
     harness: Option<&str>,
-    filter: &str,
+    filter: Option<&str>,
     stability: Option<stability::Proof>,
 ) {
     let repo = repo.canonicalize().expect("canonical repo");
+    let widened = filter.is_none().then(|| widened::Proof {
+        runner: "nextest".into(),
+        scope: widened::Scope::Crate(package.into()),
+        reason: "widened:unclassified-rust-input".into(),
+        configs: Default::default(),
+    });
     let ran = Selection::Test {
         package: package.to_string(),
-        target: harness.map_or(TestTarget::Lib, |name| TestTarget::Test(name.to_string())),
-        filter: Some(filter.to_string()),
+        target: match (filter, harness) {
+            (None, _) => TestTarget::AllTargets,
+            (_, Some(name)) => TestTarget::Test(name.to_owned()),
+            _ => TestTarget::Lib,
+        },
+        filter: filter.map(str::to_owned),
         workspace: None,
     };
     let path = selection_receipt_path(cas_root, &repo, head, &ran);
@@ -1189,7 +1204,7 @@ fn record_rust_target_pass_for_tests(
     let log = path.with_extension("log");
     let binary = package.split('@').next().unwrap();
     let binary = harness.map_or_else(|| binary.to_string(), |name| format!("{binary}::{name}"));
-    let names = filter.split('|').map(|term| term.trim().trim_start_matches("test(").trim_start_matches('=').trim_end_matches(')'))
+    let names = filter.unwrap_or("fixture_case").split('|').map(|term| term.trim().trim_start_matches("test(").trim_start_matches('=').trim_end_matches(')'))
         .collect::<Vec<_>>();
     let count = names.len() as u64;
     let mut contents = format!("    Starting {count} tests across 1 binary\n");
@@ -1209,14 +1224,14 @@ fn record_rust_target_pass_for_tests(
         workspace: None,
         test: Some(TestReceipt {
             batch_packages: Vec::new(),
-            filter: filter.to_string(),
+            filter: filter.unwrap_or_default().to_owned(),
             harness: harness.map(str::to_owned),
             count,
             workspace: None,
             ran: Some(ran),
             requested: None,
             stability,
-            widened: None,
+            widened,
             selected_log: Some(log),
             host_path_opt_out: None,
             supervisor_recorded: None,

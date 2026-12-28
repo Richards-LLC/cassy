@@ -239,8 +239,9 @@ impl<'a> PassingTests<'a> {
                 head: self.head.to_string(), tested_head: tested_head.clone(),
                 package: package.clone().unwrap_or_default(), harness: test.harness.clone(),
                 workspace: test.workspace.clone(),
+                batch_packages: test.batch_packages.clone(),
                 filter: test.filter.clone(), count: test.count,
-                log_sha256: passing_run_digest(&test.filter, &passing_run, test.workspace.as_deref()), passing_run,
+                log_sha256: passing_run_digest(&test.filter, &passing_run, test.workspace.as_deref(), &test.batch_packages), passing_run,
                 stability: test.stability.as_ref().and_then(|proof| serde_json::to_value(proof).ok()),
                 widened: test.widened.as_ref().and_then(|proof| serde_json::to_value(proof).ok()),
             })
@@ -292,7 +293,7 @@ impl<'a> PassingTests<'a> {
                     && stability.as_ref().is_none_or(stability::valid)
                     && widened.as_ref().is_none_or(widened::valid)
                     && synced.harness.as_deref().is_none_or(valid_package)
-                    && passing_run_digest(&synced.filter, &synced.passing_run, synced.workspace.as_deref()) == synced.log_sha256
+                    && passing_run_digest(&synced.filter, &synced.passing_run, synced.workspace.as_deref(), &synced.batch_packages) == synced.log_sha256
                     && if adapter { stability.is_some() || widened.is_some() } else {
                         passing_run_proves((self.repo, &synced.tested_head), &synced.passing_run, &synced.package,
                             synced.harness.as_deref(), &synced.filter, synced.count, stability.as_ref()).is_ok()
@@ -312,6 +313,7 @@ impl<'a> PassingTests<'a> {
                         workspace: synced.workspace.clone(),
                     });
                     records.push((synced.tested_head.clone(), (!adapter).then(|| synced.package.clone()), TestReceipt {
+                        batch_packages: synced.batch_packages.clone(),
                         filter: synced.filter.clone(),
                         harness: synced.harness.clone(),
                         count: synced.count,
@@ -1149,6 +1151,7 @@ fn record_rust_target_pass_for_tests(
         packages: vec![package.to_string()],
         workspace: None,
         test: Some(TestReceipt {
+            batch_packages: Vec::new(),
             filter: filter.to_string(),
             harness: harness.map(str::to_owned),
             count: 1,

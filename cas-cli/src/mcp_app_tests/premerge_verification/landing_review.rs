@@ -377,14 +377,24 @@ async fn review_waits_for_the_changed_crates_tests_cas_311ba680() {
         ] {
             commit_file(repo, &format!("scripts/{name}"), script, "lane script");
         }
-        commit_file(repo, "Cargo.toml", "[workspace]\nmembers = [\"crates/widget\"]\n", "members");
+        if case == "carried" {
+            commit_file(repo, "crates/widget/Cargo.toml", "[package]\nname='widget'\n[features]\nextra=[]\n", "optional tests");
+            commit_file(repo, "cas-cli/Cargo.toml", "[package]\nname='cas'\n[dependencies]\nwidget={path='../crates/widget',features=['extra']}\n", "feature consumer");
+            commit_file(repo, "Cargo.toml", "[workspace]\nmembers=['crates/widget','cas-cli']\n", "members");
+        } else {
+            commit_file(repo, "Cargo.toml", "[workspace]\nmembers = [\"crates/widget\"]\n", "members");
+        }
         run(repo, &["push", "-q", "origin", "main"]);
         run(lane, &["merge", "-q", "--no-edit", "main"]);
         let tested = if case == "no_rust" {
             run(lane, &["checkout", "-q", "main", "--", "crates"]);
             commit_file(lane, "tools/turn.py", "print('turn')\n", "feat(cas-br01): turn tool")
         } else {
-            let test = if case == "narrowed" { "#[test] fn spins() {}\n#[rstest] #[case(1)] fn turns(#[case] _n: u8) {}" } else { "#[test] fn turns() {}" };
+            let test = match case {
+                "narrowed" => "#[test] fn spins() {}\n#[rstest] #[case(1)] fn turns(#[case] _n: u8) {}",
+                "carried" => "#[test] fn turns() {}\n#[cfg(feature = \"extra\")] #[test] fn shifts() {}",
+                _ => "#[test] fn turns() {}",
+            };
             commit_file(lane, "crates/widget/src/gear.rs", &format!("pub fn turn() {{}}\n{test}\n"), "fix(cas-br01): turn gear")
         };
         // Main gives the changed crate a test module the worker never saw.
@@ -399,6 +409,14 @@ async fn review_waits_for_the_changed_crates_tests_cas_311ba680() {
         assert_eq!(f.task().status, TaskStatus::AwaitingMerge, "{case}: {parked}");
         let passed = |package: &str, filter: &str|
             crate::factory_worker_check::record_passing_test_for_tests(&root, lane, &tested, package, filter);
+        let grouped = |package: &str, filter: &str| {
+            use crate::factory_worker_check::{targeted_test, test_receipt_path};
+            let args = ["nextest", "run", "-p", package, "--lib", "-E", filter].map(str::to_owned);
+            let path = test_receipt_path(&root, &lane.canonicalize().unwrap(), &tested, &targeted_test(&args).unwrap());
+            let mut receipt: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            receipt["test"]["batch_packages"] = serde_json::json!(["cas", "cas-runtime", "widget"]);
+            fs::write(path, serde_json::to_vec(&receipt).unwrap()).unwrap();
+        };
         let waits = |suites: &[&str]| {
             let held = core.prepare_premerge_verification(&f.task(), repo, LANE, "main").unwrap_err();
             let data = held.data.as_ref().unwrap();
@@ -414,7 +432,14 @@ async fn review_waits_for_the_changed_crates_tests_cas_311ba680() {
             waits(&["cas --lib", "widget --lib"]);
             // One named test in the crate is not the crate's suite.
             passed("widget", "test(gear::other)");
-            passed("cas", "test(gates::registry_tests::)");
+            if case == "carried" {
+                let guards = "test(cli::tests::) | test(gates::registry_tests::)";
+                passed("cas", guards);
+                grouped("cas", guards);
+                grouped("widget", "test(gear::other)");
+            } else {
+                passed("cas", "test(gates::registry_tests::)");
+            }
             let tip = run(lane, &["rev-parse", "HEAD"]);
             for repeat in [false, true, false, true] {
                 if !repeat { waits(&["widget --lib"]); }
@@ -431,7 +456,12 @@ async fn review_waits_for_the_changed_crates_tests_cas_311ba680() {
             }
         }
         match case {
-            "carried" => passed("widget", "test(gear::)"),
+            "carried" => {
+                passed("widget", "test(gear::)");
+                // Standalone widget omits the extra tests enabled by cas.
+                waits(&["widget --lib"]);
+                grouped("widget", "test(gear::)");
+            }
             "ruled" => drop(call(&f.supervisor, note).await),
             "narrowed" => {
                 env.set("CAS_FACTORY_DISABLE_TARGET_SEED", "1");

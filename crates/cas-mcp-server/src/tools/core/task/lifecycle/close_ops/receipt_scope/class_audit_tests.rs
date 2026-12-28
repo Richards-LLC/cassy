@@ -99,7 +99,7 @@ fn uncertain_crate_class_audit_prescribes_both_and_requires_target_match_cas_680
                 configs: Default::default(),
             }),
             selected_log: None,
-            host_path_opt_out: None,
+            batch_packages: Vec::new(), host_path_opt_out: None,
             supervisor_recorded: None,
         }),
     };

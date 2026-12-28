@@ -712,6 +712,8 @@ fn worker_proofs_include_fixed_guards_before_an_unrelated_filter() {
 fi
 [ "$CAS_TEST_WORKSPACE_ROOT" = "$PWD" ] && [ "$NEXTEST_WORKSPACE_ROOT" = "$PWD" ] || exit 14
 printf '%s\n' "$*" >> target/invocations
+if [ "$2" = list ]; then echo '{"binaries":[]}'; exit 0; fi
+if [ "$3" = --binaries-metadata ]; then [ -s "$4" ] || exit 16; fi
 if [ -n "${CAS_GATE_AUDIT_SELECT_OUT:-}" ]; then
     if [ -n "${CAS_TEST_SELECTION_PROBE:-}" ]; then
         "$CAS_TEST_SELECTION_PROBE" --exact gates::registry_tests::delivery_touches_audited_site >/dev/null 2>&1 || exit 12
@@ -721,7 +723,7 @@ if [ -n "${CAS_GATE_AUDIT_SELECT_OUT:-}" ]; then
     echo '        PASS [ 0.01s] (1/3) cas test_support::lib_test_process_env_mutation_is_isolated'
     echo '        PASS [ 0.01s] (2/3) cas gates::registry_tests::delivery_touches_audited_site'
     case "$*" in
-        *"-p cas-runtime"*) [ -f target/missing ] || echo '        PASS [ 0.01s] (3/3) cas-runtime config::mod_tests::serialized_factory_fields_have_registry_entries_cas_f7b9' ;;
+        *"-p cas-runtime"*|*"--binaries-metadata"*) [ -f target/missing ] || echo '        PASS [ 0.01s] (3/3) cas-runtime config::mod_tests::serialized_factory_fields_have_registry_entries_cas_f7b9' ;;
     esac
     echo '     Summary [ 0.01s] 3 tests run: 3 passed, 0 skipped'
     exit 0
@@ -864,14 +866,18 @@ printf '     Summary [ 0.01s] 0 tests run: 0 passed, 0 skipped\n'"#);
     let group = ["cas-hooks", "cas-project", "cas-hub"].into_iter().flat_map(|package|
         ["--and", "nextest", "run", "-p", package, "--lib", "-E", "test(selected)"]
     ).skip(1).map(str::to_owned).collect::<Vec<_>>();
+    // Every grouped run names the shared build; its filter names the one test binary.
     guarded_cargo(r#"name=selected
-case "$4" in
+package=$(printf '%s' "$*" | sed -n 's/.*binary_id(=\([a-z-]*\)) & (test(.*/\1/p')
+if [ -n "${CAS_GATE_AUDIT_COMPLETE:-}" ]; then package=cas; fi
+case "${package:=$4}" in
     cas)
         name=gates::registry_tests::every_registered_refusal_site_emits_its_code
         [ ! -f target/no-audit ] || name=gates::registry_tests::delivery_touches_audited_site
         [ -f target/no-completion ] || printf '%s' "$PWD" > "$CAS_GATE_AUDIT_COMPLETE"
         [ ! -f target/decoy ] || printf '%s' "$PWD/.." > "$CAS_GATE_AUDIT_COMPLETE" ;;
     cas-hooks)
+        [ ! -f target/park ] || cp target/parked-config "$(cat target/park)"
         [ ! -f target/edit ] || echo changed >> Cargo.toml
         [ ! -f target/config-edit ] || echo '# changed' >> "$CARGO_HOME/config.toml"
         [ ! -f target/compiler-edit ] && [ ! -f target/env-compiler-edit ] || echo '# replacement' >> "$CARGO_HOME/compiler"
@@ -900,7 +906,7 @@ case "$4" in
     cas-hub)
         [ ! -f target/write-fault ] || mkdir "$(cat target/write-fault)" || exit 15 ;;
 esac
-echo "        PASS [ 0.01s] $4 $name"
+echo "        PASS [ 0.01s] $package $name"
 echo '     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped'"#);
     for (path, source, registry) in [
         ("cas-cli/src/notes.rs", "pub fn notes() -> usize { 1 }\n", false),
@@ -912,8 +918,15 @@ echo '     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped'"#);
         std::fs::remove_file(repo.join("target/invocations")).ok();
         execute_at(&root, &group, &repo, &fake).unwrap();
         let invocations = std::fs::read_to_string(repo.join("target/invocations")).unwrap();
-        assert_eq!(invocations.lines().nth(1).unwrap().ends_with("test(gates::registry_tests)"), registry, "{path}: {invocations}");
-        assert_eq!(invocations.lines().count(), 4 + usize::from(registry));
+        let mut calls = invocations.lines();
+        assert_eq!(calls.next().unwrap(), "nextest list -p cas -p cas-runtime -p cas-hooks -p cas-project -p cas-hub --lib --list-type binaries-only --message-format json");
+        let fixed = calls.next().unwrap();
+        let metadata = fixed.split(" --status-level").next().unwrap();
+        assert!(metadata.starts_with("nextest run --binaries-metadata "), "{invocations}");
+        assert_eq!(calls.clone().next().unwrap().ends_with("test(gates::registry_tests)"), registry, "{path}: {invocations}");
+        assert_eq!(calls.clone().count(), 3 + usize::from(registry));
+        assert!(calls.all(|line| line.starts_with(metadata)), "{invocations}");
+        assert!(invocations.contains("-E binary_id(=cas-project) & (test(selected))"), "{invocations}");
         let head = fixture_head(&repo);
         let mut logs = BTreeSet::new();
         for selection in group.split(|arg| arg == "--and") {
@@ -921,6 +934,7 @@ echo '     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped'"#);
             let receipt: CheckReceipt = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
             let test = receipt.test.unwrap();
             assert_eq!(test.count, if selection[3] == "cas-hub" { 1 } else { 2 });
+            assert_eq!(test.batch_packages, ["cas", "cas-hooks", "cas-hub", "cas-project", "cas-runtime"]);
             assert!(logs.insert(test.selected_log.unwrap()));
         }
     }
@@ -936,6 +950,9 @@ echo '     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped'"#);
     let recipient = dir.path().join("recipient");
     let imported = PassingTests::new(&recipient, &repo, &head).with_synced(&synced);
     assert!(stability::missing(&imported, &required).is_empty());
+    let mut mismatched = synced.clone();
+    mismatched.iter_mut().find(|receipt| receipt.package == "cas-hooks").unwrap().batch_packages.clear();
+    assert_eq!(PassingTests::new(&recipient, &repo, &head).with_synced(&mismatched).records().len(), 3);
     let mut wrong = synced.clone();
     let project = wrong.iter_mut().find(|receipt| receipt.package == "cas-project" && receipt.filter == "test(selected)").unwrap();
     project.stability.as_mut().unwrap()["tests"][0]["name"] = "selected_peer".into();
@@ -969,7 +986,7 @@ echo '     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped'"#);
             assert!(error.contains("UNPROVEN_CHANGED_TEST") && error.contains(&unproven), "{error}");
         }
         let calls = std::fs::read_to_string(repo.join("target/invocations")).unwrap();
-        assert_eq!(calls.lines().count(), expected_calls, "{fault}: {calls}");
+        assert_eq!(calls.lines().count(), 1 + expected_calls, "{fault}: {calls}");
         check_close(false);
         std::fs::remove_file(marker).unwrap();
         if fault == "write-fault" {
@@ -985,6 +1002,18 @@ echo '     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped'"#);
             env.set("CARGO_BUILD_RUSTC", &compiler);
         }
     }
+    // A park mid-run stops naming the target, as a released lease does. The
+    // group keeps the target it was admitted with and still records its runs.
+    git(&repo, &["checkout", "--", "Cargo.toml"]).unwrap();
+    git(&repo, &["update-ref", "refs/remotes/origin/epic", "HEAD^"]).unwrap();
+    let config = root.join("config.toml");
+    let parked = std::fs::read_to_string(&config).unwrap_or_default();
+    assert!(!parked.contains("[factory]"), "{parked}");
+    std::fs::write(repo.join("target/parked-config"), &parked).unwrap();
+    std::fs::write(&config, format!("{parked}\n[factory]\nepic_base_branch = \"epic\"\n")).unwrap();
+    std::fs::write(repo.join("target/park"), config.to_str().unwrap()).unwrap();
+    execute_at(&root, &group, &repo, &fake).unwrap();
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), parked, "the run must have outlived the park");
 }
 
 #[cfg(unix)]

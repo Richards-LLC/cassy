@@ -66,9 +66,9 @@ first full suite.
 
 <!-- cas-src:begin -->
 On the final commit, `python3 scripts/ci-test-impact.py lane --base-sha origin/main`
-prints the set: the unit suites of the crates you changed, the suites you edited,
-and the text and snapshot tests. Run each printed command once. Lane CI runs no
-Rust tests, so nobody else runs them before the landing run.
+prints one command for the set: the tests of the modules you changed, the suites
+you edited or that are named for them, and the audits. Run it once; it shares one
+build. Lane CI runs no Rust tests, so nobody else runs them before the landing run.
 <!-- cas-src:end -->
 
 Use `task action=close` with `reason="PASS <sha>: <proof>"` or `ISSUES <sha>`.

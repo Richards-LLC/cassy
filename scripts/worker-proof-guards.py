@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Run workspace guards once, then verify each named selection independently."""
+"""Run workspace guards once, then verify each named selection independently.
+
+Grouped selections share one Cargo selection with the guards, so Cargo compiles
+once; each still runs alone, scoped to its own test binary, for its own count.
+"""
 import argparse
 import os
 from pathlib import Path
@@ -18,6 +22,7 @@ FIXED = {
     ('cas', 'gates::registry_tests::delivery_touches_audited_site'),
 }
 REGISTRY_FILTER = 'test(gates::registry_tests)'
+GUARD_BUILD = ['-p', 'cas', '-p', 'cas-runtime', '--lib']
 EMISSION_AUDIT = ('cas', 'gates::registry_tests::every_registered_refusal_site_emits_its_code')
 ZERO_SELECTION = 4
 
@@ -86,6 +91,25 @@ def verified(script, cargo, args, count, *, selected=False, extra=None):
     return tests
 
 
+def shared_build(requested):
+    """The guards' Cargo selection widened to every grouped package and harness."""
+    build, harnesses = GUARD_BUILD[:-1], []
+    for flag, value in zip(requested, requested[1:]):
+        if flag == '-p' and value not in build:
+            build += ['-p', value]
+        elif flag == '--test' and value not in harnesses:
+            harnesses.append(value)
+    return build + ['--lib'] + [arg for harness in harnesses for arg in ('--test', harness)]
+
+
+def in_shared_build(build, selection):
+    """One selection's named tests, run from the shared build's own test binary."""
+    package = selection[3].split('@')[0]
+    binary = f'{package}::{selection[5]}' if selection[4] == '--test' else package
+    at = selection.index('-E')
+    return ['nextest', 'run', *build, '-E', f'binary_id(={binary}) & ({selection[at + 1]})', *selection[at + 2:]]
+
+
 def pass_rows(log):
     output = re.sub(r'\x1b\[[0-9;]*[A-Za-z]', '', log.read_text())
     return re.findall(r'^ *PASS +\[[^\]]*\] +(?:\( *\d+/ *\d+\) +)?(\S+) +(\S+)$', output, re.M)
@@ -108,7 +132,8 @@ def main():
     base = git(repo, 'merge-base', args.base, 'HEAD').strip()
     requested = args.args[1:] if args.args[:1] == ['--'] else args.args
     started = time.monotonic()
-    inputs = guard_inputs(repo, args.cargo) if '--and' in requested else None
+    grouped = '--and' in requested
+    inputs = guard_inputs(repo, args.cargo) if grouped else None
 
     def recheck():
         if inputs is not None and guard_inputs(repo, args.cargo) != inputs:
@@ -117,13 +142,21 @@ def main():
     subprocess.run([sys.executable, str(repo / 'scripts/check-test-shape.py'),
                     '--changed-since', base], check=True)
     with tempfile.TemporaryDirectory(prefix='worker-proof-guards-') as temporary:
+        build = GUARD_BUILD
+        if grouped:
+            # Freeze the binaries before any test can invalidate Cargo inputs.
+            metadata = Path(temporary) / 'binaries.json'
+            with metadata.open('wb') as output:
+                subprocess.run([args.cargo, 'nextest', 'list', *shared_build(requested),
+                                '--list-type', 'binaries-only', '--message-format', 'json'],
+                               stdout=output, check=True, close_fds=False)
+            build = ['--binaries-metadata', str(metadata)]
         guard_count = Path(temporary) / 'count'
         answer = Path(temporary) / 'select'
         log = Path(temporary) / 'fixed.log'
-        fixed = ' | '.join(f'(package(={package}) & test(={name}))' for package, name in sorted(FIXED))
+        fixed = ' | '.join(f'(binary_id(={package}) & test(={name}))' for package, name in sorted(FIXED))
         tests = verified(args.verified_script, args.cargo,
-                         ['nextest', 'run', '-p', 'cas', '-p', 'cas-runtime', '--lib',
-                          '--status-level', 'pass', '-E', fixed],
+                         ['nextest', 'run', *build, '--status-level', 'pass', '-E', fixed],
                          guard_count, extra={'CAS_GATE_AUDIT_SELECT_BASE': base,
                                              'CAS_GATE_AUDIT_SELECT_ROOT': str(repo),
                                              'CAS_GATE_AUDIT_SELECT_OUT': str(answer),
@@ -136,8 +169,10 @@ def main():
             audit_log = Path(temporary) / 'registry.log'
             completion = Path(temporary) / 'scanned-root'
             tests += verified(args.verified_script, args.cargo,
-                              ['nextest', 'run', '-p', 'cas', '--lib', '--status-level', 'pass',
-                               '-E', REGISTRY_FILTER], Path(temporary) / 'registry-count',
+                              ['nextest', 'run', *(build if grouped else ['-p', 'cas', '--lib']),
+                               '--status-level', 'pass', '-E',
+                               f'binary_id(=cas) & {REGISTRY_FILTER}' if grouped else REGISTRY_FILTER],
+                              Path(temporary) / 'registry-count',
                               extra={'VERIFIED_TEST_LOG': str(audit_log),
                                      'CAS_GATE_AUDIT_COMPLETE': str(completion)})
             if EMISSION_AUDIT not in pass_rows(audit_log):
@@ -148,21 +183,22 @@ def main():
         print(f'guards: PASS tests={tests} '
               f'elapsed={time.monotonic() - started:.3f}s', flush=True)
 
-    # Rust supplies private count and log paths for each subsequent selection.
-    count, extra = args.count_file, {}
-    recheck()
-    while True:
-        end = requested.index('--and') if '--and' in requested else len(requested)
-        started = time.monotonic()
-        tests = verified(args.verified_script, args.cargo, requested[:end], count,
-                         selected=True, extra=extra)
-        print(f'selected: PASS package={requested[3]} tests={tests} '
-              f'elapsed={time.monotonic() - started:.3f}s', flush=True)
+        # Rust supplies private count and log paths for each subsequent selection.
+        count, extra = args.count_file, {}
         recheck()
-        if end == len(requested):
-            break
-        count, log_path, *requested = requested[end + 1:]
-        extra = {'VERIFIED_TEST_LOG': log_path}
+        while True:
+            end = requested.index('--and') if '--and' in requested else len(requested)
+            started = time.monotonic()
+            selection = in_shared_build(build, requested[:end]) if grouped else requested[:end]
+            tests = verified(args.verified_script, args.cargo, selection, count,
+                             selected=True, extra=extra)
+            print(f'selected: PASS package={requested[3]} tests={tests} '
+                  f'elapsed={time.monotonic() - started:.3f}s', flush=True)
+            recheck()
+            if end == len(requested):
+                break
+            count, log_path, *requested = requested[end + 1:]
+            extra = {'VERIFIED_TEST_LOG': log_path}
 
 
 if __name__ == '__main__':

@@ -23,6 +23,9 @@ pub(crate) fn lane_command(repo: &Path, commit: &str, target: &str) -> Option<St
 #[derive(Clone, Deserialize)]
 struct Lane {
     worker: Vec<Suite>,
+    #[serde(default)]
+    batch_packages: Vec<String>,
+    batch: Option<String>,
     unrun: Vec<String>,
 }
 
@@ -47,13 +50,14 @@ impl Suite {
     }
 
     /// Every printed name ran, in one receipt or several.
-    fn ran(&self, records: &[(String, Option<String>, TestReceipt)]) -> bool {
+    fn ran(&self, records: &[(String, Option<String>, TestReceipt)], batch_packages: &[String]) -> bool {
         fn names(filter: &str) -> impl Iterator<Item = &str> { filter.split('|').map(str::trim) }
         let expected_target = self
             .harness()
             .map_or(TestTarget::Lib, |harness| TestTarget::Test(harness.to_owned()));
         let ran: std::collections::BTreeSet<_> = records.iter()
             .filter(|(_, package, test)| test.widened.is_none()
+                && test.batch_packages == batch_packages && test.workspace.is_none()
                 && package.as_deref() == Some(self.package())
                 && test.executed_target().as_ref() == Some(&expected_target))
             .filter_map(|(_, _, test)| test.executed_filter())
@@ -121,12 +125,16 @@ fn judge(core: &CasCore, task: &Task, repo: &Path, branch: &str, source: &str, t
                 Some(lane) => lane.clone(),
                 None => lanes.entry(commit.clone()).or_insert(lane_at(core, task, repo, &commit, base, deadline)?).clone(),
             };
-            let (ruled, missing): (Vec<_>, Vec<_>) = lane.worker.into_iter().filter(|suite| !suite.ran(passing.records()))
+            let (ruled, mut missing): (Vec<_>, Vec<_>) = lane.worker.into_iter().filter(|suite| !suite.ran(passing.records(), &lane.batch_packages))
                 .partition(|suite| waived.contains_key(suite.package()));
             if missing.is_empty() {
                 let mut not_run = lane.unrun;
                 not_run.extend(ruled.iter().map(|suite| format!("{}: {} (supervisor decision)", suite.label(), waived[suite.package()])));
                 return Ok(Ok(serde_json::json!({"commit": source, "passed": passing.receipts(), "not_run": not_run})));
+            }
+            if let Some(batch) = lane.batch {
+                for suite in &mut missing { suite.command.clear(); }
+                missing[0].command = batch;
             }
             if shortest.as_ref().is_none_or(|best| missing.len() < best.len()) { shortest = Some(missing); }
         }
@@ -160,7 +168,8 @@ pub(super) fn require(core: &CasCore, task: &Task, repo: &Path, source: &str, ta
     let mut error = fail(format!(
         "task {}: review not started. These suites have no passing run at {}:\n{}\nThe worker runs each command once on that commit, then retry the merge. If a crate cannot be built here, the worker sends the supervisor a blocker with the build error; the supervisor's decision note `tests not run: <crate>: <reason>` lets the review start without it",
         task.id, short_sha(&head),
-        missing.iter().map(|suite| format!("- {}: {}", suite.label(), suite.command)).collect::<Vec<_>>().join("\n"),
+        missing.iter().map(|suite| if suite.command.is_empty() { format!("- {}", suite.label()) }
+            else { format!("- {}: {}", suite.label(), suite.command) }).collect::<Vec<_>>().join("\n"),
     ));
     error.data = Some(serde_json::json!({
         "reason": "tests_not_run", "commit": head, "suites": missing.iter().map(Suite::label).collect::<Vec<_>>(),

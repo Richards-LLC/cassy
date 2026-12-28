@@ -370,7 +370,7 @@ fn persist(cas_root: &Path, repo: &Path, head: &str, mut proof: Proof) -> Result
         test: Some(TestReceipt { filter: selection.filter, harness: None,
             workspace: None, ran: None, requested: None,
             count: proof.tests.len() as u64, stability: Some(proof), widened: None, selected_log: None,
-            host_path_opt_out: None, supervisor_recorded: None }),
+            batch_packages: Vec::new(), host_path_opt_out: None, supervisor_recorded: None }),
     };
     std::fs::create_dir_all(path.parent().context("receipt directory")?)?;
     let mut file = tempfile::NamedTempFile::new_in(path.parent().context("receipt directory")?)?;

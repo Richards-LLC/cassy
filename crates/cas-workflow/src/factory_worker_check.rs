@@ -168,6 +168,9 @@ impl CheckReceipt {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct TestReceipt {
+    /// Cargo unifies dependency features across these roots. Empty for a standalone run.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub batch_packages: Vec<String>,
     pub filter: String,
     pub harness: Option<String>,
     pub count: u64,
@@ -398,12 +401,16 @@ fn passing_run_lines(log: &str) -> String {
 /// cas-289b: whether carried run lines prove `count` passing tests, each of
 /// `package` (and `harness`) and selected by `filter`.
 /// cas-289b: digest of a carried run bound to the filter that minted it.
-fn passing_run_digest(filter: &str, passing_run: &str, workspace: Option<&Path>) -> String {
+fn passing_run_digest(filter: &str, passing_run: &str, workspace: Option<&Path>, batch_packages: &[String]) -> String {
     let mut digest = Sha256::new();
     digest.update(format!("{filter}\n{passing_run}"));
     if let Some(workspace) = workspace {
         digest.update(b"\0");
         digest.update(workspace.as_os_str().as_encoded_bytes());
+    }
+    if !batch_packages.is_empty() {
+        digest.update(b"\0batch\0");
+        digest.update(batch_packages.join(","));
     }
     hex::encode(digest.finalize())
 }
@@ -519,7 +526,7 @@ pub fn targeted_test(args: &[String]) -> Option<TargetedTest> {
 
 /// The refusal for a Cargo command outside the package-scoped grammar.
 pub const CARGO_SHAPE: &str =
-    "Only a one-crate check -p <crate> --lib|--tests or nextest run -p <crate> [--lib|--test <harness>] -E 'test(name)' is allowed. Join named runs for distinct packages in the Cassy workspace with --and";
+    "Only a one-crate check -p <crate> --lib|--tests or nextest run -p <crate> [--lib|--test <harness>] -E 'test(name)' is allowed. Join named runs for distinct test targets in the Cassy workspace with --and";
 
 /// The refusal names the shape the caller was attempting: a JavaScript
 /// runner command is never answered with the Cargo-only grammar.
@@ -874,6 +881,7 @@ pub fn record_supervisor_test(
         repo,
         packages: vec![test.package],
         test: Some(TestReceipt {
+            batch_packages: Vec::new(),
             filter: test.filter,
             harness: test.harness,
             count,
@@ -1494,7 +1502,8 @@ pub fn execute_verifier_at(
 
 /// Prefer the active task's declared integration target, never the pushed
 /// worker branch's upstream (which would erase the task diff after a push).
-fn proof_diff_base(cas_root: &Path, repo: &Path, configured: Option<&str>) -> Result<String> {
+/// A run resolves this once: a park mid-run releases the lease, not the target.
+fn proof_target(cas_root: &Path, configured: Option<&str>) -> Result<Option<String>> {
     let mut target = configured.map(str::to_string);
     if let Ok(session) = std::env::var("CAS_SESSION_ID") {
         let agents = crate::store::open_agent_store(cas_root)?;
@@ -1509,7 +1518,11 @@ fn proof_diff_base(cas_root: &Path, repo: &Path, configured: Option<&str>) -> Re
             }
         }
     }
-    diff_base(repo, target.as_deref())
+    Ok(target)
+}
+
+fn proof_diff_base(cas_root: &Path, repo: &Path, configured: Option<&str>) -> Result<String> {
+    diff_base(repo, proof_target(cas_root, configured)?.as_deref())
 }
 
 pub fn diff_base(repo: &Path, target: Option<&str>) -> Result<String> {
@@ -1642,8 +1655,11 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
     let slots = cas_root.join(cas_types::factory_scratch::WORKER_CHECK_SLOTS_DIR);
     let base = if testing {
         admit(&queue_command(&cas_root, original_args, isolated_test_env, test_env), || capacity_preflight(&cas_root, &repo, &config, &slots))?;
-        Some(proof_diff_base(&cas_root, &repo, config.epic_base_branch.as_deref())?)
+        let target = proof_target(&cas_root, config.epic_base_branch.as_deref())?;
+        Some((diff_base(&repo, target.as_deref())?, target))
     } else { None };
+    let (base, target) = base.unzip();
+    let target = target.flatten();
     // One lane covers invalidation, the shared guard and every selected run.
     // An owning-crate retry keeps the lane its zero-test selection took.
     if logical.lane.is_none() {
@@ -2051,8 +2067,8 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
     crate::factory_target_cache::parked::hold_live_size(&repo);
     let inputs = require_unchanged_head(&repo, &head).and_then(|()| {
         if grouped {
-            let current = crate::config::Config::load(&cas_root)?.factory();
-            if Some(proof_diff_base(&cas_root, &repo, current.epic_base_branch.as_deref())?) != base {
+            // The same target as at admission: only a moved merge-base voids the group.
+            if Some(diff_base(&repo, target.as_deref())?) != base {
                 bail!("Worker proof base changed during grouped tests");
             }
         }
@@ -2093,6 +2109,12 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
             test: None,
         }));
     }
+    let batch_packages: Vec<_> = if grouped {
+        runs.iter().map(|run| run.ran.package()).chain(["cas", "cas-runtime"])
+            .collect::<BTreeSet<_>>().into_iter().map(str::to_owned).collect()
+    } else {
+        Vec::new()
+    };
     for run in runs {
         let count: u64 = std::fs::read_to_string(&run.count)
             .context("missing verified-test count")?.trim().parse()?;
@@ -2145,6 +2167,7 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
             workspace: None,
             ran: None,
             test: Some(TestReceipt {
+                batch_packages: batch_packages.clone(),
                 filter,
                 harness,
                 count,

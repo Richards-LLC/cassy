@@ -262,6 +262,9 @@ fn targeted_nextest_allow_deny_matrix() {
     assert_eq!(omitted_lib.widen().cargo_args(), words("nextest run -p cas"));
     assert!(targeted_test(&words("nextest run -p cas --all-targets")).is_none());
     assert!(!allowed_args(&words("nextest run -p cas --all-targets --and nextest run -p cas-store --lib -E test(a)")));
+    // One batch may name several test binaries of a package, each once.
+    assert!(allowed_args(&words("nextest run -p cas --lib -E test(a) --and nextest run -p cas --test integration_cli -E test(b)")));
+    assert!(!allowed_args(&words("nextest run -p cas --lib -E test(a) --and nextest run -p cas --lib -E test(b)")));
     let mut union = words("nextest run -p cas --lib -E");
     union.push("test(one) | test(two) & test(three)".into());
     assert!(allowed_args(&union));

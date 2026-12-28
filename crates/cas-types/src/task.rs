@@ -886,6 +886,9 @@ pub struct PortablePremergeApproval {
 /// A passing capped targeted-test receipt carried on its task (cas-289b).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct PortableTestReceipt {
+    /// Sorted Cargo package selectors of the shared test build, including guards.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub batch_packages: Vec<String>,
     /// The delivered tip the receipt proves.
     pub head: String,
     /// The commit the run tested: `head`, or an ancestor whose later commits
@@ -898,7 +901,7 @@ pub struct PortableTestReceipt {
     pub harness: Option<String>,
     pub filter: String,
     pub count: u64,
-    /// SHA-256 of the minting `filter`, a newline, `passing_run`, and a NUL-delimited workspace when present.
+    /// SHA-256 of the minting `filter`, a newline, `passing_run`, and optional NUL-delimited workspace and batch roots.
     pub log_sha256: String,
     /// The run's nextest PASS and Summary lines from its selected-test log,
     /// so the receiving machine can check the run passed this filter.

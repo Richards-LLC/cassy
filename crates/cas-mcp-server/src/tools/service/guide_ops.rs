@@ -20,10 +20,8 @@ pub fn show(id: &str) -> Result<Value, GuideError> {
     Ok(json!(Guide::configured()?.read(id)?))
 }
 
-/// `current` answers when no registered project key is given.
-pub fn preview(project: Option<&str>, current: &Path) -> Result<Value, GuideError> {
-    let root = project.map_or_else(|| Ok(current.to_path_buf()), registered_root)?;
-    Ok(json!(Guide::configured()?.preview(&root)?))
+pub fn preview(root: &Path) -> Result<Value, GuideError> {
+    Ok(json!(Guide::configured()?.preview(root)?))
 }
 
 /// `document` is what show or preview returned, edited.
@@ -49,6 +47,12 @@ fn invalid(field: &str, problem: &'static str) -> GuideError {
     GuideError::Invalid { issues: vec![Issue { field: field.into(), problem }] }
 }
 
+pub fn refusal_body(refusal: &GuideError) -> Value {
+    let mut body = json!(refusal);
+    body["message"] = json!(refusal.to_string());
+    body
+}
+
 /// A refusal is a tool error whose structured content carries its `kind`.
 async fn answered(
     work: impl FnOnce() -> Result<Value, GuideError> + Send + 'static,
@@ -58,11 +62,7 @@ async fn answered(
         .map_err(|_| CasService::error(ErrorCode::INTERNAL_ERROR, "the guide task failed"))?;
     let (mut result, body) = match outcome {
         Ok(value) => (CallToolResult::success(Vec::new()), value),
-        Err(error) => {
-            let mut body = json!(error);
-            body["message"] = json!(error.to_string());
-            (CallToolResult::error(Vec::new()), body)
-        }
+        Err(error) => (CallToolResult::error(Vec::new()), refusal_body(&error)),
     };
     result.content = vec![ContentBlock::text(format!("{body:#}"))];
     result.structured_content = Some(body);
@@ -80,7 +80,7 @@ impl CasService {
 
     pub(super) async fn guide_preview(&self, req: GuideRequest) -> Result<CallToolResult, McpError> {
         let current = self.inner.cas_root.parent().unwrap_or(&self.inner.cas_root).to_path_buf();
-        answered(move || preview(req.project.as_deref(), &current)).await
+        answered(move || preview(&req.project.map_or(Ok(current), |key| registered_root(&key))?)).await
     }
 
     pub(super) async fn guide_save(&self, req: GuideRequest) -> Result<CallToolResult, McpError> {

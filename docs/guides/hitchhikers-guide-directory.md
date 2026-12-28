@@ -33,7 +33,9 @@ cas guide save entry.json
 Change only `project`, and leave `revision` as it was. If someone saved the entry
 after you read it, the save is refused as stale: show it again and reapply your
 edit. An entry with no `cassy_project_id` needs `--project <project-key>` on its
-first save. Credentials are refused, so store the vault name instead.
+first save. Credentials are refused, so store the vault name instead. A refused
+save lists each field to fix and exits nonzero; `--json` prints the same refusal
+as MCP.
 
 Over MCP, the `guide` tool takes the same steps: `action=preview` or
 `action=show`, then `action=save` with the whole returned object as `entry`.

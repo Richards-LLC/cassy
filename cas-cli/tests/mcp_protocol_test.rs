@@ -2160,6 +2160,30 @@ fn guide_entry_saved_in_the_cli_is_read_and_edited_over_mcp() {
     let on_disk = std::fs::read(&registry).unwrap();
     let stale = guide_tool(json!({"action": "save", "entry": shown}));
     assert_eq!((&stale["isError"], &stale["structuredContent"]["kind"]), (&json!(true), &json!("stale")));
+    assert!(Command::new("git").args(["init", "-q"]).current_dir(&guide).status().unwrap().success());
+    let preview = command()
+        .args(["guide", "preview", key.as_str().unwrap()])
+        .current_dir(&guide)
+        .env_remove("CAS_ROOT")
+        .env_remove("CAS_DIR")
+        .env_remove("CLAUDE_PROJECT_DIR")
+        .output()
+        .unwrap();
+    assert_eq!(serde_json::from_slice::<Value>(&preview.stdout).ok(), Some(current.clone()), "{preview:?}");
+
+    let mut repeated = current.clone();
+    let row = json!({"key": "same", "label": "Do not echo", "value": "x", "kind": "note"});
+    repeated["project"]["strings"] = json!([row, row]);
+    std::fs::write(&file, repeated.to_string()).unwrap();
+    let refused = command().args(["--json", "guide", "save", file.to_str().unwrap()]).output().unwrap();
+    assert!(!refused.status.success());
+    let body: Value = serde_json::from_slice(&refused.stdout).unwrap();
+    assert_eq!(body, guide_tool(json!({"action": "save", "entry": repeated}))["structuredContent"]);
+    let issue = &body["issues"][0];
+    let detail = format!("{}: {}", issue["field"].as_str().unwrap(), issue["problem"].as_str().unwrap());
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(stderr.contains(&detail) && !stderr.contains("Do not echo"), "{stderr}");
+
     let token = format!("ghp_{}", "a1B2c3D4e5F6".repeat(3));
     let mut leaky = current;
     leaky["project"]["strings"] = json!([{"key": "token", "label": "Token", "value": token, "kind": "note"}]);

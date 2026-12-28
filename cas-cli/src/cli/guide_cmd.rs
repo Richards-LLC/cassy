@@ -4,10 +4,11 @@ use std::io::Read;
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
-use cas_project::guide::Guide;
+use cas_project::guide::{Guide, GuideError, registered_root};
 use clap::Subcommand;
 use serde_json::{Value, json};
 
+use super::JsonReportedFailure;
 use crate::mcp::tools::service::guide_ops;
 
 #[derive(Subcommand, Debug)]
@@ -44,13 +45,45 @@ pub enum GuideCommands {
 }
 
 pub fn execute(cmd: &GuideCommands, json: bool) -> Result<()> {
-    let value = match cmd {
+    let value = run(cmd).map_err(|error| match error.downcast::<GuideError>() {
+        Ok(refusal) => refused(&refusal, json),
+        Err(error) => error,
+    })?;
+    match cmd {
+        GuideCommands::Setup { .. } if !json => println!("Guide: {}", value["guide"].as_str().unwrap_or("")),
+        GuideCommands::List { .. } if !json => print_list(&value),
+        _ => println!("{value:#}"),
+    }
+    Ok(())
+}
+
+/// With `--json` the refusal is the document MCP returns; otherwise it lists each problem.
+fn refused(refusal: &GuideError, json: bool) -> anyhow::Error {
+    let mut message = refusal.to_string();
+    if let GuideError::Invalid { issues } | GuideError::Malformed { issues } = refusal {
+        for issue in issues {
+            message.push_str(&format!("\n  {}: {}", issue.field, issue.problem));
+        }
+    }
+    let error = anyhow::Error::msg(message);
+    if !json {
+        return error;
+    }
+    println!("{:#}", guide_ops::refusal_body(refusal));
+    JsonReportedFailure(error).into()
+}
+
+fn run(cmd: &GuideCommands) -> Result<Value> {
+    Ok(match cmd {
         GuideCommands::Setup { checkout } => json!({"guide": Guide::remember(&std::path::absolute(checkout)?)?.dir()}),
         GuideCommands::List { scope } => guide_ops::list(scope.as_deref())?,
         GuideCommands::Show { project } => guide_ops::show(project)?,
         GuideCommands::Preview { project } => {
-            let cas_root = crate::store::find_cas_root()?;
-            guide_ops::preview(project.as_deref(), cas_root.parent().unwrap_or(&cas_root))?
+            let root = match project {
+                Some(key) => registered_root(key)?,
+                None => crate::store::find_cas_root()?.parent().context("the Cassy store has no project folder")?.to_path_buf(),
+            };
+            guide_ops::preview(&root)?
         }
         GuideCommands::Save { file, project } => {
             let mut text = String::new();
@@ -62,13 +95,7 @@ pub fn execute(cmd: &GuideCommands, json: bool) -> Result<()> {
             let entry = serde_json::from_str(&text).ok().context("the entry is not valid JSON")?;
             guide_ops::save(project.as_deref(), &entry)?
         }
-    };
-    match cmd {
-        GuideCommands::Setup { .. } if !json => println!("Guide: {}", value["guide"].as_str().unwrap_or("")),
-        GuideCommands::List { .. } if !json => print_list(&value),
-        _ => println!("{value:#}"),
-    }
-    Ok(())
+    })
 }
 
 fn print_list(value: &Value) {

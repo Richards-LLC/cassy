@@ -150,7 +150,7 @@ expect pass - 'failed guard leaves no exported count' test ! -e "${count_file}"
 # The capped wrapper must diagnose and stop discovery before tests start.
 cat >"${tmpdir}/stalled-nextest" <<'EOF'
 #!/usr/bin/env bash
-echo '    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.01s'
+[[ "$3" == --binaries-metadata ]] || echo '    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.01s'
 trap 'echo TERM > "${CAS_TEST_TERM_MARKER}"' TERM
 # Closing the output pipe must not bypass the discovery deadline.
 exec 1>&- 2>&-
@@ -163,17 +163,21 @@ cat >"${tmpdir}/sample" <<'EOF'
 echo 'fake libtest stack: StdoutLock::write'
 EOF
 chmod +x "${tmpdir}/sample"
+for selection in '-p cas --lib' '--binaries-metadata binaries.json'; do
+read -ra args <<<"$selection"
+rm -f "${tmpdir}/terminated"
 expect fail - 'stalled nextest lister has a bounded, named failure' \
     env PATH="${tmpdir}:${PATH}" CARGO="${tmpdir}/stalled-nextest" \
     VERIFIED_TEST_LOG="${tmpdir}/stalled.log" CAS_TEST_TERM_MARKER="${tmpdir}/terminated" \
     CAS_WORKER_NEXTEST_DISCOVERY_TIMEOUT_SECS=0.2 \
-    "${guard}" nextest run -p cas --lib -E 'test(stalled)'
+    "${guard}" nextest run "${args[@]}" -E 'test(stalled)'
 expect pass 'TERM' 'stalled discovery kills its process group' \
     cat "${tmpdir}/terminated"
 expect pass 'phase=--list PID=' 'stalled discovery names phase and child PID' \
     grep -F 'phase=--list PID=' "${tmpdir}/stalled.log"
 expect pass 'fake libtest stack: StdoutLock::write' 'stalled discovery logs a child sample' \
     grep -F 'fake libtest stack: StdoutLock::write' "${tmpdir}/stalled.log"
+done
 
 stub="$(make_stub no-harness 0 <<'EOF'
 Finished `test` profile after a swallowed build failure

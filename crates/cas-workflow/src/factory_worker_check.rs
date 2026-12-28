@@ -392,10 +392,21 @@ fn passing_run_lines(log: &str) -> String {
     let ansi = regex::Regex::new(r"\x1b\[[0-9;]*[A-Za-z]").expect("ANSI pattern");
     let log = ansi.replace_all(log, "");
     log.lines()
-        .filter(|line| is_pass_line(line) || line.trim_start().starts_with("Summary ["))
+        .filter(|line| line.starts_with("worker-build ") || is_pass_line(line) || line.trim_start().starts_with("Summary ["))
         .map(str::trim_end)
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// The shared runner appends its build roots to each verified selected log.
+/// Standalone evidence never carries that line, even for the same filter.
+fn matches_build(run: &str, head: &str, filter: &str, packages: &[String]) -> bool {
+    let mut builds = run.lines().filter(|line| line.starts_with("worker-build "));
+    if packages.is_empty() {
+        return builds.next().is_none();
+    }
+    let expected = format!("worker-build {head} {} {}", packages.join(","), filter.trim_end());
+    builds.eq([expected.as_str()]) && unmatched_filter_terms(filter, run).is_empty()
 }
 
 /// cas-289b: whether carried run lines prove `count` passing tests, each of
@@ -1688,6 +1699,8 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
         update_withdrawals(&cas_root, &repo, &head, &initial_receipts, true)?;
     }
     let mut runs = Vec::new();
+    let mut recoveries = BTreeSet::new();
+    let mut missing = BTreeSet::new();
     for requested in tests {
         validate_harness(&workspace, &requested)?;
         let package_dir = nested_package(&repo, &workspace, requested.package())?;
@@ -1737,14 +1750,19 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
                 true,
             )
         } else if let Some(reason) = uncertain_reason {
-            let already_widened = !grouped
-                && widened::missing(
+            let already_widened = widened::missing(
                     &PassingTests::new(&cas_root, &repo, &head),
                     std::slice::from_ref(&scope),
                     &Default::default(),
                 )
                 .is_empty();
-            if already_widened {
+            if grouped {
+                if !already_widened {
+                    missing.insert(requested.package().to_owned());
+                }
+                recoveries.insert(scope.clone());
+                (requested.clone(), None, None, true)
+            } else if already_widened {
                 (requested.clone(), None, None, true)
             } else {
                 (
@@ -1770,7 +1788,7 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
                 Err(error) => return Err(error.into()),
             }
         }
-        if withdraw_crate_scope {
+        if withdraw_crate_scope && !grouped {
             logical.withdrawn.extend(widened::invalidate(&cas_root, &repo, &head, &scope)?);
         }
         logical.withdrawn.extend(stability::invalidate(&cas_root, &repo, &head, &identities)?);
@@ -1816,8 +1834,15 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
             Err(error) => return Err(error.into()),
         }
     }
-    if grouped && runs.iter().any(|run| run.widened.is_some()) {
-        bail!("Cannot group an uncertain selection. Run its owning crate separately");
+    if !missing.is_empty() {
+        let checks = missing.iter().map(|package| format!("nextest run -p {package} --all-targets"))
+            .collect::<Vec<_>>().join(", ");
+        bail!("Uncertain inputs. Run worker-check separately for {checks}, then retry this group");
+    }
+    // All harnesses of one crate share its prerequisite. Withdraw it once,
+    // after checking the entire batch, and restore only on success.
+    for scope in recoveries {
+        logical.withdrawn.extend(widened::invalidate(&cas_root, &repo, &head, &scope)?);
     }
     let host_path_opt_out = if testing { host_path_opt_out()? } else { None };
     let single = runs.first().filter(|_| !grouped).map(|run| &run.ran);
@@ -2146,6 +2171,9 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
                 )
             {
                 bail!("Selected test evidence does not match {}: {cause:#} ({})", run.ran.package(), selected_log.display());
+            }
+            if grouped && !matches_build(&log, &head, filter, &batch_packages) {
+                bail!("Selected log does not prove the requested build and filters for {}", run.ran.package());
             }
             let empty = unmatched_filter_terms(filter, &log);
             if !empty.is_empty() {

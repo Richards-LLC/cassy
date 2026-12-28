@@ -16,10 +16,11 @@ import time
 
 # cas-19792: the selector uses the scan's own inventory (cas-cli/gate_audit.rs).
 # No probe answer means run the registry scan.
+PROBE = 'gates::registry_tests::delivery_touches_audited_site'
 FIXED = {
     ('cas', 'test_support::lib_test_process_env_mutation_is_isolated'),
     ('cas-runtime', 'config::mod_tests::serialized_factory_fields_have_registry_entries_cas_f7b9'),
-    ('cas', 'gates::registry_tests::delivery_touches_audited_site'),
+    ('cas', PROBE),
 }
 REGISTRY_FILTER = 'test(gates::registry_tests)'
 GUARD_BUILD = ['-p', 'cas', '-p', 'cas-runtime', '--lib']
@@ -146,8 +147,10 @@ def main():
         if grouped:
             # Freeze the binaries before any test can invalidate Cargo inputs.
             metadata = Path(temporary) / 'binaries.json'
+            cargo_targets = shared_build(requested)
+            roots = sorted(value for flag, value in zip(cargo_targets, cargo_targets[1:]) if flag == '-p')
             with metadata.open('wb') as output:
-                subprocess.run([args.cargo, 'nextest', 'list', *shared_build(requested),
+                subprocess.run([args.cargo, 'nextest', 'list', *cargo_targets,
                                 '--list-type', 'binaries-only', '--message-format', 'json'],
                                stdout=output, check=True, close_fds=False)
             build = ['--binaries-metadata', str(metadata)]
@@ -164,41 +167,73 @@ def main():
         passed = pass_rows(log)
         if tests != len(FIXED) or set(passed) != FIXED:
             sys.exit(f'guards: incomplete fixed selection, missing {sorted(FIXED.difference(passed))}')
-        if not answer.is_file() or answer.read_text().strip() != '0':
-            print('guards: delivery touches an audited gate site; adding gates::registry_tests', flush=True)
-            audit_log = Path(temporary) / 'registry.log'
-            completion = Path(temporary) / 'scanned-root'
-            tests += verified(args.verified_script, args.cargo,
-                              ['nextest', 'run', *(build if grouped else ['-p', 'cas', '--lib']),
-                               '--status-level', 'pass', '-E',
-                               f'binary_id(=cas) & {REGISTRY_FILTER}' if grouped else REGISTRY_FILTER],
-                              Path(temporary) / 'registry-count',
-                              extra={'VERIFIED_TEST_LOG': str(audit_log),
-                                     'CAS_GATE_AUDIT_COMPLETE': str(completion)})
-            if EMISSION_AUDIT not in pass_rows(audit_log):
+        # Each binary has at most one named selection. Let a full registry
+        # selection own the scan and check its completion just like a guard run.
+        completion = Path(temporary) / 'scanned-root'
+
+        def checked_scan(path):
+            if EMISSION_AUDIT not in pass_rows(path):
                 sys.exit(f'guards: missing registry audit {EMISSION_AUDIT[1]}')
             if not completion.is_file() or completion.read_bytes() != os.fsencode(repo):
                 sys.exit('guards: registry scan did not complete on this checkout')
             print(f'guards: registry scan completed on {repo}', flush=True)
+
+        selected_scan = any(requested[i:i+3] == ['-p', 'cas', '--lib'] and
+                            any(term.strip() in {'test(gates::)', 'test(gates::registry_tests::)', REGISTRY_FILTER}
+                                for term in requested[i+4].split('|'))
+                            for i in range(len(requested)-4))
+        early_scan = not selected_scan and (not answer.is_file() or answer.read_text().strip() != '0')
+        if early_scan:
+            print('guards: delivery touches an audited gate site; adding gates::registry_tests', flush=True)
+            audit_log = Path(temporary) / 'registry.log'
+            tests += verified(args.verified_script, args.cargo,
+                              ['nextest', 'run', *(build if grouped else ['-p', 'cas', '--lib']),
+                               '--status-level', 'pass', '-E',
+                               f'binary_id(=cas) & !test(={PROBE}) & {REGISTRY_FILTER}'],
+                              Path(temporary) / 'registry-count',
+                              extra={'VERIFIED_TEST_LOG': str(audit_log),
+                                     'CAS_GATE_AUDIT_COMPLETE': str(completion)})
+            checked_scan(audit_log)
         print(f'guards: PASS tests={tests} '
               f'elapsed={time.monotonic() - started:.3f}s', flush=True)
 
         # Rust supplies private count and log paths for each subsequent selection.
-        count, extra = args.count_file, {}
+        count, log_path = args.count_file, os.environ['VERIFIED_TEST_LOG']
         recheck()
         while True:
             end = requested.index('--and') if '--and' in requested else len(requested)
             started = time.monotonic()
             selection = in_shared_build(build, requested[:end]) if grouped else requested[:end]
+            extra = {'VERIFIED_TEST_LOG': log_path}
+            package = requested[3].split('@')[0]
+            library = requested[4] != '--test'
+            if library and package in {'cas', 'cas-runtime'}:
+                # Broad module and whole-crate filters also contain the fixed guards.
+                exclusions = [f'test(={name})' for owner, name in sorted(FIXED) if owner == package]
+                if package == 'cas' and early_scan:
+                    exclusions.append(REGISTRY_FILTER)
+                if '-E' not in selection:
+                    selection.extend(['-E', 'all()'])
+                index = selection.index('-E') + 1
+                selection[index] = f'({selection[index]}) - (binary_id(={package}) & ({" | ".join(exclusions)}))'
+                if package == 'cas' and selected_scan:
+                    extra['CAS_GATE_AUDIT_COMPLETE'] = str(completion)
+                    if '--status-level' not in selection:
+                        selection.extend(['--status-level', 'pass'])
             tests = verified(args.verified_script, args.cargo, selection, count,
                              selected=True, extra=extra)
+            if 'CAS_GATE_AUDIT_COMPLETE' in extra:
+                checked_scan(Path(log_path))
+            if grouped:
+                # Record the actual build roots alongside the selected nextest output.
+                with Path(log_path).open('a') as output:
+                    print(f'worker-build {inputs[0]} {",".join(roots)} {requested[requested.index("-E")+1]}', file=output)
             print(f'selected: PASS package={requested[3]} tests={tests} '
                   f'elapsed={time.monotonic() - started:.3f}s', flush=True)
             recheck()
             if end == len(requested):
                 break
             count, log_path, *requested = requested[end + 1:]
-            extra = {'VERIFIED_TEST_LOG': log_path}
 
 
 if __name__ == '__main__':

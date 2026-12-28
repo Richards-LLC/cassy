@@ -380,7 +380,25 @@ async fn review_waits_for_the_changed_crates_tests_cas_311ba680() {
         if case == "carried" {
             commit_file(repo, "crates/widget/Cargo.toml", "[package]\nname='widget'\n[features]\nextra=[]\n", "optional tests");
             commit_file(repo, "cas-cli/Cargo.toml", "[package]\nname='cas'\n[dependencies]\nwidget={path='../crates/widget',features=['extra']}\n", "feature consumer");
-            commit_file(repo, "Cargo.toml", "[workspace]\nmembers=['crates/widget','cas-cli']\n", "members");
+            commit_file(repo, "Cargo.toml", "[workspace]\nmembers=['crates/widget','cas-cli','runtime']\n", "members");
+            commit_file(repo, "scripts/check-test-shape.py", include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/check-test-shape.py")), "shape");
+            commit_file(repo, "runtime/Cargo.toml", "[package]\nname='cas-runtime'\n", "runtime");
+            commit_file(repo, "runtime/src/lib.rs", r#"
+mod config { mod mod_tests { #[test] fn serialized_factory_fields_have_registry_entries_cas_f7b9() {} } }
+"#, "config guard");
+            commit_file(repo, "cas-cli/src/lib.rs", r#"
+mod cli { mod tests { #[test] fn help() {} } }
+mod test_support { #[test] fn lib_test_process_env_mutation_is_isolated() {} }
+mod gates { mod registry_tests {
+    #[test] fn delivery_touches_audited_site() {
+        std::fs::write(std::env::var("CAS_GATE_AUDIT_SELECT_OUT").unwrap(), "1").unwrap();
+    }
+    #[test] fn every_registered_refusal_site_emits_its_code() {
+        std::fs::write(std::env::var("CAS_GATE_AUDIT_COMPLETE").unwrap(),
+            std::env::var("CAS_TEST_WORKSPACE_ROOT").unwrap()).unwrap();
+    }
+} }
+"#, "workspace guards");
         } else {
             commit_file(repo, "Cargo.toml", "[workspace]\nmembers = [\"crates/widget\"]\n", "members");
         }
@@ -397,6 +415,21 @@ async fn review_waits_for_the_changed_crates_tests_cas_311ba680() {
             };
             commit_file(lane, "crates/widget/src/gear.rs", &format!("pub fn turn() {{}}\n{test}\n"), "fix(cas-br01): turn gear")
         };
+        // Run the feature consumer and widget together before main moves.
+        // Keep the original log and receipt for the positive carry case.
+        let grouped = if case == "carried" {
+            use crate::factory_worker_check::{execute_at, targeted_test, test_receipt_path};
+            env.set("CAS_FACTORY_DISABLE_TARGET_SEED", "1");
+            env.set("CAS_FACTORY_BUILD_GUARD", "off");
+            env.set("NEXTEST_PROFILE", "default");
+            let args = ["nextest", "run", "-p", "cas", "--lib", "-E", "test(cli::tests::) | test(gates::registry_tests::)",
+                "--and", "nextest", "run", "-p", "widget", "--lib", "-E", "test(gear::)"].map(str::to_owned);
+            execute_at(&root, &args, lane, std::path::Path::new("cargo")).unwrap();
+            let path = test_receipt_path(&root, &lane.canonicalize().unwrap(), &tested, &targeted_test(&args[8..]).unwrap());
+            let original = fs::read(&path).unwrap();
+            fs::remove_file(&path).unwrap();
+            Some((path, original))
+        } else { None };
         // Main gives the changed crate a test module the worker never saw.
         commit_file(repo, "crates/widget/src/cog.rs", "#[test] fn meshes() {}\n", "cog");
         let library = fs::read_to_string(repo.join("crates/widget/src/lib.rs")).unwrap();
@@ -409,14 +442,6 @@ async fn review_waits_for_the_changed_crates_tests_cas_311ba680() {
         assert_eq!(f.task().status, TaskStatus::AwaitingMerge, "{case}: {parked}");
         let passed = |package: &str, filter: &str|
             crate::factory_worker_check::record_passing_test_for_tests(&root, lane, &tested, package, filter);
-        let grouped = |package: &str, filter: &str| {
-            use crate::factory_worker_check::{targeted_test, test_receipt_path};
-            let args = ["nextest", "run", "-p", package, "--lib", "-E", filter].map(str::to_owned);
-            let path = test_receipt_path(&root, &lane.canonicalize().unwrap(), &tested, &targeted_test(&args).unwrap());
-            let mut receipt: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-            receipt["test"]["batch_packages"] = serde_json::json!(["cas", "cas-runtime", "widget"]);
-            fs::write(path, serde_json::to_vec(&receipt).unwrap()).unwrap();
-        };
         let waits = |suites: &[&str]| {
             let held = core.prepare_premerge_verification(&f.task(), repo, LANE, "main").unwrap_err();
             let data = held.data.as_ref().unwrap();
@@ -429,15 +454,10 @@ async fn review_waits_for_the_changed_crates_tests_cas_311ba680() {
         }
         env.set("CAS_AGENT_ROLE", "supervisor");
         if case != "no_rust" {
-            waits(&["cas --lib", "widget --lib"]);
+            if grouped.is_none() { waits(&["cas --lib", "widget --lib"]); }
             // One named test in the crate is not the crate's suite.
             passed("widget", "test(gear::other)");
-            if case == "carried" {
-                let guards = "test(cli::tests::) | test(gates::registry_tests::)";
-                passed("cas", guards);
-                grouped("cas", guards);
-                grouped("widget", "test(gear::other)");
-            } else {
+            if grouped.is_none() {
                 passed("cas", "test(gates::registry_tests::)");
             }
             let tip = run(lane, &["rev-parse", "HEAD"]);
@@ -460,7 +480,12 @@ async fn review_waits_for_the_changed_crates_tests_cas_311ba680() {
                 passed("widget", "test(gear::)");
                 // Standalone widget omits the extra tests enabled by cas.
                 waits(&["widget --lib"]);
-                grouped("widget", "test(gear::)");
+                let (path, original) = grouped.unwrap();
+                let mut receipt: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+                receipt["test"]["batch_packages"] = serde_json::json!(["cas", "cas-runtime", "widget"]);
+                fs::write(&path, serde_json::to_vec(&receipt).unwrap()).unwrap();
+                waits(&["widget --lib"]);
+                fs::write(path, original).unwrap();
             }
             "ruled" => drop(call(&f.supervisor, note).await),
             "narrowed" => {
@@ -540,7 +565,7 @@ esac
             .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
             .find_map(|value| value.get("tests").cloned()).unwrap();
         match case {
-            "carried" => assert!(tests["passed"].to_string().contains(&format!("{tested} widget --lib test(gear::) 1")), "{tests}"),
+            "carried" => assert!(tests["passed"].to_string().contains(&format!("{tested} widget --lib test(gear::) 2")), "{tests}"),
             "narrowed" => assert!(tests["passed"].to_string().contains("widget --lib test(cog::) | test(gear::) 3"), "{tests}"),
             "ruled" => assert!(tests["not_run"].to_string().contains("widget --lib: needs a GPU"), "{tests}"),
             _ => assert!(tests.is_null(), "{tests}"),

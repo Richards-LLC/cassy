@@ -856,6 +856,7 @@ printf '     Summary [ 0.01s] 0 tests run: 0 passed, 0 skipped\n'"#);
     std::fs::write(repo.join("crates/cas-project/Cargo.toml"), "[package]\nname='cas-project'\nversion='0.1.0'\n").unwrap();
     let peers = "#[test] fn selected_peer() {}\n#[cfg(windows)] mod selected_cases { #[test] fn collision() {} }\n";
     std::fs::write(repo.join(source_path), peers).unwrap();
+    std::fs::write(repo.join("crates/cas-project/src/a.rs"), "#[test] fn selected_peer() {}").unwrap();
     fixture_commit_as(&repo, "project fixture");
     git(&repo, &["update-ref", "refs/remotes/origin/main", &fixture_head(&repo)]).unwrap();
     git(&repo, &["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]).unwrap();
@@ -881,7 +882,7 @@ case "${package:=$4}" in
         [ ! -f target/edit ] || echo changed >> Cargo.toml
         [ ! -f target/config-edit ] || echo '# changed' >> "$CARGO_HOME/config.toml"
         [ ! -f target/compiler-edit ] && [ ! -f target/env-compiler-edit ] || echo '# replacement' >> "$CARGO_HOME/compiler"
-        case "$*" in *"--status-level pass"*) ;; *) exit 13 ;; esac
+        case "$*" in *"--status-level pass"*|"nextest run -p cas-project --retries 0") ;; *) exit 13 ;; esac
         echo '        PASS [ 0.01s] (1/2) cas-hooks selected_one'
         echo '        PASS [ 0.01s] (2/2) cas-hooks selected_two'
         echo '     Summary [ 0.01s] 2 tests run: 2 passed, 0 skipped'
@@ -1014,6 +1015,21 @@ echo '     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped'"#);
     std::fs::write(repo.join("target/park"), config.to_str().unwrap()).unwrap();
     execute_at(&root, &group, &repo, &fake).unwrap();
     assert_eq!(std::fs::read_to_string(&config).unwrap(), parked, "the run must have outlived the park");
+
+    // An escaped module path needs one all-targets recovery, then the
+    // original batch must produce fresh named proofs with the shared roots.
+    std::fs::remove_file(repo.join("target/park")).unwrap();
+    git(&repo, &["update-ref", "refs/remotes/origin/main", &fixture_head(&repo)]).unwrap();
+    std::fs::write(repo.join(source_path), r#"#[path = "\u{0061}.rs"] mod nested;"#).unwrap();
+    fixture_commit_as(&repo, "escaped path");
+    execute_at(&root, &group, &repo, &fake).unwrap_err();
+    let wide = ["nextest", "run", "-p", "cas-project", "--all-targets"].map(str::to_owned);
+    execute_at(&root, &wide, &repo, &fake).unwrap();
+    execute_at(&root, &group, &repo, &fake).unwrap();
+    let head = fixture_head(&repo);
+    let recovered = PassingTests::new(&root, &repo, &head);
+    assert_eq!(recovered.portable().len(), 3);
+    assert!(widened::missing(&recovered, &[widened::Scope::Crate("cas-project".into())], &Default::default()).is_empty());
 }
 
 #[cfg(unix)]

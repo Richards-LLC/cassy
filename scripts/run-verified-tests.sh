@@ -54,7 +54,8 @@ echo "Running: ${CARGO} $*"
 echo
 if [[ "${1:-}" == nextest && "${2:-}" == run && -n "${CAS_WORKER_NEXTEST_DISCOVERY_TIMEOUT_SECS:-}" ]]; then
     # The capped worker runner sets this bound. Cargo may compile for much
-    # longer; start the clock only after its Finished line, and disarm it when
+    # longer. Metadata runs skip that build and start discovery immediately.
+    # Otherwise start after Cargo’s Finished line. Disarm the clock when
     # nextest announces that the named tests are Starting.
     runner_pid=
     pending_wrapper_signal=
@@ -94,7 +95,7 @@ selector = selectors.DefaultSelector()
 finished = re.compile(r"(?m)^\s*Finished\b")
 starting = re.compile(r"(?m)^\s*Starting\s+\d+\s+tests?\b")
 window = ""
-discovery_at = None
+discovery_at = time.monotonic() if any(arg.split("=", 1)[0] == "--binaries-metadata" for arg in args) else None
 tests_started = False
 
 def emit(message):

@@ -537,13 +537,71 @@ def rust_items(ts, ps, begin, end):
         index += 1
 
 
-def runs_here(attributes, features=()):
-    """False when the capped runner builds without the item, or nextest skips it."""
-    return not any(row[0] == "ignore" or row[0] == "cfg_attr" and "ignore" in row
-                   or row[0] == "cfg" and ({"not", "windows"} & set(row) or '"macos"' in row and '"linux"' not in row
-                                           or "feature" in row and not {"any", "test"} <= set(row)
-                                           and not any(row == ["cfg", "(", "feature", "=", f'"{f}"', ")"] for f in features))
-                   for row in attributes if row)
+def cfg_enabled(expr, features):
+    """Evaluate known host predicates. Unknown conditions cannot exclude an owner."""
+    host = {"darwin": "macos", "win32": "windows"}.get(sys.platform, sys.platform)
+    if expr[:1] in (["all"], ["any"], ["not"]) and expr[1:2] == ["("]:
+        parts, depth, start = [], 0, 2
+        for i in range(2, len(expr)):
+            if depth == 0 and expr[i] in {",", ")"}:
+                if i > start:
+                    parts.append(cfg_enabled(expr[start:i], features))
+                start = i + 1
+            depth += (expr[i] == "(") - (expr[i] == ")")
+        if expr[0] == "not":
+            return None if None in parts else not any(parts)
+        decisive = expr[0] == "any"
+        return decisive if decisive in parts else None if None in parts else not decisive
+    if expr[:2] == ["target_os", "="]:
+        return expr[2] == f'"{host}"'
+    if expr[:2] == ["feature", "="] and features is not None:
+        return expr[2].strip('"') in features
+    return {"test": True, "unix": host != "windows", "windows": host == "windows"}.get("".join(expr))
+
+
+def runs_here(attributes, features=None):
+    for row in attributes:
+        if not row:
+            continue
+        if row[0] == "ignore" or row[0] == "cfg" and cfg_enabled(row[2:-1], features) is False:
+            return False
+        if row[0] == "cfg_attr" and row[-3:] == [",", "ignore", ")"] and cfg_enabled(row[2:-3], features):
+            return False
+    return True
+
+
+def worker_features(root, crates, packages):
+    """Follow default and dependency feature edges from the test build roots."""
+    common = tomllib.loads((root / "Cargo.toml").read_text())["workspace"].get("dependencies", {})
+    features = {name: set() for name in crates}
+    pending = [(name, "default") for name in packages if name in crates]
+    while pending:
+        name, flag = pending.pop()
+        if flag in features[name]:
+            continue
+        features[name].add(flag)
+        manifest = crates[name][1]
+        if flag == "default":
+            for section in [manifest, *manifest.get("target", {}).values()]:
+                for kind in ("dependencies", "dev-dependencies"):
+                    if kind == "dev-dependencies" and name not in packages:
+                        continue
+                    for key, dep in section.get(kind, {}).items():
+                        dep = dep if isinstance(dep, dict) else {}
+                        shared = common.get(key, {}) if dep.get("workspace") else {}
+                        shared = shared if isinstance(shared, dict) else {}
+                        target = dep.get("package", shared.get("package", key))
+                        if target in crates and not dep.get("optional"):
+                            pending.extend((target, item) for item in [*shared.get("features", []), *dep.get("features", [])])
+                            if dep.get("default-features", shared.get("default-features", True)):
+                                pending.append((target, "default"))
+        for item in manifest.get("features", {}).get(flag, []):
+            dep, slash, feature = item.partition("/")
+            if not slash:
+                pending.append((name, item))
+            elif dep.rstrip("?") in crates:
+                pending.append((dep.rstrip("?"), feature))
+    return features
 
 
 def is_test(attributes):
@@ -719,14 +777,8 @@ def lane_split(root, selection, *, cross_crate_readers=True):
     embedded_filters = [f"package({name})" for name in selection.get("embedded_packages", [])]
     own = [row["filter"] for row in selection.get("file_contracts", [])] + embedded_filters
     local, unrun, worker = [], [], {}
-    def enabled(package):
-        # A grouped build includes cas, so its default features reach dependencies.
-        cli = crates["cas"][1].get("features", {}) if "cas" in crates else {}
-        defaults = cli.get("default", [])
-        return set(crates[package][1].get("features", {}).get("default", [])) | {
-            item.split("/", 1)[1] for flag in defaults for item in cli.get(flag, []) if item.startswith(package + "/")}
     def suite_of(package, source):
-        names, skipped = root_tests(source, enabled(package))
+        names, skipped = root_tests(source, features[package])
         unrun.extend(f"{package} {name}: every test in it is ignored or needs a feature or another OS" for name in skipped)
         return names
     def prove(package, harness, *names):
@@ -754,6 +806,7 @@ def lane_split(root, selection, *, cross_crate_readers=True):
     # Root modules bounding each crate's change; None runs the crate whole.
     scope = {name: None if selection["mode"] != "scoped" or name in embedded else changed_modules(root, crates[name][0], paths)
              for name in direct | (embedded & crates.keys())}
+    features = worker_features(root, crates, {*scope, "cas", "cas-runtime"}) if crates else {}
     sources = {}
     if cross_crate_readers and crates and path_owners:
         # The workspace fallback still emits scoped worker commands.
@@ -766,6 +819,21 @@ def lane_split(root, selection, *, cross_crate_readers=True):
         except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
             unrun.append(f"cross-crate readers: the Rust sources could not be read ({error})")
     roots = harnesses(root, *crates["cas"]) if "cas" in crates else {}
+    # Cargo registers harness roots directly. The alias inventory can narrow
+    # leaf edits, but a missing inventory cannot remove a registered owner.
+    for target, entry in roots.items():
+        if entry.relative_to(root).as_posix() in paths or not mapping and any(
+                path in paths for path in integration_sources(root, target, entry=entry)):
+            prove("cas", target, *suite_of("cas", entry))
+    # Module-reading contracts pass a Rust module path to a helper, which
+    # chooses between foo.rs, foo/mod.rs and the module's descendants.
+    modules_read = {str(parent) for path in paths if path.endswith(".rs")
+                    for parent in [Path(path).with_suffix(""), *Path(path).parents]
+                    if len(parent.parts) >= 3 and parent.name not in {"src", "tests"}}
+    for stem, files in sources.items():
+        if any(f'"{module}"' in text for text in files.values() for module in modules_read):
+            target = mapping[stem]
+            prove("cas", target, *(suite_of("cas", roots[target]) if target == stem else [f"{stem}::"]))
     # A module-bounded source of another crate, by module path under src/: the
     # cas suites named for that path and the tests named for its subject own it.
     bounded_sources = {path: path.split("/src/", 1)[1].removesuffix(".rs") for path in paths if path.endswith(".rs") and "/src/" in path
@@ -798,14 +866,14 @@ def lane_split(root, selection, *, cross_crate_readers=True):
                                    and "/src/" in path and not path.endswith(".md")):
                     # Its own tests first, then its named owners, else its root module's.
                     source = root / path
-                    features = enabled(name)
+                    flags = features[name]
                     directory = source.parent if source.name == "mod.rs" else source.with_suffix("")
-                    has_tests = path.endswith(".rs") and source.is_file() and module_tests(source, directory, features)
-                    leaf = named_module(source, features) if has_tests else None
+                    has_tests = path.endswith(".rs") and source.is_file() and module_tests(source, directory, flags)
+                    leaf = named_module(source, flags) if has_tests else None
                     if leaf in {"tests", "test"}:
                         parent = directory.parent
                         owner = parent.with_suffix(".rs")
-                        leaf = named_module(owner if owner.is_file() else parent / "mod.rs", features)
+                        leaf = named_module(owner if owner.is_file() else parent / "mod.rs", flags)
                     if has_tests or path not in owned:
                         module = leaf or path.split("/src/", 1)[1].split("/", 1)[0].removesuffix(".rs")
                         prove(name, None, module + "::")

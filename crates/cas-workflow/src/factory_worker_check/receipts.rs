@@ -221,6 +221,7 @@ impl<'a> PassingTests<'a> {
                 .map(|log| passing_run_lines(&log)).unwrap_or_default();
             let valid = match package {
                 Some(package) => test.widened.is_none()
+                    && matches_build(&passing_run, tested_head, &test.filter, &test.batch_packages)
                     && test.executed_filter().is_some_and(|filter| {
                         passing_run_proves(
                             (self.repo, tested_head),
@@ -293,6 +294,7 @@ impl<'a> PassingTests<'a> {
                     && stability.as_ref().is_none_or(stability::valid)
                     && widened.as_ref().is_none_or(widened::valid)
                     && synced.harness.as_deref().is_none_or(valid_package)
+                    && matches_build(&synced.passing_run, &synced.tested_head, &synced.filter, &synced.batch_packages)
                     && passing_run_digest(&synced.filter, &synced.passing_run, synced.workspace.as_deref(), &synced.batch_packages) == synced.log_sha256
                     && if adapter { stability.is_some() || widened.is_some() } else {
                         passing_run_proves((self.repo, &synced.tested_head), &synced.passing_run, &synced.package,
@@ -574,6 +576,17 @@ pub(super) fn read_passing_test_record(
             .is_some_and(|harness| !valid_package(harness))
     {
         return None;
+    }
+    if !test.batch_packages.is_empty() {
+        let [package] = record.packages.as_slice() else { return None };
+        let run = passing_run_lines(&std::fs::read_to_string(test.selected_log.as_ref()?).ok()?);
+        if test.ran.is_none() || test.widened.is_some() || test.workspace.is_some()
+            || !matches_build(&run, &record.head, &test.filter, &test.batch_packages)
+            || passing_run_proves((repo, &record.head), &run, package, test.harness.as_deref(),
+                &test.filter, test.count, test.stability.as_ref()).is_err()
+        {
+            return None;
+        }
     }
     if let Some(ran) = &test.ran {
         let Selection::Test { package: ran_package, target, filter, workspace } = ran else {

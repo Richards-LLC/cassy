@@ -346,6 +346,25 @@ mod untested;
         self.assertIn(archive, printed('cas-cli/tests/alpha_test.rs'))
         self.assertNotIn(archive, printed('docs/guide.md'))
 
+    def test_grouped_dependencies_and_host_cfg(self):
+        for section in ("dependencies", "dev-dependencies"):
+            self.put("cas-cli/Cargo.toml", f"""[package]
+name="cas"
+[{section}]
+shared={{path="../crates/shared",features=["extra"]}}
+""")
+            self.put("crates/shared/Cargo.toml", '[package]\nname="shared"\n[features]\nextra=[]\n')
+            self.put("crates/shared/src/lib.rs", """
+mod regular { #[test] fn ordinary() {} }
+#[cfg(feature="extra")] mod feature_only;
+""")
+            path = "crates/shared/src/feature_only.rs"
+            self.put(path, '#[cfg(target_os="macos")] #[test] fn apple() {}\n#[cfg(not(target_os="linux"))] #[test] fn other() {}\n')
+            for host in ("darwin", "linux"):
+                with patch.object(sys, "platform", host):
+                    split = impact.lane_split(self.root, dict(paths=[path], mode="scoped", commands=[]))
+                    self.assertEqual("test(feature_only::)" in split["batch"], host == "darwin", (host, section, split))
+
     def test_worker_command_runs_the_cas_suite_that_tests_another_crate_cas_ca385c0e(self):
         # Landing runs 51078570717 and 51088157812: a cas-cloud and a cas-mcp-server
         # delivery each broke a cas integration test the printed set left out.
@@ -650,6 +669,22 @@ path="tests/builtin_archive_portability_test.rs"
             self.assertIn("binary(integration_contracts) and test(warning_hygiene_test::)", split["lane"])
             self.assertIn("--test integration_contracts -E 'test(warning_hygiene_test::)'", split["batch"])
             self.base = self.git("rev-parse", "HEAD")
+
+    def test_manifest_owns_root_and_leaf_without_inventory(self):
+        self.install_directory_main_inventory()
+        self.put("cas-cli/tests/alpha_test.rs", "#[test] fn original() {}")
+        self.put("cas-cli/tests/beta_test.rs", "#[test] fn sibling() {}")
+        for path in ("cas-cli/tests/integration/contracts.rs", "cas-cli/tests/alpha_test.rs"):
+            plan = dict(paths=[path], mode="scoped", commands=[])
+            if "integration/" in path:
+                self.assertIn("test(alpha_test::)", impact.lane_split(self.root, plan)["batch"])
+            with patch.object(impact, "inventory", side_effect=ValueError("unavailable")):
+                self.assertIn("test(alpha_test::)", impact.lane_split(self.root, plan)["batch"])
+
+        self.put("cas-cli/tests/warning_hygiene_test.rs", 'const DAEMON: &str = "crates/shared/src/daemon";')
+        for path in ("crates/shared/src/daemon.rs", "crates/shared/src/daemon/process.rs"):
+            split = impact.lane_split(self.root, dict(paths=[path], mode="scoped", commands=[]))
+            self.assertIn("test(warning_hygiene_test::)", split["batch"])
 
     def test_directory_main_hooks_inventory(self):
         self.install_directory_main_inventory()

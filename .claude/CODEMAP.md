@@ -24,6 +24,7 @@
 - `crates/cas-core/` — core hooks framework, extraction, memory hygiene, temporal search and sync types.
 - `crates/cas-runtime/` — runtime foundation: config (`.cas/config.toml`), bounded processes, Git/GitHub primitives, process liveness (`server_signals.rs`, `process_liveness.rs`), reviewer wording per harness (`builtins/codex_reviewer.rs`), project stack & Fallow detection (`builtins/project_stack.rs`), tool result previews (`tool_preview.rs`), logging and telemetry.
 - `crates/cas-project/` — stores that queue Cloud sync (`store/syncing_*.rs`), revision reconciliation (`cloud/sync_queue/revisions.rs`), project discovery (`store/known_repos.rs`, `store/detect.rs`), saves committed with their queued push (`store/queued_save.rs`), hybrid search, knowledge distillation, migrations and rule/skill sync.
+- `crates/cas-project/src/guide/` — Hitchhiker’s Guide registry and revision-checked saves (`registry.rs`), project schema (`model.rs`), registered checkout lookup (`registered.rs`), and repository scans and drift checks (`scan.rs`).
 - `crates/cas-cloud/` — Cloud client, push/pull sync (`syncer/`), auth, device identity, embeddings drain and project aliases.
 - `crates/cas-factory-ops/` — worktrees, Git operations, artifacts/proofs, binding coordination, maintenance daemon, gates, QA evidence/registry, preflight, scratch locations (`factory_scratch.rs`) and the scan for fixed waits and long text pins in tests (`test_smells.rs`).
 - `crates/cas-workflow/` — accounts, agent identity, peer coordination (`cloud/presence.rs`, `cloud/peer_claims.rs`, `cloud/crown.rs`, `cloud/epic_split.rs`), worker lifecycle and build slot ownership (`factory_target_cache/`), test selection and receipts (`factory_worker_check/selection.rs`, `factory_worker_check/receipts.rs`), supervisor continuity/notices, build guard/routing, QA batch/impact/post-release and quality ledger.
@@ -50,6 +51,7 @@
 - `cas-cli/src/ops/` — host trait installations for extracted crates (`factory_ops_host.rs`, `workflow_host.rs`, `delivery_host.rs`, `hooks_adapter.rs`).
 - `cas-cli/src/cli/` — subcommands: `init.rs`, `setup.rs`, `first_run.rs`, `doctor/`, `update.rs`, `factory/`, `hub.rs`, `task_cmd.rs`, `ledger.rs`, `ci_audit.rs` and `ci_audit/` (collection and job verdicts), `fixy_cmd.rs`, `theme_cmd.rs`, `tools_cmd.rs`, `integrate/`, `violet_cmd/`, `wait.rs`, `release_automation.rs`, `release_precheck.rs`.
 - `cas-cli/src/cli/qa_android.rs`, `cas-cli/src/cli/qa_android/` — `cas qa android` dispatch, emulator leases, numbered UI actions, recipe walks and release checks.
+- `cas-cli/src/cli/guide_cmd.rs` — `cas guide` setup, list, show, preview and save commands.
 - `cas-cli/src/builtins/` — canonical builtin skills (`skills/cas-supervisor/`, `skills/cas-cut-release/`, `skills/violet/`, `skills/cas-writing-tests/`, `skills/cas-qa-craft/`), agents and reference-history manifest.
 - `cas-cli/src/cli/ci_audit/queue.rs` and `cas-cli/src/cli/ci_audit/landings.rs` — queue time and required checks at landing.
 - `cas-cli/src/bridge/server/`, `cas-cli/src/hub/`, `cas-cli/src/mcp/`, `cas-cli/src/ui/` — CLI-side bridge, hub/MCP/UI facades and host bindings.
@@ -67,6 +69,7 @@
 - `crates/cas-factory/src/director.rs` tracks merge activity. `crates/cas-workflow/src/factory_delivery_wake.rs` selects the live supervisor and reports stalled merges.
 - `crates/cas-mcp-server/src/tools/service/` — bounded tool dispatch (`server_handler.rs`, `mutation_receipt.rs`, `merge_response.rs`, `close_continuation.rs`, `factory_ops/`, `agent_search_system/`).
 - `crates/cas-store/src/agent_store/` — `ops_agent.rs` (transactional registration, claim-metadata preservation, `patch_metadata`), `continuity.rs` (`SessionEnd` snapshots, Commander handoff receipts, inherited request resolution, claims and lineage checks).
+- `crates/cas-mcp-server/src/tools/service/guide_ops.rs` — `guide` MCP handlers and JSON operations shared with the CLI.
 - `crates/cas-store/src/prompt_queue_store/recipient_delivery.rs` — automatic inbox delivery and reference-only reads of commands reserved during handoff.
 - `crates/cas-store/src/prompt_queue_store/delivery_classification.rs` classifies actionable status updates. `crates/cas-workflow/src/supervisor_message_wakes.rs` applies wake limits and reports the requested wake.
 - `crates/cas-store/src/verification_store/current.rs` — current dispatch and verdict selection for close and recovery.
@@ -82,6 +85,8 @@
 - `crates/cas-factory-runtime/src/factory/daemon/runtime/` — daemon entrypoint (`mod.rs`), the merge line's staging and closeout passes (`merge_line.rs`, sharing state through `crates/cas-workflow/src/landing_line.rs`), `delivery/`, `queue_and_events/` (`delivery_wakes.rs`), `commander_mirror/`, `violet_intake.rs`, `progress_watchdog.rs`, `supervisor_commands/`.
 - `crates/cas-hub/src/` — `hub.rs`, `server.rs` (router), `server/`, `projects.rs` (bounded discovery), `command_receipts.rs`, `composer_upload.rs`, `gateway_accounts.rs`, `auth/`.
 - `hub-web/src/` — Commander UI (`main.ts`, `connection.ts`, `conversation-store.ts`, `project-navigation.ts`, `project-crown.ts`, `project-lanes.ts`, `markdown-renderer.ts`, `appearance-panel.ts`, `theme.ts`, `launch-session.ts`).
+- `crates/cas-hub/src/guide_routes.rs` — Commander Guide directory, preview and save routes.
+- `hub-web/src/guide-panel.ts`, `hub-web/src/guide-model.ts` — Commander Guide sheet, draft editing and request types.
 - `crates/cas-delivery/src/theme/` — scene files and assets in `assets.rs`, browser previews & gallery thumbnails in `capture.rs` and `ops.rs`, contrast probes in `render.rs` and team transfers in `library/manifest.rs` and `library/transfer.rs`.
 - `crates/cas-hub/src/theme_routes.rs`, `hub-web/src/scene-layer.ts`, `hub-web/src/tank-mode.ts` — scene tickets, frame loading and heartbeat checks, idle entry and wake controls.
 - `hub-web/fixtures/theme-specimen.ts` — preview page for desktop and phone theme captures.

@@ -34,6 +34,7 @@ projects:
       - title: "Cassy README"
         url: "https://github.com/Richards-LLC/cassy/blob/main/README.md"
         link_status: "verified"
+        x_checked_by: "kept"
     rehearsal_status: "unverified"
     strings:
       - key: repo_url
@@ -41,6 +42,7 @@ projects:
         value: "https://github.com/Richards-LLC/cassy"
         kind: repo
     ci_deploy:
+      x_pipeline_owner: "kept"
       ci_provider: "GitHub Actions"
       workflows:
         - ".github/workflows/ci.yml"
@@ -50,6 +52,10 @@ projects:
           method: "GitHub Releases"
           notes: "Detected from .github/workflows/release.yml; Linux and macOS archives"
           verified: false
+          x_region: "kept"
+    detected:
+      x_scanned_by: "kept"
+      files: {}
   - slug: roambench
     name: "RoamBench"
     repo: "Richards-LLC/roambench"
@@ -69,14 +75,17 @@ projects:
 x_generated_by: "hand"
 "#;
 
-/// A registered Cassy project: a pinned key and a GitHub origin.
+/// A registered Cassy project with a pinned key and a GitHub origin.
 fn project(key: &str, repo: &str) -> tempfile::TempDir {
+    root(&format!("[project]\ncanonical_id = \"{key}\"\n"), &format!("git@github.com:{repo}.git"))
+}
+
+fn root(config: &str, origin: &str) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     std::fs::create_dir(root.join(".cas")).unwrap();
-    std::fs::write(root.join(".cas/config.toml"), format!("[project]\ncanonical_id = \"{key}\"\n")).unwrap();
-    let origin = format!("git@github.com:{repo}.git");
-    for args in [&["init", "-q"][..], &["remote", "add", "origin", &origin]] {
+    std::fs::write(root.join(".cas/config.toml"), config).unwrap();
+    for args in [&["init", "-q"][..], &["remote", "add", "origin", origin]] {
         assert!(Command::new("git").arg("-C").arg(root).args(args).status().unwrap().success());
     }
     dir
@@ -124,17 +133,17 @@ fn every_field(project: &mut Project) {
         notes: None,
         verified: true,
     };
-    project.ci_deploy = Some(CiDeploy {
-        ci_provider: Some("GitHub Actions".into()),
-        workflows: vec![".github/workflows/release.yml".into()],
-        targets: vec![
-            target(DeployPlatform::Web, "production", "Vercel"),
-            target(DeployPlatform::MobileIos, "testflight", "EAS Submit"),
-            target(DeployPlatform::MobileAndroid, "internal", "Play Console"),
-        ],
-        rollback: Some("Promote the previous release, then revert the merge.".into()),
-        last_audited: Some("2026-12-28".into()),
-    });
+    project.docs[0].link_status = LinkStatus::Broken;
+    let ci = project.ci_deploy.as_mut().unwrap();
+    ci.workflows.push(".github/workflows/release.yml".into());
+    ci.targets[0].verified = true;
+    ci.targets.extend([
+        target(DeployPlatform::Web, "production", "Vercel"),
+        target(DeployPlatform::MobileIos, "testflight", "EAS Submit"),
+        target(DeployPlatform::MobileAndroid, "internal", "Play Console"),
+    ]);
+    ci.rollback = Some("Promote the previous release, then revert the merge.".into());
+    ci.last_audited = Some("2026-12-28".into());
     project.procedures.push(Procedure {
         title: "Cut a release".into(),
         summary: "Tag, wait for publish, announce.".into(),
@@ -156,6 +165,11 @@ fn a_registered_project_keeps_its_guide_id_and_every_field_across_a_save() {
     let read = guide.preview(cassy.path()).unwrap();
     assert_eq!((read.state, read.project.cassy_project_id.as_deref()), (State::Linked, Some("github.com/richards-llc/cassy")));
     let mut edit = read.project.clone();
+    edit.docs[0] = DocLink { title: "Elsewhere".into(), url: "https://example.com/elsewhere".into(), link_status: LinkStatus::Unverified };
+    assert!(matches!(guide.save(cassy.path(), read.revision.as_deref(), &edit), Err(GuideError::Conflict { .. })));
+    assert_eq!(text(&guide), before);
+
+    let mut edit = read.project.clone();
     every_field(&mut edit);
     guide.save(cassy.path(), read.revision.as_deref(), &edit).unwrap();
     assert_eq!(guide.preview(cassy.path()).unwrap().project, edit);
@@ -164,7 +178,9 @@ fn a_registered_project_keeps_its_guide_id_and_every_field_across_a_save() {
     let (entry, next) = (before.find("  - slug: cassy\n").unwrap(), before.find("  - slug: roambench\n").unwrap());
     assert_eq!(after[..entry], before[..entry]);
     assert!(after.ends_with(&before[next..]));
-    assert!(after.contains("    x_runbook_owner: kept\n"));
+    for unknown in ["x_runbook_owner", "x_checked_by", "x_pipeline_owner", "x_region", "x_scanned_by"] {
+        assert!(after.contains(&format!("{unknown}: kept\n")), "{unknown} was dropped");
+    }
 
     let roambench = project("roambench-key", "richards-llc/RoamBench");
     let read = guide.preview(roambench.path()).unwrap();
@@ -202,14 +218,23 @@ fn a_pasted_credential_is_refused_without_being_repeated_or_written() {
     let read = guide.preview(cassy.path()).unwrap();
     let before = text(&guide);
 
-    let patch = format!(r#"{{"strings":[{{"key":"deploy","label":"Deploy hook","value":"https://api.example.com/hook?t={TOKEN}","kind":"url"}}]}}"#);
-    let refused = guide.save(cassy.path(), read.revision.as_deref(), &read.project.patched(&patch).unwrap()).unwrap_err();
+    let mut pasted = serde_json::json!(read.project);
+    pasted["strings"][0]["value"] = format!("https://api.example.com/hook?t={TOKEN}").into();
+    let refused = guide.save(cassy.path(), read.revision.as_deref(), &parse_project(&pasted.to_string()).unwrap()).unwrap_err();
     assert_eq!(refused, GuideError::Secret { field: "strings[0].value".into() });
+    pasted["scope"] = TOKEN.into();
+    pasted["deploy_key"] = TOKEN.into();
+    let misplaced = parse_project(&pasted.to_string()).unwrap_err();
 
-    let misplaced = read.project.patched(&format!(r#"{{"scope":"{TOKEN}","deploy_key":"{TOKEN}"}}"#)).unwrap_err();
-    for error in [&refused, &misplaced] {
-        let shown = format!("{error} {}", serde_json::json!(error));
-        assert!(!shown.contains(TOKEN) && !shown.contains("ghp_"), "{shown}");
+    // A credential in the checkout's origin or pin never becomes the project's ID.
+    let origin = format!("https://deploy:{TOKEN}@github.com/Richards-LLC/cassy.git?token={TOKEN}#{TOKEN}");
+    let by_origin = guide.preview(root("", &origin).path()).unwrap();
+    assert_eq!((by_origin.state, by_origin.project.cassy_project_id.as_deref()), (State::Linked, Some("github.com/richards-llc/cassy")));
+    let pinned = guide.preview(project(TOKEN, "Richards-LLC/cassy").path()).unwrap_err();
+    assert!(matches!(pinned, GuideError::UntrustedRoot { .. }));
+
+    for shown in [format!("{refused} {misplaced} {pinned}"), serde_json::json!([refused, misplaced, pinned, by_origin]).to_string()] {
+        assert!(!shown.contains("ghp_"), "{shown}");
     }
     assert_eq!(text(&guide), before);
 }

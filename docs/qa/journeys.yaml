@@ -4047,6 +4047,16 @@ bug_families:
     tasks: [cas-f5d50c6d]
     invariants: [HUB-J10-GOAL]
     journeys: [HUB-J10]
+  commander-html-preview-reload:
+    title: A running HTML preview reloaded and flashed black when the thread or the shell around it updated
+    tasks: [cas-828bbd86]
+    invariants: [HUB-J22-DECK-LIVE-STAGE, HUB-J22-REPLY-FILES, HUB-J4-VISUAL-SANDBOX]
+    journeys: [HUB-J22, HUB-J4]
+  finish-standby-every-harness:
+    title: Finish and Standby confirm from each harness's own turn end, and a long wrap-up reads as running instead of Unconfirmed
+    tasks: [cas-2280c5b6]
+    invariants: [HUB-J27-OBSERVED-OUTCOME]
+    journeys: [HUB-J27]
 ignore:
 - hub-web/dist/**
 - hub-web/src/**/*.test.ts

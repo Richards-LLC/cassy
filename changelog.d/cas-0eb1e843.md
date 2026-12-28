@@ -1,3 +1,0 @@
-### Fixed — Factory
-
-- **Three failed review rounds now stop a task until the operator allows one more** — Was: from the third rejection, writing `approach: simplify` or `approach: drop` released another repair every time, and one delivery took 52 returns. Now: after three failed rounds since the last approval, no repair or review starts, whatever the reason says and whoever holds the task. The operator is told once, with the count, the last failure and the last decision. Their Commander reply "one more round" about that task allows one; cancelling still works. A supervisor's return counts as a failed round. The first two that name CI, failing tests, a rebase, a merge conflict or a merge source don't, except in the round the operator allowed.

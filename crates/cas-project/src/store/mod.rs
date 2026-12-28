@@ -139,6 +139,7 @@ pub mod detect;
 pub mod foreign_project_guard;
 pub mod known_repos;
 pub mod mutation_receipt;
+pub mod registered_projects;
 pub mod supervisor_commands;
 mod quarantine_task;
 // `cli/memory.rs` (T5 cas-07d7) and the syncing-store wrappers all

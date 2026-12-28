@@ -177,6 +177,7 @@ pub fn delivery_harness(core: &CasCore, task: &Task) -> cas_mux::SupervisorCli {
 
 fn launch_accounts(
     reviewer: &LlmRoleConfig,
+    strict: bool,
     root: &Path,
     worktree: &Path,
     delivery: cas_mux::SupervisorCli,
@@ -187,7 +188,7 @@ fn launch_accounts(
     let mut refusals = Vec::new();
     let mut exhausted = false;
     let configured = reviewer_cli(reviewer).map_err(LaunchFailure::Environment)?;
-    for cli in reviewer_first(configured, verifier_order(delivery).to_vec()) {
+    for cli in reviewer_first(configured, verifier_order(delivery).to_vec(), strict) {
         if cli == SupervisorCli::Agy {
             if let Some((reason, spent)) = agy_refusal {
                 refusals.push(format!("agy: {reason}"));
@@ -282,6 +283,7 @@ fn launch_accounts(
 
 fn launch_gateway(
     reviewer: &LlmRoleConfig,
+    strict: bool,
     delivery: cas_mux::SupervisorCli,
     gateway: &cas_mux::gateway::VerifierTransport,
     gateway_refusals: &HashMap<cas_mux::SupervisorCli, (String, bool)>,
@@ -291,12 +293,14 @@ fn launch_gateway(
     let mut refusals = Vec::new();
     let mut exhausted = false;
     let (ordered, quota_excluded) = quota_aware_verifier_order(reviewer, delivery, quota, chrono::Utc::now());
-    for (_, reason) in quota_excluded {
-        refusals.push(reason);
-        exhausted = true;
-    }
     let configured = reviewer_cli(reviewer).map_err(LaunchFailure::Environment)?;
-    for cli in reviewer_first(configured, ordered) {
+    for (cli, reason) in quota_excluded {
+        if !strict || Some(cli) == configured {
+            refusals.push(reason);
+            exhausted = true;
+        }
+    }
+    for cli in reviewer_first(configured, ordered, strict) {
         let label = match cli {
             SupervisorCli::Agy => "Antigravity (agy)",
             SupervisorCli::Codex => "Codex",
@@ -315,13 +319,13 @@ fn launch_gateway(
             }
         };
         let named = reviewer.model.is_some() && configured == Some(cli);
-        if (named || cli == SupervisorCli::Agy)
+        if (strict || named || cli == SupervisorCli::Agy)
             && let Some(reason) = gateway.unserved_model(cli.backend().name(), &recipe.model)
         {
             if named {
                 return Err(LaunchFailure::Environment(format!("{reason}. Set llm.reviewer.model to one it serves")));
             }
-            refusals.push(format!("agy: {reason}"));
+            refusals.push(format!("{label}: {reason}"));
             continue;
         }
         let environment = match cas_workflow::host::host().gateway_verifier_environment(cli) {
@@ -1230,9 +1234,21 @@ fn run_with_failover(
     output: &mut PathBuf,
 ) -> Result<(HarnessRun, Option<String>), String> {
     let reviewer = reviewer_settings(root)?;
-    if let Some(cli) = reviewer_cli(&reviewer)? {
+    let strict = if let Some(cli) = reviewer_cli(&reviewer)? {
         verifier_recipe(&reviewer, cli)?;
-    }
+        crate::config::Config::load(root).map_err(|error| error.to_string())?.factory().strict_cli
+    } else {
+        false
+    };
+    // Keep a restricted dispatch retryable through the existing failed-claim
+    // release path, including when the last allowed account refuses mid-run.
+    let no_capacity = |detail: String| {
+        if strict {
+            Err(detail)
+        } else {
+            Ok((HarnessRun::AccountsExhausted(detail), None))
+        }
+    };
     let gateway = cas_mux::gateway::resolve_for_verifier(root)?;
     let live_quota = verifier_live_quota_with(gateway.as_ref(), || {
         crate::provider_quota::read_for_root(Some(root), false)
@@ -1242,9 +1258,10 @@ fn run_with_failover(
     let mut gateway_refusals: HashMap<cas_mux::SupervisorCli, (String, bool)> = HashMap::new();
     loop {
         let launch = match gateway.as_ref() {
-            Some(gateway) => launch_gateway(&reviewer, delivery, gateway, &gateway_refusals, live_quota.as_ref()),
+            Some(gateway) => launch_gateway(&reviewer, strict, delivery, gateway, &gateway_refusals, live_quota.as_ref()),
             None => launch_accounts(
                 &reviewer,
+                strict,
                 root,
                 worktree,
                 delivery,
@@ -1254,15 +1271,15 @@ fn run_with_failover(
         let Launch { cli, target, environment, model, notice } = match launch {
             Ok(candidate) => candidate,
             Err(LaunchFailure::Accounts { detail, exhausted }) if exhausted || !attempted.is_empty() => {
-                return Ok((HarnessRun::AccountsExhausted(detail), None));
+                return no_capacity(detail);
             }
             Err(LaunchFailure::Accounts { detail, .. } | LaunchFailure::Environment(detail)) => return Err(detail),
         };
         if !attempted.insert(target.key()) {
-            return Ok((HarnessRun::AccountsExhausted(format!(
+            return no_capacity(format!(
                 "{} reported exhausted credits or usage and was selected again",
                 target.label(),
-            )), None));
+            ));
         }
         if attempted.len() > 1 {
             *output = attempt_output(root, dispatch)?;
@@ -1304,10 +1321,10 @@ fn run_with_failover(
                         || [result.stderr.as_slice(), result.stdout.as_slice()].into_iter().any(quota_refusal))
                 {
                     if let Err(error) = crate::account_selection::mark_exhausted(&account.folder, chrono::Utc::now()) {
-                        return Ok((HarnessRun::AccountsExhausted(format!(
+                        return no_capacity(format!(
                             "{} account {} reported exhausted credits or usage, but could not be marked unavailable: {error}",
                             account.provider.name(), account.name,
-                        )), None));
+                        ));
                     }
                     continue;
                 }
@@ -2621,7 +2638,7 @@ mod tests {
             "k".into(),
             vec!["claude-opus-5-6".into(), "gpt-6.3-astra".into(), "gemini-4-neon-xhigh".into()],
         );
-        let err = launch_gateway(&LlmRoleConfig::default(), Claude, &gateway, &HashMap::new(), Some(&all_spent))
+        let err = launch_gateway(&LlmRoleConfig::default(), false, Claude, &gateway, &HashMap::new(), Some(&all_spent))
             .err()
             .expect("all-exhausted gateway verifier must fail");
         assert!(matches!(err, LaunchFailure::Accounts { exhausted: true, .. }));

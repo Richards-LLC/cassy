@@ -169,7 +169,7 @@ pub enum RehearsalStatus {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum GuideError {
-    #[error("no Guide checkout is configured; run `cas guide setup <checkout>` or set CAS_GUIDE_DIR")]
+    #[error("no Guide checkout is configured; set CAS_GUIDE_DIR or save a checkout on this machine")]
     NotConfigured,
     #[error("the Guide checkout cannot be used: {reason}")]
     Unsafe { reason: &'static str },
@@ -205,31 +205,7 @@ impl GuideError {
 
 /// Reads a whole entry sent by a client without repeating any of its text in the error.
 pub fn parse_project(json: &str) -> Result<Project, GuideError> {
-    strict(serde_json::from_str(json).map_err(|_| GuideError::invalid("project", "is not valid JSON"))?)
-}
-
-impl Project {
-    /// Applies a JSON merge patch; `null` clears an optional field.
-    pub fn patched(&self, patch_json: &str) -> Result<Project, GuideError> {
-        let patch = serde_json::from_str(patch_json).map_err(|_| GuideError::invalid("project", "is not valid JSON"))?;
-        let mut merged = serde_json::json!(self);
-        merge(&mut merged, patch);
-        strict(merged)
-    }
-}
-
-fn merge(target: &mut Json, patch: Json) {
-    match (target, patch) {
-        (Json::Object(target), Json::Object(patch)) => {
-            for (key, value) in patch {
-                merge(target.entry(key).or_insert(Json::Null), value);
-            }
-        }
-        (target, patch) => *target = patch,
-    }
-}
-
-fn strict(input: Json) -> Result<Project, GuideError> {
+    let input: Json = serde_json::from_str(json).map_err(|_| GuideError::invalid("project", "is not valid JSON"))?;
     let project: Project =
         serde_json::from_value(input.clone()).map_err(|_| GuideError::invalid("project", "does not have the shape of a Guide entry"))?;
     match unknown(&input, &serde_json::json!(project), "") {

@@ -8,3 +8,4 @@ pub mod scan;
 pub use model::*;
 pub use registered::registered_root;
 pub use registry::Guide;
+pub(crate) use registry::checkout_identity;

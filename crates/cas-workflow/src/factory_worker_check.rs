@@ -1772,9 +1772,19 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
             .collect::<Vec<_>>().join(", ");
         bail!("Uncertain inputs. Run worker-check separately for {checks}, then retry this group");
     }
+    let mut declarations = BTreeMap::new();
+    let mut conditional = Vec::new();
     let mut withdrawals = tests;
     for run in &runs {
         if !withdrawals.contains(&run.ran) { withdrawals.push(run.ran.clone()); }
+        if grouped {
+            let mut terms = run.ran.filter().expect("named group").split('|').map(str::trim).collect();
+            if stability::rust::retain_required_terms(&repo, &head, &run.ran, &mut terms, &mut declarations).is_ok() && terms.is_empty() {
+                let name = package_selector(run.ran.package()).expect("package").0;
+                conditional.push(run.ran.harness().map_or_else(|| name.to_owned(), |h| format!("{name}::{h}")));
+                withdrawals.push(run.ran.widen());
+            }
+        }
     }
     // No target may withdraw a prerequisite while a peer is still planning.
     if testing {
@@ -1893,14 +1903,8 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
         command.env("PYTHONDONTWRITEBYTECODE", "1");
         command.arg("-c").arg(include_str!("../../../scripts/worker-proof-guards.py"));
         if guarded { command.arg("--base").arg(base.as_ref().expect("test base")); }
-        if grouped {
-            for run in &runs {
-                let mut terms = run.ran.filter().expect("named group").split('|').map(str::trim).collect();
-                if stability::rust::retain_required_terms(&repo, &head, &run.ran, &mut terms).is_ok() && terms.is_empty() {
-                    let name = package_selector(run.ran.package()).expect("package").0;
-                    command.arg("--conditional").arg(run.ran.harness().map_or_else(|| name.to_owned(), |h| format!("{name}::{h}")));
-                }
-            }
+        for binary in conditional {
+            command.arg("--conditional").arg(binary);
         }
         command.arg("--verified-script").arg(verified)
             .arg("--cargo").arg(cargo)
@@ -2138,7 +2142,7 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
         if let Some(filter) = run.ran.filter() {
             let mut empty = unmatched_filter_terms(filter, &log);
             if !empty.is_empty() {
-                stability::rust::retain_required_terms(&repo, &head, &run.ran, &mut empty)?;
+                stability::rust::retain_required_terms(&repo, &head, &run.ran, &mut empty, &mut declarations)?;
             }
             if !empty.is_empty() {
                 bail!(crate::gates::tag("G-61", format!(

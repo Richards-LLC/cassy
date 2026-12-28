@@ -719,11 +719,20 @@ pub fn filter_matches(filter: &str, name: &str) -> bool {
 /// complete frozen inventory. Typos and empty explicit filters still fail.
 pub(in crate::factory_worker_check) fn retain_required_terms(
     repo: &Path, head: &str, selection: &Selection, empty: &mut Vec<&str>,
+    cache: &mut BTreeMap<String, Vec<Test>>,
 ) -> Result<()> {
-    let (manifest, _) = super::super::package_manifest(repo, selection.package())?;
-    let directory = manifest.strip_prefix(repo)?.parent().context("package directory")?;
-    let tree = delivered_tree(repo, head).context("STABILITY_DELIVERY_TREE")?;
-    let (tests, _) = inventory_for_manifests(repo, head, &tree, &BTreeSet::from([directory.to_string_lossy().into_owned()]))?;
+    let tests = match cache.entry(selection.package().to_owned()) {
+        std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+        std::collections::btree_map::Entry::Vacant(entry) => {
+            let Selection::Test { workspace, .. } = selection else { bail!("expected a test selection") };
+            let workspace = repo.join(workspace.as_deref().unwrap_or(Path::new("")));
+            let (manifest, _) = super::super::package_manifest(&workspace, selection.package())?;
+            let directory = manifest.strip_prefix(repo)?.parent().context("package directory")?;
+            let tree = delivered_tree(repo, head).context("STABILITY_DELIVERY_TREE")?;
+            let (tests, _) = inventory_for_manifests(repo, head, &tree, &BTreeSet::from([directory.to_string_lossy().into_owned()]))?;
+            entry.insert(tests)
+        }
+    };
     empty.retain(|term| {
         let mut declarations = tests.iter().filter(|test| test.harness.as_deref() == selection.harness()
             && !test.ignored && filter_matches(term, &test.identity.name)).peekable();

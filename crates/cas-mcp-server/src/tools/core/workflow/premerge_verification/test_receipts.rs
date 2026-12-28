@@ -59,7 +59,9 @@ impl Suite {
                 && test.batch_packages == batch_packages
                 && (test.executed_target() == Some(TestTarget::AllTargets)
                     || (test.executed_target().as_ref() == Some(&expected_target)
-                        && test.executed_filter() == self.args.last().map(String::as_str)))
+                        && test.executed_filter().zip(self.args.last()).is_some_and(|(ran, required)| {
+                            required.split('|').all(|term| ran.split('|').any(|part| part.trim() == term.trim()))
+                        })))
         })
     }
 }

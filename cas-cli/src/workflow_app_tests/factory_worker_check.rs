@@ -718,7 +718,8 @@ if [ "$2" = list ]; then
     python3 - <<'INVENTORY'
 import json
 from pathlib import Path
-tests = {'cas-hooks': ['selected_one', 'selected_two'], 'cas-project': ['selected_changed', 'selected_cases::case_1'],
+tests = {'cas-hooks': ['selected_one', 'selected_two'], 'cas-project': ['selected_changed', 'selected_cases::case_1', 'independent'],
+         'cas::integration_factory': ['unrelated_one', 'unrelated_two', 'codex_trust::tests::spawn'],
          'cas-hub': ['selected'], 'cas-project::other': ['selected']}
 if Path('target/omitted').exists():
     tests['cas-hooks'].append('selected_extra')
@@ -753,9 +754,9 @@ exec "$@" > target/raw.log 2>&1"#);
     let invocations = std::fs::read_to_string(repo.join("target/invocations")).unwrap();
     assert!(invocations.contains("test_support::lib_test_process_env_mutation_is_isolated"), "{invocations}");
     assert!(invocations.contains("serialized_factory_fields_have_registry_entries_cas_f7b9"), "{invocations}");
-    assert!(invocations.lines().last().unwrap().ends_with("test(unrelated) --status-level pass"), "{invocations}");
-    assert_eq!(invocations.lines().count(), 2);
-    assert!(invocations.lines().next().unwrap().contains("delivery_touches_audited_site"), "{invocations}");
+    assert!(invocations.lines().last().unwrap().ends_with("(test(unrelated)) --status-level pass"), "{invocations}");
+    assert_eq!(invocations.lines().count(), 4);
+    assert!(invocations.lines().nth(2).unwrap().contains("delivery_touches_audited_site"), "{invocations}");
     assert!(!invocations.contains("test(gates::registry_tests)"), "probe answered 0: {invocations}");
     let head = fixture_head(&repo);
     let receipt_path = test_receipt_path(&root, &repo.canonicalize().unwrap(), &head, &targeted_test(&args).unwrap());
@@ -845,7 +846,8 @@ printf '     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped\n'"#);
     let captures = || std::fs::read_dir(selected.parent().unwrap()).unwrap()
         .map(|entry| entry.unwrap().path()).collect::<BTreeSet<_>>();
     let before_guard_failure = captures();
-    fake_cargo(&fake, r#"printf '%s\n' "$*" > target/failed-guard
+    fake_cargo(&fake, r#"if [ "$2" = list ]; then echo '{"rust-suites":{}}'; exit 0; fi
+printf '%s\n' "$*" > target/failed-guard
 printf '     Summary [ 0.01s] 0 tests run: 0 passed, 0 skipped\n'"#);
     assert!(execute_at(&root, &args, &repo, &fake).is_err(), "guard execution itself must be nonzero");
     let after_guard_failure = captures();

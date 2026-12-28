@@ -9,6 +9,7 @@ pub struct Test {
     pub harness: Option<String>,
     source: String,
     parameterized: bool,
+    feature_gated: bool,
     /// `#[ignore]`: a capped run skips it, so its passes can never include it.
     ignored: bool,
     /// GH #2320: the operating systems its `cfg(target_os)` gates (on the
@@ -202,6 +203,7 @@ impl Inventory<'_> {
         let mut cursor = node.walk();
         for node in node.named_children(&mut cursor) {
             let attrs = attributes(node, source);
+            let first = self.tests.len();
             let result = (|| -> Result<()> {
             // A semicolon can place an item macro inside an expression statement.
             let node = if node.kind() == "expression_statement" {
@@ -225,6 +227,7 @@ impl Inventory<'_> {
                     let platforms = narrow(self.platforms.as_ref(), attrs.iter().map(|(_, attr)| cfg_platforms(attr)));
                     self.tests.push(Test {
                         platforms,
+                        feature_gated: false,
                         identity: Identity::exact(path, name), package: package.into(),
                         harness: harness.map(str::to_owned), source: source[begin..node.end_byte()].into(),
                         parameterized: attrs.iter().any(|(_, attr)| attribute.captures(attr)
@@ -297,6 +300,13 @@ impl Inventory<'_> {
             }
             Ok(())
             })();
+            // Mark descendants of a gated module as well as gated functions.
+            if self.tests.len() > first && attrs.iter().any(|(_, attr)| {
+                let compact = attr.split_whitespace().collect::<String>();
+                compact.starts_with("#[cfg(") && compact.contains("feature=")
+            }) {
+                for test in &mut self.tests[first..] { test.feature_gated = true; }
+            }
             if let Err(error) = result {
                 // Keep independent module inputs discoverable. The caller
                 // widens only an input whose own structure is uncertain.
@@ -694,6 +704,23 @@ pub fn filter_matches(filter: &str, name: &str) -> bool {
         let value = intersection.trim().trim_start_matches("test(").trim_end_matches(')');
         value.strip_prefix('=').map_or_else(|| name.contains(value), |exact| name == exact)
     }))
+}
+
+/// Only a declared, feature-dependent candidate can be absent from a
+/// complete frozen inventory. Typos and empty explicit filters still fail.
+pub(in crate::factory_worker_check) fn retain_required_terms(
+    repo: &Path, head: &str, selection: &Selection, empty: &mut Vec<&str>,
+) -> Result<()> {
+    let (manifest, _) = super::super::package_manifest(repo, selection.package())?;
+    let directory = manifest.strip_prefix(repo)?.parent().context("package directory")?;
+    let tree = delivered_tree(repo, head).context("STABILITY_DELIVERY_TREE")?;
+    let (tests, _) = inventory_for_manifests(repo, head, &tree, &BTreeSet::from([directory.to_string_lossy().into_owned()]))?;
+    empty.retain(|term| {
+        let mut declarations = tests.iter().filter(|test| test.harness.as_deref() == selection.harness()
+            && !test.ignored && filter_matches(term, &test.identity.name)).peekable();
+        declarations.peek().is_none() || declarations.any(|test| !test.feature_gated)
+    });
+    Ok(())
 }
 
 /// Rust macros can turn one declaration into a module of generated cases.

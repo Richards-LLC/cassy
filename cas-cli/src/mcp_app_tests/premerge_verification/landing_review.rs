@@ -365,6 +365,7 @@ async fn files_merged_in_from_main_are_not_the_deliverys_own_cas_7c9e() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn review_waits_for_the_changed_crates_tests_cas_311ba680() {
+    const WIDGET: &str = "test(gear::) | test(inverse::) | test(other_target::)";
     for case in ["carried", "narrowed", "ruled", "no_rust"] {
         let mut env = TestEnvGuard::temp_home();
         let (f, core) = landing_fixture(&mut env);
@@ -378,11 +379,16 @@ async fn review_waits_for_the_changed_crates_tests_cas_311ba680() {
             commit_file(repo, &format!("scripts/{name}"), script, "lane script");
         }
         if case == "carried" {
-            commit_file(repo, "crates/widget/Cargo.toml", "[package]\nname='widget'\n[features]\nextra=[]\n", "optional tests");
+            commit_file(repo, "crates/widget/Cargo.toml", "[package]\nname='widget'\n[features]\nextra=[]\nforeign=[]\n", "optional tests");
+            let lib = fs::read_to_string(repo.join("crates/widget/src/lib.rs")).unwrap();
+            commit_file(repo, "crates/widget/src/lib.rs", &format!(r#"{lib}
+#[cfg(feature = "foreign")] mod other_target {{ #[test] fn unavailable() {{}} }}
+#[cfg(not(feature = "foreign"))] mod inverse {{ #[test] fn native() {{}} }}
+"#), "conditional tests");
             commit_file(repo, "cas-cli/Cargo.toml", "[package]\nname='cas'\n[features]\ndefault=['dep:widget']\n[dependencies]\nwidget={path='../crates/widget',optional=true,features=['extra']}\n", "feature consumer");
-            commit_file(repo, "Cargo.toml", "[workspace]\nmembers=['crates/widget','cas-cli','runtime']\n", "members");
+            commit_file(repo, "Cargo.toml", "[workspace]\nresolver='2'\nmembers=['crates/widget','cas-cli','runtime']\n", "members");
             commit_file(repo, "scripts/check-test-shape.py", include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/check-test-shape.py")), "shape");
-            commit_file(repo, "runtime/Cargo.toml", "[package]\nname='cas-runtime'\n", "runtime");
+            commit_file(repo, "runtime/Cargo.toml", "[package]\nname='cas-runtime'\n[target.'cfg(windows)'.dependencies]\nwidget={path='../crates/widget',features=['foreign']}\n", "runtime");
             commit_file(repo, "runtime/src/lib.rs", r#"
 mod config { mod mod_tests { #[test] fn serialized_factory_fields_have_registry_entries_cas_f7b9() {} } }
 "#, "config guard");
@@ -404,6 +410,12 @@ mod gates { mod registry_tests {
         }
         run(repo, &["push", "-q", "origin", "main"]);
         run(lane, &["merge", "-q", "--no-edit", "main"]);
+        if case == "carried" {
+            let manifest = fs::read_to_string(lane.join("crates/widget/Cargo.toml")).unwrap();
+            commit_file(lane, "crates/widget/Cargo.toml", &format!("{manifest}# test every module\n"), "whole widget");
+            let guard = fs::read_to_string(lane.join("runtime/src/lib.rs")).unwrap();
+            commit_file(lane, "runtime/src/lib.rs", &guard.replace("() {}", "() { std::hint::black_box(1); }"), "edit the only runtime guard");
+        }
         let tested = if case == "no_rust" {
             run(lane, &["checkout", "-q", "main", "--", "crates"]);
             commit_file(lane, "tools/turn.py", "print('turn')\n", "feat(cas-br01): turn tool")
@@ -423,10 +435,14 @@ mod gates { mod registry_tests {
             env.set("CAS_FACTORY_BUILD_GUARD", "off");
             env.set("NEXTEST_PROFILE", "default");
             let args = ["nextest", "run", "-p", "cas", "--lib", "-E", "test(cli::tests::) | test(gates::registry_tests::)",
-                "--and", "nextest", "run", "-p", "widget", "--lib", "-E", "test(gear::)"].map(str::to_owned);
+                "--and", "nextest", "run", "-p", "widget", "--lib", "-E", WIDGET,
+                "--and", "nextest", "run", "-p", "cas-runtime", "--lib", "-E", "test(config::)"].map(str::to_owned);
             execute_at(&root, &args, lane, std::path::Path::new("cargo")).unwrap();
-            let path = test_receipt_path(&root, &lane.canonicalize().unwrap(), &tested, &targeted_test(&args[8..]).unwrap());
+            let path = test_receipt_path(&root, &lane.canonicalize().unwrap(), &tested, &targeted_test(&args[8..15]).unwrap());
             let original = fs::read(&path).unwrap();
+            let receipt: serde_json::Value = serde_json::from_slice(&original).unwrap();
+            let log = fs::read_to_string(receipt["test"]["selected_log"].as_str().unwrap()).unwrap();
+            assert!(log.contains("gear::shifts") && log.contains("inverse::native") && !log.contains("other_target::"), "{log}");
             fs::remove_file(&path).unwrap();
             Some((path, original))
         } else { None };
@@ -477,19 +493,19 @@ mod gates { mod registry_tests {
         }
         match case {
             "carried" => {
-                passed("widget", "test(gear::)");
+                passed("widget", WIDGET);
                 // Standalone widget omits the extra tests enabled by cas.
                 waits(&["widget --lib"]);
                 let (path, original) = grouped.unwrap();
                 let mut receipt: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
                 let log = std::path::PathBuf::from(receipt["test"]["selected_log"].as_str().unwrap());
                 let standalone = fs::read_to_string(&log).unwrap();
-                fs::write(&log, format!("{standalone}worker-build {tested} cas,cas-runtime,widget test(gear::)\n")).unwrap();
+                fs::write(&log, format!("{standalone}worker-build {tested} cas,cas-runtime,widget {WIDGET}\n")).unwrap();
                 receipt["test"]["batch_packages"] = serde_json::json!(["cas", "cas-runtime", "widget"]);
                 fs::write(&path, serde_json::to_vec(&receipt).unwrap()).unwrap();
                 waits(&["widget --lib"]);
                 assert!(!crate::factory_worker_check::PassingTests::new(&root, lane, &tested).portable()
-                    .iter().any(|r| r.package == "widget" && r.filter == "test(gear::)"));
+                    .iter().any(|r| r.package == "widget" && r.filter == WIDGET));
                 fs::write(path, original).unwrap();
             }
             "ruled" => drop(call(&f.supervisor, note).await),
@@ -570,7 +586,7 @@ esac
             .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
             .find_map(|value| value.get("tests").cloned()).unwrap();
         match case {
-            "carried" => assert!(tests["passed"].to_string().contains(&format!("{tested} widget --lib test(gear::) 2")), "{tests}"),
+            "carried" => assert!(tests["passed"].to_string().contains(&format!("{tested} widget --lib {WIDGET} 3")), "{tests}"),
             "narrowed" => assert!(tests["passed"].to_string().contains("widget --lib test(cog::) | test(gear::) 3"), "{tests}"),
             "ruled" => assert!(tests["not_run"].to_string().contains("widget --lib: needs a GPU"), "{tests}"),
             _ => assert!(tests.is_null(), "{tests}"),

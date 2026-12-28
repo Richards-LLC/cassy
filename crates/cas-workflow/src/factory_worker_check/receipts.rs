@@ -544,7 +544,14 @@ pub(super) fn record_execution(root: &Path, head: &str, ran: &Selection, roots: 
     std::fs::create_dir_all(path.parent().context("execution directory")?)?;
     match File::create_new(&path) {
         Ok(mut file) => std::io::Write::write_all(&mut file, &bytes)?,
-        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists && std::fs::read(&path)? == bytes => {}
+        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+            // A supervisor can present the same worker log. Preserve the
+            // original binary identity and require the same invocation.
+            let (saved, digest): (String, String) = serde_json::from_slice(&std::fs::read(&path)?)?;
+            if digest != execution_digest(head, ran, roots, &saved, &passing_run_lines(contents)) {
+                anyhow::bail!("test log was recorded for another invocation");
+            }
+        }
         Err(err) => return Err(err.into()),
     }
     Ok(())

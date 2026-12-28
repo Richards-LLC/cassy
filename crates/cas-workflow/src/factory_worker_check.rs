@@ -773,6 +773,7 @@ pub fn record_supervisor_test(
     let package_dir = nested_package(&repo, &workspace, ran.package())?;
     let _lane = lock_supervisor_receipt_lane(&root, &repo)?;
     let path = selection_receipt_path(&root, &repo, &evidence.head, &ran);
+    update_withdrawals(&root, &repo, &evidence.head, std::slice::from_ref(&path), true)?;
     // Just like an executed retry, failed evidence invalidates only this
     // exact command's earlier receipt, never another selection's proof.
     match std::fs::remove_file(&path) {
@@ -848,6 +849,9 @@ pub fn record_supervisor_test(
     }
     passing_run_proves((&repo, &evidence.head), &passing_run_lines(&log), &test.package,
         test.harness.as_deref(), &test.filter, count, None)?;
+    if !unmatched_filter_terms(&test.filter, &log).is_empty() {
+        bail!("selected log does not show every requested filter term passing");
+    }
     record_execution(&root, &evidence.head, &ran, &[], ran.package(), &log_path, std::str::from_utf8(&bytes)?)?;
     let provenance = SupervisorRecordedProof {
         supervisor_id,
@@ -1779,7 +1783,7 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
         bail!("Uncertain inputs. Run worker-check separately for {checks}, then retry this group");
     }
     // No target may withdraw a prerequisite while a peer is still planning.
-    if grouped {
+    if testing {
         update_withdrawals(&cas_root, &repo, &head, &initial_receipts, true)?;
     }
     for stale in initial_receipts.iter().chain(runs.iter().map(|run| &run.ran_receipt)).collect::<BTreeSet<_>>() {
@@ -1797,7 +1801,7 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
     logical.owned.extend(identities);
     // Close carries ancestor receipts across docs-only commits, even for
     // selections with no changed tests for stability::invalidate to withdraw.
-    if grouped {
+    if testing {
         for (path, record) in stability::records(&cas_root, &repo, &head)? {
             if record.head != head && runs.iter().any(|run|
                 path == selection_receipt_path(&cas_root, &repo, &record.head, &run.ran))
@@ -2109,7 +2113,8 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
     };
     for run in runs {
         let verified = std::fs::read_to_string(&run.count).context("missing verified-test count")?;
-        let (count, binary, expected): (u64, String, Vec<String>) = if grouped {
+        let frozen = guarded && run.ran.filter().is_some();
+        let (count, binary, expected): (u64, String, Vec<String>) = if frozen {
             serde_json::from_str(&verified).context("missing frozen test inventory")?
         } else {
             (verified.trim().parse()?, run.ran.package().to_owned(), Vec::new())
@@ -2142,7 +2147,7 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
             {
                 bail!("Selected test evidence does not match {}: {cause:#} ({})", run.ran.package(), selected_log.display());
             }
-            if grouped {
+            if frozen {
                 let lines = passing_run_lines(&log);
                 let mut passed = pass_rows(&lines).into_iter().map(|(_, name)| name).collect::<Vec<_>>();
                 passed.sort_unstable();
@@ -2150,7 +2155,10 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
                     bail!("Selected log does not match the frozen inventory for {}", run.ran.package());
                 }
             }
-            let empty = unmatched_filter_terms(filter, &log);
+            let mut empty = unmatched_filter_terms(filter, &log);
+            if frozen && !empty.is_empty() {
+                stability::rust::retain_required_terms(&repo, &head, &run.ran, &mut empty)?;
+            }
             if !empty.is_empty() {
                 bail!(crate::gates::tag("G-61", format!(
                     "EMPTY_FILTER_TERM: test: FAIL {head}: {} matched no executed test; no PASS receipt recorded ({})",

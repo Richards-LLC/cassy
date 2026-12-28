@@ -181,6 +181,10 @@ def main():
         build, suites = GUARD_BUILD, {}
         if grouped:
             build, suites = frozen_inventory(args, directory, shared_build(requested))
+            selected_build = build
+        elif '-E' in requested:
+            # Keep standalone features independent of the guard packages.
+            selected_build, suites = frozen_inventory(args, directory, requested[2:requested.index('-E')])
 
         def selected(binary, name):
             if binary not in selections:
@@ -213,7 +217,7 @@ def main():
             if binary == 'cas':
                 extra.update(probe_env, CAS_GATE_AUDIT_COMPLETE=str(completion))
             start = time.monotonic()
-            if grouped:
+            if '-E' in selection:
                 at = selection.index('-E')
                 expression = selection[at + 1]
                 suite = suites[binary]
@@ -221,10 +225,10 @@ def main():
                     sys.exit(f'guards: missing binary {binary}')
                 expected = sorted(name for name, case in suite['testcases'].items()
                                   if not case['ignored'] and matches(expression, name))
-                selection = ['nextest', 'run', *build, '-E', f'binary_id(={binary}) & ({expression})',
+                selection = ['nextest', 'run', *selected_build, '-E', f'binary_id(={binary}) & ({expression})',
                              *selection[at + 2:]]
             total = verified(args.verified_script, args.cargo, selection, count, selected=True, extra=extra)
-            if grouped:
+            if '-E' in selection:
                 Path(count).write_text(json.dumps([total, suite['binary-path'], expected]))
             print(f'selected: PASS package={binary} tests={total} elapsed={time.monotonic() - start:.3f}s', flush=True)
             recheck()

@@ -54,7 +54,6 @@ export function commandPaletteMarkup(input: {
           <h3 id="palette-group-machines" class="palette-group-heading" data-testid="palette-group-heading">Machines</h3>
           ${input.launch === "ready" ? '<button type="button" class="palette-command" data-palette-action="new-session"><span>New session</span><small>Start a supervisor on a project</small></button>' : ""}
           <button type="button" class="palette-command" id="palette-paired-machines"><span>Paired machines</span><small>Hosts, connection and last seen</small></button>
-          <button type="button" class="palette-command" data-palette-action="guide"><span>Project directory</span><small>Owners, URLs, deploys and runbooks per project</small></button>
           ${input.pairing ? '<button type="button" class="palette-command" data-palette-action="pairing-link"><span>Create a pairing link</span><small>A read-only link for another device</small></button>' : ""}
           ${input.quality ? `<button type="button" class="palette-command" data-palette-action="quality"><span>Quality</span><small>${escapeHtml(input.quality)}, release over release</small></button>` : ""}
           ${input.launch === "grant" ? '<button type="button" class="palette-command" data-palette-action="new-session" data-launch-grant="true"><span>New session</span><small>Asks this browser\'s permission first</small></button>' : ""}
@@ -70,6 +69,7 @@ export function commandPaletteMarkup(input: {
         <section class="palette-group" data-palette-group="supervisors" role="group" aria-labelledby="palette-group-supervisors">
           <h3 id="palette-group-supervisors" class="palette-group-heading" data-testid="palette-group-heading">Supervisors</h3>
           <button type="button" class="palette-command" data-palette-action="broadcast"><span>Message all your supervisors</span><small>Broadcast to every live one you own</small></button>
+          <button type="button" class="palette-command" data-palette-action="guide"><span>Project directory</span><small>Owners, URLs, deploys and runbooks per project</small></button>
         </section>
         <details class="palette-group palette-advanced" data-palette-group="advanced">
           <summary class="palette-group-heading" data-testid="palette-group-heading">Advanced</summary>

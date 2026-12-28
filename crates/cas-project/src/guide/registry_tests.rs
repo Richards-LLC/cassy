@@ -160,7 +160,6 @@ fn a_registered_project_keeps_its_guide_id_and_every_field_across_a_save() {
     assert_eq!(Guide::remember_in(host.path(), guide.dir()), Guide::resolve(None, host.path()));
     let before = text(&guide);
 
-    // The registered key is a pin; the Guide stores the same checkout's origin.
     let cassy = project("cas-src", "Richards-LLC/cassy");
     let read = guide.preview(cassy.path()).unwrap();
     assert_eq!((read.state, read.project.cassy_project_id.as_deref()), (State::Linked, Some("github.com/richards-llc/cassy")));
@@ -226,7 +225,6 @@ fn a_pasted_credential_is_refused_without_being_repeated_or_written() {
     pasted["deploy_key"] = TOKEN.into();
     let misplaced = parse_project(&pasted.to_string()).unwrap_err();
 
-    // A credential in the checkout's origin or pin never becomes the project's ID.
     let origin = format!("https://deploy:{TOKEN}@github.com/Richards-LLC/cassy.git?token={TOKEN}#{TOKEN}");
     let by_origin = guide.preview(root("", &origin).path()).unwrap();
     assert_eq!((by_origin.state, by_origin.project.cassy_project_id.as_deref()), (State::Linked, Some("github.com/richards-llc/cassy")));

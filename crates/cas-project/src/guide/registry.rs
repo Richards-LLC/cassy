@@ -30,7 +30,6 @@ const UNREADABLE: GuideError = GuideError::Io { reason: "could not be read" };
 const UNWRITABLE: GuideError = GuideError::Io { reason: "could not be written" };
 const UNKNOWN_DATA: GuideError =
     GuideError::Conflict { reason: "the edit would remove or cannot place data Cassy does not know; change that part in projects.yaml" };
-/// How the items of a list are told apart when an edit changes them.
 const ITEM_KEYS: [&[&str]; 4] = [&["key"], &["platform", "environment"], &["url"], &["title"]];
 
 /// A Guide checkout the operator configured. Never built from a client-supplied path.

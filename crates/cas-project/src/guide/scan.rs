@@ -314,23 +314,21 @@ impl Targets {
     }
 }
 
-const DEPLOY_STEPS: &[(&str, &str, &[TargetKind])] = &[
-    ("vercel-action", "vercel", &[TargetKind::Web]),
-    ("vercel deploy", "vercel", &[TargetKind::Web]),
-    ("netlify deploy", "netlify", &[TargetKind::Web]),
-    ("wrangler deploy", "cloudflare", &[TargetKind::Web]),
-    ("wrangler-action", "cloudflare", &[TargetKind::Web]),
-    ("flyctl deploy", "fly", &[TargetKind::Backend]),
-    ("supabase db push", "supabase", &[TargetKind::Backend]),
-    ("eas build", "eas", &[TargetKind::MobileIos, TargetKind::MobileAndroid]),
-    ("eas submit", "eas", &[TargetKind::MobileIos, TargetKind::MobileAndroid]),
-    ("upload-testflight-build", "testflight", &[TargetKind::MobileIos]),
-    ("upload_to_testflight", "testflight", &[TargetKind::MobileIos]),
-    ("upload-google-play", "google_play", &[TargetKind::MobileAndroid]),
-    ("npm publish", "npm", &[TargetKind::Package]),
-    ("cargo publish", "crates_io", &[TargetKind::Package]),
-    ("gh release create", "github_releases", &[TargetKind::Package]),
-    ("action-gh-release", "github_releases", &[TargetKind::Package]),
+const DEPLOY_STEPS: &[(&str, &str, TargetKind)] = &[
+    ("vercel-action", "vercel", TargetKind::Web),
+    ("vercel deploy", "vercel", TargetKind::Web),
+    ("netlify deploy", "netlify", TargetKind::Web),
+    ("wrangler deploy", "cloudflare", TargetKind::Web),
+    ("wrangler-action", "cloudflare", TargetKind::Web),
+    ("flyctl deploy", "fly", TargetKind::Backend),
+    ("supabase db push", "supabase", TargetKind::Backend),
+    ("upload-testflight-build", "testflight", TargetKind::MobileIos),
+    ("upload_to_testflight", "testflight", TargetKind::MobileIos),
+    ("upload-google-play", "google_play", TargetKind::MobileAndroid),
+    ("npm publish", "npm", TargetKind::Package),
+    ("cargo publish", "crates_io", TargetKind::Package),
+    ("gh release create", "github_releases", TargetKind::Package),
+    ("action-gh-release", "github_releases", TargetKind::Package),
 ];
 
 fn read_workflow(path: &str, text: &str, scan: &mut Scan, targets: &mut Targets) {
@@ -354,10 +352,22 @@ fn read_workflow(path: &str, text: &str, scan: &mut Scan, targets: &mut Targets)
     });
     let mut steps = String::new();
     collect_steps(&yaml["jobs"], &mut steps);
-    for (step, provider, kinds) in DEPLOY_STEPS {
+    let steps = steps.replace("\\\n", " ");
+    for (step, provider, kind) in DEPLOY_STEPS {
         if steps.contains(step) {
-            for kind in *kinds {
-                targets.add(*kind, Some(provider), TargetStatus::Detected, path);
+            targets.add(*kind, Some(provider), TargetStatus::Detected, path);
+        }
+    }
+    static EAS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"\beas (?:build|submit)\b(?:[^\n]*?\s(?:--platform|-p)[ =](ios|android|all)\b)?").expect("eas pattern")
+    });
+    for step in EAS.captures_iter(&steps) {
+        let platform = step.get(1).map(|platform| platform.as_str());
+        for (kind, name) in [(TargetKind::MobileIos, "ios"), (TargetKind::MobileAndroid, "android")] {
+            match platform {
+                Some(only) if only == name || only == "all" => targets.add(kind, Some("eas"), TargetStatus::Detected, path),
+                Some(_) => {}
+                None => targets.add(kind, Some("eas"), TargetStatus::Uncertain, path),
             }
         }
     }

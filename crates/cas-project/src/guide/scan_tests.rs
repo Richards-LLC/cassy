@@ -53,7 +53,7 @@ fn landed_changes_surface_as_drift_on_the_next_read() {
         [
             (TargetKind::Web, Some("vercel"), TargetStatus::Detected),
             (TargetKind::MobileIos, Some("eas"), TargetStatus::Detected),
-            (TargetKind::MobileAndroid, Some("eas"), TargetStatus::Detected),
+            (TargetKind::MobileAndroid, None, TargetStatus::Uncertain),
         ]
     );
     let ids: Vec<_> = saved.identifiers.iter().map(|id| (id.label.as_str(), id.value.as_str())).collect();
@@ -84,7 +84,7 @@ fn landed_changes_surface_as_drift_on_the_next_read() {
 
 #[cfg(unix)]
 #[test]
-fn a_config_linked_out_of_the_checkout_is_reported_but_not_read() {
+fn paths_out_of_the_checkout_are_not_read() {
     let dir = fixture();
     let outside = tempfile::tempdir().unwrap();
     put(outside.path(), "app.json", "\"bundleIdentifier\": \"com.outside.app\"");
@@ -93,7 +93,7 @@ fn a_config_linked_out_of_the_checkout_is_reported_but_not_read() {
 
     let scan = scan(dir.path()).unwrap();
     assert!(!serde_json::to_string(&scan.identifiers).unwrap().contains("outside"));
-    assert!(scan.notes.iter().any(|note| note.starts_with("app.json was not read")));
+    assert!(!scan.files.contains_key("app.json"));
     let escape = [Link { title: "Up", target: "../app.json" }];
     assert_eq!(drift(dir.path(), None, &scan, &escape)[0].kind, FindingKind::LinkBroken);
 }

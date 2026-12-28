@@ -73,17 +73,20 @@ for Git/transport/execution fixtures without compiling Rust.
 
 ## Before hand-in
 
-`python3 scripts/ci-test-impact.py lane --base-sha origin/main` prints the commands
-a worker runs once, on the final commit, through the capped runner:
+`python3 scripts/ci-test-impact.py lane --base-sha origin/main` prints one command
+a worker runs once, on the final commit, through the capped runner. Its selections
+are joined with `--and`, so the guards run once and every selection shares one
+build; each keeps its own count, log and receipt:
 
-- the unit suite of every crate the delivery changed directly, or whose embedded
-  sources it changed;
-- the whole `cas` integration suite that tests a changed crate: `integration_cloud`
-  for `cas-cloud` and `cas-project/src/cloud`, `integration_factory` for
-  `cas-mcp-server` and `cas-workflow` (`CRATE_SUITES` in the script);
-- edited integration suites, tests that name a changed script, and the refusal audits;
-- the text and snapshot tests: `integration_contracts`,
-  `builtin_archive_portability_test` and `cli::tests`.
+- the tests of each changed module: its own, else the `cas` suites and tests named
+  for it, else its root module's. A change no module bounds (`lib.rs`, a manifest,
+  an exported macro, an embedded source) runs the crate whole, with the `cas` suite
+  that tests it (`CRATE_SUITES` in the script);
+- edited integration suites, tests that read a changed file, and the refusal audits;
+- `cli::tests`; `builtin_archive_portability_test` when `cas-cli/tests` changed; it
+  and `integration_contracts` whole when builtins or an unbounded `cas` change.
+
+Suites that only use the changed code run first in the landing run.
 
 The runner accepts named tests only and refuses a name that matches nothing, so a
 suite is printed as the modules that hold tests. It builds a crate without the

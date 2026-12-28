@@ -74,7 +74,7 @@ pub enum Selection {
 }
 
 /// Parsed worker-check Cargo invocation: either one compile check or one or
-/// more distinct-package test selections joined by `--and`.
+/// more test selections of distinct targets joined by `--and`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum ParsedInvocation {
     Check(Selection),
@@ -96,7 +96,7 @@ impl Selection {
         if segments.len() == 1 {
             return parse_test(segments[0]).map(|test| (ParsedInvocation::Tests(vec![test]), manifest));
         }
-        let mut packages = BTreeSet::new();
+        let mut targets = BTreeSet::new();
         let mut tests = Vec::with_capacity(segments.len());
         for segment in segments {
             if segment.iter().any(|arg| arg == "--manifest-path") {
@@ -106,7 +106,8 @@ impl Selection {
             if test.filter().is_none() {
                 return None;
             }
-            if !packages.insert(package_selector(test.package())?.0.to_owned()) {
+            // One receipt and one log per test binary.
+            if !targets.insert((package_selector(test.package())?.0.to_owned(), test.harness().map(str::to_owned))) {
                 return None;
             }
             tests.push(test);

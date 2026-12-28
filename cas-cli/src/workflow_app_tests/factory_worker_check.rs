@@ -864,14 +864,17 @@ printf '     Summary [ 0.01s] 0 tests run: 0 passed, 0 skipped\n'"#);
     let group = ["cas-hooks", "cas-project", "cas-hub"].into_iter().flat_map(|package|
         ["--and", "nextest", "run", "-p", package, "--lib", "-E", "test(selected)"]
     ).skip(1).map(str::to_owned).collect::<Vec<_>>();
+    // Every grouped run names the shared build; its filter names the one test binary.
     guarded_cargo(r#"name=selected
-case "$4" in
+package=$(printf '%s' "$*" | sed -n 's/.*binary_id(=\([a-z-]*\)) & (test(.*/\1/p')
+case "${package:=$4}" in
     cas)
         name=gates::registry_tests::every_registered_refusal_site_emits_its_code
         [ ! -f target/no-audit ] || name=gates::registry_tests::delivery_touches_audited_site
         [ -f target/no-completion ] || printf '%s' "$PWD" > "$CAS_GATE_AUDIT_COMPLETE"
         [ ! -f target/decoy ] || printf '%s' "$PWD/.." > "$CAS_GATE_AUDIT_COMPLETE" ;;
     cas-hooks)
+        [ ! -f target/park ] || cp target/parked-config "$(cat target/park)"
         [ ! -f target/edit ] || echo changed >> Cargo.toml
         [ ! -f target/config-edit ] || echo '# changed' >> "$CARGO_HOME/config.toml"
         [ ! -f target/compiler-edit ] && [ ! -f target/env-compiler-edit ] || echo '# replacement' >> "$CARGO_HOME/compiler"
@@ -900,7 +903,7 @@ case "$4" in
     cas-hub)
         [ ! -f target/write-fault ] || mkdir "$(cat target/write-fault)" || exit 15 ;;
 esac
-echo "        PASS [ 0.01s] $4 $name"
+echo "        PASS [ 0.01s] $package $name"
 echo '     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped'"#);
     for (path, source, registry) in [
         ("cas-cli/src/notes.rs", "pub fn notes() -> usize { 1 }\n", false),
@@ -914,6 +917,10 @@ echo '     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped'"#);
         let invocations = std::fs::read_to_string(repo.join("target/invocations")).unwrap();
         assert_eq!(invocations.lines().nth(1).unwrap().ends_with("test(gates::registry_tests)"), registry, "{path}: {invocations}");
         assert_eq!(invocations.lines().count(), 4 + usize::from(registry));
+        // pin: guards and selections name one Cargo selection, so Cargo builds once.
+        let shared = "nextest run -p cas -p cas-runtime -p cas-hooks -p cas-project -p cas-hub --lib ";
+        assert!(invocations.lines().all(|line| line.starts_with(shared)), "{invocations}");
+        assert!(invocations.contains("-E binary_id(=cas-project) & (test(selected))"), "{invocations}");
         let head = fixture_head(&repo);
         let mut logs = BTreeSet::new();
         for selection in group.split(|arg| arg == "--and") {
@@ -985,6 +992,17 @@ echo '     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped'"#);
             env.set("CARGO_BUILD_RUSTC", &compiler);
         }
     }
+    // A park mid-run stops naming the target, as a released lease does. The
+    // group keeps the target it was admitted with and still records its runs.
+    git(&repo, &["update-ref", "refs/remotes/origin/epic", "HEAD^"]).unwrap();
+    let config = root.join("config.toml");
+    let parked = std::fs::read_to_string(&config).unwrap_or_default();
+    assert!(!parked.contains("[factory]"), "{parked}");
+    std::fs::write(repo.join("target/parked-config"), &parked).unwrap();
+    std::fs::write(&config, format!("{parked}\n[factory]\nepic_base_branch = \"epic\"\n")).unwrap();
+    std::fs::write(repo.join("target/park"), config.to_str().unwrap()).unwrap();
+    execute_at(&root, &group, &repo, &fake).unwrap();
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), parked, "the run must have outlived the park");
 }
 
 #[cfg(unix)]

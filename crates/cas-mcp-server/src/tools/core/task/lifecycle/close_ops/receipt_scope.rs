@@ -331,7 +331,7 @@ fn listed_park_refusals(
     // one cannot be judged yet; running its tests may already cover the module.
     if !untested.is_empty() {
         let next = match crate::tools::core::workflow::premerge_verification::lane_command(proof_repo, head, target) {
-            Some(lane) => format!("run `{lane}`, then every command it prints, once and unchanged. The merge is held until all of them have passed at the delivered commit; park continues."),
+            Some(lane) => format!("run `{lane}`, then the one command it prints, once and unchanged. The merge is held until each of its selections has passed at the delivered commit; park continues."),
             None => format!("run a named test for the changed behaviour in each crate through the capped runner (`cas factory worker-check --cas-root {} -- nextest run -p <crate> --lib -E 'test(<name>)'`, or `--test <harness>`). The landing run is the first full suite; park continues.", cas_root.display()),
         };
         refusals.push(crate::gates::tag("G-61", format!(

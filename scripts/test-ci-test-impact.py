@@ -322,21 +322,29 @@ mod untested;
             self.assertEqual(result.returncode, 0, result.stderr)
             self.base = self.git('rev-parse', 'HEAD')
             return result.stdout
+        # cas-86727184: one command shares the guards and the build across every selection.
         run = 'cas factory worker-check --cas-root "$CAS_ROOT" -- nextest run -p '
-        archive = run + "cas --test builtin_archive_portability_test -E 'test(archive)'\n"
+        audits = run + "cas --lib -E 'test(cli::tests::) | test(gates::registry_tests::)' --and nextest run -p "
+        archive = "cas --test builtin_archive_portability_test -E 'test(archive)'"
         text = printed('crates/shared/src/untested.rs')
-        self.assertIn(run + "shared --lib -E 'test(at_root) | test(moved::) | test(service::) | test(tests::)'\n", text)
-        self.assertIn(run + "cas --lib -E 'test(cli::tests::) | test(gates::registry_tests::)'\n", text)
-        self.assertIn(archive, text)
+        self.assertIn(audits + "shared --lib -E 'test(at_root) | test(moved::) | test(service::) | test(tests::)'\n", text)
+        self.assertEqual(text.count('worker-check'), 1)
+        self.assertNotIn(archive, text)
         self.assertIn('Not run: shared tests behind mcp-proxy', text)
         self.assertIn('scripts/run-scoped-tests.sh -p shared --lib --features mcp-proxy\n', text)
         self.assertIn('The landing run is the first full suite', text)
-        self.assertIn(run + "shared --test wire -E 'test(encodes)'\n", printed('crates/shared/tests/wire.rs'))
-        # A changed cas library runs its suite; app and ui tests run only when changed.
-        self.assertIn(run + "cas --lib -E 'test(alpha::) | test(beta::) | test(cli::tests::) | test(gates::registry_tests::)'\n",
+        # A module with tests of its own bounds its crate's run.
+        self.assertIn(audits + "shared --lib -E 'test(deep::)'\n", printed('crates/shared/src/service/deep.rs'))
+        self.assertIn(run + "cas --lib -E 'test(cli::tests::)' --and nextest run -p shared --test wire -E 'test(encodes)'\n",
+                      printed('crates/shared/tests/wire.rs'))
+        # A changed cas module runs its own tests; the library root runs them all but app and ui.
+        self.assertIn(run + "cas --lib -E 'test(alpha::) | test(cli::tests::) | test(gates::registry_tests::)'\n",
                       printed('cas-cli/src/alpha.rs'))
         self.assertIn('test(ui::)', printed('cas-cli/src/ui.rs'))
-        self.assertIn(archive, printed('docs/guide.md'))
+        text = printed('cas-cli/src/lib.rs')
+        self.assertIn("cas --lib -E 'test(alpha::) | test(beta::) | test(cli::tests::) | test(gates::registry_tests::)' --and nextest run -p " + archive, text)
+        self.assertIn(archive, printed('cas-cli/tests/alpha_test.rs'))
+        self.assertNotIn(archive, printed('docs/guide.md'))
 
     def test_worker_command_runs_the_cas_suite_that_tests_another_crate_cas_ca385c0e(self):
         # Landing runs 51078570717 and 51088157812: a cas-cloud and a cas-mcp-server
@@ -368,6 +376,29 @@ mod untested;
                 worker = impact.lane_split(self.root, self.select(path))['worker']
                 self.assertEqual([row['args'][4:] for row in worker if row['args'][4] == '--test' and 'integration_' in row['args'][5]],
                                  [['--test', suite, '-E', 'test(first) | test(second)'] for suite in expected])
+        # cas-86727184: a module-bounded change runs the suites and tests named for
+        # the module, not the whole harness. Guide's MCP edit ran quiet_factory_soak_test.
+        self.put('crates/cas-mcp-server/src/lib.rs', 'mod tools;\n')
+        self.put('crates/cas-mcp-server/src/tools/mod.rs', 'mod service;\n#[test] fn dispatches() {}\n')
+        self.put('crates/cas-mcp-server/src/tools/service/guide_ops.rs', '// guide\n')
+        self.put('crates/cas-mcp-server/src/tools/core/workflow/verification_tools.rs', '// verification\n')
+        self.put('cas-cli/tests/verification_test.rs', '#[test] fn closes() {}\n')
+        self.put('cas-cli/tests/quiet_factory_soak_test.rs', '#[test] fn idle() {}\n')
+        self.put('cas-cli/tests/mcp_protocol_test.rs',
+                 '#[test] fn guide_entry_is_read_over_mcp() {}\n#[test] fn lists_tools() {}\n#[test] #[ignore] fn guide_live() {}\n')
+        self.commit()
+        for path, expected in [
+                ('crates/cas-mcp-server/src/tools/service/guide_ops.rs', {'mcp_protocol_test': 'test(guide_entry_is_read_over_mcp)'}),
+                # f8ecf2dcba needed verification_test.
+                ('crates/cas-mcp-server/src/tools/core/workflow/verification_tools.rs', {'verification_test': 'test(closes)'}),
+                ('cas-cli/tests/quiet_factory_soak_test.rs', {'quiet_factory_soak_test': 'test(idle)'})]:
+            with self.subTest(path=path):
+                self.base = self.git('rev-parse', 'HEAD')
+                split = impact.lane_split(self.root, self.select(path))
+                self.assertEqual({row['args'][5]: row['args'][-1] for row in split['worker'] if row['args'][3:5] == ['cas', '--test']}, expected)
+                # A named owner replaces the sweep of the 1,339 tests under tools::.
+                self.assertNotIn('cas-mcp-server', [row['args'][3] for row in split['worker']])
+                self.assertEqual(split['batch'].count(' --and ') + 1, len(split['worker']))
 
     def test_zero_base_uses_trusted_fallback(self):
         self.select()

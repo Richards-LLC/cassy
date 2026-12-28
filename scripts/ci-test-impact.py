@@ -608,9 +608,11 @@ def harnesses(root, member, manifest):
     return {name: path for name, path in found.items() if path.is_file()}
 
 
-# Text and snapshot tests that any delivery can break (cas-7834).
-TEXT_HARNESSES = ("integration_contracts", "builtin_archive_portability_test")
+# Text and snapshot tests of the embedded builtins (cas-7834).
+ARCHIVE_HARNESS = "builtin_archive_portability_test"
+TEXT_HARNESSES = ("integration_contracts", ARCHIVE_HARNESS)
 # cas integration suites that test code living in another crate (cas-ca385c0e).
+# The whole suite runs only when the change cannot be bounded to a module.
 CRATE_SUITES = {
     "crates/cas-cloud/": "integration_cloud",
     "crates/cas-project/src/cloud/": "integration_cloud",
@@ -629,15 +631,60 @@ CRATE_SUITES = {
 LANDING_ONLY = re.compile(r"(?:ui|\w+_app_tests)::")
 
 
+def changed_modules(root, member, paths):
+    """Root modules holding a crate's changed sources, or None when they do not bound the change."""
+    library = root / member / "src/lib.rs"
+    declared = set(re.findall(r"\bmod\s+(\w+)\s*;", library.read_text())) if library.is_file() else set()
+    modules = set()
+    for path in paths:
+        parts = path.removeprefix(member + "/").split("/")
+        if not path.startswith(member + "/") or parts[0] == "tests" or path.endswith(".md"):
+            continue
+        module = parts[1].removesuffix(".rs") if parts[0] == "src" and len(parts) > 1 else None
+        if module not in declared:
+            return None
+        text = (root / path).read_text() if path.endswith(".rs") and (root / path).is_file() else ""
+        # A macro another module can use is not bounded by the module defining it.
+        if any("#[macro_export]" in text or re.search(rf"\buse\s+{name}\b", text)
+               for name in re.findall(r"\bmacro_rules!\s*(\w+)", text)):
+            return None
+        modules.add(module)
+    return modules
+
+
+ROLE = re.compile(r"(?:_ops|_tools|_tests?)$")
+
+
+def words(name):
+    return {word.rstrip("s") for word in re.split(r"[^a-z0-9]+", name.lower()) if len(word.rstrip("s")) > 2} - {"test", "mod"}
+
+
+def subject(module):
+    """What a test of this module is named for: `guide` for `tools/service/guide_ops` and for `guide/model`."""
+    stem = module.rsplit("/", 1)[-1]
+    return ROLE.sub("", stem) if ROLE.search(stem) else module.split("/", 1)[0]
+
+
+def test_names(text):
+    """Names of the tests a suite's source declares and this host runs."""
+    from rust_test_source import tokens
+    for match in re.finditer(r"((?:#\[[^]]*\]\s*)+)(?:async\s+)?fn\s+(\w+)\s*\(", text):
+        attrs = [[token.value for token in tokens(attr)] for attr in re.findall(r"#\[([^]]*)\]", match[1])]
+        if is_test(attrs) and runs_here(attrs):
+            yield match[2]
+
+
 # cas-rule: rule-176 scope: "(4) Run tests only for what changed. Plumbing changes get a smoke check, not the full suite."
 def lane_split(root, selection, *, cross_crate_readers=True):
     """Turn the selection into a suite filter and the worker's own commands.
 
     `lane` is what the main suite runs: `own` (changed modules, edited suites
     and changed crates) and everything else a scoped plan selected. `worker`
-    is the set a worker runs once before hand-in: the unit suite of every
-    directly changed crate, the cas suites that test it (CRATE_SUITES), edited
-    suites, and the text and snapshot tests.
+    is the set a worker runs once before hand-in, in one `batch` command: the
+    unit tests of each changed module, edited suites, the cas suites and tests
+    named for a changed module of another crate, tests that read a changed
+    file, and the registry audits. A change no module bounds runs its crate
+    and its CRATE_SUITES whole.
     """
     paths = selection["paths"]
     if selection["mode"] != "scoped":
@@ -675,29 +722,65 @@ def lane_split(root, selection, *, cross_crate_readers=True):
         crates, _ = workspace(root)
         path_owners = {path: owner for path in paths if (owner := package_owner(path, crates))}
         direct = set(path_owners.values())
-        mapping = inventory(root, crates["cas"][1]) if "cas" in direct else {}
+        mapping = inventory(root, crates["cas"][1]) if "cas" in crates else {}
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
         crates, direct, mapping = {}, set(), {}
         unrun.append(f"changed crates: the workspace could not be read ({error})")
+    embedded = set(selection.get("embedded_packages", []))
+    # Root modules bounding each crate's change; None runs the crate whole.
+    scope = {name: None if selection["mode"] != "scoped" or name in embedded else changed_modules(root, crates[name][0], paths)
+             for name in direct | (embedded & crates.keys())}
+    sources = {}
     if cross_crate_readers and crates and path_owners:
         # The workspace fallback still emits scoped worker commands.
         try:
-            reader_mapping = mapping or (inventory(root, crates["cas"][1]) if "cas" in crates else {})
-            sources = {stem: integration_sources(root, stem) for stem in reader_mapping}
-            _, readers = file_contracts(root, path_owners, crates, reader_mapping, sources, path_owners)
+            sources = {stem: integration_sources(root, stem) for stem in mapping}
+            _, readers = file_contracts(root, path_owners, crates, mapping, sources, path_owners)
             for row in readers:
                 _, _, harness = row["binary"].partition("::")
                 prove(row["package"], harness or None, row["test"])
         except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
             unrun.append(f"cross-crate readers: the Rust sources could not be read ({error})")
-    for name in sorted(direct | (set(selection.get("embedded_packages", [])) & crates.keys())):
+    roots = harnesses(root, *crates["cas"]) if "cas" in crates else {}
+    # A module-bounded source of another crate, by module path under src/: the
+    # cas suites named for that path and the tests named for its subject own it.
+    modules = {path: path.split("/src/", 1)[1].removesuffix(".rs") for path in paths if path.endswith(".rs") and "/src/" in path
+               and path_owners.get(path) != "cas" and scope.get(path_owners.get(path)) is not None}
+    owned = set()
+    for path, module in modules.items():
+        named, start = words(module), re.compile(rf"{re.escape(subject(module))}(?:_.*)?")
+        for stem, target in sorted(mapping.items()):
+            suite = words(stem)
+            if suite and (suite <= named or len(suite & named) > 1):
+                names = suite_of("cas", roots[target]) if target == stem else [f"{stem}::"]
+            else:
+                names = [name for text in sources.get(stem, {}).values() for name in test_names(text) if start.fullmatch(name)]
+            if names:
+                owned.add(path)
+                prove("cas", target, *names)
+    for name in sorted(scope):
         member, manifest = crates[name]
         library = root / member / "src/lib.rs"
         if name != "cas":
             if name in direct:
                 own.append(f"package({name})")
             if library.is_file():
-                prove(name, None, *suite_of(name, library))
+                units = suite_of(name, library)
+                # A changed module without tests of its own is tested elsewhere in the crate.
+                bounded = scope[name] is not None and scope[name] <= {unit.removesuffix("::") for unit in units}
+                if not bounded:
+                    prove(name, None, *units)
+                for path in sorted(path for path in paths if bounded and path_owners.get(path) == name
+                                   and "/src/" in path and not path.endswith(".md")):
+                    # Its own tests first, then its named owners, else its root module's.
+                    source, module = root / path, path.split("/src/", 1)[1].removesuffix(".rs").removesuffix("/mod")
+                    leaf = module.rsplit("/", 1)[-1]
+                    held = path.endswith(".rs") and source.is_file() and leaf not in {"tests", "test"} and module_tests(
+                        source, source.parent if source.name == "mod.rs" else source.with_suffix(""))
+                    if held:
+                        prove(name, None, leaf + "::")
+                    elif path not in owned:
+                        prove(name, None, module.split("/", 1)[0] + "::")
             if any(path.startswith(member + "/tests/") for path in paths):
                 for harness, source in harnesses(root, member, manifest).items():
                     prove(name, harness, *suite_of(name, source))
@@ -714,7 +797,8 @@ def lane_split(root, selection, *, cross_crate_readers=True):
         modules.update(*library_test_owners(root, paths).values())
         modules = [module for module in sorted(modules - {"lib", "main"}) if SAFE.fullmatch(module) and "-" not in module]
         parts = [f"(binary(cas) and test(/^{module}::/))" for module in modules]
-        whole = name in selection.get("embedded_packages", []) or any(path.startswith("cas-cli/src/") for path in paths)
+        whole = name in embedded or scope[name] is None and any(
+            path_owners.get(path) == "cas" and not path.startswith("cas-cli/tests/") for path in paths)
         prove("cas", None, *(unit for unit in suite_of("cas", library) if unit.removesuffix("::") in modules
                              or whole and not LANDING_ONLY.fullmatch(unit)))
         roots = harnesses(root, member, manifest)
@@ -727,9 +811,14 @@ def lane_split(root, selection, *, cross_crate_readers=True):
             own.append("(package(cas) and (" + " or ".join(parts) + "))")
     if "cas" in crates:
         prove("cas", None, "cli::tests::")
-        roots = harnesses(root, *crates["cas"])
-        suites = {suite for prefix, suite in CRATE_SUITES.items() if any(path.startswith(prefix) for path in paths)}
-        for target in (*TEXT_HARNESSES, *sorted(suites)):
+        unbounded = {name for name, modules in scope.items() if modules is None}
+        suites = {suite for prefix, suite in CRATE_SUITES.items()
+                  if any(path.startswith(prefix) and path_owners.get(path) in unbounded for path in paths)}
+        if selection["mode"] != "scoped" or "cas" in unbounded or any(path.startswith("cas-cli/src/builtins/") for path in paths):
+            suites.update(TEXT_HARNESSES)
+        if any(path.startswith("cas-cli/tests/") for path in paths):
+            suites.add(ARCHIVE_HARNESS)
+        for target in sorted(suites):
             if target in roots:
                 prove("cas", target, *suite_of("cas", roots[target]))
             else:
@@ -751,13 +840,16 @@ def lane_split(root, selection, *, cross_crate_readers=True):
                 build.append("--lib")
     own = " or ".join(own) or None
     commands = []
+    run = 'cas factory worker-check --cas-root "$CAS_ROOT" -- '
     for (package, harness), filters in sorted(worker.items(), key=lambda item: (item[0][0], item[0][1] or "")):
         args = ["nextest", "run", "-p", package, *(["--lib"] if harness is None else ["--test", harness]),
                 "-E", " | ".join(sorted(filters))]
-        commands.append({"args": args, "command": 'cas factory worker-check --cas-root "$CAS_ROOT" -- ' + shlex.join(args)})
+        commands.append({"args": args, "command": run + shlex.join(args)})
+    # One run shares the guards and the build across every selection.
+    batch = run + " --and ".join(shlex.join(row["args"]) for row in commands) if commands else None
     parts = [own, selected if selection["mode"] == "scoped" else None]
     lane = " or ".join(f"({part})" for part in parts if part) or None
-    return {"build": build, "selected": selected, "own": own, "lane": lane, "worker": commands,
+    return {"build": build, "selected": selected, "own": own, "lane": lane, "worker": commands, "batch": batch,
             "local": local, "unrun": unrun}
 
 
@@ -1022,9 +1114,8 @@ def lane(root, args):
     split = lane_split(root, selection)
     write(args.out, {"plan": selection, "split": split})
     print(f"Base: {selection.get('base', args.base_sha)} (target merge-base); plan: {selection['mode']} ({'; '.join(selection['reasons']) or 'delivery range'})")
-    print(f"Run these {len(split['worker'])} commands once, on the final commit, before hand-in:")
-    for row in split["worker"]:
-        print(row["command"])
+    print(f"Run this one command once, on the final commit, before hand-in. It covers {len(split['worker'])} selections with one build:")
+    print(split["batch"] or "(no Rust test selected)")
     for row in split["unrun"]:
         print(f"Not run: {row}")
     for command in split["local"]:

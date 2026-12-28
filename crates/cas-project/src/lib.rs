@@ -43,6 +43,7 @@ mod unit_test_process {
 pub mod ai_enrichment;
 pub mod cloud;
 pub mod duplicate_check;
+pub mod guide;
 pub mod history;
 pub mod hybrid_search;
 pub mod knowledge;

@@ -665,6 +665,18 @@ def subject(module):
     return ROLE.sub("", stem) if ROLE.search(stem) else module.split("/", 1)[0]
 
 
+def named_module(source):
+    """The name a source file's tests carry, when its parent declares it plainly and this host builds it."""
+    from rust_test_source import tokens
+    module = source.parent if source.name == "mod.rs" else source.with_suffix("")
+    for parent in (module.parent / "mod.rs", module.parent.with_suffix(".rs"), module.parent / "lib.rs"):
+        declared = parent.is_file() and re.search(rf"((?:#\[[^]]*\]\s*)*)(?:pub(?:\([^)]*\))?\s+)?mod\s+{module.name}\s*;", parent.read_text())
+        if declared:
+            attrs = [[token.value for token in tokens(attr)] for attr in re.findall(r"#\[([^]]*)\]", declared[1])]
+            return module.name if runs_here(attrs) and not any(row[:1] == ["path"] for row in attrs) else None
+    return None
+
+
 def test_names(text):
     """Names of the tests a suite's source declares and this host runs."""
     from rust_test_source import tokens
@@ -744,10 +756,10 @@ def lane_split(root, selection, *, cross_crate_readers=True):
     roots = harnesses(root, *crates["cas"]) if "cas" in crates else {}
     # A module-bounded source of another crate, by module path under src/: the
     # cas suites named for that path and the tests named for its subject own it.
-    modules = {path: path.split("/src/", 1)[1].removesuffix(".rs") for path in paths if path.endswith(".rs") and "/src/" in path
-               and path_owners.get(path) != "cas" and scope.get(path_owners.get(path)) is not None}
+    bounded_sources = {path: path.split("/src/", 1)[1].removesuffix(".rs") for path in paths if path.endswith(".rs") and "/src/" in path
+                       and path_owners.get(path) != "cas" and scope.get(path_owners.get(path)) is not None}
     owned = set()
-    for path, module in modules.items():
+    for path, module in bounded_sources.items():
         named, start = words(module), re.compile(rf"{re.escape(subject(module))}(?:_.*)?")
         for stem, target in sorted(mapping.items()):
             suite = words(stem)
@@ -773,14 +785,12 @@ def lane_split(root, selection, *, cross_crate_readers=True):
                 for path in sorted(path for path in paths if bounded and path_owners.get(path) == name
                                    and "/src/" in path and not path.endswith(".md")):
                     # Its own tests first, then its named owners, else its root module's.
-                    source, module = root / path, path.split("/src/", 1)[1].removesuffix(".rs").removesuffix("/mod")
-                    leaf = module.rsplit("/", 1)[-1]
-                    held = path.endswith(".rs") and source.is_file() and leaf not in {"tests", "test"} and module_tests(
-                        source, source.parent if source.name == "mod.rs" else source.with_suffix(""))
-                    if held:
+                    source = root / path
+                    leaf = named_module(source) if path.endswith(".rs") and source.is_file() else None
+                    if leaf not in {None, "tests", "test"} and module_tests(source, source.parent if source.name == "mod.rs" else source.with_suffix("")):
                         prove(name, None, leaf + "::")
                     elif path not in owned:
-                        prove(name, None, module.split("/", 1)[0] + "::")
+                        prove(name, None, path.split("/src/", 1)[1].split("/", 1)[0].removesuffix(".rs") + "::")
             if any(path.startswith(member + "/tests/") for path in paths):
                 for harness, source in harnesses(root, member, manifest).items():
                     prove(name, harness, *suite_of(name, source))

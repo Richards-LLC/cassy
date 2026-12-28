@@ -994,6 +994,7 @@ echo '     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped'"#);
     }
     // A park mid-run stops naming the target, as a released lease does. The
     // group keeps the target it was admitted with and still records its runs.
+    git(&repo, &["checkout", "--", "Cargo.toml"]).unwrap();
     git(&repo, &["update-ref", "refs/remotes/origin/epic", "HEAD^"]).unwrap();
     let config = root.join("config.toml");
     let parked = std::fs::read_to_string(&config).unwrap_or_default();

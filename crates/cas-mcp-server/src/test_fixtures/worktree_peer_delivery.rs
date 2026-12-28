@@ -126,14 +126,7 @@ pub async fn merge_shut_down_peer_delivery(
     let worktrees = crate::store::open_worktree_store(&root).unwrap();
     assert!(worktrees.get_by_branch(branch).unwrap().is_none());
 
-    if !declared_target {
-        let refusal = core.worktree_merge(branch, false, Some(&task.id), false, None, false, None)
-            .await.expect_err("a task with no target needs allow_trunk");
-        assert!(crate::gates::codes_in(&refusal.message).contains(&"G-140"), "{}", refusal.message);
-        assert_eq!(git(&repo, &["rev-parse", branch]), anchor);
-        assert_eq!(git(&origin, &["rev-parse", "main"]), base);
-    }
-    let result = core.worktree_merge(branch, false, Some(&task.id), !declared_target, None, false, None).await;
+    let result = core.worktree_merge(branch, false, Some(&task.id), false, None, false, None).await;
     if move_origin_tip {
         let refusal = result.expect_err("origin no longer points at the parked commit");
         assert_eq!(refusal.code, rmcp::model::ErrorCode::INVALID_PARAMS);

@@ -35,8 +35,6 @@ mod knowledge_cmd;
 mod memory_migrate;
 mod purge_fixtures;
 
-// EPIC cas-7d31: the daemon's auto-distill path needs the same complete symbol
-// load the CLI does — a narrower source set would cascade-delete module pages.
 pub use knowledge_cmd::{
     DEFAULT_MAX_SYMBOLS as KNOWLEDGE_MAX_SYMBOLS, SymbolLoad,
     load_symbols as knowledge_symbols_with_limit,
@@ -63,10 +61,7 @@ pub(crate) mod root_workflow_hooks;
 pub mod deliverable;
 mod sweep;
 mod worktree;
-// `pub` so integration tests in `cas-cli/tests/` can reach
-// `cli::cloud::execute_team_push` (cas-1f44 T4). Internal; no stable API.
 pub mod cloud;
-// cas-f0ea0: pub(crate) so hook tests drive the operator write-roots path.
 pub(crate) mod config;
 // The Clap-backed classifier the PreToolUse hook gives the operator gate.
 pub(crate) mod operator_classifier;
@@ -74,16 +69,10 @@ mod config_tui;
 pub(crate) mod coordination;
 mod device;
 mod doctor;
-// cas-728b: pub(crate) so ui::factory::director::events can reach
-// cli::factory::wedged's transcript-mtime liveness primitives.
 pub(crate) mod factory;
 mod factory_tooling;
-// cas-c741: the one friendly line a brand-new machine gets from bare `cas`.
 pub mod first_run;
-// cas-fc6fa: read-only cross-project contamination scan used by `cas doctor`.
 pub mod foreign_rows;
-// cas-9e81: pub(crate) so factory_ops can reuse `config_gen`'s canonical
-// known-Claude-config-dir list instead of re-deriving `~/.claude` by hand.
 pub(crate) mod hook;
 pub use hook::{execute_native_pre_tool_use, is_native_codex_pre_tool};
 mod init;
@@ -662,9 +651,6 @@ fn auth_requirement(command: &Option<Commands>) -> AuthRequirement {
 /// Ensure the user is authenticated before running a command
 fn ensure_authenticated() -> anyhow::Result<()> {
     {
-        // `load_effective`: the login is machine-wide (cas-046d), so this gate
-        // must not report "not logged in" merely because the current directory
-        // is not a Cassy project.
         let config = crate::cloud::CloudConfig::load_effective();
         if config.token.is_some() {
             return Ok(());
@@ -792,7 +778,7 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
     let dev_tracing_enabled = initialize_dev_tracer();
     let command_name = get_command_name(&cli.command);
 
-    // cas-0bf4: apply the factory resource-contention env bridge BEFORE
+    // Apply the factory resource-contention env bridge BEFORE
     // `initialize_telemetry` spawns its background thread. Any
     // `std::env::set_var` after that spawn is UB in a multi-threaded
     // process. Only mutates env for the factory command path.
@@ -820,7 +806,7 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
     }
     // Same for `cas codex <profile>`: CODEX_HOME must be exported while the
     // process is single-threaded, so the supervisor pane and every codex worker
-    // inherit the selected ChatGPT account (cas-9cc3).
+    // inherit the selected ChatGPT account.
     if let Some(Commands::Codex(codex_args)) = &cli.command {
         codex::apply_profile_env(codex_args, early_cas_root.as_deref())?;
     }
@@ -1076,9 +1062,6 @@ fn run_command(cli: &Cli, cas_root: Option<&Path>) -> anyhow::Result<()> {
     let command = match &cli.command {
         Some(cmd) => cmd,
         None => {
-            // cas-c741: someone who just ran the install one-liner and typed
-            // `cas` gets one line naming the next command, not the factory
-            // preflight's list of everything a fresh machine is missing.
             if first_run::machine_is_unconfigured(
                 &crate::store::known_repos::host_cas_dir(),
                 cas_root,
@@ -1100,8 +1083,6 @@ fn run_command(cli: &Cli, cas_root: Option<&Path>) -> anyhow::Result<()> {
         Commands::Kill(args) => factory::execute_kill(args.name.as_deref(), args.force, args.force_stale),
         Commands::KillAll(args) => factory::execute_kill_all(args.force),
         Commands::Factory(args) => factory::execute(args, cli, cas_root),
-        // cas-7f2c: provider shortcuts — preset supervisor_cli + explicit flag,
-        // then delegate to the same factory::execute path.
         Commands::Claude(args) => claude::execute(args, cli, cas_root),
         Commands::Codex(args) => codex::execute(args, cli, cas_root),
         Commands::Grok(args) => {
@@ -1129,7 +1110,6 @@ fn run_command(cli: &Cli, cas_root: Option<&Path>) -> anyhow::Result<()> {
         Commands::Limits(args) => limits::execute(args, cli),
         Commands::Rules(command) => rules::execute(command, cli),
         Commands::Accounts(args) => accounts::execute(args, cli),
-        // cas-e1f4: outside a Cassy project the line still names the account.
         Commands::StatusLine(args) => match cas_root {
             Some(root) => statusline::execute(args, cli, root),
             None => statusline::execute_account_only(args),
@@ -1212,7 +1192,7 @@ pub struct ServeArgs {
 fn serve_execute(args: &ServeArgs) -> anyhow::Result<()> {
     use anyhow::Context as _;
     // Long-lived: a proxy client that vanishes mid-write on the MCP socket
-    // must not kill the server every harness session depends on (cas-5918).
+    // must not kill the server every harness session depends on.
     // Without the harness, stdout writes now fail with EPIPE and the service
     // ends through its normal shutdown path.
     crate::server_signals::ignore_sigpipe_for_server();
@@ -1278,10 +1258,6 @@ mod tests {
         );
     }
 
-    /// cas-093a: `cas hub serve` traces into the host hub directory
-    /// (`<home>/.cas/hub`, so `<home>/.cas/hub/logs/`), however it was
-    /// launched and whatever the working directory was. Every other command,
-    /// including the other hub verbs, keeps its project log.
     #[test]
     fn hub_serve_traces_into_the_host_hub_directory() {
         let home = std::path::Path::new("/home/operator");
@@ -1346,8 +1322,6 @@ mod tests {
         assert!(!help.contains("purge-test-fixtures"));
         assert!(!help.contains("retrieval-parity"));
         assert!(!help.contains("EPIC cas-"));
-        // cas-a0f8: authored help stays ASCII when the destination uses the
-        // plain banner. The actual C-locale CLI also exercises that selection.
         let help = Cli::command().before_help("Cassy").render_long_help().to_string();
         assert!(help.is_ascii(), "plain global help must be ASCII: {help}");
     }

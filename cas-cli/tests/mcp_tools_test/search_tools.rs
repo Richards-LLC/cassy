@@ -12,8 +12,6 @@ use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::ErrorCode;
 
 fn seed_projection_documents(cas_root: &std::path::Path) {
-    // Task search refreshes canonical task rows before querying the index
-    // (cas-63b0); the projected task must exist at that source of truth.
     let tasks = cas::store::open_task_store(cas_root).unwrap();
     tasks.add(&cas::types::Task::new(
         "task-e626".into(), "projectiontaske626".into(),
@@ -439,7 +437,6 @@ async fn artifact_fixture_content_is_searchable_after_backfill() {
     let (temp, service) = setup_cas(&mut test_env);
     let artifacts_root = temp.path().join("durable-artifacts");
     let task_id = "cas-artifact-fixture";
-    // cas-6ebf: search discovers the project-scoped artifact namespace.
     let artifact = cas::config::project_factory_artifacts_root(&temp.path().join(".cas"), &artifacts_root)
         .join(task_id)
         .join("SEND-LOG.md");
@@ -917,7 +914,6 @@ async fn test_versioned_provenance_feedback_and_offline_metrics_flow() {
     let (temp, core) = setup_cas(&mut test_env);
 
     let cas_dir = temp.path().join(".cas");
-    // The ranked SessionStart listing is opt-in (cas-71b2).
     cas::config::Config::load(&cas_dir)
         .map(|mut config| {
             config

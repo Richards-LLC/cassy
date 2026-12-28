@@ -59,8 +59,7 @@ struct Git<'a> {
 impl Git<'_> {
     fn output(&self, args: &[&str]) -> Result<Output, String> {
         run_command(
-            // cas-39f3: run_command SIGKILLs at the deadline; without
-            // optional locks a killed `status` cannot strand index.lock.
+            // A killed Git status can strand index.lock unless optional locks are disabled.
             Command::new("git")
                 .env("GIT_OPTIONAL_LOCKS", "0")
                 .arg("-C")
@@ -166,9 +165,6 @@ pub(super) fn adopt_task_branch(
     if task.is_terminal() || receiver.role != AgentRole::Worker {
         return Err("only a nonterminal task can adopt a registered worker's branch".into());
     }
-    // cas-2d20: an isolated worker's registration can lack clone_path; its
-    // managed worktree (`<worktree base>/<name>`) is then the one Cassy
-    // provisioned for it. Either way the binding check below must pass.
     let destination: PathBuf = receiver
         .metadata
         .get("clone_path")
@@ -241,8 +237,6 @@ fn adopt_into(
     }
     candidates.extend(task.deliverables.parked_branch.iter().cloned());
     candidates.extend(task.deliverables.handoff_branches.iter().rev().cloned());
-    // cas-7e76a: a task already assigned to the receiver keeps its
-    // predecessor's lane as the recorded start.
     candidates.extend(
         task.deliverables
             .factory_branch_start
@@ -254,13 +248,9 @@ fn adopt_into(
         candidates.push(crate::factory_isolation::expected_worker_branch(prior));
     }
     let mut resolved = Vec::new();
-    // cas-7e76a: the receiver's own lanes are the destination, never the source.
     for branch in candidates.iter().filter(|branch| branch.starts_with("factory/")
         && classify_worker_binding(receiver, Some(branch)) != WorkerBinding::Own)
     {
-        // cas-7cf0: keep the local and the origin ref. A stale local ref (the
-        // repair or queue merge landed on origin only) must not mask the one
-        // that holds the delivery.
         for prefix in ["refs/heads", "refs/remotes/origin"] {
             let reference = format!("{prefix}/{branch}^{{commit}}");
             let output = git.output(&["rev-parse", "--verify", "--end-of-options", &reference])?;
@@ -270,10 +260,6 @@ fn adopt_into(
             }
         }
     }
-    // cas-ea31 (takeover case 3): a review return moves the anchor to
-    // history, and the prior worker's task branch can sit at the train base.
-    // Adopt from the first candidate that holds the delivery, and never past
-    // it: a lane can also carry a later task's commits.
     let delivery = match task.deliverables.factory_branch_anchor.as_ref()
         .or(task.deliverables.historical_factory_branch_anchors.last())
     {
@@ -282,8 +268,6 @@ fn adopt_into(
         ])?),
         None => None,
     };
-    // cas-7cf0: a delivery already in the integration target has nothing to
-    // adopt; report that instead of refusing or re-adopting landed commits.
     let target_ref = task.deliverables.work_target.as_ref().map(|target| {
         close_ops::preferred_diff_target_ref_for_delivery(
             &repo_root, &target.target_branch, task.delivery_mode,
@@ -332,10 +316,6 @@ fn adopt_into(
         None => source_head,
     };
     let current_branch = git.run(&["symbolic-ref", "--short", "HEAD"])?;
-    // cas-a9fe, cas-ea31 (takeover case 2): a supervisor may repair a
-    // receiver already checked out on any of this task's branches. Prove the
-    // registered path is a real root and accept only those exact branches,
-    // never an unrelated foreign branch.
     let foreign_source = candidates.contains(&current_branch)
         && classify_worker_binding(receiver, Some(&current_branch)) != WorkerBinding::Own;
     verify_worker_worktree_binding(
@@ -393,14 +373,7 @@ fn adopt_into(
     } else {
         tip.clone()
     };
-    // GH #2073: a replay puts the new branch on a commit that does not
-    // contain the delivery, so a receiver at (or behind) the delivery tip is
-    // not an ancestor of it; everything such a receiver holds is in the
-    // delivery, so it has no work of its own to protect.
     if !on_source && !git.ancestor("HEAD", &receiver_tip)? && !git.ancestor("HEAD", &source_tip)? {
-        // cas-ea31 (takeover case 4): a receiver already inside the
-        // integration target holds no work of its own; its task branch is
-        // cut at the delivery and HEAD's work stays on the target.
         let head = git.run(&["rev-parse", "HEAD"])?;
         if git.require_integrated(cas_root, &repo_root, task, &head, "receiver HEAD").is_err() {
             return Err(format!("receiver HEAD {head} diverges from the task delivery {source_tip}; reconcile the branches first"));

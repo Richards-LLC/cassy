@@ -5,8 +5,6 @@ use crate::hub::factory_wire::{ClientMessage, DaemonMessage, PaneInfo, PaneKind,
 use futures_util::{SinkExt, StreamExt};
 use tokio_tungstenite::tungstenite::Message;
 
-/// Reexec can rotate the daemon token after the hub reads it but before
-/// the inherited listener accepts the handshake (cas-ef33).
 #[tokio::test]
 async fn relay_rotation_during_connect_retries_without_losing_operator_trust_cas_ef33() {
     use tokio_tungstenite::tungstenite::Error;
@@ -41,8 +39,6 @@ async fn relay_rotation_during_connect_retries_without_losing_operator_trust_cas
     tokio::time::timeout(std::time::Duration::from_secs(5), async { tokio::join!(server, client); }).await.unwrap();
 }
 
-/// cas-d53c: a daemon replacement must end the old viewer stream, not
-/// leave a browser reading Live on a dead upstream and replay its Welcome.
 #[tokio::test]
 async fn daemon_replacement_closes_old_viewers_and_replays_only_fresh_welcome_cas_d53c() {
     use super::super::{MachineEventKind, ViewerRecvError};

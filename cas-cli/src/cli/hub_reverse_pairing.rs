@@ -281,8 +281,6 @@ fn ensure_private_attempt_file(path: &Path) -> Result<()> {
 }
 
 pub(super) fn authorize(args: &HubAuthorizeArgs, cli: &Cli) -> Result<()> {
-    // cas-3c26: authorizing a pairing is the operator's. `--yes` may skip the
-    // prompt for an unattended operator, never for an agent.
     if let Some(refusal) = crate::config::operator_policy::agent_context_refusal(
         "Authorizing a Commander pairing",
         "run `cas hub authorize <code>` yourself from your own terminal",

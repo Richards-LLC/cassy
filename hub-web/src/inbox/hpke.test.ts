@@ -1,6 +1,3 @@
-// cas-9b7d S0 crypto gate (browser side). The Rust side is
-// crates/cas-operator-crypto/tests/interop.rs; both open the same committed
-// fixtures and both must reproduce the sealed bytes exactly.
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
@@ -108,7 +105,6 @@ describe("cloud fixture (petra-stella-cloud tests/fixtures/operator-hpke-interop
     const contentKey = await open(epochKey, fromHex(eventKey.enc_hex), eventKey.info_utf8, fromHex(eventKey.ciphertext_hex), eventKey.aad_utf8);
     expect(toHex(contentKey)).toBe(eventKey.plaintext_hex);
 
-    // A scalar paired with another epoch's public key can never open its events.
     const otherPublic = await exportPublicKey((await generateKeyPair()).publicKey);
     const mismatched = await openEpochWrap(
       deviceKey,
@@ -120,7 +116,6 @@ describe("cloud fixture (petra-stella-cloud tests/fixtures/operator-hpke-interop
       await rejection(open(mismatched, fromHex(eventKey.enc_hex), eventKey.info_utf8, fromHex(eventKey.ciphertext_hex), eventKey.aad_utf8)),
     ).toBe("open_failed");
 
-    // Every binding of the wrap is load-bearing.
     for (const field of ["accountId", "feedGeneration", "epoch", "deviceId"] as const) {
       const tampered = { ...ids, [field]: `${ids[field]}x` };
       expect(

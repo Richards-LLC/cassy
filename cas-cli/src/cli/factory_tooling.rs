@@ -122,7 +122,6 @@ pub(crate) fn setup_factory_tooling_excluding(cwd: &Path, excluded: &[std::path:
 
     let mut results = Vec::new();
 
-    // Create Cassy-managed helper templates only.
 
     if allowed(".env.worktree.template") && create_env_template(cwd)? {
         results.push(".env.worktree.template");

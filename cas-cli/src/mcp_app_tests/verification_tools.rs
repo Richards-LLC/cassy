@@ -150,7 +150,6 @@ async fn verification_receipts_budget_approvals_and_keep_rejections_complete() {
 async fn review_impact_controls_verdict_and_files_no_task_cas_8e19() {
     let mut env = TestEnvGuard::temp_home();
     let reproduced = serde_json::json!({"reach":"secondary", "repro":"cargo test view: expected 2, got 3"});
-    // cas-0afd5: Nov 29 rejections on reach:theoretical findings now merge.
     for (impact, triage, submitted, expected) in [
         ("improvement", &reproduced, "rejected", VerificationStatus::Approved),
         ("correctness", &reproduced, "approved", VerificationStatus::Rejected),
@@ -172,10 +171,8 @@ async fn review_impact_controls_verdict_and_files_no_task_cas_8e19() {
         let verdict = cas_store::get_verification_for_dispatch(&core.cas_root, &dispatch.id).unwrap().unwrap();
         assert_eq!(verdict.status, expected, "{impact}");
         assert!(!verdict.issues[0].is_blocking());
-        // cas-3492: ver-fdc890b0f96c stored approved with "N blocking".
         assert_eq!(verdict.blocking_count() == 0, expected == VerificationStatus::Approved, "{impact}");
         assert_eq!(verdict.issues.len(), 2, "{impact}: the remarks stay in the verdict");
-        // cas-b8d653fe: 302 of 419 tasks filed from remarks were cancelled.
         let tasks = core.open_task_store().unwrap().list(None).unwrap();
         assert_eq!(tasks.iter().map(|row| &row.id).collect::<Vec<_>>(), [&task.id], "{impact}");
     }
@@ -198,9 +195,6 @@ async fn test_shape_findings_warn_and_only_correctness_rejects_cas_a368c() {
     let unrated_blocking = serde_json::json!({"file":"cas-cli/src/hub/projects.rs", "line":112,
         "category":"missing_validation", "severity":"blocking", "triage":reproduced,
         "problem":"A repository Git rejects now resolves as a launch target"});
-    // cas-91713 + cas-a791: rocketship-template ver-ff7ac598912f approved itself while
-    // AC2 (Stripe replay) was NOT VERIFIED and every finding was a code read;
-    // ver-a09b544c5a16 kept theoretical findings blocking on rejected verdicts.
     let code_read = |impact: Option<&str>, severity: &str, journey: &str| serde_json::json!({
         "file":"src/billing/stripe.rs", "category":"missing_validation", "severity":"blocking",
         "impact":impact, "triage":{"severity":severity, "reach":"main", "journey":journey},
@@ -210,7 +204,6 @@ async fn test_shape_findings_warn_and_only_correctness_rejects_cas_a368c() {
         "triage":{"reach":"main", "journey":"stripe-replay", "repro":"replay evt_1 twice; the ledger credits twice"}});
     let broken = code_read(Some("correctness"), "broken", "stripe-replay");
     let verified = "Code VERIFIED; regression test shape differs";
-    // The ver-befd2314d4bf summary shape; CRLF used to redact it before the guard read it.
     let not_verified = "1. VERIFIED — Credit debits are transactional.\r\n2. NOT VERIFIED — Reconciliation can falsely confirm cancellation.";
     let quoted = "AC1: VERIFIED — the report displays `NOT VERIFIED` for incomplete work";
     let money_on_main = code_read(Some("correctness"), "money", "checkout");
@@ -228,7 +221,6 @@ async fn test_shape_findings_warn_and_only_correctness_rejects_cas_a368c() {
         (verified, vec![code_read(Some("correctness"), "data_loss", "refunds")], Approved, 0, vec![Warning]),
         (verified, vec![replayed, broken.clone(), code_read(None, "broken", "stripe-replay")], Rejected, 1, vec![Blocking, Warning, Warning]),
     ];
-    // cas-6443: dispatch vdispatch-d62011e6 lost two blockers to a warning's `minor`.
     let worded = |severity: &str, impact: &str, triage: serde_json::Value| serde_json::json!({"file":"scripts/check-assignee-matching.py",
         "line":75, "severity":severity, "category":"lint misses renamed assignee bindings", "code":"", "impact":impact,
         "problem":"The lint misses a renamed binding", "suggestion":"Follow the binding", "triage":triage});
@@ -466,7 +458,6 @@ async fn cas_5dc0_first_add_binds_the_unique_active_dispatch_without_retry() {
     assert_eq!(stamp.approved_anchor, task.deliverables.factory_branch_anchor.clone().unwrap());
     assert_eq!(stamp.dispatch_id, dispatch.id);
     assert_eq!(stamp.verdict_id, recorded.id);
-    // cas-c8ae: the approval travels with the task row for other machines.
     let carried = core.open_task_store().unwrap().get(&task.id).unwrap().deliverables.premerge_approval.unwrap();
     assert_eq!((carried.verdict_id, carried.dispatch_id, carried.approved_anchor),
         (recorded.id.clone(), dispatch.id.clone(), stamp.approved_anchor.clone()));
@@ -556,7 +547,6 @@ async fn cas_5dc0_request_changes_recovers_a_blocked_parked_verifier_failure() {
         .await
         .expect("blocked parked deliveries need the same audited correction exit");
     assert_ne!(result.is_error, Some(true), "{result:?}");
-    // cas-cff4: the output states what was sent, never implying a handoff.
     let output = format!("{result:?}");
     assert!(output.contains("Assignee implementer NOT notified"), "{output}");
     let reopened = tasks.get(&task.id).unwrap();

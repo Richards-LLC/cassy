@@ -12,8 +12,6 @@ async fn make_recording_worker_ready(daemon: &mut FactoryDaemon, input: &std::pa
     make_worker_ready_with(daemon, cas_mux::SupervisorCli::Codex, args).await;
 }
 
-/// GH #2128: a Codex worker's assignment wake must not go out while its Cassy MCP
-/// server has not listed its tools; it goes out once the server reports it did.
 #[tokio::test]
 async fn a_codex_workers_first_wake_waits_for_its_cassy_tools_gh_2128() {
     let (root, cas_dir, _worker, _nudge) = stall_nudge_rework_tests::fixture(false);
@@ -72,9 +70,6 @@ async fn a_codex_workers_first_wake_waits_for_its_cassy_tools_gh_2128() {
     }
     assert!(queue.queued_prompt(after_swap).unwrap().unwrap().processed_at.is_some(), "a backend swap does not hold the worker's wakes");
 
-    // GH #2185: an upgraded daemon adopts an idle Codex worker whose server listed its
-    // tools before any record existed and never lists again. Its message is typed in,
-    // and the worker's turn-start hook reads the turn that payload submitted.
     std::fs::remove_file(crate::factory_tools_ready::path_for_test(&cas_dir, &daemon.session_name, "worker-a")).unwrap();
     let body = "after the upgrade";
     let adopted = queue.enqueue("supervisor", "worker-a", body).unwrap();

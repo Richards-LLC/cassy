@@ -79,7 +79,6 @@ describe("secret request (cas-1996)", () => {
     expect(node.querySelector(".secret-scope")?.textContent).toContain("soundwave");
     const input = node.querySelector<HTMLInputElement>("input.secret-value")!;
     expect(input.type).toBe("password"); expect(input.autocomplete).toBe("off");
-    // Password managers are told to leave it alone, and there is no form for a browser to offer to save.
     expect(input.hasAttribute("data-1p-ignore") && input.dataset.lpignore === "true").toBe(true);
     expect(node.querySelector("form")).toBeNull();
     input.value = "cio_secret_value";
@@ -106,7 +105,6 @@ describe("secret request (cas-1996)", () => {
     history.reply(reply(81, "secret", "The prod backend needs it.", { summary: "SCHOOL_OF_BOTS_API_URL" }), at(9, 0), session);
     history.reply(key(82), at(9, 1), session);
     expect(waitingOnOperator(history)).toBe(3);
-    // The hub's reply to the Save or Decline carries the request's id.
     history.hydrateSend({ notification_id: 90, target: "atlas-sup", text: "Declined the secret SCHOOL_OF_BOTS_API_KEY. Nothing was saved.", state: "acknowledged", stamped: true, reply_to: 80, device_id: "d", session, at: new Date(at(9, 2)).toISOString() });
     expect(history.waiting().map((item) => item.notification_id)).toEqual([81]);
     history.reply(key(83), at(9, 3), session);
@@ -123,7 +121,6 @@ describe("secret request (cas-1996)", () => {
     history.reply(key(81), at(9, 1), session);
     history.hydrateSend({ notification_id: 90, target: "atlas-sup", text: "Secret SCHOOL_OF_BOTS_API_KEY saved.", state: "acknowledged", stamped: true, reply_to: 80, device_id: "d", session, at: new Date(at(9, 2)).toISOString() });
     expect(history.waiting()).toEqual([]);
-    // The saved file was auto-deleted, so the hub lets the agent's re-ask through.
     history.reply(key(100), at(10, 0), session);
     expect(history.waiting().map((item) => item.notification_id)).toEqual([100]);
   });
@@ -181,21 +178,16 @@ describe("blocker object", () => {
     const waiting = renderBlockerObject(blocker, context(blocker, history));
     expect(waiting.dataset.waiting).toBe("true");
     expect(waiting.querySelector(".obj-body .blk-hint")?.textContent).toBeTruthy();
-    // The hint sits in the body, above the evidence window.
     expect(waiting.querySelector(".obj-body")?.lastElementChild?.className).toBe("blk-hint");
     history.submit("ack", "atlas-sup", "Looking now.", at(10, 0));
     const acknowledged = renderBlockerObject(blocker, context(blocker, history));
     expect(acknowledged.dataset.waiting).toBe("false");
     expect(acknowledged.querySelector(".blk-hint")).toBeNull();
-    // cas-e829: a later send that is not bound to this blocker stops it
-    // waiting and quiets it, but never claims a reply.
     expect(acknowledged.dataset.acknowledged).toBe("true");
     expect(acknowledged.querySelector(".blk-handled")?.textContent).toBeTruthy();
     expect(acknowledged.querySelector(".blk-handled svg.tick")).toBeNull();
     expect(acknowledged.getAttribute("aria-label")).toBeTruthy();
 
-    // cas-71af (aac8 QA F01): a reply bound to it (in_reply_to) is handled,
-    // says so with a tick and quiets like an answered ask.
     history.submit("bound", "atlas-sup", "Rolling it back.", at(10, 1), 51);
     const replied = renderBlockerObject(blocker, context(blocker, history));
     expect(replied.dataset.acknowledged).toBe("true");
@@ -203,13 +195,10 @@ describe("blocker object", () => {
     expect(replied.querySelector(".blk-handled svg.tick")).not.toBeNull();
     expect(replied.getAttribute("aria-label")).toBeTruthy();
     history.reject("bound", "no access");
-    // A refused send never reached the supervisor: the blocker still waits and still says how.
     history.reject("ack", "no access");
     expect(renderBlockerObject(blocker, context(blocker, history)).querySelector(".blk-hint")?.textContent).toBeTruthy();
   });
   it("never says you replied to a blocker nobody answered, even once it stops waiting (cas-e829)", () => {
-    // The operator's 2026-10-01 screenshot: watchdog blockers from an ended
-    // session, with no reply bound to any of them, each said "you replied".
     const history = new ConversationHistory();
     const blocker = reply(3196301, "blocker", "The supervisor was told 9 minutes ago that a worker died.");
     history.reply(blocker, at(9, 58), "Accounting-wise-lion-31");
@@ -229,7 +218,6 @@ describe("blocker object", () => {
     expect(node.dataset.waiting).toBe("true");
     expect(node.querySelector(".blk-hint")?.textContent).toBeTruthy();
     expect(node.dataset.acknowledged).toBeUndefined();
-    // The receipt lands late: now it is acknowledged.
     expect(history.acknowledge({ client_ref: "ack", notification_id: 60, target: "atlas-sup", stamped: true })).toBe(true);
     expect(renderBlockerObject(blocker, context(blocker, history)).dataset.acknowledged).toBe("true");
   });
@@ -273,11 +261,9 @@ describe("installed on the Pebble 2 seam", () => {
     history.reply(reply(52, "ask", "Fix or ship?", { options: ["Yes, go ahead", "Hold"] }), at(9, 58)); view.update();
     const flowAsk = () => view.element.querySelector<HTMLElement>('[data-kind="ask"]')!;
     const flowChips = () => [...view.element.querySelectorAll<HTMLButtonElement>("button.chip")];
-    // Tap a thread choice: sending answers optimistically, so the pin is released.
     flowChips()[0]!.click();
     expect(sent).toEqual(["Yes, go ahead"]);
     expect(view.pinned.hidden).toBe(true); expect(flowAsk().dataset.answered).toBe("true");
-    // The hub refuses it: the ask is pinned again with usable chips, the complete question stays in the flow, and the refused bubble offers Retry.
     history.reject("quick-1", "no access"); view.update();
     expect(view.pinned.hidden).toBe(false);
     expect(view.pinned.querySelector(".obj")).toBeNull();
@@ -287,12 +273,10 @@ describe("installed on the Pebble 2 seam", () => {
     expect(flowAsk().querySelector(".chip.sent")).toBeNull();
     const refused = view.element.querySelector<HTMLElement>('.bub[data-state="error"]')!;
     expect(refused.dataset.state).toBe("error");
-    // Answering again from the thread question works.
     flowChips()[1]!.click();
     expect(sent).toEqual(["Yes, go ahead", "Hold"]); expect(view.pinned.hidden).toBe(true);
     history.reject("quick-2", "no access"); view.update();
     expect(view.pinned.hidden).toBe(false);
-    // Retry of a refused reply: the new send answers the ask and the pin is released.
     view.element.querySelector<HTMLButtonElement>('.bub[data-state="error"] .conversation-retry')!.click();
     expect(view.pinned.hidden).toBe(true); expect(view.pinned.children).toHaveLength(0);
     expect(flowAsk().dataset.answered).toBe("true"); expect(flowAsk().querySelector(".chip.sent")?.textContent).toBe("Yes, go ahead");

@@ -28,10 +28,6 @@ fn git_push_with_explicit_refspec_detected_cas_0efb() {
     ));
 }
 
-/// cas-6db4: a push_branch task in a local_merge session (for example
-/// one targeting protected main) may push its factory branch, because its
-/// close gate requires the branch on origin. A local_merge task still may
-/// not, and a worker with no task keeps the session's mode.
 #[test]
 fn push_guard_follows_the_active_tasks_delivery_mode_cas_6db4() {
     use cas_types::DeliveryMode::{LocalMerge, PushBranch};
@@ -90,9 +86,6 @@ fn git_substring_in_other_word_not_detected() {
     assert!(!looks_like_git_write_op("digitalocean config commit"));
 }
 
-/// cas-93e8: history-changing Git commands must all enter the worker
-/// worktree guard, including commands that were previously invisible to
-/// the commit/merge/push matcher.
 #[test]
 fn history_changing_git_commands_are_guarded_cas_93e8() {
     for command in [
@@ -113,11 +106,9 @@ fn history_changing_git_commands_are_guarded_cas_93e8() {
     }
 }
 
-// ── is_worker_commit_allowed_branch tests (cas-7e7b denylist) ──────────
 
 #[test]
 fn factory_branches_are_allowed() {
-    // factory/* branches are still allowed
     assert!(is_worker_commit_allowed_branch("factory/worker1"));
     assert!(is_worker_commit_allowed_branch("factory/guards"));
     assert!(is_worker_commit_allowed_branch("factory/surface"));
@@ -137,7 +128,6 @@ fn protected_trunk_branches_are_denied() {
 
 #[test]
 fn non_trunk_branches_are_allowed() {
-    // cas-7e7b: feature/fix/epic branches are now allowed (denylist, not allowlist)
     assert!(is_worker_commit_allowed_branch("epic/big-feature"));
     assert!(is_worker_commit_allowed_branch("epic/cas-073f"));
     assert!(is_worker_commit_allowed_branch("feature/foo"));
@@ -146,18 +136,13 @@ fn non_trunk_branches_are_allowed() {
     assert!(is_worker_commit_allowed_branch("my-arbitrary-branch"));
 }
 
-// ── get_branch_at_cwd tests ───────────────────────────────────────────
 
 
-// ── check_worker_git_commit_scope tests ──────────────────────────────
 
-// ── cas-30c6 regression: sibling-worktree misbinding ─────────────────
 
-/// Respawn 1034 class: the harness was bound to a SIBLING worker's
-/// factory worktree. `factory/*` is allowlisted by the cas-7e7b denylist
-/// and the cwd is inside CAS_CLONE_PATH, so both existing checks passed
-/// and the worker was free to commit onto another worker's branch.
-///
+/// Respawn 1034 class: the harness was bound to a SIBLING worker's factory worktree. `factory/*`
+/// is allowlisted by the denylist and the cwd is inside CAS_CLONE_PATH, so both existing checks
+/// passed and the worker was free to commit onto another worker's branch.
 /// The guard must compare the branch against the worker's own registered
 /// identity, not just against the protected-trunk denylist.
 #[test]
@@ -239,8 +224,6 @@ fn own_worktree_can_recover_from_a_branch_suffix() {
     assert!(check_worker_git_commit_scope_for_command(cwd, "git cherry-pick HEAD").is_some());
     assert!(check_worker_git_commit_scope_for_command(cwd, "git reset --hard").is_some());
     assert!(check_worker_git_commit_scope_for_command(cwd, "git switch -C factory/sibling").is_some());
-    // cas-ea31 / cas-7e76a: no worker named worker-staging exists, so the
-    // refusal must not invent one, and every way out it prints must pass.
     let refused = check_worker_git_commit_scope_for_command(cwd, "git commit -m wip")
         .expect("an unowned suffix branch is not committable");
     assert!(refused.starts_with("WORKER_BRANCH_NOT_OWNED"), "{refused}");
@@ -254,9 +237,6 @@ fn own_worktree_can_recover_from_a_branch_suffix() {
         assert!(check_worker_git_commit_scope_for_command(cwd, remedy).is_none(), "{remedy}");
     }
 
-    // Takeover case 1 with a registered sibling (cas-7e76a): the refusal
-    // names the real owner, and running its printed steps in order keeps
-    // the staged and unstaged edits and returns to the worker's branch.
     let root = crate::store::init_cas_dir(repo.path()).unwrap();
     crate::store::open_agent_store(&root).unwrap().register(&cas_types::Agent::new_with_role(
         "sibling-id".into(), "sibling".into(), cas_types::AgentRole::Worker,
@@ -294,10 +274,6 @@ fn own_worktree_can_recover_from_a_branch_suffix() {
     assert!(check_worker_git_commit_scope_for_command(cwd, &redirected).is_some());
 }
 
-/// GH #2110: a supervisor-approved temporary hotfix is cut in a nested
-/// worktree under the worker's checkout. Its supported route is the
-/// worker's own task branch, entered without losing the edits; an invented
-/// suffix and another worker's task branch stay refused in that checkout.
 #[test]
 fn nested_hotfix_worktree_commits_only_on_the_workers_task_branch_gh_2110() {
     let repo = make_git_repo();
@@ -364,9 +340,6 @@ fn own_factory_branch_commit_is_still_allowed() {
     );
 }
 
-/// GH #337/#339: a non-isolated worker shares one checkout with every
-/// sibling. If another worker parks that checkout on its branch, both a
-/// commit and an explicit `HEAD:<mine>` push must stop before Git runs.
 #[test]
 fn non_isolated_foreign_factory_branch_commit_and_push_are_denied_cas_0efb() {
     let tmp = make_git_repo();
@@ -431,13 +404,9 @@ fn known_worker_on_non_factory_branch_is_denied_cas_0efb() {
     assert!(msg.contains("graft"), "{msg}");
 }
 
-// ── cas-ba04 regression: non-isolated worker protection ──────────────
 
 #[test]
 fn non_isolated_worker_on_main_is_denied() {
-    // Regression test for cas-ba04: a factory worker with no CAS_CLONE_PATH
-    // (standalone task, no isolated worktree) must be blocked from committing
-    // to protected branches just as isolated workers are.
     let tmp = make_git_repo(); // creates a repo on `main`
     let p = tmp.path().to_string_lossy().to_string();
     let _env = TestEnvGuard::with_optional_vars(&[("CAS_CLONE_PATH", None)]);
@@ -459,11 +428,6 @@ fn non_isolated_worker_on_main_is_denied() {
     );
 }
 
-/// cas-5bef (GH #120): the refusal a NON-ISOLATED worker sees must not
-/// leave "branch in place and stay there" as the implied escape — that is
-/// what parked the shared checkout on factory/bright-eagle-91 and made the
-/// supervisor's `git merge --ff-only` / `git push origin main` silently
-/// no-op during the v2.45.0 cut.
 #[test]
 fn non_isolated_refusal_steers_away_from_parking_shared_head() {
     let tmp = make_git_repo(); // on main
@@ -542,8 +506,6 @@ fn non_isolated_worker_on_safe_branch_is_allowed() {
         .output()
         .unwrap();
     let ps = p.to_string_lossy().to_string();
-    // cas-30c6: the branch must belong to THIS worker. Pinning the identity
-    // also makes the case hermetic against an inherited CAS_AGENT_NAME.
     let _env = TestEnvGuard::with_optional_vars(&[
         ("CAS_CLONE_PATH", None),
         ("CAS_AGENT_NAME", Some("test-worker")),
@@ -572,7 +534,6 @@ fn cwd_outside_worktree_denied() {
 
 #[test]
 fn cwd_inside_worktree_on_main_branch_denied() {
-    // main is a protected branch — must still be blocked after cas-7e7b.
     let tmp = make_git_repo(); // on main
     let p = tmp.path().to_string_lossy().to_string();
     let _env = TestEnvGuard::with_optional_vars(&[("CAS_CLONE_PATH", Some(&p))]);
@@ -582,7 +543,6 @@ fn cwd_inside_worktree_on_main_branch_denied() {
     let msg = result.unwrap();
     assert!(msg.contains("WORKER COMMIT GUARD"));
     assert!(msg.contains("main"));
-    // Message must include the --no-verify note (cas-7e7b AC)
     assert!(
         msg.contains("--no-verify"),
         "message must explain --no-verify limitation: {msg}"
@@ -591,7 +551,6 @@ fn cwd_inside_worktree_on_main_branch_denied() {
 
 #[test]
 fn cwd_inside_worktree_on_epic_branch_allowed() {
-    // cas-7e7b: epic/* branches are no longer blocked (denylist semantics)
     let tmp = make_git_repo();
     let p = tmp.path();
 
@@ -616,7 +575,6 @@ fn cwd_inside_worktree_on_epic_branch_allowed() {
 
 #[test]
 fn cwd_inside_worktree_on_feature_branch_allowed() {
-    // cas-7e7b: feature/* branches are allowed (denylist semantics)
     let tmp = make_git_repo();
     let p = tmp.path();
 
@@ -786,7 +744,6 @@ fn detached_bisect_checkout_is_navigation_but_commit_is_refused_cas_f600() {
     let input = hook_git_write_input(&path, &format!("git -C '{}' checkout --detach {sha}", outside.path().display()));
     let value = serde_json::to_value(handle_pre_tool_use(&input, None).unwrap()).unwrap();
     assert_eq!(value["hookSpecificOutput"]["permissionDecision"], "deny");
-    // GH #1860: the refusal names the checkout fix, not commit guidance.
     let reason = value["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap_or_default();
     let [checkout, switch] = crate::worktree::GitOperations::shell_remedies([
         ("git", &["-C", path.as_str(), "checkout", "--detach", sha.as_str()][..]),
@@ -892,7 +849,6 @@ fn cwd_inside_worktree_on_worker_branch_allowed() {
     let tmp = make_git_repo();
     let p = tmp.path();
 
-    // Create and switch to factory/worker1 branch
     crate::bounded_process::Command::new("git")
         .args(["checkout", "-b", "factory/worker1"])
         .current_dir(p)
@@ -900,7 +856,6 @@ fn cwd_inside_worktree_on_worker_branch_allowed() {
         .unwrap();
 
     let ps = p.to_string_lossy().to_string();
-    // cas-30c6: factory/worker1 is allowed because this IS worker1.
     let _env = TestEnvGuard::with_optional_vars(&[
         ("CAS_CLONE_PATH", Some(&ps)),
         ("CAS_AGENT_NAME", Some("worker1")),
@@ -913,7 +868,6 @@ fn cwd_inside_worktree_on_worker_branch_allowed() {
     );
 }
 
-/// GH #1752: preparing an isolated replay fixture creates no commit.
 #[test]
 fn isolated_replay_checkout_batch_is_not_a_commit_cas_7584() {
     let worktree = tempfile::tempdir().unwrap();
@@ -942,10 +896,9 @@ fn isolated_replay_checkout_batch_is_not_a_commit_cas_7584() {
     );
 }
 
-/// cas-93e8: a `cd` in the same shell command changes the repository
-/// targeted by every following Git history mutation. The hook cwd alone
-/// is not sufficient because a worker can leave its worktree with
-/// `cd /primary/checkout && git commit`.
+/// A `cd` in the same shell command changes the repository targeted by every following Git history
+/// mutation. The hook cwd alone is not sufficient because a worker can leave its worktree with `cd
+/// /primary/checkout && git commit`.
 #[test]
 fn explicit_cd_outside_worker_worktree_is_denied_for_history_writes_cas_93e8() {
     let parent = tempfile::tempdir().unwrap();
@@ -1000,9 +953,6 @@ fn explicit_cd_outside_worker_worktree_is_denied_for_history_writes_cas_93e8() {
     }
 }
 
-/// cas-93e8: an outside-worktree history mutation is denied through the
-/// real PreToolUse handler and leaves an auditable workspace-contract
-/// rejection event.
 #[test]
 fn outside_worktree_history_write_is_logged_by_pre_tool_cas_93e8() {
     let cas_root = tempfile::tempdir().unwrap();
@@ -1047,7 +997,6 @@ fn outside_worktree_history_write_is_logged_by_pre_tool_cas_93e8() {
     );
 }
 
-/// cas-7639: text the guard cannot read counts only when it names `git` itself.
 #[test]
 fn unreadable_text_needs_the_git_program_to_count() {
     for (command, counts) in [
@@ -1086,7 +1035,7 @@ fn nested_shell_commit_scope_cas_4923e() {
         ("bash scripts/test-release.sh > /tmp/cas-6837.log 2>&1".into(), true),
         ("bash 'scripts/test release.sh' --flag -c 'git commit -m argument'".into(), false),
         ("bash scripts/test-release.sh".into(), false),
-        // GH #2508 family: a stdin shell runs no visible git write.
+        // A stdin shell runs no visible git write.
         ("bash".into(), false),
         ("sh -s".into(), false),
         ("echo 'git commit -m probe' | bash".into(), true),
@@ -1120,15 +1069,15 @@ fn nested_shell_commit_scope_cas_4923e() {
         ("bash -c -o".to_string(), true),
         ("bash -c --".to_string(), true),
         (format!("bash -c 'cd \"{repo_path}\"'; git commit -m work"), false),
-        // GH #2499, #2512: subshell `cd` and `cd -` are shell scoping.
+        // Subshell `cd` and `cd -` are shell scoping.
         (format!("d='{repo_path}'; (cd \"$d\" && true) && git commit -m work"), false),
         (format!("cd '{repo_path}' && git status; cd - >/dev/null && git commit -m work"), false),
         (format!("cd '{repo_path}' && (cd '{linked_path}') && git commit -m probe"), true),
         (format!("cd '{linked_path}'; cd '{repo_path}'; cd - >/dev/null; cd - >/dev/null; git commit -m probe"), true),
         (format!("pushd '{repo_path}' >/dev/null; git commit -m probe"), true),
         (format!("env -C '{repo_path}' git commit -m probe"), true),
-        // A variable executable is classified by its bound value. cas-9bae:
-        // a value that is not a path may name a builtin, so it stays unresolved.
+        // A variable executable is classified by its bound value. A value that is not a path may
+        // name a builtin, so it stays unresolved.
         (format!("bash -c '\"$1\" -C {repo_path} commit -m probe' bash git"), true),
         (format!("G=git; $G -C '{repo_path}' commit -m probe"), true),
         ("G=git; $G commit -m work".to_string(), true),
@@ -1138,8 +1087,7 @@ fn nested_shell_commit_scope_cas_4923e() {
         (format!("bash -c 'W=\"{linked_path}\"; cd \"$W\"; git commit -m work'"), false),
         ("bash -c 'cd \"$TASK_WORKTREE_UNSET\"; git commit -m work'".into(), true),
         ("eval 'cd \"$TASK_WORKTREE_UNSET\"'; git commit -m work".into(), true),
-        // cas-17a5 and GH #1814: literal heredoc bodies are data even
-        // when another heredoc in the command expands.
+        // Literal heredoc bodies are data even when another heredoc in the command expands.
         ("python3 - <<'PY'\nCommand::new(\"nohup\")\n.arg(\"bash\")\nPY\ncat <<EOF\nok\nEOF".into(), false),
         ("python3 - <<'PY'\nprint(1)\nPY\ncat > notes.md <<MD\nwhile read -r l; do sudo bash -lc \"$l\"; done\nMD".into(), false),
         // A substitution runs its command; its scope is still checked.
@@ -1182,10 +1130,8 @@ fn shell_syntax_checks_preserve_worker_scope_cas_93e0() {
         ("bash --noexec scripts/release.sh".into(), false),
         ("bash -n --noexec -n scripts/release.sh".into(), false),
         ("sh -n scripts/release.sh".into(), false),
-        // GH #1885/#1816: syntax validation is not shell execution.
+        // Syntax validation is not shell execution.
         ("bash -n host/disk-guard/disk-guard.sh && shellcheck host/disk-guard/disk-guard.sh && plutil -lint host/disk-guard/com.prowl.disk-guard.plist".into(), false),
-        // GH #1909: another statement's owned edit/redirection must not
-        // make a following raw, unredirected syntax check indeterminate.
         (format!("{owned_edit}bash -n scripts/release.sh scripts/test-release.sh\ngit status --short\ngit log -1 --oneline"), false),
         (format!("{owned_edit}bash -c 'cd \"{repo_path}\"; git commit -m probe'"), true),
         (format!("python3 - <<'PY'\nfrom pathlib import Path\nPath('{repo_path}/f.txt').write_text('outside')\nPY\nbash -n scripts/release.sh"), true),
@@ -1212,5 +1158,3 @@ fn shell_syntax_checks_preserve_worker_scope_cas_93e0() {
         );
     }
 }
-
-// ── Integration: handle_pre_tool_use for Bash git commit ─────────────

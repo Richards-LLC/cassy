@@ -8,7 +8,6 @@ fn test_exit_blocked_with_claimed_task() {
 
     let session_id = "blocked-session-001";
 
-    // Register the session agent in the store fixture.
     let agent_id = register_agent(&temp, session_id, "test-agent");
     assert!(!agent_id.is_empty(), "Agent should be registered");
 
@@ -21,9 +20,6 @@ fn test_exit_blocked_with_claimed_task() {
 
     assert_stop_blocked(&stop_output, &["remaining work", "Cannot exit"], None);
 
-    // cas-c9ec: /finish records a handoff. One that omits the task (a longer
-    // ID sharing its prefix is not a mention) still blocks; one that names it
-    // lets the session end with the task intact.
     save_handoff(&temp, session_id, &format!("Shipped {task_id}0; nothing else in flight."));
     let stop_output = send_hook(&temp, "Stop", &stop_input(session_id));
     assert_stop_blocked(&stop_output, &["entry_type: handoff"], None);
@@ -53,10 +49,8 @@ fn test_exit_allowed_when_tasks_closed() {
 
     let session_id = "allowed-session-001";
 
-    // Register the session agent in the store fixture.
     let agent_id = register_agent(&temp, session_id, "test-agent");
 
-    // Create a task through the store fixture.
     let task_id = create_task(&temp, "Quick task");
 
     // Claim the task through the lease/store fixture.
@@ -81,7 +75,6 @@ fn test_exit_allowed_when_blocking_disabled() {
 
     let session_id = "no-block-session";
 
-    // Register the session agent in the store fixture.
     let agent_id = register_agent(&temp, session_id, "test-agent");
 
     // Create and claim a task through the lease/store fixture (don't close it)
@@ -102,10 +95,8 @@ fn test_exit_blocked_with_epic_subtasks() {
 
     let session_id = "epic-session-001";
 
-    // Register the session agent in the store fixture.
     let agent_id = register_agent(&temp, session_id, "test-agent");
 
-    // Create an epic and subtask through the task-store fixture.
     let epic_id = create_epic(&temp, "Epic task");
     let subtask_id = create_task(&temp, "Subtask 1");
     add_epic_subtask(&temp, &subtask_id, &epic_id);
@@ -119,9 +110,6 @@ fn test_exit_blocked_with_epic_subtasks() {
     assert_stop_blocked(&stop_output, &["remaining work", "Subtask", "Epic"], None);
 }
 
-// =============================================================================
-// Part G: Session Summary Tests
-// =============================================================================
 
 /// Session summary queues without blocking when enabled and no summary exists.
 #[test]
@@ -178,7 +166,3 @@ fn test_stop_not_blocked_without_summary_config() {
 
     assert_stop_allowed(&stop_output, Some("session-summarizer"));
 }
-
-// =============================================================================
-// Part H: Learning Review Tests
-// =============================================================================

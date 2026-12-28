@@ -351,7 +351,6 @@ pub(super) fn execute_queue(args: &CloudQueueArgs, cli: &Cli, cas_root: &Path) -
         return Ok(());
     }
 
-    // Show queue stats
     let max_retries = 5;
     let stats = queue.stats(max_retries)?;
 
@@ -419,7 +418,6 @@ pub(super) fn execute_queue(args: &CloudQueueArgs, cli: &Cli, cas_root: &Path) -
             fmt.newline()?;
         }
 
-        // Show detailed list if verbose
         if args.verbose {
             let items = queue.list_all(args.limit)?;
             if !items.is_empty() {

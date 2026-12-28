@@ -145,8 +145,6 @@ impl SpawnIngress {
             JobSpec {
                 kind: SPAWN_QUEUE_POLL,
                 key: format!("SpawnQueuePoll:{}", request.session),
-                // cas-b355: the poll reads on the select lane and takes the
-                // writer only to dequeue.
                 lane: Lane::Select,
                 criticality: Criticality::Critical,
                 generation,
@@ -311,9 +309,6 @@ fn poll_spawn_queue(
             return Some(Err(detail));
         }
     };
-    // cas-b355: read first, off the writer. Only a queue holding this
-    // session's rows takes the writer, and only for the dequeue itself; an
-    // unreadable queue takes it as before.
     let ours = queue.has_pending_for_session(&request.session).unwrap_or(true);
     let pending = if request.scan_stalls { queue.peek(50).ok() } else { None };
     let requests = if ours {
@@ -766,8 +761,6 @@ impl PromptPreparation {
                 _ => None,
             })
             .collect();
-        // cas-901f: a worker's fired self-reminder wakes on the same
-        // waiting-for-input evidence as a supervisor decision.
         let self_reminder = rows
             .iter()
             .any(super::queue_and_events::self_addressed_reminder);

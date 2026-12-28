@@ -979,12 +979,6 @@ pub trait HistoryStore: Send + Sync {
     /// Read one doc by id.
     fn get_doc(&self, id: &str) -> Result<Option<HistoryDoc>>;
 
-    // === Embedding queue (M7, spec §4.4) ===
-    //
-    // Store-wide rather than per-repository on purpose: the drain is a
-    // background arm that must empty the whole queue this database carries, and
-    // a per-repository list would silently strand rows belonging to any
-    // repository the caller did not think to name.
 
     /// Commits still awaiting a vector, oldest first, capped at `limit`.
     fn list_pending_embedding_commits(&self, limit: usize) -> Result<Vec<HistoryCommit>>;
@@ -1049,7 +1043,6 @@ pub trait HistoryStore: Send + Sync {
     /// recomputed — not just the rows that happened to be pending.
     fn mark_all_pending_embedding(&self) -> Result<()>;
 
-    // ---- M3: symbol mapping (cas-0562, spec §4.1) ----
 
     /// Commits whose symbol mapping is still worth attempting, oldest first.
     ///
@@ -1314,7 +1307,6 @@ impl SqliteHistoryStore {
         let cols = Self::COMMIT_COLUMNS;
 
         let sql = if query.symbol.is_some() {
-            // Symbol certainty is a leading sort key from the commit row.
             format!(
                 "SELECT {cols}, bm25(history_commits_fts) AS score
                    FROM history_commits_fts
@@ -1443,21 +1435,6 @@ impl SqliteHistoryStore {
         .collect()
     }
 
-    /// The `tasks` edges for `shas` — factory anchors, and close-note mentions
-    /// of each SHA's 8-char abbreviation — in ONE scan of `tasks` (cas-5590).
-    ///
-    /// The per-commit form ran two full scans per SHA: an unindexed
-    /// `json_extract` equality and a `notes LIKE '%probe%'` over every note. On
-    /// the live store (6.7 K tasks, 61.5 MB of notes) the 500-commit repair
-    /// batch spent ~40 s in them while holding this process's shared
-    /// connection, so every MCP call in each `cas serve` stalled behind the
-    /// embedded daemon's five-minute history tick, up to the 55 s deadline.
-    ///
-    /// Matching is the old SQL's: an anchor is a byte-exact TEXT equality; a
-    /// mention is an ASCII case-insensitive substring, at most
-    /// `MAX_LINKS_PER_COMMIT` rows per probe in table order. An all-hex probe
-    /// (every real SHA) is found through the note's hex runs; any other probe
-    /// keeps its original `LIKE` query.
     fn task_edges(conn: &Connection, shas: &[String]) -> rusqlite::Result<TaskEdges> {
         let wanted: std::collections::HashSet<&str> = shas.iter().map(String::as_str).collect();
         let mut hex_probes = std::collections::HashSet::new();
@@ -1620,10 +1597,6 @@ impl HistoryStore for SqliteHistoryStore {
                      ADD COLUMN symbol_mapping TEXT NOT NULL DEFAULT 'pending'",
             )?;
         }
-        // Same idempotent-ALTER reasoning as `symbol_mapping` above. A unit the
-        // provider refuses needs a state that is neither "pending" nor
-        // "embedded": without it a rejected unit can only be retried forever
-        // (the GH #695 shape) or cleared silently, and neither is reportable.
         for table in ["history_commits", "history_docs"] {
             let has_column = conn
                 .prepare(&format!(
@@ -1635,7 +1608,6 @@ impl HistoryStore for SqliteHistoryStore {
             }
         }
         conn.execute_batch(HISTORY_EPOCHS_SCHEMA)?;
-        // Same idempotent-ALTER reasoning as above; m301 does it too.
         let has_build = conn
             .prepare("SELECT 1 FROM pragma_table_info('history_epochs') WHERE name = 'build'")?
             .exists([])?;
@@ -1657,9 +1629,9 @@ impl HistoryStore for SqliteHistoryStore {
         // BEGIN IMMEDIATE on the pooled connection, not rusqlite's DEFERRED
         // default: the block reads (which shas exist) before it writes, and a
         // deferred read snapshot fails its upgrade with SQLITE_BUSY without
-        // consulting the busy handler (cas-759f). Every worker's history daemon
+        // consulting the busy handler. Every worker's history daemon
         // indexes the same repository delta at boot, so this is a contended
-        // writer by construction (cas-3f65e).
+        // writer by construction.
         let tx = shared_db::begin_immediate_pooled(&self.conn)?;
 
         // Which commits need their FTS row written? A new commit does; an
@@ -1730,10 +1702,6 @@ impl HistoryStore for SqliteHistoryStore {
             }
         }
 
-        // The FTS index is written in the SAME transaction as the rows it
-        // describes, for the same reason the watermark is: a lexical index that
-        // can disagree with the table it indexes is a silent-wrong-answer
-        // machine, and nothing would ever reconcile the two.
         {
             let mut delete = tx.prepare("DELETE FROM history_commits_fts WHERE sha = ?1")?;
             for sha in &fts_rewrite {
@@ -1873,9 +1841,6 @@ impl HistoryStore for SqliteHistoryStore {
             .as_deref()
             .and_then(crate::fts_query::fts_or_query);
 
-        // A text query that tokenizes to nothing (punctuation only) returns
-        // nothing. Falling through to the structural branch would answer
-        // "?????" with the whole repository, which reads as a match.
         if asked_for_text && text_expr.is_none() {
             return Ok(Vec::new());
         }
@@ -2030,9 +1995,6 @@ impl HistoryStore for SqliteHistoryStore {
         limit: usize,
     ) -> Result<Vec<CoChangedFile>> {
         let conn = self.lock();
-        // Merges are excluded: a merge commit "touches" every file both sides
-        // changed, so counting them would report co-change between files that
-        // were never edited together in any authored commit.
         let mut stmt = conn.prepare(
             "SELECT other.file_path AS file_path, COUNT(*) AS n
                FROM history_commit_files seed
@@ -2089,15 +2051,7 @@ impl HistoryStore for SqliteHistoryStore {
         let mut linked_any: std::collections::HashSet<String> = std::collections::HashSet::new();
         let mut high_confidence: Option<i64> = None;
 
-        // --- Edge 1: the exact anchor. The high-confidence figure IS this one.
         if has_tasks {
-            // The anchors are materialized once and joined, rather than being
-            // recomputed inside a correlated `EXISTS` per commit. The
-            // correlated form parses every task's `deliverables` JSON once per
-            // (commit, task) pair: on the GH #700 store — 8,509 commits,
-            // 4,465 tasks, kilobyte payloads — that single query measured
-            // 77.6s, and `cas doctor` spent 121s of 126s in this function.
-            // Same rows, same count, 0.02s (cas-ba01).
             let mut stmt = conn.prepare(
                 "WITH anchors AS (
                      SELECT DISTINCT
@@ -2132,8 +2086,6 @@ impl HistoryStore for SqliteHistoryStore {
             linked_any.extend(anchored);
         }
 
-        // --- Edge 2: the variable-width event prefixes.
-        //
         // Matched in memory rather than in SQL. The alternative — a correlated
         // `LIKE` over `history_commits` × the event rows — is a cross product,
         // and the memory here is bounded by the number of *indexed commits*
@@ -2170,7 +2122,6 @@ impl HistoryStore for SqliteHistoryStore {
             edges.push(health);
         }
 
-        // --- Edge 3: the repaired spine itself.
         if has_links {
             let mut stmt = conn.prepare(
                 "SELECT c.sha FROM history_commits c
@@ -2259,11 +2210,6 @@ impl HistoryStore for SqliteHistoryStore {
         let has_events = Self::table_exists(&conn, "events")?;
         let has_links = Self::table_exists(&conn, "commit_links")?;
 
-        // --- Edge: an existing commit_links row. Strongest when it was
-        // OBSERVED (the PostToolUse hook watched the commit happen); merely
-        // reconstructed rows carry the indexer's own link_method and are
-        // reported at medium, so §5.3's "never confused with an observed one"
-        // holds at read time and not only at write time.
         if has_links {
             let has_method = conn
                 .prepare("SELECT 1 FROM pragma_table_info('commit_links') WHERE name = 'link_method'")?
@@ -2316,14 +2262,12 @@ impl HistoryStore for SqliteHistoryStore {
             }
         }
 
-        // Both `tasks` edges come from one scan, never one per commit (cas-5590).
         let task_edges = if has_tasks {
             Self::task_edges(&conn, shas)?
         } else {
             TaskEdges::default()
         };
 
-        // --- Edge: the exact factory anchor (high confidence, no guard needed).
         for sha in shas {
             for task in task_edges.anchors.get(sha).into_iter().flatten() {
                 if let Some(entry) = out.get_mut(sha) {
@@ -2343,7 +2287,6 @@ impl HistoryStore for SqliteHistoryStore {
             }
         }
 
-        // --- Edge: the variable-width worker_git_commit prefixes (§5.2).
         if has_events {
             let (events, _health) = Self::worker_commit_events(&conn)?;
             let mut ambiguity: HashMap<String, Vec<String>> = HashMap::new();
@@ -2353,8 +2296,6 @@ impl HistoryStore for SqliteHistoryStore {
             let mut seen: std::collections::HashSet<(String, String, String)> =
                 std::collections::HashSet::new();
 
-            // cas-5590: index the heads once, so each commit looks up its own
-            // prefixes instead of testing every head (~12 K live) per commit.
             let mut by_head: HashMap<String, Vec<usize>> = HashMap::new();
             for (position, event) in events.iter().enumerate() {
                 by_head
@@ -2434,7 +2375,6 @@ impl HistoryStore for SqliteHistoryStore {
             }
         }
 
-        // --- Edge: the free-text close receipt in tasks.notes (medium).
         for sha in shas {
             if sha.len() < FULL_SHA_LEN {
                 continue;
@@ -3060,7 +3000,7 @@ impl HistoryStore for SqliteHistoryStore {
         // names the replacement file and its mtime says nothing about the
         // process being recorded. Never persist that mtime as proof.
         let trusted_binary_mtime = epoch.trusted_binary_mtime();
-        // GH #2183: this reads before it writes. A DEFERRED transaction must
+        // This reads before it writes. A DEFERRED transaction must
         // then upgrade, which SQLite refuses without the busy handler when
         // another process writes first, so a reconnect burst lost the epoch
         // and the live MCP's version stayed unknown. Take the lock up front.
@@ -3427,8 +3367,6 @@ mod tests {
         assert_eq!(store.counts("/repo").unwrap(), (1, 1));
     }
 
-    /// The transactional guarantee that replaces cas-9d92's split state: if the
-    /// row write fails, the watermark must not move.
     #[test]
     fn failed_batch_leaves_watermark_untouched() {
         let (_t, store) = store();
@@ -3886,7 +3824,6 @@ mod tests {
         assert!(git.last_error.is_none());
     }
 
-    // ── Query surface (EPIC cas-6212 / cas-7f40, M4) ────────────────────
 
     /// A commit with an explicit timestamp, so recency assertions are not at
     /// the mercy of when the suite runs.
@@ -4210,11 +4147,6 @@ mod tests {
         assert_eq!(hits.len(), 1);
     }
 
-    /// cas-3f65e: every worker's history daemon indexes the same repository
-    /// delta at boot, so all but the first re-send commits that are already
-    /// indexed. A commit's subject and body are fixed by its sha, so the FTS
-    /// row is left in place instead of deleted (a full-index scan, because
-    /// `sha` is UNINDEXED) and re-inserted.
     #[test]
     fn cas_3f65e_identical_reindex_leaves_the_fts_row_untouched() {
         let (_t, store) = store();
@@ -4250,9 +4182,9 @@ mod tests {
         assert_eq!(state.items_indexed, 2, "the watermark row still advances");
     }
 
-    /// cas-3f65e: commit_batch reads which shas exist before it writes. In a
+    /// Commit_batch reads which shas exist before it writes. In a
     /// DEFERRED transaction a foreign commit landing between that read and the
-    /// first write fails the upgrade at once with SQLITE_BUSY (cas-759f), so a
+    /// first write fails the upgrade at once with SQLITE_BUSY, so a
     /// boot-time history daemon lost its batch to any concurrent writer. The
     /// write lock is now taken first and waited for.
     #[test]
@@ -4440,10 +4372,6 @@ mod tests {
         assert_eq!(cov.total_commits, 2);
         assert_eq!(cov.high_confidence_linked, Some(1));
         assert_eq!(cov.coverage_pct, Some(50.0));
-        // M5 (cas-519f): the anchor edge is readable but `events` and
-        // `commit_links` are not, so the measurement is PARTIAL and says so.
-        // Reporting it as complete would let a store that can only see one of
-        // three edges publish a number that reads as the whole picture.
         let reason = cov.unmeasurable_reason.expect("partial measurement declared");
 
         assert_eq!(
@@ -4452,15 +4380,6 @@ mod tests {
         );
     }
 
-    /// GH #700 / cas-ba01: the anchor edge used to be a correlated
-    /// `EXISTS (SELECT 1 FROM tasks WHERE json_extract(...) = c.sha)`, which
-    /// evaluates `json_extract` once per (commit, task) pair. On the reporting
-    /// store — 8,509 commits and 4,465 tasks — that one query measured 77.6s,
-    /// and `cas doctor` spent 121s of its 126s inside this call.
-    ///
-    /// The budget is 1s for 4M pairs. The rewritten shape does this in
-    /// milliseconds, and the old one is measured below the assertion, so the
-    /// margin is against machine speed, not against the defect.
     #[test]
     fn provenance_coverage_stays_linear_in_tasks_not_commits_times_tasks() {
         let (_t, store) = store();
@@ -4509,7 +4428,6 @@ mod tests {
         );
     }
 
-    // ---- Binary epochs (spec §9, EPIC cas-6212 / cas-8d2a, M8) ----
 
     fn epoch(started: &str, pid: i64) -> HistoryEpoch {
         HistoryEpoch {
@@ -4552,9 +4470,6 @@ mod tests {
         assert_eq!(recent[0].pid, Some(42), "newest heartbeat wins the cap");
     }
 
-    /// GH #2183: a reconnected MCP starts while other factory processes
-    /// write. Its start epoch is its only version proof, so a write that
-    /// commits while the record is in flight must not discard it.
     #[test]
     fn record_epoch_survives_a_concurrent_writer_gh_2183() {
         let (temp, store) = store();
@@ -4829,7 +4744,6 @@ mod tests {
         assert_eq!(old.as_deref(), Some("old/path.rs"));
     }
 
-    // ---- M3: symbol mapping (cas-0562) ----
 
     /// Create the two M2 tables this store reads through, so the symbol-mapping
     /// tests exercise the real join rather than a stand-in.
@@ -5131,9 +5045,6 @@ mod tests {
         assert_eq!(SymbolMapping::from_str("nonsense"), None);
     }
 
-    // ===================================================================
-    // Provenance resolution (EPIC cas-6212 / cas-519f, spec §5.2)
-    // ===================================================================
 
     /// The `events` / `tasks` / `commit_links` tables the resolver reads from
     /// other subsystems. Created explicitly per test so each one states exactly
@@ -5425,10 +5336,6 @@ mod tests {
         assert_eq!(m.links[0].confidence, LinkConfidence::Medium);
     }
 
-    /// cas-5590: the daemon's 500-commit repair batch must not scan `tasks`
-    /// or the worker commit events once per commit. It holds the process's
-    /// shared connection, and per-SHA scans over the live store froze every
-    /// MCP call for ~40 s.
     #[test]
     fn a_repair_batch_reads_each_edge_once_not_once_per_commit_cas_5590() {
         let (_t, store) = store();
@@ -5547,9 +5454,6 @@ mod tests {
         assert!(store.shas_for_session("/repo", "session-none").unwrap().is_empty());
     }
 
-    /// The repair work list is "indexed commits with no link", so a commit that
-    /// already has one drops off it — which is what makes the pass idempotent
-    /// and safe to run on every daemon tick.
     #[test]
     fn commits_without_links_is_the_repair_work_list() {
         let (_t, store) = store();
@@ -5615,8 +5519,6 @@ mod tests {
         assert_eq!(link.session_id.as_deref(), Some("legacy-session"));
     }
 
-    /// A reconstructed row is reported at MEDIUM even though it lives in the
-    /// same table as an observation — the whole point of `link_method`.
     #[test]
     fn a_reconstructed_link_row_never_reports_as_an_observation() {
         let (_t, store) = store();
@@ -5688,9 +5590,6 @@ mod tests {
         );
     }
 
-    /// GH #695: a unit the provider refuses must leave the pending queue while
-    /// keeping the refusal, so the backlog can reach zero, the reason survives
-    /// for reporting, and an operator can re-arm it after the cause is fixed.
     #[test]
     fn quarantined_units_leave_pending_keep_their_reason_and_can_be_requeued() {
         let (_t, store) = store();

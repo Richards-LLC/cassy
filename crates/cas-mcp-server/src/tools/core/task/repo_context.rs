@@ -306,11 +306,6 @@ pub(crate) fn work_target_for_task_moved_into_epic(
     if task.deliverables.work_target_pinned {
         return None;
     }
-    // cas-e258: the epic may already target its own lane rather than trunk.
-    // Compare against the repository's standalone creation policy as well,
-    // otherwise a loose task on main never follows such an epic. Resolve both
-    // bindings so equivalent project/remote selectors work without moving a
-    // task across repositories. An unresolved or distinct explicit pin stays.
     if let Ok(task_repo) = resolve_repo_context(cas_root, task_target)
         && let Ok(epic_repo) = resolve_repo_context(cas_root, &inherited)
         && task_repo.git_common_dir == epic_repo.git_common_dir
@@ -508,13 +503,6 @@ pub(crate) fn validate_worktree_binding(
     actual_branch: &str,
     worktree_path: &Path,
 ) -> Result<(), String> {
-    // cas-1a1c (GH #151). `expected.repo_selector` is copied verbatim from the
-    // task by `resolve_repo_context`, while `actual.repo_selector` is computed
-    // fresh by `selector_for_repo`, which returns only the highest-priority
-    // identity. A pinned checkout therefore compared `project:<pin>` against a
-    // task's `remote:<origin>` and failed on its own repository — the same
-    // defect as the work-target matcher, one door further in. Compare against
-    // the checkout's full identity set, canonicalized on both sides.
     let want = canonical_selector(&expected.repo_selector);
     let selector_matches = canonical_selector(&actual.repo_selector) == want
         || repo_identities(&actual.repo_root)
@@ -1440,7 +1428,6 @@ mod task_anchor_tests {
         );
     }
 
-    // ── AC2: each zero-friction shape stays silent, pinned individually ──
 
     #[test]
     fn epic_child_task_never_warns_cas_156b() {
@@ -1473,7 +1460,6 @@ mod task_anchor_tests {
 
     #[test]
     fn cloud_unconfigured_project_never_warns_cas_156b() {
-        // A database that never syncs cannot have received a replica.
         assert!(!task_has_no_local_anchor(&TaskAnchorEvidence {
             cloud_sync_configured: false,
             ..foreign_replica()
@@ -1506,7 +1492,6 @@ mod task_anchor_tests {
         );
     }
 
-    // ── The warning text itself ──
 
     #[test]
     fn warning_names_task_project_and_both_remedies_cas_156b() {

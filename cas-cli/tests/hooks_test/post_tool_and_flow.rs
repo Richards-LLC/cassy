@@ -200,9 +200,6 @@ fn test_post_tool_use_captures_significant_bash() {
     }
 }
 
-// =============================================================================
-// Part B: Stop Hook Synthesis Tests
-// =============================================================================
 
 #[test]
 fn test_stop_handles_empty_session() {
@@ -247,9 +244,6 @@ fn test_stop_discards_buffer_without_creating_memories() {
     assert_eq!(count_buffered_observations(&temp), 0);
 }
 
-// =============================================================================
-// Part C: SessionStart Context Injection Tests
-// =============================================================================
 
 #[test]
 fn test_session_start_returns_json() {
@@ -274,7 +268,6 @@ fn test_session_start_includes_tasks() {
     let temp = TempDir::new().unwrap();
     init_cas(&temp);
 
-    // Create a task through the local task-store fixture.
     create_task(&temp, "Test task for context");
 
     // Send SessionStart
@@ -405,9 +398,6 @@ fn test_session_start_plan_mode_filters_pinned_memories() {
     assert!(!revoked.contains("Legacy team projection"), "{revoked}");
 }
 
-// =============================================================================
-// Part D: End-to-End Flow Tests
-// =============================================================================
 
 #[test]
 fn test_e2e_tool_use_to_entry() {
@@ -612,9 +602,6 @@ fn test_e2e_multiple_sessions() {
     );
 }
 
-// =============================================================================
-// Part E: Hook Configuration Tests
-// =============================================================================
 
 #[test]
 fn test_hook_status_command() {
@@ -627,7 +614,6 @@ fn test_hook_status_command() {
         .assert()
         .success();
 
-    // Check status
     cas_cmd(&temp)
         .args(["hook", "status"])
         .assert()
@@ -645,7 +631,3 @@ fn test_hook_status_command() {
     assert_eq!(status["post_model_switch"], true);
     assert_eq!(status.as_object().unwrap().len(), 12);
 }
-
-// =============================================================================
-// Part F: Exit Blocking Tests
-// =============================================================================

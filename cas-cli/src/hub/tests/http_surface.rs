@@ -1,7 +1,5 @@
 use super::*;
 
-/// cas-0b3d: a paired browser's usage post is kept under its device, a
-/// repeat replaces rather than adds, and a batch with one bad row is refused.
 #[tokio::test]
 async fn commander_usage_post_is_device_keyed_idempotent_and_validated() {
     use chrono::Utc;
@@ -91,7 +89,6 @@ async fn h1_http_surface_is_real_and_origin_authorized() {
             .starts_with(b"<svg")
     );
 
-    // cas-8951: every icon and the manifest index.html links is served.
     for (uri, content_type, magic) in [
         ("/commander/favicon-16.png", "image/png", &b"\x89PNG"[..]),
         ("/commander/favicon-32.png", "image/png", &b"\x89PNG"[..]),
@@ -110,7 +107,6 @@ async fn h1_http_surface_is_real_and_origin_authorized() {
             "text/css; charset=utf-8",
             &b"/* Cassy Cloud design tokens"[..],
         ),
-        // cas-4427: Commander's own UI and mono faces, self-hosted.
         ("/commander/inter.woff2", "font/woff2", &b"wOF2"[..]),
         ("/commander/jetbrains-mono.woff2", "font/woff2", &b"wOF2"[..]),
     ] {
@@ -130,8 +126,6 @@ async fn h1_http_surface_is_real_and_origin_authorized() {
         );
     }
 
-    // cas-397a: built lazy chunks use the same router as fixed assets. The
-    // compile-time fixtures are excluded from production binaries.
     for (uri, status, mime, cache, body) in [
         ("/commander/chunk-test-Ab12_cd3.js", StatusCode::OK, Some("text/javascript; charset=utf-8"), Some("public, max-age=31536000, immutable"), Some(&b"export const fixture = true;\n"[..])),
         ("/commander/chunk-test-Ab1-_cd3.css", StatusCode::OK, Some("text/css; charset=utf-8"), Some("public, max-age=31536000, immutable"), Some(&b".fixture { color: red; }\n"[..])),
@@ -393,8 +387,6 @@ async fn h4_health_cors_allows_unpaired_trusted_origins_and_preserves_paired_ori
         .unwrap();
     assert_eq!(launch_denied.status(), StatusCode::FORBIDDEN);
 
-    // cas-55a4: ending a session needs factory:manage, which a read-only
-    // pairing does not hold; the refusal names the scope.
     let end_denied = app
         .clone()
         .oneshot(
@@ -564,7 +556,6 @@ async fn h4_csp_03_commander_assets_are_self_hosted_and_strictly_sandboxed() {
         "worker-src 'self'",
         "media-src 'self'",
         "img-src 'self' data:",
-        // cas-3aff: Commander may frame a paired machine's sandboxed page.
         "frame-src 'self' https: http://127.0.0.1:*;",
     ] {
         assert!(csp.contains(required), "missing CSP directive {required}");
@@ -578,7 +569,6 @@ async fn h4_csp_03_commander_assets_are_self_hosted_and_strictly_sandboxed() {
     }
     assert!(!csp.contains("'unsafe-inline'"));
     assert!(!csp.contains("'unsafe-eval'"));
-    // cas-f285: Commander runs no WebAssembly terminal, so the CSP grants none.
     assert!(!csp.contains("wasm-unsafe-eval"));
     assert!(csp.contains("http://127.0.0.1:*"));
     assert!(csp.contains("ws://127.0.0.1:*"));
@@ -589,8 +579,6 @@ async fn h4_csp_03_commander_assets_are_self_hosted_and_strictly_sandboxed() {
     let relay_metadata =
         "name=\"cas-pairing-relay-origin\" content=\"https://petra-stella-cloud.vercel.app\"";
     assert!(html.contains(relay_metadata));
-    // cas-9b7d: the cloud operator inbox is the second reviewed origin. Its
-    // API is named exactly in connect-src (production, /api/operator/ only).
     let inbox_metadata =
         "name=\"cas-operator-inbox-origin\" content=\"https://petra-stella-cloud.vercel.app\"";
     assert!(html.contains(inbox_metadata));
@@ -770,13 +758,6 @@ fn probe_health_blocking(address: SocketAddr) -> std::result::Result<(), String>
     }
 }
 
-/// cas-e335 regression: a stalled session read must not take `/v1/health`
-/// down with it. Before the fix `SessionCatalog::list` ran the synchronous read
-/// model inline on the async worker, so as many stalled reads as there are
-/// workers (the once-a-second catalog poller plus `/v1/sessions` reads) left
-/// the hub alive, holding `hub.lock`, and unable to answer health. The body
-/// deliberately blocks its own thread with std primitives: nothing here may
-/// depend on a runtime worker being free.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn e335_health_answers_while_session_reads_are_stalled() {
     let read_model = StalledReadModel::new();
@@ -844,8 +825,6 @@ async fn e335_health_answers_while_session_reads_are_stalled() {
     assert_eq!(read_model.entered(), 2);
 }
 
-/// cas-b01a: Commander's "Restart hub" is an operator mutation. A pairing
-/// without factory:manage is refused and restarts nothing.
 #[tokio::test]
 async fn machine_restart_needs_factory_manage_and_restarts_the_hub_once() {
     use p256::ecdsa::SigningKey;

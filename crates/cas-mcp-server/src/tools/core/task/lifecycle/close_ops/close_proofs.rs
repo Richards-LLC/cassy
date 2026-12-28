@@ -234,8 +234,6 @@ pub(super) fn epic_build_proof_basis(
                     "epic tip {tip} is not contained in refreshed {target} at {sha}"
                 ));
             }
-            // cas-c46f: main's tip moves with every factory merge while its
-            // CI still runs, so proof binds to where the deliveries landed.
             let mut candidates = epic_ci_candidates(repo, &sha, deliveries);
             if candidates.is_empty() {
                 candidates = epic_ci_candidates(repo, &sha, &[tip.to_string()]);
@@ -255,8 +253,6 @@ pub(super) fn epic_build_proof_basis(
             let read = &candidates[..candidates.len().min(EPIC_CI_READS)];
             let ci = crate::tools::core::workflow::epic_tip_ci_proof(read, &default, repo)
                 .map_err(|reason| {
-                    // GH #2825: name the SHA and receipt the gate would accept,
-                    // and where a recorded proof covers a different SHA, say so.
                     let recorded = assembly_proof_line(&task.notes)
                         .and_then(|line| scoped_proof_receipt_field(&line, "head="))
                         .map(|head| format!("; the latest passing ASSEMBLY_PROOF on the epic covers {head}"))
@@ -287,59 +283,6 @@ pub(super) fn epic_assembly_proof_instruction(epic_id: &str) -> String {
     format!(
         "An epic's build proof is its integration proof (CONTRIBUTING): land the epic on the default branch through the merge queue, which proves the exact merged tree, then retry close. An opt-in local assembly also counts: run the full build and suite on the epic tip and record `ASSEMBLY_PROOF: head=<epic tip sha> result=PASS command=<cmd> log=<path>` as a note on {epic_id}. Without a merge queue, a landed epic needs successful CI or an ASSEMBLY_PROOF on the exact SHA of a default-branch commit that contains it. Epic {epic_id} has no accepted integration proof."
     )
-}
-
-/// The Git range the snapshot-approval gate measures for one close.
-#[derive(Debug, PartialEq, Eq)]
-pub(super) struct SnapshotGateRange {
-    pub(super) base: Option<String>,
-    pub(super) tip: Option<String>,
-}
-
-/// cas-f0a6: choose the range whose snapshot changes this task must approve.
-///
-/// The task's attributed delivery range is authoritative when it exists.
-/// Without one, the gate must still measure only what the delivered tip
-/// itself adds to the target: `merge-base(tip, target)..tip`, against the
-/// refreshed `origin/<target>` when present. The old fallback paired the
-/// delivered tip with `merge-base(checkout HEAD, target)`, which for a
-/// supervisor closing a merged anchor diffed the target's newer snapshots
-/// backwards onto the old anchor, and against a stale local `main` swept in
-/// a thousand unrelated commits; with no attributed paths the gate then
-/// demanded approval for every snapshot in that range. A merged tip adds
-/// nothing beyond the target, so it has nothing unattributed to approve.
-///
-/// No diff is attributed (`None`, gate skipped) when the close has no
-/// delivery of its own: a no-code task declares that it delivers no code,
-/// and a close with no commit receipt, no merged anchor and no worker
-/// checkout would otherwise measure whatever the closing checkout's HEAD
-/// happens to carry (for example a supervisor on the epic branch closing an
-/// ops chore whose target is `main`).
-pub(super) fn snapshot_gate_range(
-    repo: &std::path::Path,
-    target_branch: &str,
-    attributed_base: Option<&str>,
-    delivered_tip: Option<&str>,
-    no_code: bool,
-    tip_is_task_delivery: bool,
-) -> Option<SnapshotGateRange> {
-    if no_code || !tip_is_task_delivery {
-        return None;
-    }
-    if let Some(base) = attributed_base {
-        return Some(SnapshotGateRange {
-            base: Some(base.to_string()),
-            tip: delivered_tip.map(str::to_string),
-        });
-    }
-    let base = delivered_tip.and_then(|tip| {
-        let target = preferred_diff_target_ref(repo, target_branch);
-        git_merge_base(repo, tip, &target)
-    });
-    Some(SnapshotGateRange {
-        base,
-        tip: delivered_tip.map(str::to_string),
-    })
 }
 
 pub(super) fn close_delivered_tip(
@@ -454,11 +397,6 @@ pub(super) fn close_task_delivery_tip(
     ops_only_epic: bool,
 ) -> Result<Option<String>, String> {
     if task.task_type == TaskType::Epic {
-        // cas-04c6: planning/ops epics have no Git delivery window. A
-        // declared branch, receipt or durable parent/child delivery must
-        // still resolve; absence is never permission to measure HEAD.
-        // GH #2411: an approved operations-only epic (GH #2384) keeps its
-        // branch but delivers nothing, so the branch is no delivery claim.
         if (task.branch.is_none() || ops_only_epic)
             && receipt.is_none()
             && merged_anchor.is_none()
@@ -532,7 +470,7 @@ pub(super) fn close_build_proofs(
     }
 }
 
-#[cfg(test)] // cas-38e7: test-only delegate to the live gate
+#[cfg(test)]
 pub(super) fn validate_risk_close_proofs(
     task: &Task,
     changed_paths: &[String],
@@ -552,7 +490,7 @@ pub(super) fn validate_risk_close_proofs(
     )
 }
 
-#[cfg(test)] // cas-38e7: test-only delegate to the live gate
+#[cfg(test)]
 pub(super) fn validate_risk_close_proofs_with_base(
     task: &Task,
     changed_paths: &[String],
@@ -568,7 +506,7 @@ pub(super) fn validate_risk_close_proofs_with_base(
     )
 }
 
-#[cfg(test)] // cas-38e7: test-only delegate to the live gate
+#[cfg(test)]
 pub(super) fn validate_risk_close_proofs_with_base_and_head(
     task: &Task,
     changed_paths: &[String],
@@ -633,8 +571,6 @@ pub(super) fn validate_risk_close_proofs_with_base_and_target_and_cache(
              the missing evidence is recorded on the task.",
             id = task.id,
         );
-        // cas-b4cc: lead with the mismatch when the diff is web-only, so the
-        // correction is read before anyone chases a macOS receipt.
         let implausible = platform_risk_implausibility(task, changed_paths)
             .map(|warning| format!("{warning}\n\n"))
             .unwrap_or_default();
@@ -661,12 +597,6 @@ pub(super) fn validate_risk_close_proofs_with_base_and_target_and_cache(
     if !required_targets.is_empty() {
         if let Some(expected_base) = expected_base {
             let actual_base = scoped_proof_note_base(&task.notes);
-            // cas-a9a1: the gate's base comes from the task's attributed
-            // delivery window, which a worker cannot see and which can take in
-            // a neighbour's commit, so honest receipts from another base were
-            // refused ("base None" / a different SHA). A receipt that names
-            // the exact delivered tip and covers every target the gate's own
-            // diff requires proves the same thing, whatever base it measured.
             let proves_delivered_tip = delivery_head.is_some_and(|delivered| {
                 scoped_proof_note_head(&task.notes)
                     .as_deref()

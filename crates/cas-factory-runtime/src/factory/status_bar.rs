@@ -103,7 +103,6 @@ impl StatusBar {
         left_spans.push(mode);
         left_spans.push(Span::raw(" "));
 
-        // SELECT MODE indicator (mouse capture disabled for native drag-select)
         if app.select_mode {
             left_spans.push(Span::styled(
                 " SELECT MODE — F10 to exit ",
@@ -150,7 +149,6 @@ impl StatusBar {
             left_spans.push(Span::raw(" "));
         }
 
-        // Background terminal indicator
         if app.has_background_terminal() {
             left_spans.push(Span::styled(
                 " ● TERM ",
@@ -213,7 +211,6 @@ impl StatusBar {
             }
         }
 
-        // Error message (if any)
         if let Some(error) = &app.error_message {
             let max_error_width = if area.width >= 120 {
                 40
@@ -227,8 +224,6 @@ impl StatusBar {
             left_spans.push(Span::styled(error_display, styles.text_error));
         }
 
-        // cas-6931 (factory loop v2 §6): the daemon watchdog names a slow
-        // or wedged lane step. Left side, so it is never trimmed.
         if let Some(health) = &app.loop_health {
             let style = if health.starts_with("wedged:") {
                 styles.text_error.add_modifier(Modifier::BOLD)
@@ -247,7 +242,6 @@ impl StatusBar {
         let is_resize = app.input_mode.is_resize();
         let is_mc = app.is_mission_control();
 
-        // Build shortcut hints based on available width and focus context
         if area.width >= 80 {
             if is_mc {
                 // Mission Control mode shortcuts
@@ -580,7 +574,6 @@ impl StatusBar {
             right_spans.push(Span::raw(" │ "));
             right_spans.push(account);
         }
-        // cas-8c4f: the supervisor's own MCP build, durable until a reload.
         if let Some(badge) = &app.supervisor_cassy_badge {
             right_spans.push(Span::raw(" │ "));
             right_spans.push(Span::styled(badge.clone(), styles.text_muted));
@@ -600,7 +593,6 @@ impl StatusBar {
         let right_width = Self::spans_display_width(&right_spans);
         let padding = available.saturating_sub(left_width + right_width);
 
-        // Build the complete line
         let mut all_spans = left_spans;
         all_spans.push(Span::raw(" ".repeat(padding)));
         all_spans.extend(right_spans);
@@ -743,7 +735,7 @@ impl StatusBar {
     /// director panes intentionally have no Claude account badge.
     fn focused_claude_profile(app: &FactoryApp) -> Option<(&'static str, String)> {
         let pane = app.mux.focused()?;
-        // cas-e1f4: a Codex pane shows its account too, from its CODEX_HOME.
+        // A Codex pane shows its account too, from its CODEX_HOME.
         if pane.harness() == SupervisorCli::Codex {
             let home = match pane.kind() {
                 PaneKind::Worker => {
@@ -820,7 +812,6 @@ impl StatusBar {
             spans.drain(..drop_count);
         }
 
-        // Remove stray separators/spaces at the front after trimming.
         let front_trim = spans
             .iter()
             .take_while(|s| Self::is_divider_or_space(s.content.as_ref()))
@@ -883,9 +874,9 @@ impl StatusBar {
         )
     }
 
-    /// The daemon renders this bar, so `running` is its own compiled version.
-    /// A newer installed binary is loaded only by restarting the factory
-    /// (cas-d786); otherwise offer a release beyond what is installed.
+    /// The daemon renders this bar, so `running` is its own compiled version. A newer installed
+    /// binary is loaded only by restarting the factory; otherwise offer a release beyond what is
+    /// installed.
     fn version_badge(
         running: &str,
         installed: Option<&str>,
@@ -916,7 +907,6 @@ impl StatusBar {
             .0
             .is_none_or(|at| at.elapsed() >= Duration::from_secs(30));
         if stale {
-            // Mark the probe as started so one render spawns one probe.
             guard.0 = Some(std::time::Instant::now());
             std::thread::spawn(|| {
                 let version = crate::factory_binary_skew::relaunch_version();
@@ -1294,7 +1284,6 @@ pub mod tests {
         for (name, expected) in [
             ("inherited-worker", Some("CLAUDE requester")),
             ("main-supervisor", Some("CLAUDE main")),
-            // cas-e1f4: a Codex pane names its own account, never Claude's.
             ("codex-worker", Some("CODEX ")),
         ] {
             assert!(app.mux.focus(name));

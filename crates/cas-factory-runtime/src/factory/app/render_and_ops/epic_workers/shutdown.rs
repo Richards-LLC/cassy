@@ -23,8 +23,8 @@ pub(super) fn worker_registry_rows_for_shutdown<'a>(
 /// worktree. The daemon reaper (Unit 3) reads this to drive TTL-based salvage.
 const DIRTY_ON_SHUTDOWN_KEY: &str = "dirty_on_shutdown";
 
-/// Longest a worker's kill-and-drop may hold a shutdown (GH #1363): the
-/// 3 s TERM grace, SIGKILL and reap, with margin.
+/// Longest a worker's kill-and-drop may hold a shutdown : the 3 s TERM grace, SIGKILL and reap,
+/// with margin.
 const WORKER_TEARDOWN_DEADLINE: std::time::Duration = std::time::Duration::from_secs(15);
 
 /// cas-58a3: what a crashed worker's off-loop cleanup needs.
@@ -301,10 +301,6 @@ impl FactoryApp {
         force: bool,
         preserve_worktree: bool,
     ) -> anyhow::Result<(Vec<String>, Vec<String>)> {
-        // cas-00d5 (GH #1190, #1195): the daemon runs this inside a loop pass
-        // whose store-wait budget earlier work has often spent. Every store
-        // call below then failed fast, retirement bailed, and the worker kept
-        // running. The shutdown gets its own bounded budget instead.
         let _store_budget = cas_store::wait_budget::grant_waits_for(
             crate::factory::daemon::runtime::store_worker::SHUTDOWN_STORE_WAIT_BUDGET,
         );
@@ -455,14 +451,11 @@ impl FactoryApp {
         let agent_id = agent.id.clone();
         let has_open_tasks = worker_has_open_tasks(&cas_dir, name, &matching_agent_ids);
 
-        // Kill the worker's PTY process tree and remove from mux (cas-8c5a).
-        // kill_worker signals the entire process group (SIGKILL when force=true,
-        // SIGTERM when false), ensuring the full node→codex tree is terminated,
-        // not just the direct PTY child that SIGHUP-on-drop would reach.
+        // Kill the worker's PTY process tree and remove from mux. Kill_worker signals the entire
+        // process group (SIGKILL when force=true, SIGTERM when false), ensuring the full
+        // node→codex tree is terminated, not just the direct PTY child that SIGHUP-on-drop would
+        // reach.
         let process_group = self.mux.pane_process_group_id(name);
-        // GH #1363: this runs on the daemon loop. A teardown that never
-        // returned here silenced the whole factory, so it runs off the loop
-        // and a stall is named instead.
         let teardown = self
             .mux
             .kill_worker_within(name, force, WORKER_TEARDOWN_DEADLINE)
@@ -484,13 +477,11 @@ impl FactoryApp {
             self.untrack_worker_process_group_if_gone(pgid).await;
         }
 
-        // cas-625c: release leases after teardown. An in-flight task start
-        // can still claim while the old process is handling SIGTERM. Retiring
-        // before the kill leaves that later lease blocking its replacement.
-        // Retire every captured same-name row, including nested sessions.
+        // Release leases after teardown. An in-flight task start can still claim while the old
+        // process is handling SIGTERM. Retiring before the kill leaves that later lease blocking
+        // its replacement. Retire every captured same-name row, including nested sessions.
         let release_claims = !preserve_worktree && teardown == cas_mux::WorkerTeardown::Completed;
         if release_claims {
-            // A recycle keeps the name and so the port range (cas-1163).
             cas_mux::port_slots::release(&cas_dir, name);
         }
         let (retirement_detail, retired_claims) =
@@ -508,8 +499,6 @@ impl FactoryApp {
             crate::factory_target_cache::retirement::snapshot_worker_tasks(&cas_dir, agent)
         } else { Ok(Vec::new()) };
 
-        // Only after the process is actually gone: a shutdown parks and
-        // releases what the worker held; a recycle keeps it (cas-a622).
         let settlement = settle_retired_worker_bindings_reporting(
             &cas_dir,
             agent_store.as_ref(),
@@ -522,21 +511,16 @@ impl FactoryApp {
             },
         );
 
-        // Remove from tracking
         self.worker_names.retain(|n| n != name);
 
         // Force a DB reload next refresh; relying only on mtime can miss rapid same-second writes.
         self.last_db_fingerprint = None;
-        // Refresh director data immediately so UI shows updated state
         let _ = self.refresh_data();
 
-        // Update event detector
         self.remove_worker_from_event_detector_with_known_ids(name, &matching_agent_ids);
 
-        // Update pane grid for navigation
         self.pane_grid = PaneGrid::new(&self.worker_names, &self.supervisor_name, self.is_tabbed);
 
-        // Ensure selected tab is still valid
         self.clamp_selected_worker_tab();
 
         // Teardown the worker's worktree when it's safe. "Safe" means all of its
@@ -548,7 +532,6 @@ impl FactoryApp {
             crate::worktree::should_finalize_worker_worktree(preserve_worktree, has_open_tasks),
             release_claims);
 
-        // Sync pane sizes to adjust layout
         let _ = self.sync_pane_sizes();
 
         crate::cloud::peer_claims::release_retired_worker_claims_off_runtime(&cas_dir, retired_claims).await;
@@ -870,22 +853,15 @@ impl FactoryApp {
     /// worktree reclaim check, which must not run inside the daemon loop's
     /// enforced PTY exchange (C6).
     pub fn mark_worker_crashed_in_memory(&mut self, name: &str) -> CrashCleanup {
-        // cas-58a3 review H1: the name stays reserved until its cleanup is
-        // applied (or abandoned), so no respawn shares its scope or worktree.
         *self.crash_cleanups_pending.entry(name.to_string()).or_default() += 1;
-        // Remove from worker tracking
         self.worker_names.retain(|n| n != name);
 
-        // Update event detector (suppresses future events from this worker)
         self.remove_worker_from_event_detector(name);
 
-        // Update pane grid for navigation
         self.pane_grid = PaneGrid::new(&self.worker_names, &self.supervisor_name, self.is_tabbed);
 
-        // Ensure selected tab is still valid
         self.clamp_selected_worker_tab();
 
-        // Sync pane sizes to adjust layout
         let _ = self.sync_pane_sizes();
 
         let workers_remaining = self.worker_names.len().to_string();
@@ -916,9 +892,9 @@ impl FactoryApp {
         self.release_crash_cleanup(name);
     }
 
-    /// cas-58a3 review L-a: one cleanup of `name` finished. The name stays
-    /// reserved while another crash cleanup of the same worker is pending
-    /// (a second exit of a respawn that raced the first cleanup).
+    /// review L-a: one cleanup of `name` finished. The name stays reserved while another crash
+    /// cleanup of the same worker is pending (a second exit of a respawn that raced the first
+    /// cleanup).
     fn release_crash_cleanup(&mut self, name: &str) {
         if let Some(count) = self.crash_cleanups_pending.get_mut(name) {
             *count = count.saturating_sub(1);
@@ -947,8 +923,6 @@ impl FactoryApp {
                 if let Some(manager) = self.worktree_manager.as_mut() {
                     manager.forget_worker(name);
                 }
-                // cas-2879: removal kept commits that were on no remote;
-                // name every one so the next session can find them.
                 let detail = format!(
                     "Worker '{name}' worktree removed; {}",
                     rescued.iter().map(RescuedWork::describe).collect::<Vec<_>>().join("; ")
@@ -972,11 +946,10 @@ impl FactoryApp {
                 ));
             }
             Some(Ok(RemoveOutcome::ExternalSymlinksBlocked(warning))) => {
-                // cas-df97: live external symlinks (e.g. dotfiles a
-                // stow/install step pointed at this worktree by mistake)
-                // resolve into it — removing the directory would leave every
-                // one dangling. Preserve the worktree and name every
-                // offending link so it's fixable without spelunking.
+                // Live external symlinks (e.g. Dotfiles a stow/install step pointed at this
+                // worktree by mistake) resolve into it — removing the directory would leave every
+                // one dangling. Preserve the worktree and name every offending link so it's
+                // fixable without spelunking.
                 let links_desc = warning
                     .links
                     .iter()

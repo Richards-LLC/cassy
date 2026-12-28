@@ -302,7 +302,6 @@ async fn test_update_entry() {
     assert!(text.contains("Updated"));
     assert!(text.contains("content"));
 
-    // Verify update
     let get_req = IdRequest { id: id.to_string() };
 
     let result = service
@@ -543,7 +542,6 @@ async fn test_delete_entry() {
     let text = extract_text(result);
     assert!(text.contains("Deleted"));
 
-    // Verify deleted
     let get_req = IdRequest { id: id.to_string() };
     let result = service.cas_get(Parameters(get_req)).await;
     assert!(result.is_err());
@@ -593,9 +591,6 @@ async fn test_set_tier() {
     assert!(text.contains("cold") || text.contains("tier"));
 }
 
-// ============================================================================
-// Pre-insert overlap detection (cas-4721)
-// ============================================================================
 
 fn frontmatter_memory(title: &str, module: &str, body: &str) -> String {
     format!(
@@ -910,14 +905,6 @@ async fn test_unrelated_memory_inserts_normally() {
     );
 }
 
-// ============================================================================
-// cas-442e — End-to-end integration: cross-reference (moderate overlap) path
-//
-// memory_remember_contract.rs already covers Created (low), Blocked (high),
-// bypass_overlap, and the mode parameter. This test exercises the one path
-// those do not: a moderate-overlap insert that proceeds with bidirectional
-// cross-references populated on the Created response's related_memories.
-// ============================================================================
 #[tokio::test]
 async fn test_moderate_overlap_creates_with_crossref() {
     let mut test_env = TestEnvGuard::temp_home();
@@ -1013,12 +1000,6 @@ async fn test_moderate_overlap_creates_with_crossref() {
     );
 }
 
-// ============================================================================
-// Team auto-promote regression tests (cas-6d96)
-//
-// Verify that `cas_remember()` in a team-linked project defaults to
-// team scope, and that `personal=true` opts back out.
-// ============================================================================
 
 /// In a project with an active team configured, `cas remember` with no
 /// explicit `team_id` must auto-fill `team_id` from `CloudConfig.active_team_id()`.

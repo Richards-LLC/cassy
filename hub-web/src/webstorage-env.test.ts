@@ -1,11 +1,6 @@
 // @vitest-environment jsdom
 import { expect, it } from "vitest";
 
-// cas-ad70: Node 22.4+ defines its own global localStorage and sessionStorage
-// (experimental Web Storage). Without --localstorage-file the getters return
-// undefined, and they shadow jsdom's Storage in Vitest's jsdom environment, so
-// browser code under test saw no storage on a default Node 26 run. Every
-// jsdom test file must see jsdom's working Storage, whatever the host Node does.
 it("jsdom test files see jsdom's localStorage and sessionStorage, not the host Node's", () => {
   const dom = (globalThis as { jsdom?: { window: Window } }).jsdom;
   expect(dom, "Vitest's jsdom environment exposes its window").toBeDefined();

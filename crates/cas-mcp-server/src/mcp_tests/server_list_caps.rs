@@ -62,8 +62,6 @@ async fn cas_ced2_server_list_caps_running_and_excludes_unverified() {
     );
 }
 
-/// cas-5a88: a real process at the record's pid with a live child, the host
-/// state that made the listing test read "live descendants 1" on CI.
 #[cfg(target_os = "linux")]
 struct HostTreeAtPid(std::process::Child);
 
@@ -97,8 +95,6 @@ impl Drop for HostTreeAtPid {
     }
 }
 
-/// cas-5a88: the rendered descendant count is the caller's, never whatever
-/// the host has at the record's pid.
 #[cfg(target_os = "linux")]
 #[test]
 fn listing_ignores_the_host_process_tree_at_the_record_pid_cas_5a88() {

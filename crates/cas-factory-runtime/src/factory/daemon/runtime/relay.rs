@@ -183,7 +183,6 @@ pub(in crate::factory::daemon) fn write_pane_snapshots(
         .join(session_name)
         .join("pane-tail");
 
-    // Create dir once (idempotent)
     if let Err(e) = std::fs::create_dir_all(&tail_dir) {
         tracing::warn!("Failed to create pane-tail dir: {e}");
         return;
@@ -241,7 +240,6 @@ pub(super) fn snapshot_to_ansi(snap: &TerminalSnapshot, in_alt_screen: bool) -> 
         buf.extend_from_slice(b"\x1b[?1049h");
     }
 
-    // Reset attributes, clear screen, cursor home.
     buf.extend_from_slice(b"\x1b[0m\x1b[2J\x1b[H");
 
     let mut prev_fg: (u8, u8, u8) = (0, 0, 0);
@@ -249,7 +247,6 @@ pub(super) fn snapshot_to_ansi(snap: &TerminalSnapshot, in_alt_screen: bool) -> 
     let mut prev_flags: u32 = 0;
 
     for row in 0..snap.rows {
-        // Move cursor to start of row
         tmp.clear();
         let _ = write!(tmp, "\x1b[{};1H", row + 1);
         buf.extend_from_slice(tmp.as_bytes());
@@ -258,7 +255,6 @@ pub(super) fn snapshot_to_ansi(snap: &TerminalSnapshot, in_alt_screen: bool) -> 
             let idx = (row as usize) * (snap.cols as usize) + (col as usize);
             let cell = &snap.cells[idx];
 
-            // Emit SGR sequence when style changes
             if cell.fg != prev_fg || cell.bg != prev_bg || cell.flags != prev_flags {
                 emit_sgr(&mut buf, cell.fg, cell.bg, cell.flags);
                 prev_fg = cell.fg;
@@ -266,14 +262,12 @@ pub(super) fn snapshot_to_ansi(snap: &TerminalSnapshot, in_alt_screen: bool) -> 
                 prev_flags = cell.flags;
             }
 
-            // Write character
             let ch = char::from_u32(cell.codepoint).unwrap_or(' ');
             let mut char_buf = [0u8; 4];
             buf.extend_from_slice(ch.encode_utf8(&mut char_buf).as_bytes());
         }
     }
 
-    // Reset attributes, then position cursor
     buf.extend_from_slice(b"\x1b[0m");
     tmp.clear();
     let _ = write!(tmp, "\x1b[{};{}H", snap.cursor.y + 1, snap.cursor.x + 1);
@@ -284,7 +278,6 @@ pub(super) fn snapshot_to_ansi(snap: &TerminalSnapshot, in_alt_screen: bool) -> 
 
 /// Emit an SGR (Select Graphic Rendition) escape sequence into `buf`.
 fn emit_sgr(buf: &mut Vec<u8>, fg: (u8, u8, u8), bg: (u8, u8, u8), flags: u32) {
-    // Start with reset so each SGR is self-contained
     let mut params = String::from("\x1b[0");
 
     if flags & STYLE_BOLD != 0 {

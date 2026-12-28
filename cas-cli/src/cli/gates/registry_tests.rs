@@ -3,8 +3,6 @@ use chrono::Utc;
 
 use crate::gates::{Family, REGISTRY, UNCODED, codes_in, facts, override_tag, tag};
 
-/// cas-9293: `cas gates audit` is the fast check over the same scan. An uncoded
-/// authority refusal fails it at its file:line; the same source with its code passes.
 #[test]
 fn gates_audit_refuses_an_uncoded_refusal_and_accepts_a_coded_one() {
     // clap's command builder outgrows the 2 MB test-thread stack in debug builds.

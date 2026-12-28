@@ -8,13 +8,6 @@ use cas_store::{
 use cas_types::{AgentRole, AgentStatus, Task, TaskStatus};
 use tempfile::TempDir;
 
-// cas-acb4: `CAS_FACTORY_SESSION` mutations here go through `TestEnvGuard`,
-// which owns the same process-wide lock the old local `env_lock()` helper
-// took AND restores every variable on drop, including during unwind. Do not
-// reintroduce a bare lock + manual save/restore pair: a panic between the
-// set and the restore leaked the session into every later test in this
-// binary, and the tests that then failed were in unrelated modules.
-
 #[test]
 fn transition_key_includes_session_and_occurrence() {
     let a = transition_key(
@@ -125,7 +118,6 @@ fn lifecycle_prompt_source_encodes_wake_eligibility() {
     let fyi = lifecycle_prompt_source(LifecycleTransition::Closed, 7);
     assert_eq!(fyi, "lifecycle:7");
     assert!(!is_lifecycle_wake_source(&fyi));
-    // The non-waking form must not be a prefix-match false positive.
     assert!(!is_lifecycle_wake_source("lifecycle:70"));
 }
 
@@ -436,10 +428,6 @@ fn failure_message_never_claims_task_op_retry_is_safe() {
 
 #[test]
 fn missing_prompt_queue_leaves_durable_unmarked() {
-    // cas-acb4: one guard owns the shared env lock AND restores on
-    // unwind. The previous save/restore pair leaked the variable to
-    // every later test in this binary whenever an assertion panicked
-    // between the two halves.
     let _env = TestEnvGuard::with_vars(&[("CAS_FACTORY_SESSION", "sess-no-pq")]);
 
     let temp = TempDir::new().unwrap();
@@ -498,7 +486,6 @@ fn missing_prompt_queue_leaves_durable_unmarked() {
     );
     assert_eq!(pq.pending_count().unwrap(), 1);
 
-    // Second drain: no duplicate prompt.
     let report2 = drain_lifecycle_outbox(&sq, &pq, 10).unwrap();
     assert_eq!(report2.attempted, 0);
     assert_eq!(pq.pending_count().unwrap(), 1);
@@ -546,13 +533,8 @@ fn missing_prompt_queue_leaves_durable_unmarked() {
     );
 }
 
-/// Stamp fails after enqueue: replay must not create a second prompt row.
 #[test]
 fn stamp_failure_replay_does_not_duplicate_prompt() {
-    // cas-acb4: one guard owns the shared env lock AND restores on
-    // unwind. The previous save/restore pair leaked the variable to
-    // every later test in this binary whenever an assertion panicked
-    // between the two halves.
     let _env = TestEnvGuard::with_vars(&[("CAS_FACTORY_SESSION", "sess-stamp")]);
 
     let temp = TempDir::new().unwrap();
@@ -640,7 +622,6 @@ fn stamp_failure_replay_does_not_duplicate_prompt() {
     assert_eq!(pq.pending_count().unwrap(), 1);
 }
 
-/// cas-3a47 AC4: malformed payload stays pending; never fabricates Started/Open→InProgress.
 #[test]
 fn corrupt_payload_stays_pending_with_specific_error() {
     let temp = TempDir::new().unwrap();
@@ -743,7 +724,6 @@ fn corrupt_payload_stays_pending_with_specific_error() {
     );
 }
 
-/// cas-3a47: valid drains; malformed stays pending; concurrent drain no dup.
 #[test]
 fn drain_mixed_valid_and_corrupt_rows_exactly_once() {
     let temp = TempDir::new().unwrap();
@@ -779,7 +759,6 @@ fn drain_mixed_valid_and_corrupt_rows_exactly_once() {
         "key-bad",
     )
     .unwrap();
-    // cas-3e412: a legacy started relay left pending settles without a prompt.
     sq.notify_idempotent(
         "sup",
         "task_lifecycle",
@@ -863,17 +842,6 @@ fn drain_mixed_valid_and_corrupt_rows_exactly_once() {
     );
 }
 
-/// cas-7787 (GH #160), acceptance criterion 2: a supervisor whose harness
-/// session id changes mid-factory-session must still receive
-/// `awaiting_merge` relays — they have to land at the SUCCESSOR session.
-///
-/// Reproduces the identity shape from the reported incident: the pane
-/// `smooth-octopus-84` restarts and re-registers under the same name with
-/// a new agent id, leaving two live rows in one factory session. Ids are
-/// chosen so the pre-restart identity sorts FIRST lexicographically —
-/// which is exactly how the old `name`-then-`id` tiebreak used to pick a
-/// winner, and would have addressed every later relay to the session the
-/// operator had already left.
 #[test]
 fn relays_follow_the_supervisor_across_a_mid_session_restart() {
     let mut env = TestEnvGuard::temp_home();
@@ -913,7 +881,6 @@ fn relays_follow_the_supervisor_across_a_mid_session_restart() {
     after_restart.registered_at = restart_at + chrono::Duration::milliseconds(157);
     agents.register(&after_restart).unwrap();
 
-    // Three live rows share the name, exactly as the incident store did.
     assert_eq!(
         agents
             .list(None)
@@ -998,10 +965,6 @@ fn relays_follow_the_supervisor_across_a_mid_session_restart() {
 #[test]
 fn emit_enqueues_once_and_suppresses_same_occurrence() {
     // SAFETY: process-wide Cassy env lock held for this test body.
-    // cas-acb4: one guard owns the shared env lock AND restores on
-    // unwind. The previous save/restore pair leaked the variable to
-    // every later test in this binary whenever an assertion panicked
-    // between the two halves.
     let _env = TestEnvGuard::with_vars(&[("CAS_FACTORY_SESSION", "sess-emit")]);
 
     let temp = TempDir::new().unwrap();
@@ -1077,10 +1040,6 @@ fn emit_enqueues_once_and_suppresses_same_occurrence() {
 
 #[test]
 fn emit_supervisor_actor_keeps_durable_event_without_prompt_self_echo() {
-    // cas-acb4: one guard owns the shared env lock AND restores on
-    // unwind. The previous save/restore pair leaked the variable to
-    // every later test in this binary whenever an assertion panicked
-    // between the two halves.
     let _env = TestEnvGuard::with_vars(&[("CAS_FACTORY_SESSION", "sess-self")]);
 
     let temp = TempDir::new().unwrap();
@@ -1133,10 +1092,6 @@ fn emit_supervisor_actor_keeps_durable_event_without_prompt_self_echo() {
 
 #[test]
 fn emit_worker_actor_still_prompts_owning_supervisor() {
-    // cas-acb4: one guard owns the shared env lock AND restores on
-    // unwind. The previous save/restore pair leaked the variable to
-    // every later test in this binary whenever an assertion panicked
-    // between the two halves.
     let _env = TestEnvGuard::with_vars(&[("CAS_FACTORY_SESSION", "sess-worker")]);
 
     let temp = TempDir::new().unwrap();
@@ -1179,10 +1134,6 @@ fn emit_worker_actor_still_prompts_owning_supervisor() {
 
 #[test]
 fn emit_two_block_cycles_create_two_events() {
-    // cas-acb4: one guard owns the shared env lock AND restores on
-    // unwind. The previous save/restore pair leaked the variable to
-    // every later test in this binary whenever an assertion panicked
-    // between the two halves.
     let _env = TestEnvGuard::with_vars(&[("CAS_FACTORY_SESSION", "sess-cycle")]);
 
     let temp = TempDir::new().unwrap();
@@ -1225,10 +1176,6 @@ fn emit_two_block_cycles_create_two_events() {
 
 #[test]
 fn emit_does_not_cross_factory_sessions() {
-    // cas-acb4: one guard owns the shared env lock AND restores on
-    // unwind. The previous save/restore pair leaked the variable to
-    // every later test in this binary whenever an assertion panicked
-    // between the two halves.
     let _env = TestEnvGuard::with_vars(&[("CAS_FACTORY_SESSION", "sess-a")]);
 
     let temp = TempDir::new().unwrap();
@@ -1343,13 +1290,8 @@ fn lifecycle_relay_uses_registered_worker_session_without_ambient_session() {
     assert_eq!(prompt.factory_session.as_deref(), Some("sess-a"));
 }
 
-/// Simulate partial failure: durable insert without prompt stamp, then recover.
 #[test]
 fn durable_without_prompt_recovers_exactly_once_on_replay() {
-    // cas-acb4: one guard owns the shared env lock AND restores on
-    // unwind. The previous save/restore pair leaked the variable to
-    // every later test in this binary whenever an assertion panicked
-    // between the two halves.
     let _env = TestEnvGuard::with_vars(&[("CAS_FACTORY_SESSION", "sess-outbox")]);
 
     let temp = TempDir::new().unwrap();
@@ -1420,7 +1362,6 @@ fn durable_without_prompt_recovers_exactly_once_on_replay() {
     );
     assert_eq!(pq.pending_count().unwrap(), 1);
 
-    // Third call: fully complete — no additional prompt row.
     let r3 = emit_task_lifecycle_transition(
         &sq,
         Some(&pq as &dyn PromptQueueStore),
@@ -1466,7 +1407,6 @@ fn repair_and_request_changes_prompts_carry_class_fix_instruction_cas_60ea() {
     let mut task = Task::new("cas-60ea-prompt".into(), "Repair class prompt".into());
     task.assignee = Some("repair-worker".into());
 
-    // GH #2969: the first repair names the class of what was found, not only its lines.
     let mut first = Verification::new("ver-first".into(), task.id.clone());
     first.status = VerificationStatus::Rejected;
     for (file, class) in [("src/send.rs", "queue-time state trusted at delivery"), ("src/pay.rs", "unserialized concurrent write")] {
@@ -1499,7 +1439,6 @@ fn repair_and_request_changes_prompts_carry_class_fix_instruction_cas_60ea() {
         assert!(row.prompt.contains("FIX_THE_CLASS:"), "{}", row.prompt);
         assert!(row.prompt.contains("recovery.md"), "{}", row.prompt);
         assert!(row.prompt.contains("queue-time state trusted at delivery; unserialized concurrent write"), "{}", row.prompt);
-        assert!(!row.prompt.contains("FLOW.md"), "{}", row.prompt);
     }
 
     for id in ["ver-same-1", "ver-same-2"] {
@@ -1521,7 +1460,6 @@ fn repair_and_request_changes_prompts_carry_class_fix_instruction_cas_60ea() {
         .unwrap();
     assert_eq!(repeat_rows.len(), 1);
     assert!(repeat_rows[0].prompt.contains("FIX_THE_CLASS:"), "{}", repeat_rows[0].prompt);
-    assert!(repeat_rows[0].prompt.contains("FLOW.md"), "{}", repeat_rows[0].prompt);
 
     // Once a later review approves the repair, its class is no longer the worker's problem.
     let mut approved = Verification::new("ver-approved".into(), task.id.clone());

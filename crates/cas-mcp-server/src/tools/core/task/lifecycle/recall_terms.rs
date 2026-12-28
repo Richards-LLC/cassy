@@ -16,9 +16,6 @@ fn terms_from_text(text: &str) -> Vec<String> {
         if term.is_empty() {
             continue;
         }
-        // cas-b62d: the number in a harness envelope's "message 33981" or
-        // "notification 33981" is a delivery id, not content. A plain number
-        // elsewhere (an issue, PR or error code) stays a term.
         let envelope_id = matches!(previous.as_str(), "message" | "notification")
             && term.chars().all(|ch| ch.is_ascii_digit());
         previous.clone_from(&term);
@@ -119,9 +116,6 @@ fn is_high_document_frequency_term(term: &str) -> bool {
         "every",
         "please",
         "implement",
-        // cas-3c98 (GH #991, a regression of #188/#213): function words and
-        // tool words that alone manufactured matches such as "you,cli",
-        // "its,next" and "cas,not".
         "you",
         "your",
         "yours",

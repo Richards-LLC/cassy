@@ -316,9 +316,6 @@ async fn cas_d800_any_mcp_call_keeps_a_registered_supervisor_live_for_train_auth
     assert!(crate::supervisor_notices::is_live(&agents.get(&supervisor.id).unwrap()),
         "an MCP call from the registered supervisor must refresh the heartbeat train authority reads");
 
-    // cas-f9c2: whoami reports the stored status (active) while the heartbeat
-    // aged past the window during a long CI wait. The first call after it is a
-    // merge, whose handler runs G-113 at once: the caller is live by then.
     let mut waited = agents.get(&supervisor.id).unwrap();
     waited.last_heartbeat = supervisor.last_heartbeat;
     agents.update(&waited).unwrap();
@@ -476,7 +473,6 @@ fn every_surface_names_the_same_role_tool_lists() {
     assert_eq!(listed(worker), WORKER_TOOLS, "{instructions}");
     assert_eq!([listed(worker), listed(added)].concat(), SUPERVISOR_TOOLS, "{instructions}");
 
-    // No published tool description sends agents to a Grep tool they lack.
     let grep_tool = regex::Regex::new(r"\bGrep\b").unwrap();
     for tool in crate::tools::service::CasService::tool_definitions_for_build() {
         let description = tool.description.as_deref().unwrap_or_default();

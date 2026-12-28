@@ -30,7 +30,6 @@ async fn generate_session_summary_async(
     use cas_runtime::tracing::claude_wrapper::traced_prompt;
     use cas_claude::QueryOptions;
 
-    // Build prompt from observations
     let obs_text: String = observations
         .iter()
         .take(50) // Limit to prevent token overflow
@@ -76,7 +75,6 @@ Respond with JSON only, no markdown:
 
     let response_text = result.text();
 
-    // Parse JSON response
     let json_str = response_text
         .find('{')
         .and_then(|start| {
@@ -118,7 +116,6 @@ async fn generate_session_title_async(observations: &[&Entry]) -> Result<String,
         return Ok("Empty session".to_string());
     }
 
-    // Build a brief summary of what happened
     let obs_text: String = observations
         .iter()
         .take(20) // Limit to key observations
@@ -160,10 +157,8 @@ Respond with ONLY the title, no quotes or punctuation at the end."#
 
     let title = result.text().trim().to_string();
 
-    // Clean up the title - remove quotes if present
     let title = title.trim_matches('"').trim_matches('\'').to_string();
 
-    // Ensure reasonable length
     if title.chars().count() > 100 {
         Ok(title.chars().take(100).collect())
     } else if title.is_empty() {
@@ -206,11 +201,9 @@ async fn extract_learnings_async(
     use cas_runtime::tracing::claude_wrapper::traced_prompt;
     use cas_claude::QueryOptions;
 
-    // Read the transcript file
     let transcript = std::fs::read_to_string(transcript_path)
         .map_err(|e| MemError::Other(format!("Failed to read transcript: {e}")))?;
 
-    // Skip if transcript is too short (likely no meaningful interaction)
     if transcript.len() < 500 {
         return Ok(vec![]);
     }
@@ -219,7 +212,6 @@ async fn extract_learnings_async(
     // Find a valid char boundary to avoid slicing in the middle of multi-byte UTF-8 chars
     let transcript_excerpt = if transcript.len() > 50000 {
         let mut start = transcript.len() - 50000;
-        // Walk forward to find a valid UTF-8 char boundary
         while start < transcript.len() && !transcript.is_char_boundary(start) {
             start += 1;
         }
@@ -228,7 +220,6 @@ async fn extract_learnings_async(
         &transcript
     };
 
-    // Build file context from observed paths
     let file_context = if file_paths.is_empty() {
         String::new()
     } else {
@@ -290,7 +281,6 @@ If no clear learnings found, respond with: []"#
 
     let response_text = result.text();
 
-    // Parse JSON response
     let json_str = response_text
         .find('[')
         .and_then(|start| {
@@ -303,7 +293,6 @@ If no clear learnings found, respond with: []"#
     let learnings: Vec<ExtractedLearning> = serde_json::from_str(json_str)
         .map_err(|e| MemError::Parse(format!("Failed to parse learnings: {e}")))?;
 
-    // Filter out low-confidence learnings
     Ok(learnings
         .into_iter()
         .filter(|l| l.confidence >= 0.7)

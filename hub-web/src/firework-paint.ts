@@ -1,11 +1,5 @@
-/**
- * Draws a firework show onto a canvas at any moment of it. `paint` is a pure
- * function of the show and the time since it started, so a frame is the same
- * frame whenever it is drawn: the player only has to ask for the next one.
- */
 import { LAUNCH_MS, ROLES, glowOf, positionOf, radiusOf, sparksOf, type Show, type Spark } from "./firework-pattern";
 
-/** How readable a colour must be against the page: spark colours are moved in lightness until they are this clear of it. */
 const MIN_CONTRAST = 2;
 const FALLBACK_COLOUR = "#8a8f98";
 
@@ -28,7 +22,6 @@ const luminance = ([r, g, b]: Rgb) => 0.2126 * linear(r) + 0.7152 * linear(g) + 
 const contrast = (a: Rgb, b: Rgb) => { const [high, low] = [luminance(a), luminance(b)].sort((x, y) => y - x) as [number, number]; return (high + 0.05) / (low + 0.05); };
 const hex = ([r, g, b]: Rgb) => `#${[r, g, b].map(channel => Math.round(channel).toString(16).padStart(2, "0")).join("")}`;
 
-/** OKLab: lightness `l` and the two colour axes, so lightness can move on its own. */
 function toOklab([r, g, b]: Rgb): [number, number, number] {
   const [red, green, blue] = [linear(r), linear(g), linear(b)];
   const long = Math.cbrt(0.4122214708 * red + 0.5363325363 * green + 0.0514459929 * blue);
@@ -52,7 +45,6 @@ function fromOklab([lightness, a, b]: [number, number, number]): Rgb {
   ];
 }
 
-/** `colour` moved in lightness only, away from `page`, until it reads against it. */
 function readable(colour: Rgb, page: Rgb): Rgb {
   if (contrast(colour, page) >= MIN_CONTRAST) return colour;
   const [lightness, a, b] = toOklab(colour);
@@ -62,14 +54,8 @@ function readable(colour: Rgb, page: Rgb): Rgb {
   return moved;
 }
 
-/** The colours of a show as this page shows them. */
 export type Look = { dark: boolean; colour(spec: string): string };
 
-/**
- * `read` returns a computed custom property of the page. Theme roles take the
- * page's own value, so a show follows the active theme; every colour is moved
- * in lightness, never hue, until it reads against the page background.
- */
 export function lookOf(read: (property: string) => string, scheme: "light" | "dark"): Look {
   const dark = scheme === "dark";
   const page = parseColour(read("--bg-root")) ?? (dark ? [22, 26, 32] : [229, 233, 239]);
@@ -90,7 +76,6 @@ export function lookOf(read: (property: string) => string, scheme: "light" | "da
 }
 
 type Burst = { sparks: Spark[]; byColour: number[][]; colours: string[]; radius: number; x: number; y: number; at: number; gravity: number; trailMs: number };
-/** A show ready to draw into a window of this size. */
 export type Prepared = { bursts: Burst[]; width: number; height: number; dark: boolean };
 
 export function prepare(show: Show, look: Look, width: number, height: number): Prepared {
@@ -110,12 +95,10 @@ const TRAIL_SEGMENTS = 3;
 const FLASH_MS = 220;
 const TAIL_SEGMENTS = 6;
 
-/** Draws the show `ms` after it started. `scale` is the canvas's pixels per CSS pixel. */
 export function paint(ctx: CanvasRenderingContext2D, show: Prepared, ms: number, scale = 1): void {
   ctx.setTransform(scale, 0, 0, scale, 0, 0);
   ctx.clearRect(0, 0, show.width, show.height);
   ctx.lineCap = "round";
-  // Sparks glow where they overlap on a dark page; on a light one they just lay down colour.
   ctx.globalCompositeOperation = show.dark ? "lighter" : "source-over";
   for (const burst of show.bursts) {
     const sinceLaunch = ms - burst.at;
@@ -126,7 +109,6 @@ export function paint(ctx: CanvasRenderingContext2D, show: Prepared, ms: number,
   ctx.globalAlpha = 1;
 }
 
-/** The rocket: a bright head with a short tail, climbing from the bottom edge and slowing toward the burst. */
 function rise(ctx: CanvasRenderingContext2D, show: Prepared, burst: Burst, progress: number): void {
   const rocket = burst.colours[0]!;
   const height = (share: number) => show.height + 8 - (show.height + 8 - burst.y) * (1 - (1 - Math.max(0, share)) ** 2.4);
@@ -147,7 +129,6 @@ function rise(ctx: CanvasRenderingContext2D, show: Prepared, burst: Burst, progr
   ctx.fill();
 }
 
-/** The burst itself: a soft flash, then every spark with its trail. */
 function burn(ctx: CanvasRenderingContext2D, burst: Burst, age: number): void {
   if (age < FLASH_MS) {
     const flash = ctx.createRadialGradient(burst.x, burst.y, 0, burst.x, burst.y, burst.radius * 0.55);

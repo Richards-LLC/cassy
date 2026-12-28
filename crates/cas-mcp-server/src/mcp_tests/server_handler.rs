@@ -14,8 +14,6 @@ async fn message_timeout_after_commit_reports_notification_id_cas_e4a8() {
     std::fs::create_dir_all(&core.cas_root).unwrap();
     core.register_agent("timeout-sender".into(), "timeout-supervisor".into(), None)
         .unwrap();
-    // Unknown targets are refused before enqueue (cas-a19b). This
-    // post-commit timeout fixture needs a routable local recipient.
     crate::store::open_agent_store(&core.cas_root)
         .unwrap()
         .register(&crate::types::Agent::new(
@@ -36,7 +34,6 @@ async fn message_timeout_after_commit_reports_notification_id_cas_e4a8() {
     let request = serde_json::from_value(arguments.clone()).unwrap();
     let call = async move {
         sender.coordination(Parameters(request)).await.unwrap();
-        // Simulate post-commit work that outlives the response budget.
         std::future::pending::<Result<rmcp::model::CallToolResult, rmcp::ErrorData>>().await
     };
     let started = std::time::Instant::now();
@@ -79,8 +76,6 @@ async fn task_create_and_notes_timeouts_confirm_only_their_write_cas_e4a8() {
     let temp = tempfile::tempdir().unwrap();
     let core = CasCore::with_daemon(temp.path().join(".cas"), None, None);
     std::fs::create_dir_all(&core.cas_root).unwrap();
-    // Start must observe its own commit even without a notifying/syncing
-    // wrapper marking the SQLite write for it (cas-d5f4).
     std::fs::write(core.cas_root.join("config.toml"), "[notifications]\nenabled=false\n").unwrap();
     let agent = crate::types::Agent::new_with_role("start-agent".into(), "start-agent".into(), crate::types::AgentRole::Standard);
     core.open_agent_store().unwrap().register(&agent).unwrap();
@@ -118,8 +113,6 @@ async fn task_create_and_notes_timeouts_confirm_only_their_write_cas_e4a8() {
             .await;
 
         let data = if arguments["action"] == "start" {
-            // A terminal start now acknowledges assignment acceptance.
-            // Create/note deadline errors still report their own commits.
             let answer = result.unwrap();
             assert_eq!(answer.is_error, Some(false));
             let data = answer.structured_content.unwrap();

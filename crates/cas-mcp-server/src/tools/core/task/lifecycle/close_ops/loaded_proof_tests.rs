@@ -1,4 +1,3 @@
-//! GH #1222: exercise the production risk close gate with typed task notes.
 use super::*;
 
 const ISSUE_RECEIPT: &str = "LOADED_PROOF: target=explicit non-Rust (vitest <file> + jest <file>) sha=d910dbfce parallelism=-j16 (--jobs 16: 16 concurrent test processes per loop) loops=3 result=PASS (48/48 runs passed, 0 failed) log=<artifacts>/cas-60ab/loaded16/summary.txt";
@@ -107,8 +106,6 @@ fn structured_targets_accept_non_rust_runners_and_parallelism_forms_without_sha(
     }
 }
 
-// GH #1222 quotes one full receipt and the shorthand `-j16 x3`. The other
-// rows isolate its documented forms; they are derived fixtures, not quotes.
 const ISSUE_FORMS: &[(&str, &str)] = &[
     ("GH #1222 verbatim full line", ISSUE_RECEIPT),
     (
@@ -366,8 +363,6 @@ async fn mcp_typed_note_persistence_preserves_issue_receipt_for_close_and_audit(
     assert!(declared_risk_close_gaps(&persisted, &[], dir.path(), "macOS").is_empty());
 }
 
-// Fixture families accepted before cas-69b4. Keep this inventory explicit so
-// narrowing numeric ownership cannot silently drop valid prose/field forms.
 const LEGACY_FORMS: &[(&str, &str)] = &[
     (
         "numeric fields",

@@ -14,7 +14,6 @@ export interface BroadcastHost {
   machines(): { id: string; label: string; scopes: readonly Scope[] }[];
   preview(machineId: string, signal: AbortSignal): Promise<BroadcastPreview>;
   send(machineId: string, request: BroadcastSend): Promise<{ recipients: BroadcastRecipient[] }>;
-  /** Once per confirmed broadcast, however many machines or retries it takes. */
   confirmed(): void;
 }
 
@@ -22,11 +21,9 @@ interface Machine {
   id: string;
   label: string;
   supervisors: BroadcastSupervisor[];
-  /** What the operator should know about this machine before sending. */
   note?: string;
   loading?: boolean;
   recipients?: BroadcastRecipient[];
-  /** Refused outright, so nothing was sent; or no answer, so it may have been. */
   failure?: { sent: "no" | "unknown"; detail: string };
 }
 
@@ -45,27 +42,23 @@ function previewFailure(error: unknown): string {
   return "Couldn't be reached. Not included.";
 }
 
-/** A refusal means nothing was sent. Anything else may have lost only the answer. */
 function sendFailure(error: unknown): NonNullable<Machine["failure"]> {
   if (error instanceof AuthenticationError) return { sent: "no", detail: "This machine does not accept this browser's pairing." };
   if (error instanceof HubRequestError && error.status < 500) return { sent: "no", detail: error.detail ?? "This machine refused the broadcast." };
   return { sent: "unknown", detail: "The message may have been sent. Checking again won't send it twice." };
 }
 
-/** One message to every live supervisor the operator owns: see who gets it, confirm, then see each result. */
 export class BroadcastSheet {
   private dialog?: HTMLDialogElement;
   private stage: "compose" | "sending" | "done" = "compose";
   private machines: Machine[] = [];
   private loads = new AbortController();
-  /** The confirmed message; every retry repeats it under the same reference. */
   private message = { client_ref: "", text: "" };
 
   constructor(private readonly host: BroadcastHost, private readonly doc: Document = document) {}
 
   open(): void {
     const dialog = this.ensureDialog();
-    // A send that outlived the sheet still has results to show.
     if (this.stage === "compose") void this.preview();
     this.render();
     openModal(dialog, { fallbackOpener: "#command-palette-toggle", focus: this.stage === "compose" ? "textarea" : undefined });
@@ -132,7 +125,6 @@ export class BroadcastSheet {
     await this.deliver();
   }
 
-  /** Send to every machine that has not answered yet. */
   private async deliver(): Promise<void> {
     if (this.stage === "sending") return;
     this.stage = "sending";

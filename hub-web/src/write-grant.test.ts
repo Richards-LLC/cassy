@@ -93,8 +93,6 @@ describe("Commander write grants (cas-ab04, GH #1169)", () => {
     expect(forbidden.result).toMatchObject({ tone: "error", text: expect.any(String) });
   });
 
-  // cas-42c0: the connection turns a 403 into AuthenticationError
-  // ("scope-mismatch"); that is a permission refusal, not a lost pairing.
 
   it("renders the form, the confirmation and the receipt", () => {
     const handlers: WriteAccessHandlers = { reviewed: vi.fn(), confirm: vi.fn(), cancel: vi.fn() };
@@ -133,7 +131,6 @@ describe("Commander write grants (cas-ab04, GH #1169)", () => {
     expect(receipt.textContent).toContain("cas-1169");
   });
 
-  // cas-06e8: a sent grant leaves no primed form behind it.
   it("clears Folder and Reason after a grant, keeping the task and modes, so one more click cannot resend it", async () => {
     const state = filled();
     state.review();
@@ -141,7 +138,6 @@ describe("Commander write grants (cas-ab04, GH #1169)", () => {
     expect(state.draft).toMatchObject({ task: "cas-1169", path: "", reason: "" });
     expect([...state.draft.modes]).toEqual(["create", "edit"]);
     expect(state.validate()).toBeTruthy();
-    // A refused grant keeps what was typed, to correct and resend.
     const refused = filled();
     refused.review();
     await sendWriteGrant(refused, vi.fn<WriteGrantSend>().mockRejectedValue(new HubRequestError("no", 400, "invalid_write_grant", "task is closed")), "grant");
@@ -172,7 +168,6 @@ describe("Commander write grants (cas-ab04, GH #1169)", () => {
     }
   });
 
-  // cas-06e8: the task id in the receipt never breaks at its hyphen.
   it("keeps the receipt's task id in one unbreakable span", () => {
     const state = filled();
     state.result = { tone: "ok", text: "Write access granted for cas-1169: /x (create+edit) until the task closes.", task: "cas-1169" };
@@ -181,16 +176,12 @@ describe("Commander write grants (cas-ab04, GH #1169)", () => {
     expect(receipt.querySelector(".write-grant-id")?.textContent).toBe("cas-1169");
   });
 
-  // cas-4cf2: a visible title that matches the accessible name, what the
-  // grant does, where it acts on a phone, and a close button named for it.
   it("titles the panel, says what it does and where, and names the phone sheet's close button for it", () => {
     const on: WriteAccessHandlers = { reviewed: vi.fn(), confirm: vi.fn(), cancel: vi.fn() };
     const state = filled();
     const panel = writeAccessPanel(document, { state, tasks, on, where: "cas-src on Atlas" });
     const title = panel.querySelector(".write-grant-title")!;
     expect(title.textContent).toBeTruthy();
-    // cas-68d0 F01: an h3 under the rail's h2, naming the group by reference
-    // instead of repeating the name in aria-label.
     expect(title.tagName).toBe("H3");
     expect(panel.hasAttribute("aria-label")).toBe(false);
     expect(panel.getAttribute("aria-labelledby")).toBe(title.id);
@@ -207,14 +198,11 @@ describe("Commander write grants (cas-ab04, GH #1169)", () => {
     container.append(writeAccessPanel(document, { state: filled(), tasks, on, where: "cas-src on Atlas" }));
     presentFleetSheet(container, { leave: vi.fn() });
     const sheet = container.querySelector("dialog.fleet-action-sheet")!;
-    // cas-68d0 F01: on a phone the dialog takes the heading as its name and
-    // the group inside drops its own, so the name is announced once.
     const heading = sheet.querySelector(".write-grant-title")!;
     expect(sheet.hasAttribute("aria-label")).toBe(false);
     expect(sheet.getAttribute("aria-labelledby")).toBe(heading.id);
     expect(sheet.querySelector(".write-grant")?.hasAttribute("aria-labelledby")).toBe(false);
     expect(sheet.querySelector(".write-grant")?.hasAttribute("aria-label")).toBe(false);
-    // Other panels keep their aria-label as the sheet's name.
     const other = document.createElement("div");
     document.body.replaceChildren(other);
     const plain = document.createElement("div"); plain.className = "fleet-ops-panel"; plain.setAttribute("aria-label", "Add worker");

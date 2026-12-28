@@ -28,9 +28,6 @@ pub fn read_operator_replies(
     adopt_notices: bool,
     deferred: &std::collections::HashSet<i64>,
 ) -> anyhow::Result<Vec<OperatorReplyRead>> {
-    // cas-5c2c: adopt this session's owner notices before the replies are
-    // read, unless the daemon is shutting down (another daemon adopts them).
-    // cas-786a6: in the selecting job, not on the loop.
     if adopt_notices
         && let Err(error) = crate::supervisor_notices::adopt_operator_notices(cas_dir, session)
     {
@@ -77,8 +74,6 @@ pub fn read_operator_replies(
                 continue;
             }
         };
-        // cas-948d7: an identical repeat of a secret request an earlier answer
-        // settled never reaches the rail, however long the session has run.
         if payload.kind == crate::factory::OperatorTurnKind::Secret && queued.acked_at.is_none() {
             let released = hooks().released_requests(cas_dir, session);
             let open = queue.conversation_open_attention_released(session, "*", &released);
@@ -102,19 +97,19 @@ pub fn read_operator_replies(
     Ok(reads)
 }
 
-/// Project the same durable send shape for history pages and live broadcasts.
-/// Whether an operator-lane row was raised by the daemon about the session's
-/// own plumbing rather than written by its supervisor (cas-e829). Supervisor
-/// replies and mirrored supervisor turns use the `supervisor` source.
+/// Project the same durable send shape for history pages and live broadcasts. Whether an
+/// operator-lane row was raised by the daemon about the session's own plumbing rather than written
+/// by its supervisor. Supervisor replies and mirrored supervisor turns use the `supervisor`
+/// source.
 fn is_operator_notice(row: &cas_store::QueuedPrompt) -> bool {
     row.target.eq_ignore_ascii_case("operator")
         && row.source != "supervisor"
         && matches!(row.origin, Some(cas_store::QueueOrigin::Daemon))
 }
 
-/// The notice fields for the daemon-raised rows among `rows` (cas-e829): its
-/// source, and for a relay-watchdog alert the relay it is about and whether
-/// that relay has since reached the supervisor.
+/// The notice fields for the daemon-raised rows among `rows` : its source, and for a
+/// relay-watchdog alert the relay it is about and whether that relay has since reached the
+/// supervisor.
 pub(super) fn operator_notices(
     queue: &dyn cas_store::PromptQueueStore,
     factory_session: &str,
@@ -257,7 +252,6 @@ pub(in super::super) fn commander_history_send(
         session: row.factory_session.unwrap_or_else(|| fallback_session.to_string()),
         at: row.created_at.to_rfc3339(),
     };
-    // cas-062b: queued behind the operator's own unsent pane draft.
     if message.state == "acknowledged" && held_by_draft {
         message.pane_hold = Some(COMMANDER_PANE_HOLD.to_string());
     }
@@ -333,9 +327,6 @@ impl FactoryDaemon {
         } else {
             None
         };
-        // cas-55a4: other sessions' Commander turns travel beside the page,
-        // never in it, so Commander can show them only as a labelled, collapsed
-        // earlier-session section. They come once, with the newest page.
         let (earlier_messages, earlier_replies) = if before.is_none() {
             let mut earlier = queue.earlier_session_history(
                 &self.session_name,
@@ -526,7 +517,6 @@ impl FactoryDaemon {
                     || (row.recipient_device_id.as_deref() == Some("*") && device_id != "*")),
             "operator reply {notification_id} receipt does not match its paired device"
         );
-        // GH #1829: a receipt after the delivery deadline still proves receipt.
         let expired = queue.message_delivery_report(notification_id)?.is_some_and(|report| {
             report.stage == cas_store::DeliveryStage::Abandoned
                 && report.pending_reason == Some(cas_store::PendingReason::OperatorDeliveryExpired)
@@ -550,9 +540,6 @@ impl FactoryDaemon {
             let queue = crate::store::open_prompt_queue_store(&cas_dir)?;
             Ok(queue.record_operator_reply_persisted(notification_id, &session, &device_id)?)
         };
-        // cas-59da: only a receipt that closes the row proves its addressee
-        // is reachable. A non-addressee's stored receipt leaves the row
-        // pending; clearing the backoff then re-forwarded it every tick.
         match persist() {
             Ok(true) => self.queue_jobs.operator_reply_retries.clear(),
             Ok(false) => {},

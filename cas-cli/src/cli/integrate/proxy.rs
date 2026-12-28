@@ -236,7 +236,6 @@ mod tests {
     use crate::test_env_guard::TestEnvGuard;
     use serde_json::json;
 
-    // --- unwrap_envelope --------------------------------------------------
 
     #[test]
     fn unwrap_envelope_passes_bare_object_through() {
@@ -306,7 +305,6 @@ mod tests {
         assert_eq!(unwrap_envelope(&v).unwrap(), v);
     }
 
-    // --- ProxyClient lifecycle (no live MCP) ------------------------------
 
     #[test]
     fn new_does_not_construct_engine() {
@@ -332,21 +330,6 @@ mod tests {
         drop(client);
     }
 
-    /// cas-4ccc: a hermetic test must not read the *host's* project config.
-    ///
-    /// `proxy_config_path` resolves through `find_cas_root`, which walks up
-    /// from the current directory (and maps a git worktree onto its main
-    /// repository's `.cas`). Every factory worktree lives under
-    /// `<repo>/.cas/worktrees/<name>`, so on 2026-09-03 a `proxy.toml` the
-    /// operator created in the main checkout became visible to three tests
-    /// that had set only HOME and XDG_CONFIG_HOME: the loader handed cmcp_core
-    /// a configured http server, reqwest built a client outside `main()`, and
-    /// they panicked with "No provider set". Moving the file aside made them
-    /// pass with no code change — the tests were never hermetic.
-    ///
-    /// This plants the same shape in an ancestor of the test's own directory,
-    /// so it fails on any machine rather than only on one that happens to have
-    /// the operator's file.
     #[test]
     fn ancestor_project_proxy_config_is_invisible_to_a_hermetic_test() {
         let mut env = TestEnvGuard::temp_home();

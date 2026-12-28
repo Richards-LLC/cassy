@@ -16,7 +16,6 @@ impl SqliteAgentStore {
         let now = Utc::now();
         let expires_at = now + chrono::Duration::seconds(duration_secs);
 
-        // Check if worktree is already claimed with an active, non-expired lease
         let existing: Option<(String, String, String)> = tx
             .query_row(
                 "SELECT agent_id, status, expires_at FROM worktree_leases WHERE worktree_id = ?",
@@ -112,7 +111,6 @@ impl SqliteAgentStore {
     ) -> Result<()> {
         let conn = self.lock_conn()?;
 
-        // Verify the agent owns this lease
         let owner: Option<String> = conn
             .query_row(
                 "SELECT agent_id FROM worktree_leases WHERE worktree_id = ? AND status = 'active'",
@@ -258,7 +256,6 @@ impl SqliteAgentStore {
         agent_id: &str,
         epic_id: &str,
     ) -> Result<bool> {
-        // Check if there's a worktree for this epic
         let conn = self.lock_conn()?;
 
         let worktree_id: Option<String> = conn
@@ -274,7 +271,6 @@ impl SqliteAgentStore {
             return Ok(true);
         };
 
-        // Check if there's an active lease on this worktree
         let lease_info: Option<(String, String)> = conn
             .query_row(
                 "SELECT agent_id, expires_at FROM worktree_leases WHERE worktree_id = ? AND status = 'active'",
@@ -286,7 +282,6 @@ impl SqliteAgentStore {
         match lease_info {
             None => Ok(true), // No lease - anyone can work
             Some((owner, expires_str)) => {
-                // Check if expired
                 if let Some(expires) = Self::parse_datetime(&expires_str) {
                     if expires <= Utc::now() {
                         return Ok(true); // Expired - anyone can work

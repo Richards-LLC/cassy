@@ -270,11 +270,6 @@ fn recommended_spawn_accounts_preserve_explicit_and_override_inherited() {
     }
 }
 
-/// cas-2940: when factory.gateway.enabled = true, worker spawns (Claude, Codex,
-/// Agy via inferred gemini-*, and lanes) skip all 4 local OAuth preflight gates
-/// (auth.json, .credentials.json/Keychain, models_cache.json, local login probes),
-/// succeed with zero or stale local OAuth folders, fail closed when the hub is
-/// unreachable, and preserve direct local checks when gateway is disabled.
 #[cfg(unix)]
 #[tokio::test]
 async fn gateway_enabled_spawn_skips_local_oauth_and_fails_closed_cas_2940() {
@@ -466,11 +461,6 @@ async fn gateway_enabled_spawn_skips_local_oauth_and_fails_closed_cas_2940() {
     assert!(direct_err.message.contains("auth.json"), "{}", direct_err.message);
 }
 
-/// cas-df20e: end-to-end quota-aware frontier balancing on a clean machine with
-/// zero local ~/.claude-*/~/.codex-* folders, fusing local `agy usage` when the
-/// hub omits Antigravity quota signals, respecting hub cooldowns, surfacing one
-/// compact headroom line in `worker_status` and `<cas-state>`, and honoring
-/// explicit `cli=` overrides (failing closed when gateway=on and unreachable).
 #[cfg(unix)]
 #[tokio::test]
 async fn gateway_quota_aware_frontier_worker_balancing_visibility_and_explicit_override_cas_df20e() {
@@ -941,9 +931,6 @@ exit 1
     assert!(!err.message.is_empty());
     assert_eq!(queue.peek(32).unwrap().len(), before);
 
-    // 6 (cas-bd5e0): Build-routing `Host::worker_spec` resolves all 5 lanes on
-    // a gateway-only host (zero local OAuth), balances frontier lanes by hub
-    // quota, and fails closed when the gateway is unreachable.
     use crate::factory_build_routing::{BuildRoutingHooks, Recipe};
     let host = crate::ops::workflow_host::Host;
     let lane_recipe_req = |lane: &str| Recipe {
@@ -985,8 +972,6 @@ exit 1
         assert_eq!(spec.model.as_deref(), Some(expected_model), "Host::worker_spec({lane})");
     }
 
-    // 7 (cas-bd5e0): Project-only `[factory.gateway] dashboard` (absent from
-    // user ~/.cas/config.toml) works end-to-end through `provider_quota::read_for_root`.
     std::fs::write(env.home().join(".cas/config.toml"), "").unwrap();
     std::fs::write(
         root.join("config.toml"),
@@ -1004,13 +989,6 @@ exit 1
         "project-only dashboard must return HubQuotaStatus::Ok"
     );
 
-    // 8 (cas-bd5e0): Direct-mode negative controls — when `enabled = false`
-    // (both globally and as a project override over user `enabled = true`) with
-    // `dashboard` configured, bare `spawn_workers` MUST NOT apply hub
-    // `provider_quota`: it stays on direct-mode Claude (never routing to
-    // unprobed `agy` when hub Claude/Codex are 95% used, and never refusing
-    // when all three hub providers are exhausted/cooled down), and verifier
-    // gateway resolution returns `Ok(None)`.
     *dash_body.lock().unwrap() = serde_json::json!({"files": [
         {"provider": "claude", "email": "c@example.com", "quota": {"observed_at": observed, "signals": {
             "Anthropic-Ratelimit-Unified-7d-Utilization": "0.95", "Anthropic-Ratelimit-Unified-7d-Reset": reset

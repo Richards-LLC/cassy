@@ -68,9 +68,6 @@ async fn test_session_start_injects_memory_context() {
     }
 }
 
-// =============================================================================
-// PreToolUse Hook Tests
-// =============================================================================
 
 /// Test that CAS PreToolUse hook allows Read operations
 #[tokio::test]
@@ -126,9 +123,6 @@ async fn test_pre_tool_use_allows_bash() {
     }
 }
 
-// =============================================================================
-// Multi-turn Session Tests
-// =============================================================================
 
 /// Test multi-turn session with CAS hooks
 #[tokio::test]
@@ -177,9 +171,6 @@ async fn test_multi_turn_with_hooks() {
     }
 }
 
-// =============================================================================
-// Concurrent Session Tests
-// =============================================================================
 
 /// Test that concurrent sessions don't interfere with each other
 #[tokio::test]
@@ -226,9 +217,6 @@ async fn test_concurrent_sessions_isolation() {
     assert!(text2.contains("4"), "Session 2 should return 4");
 }
 
-// =============================================================================
-// Stop Hook Tests
-// =============================================================================
 
 /// Test that Stop hook fires and can provide feedback
 #[tokio::test]
@@ -254,8 +242,5 @@ async fn test_stop_hook_fires() {
     }
 }
 
-// =============================================================================
-// Verification Jail Tests
-// =============================================================================
 
 // Test that verification jail blocks tool use when task has pending_verification.

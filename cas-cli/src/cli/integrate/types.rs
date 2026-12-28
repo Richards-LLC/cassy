@@ -129,9 +129,6 @@ impl IntegrationOutcome {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Structured verify reports (cas-3efe / Phase 3: cas doctor consumes these)
-// ---------------------------------------------------------------------------
 
 /// State of a single recorded ID after a verify call.
 ///

@@ -99,12 +99,6 @@ fn registered_job_notifies_its_worker_once_with_exit_and_log() {
     assert_eq!(rows[0].origin, Some(cas_store::QueueOrigin::Daemon));
 }
 
-/// cas-c152 (GH #2094): direct `--detach` runs from a worker's package
-/// directory (cas-6af4, worktree/hub-web) or from its task-owned scratch
-/// checkout (cas-fbff) registered nothing, so their completion never woke
-/// the worker. Both belong to that worker; the scratch run to its task.
-/// The scratch run goes through the real detached launch: this test binary
-/// stands in for `cas` and its capped producer runs a stand-in cargo.
 #[test]
 fn detached_runs_in_a_worker_package_or_its_task_scratch_wake_it_cas_c152() {
     const NAME: &str = "workflow_app_tests::factory_worker_runs::detached_runs_in_a_worker_package_or_its_task_scratch_wake_it_cas_c152";

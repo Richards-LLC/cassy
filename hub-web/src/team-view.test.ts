@@ -20,13 +20,11 @@ it("joins the selected session to real receipts, keeps focus on live updates and
   expect(root.textContent).toContain("6.1");
   expect(root.textContent).not.toMatch(/SECRET RAW|outsider/);
   expect(root.querySelectorAll('[data-reported="true"]')).toHaveLength(1);
-  // The effective route and its fallback reason are per lane; an unreported route is never shown as direct.
   expect(root.querySelector('.team-lane[data-worker="lark"] .team-route')?.getAttribute("data-route")).toBe("fallback");
   expect(root.querySelector('.team-lane[data-worker="lark"] .team-route')?.textContent).toContain("hub unreachable");
   expect(root.querySelector('.team-lane[data-worker="owl"] .team-route')?.getAttribute("data-route")).toBe("unreported");
   expect(root.querySelector(".team-routes")).not.toBeNull();
   expect(root.querySelector('.team-lane[data-worker="lark"] .supervisor-state')?.classList.contains("working")).toBe(true);
-  // Receipt names say when it was reported; an internal event id means nothing to a reader.
   const started = root.querySelector('.team-lane[data-worker="lark"] .team-trail li');
   expect(started?.getAttribute("aria-label")).toBeTruthy();
   expect(started?.getAttribute("aria-label")).not.toContain("event:");

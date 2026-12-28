@@ -2,11 +2,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { applyLiveRegions, type LiveRegionView } from "./live-regions";
 
-/**
- * The shapes render() emits. An invariant in invariants.test.ts pins these
- * selectors against the real template, so this fixture cannot drift into
- * testing markup the app does not ship.
- */
 const SHELL = `
   <div class="conversation-shell thread-open">
     <aside class="conversation-context">
@@ -33,7 +28,6 @@ const SHELL = `
     </form>
   </dialog>`;
 
-/** The cleanup step: Cancel discarded the invitation but storage has not proved it. */
 const CLEANUP_STEP = `
   <dialog id="pair-dialog" open>
     <section class="pair-flow pair-cleanup">
@@ -45,7 +39,6 @@ const CLEANUP_STEP = `
     </section>
   </dialog>`;
 
-/** The create-code step, where the dialog holds a section and not a form. */
 const CREATE_STEP = `
   <dialog id="pair-dialog" open>
     <section class="pair-flow">
@@ -58,7 +51,6 @@ const CREATE_STEP = `
     </section>
   </dialog>`;
 
-/** A live, unremarkable session: nothing to say in any region. */
 const live: LiveRegionView = {};
 
 let root: HTMLElement;
@@ -98,11 +90,6 @@ describe("live regions and node identity", () => {
 });
 
 describe("ten seconds of heartbeats, measured the way the defect was", () => {
-  /**
-   * mighty-raven-39's instrument: a MutationObserver over the app container
-   * counting how often #message-text is a different node, plus a blur counter
-   * on whichever node is current. Against the old render() it read 6 and 6.
-   */
   it("counts zero composer replacements and zero blurs across a typing window", () => {
     const composer = root.querySelector<HTMLTextAreaElement>("#message-text")!;
     let replacements = 0;
@@ -119,8 +106,6 @@ describe("ten seconds of heartbeats, measured the way the defect was", () => {
     observer.observe(root, { childList: true, subtree: true });
     composer.focus();
 
-    // Two heartbeats a second for ten seconds, with the operator typing
-    // through all of them.
     for (let beat = 0; beat < 20; beat += 1) {
       composer.value += "a";
       applyLiveRegions(root, {
@@ -135,7 +120,6 @@ describe("ten seconds of heartbeats, measured the way the defect was", () => {
     expect(blurs).toBe(0);
     expect(document.activeElement).toBe(composer);
     expect(composer.value).toHaveLength(20);
-    // The regions kept moving the whole time — this is not a frozen page.
     expect(root.querySelector(".status-stale")!.textContent).toContain("19s");
   });
 });
@@ -159,8 +143,6 @@ describe("live region values", () => {
     const send = root.querySelector<HTMLButtonElement>("#message-send")!;
     expect(send.getAttribute("aria-disabled")).toBe("true");
     expect(send.dataset.disabledReason).toBe("Take control to send a message");
-    // A disabled Send swallows the tap and reads as broken; the block is stated,
-    // never enforced by the disabled attribute.
     expect(send.disabled).toBe(false);
     const reason = root.querySelector<HTMLElement>(`#${send.getAttribute("aria-describedby")}`);
     expect(reason?.hidden).toBe(false);
@@ -175,12 +157,10 @@ describe("live region values", () => {
     const field = root.querySelector<HTMLTextAreaElement>("#message-text")!;
     const status = root.querySelector<HTMLElement>("#message-status")!;
     expect(field.readOnly).toBe(true);
-    // cas-a56c (QA F01): the field no longer invites a message it cannot send.
     expect(field.placeholder).toBeTruthy();
     expect(field.closest<HTMLElement>(".message")!.dataset.readOnly).toBe("true");
     expect(status.hidden).toBe(false);
     expect(status.textContent).toBe(reason);
-    // A standing fact, not a failed send.
     expect(status.className).toBe("message-status");
     expect(root.querySelector("#message-send")!.getAttribute("aria-describedby")).toBe(status.id);
 
@@ -243,8 +223,6 @@ describe("pairing dialog live regions (F1)", () => {
     expect(submit.textContent).toBeTruthy();
     expect(root.querySelector("#pair-form")?.getAttribute("aria-busy")).toBe("true");
 
-    // The exchange fails while Device label still has focus: the same nodes
-    // carry the sentence and the usable button. No rebuild, no blur.
     applyLiveRegions(root, { ...live, pairing: { status: "This device could not reach the hub. Tap Pair again.", exchangeInFlight: false, createInFlight: false } });
     expect(root.querySelector("#pair-form")).toBe(form);
     expect(document.activeElement).toBe(device);

@@ -22,14 +22,11 @@ fn test_stop_hook_blocks_on_incomplete_epic_subtasks() {
     let agent_id = compute_test_agent_id();
     println!("Computed agent ID: {}", agent_id);
 
-    // Register agent via direct SQLite
     env.register_agent(&agent_id, "test-agent-epic", "primary");
 
-    // 2. Create an epic
     let epic_id = env.cas.create_task_with_options("Test Epic for Exit Blocker", Some("epic"), None, false);
     println!("Created epic: {}", epic_id);
 
-    // 3. Create subtasks under the epic (with ParentChild dependency)
     let subtask1_id = env.cas.create_task("Subtask 1");
     env.add_dependency(&subtask1_id, &epic_id, "parent-child");
     println!("Created subtask 1: {}", subtask1_id);
@@ -44,7 +41,6 @@ fn test_stop_hook_blocks_on_incomplete_epic_subtasks() {
     env.add_working_epic(&agent_id, &epic_id);
     println!("Agent started subtask 1");
 
-    // 5. Write the session_id to current_session file (simulating SessionStart)
     let session_file = env.dir().join(".cas").join("current_session");
     std::fs::write(&session_file, &agent_id).expect("Failed to write session file");
     println!("Wrote session_id to current_session: {}", agent_id);
@@ -59,7 +55,6 @@ fn test_stop_hook_blocks_on_incomplete_epic_subtasks() {
     let (_, stop_stdout) = env.run_stop_hook();
     println!("Stop hook stdout: {}", stop_stdout);
 
-    // 8. Verify the Stop hook output indicates blocking due to incomplete epic subtasks
     let combined_output = stop_stdout.to_lowercase();
 
     // Should mention blocking or tasks or epic
@@ -109,10 +104,8 @@ fn test_stop_hook_blocks_when_epic_has_other_incomplete_subtasks() {
     let agent_id = compute_test_agent_id();
     println!("Computed agent ID: {}", agent_id);
 
-    // Register agent
     env.register_agent(&agent_id, "test-agent-epic-incomplete", "primary");
 
-    // Create an epic
     let epic_id = env.cas.create_task_with_options("Epic with Multiple Subtasks", Some("epic"), None, false);
     println!("Created epic: {}", epic_id);
 
@@ -135,7 +128,6 @@ fn test_stop_hook_blocks_when_epic_has_other_incomplete_subtasks() {
     env.cas.close_task(&subtask1_id);
     println!("Agent closed subtask 1");
 
-    // Write session file and enable exit blockers
     let session_file = env.dir().join(".cas").join("current_session");
     std::fs::write(&session_file, &agent_id).expect("Failed to write session file");
     let config_path = env.dir().join(".cas").join("config.toml");
@@ -185,7 +177,6 @@ fn test_stop_hook_blocks_when_epic_has_other_incomplete_subtasks() {
 fn test_stop_hook_allows_standalone_task() {
     let env = HookTestEnv::new();
 
-    // Register an agent
     let agent_id = compute_test_agent_id();
     env.register_agent(&agent_id, "test-agent-standalone", "primary");
 
@@ -199,7 +190,6 @@ fn test_stop_hook_allows_standalone_task() {
     // Close the task
     env.cas.close_task(&task_id);
 
-    // Write session file
     let session_file = env.dir().join(".cas").join("current_session");
     std::fs::write(&session_file, &agent_id).expect("Failed to write session file");
 
@@ -230,11 +220,9 @@ fn test_stop_hook_allows_standalone_task() {
 fn test_session_agent_id_and_working_epics() {
     let env = HookTestEnv::new();
 
-    // 1. Create an epic
     let epic_id = env.cas.create_task_with_options("Epic for Session ID Test", Some("epic"), None, false);
     println!("Created epic: {}", epic_id);
 
-    // 2. Create a subtask under the epic
     let subtask_id = env.cas.create_task("Subtask A");
     env.add_dependency(&subtask_id, &epic_id, "parent-child");
     println!("Created subtask: {}", subtask_id);
@@ -249,7 +237,6 @@ fn test_session_agent_id_and_working_epics() {
     env.add_working_epic(HOOK_TEST_SESSION_ID, &epic_id);
     println!("Started subtask with session-based agent ID");
 
-    // 5. Verify working_epics was populated correctly
     let working_epics = env.get_working_epics();
     println!("Working epics in DB: {:?}", working_epics);
 
@@ -269,9 +256,6 @@ fn test_session_agent_id_and_working_epics() {
     println!("SUCCESS: Session-based agent ID and working_epics verified");
 }
 
-// =============================================================================
-// Real Claude Session E2E Tests (using cas-claude with CAS MCP)
-// =============================================================================
 
 // Test that Stop hook blocks when epic has incomplete subtasks using a real Claude session.
 // This test uses cas-claude to run a real Claude Code session with CAS MCP server and verifies:

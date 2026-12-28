@@ -85,7 +85,6 @@ describe("sheets in the thread", () => {
     expect(turn.querySelector(".sheet .fname")?.textContent).toBe(brief.name);
   });
   it("keeps the attachments of a custom ask object inside that object", () => {
-    // Pebble 3 owns the ask silhouette; its body() still receives the sheets.
     const unregister = registerTurnRenderer("ask", (_reply, ctx) => { const node = ctx.document.createElement("div"); node.className = "obj"; node.append(...ctx.body()); return node; });
     try {
       const history = new ConversationHistory();
@@ -115,12 +114,10 @@ describe("a page attachment shows inline in a sandboxed frame (cas-3aff)", () =>
       expect([...turn.children].map((child) => child.tagName === "TIME" ? "time" : child.className.split(" ")[0])).toEqual(["bub", "sheet", "visual-page", "visual-page", "time"]);
       expect(asked).toEqual([card.artifact_id, "art-broken"]);
       const [page, failed] = [...turn.querySelectorAll<HTMLElement>(".visual-page")];
-      // The card stays the file's link (its tap opens the page in a tab).
       expect(page!.querySelector("a.sheet")?.getAttribute("href")).toBe(artifactHref(card));
       const frame = page!.querySelector("iframe")!;
       const permissions = frame.getAttribute("sandbox")!.split(" ");
       expect(permissions).toContain("allow-scripts");
-      // Either one would hand a page Commander's device key or its tab.
       for (const withheld of ["allow-same-origin", "allow-top-navigation", "allow-top-navigation-by-user-activation"]) expect(permissions).not.toContain(withheld);
       const report = (data: unknown, source: Window | null) => window.dispatchEvent(new MessageEvent("message", { data, source }));
       const height = () => frame.style.getPropertyValue("--page-height");
@@ -204,12 +201,9 @@ describe("a file card says why it did not open (journey F6)", () => {
     expect(sheet.querySelector(".fnote")?.textContent).toBe(message);
     expect(sheet.querySelector(".fnote")?.getAttribute("role")).toBe("status");
     expect(sheet.getAttribute("aria-label")).toBeTruthy();
-    // The other file is untouched.
     expect(document.querySelector(`a.sheet[data-artifact-id="${card.artifact_id}"] .fnote`)).toBeNull();
-    // A repaint that rebuilds the card keeps what it said.
     const rebuilt = renderAttachmentSheet(document, brief);
     expect(rebuilt.querySelector(".fnote")?.textContent).toBe(message);
-    // A file not shown as a card reports zero, so the caller says it elsewhere.
     expect(setAttachmentNote(document, "art-elsewhere", "x")).toBe(0);
     setAttachmentNote(document, "art-elsewhere", undefined);
     expect(setAttachmentNote(document, brief.artifact_id, undefined)).toBe(1);
@@ -224,14 +218,12 @@ describe("a note about the connection does not outlive it (cas-c808 QA F01)", ()
     document.body.replaceChildren(renderAttachmentSheet(document, brief), renderAttachmentSheet(document, card));
     setAttachmentNote(document, brief.artifact_id, "Couldn't reach Atlas · Linux. Check that it's on and connected, then open the file again.", { machineId: "atlas", transient: true });
     setAttachmentNote(document, card.artifact_id, "This file was only saved on Atlas · Linux. It was never uploaded to Cloud, so it can't open here.", { machineId: "atlas", transient: false });
-    // Another machine reconnecting changes nothing here.
     expect(clearTransientAttachmentNotes(document, "studio")).toBe(0);
     expect(document.querySelector(`a.sheet[data-artifact-id="${brief.artifact_id}"] .fnote`)).not.toBeNull();
     expect(clearTransientAttachmentNotes(document, "atlas")).toBe(1);
     expect(document.querySelector(`a.sheet[data-artifact-id="${brief.artifact_id}"] .fnote`)).toBeNull();
     expect(document.querySelector(`a.sheet[data-artifact-id="${brief.artifact_id}"]`)?.getAttribute("aria-label")).toBeTruthy();
     expect(document.querySelector(`a.sheet[data-artifact-id="${card.artifact_id}"] .fnote`)?.textContent).toContain("only saved on Atlas · Linux");
-    // A rebuilt card does not bring the cleared note back.
     expect(renderAttachmentSheet(document, brief).querySelector(".fnote")).toBeNull();
     setAttachmentNote(document, card.artifact_id, undefined);
   });
@@ -246,29 +238,20 @@ describe("a note about the connection follows it (journey F28)", () => {
     setAttachmentNote(document, card.artifact_id, "This file was only saved on Atlas · Linux. It was never uploaded to Cloud, so it can't open here.", { machineId: "atlas", transient: false });
     const line = () => document.querySelector<HTMLElement>(`a.sheet[data-artifact-id="${brief.artifact_id}"] .fnote`);
     expect(line()?.getAttribute("role")).toBe("status");
-    // Nothing changed: nothing is rewritten.
     expect(restateAttachmentNotes(document, "atlas")).toBe(0);
     reach = "reconnecting";
-    // Another machine's change leaves this card alone.
     expect(restateAttachmentNotes(document, "studio")).toBe(0);
     expect(line()?.textContent).toContain("is connected");
     expect(restateAttachmentNotes(document, "atlas")).toBe(1);
     expect(line()?.textContent).toBe("Lost connection to Atlas · Linux. Reconnecting… Open the file again when it's back.");
-    // The banner announces the outage; the card's rewrite is not a second announcement (journey F42).
     expect(line()?.hasAttribute("role")).toBe(false);
-    // The card lives in the thread's role=log, a polite live region of its
-    // own: the restated note opts out of it too (cas-c945 QA F01).
     expect(line()?.getAttribute("aria-live")).toBe("off");
-    // Its name carries the new words on focus.
     expect(document.querySelector(`a.sheet[data-artifact-id="${brief.artifact_id}"]`)?.getAttribute("aria-label")).toBeTruthy();
-    // A rebuilt card shows the current words, not the click-time ones.
     const rebuilt = renderAttachmentSheet(document, brief).querySelector(".fnote");
     expect(rebuilt?.textContent).toContain("Reconnecting");
     expect(rebuilt?.getAttribute("aria-live")).toBe("off");
     expect(rebuilt?.hasAttribute("role")).toBe(false);
-    // A note about the file itself is not restated.
     expect(document.querySelector(`a.sheet[data-artifact-id="${card.artifact_id}"] .fnote`)?.textContent).toContain("only saved on Atlas · Linux");
-    // Back to Live: the reconnect clears it, as before (cas-c808 QA F01).
     expect(clearTransientAttachmentNotes(document, "atlas")).toBe(1);
     expect(line()).toBeNull();
     setAttachmentNote(document, card.artifact_id, undefined);
@@ -282,14 +265,12 @@ it("shows an image attachment as the picture itself, and a failed one says why i
   document.body.append(root);
   try {
     await vi.waitFor(() => expect(sheet.querySelector(".rich-media img")?.getAttribute("src")).toBe("https://files.example/screenshot.png"));
-    // The picture is the link's own content: one link, no card plate, no thumbnail box.
     expect(root.querySelectorAll("a")).toHaveLength(1);
     expect(sheet.classList.contains("sheet-image")).toBe(true);
     expect(sheet.querySelector(".plate")).toBeNull();
     expect(sheet.querySelector<HTMLElement>(".rich-media")?.style.height).toBe("");
     expect(sheet.getAttribute("aria-label")).toContain(image.name);
   } finally { root.remove(); }
-  // Each refusal names its own reason, inside the box the picture would have filled.
   const reasons = new Set<string>();
   for (const code of ["artifact_not_in_cloud", "not_found"]) {
     const missing = { ...image, artifact_id: `missing-${code}` };
@@ -308,7 +289,6 @@ it("shows an image attachment as the picture itself, and a failed one says why i
     } finally { failed.remove(); }
   }
   expect(reasons.size).toBe(2);
-  // A file that is not an image keeps its card, with the note under it and the box hidden.
   const report = { ...brief, artifact_id: "missing-report" };
   const reportSheet = renderAttachmentSheet(document, report);
   const failedReport = inlineAttachment(reportSheet, report, async () => ({ ok: false, status: 404 }));
@@ -338,7 +318,6 @@ it("opens the turn's viewable files in the one Stage from a card, and says so on
     sheet.focus(); sheet.click();
     await vi.waitFor(() => expect(document.querySelector("dialog.stage[open]")).not.toBeNull());
     const dialog = document.querySelector<HTMLDialogElement>("dialog.stage")!;
-    // Images, the PDF and the page share the filmstrip; a file nothing can show stays a card.
     expect(dialog.querySelector(".stage-title")!.textContent).toBe("Second.png");
     expect(dialog.querySelector(".stage-position")!.textContent).toBe("2 / 4");
     expect([...dialog.querySelectorAll(".stage-tile")].map(tile => tile.getAttribute("aria-label"))).toEqual([
@@ -360,7 +339,6 @@ it("opens the turn's viewable files in the one Stage from a card, and says so on
     await vi.waitFor(() => expect(document.querySelector("dialog.stage[open]")).not.toBeNull());
     expect(sheet.querySelectorAll(".preview-note")).toHaveLength(0);
     document.querySelector<HTMLDialogElement>("dialog.stage")!.close();
-    // A file this machine couldn't preview keeps its own Open: the click is left for the hosted copy.
     const missing = { ...files[0]!, artifact_id: "missing-image" };
     const failedSheet = renderAttachmentSheet(document, missing);
     const failed = inlineAttachment(failedSheet, missing, async () => ({ ok: false, status: 404, code: "not_found" }), { gallery: () => stageItems([missing], fetchFile) });
@@ -388,16 +366,13 @@ it("loads supported inline media into reserved space and keeps the original Open
     const root = inlineAttachment(sheet, file, resolve); document.body.append(root);
     const viewport = root.querySelector<HTMLElement>(".rich-media");
     expect(viewport).not.toBeNull();
-    // An image's box is reserved by the thread's own stylesheet; the others carry theirs inline.
     expect(viewport!.style.aspectRatio || viewport!.style.height || viewport!.classList.contains("rich-inline-image")).toBeTruthy();
     await vi.waitFor(() => expect(root.querySelector(tag!)).not.toBeNull());
-    // A clip opens a moment in, so a phone draws that frame as its poster.
     expect(root.querySelector(tag!)?.getAttribute("src")).toBe(tag === "video" ? "https://files.example/evidence#t=0.001" : "https://files.example/evidence");
     expect(root.querySelector("a.sheet")).toBe(sheet);
     root.remove(); document.body.append(root);
     await Promise.resolve();
     expect(resolve).toHaveBeenCalledTimes(1);
-    // A sound clip's own strip stands in for the browser's controls (stage-audio.test.ts).
     if (tag === "video") expect(root.querySelector(tag)?.hasAttribute("controls")).toBe(true);
     if (tag === "video" || tag === "audio") expect(root.querySelector(tag)?.hasAttribute("autoplay")).toBe(false);
     root.remove();

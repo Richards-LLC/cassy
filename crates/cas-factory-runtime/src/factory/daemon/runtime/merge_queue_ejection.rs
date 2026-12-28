@@ -27,7 +27,6 @@ pub fn awaiting_merge_deliveries(cas_dir: &Path) -> Vec<AwaitingMergeDelivery> {
         .filter(|task| !crate::factory_delivery_wake::published(task))
         .filter_map(|task| {
             let worker = task.assignee?;
-            // GH #2282: every configured target, not only main.
             task.deliverables.work_target.as_ref()?;
             let branch = task
                 .deliverables

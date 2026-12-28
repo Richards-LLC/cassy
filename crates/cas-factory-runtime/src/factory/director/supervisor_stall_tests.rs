@@ -406,9 +406,8 @@ pub fn merged_close_blocked_stall_wakes_for_changed_delivery_without_refiring_sa
     );
 }
 
-/// GH #896 (cas-e4f8): a parked delivery the supervisor deliberately holds —
-/// a held worker or a blocker note after the park — is not "merge now", so it
-/// never produces a supervisor_stalled wake.
+/// A parked delivery the supervisor deliberately holds — a held worker or a blocker note after the
+/// park — is not "merge now", so it never produces a supervisor_stalled wake.
 fn held_delivery_snapshot() -> DirectorData {
     let mut snapshot = data();
     snapshot.in_progress_tasks.push(task(
@@ -558,8 +557,8 @@ pub fn legacy_merge_classifier_entry_point_still_names_unheld_deliveries() {
 }
 
 
-/// cas-58d3: the notes cas-247a carried when the relay kept nagging. The
-/// supervisor's decision after the park holds the merge until after the cut.
+/// The notes carried when the relay kept nagging. The supervisor's decision after the park holds
+/// the merge until after the cut.
 const CAS_247A_PARK: &str = "[2026-10-02 15:02] Close rejected: MERGE REQUIRED. Task parked as awaiting_merge; worker lease released until supervisor merge completes.";
 const CAS_247A_HOLD: &str = "[2026-10-02 15:02] ✅ DECISION Supervisor decision 2026-10-02 at about 15:03Z: the merge of 942a65e1 is held until after the release cut. The delivery touches scripts/release-gate.sh.";
 
@@ -652,8 +651,6 @@ pub fn supervisor_decision_hold_silences_merge_now_cas_58d3() {
 
 #[test]
 pub fn merge_alert_names_the_per_task_branch_and_anchor_not_the_worker_base_cas_58d3() {
-    // cas-247a parked on factory/loyal-owl-66-cas-247a @ 942a65e1 while
-    // factory/loyal-owl-66 had moved on to cas-9069's commit 4a74016c.
     let tips: HashMap<&str, &str> = HashMap::from([
         ("factory/loyal-owl-66", "4a74016c"),
         ("factory/loyal-owl-66-cas-247a", "942a65e1"),
@@ -788,8 +785,8 @@ pub fn lane_ci_pending_delivery_is_not_a_ready_merge_cas_207e() {
     assert!(!wake_for(only_pending, now), "pending CI alone is no nudge");
 }
 
-/// cas-03ff: a pending `ci_completed` or `branch_contained_in` reminder the
-/// supervisor set for this delivery.
+/// A pending `ci_completed` or `branch_contained_in` reminder the supervisor set for this
+/// delivery.
 fn delivery_reminder(event: &str, filter: serde_json::Value) -> cas_store::Reminder {
     serde_json::from_value(serde_json::json!({
         "id": 1,
@@ -811,7 +808,7 @@ fn delivery_reminder(event: &str, filter: serde_json::Value) -> cas_store::Remin
     .expect("reminder")
 }
 
-/// cas-03ff: deliveries with full-SHA tips, as production resolves them.
+/// Deliveries with full-SHA tips, as production resolves them.
 fn sha_tip(task: &TaskSummary, worker: &str) -> (String, Option<String>) {
     let tip = if task.id == "cas-waiting" {
         "0b04a99e8b56f99da4c0d0dd954599a1f11568f4"
@@ -964,8 +961,6 @@ pub fn idle_factory_with_ready_work_wakes_on_the_stall_cadence_cas_47d4() {
     unstartable.start_gated_task_ids.insert("cas-gated".into());
     assert_eq!(idle_state(&unstartable, None), None);
 
-    // cas-bff7: a supervisor reminder due within the interval quiets it, as
-    // it quiets every other state.
     let idle = |tasks: &[&str]| SupervisorActionableState::IdleFactoryReadyWork {
         tasks: tasks.iter().map(|id| id.to_string()).collect(),
         crown_holder: None,
@@ -977,9 +972,6 @@ pub fn idle_factory_with_ready_work_wakes_on_the_stall_cadence_cas_47d4() {
         assert!(observed.wake.is_none(), "a covering reminder at {seconds}s");
     }
 
-    // cas-979c: it wakes once per set of waiting tasks, however long the
-    // supervisor stays silent or acknowledges it, and again when the set
-    // changes. Hours of silence still page the operator, once.
     let mut tracker = SupervisorStallTracker::default();
     let mut woke = |tasks: &[&str], last_call: i64, at: i64| {
         let last_call = Some(now + Duration::seconds(last_call));
@@ -993,8 +985,6 @@ pub fn idle_factory_with_ready_work_wakes_on_the_stall_cadence_cas_47d4() {
     assert!(woke(&["cas-new", "cas-ready"], 1900, page), "the operator page");
     assert!(!woke(&["cas-new", "cas-ready"], 1900, page + 600));
 
-    // cas-2f10: beside a crown holder the set shifts as the holder staffs it,
-    // so the wake comes once per idle episode, not once per set.
     let crowned = |tasks: &[&str]| SupervisorActionableState::IdleFactoryReadyWork {
         tasks: tasks.iter().map(|id| id.to_string()).collect(),
         crown_holder: Some("kind-heron-37@soundwave".into()),

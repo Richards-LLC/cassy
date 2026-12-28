@@ -133,9 +133,6 @@ pub(super) fn epic_anchor_content_presence_inner(
     let DeliveryContentPresence::Dropped { paths } = &presence else {
         return (presence, None);
     };
-    // cas-2ea6: the history-derived ledger is judged by regeneration.
-    // Supervisor decision (cas-7f95): an epic close also accounts for its
-    // children's changelog fragments.
     let (ledger_note, remaining) = without_regenerated_history(repo, anchor, target, paths.clone());
     if remaining.is_empty() {
         return (DeliveryContentPresence::Present { paths: paths.clone() }, ledger_note);
@@ -638,18 +635,7 @@ pub(super) fn anchored_delivery_content_gate_unbounded(
             )));
         }
     }
-    // cas-f7c8 / GH #819: a worker may merge the integration target into its
-    // factory branch before handing it back. The resulting merge tip can have
-    // no first-parent tree effect, so proving that tip alone rejects a
-    // delivery whose task commits are present on the tip's first-parent side.
-    // Attribute the non-merge task commits instead. A merge with no
-    // task-attributed content remains Unknown and therefore fail-closed.
-    // cas-01dc: an ordinary empty checkpoint also carries its preceding
-    // task delivery. Prove that attributed range, never emptiness itself.
     let presence = if let Some((base, target)) = task_attribution::rebound_delivery_base(repo_path, parent_branch, anchor) {
-        // GH #2168: the fresh lane's first parent is already target content,
-        // not this task's delivery. A retained old start/receipt must not
-        // charge that imported history to the rebound delivery.
         delivery_content_presence_on_target_for_paths(repo_path, anchor, &target, None, false, &[task_id], ContentBoundary::Recorded(base))
     } else if let Some(base) = crate::qa_batch::release_close::delivery_base(repo_path, anchor, parent_branch) {
         delivery_content_presence_from_base_on_target_for_task(repo_path, &base, anchor, anchor, parent_branch, task_id)
@@ -696,8 +682,6 @@ pub(super) fn anchored_delivery_content_gate_unbounded(
             None
         }
         DeliveryContentPresence::Dropped { paths } => {
-            // cas-2ea6: the history-derived ledger is judged by regeneration,
-            // and its note rides on whichever check accepts the rest.
             let (ledger_note, paths) = without_regenerated_history(repo_path, anchor, parent_branch, paths);
             let with_ledger = |note: String| match &ledger_note {
                 Some(ledger) if note.is_empty() => ledger.clone(),
@@ -717,8 +701,6 @@ pub(super) fn anchored_delivery_content_gate_unbounded(
                     "DECISION: delivery content accepted for task {task_id}: {}.", with_ledger(note)
                 )));
             }
-            // cas-24d8: decide an artifacts-only drop by the cas-baf7 rule
-            // before the byte-identity proof walks those bundles again.
             if let Some(note) = regenerated_artifact_drop_note(repo_path, anchor, &paths) {
                 return Some(MergeStateGateOutcome::ProceedWithNote(format!(
                     "DECISION: delivery content accepted for task {task_id}: {}.",
@@ -750,8 +732,6 @@ pub(super) fn anchored_delivery_content_gate_unbounded(
                     with_ledger(note)
                 )));
             }
-            // cas-0424: a path whose delivered patch still reverse-applies on
-            // the target kept its effect, whatever a later merge added beside it.
             let (standing, paths) = delivered_patch_stands_on_target(repo_path, anchor, parent_branch, paths);
             if paths.is_empty() {
                 return Some(MergeStateGateOutcome::ProceedWithNote(format!(
@@ -869,11 +849,6 @@ pub(super) fn delivery_content_anchor_at_close<'a>(
     parent_branch: &str,
     validated_receipt: Option<&'a str>,
 ) -> &'a str {
-    // GH #895 / GH #846: a target-sync merge can advance the factory tip
-    // without changing the delivered file; a supervisor merge can later
-    // advance that mutable ref again. The validated non-merge receipt is the
-    // narrowest durable content anchor. Do not accept an arbitrary receipt:
-    // callers first prove its topology, attribution, diff, and target content.
     if let Some(receipt) = validated_receipt
         && git_commit_parent_count(repo_path, receipt) < 2
         && commit_is_merged_into_parent(repo_path, receipt, parent_branch)

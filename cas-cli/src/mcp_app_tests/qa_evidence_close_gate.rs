@@ -12,8 +12,6 @@ use crate::mcp::tools::core::task::lifecycle::qa_evidence_gate::{
 };
 use crate::qa_evidence::{delivery_range, range_paths};
 
-/// GH #2111: pulse-card sets origins/registry, so qa.mode resolves to
-/// batch. Target ancestry cannot transfer implementer proof to per-task QA.
 #[test]
 fn pulse_card_batch_mode_owns_park_evidence_without_a_task_bundle() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -293,9 +291,6 @@ fn no_code_audit_report_named_ledger_is_not_a_qa_matrix() {
     assert!(ledger_preflight(&root, &task, true).is_err());
 }
 
-/// cas-1b4d: a merged delivery with deferred batch evidence closes inside
-/// an operator's rapid-response window (skip ledgered) and is refused for
-/// its batch receipt without one.
 #[test]
 fn rapid_response_window_skips_the_batch_debt_refusal_cas_1b4d() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -367,8 +362,6 @@ fn commit_receipt_is_judged_instead_of_the_live_factory_tip() {
     let refusal = qa_evidence_close_gate(&cas_root, &task, &repo, "main", None)
         .expect("screenshots are advisory for an unmerged web surface");
 
-    // A deleted lane must not replace its durable delivery with the
-    // closing checkout's unrelated HEAD (cas-420af).
     task.deliverables.factory_branch_anchor = Some(rust_only.clone());
     git(&repo, &["switch", "-q", "main"]);
     git(&repo, &["branch", "-D", "factory/worker"]);
@@ -500,10 +493,6 @@ fn worker_tip_merge_uses_its_integration_merge_range_gh1181() {
     std::fs::create_dir_all(temp.path().join(".cas")).unwrap();
     let mut task = Task::new("cas-8105".into(), "Backend delivery after sync".into());
     task.assignee = Some("worker".into());
-    // cas-cca7: measured from the pre-sync anchor (the task's last own
-    // commit), the first ancestry-path merge is the lane's own target
-    // sync, whose first-parent diff is the incoming epic UI. Both heads
-    // must resolve to the integration merge and the task-only paths.
     for head in [&worker_tip, &own_commit] {
         qa_evidence_close_gate(&temp.path().join(".cas"), &task, &repo, "main", Some(head))
             .expect("a worker sync merge must not adopt the epic's UI as its own delivery");
@@ -516,10 +505,6 @@ fn worker_tip_merge_uses_its_integration_merge_range_gh1181() {
     }
 }
 
-/// cas-bde8 (GH #978): task A's UI commits on a reused factory branch were
-/// merged by PR, but the local `main` was never refreshed. Backend-only
-/// task B, next on the same branch, is judged against `origin/main`, where
-/// A's commits already live, so it owes no web QA evidence.
 #[test]
 fn a_stale_local_target_does_not_charge_the_previous_tasks_ui_to_this_task() {
     let temp = tempfile::tempdir().unwrap();
@@ -548,9 +533,6 @@ fn a_stale_local_target_does_not_charge_the_previous_tasks_ui_to_this_task() {
         .expect("task B's own diff is backend-only against origin/main");
 }
 
-/// cas-bde8 (GH #978): a squash-merged PR leaves task A's commits outside
-/// the target's ancestry, so no branch diff can separate them. The close
-/// path's task-attributed paths can, and they are what is judged.
 #[test]
 fn attributed_paths_judge_only_this_tasks_delivery_after_a_squash_merge() {
     let temp = tempfile::tempdir().unwrap();
@@ -560,11 +542,6 @@ fn attributed_paths_judge_only_this_tasks_delivery_after_a_squash_merge() {
     commit_file(&repo, "README.md", "base\n");
     git(&repo, &["switch", "-q", "-c", "factory/worker"]);
     let task_a = commit_file(&repo, "hub-web/dist/app.css", "body { color: red }\n");
-    // Squash merge: the remote main carries A's change as a new commit.
-    // It needs its own message: with commit_file's message (the path), the
-    // same parent, tree and author inside one clock second, git computes
-    // A's own id, A becomes an ancestor of origin/main, and the fixture is
-    // no longer a squash merge (cas-e5ac: red in CI, empty branch diff).
     git(&repo, &["switch", "-q", "--detach", "main"]);
     // main predates A, so its checkout has no hub-web/dist yet.
     std::fs::create_dir_all(repo.join("hub-web/dist")).unwrap();
@@ -624,10 +601,6 @@ fn attributed_paths_judge_only_this_tasks_delivery_after_a_squash_merge() {
     )
     .expect("an attributed merge-only delivery has no UI change");
 
-    // cas-cab8: a spike that made no commits sits on the target's tip, whose
-    // last commit changed UI and a guard workflow. With nothing naming a
-    // delivery, that tip is not the spike's, so no journey or Tier 2 proof
-    // is owed.
     git(&repo, &["switch", "-q", "factory/worker"]);
     git(&repo, &["reset", "-q", "--hard", "origin/main"]);
     let spike = |id: &str| {

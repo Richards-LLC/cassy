@@ -3,14 +3,11 @@ import { announce } from "./live-region";
 import { sentAttachmentFiles, sentAttachmentReference } from "./sent-attachments";
 
 const MAX_BYTES = 10 * 1024 * 1024;
-/** A sent file restored by Edit has no bytes here: it is already on the machine. */
 interface PendingFile { id: string; name: string; size: number; file?: File; preview?: string; thumbnail?: string; path?: string; mime?: string }
 type Upload = (id: string, name: string, data: string, onProgress?: (fraction: number) => void) => Promise<{ path: string; artifact_id: string; mime: string }>;
 
-/** Already rendered beside the retained files; the outer submit must not repeat it. */
 export class UploadPreparationError extends Error {}
 
-/** Bytes remain in this page through socket reconnects and shell replacements. */
 export class ComposerUploads {
   private files: PendingFile[] = [];
   private root?: ParentNode;
@@ -30,7 +27,6 @@ export class ComposerUploads {
       }
       if (this.files.length >= 8) { this.error = "Send up to 8 files at a time."; break; }
       const entry: PendingFile = { id: crypto.randomUUID(), name: file.name, size: file.size, file };
-      // Never mount SVG/HTML from a paste. Raster thumbnails are local object URLs.
       if (/^image\/(png|jpeg|gif|webp)$/.test(file.type) && typeof URL.createObjectURL === "function") entry.thumbnail = URL.createObjectURL(file);
       this.files.push(entry);
     }
@@ -43,8 +39,6 @@ export class ComposerUploads {
     if (entry) entry.preview = text.slice(0, 240);
     this.paint();
   }
-  /** Edit on a refused send: its files come back as cards, already uploaded,
-   * and only the typed text is returned for the composer. */
   restoreSent(message: string): string {
     const { text, files } = sentAttachmentFiles(message);
     if (!files.length) return message;
@@ -129,8 +123,6 @@ export class ComposerUploads {
     status.textContent = said;
     if (this.error) { status.className = "upload-error"; status.dataset.testid = "upload-error"; }
     strip.append(status);
-    // This line is redrawn with the strip, so it is not the live region (cas-5e11):
-    // the announcer says an error at once and the standing note once; progress is the bar's.
     announce(this.sending ? "" : said, { assertive: this.error !== "" });
     if (this.sending && this.progress) {
       const progress = document.createElement("progress");

@@ -57,7 +57,6 @@ describe("observed turn times survive repeated reloads (cas-940f)", () => {
     expect(expected).toEqual([{ at: noon, marked: false }, { at: noon, marked: false }, { at: noon + 8 * MINUTE, marked: false }, { at: noon + 8 * MINUTE, marked: true }]);
     expect(arrivalStore(storage).load().get(key)?.at).toMatchObject({ "s:3": noon + 8 * MINUTE, "r:4": noon + 8 * MINUTE });
     const laterStamp = noon + (clock === "steady five-minute lead" ? 13 : 5) * MINUTE;
-    // Match the real history page: hydrate all sends before all replies.
     for (const minute of [9, 14, 30]) {
       const again = fresh();
       const now = noon + minute * MINUTE;

@@ -245,7 +245,6 @@ pub(super) fn process_group_has_live_owner(
     )) || live_workers.contains(&(record.worker_name.clone(), None))
 }
 
-/// Every factory session whose daemon is alive.
 fn running_sessions() -> impl Iterator<Item = cas_delivery::factory_wire::session::SessionInfo> {
     cas_sessions::session::SessionManager::new()
         .list_sessions()

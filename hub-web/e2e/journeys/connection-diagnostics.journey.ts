@@ -6,7 +6,6 @@ import { HubDouble } from "./hub-double";
 import { ProtocolClock } from "./protocol-clock";
 import type { Page } from "@playwright/test";
 
-// A row is named "<project> on <machine>, …"; the row's own controls are not.
 const conversationRow = (page: Page) => page.getByRole("navigation", { name: "Choose a supervisor" }).getByRole("button", { name: /^cas-src on / });
 const connection = (page: Page) => page.getByRole("status", { name: "Connection", exact: true, includeHidden: true });
 const thread = (page: Page) => page.getByTestId("conversation-thread");
@@ -28,9 +27,6 @@ test("HUB-J12 degraded live machine keeps its measured cause in the open Connect
     await page.goto("./");
     await conversationRow(page).click();
     await expect(connection(page)).toHaveAttribute("data-phase", "live"); await expect(connection(page)).toHaveAttribute("data-degraded", "false");
-    // The header reports the machine connection; it can go Live before the
-    // session's first Welcome has painted a thread frame. The outage banner
-    // (and its Details control) only exists once that frame is on screen.
     await expect(thread(page)).toBeVisible();
     await hub.down("atlas", { sockets: "close" });
     await expect(connection(page)).toHaveAttribute("data-phase", /^(?:backoff|resolving|dialing|auth|attaching|failed)$/);
@@ -53,12 +49,9 @@ test("HUB-J12 degraded live machine keeps its measured cause in the open Connect
       await failed;
     }
     await expect(connection(page)).toHaveAttribute("data-degraded", "true");
-    // The log's periodic projection is a one-second protocol timer, independent
-    // of the five-second heartbeat. Let that tick observe the settled failure.
     await clock.advance(1_000);
     await expect(logSummary(page)).toBeVisible();
 
-    // Unsteady: the log agrees with the rail's "checking…" (F08), never "No retry scheduled".
     await expect(logSummary(page)).toBeVisible();
   });
 });

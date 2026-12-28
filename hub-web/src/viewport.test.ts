@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   isLandscapePhone,
@@ -15,19 +16,13 @@ const laptop = { width: 1400, height: 900, coarsePointer: false };
 
 describe("Cassy Cloud phone detection", () => {
   it("treats a phone as a phone in both orientations", () => {
-    // 915x412 is a Pixel 7 rotated. Keyed on width alone it cleared the 848px
-    // breakpoint and rendered the three-column desktop console on a 412px-tall
-    // screen (report defect D5).
     expect(isPhoneLayout(pixel7)).toBe(true);
     expect(isPhoneLayout(pixel7Landscape)).toBe(true);
   });
 
   it("leaves a laptop and a short desktop window on the desktop layout", () => {
     expect(isPhoneLayout(laptop)).toBe(false);
-    // A desktop window dragged short is still driven by a mouse. Without the
-    // pointer clause, resizing a browser would hand a desktop the phone chrome.
     expect(isPhoneLayout({ width: 1280, height: 400, coarsePointer: false })).toBe(false);
-    // A touchscreen laptop keeps the desktop layout while it has the room.
     expect(isPhoneLayout({ width: 1280, height: 800, coarsePointer: true })).toBe(false);
   });
 
@@ -49,12 +44,10 @@ describe("Cassy Cloud phone detection", () => {
   });
 
   it("states the same rule in the media queries the stylesheet uses", () => {
-    // One definition, consumed by both the stylesheet and matchMedia. The old
-    // code kept "max-width: 53rem" in CSS and "max-width: 850px" in JS, so the
-    // layout and the pane-mounting logic could already disagree by two pixels —
-    // and would have disagreed completely once rotation entered the picture.
     expect(PHONE_MEDIA_QUERY).toBe("(max-width: 53rem), (max-height: 30rem) and (pointer: coarse)");
     expect(LANDSCAPE_PHONE_MEDIA_QUERY).toBe("(max-height: 30rem) and (pointer: coarse)");
-    expect(PHONE_MEDIA_QUERY).toContain(LANDSCAPE_PHONE_MEDIA_QUERY);
+    const styles = readFileSync(new URL("./styles.css", import.meta.url), "utf8");
+    const shellBreakpoint = /@media ([^{}]+)\s*\{\s*\.conversation-shell \{ display: block;/.exec(styles)?.[1]?.trim();
+    expect(shellBreakpoint).toBe(PHONE_MEDIA_QUERY);
   });
 });

@@ -4,13 +4,11 @@ import { scrollRegion } from "./scroll-region";
 let nextFrame = 0;
 
 export interface CodeFrameOptions {
-  /** Literal source, independent of any later rich preview. */
   source: string;
   language?: string;
   filename?: string;
 }
 
-/** A reusable reading frame. Enhancers may replace pre inside content. */
 export function createCodeFrame(document: Document, { source, language, filename }: CodeFrameOptions): {
   frame: HTMLElement;
   content: HTMLElement;
@@ -106,8 +104,6 @@ export function createCodeFrame(document: Document, { source, language, filename
     note.textContent = "Plain text · loading colors";
     pre.dataset.syntaxState = "loading";
     frame.append(note);
-    // No grammar or token painter enters the initial route bundle. Source is
-    // already available for selection and Copy while this chunk is in flight.
     void import("./rich-syntax").then(({ highlightCode }) => {
       const reason = highlightCode(pre, language!);
       pre.dataset.syntaxState = reason ? "plain" : "ready";
@@ -120,7 +116,6 @@ export function createCodeFrame(document: Document, { source, language, filename
   return { frame, content, pre };
 }
 
-/** Attach an already sanitized preview; literal source and its selection survive. */
 export function setCodeFramePreview(pre: HTMLPreElement, preview: HTMLElement): void {
   const frame = pre.closest<HTMLElement>(".code-frame");
   const content = pre.parentElement;

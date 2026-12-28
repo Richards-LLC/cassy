@@ -3,11 +3,6 @@
 use super::*;
 pub(super) use cas_workflow::test_fixtures::factory_worker_check_capacity::*;
 
-/// cas-fa0f (cas-de02 rollout 01a2001e:361-365): a refused detached run
-/// exited and woke its worker, which re-armed a retry, each wake re-sending
-/// its whole context. At a one-slot cap, real `--detach` launches now queue:
-/// the second starts only after the first frees the slot, a producer killed
-/// while queued is reported once, and each run wakes its worker once.
 #[cfg(unix)]
 #[test]
 fn detached_runs_queue_for_one_slot_and_wake_once_cas_fa0f() {

@@ -154,9 +154,6 @@ async fn missing_delivery_wake_is_a_one_cycle_defect_cas_f16b() {
         && row.trigger_filter.as_ref().unwrap()["target_branch"] == "main"));
 }
 
-/// GH #2278: a parked delivery the supervisor holds for an external
-/// review wakes and pages no one until the hold's deadline. After it, the
-/// delivery is chased again from a fresh quiet period.
 #[test]
 fn external_review_hold_quiets_a_parked_delivery_until_its_deadline_gh2278() {
     const SESSION: &str = "external-review-2278";

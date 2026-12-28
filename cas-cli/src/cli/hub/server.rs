@@ -340,16 +340,12 @@ pub(super) fn serve_foreground_logged(
             }
         });
 
-        // cas-9b7d: upload bound projects' operator messages to the account
-        // inbox, independent of viewer presence. Idle until enrolled.
         let operator_inbox_task =
             crate::hub::operator_inbox::drain::spawn_drain_loop(paths.root().to_path_buf());
-        // cas-f1fb: sync registered cloud-linked stores no session has open.
         let idle_sync_loop =
             crate::hub::idle_sync::spawn_idle_sync_loop(paths.root().to_path_buf());
         let presence_task =
             crate::hub::operator_inbox::presence::spawn_presence_loop(paths.root().to_path_buf());
-        // cas-2f55: delete secrets saved with a stated time once it passes.
         let secret_sweep_task = crate::hub::secret_auto_delete::spawn_sweep_loop();
 
         crate::hub::launch_env::warm_login_path();

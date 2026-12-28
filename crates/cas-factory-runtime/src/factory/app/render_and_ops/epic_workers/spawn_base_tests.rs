@@ -1327,8 +1327,6 @@ pub fn configured_origin_fetch_failure_refuses_unmanaged_spawn_cas_02ae() {
             target_branch: "main".into(),
         });
         open_task_store_cached(&f.root).unwrap().add(&task).unwrap();
-        // cas-cd99: reachable origin lacks this local-only branch; the
-        // operator needs publication guidance, not an access repair.
         super::spawn_readiness_tests::git(&f.repo, &["branch", "feature/unpublished"]);
         task.deliverables.work_target.as_mut().unwrap().target_branch = "feature/unpublished".into();
         open_task_store_cached(&f.root).unwrap().update(&task).unwrap();
@@ -1366,8 +1364,6 @@ pub fn missing_origin_counterpart_is_not_staleness_cas_d897() {
     let (_, notice, _) = checkout_ref_for_spawn_base(&repo, "main", &SpawnBaseSource::Trunk).unwrap();
     assert!(notice.unwrap().contains("LOCAL-ONLY"));
 
-    // cas-cd99: an origin-less repo can retain a tracking ref from a
-    // previous fetch. The notice must name that actual checkout source.
     let local = full_sha(&repo, "main").unwrap();
     commit_file(&repo, "cached-only.txt", "cached origin content");
     let cached = full_sha(&repo, "main").unwrap();
@@ -1711,9 +1707,6 @@ pub fn cancelled_created_worktree_without_manager_returns_an_error() {
     );
 }
 
-// -----------------------------------------------------------------------
-// cas-ecf7 (GH #118): stale spawn base detection
-// -----------------------------------------------------------------------
 
 fn commit(repo: &std::path::Path, file: &str, message: &str) {
     std::fs::write(repo.join(file), message).unwrap();
@@ -2251,7 +2244,6 @@ pub fn diverged_epic_base_refuses_refresh_without_moving_the_epic_ref() {
         .current_dir(&repo)
         .output()
         .unwrap();
-    // cas-7b3d1: a clean divergence is cut as-is; only a conflict refuses.
     commit(&repo, "shared.txt", "epic-only work");
     let epic_tip = head_sha(&repo, "epic/diverged");
     Command::new("git")
@@ -2328,7 +2320,6 @@ pub fn no_code_spawn_refuses_diverged_epic_before_worktree_cut_cas_a075() {
                 &["checkout", "epic/diverged-support"],
             );
             super::spawn_readiness_tests::commit(&fixture.repo, "epic-only");
-            // cas-7b3d1: only a conflicting divergence still refuses.
             std::fs::write(fixture.repo.join("initial"), "epic side").unwrap();
             super::spawn_readiness_tests::git(&fixture.repo, &["commit", "-am", "epic edit"]);
             let tip = super::spawn_readiness_tests::git(

@@ -39,7 +39,6 @@ function fragment(hash: string): { invitation: ReturnType<typeof consumePairingF
   return { invitation: consumePairingFragment(location, history, store), store };
 }
 
-/** The pairing exchange's rejection, typed, so its copy and recoverability can be asserted. */
 async function failure(attempt: Promise<unknown>): Promise<PairingExchangeError> {
   try {
     await attempt;
@@ -79,7 +78,6 @@ describe("pairing scope ceiling", () => {
   it("carries the granted scopes from a scope-aware invitation fragment", () => {
     const { invitation, store } = fragment(`#pair=${TOKEN}&hub=machine-uuid&scopes=machine-read,session-read,pane-read`);
     expect(invitation).toMatchObject({ kind: "invitation", token: TOKEN, hubId: "machine-uuid", scopes: READ_ONLY_PAIRING_SCOPES });
-    // The ceiling has to survive the reload that a phone browser can force.
     expect(store.load()).toMatchObject({ scopes: READ_ONLY_PAIRING_SCOPES });
   });
 
@@ -143,7 +141,6 @@ describe("pairing scope ceiling", () => {
       controllerOrigin: ORIGIN,
       deviceLabel: "Browser",
       operatorLabel: "Operator",
-      // A stale form (or a tampered DOM) asking for control scopes must not reach the hub.
       requestedScopes: [...PAIRING_SCOPES],
       fetcher: async (_input, init) => {
         requests.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
@@ -306,7 +303,6 @@ describe("fleet operation scopes (cas-d382, fleet-operations brief S4)", () => {
   it("reads factory:operate and factory:manage from an invitation, in either spelling", () => {
     expect(parseGrantedScopes("machine:read,session:read,pane:read,pane:input,message:send,pane:interrupt,factory:manage")).toEqual([...PAIRING_SCOPES, "factory-manage"]);
     expect(parseGrantedScopes("machine-read,factory-operate")).toEqual(["machine-read", "factory-operate"]);
-    // cas-5e53 F08: an admin invitation keeps its ceiling instead of falling back to read-only.
     expect(parseGrantedScopes("machine:read,hub:admin")).toEqual(["machine-read", "hub-admin"]);
     const { invitation } = fragment(`#pair=${TOKEN}&hub=machine-uuid&scopes=machine:read,session:read,pane:read,factory:manage`);
     expect(invitation?.scopes).toEqual(["machine-read", "session-read", "pane-read", "factory-manage"]);
@@ -326,10 +322,8 @@ describe("fleet operation scopes (cas-d382, fleet-operations brief S4)", () => {
     const expected: Record<FleetOperation, Scope> = {
       "ask-merge": "message-send", "focus-epic": "factory-operate", "add-workers": "factory-operate", "pause-worker": "factory-operate",
       "assign-task": "factory-operate", "restart-worker": "factory-manage", "stop-worker": "factory-manage", "end-session": "factory-manage",
-      // cas-ab04: widening an agent's write access is a management action.
       "write-access": "factory-manage",
       "bestow-crown": "factory-manage",
-      // cas-b01a: restarting a machine's hub is a management action.
       "restart-hub": "factory-manage",
     };
     for (const [operation, scope] of Object.entries(expected) as [FleetOperation, Scope][]) expect(fleetOperationScope(operation), operation).toBe(scope);
@@ -342,7 +336,6 @@ describe("fleet operation scopes (cas-d382, fleet-operations brief S4)", () => {
     expect(stop.command).toBe("cas hub pair --origin https://commander.example --scopes machine:read,session:read,pane:read,pane:input,message:send,pane:interrupt,factory:manage");
     expect(fleetControlGate([...CONTROL, "factory-manage"], "stop-worker", ORIGIN)).toEqual({ allowed: true, scope: "factory-manage" });
     expect(fleetControlGate([...CONTROL, "factory-manage"], "end-session", ORIGIN).allowed).toBe(true);
-    // factory:manage is never self-granted, even with control scopes.
     expect(fleetControlGate([...CONTROL, "factory-operate"], "restart-worker", ORIGIN)).toMatchObject({ allowed: false, grantable: false });
   });
 

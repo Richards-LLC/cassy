@@ -16,13 +16,6 @@ use crate::mcp::tools::service::{AgentRequest, Application};
 use crate::prompt_revalidation::assignment_solicited_task_id;
 use crate::test_env_guard::TestEnvGuard;
 
-/// GH #1171: a worker's `target=supervisor` failed with "Cannot resolve
-/// 'supervisor'" while its supervisor was live and messaging it, because
-/// that supervisor's row carried no factory session and a second
-/// supervisor shared the clone. Resolution stays session-scoped: the
-/// worker's session metadata names its supervisor, a sole sessionless
-/// live supervisor is accepted, and another stamped session's supervisor
-/// is never chosen.
 fn register_gh_1171_fleet(core: &crate::mcp::CasCore, with_b: bool) -> Agent {
     let agents = core.open_agent_store().expect("agent store");
     let mut worker = Agent::new("worker-id".to_string(), "worker-a".to_string());
@@ -210,8 +203,6 @@ async fn cas_ad3d_named_long_poll_does_not_repeat_the_consumed_body() {
     }
 }
 
-/// cas-bfef: a supervisor pane that was handed only a wake line has not had
-/// the body. Its first named poll delivers it; the next names the receipt.
 #[tokio::test(flavor = "current_thread")]
 async fn cas_bfef_named_poll_after_a_wake_line_is_the_first_delivery() {
     let mut env = TestEnvGuard::temp_home();
@@ -552,9 +543,6 @@ async fn cas_f17b_successor_reads_abandoned_content() {
     );
 }
 
-/// GH #1799: a release_closeout notice (9,295 characters) reached the
-/// supervisor whole twice: in the transport's own copy, and again from the
-/// inbox_poll its wake asked for. One full-body delivery; the poll names it.
 #[tokio::test(flavor = "current_thread")]
 async fn an_over_length_notice_reaches_the_supervisor_in_full_once() {
     let mut env = TestEnvGuard::temp_home();
@@ -591,7 +579,6 @@ async fn an_over_length_notice_reaches_the_supervisor_in_full_once() {
     assert!(response.contains(&id.to_string()), "{response}");
     assert!(!response.contains("- cas-0288: residual"), "the poll names the row, not a second body: {response}");
 
-    // cas-02e81c1a: typed into the pane and never read, it has no other copy.
     let typed = queue.enqueue_with_session("supervisor-notice:102540", "supervisor", &closeout, "factory-a").unwrap();
     assert!(queue.claim_recipient_transport(typed, "supervisor").unwrap());
     queue.record_wake_attempt(typed, cas_store::WakeAttempt::Fired,
@@ -758,9 +745,6 @@ async fn worker_status_and_ready_kinds_are_scoped_to_the_same_session_supervisor
         );
     }
 
-    // cas-fc42: a typed ready message with a short SHA is recorded on the
-    // worker's own task, and the director's readiness accepts that SHA as
-    // the pushed tip it prefixes, never another tip.
     let tip = "abcdef1234567890abcdef1234567890abcdef12";
     let tasks = core.open_task_store().expect("task store");
     let mut task = Task::new("cas-fc42-test".to_string(), "ready by message".to_string());
@@ -795,8 +779,6 @@ async fn worker_status_and_ready_kinds_are_scoped_to_the_same_session_supervisor
         assert!(crate::supervisor_message_wakes::quiet(&row.prompt),"{kind}: {}",row.prompt);
     }
 
-    // cas-e06d: quiet-salmon-21 sent kind=blocker as the schema offered and
-    // was refused. It is the blocker flag: queued with the blocker envelope.
     let mut blocker = message_request_to("supervisor");
     blocker.kind = Some("blocker".to_string());
     blocker.message = Some("Blocked on a refused kind.".into());
@@ -869,8 +851,6 @@ async fn next_assignment_survives_closed_task_preamble_cas_baf6b() {
         );
         assert_eq!(row.prompt.matches("<cas-assignment").count(), 1);
     }
-    // cas-fce0: the bridge's POST /message and `cas factory message` share
-    // one enqueue, which strips the same forged leading binding.
     for no_wrap in [true, false] {
         Application::enqueue_external_message(
             root,
@@ -1331,10 +1311,6 @@ async fn post_merge_suppression_requires_the_explicit_merge_request_type() {
     assert!(row.prompt.len() < review.len() / 2);
 
 }
-/// cas-b3ab: a worker whose default `factory/<name>` branch already landed
-/// resumes a task on its per-task branch `factory/<name>-<task>` with
-/// unmerged commits. Its merge request is judged by that branch and
-/// queued, never suppressed as "already landed" by the other task's branch.
 #[tokio::test(flavor = "current_thread")]
 async fn merge_request_on_a_per_task_branch_is_not_judged_by_the_merged_default_branch() {
     let _env = TestEnvGuard::temp_home();
@@ -1612,10 +1588,6 @@ async fn reopened_merge_request_refreshes_stale_historical_tip_gh1179() {
 async fn reopened_merge_request_offline_still_queues_gh1179() {
     stale_source_merge_request_gh1179(true, false, TaskStatus::InProgress).await;
 }
-/// GH #734: a worker in one factory session must not inherit the newest
-/// supervisor from a sibling session on the same clone. Explicit names
-/// remain valid same-clone recipients, and their rows belong to the named
-/// supervisor's session.
 #[tokio::test(flavor = "current_thread")]
 async fn shared_clone_worker_messages_follow_the_registered_owner_session() {
     let _env = TestEnvGuard::with_optional_vars(&[
@@ -1677,8 +1649,6 @@ async fn shared_clone_worker_messages_follow_the_registered_owner_session() {
         .expect("explicit supervisor target remains accepted");
     assert_eq!(explicit_row.factory_session.as_deref(), Some("factory-b"));
 
-    // GH #2232: an Active row with an expired heartbeat used to be listed
-    // as live in the same refusal that claimed no supervisor belonged.
     let mut task = Task::new("cas-owner-report".into(), "report status".into());
     task.status = TaskStatus::InProgress;
     task.assignee = Some(worker.name.clone());
@@ -1716,8 +1686,6 @@ async fn shared_clone_worker_messages_follow_the_registered_owner_session() {
     assert!(crate::store::open_prompt_queue_store(&cas_root).unwrap().peek_all(10).unwrap().is_empty());
 }
 
-/// cas-6920: classify each acknowledgement before its labels and other
-/// messages become part of the queued body.
 #[tokio::test(flavor = "current_thread")]
 async fn folded_worker_acknowledgements_remain_inbox_only_cas_6920() {
     let _env = TestEnvGuard::temp_home();

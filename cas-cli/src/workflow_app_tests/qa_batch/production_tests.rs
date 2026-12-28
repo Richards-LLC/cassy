@@ -112,7 +112,6 @@ fn production_batch_requires_the_walked_candidate_and_carries_it_through_landing
     owner.origin_project = task.origin_project.clone();
     owner.execution_note = Some("no-code".into());
     tasks.add(&owner).unwrap();
-    // GH #2831 (pulse-card): the delivery and the release walk are children of one epic.
     let mut epic = Task::new("cas-epic".into(), "Release".into());
     epic.task_type = cas_types::TaskType::Epic;
     epic.origin_project = task.origin_project.clone();
@@ -135,8 +134,6 @@ fn production_batch_requires_the_walked_candidate_and_carries_it_through_landing
             &root, &recorder, "external-reviewer", &[covering.to_owned()], head,
             &artifact, &ledger, cas_store::QA_BATCH_RECEIPT_SCHEMA,
         );
-        // cas-0d3a: before publishing, `cas qa ledger check` refuses the ledger exactly when the
-        // receipt for the candidate it names would.
         if check_named {
             let local = Application.ledger_check_task(&root, &ledger, &owner);
             let walk = local.diagnostics.iter().find(|d| d.code == "production_walk").map(|d| code(d.message.clone()));
@@ -154,8 +151,6 @@ fn production_batch_requires_the_walked_candidate_and_carries_it_through_landing
     let receive = |head: &str, build: &str, cited: Option<&str>| receive_for(&task.id, head, build, &[(task.id.as_str(), cited)]);
     let candidate = production::merge_tree_candidate(repo, &base, &source).unwrap();
     let admit = || production::admit(&root, repo, "main", &candidate, Some(&source), None);
-    // cas-fbe2: a raw `gh pr merge` goes through the real pre-tool entry; a `gh` stub reports
-    // the PR's base and head. Returns the machine code of the denial, or None when it proceeds.
     let stubs = tempfile::tempdir().unwrap();
     let (gh, response) = (stubs.path().join("gh"), stubs.path().join("pr.json"));
     env.set("CAS_FBE2_RESPONSE", &response);
@@ -173,7 +168,6 @@ fn production_batch_requires_the_walked_candidate_and_carries_it_through_landing
     let pinned = format!("gh pr merge 7 --squash --match-head-commit {source}");
     configure("[qa]\napi_paths=['hub-web/src/index.html']\n");
     admit().unwrap();
-    // cas-ab22: a delivery under a `!` exclusion is not rendered work.
     configure("[qa]\nuser_facing_paths=['web/**', '!hub-web/src/**']\n");
     admit().unwrap();
     configure("[qa]\nuser_facing_paths=['**/*.html', '!hub-web/src/**']\n");
@@ -185,8 +179,6 @@ fn production_batch_requires_the_walked_candidate_and_carries_it_through_landing
         let error = admit().unwrap_err();
         let fields: Vec<_> = error.split_ascii_whitespace().collect();
         assert_eq!(fields[..2], ["PRODUCTION_BATCH_QA_REQUIRED", format!("candidate_sha={source}").as_str()]);
-        // GH #2831: the refusal names the command that records this candidate's receipt.
-        // cas-0d3a: and the walk that receipt requires, from the validator's own rules.
         for field in [
             "action=batch_receipt".to_owned(), format!("staging_sha={source}"), format!("walk_build={source}"),
             format!("walk_bundle={}", crate::qa_evidence::BATCH_VISUAL_REPORT), "walk_journeys=none".to_owned(),
@@ -197,7 +189,6 @@ fn production_batch_requires_the_walked_candidate_and_carries_it_through_landing
         assert!(fields.iter().any(|field| field.starts_with("walk_sweep=")), "{error}");
     };
     refused();
-    // cas-0d3a: `cas qa ledger init` states the same walk for the walk task at that candidate.
     let build = format!("walk_build={source}");
     assert!(production::walk_requirements(&root, &owner, &source).is_some_and(|walk| walk.split_ascii_whitespace().any(|field| field == build)));
     assert_eq!(production::walk_requirements(&root, &owner, &base), None);
@@ -227,7 +218,6 @@ fn production_batch_requires_the_walked_candidate_and_carries_it_through_landing
     }
     assert_eq!(raw_merge("supervisor", "staging", &base, &pinned), None);
     assert!(ensure_deferred_close(&root, &task, Some(&source), None).is_err());
-    // cas-0d3a: no strict sweep bundle beside the ledger.
     assert_eq!(code(receive(&anchor, &anchor, Some("unrelated.png")).unwrap_err()), "PRODUCTION_BATCH_QA_BROWSER_PASS_REQUIRED");
     let walked = sweep(&anchor);
     receive(&anchor, &anchor, Some(&walked)).unwrap();
@@ -237,12 +227,9 @@ fn production_batch_requires_the_walked_candidate_and_carries_it_through_landing
     let walked = sweep(&source);
     assert_eq!(code(receive(&source, &source, None).unwrap_err()), "PRODUCTION_BATCH_QA_BROWSER_PASS_REQUIRED");
     assert_eq!(code(receive(&source, &source, Some("unrelated.png")).unwrap_err()), "PRODUCTION_BATCH_QA_BROWSER_PASS_REQUIRED");
-    // cas-c706: the delivery selects no journey, so its own row is its changed-state cell. An
-    // unrelated PASS on the same sweep cannot stand in for that row left not exercised.
     let error = receive_for(&owner.id, &source, &source, &[("M01", Some(walked.as_str())), (task.id.as_str(), None)]).unwrap_err();
     assert_eq!(code(error.clone()), "PRODUCTION_BATCH_QA_BROWSER_PASS_REQUIRED");
     assert!(error.split_ascii_whitespace().any(|field| field == format!("walk_fallback_missing={}", task.id)), "{error}");
-    // cas-0d3a: a captured PASS row does not make up for a FAIL row beside it, nor for a dropped `build:`.
     let good = walk_text(&task.id, &source, &[(task.id.as_str(), Some(walked.as_str()))]);
     let failed = good.replace("cells=1; FAIL=0; PASS=1", "cells=2; FAIL=1; PASS=1").replace("real-build=1", "real-build=1, fixture=1")
         + "| M02 | /ranking/ [collapsed] | Ranking hidden (src/index.html:1) | visible: Ranking | FAIL | fixture | - | cas-defect |\n";
@@ -252,9 +239,6 @@ fn production_batch_requires_the_walked_candidate_and_carries_it_through_landing
     ] {
         assert_eq!(code(receive_text(&task.id, &source, &text, true).unwrap_err()), refusal);
     }
-    // GH #2831 (pulse-card): the walk is its own no-code task and its ledger covers only that
-    // task; naming it records the receipt for every delivery the merge carries.
-    // An epic that owns the delivery may carry the walk itself.
     let (ledger, artifact) = publish_walk(&artifacts, &root, repo, &epic, &epic.id, &source, &[(task.id.as_str(), Some(walked.as_str()))]);
     let epic_walk = prepare_receipt(&root, &recorder, "external-reviewer", &[epic.id.clone()], &source,
         &artifact, &ledger, cas_store::QA_BATCH_RECEIPT_SCHEMA).unwrap();
@@ -305,8 +289,6 @@ fn production_batch_requires_the_walked_candidate_and_carries_it_through_landing
     cas_store::record_qa_batch_receipt(&root, &incomplete).unwrap();
     let evidence = frame_review::for_task(&root, &task.id).into_iter()
         .find(|entry| entry["ledger_artifact_id"] == artifact.id).unwrap();
-    // cas-c706: the sweep at rest adds one unreviewed frame per cell of the walk matrix to the
-    // fixture's two captures and the ledger's `functional-only.png`.
     let matrix = crate::qa_evidence::BATCH_SWEEP_VIEWPORTS.len() * crate::qa_evidence::BATCH_SWEEP_SCHEMES.len();
     assert_eq!(evidence["evidence"]["counts"], serde_json::json!({
         "expected":3 + matrix, "reviewed":1, "missing":2 + matrix, "failed":1, "substituted":2, "missing_states":3, "invalid":0,
@@ -345,8 +327,6 @@ fn production_batch_requires_the_walked_candidate_and_carries_it_through_landing
     let moved = advance(&base, "engine.rs");
     set_main(&moved);
     admit_at(&moved).unwrap();
-    // cas-60c55: a candidate walked on the old base is still recorded once main has moved without
-    // a rendered change; the receipt keeps the base it walked and names the one it was carried to.
     let carried = receive(&synthetic, &synthetic, Some(&walked)).unwrap();
     assert_eq!(carried.production_candidate, Some(candidate.clone()));
     assert_eq!(carried.production_carry, Some(cas_store::ProductionCarry {
@@ -379,10 +359,6 @@ fn production_batch_requires_the_walked_candidate_and_carries_it_through_landing
     assert!(error.split_ascii_whitespace().any(|field| field == "drifted_paths=restyle.html"), "{error}");
     assert_eq!(code(error), "PRODUCTION_BATCH_QA_CANDIDATE_UNRESOLVED");
     assert_eq!(raw_merge("supervisor", "main", &restyled, &pinned).as_deref(), Some("PRODUCTION_BATCH_QA_REQUIRED"));
-    // cas-078c: a release branch cut before main's merge commit landed holds main's tree without
-    // that commit. It records as walked; a main that adds a tree the walk never saw still refuses.
-    // Its own directory: every receipt recorded so far names `LEDGER.md` beside the repo, and a
-    // changed byte there is `LEDGER_CHANGED` for each of them.
     let walk_dir = repo.join("walk-cas-078c");
     std::fs::create_dir_all(&walk_dir).unwrap();
     let walked_source = write_sweep(&walk_dir, &source);
@@ -433,8 +409,6 @@ fn production_batch_requires_the_walked_candidate_and_carries_it_through_landing
     ensure_deferred_close(&peer_root, &task, Some(&landed), None).unwrap();
 }
 
-/// cas-9a64: a project with no `hub-web/dist` records its walk and the merge is admitted; the
-/// bundle it commits under `qa.asset_root` binds that walk, and a refusal names that root.
 #[test]
 fn production_walk_binds_the_configured_asset_root_of_a_repo_without_hub_web() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -769,9 +743,6 @@ fn a_landed_rendered_delivery_owes_the_release_walk_until_a_validated_walk_names
     admit().unwrap();
 }
 
-/// cas-6647 (replay of cas-36af): a waiver logged on the parked tip also admits the merge once
-/// production moved on, while the delivery is the same tip with the same diff. One more delivery
-/// commit after the waiver needs a walk or a new waiver.
 #[test]
 fn a_logged_waiver_carries_to_the_merge_candidate_until_the_delivery_changes() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -863,8 +834,6 @@ fn a_logged_waiver_carries_to_the_merge_candidate_until_the_delivery_changes() {
     assert_eq!(code(admit(&moved, &extended).unwrap_err()), "PRODUCTION_BATCH_QA_REQUIRED");
 }
 
-/// GH #2879: each tip G-173 lists for a waiver is one `qa_waive` takes and records, for a delivery
-/// whose merge with production conflicts, whose branch moved on, and that already landed.
 #[test]
 fn every_tip_the_production_gate_lists_takes_a_waiver_at_that_tip() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();

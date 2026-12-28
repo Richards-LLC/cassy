@@ -411,9 +411,6 @@ impl CasCore {
         .expect("test identity must bind exactly once");
     }
 
-    // ========================================================================
-    // Workflow Guidance (injected on task start/claim)
-    // ========================================================================
 
     /// Generate workflow guidance to show when starting or claiming a task
     pub(super) fn workflow_guidance(&self) -> String {
@@ -426,9 +423,6 @@ impl CasCore {
         )
     }
 
-    // ========================================================================
-    // Memory Tools (12)
-    // ========================================================================
 
     /// Store a new memory
     // gate-audit[bypass]: selector Non-factory personal-memory data quality, excluded by supervisor decision 564718; does not guard factory work.
@@ -483,11 +477,6 @@ impl CasCore {
             })
             .transpose()?;
 
-        // `entry_type=handoff` (GH #992, cas-0339) stores a session handoff: a
-        // context memory tagged `handoff` and `role:<role>`. Handoffs are never
-        // merged into or blocked by an existing memory; saving one supersedes
-        // the previous current handoff for its role instead (below).
-        // An unknown type is rejected, never silently stored as a learning.
         let requested_type = req.entry_type.trim();
         let handoff_kind = requested_type.eq_ignore_ascii_case("handoff");
         let entry_type: EntryType = if handoff_kind {
@@ -527,10 +516,8 @@ impl CasCore {
             handoff::tag_new_handoff(&mut tags, session_role.as_deref())
         });
 
-        // Auto-detect branch for worktree scoping
         let branch = self.current_worktree_branch();
 
-        // Parse temporal validity timestamps
         let valid_from = req.valid_from.and_then(|s| {
             chrono::DateTime::parse_from_rfc3339(&s)
                 .map(|dt| dt.with_timezone(&chrono::Utc))
@@ -549,17 +536,6 @@ impl CasCore {
         })?;
         let valid_until = explicit_valid_until.or_else(|| derive_valid_until(&req.content));
 
-        // ====================================================================
-        // Pre-insert overlap detection (cas-4721)
-        //
-        // Runs by default on every remember call. `bypass_overlap=true` skips
-        // it for bulk imports and tests. The check has three outcomes:
-        //   - HighOverlap  → block the insert, return an error pointing at
-        //                    the existing memory (caller updates in place).
-        //   - ModerateOverlap → proceed, but bidirectionally add `related:*`
-        //                    tags between the new memory and its matches.
-        //   - LowOverlap   → proceed normally.
-        // ====================================================================
         let bypass = req.bypass_overlap.unwrap_or(false) || handoff_role.is_some();
         let eligible_predecessor = |recall: &MemoryRecall, entry: &Entry| {
             entry.scope == scope && !entry.archived && recall.legacy_eligible(entry)
@@ -680,11 +656,6 @@ impl CasCore {
                             false,
                         ));
                     }
-                    // Build the structured Blocked response (cas-e382).
-                    // The tool call returns Ok(CallToolResult) with
-                    // is_error=true so agents can parse `structured_content`
-                    // and decide how to proceed. Legacy text-only clients
-                    // still get a readable message in the content block.
                     let other_high_scoring: Vec<String> = all_high_scoring
                         .iter()
                         .skip(1)
@@ -751,7 +722,6 @@ impl CasCore {
                         }
                         tags.push(format!("related:{}", link.slug));
                         linked_slugs.push(link.slug.clone());
-                        // Add the reverse link to the existing memory.
                         let marker = format!("related:{id}");
                         if !other.tags.contains(&marker) {
                             other.tags.push(marker);
@@ -768,17 +738,6 @@ impl CasCore {
             }
         }
 
-        // ====================================================================
-        // Team auto-promote (cas-6d96)
-        //
-        // Resolution order:
-        //   1. Explicit `team_id` in request → use as-is (caller wins).
-        //   2. `personal=true` → stay personal (None), skip auto-promote.
-        //   3. Neither set → consult project CloudConfig.active_team_id().
-        //
-        // Failure to load CloudConfig is non-fatal — behaves like "no team".
-        // This keeps `cas remember` working offline / in unconfigured projects.
-        // ====================================================================
         let effective_team_id: Option<String> = if req.team_id.is_some() {
             req.team_id.clone()
         } else if req.personal == Some(true) {
@@ -808,7 +767,6 @@ impl CasCore {
             harmful_count: 0,
             last_accessed: None,
             archived: false,
-            // Preserve author session provenance for the entry audit trail.
             session_id: self.get_agent_id().ok(),
             source_tool: Some("mcp".to_string()),
             pending_extraction: false,
@@ -1070,14 +1028,12 @@ impl CasCore {
             }
         })?;
 
-        // Filter by branch context (worktree scoping)
         let current_branch = self.current_worktree_branch();
         let entries: Vec<_> = all_entries
             .into_iter()
             .filter(|(_, entry)| recall.legacy_visible(entry))
             .filter(|(_, e)| {
                 match (&current_branch, &e.branch) {
-                    // In a worktree: show entries from this branch or unscoped entries
                     (Some(cb), Some(eb)) => cb == eb,
                     (Some(_), None) => true, // Unscoped entries visible in all worktrees
                     // Not in a worktree: show all entries
@@ -1121,7 +1077,6 @@ impl CasCore {
     ) -> Result<CallToolResult, McpError> {
         let store = self.open_store()?;
 
-        // Verify entry exists
         Self::resolve_memory_entry(store.as_ref(), &req.id)?;
 
         store.delete(&req.id).map_err(|e| McpError {
@@ -1177,13 +1132,11 @@ impl CasCore {
                 data: None,
             })?;
 
-        // Filter by branch context (worktree scoping)
         let current_branch = self.current_worktree_branch();
         let mut entries: Vec<_> = all_entries
             .into_iter()
             .filter(|e| {
                 match (&current_branch, &e.branch) {
-                    // In a worktree: show entries from this branch or unscoped entries
                     (Some(cb), Some(eb)) => cb == eb,
                     (Some(_), None) => true, // Unscoped entries visible in all worktrees
                     // Not in a worktree: show all entries
@@ -1214,12 +1167,10 @@ impl CasCore {
             entries.retain(|entry| entry.memory_tier == tier);
         }
 
-        // Filter by team_id if specified
         if let Some(ref team_id) = req.team_id {
             entries.retain(|e| e.team_id.as_ref() == Some(team_id));
         }
 
-        // Apply sorting
         let sort_opts =
             EntrySortOptions::from_params(req.sort.as_deref(), req.sort_order.as_deref());
 
@@ -1231,7 +1182,6 @@ impl CasCore {
                 });
             }
             EntrySortField::Updated => {
-                // Use last_accessed as "updated" time, falling back to created
                 entries.sort_by(|a, b| {
                     let a_time = a.last_accessed.or_else(|| a.known_creation());
                     let b_time = b.last_accessed.or_else(|| b.known_creation());
@@ -1308,8 +1258,6 @@ impl CasCore {
             })?;
         }
 
-        // Also clean up an already-archived entry: an older failed post-write
-        // read could have left its live search document behind.
         if let Ok(search) = self.open_search_index() {
             let _ = search.delete(&req.id);
         }
@@ -1340,7 +1288,6 @@ impl CasCore {
         })?;
         entry.archived = false;
 
-        // Re-add to search index
         if let Ok(search) = self.open_search_index() {
             let _ = search.index_entry(&entry);
         }
@@ -1463,8 +1410,6 @@ mod handoff_update_tests {
             let core = CasCore::with_daemon(root, None, None);
             let writer = format!("writer-{role}");
             core.register_agent(writer.clone(), "writer".into(), None).unwrap();
-            // The lineage names the machine the writer registered on: a core
-            // does not act for a row that names another one (cas-7a27).
             let author = core.open_agent_store().unwrap().get(&writer).unwrap();
             let host = author.machine_id.clone().unwrap();
             let forged_host = format!("handoff,topic,handoff-machine:{host},handoff-owner:forged");

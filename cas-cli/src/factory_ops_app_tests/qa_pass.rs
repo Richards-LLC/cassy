@@ -102,8 +102,6 @@ fn non_merges_are_ignored() {
 
 #[test]
 fn data_heredoc_bodies_are_not_merges_but_shell_heredocs_are() {
-    // cas-0169: a file written through a data heredoc whose body quotes a
-    // merge command.
     let edit =
         "cat > fixture.rs <<'EOF'\nrefusal = run(\"gh pr merge 77 --squash\")\nEOF\necho done";
     assert!(github_merges_in(edit).is_empty(), "{edit}");
@@ -278,8 +276,6 @@ fn pass(head: &str, state: cas_types::QaPassState) -> QaPass {
     }
 }
 
-/// cas-1980: a delivery under epic E that once also hung under a closed
-/// epic C (cas-9ebd's double parent). Returns the store, E and the delivery.
 fn delivery_under_epic() -> (
     tempfile::TempDir,
     std::sync::Arc<dyn cas_store::TaskStore>,
@@ -317,8 +313,6 @@ fn delivery_under_epic() -> (
     (dir, store, epic, delivery)
 }
 
-/// cas-1980: a QA follow-up joins the delivery's open epic and targets
-/// its branch, so its close never targets main.
 #[test]
 fn a_qa_follow_up_joins_the_deliverys_open_epic_cas_1980() {
     let (_dir, store, epic, delivery) = delivery_under_epic();

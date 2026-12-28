@@ -205,8 +205,8 @@ const DB_CLIENTS: [&str; 15] = [
 ];
 
 /// Whether `word` is exactly a `postgres(ql)://` URL that logs in as the read-only role Cassy
-/// hands out (cas-f205). Postgres refuses that role's writes, so the hook only checks the role:
-/// a login option the URL could carry (a `user=` or `options=` query key) is not read-only.
+/// hands out. Postgres refuses that role's writes, so the hook only checks the role: a login
+/// option the URL could carry (a `user=` or `options=` query key) is not read-only.
 fn is_read_only_uri(word: &str) -> bool {
     let Ok(url) = url::Url::parse(word) else { return false };
     matches!(url.scheme(), "postgres" | "postgresql")

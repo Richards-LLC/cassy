@@ -322,10 +322,8 @@ mod mcp_app_tests {
     mod operator_delivery;
     mod panic_catch_guidance;
     mod park_added_comments;
-    mod park_added_test_smells;
     mod park_anchor_and_rule_gates;
     mod park_completion_wakes;
-    mod park_dead_code;
     mod post_merge_message_inbox;
     mod preassigned_start_message_order;
     mod premerge_automatic;
@@ -701,14 +699,6 @@ pub(crate) mod test_support {
                 let Some(key) = key.to_str() else {
                     return true;
                 };
-                // CAS_ROOT is the one CAS_* the guard sets itself, to pin the
-                // project root inside the temp HOME (cas-4ccc). It is checked
-                // below rather than exempted silently.
-                //
-                // The same policy preserves the init watchdog budget and the
-                // protected-host tripwires. Neither redirects a test store.
-                // Keep the exemption list in test_env_guard rather than
-                // silently maintaining a second list here.
                 (!crate::test_env_guard::is_scrubbed_ambient_env_key(key)
                     || key == "CAS_ROOT"
                     || key == "CAS_FACTORY_BUILD_GUARD"

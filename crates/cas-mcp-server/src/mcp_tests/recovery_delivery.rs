@@ -10,11 +10,6 @@ use crate::tools::core::task::lifecycle::close_ops::commit_identity::task_commit
 use crate::tools::core::task::lifecycle::close_ops::task_attribution;
 use crate::test_fixtures::recovery_delivery::*;
 
-/// cas-8144: a follow-up task's lane fast-forwarded onto a commit whose
-/// subject names the original task refused close and merge; only
-/// cancel-and-recreate escaped. A logged-in supervisor's merge_source grant,
-/// made through the real handler on the syncing store, adopts that commit.
-/// Work stacked after the grant is still judged by its own subject.
 #[tokio::test]
 async fn merge_source_adopts_fast_forwarded_foreign_named_commit_cas_8144() {
     let mut env = TestEnvGuard::temp_home();
@@ -62,11 +57,6 @@ async fn merge_source_adopts_fast_forwarded_foreign_named_commit_cas_8144() {
     assert!(task_attribution::started_delivery(repo, &granted).is_err());
 }
 
-/// cas-9184: a close of a batch lane (four merged factory tips, each side
-/// carrying other tasks' commits, every lane merge granted) re-walked the whole
-/// delivery from each gate and spawned the same `merge-base --is-ancestor`
-/// probe hundreds of times, so G-55 outlived the close budget. Inside a close
-/// each pair is asked once: later walks spawn nothing.
 #[test]
 fn batch_lane_with_four_merged_tips_asks_git_each_ancestry_pair_once_cas_9184() {
     let mut env = TestEnvGuard::temp_home();
@@ -115,7 +105,6 @@ fn batch_lane_with_four_merged_tips_asks_git_each_ancestry_pair_once_cas_9184() 
         task_attribution::started_delivery(repo, &task).unwrap();
         crate::git_evidence::ancestry_probes() - before
     };
-    // Control: without a memo every walk pays for every pair again.
     let (cold, repeated) = (walk(), walk());
     assert!(cold > 12, "the batch walk asks about its side commits: {cold}");
     assert_eq!(repeated, cold, "no memo, so a second walk costs the same");
@@ -151,10 +140,6 @@ async fn recovery_close_rejects_foreign_checkout_before_rebinding_cas_c6e1() {
     assert!(task.deliverables.handoff_branches.is_empty());
 }
 
-/// cas-6c33 (GH2254, GH2280; cas-ff85's vdispatch-e726ab4b): a peer
-/// machine's lane was never pushed here, the worker's checkout is elsewhere
-/// and the supervisor's checkout sits on a stale `main`. The supervisor's
-/// no-delivery close must bind the target tip, never that checkout HEAD.
 #[tokio::test]
 async fn peer_lane_no_delivery_close_binds_target_not_checkout_head_cas_6c33() {
     let mut env = TestEnvGuard::temp_home();
@@ -190,9 +175,6 @@ async fn peer_lane_no_delivery_close_binds_target_not_checkout_head_cas_6c33() {
     assert_eq!(proof.head_commit, target, "{proof:?}");
 }
 
-/// cas-7305: request_changes on an in-progress task (a pushed PR, no park) is
-/// refused, and the refusal carries the exact calls that return the findings
-/// to its worker: a decision note and a wake, each a replayable payload.
 #[tokio::test]
 async fn request_changes_on_in_progress_work_names_the_replayable_alternative_cas_7305() {
     use rmcp::handler::server::wrapper::Parameters;
@@ -228,11 +210,6 @@ async fn request_changes_on_in_progress_work_names_the_replayable_alternative_ca
     assert!(wake["message"].as_str().unwrap().contains(reason));
 }
 
-/// cas-6ef5: request_changes on a task already auto-reopened (Open or InProgress)
-/// succeeds idempotently — recording each reason once per cycle, reporting the
-/// current status/assignee/lease, and preserving status, assignment, lease,
-/// delivery cycle, premerge_repair, review history, and concurrent edits.
-/// Never-parked Open/InProgress, Closed/Cancelled, and worker role still refuse.
 #[tokio::test]
 async fn request_changes_is_idempotent_on_auto_reopened_task_cas_6ef5() {
     use cas_types::{Agent, AgentRole, ClaimResult, Verification, VerificationProvenance, VerificationStatus};
@@ -253,14 +230,12 @@ async fn request_changes_is_idempotent_on_auto_reopened_task_cas_6ef5() {
     agents.register(&worker).unwrap();
     core.set_agent_id_for_testing(supervisor.id.clone());
 
-    // Negative control: never-parked Open task still refuses.
     let never_parked_open = Task::new("cas-6ef5-never-open".into(), "never parked".into());
     tasks.add(&never_parked_open).unwrap();
     assert!(core.cas_task_request_changes(Parameters(crate::tools::TaskRequestChangesRequest {
         class_audit: None, id: never_parked_open.id.clone(), reason: "change something".into(),
     })).await.is_err(), "never-parked Open must still refuse");
 
-    // Negative control: Closed task still refuses.
     let mut closed = Task::new("cas-6ef5-closed".into(), "closed".into());
     closed.status = TaskStatus::Closed;
     tasks.add(&closed).unwrap();
@@ -268,8 +243,6 @@ async fn request_changes_is_idempotent_on_auto_reopened_task_cas_6ef5() {
         class_audit: None, id: closed.id.clone(), reason: "change something".into(),
     })).await.is_err(), "Closed task must still refuse");
 
-    // Negative control: a task reopened from Closed via `Reopened:` (even if an earlier
-    // cycle declined an anchor) is NOT in an auto-reopened changes-requested state.
     let mut reopened_from_closed = Task::new("cas-6ef5-reopened-closed".into(), "reopened from closed".into());
     reopened_from_closed.status = TaskStatus::Open;
     reopened_from_closed.deliverables.delivery_cycle = 2;
@@ -283,7 +256,6 @@ async fn request_changes_is_idempotent_on_auto_reopened_task_cas_6ef5() {
         class_audit: None, id: reopened_from_closed.id.clone(), reason: "change something".into(),
     })).await.is_err(), "Reopened-from-Closed task must still refuse");
 
-    // Set up a parked delivery that gets rejected and auto-reopened via auto_return_premerge_rejection.
     let anchor = "a".repeat(40);
     let mut task = Task::new("cas-6ef5-auto".into(), "Auto-reopened delivery".into());
     task.status = TaskStatus::AwaitingMerge;
@@ -330,14 +302,12 @@ async fn request_changes_is_idempotent_on_auto_reopened_task_cas_6ef5() {
     let verifications_before = cas_store::SqliteVerificationStore::open(&cas_dir).unwrap()
         .get_for_task(&task.id).unwrap();
 
-    // Negative control: worker role (G-88) still refuses even on auto-reopened task.
     env.set("CAS_AGENT_ROLE", "worker");
     assert!(core.cas_task_request_changes(Parameters(crate::tools::TaskRequestChangesRequest {
         class_audit: None, id: task.id.clone(), reason: "worker attempt".into(),
     })).await.is_err(), "G-88 worker role refusal must stand");
     env.set("CAS_AGENT_ROLE", "supervisor");
 
-    // 1. First request_changes on auto-reopened Open task succeeds and records reason once.
     let reason1 = "Attach backfill.sql addressing the review finding";
     let first = text(core.cas_task_request_changes(Parameters(crate::tools::TaskRequestChangesRequest {
         class_audit: None, id: task.id.clone(), reason: reason1.into(),
@@ -355,7 +325,6 @@ async fn request_changes_is_idempotent_on_auto_reopened_task_cas_6ef5() {
         .peek_all(50).unwrap().into_iter().filter(|p| p.target == worker.name).count();
     assert_eq!(prompts_after_first, 1);
 
-    // 2. Repeated request_changes with the SAME reason is idempotent: recorded once, no duplicate wake.
     let second = text(core.cas_task_request_changes(Parameters(crate::tools::TaskRequestChangesRequest {
         class_audit: None, id: task.id.clone(), reason: reason1.into(),
     })).await.expect("repeated request_changes on Open must succeed"));
@@ -367,7 +336,6 @@ async fn request_changes_is_idempotent_on_auto_reopened_task_cas_6ef5() {
         .peek_all(50).unwrap().into_iter().filter(|p| p.target == worker.name).count();
     assert_eq!(prompts_after_second, 1, "idempotent replay must not send duplicate worker prompt");
 
-    // 3. Worker starts the task (Open -> InProgress with active lease) AND a concurrent edit updates description.
     let ClaimResult::Success(lease) = agents.try_claim(&task.id, &worker.id, 600, Some("repair")).unwrap()
         else { panic!("worker lease claim failed"); };
     let mut in_progress = tasks.get(&task.id).unwrap();
@@ -375,8 +343,6 @@ async fn request_changes_is_idempotent_on_auto_reopened_task_cas_6ef5() {
     in_progress.description = "concurrently updated description".into();
     tasks.update(&in_progress).unwrap();
 
-    // 4. request_changes on auto-reopened InProgress task succeeds, reports status + lease,
-    //    preserves InProgress, lease epoch, concurrent edit, cycle, premerge_repair, and review history.
     let reason2 = "Also verify idempotency for the review finding";
     let third = text(core.cas_task_request_changes(Parameters(crate::tools::TaskRequestChangesRequest {
         class_audit: None, id: task.id.clone(), reason: reason2.into(),
@@ -404,7 +370,6 @@ async fn request_changes_is_idempotent_on_auto_reopened_task_cas_6ef5() {
         "idempotent request_changes on already-reopened task must not fabricate a second rejection"
     );
 
-    // 5. Repeat reason2 on InProgress: still idempotent, recorded once!
     let fourth = text(core.cas_task_request_changes(Parameters(crate::tools::TaskRequestChangesRequest {
         class_audit: None, id: task.id.clone(), reason: reason2.into(),
     })).await.expect("repeated request_changes on InProgress must succeed"));
@@ -412,8 +377,6 @@ async fn request_changes_is_idempotent_on_auto_reopened_task_cas_6ef5() {
     assert_eq!(tasks.get(&task.id).unwrap().notes.matches(reason2).count(), 1);
     assert_eq!(tasks.get(&task.id).unwrap().updated_at, after_third.updated_at);
 
-    // 6. Expired un-reclaimed lease (status='active' in DB, expires_at in the past)
-    //    must NOT be reported as an active lease.
     {
         let conn = rusqlite::Connection::open(cas_dir.join("cas.db")).unwrap();
         let expired_at = (chrono::Utc::now() - chrono::Duration::hours(1)).to_rfc3339();

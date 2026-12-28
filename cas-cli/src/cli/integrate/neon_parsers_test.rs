@@ -24,7 +24,6 @@ fn parse_fixture(s: &str) -> serde_json::Value {
     serde_json::from_str(s).expect("fixture must be valid JSON")
 }
 
-// --- list_organizations -----------------------------------------------------
 
 #[test]
 fn parse_list_organizations_handles_canonical_envelope() {
@@ -46,8 +45,6 @@ fn parse_list_organizations_handles_bare_array() {
     assert_eq!(orgs.len(), 2);
 }
 
-// (cas-36fd0 dropped the `orgs` alias — it was speculative tolerance
-// added without a real fixture. The corresponding test is removed.)
 
 #[test]
 fn parse_list_organizations_propagates_is_error_envelope() {
@@ -66,7 +63,6 @@ fn parse_list_organizations_bails_on_unknown_wrapper_key() {
     let err = parse_list_organizations(&v).unwrap_err();
     let s = err.to_string();
     assert!(s.contains("no `organizations` array"), "got: {s}");
-    // Bail message must include a recovery hint citing cas-36fd0.
     assert!(s.contains("cas-36fd0"), "missing recovery hint: {s}");
 }
 
@@ -78,7 +74,6 @@ fn parse_list_organizations_errors_on_malformed_text_envelope() {
     let err = parse_list_organizations(&v).unwrap_err();
 }
 
-// --- list_projects ----------------------------------------------------------
 
 #[test]
 fn parse_list_projects_handles_canonical_envelope() {
@@ -90,8 +85,6 @@ fn parse_list_projects_handles_canonical_envelope() {
     assert_eq!(projects[1].name, "ozer-health");
 }
 
-// (cas-36fd0 dropped the `data` alias — speculative tolerance without a
-// real fixture. The corresponding test is removed.)
 
 #[test]
 fn parse_list_projects_propagates_is_error_envelope() {

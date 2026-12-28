@@ -38,9 +38,6 @@ pub const DOC_PATH: &str = "docs/PRODUCT_OVERVIEW.md";
 /// Lower than codemap's 10 because schema/layout changes are more impactful.
 const SIGNIFICANT_STALENESS_THRESHOLD: usize = 5;
 
-// ---------------------------------------------------------------------------
-// Watch-target configuration
-// ---------------------------------------------------------------------------
 
 /// Files and directory globs that should trigger project-overview staleness.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -228,9 +225,6 @@ fn dir_glob_matches(pattern: &str, path: &str) -> bool {
     false
 }
 
-// ---------------------------------------------------------------------------
-// Change-filter helpers
-// ---------------------------------------------------------------------------
 
 /// Apply `WatchTargets` to a raw list of changes.
 ///
@@ -268,9 +262,7 @@ fn filter_changes(
         .collect()
 }
 
-// ---------------------------------------------------------------------------
 // Git helpers (adapted from codemap.rs)
-// ---------------------------------------------------------------------------
 
 fn cas_dir(repo_root: &Path) -> PathBuf {
     repo_root.join(".cas")
@@ -375,9 +367,7 @@ fn parse_diff_tree_output(output: &str) -> Vec<ProjectOverviewChange> {
     changes
 }
 
-// ---------------------------------------------------------------------------
 // Public API
-// ---------------------------------------------------------------------------
 
 /// Detect project-overview-relevant changes in `commit`, or in HEAD when the
 /// harness named none, and append them to the pending JSONL file.
@@ -455,9 +445,6 @@ pub fn clear_pending(repo_root: &Path) -> Result<()> {
     Ok(())
 }
 
-// ---------------------------------------------------------------------------
-// Staleness
-// ---------------------------------------------------------------------------
 
 /// Staleness severity for project-overview freshness checks.
 #[derive(Debug, Clone, PartialEq)]
@@ -661,7 +648,6 @@ fn check_staleness_from_git(
     for dp in &targets.domain_paths {
         collected.extend(changes_for_path_since(repo_root, dp, &range));
     }
-    // Watch dirs — structural only (A/D/R).
     let structural = structural_changes_since(repo_root, &range).unwrap_or_default();
     for c in structural {
         let hit = targets.is_in_watch_dir(&c.path)
@@ -772,10 +758,9 @@ fn structural_changes_since(
 
 /// Map NUL-delimited `git log --name-status -z` output onto overview changes.
 ///
-/// Wire-format parsing is [`crate::git_log::parse_name_status_z`], shared with
-/// codemap and the git-history walker (cas-7a21). Overview-specific policy kept
-/// here: only A/D survive (`--no-renames` at the call site means R never
-/// arrives), deduplicated across commits.
+/// Wire-format parsing is [`crate::git_log::parse_name_status_z`], shared with codemap and the
+/// git-history walker. Overview-specific policy kept here: only A/D survive (`--no-renames` at the
+/// call site means R never arrives), deduplicated across commits.
 fn parse_git_log_nul_output(raw: &str) -> Vec<ProjectOverviewChange> {
     let mut changes = Vec::new();
     let mut seen = std::collections::HashSet::new();
@@ -796,15 +781,11 @@ fn parse_git_log_nul_output(raw: &str) -> Vec<ProjectOverviewChange> {
     changes
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    // --- diff-tree parsing -------------------------------------------------
 
     #[test]
     fn parse_diff_tree_keeps_modified_for_filter_stage() {
@@ -832,7 +813,6 @@ mod tests {
         assert!(parse_diff_tree_output("").is_empty());
     }
 
-    // --- filter_changes ----------------------------------------------------
 
     fn targets_fixture() -> WatchTargets {
         WatchTargets {
@@ -897,7 +877,6 @@ mod tests {
         assert_eq!(filtered.len(), 1);
     }
 
-    // --- dir_glob_matches --------------------------------------------------
 
     #[test]
     fn glob_matches_nested_wildcard() {
@@ -920,7 +899,6 @@ mod tests {
         ));
     }
 
-    // --- watch_targets / config --------------------------------------------
 
     #[test]
     fn watch_targets_warn_when_nothing_is_declared_or_derived() {
@@ -975,7 +953,6 @@ watch_dirs = ["web/src"]
         assert!(t.warning.is_some());
     }
 
-    // --- pending file I/O --------------------------------------------------
 
     #[test]
     fn read_pending_empty_when_missing() {
@@ -1032,7 +1009,6 @@ watch_dirs = ["web/src"]
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
-    // --- staleness variant / formatting ------------------------------------
 
     #[test]
     fn make_staleness_below_threshold_is_stale() {
@@ -1112,7 +1088,6 @@ watch_dirs = ["web/src"]
         assert!(msg.contains("(+2 more)"));
     }
 
-    // --- check_freshness ---------------------------------------------------
 
     #[test]
     fn check_freshness_returns_missing_when_doc_absent() {
@@ -1158,7 +1133,6 @@ watch_dirs = ["web/src"]
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
-    // --- sanitize_watch_dirs ----------------------------------------------
 
     #[test]
     fn sanitize_watch_dirs_strips_stars() {
@@ -1195,7 +1169,6 @@ watch_dirs = ["**", "web/src"]
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
-    // --- last_commit_timestamp (no-mtime-fallback contract) ---------------
 
     #[test]
     fn last_commit_returns_none_when_not_committed() {
@@ -1212,7 +1185,6 @@ watch_dirs = ["**", "web/src"]
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
-    // --- parse_git_log_nul_output rename behavior after --no-renames -----
 
     #[test]
     fn parse_git_log_nul_skips_rename_status() {
@@ -1232,7 +1204,6 @@ watch_dirs = ["**", "web/src"]
         );
     }
 
-    // --- end-to-end: detect_structural_changes on a real git repo --------
 
     fn run_git(repo: &Path, args: &[&str]) -> bool {
         crate::bounded_process::Command::new("git")
@@ -1279,16 +1250,13 @@ watch_dirs = ["watched"]
         assert!(run_git(&tmp, &["add", "-A"]));
         assert!(run_git(&tmp, &["commit", "-q", "-m", "seed"]));
 
-        // Add a file inside the watched dir → structural A.
         std::fs::create_dir_all(tmp.join("watched")).unwrap();
         std::fs::write(tmp.join("watched/new.rs"), "pub fn x() {}\n").unwrap();
         assert!(run_git(&tmp, &["add", "-A"]));
         assert!(run_git(&tmp, &["commit", "-q", "-m", "add watched"]));
 
-        // Act.
         detect_structural_changes(&tmp, None).expect("detect must succeed");
 
-        // Assert: pending JSONL contains one entry with the watched path.
         let entries = read_pending(&tmp).expect("read_pending");
         assert_eq!(entries.len(), 1, "one pending entry expected");
         let entry = &entries[0];

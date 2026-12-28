@@ -10,8 +10,6 @@ pub fn gh1101_in_flight_wakes_preserve_budget_until_tool_result() {
     let id = queue
         .enqueue("supervisor", "worker", "fix findings")
         .unwrap();
-    // cas-786a6: the decline is a QueueStamp (inline here) and its count
-    // comes from the snapshot the caller passes.
     let mut decline = |daemon: &mut FactoryDaemon, tool| {
         let prior = queue.wake_gate_state(id).ok();
         daemon.stamp_worker_wake_decline(id, "worker", prior, WakeDecision::deny("busy"), tool)

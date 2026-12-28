@@ -102,9 +102,6 @@ fn test_sqlite_store_session_entries() {
     assert_eq!(session_a.len(), 2);
 }
 
-// =============================================================================
-// SqliteRuleStore Integration Tests
-// =============================================================================
 
 #[test]
 fn test_sqlite_rule_store_full_lifecycle() {
@@ -175,9 +172,6 @@ fn test_sqlite_rule_generate_id_skips_existing_rules_without_sequence_seed() {
     store.close().expect("Failed to close store");
 }
 
-// =============================================================================
-// SqliteTaskStore Integration Tests
-// =============================================================================
 
 /// cas-b885: two machines that have not synced must not issue the same id.
 /// Four-digit ids shared 19 of 1,000. With eight digits even one shared id

@@ -2,9 +2,6 @@
 
 use crate::mcp::tools::service::agent_search_system::message::formatting::recipient_verdict;
 
-/// cas-badb (GH #1302): the sender sees received or pending. A pane
-/// handoff is still pending; the recipient's own session seeing the
-/// message is received.
 #[test]
 fn message_status_tells_the_sender_received_or_pending_cas_badb() {
     use cas_store::{PromptQueueStore, SurfacingSource};

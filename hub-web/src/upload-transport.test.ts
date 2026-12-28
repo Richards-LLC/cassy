@@ -1,7 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { uploadRequest } from "./upload-transport";
 
-// The browser transport is the only double: response/error parsing stays real.
 class UploadSocket {
   static latest: UploadSocket;
   upload = { onprogress: (_event: { lengthComputable: boolean; loaded: number; total: number }) => {}, onload: () => {} };

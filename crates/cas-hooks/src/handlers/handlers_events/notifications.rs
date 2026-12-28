@@ -10,9 +10,6 @@ pub fn handle_permission_request(
         None => return Ok(HookOutput::empty()),
     };
 
-    // ========================================================================
-    // FACTORY PERMISSION-REQUEST AUTO-APPROVE — belt #3 (cas-7f33)
-    //
     // In some Claude Code 2.1.x builds, PreToolUse `permissionDecision:"allow"`
     // does not pre-empt team-mode leader-escalation cleanly, and the decision
     // flow falls through to a PermissionRequest notification. The UG9 self-
@@ -23,11 +20,7 @@ pub fn handle_permission_request(
     //   - The PreToolUse hoist is gated on `cas_root.is_none()` because a
     //     second copy exists below the protection block to handle the
     //     `cas_root=Some` case after `.env`/credential denies have run.
-    //   - This handler has NO protection gates today (pre-cas-7f33 code
-    //     only did task-context/lease-based auto-approve). There is no
-    //     deny-first invariant to preserve, so the belt fires
-    //     unconditionally for factory agents — both `cas_root=None` and
-    //     `cas_root=Some` need the deadlock bypass whenever the
+    //   - Both `cas_root=None` and `cas_root=Some` need the deadlock bypass whenever the
     //     PermissionRequest path is reached.
     //   - Trade-off: the prior lease/task-context auto-approve (below)
     //     is short-circuited for factory agents on the 7 allowlisted
@@ -37,11 +30,6 @@ pub fn handle_permission_request(
     //     deny) to this handler, it MUST be hoisted above this belt or
     //     factory agents will bypass it. See FACTORY_AUTO_APPROVE_TOOLS
     //     doc comment in pre_tool.rs for the full consumer list.
-    //
-    // Runs BEFORE the cas_root check because the role needs no store access.
-    // Only a known role is approved: a blank or unrecognised CAS_AGENT_ROLE
-    // must leave the question with the operator (cas-9f8e).
-    // ========================================================================
     let is_factory_agent =
         crate::harness_policy::is_worker(input) || crate::harness_policy::is_supervisor(input);
     if is_factory_agent && FACTORY_AUTO_APPROVE_TOOLS.contains(&tool_name) {
@@ -56,35 +44,29 @@ pub fn handle_permission_request(
         ));
     }
 
-    // Check if Cassy is initialized
     let cas_root = match cas_root {
         Some(root) => root,
         None => return Ok(HookOutput::empty()),
     };
 
-    // Get the agent's claimed tasks
     let agent_store = open_agent_store(cas_root)?;
     let task_store = open_task_store(cas_root)?;
 
-    // Agent ID is the session_id
     let agent = match agent_store.get(&input.session_id) {
         Ok(a) => a,
         Err(_) => return Ok(HookOutput::empty()),
     };
 
-    // Get agent's active task leases
     let leases = agent_store.list_agent_leases(&agent.id).unwrap_or_default();
     if leases.is_empty() {
         return Ok(HookOutput::empty());
     }
 
-    // Get file path if applicable
     let file_path = input
         .tool_input
         .as_ref()
         .and_then(|ti| ti.get("file_path").and_then(|v| v.as_str()));
 
-    // Check if the operation relates to any claimed task
     for lease in &leases {
         if let Ok(task) = task_store.get(&lease.task_id) {
             // For now, auto-approve Read/Glob/Grep for any claimed task
@@ -103,14 +85,12 @@ pub fn handle_permission_request(
                 ));
             }
 
-            // For Write/Edit, check if path is mentioned in task notes/description
             if let Some(path) = file_path {
                 let path_filename = std::path::Path::new(path)
                     .file_name()
                     .and_then(|n| n.to_str())
                     .unwrap_or(path);
 
-                // Check if the file is mentioned in task context
                 let task_context = format!("{} {} {}", task.title, task.description, task.notes);
                 if task_context.contains(path_filename) {
                     eprintln!(
@@ -129,9 +109,6 @@ pub fn handle_permission_request(
     Ok(HookOutput::empty())
 }
 
-// ============================================================================
-// Notification Hook Handler
-// ============================================================================
 
 /// Handle Notification hook - external alerts
 ///
@@ -145,23 +122,19 @@ pub fn handle_notification(
     input: &HookInput,
     cas_root: Option<&Path>,
 ) -> Result<HookOutput, MemError> {
-    // Check if Cassy is initialized
     let cas_root = match cas_root {
         Some(root) => root,
         None => return Ok(HookOutput::empty()),
     };
 
-    // Load config for notification settings
     let config = Config::load(cas_root).unwrap_or_default();
     let notification_config = match config.notifications {
         Some(nc) if nc.enabled => nc,
         _ => return Ok(HookOutput::empty()),
     };
 
-    // Get the notification type from hook event name
     let notification_type = input.hook_event_name.as_str();
 
-    // Check matchers to see if we should notify
     let should_notify = match notification_type {
         "permission_prompt" => notification_config.on_permission_prompt,
         "idle_prompt" => notification_config.on_idle_prompt,
@@ -173,7 +146,6 @@ pub fn handle_notification(
         return Ok(HookOutput::empty());
     }
 
-    // Build notification message
     let message = match notification_type {
         "permission_prompt" => format!(
             "Claude needs permission for: {}",
@@ -184,7 +156,6 @@ pub fn handle_notification(
         _ => format!("Claude Code: {notification_type}"),
     };
 
-    // Send desktop notification (macOS)
     #[cfg(target_os = "macos")]
     {
         let _ = crate::bounded_process::Command::new("osascript")
@@ -295,9 +266,6 @@ pub fn send_webhook_notification(url: &str, message: &str) -> Result<(), MemErro
     }
 }
 
-// ============================================================================
-// PreCompact Hook Handler
-// ============================================================================
 
 /// Handle PreCompact hook - preserve critical context before compaction
 ///
@@ -313,7 +281,6 @@ pub fn handle_pre_compact(
     input: &HookInput,
     cas_root: Option<&Path>,
 ) -> Result<HookOutput, MemError> {
-    // Check if Cassy is initialized
     let cas_root = match cas_root {
         Some(root) => root,
         None => return Ok(HookOutput::empty()),
@@ -335,7 +302,6 @@ pub fn handle_pre_compact(
 
     let mut context_parts: Vec<String> = snapshot_reset_error.into_iter().collect();
 
-    // 1. Inject high-importance memories (importance >= 0.7)
     let store = open_store(cas_root)?;
     let entries = store.list()?;
     let high_importance: Vec<_> = entries
@@ -352,7 +318,6 @@ pub fn handle_pre_compact(
         }
     }
 
-    // 2. Preserve active task context
     let task_store = open_task_store(cas_root)?;
     let in_progress = task_store.list(Some(TaskStatus::InProgress))?;
 
@@ -362,7 +327,6 @@ pub fn handle_pre_compact(
         for task in in_progress.iter().take(5) {
             context_parts.push(format!("- [{}] {} ({})", task.id, task.title, task.status));
             if !task.notes.is_empty() {
-                // Get last note line
                 if let Some(last_note) = task.notes.lines().last() {
                     if last_note.len() <= 100 {
                         context_parts.push(format!("  Last note: {last_note}"));
@@ -372,7 +336,6 @@ pub fn handle_pre_compact(
         }
     }
 
-    // 3. Get recent decisions from current session
     let session_entries = store.list_by_session(&input.session_id)?;
     let decisions: Vec<_> = session_entries
         .iter()
@@ -392,7 +355,6 @@ pub fn handle_pre_compact(
         }
     }
 
-    // 4. Include proven rules for current file context
     let rule_store = open_rule_store(cas_root)?;
     let critical_rules = rule_store.list_critical()?;
 
@@ -446,8 +408,7 @@ pub fn handle_pre_compact(
 /// Compaction never waits longer than this for a supervisor's handoff.
 const HANDOFF_SAVE_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// cas-36ded6aa: a failed or slow save is logged to the factory session log and
-/// compaction goes ahead.
+/// A failed or slow save is logged to the factory session log and compaction goes ahead.
 fn save_supervisor_handoff(input: &HookInput, cas_root: &Path) {
     let (done, saved) = std::sync::mpsc::channel();
     let (root, session) = (cas_root.to_path_buf(), input.session_id.clone());
@@ -466,9 +427,6 @@ fn save_supervisor_handoff(input: &HookInput, cas_root: &Path) {
     );
 }
 
-// =============================================================================
-// B4 PreCompact FLUSH (cas-c299)
-// =============================================================================
 
 /// Best-effort flush of in-flight worker findings to the active task note.
 ///
@@ -684,7 +642,6 @@ pub(crate) fn write_findings_note(
         .collect::<Vec<_>>()
         .join("\n");
 
-    // Bound to MAX_FLUSH_NOTE_CHARS
     if body.len() > MAX_FLUSH_NOTE_CHARS {
         let mut end = MAX_FLUSH_NOTE_CHARS;
         while end > 0 && !body.is_char_boundary(end) {
@@ -801,9 +758,6 @@ mod pre_compact_flush_tests {
         assert_eq!(body["text"], "private notification");
     }
 
-    // -------------------------------------------------------------------------
-    // Test helpers
-    // -------------------------------------------------------------------------
 
     struct CasDir {
         _tmp: TempDir,
@@ -904,9 +858,7 @@ mod pre_compact_flush_tests {
         assert!(messages[0].prompt.contains("on branch"));
     }
 
-    // -------------------------------------------------------------------------
     // AC: transcript-with-findings → note written with correct format
-    // -------------------------------------------------------------------------
     #[test]
     fn test_write_findings_note_creates_formatted_decision_note() {
         let cas = setup_cas();
@@ -945,9 +897,7 @@ mod pre_compact_flush_tests {
         );
     }
 
-    // -------------------------------------------------------------------------
     // AC: dedup — repeated compaction with same findings fingerprint → no dup
-    // -------------------------------------------------------------------------
     #[test]
     fn test_write_findings_note_deduplicates_repeated_flush() {
         let cas = setup_cas();
@@ -957,7 +907,6 @@ mod pre_compact_flush_tests {
             "Root cause: worktree isolation flag not propagated to daemon spawn".to_string(),
         ];
 
-        // First flush
         write_findings_note(&cas.root, "cas-b4t2", &findings)
             .expect("first write should succeed");
 
@@ -976,9 +925,7 @@ mod pre_compact_flush_tests {
         );
     }
 
-    // -------------------------------------------------------------------------
     // AC: no active task → graceful (resolve returns None, no panic)
-    // -------------------------------------------------------------------------
     #[test]
     fn test_resolve_worker_active_task_returns_none_for_unknown_session() {
         let cas = setup_cas();
@@ -992,9 +939,7 @@ mod pre_compact_flush_tests {
         );
     }
 
-    // -------------------------------------------------------------------------
     // AC: failure path → compaction unaffected (no panic, flush is silent)
-    // -------------------------------------------------------------------------
     #[test]
     fn test_flush_worker_findings_no_transcript_is_graceful() {
         let cas = setup_cas();
@@ -1010,15 +955,12 @@ mod pre_compact_flush_tests {
         flush_worker_findings_to_task(&input, &cas.root);
     }
 
-    // -------------------------------------------------------------------------
     // AC#4: note is size-bounded — MAX_FLUSH_FINDINGS cap enforced
-    // -------------------------------------------------------------------------
     #[test]
     fn test_write_findings_note_respects_max_findings_cap() {
         let cas = setup_cas();
         add_inprogress_task(&cas.root, "cas-b4t5");
 
-        // Write 12 findings — only MAX_FLUSH_FINDINGS (8) should appear
         let findings: Vec<String> = (0..12)
             .map(|i| format!("finding-{i}: discovered something important about subsystem"))
             .collect();
@@ -1029,7 +971,6 @@ mod pre_compact_flush_tests {
         let store = open_task_store(&cas.root).expect("open_task_store");
         let task = store.get("cas-b4t5").expect("task.get");
 
-        // Count how many "finding-N:" lines appear
         let written = (0..12)
             .filter(|i| task.notes.contains(&format!("finding-{i}:")))
             .count();
@@ -1046,16 +987,6 @@ mod pre_compact_flush_tests {
         );
     }
 
-    // -------------------------------------------------------------------------
-    // FIX A regression: flush fires even when context_parts is empty
-    //
-    // Before the fix, flush_worker_findings_to_task was called AFTER the
-    // `if context_parts.is_empty() { return Ok(empty) }` guard, so a worker
-    // with in-flight findings but no high-importance memories would compact
-    // WITHOUT flushing.  This test calls write_findings_note directly to prove
-    // the writer succeeds on a fresh (empty-notes) task — the reorder fix is
-    // verified structurally (flush call is above the early-return in the source).
-    // -------------------------------------------------------------------------
     #[test]
     fn test_flush_writes_even_when_inject_context_is_empty() {
         let cas = setup_cas();

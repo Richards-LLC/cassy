@@ -14,8 +14,6 @@ fn a_caller_without_a_record_sends_as_the_session_supervisor_cas_d1e0() {
 
     assert_eq!(resume_brief_sender(Some(&lead), &live, Some("session-a")), "swift-octopus-83");
     assert_eq!(resume_brief_sender(None, &live, Some("session-a")), "swift-octopus-83");
-    // cas-e13c: the exact fallbacks, so another session's supervisor
-    // can never stand in for this one.
     assert_eq!(
         resume_brief_sender(None, &live, Some("session-b")),
         "supervisor (factory session session-b)"

@@ -99,7 +99,6 @@ impl CasCore {
     ) -> Result<CallToolResult, McpError> {
         let task_store = self.open_task_store()?;
 
-        // Verify both tasks exist
         let mut from_task = task_store.get(&req.from_id).map_err(|e| McpError {
             code: ErrorCode::INVALID_PARAMS,
             message: Cow::from(format!("From task not found: {e}")),
@@ -137,15 +136,6 @@ impl CasCore {
 
         // Parent-linking an existing task resolves its landing target before
         // writing the edge so every refusal leaves the task graph untouched.
-        //
-        // - Explicit `target_repo`/`target_branch`: validate and apply through
-        //   the same parked-delivery (G-151), divergent-base (G-151), empty-source
-        //   rebind (cas-f45f), and proof-scope (G-29) guards as `task update`.
-        // - In-progress task with a branch (cas-0d51): keep its current target,
-        //   pin it when off the epic's lane so show/sync/spawn/merge/close all
-        //   agree, and report the effective landing target + explicit retarget path.
-        // - Other tasks (cas-6fb6): inherit the epic's target while keeping
-        //   parked-delivery (G-151) and proof-scope (G-29) refusals.
         let target_action = if !is_parent_epic_link {
             ParentLinkTargetAction::None
         } else if explicit_target_requested {

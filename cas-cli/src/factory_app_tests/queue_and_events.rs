@@ -6,9 +6,6 @@ use crate::ui::factory::daemon::SpawnVerification;
 use crate::ui::factory::daemon::runtime::queue_and_events::subdir_test_hooks::subdir_hooks;
 use std::time::{Duration, Instant};
 
-/// Communication contract v2, P3.7 (cas-ee68): the worker's spawn message
-/// quotes the newest supervisor spawn brief stored on its task, and only
-/// that brief, so the worker has it before it can start the task.
 #[tokio::test]
 async fn ct2_p3_spawn_message_carries_the_supervisor_brief() {
     use crate::ui::factory::daemon::runtime::lifecycle::worker_attention_tests::record_bound_rejection;
@@ -32,7 +29,6 @@ async fn ct2_p3_spawn_message_carries_the_supervisor_brief() {
         repo_selector: "project:reviewed-initial-queue".into(),
         target_branch: "main".into(),
     });
-    // cas-d8295: only a stakeholder rule's citation asks for markers.
     let mut rule = cas_types::Rule::new("rule-177".into(), "Only SMS sends".into());
     rule.paths = "**/*.rs".into();
     rule.stakeholder = Some(cas_types::StakeholderAttribution {
@@ -106,7 +102,6 @@ async fn ct2_p3_spawn_message_carries_the_supervisor_brief() {
     let rows = queue.peek_all(10).unwrap();
     let worker_rows = rows.iter().filter(|row| row.target == worker.name).collect::<Vec<_>>();
     assert_eq!(worker_rows.len(), 1, "worker assignment must be reused: {rows:?}");
-    // cas-3e412 row 1: a queued start no longer relays task_started.
     assert!(!rows.iter().any(|row| row.target == "supervisor" && row.source.starts_with(cas_notices::provenance::LIFECYCLE_SOURCE_PREFIX)), "{rows:?}");
     let row = worker_rows[0];
     assert_eq!(row.id, assignment_id);
@@ -142,7 +137,6 @@ async fn ct2_p3_spawn_message_carries_the_supervisor_brief() {
     assert_eq!(crate::ui::factory::daemon::runtime::queue_and_events::latest_spawn_brief("no brief here"), None);
 }
 
-/// GH #1420: canary refusal preserves boot evidence even without an Agent.
 #[tokio::test]
 async fn canary_failure_retains_boot_diagnostics_cas_4cdd() {
     if let Ok(root) = std::env::var("CAS_4CDD_DIAG_ROOT") {

@@ -53,8 +53,6 @@ pub const AMBIENT_INIT_TIMEOUT_SECS: &str = "CAS_INIT_TIMEOUT_SECS";
 /// Pure so the exemption is stated once and tested without mutating
 /// process-global environment.
 pub fn is_scrubbed_ambient_env_key(key: &str) -> bool {
-    // These are safety controls, not store selectors. Dropping the tripwires
-    // silently lets a fixture reach the operator's host registry (cas-88a0).
     if matches!(
         key,
         AMBIENT_INIT_TIMEOUT_SECS | "CAS_TEST_PROTECTED_DBS" | "CAS_TEST_PROTECTED_HOME"
@@ -62,16 +60,10 @@ pub fn is_scrubbed_ambient_env_key(key: &str) -> bool {
     ) {
         return false;
     }
-    // cas-c7c7: real-cloud run controls for the distributed tests. Only test
-    // code reads them, and scrubbing them made guarded tests fall back to the
-    // in-process fake silently.
     if key.starts_with("CAS_TEST_CLOUD_") {
         return false;
     }
     key.starts_with("CAS_")
-        // Provider credentials are ambient operator state too (cas-6f45).
-        // Include account-suffixed token names used by Violet and its legacy
-        // aliases, without keeping a separate list of provider brands.
         || key.ends_with("_API_KEY")
         || key.ends_with("_TOKEN")
         || key.contains("_TOKEN_")
@@ -82,8 +74,6 @@ pub fn is_scrubbed_ambient_env_key(key: &str) -> bool {
                 | "CLAUDE_SECURESTORAGE_CONFIG_DIR"
                 | "CODEX_HOME"
                 | "GROK_HOME"
-                // Repository-local variables exported by Git hooks (cas-ea62).
-                // The regression compares this list with --local-env-vars.
                 | "GIT_ALTERNATE_OBJECT_DIRECTORIES"
                 | "GIT_CONFIG"
                 | "GIT_CONFIG_PARAMETERS"
@@ -238,22 +228,6 @@ impl TestEnvGuard {
         guard
     }
 
-    /// Pin the project root inside the temp HOME so **ancestor** project
-    /// config cannot leak into a test that believes it is hermetic.
-    ///
-    /// HOME and `XDG_CONFIG_HOME` only redirect *user-level* lookups. Project
-    /// config resolves through `find_cas_root`, which walks up from the current
-    /// directory and maps a git worktree onto its main repository's `.cas`.
-    /// Every factory worktree lives under `<repo>/.cas/worktrees/<name>`, so
-    /// without this the host checkout's `.cas/proxy.toml` was reachable from
-    /// tests that set only HOME: on 2026-09-03 three proxy tests began
-    /// panicking inside reqwest because the loader handed them a real http
-    /// server (cas-4ccc). `CAS_ROOT` is the loader's own documented override
-    /// and wins ahead of both the worktree mapping and the walk.
-    ///
-    /// The directory is created because `find_cas_root` only honours an
-    /// override that exists; an empty one is exactly the hermetic world these
-    /// tests assume — a project store with nothing configured in it.
     fn pin_cas_root_under_home(&mut self) {
         let root = self.home().join(".cas");
         std::fs::create_dir_all(&root).expect("temp CAS_ROOT");
@@ -375,9 +349,6 @@ impl std::ops::DerefMut for CurrentDirGuard<'_> {
 impl Drop for CurrentDirGuard<'_> {
     fn drop(&mut self) {
         let saved = std::mem::take(&mut self.saved);
-        // cas-3fc8: a failing test may already have deleted the saved
-        // directory. A panic here, during that test's unwind, would abort the
-        // whole test binary; TestEnvGuard::drop still restores the original.
         if saved.is_dir() {
             self.env.set_current_dir(saved);
         } else {
@@ -406,9 +377,6 @@ impl Drop for TestEnvGuard {
 #[cfg(test)]
 mod ambient_scrub_tests {
     use super::*;
-    /// cas-3fc8: leaving an entered directory whose saved parent is already
-    /// gone (a failing test deleted it) must not panic; a panic during the
-    /// unwind of that failing test aborts the whole test binary.
     #[test]
     fn leaving_a_directory_whose_saved_parent_is_gone_does_not_panic_cas_3fc8() {
         let mut env = TestEnvGuard::temp_home();
@@ -543,8 +511,6 @@ mod ambient_scrub_tests {
 
     #[test]
     fn real_cloud_run_controls_survive_because_only_tests_read_them() {
-        // cas-c7c7: a guarded distributed test must still see that this run
-        // targets the real cloud, or it silently falls back to the fake.
         for key in [
             "CAS_TEST_CLOUD_TOKEN_FILE",
             "CAS_TEST_CLOUD_ENDPOINT",
@@ -564,9 +530,6 @@ mod ambient_scrub_tests {
 
     #[test]
     fn the_init_watchdog_budget_survives_because_it_is_only_a_clock() {
-        // cas-c0411: scrubbing this put a test's child `cas init` back on the
-        // 300s default that a saturated release gate had just raised, and the
-        // gate failed on wall clock rather than on anything about the tree.
         assert!(!is_scrubbed_ambient_env_key(AMBIENT_INIT_TIMEOUT_SECS));
     }
 

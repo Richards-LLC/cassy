@@ -85,8 +85,6 @@ done
     daemon.listener.set_nonblocking(true).unwrap();
     let mut client = UnixStream::connect(root.join("test.sock")).unwrap();
     daemon.accept_clients().unwrap();
-    // cas-7d2d: any teardown abandons a queued Commander command, and a
-    // failing receipt store must not skip the teardown that follows.
     use crate::store::supervisor_commands as commands;
     let pid = std::process::id();
     let queued = serde_json::json!({"receipt":{"device_id":"device-a","client_ref":"queued-at-end","command":"compact","phase":"queued","detail":"","output":"","interactive":false},

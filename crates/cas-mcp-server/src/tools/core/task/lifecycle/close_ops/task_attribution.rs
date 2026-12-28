@@ -168,9 +168,6 @@ pub(super) fn validated_started_delivery(
     let Some(branch) = branch else { return Ok(None); };
     let mut tip = resolve_branch_sha(repo, &format!("{branch}^{{commit}}"))
         .ok_or_else(|| refuse("the delivery tip cannot be read"))?;
-    // GH #1442: once parked, the worker's next task may reuse the lane. The
-    // immutable park anchor ends this delivery; in-progress anchors never
-    // truncate WIP, and an anchor off this start or tip keeps the live tip.
     if matches!(task.status, TaskStatus::AwaitingMerge | TaskStatus::Closed)
         && let Some(anchor) = task.deliverables.factory_branch_anchor.as_deref()
         && git_commit_is_ancestor(repo, &start.base_sha, anchor)
@@ -184,12 +181,7 @@ pub(super) fn validated_started_delivery(
         &current_target.target_branch,
         task.delivery_mode,
     );
-    // cas-985f: a worker told to merge the released trunk into its lane brings
-    // in other tasks' already-released commits. They are upstream, not foreign.
-    // cas-faa9: so is history from an earlier epic/train target of this task.
     if !git_ref_exists(repo, &target) {
-        // GH #2307: a retired target whose delivered tip already sits on the
-        // released trunk is measured there; otherwise name the way out.
         let trunk = (task.delivery_mode != cas_types::DeliveryMode::LocalMerge)
             .then(|| published_trunk_for_gone_target(repo, &current_target.target_branch, &[tip.as_str()]))
             .flatten()
@@ -299,9 +291,6 @@ pub(super) fn validated_started_delivery(
             continue;
         }
         if claims_another_task(repo, sha, message, &identity) {
-            // cas-aa98: a no-code task delivers no commits, so the worker's
-            // next task committing on this lane is that task's work, not
-            // foreign work inside this delivery.
             if task.execution_note.as_deref() == Some("no-code") {
                 continue;
             }
@@ -424,8 +413,6 @@ pub(super) fn lane_commits_all_claim_other_tasks(
     if !is_safe_git_refname(lane) || !is_safe_git_refname(target) {
         return None;
     }
-    // GH #1167: a checkout may track the target only on origin. Measure
-    // against whichever exists; neither is unknowable (None).
     let origin_target = format!("origin/{target}");
     let local_target = git_ref_exists(repo, target);
     if !local_target && !git_ref_exists(repo, &origin_target) {
@@ -567,8 +554,6 @@ fn merge_brings_foreign_work(
             if identity.matches_known_commit(sha) {
                 continue;
             }
-            // cas-f45f (GH #1988): a supervisor grant adopts the named commit
-            // and its ancestors here too, not only at the start-walk check.
             if claims_another_task(repo, sha, message, identity) {
                 return true;
             }
@@ -750,9 +735,6 @@ fn task_delivery_selection(
     let released = released_trunk_ref(repo, parent);
     let tip = tip.unwrap_or("HEAD");
     let base = git_text(repo, &["merge-base", tip, &target])?;
-    // GH #1382: an unmerged start base can carry the preceding task's UI.
-    // Only unowned commits after the validated start belong to this cycle;
-    // named/recorded earlier delivery commits keep their identity below.
     let start_exclusion = window.identity.start_base.as_ref().map(|base| format!("^{base}"));
     let unmerged_range = format!("{base}..{tip}");
     let mut unmerged_args = vec!["rev-list", "--first-parent", &unmerged_range];
@@ -802,10 +784,6 @@ fn task_delivery_selection(
             let parents: Vec<&str> = fields[1].split_whitespace().collect();
             let owned = (historical_receipt && sha == tip)
                 || window.identity.matches_known_commit(&sha)
-                // A replacement can merge the recorded earlier delivery before
-                // its latest lease. That merge still carries this task's work,
-                // even when its subject only names the worker branches. Keep
-                // the target-sync and foreign-import checks below (cas-2a80).
                 || parents.iter().skip(1).any(|parent| window.identity.matches_known_commit(parent))
                 || (window
                     .identity
@@ -843,14 +821,6 @@ fn task_delivery_selection(
             if c.merge && !candidate && !c.foreign && c.epoch >= floor {
                 unclaimed_merges.push(c.sha.clone());
             }
-            // cas-2664 (7): a merge whose every non-first parent is already
-            // on the target only brings the target into the lane; its tree
-            // effect is other tasks' delivered content. Deselecting it also
-            // splits the ranges, so no range spans the target content it
-            // brought in. Only otherwise-selected merges cost a Git call.
-            // cas-f2eb: likewise a merge that brings another task's work
-            // (an epic tip the target does not hold yet, or main) imports
-            // that work; only the task's own commits around it are delivery.
             let approved_import = c.merged_parents.iter()
                 .any(|parent| window.identity.approved_merge_parents.contains(parent));
             if candidate
@@ -932,29 +902,6 @@ pub(super) fn reviewable(
         }
     }
     Some(false)
-}
-
-pub(super) fn violations(
-    repo: &Path,
-    target: &str,
-    window: &TaskCommitReceiptWindow,
-    is_violation: &impl Fn(char) -> bool,
-) -> Option<Vec<AdditiveOnlyViolation>> {
-    let ranges = task_delivery_ranges(repo, target, window, None)?;
-    let mut violations = vec![];
-    for range in ranges {
-        let statuses = git_text(
-            repo,
-            &["diff", "--name-status", &range.base, &range.tip, "--"],
-        )?;
-        violations.extend(retain_foreign_violations(
-            repo,
-            &range.base,
-            &window.identity,
-            parse_name_status_filtered(&statuses, is_violation),
-        ));
-    }
-    Some(violations)
 }
 
 pub(super) fn diff_stat(
@@ -1061,17 +1008,12 @@ pub fn delivery_own_paths(
         .transpose()
         .ok()?;
     let selection = task_delivery_selection(repo, target, window, receipt.as_deref(), true)?;
-    // GH #1037 / cas-2664: a task whose only candidate commit was a
-    // target-sync merge delivered no reviewable content of its own. That
-    // is an authoritative empty set; `None` would make the QA gate fall
-    // back to the lane's whole range and charge the incoming files.
     if selection.ranges.is_empty() && selection.excluded_syncs.is_empty() {
         return None;
     }
     let mut paths = Vec::new();
     for range in selection.ranges {
         paths.extend(crate::qa_pass::delivery_content_paths(repo, &range.base, &range.tip).ok()?);
-        // A merge selected as delivery brought only this task's work (cas-2a80).
         let bounds = format!("{}..{}", range.base, range.tip);
         for merge in git_text(repo, &["rev-list", "--first-parent", "--merges", &bounds])?.lines() {
             paths.extend(crate::qa_evidence::content_paths(repo, &format!("{merge}^1"), merge).ok()?);
@@ -1245,11 +1187,6 @@ fn final_snapshot_delivery_ranges(
     let [_, first_parent, target_parent] = parents.as_slice() else {
         return Some(ranges);
     };
-    // GH #2222/#2236: merging duplicate content can leave both parents
-    // identical to the parked tree. Its target-parent delta is empty, but
-    // the task's earlier content still lies after their common base. Require
-    // both snapshots to match so a merge that drops one side's work cannot
-    // claim this recovery. Ordinary range and content fences still apply.
     let comparison = if git_text(repo, &["diff", "--name-only", target_parent, &tip, "--"])?.is_empty() {
         if !git_text(repo, &["diff", "--name-only", first_parent, &tip, "--"])?.is_empty() {
             return Some(ranges);
@@ -1327,10 +1264,6 @@ fn attributed_content_commits(
             {
                 continue;
             }
-            // cas-f38ca: another lane's commit can mention this task as
-            // context ("dep_add no longer strands cas-940f") and reach the
-            // tip through a merge of the epic. Its subject names the task
-            // that owns it; a body mention does not make its lines ours.
             if !identity.matches_known_commit(fields[0])
                 && subject_claims_another_task(fields[2], identity)
             {
@@ -1398,9 +1331,6 @@ pub(super) fn final_path_snapshot_proven(
     if imported_baselines.contains(&snapshot) {
         return Some(false);
     }
-    // GH #1989: the current tree is authoritative for an authored final
-    // snapshot. A dropping merge followed by restoration cannot make those
-    // same bytes absent. Imported baselines and self-reverts still fail above.
     if authored_blobs.contains(&snapshot)
         && tree_path_blob(repo, measured_target, path)? == snapshot
     {
@@ -1552,12 +1482,6 @@ fn first_parent_delivery_plan(
             (shipped.to_string(), Some(paths), ContentBoundary::Recorded(base.to_string())),
         ], clean: Vec::new(), synced: Vec::new(), synced_commits: Vec::new() });
     }
-    // cas-2430: a path only the task's own commits touched is judged by its
-    // net base..anchor effect, so a change the task itself reverted or
-    // rewrote is not a loss. A path a target-sync merge also touched keeps
-    // the per-commit proof: the sync's content is never the task's own
-    // restoration (a delivery reverted on the target and re-merged by a
-    // sync stays reverted).
     let mut synced = Vec::new();
     // A first-parent commit naming another task is not the task's own work
     // either, so the paths it touches keep the per-commit proof too.
@@ -1726,9 +1650,6 @@ fn merge_tip_content_presence_selected(
     let mut commits = match explicit_commits {
         Some(commits) => commits.to_vec(),
         None => {
-            // Snapshot recovery needs a real work window: its anchored range
-            // uses the window's creation floor, which the identity fallback
-            // sets to the epoch, so it would claim any unnamed commit (cas-988f).
             let ranges = if has_work_window {
                 final_snapshot_delivery_ranges(repo, target, window, merge_tip)?
             } else {
@@ -1751,12 +1672,6 @@ fn merge_tip_content_presence_selected(
         commits.push(receipt);
     }
 
-    // GH #1018: once the worker's target-sync merge lands, the ordinary
-    // target-relative range is empty. An unnamed content commit on the
-    // merge's first-parent side is still task work when it was made inside
-    // this work cycle and contributes a path to the merge's tree beyond its
-    // target-sync parent. The latter condition keeps an empty sync merge
-    // from masquerading as delivery.
     if commits.is_empty() && has_work_window {
         let parents = git_text(repo, &["rev-list", "--parents", "-n", "1", merge_tip])?;
         let parents = parents.split_whitespace().collect::<Vec<_>>();
@@ -1952,18 +1867,11 @@ fn merge_tip_content_presence_selected(
     let mut plan = Vec::new();
     for (resolution, resolution_paths) in resolutions {
         for path in resolution_paths {
-            // cas-bdd2: as in the later-commit loop (cas-24d8), a regenerable
-            // artifact is left to cas-baf7's rule instead of walking a
-            // minified bundle through every rebuilt epic commit. In the
-            // cas-cee5 replay this loop spent 295 bundle diffs and 77 blames
-            // reaching the same "dropped" the rule decides on.
             let artifact = explicit_commits.is_none()
                 && super::artifact_left_to_regeneration_rule(repo, merge_tip, &path, &carries_source);
             plan.push((resolution.clone(), path, artifact));
         }
     }
-    // cas-bdd2: each path's proof is independent; measure them concurrently
-    // and decide in the original order.
     let proofs = super::measure_in_parallel(&plan, |(resolution, path, artifact)| {
         (!artifact).then(|| {
             super::delivery_content_presence_in_parent_for_paths(
@@ -1997,8 +1905,6 @@ fn merge_tip_content_presence_selected(
             }
         }
     }
-    // cas-18aa: every commit is measured first, so an earlier draft can be
-    // judged against the later task commit that replaced it.
     if explicit_commits.is_none() {
         super::prewalk_in_parent_deliveries(repo, &commits, target, merge_tip, &carries_source);
     }
@@ -2040,7 +1946,6 @@ fn merge_tip_content_presence_selected(
         if *artifact {
             return Some(DeliveryContentPresence::Dropped { paths: vec![path] });
         }
-        // cas-ffa990b8: split into a new file, then move it.
         if explicit_commits.is_none()
             && let Some(undone_by) = undone_by_delivery(
                 repo, merge_tip, &first_parent_commits, &commits, &measurements, &path,
@@ -2048,12 +1953,6 @@ fn merge_tip_content_presence_selected(
         {
             return Some(DeliveryContentPresence::Superseded { paths: vec![path], commits: vec![undone_by] });
         }
-        // cas-68d2 / GH #1404: a rename inside the anchor may
-        // also edit a migration ID. Prove the earlier task owns
-        // the source up to the merge, then measure the net
-        // base..anchor destination, not the obsolete source blob.
-        // The anchor-to-target walk still rejects a later loss,
-        // including deletion followed by identical recreation.
         if let Some((first, renamed)) = anchor_rename(repo, merge_tip, &path)
             && git_commit_is_ancestor(repo, commit, &first)
             && git_diff_is_empty(repo, merge_tip, &target_ref, &renamed) == Some(true)
@@ -2083,12 +1982,6 @@ fn merge_tip_content_presence_selected(
         {
             return Some(DeliveryContentPresence::Superseded { paths: vec![path], commits: vec![merge_tip.to_string()] });
         }
-        // cas-18aa: an earlier draft this delivery itself later
-        // replaced is judged by the delivery's own final tree,
-        // not by following each draft line through the target.
-        // Build bundles keep their exact-blob and regeneration
-        // rules (cas-5f0b, cas-baf7): lines of minified output say
-        // nothing about a replacement.
         let replaced_later = !super::regenerable_build_artifact(repo, &path)
             && commits[index + 1..]
             .iter()
@@ -2400,8 +2293,6 @@ pub fn ordinary_anchor_content_presence(
     anchor: &str,
     identity: &TaskCommitIdentity,
 ) -> DeliveryContentPresence {
-    // cas-bdd2: as in the per-path loop below, a regenerable artifact is left
-    // to cas-baf7's rule instead of being walked through the epic history.
     let carries_source = std::sync::OnceLock::new();
     let original = super::delivery_content_presence_in_parent_leaving_artifacts(
         repo,
@@ -2478,8 +2369,6 @@ pub fn ordinary_anchor_content_presence(
                 .collect();
             plan.push((path.clone(), authorized, artifact));
         }
-        // cas-bdd2: one ownership walk per path, each independent of the
-        // others; run them concurrently, then decide in the original order.
         let walks = super::measure_in_parallel(&plan, |(path, authorized, artifact)| {
             (!artifact).then(|| {
                 let delivery_evolution::WalkProof { presence, target_path } =
@@ -2492,8 +2381,6 @@ pub fn ordinary_anchor_content_presence(
                         authorized,
                         false,
                     )?;
-                // cas-afbc: line ownership alone cannot re-accept a path the
-                // first measurement dropped for a reverted delivered mode.
                 match presence {
                     Some(proof @ (DeliveryContentPresence::Present { .. }
                     | DeliveryContentPresence::Superseded { .. })) => {

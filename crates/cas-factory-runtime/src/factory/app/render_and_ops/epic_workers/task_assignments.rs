@@ -96,9 +96,9 @@ pub fn assign_task_to_new_worker_with_review(
         .then_some(review).ok_or_else(|| format!("the pre-assignment did not persist for task {task_id}"))
 }
 
-/// A block belongs to the worker that made it. Once its task is reopened for
-/// someone else, the hold (with its timestamp) and any answer to it are the
-/// departed worker's and must not outlive the binding (cas-a706).
+/// A block belongs to the worker that made it. Once its task is reopened for someone else, the
+/// hold (with its timestamp) and any answer to it are the departed worker's and must not outlive
+/// the binding.
 fn clear_departed_block(store: &dyn cas_store::TaskStore, task_id: &str) {
     if let Err(error) = store.patch_execution_state(
         task_id,
@@ -148,8 +148,6 @@ fn reset_stale_preassign_holder(
 ) -> Result<(), String> {
     let agents = open_agent_store(cas_dir)
         .map_err(|e| format!("could not inspect current assignee '{holder}': {e}"))?;
-    // Listing failure means ownership is uncertain and must refuse the
-    // destructive reset (cas-2327).
     let registered_agents = agents
         .list(None)
         .map_err(|e| format!("could not list current assignee '{holder}': {e}"))?;
@@ -310,11 +308,6 @@ pub fn settle_retired_worker_bindings_reporting(
     retirement: WorkerRetirement,
 ) -> RetiredWorkerSettlement {
     if retirement == WorkerRetirement::Recycle {
-        // cas-a622: parking or releasing here is what cost proud-newt-45 its
-        // assignment. The replacement is the same name in the same worktree,
-        // so it already owns every binding; graceful_shutdown released only
-        // the old process's leases, which `task action=start` re-takes from
-        // the resume brief (`enqueue_recycle_resume_brief`).
         tracing::info!(
             worker = %agent.name,
             held = held_task_ids.len(),
@@ -322,12 +315,6 @@ pub fn settle_retired_worker_bindings_reporting(
         );
         return RetiredWorkerSettlement::default();
     }
-    // Park any task held at termination through the same recovery used for
-    // unexpected PTY exits (GH #197). The process is already gone, and this
-    // runs before the legacy binding cleanup. The supervisor asked for this
-    // stop, so it gets one shutdown receipt naming these tasks instead of a
-    // Critical death alarm per worker (cas-b06f, spec-6194 P2.6).
-    // cas-94a0: a standby worker's tasks stay as they are, for Resume.
     let recovery = if crate::factory_standby::holds(cas_dir, &agent.name) {
         cas_observe::orphan_recovery::OrphanRecoverySummary::default()
     } else {
@@ -340,8 +327,6 @@ pub fn settle_retired_worker_bindings_reporting(
         )
     };
 
-    // cas-7a94: clear pure Open pre-assigns and any binding the recovery
-    // path could not inspect.
     let bindings =
         settle_worker_task_bindings(cas_dir, &agent.name, std::slice::from_ref(&agent.id), None);
     if bindings.released > 0 {
@@ -549,10 +534,6 @@ pub(super) fn append_recycle_received_messages(
         brief.push_str(&body);
         included += 1;
     }
-    // cas-cab2 (GH #2574): a decision the transport only claimed for the old
-    // process is neither shown above nor returned by an unnamed `inbox_poll`.
-    // Name it, without its body, so a named read recovers it before dependent
-    // work.
     let claimed = cas_store::SqlitePromptQueueStore::open_read_only(cas_dir).and_then(|queue| {
         queue.claimed_supervisor_messages_since_matching(
             worker_name,
@@ -706,9 +687,6 @@ fn settle_worker_task_bindings(
     cas_dir: &std::path::Path, worker_name: &str, agent_ids: &[String],
     interruption: Option<&Interruption<'_>>,
 ) -> SettledBindings {
-    // cas-94a0: a worker parked by /standby keeps its tasks, status and assignee
-    // for Resume. Only the standby marker's workers skip; every other shutdown
-    // and every other release path is unchanged.
     if crate::factory_standby::holds(cas_dir, worker_name) {
         return SettledBindings::default();
     }
@@ -809,9 +787,6 @@ fn release_worker_task_bindings_tasks_only(
             t.notes = if t.notes.is_empty() { note } else { format!("{}\n\n{note}", t.notes) };
             t.status = cas_types::TaskStatus::Blocked;
         } else if let Some((branch, tip)) = pending_delivery.as_ref() {
-            // cas-5bb2: preserve unmerged pending deliveries (anchored or
-            // start-only open PR) at AwaitingMerge with the single verified
-            // branch+tip recorded via record_park, instead of dropping to Open.
             let delivery = cas_delivery::pending_delivery::PendingDelivery {
                 branch,
                 tip: tip.clone(),
@@ -981,9 +956,9 @@ pub(super) fn retire_worker_identities(
     (detail, retired)
 }
 
-/// Retire a stopped worker's identity on the daemon's store worker, which
-/// retries without the loop's wait budget (cas-00d5). `graceful_shutdown` is
-/// idempotent, so a retry after a partial failure is safe.
+/// Retire a stopped worker's identity on the daemon's store worker, which retries without the
+/// loop's wait budget. `graceful_shutdown` is idempotent, so a retry after a partial failure is
+/// safe.
 fn defer_worker_retirement(
     cas_dir: &std::path::Path, agent_id: &str, first_error: &str, known_leases: Option<Vec<String>>,
 ) {

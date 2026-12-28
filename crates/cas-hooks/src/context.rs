@@ -48,8 +48,6 @@ const CONTEXT_SESSION_START_RETRIEVAL_POLICY: &str = "context-session-start-v1";
 /// the harness critical path, so a telemetry database error must never hide a
 /// successfully built context prompt.
 fn record_context_session_start_query(cas_root: &Path, input: &HookInput, memory_ids: &[String]) {
-    // A pull-only SessionStart lists no memories; an empty query row would
-    // still read as a session_context sample in the friction ledger (cas-71b2).
     if memory_ids.is_empty() {
         return;
     }
@@ -228,15 +226,11 @@ pub fn build_context_with_scope(
     token_budget: Option<usize>,
     memory_scope: Option<Scope>,
 ) -> Result<String, MemError> {
-    // Open stores
     let project_store: Option<Arc<dyn Store>> = open_store(cas_root).ok();
     let project_rule_store: Option<Arc<dyn RuleStore>> = open_rule_store(cas_root).ok();
     let task_store: Option<Arc<dyn TaskStore>> = open_task_store(cas_root).ok();
     let agent_store: Option<Arc<dyn AgentStore>> = open_agent_store(cas_root).ok();
     let project_skill_store: Option<Arc<dyn SkillStore>> = open_skill_store(cas_root).ok();
-    // Distilled project knowledge (EPIC cas-7d31). An absent store just means
-    // no knowledge section: SessionStart must still build on a repo that has
-    // never been distilled.
     let knowledge_store: Option<Arc<dyn KnowledgeStore>> = SqliteKnowledgeStore::open(cas_root)
         .ok()
         .map(|s| Arc::new(s) as Arc<dyn KnowledgeStore>);
@@ -249,10 +243,6 @@ pub fn build_context_with_scope(
             .token_budget = token_budget;
     }
 
-    // Try to initialize hybrid context scorer for semantic relevance
-    // Falls back to basic scoring if search infrastructure isn't available.
-    // A pull-only SessionStart ranks no memories, so it skips opening the
-    // search index and entity graph (cas-71b2).
     let lists_memories = input.hook_event_name != "SessionStart"
         || cas_core::hooks::HooksConfig::session_start_memories(&config);
     let hybrid_scorer = lists_memories
@@ -261,7 +251,6 @@ pub fn build_context_with_scope(
     let scorer_ref: Option<&dyn ContextScorer> =
         hybrid_scorer.as_ref().map(|s| s as &dyn ContextScorer);
 
-    // Build rule match cache for performance (avoids repeated glob parsing)
     let all_rules: Vec<Rule> = {
         let mut rules = Vec::new();
         if let Some(ref store) = project_rule_store {
@@ -273,14 +262,8 @@ pub fn build_context_with_scope(
     };
     let rule_cache = RuleMatchCache::build(&all_rules, &input.cwd);
 
-    // What this session knows about itself: recent files (this session's, else
-    // the previous one's), the last prompt the project saw, the checked-out
-    // branch and the reading agent. Without these a SessionStart's
-    // ContextQuery is empty and the Helpful-Memories ranking is the same list
-    // for every session (cas-3b80).
     let session = crate::handlers::session_query::session_query_context(cas_root, input);
 
-    // Create ContextStores with references to Arc contents
     let stores = ContextStores {
         global_store: None, // Global store removed
         project_store: project_store.as_ref().map(|s| s.as_ref()),
@@ -351,7 +334,6 @@ pub fn build_context_with_scope(
         },
     ));
 
-    // Build context using cas-core
     let (context, stats) = cas_core::hooks::context::build_context_with_recall(
         input,
         &stores,
@@ -428,7 +410,6 @@ pub fn build_context_with_scope(
         ctx
     };
 
-    // Record trace if dev tracing is enabled
     if let Some(tracer) = cas_runtime::tracing::DevTracer::get() {
         let trace = cas_runtime::tracing::ContextInjectionTrace {
             cwd: input.cwd.clone(),
@@ -606,10 +587,8 @@ pub fn build_context_ai(
     let token_budget = hooks_config.token_budget;
     let model = &hooks_config.ai_model;
 
-    // Collect all candidate items
     let mut candidates: Vec<ContextCandidate> = Vec::new();
 
-    // Add tasks
     if let Some(ref ts) = task_store {
         if let Ok(tasks) = ts.list_ready() {
             for task in tasks.iter().take(limit * 2) {
@@ -623,7 +602,6 @@ pub fn build_context_ai(
         }
     }
 
-    // Add proven rules
     let rules = rule_store.list()?;
     for rule in rules
         .iter()
@@ -634,7 +612,6 @@ pub fn build_context_ai(
         candidates.push(ContextCandidate::from_rule(rule));
     }
 
-    // Add enabled skills
     if let Some(ref ss) = skill_store {
         if let Ok(skills) = ss.list_enabled() {
             for skill in skills.iter().take(limit) {
@@ -643,13 +620,10 @@ pub fn build_context_ai(
         }
     }
 
-    // Add relevant code symbols (if code is indexed)
     if let Ok(code_store) = open_code_store(cas_root) {
-        // Find symbols from files in the working directory
         let cwd_path = std::path::Path::new(&input.cwd);
         if let Ok(files) = code_store.list_files("", None) {
             for file in files.iter().take(limit * 2) {
-                // Check if file is in or under the working directory
                 let file_path = std::path::Path::new(&file.path);
                 if file_path.starts_with(cwd_path)
                     || cwd_path.starts_with(file_path.parent().unwrap_or(file_path))
@@ -664,7 +638,6 @@ pub fn build_context_ai(
         }
     }
 
-    // Add high-value memories
     let recall = crate::memory_recall::MemoryRecall::open(cas_root, None)?;
     let memories = recall.current_entries(Some(store.as_ref()))?;
     let mut helpful_entries: Vec<_> = memories
@@ -680,7 +653,6 @@ pub fn build_context_ai(
         candidates.push(ContextCandidate::from_entry(entry));
     }
 
-    // Add pinned memories (always included)
     let pinned_entries: Vec<_> = memories.into_iter().filter(Entry::is_pinned).collect();
     let pinned_ids: std::collections::HashSet<_> =
         pinned_entries.iter().map(|e| e.id.clone()).collect();
@@ -689,17 +661,13 @@ pub fn build_context_ai(
         return Ok(String::new());
     }
 
-    // Sort candidates by priority (highest first) before AI selection
     candidates.sort_by(|a, b| b.priority.cmp(&a.priority));
 
-    // Build AI prompt
     let prompt = build_ai_prioritization_prompt(&candidates, &input.cwd, token_budget);
 
-    // Call Claude for selection
     let response = call_claude_for_selection(&prompt, model)?;
     let selected_ids = parse_ai_selection(&response);
 
-    // Build context from selected items
     let mut context_parts = Vec::new();
     let mut total_tokens: usize = 0;
     let mut injected_memory_ids: Vec<String> =
@@ -717,7 +685,6 @@ pub fn build_context_ai(
         }
     }
 
-    // Add AI-selected items
     if !selected_ids.is_empty() {
         context_parts.push("## 🤖 AI-Selected Context".to_string());
         context_parts.push(String::new());
@@ -737,13 +704,8 @@ pub fn build_context_ai(
         }
     }
 
-    // Add hints
     if !context_parts.is_empty() {
         context_parts.push(String::new());
-        // EPIC cas-8888 (cas-fd9f): was a 2-way `input.source == "codex"`
-        // guess (always wrong for Grok, and fragile even for Codex — see
-        // `harness_policy::own_tool_prefix`'s doc comment). This process's
-        // own env always correctly describes the actual reader.
         let prefix = crate::harness_policy::own_tool_prefix();
         let hints = format!("Fetch details: `{prefix}memory` | Search: `{prefix}search`");
         context_parts.push(format!(
@@ -766,14 +728,10 @@ pub fn build_plan_context(
     _limit: usize,
     cas_root: &Path,
 ) -> Result<String, MemError> {
-    // Open stores
     let project_store: Option<Arc<dyn Store>> = open_store(cas_root).ok();
     let project_rule_store: Option<Arc<dyn RuleStore>> = open_rule_store(cas_root).ok();
     let task_store: Option<Arc<dyn TaskStore>> = open_task_store(cas_root).ok();
     let project_skill_store: Option<Arc<dyn SkillStore>> = open_skill_store(cas_root).ok();
-    // Distilled project knowledge (EPIC cas-7d31). An absent store just means
-    // no knowledge section: SessionStart must still build on a repo that has
-    // never been distilled.
     let knowledge_store: Option<Arc<dyn KnowledgeStore>> = SqliteKnowledgeStore::open(cas_root)
         .ok()
         .map(|s| Arc::new(s) as Arc<dyn KnowledgeStore>);
@@ -785,7 +743,6 @@ pub fn build_plan_context(
     let scorer_ref: Option<&dyn ContextScorer> =
         hybrid_scorer.as_ref().map(|s| s as &dyn ContextScorer);
 
-    // Build rule match cache for performance (avoids repeated glob parsing)
     let all_rules: Vec<Rule> = {
         let mut rules = Vec::new();
         if let Some(ref store) = project_rule_store {
@@ -797,7 +754,6 @@ pub fn build_plan_context(
     };
     let rule_cache = RuleMatchCache::build(&all_rules, &input.cwd);
 
-    // Same session facts the SessionStart path uses (cas-3b80).
     let session = crate::handlers::session_query::session_query_context(cas_root, input);
 
     let pinned_entries = crate::memory_recall::MemoryRecall::open(cas_root, None)
@@ -906,7 +862,6 @@ impl ContextCandidate {
             _ => 15,
         };
 
-        // Boost items with documentation
         let doc_boost = if symbol.documentation.is_some() {
             10
         } else {
@@ -986,7 +941,6 @@ IMPORTANT: Only return the JSON object, no other text."#,
 
 /// Parse AI response to extract selected item IDs
 fn parse_ai_selection(response: &str) -> Vec<String> {
-    // Try to extract JSON from the response
     let json_start = response.find('{');
     let json_end = response.rfind('}');
 
@@ -1122,11 +1076,6 @@ fn fetch_personal_patterns_for_context(cas_root: &Path) -> Result<String, MemErr
     }
 
     if patterns.len() > 20 {
-        // EPIC cas-8888 (cas-fd9f): own_tool_prefix() — this section is
-        // appended in the cas-cli wrapper AFTER cas-core's
-        // build_context_with_stores returns, so it falls outside that
-        // function's centralized end-of-function remap and needs its own
-        // fix.
         let prefix = crate::harness_policy::own_tool_prefix();
         section.push_str(&format!(
             "\n... and {} more patterns (use `{prefix}pattern action=list` to see all)\n",
@@ -1186,9 +1135,6 @@ fn fetch_team_suggestions_for_context(cas_root: &Path) -> Result<String, MemErro
     };
 
     let team_name = cloud_config.team_slug.as_deref().unwrap_or("your team");
-    // EPIC cas-8888 (cas-fd9f): own_tool_prefix() — see the note on the
-    // patterns-section fix above; this section is likewise appended after
-    // cas-core's centralized remap has already run.
     let prefix = crate::harness_policy::own_tool_prefix();
 
     let mut section = format!(
@@ -1284,9 +1230,6 @@ pub fn build_mcp_tools_section(cas_root: &Path) -> String {
         total_tools
     ));
     parts.push(String::new());
-    // EPIC cas-8888 (cas-fd9f): own_tool_prefix() — appended after
-    // cas-core's centralized remap has already run, same as the two
-    // cloud-pattern sections above.
     let prefix = crate::harness_policy::own_tool_prefix();
     parts.push(format!(
         "Use `{prefix}mcp_search` to discover tools, `{prefix}mcp_execute` to call them."

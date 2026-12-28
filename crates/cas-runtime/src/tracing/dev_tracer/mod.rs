@@ -58,7 +58,6 @@ impl DevTracer {
             return Ok(DEV_TRACER.get().unwrap().is_some());
         }
 
-        // Load config to check dev mode
         let config = Config::load(cas_root).unwrap_or_default();
         let dev_config = config.dev.unwrap_or_default();
 
@@ -68,7 +67,6 @@ impl DevTracer {
             return Ok(false);
         }
 
-        // Create trace store
         let trace_path = cas_root.join("traces.db");
         let store = TraceStore::open(&trace_path)?;
 

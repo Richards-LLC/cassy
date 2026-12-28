@@ -2,13 +2,7 @@ import { test, expect, holdPageClock, journeyPart } from "./journey";
 import { journeyStamp } from "./clock";
 import { SCOPES, type Machine } from "./hub-double";
 
-// cas-d6bf: seven live gabber-studio sessions on one machine, on the
-// operator's phone. Before the fix, an Exit line under every row left
-// room for about three and a half sessions. With a conversation open, End
-// session also emptied the list for about 4.4 s and dropped focus to the page.
 const NAMES = ["calm-puma-34", "wild-shark-68", "noble-cheetah-84", "quiet-otter-12", "brave-lynx-7", "swift-heron-51", "amber-fox-29"];
-// Rows sort by supervisor name, so this is the bottom row of the list. Its
-// confirmation has the least room, and ending it moves focus to the row above.
 const LAST = "wild-shark-68";
 const ATLAS: Machine = {
   id: "atlas",
@@ -24,12 +18,9 @@ test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true
 test("HUB-J16 end a session from my phone", journeyPart, async ({ page, journey }) => {
   const hub = await journey.hub({ machines: [ATLAS], paired: ["atlas"], scopes: { atlas: [...SCOPES, "factory-manage"] } });
   const list = page.getByRole("navigation", { name: "Choose a supervisor" });
-  // A row is named "gabber-studio on Atlas, <codename>, …"; Exit controls are not.
   const rows = list.getByRole("button", { name: /^gabber-studio on / });
   const row = (codename: string) => rows.filter({ hasText: codename });
-  // Rows sort by supervisor name, so the last End control belongs to LAST (asserted below).
   const lastEnd = () => list.getByTestId("conversation-end").last();
-  /** Rows whose whole box is inside the list's visible area. */
   const rowsInView = () => list.evaluate((nav) => {
     const box = nav.getBoundingClientRect();
     const rows = [...nav.querySelectorAll(".conversation-row")].map((node) => { const r = node.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, height: r.height }; });
@@ -42,9 +33,7 @@ test("HUB-J16 end a session from my phone", journeyPart, async ({ page, journey 
     await expect(rows).toHaveCount(7);
     const bounds = await rowsInView();
     expect(bounds.count, `at least six sessions fit the phone list: ${JSON.stringify(bounds)}`).toBeGreaterThanOrEqual(6);
-    // Exit is in each row's corner, not a line of its own.
     await expect(list.getByRole("button", { name: "Exit calm-puma-34 on Atlas" })).toBeVisible();
-    // cas-339a: each row's time belongs to the row, and End is its own 44px column.
     const hits = await list.evaluate((nav) => [...nav.querySelectorAll<HTMLElement>(".conversation-row")].map((node) => {
       const time = node.querySelector(".conversation-when")!.getBoundingClientRect();
       const end = node.nextElementSibling!.querySelector(".conversation-end-ask")!.getBoundingClientRect();
@@ -59,8 +48,6 @@ test("HUB-J16 end a session from my phone", journeyPart, async ({ page, journey 
     await row("swift-heron-51").getByTestId("conversation-when").tap();
     const back = page.getByRole("button", { name: "Conversations", exact: true });
     await expect(back).toBeVisible();
-    // The list rebuilt by the back tap restores its place in the next frame. Held
-    // here, that frame runs after Exit's confirmation, as it does on a slow host.
     await holdPageClock(page);
     await back.tap();
     await expect(rows).toHaveCount(7);
@@ -68,7 +55,6 @@ test("HUB-J16 end a session from my phone", journeyPart, async ({ page, journey 
 
   await journey.stage("Exit asks at once, focused on Cancel", async () => {
     const last = lastEnd();
-    // The confirmation is there in the same task as the tap: no wait for a catalog poll.
     const at = await last.evaluate((control) => {
       control.querySelector<HTMLButtonElement>(".conversation-end-ask")!.click();
       const nav = control.closest("nav")!;
@@ -91,15 +77,10 @@ test("HUB-J16 end a session from my phone", journeyPart, async ({ page, journey 
 
   await journey.stage("A failed Exit keeps its row and returns focus for retry (cas-a549)", async () => {
     const last = lastEnd();
-    // One refused request, then the normal protocol double handles the retry.
     await page.route(`**/v1/sessions/gabber-studio-${LAST}?*`, async (route) => {
       if (route.request().method() !== "DELETE") return route.fallback();
       await route.fulfill({ status: 500, json: { error: "internal_error" } });
     }, { times: 1 });
-    // cas-9ae6: what a screen reader says. Each change of text is attributed
-    // to its nearest live region (role status/alert/log or aria-live, an
-    // aria-live="off" ancestor silencing it); the control focus lands on is
-    // read with its description.
     await page.evaluate(() => {
       const w = window as unknown as { __heard: string[] };
       w.__heard = [];
@@ -134,17 +115,12 @@ test("HUB-J16 end a session from my phone", journeyPart, async ({ page, journey 
     const failure = `Could not confirm that ${LAST} on Atlas stopped. Check the session before trying Exit again.`;
     await expect(last.getByTestId("conversation-end-error")).toHaveText(failure);
     await expect(last.getByRole("button", { name: `Exit ${LAST} on Atlas` })).toBeFocused();
-    // Focus came back to Exit, which reads the failure as its
-    // description, so the failure is not also an alert: said once (cas-9ae6).
-    // The page clock runs half a second of the app's own timers at once, so a
-    // late second announcement is caught however loaded the host (cas-c4b2).
     await page.clock.runFor(500);
     const heard = await page.evaluate(() => (window as unknown as { __heard: string[] }).__heard);
     expect(heard.filter((words) => words.includes("Could not confirm")), "the failure is said once").toEqual([failure]);
     await expect(row(LAST)).toHaveCount(1);
     await expect(rows).toHaveCount(7);
     expect(hub.ends).toEqual([]);
-    // Enter on the returned control deliberately opens a fresh confirmation.
     await page.keyboard.press("Enter");
     await expect(last.getByRole("button", { name: "Cancel" })).toBeFocused();
   });
@@ -154,19 +130,15 @@ test("HUB-J16 end a session from my phone", journeyPart, async ({ page, journey 
     await last.getByRole("button", { name: "Cancel" }).tap();
     await expect(last.getByRole("button", { name: `Exit ${LAST} on Atlas` })).toBeFocused();
     expect(hub.ends).toEqual([]);
-    // cas-e634: keyboard only — Enter on End, Tab from Cancel to confirm, Enter.
-    // cas-f60a: Cancel comes first, so the confirm is the next stop.
     await page.keyboard.press("Enter");
     await expect(last.getByRole("button", { name: "Cancel" })).toBeFocused();
     await page.keyboard.press("Tab");
     await expect(last.getByRole("button", { name: "Exit", exact: true })).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(row(LAST)).toHaveCount(0);
-    // The ended row was the last: focus lands on the row before it, never on the page.
     await expect(row("swift-heron-51")).toBeFocused();
     expect(hub.ends).toEqual([{ machine: "atlas", session: `gabber-studio-${LAST}`, scopes: [...SCOPES, "factory-manage"] }]);
     await expect(list.getByTestId("conversation-group-head")).toContainText("6");
-    // cas-f60a: told it ended, on screen where the row was and to a screen reader.
     await expect(list.getByTestId("conversation-ended")).toContainText(String(LAST));
     await expect(list.getByTestId("conversation-ended")).toBeInViewport();
     await expect(page.getByRole("status", { name: "Session ended", exact: true })).toContainText(String(LAST));

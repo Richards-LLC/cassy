@@ -504,25 +504,9 @@ fn failure_classes(cas_root: &Path, task_id: &str) -> Option<String> {
 }
 
 fn repair_class_guidance(cas_root: &Path, task_id: &str) -> String {
-    let recurring = crate::tools::core::task::repeat_review::recurring_blocking_files(cas_root, task_id)
-        .unwrap_or_default();
-    let instruction = match failure_classes(cas_root, task_id) {
+    match failure_classes(cas_root, task_id) {
         Some(classes) => format!("Failure class: {classes}. {REPAIR_CLASS_FIX_INSTRUCTION}"),
         None => REPAIR_CLASS_FIX_INSTRUCTION.to_string(),
-    };
-    if recurring.is_empty() {
-        instruction
-    } else {
-        let files = recurring
-            .iter()
-            .take(3)
-            .map(|entry| entry.file.as_str())
-            .collect::<Vec<_>>()
-            .join(", ");
-        format!(
-            "{instruction} Repeated blocking findings in {files} require `{}` (outcomes × required result × code line) in the task artifacts directory before re-park.",
-            crate::tools::core::task::repeat_review::FLOW_FILE_NAME,
-        )
     }
 }
 
@@ -1299,8 +1283,6 @@ fn emit_task_lifecycle_transition_in_project(
         };
     }
 
-    // cas-ecff: with an owning supervisor, prompt delivery store is required.
-    // Missing/failed open must leave durable pending (no stamp) and surface repair.
     let Some(pq) = prompt_queue else {
         record_outbox_hold(supervisor_queue, notification_id, "prompt_queue unavailable");
         return Err(format!(
@@ -1426,7 +1408,6 @@ pub fn reconcile_blocked_task_alert(
             && now >= dispatch.resolved_at.unwrap_or(dispatch.requested_at)
                 + chrono::Duration::minutes(5)
         {
-            // GH #2383: a held automatic close names the gate it recorded.
             let held = super::merge_close::no_delivery_close_hold(&task.notes, &dispatch.id)
                 .map(|gate| format!("Verification was approved, but Cassy's automatic no-delivery close is held by: {gate} Resolve that gate, then finish its close."));
             let reason = if let Some(held) = held.as_deref() {
@@ -1807,8 +1788,6 @@ fn deliver_lifecycle_outbox_row_with_agents(
             notification.id
         )
     })?;
-    // cas-3e412: started/ready relays were retired; settle legacy pending rows
-    // without prompting the supervisor.
     if matches!(
         payload.get("transition").and_then(|v| v.as_str()),
         Some("task_started" | "task_ready")

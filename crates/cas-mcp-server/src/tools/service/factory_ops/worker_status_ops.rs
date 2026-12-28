@@ -68,9 +68,7 @@ impl CasService {
             Ok(live) => format!("\nWorker capacity: {}", live.render(&config)),
             Err(error) => format!("\nWorker capacity unavailable: {error}"),
         });
-        // cas-2c0b8: who spends the shared GitHub quota.
         binary_versions.push_str(&format!("\n{}", crate::gh_budget::worker_status_line()));
-        // cas-df20e: live per-provider Home Gateway quota headroom summary.
         let quota_line = {
             let root = self.inner.cas_root.clone();
             tokio::task::spawn_blocking(move || {
@@ -112,7 +110,6 @@ impl CasService {
             let capacity = crate::factory_capacity_wait::render(&self.inner.cas_root,
                 factory_session.as_deref(), chrono::Utc::now());
             if !capacity.is_empty() { summary.push_str(&format!("\n{capacity}")); }
-            // cas-73b5: the fast poll surfaces a wedged daemon loop too.
             let health = factory_session
                 .as_deref()
                 .map(|session| {
@@ -133,11 +130,6 @@ impl CasService {
                 &self.inner.cas_root,
                 mailbox_session.as_deref(),
             );
-            // Preserve the summary's session heading and worker rows. Only an
-            // urgent daemon-health finding belongs above that scope heading.
-            // cas-f707: a failing cloud registration makes this supervisor
-            // invisible to its peers; the fast poll says so (local read only),
-            // after the scope heading and rows, before the mailbox footer.
             let presence = self
                 .inner
                 .get_registered_agent_id_read_only()
@@ -158,8 +150,6 @@ impl CasService {
             return Ok(Self::success(answer));
         }
 
-        // cas-e477: supervisors of this repo on other machines or sessions,
-        // from Cassy Cloud. Not on the summary fast path, which stays local.
         let full = req.full == Some(true);
         let (idle_peer_hint, mut peers_section) = {
             let cas_root = self.inner.cas_root.clone();
@@ -176,28 +166,6 @@ impl CasService {
             peers_section.push_str(&crate::supervisor_continuity::status_section(&self.inner.cas_root));
         }
 
-        // Opportunistically prune stale agents so status output stays actionable.
-        // Worker threshold tightened from 120s → 30s per cas-2749 so a dead CC
-        // client is detected within one supervisor poll. Paired with the
-        // daemon-side PID liveness gate in mcp::daemon::send_agent_heartbeat,
-        // a crashed worker stops heartbeating within the 30s daemon tick and
-        // transitions to "dead" in the next status call. Supervisors/directors
-        // are long-lived and less chatty and are filtered out of the prune by
-        // the role check below; they remain visible until their own
-        // daemon-level cleanup eventually removes them.
-        //
-        // See the module-level `WORKER_STALE_SECS` and `WORKER_DEAD_SECS`
-        // constants (cas-8240) for the two-band model that separates the
-        // prune + `[stale]` indicator (30s) from the hard `[DEAD]` + transcript
-        // surface (75s).
-        //
-        // cas-1ec7: cross-correlate with the worker_activity event log before
-        // pruning. A worker whose heartbeat lapsed during a long CPU-bound
-        // operation (cargo build/test stretches) but who has a recent
-        // WorkerFileEdited or WorkerGitCommit event within the same window is
-        // NOT stale — it's just busy. Suppress the prune for these workers and
-        // surface a "[heartbeat stale, active I/O]" annotation so the
-        // supervisor can see the dual-signal without misdiagnosing a dead worker.
         let worker_stale_threshold_secs: i64 = WORKER_STALE_SECS;
 
         // Query recent I/O events once, reuse per agent in the prune loop.
@@ -210,14 +178,6 @@ impl CasService {
                 .unwrap_or_default()
         };
 
-        // cas-9829: configurable stall threshold (`[factory]
-        // stall_threshold_secs` in `.cas/config.toml`, default
-        // `cas_factory::DEFAULT_STALL_THRESHOLD_SECS`) used below to mark a
-        // worker row `⚠ STALLED` when it has an in-progress task but no
-        // observable activity past the threshold — the same signal the
-        // director uses for the `WorkerStalled` auto-nudge/escalation, now
-        // surfaced for a supervisor manually polling `worker_status`.
-        // Each row scales it to that worker's effort, as the director does.
         let context_recycle_threshold_percent: u8 = {
             use crate::config::Config;
             Config::load(&self.inner.cas_root)
@@ -226,12 +186,6 @@ impl CasService {
                 .worker_context_checkpoint_percent()
         };
 
-        // cas-86c5: wider activity window (10 min) for the per-worker "last
-        // activity" line in worker_status. A worker in the investigation phase
-        // emits checkpoint events but no edits; showing "last activity: 45s ago
-        // (checkpoint)" is the signal that tells the supervisor NOT to reset.
-        // The window covers the longest stall window in scope: activity a
-        // high-effort worker is still allowed must not read as none at all.
         let activity_window = scoped_workers
             .iter()
             .map(|agent| cas_factory::agent_stall_threshold_secs(agent, stall_secs))
@@ -265,9 +219,6 @@ impl CasService {
                 .unwrap_or_default()
         };
 
-        // Agents suppressed from pruning due to recent I/O activity or a live
-        // harness PID. Used in the render loop to show the dual-signal
-        // annotation (cas-1ec7 I/O / cas-3e56 process-alive).
         let mut active_io_suppressed: std::collections::HashSet<String> =
             std::collections::HashSet::new();
         let mut process_alive_suppressed: std::collections::HashSet<String> =
@@ -290,21 +241,15 @@ impl CasService {
                 if agent.role == AgentRole::Supervisor || agent.role == AgentRole::Director {
                     continue;
                 }
-                // cas-1ec7: suppress stale-prune when observable I/O is recent.
                 if has_recent_worker_io_activity(&recent_io_events, &agent.id) {
                     active_io_suppressed.insert(agent.id.clone());
                     continue;
                 }
-                // cas-3e56 / cas-e98e: suppress when process proves mid-turn.
-                // Prefer revive of already-Stale rows so agent_list and
-                // worker_status agree on Active identity.
                 if agent_process_is_alive(&agent) {
                     process_alive_suppressed.insert(agent.id.clone());
                     let _ = store.revive(&agent.id);
                     continue;
                 }
-                // cas-2e81: capture held leases BEFORE mark_stale revokes them,
-                // then park orphaned InProgress tasks + emit worker_died.
                 let held: Vec<String> = store
                     .list_agent_leases(&agent.id)
                     .unwrap_or_default()
@@ -374,8 +319,6 @@ impl CasService {
             }
         }
 
-        // cas-2e81: reclaim expired leases and park tasks when the holder is
-        // already dead/stale (lease expiry alone must not silence orphans).
         if let Ok(active_leases) = store.list_active_leases() {
             let now = chrono::Utc::now();
             let expired: Vec<(String, String)> = active_leases
@@ -416,8 +359,6 @@ impl CasService {
         }
         let (agents, duplicate_registrations_filtered) = dedupe_authoritative_agents(agents);
 
-        // cas-2e81: always surface recently-died-while-leased even when the
-        // Active roster is empty — "None active" must not hide a mid-P0 crash.
         let live_worker_names: std::collections::HashSet<String> = agents
             .iter()
             .filter(|agent| agent.role == AgentRole::Worker)
@@ -431,13 +372,6 @@ impl CasService {
             &live_worker_names,
         );
 
-        // GH #60: recent spawn lifecycle, resolved once for both render paths.
-        // Load it BEFORE the empty-roster early return — "no agents" is
-        // precisely the case where a failed or unconsumed spawn is the answer,
-        // and the old output said only "None active", which reads like an
-        // empty fleet rather than a spawn that died.
-        // cas-73b5 (GH #970): a wedged daemon loop or an undrained spawn queue
-        // goes above everything else; the daemon cannot report it itself.
         let daemon_health_section = factory_session
             .as_deref()
             .map(|session| {
@@ -454,23 +388,9 @@ impl CasService {
             .map(|rows| format_spawn_lifecycle_section(&rows, chrono::Utc::now()))
             .unwrap_or_default();
 
-        // cas-7787 (GH #160): lifecycle relays that expired without ever
-        // reaching the supervisor. This goes FIRST, above the roster, and is
-        // rendered even when no agents are registered — the whole failure mode
-        // being fixed is that a lost relay left no trace anywhere, so the
-        // fleet read silence as "nothing is waiting on me".
         let undelivered_relays = crate::store::open_prompt_queue_store(&self.inner.cas_root)
             .ok()
             .map(|queue| {
-                // A terminal task is positive evidence that the lifecycle
-                // relay's requested supervisor action is moot. Reconcile it
-                // durably (while retaining the forensic prompt row) before
-                // sampling the remaining actionable backlog. Scan the same
-                // bounded maximum as worker-death coalescing so task-free
-                // informational deaths cannot occupy the ten-row display cap.
-                // cas-5871: a relay to a supervisor whose session has ended
-                // can no longer be acted on by anyone it was for either. One
-                // call; it takes the write lock only when a relay is due.
                 let _ = queue.reconcile_lifecycle_relays();
                 if req.detail.unwrap_or(false) {
                     queue.list_undelivered_lifecycle_relays_with_holds(i64::MAX as usize)
@@ -485,13 +405,6 @@ impl CasService {
             format_undelivered_relay_section(&undelivered_relays)
         };
 
-        // GH #699: `agents` is scoped to the caller's factory session, so a
-        // second supervisor live on this same clone never appeared here — yet
-        // both share this `.cas/` state and either one's reset, merge or
-        // shutdown can reap the other's workers. Re-read the roster unscoped
-        // so every surface below can name every live supervisor session on the
-        // checkout, including the "no agents of my own" path that the second
-        // supervisor lands on first.
         let now = chrono::Utc::now();
         let live_supervisor_sessions: Vec<_> = store
             .list(None)
@@ -568,8 +481,6 @@ impl CasService {
         output.push_str(&daemon_health_section);
         output.push_str(&undelivered_section);
         output.push_str(&idle_peer_hint);
-        // cas-cce1: everything above the cut is urgent and stays first; the
-        // compact view puts the live roster here and bounds only what follows.
         let urgent_len = output.len();
         if compact && !not_live.is_empty() {
             let rows: Vec<_> = not_live
@@ -585,25 +496,6 @@ impl CasService {
             ));
         }
 
-        // cas-d165 (Finding 2): assignees of currently InProgress tasks,
-        // resolved ONCE for the whole roster. `has_in_progress_task` below
-        // must not rely on lease presence alone — leases are a fixed-
-        // duration claim nothing in production renews (see the long
-        // comment at the `has_in_progress_task` computation), so they
-        // silently expire under a genuinely working agent. Real task
-        // assignment is the ground truth; a lease is corroborating (and
-        // currently the only) evidence *before* that expiry.
-        // GH #67: keep the whole task, not just the assignee name. The
-        // supervisor had to open the task store (or the worktree) to learn
-        // WHICH task a worker was holding; the roster knew all along.
-        //
-        // cas-e728 (GH #105): every task list here is read at RENDER time, and
-        // the lease check below is cross-referenced against them, so a task
-        // that closed a second ago can never keep reading as in-progress.
-        // cas-e728: a failed read must not masquerade as "nobody has a task".
-        // Every worker's task line and stall verdict derives from these lists,
-        // so silently defaulting to empty would turn one SQLITE_BUSY into a
-        // whole status page of false reassurance.
         let mut task_read_failed = false;
         let all_in_progress_tasks: Vec<cas_types::Task> = {
             use crate::store::open_task_store;
@@ -624,16 +516,6 @@ impl CasService {
                 }
             }
         };
-        // cas-e728: the set of tasks that are in progress *right now*. A lease
-        // is a fixed-duration row that outlives the work — closing a task
-        // through any path that does not explicitly release it (a direct status
-        // update, a supervisor-side close, a crashed worker) leaves the lease
-        // on the books for the rest of its duration (default 30 minutes). Before
-        // this set existed, that stale lease alone made `has_in_progress_task`
-        // true, so `worker_status` told supervisors a finished worker had a task
-        // "in progress" and rendered `⚠ STALLED ... while task in progress` at
-        // it — the stale attribution behind the wrongful stall accusations in
-        // the report.
         let mut unfinished_task_ids: std::collections::HashSet<String> =
             all_in_progress_tasks.iter().map(|t| t.id.clone()).collect();
         let in_progress_tasks: Vec<cas_types::Task> = all_in_progress_tasks
@@ -644,11 +526,6 @@ impl CasService {
             .iter()
             .filter_map(|t| t.assignee.clone())
             .collect();
-        // cas-e728 (GH #105): the finished-awaiting-merge state is the anomaly
-        // the stall flag structurally cannot see — the worker is healthy, its
-        // work is done, and it is waiting on the SUPERVISOR. It rendered as
-        // "task: none assigned", indistinguishable from an idle worker with
-        // nothing to do, so it read as "free" when it was actually blocking.
         let parked_tasks: Vec<cas_types::Task> = {
             use crate::store::open_task_store;
             open_task_store(&self.inner.cas_root)
@@ -656,12 +533,6 @@ impl CasService {
                 .map(|ts| {
                     [
                         cas_types::TaskStatus::AwaitingMerge,
-                        // cas-e728: Blocked literally means "waiting on
-                        // something". It is not in progress, so it must not
-                        // count toward the stall verdict — but it must still be
-                        // NAMED, or a blocked worker renders as idle-with-
-                        // nothing-to-do, the same hole this fix closes for
-                        // awaiting-merge.
                         cas_types::TaskStatus::Blocked,
                     ]
                     .into_iter()
@@ -671,10 +542,6 @@ impl CasService {
                 })
                 .unwrap_or_default()
         };
-        // cas-78bf: retain assigned Open tasks (including their assignment
-        // timestamp) so worker_status can distinguish the normal dispatch
-        // grace window from a worker that has held work without ever
-        // starting it past the configured stall threshold.
         let capacity = crate::factory_capacity_wait::render(&self.inner.cas_root,
             factory_session.as_deref(), chrono::Utc::now());
         if !capacity.is_empty() { output.push_str(&format!("{capacity}\n\n")); }
@@ -694,12 +561,6 @@ impl CasService {
                 }
             }
         };
-        // cas-e728: a lease taken between `claim` and `start` points at a task
-        // that is still Open — that IS work in flight, so Open counts as
-        // unfinished here. What must NOT count is a task that has reached a
-        // terminal-for-the-worker state (Closed, AwaitingMerge,
-        // AwaitingMerge): the work is over, and only the lease row
-        // outlived it.
         unfinished_task_ids.extend(all_open_tasks.iter().map(|t| t.id.clone()));
         let assigned_open_tasks: Vec<cas_types::Task> = all_open_tasks
             .into_iter()
@@ -721,28 +582,6 @@ impl CasService {
             .chain(["supervisor".to_string(), "director".to_string()])
             .collect();
         let outbound_target_refs: Vec<&str> = outbound_targets.iter().map(String::as_str).collect();
-        // cas-e728 (GH #105): per-worker inbox state — how many messages the
-        // worker has NOT consumed, and how old the oldest one is.
-        //
-        // Keyed on recipient-seen state, NOT `processed_at`: the daemon stamps
-        // `processed_at` the instant it hands a row to the transport, so that
-        // column answers "has the daemon ticked", not "has the worker read
-        // it" — counting it would report an empty inbox for precisely the case
-        // this signal exists to catch (message delivered, worker never woke).
-        // The shared store query also fans `all_workers` broadcasts out to
-        // every recipient, so a broadcast nobody acted on can no longer render
-        // as "inbox empty".
-        //
-        // Read-only by construction: a supervisor polling status must never
-        // mark a worker's mail seen.
-        //
-        // cas-f08d (GH #147): the count alone was not enough. A fired reminder
-        // is delivered through this same queue, and the wait pattern workers
-        // are REQUIRED to follow (act once, arm a reminder, end the turn) never
-        // calls `inbox_poll` — so a reminder the worker demonstrably acted on
-        // stayed "unread" forever and read as a wedged harness. The rows are
-        // therefore also read (never consumed) and joined against pending
-        // reminders so the two can be told apart.
         let now = chrono::Utc::now();
         let pending_reminder_waits = pending_reminder_waits(&self.inner.cas_root, now);
         let prompt_queue = crate::store::open_prompt_queue_store(&self.inner.cas_root).ok();
@@ -789,7 +628,6 @@ impl CasService {
             .filter(|a| {
                 (a.role == AgentRole::Supervisor || a.role == AgentRole::Director)
                     && if owned.is_some() {
-                        // When scoped, only show this supervisor (not others)
                         self_name.as_ref() == Some(&a.name)
                     } else {
                         true
@@ -797,22 +635,9 @@ impl CasService {
             })
             .collect();
 
-        // The roster above is session-scoped; the unscoped read hoisted before
-        // the empty-agents branch supplies every other live supervisor on this
-        // clone (GH #699), so this section names them instead of hiding them.
         let rendered_names: std::collections::BTreeSet<&str> =
             supervisors.iter().map(|a| a.name.as_str()).collect();
 
-        // cas-5087: naming the other live supervisors was only half the answer.
-        // Before a gate an operator needs to know WHAT each of them is in the
-        // middle of, because that is what decides whether a merge, reset or
-        // shutdown collides with somebody's release.
-        //
-        // Read once for the whole block. A failed read is reported as
-        // `Unavailable` on every row rather than silently rendering "no epic":
-        // this surface is checked immediately before destructive actions, so a
-        // missing signal must never read as a reassuring one — and it must
-        // never fail the whole report either (cas-e728's rule for this page).
         let (supervisor_epics, supervisor_epic_read_failed) = {
             use crate::store::open_task_store;
             match open_task_store(&self.inner.cas_root).map_err(|e| e.to_string()) {
@@ -920,8 +745,6 @@ impl CasService {
         output.push_str(&peers_section);
         output.push('\n');
 
-        // cas-cce1: rendered apart from `output` so the compact view can put
-        // the live roster right under the scope header, out of the byte bound.
         let mut workers_section = String::new();
         if workers.is_empty() {
             workers_section.push_str("Workers: None active\n");
@@ -930,17 +753,6 @@ impl CasService {
             for agent in workers {
                 let elapsed = (chrono::Utc::now() - agent.last_heartbeat).num_seconds();
                 let since = format!("{elapsed}s ago");
-                // cas-8240 two-band model — see `liveness_label_for`.
-                //
-                // cas-1ec7: prefer "[heartbeat stale, active I/O]" over "[stale]"
-                // for workers that were suppressed from the stale-prune because a
-                // recent WorkerFileEdited/WorkerGitCommit event confirms they are
-                // still making progress despite a heartbeat lapse (e.g. during a
-                // long cargo build/test run).
-                //
-                // cas-3e56: "[alive — heartbeat stale]" when the registered
-                // harness PID is still live. Honest dual-signal so supervisors
-                // never re-spawn solely on heartbeat age.
                 let liveness_label = if active_io_suppressed.contains(&agent.id) {
                     " [heartbeat stale, active I/O]"
                 } else if process_alive_suppressed.contains(&agent.id) {
@@ -966,7 +778,6 @@ impl CasService {
                 .await;
                 let clone_path = worktree_status.clone_path;
                 let clone_info = worktree_status.clone_info;
-                // cas-844bf: git introspection — branch/HEAD/ahead-behind/dirty/PR
                 let git_info = worktree_status.git_info;
                 let session_uuid = agent.cc_session_id.as_deref().unwrap_or(&agent.id);
                 let worker_cli = worker_cli_from_agent(agent);
@@ -1054,10 +865,6 @@ impl CasService {
                     transcript_path_for_worker.as_deref(),
                     worker_cli,
                 );
-                // cas-4fb9 / cas-71d9: checkpoint/heartbeat freshness cannot
-                // answer whether the harness actually started a turn. Render
-                // the harness's own artifact-backed turn observation
-                // separately; Claude's transcript is now authoritative too.
                 let harness_turn_info = if worker_cli == cas_mux::SupervisorCli::OpenCode {
                     String::new()
                 } else {
@@ -1073,25 +880,6 @@ impl CasService {
                 } else {
                     harness_publishes_turn_start(worker_cli) && transcript_path_for_worker.is_some()
                 };
-                // Surface transcript path only for hard-dead workers so the
-                // supervisor can salvage whatever was in-flight when the CC
-                // client died (cas-2749 AC: transcript-path-surfacing on
-                // crash). The `[stale]` tier does NOT emit the transcript —
-                // a worker lagging past 30s under scheduler jitter does not
-                // need its transcript surfaced yet, and emitting it there
-                // would produce the false-positive noise cas-8240 is fixing.
-                //
-                // cas-900b: when we do emit, render the rich harness-aware
-                // resolution. It surfaces the real path, a labelled likely
-                // path, or every ambiguous candidate, plus session_id so a
-                // supervisor can independently search the transcript tree.
-                //
-                // In factory mode, `agent.id` is the CC SessionStart UUID
-                // (daemon.rs + server/mod.rs both construct the Agent via
-                // `Agent::new(session_id, name)`). If `cc_session_id` is
-                // ever populated separately in the future we prefer it —
-                // but for now `id` is the right key and has been correct
-                // since cas-2749.
                 let transcript_info = if worker_cli == cas_mux::SupervisorCli::OpenCode {
                     let mapped_live = opencode_observation.as_ref().is_some_and(|observation| {
                         matches!(
@@ -1107,7 +895,6 @@ impl CasService {
                         String::new()
                     } else {
                         opencode_observation.as_ref().map_or_else(
-                            // The status line below gives the reason.
                             || "\n    OpenCode export: no recorded session".to_string(),
                             |observation| {
                                 crate::tools::service::opencode_liveness::export_session(
@@ -1139,10 +926,6 @@ impl CasService {
                 } else {
                     String::new()
                 };
-                // Surface session UUID alongside the friendly name so the
-                // supervisor can cross-reference task-ownership errors
-                // ("owned by worker-backfill (0a7f2802-...)") without manual
-                // table-lookup. cas-85bf.
                 let model_info = match (
                     agent.metadata.get("worker_model"),
                     agent.metadata.get("worker_effort"),
@@ -1165,15 +948,6 @@ impl CasService {
                 let account_info = if usage_limited {
                     format!("{account_info}{}", worker_usage_reset_lines(agent, transcript_path_for_worker.as_deref(), now))
                 } else { account_info };
-                // Context usage (cas-573c): cheap tail-read of the session
-                // transcript to surface a coarse band so the supervisor can
-                // proactively preserve work before compaction. Falls back
-                // silently when the transcript isn't found yet (new workers).
-                //
-                // cas-d165: hoisted out of the `context_info` block so the
-                // same resolved path can also feed the in-flight-tool-call
-                // check below — one resolution, two consumers, instead of
-                // globbing/reading the transcript twice per worker.
                 let context_usage = transcript_path_for_worker
                         .as_deref()
                     .and_then(|path| worker_context_usage(&self.inner.cas_root, agent, path));
@@ -1188,47 +962,6 @@ impl CasService {
                     })
                     .unwrap_or_default();
                 let compaction_info = format_context_checkpoint_status(&agent.metadata);
-                // cas-86c5: surface per-worker "last activity" age so the
-                // supervisor can distinguish an actively-investigating worker
-                // (no edits yet, but recent checkpoint events) from one that
-                // is truly stalled. A clean diff + fresh checkpoint is normal
-                // during the analysis phase; no events for >5 min is a stall.
-                // cas-9829: a worker with an in-progress task and no
-                // activity past `stall_threshold_secs` is STALLED, not
-                // merely "investigating" — the soft hedge reads as fine and
-                // is easy to skim past in a supervisor's manual poll.
-                //
-                // cas-d165 (Finding 2, ozer wave-2 report): a lease is a
-                // fixed-duration claim that NOTHING in production ever
-                // renews (`renew_lease` has no MCP-tool call site — grep
-                // confirms it's dead outside tests). Any task that runs
-                // longer than the configured lease duration (default 30m,
-                // `[lease] default_duration_mins`) has its lease reclaimed
-                // by the `reclaim_expired_leases` sweep above **even while
-                // the worker is genuinely, actively working** — heartbeat
-                // freshness alone keeps `recover_expired_leases_for_dead_holders`
-                // from touching the task, so `task.status`/`assignee` stay
-                // exactly as they were, but `list_agent_leases` now returns
-                // empty. Gating `has_in_progress_task` on the lease alone
-                // therefore silently goes blind ~30 minutes into every
-                // single task, tripping exactly the "task list
-                // status=in_progress returns ZERO despite every worker
-                // having an assignee" symptom from the fleet-wide-wedge
-                // report. Fixed by ALSO checking real task assignment
-                // (`in_progress_assignees`, built once above from
-                // `task_store.list(InProgress)`) — a worker counts as
-                // holding an assignment if it has an active lease OR an
-                // InProgress task assigned to its name/id, matching the
-                // supervisor's "assignment-or-lease, not lease alone"
-                // guidance.
-                //
-                // cas-e728 (GH #105): a lease only corroborates in-progress
-                // work while the task it points at is STILL in progress.
-                // Leases are never renewed and are not always released on
-                // close, so an unqualified `!leases.is_empty()` kept a
-                // finished worker looking busy for the rest of the lease
-                // duration (default 30m) and drove `⚠ STALLED ... while task
-                // in progress` at workers with nothing assigned.
                 let has_in_progress_task = store
                     .list_agent_leases(&agent.id)
                     .map(|leases| {
@@ -1238,13 +971,7 @@ impl CasService {
                     })
                     .unwrap_or(false)
                     || in_progress_assignees.iter().any(|assignee| cas_types::task_assignee_matches(Some(assignee), &agent.id, &agent.name));
-                // cas-a653: hook-less harnesses (Codex) only emit Cassy events
-                // on their own MCP calls — fold in the transcript's own mtime
-                // so this doesn't freeze at the age of the last Cassy call
-                // while the worker keeps working via exec_command/apply_patch.
-                // Reuses the same transcript path already resolved above for
-                // context_info/in_flight_tool_call, and the same
-                // wedged::transcript_mtime_age primitive `is-wedged` trusts.
+                // Codex can update its transcript without emitting a Cassy hook event.
                 let artifact_last_activity = last_worker_activity_secs_with_harness_turn(
                     &activity_events,
                     &agent.id,
@@ -1279,21 +1006,6 @@ impl CasService {
                     latest_worker_file_write_at(&file_write_events, &agent.id),
                     now,
                 );
-                // cas-d165 (Finding 1): reuse the SAME liveness evidence as
-                // cas-7e85 / `cas factory is-wedged` — an outstanding tool
-                // call (e.g. a dispatched research subagent) proves the
-                // worker is actively waiting on real work, regardless of
-                // checkpoint age. Before this fix, that evidence only fed
-                // the director's WorkerStalled auto-nudge/escalation path
-                // (director/events.rs); this human-facing `⚠ STALLED`
-                // banner had NO in-flight input at all, so the two could
-                // (and did, live: agile-puma-14) disagree at the same
-                // instant — `is-wedged` says `in-flight tool call: true`
-                // while this banner said `⚠ STALLED`. Do not invent a
-                // second detector: call the identical
-                // `wedged::transcript_has_in_flight_tool_call` primitive
-                // against the same transcript path/cli resolution already
-                // computed for `context_info` above.
                 let in_flight_tool_call = if worker_cli == cas_mux::SupervisorCli::OpenCode {
                     opencode_observation
                         .as_ref()
@@ -1303,18 +1015,11 @@ impl CasService {
                         .as_deref()
                         .is_some_and(|path| transcript_has_in_flight_tool_call(path, worker_cli))
                 };
-                // cas-058e: a completed tool call may have left a real cargo
-                // build running under the worker pane. Resolve the harness PID
-                // exactly as `is-wedged` does; an unreadable process tree is
-                // deliberately not positive evidence and therefore cannot
-                // suppress a real stall.
                 let worker_pid = find_worker_pid(&RealProcessTable, &agent.name).or(agent.pid);
                 let worker_pid_alive = worker_pid.is_some_and(pid_alive);
                 let background_processes = worker_pid
                     .map(background_processes_for)
                     .unwrap_or(BackgroundProcessState::Unavailable);
-                // cas-4143: the parked call is itself the in-flight one;
-                // see wedged::classify_worker_with_pending.
                 let approval_hang = is_leader_approval_hang(
                     worker_pid_alive,
                     pending_permission.as_ref(),
@@ -1364,12 +1069,6 @@ impl CasService {
                     .then(|| own_tip_wait(&self.inner.cas_root, agent, clone_path.as_deref()?.as_ref()))
                     .flatten();
                 stalled &= own_tip_wait.is_none();
-                // cas-e728 (GH #105): inbox depth is rendered on EVERY row, not
-                // only on a row that already tripped the stall path. The most
-                // common "handed work and did not wake" shape is a worker with
-                // a parked or freshly assigned task — which is never "stalled"
-                // — so gating this on the alert hid it exactly where it was
-                // needed.
                 let worker_inbox = inbox_state
                     .get(agent.name.as_str())
                     .copied()
@@ -1430,11 +1129,6 @@ impl CasService {
                         }
                     }
                 } else if has_active_work {
-                    // Has an assignment, would otherwise read as stalled
-                    // (old/absent checkpoint), but an in-flight tool call
-                    // is direct evidence of real work in progress — never
-                    // render the ambiguous "may be investigating or idle"
-                    // hedge for a worker holding an assignment (AC3).
                     match last_activity {
                         Some((secs, phase)) => format!(
                             "\n    last activity: {secs}s ago ({phase}) — live background work (busy, not stalled)"
@@ -1460,15 +1154,6 @@ impl CasService {
                         }
                     }
                 };
-                // GH #67: name the assignment on the roster row itself.
-                // Keep the execution evidence alongside the activity verdict;
-                // legacy activity heuristics may retain an unmatched tool call
-                // across a completed turn.
-                // Keep the actionable activity verdict (for example
-                // `between turns` or `⚠ STALLED`) and append the execution
-                // evidence from the shared liveness observation. Replacing
-                // the verdict with evidence makes every row lose its alert,
-                // which hides both healthy turn boundaries and real stalls.
                 let activity_info = if let Some((_, observation)) =
                     liveness_rows.iter().filter(|_| !compact).find(|(name, _)| name == &agent.name)
                 {
@@ -1579,15 +1264,10 @@ impl CasService {
             output.push_str(&workers_section);
         }
 
-        // GH #60: spawn lifecycle — which request produced which worker, and
-        // which never registered.
         output.push_str(&spawn_section);
 
-        // cas-2e81: died-while-leased section (empty-fleet vs crash distinction).
         output.push_str(&died_section);
 
-        // cas-e728: say it out loud rather than rendering a confidently empty
-        // roster of task state.
         if task_read_failed {
             output.push_str(
                 "\n⚠ TASK STATE UNAVAILABLE: the task store could not be read for this poll, so \
@@ -1603,8 +1283,6 @@ impl CasService {
 
         output.push_str(&format!("\n{binary_versions}\n"));
         Ok(Self::success(if compact {
-            // cas-cce1: live workers are the answer, so they are never cut;
-            // only the context after them is bounded.
             format!(
                 "{}{workers_section}\n{}",
                 &output[..urgent_len],
@@ -1704,9 +1382,6 @@ impl CasService {
             .filter(is_worker_activity_event)
             .collect();
 
-        // cas-9f6f: terminal task events are durable forensic data, not live
-        // worker activity. Keep one compact count for supervisor awareness
-        // instead of letting old closed-task rows crowd out active workers.
         let closed_task_ids: std::collections::HashSet<String> =
             open_task_store(&self.inner.cas_root)
                 .ok()
@@ -1735,14 +1410,6 @@ impl CasService {
         }
         let worker_events: Vec<_> = live_worker_events.into_iter().take(20).collect();
 
-        // cas-a568: `worker_activity` is the supervisor's corroborating view
-        // for worker_status's STALLED verdict, so it must consume the same
-        // corrected signal. In particular, Codex tool calls update the rollout
-        // but usually do not emit a Cassy event. Resolve the same concrete path
-        // as worker_status (including cas-fa69's Resolved-only Codex rule) and
-        // add a transcript-backed row only when it is fresher than that
-        // worker's event-store signal. This augments the event feed rather
-        // than introducing a second activity detector.
         let transcript_activity: Vec<_> = visible_workers
             .iter()
             .filter_map(|agent| {
@@ -1807,11 +1474,6 @@ impl CasService {
             })
             .collect();
 
-        // GH #255 round 2: hooks do not reliably observe Codex file edits, so
-        // the event/transcript view above must never make a dirty worker look
-        // idle. Snapshot each visible worktree at query time as a floor under
-        // those asynchronous signals. This deliberately reuses worker_status's
-        // resolver and collector rather than inventing a third git path.
         let worktree_activity: Vec<_> = visible_workers
             .iter()
             .filter_map(|agent| {
@@ -1927,7 +1589,6 @@ impl CasService {
         // Read-only: never auto-register or revive the caller for a lookup.
         let self_id = self.inner.get_registered_agent_id_read_only().ok();
         let text = tokio::task::spawn_blocking(move || {
-            // cas-2a5a: every supervisor of the caller's own account.
             if req
                 .scope
                 .as_deref()
@@ -1986,7 +1647,6 @@ impl CasService {
         use crate::store::{open_agent_store, open_task_store};
         use cas_types::AgentRole;
 
-        // Get current agent's info
         let agent_id = self.inner.get_agent_id().map_err(|e| {
             Self::error(
                 ErrorCode::INTERNAL_ERROR,
@@ -2010,7 +1670,6 @@ impl CasService {
 
         let mut output = String::from("My Factory Context\n==================\n\n");
 
-        // Agent info
         let role_str = match agent.role {
             AgentRole::Worker => "Worker",
             AgentRole::Supervisor => "Supervisor",
@@ -2021,15 +1680,6 @@ impl CasService {
         output.push_str(&format!("**Role**: {role_str}\n"));
         output.push_str(&format!("**ID**: {}\n\n", agent.id));
 
-        // Worktree binding (cas-30c6).
-        //
-        // The branch must be resolved AT the directory this session is bound to
-        // — previously it came from wherever the MCP server process happened to
-        // be running, so my_context and the PreToolUse commit guard could report
-        // different repositories. Both now classify the same canonical binding
-        // through `factory_isolation`, and a worker bound to a sibling's
-        // worktree or to the shared checkout is told so explicitly instead of
-        // being shown a branch line that looks fine.
         let bound_path = std::env::var("CAS_CLONE_PATH")
             .ok()
             .map(std::path::PathBuf::from)
@@ -2040,7 +1690,6 @@ impl CasService {
             bound_path.as_deref(),
         ));
 
-        // Current task(s)
         let leases = agent_store.list_agent_leases(&agent_id).unwrap_or_default();
         if leases.is_empty() {
             output.push_str("\n**Current Task**: None (idle)\n");

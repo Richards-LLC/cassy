@@ -106,9 +106,6 @@ pub(super) fn foreign_task_branch_start_refusal(
     let task_id = task.id.as_str();
     let own = format!("factory/{worker_name}-{task_id}");
     let git = GitOperations::new(worker_checkout.to_path_buf());
-    // GH #2844: a delivery recorded on another worker's branch is adopted with
-    // its tip, whether or not the receiver's own branch already exists: that
-    // branch may sit at the target base, behind the reviewed delivery.
     if crate::factory_isolation::delivery_recorded_beside(task, worker_name) {
         return format!(
             "Cannot start task {task_id}: {branch} is {owner_task}'s per-task branch; reusing it for \
@@ -142,8 +139,6 @@ pub(super) fn foreign_task_branch_start_refusal(
 pub fn worker_start_target_base(git: &GitOperations, target: &str) -> Result<String, String> {
     let fresh = git.resolve_fresh_base(target).map_err(|error| error.to_string())?;
     let base = git.resolve_commit(&format!("refs/remotes/origin/{target}")).unwrap_or(fresh.sha);
-    // cas-8bc4: resolve_fresh_base reports an absent branch as an empty sha;
-    // never hand git an empty start point.
     if base.is_empty() {
         return Err(format!(
             "target branch `{target}` exists neither locally nor on origin; ask the supervisor to create or push it from the project base, then retry task start"
@@ -222,7 +217,6 @@ pub(super) fn checkout_task_beside_parked_delivery(
     admit_switch: &dyn Fn() -> Result<(), String>,
 ) -> Result<String, String> {
     let git = GitOperations::new(checkout.to_path_buf());
-    // cas-22c6: already on the task branch, nothing below moves the checkout.
     if crate::factory_isolation::branch_at(checkout).as_deref()
         != Some(crate::factory_isolation::worker_task_branch(worker, task_id).as_str())
     {
@@ -319,12 +313,6 @@ pub(super) fn reconcile_reused_factory_branch(
         format!("Cannot inspect reused factory branch {expected_branch}: {error}")
     })?;
 
-    // GH #1843: before its first commit, an accepted same-task start is
-    // the provenance for dirty work. Identity validation already checked the
-    // task's assignee, target and graph; also require this exact source branch.
-    // Keep its original boundary while edits remain, even if the target advanced.
-    // A clean lane still refreshes to the target before recording a new boundary.
-    // The base remains a boundary, never an owned delivery commit.
     if recorded_start_branch == Some(expected_branch)
         && task_identity.and_then(|identity| identity.start_base.as_deref())
             == Some(factory_tip.as_str())
@@ -335,14 +323,6 @@ pub(super) fn reconcile_reused_factory_branch(
         return Ok(ReusedFactoryBranchStart::Unchanged);
     }
 
-    // cas-09cf: a matching target alone does not prove this is a resume.
-    // Recorded anchors, or named work already on the target before first
-    // park, distinguish this task's continuation from a fresh assignment.
-    // cas-32fa: only anchors on this worker's branch count. A task
-    // transferred from another worker carries that worker's anchors, and
-    // this worker's leftover edits are not its prior work.
-    // Equal-tip starts consult this before checking a dirty tree; reuse the
-    // answer rather than walking the same attribution history twice.
     let prior_task_work = std::cell::OnceCell::new();
     let has_prior_task_work = || *prior_task_work.get_or_init(|| {
         task_identity.is_some_and(|identity| {
@@ -377,8 +357,6 @@ pub(super) fn reconcile_reused_factory_branch(
             ));
         }
         if !status.stdout.is_empty() {
-            // cas-32fa: a fresh start's edits belong to earlier work. A
-            // commit here would later be refused as unattributed, so stash.
             if !has_prior_task_work() {
                 return Err(format!(
                     "Cannot start task: {expected_branch} has uncommitted changes from earlier work, \
@@ -394,9 +372,6 @@ pub(super) fn reconcile_reused_factory_branch(
         Ok(())
     };
 
-    // cas-21db: another merge can land after assignment or the worker's
-    // manual sync. Resolve the current target before deciding to reset,
-    // using the existing bounded fetch and local-only/offline fallback.
     let target_tip = worker_start_target_base(&git, target_branch).map_err(|error| {
         format!("Cannot start task: target base `{target_branch}` could not be resolved: {error}")
     })?;
@@ -500,8 +475,6 @@ pub(super) fn reconcile_reused_factory_branch(
                 let sha = metadata.next()?;
                 let parents: Vec<_> = metadata.collect();
                 let subject = message.trim().lines().next().unwrap_or("");
-                // cas-f45f (GH #1976, #1988): a supervisor's merge_source grant
-                // adopts the named commit and its ancestors, as at close.
                 let granted = |commit: &str| {
                     identity.approved_merge_parents.iter().any(|source| git.is_ancestor(commit, source))
                 };
@@ -514,12 +487,6 @@ pub(super) fn reconcile_reused_factory_branch(
                 let target_merge = spawn
                     || syncs_owned
                     || (syncs_import || syncs_target && upstream(parents[0])) && git.is_clean_merge_commit(sha);
-                // Target-sync subjects often name the target epic. Parent
-                // provenance intentionally wins over that subject here; this
-                // also trusts manual merge resolutions as synchronization.
-                // Every off-target ancestor still faces the ownership check.
-                // cas-f45f (GH #1944): Cassy's own record of a task commit and
-                // a grant answer before the subject rule.
                 let claims_another = close_ops::task_attribution::commit_claims_another_task(worktree_path, sha, identity);
                 let verified = identity.matches_known_commit(sha)
                     || granted(sha)
@@ -555,8 +522,6 @@ pub(super) fn reconcile_reused_factory_branch(
         // A bare target-sync merge is not task-owned work by itself.
         if !has_task_commits {
             require_clean_tracked_tree()?;
-            // cas-2c75: every off-target commit already shipped on trunk and
-            // none is this task's; start from the target, as an ancestor tip does.
             if only_released_commits && !has_prior_task_work() {
                 admit_move()?;
                 git.reset_hard_in_dir(worktree_path, &target_tip).map_err(|error| {

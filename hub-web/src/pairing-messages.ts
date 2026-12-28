@@ -1,15 +1,8 @@
 export interface PairingFailureCopy {
-  /** A sentence naming the cause and the next action, never a wire token. */
   message: string;
-  /** The invitation may still work, so keep it rather than sending the operator back to the machine. */
   keepInvitation: boolean;
 }
 
-/**
- * A hub error body is only shown to a human when it is already a sentence.
- * `unauthorized` and `pairing exchange refused` are wire tokens: they name no
- * cause a person can act on, and printing them is what left the phone stuck.
- */
 function hubSentence(body: string): string | null {
   const text = readErrorText(body).trim();
   if (!text || !/\s/.test(text) || !/[.!?]$/.test(text)) return null;
@@ -70,7 +63,6 @@ export function pairingExchangeFailure(input: { status: number; body: string; co
   };
 }
 
-/** A fetch rejection cannot distinguish no delivery from a consumed POST whose response was lost. */
 export function unreachableHubMessage(hubUrl: string): string {
   return `We could not confirm pairing with ${hubUrl}. Check that Tailscale (VPN) is connected here and that the machine is awake, then tap Pair again. If the machine already used this invitation, you will need a fresh invitation.`;
 }

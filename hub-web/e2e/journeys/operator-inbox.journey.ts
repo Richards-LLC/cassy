@@ -9,24 +9,18 @@ const HUB = "hub-soundwave";
 const PROJECT = "github.com/richards-llc/cassy";
 const sessionId = `s_${createHash("sha256").update(SESSION).digest("base64url")}`;
 
-// A monitored machine's row is the list item that names it; its component
-// observations are list items too, but never carry the machine's name.
 const machineRow = (inbox: Locator, label = "soundwave") => inbox.getByRole("list", { name: "Monitored machines" }).getByRole("listitem").filter({ has: inbox.page().getByText(label, { exact: true }) });
-// A component observation carries its component and state as data attributes.
 const component = (row: Locator, name: string) => row.locator(`[data-component="${name}"]`);
 async function expectComponentState(row: Locator, name: string, state: string) {
   await expect(component(row, name)).toHaveAttribute("data-state", state);
   await expect(component(row, name)).toBeVisible();
 }
 const alertHistory = (inbox: Locator) => inbox.getByRole("list", { name: "Machine alert history" });
-// A recovery notice references its outage; an outage notice references nothing.
 const recoveredNotice = (notices: Locator) => notices.locator("[data-presence-event][data-ref-event]");
 const outageNotice = (notices: Locator) => notices.locator("[data-presence-event]:not([data-ref-event])");
 const alertCheckWarning = (inbox: Locator) => inbox.getByRole("region", { name: "Machine alerts" }).getByRole("status").and(inbox.getByTestId("operator-inbox-warning"));
 const commandState = (inbox: Locator) => inbox.getByTestId("operator-inbox-command-state");
-// A read-only composer leads with its explanation, whether or not it can ask to reply.
 const readOnlyLine = (inbox: Locator) => inbox.getByTestId("operator-inbox-composer").getByRole("paragraph").first();
-// The inbox replays the feed every 5 s; jump the page clock to its next poll instead of sitting through the gap.
 const nextReplay = (page: Page) => page.clock.fastForward(5_000);
 
 async function expectMachineState(row: Locator, state: { monitoring: string; presence?: string }, options?: { timeout?: number }) {
@@ -40,11 +34,7 @@ async function expectRequestStatus(inbox: Locator, status: string, options?: { t
   await expect(composer.getByRole("status")).toBeVisible();
 }
 
-// Each goal keeps real UI enrollment, PoP, HPKE and IndexedDB. Presence and
-// signed observer events come from a fresh cloud double, never prefilled DOM.
 async function machineAlerts(page: Page) {
-  // Real browser enrollment/PoP/HPKE/IndexedDB, protocol-double presence.
-  // This cannot establish the deployed watchdog's outage detection bound.
   const cloud = operatorCloudDouble();
   const commandKey = (await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"])) as CryptoKeyPair;
   const soundwave = await cloud.enrollMachine(HUB, [PROJECT], new Uint8Array(await crypto.subtle.exportKey("raw", commandKey.publicKey)), "soundwave");
@@ -300,7 +290,6 @@ test("HUB-J19 machine alerts across accessibility modes", journeyPart, async ({ 
  });
 });
 
-/** A supervisor turn as the hub's drain seals it: an m263 frozen snapshot. */
 function supervisorTurn(promptId: number, prompt: string, at: string) {
   return {
     type: "cas.operator.turn",
@@ -331,11 +320,9 @@ test("HUB-J19 read my inbox on a new phone while the machine is off", async ({ p
     await page.getByRole("button", { name: "Operator inbox", exact: true }).click();
     await expect(inbox.getByTestId("operator-inbox-disclosure")).toBeVisible();
     await inbox.getByLabel("Name this browser").fill("Pixel 9");
-    // QA F02 (round 1): Enter in the name field signs in.
     await inbox.getByLabel("Name this browser").press("Enter");
     await expect(inbox.getByLabel("Sign-in code")).toHaveText(/^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/);
     await expect(inbox.getByRole("link", { name: "Approve on Cassy Cloud" })).toHaveAttribute("href", /\/operator\/approve\?code=/);
-    // cas-d043 G05: one brand, the one on the button below it.
     await expect(inbox.getByTestId("operator-inbox-lead")).toBeVisible();
   });
 
@@ -348,7 +335,6 @@ test("HUB-J19 read my inbox on a new phone while the machine is off", async ({ p
     for (const text of ["Started the release epic. Three lanes.", "Lane two is blocked on the cloud contract.", "Cloud half shipped. Ready for your go."]) {
       await expect(inbox.getByText(text)).toBeVisible();
     }
-    // Each message was stored on this phone and acknowledged as stored, once.
     const phone = [...cloud.devices.values()].find((device) => device.label === "Pixel 9")!;
     await expect.poll(() => cloud.acks.get(phone.id)?.size ?? 0).toBe(3);
   });
@@ -357,8 +343,6 @@ test("HUB-J19 read my inbox on a new phone while the machine is off", async ({ p
     await inbox.getByLabel(/Reply — soundwave gets it when it’s back/).fill("Go. Cut the release.");
     await inbox.getByRole("button", { name: "Queue reply" }).click();
     await expect(commandState(inbox)).toHaveAttribute("data-state", /^(?:pending_machine|reserved)$/); await expect(commandState(inbox)).toBeVisible();
-    // QA F01 (round 1): bodies read as messages in the thread's bubble inks,
-    // metadata stays quieter, and the reply's machine state is a state line.
     const look = await inbox.evaluate((dialog) => {
       const style = (selector: string) => getComputedStyle(dialog.querySelector(selector)!);
       const supervisor = style(".operator-inbox-reply .operator-inbox-bubble");
@@ -401,7 +385,6 @@ test("HUB-J19 read my inbox on a new phone while the machine is off", async ({ p
     await otherInbox.getByRole("button", { name: /soundwave · amber-fox-29/ }).click({ timeout: 15_000 });
     await expect(otherInbox.getByText("Cloud half shipped. Ready for your go.")).toBeVisible();
     await expect(otherInbox.getByText("Go. Cut the release.")).toBeVisible();
-    // This profile cannot queue replies: it was approved for reading only.
     await expect(readOnlyLine(otherInbox)).toBeVisible();
     const desk = [...cloud.devices.values()].find((device) => device.label === "Desk")!;
     expect(cloud.acks.get(desk.id)?.size).toBe(4);
@@ -410,9 +393,6 @@ test("HUB-J19 read my inbox on a new phone while the machine is off", async ({ p
 
   const qa = process.env.QA_ARTIFACTS;
   if (qa) {
-    // cas-qa-craft polish evidence for cas-9b7d: four renders of the open
-    // thread, a standalone snapshot of the dialog with the committed CSS,
-    // and the three a11y modes proven by matchMedia.
     const { readFile, writeFile } = await import("node:fs/promises");
     for (const size of [{ name: "desktop", width: 1280, height: 800 }, { name: "phone", width: 390, height: 844 }]) {
       for (const scheme of ["light", "dark"] as const) {
@@ -454,7 +434,6 @@ test("HUB-J19 read my inbox on a new phone while the machine is off", async ({ p
     await inbox.getByRole("button", { name: /soundwave · amber-fox-29/ }).click();
     await expect(inbox.getByText("Started the release epic. Three lanes.")).toBeVisible();
     await expect(commandState(inbox)).toHaveAttribute("data-state", "accepted"); await expect(commandState(inbox)).toBeVisible();
-    // Signed in once: the reload neither asked again nor replayed history twice.
     expect(cloud.enrollments.size).toBe(2);
   });
 });
@@ -465,7 +444,6 @@ test("HUB-J19 a message that can't be verified is named, never shown (cas-9b7d Q
   await cloud.enrollMachine(HUB, [PROJECT], new Uint8Array(await crypto.subtle.exportKey("raw", commandKey.publicKey)), "soundwave");
   await cloud.appendSessionEvent({ hubId: HUB, projectId: PROJECT, sessionId, plaintext: supervisorTurn(201, "Genuine message one.", journeyDay(3, 9)) });
   await cloud.appendSessionEvent({ hubId: HUB, projectId: PROJECT, sessionId, plaintext: supervisorTurn(202, "TAMPERED-SECRET should never render.", journeyDay(2, 9)) });
-  // One ciphertext byte flipped after sealing; the stated digest is left as the producer sent it.
   const tampered = cloud.events[1];
   tampered.ciphertext = new Uint8Array(tampered.ciphertext);
   tampered.ciphertext[tampered.ciphertext.length - 5] ^= 0x41;
@@ -540,7 +518,6 @@ test("HUB-J19 terminal question and supervisor answer survive cloud replay on tw
   });
 });
 
-// Cloud #174/PR #181: the shipped capability enables this flow; absent support offers no control.
 async function replyUpgradeCloud(enabled = true) {
   const cloud = operatorCloudDouble();
   cloud.replyGrants.enabled = enabled;
@@ -564,7 +541,6 @@ async function enrollReplyBrowser(reader: import("@playwright/test").Page, cloud
   return inbox;
 }
 
-// Opt-in delivery captures reuse the journey rather than adding a QA-only test.
 async function captureReply(reader: import("@playwright/test").Page, name: string, html = false) {
   const root = process.env.QA_REPLY_ARTIFACTS;
   if (!root) return;
@@ -710,15 +686,11 @@ test("HUB-J19 Ask to reply names denial without granting permission (cas-874b)",
       await expect(inbox.getByRole("button", { name: "Queue reply", exact: true })).toHaveCount(0);
       await captureReply(page, "F01-denied");
     });
-    // The denied reader can request again; no expiry setup is needed to
-    // prove that transition (cas-33167). Keep the denied stage capture above.
     await inbox.getByRole("button", { name: "Ask to reply", exact: true }).click();
     await expectRequestStatus(inbox, "pending");
   } finally { await peer.close(); }
 });
 
-// Expiry is independent of denial and needs only the requesting browser.
-// It must not spend its test budget enrolling a separate owner (cas-33167).
 test("HUB-J19 Ask to reply names expiry without granting permission (cas-874b)", journeyPart, async ({ page, journey }) => {
   const cloud = await replyUpgradeCloud();
   await routeOperatorCloud(page.context(), cloud);
@@ -731,7 +703,6 @@ test("HUB-J19 Ask to reply names expiry without granting permission (cas-874b)",
   });
   await journey.stage("An expired request is shown honestly after a reload", async () => {
     const pending = [...cloud.replyGrants.requests.values()].find(r => r.status === "pending")!;
-    // Only the server double's deadline changes; no browser sleeps/clock advance.
     pending.expires_at = new Date(cloud.now() - 1).toISOString();
     await page.reload(); await page.getByRole("button", { name: "Operator inbox", exact: true }).click();
     await inbox.getByRole("button", { name: /soundwave · amber-fox-29/ }).click();
@@ -747,7 +718,6 @@ test("HUB-J19 unavailable or unshipped reply permissions never block history (ca
   let grantsUnavailable = true;
   let releaseHistory!: () => void;
   const historyHeld = new Promise<void>(resolve => { releaseHistory = resolve; });
-  // cas-7f99: legacy introspection without origin must still replay history.
   const handle = cloud.handle.bind(cloud);
   cloud.handle = async request => {
     if (request.path.startsWith("/api/operator/feed?")) await historyHeld;

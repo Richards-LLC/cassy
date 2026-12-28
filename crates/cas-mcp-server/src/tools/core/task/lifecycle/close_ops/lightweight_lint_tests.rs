@@ -1,4 +1,3 @@
-//! Unit tests for the cas-b51a lightweight structural lint gate.
 use super::*;
 use crate::bounded_process::Command;
 use tempfile::TempDir;
@@ -40,7 +39,6 @@ fn init_repo_with_diff_for_file(filename: &str, added_lines: &str) -> TempDir {
 
 fn init_repo_with_diffs(files: &[(&str, &str)]) -> TempDir {
     let dir = TempDir::new().unwrap();
-    // init git
     Command::new("git")
         .args(["init", "-b", "main"])
         .current_dir(dir.path())
@@ -56,7 +54,6 @@ fn init_repo_with_diffs(files: &[(&str, &str)]) -> TempDir {
         .current_dir(dir.path())
         .output()
         .unwrap();
-    // initial commit so HEAD exists
     std::fs::write(dir.path().join("base.rs"), "fn main() {}\n").unwrap();
     Command::new("git")
         .args(["add", "."])
@@ -68,7 +65,6 @@ fn init_repo_with_diffs(files: &[(&str, &str)]) -> TempDir {
         .current_dir(dir.path())
         .output()
         .unwrap();
-    // write changed files using the requested filename/extension
     for (filename, added_lines) in files {
         let changed_path = dir.path().join(filename);
         if let Some(parent) = changed_path.parent() {
@@ -359,10 +355,6 @@ fn lint_passes_on_empty_repo() {
     );
 }
 
-// --- cas-b829: language-aware Rust-macro gate ---
-// Rust macros (todo!, unimplemented!, dbg!) must only fire for *.rs files.
-// TypeScript / JS / Python diffs must never trigger these checks.
-//
 // NOTE: test strings below are built via format!() so that the Rust macro
 // patterns (todo!, unimplemented!, dbg!) do NOT appear as bare literals in
 // this source file and do not self-trip the very lint they test.
@@ -457,8 +449,6 @@ fn lint_still_catches_dbg_in_rs_file() {
         "dbg!() in a .rs file must still fail lint"
     );
 }
-
-// --- cas-dc5d: scope lint to worker committed range, not main WIP ------
 
 /// Commit the staged change of an `init_repo_with_diff` fixture on a
 /// worker branch, leaving `main` at the base commit.
@@ -710,10 +700,6 @@ pub fn epic_only() {}\n";
     );
 }
 
-// ========================================================================
-// cas-d0c0 (GH #144): three false-rejection mechanisms in this gate.
-// ========================================================================
-
 #[test]
 fn hunk_header_new_start_is_parsed() {
     assert_eq!(parse_hunk_new_start("@@ -1,3 +40,7 @@"), Some(40));
@@ -806,9 +792,6 @@ pub fn batch() {}
     );
 }
 
-/// Mechanism (3): a `// =====` section banner is documentation and will
-/// live in the tree forever — flagging it means it can never be closed
-/// past. This is the exact shape from cas-86b2 that rejected cas-7d8e.
 #[test]
 fn lint_does_not_flag_section_banner_comment() {
     let banner = "\
@@ -933,14 +916,11 @@ fn lint_merge_of_released_main_passes_when_authored_delta_is_clean() {
     git_dc5d(origin, &["add", "other_lane.rs"]);
     git_dc5d(origin, &["commit", "-q", "-m", "other lane"]);
 
-    // Worker branches from the clone's original base and does clean work.
     git_dc5d(&repo, &["checkout", "-q", "-b", "factory/worker"]);
     std::fs::write(repo.join("feature.rs"), "pub fn feature() -> u32 { 1 }\n").unwrap();
     git_dc5d(&repo, &["add", "feature.rs"]);
     git_dc5d(&repo, &["commit", "-q", "-m", "feat: clean work"]);
 
-    // Fetch moves origin/main; local `main` stays where it was. This is
-    // exactly the repo state that produced cas-7d8e's false rejection.
     git_dc5d(&repo, &["fetch", "-q", "origin"]);
     git_dc5d(&repo, &["merge", "-q", "--no-edit", "origin/main"]);
 
@@ -1026,7 +1006,6 @@ fn lint_scopes_against_remote_parent_when_local_branch_is_absent() {
     );
     git_dc5d(&repo, &["config", "user.email", "t@t.com"]);
     git_dc5d(&repo, &["config", "user.name", "T"]);
-    // Move off main and delete the local branch, leaving only origin/main.
     git_dc5d(&repo, &["checkout", "-q", "-b", "factory/worker"]);
     git_dc5d(&repo, &["branch", "-q", "-D", "main"]);
     std::fs::write(repo.join("dead.rs"), COMMENTED_OUT_CODE_6).unwrap();
@@ -1139,7 +1118,6 @@ fn lint_scoped_fails_closed_when_neither_parent_nor_default_branch_resolves() {
     }
 }
 
-/// cas-dc5d P2: unsafe parent refname must Fail closed (not Pass).
 #[test]
 fn lint_scoped_fails_closed_on_unsafe_parent() {
     let dir = init_repo_with_diff("fn ok() {}\n");
@@ -1156,7 +1134,6 @@ fn lint_scoped_fails_closed_on_unsafe_parent() {
     }
 }
 
-/// cas-dc5d P2: unrelated histories (merge-base fails) must Fail closed.
 #[test]
 fn lint_scoped_fails_closed_on_merge_base_failure() {
     let dir = TempDir::new().unwrap();
@@ -1166,7 +1143,6 @@ fn lint_scoped_fails_closed_on_merge_base_failure() {
     git_dc5d(p, &["add", "seed.txt"]);
     git_dc5d(p, &["commit", "-q", "-m", "seed"]);
 
-    // Orphan factory tip — no merge-base with main.
     git_dc5d(p, &["checkout", "-q", "--orphan", "factory/worker"]);
     let _ = Command::new("git")
         .args(["rm", "-rf", "--cached", "."])

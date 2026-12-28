@@ -357,9 +357,6 @@ mod tests {
         assert!(input.wait_drained(Duration::from_secs(5)));
     }
 
-    /// cas-786a6 review H1: a submit CR queued while the buffer is full is
-    /// still taken, so the payload ahead of it is submitted once the child
-    /// reads; ordinary input stays refused.
     #[test]
     fn a_submit_cr_is_taken_past_the_cap_and_written_after_its_payload() {
         let gate = Arc::new((Mutex::new(false), Condvar::new()));

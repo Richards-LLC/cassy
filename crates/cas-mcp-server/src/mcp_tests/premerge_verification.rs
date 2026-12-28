@@ -270,7 +270,6 @@ async fn premerge_repair_rejects_retired_receipts_cas_ed08() {
         assert_eq!(agents.get_lease(&receipt_task_id).unwrap().unwrap().epoch, lease.epoch);
     };
     assert_no_intent();
-    // The common mint also fails closed without a provable source.
     assert!(cas_store::create_verification_dispatch(&root, &task.id, &worker.id, &owner.id,
         chrono::Utc::now() + chrono::Duration::minutes(10)).is_err());
     assert_no_intent();
@@ -281,8 +280,6 @@ async fn premerge_repair_rejects_retired_receipts_cas_ed08() {
     let candidate = core.build_completion_candidate(&task, repo, "factory/w", "main").unwrap();
     let old_receipt = cas_store::build_worker_completion_receipt_in_cycle(&input, &worker.name,
         chrono::Utc::now(), task.deliverables.delivery_cycle);
-    // An advanced task anchor or synthetic candidate head cannot launder
-    // the rejected source inside an immutable completion receipt.
     for constructor in 0..3 {
         let deadline = chrono::Utc::now() + chrono::Duration::minutes(10);
         let result = match constructor {
@@ -339,8 +336,6 @@ fn landing_verifies_past_a_regenerated_artifact_commit_cas_7a8f() {
     };
     assert_eq!(candidate.verify_landing(&regenerated), Ok(()));
 
-    // Adversarial probe: an ordinary commit on top is still later target
-    // progress, never a landing of this delivery.
     let later = commit_file(repo, "README.md", "edited\n", "unrelated");
     assert_eq!(
         candidate.verify_landing(&later),
@@ -348,8 +343,6 @@ fn landing_verifies_past_a_regenerated_artifact_commit_cas_7a8f() {
     );
 }
 
-/// cas-2c75: a merge retried after its target moved builds against the new
-/// target tip; it never joins a build still running for the old one.
 #[test]
 fn candidate_for_a_moved_target_does_not_join_the_stale_build_cas_2c75() {
     let mut env = TestEnvGuard::temp_home();
@@ -372,7 +365,6 @@ fn candidate_for_a_moved_target_does_not_join_the_stale_build_cas_2c75() {
     let digest = context_digest(&root, &task).unwrap();
     let stale = root.join("verification-candidates").join(bound_candidate_key(&task.id,
         &repo.canonicalize().unwrap(), "factory/w", &source, "main", &target, &digest, None).unwrap());
-    // The build for the old target waits on its candidate lock.
     let held = crate::worktree::target_lock::lock_delivery_target(
         &root, repo, &format!("candidate:{}", stale.display()),
     ).unwrap();
@@ -396,14 +388,6 @@ fn candidate_for_a_moved_target_does_not_join_the_stale_build_cas_2c75() {
     assert_eq!(candidate.unwrap().target_sha, moved, "the retry joined the stale-target build");
 }
 
-/// GH #2930 (cas-ac74 R3): the worker merged a disjoint main advance between
-/// review rounds, and the request-changes review fell back to a full review
-/// with main's files in its delta. The delta now covers only the delivery's
-/// own paths, both sides of a rename and non-ASCII names, and its consumer
-/// search reads only source code; a new worker module still needs a full
-/// review. cas-db7e: that full correction keeps the prior findings, and the
-/// delta names only the declarations the repair touched, spanning where
-/// clauses and ignoring declarations quoted in strings.
 #[test]
 fn delta_review_survives_a_disjoint_target_merge_gh_2930() {
     for new_module in [false, true] {
@@ -416,7 +400,6 @@ fn delta_review_survives_a_disjoint_target_merge_gh_2930() {
         let root = crate::store::init_cas_dir(repo).unwrap();
         std::fs::write(repo.join(".git/info/exclude"), ".cas\n").unwrap();
         std::fs::write(root.join("config.toml"), "[verification]\nenabled = true\n").unwrap();
-        // Only src/consumer.rs calls the delivered symbol; the rest mention it.
         for (path, body) in [("docs/plan.md", "Call apply_policy.\n"), ("docs/snippet.rs", "apply_policy();\n"),
             ("notes.txt", "apply_policy\n"), ("Cargo.lock", "# apply_policy\n"),
             (".claude/hooks/guard.sh", "apply_policy\n"), ("RELEASE_NOTES.generated.ts", "export const note = \"apply_policy\";\n")]
@@ -440,7 +423,6 @@ fn delta_review_survives_a_disjoint_target_merge_gh_2930() {
         let mut task = Task::new("cas-2930".into(), "Delta review".into());
         task.status = cas_types::TaskStatus::AwaitingMerge;
         core.open_task_store().unwrap().add(&task).unwrap();
-        // Review the branch tip and request changes.
         let round = |task: &Task, name: &str| {
             let candidate = core.build_verification_candidate_sync(task, repo, "factory/worker", "main",
                 context_digest(&root, task).unwrap(), None).unwrap();
@@ -491,14 +473,6 @@ fn delta_review_survives_a_disjoint_target_merge_gh_2930() {
     }
 }
 
-/// cas-aa157: a faithful replay of the five-round loop from ver-546c961e3282
-/// to ver-bbed1145282a. Each repair added code, and the next review raised a
-/// new edge in it. Three of those edges needed a dependency outage. A repair
-/// review now blocks only on a likely finding on a line a repair commit wrote,
-/// a restated prior blocker at its carried line, or a labelled regression.
-/// Lines are candidate lines: main drift merged in between rounds shifts them
-/// and never counts as repair. Every other finding is a known limit that the
-/// next review receives. The loop ends at round three.
 #[test]
 fn repair_review_blocks_only_repaired_code_or_regressions_cas_aa157() {
     use crate::tools::core::workflow::verification_tools::review_content;
@@ -549,8 +523,6 @@ fn repair_review_blocks_only_repaired_code_or_regressions_cas_aa157() {
     let finding = |file: &str, line: u32, category: &str, problem: &str, triage: &serde_json::Value| serde_json::json!({
         "file":file, "line":line, "category":category, "severity":"blocking", "impact":"correctness",
         "problem":problem, "triage":triage});
-    // The request names no dispatch, as a daemon-owned verifier's does; the
-    // handler judges it against the dispatch it resolves.
     let judge = |dispatch: &VerificationDispatch, summary: &str, issues: &[serde_json::Value]| {
         let request = serde_json::json!({"task_id":"cas-aa157", "coverage":r#"{"task goal":"findings"}"#, "status":"rejected",
             "approach":r#"{"stands":true, "why":"only slips remain", "simplest":"sum each pair once"}"#, "summary":summary, "issues":serde_json::to_string(issues).unwrap()});
@@ -569,8 +541,6 @@ fn repair_review_blocks_only_repaired_code_or_regressions_cas_aa157() {
     use cas_types::{IssueSeverity::{Blocking, Warning}, VerificationStatus::{Approved, Rejected}};
     let verified = "AC1: VERIFIED";
 
-    // Round 1, the whole-flow review: the likely money defect blocks; an
-    // outage-only edge is a known limit even on the first review.
     let (first, review) = dispatch(&task);
     assert_eq!(review["reason"], "first_review");
     let (verdict, severities) = judge(&first, verified, &[
@@ -584,9 +554,6 @@ fn repair_review_blocks_only_repaired_code_or_regressions_cas_aa157() {
     tasks.update(&stored).unwrap();
     task = stored;
 
-    // Round 2 (ver-546c961e3282): a likely edge on the line the repair
-    // rewrote still blocks. A distinct edge on the adjacent, unchanged line
-    // does not, even in the same category.
     let repair = (5, "const l5 = paid(5);");
     commit_detect("", &[delivered, repair], "repair 1");
     let (second, review) = dispatch(&task);
@@ -599,16 +566,11 @@ fn repair_review_blocks_only_repaired_code_or_regressions_cas_aa157() {
     assert!(verdict.summary.starts_with("Known limits: 1 finding(s)"), "{}", verdict.summary);
     record(&second, verdict, "ver-546c961e3282");
 
-    // Main drift: two header lines land on main and the branch merges them,
-    // so every line below moves down two in the round-3 candidate.
     let header = "// totals v2\n// owner: billing\n";
     commit_file(repo, "src/detect.ts", &lines(header, &[]), "main drift");
     run(repo, &["checkout", "-q", "factory/worker"]);
     run(repo, &["merge", "-q", "--no-edit", "main"]);
     run(repo, &["checkout", "-q", "main"]);
-    // Round 3 (ver-a9f90949fa9f): the repair adds an outage fallback at old
-    // line 30, candidate line 32. Before cas-aa157 this round and two more
-    // rejected on outage edges.
     commit_detect(header, &[delivered, repair, (30, "const l30 = mirror() ?? [];")], "repair 2");
     let (third, review) = dispatch(&task);
     assert_eq!(review["prior_blocking_findings"][0]["problem"], "A reopened invoice stays paid", "{review}");
@@ -623,21 +585,13 @@ fn repair_review_blocks_only_repaired_code_or_regressions_cas_aa157() {
     let file_only = serde_json::json!({"file":"src/detect.ts", "category":"correctness", "severity":"blocking",
         "impact":"correctness", "problem":"Totals ignore credit notes", "triage":likely});
     for (summary, issue, status, severity) in [
-        // A distinct edge on the unchanged line next to the repair, same category: a known limit.
         (verified, finding("src/detect.ts", 33, "correctness", "The mirror cache never expires", &likely), Approved, Warning),
-        // A line main drift wrote is not a repair line.
         (verified, finding("src/detect.ts", 1, "correctness", "The header names the wrong owner", &likely), Approved, Warning),
-        // A finding with no line has no changed line to point at: a known limit.
         (verified, file_only, Approved, Warning),
-        // The prior blocker restated at its line carried into this candidate (5 + 2): still blocks.
         (verified, finding("src/detect.ts", 7, "correctness", "A reopened invoice stays paid", &likely), Rejected, Blocking),
-        // The same problem at another, unchanged line is another occurrence, not the prior blocker.
         (verified, finding("src/detect.ts", 20, "correctness", "A reopened invoice stays paid", &likely), Approved, Warning),
-        // A likely edge on the line the repair wrote blocks.
         (verified, finding("src/detect.ts", 32, "correctness", "The fallback drops the last order", &likely), Rejected, Blocking),
-        // Unchanged code blocks only when labelled a regression with evidence.
         (verified, finding("src/service.ts", 20, "correctness", "Report totals skip merged deals", &regression), Rejected, Blocking),
-        // A NOT VERIFIED criterion still rejects.
         ("AC1: NOT VERIFIED - totals still include paid orders",
             finding("src/service.ts", 20, "correctness", "Report totals skip merged deals", &likely), Rejected, Warning),
     ] {

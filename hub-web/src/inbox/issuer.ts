@@ -1,9 +1,3 @@
-// Cloud issuer tokens (contract §4.6): verify a compact ES256 JWS against the
-// issuer JWKS, with an exact `typ` per token kind so no token stands in for
-// another. The JWKS is cached for at most one hour (Q3 default) and refetched
-// once when a `kid` is unknown, which covers a rotation published since the
-// last fetch. Verify-only keys verify; the cloud keeps them 91 days.
-
 import { b64urlDecode } from "./hpke";
 
 export const ISSUER_TYP = {
@@ -17,7 +11,6 @@ export const ISSUER_TYP = {
 export type IssuerTyp = (typeof ISSUER_TYP)[keyof typeof ISSUER_TYP];
 
 export const JWKS_MAX_AGE_MS = 60 * 60 * 1000;
-/** An unknown `kid` forces at most one refetch per minute. */
 const UNKNOWN_KID_REFETCH_MS = 60 * 1000;
 
 export type IssuerFailure = "malformed" | "wrong_type" | "unknown_key" | "bad_signature" | "expired" | "jwks_unavailable";
@@ -109,10 +102,6 @@ export class IssuerKeys {
     return imported;
   }
 
-  /**
-   * Verify signature, `alg`, the exact `typ` and `exp` (when `requireExp`).
-   * The caller checks every claim binding its use (account, hub, epoch…).
-   */
   async verify(token: string, typ: IssuerTyp, options: { now?: number; requireExp?: boolean } = {}): Promise<VerifiedToken> {
     const parts = token.split(".");
     if (parts.length !== 3) throw new IssuerTokenError("malformed", "segments");

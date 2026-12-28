@@ -5,27 +5,22 @@ fn test_factory_supervisor_worker_local() {
     // Simulate a factory with supervisor and worker on the same machine
     let machine = TestMachine::new("local-machine");
 
-    // Register supervisor
     let supervisor = machine.register_agent("supervisor", AgentType::Primary);
     assert_eq!(supervisor.agent_type, AgentType::Primary);
 
-    // Register workers
     let worker1 = machine.register_agent("swift-fox", AgentType::Worker);
     let worker2 = machine.register_agent("bold-eagle", AgentType::Worker);
 
-    // Verify all agents are registered
     let store = machine.agent_store();
     let agents = store.list(None).expect("Failed to list agents");
     assert_eq!(agents.len(), 3);
 
-    // Verify agent types
     let workers: Vec<_> = agents
         .iter()
         .filter(|a| a.agent_type == AgentType::Worker)
         .collect();
     assert_eq!(workers.len(), 2);
 
-    // Create task and assign to worker
     let task = machine.create_task("Implement feature X");
 
     // Worker claims the task
@@ -35,7 +30,6 @@ fn test_factory_supervisor_worker_local() {
 
     assert!(matches!(claim_result, cas::types::ClaimResult::Success(_)));
 
-    // Verify worker2 cannot claim the same task
     let claim_result2 = store
         .try_claim(&task.id, &worker2.id, 300, None)
         .expect("Failed to attempt claim");
@@ -57,7 +51,6 @@ fn test_factory_task_lifecycle() {
     let agent_store = machine.agent_store();
     let task_store = machine.task_store();
 
-    // Create task
     let mut task = machine.create_task("Complete epic subtask");
     assert_eq!(task.status, TaskStatus::Open);
 
@@ -71,7 +64,6 @@ fn test_factory_task_lifecycle() {
     task.status = TaskStatus::InProgress;
     task_store.update(&task).expect("Failed to update task");
 
-    // Verify task is in progress
     let updated_task = task_store.get(&task.id).expect("Failed to get task");
     assert_eq!(updated_task.status, TaskStatus::InProgress);
 
@@ -84,7 +76,6 @@ fn test_factory_task_lifecycle() {
         .release_lease(&task.id, &worker.id)
         .expect("Failed to release lease");
 
-    // Verify task is closed and lease is released
     let final_task = task_store.get(&task.id).expect("Failed to get task");
     assert_eq!(final_task.status, TaskStatus::Closed);
 
@@ -146,7 +137,6 @@ fn test_factory_multiple_workers_concurrent_claims() {
         .map(|h| h.join().expect("Thread panicked"))
         .collect();
 
-    // Verify no task is claimed by multiple workers
     let all_claimed: Vec<&String> = results.iter().flat_map(|v| v.iter()).collect();
     let unique_claims: std::collections::HashSet<_> = all_claimed.iter().collect();
     assert_eq!(
@@ -172,7 +162,6 @@ fn test_factory_agent_heartbeat_and_status() {
     // Send heartbeat
     store.heartbeat(&worker.id).expect("Heartbeat failed");
 
-    // Verify heartbeat updated
     let updated_worker = store.get(&worker.id).expect("Failed to get worker");
     assert_eq!(updated_worker.status, AgentStatus::Active);
 }
@@ -181,7 +170,6 @@ fn test_factory_agent_heartbeat_and_status() {
 fn test_factory_stale_agent_cleanup() {
     let machine = TestMachine::new("cleanup-machine");
 
-    // Create agents
     let agent1 = machine.register_agent("agent-1", AgentType::Worker);
     let agent2 = machine.register_agent("agent-2", AgentType::Worker);
 
@@ -197,7 +185,6 @@ fn test_factory_stale_agent_cleanup() {
     // Mark agent1 as stale (simulates cleanup detection)
     store.mark_stale(&agent1.id).expect("Failed to mark stale");
 
-    // Verify agent1 is stale and leases are released
     let stale_agent = store.get(&agent1.id).expect("Failed to get agent");
     assert_eq!(stale_agent.status, AgentStatus::Stale);
 
@@ -211,9 +198,6 @@ fn test_factory_stale_agent_cleanup() {
     assert!(matches!(claim, cas::types::ClaimResult::Success(_)));
 }
 
-// =============================================================================
-// Distributed Simulation Tests (Two CAS Directories)
-// =============================================================================
 
 #[test]
 fn test_distributed_two_machines_independent() {
@@ -246,14 +230,12 @@ fn test_distributed_two_machines_independent() {
         .expect("Claim failed");
     assert!(matches!(claim_b, cas::types::ClaimResult::Success(_)));
 
-    // Verify isolation - each machine only knows about its own agents
     let agents_a = store_a.list(None).expect("List failed");
     let agents_b = store_b.list(None).expect("List failed");
 
     assert_eq!(agents_a.len(), 2); // supervisor-a, worker-a
     assert_eq!(agents_b.len(), 2); // supervisor-b, worker-b
 
-    // Verify agents are distinct between machines
     let a_names: Vec<_> = agents_a.iter().map(|a| &a.name).collect();
     let b_names: Vec<_> = agents_b.iter().map(|a| &a.name).collect();
 
@@ -290,7 +272,6 @@ fn test_distributed_task_handoff_simulation() {
         .expect("Claim failed");
     assert!(matches!(claim, cas::types::ClaimResult::Success(_)));
 
-    // Verify claim exists on machine B
     let lease = store_b
         .get_lease(&synced_task.id)
         .expect("Get lease failed");
@@ -298,9 +279,6 @@ fn test_distributed_task_handoff_simulation() {
     assert_eq!(lease.unwrap().agent_id, worker.id);
 }
 
-// =============================================================================
-// Factory Event and Activity Tests
-// =============================================================================
 
 #[test]
 fn test_factory_lease_history_tracking() {
@@ -327,7 +305,6 @@ fn test_factory_lease_history_tracking() {
         .try_claim(&task.id, &worker2.id, 300, Some("Second claim"))
         .expect("Claim failed");
 
-    // Check history
     let history = store
         .get_lease_history(&task.id, None)
         .expect("History failed");
@@ -335,7 +312,6 @@ fn test_factory_lease_history_tracking() {
     // Should have at least: claimed (w1), released (w1), claimed (w2)
     assert!(history.len() >= 3, "Should have multiple history entries");
 
-    // Verify event types are tracked
     let event_types: Vec<&str> = history.iter().map(|e| e.event_type.as_str()).collect();
     assert!(event_types.contains(&"claimed"), "Should track claims");
     assert!(event_types.contains(&"released"), "Should track releases");
@@ -359,7 +335,6 @@ fn test_factory_agent_active_tasks_count() {
             .expect("Claim failed");
     }
 
-    // Check agent's active leases
     let leases = store
         .list_agent_leases(&worker.id)
         .expect("List leases failed");
@@ -376,9 +351,6 @@ fn test_factory_agent_active_tasks_count() {
     assert_eq!(leases_after.len(), 2, "Worker should have 2 active leases");
 }
 
-// =============================================================================
-// Cloud Integration Tests (Require CAS_CLOUD_TOKEN)
-// =============================================================================
 
 /// The cloud these tests run against: the in-process fake by default, or the
 /// real Cassy Cloud through the namespacing proxy when
@@ -397,7 +369,6 @@ fn test_cloud_factory_registration() {
     let mut coordinator =
         cas::cloud::CloudCoordinator::new(config).expect("Failed to create cloud coordinator");
 
-    // Register a test agent
     let agent = Agent::new(
         Agent::generate_fallback_id(),
         "test-factory-agent".to_string(),
@@ -405,7 +376,6 @@ fn test_cloud_factory_registration() {
 
     let result = coordinator.register(&agent);
 
-    // Verify registration succeeded
     assert!(
         result.is_ok(),
         "Cloud registration should succeed: {:?}",
@@ -430,13 +400,11 @@ fn test_cloud_agent_sync_across_machines() {
     let mut coordinator_b =
         cas::cloud::CloudCoordinator::new(config).expect("Failed to create coordinator B");
 
-    // Register agent on machine A
     let agent_a = Agent::new(Agent::generate_fallback_id(), "machine-a-agent".to_string());
     coordinator_a
         .register(&agent_a)
         .expect("Failed to register agent A");
 
-    // Register agent on machine B
     let agent_b = Agent::new(Agent::generate_fallback_id(), "machine-b-agent".to_string());
     coordinator_b
         .register(&agent_b)
@@ -447,12 +415,10 @@ fn test_cloud_agent_sync_across_machines() {
         .list_agents(None)
         .expect("Failed to list agents");
 
-    // Verify both agents are visible (may include other agents from previous runs)
     let names: Vec<&str> = agents.iter().map(|a| a.name.as_str()).collect();
     assert!(names.contains(&"machine-a-agent"), "Should see agent A");
     assert!(names.contains(&"machine-b-agent"), "Should see agent B");
 
-    // Cleanup
     coordinator_a.shutdown().ok();
     coordinator_b.shutdown().ok();
 }
@@ -467,7 +433,6 @@ fn test_cloud_task_claiming_distributed() {
     let mut coordinator_b =
         cas::cloud::CloudCoordinator::new(config).expect("Failed to create coordinator B");
 
-    // Register agents
     let mut agent_a = Agent::new(Agent::generate_fallback_id(), "claimer-a".to_string());
     agent_a.agent_type = AgentType::Worker;
     coordinator_a
@@ -480,7 +445,6 @@ fn test_cloud_task_claiming_distributed() {
         .register(&agent_b)
         .expect("Failed to register agent B");
 
-    // Create a test task ID (in real scenario, this would be synced via cloud)
     let task_id = format!("test-task-{}", chrono::Utc::now().timestamp());
 
     // Agent A claims the task
@@ -514,7 +478,6 @@ fn test_cloud_task_claiming_distributed() {
         }
     }
 
-    // Cleanup
     coordinator_a.shutdown().ok();
     coordinator_b.shutdown().ok();
 }
@@ -527,7 +490,6 @@ fn test_cloud_prompt_queue_delivery() {
     let mut coordinator =
         cas::cloud::CloudCoordinator::new(config).expect("Failed to create cloud coordinator");
 
-    // Register test agent
     let agent = Agent::new(
         Agent::generate_fallback_id(),
         "prompt-test-agent".to_string(),
@@ -544,7 +506,6 @@ fn test_cloud_prompt_queue_delivery() {
         "Heartbeat should succeed after registration"
     );
 
-    // Cleanup
     coordinator.shutdown().ok();
 }
 
@@ -558,7 +519,6 @@ fn test_cloud_event_streaming() {
     let mut coordinator_b =
         cas::cloud::CloudCoordinator::new(config).expect("Failed to create coordinator B");
 
-    // Register agents
     let agent_a = Agent::new(Agent::generate_fallback_id(), "event-agent-a".to_string());
     coordinator_a
         .register(&agent_a)
@@ -589,14 +549,10 @@ fn test_cloud_event_streaming() {
         "Both coordinators should see same locks"
     );
 
-    // Cleanup
     coordinator_a.shutdown().ok();
     coordinator_b.shutdown().ok();
 }
 
-// =============================================================================
-// Factory Mode Simulation Tests
-// =============================================================================
 
 #[test]
 fn test_factory_epic_workflow_simulation() {
@@ -637,7 +593,6 @@ fn test_factory_epic_workflow_simulation() {
             .expect("Claim failed");
     }
 
-    // Verify task distribution
     for worker in &workers {
         let leases = agent_store
             .list_agent_leases(&worker.id)
@@ -655,7 +610,6 @@ fn test_factory_epic_workflow_simulation() {
         task_store.update(&task).expect("Update failed");
     }
 
-    // Verify all subtasks are closed
     let all_tasks = task_store.list(None).expect("List failed");
     let closed_count = all_tasks
         .iter()
@@ -688,7 +642,6 @@ fn test_factory_worker_reassignment() {
         .expect("Claim failed");
     assert!(matches!(claim, cas::types::ClaimResult::Success(_)));
 
-    // Verify worker 2 now holds the lease
     let lease = store.get_lease(&task.id).expect("Get lease failed");
     assert!(lease.is_some());
     assert_eq!(lease.unwrap().agent_id, worker2.id);
@@ -702,7 +655,6 @@ fn test_factory_priority_based_task_selection() {
     let task_store = machine.task_store();
     let agent_store = machine.agent_store();
 
-    // Create tasks with different priorities
     let mut critical_task = machine.create_task("Critical bug fix");
     critical_task.priority = Priority::CRITICAL;
     task_store.update(&critical_task).expect("Update failed");

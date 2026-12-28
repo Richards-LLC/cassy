@@ -26,10 +26,6 @@ fn deny_reason(out: &HookOutput) -> Option<String> {
         .map(str::to_string)
 }
 
-/// cas-38e7: the shared-host memory admission is retired. A worker's browser
-/// or JS suite is never rewritten through scripts/worker-memory.py, even when
-/// the checkout still ships it, and no "admission unavailable" warning is
-/// added; the original command's own denials still apply.
 #[test]
 fn worker_suites_run_unwrapped_without_memory_admission_cas_38e7() {
     for harness in ["claude", "codex"] {

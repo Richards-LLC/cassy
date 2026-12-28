@@ -6,11 +6,6 @@ use cas_types::{Task, TaskStatus, TaskType};
 use crate::test_env_guard::TestEnvGuard;
 use crate::ui::factory::daemon::runtime::queue_and_events::commander_tests::answer_ask;
 
-/// cas-ee0a: overnight a ready backlog alone woke supervisors every 10-30
-/// minutes with "spawn worker(s) for ready/open task(s)". Ready work is
-/// the operator's call, not a stall; only the focused epic's exit steps
-/// (merge, then assembly) wake a silent supervisor, and a covering
-/// reminder or open operator ask still quiets them.
 #[test]
 fn director_refresh_stalls_on_exit_steps_not_ready_backlog_cas_ee0a() {
     use cas_store::{AgentStore, ReminderStore, TaskStore};
@@ -129,15 +124,10 @@ fn director_refresh_stalls_on_exit_steps_not_ready_backlog_cas_ee0a() {
     ));
     answer_ask(&cas, session, ask, "Proceed");
 
-    // GH #2825: an epic whose supervisor recorded a passing ASSEMBLY_PROOF
-    // has run its integration gate; "assemble the epic" is not a wake
-    // while only its close is held.
     let mut held = stores.task_store.get(&epic.id).unwrap();
     held.notes = "ASSEMBLY_PROOF: head=abc result=PASS command=suite log=assembly.log".into();
     stores.task_store.update(&held).unwrap();
     assert!(refresh(&mut app).is_empty());
-    // Re-read before clearing: an update from a stale `updated_at` merges
-    // the stored notes back in (cas-3045), so the proof would survive.
     let mut held = stores.task_store.get(&epic.id).unwrap();
     held.notes.clear();
     stores.task_store.update(&held).unwrap();
@@ -146,8 +136,6 @@ fn director_refresh_stalls_on_exit_steps_not_ready_backlog_cas_ee0a() {
     }];
     assert_eq!(refresh(&mut app), assemble);
 
-    // cas-f15d: Dec 20 (notices 163685/163697, reminder #18049) a pending
-    // epic-scoped Release `ci_completed` watch did not quiet assembly wakes.
     let release_sha = "2de6a9b9ec9ea2a93edd076eac23bd2a5f78951e";
     let release_filter = serde_json::json!({"sha": release_sha, "workflow": "248982239"});
     let release = reminders.create_with_scope(
@@ -484,11 +472,6 @@ fn director_refresh_stalls_on_exit_steps_not_ready_backlog_cas_ee0a() {
         .any(|row| row.id == measurement && row.trigger_at == Some(due)));
 }
 
-/// cas-bff7: Dec 4 a supervisor with no workers, no work of its own and
-/// only a ready backlog was told it had stalled every ten minutes while it
-/// waited on the operator's answer and stop. Ready work still wakes a
-/// supervisor alone in its factory (cas-47d4), but not while the operator
-/// holds the next move.
 #[test]
 fn idle_factory_wake_waits_for_the_operator_cas_bff7() {
     use cas_store::TaskStore;
@@ -564,8 +547,6 @@ fn idle_factory_wake_waits_for_the_operator_cas_bff7() {
         renewed_at: now, expires_at: now + chrono::Duration::minutes(10), epoch: 1, renewal_count: 1,
     };
     crate::cloud::crown::record(&cas, "fixture", &holder, now).unwrap();
-    // cas-2f10: Dec 16 a non-crown peer sat at 0 workers for 149 minutes
-    // beside 20 ready tasks with no wake. It now wakes, sent to the holder.
     let crowned = stalls(&mut app);
     assert_eq!(crowned, vec![SupervisorActionableState::IdleFactoryReadyWork {
         tasks: vec!["cas-backlog".into()], crown_holder: Some("remote@other-machine".into()),
@@ -596,8 +577,6 @@ fn idle_factory_wake_waits_for_the_operator_cas_bff7() {
     stores.task_store.add(&Task::new("cas-live".into(), "Ready on the default branch".into())).unwrap();
     assert_eq!(stalls(&mut app), vec![SupervisorActionableState::IdleFactoryReadyWork { tasks: vec!["cas-live".into()], crown_holder: None }]);
 
-    // cas-979c: a wake the relay would drop (a full machine, a held
-    // project) fails delivery revalidation, so it keeps no key.
     let event = DirectorEvent::SupervisorStalled {
         next_step: SupervisorActionableState::IdleFactoryReadyWork { tasks: vec!["cas-live".into()], crown_holder: None },
         occurrence: chrono::Utc::now().to_rfc3339(), actionable_idle_secs: 600,
@@ -612,9 +591,6 @@ fn idle_factory_wake_waits_for_the_operator_cas_bff7() {
         &event, &app.unfiltered_director_data, &Default::default(), &progress,
     ));
 
-    // cas-2f10: delivery re-checks the crown holder the wake names, whatever
-    // the ready list did meanwhile. A crown acquired, changed or released
-    // since detection drops the wake for a fresh one.
     let wake = |tasks: &[&str], holder: Option<&str>| DirectorEvent::SupervisorStalled {
         next_step: SupervisorActionableState::IdleFactoryReadyWork {
             tasks: tasks.iter().map(|id| id.to_string()).collect(),
@@ -637,8 +613,6 @@ fn idle_factory_wake_waits_for_the_operator_cas_bff7() {
     assert!(!current(&app, &wake(&["cas-live"], Some("remote@other-machine"))), "a released crown");
     assert!(current(&app, &wake(&["cas-live"], None)));
 
-    // Dec 21 (cas-ba78): the 1:23 AM page was answered at 1:24 AM ET.
-    // At 3:24 AM the same 136 tasks still waited, with no new wake to answer.
     use crate::ui::factory::daemon::runtime::lifecycle::worker_attention_tests::deliver_stall;
     let page = chrono::DateTime::parse_from_rfc3339("2026-12-21T01:23:00-05:00").unwrap().to_utc();
     let at = |minutes| page + chrono::Duration::minutes(minutes);

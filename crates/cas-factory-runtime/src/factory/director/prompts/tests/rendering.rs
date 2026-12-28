@@ -272,8 +272,6 @@ pub fn cas_9d40_supervisor_owned_gate_never_gets_worker_lifecycle_templates() {
 /// harness, rather than retaining a literal from a previous CLI flavor.
 #[test]
 pub fn cas_9d40_injected_templates_only_render_the_live_tool_prefix() {
-    // GH #1124: only the lease-expired Open path renders a completion
-    // template. Terminal tasks leave close notices to the lifecycle relay.
     let closed_data = make_data(0);
     let mut data = make_data(0);
     data.ready_tasks.push(TaskSummary {
@@ -517,14 +515,7 @@ pub fn test_worker_idle_with_ready_tasks() {
     assert_eq!(prompt.target, "supervisor");
     assert!(prompt.text.contains("swift-fox"));
 
-    // D-3 (cas-405f): the specific count is intentionally NOT included — the
-    // snapshot count diverges from the live global `task action=ready` result
-    // because the director filters tasks to the current epic scope. We verify
-    // that the prompt directs the supervisor to the live command instead.
 
-    // cas-ed6c: every WorkerIdle prompt must tag its worker so a stale
-    // queued copy can be retracted later if the worker gets assigned
-    // real work before the supervisor ever reads this row.
     assert_eq!(
         prompt.retract_worker.as_deref(),
         Some("swift-fox"),
@@ -608,18 +599,6 @@ pub fn test_worker_idle_no_ready_tasks() {
 
 #[test]
 pub fn test_worker_idle_with_close_rejected_task_is_not_completion_worded() {
-    // cas-6883: `task_status: InProgress` with a `close_rejected_reason`
-    // that still names MERGE REQUIRED is exactly the stale-echo shape
-    // from BUG-stale-merge-required-alerts-refire-after-merge.md — a
-    // fresh MERGE REQUIRED rejection ALWAYS parks the task to
-    // `AwaitingMerge` in the same call (see
-    // `run_factory_branch_merge_gate` / `park_task_awaiting_merge` in
-    // close_ops.rs), so `InProgress` here means the task was
-    // reset/reopened since and the reason string is a leftover echo
-    // from `director.rs`'s 50-event activity scan. Before cas-6883 this
-    // still got the actionable "factory/swift-fox … merge …" framing
-    // (asserted below to have been removed); it must now fall back to
-    // the generic, honest idle wording instead.
     let stale_rejection = "MERGE REQUIRED";
     let event = DirectorEvent::WorkerIdle {
         worker: "swift-fox".to_string(),
@@ -653,19 +632,12 @@ pub fn test_worker_idle_with_close_rejected_task_is_not_completion_worded() {
 
     assert!(prompt.text.contains(stale_rejection));
 
-    // cas-73fa: an idle relay names what the supervisor must do.
-    // pin: the named next action is the relay's contract with the supervisor.
 
     assert!(
         !lower.contains("done") && !lower.contains("finished"),
         "idle close-rejection prompt must not use completion-flavored wording: {}",
         prompt.text
     );
-    // cas-6883: `task_status` is InProgress, not AwaitingMerge, so this
-    // must NOT get the actionable merge-queue framing (that would be
-    // exactly the stale "instructing a merge that already happened"
-    // bug this task fixes) — it stays on the generic informational
-    // wording, which doesn't name a factory source branch.
     assert!(
         !prompt.text.contains("factory/swift-fox"),
         "InProgress + stale MERGE REQUIRED echo must NOT get the actionable \
@@ -1203,9 +1175,6 @@ pub fn test_efc4_worker_idle_codex_worker_claude_supervisor_prefixes() {
     assert!(!prompt.text.contains("sess-id-codex-worker"));
 }
 
-// -------------------------------------------------------------------
-// cas-9829: WorkerStalled prompt generation
-// -------------------------------------------------------------------
 
 /// First-detection (`escalate = false`) must nudge the worker directly,
 /// not the supervisor — a single re-poke often unsticks a stalled agent.
@@ -1374,9 +1343,6 @@ pub fn test_9829_worker_stalled_suppressed_for_unknown_worker() {
     );
 }
 
-// -----------------------------------------------------------------
-// S2 / cas-09d0: director gating delegates to cas_delivery::ready_tasks
-// -----------------------------------------------------------------
 
 #[test]
 pub fn test_s2_director_gating_matches_list_ready_tasks_semantics() {
@@ -1427,9 +1393,6 @@ pub fn test_s2_director_gating_matches_list_ready_tasks_semantics() {
 
 #[test]
 pub fn test_09d0_worker_idle_no_ready_tasks_when_only_task_is_gated() {
-    // Regression for the exact bug report point 3: a single Open task
-    // exists in the snapshot, but it has an unmet Blocks dependency — the
-    // "ready tasks exist — assign" message must NOT fire.
     let event = DirectorEvent::WorkerIdle {
         worker: "swift-fox".to_string(),
         active_task: None,

@@ -95,12 +95,6 @@ fn alias_families_do_not_fold_by_syntax_but_do_fold_through_the_registry_record(
                  does, the alias record is not what is doing the work and the \
                  normalizer is guessing"
             );
-            // v3.9.0 already folds a remote-shaped alias onto a bare pin when
-            // the repository name is the pin (`…/gabber-studio` → `gabber-studio`).
-            // The families that rule cannot reach are the ones where the
-            // repository was *renamed* — `ozer-health` under `ozer` — and those
-            // must be measurably foreign until the record is consumed. That is
-            // the concrete bug GH #669 reports.
             let last_segment = alias.rsplit('/').next().unwrap_or(alias);
             if last_segment != canonical {
                 assert!(

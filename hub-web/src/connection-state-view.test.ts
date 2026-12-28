@@ -87,9 +87,6 @@ describe("Commander designed connection states", () => {
   });
 
   it("keeps the machine-level clock running across retry transitions", () => {
-    // D3: every transition rewrites `since`, so a machine that fails and
-    // retries every second reported "0s" forever and the 5s and 15s
-    // disclosures never fired.
     const machine: ConnectionSnapshotView = {
       phase: "backoff",
       stage: "attaching",
@@ -109,8 +106,6 @@ describe("Commander designed connection states", () => {
   });
 
   it("shows a non-retryable failure and its escape hatch immediately, not after 15s", () => {
-    // Waiting 15 seconds to reveal an error that can never resolve itself is
-    // 15 seconds of lying about progress.
     const fatal = snapshot({ phase: "failed", fatal: true, reason: "This browser cannot open the terminal stream." });
     expect(connectingView(fatal, startedAt + 200)).toEqual({
       elapsedSeconds: 0,
@@ -145,8 +140,6 @@ describe("Commander designed connection states", () => {
 
 describe("transportFailureNeedsAttention", () => {
   it("leaves a retrying drop to the banner, header, row and footer (cas-90d4)", () => {
-    // The rail used to raise "Terminal transport problem" beside the plain
-    // "Reconnecting…" banner, with counts that disagreed.
     expect(transportFailureNeedsAttention(snapshot({ phase: "failed", reason: "Terminal connection closed before it became ready" }))).toBe(false);
     expect(transportFailureNeedsAttention(snapshot({ phase: "backoff" }))).toBe(false);
     expect(transportFailureNeedsAttention(undefined)).toBe(false);
@@ -180,7 +173,6 @@ describe("the attach surface opens calmly (journey F3)", () => {
     expect(details.open).toBe(false);
     expect(details.querySelector("summary")?.textContent).toBeTruthy();
     expect(details.querySelector(".connection-timeline")?.textContent).toBeTruthy();
-    // Everything outside Details is free of relay vocabulary.
     expect(target.querySelector(":scope > .connection-timeline")).toBeNull();
     details.open = true;
     renderConnectionSurfaceInto(target, "patient-pelican-9", state, {}, startedAt + 2_000, { openingTitle: CONVERSATION_OPENING });
@@ -235,15 +227,12 @@ describe("the attach surface opens calmly (journey F3)", () => {
     expect(target.querySelector(":scope > .connection-timeline")).toBeNull();
     const details = target.querySelector<HTMLDetailsElement>(":scope > details.connection-details")!;
     expect(details.open).toBe(false);
-    // The evidence is all still there for whoever asks.
     expect(details.querySelector(".connection-timeline")?.textContent).toBeTruthy();
     expect(details.querySelector(".connection-timeline")?.textContent).toContain("no session state within 3s");
-    // The 1 Hz repaint keeps keyboard focus on Details instead of dropping it to the page.
     details.querySelector<HTMLElement>("summary")!.focus();
     renderConnectionSurfaceInto(target, "patient-pelican-9", { ...retry, retryInMs: 0 }, {}, startedAt + 4_200, { openingTitle: CONVERSATION_OPENING, quietRetry: true });
     expect(document.activeElement?.tagName).toBe("SUMMARY");
     expect(target.contains(document.activeElement)).toBe(true);
-    // A fatal failure is never quieted.
     const fatal = card();
     renderConnectionSurfaceInto(fatal, "patient-pelican-9", snapshot({ phase: "failed", fatal: true }), {}, startedAt + 3_200, { openingTitle: CONVERSATION_OPENING, quietRetry: true });
     expect(fatal.querySelector(".terminal-connecting-title")?.textContent).toBeTruthy();
@@ -261,7 +250,6 @@ describe("a conversation opens behind one quiet line (cas-813a)", () => {
     expect(first.getAttribute("role")).toBe("status");
     expect(first.textContent).toBe(CONVERSATION_OPENING);
     expect([...first.querySelectorAll<HTMLElement>(".dots i")].map((dot) => dot.style.animationDelay)).toEqual(["1000ms", "1200ms", "1400ms"]);
-    // The attach surface and every 1 Hz repaint reuse it, so its motion never restarts.
     renderConnectionSurfaceInto(target, "patient-pelican-9", snapshot(), {}, startedAt + 200, quiet);
     renderConnectionSurfaceInto(target, "patient-pelican-9", snapshot(), {}, startedAt + 1_200, quiet);
     expect(target.querySelector(":scope > .conversation-loading")).toBe(first);

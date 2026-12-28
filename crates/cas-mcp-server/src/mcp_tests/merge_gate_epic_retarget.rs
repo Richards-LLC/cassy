@@ -72,8 +72,6 @@ async fn epic_timeout_recovery_commands_execute_cas_bf13() {
     let text = response.content.iter().filter_map(|content| match content {
         rmcp::model::ContentBlock::Text(text) => Some(text.text.as_str()), _ => None,
     }).collect::<Vec<_>>().join("\n");
-    // Backtick-delimited MCP payloads are the refusal's copyable interface.
-    // Consume parameters, not prose; fill only the documented placeholders.
     let fields = regex::Regex::new(r#"(\w+)=("[^"]*"|<[^>]*>|[^\s]+)"#).unwrap();
     let commands: Vec<_> = text.split('`').skip(1).step_by(2).filter_map(|command| {
         let tool = command.split_whitespace().next()?;
@@ -92,7 +90,6 @@ async fn epic_timeout_recovery_commands_execute_cas_bf13() {
             (tool.ends_with("verification"), serde_json::Value::Object(args))
         })
     }).collect();
-    // Try every advertised alternate escape before recording the verdict.
     for (_, args) in commands.iter().filter(|(verification, args)| !verification && args.get("supervisor_override").is_some()) {
         let result = service.task(Parameters(serde_json::from_value(args.clone()).unwrap())).await.unwrap();
         assert_ne!(result.is_error, Some(true), "advertised recovery failed: {result:?}");

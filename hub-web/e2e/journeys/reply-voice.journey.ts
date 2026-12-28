@@ -21,8 +21,6 @@ test("HUB-J6 reply by voice", async ({ page, journey }) => {
     await speak(page, "Hold the release until the Mac build is green");
     await expect(composer).toHaveValue("Hold the release until the Mac build is green");
     await expect(page.getByRole("button", { name: "Voice input" })).toHaveAttribute("aria-pressed", "false");
-    // cas-71f4 (journey F21): on a desktop, the reply box takes focus with the
-    // caret after the dictated words, ready to review without another click.
     await expect(composer).toBeFocused();
     const end = "Hold the release until the Mac build is green".length;
     expect(await composer.evaluate((field: HTMLTextAreaElement) => [field.selectionStart, field.selectionEnd])).toEqual([end, end]);
@@ -54,13 +52,11 @@ test("HUB-J6 reply by voice", async ({ page, journey }) => {
     await page.keyboard.press("Escape"); await expect(trigger).toBeFocused();
     await expect(dialog).toHaveCount(0);
     await page.setViewportSize({ width: 1280, height: 800 });
-    // cas-e0f4: the header's More actions leave the phone menu in place, as Tab-order buttons.
     await expect(page.locator("#conversation-more-menu :is([role^=menuitem], [tabindex='-1'])")).toHaveCount(0);
     await composer.focus();
   });
 
   await journey.stage("Type a version number", async () => {
-    // cas-f47a: digits, # and * keep the reply box's own face, not colour keycap glyphs.
     const [field, inter] = await composer.evaluate(async (box: HTMLTextAreaElement) => {
       await document.fonts.ready;
       const width = (from: HTMLElement | null) => {
@@ -84,7 +80,6 @@ test("HUB-J6 reply by voice", async ({ page, journey }) => {
   });
 
   await journey.stage("Review and send", async () => {
-    // Straight from the keyboard: no click back into the field first.
     await page.keyboard.type(".");
     const sent = hub.nextSend();
     await page.getByRole("button", { name: "Send to the cas-src supervisor", exact: true }).click();

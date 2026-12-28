@@ -399,7 +399,6 @@ mod tests {
             resolve_slug("pippenz/cas", temp.path(), &gh, Duration::from_secs(2)).unwrap();
         assert_eq!(resolved.canonical, "Richards-LLC/cassy");
         assert_eq!(resolved.origin, "pippenz/cas");
-        // cas-c24e: the identity is cached per process; GitHub is not asked again.
         crate::test_paths::warm_stub(&gh, "#!/bin/sh\nexit 97\n");
         assert_eq!(
             resolve_slug("pippenz/cas", temp.path(), &gh, Duration::from_secs(2)).unwrap(),

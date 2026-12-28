@@ -14,7 +14,6 @@ fn merged_epic_child_close_defers_build_proofs_cas_2664() {
     assert_eq!(close_build_proofs(true, false, false, false), BuildProofs::DeferredToAssembly);
     assert_eq!(close_build_proofs(false, true, false, false), BuildProofs::DeferredToAssembly);
     assert_eq!(close_build_proofs(false, false, false, false), BuildProofs::Required);
-    // cas-74cb: an epic with an assembly basis defers to its assembly.
     assert_eq!(close_build_proofs(false, false, false, true), BuildProofs::DeferredToAssembly);
 
     let task = Task {
@@ -170,7 +169,6 @@ fn blast_radius_ancestor_target_covers_descendant_modules() {
             "{target} must cover cli::integrate::**"
         );
     }
-    // The exact cas-48a6 rejection: proof_targets cli::integrate,cli::update,builtins.
     assert!(
         uncovered_blast_radius_modules(
             std::path::Path::new("."),
@@ -1008,9 +1006,6 @@ fn scoped_proof_accepts_unambiguous_abbreviated_base() {
 
 #[test]
 fn scoped_proof_rejection_explains_which_base_the_delivery_must_use() {
-    // cas-9c1e: a worker hitting this used to be told only *what* base to
-    // use, while the command it was told to run produced a receipt the very
-    // next check rejected. The message must say what the base is.
     let dir = scoped_proof_fixture();
     let expected_base = "c".repeat(40);
     let mut task = Task::new("cas-base-guidance".into(), "base guidance".into());
@@ -1365,9 +1360,6 @@ fn worker_close_needs_no_scoped_or_loaded_proof_when_deferred_to_assembly() {
     )
     .expect("a worker close needs neither a scoped receipt nor a loaded proof");
 
-    // cas-90e8 (L3 P2): a worker cannot run the macOS platform command,
-    // so platform proof defers to assembly with the build proofs; a
-    // non-worker close still owes the receipt.
     task.risk = vec![TaskRisk::Platform];
     validate_risk_close_proofs_with_base_and_target_and_cache(
         &task,

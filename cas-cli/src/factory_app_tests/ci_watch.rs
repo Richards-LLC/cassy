@@ -141,9 +141,6 @@ fn replaced_delivery_ci_watch_ends_but_explicit_reminder_stays_cas_33fb() {
         && row.trigger_filter.as_ref().is_some_and(|filter| filter["delivery_wake"] == true && filter["sha"] == FIXTURE_SHA)));
 }
 
-/// cas-be96: domdms has no workflow named CI and its parked deliveries
-/// were already on staging; each armed a CI watch that polled GitHub every
-/// 30 s forever, re-armed by the watchdog after a manual cancel.
 #[test]
 fn delivery_wake_arms_no_ci_watch_that_cannot_fire_cas_be96() {
     use crate::ui::factory::daemon::runtime::queue_and_events;
@@ -215,11 +212,6 @@ fn delivery_wake_arms_no_ci_watch_that_cannot_fire_cas_be96() {
     assert_eq!(probed, [Some("CI".to_string()), Some("CI".to_string())], "main-build is never probed");
 }
 
-/// cas-0bc1 (soundwave and prowl, Nov 22): each pending `ci_completed`
-/// reminder and each parked delivery cost one run read per commit per 30 s
-/// poll, and exhausted the shared quota (4,319 core calls an hour). Forty
-/// commits over ten polls cost one run list a poll. When the page no
-/// longer covers them, the same watches share the background allowance.
 #[test]
 fn parked_commits_cost_one_run_list_a_poll_not_one_read_each_cas_0bc1() {
     use crate::ui::factory::daemon::runtime::queue_and_events;
@@ -280,7 +272,6 @@ case "$4" in
 esac
 "#.replace("DIR", &dir.display().to_string()).replace("FIRST", &shas[0]).replace("LAST", &shas[PARKED - 1]));
     let calls = || std::fs::read_to_string(dir.join("calls.log")).map_or(0, |log| log.lines().count());
-    // Polls are 30 s apart, past the shared run list's lifetime (cas-2c0b8).
     let transport = || {
         crate::gh_budget::invalidate(&recent_runs_key("org/repo"));
         GhCiTransport {

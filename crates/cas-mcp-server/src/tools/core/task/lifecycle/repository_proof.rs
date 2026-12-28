@@ -202,11 +202,6 @@ fn resolve_target_branch_ref(
     let local = resolve(format!("refs/heads/{target_branch}"));
     let origin = resolve(format!("refs/remotes/origin/{target_branch}"));
     match (local, origin) {
-        // cas-a06c (GH #1137): a local target strictly behind origin is a
-        // stale view (a primary checkout that cannot fast-forward). Binding it
-        // pointed the verifier at a tree without the delivery already on
-        // origin. A local target equal to, ahead of, or diverged from origin
-        // (a local merge not yet pushed) stays authoritative.
         (Some(local), Some(origin))
             if local.1 != origin.1
                 && git_output(
@@ -454,8 +449,6 @@ fn delivered_files_changed_since(
             .map_err(|error| format!("cannot find delivered commit {anchor}'s base: {error}"))?;
         let delivered = changed_paths(root, &base, anchor)
             .map_err(|error| format!("cannot list delivered commit {anchor}'s files: {error}"))?;
-        // Supervisor decision (cas-a32c): concurrent deliveries all append to
-        // the changelog and regenerate bundles; only reviewed code counts.
         touched.extend(reviewed_overlap(&delivered, &moved));
     }
     Ok(touched.into_iter().collect())
@@ -630,19 +623,14 @@ pub(crate) fn evaluate_repository_proof(
             }
         }
     };
-    // cas-defb: the same commit and content digest is the same reviewed
-    // tree, even when a post-merge cleanup made the repository root supply it.
     if &current == proof
         || (current.head_commit == proof.head_commit && current.state_digest == proof.state_digest)
     {
         return Ok(RepositoryProofStatus::Unchanged);
     }
 
-    // Nothing delivered was bound, so the whole boundary is the proof and any
-    // change ends this cycle — the pre-cas-5c33 contract, unchanged.
     if proof.anchor_commits.is_empty() {
         let changed = if current.head_commit == proof.head_commit {
-            // cas-defb: "bound head X, current head X" named no cause.
             format!(
                 "; head unchanged, uncommitted working-tree content changed (state digest {} -> {})",
                 proof.state_digest, current.state_digest
@@ -660,9 +648,6 @@ pub(crate) fn evaluate_repository_proof(
         });
     }
 
-    // An anchor the live HEAD no longer reaches still counts while a parked
-    // anchor ref holds it (cas-94e0): the implementer moved on after parking.
-    // A rewritten or dropped delivery is held by neither and is refused.
     let mut parked_refs: Vec<String> = Vec::new();
     let mut missing: Vec<&String> = Vec::new();
     let mut delivered: Vec<&String> = Vec::new();
@@ -671,9 +656,6 @@ pub(crate) fn evaluate_repository_proof(
             missing.push(anchor);
             continue;
         }
-        // cas-a32c: a target-bound proof reviewed the target tree at its
-        // bound head. An anchor that head never contained (an older dispatch
-        // bound the supervisor checkout's HEAD) was not part of that review.
         if proof.target_branch.is_some()
             && !commit_is_reachable_from(&validation_root, anchor, &proof.head_commit)
         {
@@ -723,8 +705,6 @@ pub(crate) fn evaluate_repository_proof(
                 ),
             });
         }
-        // cas-a32c: later merges into the target may land beside the delivery,
-        // never on top of it. A change to a delivered file needs a fresh review.
         let touched =
             delivered_files_changed_since(&validation_root, &proof.head_commit, &current.head_commit, &delivered)
                 .map_err(|message| TaskLifecycleGateError::RepositoryProof {
@@ -1109,7 +1089,6 @@ mod tests {
             panic!("expected a repository-proof refusal");
         };
         assert!(message.contains(&proof.head_commit), "{message}");
-        // cas-defb: the head did not move, so the refusal must name what did.
         assert!(message.contains("uncommitted working-tree content changed"), "{message}");
     }
 

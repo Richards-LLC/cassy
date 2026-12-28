@@ -13,8 +13,6 @@ fn task(id: &str, status: TaskStatus, title: &str) -> Task {
     task
 }
 
-/// GH #1830 (v4.16 closeout): a task's contextual external_ref to a
-/// third-party issue reached `gh issue close actions/runner-images#15296`.
 #[test]
 fn release_closeout_writes_only_to_configured_issue_repositories() {
     use cas_types::{FactoryBranchStart, WorkTarget};
@@ -41,9 +39,6 @@ fn release_closeout_writes_only_to_configured_issue_repositories() {
     let published = git(&["rev-parse", "HEAD"]);
     let log = env.home().join("gh.log");
     let gh = env.home().join("gh");
-    // cas-f162: the first close of #7 hangs, as every close did on v4.22,
-    // and #110 fails every attempt until the flag is lifted. The fake keeps
-    // GitHub's state, so a second closeout pass sees what the first closed.
     let hung = env.home().join("close-7-hung");
     let broken = env.home().join("close-110-broken");
     let closed = env.home().join("closed-issues");

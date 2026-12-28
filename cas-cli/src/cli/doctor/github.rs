@@ -298,8 +298,6 @@ mod tests {
         assert!(!check.message.contains("fixture-secret"));
     }
 
-    /// cas-dd56 item 4: the doctor row names open issues whose fixes have
-    /// shipped, and reports an offline `gh` as a skip rather than "none".
     #[test]
     fn shipped_issues_doctor_row_lists_open_issues_whose_fixes_shipped_cas_dd56() {
         struct States(Result<std::collections::HashSet<u64>, String>);

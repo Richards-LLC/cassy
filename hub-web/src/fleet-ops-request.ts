@@ -3,7 +3,6 @@ import { newOperationId, type FleetAction, type FleetOpsState, type OperationReq
 
 type SendOperation = (request: OperationRequest & { op_id: string }) => Promise<{ outcome?: Readonly<Record<string, unknown>> } | undefined>;
 
-/** Transport diagnostics belong in logs; the operator needs a cause and next step. */
 function transportDetail(error: unknown): string {
   if (error instanceof AuthenticationError) {
     return error.kind === "scope-mismatch"
@@ -17,7 +16,6 @@ function transportDetail(error: unknown): string {
   return "the machine refused the action. Refresh the fleet and try again.";
 }
 
-/** The async operation mutates only the request slot and selection lifetime it started in. */
 export async function runFleetOperation(state: FleetOpsState, rowKey: string, action: FleetAction, send: SendOperation, started: () => void): Promise<"succeeded" | "failed" | undefined> {
   const owner = state.started(rowKey, action);
   started();

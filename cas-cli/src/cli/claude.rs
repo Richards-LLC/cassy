@@ -195,9 +195,6 @@ fn profile_listing(home: &Path, active_dir: Option<&Path>, full: bool) -> Result
     Ok(output)
 }
 
-/// Live usage per logged-in account, fetched in parallel for at most four
-/// seconds, so the picker can mark an account whose limit is used up
-/// (cas-e1f4).
 fn with_usage(home: &Path, profiles: Vec<Profile>) -> Vec<Profile> {
     super::account_picker::with_usage(crate::accounts::Provider::Claude, home, profiles)
 }
@@ -260,10 +257,6 @@ fn create_and_log_in_new_profile(home: &Path, profile: &str) -> Result<String> {
     login_profile(home, profile, &[])
 }
 
-/// Equip a newly created account: link it to the shared base when one exists
-/// (cas-e1f4), otherwise seed it from `~/.claude` as the picker always has.
-/// Both the picker and `cas claude login` use this, so neither path can leave
-/// a new account without the shared command surface.
 fn link_or_seed_new_profile(home: &Path, profile_dir: &Path) -> Result<()> {
     if crate::accounts::Provider::Claude.base_dir(home).is_dir() {
         let linked = crate::accounts::link_new_account(
@@ -291,10 +284,6 @@ fn link_or_seed_new_profile(home: &Path, profile_dir: &Path) -> Result<()> {
     Ok(())
 }
 
-/// `cas claude login <profile>`: create the profile directory and, for a new
-/// named account, equip it like a picker-created one (cas-f4ea). An existing
-/// account is left as it is, except that it still links to a shared base when
-/// one exists (cas-e1f4 QA F07); `main` is `~/.claude` itself.
 fn prepare_login_profile(
     home: &Path,
     profile: &str,
@@ -362,8 +351,8 @@ fn login_profile(home: &Path, profile: &str, args: &[OsString]) -> Result<String
 /// Shared configuration surface symlinked into a freshly created profile.
 ///
 /// These are the files an account needs to be *equipped* — the same set whose
-/// absence produced the "alt profiles lack hooks/skills" reports (cas-5b96),
-/// plus the team directory that has to live under CLAUDE_CONFIG_DIR (cas-3585).
+/// absence produced the "alt profiles lack hooks/skills" reports,
+/// plus the team directory that has to live under CLAUDE_CONFIG_DIR.
 const SHARED_PROFILE_ENTRIES: [&str; 8] = [
     "agents",
     "skills",
@@ -523,9 +512,6 @@ fn resolve_profile_env(
                 let profiles = with_usage(&home, profiles);
                 prompt_for_profile(&home, &profiles)?
             } else {
-                // Non-interactive, or only one account exists: leave the
-                // ambient environment exactly as the caller set it, but say
-                // which account that is (cas-e1f4).
                 let ambient = active_dir.clone().unwrap_or_else(|| home.join(".claude"));
                 eprintln!(
                     "Claude account (ambient): {}",
@@ -549,9 +535,6 @@ fn resolve_profile_env(
         account_line(&home, &profile_dir)
     );
 
-    // cas-05cee: a session on a folder without its shared links has no
-    // skills, agents, hooks or settings. Link empty slots before launch.
-    // The repair never moves the folder; launch what it re-read.
     let profile_dir = crate::account_links::prelaunch(
         crate::accounts::Provider::Claude,
         &home,
@@ -1043,9 +1026,6 @@ mod tests {
         assert!(explicit.no_worktrees);
     }
 
-    /// cas-f4ea: `cas claude login` used to create a bare account dir, so a new
-    /// account had no shared skills or `/finish`. The builtin equips a new
-    /// account without a personal HOME seed and keeps existing commands.
     #[cfg(unix)]
     #[test]
     fn login_equips_new_accounts_and_keeps_existing_commands_cas_f4ea() {

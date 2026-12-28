@@ -1,5 +1,5 @@
 // Bind a paired hub installation to this browser's operator-inbox account
-// device (cloud contract §5.5, cas-4634).
+// device (cloud contract §5.5).
 //
 // 1. The hub issues a one-use challenge to this installation's DPoP session.
 // 2. The cloud signs a `psc-op-enrollment+jwt` naming that hub, the
@@ -19,7 +19,6 @@ export interface HubAccountClient {
 
 export type HubEnrollmentOutcome =
   | { kind: "enrolled"; enrollment: AccountEnrollment }
-  /** The hub has no machine in this account's inbox (not an error). */
   | { kind: "hub_not_in_account" }
   | { kind: "refused"; reason: string };
 

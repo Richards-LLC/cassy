@@ -45,9 +45,6 @@ fn all_flavors(relative: &str) -> [String; 3] {
 
 
 
-// ---------------------------------------------------------------------------
-// 1. Doc family: shared hygiene reference, real signals only
-// ---------------------------------------------------------------------------
 
 
 
@@ -97,9 +94,6 @@ fn doc_hygiene_reference_is_registered_in_every_flavor() {
 
 
 
-// ---------------------------------------------------------------------------
-// 2. Merges, inlines, retirements
-// ---------------------------------------------------------------------------
 
 /// Files removed by this wave: the merged skill and the sub-13-line references
 /// that sat behind a pointer, which the yardstick's own rule forbids.
@@ -178,28 +172,16 @@ fn unwired_agents_are_retired_from_every_agent_registry() {
     }
 }
 
-// ---------------------------------------------------------------------------
-// 3. The yardstick
-// ---------------------------------------------------------------------------
-
-
-
-// ---------------------------------------------------------------------------
-// 4. Stance after procedure
-// ---------------------------------------------------------------------------
-
-
-
-// ---------------------------------------------------------------------------
-// 5. P3 hygiene
-// ---------------------------------------------------------------------------
 
 
 
 
-// ============================================================================
-// Operator-data lint
-// ============================================================================
+
+
+
+
+
+
 
 /// Patterns that mark operator-private or cas-src-only data. Every builtin
 /// ships into every downstream project, so none of these may appear unless

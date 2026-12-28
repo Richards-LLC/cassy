@@ -2,11 +2,6 @@ import { webcrypto } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { StoredMachine } from "./types";
 
-// cas-d308: another tab rotates this browser's credential (generation 1 → 2)
-// and commits it to the shared catalog. This tab still holds generation 1, so
-// every request it already has in flight is refused as an unknown credential.
-// Real Web Locks and IndexedDB are replaced by a serial lock and a catalog
-// snapshot; signing, refusal reading and adoption remain the real code.
 const shared = vi.hoisted(() => ({ installed: undefined as StoredMachine | undefined }));
 vi.mock("./installation-access", async (importOriginal) => {
   const original = await importOriginal<typeof import("./installation-access")>();
@@ -55,8 +50,6 @@ describe("adopting a peer tab's rotated credential (cas-d308)", () => {
     const key = await createDeviceKey();
     const stale = await machine("gen-1", 1, key);
     shared.installed = await machine("gen-2", 2, key);
-    // Both requests leave with generation 1 before either is refused, as the
-    // inventory read and a catalog poll did in the HUB-J2 M02 trace.
     let staleArrivals = 0;
     let releaseStale!: () => void;
     const bothStale = new Promise<void>((resolve) => { releaseStale = resolve; });
@@ -106,7 +99,6 @@ describe("adopting a peer tab's rotated credential (cas-d308)", () => {
       onOutput: () => {}, onSocketError: () => {},
     });
     await expect(connection.request("GET", "/v1/auth/devices")).rejects.toMatchObject({ kind: "revoked" });
-    // No different credential exists to adopt, so nothing is retried with one.
     expect(new Set(used)).toEqual(new Set(["DPoP opaque-gen-2"]));
     connection.stop();
   });

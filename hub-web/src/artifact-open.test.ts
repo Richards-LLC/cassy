@@ -12,7 +12,6 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-/** A stand-in for the tab `window.open` returns. */
 function fakeTab() {
   return { opener: {} as unknown, closed: false, location: { href: "about:blank" }, document: { title: "" }, close() { this.closed = true; } };
 }
@@ -89,11 +88,9 @@ describe("opening an artifact from Commander (cassy#910)", () => {
     const silent = { ok: false, status: 0 } as const;
     expect(artifactOpenFailure(silent, "Atlas · Linux", true)).toContain("Atlas · Linux");
     expect(artifactOpenFailure(silent, "Atlas · Linux", false)).toContain("Atlas · Linux");
-    // Journey F28: while the header says Reconnecting, a card says it in the banner's words.
     expect(artifactOpenFailure(silent, "Atlas · Linux", "reconnecting")).toContain("Atlas · Linux");
     expect(artifactOpenFailure(silent, "Atlas · Linux", "live")).toBe(artifactOpenFailure(silent, "Atlas · Linux", true));
     expect(artifactOpenFailure(silent, "Atlas · Linux", "unreachable")).toBe(artifactOpenFailure(silent, "Atlas · Linux", false));
-    // Only a no-answer failure follows the connection; Cloud's and the file's own reasons do not.
     expect(artifactFailureFollowsConnection(silent)).toBe(true);
     for (const result of [{ ok: false, status: 502, code: "cloud_failed" }, { ok: false, status: 409, code: "artifact_not_in_cloud" }, { ok: false, status: 403 }, { ok: false, status: 500 }] as const) {
       expect(artifactFailureFollowsConnection(result)).toBe(false);
@@ -103,7 +100,6 @@ describe("opening an artifact from Commander (cassy#910)", () => {
     expect(artifactIsLocalOnly({ ok: false, status: 409, code: "artifact_not_in_cloud" })).toBe(true);
     expect(artifactIsLocalOnly({ ok: false, status: 0 })).toBe(false);
     expect(artifactIsLocalOnly(undefined)).toBe(false);
-    // cas-c808 QA F01: only a failure about the file itself outlives a reconnect.
     expect(artifactFailureIsAboutTheFile({ ok: false, status: 409, code: "artifact_not_in_cloud" })).toBe(true);
     expect(artifactFailureIsAboutTheFile({ ok: false, status: 404, code: "not_found" })).toBe(true);
     for (const result of [silent, { ok: false, status: 502, code: "cloud_failed" }, { ok: false, status: 409, code: "artifact_not_committed" }, { ok: false, status: 500 }] as const) {

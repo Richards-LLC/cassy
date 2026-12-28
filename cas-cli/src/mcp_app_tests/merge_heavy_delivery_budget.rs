@@ -10,11 +10,6 @@ use crate::mcp::tools::core::task::lifecycle::close_ops::{
     DeliveryContentPresence, delivery_content_presence_on_target,
 };
 
-/// cas-bdd2: the cas-cee5 cost shape. A four-path delivery is followed by
-/// a long merge-heavy history: every merge rewrites a line beside each
-/// delivered line, so each path's ownership walk takes `merge-base --all`
-/// and two union diffs at every merge. Count real merge-base commands
-/// across paths instead of asserting elapsed time on a loaded runner.
 #[test]
 fn multi_path_delivery_across_a_merge_heavy_history_fits_a_tight_budget_cas_bdd2() {
     const TRACE: &str = "CAS_TEST_BDD2_GIT_TRACE";
@@ -96,9 +91,6 @@ fn multi_path_delivery_across_a_merge_heavy_history_fits_a_tight_budget_cas_bdd2
         import.stdin.take().unwrap().write_all(stream.as_bytes()).unwrap();
     }
     assert!(import.wait().unwrap().success(), "fast-import failed");
-    // Exclude fixture setup. Seed one path so concurrent cache misses in
-    // the subsequent four-path call cannot change the operation count.
-    // Without the cas-bdd2 memo, each remaining path repeats every merge.
     std::fs::write(&trace, "").unwrap();
     let first_path = vec![files[0].to_string()];
     assert_eq!(

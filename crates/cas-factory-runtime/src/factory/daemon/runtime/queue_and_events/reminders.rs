@@ -36,8 +36,6 @@ pub fn ci_completed_candidates(
             let condition = super::super::ci_watch::parse_ci_completed(r.trigger_filter.as_ref()?).ok()?;
             Some((r, condition))
         })
-        // cas-be96: a selector this repository does not define never matches
-        // a run; probing it would poll GitHub every tick forever.
         .filter(|(_, condition)| condition.workflow.as_deref().is_none_or(|workflow| {
             super::super::ci_watch::local_workflow_defined(cas_dir.parent().unwrap_or(cas_dir), workflow)
         }))
@@ -329,7 +327,6 @@ pub fn run_reminder_scan(scan: ReminderScanInput) {
         }
     };
 
-    // Check time-based reminders
     let due_reminders = match reminder_store.get_due_time_reminders() {
         Ok(r) => r,
         Err(e) => {
@@ -361,7 +358,6 @@ pub fn run_reminder_scan(scan: ReminderScanInput) {
         .then(|| open_supervisor_queue_store(&cas_dir).ok())
         .flatten();
 
-    // Open prompt queue for PTY injection of fired reminders
     let prompt_queue = any_due
         .then(|| open_prompt_queue_store(&cas_dir).ok())
         .flatten();
@@ -374,8 +370,6 @@ pub fn run_reminder_scan(scan: ReminderScanInput) {
         ) {
             continue;
         }
-        // cas-73b89: a reminder whose event arrived during a worker hold is
-        // re-armed as due now and still carries that event.
         let caught = reminder.fired_event.as_ref().and_then(ReminderTriggerContext::caught_during_hold);
         fire_reminder(
             reminder,
@@ -435,12 +429,8 @@ pub fn run_reminder_scan(scan: ReminderScanInput) {
         }
     }
 
-    // Check event-based reminders against detected events
     for event in &events {
         let event_type = event.event_type();
-        // cas-73b89: a held worker's reminder does not fire, but keeps the
-        // first matching event so release can deliver it at once. A store
-        // error here would lose that wake, so it is logged (cas-c5ab).
         let suspended = reminder_store
             .get_suspended_event_reminders(event_type)
             .unwrap_or_else(|error| {
@@ -465,8 +455,6 @@ pub fn run_reminder_scan(scan: ReminderScanInput) {
         };
 
         for reminder in &candidates {
-            // cas-fcd4: only fire reminds registered in this factory session
-            // (shared cas.db otherwise cross-fires concurrent sessions).
             if !reminder_matches_factory_session(
                 reminder.session_id.as_deref(),
                 reminder.cross_session,
@@ -515,10 +503,8 @@ pub fn fire_reminder(
         return;
     };
 
-    // Build event JSON for persistence
     let event_json = triggering_event.map(ReminderTriggerContext::to_json);
 
-    // Mark as fired first to prevent double-fire on next tick
     match reminder_store.mark_fired(reminder.id, event_json.as_ref()) {
         Ok(true) => {}
         Ok(false) | Err(cas_store::StoreError::NotFound(_)) => return,
@@ -557,12 +543,6 @@ pub fn fire_reminder(
     // Enqueue to prompt queue for PTY injection into the resolved recipient.
     if let Some(queue) = prompt_queue {
 
-        // Include triggering event context for event-based reminders.
-        //
-        // cas-f08d (GH #147): the wire format is owned by cas_store so that
-        // `worker_status`, which must tell a reminder delivery apart from real
-        // mail to avoid accusing a healthy waiting worker of being wedged,
-        // parses exactly what is written here.
         let event_context = triggering_event.map(|event| event.description.clone());
         let task_record = reminder.task_id.as_deref().and_then(|task_id| {
             crate::store::open_task_store_cached(cas_dir)
@@ -599,8 +579,6 @@ pub fn fire_reminder(
             prompt = format!("{}\n{prompt}", crate::supervisor_message_wakes::QUIET);
         }
 
-        // cas-207e: a Commander ask's deadline wakes the supervisor as a
-        // blocker, stamped by the daemon, so an idle pane acts on it now.
         let enqueued = if operator_ask {
             queue
                 .enqueue_idempotent(
@@ -619,14 +597,6 @@ pub fn fire_reminder(
                 )
                 .map(|_| ())
         } else {
-            // cas-835e: the daemon fires reminders, so it stamps the row with
-            // its own origin; an unstamped row can never wake a pane. The
-            // source names the owner by agent name, as other mail does, and
-            // the dedupe key keeps a stale snapshot from writing it twice.
-            // A self reminder stays self-addressed if a replacement supervisor
-            // takes over its Shutdown owner's wake. The reminder record keeps
-            // the original owner and target IDs; delegated reminders retain
-            // their actual sender for inter-agent delivery accounting.
             let owner = if reminder.owner_id == reminder.target_id {
                 target.clone()
             } else {
@@ -648,8 +618,6 @@ pub fn fire_reminder(
         if let Err(e) = enqueued {
             tracing::error!("Failed to enqueue reminder prompt: {}", e);
         } else {
-            // cas-5871: the prompt row is the delivery; the record is
-            // consumed, or it would sit unprocessed forever.
             if let (Some(records), Some(id)) = (supervisor_queue, record_id)
                 && let Err(error) = records.ack(id)
             {
@@ -735,10 +703,9 @@ fn reminder_is_state_only(
     }
 }
 
-/// cas-835e: the reminder owner's agent name. Reminders record the owner's
-/// agent id (a harness session id for workers, e.g. `codex-steady-swan-22-…`);
-/// mail elsewhere names its sender. Falls back to the id when the owner no
-/// longer resolves.
+/// The reminder owner's agent name. Reminders record the owner's agent id (a harness session id
+/// for workers, e.g. `codex-steady-swan-22-…`); mail elsewhere names its sender. Falls back to the
+/// id when the owner no longer resolves.
 fn reminder_owner_name(
     reminder: &cas_store::Reminder,
     agent_id_to_name: &std::collections::HashMap<String, String>,
@@ -824,11 +791,6 @@ impl FactoryDaemon {
         &mut self,
         events: &[crate::factory::director::DirectorEvent],
     ) {
-        // External conditions are polled less often than the two-second
-        // refresh, and never on this loop (GH #1208): the scanner fetches
-        // origin on its own thread and hands back the conditions it observed
-        // true. The reminder row remains pending until then, so a daemon
-        // restart cannot lose the edge.
         let external_ready: Vec<_> = self
             .external_wake
             .poll(self.app.cas_dir(), self.app.project_path(), &self.session_name)
@@ -840,11 +802,6 @@ impl FactoryDaemon {
             .collect();
         let ci_wakes = std::mem::take(&mut self.pending_ci_wakes);
 
-        // Factory loop v2 (cas-223f): the reminder store work (expiry, the
-        // due read, firing) is a `ReminderScan` job on the write lane, which
-        // runs on the StoreWorker. This loop only hands it the inputs. A pass
-        // carrying events, external observations or CI wakes is critical:
-        // those are edges, consumed once.
         let carries_edges =
             !events.is_empty() || !external_ready.is_empty() || !ci_wakes.is_empty();
         let scan = ReminderScanInput {
@@ -857,8 +814,6 @@ impl FactoryDaemon {
             ci_wakes,
         };
         self.reminder_scan_generation += 1;
-        // cas-3b16 (C2 review round 2, L2): edges are consumed once, so a
-        // pass carrying them keeps a copy in case the runtime refuses it.
         let refused_fallback = carries_edges.then(|| scan.clone());
         let submitted = self.queue_jobs.submit_external(
             super::super::factory_jobs::reminder_scan_spec(carries_edges, self.reminder_scan_generation),

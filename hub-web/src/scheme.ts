@@ -24,7 +24,6 @@ export const DEFAULT_COLOURWAY: Colourway = COLOURWAYS[0].key;
 
 function renderColourway(): void {
   const root = document.documentElement;
-  // An agent theme replaces the colourway attribute; the colourway stays chosen underneath.
   if (customActive()) { delete root.dataset.colourway; root.dataset.theme = "custom"; }
   else {
     delete root.dataset.theme;
@@ -38,16 +37,9 @@ function renderColourway(): void {
   }
 }
 
-/**
- * cas-97d58 F20: a scheme switch is atomic. Colour transitions (row hovers,
- * cards, pills) would otherwise animate every surface through mixed light and
- * dark frames where text is nearly invisible, so they are suspended for the
- * frame that flips the scheme and restored once it has painted.
- */
 function holdTransitions(root: HTMLElement, change: () => void): void {
   root.dataset.schemeSwitching = "";
   change();
-  // Commit the new colours while transitions are off.
   void getComputedStyle(root).color;
   const restore = () => { delete root.dataset.schemeSwitching; };
   if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => requestAnimationFrame(restore));
@@ -56,7 +48,6 @@ function holdTransitions(root: HTMLElement, change: () => void): void {
 
 const switchAtomically = (root: HTMLElement, scheme: Scheme): void => holdTransitions(root, () => { root.dataset.scheme = scheme; });
 
-/** A look change is atomic too, and crossfades only when the theme asks and motion is allowed. */
 function repaint(change: () => void, crossfade = false): void {
   const commit = () => holdTransitions(document.documentElement, () => { change(); renderColourway(); renderScheme(); });
   const still = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -92,7 +83,6 @@ function renderScheme(): Scheme {
   return scheme;
 }
 
-/** Apply the stored preference at boot; track OS changes while system is selected. */
 export function applyScheme(): Scheme {
   try {
     const stored = localStorage.getItem(STORAGE_KEY);
@@ -111,10 +101,9 @@ export function applyScheme(): Scheme {
   return renderScheme();
 }
 
-/** Persist an Appearance choice. Storage denial still allows this page to change. */
 export function setScheme(next: SchemePreference): Scheme {
   preference = next;
-  try { localStorage.setItem(STORAGE_KEY, next); } catch { /* Preference lasts for this page. */ }
+  try { localStorage.setItem(STORAGE_KEY, next); } catch {  }
   return renderScheme();
 }
 
@@ -124,37 +113,29 @@ export function setColourway(next: Colourway): void {
   repaint(() => { paintCustom(undefined); });
 }
 
-/** Paint an agent theme's allow-listed properties over the chosen colourway. */
 export function setCustomTheme(properties: ThemeProperties, crossfade = false, look?: ThemeLook): void {
   repaint(() => { paintCustom(properties, true, look); }, crossfade);
 }
 
-/** This device's calm switch: a theme's motion becomes a fade (theme-skin.ts). */
 export function calmPreference(): boolean {
   return document.documentElement.hasAttribute("data-calm");
 }
 
 export function setCalm(on: boolean): void {
   document.documentElement.toggleAttribute("data-calm", on);
-  try { localStorage.setItem(CALM_KEY, on ? "on" : "off"); } catch { /* Calm lasts for this page. */ }
+  try { localStorage.setItem(CALM_KEY, on ? "on" : "off"); } catch {  }
 }
 
 export function colourwayPreference(): Colourway {
   return colourway;
 }
 
-/** The stored Appearance choice (not the resolved scheme): "system" stays "system". */
 export function schemePreference(): SchemePreference {
   return preference;
 }
 
 const APPEARANCE_HINT: Record<SchemePreference, string> = { system: "Follow this device", light: "Use this scheme", dark: "Use this scheme" };
 
-/**
- * Mark the Appearance row that is in effect (journey F20): a check before its
- * name, "Current" as its description, and aria-checked for assistive tech.
- * Rows are updated in place, so the mark follows a choice without a rebuild.
- */
 export function markAppearanceCommands(root: ParentNode, current: SchemePreference = preference): void {
   for (const row of root.querySelectorAll<HTMLElement>("[data-palette-scheme]")) {
     const scheme = row.dataset.paletteScheme as SchemePreference;

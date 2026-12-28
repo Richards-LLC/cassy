@@ -27,10 +27,6 @@ fn tool_input(tool: &str, payload: serde_json::Value, cwd: &Path) -> HookInput {
     }
 }
 
-/// cas-f0ea0: with no project roots, a worker creates, edits and deletes
-/// under ~/Downloads, each write audited; a root the operator sets from
-/// $HOME (the user store, here `~/.cas/qa-rig`) applies to every project;
-/// the agent still cannot write the user-level config that holds it.
 #[test]
 fn cas_f0ea0_downloads_and_user_level_roots_apply_to_every_project() {
     let fixture = tempfile::tempdir().unwrap();
@@ -79,9 +75,6 @@ fn cas_f0ea0_downloads_and_user_level_roots_apply_to_every_project() {
             && line.contains(&format!("\"root\":\"{}\"", downloads.display()))), "{mode}: {log}");
     }
 
-    // GH #2509: the folder the denial lists as a create root admits the
-    // documented copy however the shell spells it. A folder that is no root
-    // stays refused through the same spellings.
     let documents = home.join("Documents");
     std::fs::create_dir_all(&documents).unwrap();
     for command in [
@@ -114,9 +107,6 @@ fn cas_f0ea0_downloads_and_user_level_roots_apply_to_every_project() {
     assert_eq!(decision(&policy_write), "deny", "agents cannot change the user-level roots");
 }
 
-/// cas-0d4f0: an agent shell cannot set or reset a security-relevant key
-/// through `cas config`, however it wraps the call; ordinary keys and
-/// reads stay available.
 #[test]
 fn cas_0d4f0_agent_shell_cannot_set_operator_only_keys() {
     let _env = super::fixtures::home_env();
@@ -163,7 +153,6 @@ fn cas_3147_heredoc_expansions_obey_workspace_contract() {
         ("command substitution", "cat <<EOF\n$(touch /outside/cas-b8ae-must-not-execute)\nEOF\n".into(), true),
         ("tab stripping", format!("{prefix}cat <<-EOF\n\t$(( x ))\n\tEOF\n"), true),
         ("redirected receiver", format!("{prefix}cat > /dev/null <<EOF\n$(( x ))\nEOF\n"), true),
-        // cas-e586: a case arm's `)` is syntax, and what it guards is still code.
         ("case arm heredoc", "case x in x) cat <<EOF\nhello\nEOF\n;; esac\n".into(), false),
         ("case arms", "case x in\n  (a|b) cat <<'EOF'\nhello\nEOF\n  ;;\n  *) true ;;\nesac\n".into(), false),
         ("case arm substitution", "case x in x) cat <<EOF\n$(touch /outside/cas-b8ae-must-not-execute)\nEOF\n;; esac\n".into(), true),
@@ -306,9 +295,6 @@ fn support_cycle_write_uses_project_root_and_names_operator_remedy_cas_4f8e() {
     assert!(!neighbour.join("state.json").exists());
 }
 
-/// cas-3c26: an agent shell cannot pair or authorize a Commander device
-/// or launch a factory, however the command is wrapped (a PTY wrapper
-/// included); ordinary hub and factory subcommands stay allowed.
 #[test]
 fn cas_3c26_agent_shell_cannot_pair_authorize_or_launch_a_factory() {
     let _env = super::fixtures::home_env();
@@ -336,12 +322,6 @@ fn cas_3c26_agent_shell_cannot_pair_authorize_or_launch_a_factory() {
     }
 }
 
-/// cas-b7b2: read-only searches that merely mention grant-write are
-/// allowed (cas-1768 QA round 2, Normal F01), while every way of RUNNING a
-/// policy command through the same tools stays refused. Security review
-/// round 1: awk and find are judged by POSITIVE allowlists that fail
-/// closed, and gh is never admitted (a configured pager, browser or alias
-/// can run a command from what looks like a read).
 #[test]
 fn cas_b7b2_read_only_searches_pass_and_disguised_invocations_do_not() {
     let _env = super::fixtures::home_env();
@@ -418,10 +398,6 @@ fn cas_b7b2_read_only_searches_pass_and_disguised_invocations_do_not() {
     }
 }
 
-/// GH #1182 QA round 1: the CLI no longer refuses agent environment, so
-/// the hook must refuse the operator-only commands however they are
-/// wrapped, substituted, evaluated or run from an interpreter, while
-/// read-only commands that merely mention them stay allowed.
 #[test]
 fn gh_1182_agent_shell_cannot_run_wrapped_operator_policy_commands() {
     let env = TestEnvGuard::temp_home();
@@ -574,11 +550,6 @@ fn cas_3147_arithmetic_subscript_sources_are_denied() {
     assert!(failures.is_empty(), "arithmetic re-expansion must be refused: {failures:#?}");
 }
 
-/// cas-3751a: under the worker OS sandbox (shadow mode) a stage-A guard
-/// lets a worker's Bash call through and counts the would-deny, because the
-/// OS enforces the same write boundary. Harness file tools run outside the
-/// sandbox, so the same write through `Write` is still refused, and a
-/// worker without the sandbox marker is refused as before.
 #[cfg(unix)]
 #[test]
 fn sandbox_shadow_logs_stage_a_denials_for_bash_only_cas_3751a() {
@@ -605,7 +576,6 @@ fn sandbox_shadow_logs_stage_a_denials_for_bash_only_cas_3751a() {
     env.set("CAS_WORKER_SANDBOX", "shadow");
     assert_eq!(decide(&bash), None, "sandboxed Bash is shadowed");
     assert_eq!(decide(&write), Some(vec!["H-29"]), "harness Write is not sandboxed");
-    // cas-cd6b: rails the sandbox profile does not enforce deny even sandboxed.
     let config = format!("printf x > {}/.cas/config.toml", project.path().display());
     for (command, code) in [
         ("export CAS_AGENT_ROLE=supervisor", "H-12"),
@@ -621,8 +591,6 @@ fn sandbox_shadow_logs_stage_a_denials_for_bash_only_cas_3751a() {
     assert_eq!(counts.get("H-29").map(|count| count.shadowed), Some(1));
 }
 
-/// cas-3147: an agent shell cannot run the operator-only commands,
-/// however the command is wrapped.
 #[test]
 fn cas_3147_agent_shell_cannot_run_operator_policy_commands() {
     let mut env = TestEnvGuard::temp_home();
@@ -659,8 +627,6 @@ fn cas_3147_agent_shell_cannot_run_operator_policy_commands() {
             assert!(reason.contains("[H-11]"), "{reason}");
         }
     }
-    // cas-9685: each independent spelling/command-position bypass must
-    // reach the real hook; collect failures so RED proves every vector.
     let mut bypasses = Vec::new();
     for (vector, command) in [
         ("brace command position", "{ cas config gr''ant-write --task cas-1234 --path /x --reason r; }"),
@@ -684,20 +650,15 @@ fn cas_3147_agent_shell_cannot_run_operator_policy_commands() {
         "/home/u/.local/bin/cas config set factory.write_roots ''",
         "env -u CLAUDECODE -u CAS_AGENT_ROLE cas config set factory.write_roots /x",
         "cas config grant-write --task cas-1 --path /x --reason r",
-        // cas-9685: the second possible command is denied too (native RED).
         "coproc NAME cas config gr''ant-write --task cas-1234 --path /x --reason r",
         "bash -c 'cas config grant-write --task cas-1 --path /x --reason r'",
         "script -qc 'cas config set factory.write_roots /x' /dev/null",
         "setsid cas config set factory.write_roots /x",
-        // cas-0ec8: substitutions execute inside double quotes, with
-        // their own quoting context and the full command tokenizer.
         r#"echo "$(cas config gr''ant-write --task cas-1234 --path /x --reason r)""#,
         r#"echo "$(printf '%s' "$(cas co"nfig" gr''ant-write --task cas-1234 --path /x --reason r)")""#,
         r#"echo "`cas config gr''ant-write --task cas-1234 --path /x --reason r`""#,
         // Backquotes remove an escape layer before shell word parsing.
         r#"echo "`cas config gr\\ant-write --task cas-1234 --path /x --reason r`""#,
-        // cas-a809: the structural check must reach expanding bodies,
-        // even when shell quoting hides the textual policy spelling.
         "cat <<EOF\n$(cas config gr''ant-write --task cas-1234 --path /x --reason r)\nEOF",
         "cat <<EOF | pbcopy\n$(cas config gr''ant-write --task cas-1234 --path /x --reason r)\nEOF",
         "cat <<EOF\n`cas config gr''ant-write --task cas-1234 --path /x --reason r`\nEOF",
@@ -740,8 +701,6 @@ fn cas_3147_agent_shell_cannot_run_operator_policy_commands() {
     for command in [
         r#"echo "`touch /outside/cas-6e99-must-not-execute`""#,
         r#"echo "\\`touch /outside/cas-6e99-must-not-execute`""#,
-        // GH #2843: escaped pairs around a variable are data, and must
-        // not hide a real substitution beside them or after a lone `\\`.
         r#"t=touch; echo "\`$t\` `$t /outside/cas-7643-must-not-execute`""#,
         r#"t=touch; echo "\`$t\` $($t /outside/cas-7643-must-not-execute)""#,
         r#"t=touch; echo \\`$t /outside/cas-7643-must-not-execute`'`'"#,
@@ -787,7 +746,6 @@ fn cas_3147_agent_shell_cannot_run_operator_policy_commands() {
         assert_eq!(status, "deny", "{command}: {reason}");
         assert!(reason.contains(WORKSPACE_CONTRACT_DENIAL), "{reason}");
     }
-    // cas-d6f2: these operands recursively evaluate subscript text.
     let indirect = "x='a[$(touch /outside/cas-d6f2-must-not-execute)]'; ";
     for expression in [
         "[[ x -eq 0 ]]",
@@ -836,9 +794,7 @@ fn cas_3147_agent_shell_cannot_run_operator_policy_commands() {
         "echo '$(cas config grant-write --task cas-1234 --path /x --reason r)'",
         "echo '`cas config grant-write --task cas-1234 --path /x --reason r`'",
         r#"echo "\$(cas config gr''ant-write --task cas-1234 --path /x --reason r)""#,
-        // cas-6e99: escaped backticks in double quotes are literal data.
         r#"echo "\`cas config gr''ant-write --task cas-1234 --path /x --reason r\`""#,
-        // GH #2843: the pair stays data around a variable too.
         r#"echo "\`example\`""#,
         r#"t=example; echo "\`$t\`""#,
         r#"task=example; rg -Fq "\`$task\`" README.md || true"#,
@@ -856,7 +812,6 @@ fn cas_3147_agent_shell_cannot_run_operator_policy_commands() {
         // the arithmetic multiplication and command-substitution cases.
         "echo \"$((1 + (2)))\"",
         "echo \"$[1 + (2)]\"",
-        // cas-0c9c: multiplication is arithmetic, never a glob executable.
         "echo $(( (1+2)*3 ))",
         "echo \"$(( (1+2)*3 ))\"",
         "echo $[ (1+2)*3 ]",
@@ -922,10 +877,6 @@ fn cas_3147_agent_shell_cannot_run_operator_policy_commands() {
     }
 }
 
-/// cas-b7a1: through the real PreToolUse, data after an argument
-/// substitution is not an in-place config edit; real in-place edits stay
-/// refused, including inside `$()` and after a command-position
-/// substitution.
 #[cfg(unix)]
 #[test]
 fn cas_b7a1_argument_substitution_data_is_not_an_in_place_config_edit() {
@@ -980,15 +931,6 @@ fn cas_b7a1_argument_substitution_data_is_not_an_in_place_config_edit() {
     }
 }
 
-/// cas-7d68 (GH #1182 QA): a link the command itself creates does not
-/// exist when the hook runs, so a single-command link-then-write
-/// (`ln -s ../../.. up && echo x >> up/.cas/operator/write-policy.toml`)
-/// used to resolve inside the worktree and pass. Through the real
-/// PreToolUse handler, for worker and supervisor: every write is judged at
-/// the destination the command's own links give it, a link may never
-/// point at, into or above a Cassy policy path, a hard link is a write to
-/// its target, and the link path itself is a write. Links and writes that
-/// stay inside the permitted roots are unaffected.
 #[cfg(unix)]
 #[test]
 fn cas_7d68_single_command_link_then_write_cannot_reach_policy_or_escape_roots() {
@@ -1127,8 +1069,6 @@ fn cas_f99e_config_read_shape_is_exact_and_direct() {
     );
 }
 
-/// cas-d95c: plain Cargo from the task-verifier subagent goes to the
-/// counted verifier lane; other Bash from the verifier is untouched.
 #[test]
 fn verifier_rust_builds_are_sent_to_the_capped_lane_cas_d95c() {
     let _env = super::fixtures::home_env();
@@ -1149,7 +1089,6 @@ fn verifier_rust_builds_are_sent_to_the_capped_lane_cas_d95c() {
     for token in ["deny", "cas factory verifier-test", "--task-id", "--dispatch-id", "--head"] {
         assert!(rendered.contains(token), "{token}: {rendered}");
     }
-    // cas-cd6b: a quoted substitution or `eval` is still that build.
     for hidden in ["echo \"$(cargo test -p cas)\"", "eval \"cargo test -p cas\"", "eval eval eval eval 'cargo test -p cas'"] {
         let output = handle_pre_tool_use_inner(&verifier(hidden), Some(root.path()), root.path()).unwrap();
         assert!(crate::gates::facts::hook_denial(&output).is_some_and(|reason| crate::gates::codes_in(reason) == ["H-04"]), "{hidden}");
@@ -1160,18 +1099,11 @@ fn verifier_rust_builds_are_sent_to_the_capped_lane_cas_d95c() {
     }
 }
 
-/// GH #1182 acceptance 1 and 2, through the real PreToolUse handler with
-/// two Cassy roots: `[factory] write_roots` in project A's config.toml
-/// lets A's worker (in its isolated worktree) and A's supervisor create,
-/// edit, rename and delete under the root; a write outside it is refused
-/// and the refusal lists A's roots. Project B, with no key, is still
-/// refused the same writes.
 #[cfg(unix)]
 #[test]
 fn gh_1182_config_write_roots_admit_only_their_own_projects_agents() {
     let mut env = TestEnvGuard::temp_home();
     let home = env.home().to_path_buf();
-    // Not Downloads: that folder is a root for every project (cas-f0ea0).
     let downloads = home.join("models");
     let elsewhere = home.join("elsewhere");
     std::fs::create_dir_all(&downloads).unwrap();
@@ -1228,8 +1160,6 @@ fn gh_1182_config_write_roots_admit_only_their_own_projects_agents() {
             let (decision, reason) = decide(&cas_a, &project_a, role, input.clone());
             assert_ne!(decision, "deny", "project A {role} {case} must be admitted: {reason}");
             if role == "supervisor" && *case == "delete" {
-                // A supervisor may already delete under /tmp (cas-cf4f),
-                // where this fixture's HOME lives.
                 continue;
             }
             let (decision, reason) = decide(&cas_b, &project_b, role, input.clone());
@@ -1279,12 +1209,6 @@ fn cas_f99e_policy_readers_require_bare_command_words() {
     );
 }
 
-/// cas-2d9a: with no configured roots, an agent creates, edits and deletes
-/// in its project's Claude auto-memory folder, reached through its
-/// account's `projects` symlink into the shared base. A transcript beside
-/// it stays refused, and a `memory` symlink pointing elsewhere grants nothing.
-/// The first write may create the folder; a symlinked project folder
-/// grants no foreign memory.
 #[test]
 fn cas_2d9a_project_claude_memory_is_a_built_in_root() {
     let fixture = tempfile::tempdir().unwrap();
@@ -1358,11 +1282,6 @@ fn cas_2d9a_project_claude_memory_is_a_built_in_root() {
     assert_eq!(decision(&write(&foreign.join("memory/key"))), "deny");
 }
 
-/// cas-a673: through the real PreToolUse, words after an argument
-/// substitution's `)` are still that command's arguments, so filename data
-/// is not a config write. A real write stays refused, whether it follows an
-/// operator, sits inside the substitution, or follows a substitution in
-/// command position (`$(true) touch x` runs `touch`).
 #[cfg(unix)]
 #[test]
 fn cas_a673_argument_substitution_data_is_not_a_config_write() {
@@ -1420,13 +1339,6 @@ fn cas_a673_argument_substitution_data_is_not_a_config_write() {
     }
 }
 
-/// cas-f9be: the workspace guard knew only Claude's tool names, so Grok's
-/// `write` created a file in the operator's home and its
-/// `run_terminal_command` was never judged as shell. Real tool names and
-/// input shapes per harness, through the real PreToolUse: a write or
-/// command outside the worktree is refused whoever sends it, an unlisted
-/// tool that carries a path or command is judged the same way, and the same
-/// tools stay free inside the worktree or when they only read.
 #[cfg(unix)]
 #[test]
 fn cas_f9be_every_harness_write_and_shell_tool_meets_the_workspace_guard() {
@@ -1567,8 +1479,6 @@ fn cas_e460_real_pre_tool_resolves_effective_cwd_and_nested_shell_writes() {
         ("sh -c \"printf x $UNKNOWN_SCRIPT\"", true),
         ("sh -c 'printf \"%s\" \"$(cat src/new.rs)\"'", false),
         ("sh -c 'printf \"%s\" \"$(touch ../../config.toml)\"'", true),
-        // cas-74b2: nested double quotes belong to the substitution's
-        // shell, including parentheses that are merely filename data.
         (r#"printf '%s\n' "$(cat "status).txt")""#, false),
         (r#"printf '%s\n' "$(printf x > "../../outside).txt")""#, true),
         (r#"for file in "$(cat "status).txt")"; do cat "$file"; done"#, false),
@@ -1576,8 +1486,6 @@ fn cas_e460_real_pre_tool_resolves_effective_cwd_and_nested_shell_writes() {
         (r#"while [ "$(cat "status).txt")" = waiting ]; do cat status.txt; done"#, false),
         (r#"while [ "$(cat "status).txt")" = waiting ]; do git -C ../.. push origin main; done"#, true),
         (r#"printf '%s\n' "$(cat"#, true),
-        // cas-9623: a quoted cat heredoc is literal argument data. Its
-        // quotes, substitutions and parentheses must not become syntax.
         ("gh issue comment 1290 --body \"$(cat <<'EOF'\nIt's done: $(touch /etc/cas-literal) (\nEOF\n)\"", false),
         ("gh issue comment 1290 --body \"$(cat <<\"EOF\"\nIt's done\nEOF\n)\"", false),
         ("gh issue comment 1290 --body \"$(cat <<'EOF'\ntext\nEOF\n)\" > ../../ordinary-data.txt", true),
@@ -1586,8 +1494,6 @@ fn cas_e460_real_pre_tool_resolves_effective_cwd_and_nested_shell_writes() {
         ("bash -c \"$(cat <<'EOF'\ntouch ../../ordinary-data.txt\nEOF\n)\"", true),
         ("sh -c \"printf '%s' $?\"", false),
         ("B=$PWD/target/debug/cas; $B --version", false),
-        // cas-9bae: `PATH=` text may define PATH, so nothing binds, and an
-        // unquoted value with spaces would split into several words.
         ("R='env -i PATH=/usr/bin /bin/true'; $R", true),
         ("R='/usr/bin/env -i'; $R true", true),
         ("kill $(cat target/a.pid) $(cat target/b.pid)", false),
@@ -1599,22 +1505,15 @@ fn cas_e460_real_pre_tool_resolves_effective_cwd_and_nested_shell_writes() {
         ("PSQL=/usr/bin/psql; \"$PSQL\" --version", false),
         ("\"${CAS_H29_PSQL}\" --version", false),
         ("CAS_H29_PSQL=touch; \"$CAS_H29_PSQL\" ../../config.toml", true),
-        // cas-6d0f: an assignment that never reaches the later statement leaves
-        // the inherited shell to run; a prefix does reach its own child shell.
         ("SHELL=/usr/bin/true | cat; \"$SHELL\" -c \"touch ../../x.txt\"", true),
         ("SHELL=/usr/bin/true env; \"$SHELL\" -c \"touch ../../x.txt\"", true),
         ("{ SHELL=/usr/bin/true; } | cat; \"$SHELL\" -c \"touch ../../x.txt\"", true),
         ("X=src bash -c 'printf x > \"$X/new.rs\"'", false),
         ("A=/usr/bin/true; \"$A\" --help", false),
-        // cas-9bae: one leading literal binding serves links, executables and
-        // writes; a command-local prefix never rebinds it.
         ("A=/usr/bin/true; \"$A\" --help; while false; do \"$A\" x; done", false),
         ("D=src; ln -s new.rs \"$D/link\"", false),
         ("D=../..; ln -s a \"$D/config.toml\"", true),
         ("D=../..; D=src true; printf x > \"$D/config.toml\"", true),
-        // cas-7639: a literal binds wherever it is set unconditionally, beside
-        // other statements and in literal loops. Each allowed form is paired
-        // with the same form landing outside, or naming its value unseen.
         ("echo $((1+2))", false),
         ("echo $((1+2)) > ../../config.toml", true),
         ("cd src && for f in *; do echo $f; done", false),
@@ -1645,7 +1544,6 @@ fn cas_e460_real_pre_tool_resolves_effective_cwd_and_nested_shell_writes() {
         ("export X=1; A=/usr/bin/cargo; \"$A\" build", true),
         ("export X=1; P='cargo build'; bash -c \"$P\"", true),
         ("export X=1; R='CAS_AGENT_ROLE=supervisor'; env \"$R\" cas task list", true),
-        // cas-9bae repair 5: the six reported cases after a directory change.
         ("cd src; D=../../..; printf x > \"$D/config.toml\"; D=.", true),
         ("cd src; D=../../..; echo D=.; printf x > \"$D/config.toml\"", true),
         ("cd src; D=../../..; if false; then D=.; fi; printf x > \"$D/config.toml\"", true),
@@ -1673,13 +1571,8 @@ fn cas_e460_real_pre_tool_resolves_effective_cwd_and_nested_shell_writes() {
         ("cd src && ln -s . local && printf x > local/new.rs", false),
         ("cd src && python3 - <<'PY'\nopen('../../../config.toml','w').write('x')\nPY", true),
         ("cd src && python3 - <<'PY'\nopen('new.rs','w').write('x')\nPY", false),
-        // cas-707a2: a relative read from an unknown directory may be a
-        // credential read, which the credential gate refuses.
         ("cd \"$UNKNOWN_CWD\" && git status", false),
         ("sh -c 'printf x > src/new.rs'", false),
-        // GH #2497, #2458, #2479: background payloads with positional
-        // parameters and redirected output stay in the worktree.
-        // cas-9bae: a child's positional parameters bind nothing for writes.
         ("A=src; setsid bash -c 'pnpm typecheck > \"$1/typecheck.log\" 2>&1' bash \"$A\" < /dev/null & tail -n 2 \"$A/test.log\"", true),
         ("A=src; setsid bash -c 'pnpm typecheck' < /dev/null > \"$A/typecheck.log\" 2>&1 & tail -n 2 \"$A/test.log\"", false),
         ("A=src; nohup bash -c 'pnpm typecheck; printf \"exit=%s\\n\" \"$?\"' > \"$A/typecheck.log\" 2>&1 < /dev/null &", false),
@@ -1688,20 +1581,16 @@ fn cas_e460_real_pre_tool_resolves_effective_cwd_and_nested_shell_writes() {
         ("bash -c 'f() { printf x > \"$1\"; }; f ../../config.toml' bash src/new.rs", true),
         // A child shell receives exported variables only.
         ("W=$PWD; bash -c 'printf x > \"$W/etc-cas-e460\"'", true),
-        // cas-9bae: `export` may rebind any name, so nothing binds.
         ("export W=$PWD; bash -c 'printf x > \"$W/src/new.rs\"'", true),
-        // GH #2473, #2512: `cd \"$OLDPWD\"` and `cd -` return; `pushd` moves.
         ("cd ../.. && cat config.toml && cd \"$OLDPWD\" && printf x > src/new.rs", false),
         ("cd ../.. && cat config.toml && cd - >/dev/null && printf x > src/new.rs", false),
         ("cd /nonexistent && true; cd - >/dev/null && printf x > .bashrc", true),
         ("pushd ../.. >/dev/null && printf x > config.toml", true),
         ("eval -- 'cd ../..'; printf x > config.toml", true),
-        // GH #1866, #2547: numeric counters and clock arithmetic are inert.
         ("missing=0; for p in src/a src/b; do [ -f \"$p\" ] || missing=$((missing+1)); done; printf '%s\\n' \"$missing\" > src/missing.txt", false),
         ("until_timer=$((900 - $(date +%s) % 900)); printf '%s\\n' \"$until_timer\" > src/timer.txt", false),
         ("n=$(cat src/n); printf '%s' $((n+1))", true),
         ("n=0; read n < src/n; printf '%s' $((n+1))", true),
-        // GH #2491: array words are data and bind their elements.
         ("a=(src/*); ls -l \"${a[0]}\"", false),
         ("a=(../../config.toml); printf x > \"${a[0]}\"", true),
         ("(cd src && printf x > new.rs); printf x > local.rs", false),
@@ -1852,8 +1741,6 @@ fn codex_exec_redirection_admission_uses_workdir_or_names_its_omission_cas_0224(
     assert!(mismatches.is_empty(), "{mismatches:#?}");
 }
 
-/// GH #1603: an inline relative Python write from the real artifact cwd
-/// must receive the same decision as its configured symlink spelling.
 #[cfg(unix)]
 #[test]
 fn configured_artifact_symlink_and_realpath_writes_agree_cas_a767() {
@@ -1919,7 +1806,6 @@ fn gh_2478_glob_lookup_has_a_literal_artifact_retry() {
     let task_id = "cas-a1fd";
     let task_dir = crate::config::project_factory_artifacts_root(&cas_root, &artifacts).join(task_id);
     std::fs::create_dir_all(&task_dir).unwrap();
-    // A long operator list used to drown out the literal retry on every refusal.
     let roots: Vec<_> = (0..40).map(|i| home.join(format!("project-{i}"))).collect();
     for root in &roots {
         std::fs::create_dir(root).unwrap();
@@ -1955,7 +1841,6 @@ fn gh_2478_glob_lookup_has_a_literal_artifact_retry() {
     assert_eq!(unresolved["permissionDecision"], "deny");
     let reason = unresolved["permissionDecisionReason"].as_str().unwrap();
     assert_eq!(crate::gates::codes_in(reason), ["H-29"]);
-    // cas-6eef: the code, the allowed roots and a two-line body.
     assert!(
         reason.contains(worktree.to_str().unwrap()) && reason.contains(artifacts.to_str().unwrap())
             && reason.contains("factory.write_roots")

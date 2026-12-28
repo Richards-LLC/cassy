@@ -72,7 +72,6 @@ async fn update_epic_moves_work_target_to_epic_lane_but_keeps_explicit_pin_cas_c
     store.add(&epic("cas-c85e-epica", "epic/a")).unwrap();
     store.add(&epic("cas-c85e-epicb", "epic/b")).unwrap();
 
-    // The GH #997 shape: created standalone on trunk, then moved.
     let mut trunk_task = Task::new("cas-c85e-trunk".into(), "created on main".into());
     trunk_task.deliverables.work_target = Some(target("main"));
     store.add(&trunk_task).unwrap();
@@ -128,10 +127,6 @@ fn parent_of(store: &std::sync::Arc<dyn cas_store::TaskStore>, id: &str) -> Vec<
         .collect()
 }
 
-/// cas-6fb6: the 17 cas-f29b moves that kept their old epic lane. The
-/// old parent edge was already gone (cas-8f1b: dep_remove first), or the
-/// old epic carried only a branch. Either way the old lane follows the
-/// task to the new epic; a release pin no epic owns stays.
 #[tokio::test]
 async fn re_parenting_moves_a_target_on_another_epics_lane_cas_6fb6() {
     let root = TempDir::new().unwrap();
@@ -183,9 +178,6 @@ async fn re_parenting_moves_a_target_on_another_epics_lane_cas_6fb6() {
     assert_eq!(branch_of(&store, &pinned_dep.id), "hotfix/operator");
 }
 
-/// cas-6fb6: a delivery already parked for merge is not retargeted
-/// implicitly. Both paths refuse with the proof_scope_fix route and leave
-/// the parent edge and the target untouched.
 #[tokio::test]
 async fn re_parenting_a_parked_delivery_is_refused_with_guidance_cas_6fb6() {
     let root = TempDir::new().unwrap();
@@ -226,9 +218,6 @@ async fn re_parenting_a_parked_delivery_is_refused_with_guidance_cas_6fb6() {
     assert_eq!(parent_of(&store, &parked.id), vec!["cas-6fb6-old".to_string()]);
 }
 
-/// cas-6fb6 (cas-940f): dep_add parent on a task left on the trunk
-/// fallback, into an epic whose own target is its lane, used to keep the
-/// trunk target. It now follows the epic, as `update epic=` does.
 #[tokio::test]
 async fn dep_add_parent_moves_a_trunk_fallback_onto_a_lane_targeted_epic_cas_6fb6() {
     let repo = TempDir::new().unwrap();

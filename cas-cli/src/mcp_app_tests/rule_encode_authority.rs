@@ -8,8 +8,6 @@ use crate::mcp::tools::core::rules::test_fixtures::{
 };
 use crate::mcp::tools::{IdRequest, RuleCreateRequest, VersionRequest};
 
-/// cas-70a6: every encode-producing write uses the current caller's
-/// authority, including edits to a previously operator-authorised rule.
 #[tokio::test]
 async fn encode_chores_require_operator_authority_for_every_write() {
     use crate::types::AgentRole::{Director, Standard, Supervisor, Worker};
@@ -134,8 +132,6 @@ async fn encode_chores_require_operator_authority_for_every_write() {
     }
 }
 
-/// cas-56266: daemon maintenance files one cleanup task when a stakeholder
-/// rule's review_after passes, and repeated sweeps reuse it.
 #[test]
 fn expired_review_after_files_its_cleanup_task_once_cas_56266() {
     let (temp, core) = isolated_core();

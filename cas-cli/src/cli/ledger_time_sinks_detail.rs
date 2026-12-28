@@ -101,7 +101,6 @@ fn recorded(db: &Connection, kind: &str) -> Result<Vec<(String, Time, Value)>> {
     .collect()
 }
 
-// 1. Phase waterfall by boundary -------------------------------------------------------
 
 const BOUNDARIES: [&str; 11] = [
     "created",
@@ -411,7 +410,6 @@ fn boundaries(
     Ok(out)
 }
 
-// 2. Cause-level worker states -----------------------------------------------------------
 
 #[derive(Serialize, Default)]
 struct StateMinutes {
@@ -665,7 +663,6 @@ fn worker_states(
     Ok(out)
 }
 
-// 3. Reminders fired vs acted -------------------------------------------------------------
 
 /// How a turn a wake started ended. Turns are matched to wakes first and
 /// classified after, so a refused turn answers its own wake and no later one.
@@ -776,7 +773,6 @@ fn reminders(
     Ok(out)
 }
 
-// 4. CI reruns and runner-pool saturation --------------------------------------------------
 
 #[derive(Serialize)]
 struct CiLoad {
@@ -886,7 +882,6 @@ fn occupancy(jobs: &[&sensors::JobTiming], window: Span) -> Occupancy {
     }
 }
 
-// 5. Per-delivery review ---------------------------------------------------------------------
 
 #[derive(Serialize, Default)]
 struct Findings {
@@ -1009,7 +1004,6 @@ fn review_deliveries(db: &Connection, events: &[QualityEvent], window: Span) -> 
     Ok(out)
 }
 
-// 6. Peer message to action, and idle peer capacity while this machine was capped ------------
 
 #[derive(Serialize, Default)]
 struct PeerCapacity {
@@ -1119,7 +1113,6 @@ fn peer_action(db: &Connection, events: &[QualityEvent], window: Span) -> Result
     Ok(out)
 }
 
-// 7. Tokens and model-minutes by harness and model -------------------------------------------
 
 #[derive(Serialize, Default)]
 struct Spend {
@@ -1226,7 +1219,6 @@ fn model_cost(
     Ok(out)
 }
 
-// Rendering ---------------------------------------------------------------------------------
 
 pub(super) fn render(out: &mut String, detail: &Detail) {
     match &detail.delivery_waterfall {

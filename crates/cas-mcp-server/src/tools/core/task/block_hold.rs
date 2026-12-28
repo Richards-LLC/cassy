@@ -214,7 +214,6 @@ mod tests {
         ] {
             let mut task = store.get("cas-9efb-test").unwrap();
             task.status = TaskStatus::Blocked;
-            // cas-7fc3: notes count from the dispatch's request minute on.
             task.notes = format!(
                 "[{}] 🚫 BLOCKER {note}",
                 dispatch.requested_at.format("%Y-%m-%d %H:%M")

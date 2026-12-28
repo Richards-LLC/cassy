@@ -49,23 +49,9 @@ fn fired(out: &cas_core::hooks::types::HookOutput) -> bool {
     super::warned(out).contains(&"H-18")
 }
 
-// ============================================================================
-// Positive: the one case that must be blocked.
-// ============================================================================
 
 #[test]
 fn supervisor_agent_worktree_is_warned() {
-    // EPIC cas-8888 (cas-fd9f): the deny message's tool-prefix now comes from
-    // `harness_policy::own_tool_prefix()`, which is env-based (matching
-    // every other harness-alias helper in this codebase). In real usage
-    // `HookInput.agent_role` is always just a snapshot of `CAS_AGENT_ROLE`
-    // taken at dispatch time (see `cli/hook.rs`), so the two signals are
-    // never actually independent — but this test drives role purely via
-    // the HookInput field (by original design, to avoid env locking), so it
-    // must now also pin the env explicitly to keep both signals consistent
-    // the way production always does, rather than leaving the prefix to
-    // whatever CAS_AGENT_ROLE/CAS_FACTORY_SUPERVISOR_CLI the ambient process
-    // happens to have.
     let mut env = TestEnvGuard::new();
     super::set_role_env(&mut env, Some("supervisor"));
     super::set_supervisor_cli_env(&mut env, Some("claude"));
@@ -75,9 +61,6 @@ fn supervisor_agent_worktree_is_warned() {
     assert!(fired(&out), "expected the guard to fire");
 }
 
-// ============================================================================
-// Negatives: must NOT fire.
-// ============================================================================
 
 #[test]
 fn worker_agent_worktree_is_allowed() {
@@ -220,11 +203,9 @@ fn supervisor_role_case_insensitive() {
     }
 }
 
-// ============================================================================
 // Env-var fallback: when HookInput.agent_role is absent, the helpers fall
 // back to reading CAS_AGENT_ROLE. Verified with a single dedicated test that
 // guards the legacy path.
-// ============================================================================
 
 #[test]
 fn env_fallback_triggers_when_hook_input_role_absent() {

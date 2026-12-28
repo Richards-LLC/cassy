@@ -54,9 +54,6 @@ impl CasCore {
                 pass.id, pass.state
             )));
         }
-        // cas-d5c1 (GH #1023 finding 6): check the reviewer's credentials,
-        // env files and test-account capacity before the round is claimed,
-        // so a setup gap is a clear blocker instead of a stalled round.
         let preflight = self.qa_reviewer_preflight(qa_task, &pass);
         // gate[G-17 start]: QA preflight blocked (QA round claim at start)
         if let Some(report) = preflight.as_ref().filter(|report| !report.is_ready()) {

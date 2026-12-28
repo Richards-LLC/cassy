@@ -112,10 +112,6 @@ impl CasCore {
         }
         let needs_target_footer = needs_target_footer(&needs_target);
 
-        // Apply sorting. cas-06f9 (GH #104): unspecified means priority order
-        // here, not creation order — this is the "what should I pick up next"
-        // surface, and incidental ordering combined with the cap below is what
-        // buried thirteen ready P0s behind P2/P3 follow-ups.
         let sort_opts = crate::tools::ready_blocked_sort_options(
             req.sort.as_deref(),
             req.sort_order.as_deref(),
@@ -137,10 +133,6 @@ impl CasCore {
             return Ok(Self::success(output));
         }
 
-        // cas-06f9 (GH #104): the cap stays (an unbounded dump is its own
-        // problem) but it is no longer silent — the header carries the true
-        // total and the footer says how to see the rest. "Ready tasks (10)"
-        // read as a drained queue when 30 were waiting.
         let limit = req.limit.unwrap_or(10);
         let total = tasks.len();
         let shown = total.min(limit);

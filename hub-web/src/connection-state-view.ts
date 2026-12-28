@@ -7,11 +7,6 @@ import {
   type ConnectionSnapshot,
 } from "./connection-state";
 
-/**
- * Structural consumer view of HubConnectionSupervisor's connection snapshot.
- * Keeping this interface at the view seam lets the lifecycle own all state and
- * timing while the UI owns only presentation thresholds.
- */
 export type ConnectionSnapshotView = ConnectionSnapshot | AttachSnapshot;
 
 export interface ConnectingView {
@@ -40,19 +35,9 @@ export interface ConnectionSurfaceActions {
 }
 
 export interface ConnectionSurfaceOptions {
-  /** Name the machine on recovery controls, as the retained-thread banner does. */
   readonly repairLabel?: string;
-  /** Title while the attach is in progress; defaults to "Connecting to <session>…". */
   readonly openingTitle?: string;
-  /**
-   * cas-28df: this snapshot is a never-live conversation's first retry. It
-   * still reads as opening: the calm title, and the retry behind "Details".
-   */
   readonly quietRetry?: boolean;
-  /**
-   * cas-813a: a conversation opens behind the one quiet line (openingLine),
-   * not the verdict card; the card is kept for a failure.
-   */
   readonly quietOpening?: boolean;
 }
 
@@ -65,12 +50,6 @@ const STAGE_COPY: Record<ConnectionSnapshot["stage"], string> = {
   live: "waiting for the terminal heartbeat",
 };
 
-/**
- * The lifecycle keeps the current attempt and its best diagnostic, rather than
- * a second client-side history. The presentation can still show an honest
- * annotated timeline: a count of earlier attempts, the current stage, and the
- * latest outcome without inventing timestamps or causes.
- */
 export function connectionTimeline(snapshot: ConnectionSnapshotView): ConnectionTimelineEntry[] {
   const attempt = Math.max(1, snapshot.attempt);
   const entries: ConnectionTimelineEntry[] = [];
@@ -114,29 +93,14 @@ export function connectionTimeline(snapshot: ConnectionSnapshotView): Connection
   return entries;
 }
 
-/**
- * An attach still on its way to live: no failure, no scheduled retry. Its
- * default surface is one calm title (journey F3); the attempt and relay stage
- * wait behind "Details", and only after the quiet window below.
- */
 export function attachInProgress(snapshot: ConnectionSnapshotView): boolean {
   return snapshot.fatal !== true && snapshot.phase !== "failed" && snapshot.phase !== "backoff" && snapshot.phase !== "live";
 }
 
-/** A conversation's attach title: calm, and free of relay vocabulary (journey F3). */
 export const CONVERSATION_OPENING = "Opening the conversation…";
 
-/** Quiet motion starts this long after a conversation begins to open (cas-813a). */
 export const OPENING_MOTION_DELAY_MS = 1_000;
 
-/**
- * The one way a conversation shows that it is opening (cas-813a): a body-size
- * line, centred where the thread will be, saying "Opening the conversation…".
- * Its dots stay still until `delayMs` has passed, so a quick open shows no
- * motion. The same line serves the attach and the first history page, so the
- * operator sees one wait, not two or three. `delayMs` is counted from when
- * the open began, so a line built later does not restart the clock.
- */
 export function openingLine(document: Document, title: string, delayMs: number): HTMLElement {
   const line = document.createElement("p");
   line.className = "conversation-loading";
@@ -158,10 +122,6 @@ export function openingLine(document: Document, title: string, delayMs: number):
   return line;
 }
 
-/**
- * Put the opening line in `target`, keeping the one already there: rebuilding
- * it on every repaint would restart its motion.
- */
 export function showOpeningInto(target: HTMLElement, title: string, delayMs: number): HTMLElement {
   const existing = target.querySelector<HTMLElement>(":scope > .conversation-loading");
   const line = existing?.dataset.title === title ? existing : openingLine(target.ownerDocument, title, delayMs);
@@ -171,10 +131,8 @@ export function showOpeningInto(target: HTMLElement, title: string, delayMs: num
   return line;
 }
 
-/** How long an attach shows its title alone before "Details" is offered. */
 export const ATTACH_QUIET_MS = 400;
 
-/** Milliseconds since this not-yet-live lifecycle began, on the same clocks as elapsedSeconds. */
 export function elapsedMs(snapshot: ConnectionSnapshotView, now = Date.now()): number {
   const anchor = "session" in snapshot ? snapshot.attachSince ?? snapshot.since : snapshot.connectingSince ?? snapshot.since;
   return Math.max(0, now - anchor);
@@ -194,8 +152,6 @@ export function formatElapsed(seconds: number): string {
 
 export function connectingView(snapshot: ConnectionSnapshotView, now = Date.now()): ConnectingView {
   const elapsed = elapsedSeconds(snapshot, now);
-  // A failure retrying cannot fix has nothing to disclose progressively: say
-  // what broke and offer the escape hatch on the first frame.
   const stopped = snapshot.fatal === true || Boolean(snapshot.authFailure);
   return {
     elapsedSeconds: elapsed,
@@ -211,18 +167,12 @@ export function disconnectedView(snapshot: ConnectionSnapshotView, now = Date.no
   return {
     elapsedSeconds: elapsed,
     attempt: Math.max(1, snapshot.attempt),
-    // A failure retrying cannot fix has no next attempt to promise.
     retryLabel: snapshot.fatal === true
       ? "not retrying"
       : retrySeconds === undefined ? "reconnecting" : `reconnecting in ${retrySeconds}s`,
   };
 }
 
-/**
- * Render the connection verdict and attempt timeline shared by the live app
- * and the visual-QA fixture. Lifecycle retention and selection stay in the
- * caller; this seam owns only the presentation of a not-yet-live snapshot.
- */
 export function renderConnectionSurfaceInto(
   target: HTMLElement,
   session: string,
@@ -236,11 +186,7 @@ export function renderConnectionSurfaceInto(
   const fatal = snapshot.fatal === true;
   const opening = attachInProgress(snapshot) || (options.quietRetry === true && !fatal);
   const quiet = options.quietOpening === true && opening;
-  // A repaint (the 1 Hz ticker, a hub push) keeps "Details" as the operator left it.
   const detailsOpen = target.querySelector<HTMLDetailsElement>(":scope > .connection-details")?.open === true;
-  // cas-28df: the 1 Hz repaint rebuilds this card, so keyboard focus on
-  // "Details" or an action was dropped to the page body every second. Note
-  // which control held it and hand it to that control's replacement.
   const focused = document.activeElement instanceof HTMLElement && target.contains(document.activeElement) ? focusKey(document.activeElement) : undefined;
   if (quiet) {
     showOpeningInto(target, options.openingTitle ?? CONVERSATION_OPENING, OPENING_MOTION_DELAY_MS - elapsedMs(snapshot, now));
@@ -248,8 +194,6 @@ export function renderConnectionSurfaceInto(
     target.className = `empty terminal-state terminal-connecting${fatal ? " terminal-connect-failed" : ""}`;
     const title = document.createElement("p");
     title.className = "terminal-connecting-title";
-    // A spinner and a rising counter over a failure that will never resolve is
-    // the D3 overlay: it reads as progress. State the outcome instead.
     title.textContent = fatal
       ? "Connection failed — not retrying."
       : opening
@@ -261,9 +205,6 @@ export function renderConnectionSurfaceInto(
         : options.openingTitle ?? `Connecting to ${session}…`;
     target.replaceChildren(title);
   }
-  // An attach in progress shows its title alone for the quiet window: against
-  // a quick relay nothing more ever appears (journey F3).
-  // A quiet conversation open waits until its motion starts (cas-813a).
   if (opening && elapsedMs(snapshot, now) < (quiet ? OPENING_MOTION_DELAY_MS : ATTACH_QUIET_MS) && !view.actionsAvailable) return;
 
   const timeline = document.createElement("ol");
@@ -287,8 +228,6 @@ export function renderConnectionSurfaceInto(
     timeline.append(item);
   }
   if (opening) {
-    // The attempt and relay stage are evidence for whoever asks, not the
-    // default surface: they sit behind "Details".
     const details = document.createElement("details");
     details.className = "connection-details";
     details.open = detailsOpen;
@@ -332,101 +271,55 @@ export function shouldRetainDisconnectedFrame(snapshot: ConnectionSnapshotView):
   return snapshot.degraded || snapshot.phase !== "live";
 }
 
-/**
- * Whether a terminal socket failure earns its own attention card. A failure
- * that retries is already told in plain words by the banner, the header, the
- * row and the footer ("Reconnecting…"); a rail card beside them repeated it in
- * transport terms with counts that disagreed (cas-90d4). A pairing loss has its
- * own machine card. Only a failure that will not retry needs the rail.
- */
 export function transportFailureNeedsAttention(attach: ConnectionSnapshotView | undefined, machine?: ConnectionSnapshotView): boolean {
   return attach?.fatal === true && !attach.authFailure && (!machine || machine.phase === "live");
 }
 
-/**
- * One outage, one vocabulary (journey F9): the reconnect banner, a send the
- * outage refused and the controls it disabled all name the machine the way
- * the banner does, so the operator never reads two descriptions of one drop.
- */
-/** Fatal transport failures are unsupported-browser errors, never network guesses. */
 export function fatalConnectionRecovery(reason?: string): string {
   if (!reason) return "This browser cannot make this connection. Update your browser, then reload this page.";
-  // Keep the supported browser versions in the actual reason, but explain the
-  // missing API in human terms; the full diagnostic remains in Details.
   return `${reason.replace(/^This browser is missing .+, which Cassy Cloud needs\./, "This browser is missing a feature Cassy Cloud needs.")} Then reload this page.`;
 }
 
 export function lostConnectionBanner(machineLabel: string, fatal: boolean, reason?: string): string {
-  // cas-97d58 F16: a fatal failure is this browser's (an unsupported API),
-  // not the machine's, so it says so first.
   return fatal ? `This browser can't connect to ${machineLabel}. ${fatalConnectionRecovery(reason)}` : `Lost connection to ${machineLabel}. Reconnecting…`;
 }
 
-/**
- * cas-a6f0 (journey F8/F9): the machine still reads live but its heartbeats go
- * unanswered. It is not lost yet, so it is not "Lost connection"; the banner,
- * the composer and the Tasks panel say what the header's "Unsteady" means.
- */
 export function unsteadyBanner(machineLabel: string): string {
   return `Connection to ${machineLabel} unsteady — checking…`;
 }
 
-/**
- * cas-a6f0 (journey F35): a send held for a machine whose pairing the hub then
- * refused. It never left this browser and will not go by itself.
- */
 export function pairingRefusal(machineLabel: string): string {
   return `Not sent: ${machineLabel} needs pairing again.`;
 }
 
-/**
- * cas-d15c: a pairing the hub refused (revoked, unknown key) is not
- * reconnecting, so the banner beside "Needs pairing" must not say it is.
- */
 export function pairingLostBanner(machineLabel: string): string {
   return `${machineLabel} needs pairing again.`;
 }
 
-/**
- * cas-d15c: one session's daemon link dropped while its machine stayed
- * connected (the hub closed that session's stream after upstream_unavailable).
- * The banner names the conversation, and says the machine is fine, instead of
- * "Lost connection to <machine>", which is kept for a real machine drop.
- */
 export function sessionReconnectingBanner(sessionLabel: string, machineLabel: string, fatal: boolean): string {
   return fatal
     ? `Lost the link to ${sessionLabel}. Not retrying. ${machineLabel} is still connected.`
     : `Reconnecting to ${sessionLabel}… ${machineLabel} is still connected.`;
 }
 
-/** What a session-only drop means for Interrupt and Raw output (cas-0546), without restating the drop. */
 export const SESSION_OUTAGE_CONTROLS_RETURN = "Interrupt and raw output return when it's back.";
 
-/** Why the conversation's actions wait while only its own link reconnects (cas-d15c). */
 export function sessionOutageControlsReason(sessionLabel: string): string {
   return `Reconnecting to ${sessionLabel}. ${SESSION_OUTAGE_CONTROLS_RETURN}`;
 }
 
-/** A message the outage refused. The composer keeps the draft, so it says so. */
 export function outageRefusal(machineLabel: string): string {
   return `Not sent: lost connection to ${machineLabel}. Your message is kept; send it again when it's back.`;
 }
 
-/**
- * cas-7b31 (journey F2): why the conversation's actions wait while the
- * pairing is refused. Nothing reconnects or comes back by itself; re-pairing
- * is the step.
- */
 export const PAIRING_CONTROLS_RETURN = "Re-pair it to interrupt the supervisor or read its raw output.";
 
 export function pairingControlsReason(machineLabel: string): string {
   return `${pairingLostBanner(machineLabel)} ${PAIRING_CONTROLS_RETURN}`;
 }
 
-/** What a machine outage means for the conversation's actions, without restating the outage. */
 export const OUTAGE_CONTROLS_RETURN = "Interrupt and raw output return when it reconnects.";
 
-/** Why Interrupt and Raw output are unavailable during an outage (cas-0546). */
 export function outageControlsReason(machineLabel: string): string {
   return `Lost connection to ${machineLabel}. ${OUTAGE_CONTROLS_RETURN}`;
 }

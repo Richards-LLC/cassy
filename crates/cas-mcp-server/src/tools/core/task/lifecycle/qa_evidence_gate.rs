@@ -79,10 +79,6 @@ fn requires_terminal_qa(paths: &[String], qa: &crate::config::QaConfig) -> bool 
     if qa.terminal_render_paths.is_empty() {
         return false;
     }
-    // Older generated configs stored filename guesses such as *render*.
-    // Those match PDF/HTML renderers and server logs too (GH #1212). Upgrade
-    // only the two known complete default lists; custom paths are declarations
-    // of terminal surfaces and retain their configured meaning.
     let old_defaults = [
         "**/ui/**",
         "**/tui/**",
@@ -269,8 +265,6 @@ pub fn ledger_preflight(
             "QA LEDGER REJECTED: task artifact directory escapes its project namespace",
         ));
     }
-    // A no-code audit report may be named LEDGER.md (cas-test-audit). Only a
-    // file that declares the canonical QA matrix is held to it (GH #1766, #1817).
     if task.execution_note.as_deref() == Some("no-code")
         && std::fs::read_to_string(&ledger)
             .is_ok_and(|body| !crate::qa_ledger::declares_canonical(&body))
@@ -649,12 +643,6 @@ fn delivery_evidence_gate(
                 })
                 .flatten()
         });
-    // cas-cab8: a lane whose tip the target already contains, with no receipt,
-    // recorded boundary or parked anchor naming this task's delivery, has no
-    // delivery of its own (a spike that made no commits, or a lane synced
-    // forward onto its epic). Measuring it as an integrated receipt charged the
-    // target's last commit to the task: a spike was asked for Tier 2 proof and
-    // the Hub journeys because the epic's tip changed `lane.yml`.
     let nothing_of_its_own = carried_bundle.is_none()
         && commit_receipt.is_none()
         && attributed_paths.is_none()
@@ -667,9 +655,6 @@ fn delivery_evidence_gate(
             .current_dir(repo)
             .status()
             .is_ok_and(|status| status.success());
-    // An empty attributed set is authoritative: a merge-only or formatting-
-    // only task delivered no reviewable UI, even if the branch's merge diff
-    // contains UI files from the other parent (GH #1037).
     let changed = if nothing_of_its_own {
         Some(Vec::new())
     } else if carried_bundle.is_some() {
@@ -690,8 +675,6 @@ fn delivery_evidence_gate(
         .as_deref()
         .map(|paths| catalog_journeys_for(repo, Some(&head), paths))
         .unwrap_or_default();
-    // cas-1b4d: in an operator's rapid-response window only journeys whose
-    // owned files the delivery touched need evidence; the rest back-fill.
     let rapid = crate::rapid_response::active_for_delivery(cas_root, repo, task, changed.as_deref());
     if let Some(window) = rapid.as_ref()
         && let Some(owned) = changed
@@ -818,10 +801,6 @@ fn delivery_evidence_gate(
     } else {
         Ok(false)
     };
-    // A supervisor waiver covers implementer evidence at this exact delivered
-    // commit, including bundles (GH #1199). Independent QA PASS and ancestor
-    // waivers do not do so; skip/focus markers still run below.
-    // None-tier evidence needs a waiver only when declared coverage failed.
     let waiver = if tier != EvidenceTier::None || pair_coverage.is_err() {
         exact_qa_waiver(cas_root, &task.id, &head)?
     } else {

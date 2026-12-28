@@ -40,7 +40,6 @@ export class ReplayPageError extends Error {
 }
 
 export interface MachineDirectory {
-  /** Machine IDs of this account (`GET /principals`), for the §7.4 `mch` check. */
   has(machineId: string): boolean;
 }
 
@@ -50,7 +49,6 @@ export interface ReplayContext {
   issuer: IssuerKeys;
   identity: InboxIdentity;
   machines: () => Promise<MachineDirectory>;
-  /** Re-fetch epoch keys when an event names an epoch this device lacks. */
   refreshKeys: () => Promise<void>;
 }
 
@@ -89,7 +87,6 @@ function parseEvent(value: unknown): WireEvent {
   };
 }
 
-/** Exact coverage of `after+1 … next` by events and intervals, each once (§8.1). */
 export function verifyCoverage(after: string, next: string, events: WireEvent[], intervals: ExpiredInterval[]): void {
   const start = BigInt(after);
   const end = BigInt(next);
@@ -164,7 +161,6 @@ async function decodeSessionEvent(context: ReplayContext, event: WireEvent, byte
   }
 }
 
-/** The six device checks of §7.4, in order, before an observer row may be persisted as verified. */
 async function decodeObserverNotice(context: ReplayContext, event: WireEvent, bytes: Uint8Array): Promise<InboxEvent> {
   const row = base(context.identity, event, "machine", "cloud_observer");
   if (!event.observerAssertion) return refused(row, "unverified", "assertion_missing");
@@ -231,7 +227,6 @@ async function decodeEvent(context: ReplayContext, event: WireEvent): Promise<In
   return refused(base(context.identity, event, "session", "principal"), "unverified", "scope_not_allowed");
 }
 
-/** Send persisted ACKs for every verified, committed, unacknowledged event. */
 export async function flushAcks(context: ReplayContext): Promise<number> {
   const { client, store, identity } = context;
   const pending = await store.unacked(identity.accountId, identity.feedGeneration);
@@ -260,8 +255,6 @@ async function syncCursor(context: ReplayContext): Promise<void> {
     await client.putCursor(identity.feedGeneration, cursor.cursor, cursor.acceptedExpiredThrough);
     await store.markSynced(identity.accountId, identity.feedGeneration, cursor.cursor);
   } catch (error) {
-    // The cloud cursor is advisory for this device; local coverage is the
-    // authority. A regression means the cloud already holds a higher value.
     if (!(error instanceof OperatorWireError) || (error.code !== "cursor_regression" && !error.retryable)) throw error;
   }
 }
@@ -269,8 +262,6 @@ async function syncCursor(context: ReplayContext): Promise<void> {
 async function startAfter(context: ReplayContext): Promise<string> {
   const { client, identity } = context;
   if (identity.feedGeneration === "1") return "0";
-  // A new device on a later generation learns its start from the one route
-  // that reports it: a request naming a stale generation (§8.1).
   try {
     await client.replay("0", "0", 1);
   } catch (error) {

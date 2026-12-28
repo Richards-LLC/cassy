@@ -66,8 +66,6 @@ impl ProofScopeOperation<'_> {
         supplied!(proof_targets);
         supplied!(external_ref);
         supplied!(assignee);
-        // cas-d45f: blocked_by mutates ordering semantics, so it is scoped
-        // like any other semantic field while proof is outstanding.
         supplied!(blocked_by);
         // Closing consumes the exact proof rather than changing what it
         // reviewed. The direct-close handler applies its verification,
@@ -278,12 +276,6 @@ pub(crate) fn guard_task_proof_scope(
     {
         locked_fields.retain(|field| *field != "status");
     }
-    // cas-8a49 / GH #304: a no-code delivery cannot know its durable proof
-    // reference until the artifact/report has actually been produced. Parking
-    // the task must not freeze the one transition close still requires. This
-    // exemption is deliberately one-way: once a non-empty proof exists it is
-    // part of the reviewed scope and remains immutable under the ordinary
-    // update path.
     if let ProofScopeOperation::TaskUpdate { request, .. } = operation
         && task
             .external_ref
@@ -369,8 +361,6 @@ pub(crate) fn guard_task_proof_scope(
                     ),
                     _ => {
                         let base = "Complete or explicitly recover the active exact proof cycle before changing task scope.";
-                        // GH #2405: a verifier's unanswered question holds this lock
-                        // until the supervisor answers on that dispatch.
                         match unanswered_supervisor_call_dispatch(cas_root, &task.id) {
                             Some(dispatch) => format!(
                                 "{base} {}",
@@ -703,8 +693,6 @@ mod tests {
             cas_store::TaskStore::add(&task_store, &task).unwrap();
 
             if with_delivery {
-                // A delivery exists but its dispatch never resolved: the exact
-                // boundary lookup used to report "no boundary" here.
                 let receipt = cas_store::build_worker_completion_receipt(
                     &receipt_input(&task.id),
                     "worker",

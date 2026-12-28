@@ -6,8 +6,6 @@ import type { Page } from "@playwright/test";
 const conversationHeading = (page: Page) => page.getByTestId("conversation-heading");
 const hostMachine = (page: Page) => conversationHeading(page).getByTestId("host-machine");
 
-// Exercise the production bundle through the same list -> conversation route
-// as the retained cas-0546 F02/F03 traces. Each part has independent receipts.
 test.describe.configure({ mode: "parallel" });
 
 const cells = [
@@ -65,8 +63,6 @@ for (const cell of cells) {
           const focusPath = testInfo.outputPath("revisit-focus.json");
           writeFileSync(focusPath, JSON.stringify(focus, null, 2) + "\n");
           await testInfo.attach("revisit focus", { path: focusPath, contentType: "application/json" });
-          // Phone navigation lands on the reading region, so reopening the
-          // conversation does not raise the soft keyboard (cas-12c29).
           await expect(page.getByTestId("conversation-thread")).toBeFocused();
           await expect(page.getByRole("textbox", { name: "Your message" })).not.toBeFocused();
         });
@@ -75,8 +71,6 @@ for (const cell of cells) {
       await journey.stage("The host identity is whole vertically and fits the page", async () => {
         const line = conversationHeading(page).getByTitle(`${label} · ${PELICAN}`, { exact: true });
         await expect(line).toHaveAttribute("title", `${label} · ${PELICAN}`);
-        // Dropped OS and codename remain in the accessible text, even though
-        // their intentionally sr-only rectangles cannot represent ink bounds.
         await expect(line).toContainText(label);
         await expect(line).toContainText(PELICAN);
         await page.evaluate(() => document.fonts.ready);
@@ -116,7 +110,6 @@ for (const cell of cells) {
         writeFileSync(geometry, JSON.stringify({ cell: cell.id, label, ...bounds }, null, 2) + "\n");
         await testInfo.attach("host bounds", { path: geometry, contentType: "application/json" });
         expect(bounds.pageFits, "the machine does not widen the phone or desktop").toBe(true);
-        // At 320 the state word shared the name's column and left "c…"; the supervisor's name stays whole at every width.
         const name = conversationHeading(page).getByRole("heading", { level: 1 }).locator("b");
         expect(await name.evaluate(el => el.scrollWidth <= el.clientWidth), "the supervisor's name is not cut").toBe(true);
         expect(bounds.media).toEqual({ forcedColors: "forcedColors" in cell, reducedMotion: "reducedMotion" in cell, contrast: "contrast" in cell });
@@ -128,16 +121,12 @@ for (const cell of cells) {
           }
           await expect(page.getByRole("button", { name: "Conversations", exact: true })).toBeVisible();
         } else {
-          // The change is restricted to <=500px. Record desktop geometry but
-          // retain its existing typography and navigation contract.
           expect(bounds.fontSize).toBe("13px");
           expect(bounds.lineHeight).toBe("16.25px");
           await expect(page.getByRole("navigation", { name: "Choose a supervisor" })).toBeVisible();
         }
         if ("long" in cell) {
           expect(bounds.machineEllipsises, "long machine names still ellipsise horizontally").toBe(true);
-          // cas-d043 QA round 1: a machine this long cannot share the line
-          // whole, so the codename steps aside and the machine has it all.
           expect(bounds.hostClass).toContain("codename-squeezed");
         }
       });

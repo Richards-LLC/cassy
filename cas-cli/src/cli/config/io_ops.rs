@@ -63,8 +63,6 @@ pub(crate) fn execute_import(
     let mut imported_config: Config = serde_yaml::from_str(&content)
         .or_else(|_| serde_json::from_str(&content))
         .map_err(|e| anyhow::anyhow!("Failed to parse config file: {e}"))?;
-    // GH #1182: write roots are operator-only and change only through
-    // `cas config set factory.write_roots`; an import keeps the current value.
     let current_roots = current_config.factory().write_roots;
     if imported_config.factory().write_roots != current_roots {
         eprintln!(
@@ -76,7 +74,6 @@ pub(crate) fn execute_import(
     }
 
     if args.dry_run {
-        // Show what would change
         let current_items: HashMap<String, String> = current_config.list().into_iter().collect();
         let imported_items: HashMap<String, String> = imported_config.list().into_iter().collect();
 
@@ -127,7 +124,6 @@ pub(crate) fn execute_import(
             std::process::exit(1);
         }
 
-        // cas-0d4f0: an import may not relax a security-relevant key.
         crate::cli::config::operator_ops::guard_operator_config(
             &current_config,
             &imported_config,

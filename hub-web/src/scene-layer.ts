@@ -1,32 +1,12 @@
-/**
- * A theme's scene: agent-written script running in a sandboxed frame behind
- * Commander's panels (cas-0625). The hub serves it under a policy with no
- * network and no same origin (cas-cli/src/hub/visual_pages.rs `scene_csp`);
- * this layer is the other half. It keeps the frame inert, tells the scene
- * whether to stand still, go light or pause, and takes the frame away when
- * the scene stops answering, overruns its budget or navigates itself.
- *
- * The trusted wrapper relays a document-owned MessagePort with { scene: "hello", version: 1 }.
- * Commander <-> scene, only through that port (never through the frame's WindowProxy):
- *   Commander: { scene: "state", still, lite, paused, dark, ambient } on load and on any change;
- *              ambient is Tank Mode (tank-mode.ts): the panels are hidden and the scene has the whole page
- *   Commander: { scene: "ping" } every second while the tab is visible
- *   Commander: the three fixed v1 SceneSignal shapes below, with no application identifiers or text
- *   scene:     { scene: "pong", frames, work } frames drawn and ms of draw work since the last pong
- */
 import { PHONE_MEDIA_QUERY } from "./viewport";
 
 export interface SceneOptions {
-  /** The theme's own pace is still: the scene draws one still frame. */
   still: boolean;
-  /** The wrapper must finish loading the embedded scene assets before it can pass the port. */
   bundled?: boolean;
-  /** The scene was taken away; the theme says "scene paused". */
   onSuspend: () => void;
   needsYou?: number;
 }
 
-/** Application data is deliberately limited to these three versioned shapes. */
 type SceneSignal =
   | { scene: "signal"; version: 1; type: "time-of-day"; bucket: "morning" | "afternoon" | "evening" | "night" }
   | { scene: "signal"; version: 1; type: "merge-landed" }
@@ -35,17 +15,12 @@ type SceneSignal =
 export interface SceneLayer { remove(): void; setNeedsYou(count: number): void; mergeLanded(): void }
 
 const PING_MS = 1000;
-/** A scene that has not answered for this long is stuck, not slow. */
 const SILENCE_MS = 3000;
-/** A full 16 MiB bundle occupies about 22 MiB on the wire, before the first ping. */
 const BUNDLE_LOAD_MS = 30_000;
-/** Consecutive heartbeats over budget before the scene is suspended. */
 const OVERRUNS = 3;
-/** A frame may spend this long drawing, and the scene this share of the time between heartbeats. */
 const FRAME_BUDGET_MS = 8;
 const WORK_SHARE = 0.25;
 
-/** A heartbeat answer's measures, or undefined when the message is anything else. */
 function pong(data: unknown): { frames: number; work: number } | undefined {
   if (typeof data !== "object" || data === null || Array.isArray(data) || Object.keys(data).length !== 3) return undefined;
   const { scene, frames, work } = data as Record<string, unknown>;
@@ -116,7 +91,6 @@ export function mountScene(url: string, { still, bundled, onSuspend, needsYou = 
     if (overruns >= OVERRUNS) suspend();
   }
   function onVisibility(): void {
-    // A hidden tab is not judged: the scene is paused and its clock restarts on return.
     heardAt = Date.now();
     sendState();
     sendTime();
@@ -134,12 +108,10 @@ export function mountScene(url: string, { still, bundled, onSuspend, needsYou = 
   document.addEventListener("visibilitychange", onVisibility);
   motion.addEventListener("change", sendState);
   phone.addEventListener("change", sendState);
-  // The trusted wrapper must never navigate or reload.
   frame.addEventListener("load", () => {
     if (removed) return;
     if (++loads > 1) { suspend(); return; }
     heardAt = Date.now();
-    // Only a loaded scene shows, so Tank Mode never hides Commander behind an empty frame.
     root.setAttribute("data-scene", "");
     const channel = new MessageChannel();
     port = channel.port1;

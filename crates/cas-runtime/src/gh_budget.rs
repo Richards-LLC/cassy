@@ -184,8 +184,6 @@ pub struct GhCall {
     program: PathBuf,
 }
 
-/// Who spends a call (cas-2c0b8): the agent this process serves, else the
-/// daemon's standing polls, else a CLI run.
 fn agent(background: bool) -> String {
     match std::env::var("CAS_AGENT_NAME").ok().map(|name| name.trim().to_string()).filter(|name| !name.is_empty()) {
         Some(name) => name,
@@ -260,7 +258,7 @@ impl GhCall {
                 "rate-limited".to_string()
             }
             (Ok(output), None) if output.status.success() => "ok".to_string(),
-            // GitHub does not count a 304 against the quota (cas-2c0b8).
+            // GitHub does not count a 304 against the quota.
             (Ok(output), None) if String::from_utf8_lossy(&output.stderr).trim() == "gh: HTTP 304" => NOT_MODIFIED.to_string(),
             (Ok(output), None) => format!("exit {}", output.status.code().unwrap_or(-1)),
             (Err(_), None) => "error".to_string(),
@@ -297,14 +295,6 @@ pub fn output(command: &mut Command, timeout: Duration) -> std::io::Result<Outpu
     })
 }
 
-/// A spent core or GraphQL quota stays spent until GitHub's reset,
-/// read from the free `rate_limit` endpoint, so callers wait for it instead
-/// of probing every two minutes into a refusal. A secondary limit, or an
-/// unreadable reset, keeps [`BACKOFF`].
-///
-/// `None` when `gh` holds no credential (cas-5f03): the limit it hit is this
-/// process's anonymous allowance, not the user's quota, and a machine-wide
-/// hold would stop authenticated processes that still have quota.
 fn quota_wait(program: &Path, limit: Limit) -> Option<Duration> {
     let resource = match limit {
         Limit::Core => "core",
@@ -333,9 +323,6 @@ fn quota(program: &Path, resource: &str) -> Option<CoreBudget> {
     budget(&rate_limit(program)?, resource)
 }
 
-/// The free `rate_limit` answer. Only an authenticated answer is kept for
-/// other processes to name in their refusals: an anonymous one describes
-/// this process alone (cas-5f03).
 fn rate_limit(program: &Path) -> Option<serde_json::Value> {
     if crate::in_unit_test_process() && std::env::var_os("CAS_TEST_GH_BUDGET").is_none() {
         return None;
@@ -507,10 +494,6 @@ fn failed_output(stderr: String) -> Output {
     Output { status, stdout: Vec::new(), stderr: stderr.into_bytes() }
 }
 
-/// GitHub's own refusal phrases on `gh`'s stderr: core ("API rate limit
-/// exceeded"), secondary ("secondary rate limit") and GraphQL ("already
-/// exceeded", `RATE_LIMITED`). Response bodies on stdout are never read.
-/// The generic phrase on a GraphQL call is the GraphQL quota (cas-5f03).
 fn rate_limit_kind(output: &Output, class: &str) -> Option<Limit> {
     let text = String::from_utf8_lossy(&output.stderr).to_ascii_lowercase();
     let has = |phrase: &str| text.contains(phrase);

@@ -11,8 +11,7 @@
 
 use std::collections::{HashMap, VecDeque};
 
-/// Operator urgent injects queued behind one settling on the same pane
-/// (cas-786a6 review M4), at most this many.
+/// Operator urgent injects queued behind one settling on the same pane, at most this many.
 const OPERATOR_BACKLOG_CAP: usize = 16;
 
 use super::delivery::NudgeReport;
@@ -362,9 +361,6 @@ impl FactoryDaemon {
             .operator_backlog
             .iter()
             .any(|(queued, _, _)| queued == pane);
-        // Review round 2, M: wait while the pane settles an inject or its
-        // payload awaits its submit CR; a turn break then would land
-        // between that payload and its CR.
         if queued_behind || self.app.mux.pane_inject_busy(pane) {
             self.queue_operator_urgent_inject(pane, payload, settle);
             return;

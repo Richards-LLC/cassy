@@ -1,9 +1,3 @@
-/**
- * The Write access panel (cas-ab04): task, folder, modes and reason, then an
- * inline confirmation, then the receipt. The hub records the grant from the
- * paired device and posts a receipt into the conversation as an operator turn.
- */
-
 import { field } from "./field";
 import type { FleetTask } from "./fleet-ops";
 import { bindForm, fieldFeedback } from "./form-submit";
@@ -19,7 +13,6 @@ export interface WriteAccessContext {
   readonly state: WriteGrantState;
   readonly tasks: readonly FleetTask[];
   readonly on: WriteAccessHandlers;
-  /** On a phone, the conversation and machine the sheet acts on ("cas-src on Atlas"). */
   readonly where?: string;
 }
 
@@ -138,10 +131,8 @@ export function writeAccessPanel(document: Document, context: WriteAccessContext
   if (state.result) {
     const line = document.createElement("p");
     line.className = `write-grant-result fleet-ops-note fleet-ops-note--${state.result.tone === "ok" ? "ok" : "error"}`;
-    // cas-5020: a status line, never a focus target; focus goes to a control.
     line.setAttribute("role", "status");
     line.setAttribute("aria-label", "Write access result");
-    // cas-06e8: the task id never breaks at its hyphen.
     const at = state.result.task ? state.result.text.indexOf(state.result.task) : -1;
     if (at < 0) line.textContent = state.result.text;
     else {

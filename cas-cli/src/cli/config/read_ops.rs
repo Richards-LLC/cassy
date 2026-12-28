@@ -240,7 +240,6 @@ pub(crate) fn update_config_in_place<T>(
         parsed.set_local_gateway_enabled_from_toml(&raw);
         parsed
     };
-    // GH #2922: report and keep the inherited value, as reset does.
     inherit_user_layer(&mut before, config);
     let mut after = before.clone();
     let result = update(&before, &mut after)?;
@@ -726,7 +725,6 @@ pub(crate) fn execute_list(
     let config = Config::load(cas_root)?;
     let reg = registry();
 
-    // Get all current values
     let mut items: HashMap<String, String> = config.list().into_iter().collect();
     let host_config = Config::load(&crate::config::host_config_dir())?;
     for (key, value) in host_config.list() {
@@ -1231,7 +1229,6 @@ mod tests {
         assert_eq!(Config::load(&root).unwrap().get(key).as_deref(), Some("30"));
     }
 
-    /// GH #1921: an unset project limit resolves the user's machine-wide value.
     #[test]
     fn project_without_override_reads_and_resets_to_user_max_workers_cas_65b9() {
         let env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -1262,8 +1259,6 @@ mod tests {
         assert_eq!(resolved(&project), ("20".into(), "user"));
     }
 
-    /// GH #2922: a nonempty project file reports the inherited percentage as
-    /// the old value, and the editor saves an explicit 300000 ceiling over an unset one.
     #[test]
     fn supervisor_budget_set_reports_inherited_percent_and_editor_keeps_explicit_ceiling() {
         let env = crate::test_env_guard::TestEnvGuard::temp_home();

@@ -6,31 +6,24 @@ import { journeyStamp } from "./clock";
 import { mkdirSync, writeFileSync } from "node:fs";
 import type { Page } from "@playwright/test";
 
-// Located by role and accessible name (cas-81e3): the command palette is the
-// "Supervisor commands" region, and each command button is named "/<id> · <label>".
 const commandPalette = (page: Page) => page.getByRole("region", { name: "Supervisor commands", exact: true });
 const commandButton = (page: Page, id: string) => commandPalette(page).getByRole("menuitem", { name: new RegExp(`^/${id} · `) });
 const commandButtons = (page: Page) => commandPalette(page).getByRole("menuitem", { name: /^\/[a-z]+ · / });
 const composer = (page: Page) => page.getByRole("textbox", { name: "Your message", exact: true });
 const sendButton = (page: Page) => page.getByRole("button", { name: /^Send to the .+ supervisor$/ });
 const conversationList = (page: Page) => page.getByRole("navigation", { name: "Choose a supervisor" });
-// A row is named "<project> on <machine>, …"; the row's own controls are not.
 const conversationRow = (page: Page) => conversationList(page).getByRole("button", { name: /^cas-src on / });
 const receiptRegion = (page: Page) => page.getByRole("region", { name: "Supervisor command receipts", exact: true });
 const commandReceipts = (page: Page) => receiptRegion(page).getByRole("article");
 const conversationLog = (page: Page) => page.getByRole("log");
 const toast = (page: Page, text: string) => page.getByRole("status").filter({ hasText: text });
 
-/** cas-9ad9: a command receipt card sits wholly inside the conversation's scroll box, not below its fold. */
 const receiptInView = (page: Page) => page.evaluate(() => {
   const card = document.querySelector(".supervisor-command-receipts article")!.getBoundingClientRect();
   const thread = document.querySelector('[data-testid="conversation-thread"]')!.getBoundingClientRect();
   return card.top >= thread.top && card.bottom <= thread.bottom;
 });
 
-/** cas-0d58: an element's visible ink box. Text is measured by its own range,
- * clipped by every overflow-clipping box around it, so text that spills past a
- * shrunk box counts and text an ellipsis hides does not. */
 async function inkBox(page: Page, selector: string) {
   return page.evaluate((selector) => {
     const el = document.querySelector(selector);
@@ -47,13 +40,11 @@ async function inkBox(page: Page, selector: string) {
   }, selector);
 }
 
-/** cas-0d58: whether two elements' visible ink overlaps. */
 async function inkOverlaps(page: Page, a: string, b: string): Promise<boolean> {
   const [x, y] = [await inkBox(page, a), await inkBox(page, b)];
   return x.left < x.right && y.left < y.right && x.left < y.right - 0.5 && y.left < x.right - 0.5 && x.top < y.bottom - 0.5 && y.top < x.bottom - 0.5;
 }
 
-/** cas-d289: each pair of the composer's field and controls whose visible ink overlaps. */
 async function composerOverlaps(page: Page): Promise<string[]> {
   const parts = ["#message-text", "#message-attach", "#message-mic", "#message-emoji", "#message-send"];
   const clashes: string[] = [];
@@ -61,13 +52,11 @@ async function composerOverlaps(page: Page): Promise<string[]> {
   return clashes;
 }
 
-/** cas-4aaf: the width of an element still drawn after every clip around it; clipped to nothing is 0. */
 async function inkWidth(page: Page, selector: string): Promise<number> {
   const box = await inkBox(page, selector);
   return Math.max(0, box.right - box.left);
 }
 
-/** cas-0d58: a badge is read whole: nothing clipped or ellipsised, and inside the viewport. */
 async function wholeInView(page: Page, selector: string): Promise<boolean> {
   return page.locator(selector).evaluate(el => {
     const box = el.getBoundingClientRect();
@@ -109,7 +98,6 @@ const CONTROL_CASES = [
 for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
   test.describe(`${viewport.width}`, () => {
     test.use({ viewport, colorScheme: viewport.width === 390 ? "dark" : "light" });
-    // cas-bcf0: a phone header keeps Commands in its overflow menu.
     const phone = viewport.width === 390;
     const openCommands = async (page: Page) => {
       if (phone) await page.getByRole("button", { name: "More conversation actions", exact: true }).click();
@@ -129,10 +117,8 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
         await trigger.focus();
         await page.keyboard.press("Enter");
         if (phone) {
-          // Model and Usage lead the sheet, then Commands: the first rows the thumb reaches.
           const [model, usage, commands] = ["model-row", "usage-row", "commands"].map(id => page.locator(`#conversation-${id}`));
           await expect(model).toBeFocused();
-          // Commands is an icon button in the desktop header and a labelled row here: every row shares one type size.
           expect(new Set(await page.locator("#conversation-more-menu button:visible").evaluateAll((rows) => rows.map((row) => getComputedStyle(row).fontSize))).size).toBe(1);
           await page.keyboard.press("End");
           await expect(page.locator("#conversation-fleet")).toBeFocused();
@@ -205,7 +191,6 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
         await expect(input).toHaveValue("");
         await expect(commandPalette(page)).toBeHidden();
         const statusReads = () => hub.frames.filter(frame => frame.kind === "SupervisorCommandStatus" && (frame.body as { client_ref: string }).client_ref === request.client_ref).length;
-        // Replay the daemon's short timeout before the incident's 103-second completion.
         hub.send(PELICAN, { SupervisorCommandReceipt: { receipt: { device_id: "journey-device", client_ref: request.client_ref, command: "finish", phase: "unconfirmed", detail: "Outcome not observed yet", output: "", interactive: false } } });
         await expect(commandReceipts(page)).toHaveAttribute("data-phase", "unconfirmed");
         const before = statusReads();
@@ -216,8 +201,6 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
         await captureReload(page, "finish-autocomplete-completed", viewport.width);
       });
     });
-    // cas-0699: /standby parks the session, the row says Standby, and Resume brings it back. The page drives
-    // the real command path; the double answers as the daemon and the supervisor's hook would.
     test("HUB-J27 standby shows the badge and Resume clears it (cas-0699)", journeyPart, async ({ page, journey }) => {
       const machine = { ...ATLAS, sessions: ATLAS.sessions.map(session => ({ ...session, harness: "claude" as const })) };
       const hub = await journey.hub({ machines: [machine], paired: ["atlas"], commands: [PELICAN] });
@@ -248,7 +231,6 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
     test("HUB-J27 a supervisor reads Updating during an install, never Build unverified (cas-bacf)", journeyPart, async ({ page, journey }) => {
       const machine = { ...ATLAS, sessions: ATLAS.sessions.map(session => ({ ...session, harness: "claude" as const, mcp_version: "9.99.1", installed_version: "9.99.2", mcp_reload_needed: true, supervisor_build: { state: "updating" as const, version: "9.99.2" } })) };
       const hub = await journey.hub({ machines: [machine], paired: ["atlas"], commands: [PELICAN] });
-      // cas-b01a: the update is the machine's fact, on its line; the row keeps one quiet word.
       const lane = () => conversationList(page).locator('[data-lane-state][data-machine="atlas"]');
       const word = () => conversationRow(page).getByTestId("conversation-word");
       await journey.stage("Mid-install the machine line states the update and the row its place in it", async () => {
@@ -257,7 +239,6 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
         await expect(lane()).toHaveAttribute("data-update-version", "9.99.2");
         await expect(word()).toHaveAttribute("data-build-state", "next");
       });
-      // cas-cc14: a supervisor that is always mid-turn keeps its old server after the install ends.
       await journey.stage("Once the install is over, a supervisor still on the old server is named, not left updating", async () => {
         Object.assign(machine.sessions[0]!, { installed_at: journeyStamp(-5 * 60_000), supervisor_build: { state: "restart_needed" as const, version: "9.99.1" } });
         await hub.announceCatalog("atlas", { added: [PELICAN] });
@@ -284,7 +265,6 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
         await journey.open();
         await conversationRow(page).click();
         await expect(conversationLog(page).getByRole("status")).toHaveAttribute("data-active", "false");
-        // The terminal's command reads as one compact line, not a sent bubble "from Terminal".
         await expect(conversationLog(page).getByText("/mcp reconnect cas", { exact: true })).toBeVisible();
         await expect(conversationLog(page)).not.toContainText("<command-name>");
         await expect(conversationLog(page).getByText("from Terminal")).toHaveCount(0);
@@ -300,7 +280,6 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
         const request = frames[0]!.body as { client_ref: string; command: string };
         expect(request.command).toBe("mcp");
         hub.send(PELICAN, { SupervisorCommandReceipt: { receipt: { device_id: "journey-device", client_ref: request.client_ref, command: "mcp", phase: "observed", detail: "Cassy reloaded: PID 2202, version 9.99.2 (previous PID 1101).", output: "", interactive: false } } });
-        // A finished command leaves a self-clearing toast, not a card (cas-95ea).
         await expect(toast(page, "Cassy reloaded: PID 2202")).toBeVisible();
         await expect(commandReceipts(page)).toHaveCount(0);
         await expect(toast(page, "Cassy reloaded: PID 2202")).toHaveCount(0, { timeout: 5_000 });
@@ -316,8 +295,6 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
         const receipt = commandReceipts(page).filter({ hasText: "/finish" });
         hub.send(PELICAN, { SupervisorCommandReceipt: { receipt: { device_id: "journey-device", client_ref: request.client_ref, command: "finish", phase: "queued", detail: "Waiting for an empty prompt", output: "", interactive: false } } });
         await expect(receipt).toHaveAttribute("data-phase", "queued");
-        // Esc does not release it. Interrupt claims only that it was sent and repeats the last
-        // reported hold (cas-47995).
         await page.getByRole("button", { name: "Interrupt the cas-src supervisor", exact: true }).click();
         await expect(toast(page, "Interrupt sent").filter({ hasText: "Waiting for an empty prompt" })).toBeVisible();
         await expect(toast(page, "Interrupted")).toHaveCount(0);
@@ -344,7 +321,6 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       const machine = { ...ATLAS, sessions: ATLAS.sessions.map(session => ({ ...session, harness: "claude" as const, mcp_version: "9.99.1", installed_version: "9.99.2", mcp_reload_needed: true })) };
       const hub = await journey.hub({ machines: [machine], paired: ["atlas"], commands: [PELICAN] });
       const mutations = () => hub.frames.filter(frame => frame.kind === "SupervisorCommand");
-      // cas-b01a: a supervisor behind its machine's build says so in one word; a current one says nothing.
       const rowWord = () => page.getByRole("navigation", { name: "Choose a supervisor", includeHidden: true })
         .getByRole("button", { name: /^cas-src on /, includeHidden: true }).getByTestId("conversation-word");
       await journey.stage("See Reload Cassy on the older supervisor card without opening a menu", async () => {
@@ -361,10 +337,8 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
         const receipt = commandReceipts(page);
         hub.send(PELICAN, { SupervisorCommandReceipt: { receipt: { device_id: "journey-device", client_ref: request.client_ref, command: "mcp", phase: "queued", detail: "Reload is queued until this turn ends.", output: "", interactive: false } } });
         await expect(receipt).toHaveAttribute("data-phase", "queued");
-        // cas-8c4f: a busy supervisor shows the wait instead of a refusal.
         await expect(receipt.locator(".reload-wait")).toBeVisible();
         await captureReload(page, "waiting", viewport.width);
-        // A phone now shows the conversation; the list row behind it keeps the old version.
         await expect(rowWord()).toHaveAttribute("data-build-version", "9.99.1");
         machine.sessions[0]!.mcp_version = "9.99.2";
         machine.sessions[0]!.mcp_reload_needed = false;
@@ -373,7 +347,6 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
         await expect(toast(page, "Cassy reloaded: PID 2202")).toBeVisible();
         await expect(receipt).toHaveCount(0);
         await captureReload(page, "reloaded-toast", viewport.width);
-        // cas-8c4f: the open conversation keeps the loaded build and its Eastern load time; the row goes quiet.
         await expect(rowWord()).toHaveCount(0);
         await expect(page.getByTestId("conversation-cassy")).toContainText("9.99.2");
         await expect(page.getByTestId("conversation-cassy")).toContainText("5:44 PM");
@@ -384,14 +357,11 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       await journey.stage("The loaded-build badge survives a Commander refresh", async () => {
         await page.reload();
         await expect(rowWord()).toHaveCount(0);
-        // A phone restores the open conversation over the list; a desktop shows both.
         if (await conversationRow(page).isVisible()) await conversationRow(page).click();
         await expect(page.getByTestId("conversation-cassy")).toContainText("9.99.2");
-        // cas-0d58: the badges stay in their own columns, clear of the label and actions.
         expect(await inkOverlaps(page, "[data-testid=conversation-cassy]", "[data-testid=conversation-header-actions]")).toBe(false);
         expect(await inkOverlaps(page, "[data-testid=conversation-cassy]", "[data-testid=host-machine]")).toBe(false);
         expect(await wholeInView(page, "[data-testid=conversation-cassy]")).toBe(true);
-        // cas-4aaf: at every desktop width the machine and the badge keep drawn width (not an ellipsis alone), clear of the actions, in both schemes.
         if (!phone) {
           for (const scheme of ["light", "dark"] as const) {
             await page.emulateMedia({ colorScheme: scheme });
@@ -402,7 +372,6 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
                 badge: (await inkWidth(page, "[data-testid=conversation-cassy]")) > 24,
                 clear: !(await inkOverlaps(page, "[data-testid=conversation-cassy]", "[data-testid=conversation-header-actions]")),
               }), { message: `machine and badge are drawn clear of the actions at ${width}px in ${scheme}` }).toEqual({ machine: true, badge: true, clear: true });
-              // cas-d289: the composer's controls and field each keep their own box; none draws over another.
               await expect.poll(() => composerOverlaps(page), { message: `composer controls overlap at ${width}px in ${scheme}` }).toEqual([]);
             }
           }
@@ -422,7 +391,6 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
         if (phone) await conversationRow(page).click();
       });
       await journey.stage("Open the header dropdown beside its button, then submit typed reload-cassy without chat", async () => {
-        // On a phone the palette opens under the overflow toggle it was chosen from.
         const toggle = page.getByRole("button", { name: phone ? "More conversation actions" : "Supervisor commands", exact: true });
         await openCommands(page);
         const palette = commandPalette(page);
@@ -438,7 +406,6 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
         await page.keyboard.press("Escape");
         await expect(toggle).toBeFocused();
         const input = composer(page);
-        // cas-8c4f: /reload-cassy is the same semantic command as /mcp.
         await input.fill("/reload-cassy");
         await expect(commandButton(page, "mcp")).toContainText(/\S/);
         await input.press("Enter");
@@ -446,7 +413,6 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
         const request = mutations()[1].body as { client_ref: string; command: string };
         expect(request.command).toBe("mcp");
         expect(hub.sends).toHaveLength(0);
-        // A second Enter must not reload again: the alias leaves the composer.
         await expect(input).toHaveValue("");
         const receipt = commandReceipts(page);
         await expect(receipt).toHaveAttribute("data-phase", "submitted");
@@ -462,7 +428,6 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       const mutations = () => hub.frames.filter(frame => frame.kind === "SupervisorCommand");
       await journey.stage("The Codex card names the restart before anything is sent", async () => {
         await journey.open();
-        // The card asks in the words its supervisor's own command list carries, so that list has to have arrived (cas-fdec).
         await conversationRow(page).click();
         await hub.waitFor(() => hub.attaches.includes(PELICAN));
         await expect(page.getByRole("status", { name: "Connection", exact: true, includeHidden: true })).toHaveAttribute("data-phase", "live");
@@ -470,7 +435,6 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
         await conversationList(page).getByRole("button", { name: "Reload Cassy", exact: true }).click();
         await expect(conversationList(page).getByRole("button", { name: "Restart and reload", exact: true })).toBeVisible();
         expect(mutations()).toHaveLength(0);
-        // The question reads above its actions, and the confirming action is the primary one.
         const control = page.locator(".conversation-reload.confirming");
         const question = (await control.locator(".conversation-reload-receipt").boundingBox())!;
         const cancel = (await control.getByRole("button", { name: "Cancel", exact: true }).boundingBox())!;
@@ -504,7 +468,6 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
         const restart = list.getByRole("button", { name: "Restart and reload", exact: true });
         await expect(restart).toBeVisible();
 
-        // The verified backend is current even while the old front leaves the flag set.
         machine.sessions[0]!.supervisor_build = { state: "current", version: "9.99.2" };
         await hub.emitMachineEvent(machine.id, "fleet_changed", PELICAN);
         await expect(conversationRow(page).getByTestId("conversation-word")).toHaveCount(0);
@@ -589,8 +552,6 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
         await journey.open();
         await conversationRow(page).click();
         await composer(page).fill("/mcp");
-        // Until the session reports command support the palette says so and
-        // Send runs nothing; wait for the command to be offered, as a user would.
         await expect(commandButton(page, "mcp")).toBeVisible();
         await sendButton(page).click();
         await expect.poll(() => hub.frames.filter(frame => frame.kind === "SupervisorCommand").length).toBe(1);
@@ -617,7 +578,6 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
         expect(hub.sends).toHaveLength(0);
       });
     });
-    // cas-fdec: Grok and agy list Reload Cassy in the Commands menu, so the list row offers it too, asking the same question.
     for (const harness of ["grok", "agy"] as const) {
       test(`HUB-J27 reload Cassy from the list row of a ${harness} supervisor, asked as the Commands menu asks`, journeyPart, async ({ page, journey }) => {
         const machine = { ...ATLAS, sessions: ATLAS.sessions.map(session => ({ ...session, harness, mcp_version: "9.99.1", installed_version: "9.99.2", mcp_reload_needed: true })) };
@@ -657,8 +617,6 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       });
     }
     test("HUB-J27 a ! line runs in Claude's shell mode and its output stays on a card (cas-4039)", journeyPart, async ({ page, journey }) => {
-      // cas-9ad9: the header's model and usage pills shorten the thread, and a dozen turns already scroll it, so
-      // the card lands under a thread that is following its tail.
       const machine = { ...ATLAS, sessions: ATLAS.sessions.map(session => ({ ...session, harness: "claude" as const, ...currentModel("claude"), usage: sessionUsage("claude") })) };
       const replies = Array.from({ length: 12 }, (_, index) => ({ notification_id: index + 1, reply_to: null, message: `Turn ${index + 1}: the build is green.`, summary: "", device_id: "journey-device", kind: "answer", at: journeyStamp((index - 12) * 60_000) }));
       const hub = await journey.hub({ machines: [machine], paired: ["atlas"], commands: [PELICAN], history: { [PELICAN]: [{ has_earlier: false, messages: [], replies }] } });
@@ -668,8 +626,6 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       await journey.stage("Send ! echo hi as one shell command, not as a message", async () => {
         await journey.open();
         await conversationRow(page).click();
-        // cas-b8cc: until the conversation starts attaching (its status and lease load first) the header shows the
-        // machine's Live, and only the session's welcome offers commands. Wait for the attach, then its Live.
         await hub.waitFor(() => hub.attaches.includes(PELICAN));
         await expect(page.getByRole("status", { name: "Connection", exact: true, includeHidden: true })).toHaveAttribute("data-phase", "live");
         expect(await page.getByTestId("conversation-thread").evaluate(thread => thread.scrollHeight > thread.clientHeight)).toBe(true);
@@ -690,7 +646,6 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
         await expect(receipt).toContainText("! command · Observed");
         await expect(receipt.getByRole("group")).toContainText("<untrusted>");
         await expect(receipt.locator("pre")).toBeVisible();
-        // cas-9ad9: the card follows the thread's tail like a new message does.
         await expect.poll(() => receiptInView(page)).toBe(true);
         await expect(page.getByRole("button", { name: "Jump to latest" })).toBeHidden();
         expect(mutations()).toHaveLength(1);
@@ -704,8 +659,6 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       const mutations = () => hub.frames.filter(frame => frame.kind === "SupervisorCommand");
       let ref = "";
       await journey.stage("Choose Compact from the slash palette with the keyboard", async () => {
-        // Type before the conversation's socket is live: the palette lists the
-        // command the moment it connects, without the text changing.
         const releaseAttach = hub.holdAttach(PELICAN);
         await journey.open();
         await conversationRow(page).click();
@@ -744,9 +697,6 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       });
       await journey.stage("Refuse a ! line before sending, naming a harness with no shell mode (cas-4039)", async () => {
         await input.fill("! echo hi");
-        // Until the supervisor's welcome says it takes commands, Enter says so
-        // and sends nothing. The header turns Live right after the welcome, so
-        // wait for it, as a user would (the "/" tests wait for the palette).
         await expect(page.getByRole("status", { name: "Connection", exact: true, includeHidden: true })).toHaveAttribute("data-phase", "live");
         await input.press("Enter");
         await expect(commandPalette(page).getByRole("status")).toContainText("This supervisor runs codex");
@@ -792,13 +742,11 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
         const [sheet, left, right] = await Promise.all([dialog.boundingBox(), cancel.boundingBox(), finish.boundingBox()]);
         if (!sheet || !left || !right) throw new Error("confirmation is not laid out");
         if (viewport.width > 500) {
-          // Content-width actions side by side, primary last at the right edge.
           expect(Math.abs(left.y - right.y)).toBeLessThan(2);
           expect(right.x).toBeGreaterThan(left.x + left.width);
           expect(sheet.x + sheet.width - (right.x + right.width)).toBeLessThan(24);
           expect(left.width + right.width).toBeLessThan(sheet.width / 2);
         } else {
-          // A phone stacks full-width actions, the primary above Cancel.
           expect(right.y + right.height).toBeLessThanOrEqual(left.y + 1);
           expect(left.width).toBeGreaterThan(sheet.width * 0.8);
         }
@@ -828,7 +776,6 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
         await expect.poll(() => hub.frames.filter(frame => frame.kind === "SupervisorCommandCancel").length).toBe(1);
         const cancelFailure = "supervisor command failed: already submitted";
         hub.send(PELICAN, { Error: { client_ref: request.client_ref, message: cancelFailure } });
-        // The daemon's error payload must reach the row before counting polls.
         await expect(receipt.getByRole("paragraph")).toHaveText(cancelFailure);
         const statusReads = () => hub.frames.filter(frame => frame.kind === "SupervisorCommandStatus" && (frame.body as { client_ref: string }).client_ref === request.client_ref).length;
         const before = statusReads();
@@ -851,11 +798,9 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
         expect(clearConsequence).toMatch(/default model/);
         await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
         expect(mutations()).toHaveLength(3);
-        // Cancel hands focus back to the control that opened the confirmation.
         await expect(page.getByRole("button", { name: phone ? "More conversation actions" : "Supervisor commands", exact: true })).toBeFocused();
         await input.fill("/exit"); await input.press("Enter");
         await expect(dialog).toBeVisible();
-        // Exit states its own consequence (not Clear's), and the dialog is described by it.
         const exitConsequence = dialog.getByRole("paragraph");
         await expect(exitConsequence).toHaveText(/\S/);
         expect(await exitConsequence.innerText()).not.toBe(clearConsequence);
@@ -890,10 +835,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
         await hub.announceCatalog(machine.id);
         await expect(conversationRow(page)).toHaveCount(0);
         await expect(composer(page)).toBeHidden();
-        // No banner reports the stopped session's machine connection as lost.
         await expect(page.getByRole("status").filter({ hasText: machine.label })).toHaveCount(0);
-        // The catalog's stop removes navigation, without inferring harness
-        // execution from a missing row or displaying an endless command retry.
         expect(mutations()).toHaveLength(4);
       });
     });
@@ -904,7 +846,6 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
     };
     for (const harness of CONTROL_CASES) {
       test(`HUB-J27 ${harness.harness}: pick a model and read usage from the header`, journeyPart, async ({ page, journey }) => {
-        // The Codex header is a loaded one: its build badge shares the machine line with the pills.
         const loaded = harness.harness === "codex" ? { mcp_version: "9.99.2", mcp_loaded_at: "2026-11-23T22:44:00Z" } : {};
         const machine = { ...ATLAS, sessions: ATLAS.sessions.map(session => ({ ...session, harness: harness.harness, ...currentModel(harness.harness), usage: sessionUsage(harness.harness), ...loaded })) };
         const hub = await journey.hub({ machines: [machine], paired: ["atlas"], commands: [PELICAN] });
@@ -1028,11 +969,6 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
           }
           expect(mutations()).toHaveLength(count);
         });
-        // cas-c4bbb3f7: one pixel of width (1418 to 1419) brought the actions' words back, which cost a row and the
-        // session name; at 1262 the actions came back beside the identity and stacked the pills, a row taller; the
-        // machine sat 14px above the pills beside it; and a 480px-tall window kept both pills as tab stops inside a
-        // clipped line. The rail's grip widened the pane with no refit, and a card open while the window shrank kept
-        // hanging from its hidden pill.
         if (!phone && harness.harness === "codex") await journey.stage("Resize the window: the header keeps its session, its line and a visible way to Usage", async () => {
           if (await panel("Usage").isVisible()) await page.keyboard.press("Escape");
           const heading = page.getByTestId("conversation-heading");
@@ -1060,12 +996,9 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
               }), { message: `a wider header keeps the session name and adds no row at ${width}px in ${scheme}` }).toEqual({ session: true, noTaller: true });
               rows = (await heading.boundingBox())!.height;
             }
-            // Wide enough for everything: the words are back on the actions, and the line shares one centre.
             await expect(page.locator("#conversation-raw-output .action-label")).toBeVisible();
             const centres = await Promise.all(["#conversation-model-pill .pill-text", "#conversation-usage-pill .pill-text", "[data-testid=host-machine]", "[data-testid=conversation-identity] [data-testid=codename]", "[data-testid=conversation-cassy]"].map(textCentre));
             expect(Math.max(...centres) - Math.min(...centres), `model, usage, machine, session and version share a centre line in ${scheme}: ${centres.join(", ")}`).toBeLessThanOrEqual(2);
-            // The rail's grip widens the pane with no window resize: the same promise holds in the frame that drew
-            // it, not once a later catalog read happens to refit the header.
             await page.setViewportSize({ width: 1418, height: 800 });
             await laidOut();
             const grip = page.getByRole("separator", { name: "Resize tasks and progress" });
@@ -1089,7 +1022,6 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
               const [card, toggle] = [(await panel(name).boundingBox())!, (await commands.boundingBox())!];
               return card.y >= toggle.y + toggle.height && card.y + card.height <= 480 && card.x + card.width <= 1280 && card.x + card.width > toggle.x;
             };
-            // A card that is open when the window gets short follows to the control that is still drawn, at once.
             await page.setViewportSize({ width: 1280, height: 800 });
             await laidOut();
             await page.locator("#conversation-usage-pill").click();
@@ -1174,9 +1106,6 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
         await expect(commandButtons(page)).toHaveCount(0);
         await expect(page.locator("#conversation-model-pill, #conversation-usage-pill, #conversation-model-row, #conversation-usage-row")).toHaveCount(0);
       });
-      // cas-c4bbb3f7: a plain label has no pills to stack, so the actions came back beside the identity one pixel past
-      // a 30rem pane and squeezed the session name out; in a narrower pane the label returned from aside and took the
-      // session's place.
       if (!phone) await journey.stage("Widen the pane: a plain model label never takes the session's place or a row", async () => {
         await page.keyboard.press("Escape");
         const header = () => page.evaluate(() => new Promise<{ pane: number; shown: number; height: number; label: boolean }>(done => requestAnimationFrame(() => requestAnimationFrame(() => done({
@@ -1185,8 +1114,6 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
           height: document.querySelector("[data-testid=conversation-heading]")!.getBoundingClientRect().height,
           label: document.querySelector(".conversation-host .conversation-model")!.getBoundingClientRect().width > 24,
         })))));
-        // The header is fitted to its pane, and a wider window does not always mean a wider pane (the rail unfolds at
-        // 60rem), so the promise is read in the order of the pane's width.
         const seen: (Awaited<ReturnType<typeof header>> & { width: number })[] = [];
         for (let width = 900; width <= 1440; width += 20) {
           await page.setViewportSize({ width, height: 800 });
@@ -1209,7 +1136,6 @@ test("HUB-J27 explain commands without control rights and keep Raw output usable
     await journey.open();
     await conversationRow(page).click();
     await page.getByRole("button", { name: "Supervisor commands", exact: true }).click();
-    // Without command control the palette explains why and offers no command to run.
     const palette = commandPalette(page);
     await expect(palette.getByRole("status")).toHaveText(/\S/);
     await expect(commandButtons(page)).toHaveCount(0);

@@ -30,7 +30,6 @@ export async function dpopHeaders(
   machine: StoredMachine,
   method: string,
   targetUri: string,
-  // The signing time; a caller corrects it by the hub's clock (cas-d636).
   now = Date.now(),
 ): Promise<Record<string, string>> {
   const ath = b64url(await crypto.subtle.digest("SHA-256", encoder.encode(machine.credential)));

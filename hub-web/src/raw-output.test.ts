@@ -73,7 +73,6 @@ describe("an old daemon's raw bytes (cas-f285 fallback)", () => {
 });
 
 describe("the scrollback tail Raw output reads (cas-f285)", () => {
-  /** A tail given `endRow` at attach, and a pane of `total` rows answering its requests as the daemon does. */
   function tail(endRow: number, total = endRow) {
     const requests: number[] = [];
     let connected = true;
@@ -83,7 +82,6 @@ describe("the scrollback tail Raw output reads (cas-f285)", () => {
   }
 
   it("finds where the pane ends, then reads the newest rows before it page by page", () => {
-    // The pane grew by 12 rows since attach.
     const { source, requests, settle } = tail(1000, 1012);
     source.open();
     expect(requests).toEqual([999]);
@@ -95,8 +93,6 @@ describe("the scrollback tail Raw output reads (cas-f285)", () => {
     expect(rows.at(-1)?.text).toBe("row 1011");
   });
 
-  // cas-42fc: the hub replays the Welcome it cached when the session's
-  // upstream first connected, so the end row can be far from the pane's.
   it.each([
     { given: 5000, total: 40, why: "a quiet pane now far shorter (the incident: no row was ever read)" },
     { given: 5000, total: 1300, why: "a pane that was cleared and has grown again" },
@@ -110,7 +106,6 @@ describe("the scrollback tail Raw output reads (cas-f285)", () => {
     expect(rows).toHaveLength(Math.min(600, total));
     expect(rows.at(-1)?.text).toBe(total > 0 ? `row ${total - 1}` : undefined);
     expect(rows[0]?.text).toBe(total > 0 ? `row ${Math.max(0, total - 600)}` : undefined);
-    // Found by halving and doubling, not by walking every page between.
     expect(requests.length).toBeLessThanOrEqual(12);
   });
 
@@ -121,7 +116,6 @@ describe("the scrollback tail Raw output reads (cas-f285)", () => {
     expect(requests).toEqual([149]);
     answer();
     answer();
-    // The owed refresh runs once the read lands.
     expect(requests).toEqual([149, 0, 149]);
     answer();
     expect(requests.at(-1)).toBe(0);
@@ -148,13 +142,11 @@ describe("the scrollback tail Raw output reads (cas-f285)", () => {
     const { source, requests, connect, settle } = tail(10);
     connect(false);
     source.open();
-    // Refused by a connection that is not up: asked again at once, with no new output.
     source.retry();
     expect(requests).toEqual([9, 9]);
     expect(source.state).toBe("unanswered");
     connect(true);
     source.retry();
-    // Sent this time: it is given its wait before being asked for again.
     source.retry(Date.now() + 1_000);
     expect(requests).toHaveLength(3);
     source.retry(Date.now() + 6_000);

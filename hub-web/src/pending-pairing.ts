@@ -25,12 +25,9 @@ export interface PendingInvitation {
   kind: "invitation";
   token: string;
   hubId: string;
-  /** Relay-verified hub origin; when present the exchange uses it and the form does not ask. */
   hubUrl?: string;
   machineLabel?: string;
-  /** From a `cas hub pair` link: prefills the editable address field, never trusted as `hubUrl`. */
   suggestedHubUrl?: string;
-  /** From a `cas hub pair` link: prefills the editable machine label. */
   suggestedMachineLabel?: string;
   controllerOrigin?: string;
   scopes?: readonly Scope[];
@@ -48,9 +45,7 @@ export type PendingPairingLoadOutcome =
   | { readonly kind: "pending"; readonly value: PendingPairing };
 
 export interface PendingPairingClearResult {
-  /** `removeItem` was denied, so a tombstone rather than deletion was persisted. */
   persistentRemovalFailed: boolean;
-  /** Reload cannot resume the cancelled request from the persistent store. */
   failClosed: boolean;
 }
 
@@ -99,11 +94,6 @@ export class PendingPairingStore {
     return outcome.kind === "pending" ? outcome.value : null;
   }
 
-  /**
-   * Like `load()`, but says why nothing came back. An expired invitation is
-   * cleared exactly as before; the outcome carries no token, only the fact
-   * that the operator's link ran out before it was used (F6).
-   */
   loadOutcome(): PendingPairingLoadOutcome {
     let raw: string | null;
     try {
@@ -130,7 +120,7 @@ export class PendingPairingStore {
   save(value: PendingPairing): void {
     const serialized = JSON.stringify(value);
     this.fallback.setItem(STORAGE_KEY, serialized);
-    try { this.storage?.setItem(STORAGE_KEY, serialized); } catch { /* private storage can be denied */ }
+    try { this.storage?.setItem(STORAGE_KEY, serialized); } catch {  }
   }
 
   saveLegacy(token: string, hubId: string, scopes?: readonly Scope[], prefill: PairingPrefill = {}): PendingInvitation {
@@ -156,14 +146,12 @@ export class PendingPairingStore {
         this.storage?.setItem(STORAGE_KEY, CLEARED_TOMBSTONE);
         return { persistentRemovalFailed: true, failClosed: true };
       } catch {
-        // Keep the current page clear and let the caller surface that reload safety is unknown.
         return { persistentRemovalFailed: true, failClosed: false };
       }
     }
   }
 }
 
-/** Acquire browser storage without allowing a denied getter to stop fragment scrubbing or boot. */
 export function pendingPairingStoreFor(provider: { readonly sessionStorage: Storage }): PendingPairingStore {
   try {
     return new PendingPairingStore(provider.sessionStorage);

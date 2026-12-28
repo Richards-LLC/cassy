@@ -40,7 +40,6 @@ pub fn commit(repo: &Path, path: &str, contents: &str, subject: &str) -> String 
     git(repo, &["rev-parse", "HEAD"])
 }
 
-// The sync merge imports sibling docs; its first-parent effect is not dist.
 pub fn fixture(drop_on_merge: bool, revert_on_lane: bool) -> (tempfile::TempDir, Task, String) {
     fixture_with_return(
         drop_on_merge,
@@ -85,8 +84,6 @@ pub fn fixture_with_subjects(
         "build(cas-aaaa): epic bundle",
     );
     git(repo, &["checkout", "-q", "factory/worker"]);
-    // Recovery discards the obsolete draft in favor of the imported epic
-    // bundle. The later reviewed rebuild is the task's final delivery.
     git(
         repo,
         &["merge", "--no-ff", "--no-commit", "-s", "ours", "main"],

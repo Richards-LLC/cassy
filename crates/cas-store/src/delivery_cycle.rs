@@ -229,10 +229,6 @@ pub fn backfill_delivery_cycles(root: &std::path::Path, project: &str) -> Result
 }
 
 fn backfill_selected_with_conn(conn: &Connection, default_project: Option<&str>, terminal: bool) -> Result<()> {
-    // cas-7678: `status` sits after the long text columns, so filtering on
-    // it row by row walked every task's overflow pages (0.1-1.8 s on a
-    // 6,800-task store, on each open). The covering status index finds the
-    // open rows without reading them.
     let status = if terminal {
         "1"
     } else {

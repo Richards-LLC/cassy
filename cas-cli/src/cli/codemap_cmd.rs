@@ -73,7 +73,6 @@ fn execute_pending(cas_root: &Path) -> anyhow::Result<()> {
 
     let mut has_changes = false;
 
-    // Show pending file changes
     if pending_path.exists() {
         if let Ok(content) = std::fs::read_to_string(&pending_path) {
             for line in content.lines() {
@@ -101,7 +100,6 @@ fn execute_pending(cas_root: &Path) -> anyhow::Result<()> {
         }
     }
 
-    // Show git-based structural changes
     if codemap_path.exists() {
         let git_changes = get_git_structural_change_list(project_root, &codemap_path);
         for line in &git_changes {
@@ -182,9 +180,6 @@ fn get_codemap_last_updated(codemap_path: &Path) -> String {
     "unknown".to_string()
 }
 
-// Note: get_git_structural_changes_since (the usize wrapper) was removed by cas-2de1 —
-// execute_status() now calls evaluate_codemap_freshness() directly so both surfaces agree.
-// get_git_structural_change_list is kept because execute_pending() uses it for display.
 
 /// Get structural change lines from git since CODEMAP.md was last updated.
 /// Used by execute_pending() to display what has changed — NOT used for

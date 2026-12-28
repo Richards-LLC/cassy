@@ -26,8 +26,6 @@ describe("cassy-tokens.css", () => {
     dir = mkdtempSync(join(tmpdir(), "cassy-tokens-"));
     vendored = join(dir, "cassy-tokens.css");
     ({ sync: syncTokens } = await import(pathToFileURL(sync).href));
-    // cas-eb64: keep one real CLI copy as wiring proof in setup. Exercise its
-    // exported capability below without eight cold Node starts in one deadline.
     await promisify(execFile)(process.execPath, [sync, "--from", artifact, "--to", vendored]);
   });
   afterAll(() => { if (dir) rmSync(dir, { recursive: true, force: true }); });
@@ -41,7 +39,6 @@ describe("cassy-tokens.css", () => {
     const { header, body } = split(css);
     expect(header).toContain(`cassy-tokens-sha256: ${createHash("sha256").update(body).digest("hex")}`);
     for (const role of ["--color-action", "--bg-root", "--ink", "--light-canvas", "--shadow-overlay", "--font-ui", "--space-4"]) expect(body).toContain(`${role}:`);
-    // No component rules: every rule selects the document, never a class or element.
     const selectors = [...body.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/^\s*([^@{}\s][^{}]*)\{/gm)].map((m) => m[1].trim());
     expect(selectors.length).toBeGreaterThan(5);
     for (const selector of selectors) expect(selector).toMatch(/^(?:(?:html|:root)(?:\[[^\]]+\]|:root|:not\([^)]*\))*(?:,\s*)?)+$/);
@@ -55,7 +52,6 @@ describe("cassy-tokens.css", () => {
     writeFileSync(vendored, readFileSync(artifact, "utf8").replace("--space-4: calc(16 * var(--space-unit))", "--space-4: calc(15 * var(--space-unit))"));
     expect((await syncTokens({ from: artifact, to: vendored, check: true })).status).toBe("edited");
 
-    // A newer upstream with its own intact header is drift for the old copy.
     const { body } = split(readFileSync(artifact, "utf8"));
     const newerBody = body.replace("--space-4: calc(16 * var(--space-unit))", "--space-4: calc(18 * var(--space-unit))");
     const newer = join(dir, "upstream.css");
@@ -63,7 +59,6 @@ describe("cassy-tokens.css", () => {
     expect((await syncTokens({ from: artifact, to: vendored })).status).toBe("written");
     expect((await syncTokens({ from: newer, to: vendored, check: true })).status).toBe("drift");
 
-    // A source whose header does not match its body is refused outright.
     writeFileSync(newer, `/* cassy-tokens-sha256: ${"0".repeat(64)}\n */\n${newerBody}`);
     await expect(syncTokens({ from: newer, to: vendored })).rejects.toThrow(Error);
     await expect(syncTokens({ from: "http://example.invalid/cassy-tokens.css", to: vendored })).rejects.toThrow(Error);

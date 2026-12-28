@@ -47,7 +47,6 @@ async fn test_task_create_and_start() {
     let mut test_env = TestEnvGuard::temp_home();
     let (_temp, service) = setup_cas(&mut test_env);
 
-    // Create task
     let req = TaskCreateRequest {
         depth: None,
         title: "Auto-start task".to_string(),
@@ -203,7 +202,6 @@ async fn test_epic_creates_branch_not_worktree() {
         .output()
         .unwrap();
 
-    // Create epic task
     let req = TaskCreateRequest {
         depth: None,
         title: "Add User Authentication".to_string(),
@@ -265,7 +263,6 @@ async fn test_epic_creates_branch_not_worktree() {
         "Epic should NOT create worktree: {text}"
     );
 
-    // Verify git branch was created
     let branch_list = Command::new("git")
         .args(["branch", "--list", "epic/*"])
         .current_dir(temp.path())
@@ -279,7 +276,6 @@ async fn test_epic_creates_branch_not_worktree() {
         "Expected {expected_branch} branch, got: {branches}"
     );
 
-    // Verify no worktree directory was created
     let worktree_dir = temp.path().parent().unwrap().join(format!(
         "{}-worktrees",
         temp.path().file_name().unwrap().to_str().unwrap()
@@ -445,9 +441,6 @@ async fn test_task_create_surfaces_dependency_write_failure() {
     );
 }
 
-// =============================================================================
-// cas-0344: per-task depth flag end-to-end coverage (EPIC cas-1255)
-// =============================================================================
 
 fn depth_create_req(title: &str, depth: Option<&str>) -> TaskCreateRequest {
     TaskCreateRequest {
@@ -622,11 +615,6 @@ async fn test_task_update_depth_to_light() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// cas-a85e (GH #99): a follow-on epic created while the checkout is on the
-// previous epic branch was cut from main — 36 commits behind in the report —
-// so the new epic started empty and a worker could overwrite deliverables.
-// ---------------------------------------------------------------------------
 
 fn git_in(repo: &std::path::Path, args: &[&str]) -> String {
     let out = std::process::Command::new("git")
@@ -942,8 +930,6 @@ async fn test_epic_create_states_the_gap_when_head_is_ahead_but_not_an_epic() {
     let trunk = git_in(repo, &["rev-parse", "--abbrev-ref", "HEAD"]);
     let trunk_sha = git_in(repo, &["rev-parse", &trunk]);
 
-    // An incidental worker/feature HEAD must never seed an epic (cas-dc28) —
-    // but the gap it leaves behind must be stated, not swallowed.
     git_in(repo, &["checkout", "-q", "-b", "factory/some-worker"]);
     std::fs::write(repo.join("wip.txt"), "worker wip").unwrap();
     git_in(repo, &["add", "."]);

@@ -90,8 +90,6 @@ async fn ci_workflow_selector_is_resolved_before_registration_cas_4329e() {
     }
     let pending = reminders.list_pending_for_target(&agent.id).unwrap();
     assert_eq!(pending.len(), 3);
-    // A transport is one poll's view of GitHub (it reads the run list once,
-    // cas-0bc1), so each poll builds its own, as the daemon does.
     let transport = FactoryTestHost::ci_transport(temp.path()).unwrap();
     for reminder in &pending {
         let filter = reminder.trigger_filter.as_ref().unwrap();
@@ -105,7 +103,6 @@ async fn ci_workflow_selector_is_resolved_before_registration_cas_4329e() {
         let completed = FactoryTestHost::ci_completed_runs(&transport, filter).unwrap().unwrap();
         assert_eq!(completed.iter().map(|run| run.id).collect::<Vec<_>>(), vec![101]);
     }
-    // cas-a746: a single run under the shared name disambiguates an explicit selector.
     let mut with_lane = runs("completed");
     with_lane["workflow_runs"].as_array_mut().unwrap().push(serde_json::json!(
         {"id": 103, "workflow_id": 19, "name": "CI", "head_branch": "main", "head_sha": sha,
@@ -191,7 +188,6 @@ fn external_reminder_validation_requires_restart_safe_scope_and_filter() {
         validate_external_reminder("branch_contained_in", Some(&filter), false, 0).is_err()
     );
     assert!(validate_external_reminder("branch_contained_in", None, true, 0).is_err());
-    // GH #1207: `sha` names the commit for branch_contained_in too.
     let sha = serde_json::json!({"sha": "abc123", "target_branch": "main"});
     assert!(validate_external_reminder("branch_contained_in", Some(&sha), true, 0).is_ok());
     // Director events keep free-form subset filters.
@@ -213,10 +209,6 @@ fn external_reminder_validation_accepts_tag_and_rejects_invalid_refs() {
     assert!(validate_external_reminder("tag_exists", Some(&tag), true, -1).is_err());
 }
 
-/// GH #1207 reproduction: `ci_completed` with `{"run_id":…,"branch":…}`
-/// and no cross_session was refused for cross_session alone; the retry
-/// was refused for the missing `sha`, and the unknown keys were never
-/// named. One refusal now lists all of it, with a working example.
 #[test]
 fn one_refusal_lists_every_missing_requirement() {
     let filter = serde_json::json!({"run_id": 18234, "branch": "main"});
@@ -353,7 +345,6 @@ async fn worker_remind_supervisor_target_uses_owning_factory_session() {
     assert_eq!(self_reminders.len(), 3);
     assert!(self_reminders.iter().all(|row| row.target_id == worker.id));
 
-    // cas-ddae: a plain time reminder is a time backstop, whatever it says.
     let request = serde_json::from_value(serde_json::json!({
         "action": "remind", "remind_message": "Recheck CI and the peer review", "remind_delay_secs": 180
     })).unwrap();

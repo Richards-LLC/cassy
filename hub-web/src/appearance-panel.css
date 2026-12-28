@@ -33,7 +33,6 @@
 @media (max-width: 53rem), (max-height: 30rem) and (pointer: coarse) {
   .appearance-heading button, .appearance-actions button { min-height: var(--rail-item-min); }
 }
-/* The spine is a hairline; each entry's node sits on it and the current one is filled. */
 .appearance-timeline { display: grid; margin: 0; padding: 0 0 0 var(--space-4); list-style: none; border-inline-start: var(--line-width) var(--line-style) var(--line-strong); }
 .appearance-entry { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--space-3); padding: var(--space-2) 0; border-bottom: var(--line-width) var(--line-style) var(--line-subtle); }
 .appearance-entry::before { content: ""; position: absolute; inset-inline-start: calc(-1 * var(--space-4) - var(--space-1)); inline-size: var(--space-2); block-size: var(--space-2); border: var(--line-width) var(--line-style) var(--line-strong); border-radius: var(--radius-pill); background: var(--bg-panel); }

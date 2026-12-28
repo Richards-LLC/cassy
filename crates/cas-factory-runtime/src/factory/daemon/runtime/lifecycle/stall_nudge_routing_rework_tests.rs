@@ -39,7 +39,6 @@ pub async fn director_supervisor_wakes_are_queued_attributed_and_draft_gated() {
         assert!(queue.queued_prompt(row.id).unwrap().unwrap().processed_at.is_none(), "protected draft holds the wake");
         assert!(daemon.app.mux.get(&name).unwrap().is_composer_dirty());
         daemon.app.mux.get(&name).unwrap().deliver_user_input(b"\x15", cas_mux::UserInputKind::KeyStream).await.unwrap();
-        // cas-7aca: the one-line wake carries the queue id for attribution.
         typed_once(&root, &mut daemon, &format!("(msg {})", row.id)).await;
         assert!(queue.message_delivery_report(row.id).unwrap().unwrap().delivered_at.is_some());
 

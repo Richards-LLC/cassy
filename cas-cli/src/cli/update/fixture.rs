@@ -147,8 +147,6 @@ pub(super) fn render(path: &Path, args: &UpdateArgs, cli: &Cli) -> anyhow::Resul
         cli,
         interactive,
         || {
-            // The release check prints nothing of its own (cas-70a8); the
-            // phase line carries it.
             pause(Duration::from_millis(binary.elapsed_ms));
             let updated = binary.latest != binary.current;
             Ok(BinaryUpdateOutcome {

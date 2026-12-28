@@ -5,7 +5,6 @@ use crate::fixtures::HookTestEnv;
 fn test_hook_pre_tool_use_jail_blocks_read() {
     let env = HookTestEnv::new();
 
-    // Create a task and set pending_verification
     let task_id = env.create_task("Hook jail test task");
     env.set_pending_verification(&task_id, true);
     println!("Created jailed task: {}", task_id);
@@ -34,12 +33,10 @@ fn test_hook_pre_tool_use_jail_blocks_read() {
 fn test_hook_pre_tool_use_task_verifier_unjails() {
     let env = HookTestEnv::new();
 
-    // Create a task and set pending_verification
     let task_id = env.create_task("Unjail test task");
     env.set_pending_verification(&task_id, true);
     println!("Created jailed task: {}", task_id);
 
-    // Verify Read is blocked initially
     let (_, output1) = env.run_pre_tool_use_read("test.txt");
     let initially_blocked = env.is_hook_denied(&output1);
     println!("Initially blocked: {}", initially_blocked);
@@ -69,7 +66,6 @@ fn test_hook_pre_tool_use_task_verifier_unjails() {
     let task = tasks.iter().find(|(id, _, _)| id == &task_id);
     assert!(task.is_some(), "Task should exist");
 
-    // Verify directly via rusqlite that pending_verification is cleared
     let pv = env.get_pending_verification(&task_id);
     println!("pending_verification after unjail: {}", pv);
     assert!(
@@ -90,7 +86,6 @@ fn test_hook_pre_tool_use_task_verifier_unjails() {
 fn test_hook_verification_jail_full_flow() {
     let env = HookTestEnv::new();
 
-    // Create a task and set pending_verification
     let task_id = env.create_task("Full flow jail test");
     env.set_pending_verification(&task_id, true);
     env.remove_marker_file();
@@ -121,7 +116,6 @@ fn test_hook_verification_jail_full_flow() {
     );
     println!("✓ Marker file created");
 
-    // Verify DB was updated
     let pv = env.get_pending_verification(&task_id);
     assert!(!pv, "pending_verification should be cleared");
     println!("✓ pending_verification cleared in DB");

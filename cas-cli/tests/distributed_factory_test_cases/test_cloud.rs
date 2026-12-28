@@ -454,7 +454,6 @@ impl RealCloud {
         for agent in &recipients {
             self.call("POST", &format!("/api/agents/{agent}/shutdown"), None);
         }
-        // Verify against the cloud directly, in mapped terms.
         let (_, locks) = self.call("GET", "/api/agents/locks", None);
         let leftover_locks = locks["locks"]
             .as_array()

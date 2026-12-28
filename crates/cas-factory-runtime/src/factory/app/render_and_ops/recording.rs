@@ -34,7 +34,6 @@ impl FactoryApp {
     pub async fn start_recording(&mut self) -> anyhow::Result<()> {
         use cas_recording::WriterConfig;
 
-        // Mark recording start time for event timestamps
         self.recording_start = Some(Instant::now());
 
         let session_id = match &self.recording_session_id {
@@ -45,7 +44,6 @@ impl FactoryApp {
             }
         };
 
-        // Create recordings directory
         let recordings_dir = dirs::home_dir()
             .unwrap_or_else(|| PathBuf::from("."))
             .join(".cas")
@@ -56,7 +54,6 @@ impl FactoryApp {
             ..Default::default()
         };
 
-        // Start recording on supervisor
         if let Some(pane) = self.mux.get_mut(&self.supervisor_name)
             && !pane.is_recording() {
             if let Err(e) = pane.start_recording(&session_id, config.clone()).await {
@@ -66,7 +63,6 @@ impl FactoryApp {
             }
         }
 
-        // Start recording on workers
         for worker_name in &self.worker_names.clone() {
             if let Some(pane) = self.mux.get_mut(worker_name)
                 && !pane.is_recording() {
@@ -137,14 +133,12 @@ impl FactoryApp {
     ///
     /// Also exports the session to a .casrec archive in the recordings directory.
     pub async fn stop_recording(&mut self) -> anyhow::Result<()> {
-        // Stop recording on supervisor
         if let Some(pane) = self.mux.get_mut(&self.supervisor_name) {
             if let Err(e) = pane.stop_recording().await {
                 tracing::error!("Failed to stop recording for supervisor: {}", e);
             }
         }
 
-        // Stop recording on workers
         for worker_name in &self.worker_names.clone() {
             if let Some(pane) = self.mux.get_mut(worker_name) {
                 if let Err(e) = pane.stop_recording().await {
@@ -164,7 +158,6 @@ impl FactoryApp {
 
             let output_path = recordings_dir.join(format!("{session_id}.casrec"));
 
-            // Convert collected events to RecordedEvent format
             let recording_start = self.recording_start.unwrap_or_else(Instant::now);
             let events: Vec<cas_recording::RecordedEvent> = self
                 .recorded_events

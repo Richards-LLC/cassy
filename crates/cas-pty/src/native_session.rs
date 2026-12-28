@@ -10,7 +10,7 @@
 use std::io;
 use std::path::Path;
 
-/// Where Codex pairings live under `CODEX_HOME` (cas-8681a).
+/// Where Codex pairings live under `CODEX_HOME`.
 const CODEX_THREADS: &str = "cas-threads";
 
 /// Names that become one path component.

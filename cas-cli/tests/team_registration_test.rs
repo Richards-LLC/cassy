@@ -699,8 +699,6 @@ async fn already_registered_project_is_verified_once_then_cached() {
     let config = make_cloud_config(server.uri());
     config.save_to_cas_dir(&cas_root).unwrap();
     let _env = ScopedEnv::cas_root(&cas_root);
-    // A confirmation cached before cas-e3d9 may claim an unregistered bare
-    // pin, so it must not stand in for the first verification.
     SyncQueue::open(&cas_root)
         .unwrap()
         .set_metadata(
@@ -868,9 +866,6 @@ async fn sync_adopts_the_resolvable_team_without_any_manual_team_command() {
     let cas_root = tmp.path().to_path_buf();
     init_all_stores_at(&cas_root);
 
-    // Project config: a fresh clone. NO team of any kind, and — per cas-046d,
-    // where `cas login` stores credentials machine-wide — no token of its own
-    // either. This is Ben's actual starting state.
     let mut project_cfg = CloudConfig::default();
     project_cfg.endpoint = server.uri();
     project_cfg.save_to_cas_dir(&cas_root).unwrap();

@@ -1,9 +1,6 @@
 use crate::tools::core::imports::*;
 
 impl CasCore {
-    // ========================================================================
-    // Skill Tools (10)
-    // ========================================================================
 
     /// List enabled skills
     pub async fn cas_skill_list(&self) -> Result<CallToolResult, McpError> {
@@ -80,9 +77,6 @@ impl CasCore {
 
         let skill_store = self.open_skill_store()?;
 
-        // GH #1702: the caller's own checkout comes first. This MCP process
-        // runs in its caller's cwd, so a worker worktree's edited SKILL.md is
-        // served over the database copy and the main checkout's file.
         let caller_file = match caller_checkout(&self.cas_root) {
             Some(checkout) => read_skill_from_file(&checkout, &req.id).map_err(|e| McpError {
                 code: ErrorCode::INTERNAL_ERROR,
@@ -92,13 +86,11 @@ impl CasCore {
             None => None,
         };
 
-        // Then the database, then the main checkout's file
         let (skill, served_from_project_file) = match caller_file {
             Some(s) => (s, true),
             None => match skill_store.get(&req.id) {
                 Ok(s) => (s, false),
                 Err(_) => {
-                    // Try to find in .claude/skills/ by name
                     let project_root = self.cas_root.parent().unwrap_or(&self.cas_root);
                     match read_skill_from_file(project_root, &req.id) {
                         Ok(Some(s)) => (s, true),
@@ -334,7 +326,6 @@ impl CasCore {
             data: None,
         })?;
 
-        // Sync to Claude Code
         let _ = self.sync_skills();
 
         let warning = validation
@@ -366,7 +357,6 @@ impl CasCore {
             data: None,
         })?;
 
-        // Sync to Claude Code
         let _ = self.sync_skills();
 
         Ok(Self::success(format!(
@@ -397,7 +387,6 @@ impl CasCore {
             data: None,
         })?;
 
-        // Sync to Claude Code (removes disabled skills)
         let _ = self.sync_skills();
 
         Ok(Self::success(format!("Disabled skill: {}", req.id)))
@@ -440,7 +429,6 @@ impl CasCore {
             0,
         );
 
-        // Trace skill invocation
         if let Some(tracer) = crate::tracing::DevTracer::get() {
             let trace = crate::tracing::SkillInvocationTrace {
                 skill_id: skill.id.clone(),
@@ -470,9 +458,6 @@ impl CasCore {
         )))
     }
 
-    // ========================================================================
-    // Additional Skill Tools
-    // ========================================================================
 
     /// Update a skill
     pub async fn cas_skill_update(
@@ -488,7 +473,6 @@ impl CasCore {
         let (mut skill, is_file_skill) = match skill_store.get(&req.id) {
             Ok(s) => (s, false),
             Err(_) => {
-                // Try to find in .claude/skills/ by name
                 match read_skill_from_file(project_root, &req.id) {
                     Ok(Some(s)) => (s, true),
                     Ok(None) => {
@@ -585,7 +569,6 @@ impl CasCore {
         })?;
 
         if is_file_skill {
-            // File-based skill: write back to file
             let syncer = SkillSyncer::with_defaults(project_root);
 
             let synced = syncer.sync_skill(&skill).map_err(|e| McpError {
@@ -605,7 +588,6 @@ impl CasCore {
                 });
             }
         } else {
-            // Database skill: update in store
             skill_store
                 .update_with_metadata(
                     &skill,
@@ -618,7 +600,6 @@ impl CasCore {
                     data: None,
                 })?;
 
-            // Re-sync if enabled
             if skill.status == SkillStatus::Enabled {
                 let _ = self.sync_skills();
             }
@@ -720,7 +701,6 @@ impl CasCore {
             data: None,
         })?;
 
-        // Re-sync to remove from Claude Code
         let _ = self.sync_skills();
 
         Ok(Self::success(format!(
@@ -740,25 +720,20 @@ impl CasCore {
 
         let skill_store = self.open_skill_store()?;
 
-        // Get database skills
         let db_skills = skill_store.list(None).map_err(|e| McpError {
             code: ErrorCode::INTERNAL_ERROR,
             message: Cow::from(format!("Failed to list: {e}")),
             data: None,
         })?;
 
-        // Get file-based skills from .claude/skills/
         let project_root = self.cas_root.parent().unwrap_or(&self.cas_root);
         let file_skills = read_skills_from_files(project_root).unwrap_or_default();
 
-        // Track database skill names to avoid duplicates
         let db_names: HashSet<String> = db_skills.iter().map(|s| s.name.to_lowercase()).collect();
 
-        // Merge: database skills + file skills not in database
         let mut all_skills = db_skills;
         for file_skill in file_skills {
             let name_lower = file_skill.name.to_lowercase();
-            // Skip if already in database (database takes precedence)
             if !db_names.contains(&name_lower) {
                 all_skills.push(file_skill);
             }
@@ -774,7 +749,6 @@ impl CasCore {
             return Ok(Self::success("No skills found"));
         }
 
-        // Sort by name
         all_skills.sort_by(|a, b| a.name.cmp(&b.name));
 
         let limit = req.limit.unwrap_or(50);
@@ -1087,7 +1061,6 @@ mod tests {
         .await
         .unwrap();
 
-        // Project file skill.
         core.cas_skill_show(Parameters(IdRequest {
             id: "local-guide".into(),
         }))

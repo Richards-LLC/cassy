@@ -45,7 +45,6 @@ fn remember_request(content: &str, title: &str) -> RememberRequest {
 async fn recent_declares_and_applies_stable_id_tie_break() {
     let mut test_env = TestEnvGuard::temp_home();
     let (temp, service) = setup_cas(&mut test_env);
-    // GH #2919: a signed-in project reads memory through the syncing wrapper.
     let mut cloud = cas::cloud::CloudConfig::default();
     cloud.token = Some("fixture-token".to_string());
     cloud

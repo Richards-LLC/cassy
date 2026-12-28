@@ -1,7 +1,5 @@
 import type { ArtifactRef } from "./types";
 
-/** Keep the host's resolvable path on the wire, with durable display metadata.
- * Markdown also gives older readers a named file rather than a bare path. */
 export function sentAttachmentReference(file: { path: string; mime: string; size: number }): string {
   const name = file.path.split("/").at(-1)!;
   return `Attached file: [${name}](<${file.path}> "${file.mime}; size=${file.size}")`;
@@ -12,15 +10,11 @@ const legacyMime: Record<string, string> = {
   pdf: "application/pdf", txt: "text/plain", md: "text/plain", zip: "application/zip",
 };
 
-/** Decode both current references and the old bare-path upload suffix. This
- * runs on live sends and durable history alike; object URLs never enter history. */
 export function sentAttachments(message: string): { text: string; attachments: ArtifactRef[] } {
   const { text, files } = sentAttachmentFiles(message);
   return { text, attachments: files.map(file => file.ref) };
 }
 
-/** The same decoding with each file's host path, for re-sending an edited
- * message only. The path stays in the composer's state, never in its text. */
 export function sentAttachmentFiles(message: string): { text: string; files: { ref: ArtifactRef; path: string }[] } {
   const parts = message.split("\n\n");
   const files: { ref: ArtifactRef; path: string }[] = [];
@@ -44,7 +38,6 @@ export function sentAttachmentFiles(message: string): { text: string; files: { r
   return { text: files.length && text === "Attached files" ? "" : text, files };
 }
 
-/** Compact copy for previews and quotes; transport text stays untouched. */
 export function sentMessageLabel(message: string): string {
   const command = nativeCommandReceipt(message);
   if (command) return command.text;
@@ -52,7 +45,6 @@ export function sentMessageLabel(message: string): string {
   return [text, ...attachments.map(file => file.name)].filter(Boolean).join(" · ");
 }
 
-/** Claude's local command transcript is a receipt, not an operator message. */
 export function nativeCommandReceipt(message: string): { label: string; text: string } | undefined {
   const text = message.trim();
   const local = /^<(local-command-stdout|local-command-caveat)>([\s\S]*)<\/\1>$/.exec(text);

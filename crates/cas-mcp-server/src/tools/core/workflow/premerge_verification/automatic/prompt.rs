@@ -178,7 +178,6 @@ fn compose(core: &CasCore, task: &Task, dispatch: &VerificationDispatch, indepen
         && qa.visual_gate == crate::config::QaVisualGate::Delivery).and_then(|candidate| {
         let repo = &candidate.repository;
         let head = &candidate.source_sha;
-        // cas-7c9e: park's own answer. An unattributable delivery is measured whole, so nothing is hidden.
         let paths = core.delivery_own_paths(task, repo, &candidate.target_sha, head).or_else(|| {
             let (base, tip) = crate::qa_evidence::delivery_range(repo, head, &candidate.target_sha, None)?;
             crate::qa_evidence::range_paths(repo, &base, &tip)
@@ -226,11 +225,9 @@ fn compose(core: &CasCore, task: &Task, dispatch: &VerificationDispatch, indepen
     let mut parent_input = serde_json::to_value(&parent).map_err(|e| e.to_string())?;
     if review["mode"] == "delta" {
         task_input = serde_json::json!({"id":task.id, "title":task.title, "description":task.description, "acceptance_criteria":task.acceptance_criteria,
-            "close_reason":task.close_reason, "deliverables":task.deliverables,
-            "test_smells":crate::tools::core::task::lifecycle::close_ops::added_test_smells::park_note(&task.notes)});
+            "close_reason":task.close_reason, "deliverables":task.deliverables});
         parent_input = serde_json::Value::Null;
     }
-    // The measured tier, so the verifier never guesses which deliveries owe adversarial evidence.
     let verification_tier = match &candidate {
         Some(candidate) => review_paths(&candidate.repository, &candidate.source_sha, &candidate.target_sha)
             .and_then(|paths| review_tier::tier_for_tip(task, &candidate.source_sha, &paths)),

@@ -127,7 +127,6 @@ async fn team_set_preserves_existing_config_toml_canonical_id() {
     let tmp = seed_cas_root(&server.uri());
     let cas_root = tmp.path().to_path_buf();
 
-    // Seed config.toml with a pre-existing canonical_id.
     std::fs::write(
         cas_root.join("config.toml"),
         "[project]\ncanonical_id = \"github.com/teamco/already-set\"\n",

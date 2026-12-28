@@ -296,9 +296,6 @@ fn scoped_pull_builder_appends_project_id() {
         "{} must resolve the project scope from the sync root, not process cwd.",
         pull_rs.display(),
     );
-    // cas-0be9: the builder must FAIL CLOSED. Dropping `project_id=` when the
-    // scope is unresolvable (an `if let Some(..)` around the push) issues an
-    // unscoped pull, which is the contamination this guard exists to prevent.
     assert!(
         src.contains("Cannot pull: not inside a CAS project directory"),
         "{} must abort the pull when the project scope cannot be resolved, \
@@ -431,8 +428,6 @@ async fn task_pull_and_direct_writes_remain_isolated_by_store() {
     let mut replicated = task_json("cas-replicated-pull", Some(&expected_project_id));
     replicated["origin_project"] = serde_json::json!("unrelated/product");
     let unscoped = task_json("cas-unscoped-pull", None);
-    // cas-7a63: the scope field alone echoes the request, so an originless
-    // row is parked, and one that shares a local task's id never replaces it.
     let echo_only = task_json("cas-echo-only-pull", Some(&expected_project_id));
     let mut colliding = serde_json::to_value(Task::new(
         "cas-project-only".to_string(),

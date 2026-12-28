@@ -609,7 +609,6 @@ impl CasCore {
             .map(|cadence| format!("QA walk cadence: {cadence}\n"))
             .unwrap_or_default();
         output.push_str(&qa_walk_summary);
-        // cas-ea9c (GH #1005): cited issues attached at assignment.
         if let Some(section) =
             crate::github_issue_attach::cited_issue_section(&self.cas_root, &task)
         {
@@ -712,9 +711,6 @@ impl CasCore {
             output.push_str(&line);
         }
 
-        // cas-f146: a supervisor-spawned task-verifier records its verdict on
-        // the supervisor's identity, which must name the exact dispatch. Its
-        // instructions read the id from this line.
         if let Ok(Some(dispatch)) =
             cas_store::get_latest_verification_dispatch(&self.cas_root, &task.id)
             && matches!(
@@ -731,11 +727,6 @@ impl CasCore {
             ));
         }
 
-        // cas-a844: `awaiting_merge` alone reads as "done, just a formality" —
-        // whether that's true depends entirely on whether the parked branch
-        // can actually merge cleanly. Surface the distinction explicitly so
-        // a conflicted parked task never looks indistinguishable from a
-        // clean one queued for the supervisor.
         if let Some(branch) = observed_branch {
             let evidence = format!("Delivery observed on `{branch}`; recorded task status is open.\n");
             read_status.push_str(&evidence);
@@ -801,10 +792,6 @@ impl CasCore {
 
         let history_range = history_start..output.len();
 
-        // cas-7d54: surface web-authored comments (read-only mirror, contract
-        // §2). Best-effort fetch off the async runtime via spawn_blocking;
-        // degrades to nothing when not logged in / no team / offline so it
-        // never blocks or fails `task show`.
         if req.read.full || req.read.offset.is_some() || req.read.limit.is_some() || req.read.tail {
             let cas_root = self.cas_root.clone();
             let comment_task_id = req.id.clone();
@@ -908,7 +895,6 @@ impl CasCore {
             }
         }
 
-        // Show deliverables for closed tasks
         if !task.deliverables.is_empty() {
             output.push_str("\n\nDeliverables:");
             if !task.deliverables.files_changed.is_empty() {
@@ -1017,7 +1003,6 @@ impl CasCore {
                     }
                 }
 
-                // Show parent epic (for non-epic tasks)
                 if task.task_type != TaskType::Epic {
                     for epic_id in &parent_epics {
                         if let Ok(epic) = task_store.get(epic_id) {
@@ -1027,7 +1012,6 @@ impl CasCore {
                 }
             }
 
-            // Show subtasks (for epics)
             if task.task_type == TaskType::Epic {
                 if let Ok(subtasks) = task_store.get_subtasks(&req.id) {
                     if !subtasks.is_empty() {
@@ -1071,9 +1055,7 @@ impl CasCore {
             }
         }
 
-        // Show worktree info if this task has one or belongs to an epic with one
         if let Some(ref worktree_id) = task.worktree_id {
-            // This task (epic) has its own worktree
             if let Ok(wt_store) = self.open_worktree_store() {
                 if let Ok(worktree) = wt_store.get(worktree_id) {
                     let status = if worktree.path.exists() {
@@ -1090,7 +1072,6 @@ impl CasCore {
                 }
             }
         } else {
-            // Check if this task belongs to a parent epic with a worktree
             if let Ok(deps) = task_store.get_dependencies(&req.id) {
                 for dep in deps {
                     if dep.dep_type == crate::types::DependencyType::ParentChild {
@@ -1208,7 +1189,6 @@ impl CasCore {
     ) -> Result<CallToolResult, McpError> {
         let task_store = self.open_task_store()?;
 
-        // If epic filter specified, get subtasks and filter to blocked ones
         let mut blocked: Vec<(cas_types::Task, Vec<cas_types::Task>)> = if let Some(ref epic_id) =
             req.epic
         {
@@ -1254,9 +1234,6 @@ impl CasCore {
             blocked.retain(|(task, _)| project_scope.shows(task));
         }
 
-        // Apply sorting to the task field of each tuple. cas-06f9 (GH #104):
-        // same defaulting as `ready` — this is the same triage surface, and it
-        // carried the identical silent cap.
         let sort_opts = crate::tools::ready_blocked_sort_options(
             req.sort.as_deref(),
             req.sort_order.as_deref(),
@@ -1443,7 +1420,6 @@ impl CasCore {
             filtered.retain(|task| project_scope.shows(task));
         }
 
-        // Apply sorting
         let sort_opts =
             TaskSortOptions::from_params(req.sort.as_deref(), req.sort_order.as_deref());
         sort_tasks(&mut filtered, &sort_opts);
@@ -1480,8 +1456,6 @@ impl CasCore {
             scope_note,
         );
         for task in filtered.iter().take(limit) {
-            // cas-a844: flag a conflicted awaiting_merge distinctly from a
-            // clean one right in the list view, not just on `show`.
             let conflict_marker =
                 if task.status == TaskStatus::AwaitingMerge && task.deliverables.merge_conflicted {
                     " [MERGE CONFLICT/REWORK]"
@@ -1552,7 +1526,6 @@ mod tests {
             .collect()
     }
 
-    /// cas-b885: showing an id that two tasks use names the other task.
     #[tokio::test]
     async fn show_names_the_other_task_parked_under_the_same_id() {
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -1775,8 +1748,6 @@ mod tests {
         assert!(rendered.contains("first paragraph\n\nsecond paragraph"));
         assert!(rendered.contains("latest"));
 
-        // cas-50e0: the artifact named is the newest published, whichever
-        // order synced notes arrive in. A receipt with no time never wins.
         let proof = |id: &str, at: Option<&str>| {
             let mut value = serde_json::json!({"id": id});
             if let Some(at) = at {

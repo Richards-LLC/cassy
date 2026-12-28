@@ -53,7 +53,6 @@ mod colors {
         b: 90,
     };
 
-    // Progress bar colors
     pub const PROGRESS_DONE: Color = Color::Rgb {
         r: 80,
         g: 220,
@@ -77,7 +76,6 @@ mod colors {
         b: 80,
     };
 
-    // Box/frame colors
     pub const BOX: Color = Color::Rgb {
         r: 70,
         g: 70,
@@ -383,7 +381,6 @@ impl BootScreen {
             }
         }
 
-        // Add extra spacing after logo
         let subtitle_row = logo_start_row + logo_lines.len() as u16 + 2;
 
         // Version and subtitle with better styling
@@ -412,7 +409,6 @@ impl BootScreen {
             thread::sleep(Duration::from_millis(300));
         }
 
-        // Return row for box start (with extra spacing)
         Ok(subtitle_row + 4)
     }
     pub fn draw_box(
@@ -445,7 +441,6 @@ impl BootScreen {
         }
         self.steps_row = steps_row;
 
-        // Draw box outline
         execute!(self.stdout, SetForegroundColor(themed!(self, BOX)))?;
 
         // Top border with double line for emphasis
@@ -641,7 +636,6 @@ impl BootScreen {
         let bar_width = 24;
         let name_width = 14;
 
-        // Calculate filled portion with sub-character precision
         let total_units = bar_width * 8; // 8 sub-units per character
         let filled_units = ((progress * total_units as f32) as usize).min(total_units);
         let full_chars = filled_units / 8;
@@ -651,7 +645,6 @@ impl BootScreen {
         let done_color = themed!(self, PROGRESS_DONE);
         let empty_color = themed!(self, PROGRESS_EMPTY);
 
-        // Move to progress bar position
         execute!(
             self.stdout,
             MoveTo(self.box_left + 4 + 12 + name_width as u16 + 3, row),
@@ -659,7 +652,6 @@ impl BootScreen {
             Print("█".repeat(full_chars))
         )?;
 
-        // Draw partial character if needed
         if partial_char_idx > 0 {
             execute!(
                 self.stdout,
@@ -668,7 +660,6 @@ impl BootScreen {
             )?;
         }
 
-        // Draw empty portion
         execute!(
             self.stdout,
             SetForegroundColor(empty_color),

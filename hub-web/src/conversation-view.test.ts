@@ -205,7 +205,6 @@ describe("ConversationView (Pebble thread)", () => {
     expect(update).toHaveBeenCalledTimes(2);
   });
   it("paints operator pebbles right, supervisor pebbles left, grouped corners and one time per group", () => {
-    // Read on the day these turns were sent: a same-day time is the clock alone (cas-e829).
     vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(at(12, 0));
     const history = new ConversationHistory();
     const view = new ConversationView(document, history, { supervisor: "atlas-sup", machine: "Atlas", project: "cas-src" });
@@ -322,8 +321,6 @@ describe("ConversationView (Pebble thread)", () => {
     view.jump.click();
     expect(view.element.querySelector('[data-key="reply:240"]')).not.toBeNull();
     view.dispose();
-    // Before any browser measurements, long Markdown must not mount the
-    // same number of bubbles as one-line updates and force a giant layout.
     const longHistory = new ConversationHistory();
     for (let id = 1; id <= 240; id++) longHistory.reply(reply(id, "answer", "Long release evidence. ".repeat(60)), at(9, 0) + id * 1000);
     const longView = new ConversationView(document, longHistory, "sup");
@@ -356,7 +353,6 @@ describe("ConversationView (Pebble thread)", () => {
     const before = measurements.map(spy => spy.mock.calls.length);
     for (const frame of frames.splice(0)) frame(0);
     expect(visible).not.toHaveBeenCalled();
-    // Reading-position capture can inspect bubbles; a covered frame must not measure every row again.
     expect(measurements.slice(1, -1).map(spy => spy.mock.calls.length)).toEqual(before.slice(1, -1));
     measurements[0]!.mockReturnValue(rect(20, 320));
     view.element.dispatchEvent(new Event("scroll"));
@@ -403,18 +399,15 @@ describe("ConversationView (Pebble thread)", () => {
     const empty = view.element.querySelector<HTMLElement>(".empty")!;
     expect(empty.hidden).toBe(false);
     expect(empty.dataset.state).toBe("loading");
-    // cas-813a: the attach's own words, and its motion clock carried on.
     expect(empty.querySelector('[role="status"]')?.textContent).toBeTruthy();
     const delays = [...empty.querySelectorAll<HTMLElement>(".conversation-loading .dots i")].map((dot) => parseInt(dot.style.animationDelay, 10));
     expect(delays).toHaveLength(3);
     expect(delays[0]).toBeGreaterThan(300); expect(delays[0]).toBeLessThanOrEqual(400);
     expect(delays[1] - delays[0]).toBe(200); expect(delays[2] - delays[0]).toBe(400);
 
-    // The page lands empty: now the empty state is the truth.
     loading = false; view.update();
     expect(empty.dataset.state).toBe("empty");
     expect(empty.querySelector(".said")?.textContent).toBeTruthy();
-    // A page with turns shows the turns, whatever the flag says.
     loading = true; history.reply(reply(1, "answer", "Ready."), at(9, 0)); view.update();
     expect(empty.hidden).toBe(true);
     expect(view.element.querySelector(".msgs")?.textContent).toContain("Ready.");
@@ -452,7 +445,6 @@ describe("ConversationView (Pebble thread)", () => {
     const bubble = view.element.querySelector<HTMLElement>('.bub[data-kind="status"]');
     expect(bubble).not.toBeNull();
     expect(bubble!.closest(".turn")?.className).toBe("turn sup");
-    // The operator's asks keep their shape: the lead-in is the bubble's heading and (1)–(3) are a real list.
     expect(bubble!.querySelector(".markdown-heading")?.textContent).toBe("Status 13:2xZ. WAITING ON YOU:");
     expect([...bubble!.querySelectorAll("ol.markdown-list > li")].map((li) => li.textContent?.slice(0, 13))).toEqual(["mockup shape ", '"post";', '"run it" — th']);
     expect(bubble!.textContent).toContain("IN FLIGHT: recall re-check, dev-pages cleanup PR. Nothing posted.");
@@ -480,7 +472,6 @@ describe("ConversationView (Pebble thread)", () => {
     const less = view.element.querySelector<HTMLButtonElement>(".coalesce-expand")!;
     expect(less.textContent).toBeTruthy(); expect(less.getAttribute("aria-expanded")).toBe("true");
     expect(document.activeElement).toBe(less);
-    // A later status joins the open run and it stays open.
     history.reply(reply(3, "status", "gate 12 of 14"), at(9, 57)); view.update();
     expect([...view.element.querySelectorAll(".coalesce p")].map((p) => p.textContent)).toEqual(["Gate started", "gate 11 of 14", "gate 12 of 14"]);
     view.element.querySelector<HTMLButtonElement>(".coalesce-expand")!.click();
@@ -537,7 +528,6 @@ describe("ConversationView (Pebble thread)", () => {
     history.reply(reply(30, "answer", "Is the gate green?"), at(10, 0));
     history.reply(reply(31, "answer", "Yes, all fourteen targets."), at(10, 1));
     view.update();
-    // A stand-in layout: every element in the thread, in document order, is 50px tall, stacked from the thread's top edge and moved by scrollTop.
     const msgs = view.element.querySelector<HTMLElement>(".msgs")!;
     Object.defineProperty(view.element, "clientHeight", { configurable: true, value: 200 });
     const rect = (top: number, height: number) => ({ top, bottom: top + height, height, left: 0, right: 100, width: 100, x: 0, y: top, toJSON: () => ({}) }) as DOMRect;
@@ -553,14 +543,11 @@ describe("ConversationView (Pebble thread)", () => {
       const key = "reply:30";
       const before = bubble(key)!.getBoundingClientRect().top;
       view.element.querySelector<HTMLButtonElement>(".conversation-load-earlier")!.click();
-      // An older page from the same day lands above, from the same sender: its turns join the reader's group.
       history.reply(reply(10, "answer", "Scheduled for 09:00."), at(9, 0));
       history.reply(reply(11, "answer", "Three workers."), at(9, 1));
       view.update();
       expect(view.element.scrollTop).toBeGreaterThan(0);
       expect(bubble(key)!.getBoundingClientRect().top).toBe(before);
-      // An outage banner adds padding without changing scrollTop. The same
-      // recorded reading turn must stay put when the outside layout changes.
       bannerOffset = 76;
       view.update();
       expect(bubble(key)!.getBoundingClientRect().top).toBe(before);
@@ -612,7 +599,6 @@ describe("ConversationView (Pebble thread)", () => {
     expect(rendered.map(cell => cell.classList.contains("fail"))).toEqual([false, false, true, true, false]);
   });
   it("aligns each column once, from its rule or its cells, so mixed columns and headers line up (cas-72ff)", () => {
-    // The operator's table, Nov 5 11:10 AM ET: numeric cells used to right-align one by one.
     const table = (rule: string): string[][] => {
       const [evi] = renderBody(document, reply(1, "answer", [
         "| gabber supervisor | soundwave | prowl |", rule,
@@ -720,7 +706,6 @@ describe("ConversationView (Pebble thread)", () => {
       vi.setSystemTime(Date.now() + 1); view.update();
       expect(line()).toContain("Atlas");
       expect(history.events[0]).toMatchObject({ value: { state: "sending" } });
-      // The repaint is scheduled for the cue, before the receipt deadline.
       expect(history.nextConfirmCue(Date.now() - 2_000)).toBe(2_000);
     } finally { vi.useRealTimers(); }
   });
@@ -745,7 +730,6 @@ describe("ConversationView (Pebble thread)", () => {
     expect(label.getAttribute("role")).toBe("status");
     expect(label.querySelector("svg.warn")?.getAttribute("aria-hidden")).toBe("true");
     expect(refused.dataset.state).toBe("error");
-    // F6: the hub's code becomes a plain reason and the step that gets it through.
     expect(label.querySelector(".conversation-refused-reason")?.firstChild?.textContent).toBeTruthy();
     expect(label.querySelector(".conversation-refused-next")?.textContent).toBeTruthy();
     expect(label.textContent).not.toContain("forbidden");
@@ -754,36 +738,26 @@ describe("ConversationView (Pebble thread)", () => {
     expect(buttons.every(button => Boolean(button.getAttribute("aria-label")))).toBe(true);
     buttons[0]!.click(); expect(edit).toHaveBeenCalledWith("Ship it", expect.objectContaining({ id: "x" }));
     buttons[1]!.click(); expect(retry).toHaveBeenCalledWith(expect.objectContaining({ id: "x", text: "Ship it", replyTo: 52, state: "error" }));
-    // cas-3433: the refusal says "Take control, then retry", so with a
-    // takeControl handler the control sits on the message, first in the row.
     const take = vi.fn();
     const controlled = new ConversationView(document, history, { supervisor: "sup", editMessage: edit, retryMessage: retry, takeControl: take }); controlled.update();
     const withControl = [...controlled.element.querySelectorAll<HTMLButtonElement>('.bub[data-state="error"] .conversation-actions button')];
     expect(withControl.map((button) => [button.className, button.type])).toEqual([["conversation-take-control", "button"], ["conversation-edit", "button"], ["conversation-retry", "button"]]);
     expect(withControl.every(button => Boolean(button.getAttribute("aria-label")))).toBe(true);
     withControl[0]!.click(); expect(take).toHaveBeenCalledWith(expect.objectContaining({ id: "x", state: "error" }));
-    // cas-8e0a: once this device holds control, the same message drops Take
-    // control and says Retry will go through; losing control brings it back.
     let held = false;
     const leased = new ConversationView(document, history, { supervisor: "sup", editMessage: edit, retryMessage: retry, takeControl: take, controlHeld: () => held }); document.body.replaceChildren(leased.element); leased.update();
     const leasedBubble = () => leased.element.querySelector<HTMLElement>('.bub[data-state="error"]')!;
     expect(leasedBubble().querySelector(".conversation-take-control")).not.toBeNull();
     leasedBubble().querySelector<HTMLButtonElement>(".conversation-take-control")!.focus();
     held = true; leased.update();
-    // F01: the focused Take control is gone, so Retry, the next step, takes focus, never the body.
     expect(document.activeElement).toBe(leasedBubble().querySelector(".conversation-retry"));
     expect(leasedBubble().querySelector(".conversation-take-control")).toBeNull();
     expect(leasedBubble().querySelector(".conversation-refused")?.textContent).toBeTruthy();
     expect([...leasedBubble().querySelectorAll(".conversation-actions button")].map((button) => button.className)).toEqual(["conversation-edit", "conversation-retry"]);
     held = false; leased.update();
     expect(leasedBubble().querySelector(".conversation-take-control")).not.toBeNull();
-    // A control that survives the rebuild keeps focus.
     expect(document.activeElement).toBe(leasedBubble().querySelector(".conversation-retry"));
     expect(leasedBubble().querySelector(".conversation-refused-next")?.textContent).toBeTruthy();
-    // cas-1730 (cas-008f N01): while another device holds control and this
-    // one cannot take over, the message names it and says to take control
-    // once it is released, as the composer does. Take control stays, and a
-    // focused Take control keeps focus through the repaint.
     let holder: string | undefined;
     const contested = new ConversationView(document, history, { supervisor: "sup", editMessage: edit, retryMessage: retry, takeControl: take, controlHolder: () => holder }); document.body.replaceChildren(contested.element); contested.update();
     const contestedBubble = () => contested.element.querySelector<HTMLElement>('.bub[data-state="error"]')!;
@@ -791,8 +765,6 @@ describe("ConversationView (Pebble thread)", () => {
     holder = "Studio iPad"; contested.update();
     expect(contestedBubble().querySelector(".conversation-refused-next")?.textContent).toBeTruthy();
     expect(document.activeElement).toBe(contestedBubble().querySelector(".conversation-take-control"));
-    // Journey F5: a take the hub would refuse again is not offered as
-    // pressable; it names who is being waited on.
     const waiting = contestedBubble().querySelector<HTMLButtonElement>(".conversation-take-control")!;
     expect(waiting.textContent).toBeTruthy();
     expect(waiting.getAttribute("aria-label")).toBeTruthy();
@@ -802,24 +774,20 @@ describe("ConversationView (Pebble thread)", () => {
     expect(take.mock.calls.length, "a waiting control does not ask the hub again").toBe(takesBefore);
     holder = undefined; contested.update();
     expect(contestedBubble().querySelector(".conversation-refused-next")?.textContent).toBeTruthy();
-    // Released: Take control is back, pressable.
     const released = contestedBubble().querySelector<HTMLButtonElement>(".conversation-take-control")!;
     expect(released.textContent).toBeTruthy();
     expect(released.getAttribute("aria-label")).toBeTruthy();
     expect(released.hasAttribute("aria-disabled")).toBe(false);
     released.click();
     expect(take.mock.calls.length).toBe(takesBefore + 1);
-    // Only a control refusal offers it: taking control fixes nothing else.
     const other = new ConversationHistory();
     other.submit("z", "sup", "Late answer", at(9, 2), 7); other.reject("z", "semantic message enqueue failed: in_reply_to notification 7 does not exist");
     const stale = new ConversationView(document, other, { supervisor: "sup", editMessage: edit, retryMessage: retry, takeControl: take }); stale.update();
     expect(stale.element.querySelector(".conversation-take-control")).toBeNull();
     expect(stale.element.querySelector(".conversation-retry")).not.toBeNull();
-    // Without the callbacks a refused send still says Not sent, with no dead buttons.
     const bare = new ConversationView(document, history, "sup"); bare.update();
     expect(bare.element.querySelector('.bub[data-state="error"] .conversation-refused')).not.toBeNull();
     expect(bare.element.querySelector(".conversation-actions")).toBeNull();
-    // The sending state keeps its quiet line and never offers the actions.
     history.submit("y", "sup", "Again", at(9, 1)); view.update();
     const sending = view.element.querySelector<HTMLElement>('.bub[data-state="sending"]')!;
     expect(sending.querySelector(".conversation-delivery")?.textContent).toBeTruthy();
@@ -839,16 +807,12 @@ describe("ConversationView (Pebble thread)", () => {
     const label = bubble.querySelector<HTMLElement>(".conversation-unconfirmed")!;
     expect(label.getAttribute("role")).toBe("status");
     expect(label.querySelector("svg.warn")?.getAttribute("aria-hidden")).toBe("true");
-    // cas-71f4 (journey F20): the project's supervisor, never the codename.
     expect(label.textContent).toBeTruthy();
-    // Journey F10: the operator's words, not "the hub".
-    // It may have arrived: no "Not sent", and only Retry (an edit could reach the supervisor twice as easily).
     const buttons = [...bubble.querySelectorAll<HTMLButtonElement>(".conversation-actions button")];
     expect(buttons).toHaveLength(1);
     expect(buttons[0].classList.contains("conversation-retry")).toBe(true);
     expect(buttons[0].getAttribute("aria-label")).toBeTruthy();
     buttons[0]!.click(); expect(retry).toHaveBeenCalledWith(expect.objectContaining({ id: "x", text: "Is the gate green?", replyTo: 52, state: "unconfirmed" }));
-    // A late receipt still turns it into Delivered.
     expect(history.acknowledge({ client_ref: "x", notification_id: 60, target: "sup", stamped: true })).toBe(true);
     view.update();
     expect(view.element.querySelector(".conversation-unconfirmed")).toBeNull();
@@ -859,14 +823,12 @@ describe("ConversationView (Pebble thread)", () => {
     const retry = vi.fn();
     const view = new ConversationView(document, history, { supervisor: "calm-otter-4", retryMessage: retry }); document.body.replaceChildren(view.element);
     history.submit("x", "calm-otter-4", "Kick off the Mac tests.", at(9, 0));
-    // The turn that crossed the send and made its receipt overdue (cas-1185) does not settle it.
     history.reply(reply(60, "answer", "Still building."), at(9, 0) + 1_000, undefined, undefined, at(9, 0) + 1_000);
     history.unconfirmSilent(at(9, 0) + RECEIPT_TIMEOUT_MS);
     view.update();
     const bubble = () => view.element.querySelector<HTMLElement>('.turn.you .bub[data-state="unconfirmed"]')!;
     expect(bubble().dataset.settled).toBeUndefined();
     expect(bubble().querySelectorAll(".conversation-retry")).toHaveLength(1);
-    // A turn arriving after the give-up does.
     history.reply(reply(61, "answer", "Tests are running on the Mac."), at(9, 2), undefined, undefined, at(9, 2));
     view.update();
     const settled = bubble();
@@ -876,8 +838,6 @@ describe("ConversationView (Pebble thread)", () => {
     expect(label.textContent).toBeTruthy();
     expect(label.querySelector("svg.warn")).toBeNull();
     expect(settled.querySelector(".conversation-retry")).toBeNull();
-    // cas-470e: the copy's "send it again" has its control on the card, a
-    // quiet secondary one, and it resends the same message.
     const again = settled.querySelectorAll<HTMLButtonElement>(".conversation-send-again");
     expect(again).toHaveLength(1);
     expect(again[0].textContent).toBeTruthy();
@@ -896,7 +856,6 @@ describe("ConversationView (Pebble thread)", () => {
     view.update();
     const groups = [...view.element.querySelectorAll<HTMLElement>('.msgs [role="group"]')];
     expect(groups.map((group) => group.getAttribute("aria-label")?.replace(/(?:[A-Z][a-z]{2} \d{1,2}, )?\d{1,2}:\d{2}\s[AP]M/, "<t>"))).toEqual(["You, <t>", "sup, <t>", "sup, status, <t>"]);
-    // The visible time is not read twice: the group label carries it.
     for (const time of view.element.querySelectorAll(".msgs time")) expect(time.getAttribute("aria-hidden")).toBe("true");
   });
   it("distinguishes queued acceptance from transport delivery across replay until the reply lands (F5, journey F4)", () => {
@@ -909,14 +868,11 @@ describe("ConversationView (Pebble thread)", () => {
     expect(delivered.textContent).toBeTruthy();
     expect(delivered.getAttribute("role")).toBe("status");
     expect(delivered.querySelector("svg.tick")?.getAttribute("aria-hidden")).toBeUndefined();
-    // A second send still in flight: the first keeps its queue status.
     history.submit("b", "sup", "Second", at(9, 1)); view.update();
     expect(view.element.querySelectorAll(".conversation-delivered")).toHaveLength(1);
     expect(view.element.querySelector('.bub[data-state="sending"] .conversation-delivery')?.textContent).toBeTruthy();
-    // An unrelated supervisor turn crosses the second send: the first keeps its queue status.
     history.reply({ notification_id: 12, reply_to: null, message: "Gate run 2 of 3 is going.", summary: "", device_id: "d" }, at(9, 2)); view.update();
     expect([...view.element.querySelectorAll(".conversation-delivered")].map((node) => node.closest(".bub")?.querySelector("p")?.textContent)).toEqual(["First"]);
-    // The second acceptance is also queued, never inferred transport delivery.
     history.acknowledge({ client_ref: "b", notification_id: 11, target: "sup", stamped: true }); view.update();
     expect([...view.element.querySelectorAll(".conversation-delivered")].map((node) => node.closest(".bub")?.querySelector("p")?.textContent)).toEqual(["First", "Second"]);
     const confirmed = { notification_id: 10, target: "sup", text: "First", state: "delivered" as const, stamped: true, device_id: "phone", at: new Date(at(9, 0)).toISOString() };
@@ -929,16 +885,13 @@ describe("ConversationView (Pebble thread)", () => {
     other.hydrateSend({ ...confirmed, state: "acknowledged" });
     const otherView = new ConversationView(document, other, { supervisor: "sup" }); otherView.update();
     expect(otherView.element.querySelector('.conversation-delivered')?.textContent).toBeTruthy();
-    // cas-062b: a turn held behind the operator's own unsent pane draft says so.
     other.hydrateSend({ ...confirmed, state: "acknowledged", pane_hold: "Held: your pane draft is unsent" }); otherView.update();
     expect(otherView.element.querySelector('.conversation-pane-hold')?.textContent).toBe("Held: your pane draft is unsent");
     other.hydrateSend(confirmed); otherView.update();
     expect(otherView.element.querySelector('.conversation-pane-hold')).toBeNull();
 
-    // A reply linked to a send is its evidence: that send's tick steps aside.
     history.reply({ notification_id: 13, reply_to: 10, message: "Done.", summary: "", device_id: "d" }, at(9, 3)); view.update();
     expect([...view.element.querySelectorAll(".conversation-delivered")].map((node) => node.closest(".bub")?.querySelector("p")?.textContent)).toEqual(["Second"]);
-    // Replayed queue acceptance remains visible on a reloaded/other device.
     const hydrated = history.events.find((event) => event.kind === "send" && event.value.id === "a")!.value as never as { sentAt?: number; state: string };
     expect(history.showsDeliveryStatus({ ...hydrated, sentAt: undefined, state: "acknowledged" } as never)).toBe(true);
   });
@@ -955,7 +908,6 @@ describe("ConversationView (Pebble thread)", () => {
     expect(retired.querySelector(".conversation-replaced")?.textContent).toBeTruthy();
     expect(retired.querySelector(".conversation-actions, .conversation-retry, .conversation-edit")).toBeNull();
     expect(history.preview()).toContain("Ship it after the gate passes.");
-    // Only a refused send can be retired.
     expect(history.retireRefused("good")).toBe(false);
   });
   it("never previews unsent text as said, and skips a retired refusal (F6)", () => {
@@ -970,23 +922,17 @@ describe("ConversationView (Pebble thread)", () => {
   it("places a new send after every turn already shown, even when the machine's clock runs ahead (cas-ce17)", () => {
     const history = new ConversationHistory();
     const now = Date.now();
-    // Hydrated from a machine whose clock is five minutes ahead of this browser.
-    // Its future stamp is clamped to the arrival (cas-1f13), so the ask that follows sorts after it.
     history.hydrateReply({ notification_id: 51, reply_to: null, message: "The gate went red.", summary: "", device_id: "d", kind: "blocker", attachments: [], at: new Date(now + 300_000).toISOString() }, now);
     history.receive({ notification_id: 52, reply_to: null, message: "Fix or ship?", summary: "", device_id: "d", kind: "ask", options: ["Fix", "Ship"] }, now);
     expect(history.waiting().map((reply) => reply.notification_id)).toEqual([51, 52]);
     history.submit("answer", "sup", "Fix", now, 52);
     expect(history.events.at(-1)).toMatchObject({ kind: "send", value: { id: "answer" } });
-    // The ask is answered and the blocker acknowledged: nothing waits.
     expect(history.waiting()).toEqual([]);
-    // A blocker arriving live after the answer waits, and follows the answer in the thread.
     history.receive({ notification_id: 53, reply_to: null, message: "A second gate went red.", summary: "", device_id: "d", kind: "blocker" }, Date.now());
     expect(history.waiting().map((reply) => reply.notification_id)).toEqual([53]);
     expect(history.events.at(-1)).toMatchObject({ kind: "reply", value: { notification_id: 53 } });
   });
   it("marks a turn from a machine clock ahead quietly, at its arrival time, with no future day (cas-1f13)", () => {
-    // Pin local noon: a real clock within three minutes of midnight would
-    // put "now - 3 min" on yesterday.
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date(2026, 0, 15, 12, 0, 0));
     onTestFinished(() => { vi.useRealTimers(); });
@@ -1002,10 +948,8 @@ describe("ConversationView (Pebble thread)", () => {
     expect(time.textContent).toContain(String(clock));
     expect(time.querySelector(".clock-ahead")).not.toBeNull();
     expect(time.title).toBeTruthy();
-    // My own message carries no hint.
     history.receive({ notification_id: 62, reply_to: null, message: "Started.", summary: "", device_id: "d", kind: "answer" }, now + 60_000);
     history.submit("s", "calm-otter-4", "Thanks", now + 61_000); view.update();
-    // A live turn from a machine seen running ahead is marked the same way (review F02).
     expect(group.querySelector(".clock-ahead")).not.toBeNull();
     const you = view.element.querySelector<HTMLElement>('.turn.you[role="group"]')!;
     expect(you.querySelector(".clock-ahead")).toBeNull();
@@ -1027,11 +971,9 @@ describe("ConversationView (Pebble thread)", () => {
     expect(empty.hidden).toBe(false); expect(view.element.querySelector<HTMLElement>(".msgs")?.hidden).toBe(true);
     expect(view.element.querySelector(".msgs")?.children).toHaveLength(0);
     expect(empty.querySelector(".mono")?.textContent).toBe("B");
-    // Journey F7: the project titles the card as it titles the header and the list; machine · codename beneath.
     expect(empty.querySelector("b")?.textContent).toBe("cas-hub-static");
     expect(empty.querySelector(".proj2")?.textContent).toBe("Bench · calm-heron-5");
     expect(empty.querySelector(".proj2 > .codename")?.textContent).toBe("calm-heron-5");
-    // The sentence names the project's supervisor; the codename is only in the meta line (cas-010f).
     expect(empty.querySelector(".said")?.textContent).toContain("cas-hub");
     expect(empty.querySelector(".said .codename")).toBeNull();
     expect(empty.querySelector<HTMLElement>(".proj2")?.title).toBe("Bench · calm-heron-5");
@@ -1039,7 +981,6 @@ describe("ConversationView (Pebble thread)", () => {
     expect(empty.querySelector(".quiet")?.textContent).toBe("Promoted the hub to production on Monday.");
     echo = undefined; view.update();
     expect(empty.querySelector(".quiet")).toBeNull();
-    // No project: the codename is the only name and keeps the title.
     const bare = new ConversationView(document, new ConversationHistory(), { supervisor: "calm-heron-5", machine: "Bench" });
     bare.update();
     const bareEmpty = bare.element.querySelector<HTMLElement>(".empty")!;
@@ -1083,7 +1024,6 @@ describe("earlier reply context (cas-7cb3)", () => {
 });
 
 describe("a reader scrolling away from the tail is never pinned back (cas-6a9b)", () => {
-  /** A stand-in scroll box: fixed content and box heights, scrollTop clamped like a browser's. */
   function layout(view: ConversationView, content: { height: number }, box: number | (() => number) = 200) {
     let top = 0;
     const height = () => typeof box === "number" ? box : box();
@@ -1139,7 +1079,6 @@ describe("a reader scrolling away from the tail is never pinned back (cas-6a9b)"
     const flush = frames();
     const { history, view, jump } = longThread();
     onTestFinished(() => view.dispose());
-    // The jump row is mounted above the composer, so showing it shrinks the thread by 52px.
     layout(view, { height: 1400 }, () => jump.hidden ? 200 : 148);
     history.reply(reply(1, "answer"), at(10, 0));
     view.update(); flush(); flush();
@@ -1171,7 +1110,6 @@ describe("a reader scrolling away from the tail is never pinned back (cas-6a9b)"
     for (let turn = 1; turn <= 14; turn++) history.reply(reply(turn, "answer"), at(10, turn));
     view.update();
     flush(); flush();
-    // The tail pin's scroll and the reader's wheel arrive before the same paint.
     view.element.dispatchEvent(new Event("scroll"));
     view.element.dispatchEvent(new WheelEvent("wheel", { deltaY: -250 }));
     view.element.scrollTop = 50;
@@ -1198,8 +1136,6 @@ describe("a reader scrolling away from the tail is never pinned back (cas-6a9b)"
     const failure = view.element.querySelector<HTMLElement>('[role="alert"]')!;
     // jsdom has no layout: model the browser revealing the error beside Load earlier.
     failure.scrollIntoView = () => { view.element.scrollTop = error?.before === undefined ? 1200 : 0; };
-    // Concurrent newest-page A fails first at the tail; older-page B then
-    // moves that same visible alert beside Load earlier (HUB-J23/cas-3590).
     error = { detail: "fixture:newest-timeout" };
     view.update();
     expect(failure.hidden).toBe(false);
@@ -1216,9 +1152,6 @@ describe("a reader scrolling away from the tail is never pinned back (cas-6a9b)"
     expect(view.element.querySelectorAll(".working")).toHaveLength(1);
   });
 
-  // HUB-J9 under load: the reader scrolls up within the two frames that
-  // follow the pin of the newest turn. The scroll was dropped while the pin
-  // was pending, and the pending re-pin then took the reader back down.
   it("while the pin of the newest turn is still pending", () => {
     const flush = frames();
     const { history, view, jump } = longThread();
@@ -1235,8 +1168,6 @@ describe("a reader scrolling away from the tail is never pinned back (cas-6a9b)"
     expect(view.element.scrollTop, "a later render keeps the reader's place").toBe(0);
   });
 
-  // The content grew after the last pin without a scroll event (late layout),
-  // so the reader's first scroll up was read as layout and pinned back.
   it.each(["wheel", "keyboard", "touch"])("after the content grew without a scroll of its own (%s)", async (input) => {
     const flush = frames();
     const { history, view, jump } = longThread();
@@ -1253,7 +1184,6 @@ describe("a reader scrolling away from the tail is never pinned back (cas-6a9b)"
       view.element.dispatchEvent(new TouchEvent("touchmove", { touches: [{ clientY: 200 } as Touch] }));
     }
     view.element.scrollTop = 0;
-    // Preview mutation delivery may precede the reader's queued scroll.
     view.element.querySelector('[role="log"]')!.setAttribute("data-layout", "late");
     await Promise.resolve();
     view.element.dispatchEvent(new Event("scroll"));
@@ -1262,13 +1192,6 @@ describe("a reader scrolling away from the tail is never pinned back (cas-6a9b)"
     expect(jump.hidden).toBe(false);
   });
 
-  // cas-100f (HUB-J4 in the 3.58 merge queue): the reader scrolled up to
-  // Load earlier, and before the browser dispatched that scroll's event a
-  // render ran (the 5 s session heartbeat). It still saw the thread as
-  // following its tail, read the unseen position as a re-mount's reset and
-  // pinned the reader back to the newest turn.
-  // cas-eaef: the same ordering must hold while a previous pin is pending;
-  // the render must not acknowledge an offset before its scroll arrives.
   it.each([false, true])("when a render precedes the reader's scroll event (pin pending: %s)", (pending) => {
     const flush = frames();
     const { history, view, jump } = longThread();
@@ -1287,8 +1210,6 @@ describe("a reader scrolling away from the tail is never pinned back (cas-6a9b)"
     expect(jump.hidden).toBe(false);
   });
 
-  // A re-mount's reset has no scroll event at all: the thread that was
-  // following its tail goes back to it in the next frame, before it paints.
   it("but a following thread put back at its top with no scroll event goes back to its tail", () => {
     const flush = frames();
     const { history, view, jump } = longThread();
@@ -1304,11 +1225,6 @@ describe("a reader scrolling away from the tail is never pinned back (cas-6a9b)"
     expect(jump.hidden).toBe(true);
   });
 
-  // cas-682f (HUB-J22 on main): the same render, in a thread no longer
-  // following its tail. The reader brought a reply below the fold into view
-  // (scrollIntoView) and the render put their old place back before that
-  // scroll's event, so the reply's image never reached the screen. A
-  // re-mount's reset to the top still goes back to the reader's place.
   it.each([["scrolled into view", 1300, 1300], ["re-mount reset", 0, 500]])("a reader who is not following: render before the event of a %s", (_, to, kept) => {
     const flush = frames();
     const { history, view } = longThread();
@@ -1335,8 +1251,6 @@ describe("a reader scrolling away from the tail is never pinned back (cas-6a9b)"
     expect(view.element.scrollTop).toBe(kept);
   });
 
-  // What the guards are for still holds: a layout scroll that leaves the
-  // reader at the tail (content shrank and the box clamped) keeps following.
   it("but layout that keeps the reader at the tail keeps following", () => {
     const flush = frames();
     const { history, view, jump } = longThread();
@@ -1383,7 +1297,6 @@ describe("a reader scrolling away from the tail is never pinned back (cas-6a9b)"
     const view = new ConversationView(document, history, { supervisor: "sup", commandReceipts: () => receipts });
     onTestFinished(() => view.dispose());
     document.body.replaceChildren(view.element);
-    // The card sits in the scroll box below the turns: 90px more content once mounted.
     layout(view, { get height() { return 1400 + (view.element.querySelector(".supervisor-command-receipts article") ? 90 : 0); } });
     for (let turn = 1; turn <= 14; turn += 1) history.reply(reply(turn, "answer", `Build step ${turn} of 14`), at(10, turn));
     view.update();

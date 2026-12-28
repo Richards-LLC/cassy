@@ -208,10 +208,6 @@ pub(super) fn reassigned_branch_start(
         task.delivery_mode,
     );
     let target_tip = git.tip(&target_ref).ok()?;
-    // GH #1760: a queued task may have waited through a retarget without
-    // delivering anything. Its old lane can contain an unrelated inherited
-    // base; preserve that ref and bind the untouched successor at the target.
-    // Missing refs or delivery evidence never establish an empty old lane.
     let empty_successor = queued_start
         && branch == crate::factory_isolation::worker_task_branch(&worker.name, &task.id)
         && tip == target_tip
@@ -491,11 +487,6 @@ impl CasCore {
             branch: branch.to_string(),
             base_sha: base.clone(),
         }, &supervisor.name, reason, StartAudit::Recorded);
-        // The common root was validated above. A linked checkout need not
-        // duplicate its project configuration, and shares these same refs.
-        // GH #1673: after a reviewed retarget, an untouched lane has no
-        // delivery to attribute yet. Approve its replacement at the new
-        // target without requiring the worker to commit on an unbound ref.
         let empty_retarget = previous.work_target != *target
             && previous.assignee == assignee
             && tip == target_tip

@@ -107,9 +107,6 @@ impl CasCore {
                 "requested source {id} conflicts with the approved branch"
             )));
         }
-        // cas-6b42: this store still shows the task active, so a delivery the
-        // worker parked on another machine has not synced here. Never merge
-        // it; name the next action instead.
         let not_parked_here = |next: String| McpError {
             code: ErrorCode::INVALID_PARAMS,
             message: Cow::from(format!(
@@ -137,11 +134,6 @@ impl CasCore {
         } else {
             None
         };
-        // GH #2103: a local ref left by an earlier merge attempt that is an
-        // ancestor of the live origin tip is stale, not a conflicting approved
-        // tip. Follow origin; a local ref with its own commits still refuses.
-        // Fetch only for a commit this checkout lacks, so a refusal over
-        // already-known objects leaves every ref untouched.
         if let Some(Some(live)) = origin_tip.as_ref()
             && *live != tip
             && (git.resolve_commit(live).is_some() || git.fetch_branch(branch).is_ok())
@@ -150,10 +142,6 @@ impl CasCore {
         {
             tip = live.clone();
         }
-        // cas-06f53: the pre-merge path merged the delivery and moved the local
-        // branch to the target. Local and origin tips then differ, but nothing
-        // is unresolved: both are already in a target tip. The branches decide
-        // this; the request-changes path may have declined the task's anchor.
         let pushed = origin_tip.as_ref().and_then(|tip| tip.as_deref());
         let mut delivered = vec![tip.as_str()];
         delivered.extend(pushed);
@@ -572,9 +560,6 @@ impl CasCore {
             id, force, task_id, allow_trunk, cleanup, expected_delivery,
             override_reason, gate_released, &mut accepted_override_codes, &mut refresh_task,
         )).await;
-        // cas-e4d3: the approval failed its re-check under the target lock,
-        // typically because the target moved while this merge waited. The
-        // attempt released the lock; exactly one more decides afresh.
         if result.as_ref().err().and_then(|refusal| refusal.data.as_ref())
             .is_some_and(|data| data["reason"] == super::merge_attempt::APPROVAL_CHANGED_UNDER_LOCK)
         {

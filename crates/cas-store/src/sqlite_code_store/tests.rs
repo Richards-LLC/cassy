@@ -12,7 +12,6 @@ fn setup_test_db() -> (TempDir, SqliteCodeStore) {
     let temp = TempDir::new().unwrap();
     let cas_dir = temp.path();
 
-    // Create the tables
     let db_path = cas_dir.join("cas.db");
     let conn = Connection::open(&db_path).unwrap();
     conn.execute_batch(
@@ -192,7 +191,6 @@ fn test_symbol_crud() {
 fn test_relationship_operations() {
     let (_temp, store) = setup_test_db();
 
-    // Create file and symbols
     let file = CodeFile {
         id: store.generate_file_id().unwrap(),
         path: "src/lib.rs".to_string(),
@@ -226,7 +224,6 @@ fn test_relationship_operations() {
     };
     store.add_symbol(&callee).unwrap();
 
-    // Add relationship
     let rel = CodeRelationship {
         id: store.generate_relationship_id().unwrap(),
         source_id: caller.id.clone(),
@@ -267,7 +264,6 @@ fn test_memory_link_operations() {
         created: Utc::now(),
     };
 
-    // Add link
     store.link_to_memory(&link).unwrap();
 
     // Get linked memories
@@ -377,12 +373,6 @@ fn test_deterministic_symbol_id_normalization() {
     assert_eq!(id2, id3);
 }
 
-/// cas-8a03: the retirement path's SQLite writes were bare autocommit
-/// statements, so the connection's `busy_timeout` was the only thing standing
-/// between them and failure. A writer that outlived one window produced
-/// `failed to retire deleted source file: database error: database is locked`
-/// and a permanent file failure. The busy timeout is shortened here so the
-/// holder demonstrably outlives a full window without a multi-second test.
 #[test]
 fn code_store_writes_wait_out_a_foreign_writer_past_one_busy_timeout_window() {
     use std::sync::mpsc;

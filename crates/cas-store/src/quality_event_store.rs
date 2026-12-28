@@ -1108,8 +1108,6 @@ mod tests {
         if let QualityPayload::Turn { no_op, .. } = &mut turn.payload { *no_op = false; }
         assert!(record_quality_event(dir.path(), &turn).is_err());
 
-        // cas-87a2: the same upgrade admits Friction; free text stays out of
-        // the payload, which only takes slugs.
         let friction = |reference: &str| NewQualityEvent::new(
             format!("friction|task|{reference}"),
             QualityPayload::Friction {

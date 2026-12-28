@@ -20,8 +20,6 @@ fn invocation(
     }
 }
 
-/// cas-3c26: only the account's own hub is gated; a fixture hub under a
-/// scratch HOME is not, and an unknown account home fails closed.
 #[test]
 fn cas_3c26_only_the_operators_own_hub_is_gated() {
     let account = tempfile::tempdir().unwrap();
@@ -50,8 +48,6 @@ fn cas_3c26_only_the_operators_own_hub_is_gated() {
     ));
 }
 
-/// cas-3c26: an agent context is refused before any prompt, even through
-/// a PTY wrapper; the operator must confirm the origin and scopes.
 #[test]
 fn cas_3c26_hub_pair_refuses_agents_and_requires_operator_confirmation() {
     let scopes = [Scope::MachineRead, Scope::PaneInput, Scope::MessageSend];
@@ -127,7 +123,7 @@ fn record(version: &str, port: u16, tailscale_serve_port: Option<u16>) -> HubPro
     }
 }
 
-/// cas-b790: pairing against the live hub's Tailscale Serve shim (the
+/// Pairing against the live hub's Tailscale Serve shim (the
 /// release incident used 127.0.0.1:34501) is refused before any invitation,
 /// naming the hub origin; the hub origin and remote URLs still pair, and
 /// `cas hub status` prints the local origin to pair with.
@@ -277,9 +273,6 @@ fn serve_report_fails_when_route_target_does_not_match_live_shim() {
         render_transport_status(&report)
     );
 
-    // GH #1258: after a reboot the route still names the recorded target,
-    // but no live hub owns a shim behind it. Equal targets are not a
-    // mismatch; the shim is missing.
     let orphaned = classify_tailscale_serve(
         Some(&live),
         false,
@@ -315,7 +308,6 @@ fn transport_status_renders_healthy_route_loopback_and_unavailable_shapes() {
     let unavailable = HubTransportReport::ok(
         "hub is loopback-only; Tailscale Serve publication was unavailable: tailscale is not installed",
     );
-    // cas-f461: the cause rides on its own row; assert it is carried, not its wording.
     let rendered = render_transport_status(&unavailable);
     assert!(rendered.starts_with("Tailscale Serve: WARN"), "{rendered}");
     assert!(rendered.contains("tailscale is not installed"), "cause dropped: {rendered}");
@@ -703,8 +695,6 @@ fn stale_launcher_files_are_removed_without_touching_live_files() {
     assert!(unrelated.exists());
 }
 
-/// cas-0140: the status screen tells a quiet audit log (OK, with the last
-/// row's age) from a failing writer (FAIL, with since-when and why).
 #[test]
 fn status_audit_line_tells_a_quiet_log_from_a_failing_writer() {
     let temp = tempfile::tempdir().unwrap();
@@ -866,9 +856,6 @@ fn host_hub_transport_mode_survives_config_round_trip_cas_3f03e() {
     assert_eq!(legacy.get("hub.transport_mode").as_deref(), Some("loopback"));
 }
 
-/// GH #1643: soundwave's Nov 7 update warned "inactive ... loopback-only"
-/// while background publication was about to succeed. The update waits
-/// for the attempt to settle; a real failure is not waited on and warns.
 #[test]
 fn update_waits_for_pending_publication_before_warning_gh_1643() {
     let dir = crate::test_paths::private_hub_tempdir();

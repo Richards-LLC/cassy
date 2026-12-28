@@ -6,15 +6,13 @@ use crate::builtins::*;
 /// Bundling it into supervisor_guidance() would push the SessionStart
 /// payload over the ~10KB harness cap (cas-ecd5, 2026-06-01).
 
-/// SessionStart additionalContext gets truncated by the Claude Code harness
-/// once the payload exceeds its ~10KB threshold (measured empirically by
-/// cas-ecd5, 2026-06-01). The hard ceiling is 8192 bytes (~2KB headroom for
-/// SessionStart banners: codemap freshness, agent identity, WIP banner). We
-/// assert a slightly tighter 8000-byte soft cap (cas-b342) so a routine
-/// punctuation/wording edit can't silently detonate the 8192 ceiling in CI —
-/// ~192 bytes of guaranteed slack. Over the soft cap: move content into
-/// cas-supervisor/references/ rather than inlining it in cas-supervisor.md.
-/// See memory `project_session_start_truncation.md`.
+/// SessionStart additionalContext gets truncated by the Claude Code harness once the payload
+/// exceeds its ~10KB threshold (measured empirically by, 2026-06-01). The hard ceiling is 8192
+/// bytes (~2KB headroom for SessionStart banners: codemap freshness, agent identity, WIP banner).
+/// We assert a slightly tighter 8000-byte soft cap so a routine punctuation/wording edit can't
+/// silently detonate the 8192 ceiling in CI — ~192 bytes of guaranteed slack. Over the soft cap:
+/// move content into cas-supervisor/references/ rather than inlining it in cas-supervisor.md. See
+/// memory `project_session_start_truncation.md`.
 #[test]
 fn test_supervisor_guidance_under_8kb() {
     let guide = supervisor_guidance();
@@ -44,13 +42,12 @@ fn test_supervisor_guidance_under_8kb() {
     );
 }
 
-/// cas-8ad7d: bound what the guidance *leaves behind*, not only its own size.
+/// Bound what the guidance *leaves behind*, not only its own size.
 ///
-/// `test_supervisor_guidance_under_8kb` above bounds this text as a
-/// component. Nothing bounded the remainder of the 9KB SessionStart budget,
-/// so in cas-caaf the protected content grew until the assembler compacted a
-/// real evidence section — the GitHub issue titles — and the only signal was
-/// a test that failed on one machine and passed in CI.
+/// `test_supervisor_guidance_under_8kb` above bounds this text as a component. Nothing bounded the
+/// remainder of the 9KB SessionStart budget, so in the protected content grew until the assembler
+/// compacted a real evidence section — the GitHub issue titles — and the only signal was a test
+/// that failed on one machine and passed in CI.
 #[test]
 fn supervisor_guidance_leaves_room_for_the_rest_of_the_session_start_payload() {
     use crate::handlers::session_budget::{
@@ -73,11 +70,10 @@ fn supervisor_guidance_leaves_room_for_the_rest_of_the_session_start_payload() {
     );
 }
 
-/// The matrix cas-8ad7d asks for: the same bound with the Codex worker note
-/// present, which is appended to this guidance whenever a supervisor is
-/// coordinating Codex workers. The note is degradable since cas-caaf, so it
-/// must not push an evidence section out — but it still competes, and this
-/// states the total the budget has to absorb.
+/// The matrix asks for: the same bound with the Codex worker note present, which is appended to
+/// this guidance whenever a supervisor is coordinating Codex workers. The note is degradable, so
+/// it must not push an evidence section out — but it still competes, and this states the total the
+/// budget has to absorb.
 #[test]
 fn the_codex_worker_matrix_still_fits_the_session_start_budget() {
     use crate::handlers::session_budget::SESSION_START_BUDGET_BYTES;

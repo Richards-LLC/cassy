@@ -16,10 +16,6 @@ use crate::mcp::tools::core::task::lifecycle::close_ops::{
     delivery_content_presence_on_target,
 };
 
-/// cas-b278 / GH #324: ancestry survives a later conflicting merge even
-/// when that merge's resolution removes the delivery. Both the task close
-/// gate and epic_status must inspect the current target tree, refuse the
-/// false all-clear, and name the dropped path.
 #[test]
 // pin: Inspect actual Git-merged fixture content to distinguish a dropped delivery from a legitimate later source refactor.
 fn reachable_anchor_with_dropped_content_blocks_close_and_epic_status_cas_b278() {
@@ -53,7 +49,7 @@ fn reachable_anchor_with_dropped_content_blocks_close_and_epic_status_cas_b278()
     );
 
     // Land the delivery first, then merge the competing branch and resolve
-    // its conflict by dropping the delivery method — the exact #324 shape.
+    // its conflict by dropping the delivery method.
     git(p, &["checkout", "-q", "main"]);
     git(p, &["merge", "-q", "--no-ff", "factory/worker"]);
     let conflict = git_command(p, &["merge", "--no-ff", "factory/other"])
@@ -133,11 +129,6 @@ fn reachable_anchor_with_dropped_content_blocks_close_and_epic_status_cas_b278()
     );
 }
 
-/// GH #495: generated shared-schema lanes can resolve a real conflict by
-/// regenerating a strict superset at the integration tip. The delivery's
-/// blocks remain byte-for-byte present, but another generated block may
-/// split the original zero-context hunk. That is evolved delivery, not a
-/// conflict resolution that dropped the worker's content.
 #[test]
 fn superset_conflict_resolution_preserves_delivery_content_gh_495() {
     let dir = init_factory_repo("worker");
@@ -209,11 +200,6 @@ fn superset_conflict_resolution_preserves_delivery_content_gh_495() {
     ));
 }
 
-/// GH #597: reproduce the historical union merge without depending on the
-/// cassy repository's own history. The worker delivery is the non-first
-/// parent of a manual conflict resolution, and the supervisor follows the
-/// merge with a fixup that removes a duplicate import while retaining the
-/// delivery's tree effect.
 #[test]
 fn historical_union_merge_keeps_delivery_content_gh_597() {
     let dir = init_factory_repo("worker");
@@ -323,10 +309,6 @@ fn historical_union_merge_keeps_delivery_content_gh_597() {
     ));
 }
 
-/// GH #597: two parallel lanes edit the same export-list line. The
-/// supervisor resolves the merge by retaining both markers, which makes
-/// the delivery line non-contiguous without dropping its symbols. The
-/// close gate must accept the resulting union without an override.
 #[test]
 fn union_merged_parallel_delivery_proceeds_without_override_gh_597() {
     let dir = init_factory_repo("worker");
@@ -379,11 +361,6 @@ fn union_merged_parallel_delivery_proceeds_without_override_gh_597() {
     ));
 }
 
-/// cas-b278 review amendment: reverse-apply failure after an ordinary
-/// first-parent commit is intentional evolution, not evidence that a
-/// merge resolution discarded the delivery. The close gate must proceed
-/// and epic_status must name the superseding commit without asking a
-/// worker to resurrect the older implementation.
 #[test]
 // pin: Inspect actual Git-merged fixture content to distinguish a dropped delivery from a legitimate later source refactor.
 fn reachable_anchor_with_later_refactor_proceeds_cas_b278() {

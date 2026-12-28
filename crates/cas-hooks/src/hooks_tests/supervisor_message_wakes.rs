@@ -27,7 +27,7 @@ fn cas_1e7e2_token_cost_uses_only_the_matched_completed_harness_turn() {
         (
             "claude",
             serde_json::json!([
-                // Claude inserts a newline inside its pasted-content wrapper (cas-7176).
+                // Claude inserts a newline inside its pasted-content wrapper.
                 {"type":"user","timestamp":"2026-10-20T17:00:00Z","message":{"content":"\n\n<pasted_content id=\"x\">\n[cas #42 peer] field report\n</pasted_content>"}},
                 {"type":"assistant","message":{"id":"a","usage":{"input_tokens":10,"cache_read_input_tokens":90,"output_tokens":5}}},
                 {"type":"user","message":{"content":[{"type":"tool_result","content":"tool response"}]}},
@@ -50,7 +50,6 @@ fn cas_1e7e2_token_cost_uses_only_the_matched_completed_harness_turn() {
             (200, 40),
         ),
         (
-            // cas-7aca: a typed wake line plus the snapshot.
             "codex-wake",
             serde_json::json!([
                 {"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":500,"output_tokens":100}}}},

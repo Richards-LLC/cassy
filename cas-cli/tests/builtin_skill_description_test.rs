@@ -102,9 +102,6 @@ fn skill_files(flavor: builtin_catalog::Flavor, label: &str) -> Vec<(String, &'s
     found
 }
 
-// ---------------------------------------------------------------------------
-// Descriptions
-// ---------------------------------------------------------------------------
 
 /// A description longer than the harness limit loses its trigger clause, and an
 /// empty one gives the model nothing to route on.
@@ -246,9 +243,6 @@ fn codex_opt_out_skills_ship_agents_openai_yaml() {
 /// description claims the phrase, and cas-html-reports hands it over instead
 /// of turning it away.
 
-// ---------------------------------------------------------------------------
-// Portability of shipped text
-// ---------------------------------------------------------------------------
 
 /// Operator-specific and source-tree-only facts must not ship inside skills
 /// that `cas init` installs into unrelated projects.
@@ -288,9 +282,6 @@ fn owned_skills_carry_no_operator_or_source_tree_specific_text() {
 
 /// The Claude account gate is operator policy, so it belongs in configuration
 
-// ---------------------------------------------------------------------------
-// Frontmatter that contradicts the body
-// ---------------------------------------------------------------------------
 
 /// cas-brainstorm and cas-ideate both write a document as their final phase;
 /// `disallowed-tools: Write, Edit` made that phase impossible.
@@ -308,9 +299,6 @@ fn artifact_writing_skills_do_not_disallow_write_and_edit() {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Handoffs and repeated harness-enforced prose
-// ---------------------------------------------------------------------------
 
 /// `/plan` is not a skill or a command in any tree; the real handoff for
 /// planning is cas-supervisor epic creation.
@@ -318,9 +306,6 @@ fn artifact_writing_skills_do_not_disallow_write_and_edit() {
 /// The PreToolUse guard already denies AskUserQuestion in factory mode and
 /// returns that guidance; repeating it in prose costs context on every load.
 
-// ---------------------------------------------------------------------------
-// The config key the skill now points at
-// ---------------------------------------------------------------------------
 
 /// The allowlist is empty by default and the gate fails closed, so an
 /// unconfigured project approves no Claude account at all.

@@ -136,7 +136,6 @@ impl SpawnLifecycleState {
             "launch" => Some(Self::Launched),
             "register" if failed => Some(Self::Failed),
             "register" => Some(Self::Registered),
-            // cas-00d5: a shutdown request ends here, never at `provisioning`.
             "shutdown" if failed => Some(Self::Failed),
             "shutdown" => Some(Self::Stopped),
             _ if failed => Some(Self::Failed),
@@ -1519,7 +1518,6 @@ mod tests {
 
     #[test]
     fn test_enqueue_spawn_with_task_id_persists_and_dequeues() {
-        // cas-6913: verify task_id round-trips through the queue (poll and peek).
         let (_temp, store) = create_test_store();
 
         store
@@ -1554,7 +1552,6 @@ mod tests {
 
     #[test]
     fn test_enqueue_spawn_with_spec_json_persists_and_dequeues() {
-        // cas-2992: verify worker_spec JSON round-trips through the queue.
         let (_temp, store) = create_test_store();
 
         let spec_json = r#"{"name":null,"cli":"codex","model":null,"effort":"high"}"#;
@@ -1695,11 +1692,7 @@ mod tests {
         );
     }
 
-    // ===== GH #60: spawn lifecycle state =====
 
-    /// A freshly-queued request the daemon has not touched reports `queued`,
-    /// never "unknown". The whole point of GH #60 is that the supervisor can
-    /// always name the state of a request id from its receipt.
     #[test]
     fn untouched_request_reports_queued_not_unknown() {
         let (_temp, store) = create_test_store();
@@ -1784,9 +1777,6 @@ mod tests {
         assert_eq!(row.worker_name.as_deref(), Some("boot-failed-worker"));
     }
 
-    /// A spawn that launches but never registers is FAILED with a reason —
-    /// the exact silence GH #60 reported (receipt says queued, nothing else
-    /// ever contradicts it).
     #[test]
     fn launch_without_registration_records_failed_with_reason() {
         let (_temp, store) = create_test_store();

@@ -121,7 +121,6 @@ mod tests {
     #[test]
     fn prune_removes_old_claims_only() {
         let root = tempfile::tempdir().unwrap();
-        // Create a claim
         assert!(claim(root.path(), "session-test"));
 
         // Second attempt to claim should fail (file exists)

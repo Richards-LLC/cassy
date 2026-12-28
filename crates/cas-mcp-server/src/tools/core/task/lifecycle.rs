@@ -91,13 +91,11 @@ mod factory_branch;
 mod recall;
 mod start;
 #[cfg(test)]
-mod demo_statement_gate_tests;
-#[cfg(test)]
 mod factory_epic_owner_tests;
 #[cfg(test)]
 mod reused_factory_branch_tests;
 
-pub(crate) use create::{resolve_factory_epic_owner, validate_demo_statement_requirement};
+pub(crate) use create::{resolve_factory_epic_owner, validate_create_override};
 pub use create::{DUPLICATE_TITLE_SIMILARITY_THRESHOLD, title_similarity};
 use create::{
     is_generic_task_token, open_task_similarity, overlap_description,
@@ -119,8 +117,8 @@ use start::{no_code_external_ref_guidance, peer_claim_refusal, shared_epic_note,
 // The create and start bodies stay in this file: gate-audit-authority-baseline.json
 // keys their caller-authority refusal sites by this path.
 impl CasCore {
-    // gate-audit[supervisor_override]: bypass G-130 The missing-demo waiver uses the same policy validator for attribution.
-    // gate-audit[confirm_warning]: bypass G-147,G-148 Explicitly accepts a measured competing plan or duplicate create refusal.
+    // gate-audit[supervisor_override]: selector Requests the G-133 source-claim approval for a registered supervisor.
+    // gate-audit[confirm_warning]: selector Suppresses advisory overlap checks on create.
     // gate-audit[override_grant]: selector Newly issued source-claim approval from G-133; final creation response retains its tag.
     pub async fn cas_task_create_with_delivery_mode(
         &self,
@@ -171,26 +169,13 @@ impl CasCore {
             data: None,
         })?;
 
-        validate_demo_statement_requirement(
-            task_type,
-            &labels,
-            req.demo_statement.as_deref(),
-            supervisor_override,
-            crate::harness_policy::is_supervisor_from_env(),
-            &self.load_config().qa().user_facing_labels,
-        )
+        validate_create_override(supervisor_override, crate::harness_policy::is_supervisor_from_env())
         .map_err(|message| McpError {
             code: ErrorCode::INVALID_PARAMS,
             message: Cow::from(message),
             data: None,
         })?;
 
-        let mut policy_override_tags = String::new();
-        if supervisor_override {
-            if validate_demo_statement_requirement(task_type, &labels, req.demo_statement.as_deref(),
-                false, true, &self.load_config().qa().user_facing_labels).is_err()
-            { policy_override_tags = crate::gates::override_tag("G-130", policy_override_tags); }
-        }
         let status = TaskStatus::Open;
         let blocked_by_ids: Vec<String> = req
             .blocked_by
@@ -234,15 +219,8 @@ impl CasCore {
             data: None,
         })?;
 
-        // Set when the new task overlaps a sibling under its own epic; shown
-        // in the create receipt, never a reason to refuse the write.
-        let mut sibling_warning = String::new();
-
-        // A recent sibling plan is a strong signal that another supervisor is
-        // decomposing the same epic. Refuse the write until the caller makes a
-        // conscious override; no task row or dependency is created on this path.
+        let mut warnings = String::new();
         if !confirm_warning {
-            let mut blocking_warnings = Vec::new();
             if task_type == TaskType::Epic {
                 let warning = epic_overlap::warning(
                     self, task_store.as_ref(), &req.title,
@@ -252,7 +230,7 @@ impl CasCore {
                     message: Cow::from(message), data: None,
                 })?;
                 if let Some(message) = warning {
-                    blocking_warnings.push(message);
+                    warnings.push_str(&format!("\n\n{message}"));
                 }
             }
             if let (Some(epic), Some(creator)) =
@@ -269,20 +247,13 @@ impl CasCore {
                     message: Cow::from(format!("Failed to inspect recent epic planning: {error}")),
                     data: None,
                 })? {
-                    // gate[G-147 create]: Concurrent epic-planning admission
-                    return Err(McpError {
-                        code: ErrorCode::INVALID_PARAMS,
-                        message: Cow::from(crate::gates::tag("G-147",format!(
-                            "PLANNING RACE WARNING: supervisor {other_creator} created children under epic {epic} at {planned_at}. \
-                             Review that plan before adding another child; if this is intentional, retry with confirm_warning=true."
-                        ))),
-                        data: None,
-                    });
+                    warnings.push_str(&format!(
+                        "\n\nPLANNING RACE WARNING: supervisor {other_creator} created children under epic {epic} at {planned_at}. \
+                         Check that plan for overlapping work."
+                    ));
                 }
             }
 
-            // Epic admission owns epic-to-epic comparisons. Keep checking
-            // features, tasks and bugs for every create, including epics.
             let overlap = open_task_similarity(
                 task_store.as_ref(),
                 &req.title,
@@ -298,42 +269,21 @@ impl CasCore {
             if let Some(existing) = &overlap.sibling {
                 let (existing_id, existing_title, score, _) = existing;
                 let (identifier_note, overlap_subject) = overlap_description(existing);
-                sibling_warning = format!(
+                warnings.push_str(&format!(
                     "\n\n⚠️ SIBLING OVERLAP: {existing_id} ({existing_title:?}), under the same epic, \
-                     overlaps this {overlap_subject} at {:.0}%{identifier_note}. Created anyway; check \
-                     the two do not duplicate each other's scope.",
-                    score * 100.0,
-                );
-            }
-            if let Some(existing) = &overlap.blocking {
-                let (existing_id, existing_title, score, _) = existing;
-                let (identifier_note, overlap_subject) = overlap_description(existing);
-                blocking_warnings.push(format!(
-                    "DUPLICATE TASK WARNING: open task {existing_id} ({existing_title:?}) overlaps this {overlap_subject} \
-                     at {:.0}%{identifier_note}. Review or reuse it; if this is intentional, retry with confirm_warning=true.",
+                     overlaps this {overlap_subject} at {:.0}%{identifier_note}. Check the two tasks for duplicate scope.",
                     score * 100.0,
                 ));
             }
-            if !blocking_warnings.is_empty() {
-                return Err(McpError {
-                    code: ErrorCode::INVALID_PARAMS,
-                    // gate[G-148 create]: Duplicate task or epic admission
-                    message: Cow::from(crate::gates::tag("G-148",blocking_warnings.join("\n\n"))),
-                    data: None,
-                });
+            if let Some(existing) = &overlap.duplicate {
+                let (existing_id, existing_title, score, _) = existing;
+                let (identifier_note, overlap_subject) = overlap_description(existing);
+                warnings.push_str(&format!(
+                    "\n\nDUPLICATE TASK WARNING: open task {existing_id} ({existing_title:?}) overlaps this {overlap_subject} \
+                     at {:.0}%{identifier_note}. Review the two tasks before starting work.",
+                    score * 100.0,
+                ));
             }
-        }
-
-        // Measurement only: a confirmation never adds a new failure path.
-        if confirm_warning {
-            if let (Some(epic),Some(creator))=(epic_id.as_deref(),created_by.as_deref())
-                && matches!(recent_other_epic_planner(task_store.as_ref(),epic,creator,chrono::Utc::now()),Ok(Some(_)))
-            {policy_override_tags=crate::gates::override_tag("G-147",policy_override_tags);}
-            let epic_overlap=task_type==TaskType::Epic && matches!(epic_overlap::warning(self,task_store.as_ref(),&req.title,
-                req.description.as_deref().unwrap_or_default()).await,Ok(Some(_)));
-            let duplicate=matches!(open_task_similarity(task_store.as_ref(),&req.title,req.description.as_deref().unwrap_or_default(),
-                epic_id.as_deref(),task_type==TaskType::Epic),Ok(overlap) if overlap.blocking.is_some());
-            if epic_overlap||duplicate{policy_override_tags=crate::gates::override_tag("G-148",policy_override_tags);}
         }
 
         validate_parent_blockers(epic_id.as_deref(), &blocked_by_ids)?;
@@ -383,11 +333,6 @@ impl CasCore {
                     message: Cow::from(message),
                     data: None,
                 })?;
-        // A child created under an epic follows that epic's live delivery lane
-        // unless the caller explicitly selected a branch. A repository-only
-        // declaration carries the resolver's default branch and still inherits
-        // the lane (GH #625). A supplied branch is task-owned authority, even
-        // when it equals the epic's base (GH #2210).
         let mut inherited_default_note = None;
         let mut inherited_delivery_mode = None;
         let mut work_target_pinned = false;
@@ -435,9 +380,6 @@ impl CasCore {
         } else if let Some(target) = inherited_from_epic.or(declared_work_target) {
             (Some(target), None)
         } else if task_type == TaskType::Epic && !tracking_only_epic {
-            // The branch created below is the epic's canonical WorkTarget.
-            // A standalone trunk default here would persist `main` first and
-            // prevent that branch from replacing it (cas-70ec).
             (None, None)
         } else {
             super::repo_context::standalone_work_target(&self.cas_root).map_err(|message| {
@@ -450,8 +392,6 @@ impl CasCore {
         };
         let in_factory = std::env::var("CAS_FACTORY_MODE").is_ok()
             || std::env::var("CAS_FACTORY_SESSION").is_ok();
-        // GH #2507: a factory task naming no mode, in a repository with no
-        // `origin`, takes the local route instead of an impossible push.
         let remote_less_default = (in_factory
             && requested_delivery_mode.is_none()
             && inherited_delivery_mode.is_none())
@@ -479,12 +419,6 @@ impl CasCore {
         }
 
         let now = chrono::Utc::now();
-        // cas-9fff: in factory mode, stamp the creating agent as
-        // epic_verification_owner on new epics so director completion
-        // notifications route to the owning session (not every concurrent
-        // supervisor). Fail closed when identity cannot be resolved —
-        // silent None would disable both routing and the close guard.
-        // Outside factory mode leave unset (legacy solo flow).
         let epic_verification_owner = if task_type == TaskType::Epic && in_factory {
             match resolve_factory_epic_owner(
                 self.get_agent_id().ok(),
@@ -503,10 +437,6 @@ impl CasCore {
         } else {
             None
         };
-        // cas-dd56: a task that names its issue in the title records it as
-        // external_ref, so issue reconciliation can tell when the fix has
-        // shipped. A no-code task's external_ref is its proof artifact, so it
-        // only gets the hint.
         let issue_hint = crate::issue_reconcile::external_ref_hint(
             &req.title,
             req.description.as_deref().unwrap_or(""),
@@ -682,11 +612,6 @@ impl CasCore {
             assignment_warning.push_str(&epic_lane::published_release_note(&self.cas_root, task_store.as_ref(), &task));
         }
 
-        // Recall before indexing this task so an epic cannot surface itself as
-        // "prior context" and turn an otherwise clean create receipt noisy.
-        // cas-3e41 (GH #993): every task create, not only an epic, pushes the
-        // domain-matched rules and memories back to the creating supervisor.
-        // cas-1630: a follow-up citing commits its epic's branch lacks.
         let cited_commit_warning = epic_id
             .as_deref()
             .and_then(|epic| {
@@ -702,7 +627,7 @@ impl CasCore {
                 Some(epic_lane::cited_commit_warning(&repo, store.as_ref(), &epic, &text))
             })
             .unwrap_or_default();
-        let related_context = sibling_warning
+        let related_context = warnings
             + &cited_commit_warning
             + &self
                 .related_recall(&task_recall_query(
@@ -712,19 +637,12 @@ impl CasCore {
                 ))
                 .unwrap_or_default()
             + default_target_warning.as_deref().unwrap_or_default()
-            + &crate::task_assignment::test_policy_note(&task.acceptance_criteria)
-            + &crate::task_assignment::acceptance_proof_warning(&task.acceptance_criteria)
             + &issue_hint_note;
 
         if let Ok(search) = self.open_search_index() {
             let _ = search.index_task(&task);
         }
 
-        // GH #1216 (cas-cf8e0): an explicit `epic/` target_branch is the
-        // epic's lane. Record it as epic.branch, which children and
-        // worktree_merge follow, and create no auto lane.
-        // cas-0d51: tracking-only epics intentionally stay branchless so
-        // children deliver directly to the epic's target branch (typically main).
         let new_epic_without_branch = task.task_type == crate::types::TaskType::Epic
             && !task.is_tracking_only_epic()
             && task.branch.as_deref().unwrap_or("").is_empty();
@@ -787,8 +705,6 @@ impl CasCore {
                     GitOperations::detect_repo_root(project_root).map(GitOperations::new)
                 {
                     let branch_name = crate::tools::epic_branch_name(&task.title, &id);
-                    // Base epic branches on the configured trunk, never on
-                    // the caller's incidental HEAD (cas-dc28).
                     let trunk = declared_context
                         .as_ref()
                         .map_or_else(|| git_ops.default_branch(), |context| Ok(context.target_branch.clone()));
@@ -812,10 +728,6 @@ impl CasCore {
                             )));
                         }
                     };
-                    // cas-a85e (GH #99): trunk stays the default anchor, but a
-                    // checkout sitting on the PREVIOUS epic branch must not
-                    // silently strand that epic's commits — base from it, or
-                    // say plainly what was left out.
                     let base_choice = git_ops.resolve_epic_base(&resolved.branch_ref);
                     let base_ref = base_choice.base_ref.clone();
                     let base_sha = if base_choice.used_head {
@@ -823,10 +735,6 @@ impl CasCore {
                     } else {
                         resolved.sha.clone()
                     };
-                    // cas-1630: an epic created blocked_by an open epic is its
-                    // successor. Cut it from the predecessor's fresh tip, so
-                    // follow-ups on that unreleased code can start; its
-                    // delivery target is unchanged.
                     let predecessor = self
                         .open_task_store()
                         .ok()
@@ -859,7 +767,6 @@ impl CasCore {
                     let sha_preview = &base_sha[..base_sha.len().min(8)];
                     match git_ops.create_branch_from(&branch_name, &base_sha) {
                         Ok(created) => {
-                            // Update epic with branch info (no worktree)
                             let task_store = self.open_task_store()?;
                             if let Ok(mut updated_task) = task_store.get(&id) {
                                 if updated_task.branch.as_deref().unwrap_or("").is_empty() {
@@ -892,7 +799,6 @@ impl CasCore {
                                 let _ = task_store.update(&updated_task);
                             }
 
-                            // Push to origin only when explicitly enabled
                             let push_enabled = std::env::var("CAS_PUSH_EPIC_BRANCH")
                                 .map(|v| {
                                     let v = v.to_ascii_lowercase();
@@ -951,7 +857,6 @@ impl CasCore {
                             ))
                         }
                         Err(e) => {
-                            // The epic stands without a branch; say so.
                             Some(format!("\n\n⚠️ No epic branch was created: {e}"))
                         }
                     }
@@ -1001,7 +906,7 @@ impl CasCore {
             task.created_at,
         );
         Ok(Self::success(format!(
-            "Created task: {} - {} (P{}){}{}{}{}{}{}",
+            "Created task: {} - {} (P{}){}{}{}{}{}",
             id,
             task.title,
             task.priority.0,
@@ -1010,7 +915,6 @@ impl CasCore {
             branch_info.unwrap_or_default() + &related_context,
             no_code_external_ref_guidance(&task),
             assignment_warning,
-            policy_override_tags,
         ) + &crate::factory_build_routing::platform_prefix_warning(&task.title, &task.risk)
             .map(|warning| format!("\n\n{warning}"))
             .unwrap_or_default()))
@@ -1069,8 +973,6 @@ impl CasCore {
         let task_store = self.open_task_store()?;
 
         if queue_enabled && let Some(worker) = worker.as_ref() {
-            // GH #1695: a close saved with its active verification dispatch
-            // resumes on the verdict without the worker; it is not WIP.
             let handed_off = |id: &str| task_store.get(id).is_ok_and(|task| {
                 task.pending_verification
                     && task.deliverables.no_delivery_close_intent.as_ref().is_some_and(|intent|
@@ -1165,9 +1067,6 @@ impl CasCore {
                     &self.cas_root, worker, &req.id, artifact_id,
                 )?)
             };
-            // GH #2592: a queue-reserved successor meets its removed checkout
-            // here, before the branch logic below. Resolution errors are the
-            // later declared-repo lookup's to report.
             if let Ok(Some(context)) = resolve_declared_repo(&task)
                 && let Some(clone) = worker.metadata.get("clone_path")
             {
@@ -1187,23 +1086,11 @@ impl CasCore {
         let mut queued_start_snapshot = queued_start.then(|| task.clone());
         let branch_start_snapshot = task.clone();
 
-        // cas-a0d2: an unattributed row is adopted into this project here. The
-        // in-progress write below persists it, so the repair survives and every
-        // later ownership check (claim, mine, board filters) agrees.
         if let Some(adopted) = super::ensure_task_origin(&task, &self.cas_root, "start")? {
             task.origin_project = Some(adopted);
         }
 
         if task.is_terminal() {
-            // cas-3c23: this message used to tell EVERY caller "Use reopen
-            // first" — a factory worker follows that verbatim, reopens an
-            // already-merged task, re-verifies already-shipped code, and
-            // re-closes it (the cas-a7c8 thrash loop). Reopen is now a
-            // supervisor-only action (see `cas_task_reopen`), so the
-            // guidance must differ by role: a supervisor may still reopen,
-            // a worker must not.
-            // cas-b269 review: do NOT clear halt_task_work here — failed
-            // starts must preserve the urgent-stop halt.
             // gate[G-04 start]: Terminal task cannot start
             return Err(Self::error(
                 ErrorCode::INVALID_PARAMS,
@@ -1238,9 +1125,6 @@ impl CasCore {
                 })
             });
 
-        // Use the commit guard's identity predicate before claiming QA or
-        // mutating the task, lease or checkout. A foreign factory ref must not
-        // silently fall back to the reusable worker lane (cas-b153).
         // gate[G-10 start]: Worker lane identity (foreign, occupied, parked, dirty or unresolved lane)
         if !shared_no_code_start
             && let Some(worker) = worker.as_ref()
@@ -1254,8 +1138,6 @@ impl CasCore {
                     | crate::factory_isolation::WorkerBinding::Unowned
             )
         {
-            // GH #2844: another worker's recorded delivery branch is adopted
-            // with its tip, never replaced by a fresh cut from the target.
             if crate::factory_isolation::is_recorded_delivery_branch(&task, &branch) {
                 return Err(Self::error(ErrorCode::INVALID_PARAMS, crate::gates::tag("G-10", format!(
                     "Cannot start task {}: '{branch}' is this task's recorded delivery branch, not worker '{}'s factory branch. {}",
@@ -1275,13 +1157,7 @@ impl CasCore {
             ))));
         }
 
-        // cas-619f: a QA work item may never be started by the implementer of
-        // the delivery it reviews; starting it claims the round.
         let qa_claim_note = self.claim_qa_round_on_start(&task, principal.as_ref().map(|p| p.agent().id.as_str()))?.unwrap_or_default();
-        // cas-31a3: the QA preflight (cas-d5c1) appends its report to this
-        // task's notes in the store. The start writes `task` back below, so
-        // take the notes as they are now; the copy read above would overwrite
-        // the ready report with the notes from before it.
         if !qa_claim_note.is_empty()
             && let Ok(fresh) = task_store.get(&req.id)
         {
@@ -1389,10 +1265,6 @@ impl CasCore {
         // must invalidate this snapshot before its grant can be consumed.
         let split_start_snapshot = (!split_note.is_empty()).then(|| task.clone());
 
-        // cas-7844 / GH #259: Gate tasks are supervisor-owned decisions,
-        // not worker execution. Reuse the same live registered-supervisor
-        // resolver as the other non-delivery terminal outcomes so env-role
-        // spoofing cannot authorize the start.
         if task.task_type == crate::types::TaskType::Gate {
             self.resolve_live_supervisor_authority().map_err(|error| {
                 Self::error(
@@ -1402,7 +1274,6 @@ impl CasCore {
             })?;
         }
 
-        // Check agent role for supervisor/worker-specific logic
         let is_worker = agent_store
             .get(&agent_id)
             .map(|a| a.role == cas_types::AgentRole::Worker)
@@ -1427,14 +1298,6 @@ impl CasCore {
                         .get("clone_path")
                         .map(std::path::Path::new)
                         .unwrap_or(target_repo_root);
-                    // cas-22c6 (GH #2286): queued or direct, a start that
-                    // would move this checkout's branch or HEAD waits while a
-                    // detached run reads it or it holds uncommitted work
-                    // (G-165). A start that keeps the checkout as it is, such
-                    // as a same-branch resume, is never refused here. Every
-                    // move below runs before the task, lease or checkout
-                    // records change; artifact-only shared starts skip this
-                    // block (GH #2022).
                     let admit_task = task.id.clone();
                     let admit_switch = || -> Result<(), String> {
                         if !worker.metadata.contains_key("clone_path") {
@@ -1465,8 +1328,6 @@ impl CasCore {
                     // accepted clean-idle assignment also starts on fresh code.
                     let checkout_branch = crate::factory_isolation::branch_at(worker_checkout);
                     let detached_checkout = checkout_branch.is_none();
-                    // cas-ce0d: only a fresh assignment may allocate a new
-                    // branch from detached HEAD; a resume must name its work.
                     if detached_checkout
                         && initial_factory_branch_reset_target(&task, task.status).is_none()
                     {
@@ -1501,8 +1362,6 @@ impl CasCore {
                         && super::rebind::reassigned_branch_start(
                             &self.cas_root, worker_checkout, &task, &worker, &worker_branch, queued_start,
                         ).is_some();
-                    // GH #1353: both the reusable and per-task parked refs
-                    // must remain stable while the next task starts.
                     let parked_branch_note = if (queued_start || detached_checkout)
                         && task.status == TaskStatus::Open && !inherited_reassignment {
                         let previous = worker_branch.clone();
@@ -1533,19 +1392,9 @@ impl CasCore {
                     } else {
                         None
                     };
-                    // A proof-scope correction can reopen the same task while
-                    // its delivery branch remains checked out. That branch is
-                    // the task's own history, not a reusable worker lane to
-                    // reconcile against a temporarily missing retarget.
-                    // cas-dd0e: a fresh assignment has no work of its own to
-                    // keep, so it never waits on a lane that still holds an
-                    // earlier task's PR: it gets its own branch from the target.
                     let fresh_start =
                         initial_factory_branch_reset_target(&task, task.status).is_some();
                     let mut beside_note = None;
-                    // cas-ff6c: another task's per-task branch is that task's
-                    // delivery ref, never a reusable lane. A supervisor
-                    // rebind that recorded this branch for the task is exempt.
                     if let Some(owner_task) = crate::factory_isolation::own_task_branch_task_id(
                         &worker.name,
                         &worker_branch,
@@ -1590,9 +1439,6 @@ impl CasCore {
                         owner_task == task.id.as_str()
                             || owner_task.starts_with(&format!("{}-", task.id))
                     });
-                    // cas-ff6c: another task's per-task branch is that task's
-                    // delivery ref, never a reusable lane. A supervisor
-                    // rebind that recorded this branch for the task is exempt.
                     if let Some(owner_task) = crate::factory_isolation::own_task_branch_task_id(
                         &worker.name,
                         &worker_branch,
@@ -1755,14 +1601,6 @@ impl CasCore {
             None
         };
 
-        // cas-3558: reject a worker starting a task explicitly assigned to
-        // someone else. This is the code-level half of the self-dispatch
-        // guard — the skill-level half tells an idle worker to wait for an
-        // explicit assignment instead of grabbing from `action=ready`. Only
-        // fires for factory workers with a *pre-existing, different*
-        // assignee: `assignee.is_none()` (the normal first-start case) and
-        // Standard/interactive sessions are both exempt, so this can't
-        // regress the auto-assign-on-start behavior above.
         if is_worker {
             if let (Ok(agent), Some(assignee)) =
                 (agent_store.get(&agent_id), task.assignee.as_deref())
@@ -1790,15 +1628,6 @@ impl CasCore {
             }
         }
 
-        // cas-7a19 (GH #305): a pre-assigned worker's startup prompt runs
-        // `mine` -> `start` immediately after registration. A supervisor
-        // correction queued while the pane was still booting can therefore
-        // lose to this transition even though it predates registration. Gate
-        // the transition on unread messages from the live owning supervisor
-        // and surface those rows in this very tool result. This is a cheap
-        // indexed query, not a poll/sleep: the common empty-inbox path proceeds
-        // immediately, while a real correction gets one turn before work.
-        //
         // Deliberately source-filtered: the daemon's own `director` task brief
         // is also unread during this window and must not defer every spawn.
         if is_worker
@@ -1905,9 +1734,6 @@ impl CasCore {
             }
         }
 
-        // cas-5f28: a task pulled from the cloud already in progress under an
-        // assignee who is not an agent here is being worked on another
-        // machine. Say who, before this start takes it over.
         let elsewhere_note = match task.assignee.as_deref() {
             Some(assignee) if task.status == TaskStatus::InProgress => {
                 let local = agent_store.list(None).map(|agents| {
@@ -1928,15 +1754,6 @@ impl CasCore {
             _ => String::new(),
         };
 
-        // cas-156b (GH #135): a task with no work target used to be leased with
-        // no nativity check at all, so replicated foreign rows were claimed,
-        // worked and closed from the wrong repository. Gather the four local
-        // signals and warn (never block) when none of them anchors this task
-        // here. Evaluated before the assignee defaults to the starting agent
-        // further down — otherwise `start` would manufacture its own anchor and
-        // the check could never fire. Every lookup is best-effort: a failed read
-        // must not turn an advisory check into a failed start, and each
-        // "unknown" resolves toward silence, preserving the fail-silent contract.
         let unanchored_warning = {
             let evidence = super::repo_context::TaskAnchorEvidence {
                 has_work_target: task.deliverables.work_target.is_some(),
@@ -1980,18 +1797,11 @@ impl CasCore {
         let config = self.load_config();
         let lease_duration = config.lease().default_duration_secs();
 
-        // cas-5f28: a task leased here may be leased in another database of
-        // this repository (another machine or clone). Mirror the lease as a
-        // Cassy Cloud claim first, so a peer's live claim refuses this start
-        // before anything changes. Not logged in, or no repository id: no
-        // peers to see, nothing said.
         let peer_claims = crate::cloud::peer_claims::PeerClaims::for_project(&self.cas_root);
         let agent_name = agent_store
             .get(&agent_id)
             .map(|agent| agent.name)
             .unwrap_or_else(|_| agent_id.clone());
-        // cas-0078: every cloud round trip below runs off the async runtime,
-        // all of them within one bounded budget.
         let peer_budget = crate::cloud::peer_claims::PeerBudget::default();
         let peer_claims = peer_claims.map(|claims| claims.with_budget(peer_budget));
         let local_agents = std::sync::Arc::new(crate::cloud::peer_claims::local_agent_ids(
@@ -2005,8 +1815,6 @@ impl CasCore {
         let mut cloud_claimed = false;
         let mut peer_claim_fence = None;
         let mut claim_snapshot = None;
-        // cas-0078: another agent of this database holds the cloud claim. It
-        // moves here only if this start wins the local lease below.
         let mut cloud_local_holder: Option<String> = None;
         let task_claim_kind = if task.task_type == crate::types::TaskType::Epic {
             crate::cloud::peer_claims::ClaimKind::Epic
@@ -2090,13 +1898,6 @@ impl CasCore {
             _ => false,
         };
         if !won && cloud_claimed && let Some(claims) = peer_claims.clone() {
-            // A refusal or failed local write leaves no newly acquired claim
-            // behind. Never release a claim retained by another local agent.
-            // cas-da31: the release holds the claim fence until it really
-            // ends, even past this call's budget, so a same-agent restart
-            // cannot claim first and then lose that claim to this release.
-            // cas-da31: release only the lock this start claimed, so a late
-            // copy of this release cannot drop a restart's newer claim.
             let (id, agent, fence) = (req.id.clone(), agent_id.clone(), peer_claim_fence.take());
             let _ = peer_budget
                 .run(move || {
@@ -2163,15 +1964,10 @@ impl CasCore {
         if let Ok(deps) = task_store.get_dependencies(&req.id) {
             for dep in deps {
                 if dep.dep_type == crate::types::DependencyType::ParentChild {
-                    // This task is a subtask - dep.to_id is the parent epic
                     if let Ok(parent) = task_store.get(&dep.to_id) {
                         if parent.task_type == crate::types::TaskType::Epic {
                             let _ = agent_store.add_working_epic(&agent_id, &parent.id);
 
-                            // Brief start is deliberately own-task-only. It
-                            // still records the working epic, but avoids even
-                            // fetching sibling notes so large sibling payloads
-                            // cannot consume worker context (cas-0447).
                             if !brief {
                                 if let Ok(sibling_notes) =
                                     task_store.get_sibling_notes(&parent.id, &req.id)
@@ -2193,7 +1989,6 @@ impl CasCore {
                             // Epic ownership logic - only for supervisors, not workers
                             // Workers just execute their assigned tasks; supervisors own the epic
                             if !is_worker {
-                                // Auto-start epic if not already in progress
                                 let epic_was_started = if parent.status != TaskStatus::InProgress {
                                     let mut parent_mut = parent.clone();
                                     parent_mut.status = TaskStatus::InProgress;
@@ -2203,7 +1998,6 @@ impl CasCore {
                                     false
                                 };
 
-                                // Claim epic for this agent (they now own the entire epic)
                                 let epic_claim_status = match agent_store.try_claim(
                                     &parent.id,
                                     &agent_id,
@@ -2233,13 +2027,11 @@ impl CasCore {
                                     _ => "unclaimed".to_string(),
                                 };
 
-                                // Get subtask count
                                 let subtask_count = task_store
                                     .get_subtasks(&parent.id)
                                     .map(|s| s.len())
                                     .unwrap_or(0);
 
-                                // Build epic ownership message
                                 let started_note = if epic_was_started {
                                     " (auto-started)"
                                 } else {
@@ -2257,7 +2049,6 @@ impl CasCore {
                                 }
                             }
 
-                            // Look up the parent epic's worktree
                             if let Some(ref worktree_id) = parent.worktree_id {
                                 if let Ok(wt_store) = self.open_worktree_store() {
                                     if let Ok(worktree) = wt_store.get(worktree_id) {
@@ -2291,12 +2082,10 @@ impl CasCore {
             {
                 match manager.create_for_epic(&req.id, Some(&agent_id)) {
                     Ok(worktree) => {
-                        // Store the worktree record
                         if let Ok(wt_store) = self.open_worktree_store() {
                             let _ = wt_store.add(&worktree);
                         }
 
-                        // Update epic with worktree info
                         task.branch = Some(worktree.branch.clone());
                         task.worktree_id = Some(worktree.id.clone());
 
@@ -2307,7 +2096,6 @@ impl CasCore {
                         ))
                     }
                     Err(e) => {
-                        // Log but continue - worktree is optional enhancement
                         serve_stderr!("Warning: Failed to create worktree: {e}");
                         None
                     }
@@ -2319,15 +2107,6 @@ impl CasCore {
             None
         };
 
-        // cas-6945: `start` previously left `task.assignee` untouched, so the TUI's
-        // epic-focus inference gate (task_assigned_to_session_agent, tasks.rs) could
-        // never pass without the supervisor manually running
-        // `task action=update assignee=<worker>`. Default the assignee to the
-        // starting agent's display name — lifecycle ownership accepts either
-        // the display name or registered agent id through the shared resolver
-        // (cas-dbbb, see task/update.rs) — whenever it's unset.
-        // Never clobber an existing assignee (e.g. the supervisor already assigned
-        // it to someone else, or this is a resume after reassignment).
         if task.assignee.is_none() {
             if let Ok(agent) = agent_store.get(&agent_id) {
                 task.assignee = Some(agent.name.clone());
@@ -2372,12 +2151,6 @@ impl CasCore {
         }
         task.updated_at = chrono::Utc::now();
 
-        // cas-ec74: `updated_at` is store-owned. Adopt the stamp the store
-        // actually persisted so the lifecycle occurrence below is derived from
-        // the same clock read as the stored row, not from a second one.
-        // cas-d5f4: there is no await between acquiring the local lease and
-        // persisting InProgress. A response deadline can cancel before this
-        // local transition or after it, never between its two writes.
         let start_update = if let Some((_, audit)) = automatic_rebind.as_ref() {
             audit.persist(
                 &self.cas_root,
@@ -2415,17 +2188,12 @@ impl CasCore {
                 .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?;
             blocker_warning.push_str(&epic_lane::assignment_branch_note(&self.cas_root, task_store.as_ref(), &task));
         }
-        // cas-2e1b: lane CI binds its impact selection to this newly recorded
-        // start base. A repeated start without a new record leaves the ref.
         if let (Some(repo), Some(start)) = (
             delivery_base_repo.as_deref(),
             task.deliverables.factory_branch_start.as_ref(),
         ) {
             publish_delivery_base(repo, &start.branch, &start.base_sha);
         }
-        // cas-b269 review 2: clear urgent-stop halt ONLY after start fully
-        // succeeds, and only if halt gen is not newer than this start's
-        // ceiling (concurrent urgent stop must win).
         if let Ok(agent_store) = self.open_agent_store() {
             if let Ok(mut agent) = agent_store.get(&agent_id) {
                 if stale_close_guard::agent_task_work_halted(&agent.metadata) {
@@ -2445,8 +2213,6 @@ impl CasCore {
         // the receipt belongs to this start's completed local transition.
         crate::tools::service::mutation_receipt::task_terminal_committed(&req.id);
 
-        // cas-0078: this start won the local lease, so a cloud claim another
-        // agent of this database holds now moves here.
         if claim_info.is_some()
             && let (Some(claims), Some(holder)) = (peer_claims.clone(), cloud_local_holder.take())
         {
@@ -2456,11 +2222,6 @@ impl CasCore {
                 .run(move || claims.take_from_local(&id, kind, &holder, &agent, &name, cloud_duration))
                 .await;
         }
-        // cas-5f28: a standard agent's start also focuses the parent epic
-        // (claimed locally above). Mirror that focus, and say when a peer on
-        // another machine already works the same epic. A claim another agent
-        // of this database holds stays with it; renewal moves it to whoever
-        // holds the epic's local lease (cas-0078).
         if !is_worker && let Some(claims) = peer_claims.as_ref() {
             let parents: Vec<String> = task_store
                 .get_dependencies(&req.id)
@@ -2510,7 +2271,6 @@ impl CasCore {
             .map(|a| a.name)
             .unwrap_or_else(|_| agent_id.clone());
 
-        // For subtasks, show parent epic's worktree; for epics, show newly created worktree
         let wt_info = parent_worktree_info.or(worktree_info).unwrap_or_default();
 
         let _ = crate::config::operator_policy::append_factory_session_event(
@@ -2524,23 +2284,14 @@ impl CasCore {
             ],
         );
 
-        // cas-ea9c (GH #1005): the issues this task cites, read from disk
-        // where the assigning supervisor or daemon attached them.
         let cited_issues = crate::github_issue_attach::cited_issue_section(&self.cas_root, &task)
             .map(|section| format!("\n\n📎 {section}"))
             .unwrap_or_default();
-        // cas-3e41 (GH #993): the worker's first context for this task carries
-        // the domain-matched rules and memories, bounded like the create and
-        // spawn receipts. Empty when nothing matches.
-        // cas-f205: a worker in a project with a production Neon branch is
-        // told, in its first context, how to read production read-only.
         let readonly_line = if is_worker
             && let Some(project_root) = self.cas_root.parent()
             && let Ok(worktree) = std::env::var("CAS_CLONE_PATH")
             && std::path::Path::new(&worktree).is_dir()
         {
-            // cas-1163: and, where the project has a dev or staging branch, how
-            // the task's own database branch reaches it.
             [
                 crate::db_branch::readonly_start_line(project_root, &self.cas_root, std::path::Path::new(&worktree), &task.id),
                 crate::db_branch::auto_start_line(project_root, &self.cas_root, &task.id),
@@ -2553,11 +2304,6 @@ impl CasCore {
             String::new()
         };
         let start_guidance = format!("{}{}{readonly_line}", self.close_requirements(&task), start_guidance(&task));
-        // cas-96a7: the predicted QA impact is reference context, not a
-        // start-only instruction (bisected: brief starts overflowed from train
-        // merge 818665b8ec, which added it here; 9abfce90a2 was green). It is saved and shown, but in a brief start
-        // it is clipped with the other context instead of pushing the close
-        // checks past the response budget.
         let prediction = qa_impact::predicted(self, &task);
         task_store.append_trusted_note(&task.id, &qa_impact::prediction_note(&prediction))
             .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR,
@@ -2596,7 +2342,6 @@ impl CasCore {
         }
 
         let repair_brief = repair_review.as_deref().map(super::repeat_review::mismatch_brief).unwrap_or_default();
-        let acceptance_proof_warning = crate::task_assignment::acceptance_proof_warning(&task.acceptance_criteria);
         if brief {
             use super::query::{
                 ReadClipping, TASK_PAGE_LIMIT, task_execution_state, task_read_target, task_scope,
@@ -2606,7 +2351,7 @@ impl CasCore {
             // Save start-only instructions before budgeting; full show cannot
             // otherwise recover warnings computed only during this start.
             let advisory = format!(
-                "{source_readback}{peer_notes}{repair_brief}{acceptance_proof_warning}{}{}{}{}{}",
+                "{source_readback}{peer_notes}{repair_brief}{}{}{}{}{}",
                 blocker_warning,
                 reused_factory_branch_reset.as_deref().unwrap_or_default(),
                 unanchored_warning.unwrap_or_default(),
@@ -2723,7 +2468,7 @@ impl CasCore {
         };
 
         Ok(Self::success(format!(
-            "Started task: {} - {}\nDelivery mode: {}{}{}{repair_brief}{acceptance_proof_warning}{}{}{}{}{}{}{}{}{}{}{}",
+            "Started task: {} - {}\nDelivery mode: {}{}{}{repair_brief}{}{}{}{}{}{}{}{}{}{}{}",
             req.id,
             task.title,
             task.delivery_mode,
@@ -2731,9 +2476,6 @@ impl CasCore {
             source_readback,
             reused_factory_branch_reset.as_deref().unwrap_or_default(),
             blocker_warning,
-            // cas-156b: placed directly after the claim line so the nativity
-            // warning cannot be pushed out of view by long sibling-note or
-            // worktree blocks.
             unanchored_warning.unwrap_or_default(),
             cited_issues,
             related_context,

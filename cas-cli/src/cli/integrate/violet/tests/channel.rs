@@ -3,10 +3,6 @@ use std::cell::RefCell;
 use super::super::hub::{ChannelMapping, HubClient, HubClientError};
 use super::{ChannelRequest, register_channel_mapping, violet_hub_url};
 
-// -----------------------------------------------------------------------
-// cas-a897: `cas integrate violet --channel` maps a Slack channel to this
-// project through the hub's channel→project API
-// -----------------------------------------------------------------------
 
 #[derive(Default)]
 struct FakeChannelHub {

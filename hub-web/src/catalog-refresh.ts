@@ -1,4 +1,3 @@
-/** One event-driven catalog flight, with a guaranteed trailing refresh. */
 export class CoalescedRefresh {
   private running?: Promise<void>;
   private pending = false;
@@ -12,7 +11,6 @@ export class CoalescedRefresh {
 
   request(): Promise<void> {
     this.pending = true;
-    // Publish the flight before invoking refresh, including reentrant callers.
     this.running ??= Promise.resolve().then(() => this.drain());
     return this.running;
   }
@@ -28,8 +26,6 @@ export class CoalescedRefresh {
         catch (error) { this.failed(error); }
       } while (this.pending);
     } finally {
-      // Clear synchronously with the final pending check so no event is lost
-      // between the drain resolving and a separate promise-finally callback.
       this.running = undefined;
     }
   }

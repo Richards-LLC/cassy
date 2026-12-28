@@ -79,8 +79,6 @@ pub(super) fn request_close_verification_dispatch(
         let matching_proof = dispatch.owner_agent_id == owner_id
             && dispatch.receipt().map_err(cas_store::StoreError::Parse)? == boundary.receipt().map_err(cas_store::StoreError::Parse)?
             && dispatch.repository == boundary.repository;
-        // cas-afd2: the corrected report and its fresh review become visible
-        // together. Never rewrite an active cycle or a concurrently changed proof.
         if let Some((before, closing)) = no_code_close
             .or_else(|| renewal.map(|(_, before, closing)| (before, closing)))
             .filter(|_| matching_proof)

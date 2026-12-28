@@ -9,11 +9,6 @@ import {
 } from "./transcript";
 import { scrollRegion, type ScrollRegion } from "./scroll-region";
 
-/**
- * The pane's rows, as the transcript needs to see them. Implemented by the Raw
- * output source (raw-output.ts); kept as an interface so the reading view can
- * be driven from a test or a fixture.
- */
 export interface TranscriptSource {
   rows(): readonly TranscriptRow[];
   theme(): TranscriptTheme;
@@ -22,7 +17,6 @@ export interface TranscriptSource {
   scrollToBottom(): void;
 }
 
-/** Rows paged in when the reader reaches the top of the current screen. */
 const SCROLLBACK_PAGE_ROWS = 5;
 
 const isDiagram = (line: TranscriptLine): boolean => /[\u2500-\u257f]/u.test(line.text);
@@ -43,8 +37,6 @@ export class TranscriptView {
     this.source = source;
     this.element = document.createElement("div");
     this.element.className = "transcript";
-    // A transcript is a log, not a live region that re-reads itself: screen
-    // readers get the role without being interrupted on every streamed frame.
     this.element.setAttribute("role", "log");
     this.lines = document.createElement("div");
     this.lines.className = "transcript-lines";
@@ -59,7 +51,6 @@ export class TranscriptView {
     this.scroll = scrollRegion(this.element);
   }
 
-  /** Re-reads the grid and repaints the lines whose content actually changed. */
   update(): void {
     if (this.disposed) return;
     const lines = transcriptLines(this.source.rows(), this.source.theme());
@@ -102,9 +93,6 @@ export class TranscriptView {
     if (existing && this.keys.get(existing) === key) return;
     const node = existing?.tagName === "P" ? existing : document.createElement("p");
     node.className = ["transcript-line", line.blank ? "blank" : "", diagram ? "transcript-line--diagram" : ""].filter(Boolean).join(" ");
-    // The hanging indent is the whole point of the reflow: a wrapped
-    // continuation stays inside its own gutter instead of restarting at
-    // column 0 the way the squeezed grid did.
     node.style.paddingLeft = !diagram && line.indent > 0 ? `${line.indent}ch` : "";
     node.style.textIndent = !diagram && line.indent > 0 ? `-${line.indent}ch` : "";
     node.replaceChildren(...line.segments.map((segment) => {
@@ -160,9 +148,6 @@ export class TranscriptView {
     };
     this.following = shouldFollowTail(viewport);
     this.setJumpVisible(!this.following);
-    // Past the top of the current screen there is nothing more to scroll to in
-    // the DOM: history lives in the emulator's scrollback, so the gesture pages
-    // that back instead of dead-ending.
     if (shouldPageScrollback({ scrollTop: viewport.scrollTop, hasScrollbackAbove: this.source.hasScrollbackAbove() })) {
       this.source.scrollRows(-SCROLLBACK_PAGE_ROWS);
     }
@@ -179,12 +164,10 @@ export class TranscriptView {
     this.pinTail();
   }
 
-  /** True when the last update left no line of text to read. */
   get isBlank(): boolean {
     return this.lines.childElementCount === 0;
   }
 
-  /** True while new output pins the tail rather than leaving the reader in place. */
   get isFollowing(): boolean {
     return this.following;
   }

@@ -34,8 +34,6 @@ pub async fn close(fixture: &Recovery) -> Task {
     parked
 }
 
-/// GH #1382: a start boundary can contain UI inherited from a reused lane.
-/// Only the source range delivered after that boundary owes UI evidence.
 #[tokio::test]
 async fn close_classifies_delivery_after_start_boundary_gh1382() {
     let mut env = TestEnvGuard::temp_home();
@@ -84,8 +82,6 @@ async fn close_classifies_delivery_after_start_boundary_gh1382() {
     }
 }
 
-/// cas-2bec: spawn assigns a plain lane. The commit hook records the RED
-/// commit; close must bind the pushed GREEN tip.
 #[tokio::test]
 async fn shared_lane_red_green_close_checks_pushed_tip_cas_2bec() {
     let mut env = TestEnvGuard::temp_home();
@@ -108,7 +104,6 @@ async fn shared_lane_red_green_close_checks_pushed_tip_cas_2bec() {
             &["commit", "-qm", &format!("test({TASK}): RED regression")],
         );
         let red = git(&f.worker_path, &["rev-parse", "HEAD"]);
-        // cas-93d7: pre-push refuses the first delivery before origin updates.
         let remote = tempfile::tempdir().unwrap();
         git(remote.path(), &["init", "-q", "--bare"]);
         git(
@@ -270,8 +265,6 @@ async fn resume_release_sync_accepts_shipped_but_refuses_unshipped_foreign_commi
     }
 }
 
-/// GH #1543/#1548: a supervisor-required release import may itself contain
-/// sibling merges that have not reached this task's target yet.
 #[tokio::test]
 async fn request_changes_authorizes_only_pinned_release_import_cas_09f7() {
     let mut env = TestEnvGuard::temp_home();
@@ -343,7 +336,6 @@ async fn request_changes_authorizes_only_pinned_release_import_cas_09f7() {
         crate::mcp::tools::TaskStartRequest { id: TASK.into(), brief: Some(true), force: None }
     )).await.unwrap());
     assert_eq!(tasks.get(TASK).unwrap().status, TaskStatus::InProgress, "{started}");
-    // cas-c730 / GH #1912: start names the returned tip H-40 keeps, before proof work.
     assert!(started.contains(&f.predecessor) && started.contains("H-40"), "{started}");
     std::fs::write(f.worker_path.join("correction.txt"), "reviewed correction\n").unwrap();
     git(&f.worker_path, &["add", "correction.txt"]);
@@ -378,8 +370,6 @@ async fn request_changes_authorizes_only_pinned_release_import_cas_09f7() {
     let _ = task_attribution::started_delivery(repo, &continued).err().unwrap();
 }
 
-/// GH #1785: the active integration must get its exact parent approval
-/// before the foreign-history gate will let it park for the first time.
 #[tokio::test]
 async fn first_park_import_grant_uses_syncing_store_cas_a7b5() {
     let mut env = TestEnvGuard::temp_home();
@@ -401,8 +391,6 @@ async fn first_park_import_grant_uses_syncing_store_cas_a7b5() {
     git(repo, &["add", "child.txt"]);
     git(repo, &["commit", "-qm", "fix(cas-beef): sibling delivery"]);
     let child = git(repo, &["rev-parse", "HEAD"]);
-    // cas-8144 adopts the granted child and its ancestors. Keep real foreign
-    // work after that child so the partial grant still cannot own this import.
     std::fs::write(repo.join("second-child.txt"), "another integrated sibling\n").unwrap();
     git(repo, &["add", "second-child.txt"]);
     git(repo, &["commit", "-qm", "fix(cas-cafe): second sibling delivery"]);
@@ -466,8 +454,6 @@ async fn first_park_import_grant_uses_syncing_store_cas_a7b5() {
     let delivery = task_attribution::started_delivery(repo, &granted).unwrap().unwrap();
     assert_eq!(delivery.commits, vec![f.final_tip.clone()]);
 
-    // cas-8144 permits unnamed descendants of an approved import. A moved
-    // parent that adds another task's work must still require its own grant.
     git(repo, &["switch", "-qc", "epic/moved", &approved]);
     git(repo, &["commit", "-qm", "fix(cas-dead): unapproved advancement", "--allow-empty"]);
     git(&f.worker_path, &["reset", "--hard", &f.predecessor]);
@@ -491,8 +477,6 @@ async fn first_park_import_grant_uses_syncing_store_cas_a7b5() {
     }
 }
 
-/// GH #1558: an ordinary close after pushing a target merge must bind the
-/// merged tip, without asking the worker for an explicit commit receipt.
 #[tokio::test]
 async fn fresh_close_after_pushed_target_merge_binds_tip_without_receipt_cas_d81b() {
     let mut env = TestEnvGuard::temp_home();
@@ -539,9 +523,6 @@ async fn fresh_close_after_pushed_target_merge_binds_tip_without_receipt_cas_d81
     }
 }
 
-/// cas-03738: cas-195e started on its lane, pushed a throwaway proof branch
-/// under its per-task name, switched back to the lane and closed. Close must
-/// park the checked-out recorded lane, never the per-task proof branch.
 #[tokio::test]
 async fn close_parks_checked_out_start_lane_over_pushed_proof_branch_cas_03738() {
     let mut env = TestEnvGuard::temp_home();
@@ -705,8 +686,6 @@ async fn repark_target_sync_advances_anchor_and_merge_request_gh1355() {
 }
 
 
-/// cas-915b: releasing the implementation lease does not release its delivery
-/// from containment. A lane-CI citation is not evidence of a target merge.
 #[tokio::test]
 async fn released_request_changes_delivery_still_requires_merge_cas_915b() {
     let mut env = TestEnvGuard::temp_home();
@@ -836,11 +815,6 @@ async fn released_request_changes_delivery_still_requires_merge_cas_915b() {
     );
 }
 
-/// cas-3b81 (GH #1142): a close's cost does not grow with the task's note
-/// history. The timed-out incident tasks were old, with long histories; this
-/// close carries a ~2 MB history of receipts, SHAs and proof lines, takes the
-/// same commit_receipt gate path as a fresh task, and stays far inside the
-/// 55s tool budget.
 #[tokio::test]
 async fn long_note_history_close_stays_well_under_the_tool_budget_cas_3b81() {
     let mut short_env = TestEnvGuard::temp_home();
@@ -1168,9 +1142,6 @@ async fn cas_5dc0_merged_redelivery_cannot_create_a_postmerge_dispatch() {
         cas_store::QualityPayload::Intervention { intervention: cas_store::InterventionKind::OverrideClose, .. })), "{ledger:?}");
 }
 
-/// cas-ddb5: a parked delivery whose tip is already on the target while a gate
-/// still refuses its content (G-56) kept its source refs, so close re-parked it:
-/// COMMITTED, `awaiting_merge` unchanged. Close must answer the gate instead.
 #[tokio::test]
 async fn close_of_integrated_parked_delivery_answers_its_gate_not_a_repark_cas_ddb5() {
     let mut env = TestEnvGuard::temp_home();
@@ -1193,9 +1164,6 @@ async fn close_of_integrated_parked_delivery_answers_its_gate_not_a_repark_cas_d
     assert_eq!(task.status, TaskStatus::AwaitingMerge);
 }
 
-/// GH #2270 setup: `surface`'s delivery parks inside epic `cas-ep2270` with
-/// no reusable verdict (its earlier verifier errored). The operator records
-/// one decision for that epic and one for another epic.
 async fn parked_in_decided_epic(
     env: &mut TestEnvGuard,
     surface: &str,
@@ -1249,12 +1217,6 @@ async fn decision_close(supervisor: &CasCore, id: &str, receipt: &str, reason: S
     ).await.unwrap())
 }
 
-/// GH #2270: a contained delivery landed by git, and a later target commit
-/// superseded one of its paths. The operator's one recorded decision for the
-/// epic authorizes the close; each close cites that decision and its
-/// containment commit, with no supervisor_override. A missing, foreign or
-/// overridden decision, an unintegrated delivery and an unreviewed drop
-/// still refuse.
 #[tokio::test]
 async fn operator_decision_recovers_contained_delivery_with_reviewed_drop_gh2270() {
     let mut env = TestEnvGuard::temp_home();
@@ -1436,8 +1398,6 @@ async fn pr_into_develop_reconciles_through_post_merge_verifier_gh2282() {
     let repo = f.dir.path();
     let root = &supervisor.cas_root;
     let agents = open_agent_store(root).unwrap();
-    // cas-01081: the newer observer missed heartbeats but the stale sweep
-    // hasn't run yet. The original supervisor still heartbeats.
     let now = chrono::Utc::now();
     let live = "supervisor-session";
     rusqlite::Connection::open(root.join("cas.db")).unwrap().execute(
@@ -1513,8 +1473,6 @@ async fn manual_epic_merge_with_approval_closes_on_reconcile_gh2282() {
     let mut env = TestEnvGuard::temp_home();
     let (f, supervisor, tasks) = parked_for(&mut env, "epic/gabber-train").await;
     let repo = f.dir.path();
-    // cas-9b06: on trunk but not on its epic, the close gate would refuse it,
-    // so the pass opens no review.
     merge_into(repo, "main", BRANCH, "merge recovered worker into trunk");
     crate::factory_delivery_wake::reconcile_contained(&repo.join(".cas"), "reconcile-fixture").await.unwrap();
     assert!(cas_store::get_latest_verification_dispatch(&repo.join(".cas"), TASK).unwrap().is_none());
@@ -1593,14 +1551,10 @@ async fn supervisor_direct_verdict_binds_delivery_not_checkout_head_gh2240() {
     })).unwrap());
     let recorded = supervisor.cas_verification_add(review).await.unwrap();
     assert_ne!(recorded.is_error, Some(true), "{recorded:?}");
-    // The pre-close hook names the delivered commit, as GH2240's retry did.
     let closed = text(supervisor.cas_task_close(close(Some(f.final_tip.clone()))).await.unwrap());
     assert_eq!(tasks.get(TASK).unwrap().status, TaskStatus::Closed, "{closed}");
 }
 
-/// cas-6c33 review: the peer pushed a later commit and it landed, but the
-/// closer's cached view of the lane (its local branch and `origin/` ref) is
-/// older. The review binds the refreshed pushed tip, never the stale cache.
 #[tokio::test]
 async fn peer_lane_review_binds_the_refreshed_pushed_tip_not_a_stale_cache_cas_6c33() {
     // A remote-only lane reaches the lane lookup already spelled `origin/<lane>`.
@@ -1649,10 +1603,6 @@ async fn peer_lane_review_binds_the_refreshed_pushed_tip_not_a_stale_cache_cas_6
     }
 }
 
-/// cas-6c33 (GH2280): an approved review recorded before the fix bound the
-/// supervisor's unrelated checkout commit, while the peer's delivery merged.
-/// The supervisor's recovery close with the merged receipt must retire that
-/// review and close, never ask for the unrelated commit to be merged.
 #[tokio::test]
 async fn foreign_head_review_is_retired_not_merged_gh2280_cas_6c33() {
     let mut env = TestEnvGuard::temp_home();
@@ -2021,9 +1971,6 @@ async fn reconcile_notices_parked_deliveries_on_retired_epics_cas_2ec7() {
     }
 }
 
-/// GH #2307: the epic's PR carried a parked child into the trunk and the epic
-/// branch was then deleted everywhere. The receipt is published and the lane
-/// is intact, so recovery and close must resolve it instead of blaming either.
 #[tokio::test]
 async fn published_child_delivery_resolves_when_epic_target_is_gone_gh2307() {
     let mut env = TestEnvGuard::temp_home();
@@ -2042,8 +1989,6 @@ async fn published_child_delivery_resolves_when_epic_target_is_gone_gh2307() {
         closed.unwrap_or_else(|error| error.message.to_string())
     };
 
-    // Adversarial probe: a missing target alone is not proof of publication
-    // (cas-04c6); an unpublished delivery is still refused and names the target.
     assert!(supervisor.recover_task_delivery(TASK, &f.final_tip, "Reviewed the delivery").is_err());
     let held = close().await;
     assert!(crate::gates::codes_in(&held).contains(&"G-42") && held.contains(target), "{held}");
@@ -2060,9 +2005,6 @@ async fn published_child_delivery_resolves_when_epic_target_is_gone_gh2307() {
     assert_eq!(tasks.get(TASK).unwrap().status, TaskStatus::AwaitingMerge, "{message}");
 }
 
-/// GH #2485: a landed delivery whose close Cassy holds is told to the
-/// supervisor that owns its train, not to the supervisor whose pass adopted it;
-/// and the notice is retired once the task closes before it is delivered.
 #[tokio::test]
 async fn held_close_recovery_reaches_only_the_trains_owner_gh2485() {
     let mut env = TestEnvGuard::temp_home();
@@ -2128,10 +2070,6 @@ async fn held_close_reaches_the_trains_owner(env: &mut TestEnvGuard, verdict_aft
     assert!(!crate::qa_post_release::batch_notice_deliverable(&root, queue.as_ref(), row).unwrap());
 }
 
-/// cas-30c2 (pulse-card, Dec 8): a repair pushed to a parked delivery's branch
-/// went unnoticed until someone retried a close. The daemon's pass now moves the
-/// delivery to the pushed tip, re-binds its review candidate and sends the
-/// supervisor one wake naming the tip. A push naming another task is no repair.
 #[tokio::test]
 async fn push_to_parked_branch_rebinds_candidate_and_wakes_supervisor_cas_30c2() {
     let mut env = TestEnvGuard::temp_home();

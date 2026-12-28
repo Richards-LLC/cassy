@@ -33,7 +33,6 @@ impl CasService {
             )
         })?;
 
-        // Get the new spec
         let mut new_spec = store.get(&id).map_err(|e| {
             Self::error(
                 ErrorCode::INVALID_PARAMS,
@@ -41,7 +40,6 @@ impl CasService {
             )
         })?;
 
-        // Get the old spec
         let mut old_spec = store.get(&supersedes_id).map_err(|e| {
             Self::error(
                 ErrorCode::INVALID_PARAMS,
@@ -49,12 +47,10 @@ impl CasService {
             )
         })?;
 
-        // Update new spec to reference old one
         new_spec.previous_version_id = Some(supersedes_id.clone());
         new_spec.version = old_spec.version + 1;
         new_spec.updated_at = Utc::now();
 
-        // Mark old spec as superseded
         old_spec.status = SpecStatus::Superseded;
         old_spec.updated_at = Utc::now();
 
@@ -181,7 +177,6 @@ impl CasService {
             )
         })?;
 
-        // Get all specs (syncer handles filtering by approved status)
         let specs = store.list(None).map_err(|e| {
             Self::error(
                 ErrorCode::INTERNAL_ERROR,
@@ -250,11 +245,9 @@ impl CasService {
             )));
         }
 
-        // Sort specs: approved first, then by version descending
         let mut sorted_specs = specs;
         sorted_specs.sort_by(|a, b| {
             use cas_types::SpecStatus;
-            // Approved specs first
             let a_approved = matches!(a.status, SpecStatus::Approved);
             let b_approved = matches!(b.status, SpecStatus::Approved);
             match (a_approved, b_approved) {
@@ -279,7 +272,6 @@ impl CasService {
             }
         }
 
-        // Include full details of the first (recommended) spec
         if let Some(spec) = sorted_specs.first() {
             output.push_str(&format!(
                 "\n## Recommended Spec: {} (v{})\n\n",
@@ -351,7 +343,6 @@ impl CasService {
                             .collect();
                     }
                 }
-                // Fall back to comma-separated
                 trimmed
                     .split(',')
                     .map(|item| item.trim().to_string())

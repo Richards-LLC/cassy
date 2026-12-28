@@ -1,11 +1,6 @@
 //! Search-manifest gate and reviewable-change detection.
 use super::*;
 
-// ---------------------------------------------------------------------------
-// cas-49f1: zero-hit search-manifest guardrail for investigation (Spike)
-// task closes
-// ---------------------------------------------------------------------------
-
 /// Outcome of the investigation-task (`Spike`) search-manifest gate
 /// (cas-49f1). This gate never rejects a close — it is a guardrail, not a
 /// framework: the loudest it gets is a
@@ -243,41 +238,4 @@ pub(crate) fn has_task_attributable_reviewable_changes(
     window: &TaskCommitReceiptWindow,
 ) -> Option<bool> {
     task_attribution::reviewable(repo_path, parent_branch, window)
-}
-
-/// Parse name-status rows and retain exactly the statuses a constrained
-/// execution-note gate rejects.
-pub(super) fn parse_name_status_filtered(
-    output: &str,
-    is_violation: &impl Fn(char) -> bool,
-) -> Vec<AdditiveOnlyViolation> {
-    let mut violations = Vec::new();
-    for line in output.lines() {
-        let line = line.trim_end();
-        if line.is_empty() {
-            continue;
-        }
-        // Format: "<STATUS>\t<PATH>" or for renames "R100\t<OLD>\t<NEW>"
-        let mut parts = line.splitn(3, '\t');
-        let Some(status) = parts.next() else {
-            continue;
-        };
-        let Some(first_path) = parts.next() else {
-            continue;
-        };
-        let second_path = parts.next();
-        let first_char = status.chars().next().unwrap_or(' ');
-        if is_violation(first_char) {
-            let path = if matches!(first_char, 'R' | 'C') {
-                second_path.unwrap_or(first_path).to_string()
-            } else {
-                first_path.to_string()
-            };
-            violations.push(AdditiveOnlyViolation {
-                status: status.to_string(),
-                path,
-            });
-        }
-    }
-    violations
 }

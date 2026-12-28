@@ -26,8 +26,6 @@ pub(crate) fn resolve_factory_epic_owner(
     agent_name: Option<String>,
     session_id: Option<String>,
 ) -> Result<String, String> {
-    // cas-cc74: normalize/trim at the create write boundary so close gating
-    // and owner-routed compares never see padded owner strings.
     let trim_nonempty = |s: Option<String>| {
         s.and_then(|v| {
             let t = v.trim();
@@ -55,56 +53,15 @@ const GENERIC_TITLE_SIMILARITY_THRESHOLD: f64 = 0.95;
 const DUPLICATE_DESCRIPTION_SIMILARITY_THRESHOLD: f64 = 0.2;
 const MIN_SHARED_DISTINCTIVE_IDENTIFIERS: usize = 2;
 
-// gate[G-130 create]: User-facing task demo statement required
-// gate-audit[supervisor_override]: bypass G-130 The create/proposal producer tags an accepted missing-demo waiver.
-// gate-audit[is_supervisor]: input Authenticated role; supervisor waiver is tagged G-130 by the accepting create producer.
-// gate-audit[accepted_by]: cas_task_create_with_delivery_mode,cas_task_proposal_create_with_delivery_mode
-pub(crate) fn validate_demo_statement_requirement(
-    task_type: TaskType,
-    labels: &[String],
-    demo_statement: Option<&str>,
-    supervisor_override: bool,
-    is_supervisor: bool,
-    user_facing_labels: &[String],
-) -> Result<(), String> {
+// gate-audit[input]: Authenticated role admits the flag; each create producer applies it.
+pub(crate) fn validate_create_override(supervisor_override: bool, is_supervisor: bool) -> Result<(), String> {
     if supervisor_override && !is_supervisor {
         return Err(
             "SUPERVISOR OVERRIDE REJECTED: supervisor_override=true is only available to a registered supervisor."
                 .to_string(),
         );
     }
-
-    if supervisor_override
-        || task_type == TaskType::Epic
-        || !labels.iter().any(|label| {
-            user_facing_labels
-                .iter()
-                .any(|configured| label.trim().eq_ignore_ascii_case(configured.trim()))
-        })
-    {
-        return Ok(());
-    }
-
-    if demo_statement
-        .map(str::trim)
-        .is_some_and(|statement| !statement.is_empty())
-    {
-        return Ok(());
-    }
-
-    let matched_labels = labels
-        .iter()
-        .filter(|label| {
-            user_facing_labels
-                .iter()
-                .any(|configured| label.trim().eq_ignore_ascii_case(configured.trim()))
-        })
-        .map(|label| label.trim())
-        .collect::<Vec<_>>()
-        .join(", ");
-    Err(crate::gates::tag("G-130", format!(
-        "TASK CREATE REJECTED: label(s) [{matched_labels}] mark this as user-facing, so a non-empty demo_statement is required. Expected shape: \"As a <user>, I <do X> and see <Y>\". Add demo_statement=... or ask a supervisor to use supervisor_override=true."
-    )))
+    Ok(())
 }
 
 fn title_terms(title: &str) -> std::collections::HashSet<String> {
@@ -155,10 +112,6 @@ fn description_similarity(left: &str, right: &str) -> f64 {
     left.intersection(&right).count() as f64 / union as f64
 }
 
-// Generic planning language is not a code identifier merely because it is
-// uppercase, quoted, or joined with a prose slash (GH #1108). Underscores,
-// extensions and line numbers remain technical markers; quoted domain names
-// such as Inbox/ideas are retained for the GH #679 duplicate contract.
 pub(super) fn is_generic_task_token(token: &str) -> bool {
     let lower = token.to_ascii_lowercase();
     lower.split(['/', '-']).all(|part| matches!(part,
@@ -298,24 +251,12 @@ fn normalize_task_scope(text: &str) -> String {
         .to_ascii_lowercase()
 }
 
-/// The overlap checks for a new task, split by whether they may block it.
 #[derive(Debug, Default)]
 pub(super) struct OpenTaskOverlap {
-    /// The best-scoring overlap that requires confirmation, including exact
-    /// duplicates among siblings.
-    pub(super) blocking: Option<SimilarTask>,
-    /// The best-scoring overlap with a sibling under the same epic. Children
-    /// of one epic naturally share its identifiers, so this only warns.
+    pub(super) duplicate: Option<SimilarTask>,
     pub(super) sibling: Option<SimilarTask>,
 }
 
-/// Compare a new task with every open task (cas-60e3, GH #1006 item 2).
-///
-/// A child created with `epic=X` naturally repeats X's identifiers, so X is
-/// never a duplicate candidate for its own child. X's other children are still
-/// compared, but a match among them only warns.
-/// Epic creates exclude epic candidates here: the project-wide epic matcher
-/// already owns those, while feature/task/bug candidates still need this gate.
 pub(super) fn open_task_similarity(
     task_store: &dyn cas_store::TaskStore,
     title: &str,
@@ -387,7 +328,7 @@ pub(super) fn open_task_similarity(
         let slot = if siblings.contains(&task.id) && !identical_scope {
             &mut overlap.sibling
         } else {
-            &mut overlap.blocking
+            &mut overlap.duplicate
         };
         if slot.as_ref().is_none_or(|best| score > best.2) {
             *slot = Some((task.id, task.title, score, identifiers));

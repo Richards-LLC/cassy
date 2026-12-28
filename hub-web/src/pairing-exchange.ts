@@ -44,9 +44,6 @@ export async function exchangePendingPairing(options: ExchangeOptions): Promise<
   if (!baseUrl) {
     throw new PairingExchangeError("The pairing invitation does not identify a reachable hub. Enter the machine's hub URL and press Pair again.", { recoverable: true });
   }
-  // The invitation's declared scopes are a ceiling, not a suggestion. Requesting
-  // above it is refused by the hub with an opaque 401, so the request is clamped
-  // here and the form only ever narrows what the machine already granted.
   const granted = invitation.scopes ? [...invitation.scopes] : undefined;
   const scopes = granted
     ? (options.requestedScopes === undefined ? granted : options.requestedScopes.filter((scope) => granted.includes(scope)))
@@ -78,9 +75,6 @@ export async function exchangePendingPairing(options: ExchangeOptions): Promise<
         }),
       });
     } catch (error) {
-      // A cancelled exchange keeps its own cancellation path. Any other fetch
-      // rejection is uncertain: the POST may have reached the hub before its
-      // response was lost, so retain a retry without claiming nonconsumption.
       if (bounded.signal.aborted || options.isCurrent?.() === false) throw error;
       throw new PairingExchangeError(unreachableHubMessage(endpoint.origin), { recoverable: true });
     }
@@ -108,8 +102,6 @@ export async function exchangePendingPairing(options: ExchangeOptions): Promise<
     }
     throw error;
   });
-  // The deadline ends before storage starts; installation keeps the original
-  // cancellation boundary and can complete or roll back its writes safely.
   ensureCurrent(options);
   if (!credential || typeof credential.device_id !== "string" || typeof credential.credential_id !== "string" || typeof credential.credential !== "string" || typeof credential.expires_at !== "string" || !Array.isArray(credential.scopes)) {
     throw new PairingExchangeError("The paired hub returned an invalid credential.");
@@ -138,8 +130,6 @@ export async function exchangePendingPairing(options: ExchangeOptions): Promise<
     generation: options.installationGeneration,
   };
   let staged = false;
-  // Past this point the hub has consumed the invitation. A storage rejection is
-  // reported as such; a cancellation or supersession keeps its own error.
   const persist = async <T>(step: () => Promise<T>): Promise<T> => {
     try {
       return await step();

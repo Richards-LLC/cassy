@@ -83,9 +83,6 @@ fn worker_pre_push_hook_routes_registered_supervisor_to_worker_publication() {
     assert_eq!(remote_tip().stdout, local_tip.stdout);
 }
 
-/// cas-ddde / GH #1894: ef33's checkpoint existed on origin before the
-/// supervisor requested a rebase. Exercise Git, the installed hook and
-/// the compiled CLI handler; a pushed commit-time anchor alone is not a park.
 #[test]
 fn worker_pre_push_hook_distinguishes_checkpoint_from_parked_cas_ddde() {
     if std::env::var_os("CAS_TEST_CHECKPOINT_HOOK_CHILD").is_some() {
@@ -107,7 +104,6 @@ fn worker_pre_push_hook_distinguishes_checkpoint_from_parked_cas_ddde() {
         ("legacy review", cas_types::TaskStatus::InProgress, 6, false, true, false, false),
         ("timed out", cas_types::TaskStatus::InProgress, 7, false, true, false, true),
         ("renewed review", cas_types::TaskStatus::InProgress, 8, false, true, false, false),
-        // cas-c730 / GH #1912: a parked delivery returned on a merge conflict, then restarted.
         ("conflict-returned delivery", cas_types::TaskStatus::AwaitingMerge, 5, false, true, false, false),
     ] {
         let (_repo_tmp, worker_tmp, remote_tmp, cas_root) = make_parked_delivery_push_fixture();
@@ -211,10 +207,6 @@ fn worker_pre_push_hook_distinguishes_checkpoint_from_parked_cas_ddde() {
     }
 }
 
-/// cas-c08d: the last release worker was refused committing on and
-/// pushing its release/v<version> branch. Through Git, the installed H-39/H-40 hooks and
-/// the compiled CLI handler: only the worker assigned the release cut may
-/// use the one release branch release.sh recorded.
 #[test]
 fn worker_hooks_admit_only_the_release_cut_workers_recorded_branch_cas_c08d() {
     if std::env::var_os("CAS_TEST_RELEASE_CUT_HOOK_CHILD").is_some() {

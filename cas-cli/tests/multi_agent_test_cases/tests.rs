@@ -20,12 +20,10 @@ fn test_multiple_agents_register_concurrently() {
 
     let agent_ids: Vec<String> = handles.into_iter().map(|h| h.join().unwrap()).collect();
 
-    // Verify all agents were registered
     let store = open_agent_store(&cas_dir).unwrap();
     let agents = store.list(None).unwrap();
     assert_eq!(agents.len(), 5);
 
-    // Verify each agent ID is unique
     let mut sorted_ids = agent_ids.clone();
     sorted_ids.sort();
     sorted_ids.dedup();
@@ -76,7 +74,6 @@ fn test_task_claim_race_condition() {
         "Exactly one agent should claim the task"
     );
 
-    // Verify the lease exists
     let agent_store = open_agent_store(&cas_dir).unwrap();
     let lease = agent_store.get_lease(&task_id).unwrap();
     assert!(lease.is_some());
@@ -117,7 +114,6 @@ fn test_concurrent_reads_dont_block() {
 fn test_lease_renewal_under_contention() {
     let (_temp, cas_dir) = setup_test_env();
 
-    // Create task and agent
     let task_store = open_task_store(&cas_dir).unwrap();
     let task_id = create_test_task(&*task_store, "Renewable Task");
 
@@ -207,7 +203,6 @@ fn test_list_available_tasks_with_concurrent_claims() {
         .map(|i| create_test_task(&*task_store, &format!("Task {i}")))
         .collect();
 
-    // Create agents
     let agent_store = open_agent_store(&cas_dir).unwrap();
     let agent_ids: Vec<String> = (0..3)
         .map(|i| create_test_agent(&*agent_store, &format!("Claimer {i}")))
@@ -227,7 +222,6 @@ fn test_list_available_tasks_with_concurrent_claims() {
     let all_leases = agent_store.list_active_leases().unwrap();
     assert_eq!(all_leases.len(), 6); // 3 agents * 2 tasks each
 
-    // Verify claimed tasks have leases
     for lease in &all_leases {
         assert!(task_ids.contains(&lease.task_id));
     }
@@ -239,7 +233,6 @@ fn test_stale_agent_detection() {
 
     let agent_store = open_agent_store(&cas_dir).unwrap();
 
-    // Create agent that will go stale
     let _stale_agent_id = create_test_agent(&*agent_store, "Stale Agent");
 
     // Create active agent with recent heartbeat
@@ -259,11 +252,9 @@ fn test_stale_agent_detection() {
 fn test_full_cleanup_cycle_stale_to_dead_to_reclaim() {
     let (_temp, cas_dir) = setup_test_env();
 
-    // Create task
     let task_store = open_task_store(&cas_dir).unwrap();
     let task_id = create_test_task(&*task_store, "Abandoned Task");
 
-    // Create agent and claim task
     let agent_store = open_agent_store(&cas_dir).unwrap();
     let agent_id = create_test_agent(&*agent_store, "Will Die Agent");
 
@@ -272,7 +263,6 @@ fn test_full_cleanup_cycle_stale_to_dead_to_reclaim() {
         .unwrap();
     assert!(matches!(claim, cas::types::ClaimResult::Success(_)));
 
-    // Verify lease exists
     let lease = agent_store.get_lease(&task_id).unwrap();
     assert!(lease.is_some());
     assert_eq!(lease.unwrap().agent_id, agent_id);
@@ -280,11 +270,9 @@ fn test_full_cleanup_cycle_stale_to_dead_to_reclaim() {
     // Mark agent as stale (simulates what cleanup does after stale detection)
     agent_store.mark_stale(&agent_id).unwrap();
 
-    // Verify agent status is stale
     let agent = agent_store.get(&agent_id).unwrap();
     assert_eq!(agent.status, cas::types::AgentStatus::Stale);
 
-    // Verify lease was released (mark_stale releases all leases)
     let lease_after = agent_store.get_lease(&task_id).unwrap();
     assert!(
         lease_after.is_none(),
@@ -316,16 +304,10 @@ fn test_heartbeat_prevents_stale_detection() {
     let stale = agent_store.list_stale(60).unwrap();
     assert_eq!(stale.len(), 0);
 
-    // Verify heartbeat updated the timestamp and status
     let agent = agent_store.get(&active_agent).unwrap();
     assert_eq!(agent.status, cas::types::AgentStatus::Active);
 }
 
-// =============================================================================
-// Orphaned Task Detection Tests
-// =============================================================================
-// These tests verify that tasks in `in_progress` status without active leases
-// (orphaned tasks) are properly detected and can be identified.
 
 /// Helper to create a task with a specific status
 fn create_task_with_status(store: &dyn TaskStore, title: &str, status: TaskStatus) -> String {
@@ -340,7 +322,6 @@ fn create_task_with_status(store: &dyn TaskStore, title: &str, status: TaskStatu
 fn test_detect_orphaned_task_in_progress_without_lease() {
     let (_temp, cas_dir) = setup_test_env();
 
-    // Create a task directly as in_progress (simulating the bug)
     let task_store = open_task_store(&cas_dir).unwrap();
     let orphaned_task_id =
         create_task_with_status(&*task_store, "Orphaned Task", TaskStatus::InProgress);
@@ -349,7 +330,6 @@ fn test_detect_orphaned_task_in_progress_without_lease() {
     let normal_task_id =
         create_task_with_status(&*task_store, "Normal Task", TaskStatus::InProgress);
 
-    // Create an agent and claim only the normal task
     let agent_store = open_agent_store(&cas_dir).unwrap();
     let agent_id = create_test_agent(&*agent_store, "Test Agent");
 
@@ -383,13 +363,11 @@ fn test_detect_orphaned_task_in_progress_without_lease() {
 fn test_task_properly_claimed_is_not_orphaned() {
     let (_temp, cas_dir) = setup_test_env();
 
-    // Create tasks
     let task_store = open_task_store(&cas_dir).unwrap();
     let task1_id = create_task_with_status(&*task_store, "Task 1", TaskStatus::InProgress);
     let task2_id = create_task_with_status(&*task_store, "Task 2", TaskStatus::InProgress);
     let task3_id = create_task_with_status(&*task_store, "Task 3", TaskStatus::InProgress);
 
-    // Create agent and claim all tasks
     let agent_store = open_agent_store(&cas_dir).unwrap();
     let agent_id = create_test_agent(&*agent_store, "Diligent Agent");
 
@@ -427,11 +405,9 @@ fn test_task_properly_claimed_is_not_orphaned() {
 fn test_released_lease_makes_task_orphaned() {
     let (_temp, cas_dir) = setup_test_env();
 
-    // Create task
     let task_store = open_task_store(&cas_dir).unwrap();
     let task_id = create_task_with_status(&*task_store, "Will Be Orphaned", TaskStatus::InProgress);
 
-    // Create agent and claim task
     let agent_store = open_agent_store(&cas_dir).unwrap();
     let agent_id = create_test_agent(&*agent_store, "Leaving Agent");
 
@@ -439,7 +415,6 @@ fn test_released_lease_makes_task_orphaned() {
         .try_claim(&task_id, &agent_id, 300, None)
         .unwrap();
 
-    // Verify task is not orphaned
     let leases = agent_store.list_active_leases().unwrap();
     assert_eq!(leases.len(), 1);
 
@@ -474,11 +449,9 @@ fn test_released_lease_makes_task_orphaned() {
 fn test_expired_lease_makes_task_orphaned() {
     let (_temp, cas_dir) = setup_test_env();
 
-    // Create task
     let task_store = open_task_store(&cas_dir).unwrap();
     let task_id = create_task_with_status(&*task_store, "Expiring Task", TaskStatus::InProgress);
 
-    // Create agent and claim with very short lease
     let agent_store = open_agent_store(&cas_dir).unwrap();
     let agent_id = create_test_agent(&*agent_store, "Short Lease Agent");
 

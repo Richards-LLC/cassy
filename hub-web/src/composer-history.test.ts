@@ -18,7 +18,7 @@ function composer() {
   field.dataset.threadKey = "atlas:one";
   const read = (thread: string) => threads.get(thread);
   bindComposerHistory(field, read);
-  bindComposerHistory(field, read); // Shell updates may bind an existing composer again.
+  bindComposerHistory(field, read);
   const press = (key: string, options: KeyboardEventInit = {}) => {
     const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...options });
     field.dispatchEvent(event);
@@ -35,7 +35,6 @@ it("walks operator messages oldest to newest and restores the exact draft throug
   expect(press("ArrowUp").defaultPrevented).toBe(true);
   expect(field.value).toBe("Latest message");
   expect(input).toHaveBeenCalledOnce();
-  // A new send arriving on another device must not move an active history walk.
   history.submit("incoming", "supervisor", "New arrival");
   press("ArrowUp"); expect(field.value).toBe("Older message");
   press("ArrowUp"); expect(field.value).toBe("Older message");
@@ -47,7 +46,6 @@ it("walks operator messages oldest to newest and restores the exact draft throug
   press("ArrowUp"); expect(field.value).toBe("New arrival");
   draft("edited recall");
   press("ArrowUp"); press("ArrowDown"); expect(field.value).toBe("edited recall");
-  // Sending clears the field programmatically rather than dispatching input.
   press("ArrowUp"); field.value = "";
   press("ArrowUp"); press("ArrowDown"); expect(field.value).toBe("");
 });

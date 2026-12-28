@@ -29,10 +29,8 @@ describe("several unconfirmed messages (cas-b00c, journey F19)", () => {
     expect(bubbles().map((bubble) => bubble.dataset.grouped)).toEqual(["member", "member", "last"]);
     const notices = view.element.querySelectorAll<HTMLElement>('.conversation-unconfirmed[role="status"]');
     expect(notices).toHaveLength(1);
-    // cas-71f4: the supervisor by role (no project in this view), never the codename "sup".
     expect(notices[0]!.textContent).toContain("3");
     expect(view.element.querySelectorAll(".conversation-retry, .conversation-dismiss")).toHaveLength(0);
-    // Each message is still there to read.
     expect(bubbles().map((bubble) => bubble.querySelector("p")?.textContent)).toEqual(["First", "Second", "Third"]);
 
     const review = view.element.querySelector<HTMLButtonElement>(".conversation-review")!;
@@ -43,7 +41,6 @@ describe("several unconfirmed messages (cas-b00c, journey F19)", () => {
     const retries = view.element.querySelectorAll<HTMLButtonElement>(".conversation-retry");
     expect(retries).toHaveLength(3);
     expect(document.activeElement, "the keyboard user lands on the first Retry").toBe(retries[0]);
-    // The × on a message that may have arrived dismisses the notice, and says so.
     expect(view.element.querySelectorAll(".conversation-dismiss[aria-label]")).toHaveLength(3);
     retries[1]!.click();
     expect(retry).toHaveBeenCalledWith(expect.objectContaining({ id: "b" }));
@@ -63,7 +60,6 @@ describe("several unconfirmed messages (cas-b00c, journey F19)", () => {
     const { view, bubbles } = mount(history);
     view.element.querySelector<HTMLButtonElement>(".conversation-review")!.click();
     expect(bubbles().map((bubble) => bubble.dataset.grouped)).toEqual([undefined, undefined, undefined]);
-    // A delivered message ends that run; two more unconfirmed ones start another.
     history.submit("d", "sup", "Delivered", at(9, 2));
     history.acknowledge({ client_ref: "d", notification_id: 5, target: "sup", stamped: true });
     unconfirmed(history, "c", "Third", at(9, 3));
@@ -73,10 +69,8 @@ describe("several unconfirmed messages (cas-b00c, journey F19)", () => {
     const reviews = view.element.querySelectorAll<HTMLButtonElement>(".conversation-review");
     expect(reviews).toHaveLength(1);
     expect(reviews[0]!.getAttribute("aria-expanded")).toBe("false");
-    // Dismissing one message of the open run keeps the rest of it open.
     view.element.querySelector<HTMLButtonElement>(".conversation-dismiss")!.click();
     expect(bubbles().map((bubble) => bubble.dataset.grouped)).toEqual([undefined, undefined, "member", "last"]);
-    // Closing the first run leaves the second alone, and focus lands on the first run's notice.
     view.element.querySelector<HTMLButtonElement>(".conversation-review-less")!.click();
     expect(bubbles().map((bubble) => bubble.dataset.grouped)).toEqual(["member", "last", "member", "last"]);
     const notices = view.element.querySelectorAll<HTMLButtonElement>(".conversation-review");
@@ -102,7 +96,6 @@ describe("several unconfirmed messages (cas-b00c, journey F19)", () => {
     const { view } = mount(history);
     view.element.querySelector<HTMLButtonElement>(".conversation-dismiss")!.click();
     expect(view.unsent.getAttribute("aria-label")).toBeTruthy();
-    // cas-ca7f: only not-confirmed messages take the caution tone; one known not sent is critical.
     expect(view.unsent.dataset.tone).toBe("caution");
     history.submit("r", "sup", "Refused", at(9, 1));
     history.reject("r", "forbidden");
@@ -118,13 +111,11 @@ describe("several unconfirmed messages (cas-b00c, journey F19)", () => {
     unconfirmed(history, "b", "Did the Mac tests start?", at(9, 0) + 20_000);
     unconfirmed(history, "c", "Ship it if both are green", at(9, 0) + 40_000);
     const { view } = mount(history);
-    // Three not confirmed: every count on screen says three.
     const counts = () => ({
       thread: [...view.element.querySelectorAll(".conversation-unconfirmed[role=status] b")].map(node => Number(node.textContent?.match(/\d+/)?.[0])),
       dismissed: view.unsent.hidden ? 0 : Number(view.unsent.dataset.count?.split(":")[1]),
     });
     expect(counts()).toEqual({ thread: [3], dismissed: 0 });
-    // The journey's transition: Review, dismiss all three, then a new run of two.
     view.element.querySelector<HTMLButtonElement>(".conversation-review")!.click();
     for (let index = 0; index < 3; index += 1) view.element.querySelector<HTMLButtonElement>(".conversation-dismiss")!.click();
     history.submit("d", "sup", "Status, please", at(9, 2));
@@ -132,14 +123,11 @@ describe("several unconfirmed messages (cas-b00c, journey F19)", () => {
     unconfirmed(history, "e", "Gate still red?", at(9, 3));
     unconfirmed(history, "f", "Hold the train", at(9, 3) + 20_000);
     view.update();
-    // The thread's notice counts the two in the thread; the chip counts the
-    // three dismissed and names them so. No surface calls 3 and 2 the same thing.
     expect(view.element.querySelector(".conversation-unconfirmed[role=status] b")!.textContent).toContain("2");
     expect(view.unsent.textContent).toContain("3");
     expect(view.unsent.getAttribute("aria-label")).toBeTruthy();
     const now = counts();
     expect(now).toEqual({ thread: [2], dismissed: 3 });
-    // Together they are every message still not confirmed.
     expect(history.dismissedSends().length + 2).toBe(5);
   });
 

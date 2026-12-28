@@ -217,12 +217,6 @@ mod tests {
         }
     }
 
-    // The three vercel_*_stub_points_at_task_cas_8e37 tests from foundation
-    // (cas-e6b6) are obsolete now that cas-8e37 has implemented the vercel
-    // handler. Vercel-specific behaviour lives in `vercel::tests` and exercises
-    // the real init/refresh/verify paths against MockVercelClient. The neon
-    // and github stub tests below are unchanged — those handlers remain stubs
-    // until cas-1ece and cas-f425 land.
 
     #[test]
     fn vercel_subcommand_dispatches_into_handler() {
@@ -256,11 +250,6 @@ mod tests {
 
     #[test]
     fn neon_subcommand_parses_cleanly() {
-        // cas-1ece landed the real handler. The dispatch itself may error in
-        // a sandbox (LiveNeonClient is a placeholder; no detection signals in
-        // the test cwd), but parsing must succeed for all three verbs and the
-        // dispatch arm must exist — assert on the error shape so a regression
-        // that removes the arm or swaps it for a clap-parse error is caught.
         for action in ["init", "refresh", "verify"] {
             let cmd = parse(&["neon", action]);
             match dispatch(&cmd) {

@@ -96,7 +96,6 @@ impl CasCore {
             ));
         }
         let local = self.explicit_local_project()?;
-        // cas-3556: any spelling in this project's alias class names it.
         let named = crate::cloud::canonical_project_id(requested).is_some_and(|requested| {
             requested == local
                 || crate::cloud::project_aliases_from_config_toml(&self.cas_root).contains(&requested)
@@ -130,7 +129,7 @@ impl CasCore {
         .await
     }
 
-    // gate-audit[supervisor_override]: bypass G-130 Foreign proposal creation preserves the accepted missing-demo waiver tag.
+    // gate-audit[supervisor_override]: input Refused unless a registered supervisor sends it; a proposal applies no waiver.
     pub(crate) async fn cas_task_proposal_create_with_delivery_mode(
         &self,
         req: TaskCreateRequest,
@@ -148,30 +147,13 @@ impl CasCore {
                 "Cross-project task proposals require an explicit target project; nothing is inferred from cwd.",
             ));
         }
-        let task_type: TaskType = req.task_type.parse().unwrap_or(TaskType::Task);
-        let labels = req
-            .labels
-            .as_deref()
-            .unwrap_or_default()
-            .split(',')
-            .map(str::trim)
-            .filter(|label| !label.is_empty())
-            .map(ToOwned::to_owned)
-            .collect::<Vec<_>>();
         let supervisor_override = req.supervisor_override.unwrap_or(false);
         let (risk, proof_targets) = crate::tools::types::parse_task_risk_declaration(
             req.risk.as_deref(),
             req.proof_targets.as_deref(),
         )
         .map_err(|message| Self::error(ErrorCode::INVALID_PARAMS, message))?;
-        super::lifecycle::validate_demo_statement_requirement(
-            task_type,
-            &labels,
-            req.demo_statement.as_deref(),
-            supervisor_override,
-            crate::harness_policy::is_supervisor_from_env(),
-            &self.load_config().qa().user_facing_labels,
-        )
+        super::lifecycle::validate_create_override(supervisor_override, crate::harness_policy::is_supervisor_from_env())
         .map_err(|message| Self::error(ErrorCode::INVALID_PARAMS, message))?;
         let door = req.door.as_deref().map(str::parse::<cas_types::TaskDoor>)
             .transpose().map_err(|error| Self::error(ErrorCode::INVALID_PARAMS, error.to_string()))?;
@@ -191,12 +173,6 @@ impl CasCore {
                 })?;
         }
 
-        let mut bypass_tags=String::new();
-        if supervisor_override {
-            if super::lifecycle::validate_demo_statement_requirement(task_type,&labels,req.demo_statement.as_deref(),false,true,
-                &self.load_config().qa().user_facing_labels).is_err()
-            {bypass_tags=crate::gates::override_tag("G-130",bypass_tags);}
-        }
         let task = serde_json::json!({
             "title": req.title,
             "description": req.description.unwrap_or_default(),
@@ -248,8 +224,8 @@ impl CasCore {
 
         let proposal = proposal_from_create(response.provenance, response.state);
         Ok(Self::success(format!(
-            "Created cross-project task proposal. No foreign task was inserted locally.\n\n{}{}",
-            render_proposal(&proposal), bypass_tags
+            "Created cross-project task proposal. No foreign task was inserted locally.\n\n{}",
+            render_proposal(&proposal)
         )))
     }
 
@@ -600,11 +576,8 @@ pub fn materialize_accepted_proposal(
         .as_object_mut()
         .expect("Task serializes as a JSON object");
     for (key, value) in object {
-        // cas-2b9f (GH #1043): clients 3.4.2 and 3.15.7 sent explicit nulls
-        // (`delivery_mode: null`) and the cloud stores and echoes the task
-        // verbatim. A null where Task accepts one (an Option) still means
-        // "none"; a null for a defaulted, non-optional field means "not
-        // given", so the default stays instead of failing the whole accept.
+        // Older clients send explicit nulls, which Cloud stores and echoes.
+        // Treat null for a defaulted non-optional field as absent.
         if value.is_null() && !task_field_accepts_null(&defaults, key) {
             continue;
         }

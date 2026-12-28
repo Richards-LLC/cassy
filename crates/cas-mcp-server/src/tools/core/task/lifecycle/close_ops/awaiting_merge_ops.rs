@@ -197,30 +197,11 @@ impl CasCore {
         let mut parked = task.clone();
         let now = chrono::Utc::now();
         parked.status = TaskStatus::AwaitingMerge;
-        // cas-eda0: keep the worker's reason as written at park time; Cassy
-        // closes with it after a green merge instead of asking for a re-close.
         parked.deliverables.parked_close_reason = close_reason
             .map(str::trim)
             .filter(|reason| !reason.is_empty())
             .map(str::to_string);
-        // cas-a844/cas-7308a: snapshot whether THIS park needs worker merge
-        // rework: either a genuine conflict, or a preflight error that means
-        // Cassy cannot prove it clean. This only fires once per task (same
-        // guard as the anchor below); a later preflight re-check on retry
-        // (see call site) can still flip it true if the situation changes.
         parked.deliverables.merge_conflicted = merge_conflicted;
-        // cas-4b3f/cas-3d37: retain the commit-time task anchor when present;
-        // otherwise snapshot the factory tip the FIRST time this task parks.
-        // A later AwaitingMerge retry may advance this anchor through
-        // `advance_awaiting_merge_anchor`, but never replaces the parked
-        // branch name that preserves task ownership across reassignment.
-        // cas-a844: record the branch NAME (not just its tip sha) so a lost
-        // worker's commits stay linked to this task even after the assignee
-        // field is reassigned or cleared. cas-73b8: the branch the merge gate
-        // measured (a per-task branch when the worker used one), so merge
-        // requests name it too.
-        // Artifact-only owner review has no code source to attribute to the
-        // worker's shared lane. A measured code delivery keeps normal records.
         // gate-audit[park_source]: selector Measured absence selects a source-free owner review; it does not waive delivery validation or authority.
         match park_source {
             ParkSource::Delivery if task.execution_note.as_deref() != Some("no-code")
@@ -276,8 +257,6 @@ impl CasCore {
                 );
                 return Err(e);
             }
-            // cas-ec74: `updated_at` is store-owned; derive the occurrence from
-            // the stamp the store persisted, not from the pre-write value.
             Ok(persisted_at) => {
                 crate::tools::service::mutation_receipt::task_disposition_committed(
                     &task.id,
@@ -287,15 +266,10 @@ impl CasCore {
                 );
                 #[cfg(any(test, feature = "test-support"))]
                 lifecycle_race_hook::fire_after_park(&task.id);
-                // cas-0ba7: the owner is woken below and merges only once Cloud
-                // reports this park, so publish it now rather than on the next tick.
                 if let Err(error) = crate::cloud::syncer::publish_task(&self.cas_root, &task.id) {
                     tracing::warn!(task_id = %task.id, %error, "park not published to Cloud; the next sync tick retries");
                 }
                 self.retire_delivered_worker_cache(&parked);
-                // cas-3a82 / P1.5: a successful park produces one AwaitingMerge
-                // relay. A refused close stays a tool error for the worker.
-                // CloseRejected remains readable for legacy outbox records.
                 let actor = self.get_agent_id().unwrap_or_else(|_| "unknown".into());
                 let ci_state = match crate::factory_delivery_wake::arm_task_with_ci_state(&self.cas_root, &parked, &actor) {
                     Ok(state) => state,
@@ -343,9 +317,6 @@ impl CasCore {
                 );
             }
         }
-        // cas-5f28: a parked delivery no longer needs its Cassy Cloud claim.
-        // cas-978d: released off the caller, after the local lease, so the
-        // background release can tell a later restart from this park.
         crate::cloud::peer_claims::release_task_claim_in_background(&self.cas_root, &task.id);
         crate::cloud::file_leases::release_for_task(&self.cas_root, &task.id);
 
@@ -520,15 +491,10 @@ impl CasCore {
                     .and_then(|name| name.strip_suffix(&format!("-{}", task.id)))
                     .is_some_and(|holder| !holder.is_empty()),
         };
-        // cas-2bec: spawn assigns the plain lane too. Before the first
-        // park, a RED commit may be the recorded anchor and GREEN the pushed
-        // tip. Require positive ownership here: an unnamed continuation on
-        // a mutable lane may belong to the worker's next task (cas-f1f4).
         let plain_lane = task.assignee.as_deref().is_some_and(|assignee| {
             branch == crate::factory_isolation::expected_worker_branch(assignee)
                 && matches!(task.status, TaskStatus::InProgress | TaskStatus::Blocked)
         });
-        // cas-43d2: decide on the branch names before reading every task.
         if !own_task_branch && !plain_lane {
             return false;
         }
@@ -549,9 +515,6 @@ impl CasCore {
                     // Anchor advances still check target imports, first-parent
                     // continuity and the sibling lease boundary separately.
                     subjects.iter().all(|subject| {
-                            // cas-93d7: an exact-tip receipt can identify an
-                            // unnamed pre-push correction on the active lane.
-                            // A foreign subject still belongs to another task.
                             message_references_task(subject, &task.id)
                                 || (explicit_final_tip
                                     && !message_claims_other_task(subject, Some(&task.id)))
@@ -588,8 +551,6 @@ impl CasCore {
         let Some(factory_branch_anchor) = factory_branch_anchor else {
             return Ok(());
         };
-        // cas-ba4a: retain attribution checks for changed continuations. A
-        // rewritten delivery additionally needs positive patch equivalence.
         let Some(factory_branch_anchor) = self.eligible_awaiting_merge_advance(
             task,
             repo_path,
@@ -676,10 +637,6 @@ impl CasCore {
             return None;
         }
 
-        // GH #873 / #1355: a target-reachable tip is a delivery container,
-        // even when B's content proof is Unknown or Dropped. An unmerged
-        // target-sync merge can still advance the boundary. Push deliveries
-        // accept either target view; local_merge retains local authority.
         if let (Some(repo_path), Some(parent_branch)) = (repo_path, parent_branch) {
             let integrated = if task.delivery_mode == cas_types::DeliveryMode::LocalMerge {
                 git_commit_is_ancestor(repo_path, factory_branch_anchor, parent_branch)

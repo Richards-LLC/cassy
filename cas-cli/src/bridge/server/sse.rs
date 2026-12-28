@@ -64,7 +64,6 @@ impl SseSessionStream {
         // treat the connection as established until at least one byte is sent).
         let initial = b": connected\n\n".to_vec();
 
-        // Open stores once at stream creation, reuse for all poll cycles
         let event_store = SqliteEventStore::open(&cas_root)
             .ok()
             .map(|s| Arc::new(s) as Arc<dyn EventStore>);

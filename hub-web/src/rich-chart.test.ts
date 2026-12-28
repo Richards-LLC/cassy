@@ -94,15 +94,11 @@ it("draws area, stacked, scatter, donut and sparkline at eight series and 128 po
   expect(scatter!.querySelectorAll(".chart-hollow")).toHaveLength(4 * 128);
   expect(donut!.querySelectorAll(".chart-slice")).toHaveLength(8);
   for (const figure of [area, stacked, sparkline, scatter, donut]) expect(figure!.querySelector("svg")!.outerHTML).not.toMatch(/NaN|Infinity/);
-  // Each stack ends at its total on a round axis: run 6 sums 6 × (1 + … + 8) = 216, the tallest, on a 0–250 axis
-  // drawn from y 276 up to y 28.
   expect([...stacked!.querySelectorAll("svg > .chart-figure")].map(tick => tick.textContent)).toEqual(["0", "50", "100", "150", "200", "250"]);
   expect(Math.min(...[...stacked!.querySelectorAll(".chart-bar")].map(bar => Number(bar.getAttribute("y"))))).toBeCloseTo(276 - 216 / 250 * 248, 1);
-  // The slices share one ring in proportion: Publish is 8 of 36.
   const [dash, around] = donut!.querySelectorAll(".chart-slice")[7]!.getAttribute("stroke-dasharray")!.split(" ").map(Number);
   expect((dash! + 1) / around!).toBeCloseTo(8 / 36, 3);
   expect(donut!.querySelector(".chart-legend")?.textContent).toContain("8th: Publish");
-  // Clone is 1 of 36, too thin to hold its number; the other seven carry theirs.
   expect([...donut!.querySelectorAll(".chart-number")].map(number => number.textContent)).toEqual(["2", "3", "4", "5", "6", "7", "8"]);
   expect([...scatter!.querySelectorAll("thead th")].map(cell => cell.textContent)).toEqual(["Series", "Lines changed", "Minutes"]);
   expect(scatter!.querySelectorAll("tbody tr")).toHaveLength(8 * 128);
@@ -145,7 +141,6 @@ it("redraws in CSS pixels at the width the figure is given", async () => {
     offer(1180);
     expect(svg.getAttribute("viewBox")).toBe("0 0 1180 420");
     expect(svg.querySelectorAll("polyline")).toHaveLength(2);
-    // Hidden behind Source it reports no width, and keeps the drawing it had.
     offer(0);
     expect(svg.getAttribute("viewBox")).toBe("0 0 1180 420");
   } finally { vi.unstubAllGlobals(); }

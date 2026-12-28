@@ -121,9 +121,6 @@ async fn cloud_inventory(
     Ok(CloudInventory { tasks, edges })
 }
 
-/// Return an actionable warning before the caller creates a row or a lane.
-/// Cloud is optional, but a configured inventory that cannot be read requires
-/// the same explicit override as an overlap; never silently call that checked.
 pub(super) async fn warning(
     core: &CasCore,
     store: &dyn TaskStore,
@@ -159,8 +156,6 @@ pub(super) async fn warning(
             }
             (inventory.edges, None)
         }
-        // An outage is a separate refusal, not an early return: local scope
-        // must still be checked and shown before an override is requested.
         Err(warning) => (Vec::new(), Some(warning)),
     };
 
@@ -214,7 +209,7 @@ pub(super) async fn warning(
     let overlap = format!(
         "DUPLICATE EPIC WARNING: open epic {} ({:?}) overlaps this plan at {:.0}%.\n\
          Owner supervisor: {owner}\nOpen children:\n{}\n\
-         Review or reuse that epic and agree scope with its owner. If this is intentional, retry with confirm_warning=true.",
+         Review both plans with the epic owner.",
         epic.id,
         epic.title,
         score * 100.0,
@@ -235,7 +230,6 @@ pub(super) async fn warning(
 fn inventory_warning(reason: &str) -> String {
     format!(
         "EPIC INVENTORY WARNING (CLOUD UNAVAILABLE): could not read the current project's Cloud epic inventory ({reason}). \
-         Local epic scope was still checked; any overlap is reported separately below. No epic was created. \
-         Restore Cloud access and retry, or explicitly accept the unchecked peer scope with confirm_warning=true."
+         Only local epic scope was checked. Review peer plans when Cloud access returns."
     )
 }

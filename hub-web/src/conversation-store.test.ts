@@ -192,7 +192,6 @@ describe("drafts across a reload (cas-7752)", () => {
     expect(drafts.save("atlas:pelican", { text: "short", caret: 5 })).toBe("kept");
     expect(draftStore(storage).load().get("atlas:pelican")).toEqual({ text: "short", caret: 5 });
     expect(drafts.save("atlas:pelican", { text: "z".repeat(70_000), caret: 70_000 })).toBe("too-long");
-    // The shorter copy is not restored in its place: a reload shows no stale draft.
     expect(draftStore(storage).load().size).toBe(0);
     expect(drafts.save("atlas:pelican", { text: "z".repeat(1_000), caret: 0 })).toBe("kept");
     expect(draftStore(storage).load().get("atlas:pelican")?.text).toHaveLength(1_000);
@@ -304,7 +303,6 @@ describe("stored values this page could not have written are dropped on read (ca
     const loaded = pendingSendStore(storage).load();
     expect(loaded.has("atlas:pelican"), "the oversized conversation is dropped").toBe(false);
     expect(loaded.get("atlas:otter")?.map((send) => send.id), "a valid conversation beside it is kept").toEqual(["ok"]);
-    // The same entry is refused by the shape check alone, without the store's bound.
     expect(validPendingSend(held("planted", "x".repeat(2_000_000)))).toBeUndefined();
   });
 
@@ -382,12 +380,10 @@ describe("a draft the browser refuses to store says so (cas-f657)", () => {
 
   it("reports not-saved when a full localStorage throws on the draft's write, and keeps nothing stale", () => {
     const storage = quotaStorage(8_000);
-    // Another page's data fills the quota first.
     storage.setItem("other-app:cache", "x".repeat(7_900));
     const drafts = draftStore(storage);
     expect(drafts.save("atlas:pelican", { text: "a reply that will not fit on disk", caret: 0 })).toBe("not-saved");
     expect(draftStore(storage).load().size).toBe(0);
-    // Room again (the other page cleared its cache): the same draft is kept.
     storage.removeItem("other-app:cache");
     expect(drafts.save("atlas:pelican", { text: "a reply that will not fit on disk", caret: 0 })).toBe("kept");
     expect(draftStore(storage).load().get("atlas:pelican")?.text).toBe("a reply that will not fit on disk");

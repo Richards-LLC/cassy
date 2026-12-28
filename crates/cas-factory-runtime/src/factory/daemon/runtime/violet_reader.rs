@@ -324,9 +324,6 @@ impl VioletReader {
             generation: deliveries.iter().map(|d| d.delivery_generation).max(),
             ..ReaderReport::default()
         };
-        // cas-b94d: without the bindings' activation the reader cannot tell
-        // history from a fresh ask, so it admits nothing this tick: leases go
-        // back to Cloud unread and the recovery listing waits.
         self.activation_read_this_tick = false;
         if self.activations.is_none()
             && let Err(refusal) = self.read_activations(port)
@@ -338,7 +335,6 @@ impl VioletReader {
             report.not_typed.push(("activation".into(), refusal));
             return ClaimOutcome::Read(report);
         }
-        // cas-b94d: fresh claims first, within their lease; then recovery.
         self.walk_claims(port, &actor, deliveries, io, now, &mut report);
         if self.stopped.is_none() {
             self.recover(port, registration_id, &actor, io, now, &mut report);
@@ -355,9 +351,9 @@ impl VioletReader {
         Ok(())
     }
 
-    /// Ack the claimed deliveries, then walk each one. cas-b94d: a withheld
-    /// delivery is quarantined first and acked `admitted` only once that
-    /// local record is durable; if it is not, its lease is `released`.
+    /// Ack the claimed deliveries, then walk each one. A withheld delivery is quarantined first
+    /// and acked `admitted` only once that local record is durable; if it is not, its lease is
+    /// `released`.
     fn walk_claims(
         &mut self,
         port: &dyn CloudCoordinationPort,
@@ -431,10 +427,9 @@ impl VioletReader {
         }
     }
 
-    /// cas-51aa: until one pass is clean, adopt every admission Cloud still
-    /// lists for this slot (rebinding any bound to a predecessor), resume an
-    /// unread one through [`Self::walk`], and answer a dispatch-uncertain one
-    /// with one recovery notice, then `consumed`.
+    /// Until one pass is clean, adopt every admission Cloud still lists for this slot (rebinding
+    /// any bound to a predecessor), resume an unread one through [`Self::walk`], and answer a
+    /// dispatch-uncertain one with one recovery notice, then `consumed`.
     #[allow(clippy::too_many_arguments)]
     fn recover(
         &mut self,
@@ -506,8 +501,6 @@ impl VioletReader {
         io: &ReaderIo<'_>,
         now: DateTime<Utc>,
     ) -> Result<Walked, NamedRefusal> {
-        // cas-b94d: a historical or unknown-time admission is withheld before
-        // anything else, so recovery never resumes old text (nor rebinds it).
         if recovery["mode"].as_str() == Some("resume")
             && let Some(class) = self.classify(port, &delivery.target)
         {
@@ -543,10 +536,9 @@ impl VioletReader {
         }
     }
 
-    /// fetch → write-ahead `dispatch_uncertain` (Cloud must accept) → type →
-    /// `consumed`. A failure after the write-ahead receipt leaves the
-    /// admission for Cloud's recovery notice, never a second typing. A
-    /// historical or unknown-time delivery is withheld instead (cas-b94d).
+    /// Fetch → write-ahead `dispatch_uncertain` (Cloud must accept) → type → `consumed`. A failure
+    /// after the write-ahead receipt leaves the admission for Cloud's recovery notice, never a
+    /// second typing. A historical or unknown-time delivery is withheld instead.
     fn walk(
         &mut self,
         port: &dyn CloudCoordinationPort,
@@ -560,7 +552,6 @@ impl VioletReader {
             return self.hold(delivery, class, io, now);
         }
         let text = io.body.fetch_body(&delivery.target)?;
-        // cas-b94d: guard again right before the typer path, after the fetch.
         if let Some(class) = self.withheld(&delivery.target) {
             return self.hold(delivery, class, io, now);
         }
@@ -601,9 +592,9 @@ impl VioletReader {
         }
     }
 
-    /// cas-b94d: a durable metadata-only quarantine record and no receipt:
-    /// nothing is typed, and Cloud never sees `consumed` or any evidence the
-    /// model read it (its activation-cutoff overlay settles the admission).
+    /// A durable metadata-only quarantine record and no receipt: nothing is typed, and Cloud never
+    /// sees `consumed` or any evidence the model read it (its activation-cutoff overlay settles
+    /// the admission).
     fn hold(&mut self, delivery: &ClaimedDelivery, class: Withheld, io: &ReaderIo<'_>, now: DateTime<Utc>) -> Result<Walked, NamedRefusal> {
         io.quarantine.hold(delivery, class, now)?;
         self.typed.insert(delivery.id.clone());
@@ -664,16 +655,13 @@ fn parse_delivery(item: &Value) -> Option<ClaimedDelivery> {
     })
 }
 
-// ---------------------------------------------------------------------------
-// Daemon glue
-// ---------------------------------------------------------------------------
 
 /// Types by a Daemon-stamped `<cas-violet-activity>` row in the supervisor's
 /// prompt queue, idempotent on `delivery.id`. Slack text is data inside the
 /// trusted frame, with envelope openers neutralized.
 pub struct PromptQueueTyper<'a>(pub &'a dyn PromptQueueStore);
 
-/// cas-51aa: what a successor shows instead of an ask whose typing is uncertain.
+/// What a successor shows instead of an ask whose typing is uncertain.
 const RECOVERY_NOTICE: &str = "Recovery notice: an earlier supervisor session may already have received \
      this message before it stopped, so it is not re-sent. Read the thread before replying, and never \
      reply twice.\n";
@@ -732,9 +720,8 @@ impl PromptQueueTyper<'_> {
         let item = WakeItem { message_ts, thread_ts, user: String::new(), age_secs: source_age.unwrap_or_default(), human_mentions: Vec::new() };
         let mut prompt = managed_violet_activity_envelope(&channel, &channel, kind, &item, source_age);
         let delivery_id = crate::prompt_revalidation::xml_attribute_value(&delivery.id);
-        // GH #2242: a reply intent is registered on the claimed thread's
-        // resource, never the delivery, so the wake names that resource and
-        // the claim ref that returns its generation.
+        // A reply intent is registered on the claimed thread's resource, never the delivery, so
+        // the wake names that resource and the claim ref that returns its generation.
         let resource_id = field(&target["resource_id"])
             .and_then(|id| uuid::Uuid::parse_str(&id).ok())
             .map(|id| id.to_string());
@@ -796,8 +783,8 @@ impl SessionTyper for PromptQueueTyper<'_> {
 /// [`QUARANTINE_RETENTION_DAYS`] are pruned on the next write.
 pub struct FileQuarantine(pub std::path::PathBuf);
 
-/// cas-b94d retention: long enough for Cloud's activation-cutoff overlay to
-/// settle an admission, then gone; nothing here ever re-types a message.
+/// Retention: long enough for Cloud's activation-cutoff overlay to settle an admission, then gone;
+/// nothing here ever re-types a message.
 const QUARANTINE_RETENTION_DAYS: i64 = 14;
 
 impl Quarantine for FileQuarantine {
@@ -883,7 +870,6 @@ fn read_managed_on(
     let mut report = PollReport::default();
     match outcome {
         ClaimOutcome::Read(read) => {
-            // cas-b94d: a quarantined delivery is admitted locally but never a wake.
             (report.claimed, report.admitted, report.wakes) = (read.claimed, read.typed + read.held, read.typed);
             report.held = read.held;
             report.errors = read.not_typed.iter().map(|(id, why)| format!("delivery {id}: {why}")).collect();
@@ -894,9 +880,9 @@ fn read_managed_on(
     Some(report)
 }
 
-/// cas-6ace: claim receipts kept, newest last.
+/// Claim receipts kept, newest last.
 const CLAIM_RECEIPTS_KEPT: usize = 20;
-/// cas-6ace: receipts named in the doctor line, newest first.
+/// Receipts named in the doctor line, newest first.
 const CLAIM_RECEIPTS_SHOWN: usize = 5;
 
 fn claim_receipts_path(cas_dir: &std::path::Path) -> std::path::PathBuf {

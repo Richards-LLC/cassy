@@ -6,8 +6,6 @@ use crate::mcp::tools::core::task::lifecycle::review_tier::{
     FORCE_VERIFIER_LABEL, VerificationTier, tier_for_delivery,
 };
 
-/// The cas-b01a lane: `main` changed guard code after the lane's recorded
-/// start, the lane synced with it and then delivered `path`.
 fn delivery_after_main_changed_a_guard(path: &str) -> (tempfile::TempDir, Task) {
     let repo = tempfile::tempdir().unwrap();
     let git = |args: &[&str]| {

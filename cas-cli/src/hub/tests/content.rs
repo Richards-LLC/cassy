@@ -1,8 +1,5 @@
 use super::*;
 
-/// cas-0625: a theme's scene opens only through a DPoP-minted ticket, runs
-/// script in a sandbox that grants nothing else, is framed by the minting
-/// origin alone, and closes when the minting device is revoked.
 #[tokio::test]
 async fn theme_scene_is_ticketed_and_served_in_a_script_only_sandbox() {
     use base64::{Engine, engine::general_purpose::STANDARD};
@@ -138,10 +135,6 @@ fn stage_bridge() -> String {
     format!("<script>{}</script>", include_str!("../../../../crates/cas-hub/src/stage_bridge.js"))
 }
 
-/// cas-3aff: a visual reply page opens only through a DPoP-minted ticket for
-/// committed HTML in the session's thread, runs script in an opaque sandbox
-/// framed by the minting origin alone, and loads any artifact of its own
-/// thread through the shared session artifact path.
 #[tokio::test]
 async fn visual_reply_page_is_ticketed_runs_in_an_opaque_sandbox_and_serves_its_thread() {
     use cas_store::{NewArtifact, SqliteArtifactStore};
@@ -362,10 +355,6 @@ async fn paired_session_previews_only_its_intact_local_publication() {
     assert_eq!(fetch().await.unwrap().status(), StatusCode::NOT_FOUND);
 }
 
-/// cas-678b3620: mirrored supervisor answers bind only verified same-supervisor
-/// same-session published images into `prompt_queue.attachments` while keeping
-/// `OperatorReplyPayload.attachments` empty (no duplicate attachment cards) and
-/// leaving `SqliteArtifactStore::get_for_session` untouched.
 #[cfg(unix)]
 #[tokio::test]
 async fn mirrored_supervisor_answer_serves_verified_published_png_only_to_originating_session_cas_678b3620() {
@@ -672,9 +661,6 @@ async fn mirrored_supervisor_answer_serves_verified_published_png_only_to_origin
     );
 }
 
-/// A reply's local files (GH #2987): Markdown streams only as inert text, an
-/// HTML file is a page that runs with the files beside it and nothing private,
-/// and a clip of any size streams by Range.
 #[tokio::test]
 async fn local_files_frame_pages_with_their_siblings_and_stream_large_media_by_range() {
     use base64::Engine;

@@ -198,7 +198,6 @@ async fn test_duplicate_dependency() {
     let mut test_env = TestEnvGuard::temp_home();
     let (_temp, service) = setup_cas(&mut test_env);
 
-    // Create tasks
     let req1 = TaskCreateRequest {
         depth: None,
         title: "Task A".to_string(),

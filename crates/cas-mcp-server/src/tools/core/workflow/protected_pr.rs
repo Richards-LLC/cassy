@@ -99,9 +99,6 @@ fn find_pr(
 /// merge/publication path in force. Nothing is written here.
 pub(super) fn queued(repo: &Path, slug: &str, target: &str) -> Result<bool, String> {
     let binary = crate::github_repo::gh_binary();
-    // cas-662e: a failed probe is not "no queue". Treating it as one
-    // merged locally into a queued main, or refused over the operator's
-    // edits in its checkout. Refuse before any target mutation.
     crate::github_repo::merge_queue_enabled(slug, target, repo, &binary, PROBE).map_err(|error| {
         tracing::warn!(%slug, %target, %error, "merge queue probe failed; merge refused before any local merge");
         format!("merge queue state unknown for {target} ({error}); no merge was attempted, retry worktree_merge")
@@ -137,7 +134,6 @@ pub(super) fn prepare(
         return Err("source publication failed; default branch was not merged".into());
     }
     if let Some(pr) = find_pr(repo, slug, source, target, head)? {
-        // cas-0b77: park opened this PR as a draft, and auto-merge cannot arm on one.
         if pr.draft {
             gh(repo, &["pr", "ready", &pr.url, "--repo", slug])?;
         }

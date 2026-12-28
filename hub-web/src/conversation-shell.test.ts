@@ -59,24 +59,19 @@ describe("cold-load list states (journey F14)", () => {
     const { conversationListState, conversationSkeletonMarkup } = await import("./conversation-shell");
     expect(conversationListState(false, [])).toEqual({ kind: "loading" });
     expect(conversationListState(true, [{ catalogReceived: false, phase: "dialing" }, { catalogReceived: false, phase: undefined }])).toEqual({ kind: "loading" });
-    // One machine answered empty, the other is still on its first attempt: not "No live supervisors" yet.
     expect(conversationListState(true, [{ catalogReceived: true, phase: "live" }, { catalogReceived: false, phase: "auth" }])).toEqual({ kind: "loading" });
     const unpaired = conversationListState(true, []);
     expect(unpaired.kind).toBe("text");
-    // cas-a56c: someone sent a link by whoever runs the machine is told where it goes.
     const empty = conversationListState(true, [{ catalogReceived: true, phase: "live" }, { catalogReceived: false, phase: "failed" }]);
     expect(empty.kind).toBe("text");
-    // cas-a56c: the way on is named in the controls' own words, without "recovery" jargon.
     const unreachable = conversationListState(true, [{ catalogReceived: false, phase: "backoff" }]);
     expect(unreachable.kind).toBe("text");
-    // cas-97d58 F16: a browser that blocks every machine is named as the cause.
     const blocked = conversationListState(true, [{ catalogReceived: false, phase: "backoff", browserBlocked: true }]);
     expect(blocked.kind).toBe("text");
     const mixed = conversationListState(true, [{ catalogReceived: false, phase: "backoff", browserBlocked: true }, { catalogReceived: false, phase: "backoff" }]);
     expect(mixed.kind).toBe("text");
     const skeleton = document.createElement("div");
     skeleton.innerHTML = conversationSkeletonMarkup();
-    // cas-5e11: placeholder rows are not a live region; "loading" is not announced.
     expect(skeleton.querySelector('[role="status"], [role="alert"], [aria-live]')).toBeNull();
     expect(skeleton.querySelectorAll(".conversation-skeleton-row")).toHaveLength(3);
   });
@@ -88,11 +83,8 @@ describe("cold-load list states (journey F14)", () => {
     const row = { id: "a", label: "Atlas", address: "atlas.test", connection: CANT_REACH_RETRYING, connected: false, lastSeen: "" };
     const live = { ...row, id: "b", connection: "Connected", connected: true };
     const node = (markup: string) => { const div = document.createElement("div"); div.innerHTML = markup; return div.querySelector("#paired-machines-toggle")!; };
-    // Every machine failed without ever being live: the words the list uses.
     expect(node(machineFooterMarkup([row, { ...row, id: "c" }], 0, "b")).textContent).toContain("2");
-    // One still on its first attempt: still connecting.
     expect(node(machineFooterMarkup([row, { ...row, id: "c", connection: "Connecting" }], 0, "b")).textContent).toContain("2");
-    // Dot: green only when all are connected; warning when some are down; neutral when none.
     expect(node(machineFooterMarkup([live, { ...live, id: "c" }], 0, "b")).querySelector(".pairing-dot")?.className).toBe("pairing-dot connected");
     expect(node(machineFooterMarkup([live, row], 0, "b")).querySelector(".pairing-dot")?.className).toBe("pairing-dot partial");
     expect(node(machineFooterMarkup([row], 0, "b")).querySelector(".pairing-dot")?.className).toBe("pairing-dot");

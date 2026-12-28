@@ -1,20 +1,6 @@
 import "./launch-session.css";
 import { capacityLine, exclusionText, readings } from "./account-meters";
 import type { AccountWindow, UsageSource } from "./accounts-model";
-// New session (cas-0f51): start a factory session on a paired machine from
-// Commander and land on its supervisor. Three steps (project, supervisor,
-// workers) sit under a rail that states the plan; Start is ready as soon as
-// a project is chosen. The sheet lives on <body>, outside #app, so a shell rebuild
-// (render()) never replaces it mid-choice; it talks to the hub only through
-// the LaunchHost it is given.
-//
-// Wire contracts (cas-cli hub/projects.rs, hub/server.rs):
-//   GET  /v1/projects                  {projects[], browse_roots[]}
-//   GET  /v1/projects/browse?root&path {root, path, entries[], truncated}
-//   GET  /v1/launch/profiles?target   {claude, codex, grok, agy, opencode}; optional JSON LaunchTarget
-//   POST /v1/sessions {target, supervisor_cli, workers?, model?}
-//        202/200 {session, attached} · error {error, detail} · 403 scope_denied
-//   POST /v1/launch/timings {session, click_to_accepted_ms, click_to_close_ms}  best effort, once per landed launch
 import { escapeHtml, projectTitle } from "./cloud-brand";
 import { bindForm, fieldFeedback } from "./form-submit";
 import { announce } from "./live-region";
@@ -26,7 +12,6 @@ import type { Scope } from "./types";
 import { canLaunch, SessionLaunchGrantError } from "./session-launch-access";
 import { countUsage } from "./usage";
 
-/** The supervisors POST /v1/sessions accepts (hub/server.rs launch_session_blocking). */
 export type SupervisorCli = "claude" | "codex" | "grok" | "agy" | "opencode";
 
 export const SUPERVISOR_CLIS: ReadonlyArray<{ readonly id: SupervisorCli; readonly label: string }> = [
@@ -66,19 +51,12 @@ export interface BrowseListing { root: BrowseRoot; path: string; entries: Browse
 export type WorkerRoute = "direct" | "gateway";
 export interface LaunchRequest { target: LaunchTarget; supervisor_cli: SupervisorCli; workers?: number; profile?: string; routing?: WorkerRoute; model?: string }
 
-/**
- * New Session's route for the chosen project (GET /v1/launch/profiles `gateway`). Never an address or key.
- * `supervisor_clients` names the supervisors it carries from startup; a hub that predates it carries none.
- */
 export interface GatewayRouteOption { available: boolean; reason?: string; preselected: WorkerRoute; clients: string[]; supervisor_clients?: string[] }
 
-/** One account profile a CLI can run as (GET /v1/launch/profiles, cas-7b52). */
 export interface LaunchProfile { name: string; logged_in: boolean; is_default: boolean; recommendation?: string; exclusion?: string; usage?: string; windows?: AccountWindow[]; usage_observed_at?: string | null; usage_source?: UsageSource; usage_last_read_at?: string }
 
-/** One OpenCode model. `checked`: Cassy holds a passing check of it. `reason`: why it can't start now. */
 export interface LaunchModel { id: string; checked: boolean; reason?: string }
 
-/** One CLI's accounts, or OpenCode's models. A missing CLI is installed=false with no error; a failed check keeps installed=true and names the error. */
 export interface CliProfiles { installed: boolean; profiles: LaunchProfile[]; error?: string; detail?: string; models?: LaunchModel[] }
 
 export type LaunchProfiles = Partial<Record<SupervisorCli, CliProfiles>> & {
@@ -93,12 +71,6 @@ function formatCliList(clients: readonly string[]): string {
   return `${labels.slice(0, -1).join(", ")}, and ${labels[labels.length - 1]}`;
 }
 
-/**
- * The session's route, or hidden when the machine's hub predates routing or no
- * project is chosen. A chosen gateway stays chosen while it isn't running, so
- * Start is refused rather than quietly going direct. `supervisor` says whether
- * it carries this supervisor; `enforced` locks out Direct when gateway mode is on.
- */
 export function routeStep(
   option: GatewayRouteOption | null | undefined,
   chosen: WorkerRoute | undefined,
@@ -119,16 +91,13 @@ export function routeStep(
   return { kind: "choice", route: enforced ? "gateway" : (chosen ?? option.preselected), gateway: option.available, supervisor, enforced, routed };
 }
 
-/** The supervisors that run as a chosen account; Grok and Antigravity have none. */
 const ACCOUNT_CLIS: readonly SupervisorCli[] = ["claude", "codex"];
 
-/** Prefer the shared recommendation, then retain the machine default fallback. */
 export function defaultAccount(entry: CliProfiles | undefined): string | undefined {
   const usable = entry?.profiles.filter((profile) => profile.logged_in) ?? [];
   return (usable.find((profile) => profile.recommendation) ?? usable.find((profile) => profile.is_default) ?? usable[0])?.name;
 }
 
-/** The command that logs an account in on the machine. */
 export function accountLoginCommand(cli: SupervisorCli, name: string): string {
   const quoted = /^[\w@.+-]+$/.test(name) ? name : `'${name.replaceAll("'", "'\\''")}'`;
   return `cas ${cli} login ${quoted}`;
@@ -140,11 +109,6 @@ export type AccountStep =
   | { kind: "unavailable"; message: string; signIn: boolean }
   | { kind: "list"; entry: CliProfiles };
 
-/**
- * What the supervisor step shows under the CLI. Grok, Antigravity and a CLI that is not
- * installed have no accounts; a failed check says so and the launch falls
- * back to the machine's default account.
- */
 export function accountStep(cli: SupervisorCli, profiles: { status: string; data?: LaunchProfiles }, machine: string): AccountStep {
   if (!ACCOUNT_CLIS.includes(cli)) return { kind: "hidden" };
   if (profiles.status === "ready" && profiles.data?.gateway?.preselected === "gateway") return { kind: "hidden" };
@@ -164,24 +128,15 @@ export function accountStep(cli: SupervisorCli, profiles: { status: string; data
   return { kind: "list", entry };
 }
 
-/** What a refusal's button does. Each is a control on the sheet, never a command to run. */
 type RefusalAction = "sign-in" | "use-account" | "accounts" | "use-supervisor" | "try-again" | "use-direct" | "start-gateway" | "reload-projects" | "check-machine" | "pair-again";
 
-/** Where a refusal shows: the step whose choice caused it, or the machine line. */
 export interface LaunchRefusal { seat: 1 | 2 | 3 | "machine"; text: string; actions: RefusalAction[] }
 
-/** The 90-second wait ran out: the hub started the session and it never reported in. */
 const NOT_LISTED = "not_listed";
-/** The project's route was never read, so a start would have gone direct unasked. */
 const ROUTE_UNKNOWN = "route_unknown";
-/** OpenCode starts on a model picked here: none is picked, or none can start. */
 const MODEL_MISSING = "model_missing";
 const NO_MODEL = "no_model";
 
-/**
- * A refused launch as its seat, a sentence and its buttons. Only `use-account`
- * can drop out when drawn (no other account), so every list also holds another.
- */
 export function launchRefusal(result: { status: number; code?: string }, context: { cli: string; machine: string; profile?: string; project?: string; gatewayEnforced?: boolean }): LaunchRefusal {
   const name = supervisorCliLabel(context.cli);
   const { machine, profile } = context;
@@ -241,65 +196,41 @@ export function launchRefusal(result: { status: number; code?: string }, context
   }
 }
 
-/**
- * What the operator waited for, on this browser's clock (cas-64fb9): the click
- * until the hub accepted the launch, and until the dialog closed. The hub
- * lines both up with its own phases for `cas timings`. Numbers only.
- */
 export interface LaunchTiming { session: string; click_to_accepted_ms: number; click_to_close_ms: number }
 
 export type LaunchResult =
   | { readonly ok: true; readonly session: string; readonly attached: boolean }
   | { readonly ok: false; readonly status: number; readonly code?: string; readonly detail?: string };
 
-/** One paired machine as the sheet sees it. */
 export interface LaunchMachine {
   id: string;
   label: string;
   scopes: readonly Scope[];
-  /** The machine's own default supervisor CLI, when its hub says. */
   defaultCli?: string;
-  /**
-   * The machine's connection, in the header's words ("Live", "Unsteady",
-   * "Reconnecting", "Needs pairing", …) (cas-0e14). Unset reads as live.
-   */
   connection?: string;
-  /** A code re-pair replaced a pairing that could start sessions (cas-0e14). */
   launchDropped?: boolean;
 }
 
-/** Everything the sheet needs from the app; no hub call happens elsewhere. */
 export interface LaunchHost {
   machines(): LaunchMachine[];
   currentMachineId(): string | undefined;
   projects(machineId: string, signal: AbortSignal): Promise<ProjectCatalog>;
-  /** Each CLI's account profiles, recommended using the selected project's policy. */
   profiles(machineId: string, signal: AbortSignal, target?: LaunchTarget): Promise<LaunchProfiles>;
   browse(machineId: string, rootId: string, path: string, signal: AbortSignal): Promise<BrowseListing>;
   launch(machineId: string, request: LaunchRequest): Promise<LaunchResult>;
-  /** Tell the machine how long a launch took to land; best effort, never throws. */
   reportLaunchTiming(machineId: string, timing: LaunchTiming): void;
   grant(machineId: string): Promise<void>;
-  /** Refresh the machine's session list; whether `session` is on it now, or why it ended before it was. */
   sessionListed(machineId: string, session: string): Promise<boolean | { ended: string }>;
-  /** Land on the session's supervisor. */
   open(machineId: string, session: string): void;
-  /** Where an account signs in and the home gateway starts, until the hub can do either from here. */
   openAccounts(machineId: string): void;
-  /** Where a machine is checked and paired again. */
   openPairing(machineId: string): void;
 }
 
-/**
- * Whether the machine can answer now (cas-0e14 F30). Unsteady still counts:
- * its sockets are up and a missed heartbeat or two often recovers by itself.
- */
 export function launchReachable(machine: Pick<LaunchMachine, "connection"> | undefined): boolean {
   const connection = machine?.connection;
   return connection === undefined || connection === "Live" || connection === UNSTEADY;
 }
 
-/** The machine list's words for a machine: its name, then why it can't start sessions now. */
 function launchMachineOption(machine: LaunchMachine): string {
   if (!canLaunch(machine)) return `${machine.label} · can't start sessions yet`;
   if (launchReachable(machine)) return machine.label;
@@ -307,11 +238,9 @@ function launchMachineOption(machine: LaunchMachine): string {
   return `${machine.label} · ${state}`;
 }
 
-/** What the machine line says while the machine can't answer, in the banner's words (cas-0e14 F30). */
 function launchOfflineNotice(machine: Pick<LaunchMachine, "label" | "connection">): string {
   const { label, connection } = machine;
   if (connection === NEEDS_PAIRING) return `${label} needs pairing again before it can start sessions.`;
-  // cas-d043 G04: the browser's cause, in the banner's words.
   if (connection === BROWSER_BLOCKED) return `This browser is blocking its connection to ${label}. Allow Local network access for this site; its projects load once it connects.`;
   if (connection === BROWSER_UNSUPPORTED) return `This browser can't connect to ${label}. Update your browser, then reload this page.`;
   if (connection === CANT_REACH_RETRYING) return `Can't reach ${label} — retrying. Its projects load once it's back.`;
@@ -320,7 +249,6 @@ function launchOfflineNotice(machine: Pick<LaunchMachine, "label" | "connection"
   return `Lost connection to ${label}. Reconnecting… Its projects load once it's back.`;
 }
 
-/** Ready to show projects: allowed to launch and reachable now. */
 function launchUsable(machine: LaunchMachine | undefined): boolean {
   return canLaunch(machine) && launchReachable(machine);
 }
@@ -329,18 +257,15 @@ export function supervisorCliLabel(cli: string): string {
   return SUPERVISOR_CLIS.find((entry) => entry.id === cli)?.label ?? cli;
 }
 
-/** The machine's default when its hub names a CLI this build offers, else Claude. */
 export function defaultSupervisorCli(machine: Pick<LaunchMachine, "defaultCli"> | undefined): SupervisorCli {
   const named = SUPERVISOR_CLIS.find((entry) => entry.id === machine?.defaultCli);
   return named?.id ?? "claude";
 }
 
-/** Most recently touched first; the name breaks ties so the order is stable. */
 export function sortProjects(projects: readonly LaunchProject[]): LaunchProject[] {
   return projects.toSorted((a, b) => (Date.parse(b.last_touched_at) || 0) - (Date.parse(a.last_touched_at) || 0) || a.name.localeCompare(b.name));
 }
 
-/** Every whitespace-separated word must appear in the name or the path. */
 export function filterProjects(projects: readonly LaunchProject[], query: string): LaunchProject[] {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return [...projects];
@@ -352,14 +277,11 @@ export function filterProjects(projects: readonly LaunchProject[], query: string
 
 type View = "form" | "starting";
 type Step = 1 | 2 | 3;
-/** The chosen project, its explicit route, its last route read (null: none offered; unset until one succeeds) and the harness that read recommended. */
 type Selection = { target: LaunchTarget; name: string; path: string; route?: WorkerRoute; routed?: GatewayRouteOption | null; recommended?: LaunchProfiles["recommended_cli"] };
 type Load<T> = { status: "idle" } | { status: "loading" } | { status: "ready"; data: T } | { status: "failed" };
 type Refused = LaunchRefusal & { cli: SupervisorCli; profile?: string; detail?: string; code?: string };
-/** Refusals about the chosen project's route or start, which another project never inherits. */
 const TARGET_REFUSALS = new Set(["gateway_unavailable", "invalid_routing", "ended", ROUTE_UNKNOWN]);
 
-/** How long a started session may take to report in before the sheet says so. */
 export const LAUNCH_SETTLE_MS = 90_000;
 const LAUNCH_POLL_MS = 1_000;
 const MAX_WORKERS = 16;
@@ -371,7 +293,6 @@ const STEPS: ReadonlyArray<{ readonly step: Step; readonly label: string; readon
 
 const workersWord = (count: number): string => count ? `${count} ${count === 1 ? "worker" : "workers"}` : "No workers";
 const quiet = (action: string, label: string, attrs = ""): string => `<button type="button" class="launch-quiet" data-launch-action="${action}"${attrs}>${escapeHtml(label)}</button>`;
-/** A control's identity across a redraw: a field by its name and value, a button by its data attributes. */
 const focusKey = (node: Element): string => node instanceof HTMLInputElement ? `${node.name}=${node.value}`
   : node.getAttributeNames().filter((name) => name.startsWith("data-")).map((name) => `${name}=${node.getAttribute(name)}`).join("|");
 
@@ -420,22 +341,15 @@ export class LaunchSheet {
   private listing: Load<BrowseListing> = { status: "idle" };
   private selection: Selection | undefined;
   private cli: SupervisorCli = "claude";
-  /** The supervisor chosen by hand; a machine without it runs another, and one that has it gets it back. */
   private picked: SupervisorCli | undefined;
-  /** The supervisors this machine's last answer said it doesn't have. */
   private missing = new Set<SupervisorCli>();
-  /** Why the form isn't on the supervisor it would otherwise use. */
   private moved = "";
   private profiles: Load<LaunchProfiles> = { status: "idle" };
-  /** The account chosen by hand per supervisor, so moving along the strip and back keeps it. */
   private accounts: Partial<Record<SupervisorCli, string>> = {};
-  /** The OpenCode model chosen by hand; there is no default. */
   private model: string | undefined;
-  /** Accounts the machine refused as signed out, as "cli:name", until its list is asked for again. */
   private signedOut = new Set<string>();
   private workers = 0;
   private machinesOpen = false;
-  /** The machine answered 403 to a start: it asks for the permission again. */
   private denied = false;
   private granting = new Set<string>();
   private grantNeedsInvitation = false;
@@ -443,31 +357,20 @@ export class LaunchSheet {
   private projectMissing = false;
   private refusal: Refused | undefined;
   private profilesGeneration = 0;
-  /** The latest account and route read; Start waits for it rather than launch without them. */
   private profilesLoad: Promise<void> = Promise.resolve();
   private loads = new AbortController();
-  /** Bumped per launch; a stale wait never lands the operator anywhere. */
   private launchGeneration = 0;
   private startedAt = 0;
   private ticker: number | undefined;
-  /** Focus is on the close button only because nothing else could take it yet. */
   private focusOnFallback = false;
-  /** Whether the chosen machine could answer and was allowed when it was chosen (cas-0e14). */
   private reachable = true;
   private allowed = true;
-  /** The machines as last drawn, so a repeat refresh is free. */
   private signature = "";
 
   constructor(private readonly host: LaunchHost, private readonly doc: Document = document) {}
 
   get isOpen(): boolean { return this.dialog?.open === true; }
 
-  /**
-   * Open on `machineId` when given; otherwise on the current machine if it
-   * can launch and is reachable, else the first such machine, else the
-   * current machine if it can launch (saying it is offline), else the first
-   * that can, else the current one (whose machine line then asks) (cas-0e14).
-   */
   open(machineId?: string): void {
     const dialog = this.ensureDialog();
     const machines = this.host.machines();
@@ -475,14 +378,10 @@ export class LaunchSheet {
     const chosen = (machineId ? machines.find((m) => m.id === machineId) : undefined)
       ?? machines.find((m) => m.id === current && launchUsable(m)) ?? machines.find(launchUsable)
       ?? machines.find((m) => m.id === current && canLaunch(m)) ?? machines.find(canLaunch) ?? machines.find((m) => m.id === current) ?? machines[0];
-    // Every open starts from the machine's defaults: a supervisor, worker
-    // count or filter left from the last launch must never ride along
-    // unseen (cas-0f51 QA F01).
     this.picked = undefined;
     this.model = undefined;
     this.query = "";
     this.workers = 0;
-    // Open first: what the machine line says on opening is spoken inside the dialog (cas-5e11).
     openModal(dialog, { fallbackOpener: "#new-session-toggle" });
     this.selectMachine(chosen?.id);
     this.focusFirst();
@@ -507,7 +406,6 @@ export class LaunchSheet {
     return this.dialog!.querySelector<HTMLElement>(selector)!;
   }
 
-  /** Redraw a region and put focus back on the control that held it, so a reload never drops focus. */
   private fill(root: HTMLElement, html: string): void {
     const active = this.doc.activeElement;
     const key = active && root.contains(active) ? focusKey(active) : undefined;
@@ -517,11 +415,6 @@ export class LaunchSheet {
     (same ?? root.closest("[data-launch-step]")?.querySelector<HTMLElement>("h3") ?? this.$("#launch-title")).focus();
   }
 
-  /**
-   * Spoken by Commander's one announcer, which sits inside this dialog while
-   * it is open (cas-5e11): a result politely, a failure assertively, and ""
-   * to clear. A sentence that is true again is heard again.
-   */
   private say(text: string, assertive = false): void {
     announce(text, { assertive, repeat: true });
   }
@@ -534,7 +427,6 @@ export class LaunchSheet {
     });
     const form = dialog.querySelector("form")!;
     bindForm(form, () => { void this.start(); });
-    // The missing-project line sits above each list, where a long list can't push it off screen.
     for (const list of form.querySelectorAll<HTMLElement>("[data-launch-list]")) fieldFeedback(list, list.previousElementSibling!);
     dialog.addEventListener("click", (event) => {
       const control = (event.target as HTMLElement).closest<HTMLElement>("[data-launch-action], [data-launch-attach], [data-launch-folder], [data-launch-machine]");
@@ -577,7 +469,6 @@ export class LaunchSheet {
       if (target.name !== "launch-query") return;
       this.query = target.value;
       this.renderKnown();
-      // A filter that leaves nothing says so; one that leaves rows says nothing.
       this.say(dialog.querySelector('[data-launch-list="known"] .launch-empty')?.textContent ?? "");
     });
   }
@@ -590,7 +481,6 @@ export class LaunchSheet {
     return this.machine()?.label ?? "the machine";
   }
 
-  /** The chosen machine can start a session now: paired for it, reachable, and not refusing the permission. */
   private usable(): boolean {
     return launchUsable(this.machine()) && !this.denied;
   }
@@ -626,17 +516,10 @@ export class LaunchSheet {
     this.allowed = canLaunch(machine);
     this.signature = this.machinesSignature();
     this.renderAll();
-    // A machine that can't answer says so aloud as well (cas-0e14 F30); any other machine clears the last sentence.
     this.say(machine && this.allowed && !this.reachable ? launchOfflineNotice(machine) : "");
     if (machine && this.usable()) { void this.loadCatalog(machine.id); void this.loadProfiles(machine.id); }
   }
 
-  /**
-   * The app's machines changed (a connection went up or down, a scope was
-   * granted, a machine was paired or removed). An open sheet follows: the
-   * machine line names the chosen machine's state, and its projects give way
-   * to its outage or load once it is back (cas-0e14 F30).
-   */
   refresh(): void {
     if (!this.dialog?.open) return;
     const signature = this.machinesSignature();
@@ -644,10 +527,7 @@ export class LaunchSheet {
     this.signature = signature;
     const machine = this.machine();
     if (!machine) { this.selectMachine(this.host.machines()[0]?.id); return; }
-    // A launch in progress keeps its machine; so does a machine whose reach and permission are unchanged.
     if (this.view === "starting" || (launchReachable(machine) === this.reachable && canLaunch(machine) === this.allowed)) { this.renderMachine(); return; }
-    // Reachability or the grant changed: start this machine over, keeping the
-    // operator's supervisor choice.
     this.selectMachine(machine.id);
   }
 
@@ -655,12 +535,10 @@ export class LaunchSheet {
     return JSON.stringify(this.host.machines().map((m) => [m.id, m.label, [...m.scopes].sort(), launchReachable(m) ? "up" : m.connection, m.launchDropped === true]));
   }
 
-  /** Refresh account choices after a machine mutation, preserving project and workers. */
   accountsChanged(machineId: string): void {
     if (this.dialog?.open && this.machineId === machineId) void this.loadProfiles(machineId);
   }
 
-  /** `afterRefusal` keeps the refused account out of the list even when the machine's answer still calls it signed in. */
   private loadProfiles(machineId: string, afterRefusal = false): Promise<void> {
     return this.profilesLoad = this.readProfiles(machineId, afterRefusal);
   }
@@ -672,13 +550,11 @@ export class LaunchSheet {
     if (!afterRefusal) this.signedOut.clear();
     this.profiles = { status: "loading" };
     this.renderStep2();
-    // A failed re-read keeps what this project last answered.
     let recommended = selection?.recommended;
     try {
       const data = await this.host.profiles(machineId, signal, selection?.target);
       if (signal.aborted || this.machineId !== machineId || generation !== this.profilesGeneration) return;
       this.profiles = { status: "ready", data };
-      // A hub from before Antigravity or OpenCode leaves it out; any other supervisor left out is unknown, not absent.
       this.missing = new Set(SUPERVISOR_CLIS.map(({ id }) => id).filter((id) => data[id] ? !data[id].installed : id === "agy" || id === "opencode"));
       recommended = data.recommended_cli;
       if (selection) { selection.routed = data.gateway ?? null; selection.recommended = recommended; }
@@ -686,12 +562,10 @@ export class LaunchSheet {
       if (signal.aborted || this.machineId !== machineId || generation !== this.profilesGeneration) return;
       this.profiles = { status: "failed" };
     }
-    // The one place a load sets the harness, so a project never keeps the last one's.
     this.settleCli(SUPERVISOR_CLIS.find((entry) => entry.id === recommended)?.id ?? defaultSupervisorCli(this.machine()));
     this.renderStep2();
   }
 
-  /** The supervisor chosen by hand, else the suggested one, else one this machine has, saying so when it had to change. */
   private settleCli(suggested: SupervisorCli): void {
     const wanted = this.picked ?? suggested;
     this.cli = [wanted, suggested, ...SUPERVISOR_CLIS.map(({ id }) => id)].find((id) => !this.missing.has(id)) ?? wanted;
@@ -702,13 +576,11 @@ export class LaunchSheet {
     if (moved) this.say(moved);
   }
 
-  /** The supervisor step's accounts as they stand for the chosen CLI; none while the machine can't start one or gateway mode is enforced. */
   private accountState(): AccountStep {
     if (!this.usable() || this.gatewayEnforced()) return { kind: "hidden" };
     return accountStep(this.cli, this.profiles, this.label());
   }
 
-  /** The accounts that can be picked: not a duplicate, and signed in and not just refused as signed out unless the gateway carries the supervisor. */
   private offered(): LaunchProfile[] {
     const state = this.accountState();
     if (state.kind !== "list") return [];
@@ -716,19 +588,16 @@ export class LaunchSheet {
     return state.entry.profiles.filter((profile) => !profile.exclusion?.startsWith("duplicate of ") && (carried || (profile.logged_in && !this.signedOut.has(`${this.cli}:${profile.name}`))));
   }
 
-  /** The account to send: the one chosen by hand while it can still be picked, else the recommended or default one. */
   private chosenAccount(): string | undefined {
     const offered = this.offered();
     const explicit = this.accounts[this.cli];
     if (offered.some((profile) => profile.name === explicit)) return explicit;
     const signedIn = defaultAccount({ installed: true, profiles: offered });
     if (signedIn || !this.carried()) return signedIn;
-    // A carried supervisor needs no sign-in, but a signed-out main may be only the first-login row, with no folder to run from.
     const named = offered.filter((profile) => profile.name !== "main");
     return defaultAccount({ installed: true, profiles: (named.length ? named : offered).map((profile) => ({ ...profile, logged_in: true })) });
   }
 
-  /** The model to send: the one chosen by hand while it can still start. */
   private chosenModel(): string | undefined {
     return this.models().find((model) => model.id === this.model && !model.reason)?.id;
   }
@@ -737,7 +606,6 @@ export class LaunchSheet {
     return (this.cli === "opencode" && this.profiles.status === "ready" && this.profiles.data.opencode?.models) || [];
   }
 
-  /** OpenCode's models under the strip: the ones that can start, the ones that can't and why, and the unchecked rest folded. */
   private modelsMarkup(): string {
     const machine = escapeHtml(this.label());
     const head = '<p class="launch-k" id="launch-model-k">Model</p>';
@@ -767,13 +635,11 @@ export class LaunchSheet {
     return state.kind === "choice" && state.enforced;
   }
 
-  /** The running gateway carries this supervisor's model traffic, so its account needs no sign-in here. */
   private carried(): boolean {
     const state = this.routeState();
     return state.kind === "choice" && state.route === "gateway" && state.gateway && state.supervisor;
   }
 
-  /** The route to pin: sent only to a hub that offered the choice. */
   private chosenRoute(): WorkerRoute | undefined {
     const state = this.routeState();
     return state.kind === "choice" ? state.route : undefined;
@@ -811,7 +677,6 @@ export class LaunchSheet {
     this.$(`#launch-q-${step}`).focus();
   }
 
-  /** Next asks for a project before it leaves step 1; the other steps arrive answered. */
   private next(): void {
     if (!this.usable() || this.step === 3) return;
     if (this.step === 1 && !this.selection) {
@@ -841,17 +706,14 @@ export class LaunchSheet {
       this.say(`Couldn't load ${this.label()}'s projects.`, true);
     }
     this.renderKnown();
-    // The sheet opened on its close button while the list loaded; the filter is next.
     if (this.dialog?.open && this.focusOnFallback && this.doc.activeElement === this.$(".launch-close")) this.focusFirst();
   }
 
-  /** Browsing folders and coming back never clears the chosen project (it did, once: TAB-10). */
   private browse(on: boolean): void {
     this.browsing = on;
     this.sync();
     if (!on) { this.$('[data-launch-action="browse"]').focus(); return; }
     const roots = this.catalog.status === "ready" ? this.catalog.data.browse_roots : [];
-    // One root opens straight into it; several start from the list of roots.
     if (this.listing.status === "idle" && roots.length === 1) { this.navigate(roots[0]!.id, ""); this.$("#launch-q-1").focus(); return; }
     this.renderBrowse();
     this.focusBrowse();
@@ -884,12 +746,10 @@ export class LaunchSheet {
     });
   }
 
-  /** The projects and folders are two native radio groups; choosing in one clears the other by hand. */
   private choose(input: HTMLInputElement): void {
     const target = JSON.parse(input.dataset.launchTarget ?? "null") as LaunchTarget | null;
     if (!target) return;
     this.selection = { target, name: input.dataset.launchName ?? input.value, path: input.dataset.launchPath ?? "" };
-    // A Start still waiting on the last project's accounts never launches this one.
     this.launchGeneration += 1;
     if (this.refusal && TARGET_REFUSALS.has(this.refusal.code ?? "")) { this.refusal = undefined; this.renderMachine(); }
     for (const other of this.dialog!.querySelectorAll<HTMLInputElement>(`input[name="${input.name === "launch-project" ? "launch-folder" : "launch-project"}"]`)) other.checked = false;
@@ -927,7 +787,6 @@ export class LaunchSheet {
       state = "unpaired";
       text = "No machine is paired with this browser.";
     } else if (!canLaunch(machine) || this.denied) {
-      // The machine-named Allow is the consent itself; a pairing without control can only pair again.
       const eligible = canEnableSessionLaunch(machine.scopes) && !this.grantNeedsInvitation;
       state = eligible ? "grant" : "invite";
       text = named(!eligible ? `This browser can't start sessions on ${machine.label} yet. Pair it again with permission to start sessions.`
@@ -943,7 +802,6 @@ export class LaunchSheet {
       state = "refused";
       text = named(this.refusal.text);
       buttons = this.refusalButtons(this.refusal);
-      // The machine's own words, for whoever fixes it; closed until asked for.
       if (this.refusal.detail) more = `<details class="launch-detail"><summary>What ${name} said</summary><pre>${escapeHtml(this.refusal.detail)}</pre></details>`;
     }
     root.dataset.state = state;
@@ -981,7 +839,6 @@ export class LaunchSheet {
     for (const list of this.dialog?.querySelectorAll<HTMLElement>("[data-launch-list]") ?? []) fieldFeedback(list).clear();
   }
 
-  /** Each step's note: a refusal that belongs to it, with its buttons. */
   private renderNotes(): void {
     for (const { step } of STEPS) {
       const note = this.$(`[data-launch-note="${step}"]`);
@@ -999,7 +856,6 @@ export class LaunchSheet {
     this.$("[data-testid=launch-rail]").innerHTML = STEPS.map(({ step, label }) => {
       const current = !starting && step === this.step;
       const warn = !starting && warned[step];
-      // While starting the recap below carries the answers; the rail only shows all three done.
       return `<li data-step="${step}" data-state="${current ? "current" : starting || step < this.step ? "done" : "todo"}"${warn ? " data-warn" : ""}${current ? ' aria-current="step"' : ""}><span class="launch-rail-n">${step}</span><span class="launch-rail-t"><span class="launch-k">${label}</span>${starting ? "" : `<span class="launch-rail-a">${escapeHtml(answers[step])}</span>`}${warn ? '<span class="sr-only">needs attention</span>' : ""}</span></li>`;
     }).join("");
   }
@@ -1013,7 +869,6 @@ export class LaunchSheet {
     search.disabled = this.catalog.status !== "ready";
     const empty = (text: string, button = "") => `<p class="launch-empty">${escapeHtml(text)}</p>${button}`;
     if (this.catalog.status !== "ready") {
-      // A machine that can't start one says why on its own line (cas-0e14 F30); nothing is asked of it.
       this.fill(list, !this.usable() ? "" : this.catalog.status === "failed" ? empty(`Couldn't load ${this.label()}'s projects.`, `<p class="launch-acts">${quiet("reload-projects", "Try again")}</p>`) : empty("Loading projects…"));
       this.fill(asides, "");
       return;
@@ -1024,7 +879,6 @@ export class LaunchSheet {
     this.fill(list, !projects.length ? empty(`No projects on ${this.label()} yet.`)
       : !shown.length ? empty(`No project matches “${this.query}”.`)
       : shown.filter((project) => !project.running_session).map((project) => projectRowMarkup(project, project.id === selected)).join(""));
-    // One session per project: a running one is opened, not started again.
     this.fill(asides, shown.filter((project) => project.running_session).map((project) => {
       const name = escapeHtml(projectName(project));
       return `<p class="launch-aside"><span><b>${name}</b> is already running.</span><button type="button" class="launch-quiet" data-launch-attach="${escapeHtml(project.running_session!)}">Open ${name}</button></p>`;
@@ -1051,12 +905,10 @@ export class LaunchSheet {
     this.syncChecked();
   }
 
-  /** The supervisor strip, its accounts and its note, then everything that reads them. */
   private renderStep2(): void {
     if (!this.dialog) return;
     for (const input of this.dialog.querySelectorAll<HTMLInputElement>("input[name=launch-cli]")) {
       input.checked = input.value === this.cli;
-      // Offered unless the machine doesn't have it; Antigravity and OpenCode wait for the machine to say it does.
       const cli = input.value as SupervisorCli;
       input.parentElement!.hidden = cli !== this.cli && (this.missing.has(cli) || ((cli === "agy" || cli === "opencode") && this.profiles.status !== "ready"));
     }
@@ -1084,7 +936,6 @@ export class LaunchSheet {
     this.sync();
   }
 
-  /** Where the session's model traffic goes, shown with the supervisor whatever the worker count. */
   private renderRoute(): void {
     const region = this.$("[data-launch-route]");
     const state = this.routeState();
@@ -1105,7 +956,6 @@ export class LaunchSheet {
       : `<div class="launch-opt launch-opt-out"><span class="launch-opt-t"><span class="launch-opt-n">Home gateway</span><span class="launch-opt-m">${escapeHtml(down)}</span></span>${quiet("start-gateway", "Start the gateway")}</div>`}${option("direct", "Direct", "The supervisor and workers use their own accounts.")}</div>`);
   }
 
-  /** The worker count. */
   private renderWorkers(): void {
     if (!this.dialog) return;
     this.$("[data-launch-workers-word]").textContent = workersWord(this.workers);
@@ -1116,12 +966,10 @@ export class LaunchSheet {
     this.sync();
   }
 
-  /** The chosen row carries a class, not only :has(), so browsers without :has still show it. */
   private syncChecked(): void {
     for (const input of this.dialog?.querySelectorAll<HTMLInputElement>("input[type=radio]") ?? []) input.closest("label")?.classList.toggle("is-on", input.checked);
   }
 
-  /** Which step shows, what the footer offers, and the rail that states the plan. */
   private sync(): void {
     if (!this.dialog) return;
     const starting = this.view === "starting";
@@ -1147,7 +995,6 @@ export class LaunchSheet {
 
   private async grant(): Promise<void> {
     const machine = this.machine();
-    // Ignore a repeat while one Allow is pending, and never self-grant through the read-only invitation path.
     if (!machine || this.granting.has(machine.id) || this.grantNeedsInvitation || !canEnableSessionLaunch(machine.scopes)) return;
     const machineId = machine.id;
     this.granting.add(machineId);
@@ -1169,16 +1016,13 @@ export class LaunchSheet {
     if (!machine || !this.selection || !this.usable() || this.view === "starting") return;
     const clicked = performance.now();
     const generation = ++this.launchGeneration;
-    // A project whose route was never read is read again: without one the start would go direct.
     if (this.profiles.status === "failed" && this.selection.routed === undefined) void this.loadProfiles(machine.id, true);
     const { moved } = this;
-    // Start on the project step can beat the project's accounts and route.
     for (let load: Promise<void> | undefined; this.profiles.status === "loading" && load !== this.profilesLoad;) {
       load = this.profilesLoad;
       await load;
       if (generation !== this.launchGeneration || !this.dialog?.open || !this.selection) return;
     }
-    // The answer just changed the supervisor and the form says so: that one starts on another press.
     if (this.moved && this.moved !== moved) return;
     const selection = this.selection;
     const cli = this.cli;
@@ -1195,7 +1039,6 @@ export class LaunchSheet {
       this.renderAll();
       this.say(this.refusal.text, true);
       const seat = this.refusal.seat === "machine" ? "[data-testid=launch-machine]" : `[data-launch-note="${this.refusal.seat}"]`;
-      // A machine that went offline meanwhile says so instead and may offer no button.
       const models = result.code === MODEL_MISSING ? this.dialog!.querySelector<HTMLElement>("input[name=launch-model]") : null;
       (models ?? this.dialog!.querySelector<HTMLElement>(`${seat} .launch-acts button`) ?? this.$("#launch-title")).focus();
     };
@@ -1212,7 +1055,6 @@ export class LaunchSheet {
     if (generation !== this.launchGeneration) return;
     if (!result.ok) {
       if (result.status === 403 && (result.code === "scope_denied" || result.code === undefined)) {
-        // The pairing lost the permission: the machine line asks for it again.
         this.stopTicker();
         this.view = "form";
         this.denied = true;
@@ -1221,7 +1063,6 @@ export class LaunchSheet {
         return;
       }
       refuse(result);
-      // An account that vanished or signed out, or a gateway or model server that stopped: the step shows them as they are now.
       if (result.code === "invalid_profile" || result.code === "not_logged_in" || result.code === "gateway_unavailable" || result.code === "model_unavailable" || result.code === "invalid_model") void this.loadProfiles(machine.id, true);
       return;
     }
@@ -1231,7 +1072,7 @@ export class LaunchSheet {
     const deadline = Date.now() + LAUNCH_SETTLE_MS;
     while (generation === this.launchGeneration) {
       let listed: boolean | { ended: string } = false;
-      try { listed = await this.host.sessionListed(machine.id, result.session); } catch { /* keep waiting: the machine may be busy starting it */ }
+      try { listed = await this.host.sessionListed(machine.id, result.session); } catch {  }
       if (generation !== this.launchGeneration) return;
       if (listed === true) { this.land(machine.id, result.session, { clicked, accepted }); return; }
       if (listed) { refuse({ status: 200, code: "ended", detail: listed.ended }); return; }
@@ -1240,7 +1081,6 @@ export class LaunchSheet {
     }
   }
 
-  /** The plan as it was sent, a quiet elapsed count (not a looping animation, DESIGN.md), and Close. */
   private showStarting(project: string, machine: string, supervisor: string, routing: WorkerRoute | undefined): void {
     this.view = "starting";
     const workers = !this.workers ? "None" : `${this.workers}${routing === "gateway" ? ", through the home gateway" : routing === "direct" ? ", direct" : ""}`;
@@ -1257,14 +1097,12 @@ export class LaunchSheet {
   }
 
   private land(machineId: string, session: string, launched?: { clicked: number; accepted: number }): void {
-    // Landing moves focus to the conversation, not back to the opener.
     if (this.dialog?.open) closeModal(this.dialog, { restoreFocus: false });
     const closed = performance.now();
     this.host.open(machineId, session);
     if (launched) this.host.reportLaunchTiming(machineId, { session, click_to_accepted_ms: Math.round(launched.accepted - launched.clicked), click_to_close_ms: Math.round(closed - launched.clicked) });
   }
 
-  /** The machine line's button when it asks for something, else the filter, else the title. */
   private focusFirst(): void {
     queueMicrotask(() => {
       if (!this.dialog?.open) return;
@@ -1284,10 +1122,8 @@ export class LaunchSheet {
 
 const projectName = (project: LaunchProject): string => project.name || projectTitle(project.path) || project.path;
 
-/** The machine's sentence, its `commands` set as code. */
 const proseMarkup = (text: string): string => escapeHtml(text).replace(/`([^`]+)`/g, "<code>$1</code>");
 
-/** One pickable row: a native radio, a name and one quiet line under it. */
 function optionMarkup(input: string, name: string, meta: string, checked: boolean, mono = false): string {
   return `<label class="launch-opt"><input type="radio" ${input}${checked ? " checked" : ""}><span class="launch-opt-t"><span class="launch-opt-n">${name}</span>${meta ? `<span class="launch-opt-m${mono ? " launch-mono" : ""}">${meta}</span>` : ""}</span></label>`;
 }
@@ -1304,13 +1140,11 @@ function browseProjectRowMarkup(entry: BrowseEntry, root: BrowseRoot, checked: b
   return optionMarkup(`name="launch-folder" value="${escapeHtml(entry.path)}" data-launch-name="${name}" data-launch-path="${path}" data-launch-target="${escapeHtml(JSON.stringify(entry.target))}"`, name, "Project folder", checked);
 }
 
-/** One account that can be picked: its name, one tag, and what it has left in one line. */
 function accountRowMarkup(profile: LaunchProfile, checked: boolean): string {
   const name = escapeHtml(profile.name);
   const tag = profile.recommendation ? "Recommended" : profile.is_default ? "Default" : "";
   const list = readings(profile.windows, profile.usage_observed_at, Date.now(), profile.usage_source, profile.usage_last_read_at);
   const exclusion = exclusionText(profile.exclusion);
-  // An unreachable hub and a login the hub doesn't carry say so in place of numbers; an older hub sends one sentence and no windows.
   const unread = profile.usage_source === "hub_unreachable" || profile.usage_source === "not_on_hub";
   const line = profile.windows || unread ? [capacityLine(list), exclusion].filter(Boolean).join(" · ") : exclusion ?? profile.usage ?? "";
   return optionMarkup(`name="launch-account" value="${name}"`, `${name}${tag ? `<span class="launch-tag">${tag}</span>` : ""}`, escapeHtml(line), checked);

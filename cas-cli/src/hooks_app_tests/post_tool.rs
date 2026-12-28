@@ -332,7 +332,6 @@ fn post_tool_captures_claude_agy_codex_skill_reads_and_rejects_non_reads_and_fai
     }
 
     let store = cas_store::SqliteSurfacedArtifactStore::open(&cas_root).unwrap();
-    // Verify Seam B wrote the exact Agy normalized-command key Seam C matches on.
     assert_eq!(
         store
             .count_agy_hook_shell_reads(
@@ -419,8 +418,6 @@ fn post_tool_captures_claude_agy_codex_skill_reads_and_rejects_non_reads_and_fai
         .unwrap()
     };
 
-    // Negative control (cas-6093): uninstalled user-optional builtins must not be
-    // recorded on a non-frontend repo, while user-installed builtins remain recorded.
     for (session_id, expected_user_visible) in [
         ("sess-claude", 1),
         ("sess-codex", 1),

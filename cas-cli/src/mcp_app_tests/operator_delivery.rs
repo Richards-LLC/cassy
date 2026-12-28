@@ -176,8 +176,6 @@ async fn supervisor_operator_reply_is_held_until_reattach_and_keeps_one_thread_r
     let service = CasService::new(core, None);
     #[cfg(not(feature = "mcp-proxy"))]
     let service = CasService::new(core);
-    // cas-2f55: a secret saved to delete after use, bound to this
-    // Commander message, is removed by the supervisor's reply to it.
     let secret = temp.path().join("DEPLOY_KEY");
     std::fs::write(&secret, "dk-value").unwrap();
     Application::schedule_secret_after_use(
@@ -250,8 +248,6 @@ async fn supervisor_operator_reply_is_held_until_reattach_and_keeps_one_thread_r
     }
 }
 
-/// cas-e829: an answer belongs to the session it is sent from. A row from
-/// an earlier, ended session is only referenced; nothing queues to it.
 #[tokio::test(flavor = "current_thread")]
 async fn supervisor_answer_to_an_earlier_session_stays_in_its_own_session() {
     let _env = TestEnvGuard::with_optional_vars(&[
@@ -472,9 +468,6 @@ async fn supervisor_unprompted_turn_uses_latest_verified_commander_device() {
     assert_eq!(payload.options, ["Approve", "Keep testing"]);
 }
 
-/// cas-c797: a disconnected viewer changes the receipt, never whether the
-/// turn enters the durable thread. This also covers an unprompted turn
-/// before any verified Commander message exists in the current session.
 #[tokio::test(flavor = "current_thread")]
 async fn operator_send_without_a_commander_is_held_and_connected_sends_still_queue() {
     let _env = TestEnvGuard::with_optional_vars(&[
@@ -584,10 +577,6 @@ async fn operator_send_without_a_commander_is_held_and_connected_sends_still_que
     assert!(response.contains("Commander status queued"), "unknown state still queues: {response}");
 }
 
-/// cas-8069: explicit MCP `kind=answer in_reply_to=<id>` authorizes inherited
-/// verified Commander asks (even when originally targeting a predecessor's name)
-/// and inherited processed terminal asks, while refusing foreign-session,
-/// unverified, non-predecessor, and non-operator rows.
 #[tokio::test(flavor = "current_thread")]
 async fn cas_8069_explicit_mcp_answer_allows_inherited_asks_and_rejects_foreign_or_unverified() {
     let _env = TestEnvGuard::with_optional_vars(&[

@@ -2,8 +2,6 @@ use super::*;
 
 #[test]
 pub fn owner_notices_wake_only_with_daemon_authority() {
-    // cas-5a84: merge_outcome and batch_receipt_offer reached an idle
-    // supervisor 47-64 min late because only listed kinds woke.
     for kind in ["epic_orphaned", "premerge_verification", "retired_epic_target", "merge_outcome", "batch_receipt_offer"] {
         let body = format!("<cas-supervisor-notice kind=\"{kind}\" notification_id=\"42\">\nOwner action required.\n</cas-supervisor-notice>");
         let body = body.as_str();

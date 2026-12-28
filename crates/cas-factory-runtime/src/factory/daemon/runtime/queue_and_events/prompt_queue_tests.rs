@@ -149,9 +149,6 @@ pub fn stale_untagged_row_for_a_reused_worker_name_is_swept_not_injected() {
     let temp = tempfile::TempDir::new().unwrap();
     let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
     let queue = crate::store::open_prompt_queue_store(&cas_dir).unwrap();
-    // The reused name belongs to a live worker of this session. cas-bf890:
-    // that is what keeps the sender notice an actionable inbox row; a
-    // notice about a recipient with no live agent is a digest row instead.
     crate::store::open_agent_store(&cas_dir)
         .unwrap()
         .register(&crate::types::Agent::new("wise-raven-21-id".into(), "wise-raven-21".into()))
@@ -222,7 +219,6 @@ pub fn stale_untagged_row_for_a_reused_worker_name_is_swept_not_injected() {
         "the reused worker must receive only this session's live row"
     );
     assert!(selected.iter().all(|row| row.id != ancient));
-    // cas-757f: the quarantine notice is inbox-only, so nothing selects it.
     assert_eq!(selected.len(), 1, "only the live worker row is selected");
     let notice = queue
         .poll_unseen_for_recipient("supervisor", None, 10)
@@ -315,7 +311,6 @@ pub fn test_is_idle_message_matches_stock_heartbeats() {
     assert!(FactoryDaemon::is_idle_message("Awaiting task."));
     assert!(FactoryDaemon::is_idle_message("Waiting for work."));
     assert!(FactoryDaemon::is_idle_message("No task assigned."));
-    // Case-insensitive and leading whitespace tolerant.
     assert!(FactoryDaemon::is_idle_message("  STANDING BY."));
     assert!(FactoryDaemon::is_idle_message(
         "standing by for further direction"

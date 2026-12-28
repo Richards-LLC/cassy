@@ -226,8 +226,6 @@ fn profile_listing(home: &Path, active_dir: Option<&Path>, full: bool) -> Result
     Ok(output)
 }
 
-/// Usage per logged-in Codex home from its latest rollout, for the picker
-/// (cas-e1f4).
 fn with_usage(
     home: &Path,
     profiles: Vec<super::account_picker::Profile>,
@@ -278,8 +276,6 @@ fn prompt_for_profile(home: &Path, profiles: &[Profile]) -> Result<String> {
     }
 }
 
-/// cas-e1f4: a new Codex home links to the shared base once one exists;
-/// before that, it is seeded from ~/.codex as it always was.
 fn seed_new_codex_profile(home: &Path, profile_dir: &Path) -> Result<()> {
     use crate::accounts::Provider;
     if Provider::Codex.base_dir(home).is_dir() {
@@ -478,9 +474,6 @@ fn resolve_profile_env(
                 let profiles = with_usage(&home, profiles);
                 prompt_for_profile(&home, &profiles)?
             } else {
-                // Non-interactive, or only one account exists: leave the
-                // ambient environment exactly as the caller set it, but say
-                // which account that is (cas-e1f4).
                 let ambient = active_dir.clone().unwrap_or_else(|| home.join(".codex"));
                 eprintln!("Codex account (ambient): {}", account_line(&home, &ambient));
                 crate::account_links::prelaunch(
@@ -515,9 +508,6 @@ fn resolve_profile_env(
         warn_about_profile_state(&profile, &profile_dir, login_state);
     }
 
-    // cas-05cee: a session on a folder without its shared links has no
-    // skills, agents, hooks or settings. Link empty slots before launch.
-    // The repair never moves the folder; launch what it re-read.
     let profile_dir = crate::account_links::prelaunch(
         crate::accounts::Provider::Codex,
         &home,
@@ -571,8 +561,7 @@ pub fn execute(args: &CodexArgs, cli: &Cli, cas_root: Option<&Path>) -> Result<(
 
     // Account selection already happened in `apply_profile_env`, deliberately:
     // it runs before `initialize_telemetry` spawns a thread, and `set_var` in a
-    // multi-threaded process is UB. Prompting here would also ask twice
-    // (cas-898d lesson).
+    // multi-threaded process is UB.
     let profile = if cas_mux::gateway::routes_supervisor_client(cas_root, "codex") {
         None
     } else {
@@ -632,9 +621,6 @@ fn execute_bare(args: &CodexArgs) -> Result<()> {
         .to_owned();
     let profile_dir = resolve_profile_dir(&home, &profile);
 
-    // `apply_profile_env` announces whatever it selected. Announcing again here
-    // printed the account line twice for every explicit-profile launch
-    // (cas-898d lesson 3), so only speak up for the fallback it left alone.
     if SELECTED_PROFILE.get().is_none() && args.profile().is_none() {
         warn_about_profile_state(
             &profile,

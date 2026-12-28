@@ -162,8 +162,6 @@ mod tests {
         (dir, tip, gh, log)
     }
 
-    /// The pulse-card incident: CI only on `pull_request`, so the factory branch got no checks.
-    /// A repository that runs CI on a factory push (Cassy's own lane) gets no PR.
     #[test]
     fn park_opens_a_draft_pr_only_where_ci_waits_for_one_cas_0b77() {
         for waits_for_a_pr in [

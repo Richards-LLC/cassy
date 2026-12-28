@@ -477,8 +477,8 @@ pub fn write_into_a_known_unready_pane_is_not_a_landed_delivery() {
 
 #[test]
 pub fn pty_framing_keys_on_codex_recipient_not_teams_mode() {
-    // Codex recipient → framed in EVERY factory (incl. codex-only / teams=None),
-    // because the codex prompt (cas-83c8) keys on the literal prefix.
+    // Codex recipient → framed in EVERY factory (incl. Codex-only / teams=None), because the codex
+    // prompt keys on the literal prefix.
     assert!(pty_payload_needs_framing(SupervisorCli::Codex));
     // Claude recipient via PTY fallback (codex-supervised, teams=None) → bare.
     assert!(!pty_payload_needs_framing(SupervisorCli::Claude));
@@ -814,8 +814,6 @@ pub fn pointer_wake_names_the_notification_id_and_the_inbox() {
     assert!(wake.starts_with("CAS wake: message 24535 from supervisor."), "{wake}");
     assert!(wake.contains("[incoming messages]"), "{wake}");
     assert!(!wake.contains("not repeated"), "{wake}");
-    // cas-ad92: the named poll returns the row even while the transport
-    // still holds it claimed, so the wake says exactly how to read it.
     assert!(wake.contains("inbox_poll notification_id=24535"), "{wake}");
     assert_eq!(wake.lines().count(), 1, "one line, not a second message");
 

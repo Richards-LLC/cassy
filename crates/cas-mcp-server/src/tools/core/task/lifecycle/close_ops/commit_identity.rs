@@ -1,4 +1,4 @@
-//! Task commit identity, attribution and clean-tree and branch-violation receipts.
+//! Task commit identity, attribution and clean-tree receipts.
 use super::*;
 
 pub use cas_landing::commit_identity::{
@@ -6,14 +6,6 @@ pub use cas_landing::commit_identity::{
     delivery_tip_belongs_to_task, message_references_task, task_commit_identity,
 };
 pub(super) use cas_landing::commit_identity::commit_ids_match;
-
-/// A single additive-only violation: a file whose git status indicates it
-/// was modified, deleted, or renamed relative to HEAD.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct AdditiveOnlyViolation {
-    pub status: String,
-    pub path: String,
-}
 
 /// Include the validated start-to-delivery graph without treating its base
 /// (the preceding task's tip) as this task's commit.
@@ -134,77 +126,6 @@ pub(crate) fn message_claims_other_task(message: &str, own_task_id: Option<&str>
         })
 }
 
-/// True when every commit that ever touched `path` up to `base_rev` belongs to
-/// this task — i.e. the "pre-existing" version the diff compares against is the
-/// task's own earlier work (GH #82 step 3), not foreign code.
-///
-/// Fails closed: unknowable git state, no history for the path, or a single
-/// unattributable commit all mean "genuinely pre-existing".
-pub(super) fn pre_image_is_task_owned(
-    repo_path: &std::path::Path,
-    base_rev: &str,
-    path: &str,
-    identity: &TaskCommitIdentity,
-) -> bool {
-    use crate::bounded_process::Command;
-
-    /// A path touched by more commits than this was not produced by one task's
-    /// WIP; scanning further would only burn git calls. Fail closed instead.
-    const MAX_PRE_IMAGE_COMMITS: usize = 500;
-
-    if identity.is_empty() || base_rev.is_empty() || base_rev.starts_with('-') {
-        return false;
-    }
-    // One git call for the whole path history: `%H<US>%B<RS>` records, so
-    // attribution never costs a subprocess per commit.
-    let history = Command::new("git")
-        .args(["log", "--format=%H%x1f%B%x1e", base_rev, "--", path])
-        .current_dir(repo_path)
-        .output();
-    let Ok(history) = history else {
-        return false;
-    };
-    if !history.status.success() {
-        return false;
-    }
-    let stdout = String::from_utf8_lossy(&history.stdout);
-    let records: Vec<&str> = stdout
-        .split('\u{1e}')
-        .map(str::trim)
-        .filter(|record| !record.is_empty())
-        .collect();
-    if records.is_empty() || records.len() > MAX_PRE_IMAGE_COMMITS {
-        return false;
-    }
-    records.iter().all(|record| {
-        let (commit, message) = record.split_once('\u{1f}').unwrap_or((record, ""));
-        let commit = commit.trim();
-        identity.matches_known_commit(commit)
-            || identity
-                .task_id
-                .as_deref()
-                .is_some_and(|task_id| message_references_task(message, task_id))
-    })
-}
-
-/// Drop violations whose pre-existing version was produced by this same task.
-pub(super) fn retain_foreign_violations(
-    repo_path: &std::path::Path,
-    base_rev: &str,
-    identity: &TaskCommitIdentity,
-    violations: Vec<AdditiveOnlyViolation>,
-) -> Vec<AdditiveOnlyViolation> {
-    if identity.is_empty() || violations.is_empty() {
-        return violations;
-    }
-    violations
-        .into_iter()
-        .filter(|violation| {
-            !pre_image_is_task_owned(repo_path, base_rev, &violation.path, identity)
-        })
-        .collect()
-}
-
 /// A single uncommitted-work entry: a tracked file that `git status` reports
 /// as modified, deleted, added-but-not-committed, renamed, or copied.
 ///
@@ -233,7 +154,7 @@ pub(crate) struct UncommittedEntry {
 ///   * If the worker *did* intend to commit them, they would have run
 ///     `git add` first, which promotes them to the `A ` status and the
 ///     gate catches them.
-#[cfg(test)] // cas-38e7: test-only delegate to the live gate
+#[cfg(test)]
 pub(crate) fn check_uncommitted_work(project_root: &std::path::Path) -> Vec<UncommittedEntry> {
     clean_tree_receipt(project_root).tracked_dirty
 }
@@ -271,7 +192,7 @@ pub(crate) struct CleanTreeReceipt {
 impl CleanTreeReceipt {
     /// True only when git actually answered and reported no tracked changes.
     /// An unavailable receipt is NOT clean — it is unknown.
-    #[cfg(test)] // cas-38e7: test-only delegate to the live gate
+    #[cfg(test)]
     pub(crate) fn is_clean(&self) -> bool {
         self.unavailable.is_none() && self.tracked_dirty.is_empty()
     }
@@ -285,7 +206,7 @@ impl CleanTreeReceipt {
     /// This is the "everything the old code passed over in silence" path:
     /// an unavailable check, stray untracked files, and a HEAD that is not
     /// the commit the worker claims to have delivered.
-    #[cfg(test)] // cas-38e7: test-only delegate to the live gate
+    #[cfg(test)]
     pub(crate) fn discrepancy_note(&self, claimed_commit: Option<&str>) -> Option<String> {
         self.discrepancy_note_with_provenance(claimed_commit, &ReceiptProvenance::Unknown)
     }
@@ -347,8 +268,6 @@ impl CleanTreeReceipt {
 
         if let Some(claimed) = claimed_commit.map(str::trim).filter(|c| !c.is_empty()) {
             match self.head.as_deref() {
-                // cas-8aba: the receipt carries this worker's tip and is
-                // integrated — that is delivery evidence, not divergence.
                 Some(_) if provenance.is_merge_of_worker_tip() => {}
                 Some(head) if !commit_ids_match(head, claimed) => {
                     parts.push(format!(
@@ -464,11 +383,9 @@ pub(crate) fn classify_commit_receipt(
     else {
         return ReceiptProvenance::Unknown;
     };
-    // 1. Does the receipt actually carry this worker's work?
     if !git_commit_is_ancestor(worker_worktree, head, &resolved) {
         return ReceiptProvenance::Unknown;
     }
-    // 2. Is it integrated? Prefer naming the target ref it landed on.
     let target = target_branch.trim();
     let candidates = [target.to_string(), format!("origin/{target}")];
     for candidate in candidates.iter().filter(|c| !c.trim().is_empty()) {
@@ -666,186 +583,4 @@ pub(crate) fn clean_tree_receipt(project_root: &std::path::Path) -> CleanTreeRec
         .filter(|head| !head.is_empty());
 
     receipt
-}
-
-/// cas-bc1b: check additive-only violations by comparing the worker
-/// branch's committed history against its parent branch. This is the
-/// path used for factory worker tasks — it inspects only what the
-/// worker committed on their isolated branch, immune to the
-/// main-worktree dirty-state confusion that tripped cas-4333.
-///
-/// Before the factory branch is merged, runs
-/// `git diff --name-status <merge-base>..HEAD`. After MERGE REQUIRED parked a
-/// `factory_branch_anchor` and that anchor is merged into the parent, scopes
-/// the diff to the supervisor merge's first-parent delta instead. This avoids
-/// attributing the epic's pre-existing baseline to the additive-only task.
-/// Untracked files don't exist in committed history, so `??` handling isn't
-/// needed here.
-///
-/// Graceful degradation: if the worktree isn't a git repo, git can't
-/// find `parent_branch`, or the merge-base computation fails, returns
-/// an empty vec. The gate is advisory when git state is unknowable.
-/// cas-9596 (GH #82): whichever window is used, a file whose pre-existing
-/// version came from this same task's earlier commits (a dead worker's WIP
-/// that the supervisor preserved) is not "pre-existing code" — `identity`
-/// filters those out. Pass [`TaskCommitIdentity::default`] when attribution is
-/// unavailable; the gate then behaves exactly as it did before.
-pub(crate) fn check_additive_only_branch_violations(
-    worker_worktree_path: &std::path::Path,
-    parent_branch: &str,
-    factory_branch_anchor: Option<&str>,
-    identity: &TaskCommitIdentity,
-) -> Vec<AdditiveOnlyViolation> {
-    check_branch_violations(
-        worker_worktree_path,
-        parent_branch,
-        factory_branch_anchor,
-        identity,
-        |status| matches!(status, 'M' | 'D' | 'R'),
-    )
-}
-
-/// Return task-attributed changes which violate `execution_note=value-only`.
-/// A value-only task may modify existing files but cannot add, delete, copy,
-/// or rename them. Git cannot prove that a modification is semantically a
-/// copy or translation value, so that intent remains task metadata; this gate
-/// enforces the mechanically observable no-new-file-surface boundary.
-pub(crate) fn check_value_only_branch_violations(
-    worker_worktree_path: &std::path::Path,
-    parent_branch: &str,
-    factory_branch_anchor: Option<&str>,
-    identity: &TaskCommitIdentity,
-) -> Vec<AdditiveOnlyViolation> {
-    check_branch_violations(
-        worker_worktree_path,
-        parent_branch,
-        factory_branch_anchor,
-        identity,
-        |status| status != 'M',
-    )
-}
-
-/// Inspect a task's committed diff and retain entries selected by
-/// `is_violation`. Both constrained execution-note gates share this exact
-/// task-window and post-merge attribution logic.
-pub(super) fn check_branch_violations(
-    worker_worktree_path: &std::path::Path,
-    parent_branch: &str,
-    factory_branch_anchor: Option<&str>,
-    identity: &TaskCommitIdentity,
-    is_violation: impl Fn(char) -> bool,
-) -> Vec<AdditiveOnlyViolation> {
-    use crate::bounded_process::Command;
-
-    if !identity.is_empty() && factory_branch_anchor.is_none() {
-        let floor = chrono::DateTime::from_timestamp(0, 0).expect("Unix epoch");
-        let window = TaskCommitReceiptWindow {
-            supervisor_override_reason: None,
-            not_before: floor,
-            task_floor: floor,
-            basis: "legacy task identity",
-            identity: identity.clone(),
-        };
-        if let Some(violations) = task_attribution::violations(
-            worker_worktree_path,
-            parent_branch,
-            &window,
-            &is_violation,
-        ) {
-            return violations;
-        }
-    }
-
-    // cas-3f7f: once the parked worker tip is integrated, HEAD and the
-    // parent branch may both point at (or beyond) an epic merge. Re-scanning
-    // merge-base..HEAD then includes unrelated epic history. Find the
-    // first-parent merge whose non-first parent is the parked worker tip and
-    // inspect only that merge delta. This preserves every commit introduced
-    // by the worker side, including real M/D/R changes.
-    if let Some(anchor) = factory_branch_anchor {
-        if commit_is_merged_into_parent(worker_worktree_path, anchor, parent_branch) {
-            let parent_ref = if git_ref_exists(worker_worktree_path, parent_branch) {
-                parent_branch.to_string()
-            } else {
-                format!("origin/{parent_branch}")
-            };
-            let history = Command::new("git")
-                .args(["rev-list", "--first-parent", "--parents", &parent_ref])
-                .current_dir(worker_worktree_path)
-                .output();
-            if let Ok(history) = history {
-                if history.status.success() {
-                    for line in String::from_utf8_lossy(&history.stdout).lines() {
-                        let commits = line.split_whitespace().collect::<Vec<_>>();
-                        if commits.len() >= 3 && commits[2..].contains(&anchor) {
-                            let diff_out = Command::new("git")
-                                .args(["diff", "--name-status", commits[1], commits[0]])
-                                .current_dir(worker_worktree_path)
-                                .output();
-                            return match diff_out {
-                                Ok(o) if o.status.success() => retain_foreign_violations(
-                                    worker_worktree_path,
-                                    commits[1],
-                                    identity,
-                                    parse_name_status_filtered(
-                                        &String::from_utf8_lossy(&o.stdout),
-                                        &is_violation,
-                                    ),
-                                ),
-                                _ => Vec::new(),
-                            };
-                        }
-                    }
-                }
-            }
-
-            // Fast-forward or squash-less integration without a merge commit:
-            // the parked tip itself is still the narrowest reliable task
-            // window available (and is the documented fallback for cas-3f7f).
-            let anchor_parent = format!("{anchor}^");
-            let diff_out = Command::new("git")
-                .args(["diff", "--name-status", &anchor_parent, anchor])
-                .current_dir(worker_worktree_path)
-                .output();
-            return match diff_out {
-                Ok(o) if o.status.success() => retain_foreign_violations(
-                    worker_worktree_path,
-                    &anchor_parent,
-                    identity,
-                    parse_name_status_filtered(&String::from_utf8_lossy(&o.stdout), &is_violation),
-                ),
-                _ => Vec::new(),
-            };
-        }
-    }
-
-    // Resolve the merge base first. Using `git merge-base` explicitly
-    // (rather than the `a..b` revspec shorthand) means we get a clear
-    // failure signal if the parent branch ref can't be resolved — we
-    // don't silently compare against the wrong thing.
-    let merge_base_out = Command::new("git")
-        .args(["merge-base", "HEAD", parent_branch])
-        .current_dir(worker_worktree_path)
-        .output();
-    let merge_base = match merge_base_out {
-        Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout).trim().to_string(),
-        _ => return Vec::new(),
-    };
-    if merge_base.is_empty() {
-        return Vec::new();
-    }
-
-    let diff_out = Command::new("git")
-        .args(["diff", "--name-status", &format!("{merge_base}..HEAD")])
-        .current_dir(worker_worktree_path)
-        .output();
-    match diff_out {
-        Ok(o) if o.status.success() => retain_foreign_violations(
-            worker_worktree_path,
-            &merge_base,
-            identity,
-            parse_name_status_filtered(&String::from_utf8_lossy(&o.stdout), &is_violation),
-        ),
-        _ => Vec::new(),
-    }
 }

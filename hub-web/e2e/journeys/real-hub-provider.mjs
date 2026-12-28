@@ -1,4 +1,3 @@
-// Inert supervisor used only by the native real-hub launch journey.
 export function realHubProviderScript(cli) {
   return `#!/usr/bin/python3
 import sys,os,json,subprocess,uuid,tty

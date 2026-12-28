@@ -1,4 +1,4 @@
-// Typed device client for the operator inbox cloud routes (wire v1, cas-9b7d).
+// Typed device client for the operator inbox cloud routes (wire v1).
 //
 // - Every bigint is a decimal string on the wire and stays one here; callers
 //   compare with BigInt (`decimal()` validates the §4.2 pattern).
@@ -61,7 +61,6 @@ export function list(value: unknown, field: string): unknown[] {
   return value;
 }
 
-/** Validate a configured cloud origin: HTTPS, or HTTP on IP loopback for non-production doubles. */
 export function operatorOrigin(value: string | null | undefined): string {
   try {
     const parsed = new URL(value || DEFAULT_OPERATOR_ORIGIN);
@@ -125,7 +124,6 @@ export interface DeviceCredential {
 export interface OperatorClientOptions {
   origin: string;
   fetch?: Fetcher;
-  /** Wall clock in ms; skew learned from server `Date` headers is added. */
   now?: () => number;
 }
 
@@ -223,7 +221,6 @@ export class OperatorClient {
     return this.send(options, false);
   }
 
-  // ------------------------------------------------------------ enrollment (§5.1, §5.3)
 
   createEnrollment(body: {
     origin: string;
@@ -258,7 +255,6 @@ export class OperatorClient {
     });
   }
 
-  // ------------------------------------------------------------ grant (§4.1)
 
   grantsMe() {
     return this.request({ method: "GET", path: "/api/operator/grants/me", auth: "grant" });
@@ -276,13 +272,11 @@ export class OperatorClient {
     return this.request({ method: "GET", path: "/api/operator/principals", auth: "grant" });
   }
 
-  // ------------------------------------------------------------ keys (§6.4)
 
   keyWraps() {
     return this.request({ method: "GET", path: "/api/operator/keys/wraps", auth: "grant" });
   }
 
-  // ------------------------------------------------------------ feed (§8)
 
   replay(generation: string, after: string, limit = 200, signal?: AbortSignal) {
     const query = `generation=${encodeURIComponent(generation)}&after=${encodeURIComponent(after)}&limit=${limit}`;
@@ -332,7 +326,6 @@ export class OperatorClient {
     return this.request({ method: "GET", path: `/api/operator/read-marks?${parts.join("&")}`, auth: "grant" });
   }
 
-  // ------------------------------------------------------------ commands (§10)
 
   submitCommand(body: Record<string, unknown>) {
     return this.request({

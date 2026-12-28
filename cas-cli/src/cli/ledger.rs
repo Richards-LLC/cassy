@@ -1147,8 +1147,6 @@ fn task_state(repo: &Path, task: &cas_types::Task) -> (&'static str, String) {
     }
 }
 
-/// cas-87a2: every identified problem in the window with its found→fixed
-/// status. An issue whose local task has its own row is counted once.
 fn friction_rows(cas_root: &Path, repo: &Path, events: &[&QualityEvent], tasks: Vec<cas_types::Task>) -> Vec<FrictionRow> {
     use cas_store::FrictionSource;
     let tasks: BTreeMap<_, _> = tasks.iter().map(|task| (task.id.as_str(), task)).collect();
@@ -1949,9 +1947,6 @@ mod tests {
         cas_root
     }
 
-    /// v4.0.0 (cas-6114): lane read merge admissions, a downstream project's
-    /// admission and duration samples; queue counted a run once per ejected
-    /// delivery plus unlinked notices.
     #[test]
     fn check_rates_count_only_this_projects_runs() {
         let run = "https://github.com/o/r/actions/runs/41855101589";
@@ -2121,9 +2116,6 @@ mod tests {
         assert_eq!(json["complexity"]["checks"], serde_json::json!({"total": 2, "tests": 1, "ci_jobs": 1}));
     }
 
-    /// cas-87a2: filed Cassy problems become friction rows, a rerun adds none,
-    /// and the report shows each with its found→fixed status. An issue whose
-    /// local task has its own row counts once; feature requests are not friction.
     #[test]
     fn friction_backfill_and_report_show_found_to_fixed() {
         use cas_types::{Priority, Task, TaskStatus, TaskType};
@@ -2331,12 +2323,7 @@ mod tests {
         assert_eq!(record_release(&cas_root, repo, &receipt).unwrap(), "v1.1.0");
         record_release(&cas_root, repo, &receipt).unwrap();
 
-        // cas-c28c: an already-consumed ejection relay predates the ledger.
-        // Backfill must recover its original time, then the report must count
-        // it even though the immutable release snapshot recorded zero.
         git_in(repo, &["remote", "add", "origin", "https://github.com/example/project.git"]);
-        // cas-df19: v3.94-3.98 already emitted this fact under its queue-exit
-        // alias. The append-only ledger retains that row across the upgrade.
         let mut old_ejection = NewQualityEvent::new(
             "merge_queue|cas-legacy|1447|queue-exit:2026-10-02T05:00:00Z:merge-group-run:41246801444",
             QualityPayload::CheckRun { review: None, check_id: crate::quality_ledger::MERGE_QUEUE_CHECK.into(),

@@ -17,7 +17,7 @@ describe("machines whose re-pair dropped starting sessions survive a reload (cas
     saveLaunchDropped(storage, new Set(["atlas"]));
     expect([...loadLaunchDropped(storage)]).toEqual(["atlas"]);
     const reloaded = loadLaunchDropped(storage);
-    reloaded.delete("atlas"); // allowed again, or removed from this browser
+    reloaded.delete("atlas");
     saveLaunchDropped(storage, reloaded);
     expect(storage.data.has(LAUNCH_DROPPED_KEY)).toBe(false);
     expect(loadLaunchDropped(storage).size).toBe(0);

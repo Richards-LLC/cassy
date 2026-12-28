@@ -1072,9 +1072,6 @@ mod tests {
         );
     }
 
-    /// cas-ce39: a re-park at a new tip reports the round it retired, pending
-    /// or claimed, so the caller can cancel its work item and tell the
-    /// reviewer. The same tip retires nothing.
     #[test]
     fn a_new_tip_reports_the_pending_round_it_supersedes_cas_ce39() {
         let dir = TempDir::new().unwrap();

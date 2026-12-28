@@ -204,9 +204,6 @@ pub fn execute(args: &LedgerArgs, cli: &Cli, cas_root: Option<&Path>) -> Result<
                 "task artifact directory escapes its project namespace"
             );
             let path = dir.join("LEDGER.md");
-            // GH #1758: a resumed task keeps its ledger. Init never rewrites
-            // existing evidence; it reports the path, or refuses with the
-            // diagnostics when that ledger does not validate for this task.
             let resumed = match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
                 Ok(mut file) => {
                     file.write_all(body.as_bytes())?;

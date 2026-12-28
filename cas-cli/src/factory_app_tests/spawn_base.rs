@@ -119,9 +119,6 @@ async fn replacement_spawn_checks_structured_target_before_queueing_gh2137() {
     assert_eq!(tasks.get(&task.id).unwrap().status, TaskStatus::Open);
 }
 
-/// cas-3228: exercise the actual create and child-inheritance path before
-/// resolving the worker spawn base. The title is deliberately long so a
-/// title-only branch recomputation cannot accidentally pass this check.
 #[tokio::test]
 async fn epic_create_child_target_and_spawn_base_round_trip_cas_3228() {
     let _env = TestEnvGuard::temp_home();

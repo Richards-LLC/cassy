@@ -3,11 +3,10 @@ use super::{enqueue_stall_nudge_prompt, relay_delivery_events};
 use crate::factory::daemon::{imports::*, runtime};
 
 impl FactoryDaemon {
-    /// cas-d2a2: retract stale alerts from the supervisor's Teams inbox as a
-    /// job (factory loop v2 §4.3). The decision comes from a fresh read
-    /// issued for it on the queue jobs' read connection, never the cached
-    /// director snapshot (app/mod.rs:1541–1547); only the exact rows judged
-    /// stale are removed, under the inbox lock.
+    /// Retract stale alerts from the supervisor's Teams inbox as a job (factory loop v2 §4.3). The
+    /// decision comes from a fresh read issued for it on the queue jobs' read connection, never
+    /// the cached director snapshot (app/mod.rs:1541–1547); only the exact rows judged stale are
+    /// removed, under the inbox lock.
     pub(in super::super) fn submit_supervisor_inbox_retraction(&mut self) {
         let Some(teams) = self.teams.as_ref() else {
             return;
@@ -29,8 +28,6 @@ impl FactoryDaemon {
 }
 
 impl FactoryDaemon {
-    /// One loop pass's share of the two-second director refresh (cas-ee9ab).
-    /// Returns true when a director read was applied.
     #[cfg(any(test, feature = "test-support"))]
     pub(in super::super) async fn director_refresh_pass(
         &mut self,
@@ -68,8 +65,6 @@ impl FactoryDaemon {
             &mut self.queue_jobs,
             move || runtime::external_work_reconcile_jobs::reconcile_due(&cas_dir, &supervisor_name),
         );
-        // cas-223f: health probes that finished since the last pass feed this
-        // pass's stall confirmation.
         let (reports, failed) = refresh.take_health_reports(&mut self.queue_jobs);
         for report in reports {
             self.app.apply_worker_health_report(report);
@@ -77,26 +72,16 @@ impl FactoryDaemon {
         for (worker, task) in failed {
             self.app.clear_worker_health_probe(&worker, &task);
         }
-        // cas-223f review M1: the git half of the stall evidence arrives from
-        // its own job on the external lane.
         if let Some(evidence) = refresh.take_ci_status(&mut self.queue_jobs) {
             self.app.apply_ci_status(evidence);
         }
-        // cas-979c: the relay dropped an idle-factory wake after the loop
-        // recorded it; forget its key before the next observation.
         if refresh.take_idle_wake_relay_dropped() {
             self.app.release_undelivered_idle_wake();
         }
         let mut refreshed = false;
-        // cas-4491f review L1: a finished snapshot is applied before a due one
-        // starts, so a pending result does not defer the due one into a
-        // second read. Its delivery read, if any, still goes first (the
-        // start below waits for it).
         if let Some(load) = refresh.take_director_read(&mut self.queue_jobs) {
             refreshed = true;
             let applied = crate::factory::app::timed_refresh_step("apply director read", || self.app.apply_director_refresh(load));
-            // cas-3b16: a changed supervisor-stall tracker is written to the
-            // session metadata on the store worker, not on the loop.
             if let Some((path, tracker)) = self.app.take_supervisor_stall_write() {
                 store_worker.submit("supervisor stall metric", move || {
                     if let Err(error) =
@@ -106,8 +91,6 @@ impl FactoryDaemon {
                     }
                 });
             }
-            // cas-4491f: phantom worker panes' teardown requests are queued on
-            // the store worker too.
             if let Some((cas_dir, session, workers)) = self.app.take_phantom_teardowns() {
                 store_worker.submit("phantom worker teardown", move || {
                     crate::factory::app::queue_phantom_worker_teardowns(&cas_dir, &session, &workers);
@@ -119,8 +102,6 @@ impl FactoryDaemon {
             }
             refresh.start_ci_status(&self.app, &mut self.queue_jobs);
             match applied {
-                // cas-627f: an idle tick with zero events never reads the
-                // store again; the relays and follow-up still run.
                 Ok(events) if events.is_empty() => {
                     self.deliver_director_events(
                         refresh,
@@ -144,15 +125,10 @@ impl FactoryDaemon {
                 }
             }
         }
-        // cas-4491f (C2b review L4): a refresh deferred behind a busy read
-        // or liveness job starts on the first pass they are done.
         if due || refresh.refresh_requested() {
             crate::factory::app::timed_refresh_step("start director read", || refresh.start_director_read(&self.app, &mut self.queue_jobs));
         }
         let mut delivery = refresh.take_delivery_read(&mut self.queue_jobs);
-        // cas-223f review round 2, M3: a read without fresh data is retried
-        // before its events are delivered unrevalidated; never revalidated
-        // against the cache.
         if let Some((events, inputs)) = delivery.take() {
             if inputs.is_fresh() {
                 refresh.note_fresh_delivery_read();
@@ -162,9 +138,6 @@ impl FactoryDaemon {
             }
         }
         if let Some((events, inputs)) = delivery {
-            // cas-627f: one unfiltered read, taken after detection, shared by
-            // revalidation and prompt generation. See
-            // `revalidate_and_prompt_for_delivery` doc comment.
             loop_progress.enter(runtime::loop_watchdog::LoopPhase::RefreshDelivery);
             let delivery = self
                 .app
@@ -187,7 +160,6 @@ impl FactoryDaemon {
             self.deliver_without_jobs(refresh, events, refresh_started, tick_interval_ms, store_worker, loop_progress)
                 .await;
         }
-        // cas-223f: prompts whose fresh re-check (`RevalidateFresh`) finished.
         for batch in refresh.take_deliverability(&mut self.queue_jobs) {
             loop_progress.enter(runtime::loop_watchdog::LoopPhase::RefreshInject);
             self.inject_rechecked_batch(batch, store_worker).await;
@@ -195,8 +167,8 @@ impl FactoryDaemon {
         refreshed
     }
 
-    /// Last resort when the job runtime could not start its lanes: revalidate
-    /// against a read on this pass, as before cas-ee9ab.
+    /// Last resort when the job runtime could not start its lanes: revalidate against a read on
+    /// this pass, as.
     async fn deliver_without_jobs(
         &mut self,
         refresh: &mut runtime::director_refresh::DirectorRefresh,
@@ -254,41 +226,25 @@ impl FactoryDaemon {
             );
         }
 
-        // Record events for export
         loop_progress.enter(runtime::loop_watchdog::LoopPhase::RefreshRelays);
         crate::factory::app::timed_refresh_step("record events", || self.app.record_events(&delivery_events));
         if !delivery_events.is_empty() {
             self.session_summarizer.note_semantic_event();
         }
 
-        // Send notifications for detected events
         crate::factory::app::timed_refresh_step("notify events", || self.app.notify_events(&delivery_events));
         crate::factory::app::timed_refresh_step("worker availability relay", || self.relay_worker_availability());
-        // cas-8a55: an account failure kills the worker's first
-        // turn while its process keeps heartbeating, so it has to
-        // be read from the transcript on the same tick that reads
-        // availability rather than waiting for a stall threshold.
         crate::factory::app::timed_refresh_step("auth-failure relay", || self.relay_auth_failed_workers());
-        // cas-4143: answer (or surface) teammate permission
-        // requests Claude parked for a lead nobody plays.
+        // Answer (or surface) teammate permission requests Claude parked for a lead nobody plays.
         crate::factory::app::timed_refresh_step("permission relay", || self.relay_worker_permission_requests());
-        // cas-2ffe: simultaneous harness exits are one incident.
         crate::factory::app::timed_refresh_step("correlated deaths relay", || self.relay_correlated_worker_deaths());
 
-        // cas-d4ae: the detector has already emitted exactly one
-        // event for this idle/stall episode and the app just
-        // revalidated it against current task/worker state. Send
-        // the actionable cases through the durable supervisor
-        // wake lane before ordinary prompt injection.
-        // GH #1165: on the store worker, in event order.
         let blocked_tasks: Vec<_> = self.app.director_data().ready_tasks.iter()
             .filter(|task| task.status == cas_types::TaskStatus::Blocked
                 && self.app.worker_names().iter().any(|worker|
                     crate::factory::director::task_assigned_to_worker(self.app.director_data(), task, worker)))
             .filter(|_| self.app.auto_prompt_enabled() && self.app.auto_prompt_config().on_task_blocked)
             .map(|task| (task.id.clone(), (task.updated_at, task.assignee.clone()))).collect();
-        // cas-1be6: only new, changed or recheck-due blocked tasks; each
-        // reconcile costs tens of milliseconds on the store writer.
         let blocked_tasks = refresh.blocked_reconciles_due(blocked_tasks, std::time::Instant::now());
         if !delivery_events.is_empty() || !blocked_tasks.is_empty() {
             let cas_dir = self.app.cas_dir().to_path_buf();
@@ -313,8 +269,6 @@ impl FactoryDaemon {
             });
         }
 
-        // cas-0098b: the operator's autostaff policy runs when the snapshot
-        // that decides staffing changed; the morning line once a local day.
         if !self.app.is_worker_host() {
             let staff = self.autostaff.changed(self.app.unfiltered_director_data());
             let report = self.autostaff.report_due(chrono::Utc::now());
@@ -326,58 +280,24 @@ impl FactoryDaemon {
             }
         }
 
-        // Handle epic state transitions
         loop_progress.enter(runtime::loop_watchdog::LoopPhase::RefreshFollowUp);
         let changes = crate::factory::app::timed_refresh_step("epic events", || self.app.handle_epic_events(&delivery_events));
-        // cas-5e72: a focus change's metadata write goes to the store worker,
-        // which runs writes in order, so the last focus wins.
         self.flush_epic_focus_write(store_worker);
         for change in changes {
             let _ = self.handle_epic_change(change).await;
         }
         self.flush_epic_focus_write(store_worker);
 
-        // Process reminders (time-based and event-based)
         crate::factory::app::timed_refresh_step("reminders", || self.process_reminders(&delivery_events));
 
-        // Push state and events to cloud (best-effort, no-op if not connected)
         crate::factory::app::timed_refresh_step("cloud push", || {
         });
 
-        // cas-ed6c: retract stale WorkerIdle-class alerts already
-        // queued in the supervisor's inbox — before injecting any
-        // NEW prompts this tick — using the SAME live snapshot
-        // just loaded for revalidation (no extra DB load). A
-        // `WorkerIdle` alert is revalidated against live state
-        // only at the instant it's written; if the named worker
-        // gained a real assignment before the recipient's next
-        // turn boundary (Claude Code only polls its inbox then,
-        // and `read` is never flipped by production code — see
-        // `InboxMessage::retract_worker` doc), the written row
-        // just sits there, stale, with nothing to catch it. This
-        // is the live-evidence-quoted-a-superseded-tip class of
-        // bug (three workers announced idle/ready ~7 minutes
-        // after each had a genuine InProgress assignment).
-        //
-        // cas-d2a2 (factory loop v2 §4.3): the sweep is a job. The decision
-        // comes from a fresh read issued for it (RevalidateFresh, on the
-        // queue jobs' read connection), never the cached director snapshot
-        // (app/mod.rs:1541–1547). The merge-freshness checks (cas-e48f re-reads
-        // the CURRENT epic tip) and the epic-completion check (cas-06ca) then
-        // run on the blocking lane, before the inbox lock is taken; missing
-        // state preserves every row.
+        // Claude Code only polls its inbox at the next turn boundary, so an already queued idle
+        // alert may be stale when Claude reads it.
         self.submit_supervisor_inbox_retraction();
 
-        // Inject prompts (config already checked in generate_prompt)
         loop_progress.enter(runtime::loop_watchdog::LoopPhase::RefreshInject);
-        // cas-223f: a prompt that must be re-checked right before transport
-        // (a retractable alert, or a taskless-worker alert that drops once the
-        // worker is assigned) waits for a fresh read as a `RevalidateFresh`
-        // job, after this tick's epic merges. The whole batch waits with it
-        // so prompts keep their order. cas-3b16 (C2 review round 1, L7): so
-        // does a later batch while an earlier one still waits; re-checks
-        // share one key and finish in submission order, and a batch with
-        // nothing to re-check reads nothing.
         if !prompts.is_empty()
             && (refresh.has_pending_deliverability()
                 || prompts
@@ -393,7 +313,6 @@ impl FactoryDaemon {
             ) {
                 Ok(()) => return,
                 Err(prompts) => {
-                    // No job lanes: re-check on this pass, as before.
                     for mut prompt in prompts {
                         if !self.app.refresh_prompt_for_delivery(&mut prompt) {
                             log_dropped_stale_prompt(&prompt);
@@ -406,8 +325,6 @@ impl FactoryDaemon {
                 }
             }
         }
-        // cas-4491f: nothing here needs a read; an assignment wake went
-        // through the re-check above.
         for prompt in prompts {
             self.inject_director_prompt(
                 prompt,
@@ -497,12 +414,7 @@ impl FactoryDaemon {
         store_worker: &runtime::store_worker::StoreWorker,
         timeout: Duration,
     ) -> bool {
-        // cas-54a2: a focus change made since the last refresh pass (from the
-        // keyboard, say) is still in its slot; it must not be lost.
         self.flush_epic_focus_write(store_worker);
-        // cas-d2a2: queue stamps run on the StoreWorker through the queue
-        // job lanes; drain the lanes first so no critical stamp is still
-        // waiting on a lane while the StoreWorker reports idle (jobs.rs).
         let pointers_idle = self.finish_pointer_jobs_for_shutdown(timeout);
         let queue_cas_dir = self.app.cas_dir().to_path_buf();
         if !self.queue_jobs.drain_for_shutdown(&queue_cas_dir, timeout) {
@@ -520,7 +432,7 @@ impl FactoryDaemon {
         idle && pointers_idle
     }
 
-    /// Hand the latest epic-focus write to the store worker (cas-5e72).
+    /// Hand the latest epic-focus write to the store worker.
     pub(in super::super) fn flush_epic_focus_write(&mut self, store_worker: &runtime::store_worker::StoreWorker) {
         if let Some((path, workers)) = self.app.take_worker_roster_write() {
             store_worker.submit("worker roster metadata", move || {
@@ -543,9 +455,9 @@ impl FactoryDaemon {
     /// supervisor wake through the queue, an unready worker pane through the
     /// queue, and other worker messages to the recipient's inbox or PTY.
     ///
-    /// `assignment` is the assignment state read off the loop with the
-    /// prompt's re-check (cas-4491f). `None` reads it here: only the paths
-    /// that run without job lanes (no runtime, or shutdown) pass `None`.
+    /// `assignment` is the assignment state read off the loop with the prompt's re-check. `None`
+    /// reads it here: only the paths that run without job lanes (no runtime, or shutdown) pass
+    /// `None`.
     pub(super) async fn inject_director_prompt(
         &mut self,
         prompt: crate::factory::director::Prompt,
@@ -585,12 +497,6 @@ impl FactoryDaemon {
             });
             return;
         }
-        // GH #682: the event snapshot was read before this
-        // loop. Assignment state is re-read at the final direct
-        // transport boundary so a task that moved beyond Open
-        // in that gap cannot receive stale `task start`
-        // boilerplate. cas-4491f: the daemon reads it in the
-        // prompt's `RevalidateFresh` job, not here.
         let assignment = assignment
             .unwrap_or_else(|| AssignmentRead::read(self.app.cas_dir(), None, &prompt));
         match assignment {
@@ -605,10 +511,6 @@ impl FactoryDaemon {
                 );
                 return;
             }
-            // Task mutations and director snapshots share one durable
-            // assignment row; a late tick cannot duplicate the wake. The row
-            // is written on the store worker (cas-4491f). If that write fails
-            // the wake goes to the durable queue rather than being lost.
             AssignmentRead::Task(task) => {
                 let cas_dir = self.app.cas_dir().to_path_buf();
                 let session = self.session_name.clone();
@@ -633,9 +535,6 @@ impl FactoryDaemon {
                 });
                 return;
             }
-            // Review M4 (GH #682): the re-check never read this wake's task.
-            // Read it, check it and write its row on the store worker; a
-            // wake that is not an assignment after all is delivered as usual.
             AssignmentRead::Unread
                 if crate::prompt_revalidation::assignment_solicited_task_id(&prompt.text)
                     .is_some() =>
@@ -649,24 +548,15 @@ impl FactoryDaemon {
             }
             AssignmentRead::NotAssignment | AssignmentRead::Unavailable | AssignmentRead::Unread => {}
         }
-        // Every supervisor director wake needs one attributed row, including
-        // a ready Claude inbox. The queue owns normal busy/draft gating and
-        // re-checks retraction context after any delivery delay.
-        // cas-ae6d (GH #100): a loss-intolerant worker prompt (today:
-        // the assignment wake-up) bound for a PTY pane that is
-        // not ready for injection goes to the durable
-        // prompt_queue instead of being written into a pane
-        // that silently swallows it during harness startup.
-        // The director lane has no readiness gate and no
-        // retry; the queue lane has both. Claude-under-teams
-        // recipients are unaffected — their inbox write is
-        // durable by construction, which is exactly why the
-        // same assignment woke a claude worker while codex
+        // Every supervisor director wake needs one attributed row, including a ready Claude inbox.
+        // The queue owns normal busy/draft gating and re-checks retraction context after any
+        // delivery delay. A loss-intolerant worker prompt (today: the assignment wake-up) bound
+        // for a PTY pane that is not ready for injection goes to the durable prompt_queue instead
+        // of being written into a pane that silently swallows it during harness startup. The
+        // director lane has no readiness gate and no retry; the queue lane has both.
+        // Claude-under-teams recipients are unaffected — their inbox write is durable by
+        // construction, which is exactly why the same assignment woke a claude worker while codex
         // workers were left idle.
-        //
-        // cas-4491f: the queue write runs on the store worker. A write that
-        // fails there is logged; injecting into a pane that is not ready
-        // would only be swallowed by its startup input buffer.
         if prompt.target == "supervisor" || prompt.target == self.app.supervisor_name()
             || crate::supervisor_message_wakes::quiet(&prompt.text)
             || self.route_director_prompt_to_queue(&prompt)
@@ -677,45 +567,19 @@ impl FactoryDaemon {
         if self.submit_merge_alert_inbox(&prompt, refresh_started) {
             return;
         }
-        // cas-f9e8 telemetry: measure director prompt
-        // injection latency from the start of this refresh
-        // tick to the completion of the inbox write. This
-        // is Channel C's send→deliver envelope and is the
-        // number that tells us whether refresh_interval
-        // needs to be lowered for the P99 SLO.
         let inject_started = std::time::Instant::now();
-        // Recipient-aware routing (cas-b68a): a director event aimed
-        // at a Codex agent must reach its PTY, not a Claude inbox.
         let inject_result = self
             .deliver_to_worker(
                 &prompt.target,
                 runtime::teams::DIRECTOR_AGENT_NAME,
                 &prompt.text,
                 None,
-                // D-4 (cas-405f): pass the director's config.json color so
-                // the inbox bubble matches the registered team entry.
                 Some(runtime::teams::DIRECTOR_AGENT_COLOR),
-                // cas-ed6c: tag WorkerIdle-class alerts so a
-                // later sweep can retract them if the named
-                // worker gains a real assignment before the
-                // recipient ever reads the queued row.
                 prompt.retract_worker.as_deref(),
-                // cas-e48f: tag MERGE REQUIRED alerts so a
-                // later sweep can retract them if this task's
-                // merge lands (or it leaves AwaitingMerge)
-                // before the recipient ever reads the row.
                 prompt.retract_task.as_deref(),
-                // cas-06ca: carry the epic occurrence identity
-                // through transport so unread completion rows
-                // can be retracted if live state advances.
                 prompt.retract_epic.as_deref(),
             )
             .await;
-        // cas-ae6d: a durable prompt that did not actually land
-        // (transport error, or a composer-dirty deferral this
-        // lane cannot retry) is re-queued rather than lost. An
-        // unready pane never reaches this direct inject
-        // (cas-4491f: its queue write is not retried here).
         let delivered = runtime::delivery::durable_delivery_landed(
             matches!(inject_result, Ok(cas_mux::InjectOutcome::Delivered)),
             false,

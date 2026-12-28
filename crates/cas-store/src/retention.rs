@@ -71,8 +71,6 @@ where
 mod tests {
     use super::*;
 
-    /// cas-f207: the driver never hands a step more than the bound, stops on a
-    /// short batch, and reports an unfinished backlog at the batch budget.
     #[test]
     fn cas_f207_retention_driver_bounds_batches_and_reports_backlog() {
         let mut remaining = 2_500usize;

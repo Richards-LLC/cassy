@@ -76,9 +76,6 @@ pub fn atomic_write_create_dirs(path: &Path, contents: &str) -> anyhow::Result<(
     atomic_write(path, contents)
 }
 
-// ---------------------------------------------------------------------------
-// Repo-root resolution with git -C discipline
-// ---------------------------------------------------------------------------
 
 /// Resolve the repo root for a `cas integrate` invocation, starting from
 /// `start`. Tries, in order:
@@ -114,7 +111,6 @@ pub fn locate_repo_root_from(start: &Path) -> anyhow::Result<PathBuf> {
         }
     }
 
-    // Step 2: walk upward looking for a project marker.
     const MARKERS: &[&str] = &[".git", ".cas", "Cargo.toml", "package.json"];
     let mut cur: Option<&Path> = Some(start);
     while let Some(p) = cur {
@@ -126,10 +122,6 @@ pub fn locate_repo_root_from(start: &Path) -> anyhow::Result<PathBuf> {
         cur = p.parent();
     }
 
-    // Step 3: refuse to silently fall back to a bare CWD — `cas integrate`
-    // from `~/Downloads` would otherwise scribble `.claude/skills/...` next
-    // to whatever happens to live there. Explicit error is the cas-7417
-    // sentinel-check semantic.
     anyhow::bail!(
         "{} is not inside a project (no git toplevel, no .git/.cas/Cargo.toml/package.json marker). \
          Run `cas integrate` from a project root.",
@@ -150,7 +142,6 @@ mod tests {
     use super::*;
     use tempfile::TempDir;
 
-    // --- read_capped ---------------------------------------------------------
 
     #[test]
     fn read_capped_returns_contents_for_regular_file() {
@@ -212,7 +203,6 @@ mod tests {
         assert_eq!(fs::read_to_string(&p).unwrap(), "deep");
     }
 
-    // --- is_regular_file -----------------------------------------------------
 
     #[test]
     fn is_regular_file_true_for_regular() {
@@ -247,7 +237,6 @@ mod tests {
         assert!(!is_regular_file(&tmp.path().join("nope.txt")));
     }
 
-    // --- locate_repo_root_from -----------------------------------------------
 
     #[test]
     fn locate_repo_root_from_returns_inner_git_toplevel_in_real_repo() {

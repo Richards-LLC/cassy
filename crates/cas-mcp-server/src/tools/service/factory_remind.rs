@@ -30,7 +30,6 @@ pub(crate) const REMINDER_DEFAULT_TTL_SECS: i64 = 3600;
 /// Default lifetime in seconds of a task-bound (`task_completed` / `task_blocked`) reminder (`0` = no expiry).
 pub(crate) const TASK_REMINDER_DEFAULT_TTL_SECS: i64 = 0;
 
-/// Default `remind_ttl_secs` for an event (or time) reminder.
 fn default_reminder_ttl_secs(remind_event: Option<&str>, filter: Option<&str>) -> i64 {
     let task_bound = matches!(remind_event, Some("task_completed" | "task_blocked"))
         && filter.and_then(|filter| serde_json::from_str::<serde_json::Value>(filter).ok())
@@ -290,12 +289,10 @@ impl CasService {
             return Ok((supervisor.agent_id, supervisor.name));
         }
 
-        // Try exact ID match first
         if let Ok(agent) = store.get(target) {
             return Ok((agent.id, agent.name));
         }
 
-        // Look up by name among active/idle agents
         let agents = store.list(None).map_err(|e| {
             Self::error(
                 ErrorCode::INTERNAL_ERROR,
@@ -362,8 +359,6 @@ impl CasService {
             )
         })?;
 
-        // Resolve target: if provided, look up agent by name/ID; otherwise self-reminder
-        // The documented `target: "self"` is the same self-reminder as an omitted target.
         let explicit_target = req
             .target
             .as_deref()
@@ -406,9 +401,6 @@ impl CasService {
             })?;
             Some(task_id.to_string())
         } else {
-            // GH #276: callers historically had no task_id parameter. Bind a
-            // reminder to the issuer's one unambiguous active task so closing
-            // that task quarantines stale follow-up context by default.
             let task_store = self.inner.open_task_store().map_err(|e| {
                 Self::error(
                     ErrorCode::INTERNAL_ERROR,
@@ -438,8 +430,6 @@ impl CasService {
             (active.len() == 1).then(|| active[0].id.clone())
         };
 
-        // cas-fcd4: bind event-based (and all) reminds to the registering factory
-        // session so concurrent factories sharing cas.db do not cross-fire.
         let session_id = std::env::var("CAS_FACTORY_SESSION")
             .ok()
             .map(|s| s.trim().to_string())
@@ -697,7 +687,6 @@ impl CasService {
             )
         })?;
 
-        // Get reminders I own
         let owned = store.list_pending(&my_id).map_err(|e| {
             Self::error(
                 ErrorCode::INTERNAL_ERROR,
@@ -705,7 +694,6 @@ impl CasService {
             )
         })?;
 
-        // Also get reminders targeting me (set by other agents)
         let targeting_me = store.list_pending_for_target(&my_id).map_err(|e| {
             Self::error(
                 ErrorCode::INTERNAL_ERROR,
@@ -713,7 +701,6 @@ impl CasService {
             )
         })?;
 
-        // cas-c5ab: a held worker's suspended reminders still wait.
         let held = store.list_suspended(Some(&my_id)).map_err(|e| {
             Self::error(
                 ErrorCode::INTERNAL_ERROR,
@@ -730,8 +717,6 @@ impl CasService {
             }
         }
 
-        // cas-57c1 (GH #984): reminders that will no longer fire are shown too,
-        // so an expired or cancelled wake is visible instead of silently gone.
         let ended = store
             .list_recently_ended(&my_id, RECENTLY_ENDED_WINDOW_SECS)
             .map_err(|e| {

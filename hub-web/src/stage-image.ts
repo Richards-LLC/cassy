@@ -2,9 +2,7 @@ import { imageCompare } from "./image-compare";
 import type { StageHost, StageItem, StageSource, StageViewer } from "./stage";
 
 const MAX_ZOOM = 8;
-/** How much closer the loupe looks than the picture behind it. */
 const LOUPE_POWER = 2;
-/** A touch this far sideways at fit walks to the neighbouring item. */
 export const SWIPE = 48;
 
 function picture(document: Document, source: StageSource): HTMLImageElement {
@@ -13,10 +11,6 @@ function picture(document: Document, source: StageSource): HTMLImageElement {
   return image;
 }
 
-/**
- * The image is in the document first, so its bytes arrive at a node that is already laid out.
- * A picture the Stage leaves before it arrives stops downloading.
- */
 function loaded(image: HTMLImageElement, url: string, left: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     const leave = () => { image.removeAttribute("src"); reject(new Error("Image left")); };
@@ -27,7 +21,6 @@ function loaded(image: HTMLImageElement, url: string, left: AbortSignal): Promis
   });
 }
 
-/** One picture: fit, zoom to 8×, pan, 1:1, fit width and a loupe. */
 export async function imageViewer(viewport: HTMLElement, item: StageItem, host: StageHost): Promise<StageViewer> {
   const document = viewport.ownerDocument;
   const url = await host.url();
@@ -91,7 +84,6 @@ export async function imageViewer(viewport: HTMLElement, item: StageItem, host: 
   };
   const setZoom = (value: number, most = MAX_ZOOM) => {
     if (!ready) return;
-    // 1:1 and fit width may pass 8×; zooming in from there holds, never steps back.
     zoom = Math.max(1, Math.min(value, Math.max(most, zoom)));
     if (zoom === 1) { x = 0; y = 0; }
     draw();
@@ -99,7 +91,6 @@ export async function imageViewer(viewport: HTMLElement, item: StageItem, host: 
   const fitWidth = () => {
     if (!image.clientWidth) return;
     setZoom(canvas.getBoundingClientRect().width / image.clientWidth, Infinity);
-    // A tall screenshot starts at its top.
     y = Infinity; draw();
   };
   const setLoupe = (on: boolean) => { loupe.setAttribute("aria-pressed", String(on)); canvas.dataset.loupe = String(on); look(); };
@@ -159,7 +150,6 @@ export async function imageViewer(viewport: HTMLElement, item: StageItem, host: 
   };
 }
 
-/** Before and After at full size, in the reply's own four ways to compare. */
 export async function compareViewer(viewport: HTMLElement, item: StageItem, host: StageHost): Promise<StageViewer | void> {
   if (!item.before) return imageViewer(viewport, item, host);
   const document = viewport.ownerDocument;

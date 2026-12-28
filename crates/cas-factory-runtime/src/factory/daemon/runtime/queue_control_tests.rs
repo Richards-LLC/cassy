@@ -193,7 +193,6 @@ fn assert_unknown_grace_expires(mode: &str) {
         }
         preparation = std::mem::take(&mut daemon.queue_jobs.prompt_preparation);
     }
-    // Verify the real asynchronous escalation, not only its boolean policy result.
     let deadline = Instant::now() + Duration::from_secs(3);
     loop {
         let notices = queue.peek_all(10).unwrap();
@@ -682,9 +681,6 @@ fn dequeued_fixture() -> (tempfile::TempDir, FactoryDaemon, i64) {
     let temp = tempfile::tempdir().unwrap();
     let root = crate::store::init_cas_dir(temp.path()).unwrap();
     let mut daemon = super::super::provisioning_tests::daemon(&root);
-    // cas-44528: gated, so the poll cannot finish inside
-    // enqueue_spawn_requests; its trailing collect would hand the batch to
-    // control, and these tests are about a completion control has not taken.
     let writer = super::super::prompt_queue_jobs::tests::TestWriter::start(true);
     daemon.queue_jobs = super::super::prompt_queue_jobs::tests::jobs_on(&writer);
     let queue = crate::store::open_spawn_queue_store(&root).unwrap();
@@ -700,8 +696,6 @@ fn dequeued_fixture() -> (tempfile::TempDir, FactoryDaemon, i64) {
         .unwrap();
     daemon.enqueue_spawn_requests().unwrap();
     writer.open();
-    // cas-c4b3: ran() records job entry before poll commits processed_at.
-    // Wait for the durable dequeue, without collecting its result on control.
     settle_until(|| queue.peek(10).unwrap().is_empty());
     assert!(
         queue.peek(10).unwrap().is_empty(),

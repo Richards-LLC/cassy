@@ -35,7 +35,6 @@ pub(super) fn check_for_updates(
 ) -> anyhow::Result<()> {
     use self_update::backends::github::Update;
 
-    // Check binary updates
     let mut builder = Update::configure();
     builder
         .repo_owner(REPO_OWNER)
@@ -51,7 +50,6 @@ pub(super) fn check_for_updates(
     let latest_version = latest.version.trim_start_matches('v');
     let binary_update_available = is_newer(latest_version, current_version);
 
-    // Check schema migrations - only if cas_root is provided (Cassy is initialized)
     let schema_status = cas_root_param.and_then(|path| check_migrations(path).ok());
 
     let pending_migrations = schema_status.as_ref().map(|s| s.pending.len()).unwrap_or(0);
@@ -284,8 +282,6 @@ pub(super) fn post_swap_first_launch_ms() -> anyhow::Result<u64> {
     Ok(0)
 }
 
-/// cas-cef2 (GH #1242): running factory sessions as `(name, pinned)`, where
-/// `pinned` means the daemon pinned its own executable for provisioning.
 fn running_factory_sessions() -> Vec<(String, bool)> {
     crate::ui::factory::SessionManager::new()
         .list_sessions_read_only()
@@ -338,7 +334,6 @@ pub(super) fn perform_update(
     // report the old process image as `/path/cas (deleted)`.
     let installed_binary = strip_deleted_suffix(updater.bin_install_path());
 
-    // Check what we're updating to
     let latest = updater.get_latest_release()
         .map_err(|error| binary_install_failure(cli, current_version, error.into()))?;
     crate::timings::update_mark("release_check");
@@ -348,9 +343,6 @@ pub(super) fn perform_update(
         .map(|v| v.trim_start_matches('v').to_string())
         .unwrap_or_else(|| latest.version.trim_start_matches('v').to_string());
 
-    // cas-70a8: the confirmation is CAS's own, in the phase's grammar.
-    // self_update's prompt came with an unwrapped release-status block, and
-    // its release check printed chatter around the phase line.
     if !update_interactivity(args, cli, io::stdin().is_terminal()).no_confirm {
         if !is_newer(&target_version, current_version) && args.version.is_none() {
             return Ok(BinaryUpdateOutcome {
@@ -365,9 +357,6 @@ pub(super) fn perform_update(
         confirm_install(current_version, &target_version)?;
     }
 
-    // Perform the update. A run that asked first shows its download on the
-    // phase line (cas-70a8): self_update's own bar ended without a newline,
-    // so the phase result landed on the same line.
     let status = {
         let _download = live::during_open_phase(format!("downloading Cassy {target_version}"));
         updater.update()
@@ -388,15 +377,9 @@ pub(super) fn perform_update(
         crate::timings::update_mark("macos_identity");
     }
 
-    // cas-91ba: once the binary is swapped, THIS process is the old image.
-    // Everything the new release changes — discovery, the user-level store,
-    // migration repair — must run in the installed binary, so the remaining
-    // phases are delegated to it and its receipt is the authoritative one.
     let mut post_install_refresh = None;
     let mut pending_post_swap = None;
     if matches!(&status, Status::Updated(_)) && !cli.json {
-        // cas-0aa5: the child draws its own phase on this terminal, so it
-        // runs after the binary phase has drawn its result line.
         pending_post_swap = Some(PendingPostSwap {
             installed_binary: installed_binary.clone(),
             installed_version: match &status {
@@ -417,9 +400,6 @@ pub(super) fn perform_update(
         ) {
             Ok(receipt) => post_install_refresh = Some(receipt),
             Err(error) => {
-                // The binary IS updated, but the phases that make the update
-                // take effect did not run. Say so and fail: a partial update
-                // must never read as converged to a script (cas-91ba).
                 let reason = format!("{error:#}");
                 if cli.json {
                     let receipt = error
@@ -537,13 +517,9 @@ pub(super) fn update_interactivity(
 ) -> UpdateInteractivity {
     let silent = cli.json || !stdin_is_terminal;
     let no_confirm = args.yes || silent;
-    // cas-0aa5 / cas-70a8: the phase line says what self_update's chatter
-    // said, and the confirmation is CAS's own (`confirm_install`), so the
-    // release check never prints.
     UpdateInteractivity {
         no_confirm,
         show_output: false,
-        // cas-70a8 QA F01: the phase line shows the download instead.
         show_download_progress: false,
     }
 }
@@ -666,7 +642,6 @@ impl std::error::Error for PostSwapRefreshFailure {}
 pub(super) fn execute_post_swap(args: &UpdateArgs, cli: &Cli, current_version: &str) -> anyhow::Result<()> {
     crate::timings::update_adopt();
     crate::timings::update_mark("first_exec");
-    // cas-bacf: Commander shows "Updating" until the reloaded MCPs register.
     let _updating = (!args.dry_run).then(|| crate::factory_binary_skew::UpdateInFlight::begin(current_version));
     let first_launch_ms = post_swap_first_launch_ms()?;
     // Keep the old version available to the internal protocol and future

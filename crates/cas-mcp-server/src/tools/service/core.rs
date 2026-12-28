@@ -21,7 +21,6 @@ impl CasService {
         )
     }
 
-    // Memory implementations
     pub(super) async fn memory_remember(
         &self,
         req: MemoryRequest,
@@ -234,7 +233,6 @@ impl CasService {
             .await
     }
 
-    // Task implementations
     pub(super) async fn task_create(&self, req: TaskRequest) -> Result<CallToolResult, McpError> {
         use crate::tools::TaskCreateRequest;
         let target_repo = req.target_repo.clone();
@@ -243,33 +241,14 @@ impl CasService {
         let blocks_origin_task_id = req.blocks_origin_task_id.clone();
         let proposal_attempt_id = req.proposal_attempt_id.clone();
         let supervisor_override = req.supervisor_override;
-        let task_type = req
-            .task_type
-            .as_deref()
-            .unwrap_or("task")
-            .parse()
-            .unwrap_or(crate::types::TaskType::Task);
-        let labels = req
-            .labels
-            .as_deref()
-            .unwrap_or_default()
-            .split(',')
-            .map(str::trim)
-            .filter(|label| !label.is_empty())
-            .map(ToOwned::to_owned)
-            .collect::<Vec<_>>();
         crate::tools::types::parse_task_risk_declaration(
             req.risk.as_deref(),
             req.proof_targets.as_deref(),
         )
         .map_err(|message| Self::error(ErrorCode::INVALID_PARAMS, message))?;
-        crate::tools::core::task::lifecycle::validate_demo_statement_requirement(
-            task_type,
-            &labels,
-            req.demo_statement.as_deref(),
+        crate::tools::core::task::lifecycle::validate_create_override(
             supervisor_override.unwrap_or(false),
             crate::harness_policy::is_supervisor_from_env(),
-            &self.inner.load_config().qa().user_facing_labels,
         )
         .map_err(|message| Self::error(ErrorCode::INVALID_PARAMS, message))?;
         // Record finding provenance for every project and role; missing runtime
@@ -287,9 +266,6 @@ impl CasService {
             },
         )
         .map_err(|message| Self::error(ErrorCode::INVALID_PARAMS, message))?;
-        // Find or file (cas-7823, cas-5edc): a finding whose wrong output an
-        // open issue or task already records adds its evidence and a +1 there
-        // and returns that identity instead of opening a twin.
         if let Some(origin) = finding_origin.as_deref()
             && let Some(fingerprint) = req
                 .repro
@@ -533,7 +509,6 @@ impl CasService {
             notes: notes_with_repro(req.notes, req.repro.as_deref(), req.affected.as_deref()),
             priority: req.priority,
             labels: req.labels,
-            // cas-d45f (GH #98): blocked_by used to be dropped on the floor here.
             blocked_by: req.blocked_by,
             description: req.description,
             design: req.design,
@@ -583,10 +558,6 @@ impl CasService {
     pub(super) async fn task_close(&self, req: TaskRequest) -> Result<CallToolResult, McpError> {
         use crate::tools::TaskCloseRequest;
         let inline_external_ref = req.external_ref.clone();
-        // cas-099d, recurring after GH #272/#294/#304/#333: the unified
-        // request schema accepts execution_note on close, so dropping it here
-        // made the documented no-code escape discoverable only after exact
-        // verification had locked the ordinary update path.
         let inline_execution_note = req.execution_note.clone();
         let evidence_only = req.evidence_only.unwrap_or(false).then(|| {
             crate::tools::EvidenceOnlyCloseRequest {
@@ -602,8 +573,6 @@ impl CasService {
         });
         let inner_req = TaskCloseRequest {
             no_delivery: req.no_delivery,
-            // cas-b192: forwarded, not dropped — this is the only path by which
-            // the unified `task` tool can reach the epic close override.
             stranded_branch_override: req.stranded_branch_override,
             id: req.id.ok_or_else(|| self.missing_id("task", "close"))?,
             reason: req.reason.or(req.notes),
@@ -611,8 +580,6 @@ impl CasService {
             search_manifest: req.search_manifest,
             commit_receipt: req.commit_receipt,
         };
-        // cas-3b81 (GH #1142): the close is synchronous Git/SQLite work; keep
-        // it off the runtime workers so parallel closes cannot starve them.
         let core = self.inner.clone();
         let completion_receipt = req.completion_receipt;
         let external_verification_receipt = req.external_verification_receipt;
@@ -935,7 +902,6 @@ impl CasService {
         self.inner.cas_tasks_mine(Parameters(inner_req)).await
     }
 
-    // Rule implementations
     pub(super) async fn rule_create(&self, req: RuleRequest) -> Result<CallToolResult, McpError> {
         if req.scope.as_deref() == Some("global") {
             return self.create_personal_rule(req).await;
@@ -1117,7 +1083,6 @@ impl CasService {
         })?;
         let threshold = req.threshold.unwrap_or(0.75);
 
-        // Open search index and search for similar rules
         let search = self.inner.open_search_index()?;
 
         let opts = SearchOptions {
@@ -1131,14 +1096,11 @@ impl CasService {
             .search_unified(&opts)
             .map_err(|e| Self::error(ErrorCode::INTERNAL_ERROR, format!("Search failed: {e}")))?;
 
-        // Filter by threshold
         let similar: Vec<_> = results
             .into_iter()
             .filter(|r| r.score >= threshold as f64)
             .collect();
 
-        // cas-f0a1: candidates are matched too, so a repeat observation
-        // counts against the lesson it repeats instead of starting over.
         let candidates = cas_store::similar_rule_candidates(&self.inner.cas_root, &content)
             .unwrap_or_else(|error| {
                 tracing::warn!(%error, "Failed to read similar rule candidates");
@@ -1168,7 +1130,6 @@ impl CasService {
             )));
         }
 
-        // Open rule store to fetch actual rule content
         let rule_store = open_rule_store(&self.inner.cas_root).map_err(|e| {
             Self::error(
                 ErrorCode::INTERNAL_ERROR,
@@ -1190,7 +1151,6 @@ impl CasService {
                 result.score * 100.0
             ));
 
-            // Fetch actual rule content
             if let Ok(rule) = rule_store.get(&result.id) {
                 let preview: String = rule.content.chars().take(200).collect();
                 let ellipsis = if rule.content.len() > 200 { "..." } else { "" };
@@ -1208,7 +1168,6 @@ impl CasService {
         Ok(Self::success(output))
     }
 
-    // Skill implementations
     pub(super) async fn skill_create(&self, req: SkillRequest) -> Result<CallToolResult, McpError> {
         use crate::tools::SkillCreateRequest;
         let inner_req = SkillCreateRequest {
@@ -1361,7 +1320,6 @@ impl CasService {
         self.inner.cas_skill_use(Parameters(inner_req)).await
     }
 
-    // Agent implementations
 }
 
 #[cfg(test)]

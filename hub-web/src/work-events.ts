@@ -1,15 +1,5 @@
-/**
- * Commander work events (cas-ff22): the client side of the daemon's work-event
- * stream (`docs/guides/commander-work-events.md`). Pages are read by cursor,
- * details on demand, and a daemon that pushes `WorkEventsAppended` says when
- * to read the newest page again. Everything here is data: labels and details
- * are agent-supplied text. Only explicitly published reasoning is rendered
- * through the safe Markdown dialect; tool records and legacy rows stay literal.
- */
-
 export type WorkEventKind = "thinking" | "tool" | "todo" | "task" | "worker" | "notice";
 
-/** Optional v2 facts. Unknown string values remain readable by future clients. */
 export interface WorkTool {
   readonly name: string;
   readonly operation: string;
@@ -32,7 +22,6 @@ export interface WorkChangedFile {
   readonly path: string;
   readonly operation: string;
   readonly source_event_id: string;
-  /** Counts from this source event's edit, never cumulative or a net Git diff. */
   readonly line_counts?: { readonly added: number; readonly removed: number };
 }
 export interface WorkChangedFiles {
@@ -47,7 +36,6 @@ export interface WorkEvent {
   readonly session: string;
   readonly agent?: string;
   readonly turn?: string;
-  /** Milliseconds since the epoch. */
   readonly at: number;
   readonly label: string;
   readonly hasDetail: boolean;
@@ -73,7 +61,6 @@ export interface WorkEventDetail {
   readonly truncated: boolean;
 }
 
-/** `pull`: pages and details only. `live`: change notices and per-agent timelines too. */
 export type WorkEventSupport = "none" | "pull" | "live";
 
 const KINDS: readonly WorkEventKind[] = ["thinking", "tool", "todo", "task", "worker", "notice"];
@@ -139,7 +126,6 @@ function workEvent(value: unknown): WorkEvent | undefined {
   const row = value as Record<string, unknown>;
   const at = typeof row.at === "string" ? Date.parse(row.at) : NaN;
   if (typeof row.id !== "string" || !row.id || !Number.isFinite(at) || typeof row.label !== "string") return undefined;
-  // An unknown kind reads as a notice (schema v1).
   const kind = KINDS.includes(row.kind as WorkEventKind) ? row.kind as WorkEventKind : "notice";
   const tool = workTool(row.tool), lifecycle = workLifecycle(row.lifecycle);
   const reasoning = workReasoning(row.reasoning), changedFiles = workChangedFiles(row.changed_files);
@@ -192,26 +178,17 @@ export type DetailState =
   | { readonly state: "gone" }
   | { readonly state: "failed"; readonly reason: string };
 
-/** How many newest pages one change notice may read back to close a gap. */
 const GAP_PAGES = 3;
 
-/**
- * One stream's loaded events: the session stream, or one agent's timeline.
- * It merges pages by event id, keeps the cursor of its oldest page, and
- * remembers which requests are in flight so a page is asked for once.
- */
 export class WorkEventStream {
   private readonly byId = new Map<string, WorkEvent>();
   private sorted: WorkEvent[] | undefined;
   private readonly details = new Map<string, DetailState>();
-  /** request id → what it asked for. */
   private readonly inFlight = new Map<string, "newest" | "older" | "gap" | { detail: string }>();
   private gapPages = 0;
-  /** The cursor of the oldest page read; undefined until the first page. */
   private oldestCursor: string | undefined;
   private earlier = false;
   private loadedOnce = false;
-  /** Bumped on every change a view paints. */
   version = 0;
 
   constructor(readonly agent?: string) {}
@@ -224,10 +201,8 @@ export class WorkEventStream {
   get loaded(): boolean { return this.loadedOnce; }
   get hasEarlier(): boolean { return this.earlier; }
   get cursor(): string | undefined { return this.oldestCursor; }
-  /** The oldest loaded event's time. */
   get oldestAt(): number | undefined { return this.events[0]?.at; }
 
-  /** Whether a page (not a detail) is being read. */
   get loading(): boolean {
     for (const kind of this.inFlight.values()) if (typeof kind === "string") return true;
     return false;
@@ -235,7 +210,6 @@ export class WorkEventStream {
 
   owns(requestId: string): boolean { return this.inFlight.has(requestId); }
 
-  /** Note a request; an unsent detail waits for the next connection. */
   requested(requestId: string | undefined, kind: "newest" | "older" | "gap" | { detail: string }): void {
     if (requestId === undefined) {
       if (typeof kind === "object") { this.details.set(kind.detail, { state: "offline" }); this.version += 1; }
@@ -245,16 +219,11 @@ export class WorkEventStream {
     if (typeof kind === "object") { this.details.set(kind.detail, { state: "loading" }); this.version += 1; }
   }
 
-  /** Whether a request of this kind is already out. */
   pending(kind: "newest" | "older"): boolean {
     for (const value of this.inFlight.values()) if (value === kind || (kind === "newest" && value === "gap")) return true;
     return false;
   }
 
-  /**
-   * Merge an answered page. Returns the cursor to read next when a newest
-   * page did not reach the events already loaded (a gap), else undefined.
-   */
   accept(page: WorkEventsPage): string | undefined {
     const kind = this.inFlight.get(page.request_id);
     if (kind === undefined || typeof kind === "object") return undefined;
@@ -275,12 +244,9 @@ export class WorkEventStream {
       this.earlier = page.has_earlier;
       return undefined;
     }
-    // A newest (or gap) page that never met the loaded events leaves a hole
-    // between them: read on back from it, a bounded number of pages.
     if (!overlapped && page.has_earlier && page.next_before !== undefined) {
       this.gapPages = kind === "gap" ? this.gapPages + 1 : 1;
       if (this.gapPages <= GAP_PAGES) return page.next_before;
-      // Too far behind: start over from this page instead of leaving a hole.
       const fresh = new Set(page.events.map((event) => event.id));
       for (const id of [...this.byId.keys()]) if (!fresh.has(id)) this.byId.delete(id);
       this.sorted = undefined;
@@ -300,7 +266,6 @@ export class WorkEventStream {
     return true;
   }
 
-  /** A request was refused; a detail says why, a page may be asked for again. */
   failed(requestId: string, reason: string): boolean {
     const kind = this.inFlight.get(requestId);
     if (kind === undefined) return false;
@@ -312,7 +277,6 @@ export class WorkEventStream {
 
   detail(eventId: string): DetailState | undefined { return this.details.get(eventId); }
 
-  /** Forget in-flight requests whose answers can no longer arrive (the socket closed). */
   abandon(): void {
     for (const [id, kind] of this.inFlight) {
       if (typeof kind === "object") this.details.set(kind.detail, { state: "offline" });
@@ -321,7 +285,6 @@ export class WorkEventStream {
     this.version += 1;
   }
 
-  /** An offline detail can be requested once again on the new connection. */
   reconnected(): void {
     for (const [id, detail] of this.details) {
       if (detail.state === "offline") this.details.delete(id);
@@ -330,9 +293,7 @@ export class WorkEventStream {
   }
 }
 
-/* ---- presentation helpers (pure) ---------------------------------------- */
 
-/** Task transitions that read as a chip, in the words the daemon labels them with. */
 const CHIP_VERBS: ReadonlyArray<[RegExp, ChipTone, string]> = [
   [/\bmerged\b/i, "ok", "merged"],
   [/\bparked for merge\b/i, "idle", "parked"],
@@ -347,18 +308,15 @@ export type ChipTone = "ok" | "warn" | "crit" | "idle";
 
 export interface TaskChip { readonly id: string; readonly subject: string; readonly verb: string; readonly tone: ChipTone; readonly label: string }
 
-/** Explicit tool results can report failure even when the legacy flag is absent. */
 export function workFailed(event: WorkEvent): boolean {
   return event.error || event.lifecycle?.outcome === "error" || (event.tool?.exit_code !== undefined && event.tool.exit_code !== 0);
 }
 
-/** Routine turn bookends stay available together, without two rows per turn. */
 export function turnNotice(event: WorkEvent): boolean {
   return event.kind === "notice" && !workFailed(event) && event.lifecycle?.phase === undefined
     && (event.lifecycle?.stage === "start" || event.lifecycle?.stage === "end");
 }
 
-/** A task event as a chip: its reported title and transition. Others stay rows. */
 export function taskChip(event: WorkEvent): TaskChip | undefined {
   if (event.kind !== "task") return undefined;
   const separator = event.label.indexOf(":");
@@ -369,7 +327,6 @@ export function taskChip(event: WorkEvent): TaskChip | undefined {
   return { id: event.id, subject, verb: match[2], tone: match[1], label: event.label };
 }
 
-/** The one-line summary of a collapsed work block. */
 export function workSummary(events: readonly WorkEvent[]): string {
   const count = (kind: WorkEventKind): number => events.filter((event) => event.kind === kind).length;
   const tools = count("tool"), thinking = count("thinking"), todos = count("todo");
@@ -385,13 +342,11 @@ export function workSummary(events: readonly WorkEvent[]): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-/** A lifecycle label needs a reported boundary; summaries alone imply no state. */
 export function reasoningLabel(event: WorkEvent): string {
   const stage = event.lifecycle?.stage;
   return stage === "end" ? "Thought" : stage === "start" || stage === "phase" ? "Thinking" : "Reasoning summary";
 }
 
-/** The words a row shows, with no lifecycle inferred from its presence. */
 export function rowText(event: WorkEvent): string {
   if (event.kind === "thinking") return event.label ? `${reasoningLabel(event)}: ${event.label}` : reasoningLabel(event);
   const tool = event.kind === "tool" ? event.tool : undefined;
@@ -411,7 +366,6 @@ export function rowText(event: WorkEvent): string {
       const verb = running ? "Editing" : event.lifecycle?.outcome === "success" ? "Edited" : "Edit";
       return files === undefined ? scope(verb, fileScope) : `${verb} ${files} file${files === 1 ? "" : "s"}`;
     }
-    // Opaque wrappers remain opaque. Their original hint is more useful than "Other".
     return event.label || tool.name;
   }
   return event.label || event.kind;

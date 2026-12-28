@@ -17,22 +17,16 @@ mod evidence_only;
 pub mod delivery_evolution;
 use cas_landing::delivery_git;
 mod gate_allocations;
-mod snapshot_approval;
-mod rule_references;
 mod added_comments;
-pub(crate) mod added_test_smells;
-mod dead_code;
 pub use super::qa_dispatch::freshest_target_ref;
 mod epic_verdict_cache;
 mod receipt_scope;
-mod doc_fragment_gate;
 mod merge_queue_proof;
 pub mod verified_delivery;
 pub mod parked_push;
 mod park_pr;
 mod epic_autoclose;
 mod epic_selfclose;
-mod epic_spec_acceptance;
 mod release_parent;
 mod scoped_proof;
 use scoped_proof::{ScopedProofTargetCache, proof_target_matches_module, proof_target_segments, required_scoped_proof_targets, scoped_proof_base_matches, scoped_proof_note_covers, scoped_proof_note_head, suggested_scoped_proof_command, uncovered_blast_radius_scope};
@@ -50,8 +44,6 @@ use lightweight_lint::{comment_run_is_commented_out_code, parse_hunk_new_start};
 pub(crate) use lightweight_lint::LightweightLintOutcome;
 #[cfg(test)]
 pub(crate) use lightweight_lint::{run_lightweight_structural_lint, run_lightweight_structural_lint_with_scope};
-// cas-269ab: the Git evidence probes and the epic-measurement deadline live
-// in `crate::git_evidence`; these re-exports keep every existing path valid.
 use crate::git_evidence::measurement as epic_measurement;
 use epic_measurement::CommandExt as _;
 pub(crate) use crate::git_evidence::{
@@ -94,7 +86,7 @@ use close_proofs::{
     declared_risk_close_gaps, epic_assembly_proof_instruction, epic_build_proof_basis,
     has_delivery_to_measure, matching_assembly_proof, negative_result_missing_receipts,
     only_close_owned_changes, only_notes_changed, ops_only_epic_close_note,
-    request_changes_role_gate, same_except_close_audit, snapshot_gate_range, validate_loaded_proof,
+    request_changes_role_gate, same_except_close_audit, validate_loaded_proof,
     validate_negative_result_reference, validate_risk_close_proofs_with_base_and_target_and_cache,
 };
 pub use close_proofs::persist_close_flags;
@@ -107,11 +99,11 @@ mod task_actions;
 mod awaiting_merge_ops;
 pub mod commit_identity;
 pub use commit_identity::{commit_is_task_attributable, message_references_task, task_commit_identity};
-pub(crate) use commit_identity::{AdditiveOnlyViolation, check_additive_only_branch_violations, check_value_only_branch_violations, classify_commit_receipt, clean_tree_receipt, CleanTreeReceipt, message_claims_other_task, ReceiptProvenance, task_commit_identity_in_repo, TaskCommitIdentity, UncommittedEntry};
+pub(crate) use commit_identity::{classify_commit_receipt, clean_tree_receipt, CleanTreeReceipt, message_claims_other_task, ReceiptProvenance, task_commit_identity_in_repo, TaskCommitIdentity, UncommittedEntry};
 use commit_identity::{
     commit_ids_match, current_factory_branch_receipt_for_identity,
     include_approved_verification_delivery_commits, merge_tip_contains_recorded_anchor,
-    retain_foreign_violations, stray_main_checkout_edit_note,
+    stray_main_checkout_edit_note,
 };
 #[cfg(test)]
 pub(crate) use commit_identity::check_uncommitted_work;
@@ -215,7 +207,6 @@ pub(crate) use reviewable_changes::{
     has_worker_committed_reviewable_changes, is_reviewable_path, run_search_manifest_gate,
     SearchManifestGateOutcome,
 };
-use reviewable_changes::parse_name_status_filtered;
 mod pushed_receipt;
 #[cfg(test)]
 use pushed_receipt::parked_anchor_delivery_ref;
@@ -251,8 +242,6 @@ pub(crate) fn epic_close_owner_gate(
     caller_name: Option<&str>,
     caller_session: Option<&str>,
 ) -> Result<(), TaskLifecycleGateError> {
-    // cas-cc74: trim owner + identity facets so write-boundary normalize and
-    // close compare stay consistent (exact match after trim).
     let owner = owner.trim();
     let matches_owner = [caller_id, caller_name, caller_session]
         .into_iter()
@@ -348,7 +337,6 @@ struct CloseAfterParkChecks<'a> {
     recovered_epic: Option<Task>,
     deferred_epic_override_note: Option<String>,
     epic_issue_warning: String,
-    spec_acceptance_warning: String,
     report_gate: super::report_proof::ReportGate,
     report_covered: bool,
     shipped_timeout_waiver: Option<String>,
@@ -639,11 +627,6 @@ impl CasCore {
         task.deliverables.no_delivery_close_intent = None;
         task.status = TaskStatus::Open;
         if matches!(old_status, TaskStatus::Closed | TaskStatus::Cancelled) {
-            // cas-cd24: closed-specific resets stay gated to the closed
-            // path so Closed→Open behavior is byte-for-byte unchanged
-            // (AC2) — a Blocked task was never closed, so `closed_at` is
-            // already `None` and clearing `factory_branch_anchor` here
-            // would be a no-op at best, dead code at worst.
             task.closed_at = None;
             task.terminal_outcome = None;
             // A reopened task starts a fresh delivery cycle. Do not let the
@@ -652,13 +635,6 @@ impl CasCore {
             task.deliverables.delivery_pr_merge_commit = None;
             task.deliverables.delivery_pr_merged_at = None;
             task.deliverables.factory_branch_start = None;
-            // cas-cf64 (P2, anchor freshness — Scenario B): a stale
-            // `factory_branch_anchor` from a PRIOR close/park cycle must not
-            // survive a reopen as active authority. Preserve it as historical
-            // task identity so an unmerged prior delivery cannot be relabeled
-            // lane residue after a fresh lease, while
-            // `park_task_awaiting_merge` starts the new cycle without an active
-            // anchor.
             task.deliverables
                 .retain_factory_branch_anchor_as_history();
         }

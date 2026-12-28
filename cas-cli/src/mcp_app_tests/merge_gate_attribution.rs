@@ -18,9 +18,6 @@ use crate::mcp::tools::core::task::lifecycle::close_ops::{
     DeliveryContentPresence, delivery_content_presence_on_target, delivery_evolution, task_attribution,
 };
 
-/// cas-fe81: sequential batch merges may edit adjacent context in one
-/// file without removing any earlier lane's added hunk. Every lane must
-/// remain provably delivered after the last merge.
 #[test]
 fn adjacent_same_file_batch_lanes_preserve_each_delivery_hunk_cas_fe81() {
     let dir = init_factory_repo("worker");
@@ -64,11 +61,6 @@ fn adjacent_same_file_batch_lanes_preserve_each_delivery_hunk_cas_fe81() {
     }
 }
 
-/// cas-0c19: a task may evolve its own delivery in a second commit after
-/// the first close attempt records the first commit as the parked anchor.
-/// Once the whole branch tip is merged, the close gate must prove that
-/// final tip, rather than misclassifying the older implementation's
-/// replaced hunks as delivery content dropped by integration.
 #[test]
 fn same_task_descendant_tip_merged_with_evolved_hunks_proceeds_cas_0c19() {
     let dir = init_factory_repo("worker");
@@ -120,10 +112,6 @@ fn same_task_descendant_tip_merged_with_evolved_hunks_proceeds_cas_0c19() {
     );
 }
 
-/// GH #873: after the supervisor merges the parked factory tip, the lane
-/// ref may be fast-forwarded to that merge commit before the worker retries
-/// close. The parked anchor remains the task's content boundary even when
-/// the live ref is a merge whose first-parent effect is empty.
 #[test]
 fn parked_delivery_survives_lane_fast_forward_to_supervisor_merge_without_receipt_gh_873() {
     let dir = init_factory_repo("worker");
@@ -221,9 +209,6 @@ fn parked_delivery_survives_lane_fast_forward_to_supervisor_merge_without_receip
         "an original content commit receipt must be accepted when it is an ancestor of the merged target, got {out:?}"
     );
 
-    // cas-189f: content proof can be Unknown for a real target-reachable
-    // delivery (here B has no first-parent effect). Its supervisor merge
-    // is still a container and must not replace the content boundary B.
     git(p, &["checkout", "-q", "factory/worker"]);
     git(p, &["commit", "-q", "--allow-empty", "-m", "feat(cas-test1): empty delivery boundary"]);
     let unknown_anchor = rev_parse_local(p, "HEAD");
@@ -282,8 +267,6 @@ fn merged_parked_anchor_does_not_follow_reused_factory_branch() {
     );
 }
 
-/// cas-43d2: a parked push delivery never advances to a commit origin
-/// lacks; once that commit is pushed, the same advance succeeds.
 #[test]
 fn parked_anchor_never_advances_to_an_unpushed_commit_cas_43d2() {
     let dir = init_factory_repo("worker");
@@ -308,8 +291,6 @@ fn parked_anchor_never_advances_to_an_unpushed_commit_cas_43d2() {
     core.advance_awaiting_merge_anchor(&store, &parked, p, "main", Some(&own)).unwrap();
     assert_eq!(anchor(&store), Some(parked_at), "an unpushed commit is not the delivery");
     git(p, &["push", "-q", "origin", "factory/worker"]);
-    // cas-16e1: the lane's own origin branch answers before any scan of
-    // every remote ref.
     let trace = temp.path().join("git-trace.log");
     let mut env = crate::test_env_guard::TestEnvGuard::new();
     env.set("GIT_TRACE", &trace);
@@ -321,10 +302,6 @@ fn parked_anchor_never_advances_to_an_unpushed_commit_cas_43d2() {
     assert_eq!(scans, 0);
 }
 
-/// GH #819: the worker syncs the current target into its factory branch
-/// before `worktree_merge`, leaving a merge tip with no first-parent tree
-/// effect. The task's earlier first-parent content commits are the
-/// delivery proof; the sync merge itself is not.
 #[test]
 fn merge_tip_uses_task_content_commits_for_delivery_proof_cas_f7c8() {
     let dir = init_factory_repo("worker");

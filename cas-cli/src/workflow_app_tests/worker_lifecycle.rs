@@ -230,9 +230,6 @@ async fn a_close_during_a_checkpoint_never_parks_the_task_cas_669fc() {
     let transcript = crate::mcp::tools::service::factory_ops::worker_transcript_path_for_agent(&root, &worker).unwrap();
     assert_eq!(transcript, written);
     assert!(!checkpoint_in_flight(&agents.get(&worker.id).unwrap()));
-    // cas-f030: unrecorded, the next agent on the task would be asked at once,
-    // so a checkpoint record that cannot be written asks nothing, and the
-    // failure stays with this worker instead of ending the daemon's pass.
     let asked = || crate::store::open_prompt_queue_store(&root).unwrap()
         .peek_for_targets(&[&worker.name], Some("lifecycle-factory"), 100).unwrap();
     std::fs::write(root.join("worker-checkpoints"), "not a directory").unwrap();
@@ -474,8 +471,6 @@ fn latest_call_requests_checkpoint_then_recycles_same_task_cas_8d7a() {
     }
 }
 
-/// cas-f030: a fixed 200,000-token limit checkpointed 1M-window workers at
-/// 20%, and each restart crossed it again within the hour (23 nudges on one task).
 #[test]
 fn a_restart_near_the_limit_is_not_checkpointed_again_until_its_context_grows_cas_f030() {
     let mut env = TestEnvGuard::temp_home();
@@ -495,9 +490,6 @@ fn a_restart_near_the_limit_is_not_checkpointed_again_until_its_context_grows_ca
         crate::store::open_prompt_queue_store(&root).unwrap()
             .peek_for_targets(&[&name], Some("lifecycle-factory"), 100).unwrap()
     };
-    // A confirmed clear keeps the agent ID and moves the Claude session, whose
-    // statusline reports the 1M model window. Claude compacts in the 400,000
-    // its launch pins, so the limit stops at 80% of that (cas-36ded6aa).
     worker.cc_session_id = Some("claude-session-cleared".into());
     crate::store::open_agent_store(&root).unwrap().update(&worker).unwrap();
     crate::supervisor_auto_clear::record_harness_window(&root, "claude-session-cleared", 1_000_000);
@@ -569,7 +561,6 @@ fn a_pending_close_or_live_detached_run_holds_the_checkpoint_recycle_cas_4e18() 
     std::fs::File::options().write(true).open(&handoff).unwrap()
         .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(60)).unwrap();
 
-    // cas-8a12: the worker's close holds its lock shared until CLOSE_OUTCOME.
     let close = close_guards::shutdown_guards(&root, [worker.id.as_str()]).unwrap();
     fs2::FileExt::lock_shared(&close[0]).unwrap();
     let spawns = crate::store::open_spawn_queue_store(&root).unwrap();
@@ -585,8 +576,6 @@ fn a_pending_close_or_live_detached_run_holds_the_checkpoint_recycle_cas_4e18() 
         assert!(spawns.peek(100).unwrap().is_empty(), "no recycle while the run owns the build");
     }
     crate::factory_worker_runs::finish(&root, &run, 0, chrono::Utc::now()).unwrap();
-    // cas-f030: a window reported after the request raises the limit past this
-    // context; the requested checkpoint still ends in its restart.
     crate::supervisor_auto_clear::record_harness_window(&root, &worker.id, 1_000_000);
     for _ in 0..3 {
         reconcile_context(&root, &agents.get(&worker.id).unwrap(), &task, Some(&transcript)).unwrap();

@@ -114,7 +114,6 @@ fn default_names_come_from_the_command_and_are_filename_safe() {
         default_server_name("./scripts/serve.sh"),
         "scripts-serve-sh"
     );
-    // Nothing usable in the command still yields a usable name.
     assert_eq!(default_server_name("///"), "server");
     assert_eq!(default_server_name(""), "server");
     assert!(!default_server_name("../../etc/passwd").contains('/'));

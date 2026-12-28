@@ -37,7 +37,6 @@ pub fn worker_usage_reset_lines(agent: &cas_types::Agent, transcript: Option<&st
     let home = dirs::home_dir();
     let dir = agent.metadata.get("worker_account_dir").map(|path| normalized_worker_account_path(path))
         .or_else(|| home.as_ref().map(|home| home.join(if provider == crate::accounts::Provider::Claude { ".claude" } else { ".codex" })));
-    // The home gateway's reading, when it's on, is the only source (cas-571f).
     if let Some(read) = home.as_ref().zip(dir.as_ref()).and_then(|(home, dir)| crate::account_registry::gateway_reading(home, provider, dir)) {
         return reset_lines(&read.windows, now);
     }

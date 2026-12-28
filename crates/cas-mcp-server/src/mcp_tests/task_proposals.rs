@@ -10,14 +10,8 @@ use crate::tools::core::task::proposals::tests::{
 };
 use crate::tools::types::IdRequest;
 
-/// cas-8a252 (GH #1275): an accepted proposal's task starts in its
-/// attested target project with the proposer kept as origin_project and
-/// the provenance unchanged. The same row in a third project, and a
-/// foreign row with or without notes but no acceptance record, are still refused.
 #[tokio::test]
 async fn accepted_proposal_starts_in_its_target_and_foreign_rows_stay_fenced_cas_8a252() {
-    // CI has none of these; clear them so a local run cannot pass on an
-    // ambient session (CAS_SESSION_ID auto-registers a caller).
     let _env = crate::test_env_guard::TestEnvGuard::with_optional_vars(&[
         ("CAS_SESSION_ID", None),
         ("CAS_AGENT_NAME", None),
@@ -63,7 +57,6 @@ async fn accepted_proposal_starts_in_its_target_and_foreign_rows_stay_fenced_cas
         std::fs::write(cas_root.join("config.toml"), format!("[project]\ncanonical_id = {project:?}\n")).unwrap();
         let store = crate::store::open_task_store_local(&cas_root).unwrap();
         store.add(task).unwrap();
-        // A registered caller, so the start never depends on ambient CAS_* state.
         let agents = crate::store::open_agent_store(&cas_root).unwrap();
         let worker = cas_types::Agent::new("worker-8a252".into(), "worker-8a252".into());
         agents.register(&worker).unwrap();
@@ -72,8 +65,6 @@ async fn accepted_proposal_starts_in_its_target_and_foreign_rows_stay_fenced_cas
         if has_acceptance {
             core.store_accepted_proposal(&proposal, TARGET).unwrap();
         }
-        // cas-11ba: the board, ready and the QA batch show exactly the
-        // tasks this project may start.
         let empty = || serde_json::json!({});
         for (view, shown) in [
             ("ready", core.cas_task_ready(Parameters(serde_json::from_value(empty()).unwrap())).await),
@@ -98,10 +89,6 @@ async fn accepted_proposal_starts_in_its_target_and_foreign_rows_stay_fenced_cas
     }
 }
 
-/// cas-3556: a proposal addressed by repository URL to a project whose
-/// canonical id is a short name. The origin matches the server's
-/// canonical receipt and records its blocker edge; the target accepts it
-/// under any alias spelling; a worker starts it with no origin_project fix.
 #[tokio::test]
 async fn a_proposal_addressed_by_an_alias_is_matched_on_both_sides_and_starts_unchanged() {
     use wiremock::matchers::{method, path};
@@ -140,7 +127,6 @@ async fn a_proposal_addressed_by_an_alias_is_matched_on_both_sides_and_starts_un
         .mount(&server).await;
     let client = TaskProposalClient::new(server.uri(), "token", "team-1");
 
-    // Origin: the canonical receipt for an aliased target is accepted.
     let (_origin_dir, origin) = core_with_role(cas_types::AgentRole::Supervisor);
     let origin_task = cas_types::Task::new("cas-origin".into(), "Epic step".into());
     origin.open_task_store().unwrap().add(&origin_task).unwrap();
@@ -170,7 +156,6 @@ async fn a_proposal_addressed_by_an_alias_is_matched_on_both_sides_and_starts_un
     assert_eq!(edges.len(), 1);
     assert_eq!(edges[0].target_project_canonical_id, "cas-src");
 
-    // Target: the alias names this project, and a worker starts the task.
     let (_target_dir, target) = core_with_role(cas_types::AgentRole::Worker);
     pin_project(&target, &format!("aliases = [\"{alias}\"]"));
     assert_eq!(target.require_local_project(alias).unwrap(), "cas-src");
@@ -186,8 +171,6 @@ async fn a_proposal_addressed_by_an_alias_is_matched_on_both_sides_and_starts_un
         .unwrap();
 }
 
-/// cas-3556: a pulled acceptance counts only for the task id its
-/// server-attested provenance names.
 #[tokio::test]
 async fn a_pulled_acceptance_naming_another_task_id_grants_nothing() {
     let (_dir, core, foreign) = core_with_foreign_task();

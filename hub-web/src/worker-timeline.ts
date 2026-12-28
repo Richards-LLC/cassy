@@ -1,10 +1,3 @@
-/**
- * Worker timeline (cas-ff22): one worker's task, state and recent work rows,
- * live, in a sheet opened from its row in Tasks & progress. It replaces
- * watching the worker's terminal. A right sheet on desktop and a bottom
- * sheet on a phone, the same frame as Raw output. Agent text is set only as
- * `textContent`, except published reasoning rendered through safe Markdown.
- */
 import { closeModal, dismissModal } from "./modal";
 import type { WorkEventStream } from "./work-events";
 import { statusClass, statusLabel } from "./progress-model";
@@ -13,22 +6,18 @@ import { refocus, workRows, type WorkRowsContext } from "./work-rows-view";
 export interface WorkerTimelineSubject {
   readonly worker: string;
   readonly status?: string;
-  /** The same lifecycle/liveness projection painted on the worker card. */
   readonly stateLabel?: string;
   readonly task?: string;
   readonly taskTitle?: string;
-  /** Why the timeline cannot be read, when it cannot. */
   readonly unavailable?: string;
 }
 
 export interface WorkerTimelineHandlers {
   readOlder(): void;
   closed(): void;
-  /** The terminal fallback. */
   rawOutput?(): void;
 }
 
-/** The one dialog; it lives on document.body so a shell rebuild never closes it. */
 export function workerTimelineDialog(document: Document, handlers: WorkerTimelineHandlers): HTMLDialogElement {
   let dialog = document.querySelector<HTMLDialogElement>("#worker-timeline");
   if (!dialog) {
@@ -54,7 +43,6 @@ export function workerTimelineDialog(document: Document, handlers: WorkerTimelin
   return opened;
 }
 
-/** Paint the timeline: the worker's state and task, then its rows, newest first. */
 export function renderWorkerTimeline(dialog: HTMLDialogElement, subject: WorkerTimelineSubject, stream: WorkEventStream | undefined, rows: WorkRowsContext | undefined, handlers: WorkerTimelineHandlers): void {
   const document = dialog.ownerDocument;
   const active = document.activeElement instanceof HTMLElement && dialog.contains(document.activeElement) ? document.activeElement.dataset.focusKey : undefined;
@@ -89,11 +77,8 @@ export function renderWorkerTimeline(dialog: HTMLDialogElement, subject: WorkerT
   }
   if (handlers.rawOutput) {
     const fallback = document.createElement("button"); fallback.type = "button"; fallback.className = "worker-timeline-raw"; fallback.dataset.focusKey = "raw";
-    // Commander attaches only the supervisor's pane (DESIGN.md D5); a worker's
-    // own terminal is on its machine. Say so instead of implying otherwise.
     fallback.textContent = "Open the supervisor's raw output";
     const limit = document.createElement("p"); limit.className = "worker-timeline-note";
-    // The worker's name is one identifier: it never breaks at its hyphen.
     const name = document.createElement("span"); name.className = "worker-timeline-name"; name.textContent = `${subject.worker}'s`;
     limit.append("Commander shows the supervisor's terminal only. ", name, " own terminal is on its machine.");
     children.push(limit);
@@ -105,7 +90,6 @@ export function renderWorkerTimeline(dialog: HTMLDialogElement, subject: WorkerT
   if (active) refocus(dialog, active);
 }
 
-/** A worker's timeline opener, shared with its rail row. */
 export function workerTimelineButton(document: Document, worker: string, open: () => void): HTMLButtonElement {
   const button = document.createElement("button");
   button.type = "button"; button.className = "status-identifier status-timeline"; button.dataset.worker = worker;

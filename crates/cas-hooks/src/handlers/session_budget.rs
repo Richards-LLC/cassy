@@ -92,21 +92,11 @@ const DEGRADABLE_BASE_SECTIONS: &[(&str, &str, DegradationPriority)] = &[
     ("## Related to Current Work", "search action=context", DegradationPriority::Context),
     ("## Available Skills", "skill action=list", DegradationPriority::Static),
     ("## Connected MCP Tools", "system action=proxy_list", DegradationPriority::Static),
-    // cas-caaf: the Codex worker note is static boilerplate appended to the
-    // supervisor guidance when `CAS_FACTORY_WORKER_CLI=codex`. Left protected
-    // it cost ~1.1KB of a 9KB budget and pushed the GitHub issue triage into
-    // its collapsed form — a supervisor coordinating Codex workers lost the
-    // open-issue titles so that advice it can re-read on demand could be shown
-    // in full. It is exactly the class this list exists for: retrievable,
-    // unchanging, and carrying no session evidence or safety assertion.
     (
         "## Codex Worker Coordination Note",
         "skill action=show id=cas-supervisor",
         DegradationPriority::Static,
     ),
-    // WP2 (audit cas-1660 M30/M33): the knowledge index is a title list whose
-    // bodies are always one tool call away; left protected it cost ~2.4KB of
-    // every factory payload and pushed role guidance past the harness cap.
     (
         "## 📚 Project Knowledge",
         "knowledge action=search query=<topic>",
@@ -468,8 +458,6 @@ impl SessionContextAssembler {
 
         let mut dropped = 0usize;
         for &idx in &order {
-            // cas-5058: the body may compact, but the saved id/title and pull
-            // command are the minimum continuity contract for every role.
             if self.segments[idx].full.starts_with(HANDOFF_HEADING_PREFIX) {
                 continue;
             }
@@ -600,10 +588,9 @@ mod tests {
         assert!(a.render().starts_with("URGENT\nbase"));
     }
 
-    /// The regression this module exists for (cas-b114): assemble the payload
-    /// out of the REAL renderers, every variable section at its worst case, and
-    /// assert the total stays under the harness' inline cap.
-    ///
+    /// The regression this module exists for : assemble the payload out of the REAL renderers,
+    /// every variable section at its worst case, and assert the total stays under the harness'
+    /// inline cap.
     /// Worst case here means: real supervisor guidance (the largest protected
     /// component, budgeted at ≤8000B by `test_supervisor_guidance_under_8kb`),
     /// a 198-change codemap staleness with long paths, a 240-file prior-factory
@@ -611,11 +598,6 @@ mod tests {
     /// summed to ~12KB and the harness silently filed the payload away.
     #[test]
     fn the_codex_worker_note_yields_before_the_issue_triage_titles() {
-        // cas-caaf: the note is appended to the *supervisor guidance*, so it
-        // used to ride in the protected tier and cost ~1.1KB of the 9KB budget.
-        // A supervisor coordinating Codex workers therefore lost the open-issue
-        // titles — the triage section's entire payload — so that static advice
-        // could be shown in full. Static boilerplate must compact first.
         let guidance = format!(
             "## 📋 CAS Context\n{}\n\n## Codex Worker Coordination Note\nWorkers are running Codex. {}",
             // Sized so the assembled payload is just over budget *only* because
@@ -736,9 +718,6 @@ mod tests {
                 .to_string(),
         );
 
-        // cas-20f27 issue-filing detectors: a long unfiled-report backlog (the
-        // real case that motivated them was 13 staged files) plus the fixed
-        // unset-issues-target line.
         let staged: Vec<String> = (0..30)
             .map(|i| format!("BUG-a-fairly-long-descriptive-report-slug-{i:02}.md"))
             .collect();
@@ -767,8 +746,6 @@ mod tests {
         );
         assert!(payload.contains("/codemap"));
         assert!(payload.contains("gc_report"));
-        // cas-20f27: both filing detectors must survive degradation carrying
-        // their remediation, and neither may be cut mid-sentence.
         assert!(
             payload.contains("30 staged bug/feature report(s)")
                 && payload.contains("cas-github-issues"),
@@ -836,8 +813,6 @@ mod tests {
         assert!(payload.contains("header"), "protected header survives");
     }
 
-    /// WP2 (audit cas-1660 M30): Knowledge and Handoff are degradable, and the
-    /// handoff's compact form keeps its id and title so it can be pulled back.
     #[test]
     fn knowledge_and_handoff_compact_to_pull_stubs() {
         let base = format!(

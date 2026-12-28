@@ -1,11 +1,3 @@
-// A part's skin (docs/design/hub-web/agent-themes.md §1b): colours, a fill, sprites
-// and motion one named part carries beyond the knobs. hub-web/surface-tokens.json
-// (`skin`, and each part's `moments`) is the only list of roles, fills, slots,
-// moments and bounds; the hub (cas-cli/src/theme/skin.rs) reads the same one, so
-// `parseSkin` accepts and refuses what it does. Every value is re-checked here and
-// only table text and checked numbers reach a stylesheet. Sprites are data: images
-// the theme carries and nothing is fetched. A skin that fails is dropped whole, so
-// the part keeps the global tokens.
 import table from "../surface-tokens.json";
 
 export type Colour = string | readonly [light: string, dark: string];
@@ -35,7 +27,6 @@ const isRecord = (value: unknown): value is Record<string, unknown> => typeof va
 const known = (list: object, name: string): boolean => Object.hasOwn(list, name);
 const onlyKeys = (value: Record<string, unknown>, keys: readonly string[]): boolean => Object.keys(value).every(key => keys.includes(key));
 
-/** A finite number within `min..max` on a grid of `step`, the check the hub makes. */
 function stepped(value: unknown, min: number, max: number, step = 1): value is number {
   return typeof value === "number" && Number.isFinite(value) && value >= min && value <= max && Math.abs(Math.round(value / step) * step - value) <= 1e-6;
 }
@@ -46,7 +37,6 @@ function colour(value: unknown, alpha: boolean): Colour | undefined {
   return Array.isArray(value) && value.length === 2 && value.every(one => typeof one === "string" && form.test(one)) ? [value[0], value[1]] as const : undefined;
 }
 
-/** How many bytes a sprite's address stands for, as the hub counts them. */
 export function spriteBytes(address: string): number {
   const comma = address.indexOf(",");
   const head = address.slice(0, comma).toLowerCase(), payload = address.slice(comma + 1);
@@ -110,7 +100,6 @@ function parseMoment(part: string, name: string, value: unknown): Moment | undef
   return { keyframes: frames, duration, ...(easing === undefined ? {} : { easing }), ...(repeat === undefined ? {} : { repeat: repeat as number }) };
 }
 
-/** One part's skin, or undefined when anything in it is not in the table or is out of bounds. */
 export function parseSkin(part: string, value: unknown): Skin | undefined {
   if (!known(PART_MOMENTS, part) || !isRecord(value) || !onlyKeys(value, ["colors", "fill", "sprites", "motion"])) return undefined;
   const skin: { -readonly [K in keyof Skin]: Skin[K] } = {};
@@ -147,13 +136,11 @@ export function parseSkin(part: string, value: unknown): Skin | undefined {
   return skin;
 }
 
-/** What a skin's sprites weigh, for the theme-wide budget. */
 export const skinWeight = (skin: Skin): number => Object.values(skin.sprites ?? {}).reduce((sum, address) => sum + spriteBytes(address), 0);
 export const MAX_SPRITE_BYTES_TOGETHER: number = SKIN.sprites.max_total_bytes;
 
 const paint = (value: Colour): string => typeof value === "string" ? value : value[0] === value[1] ? value[0] : `light-dark(${value[0]}, ${value[1]})`;
 
-/** A pattern as the background layers that draw it: [image, position, size, repeat]. */
 function patternLayers(name: string, color: string, size: number): [string, string, string, string][] {
   const half = size / 2, dot = size / 4;
   switch (name) {
@@ -176,7 +163,6 @@ function gradientImage(gradient: NonNullable<NonNullable<Skin["fill"]>["gradient
 const slug = (part: string): string => part.replace(/\./g, "-");
 const animation = (part: string, moment: string, spec: Moment): string => {
   const count = MOMENTS[moment].loop ? "infinite" : String(spec.repeat ?? 1);
-  // An enter ends where the part rests: held after it, an enter's opacity would show a toast between notices and undim a disabled button.
   return `sk-${slug(part)}-${moment} ${spec.duration}ms ${EASE[spec.easing ?? "standard"]} ${count} ${MOMENTS[moment].loop ? "none" : moment === "enter" ? "backwards" : "both"}`;
 };
 
@@ -192,19 +178,14 @@ function keyframes(part: string, moment: string, spec: Moment): string {
   return `@keyframes sk-${slug(part)}-${moment} { ${frames.join(" ")} }\n`;
 }
 
-/** The slots a part's moment writes, in the order the part's `animation` lists them. */
 const SLOT_PROPERTIES: Readonly<Record<string, string>> = { enter: "--sk-enter", idle: "--sk-idle", hover: "--sk-hover", press: "--sk-press", "new-message": "--sk-new", success: "--sk-success" };
 
 export interface SkinRules {
-  /** Colours, fill, sprites and cursor: nothing here moves. */
   paint: string;
-  /** Keyframes and the rules that play them; only where motion is welcome. */
   motion: string;
-  /** The fade a part's `enter` becomes under reduced motion and the calm switch. */
   fade: string;
 }
 
-/** The rules of one part's skin. Each is scoped `:root :is(<part selector>)`; the wash and cursor are `!important` so the components' own rules cannot reset them. */
 export function skinRules(part: string, skin: Skin): SkinRules {
   const selector = PART_MOMENTS[part].selector, scope = `:root :is(${selector})`;
   const declarations: string[] = [];
@@ -220,13 +201,11 @@ export function skinRules(part: string, skin: Skin): SkinRules {
   const { pattern, gradient } = skin.fill ?? {};
   if (pattern) layers.push(...patternLayers(pattern.name, paint(pattern.color), pattern.size));
   if (gradient) layers.push([gradientImage(gradient), "0 0", "auto", "no-repeat"]);
-  // The wash is important: a component's own `background: ...` at higher specificity (`.obj.t-a .obj-foot .chip`) would otherwise reset the image to none. The rails still outrank it (first layer, important).
   if (layers.length) {
     for (const [property, at] of [["image", 0], ["position", 1], ["size", 2], ["repeat", 3]] as const) declarations.push(`background-${property}: ${layers.map(layer => layer[at]).join(", ")} !important;`);
   }
   if (cursor) declarations.push(cursor.replace(";", " !important;"));
 
-  // The element a moment plays on when the table names one (a toast rests hidden and `.visible` is what shows it), else the part itself.
   const named = (moment: string): string | undefined => PART_MOMENTS[part].moments?.[moment];
   const onPart = (moment: string): boolean => (moment === "enter" || moment === "idle") && named(moment) === undefined;
   const entering = named("enter") ?? selector;

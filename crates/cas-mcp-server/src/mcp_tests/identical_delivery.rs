@@ -8,8 +8,6 @@ use crate::tools::core::task::lifecycle::close_ops::merge_gate::{
 use crate::tools::core::task::lifecycle::close_ops::{TaskCommitReceiptWindow, task_commit_identity};
 use crate::test_fixtures::identical_delivery::*;
 
-/// GH #2222/#2236: the recorded tip can be the target itself, or a
-/// same-tree merge of duplicate docs work. Neither shape loses its ancestors.
 #[test]
 fn integrated_exact_and_same_tree_anchors_keep_ancestor_content_gh2222_gh2236() {
     for (same_tree, reverted, foreign) in [(false, false, false), (true, false, false), (true, true, false), (true, false, true)] {
@@ -76,7 +74,6 @@ fn integrated_exact_and_same_tree_anchors_keep_ancestor_content_gh2222_gh2236() 
             assert!(matches!(result, MergeStateGateOutcome::Proceed | MergeStateGateOutcome::ProceedWithNote(_)),
                 "same_tree={same_tree}, advanced={advanced}: {result:?}");
         }
-        // Reachability is unchanged when the content is actually removed.
         git(repo, &["rm", "docs/guide.md"]);
         git(repo, &["commit", "-qm", "drop delivered guide"]);
         let dropped = outcome();
@@ -130,7 +127,6 @@ fn later_lane_task_cannot_supply_old_minified_snapshot_cas_5f0b() {
         "build(cas-aaaa): later lane task",
     );
     git(repo, &["checkout", "-q", "main"]);
-    // The side carries a different bundle; resolve to that final later task.
     git(
         repo,
         &[

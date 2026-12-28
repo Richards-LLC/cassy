@@ -1,7 +1,6 @@
 use crate::factory::daemon::runtime::queue_and_events::subdir_test_hooks::subdir_hooks;
 use super::*;
 
-// ── Worker pre-commit hook tests (cas-bea2, LAYER 2) ─────────────────
 
 pub fn make_git_repo_for_hook_test() -> tempfile::TempDir {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -181,7 +180,6 @@ pub fn installed_hook_allows_commit_on_worker_branch() {
     let tmp = make_git_repo_for_hook_test();
     let p = tmp.path();
 
-    // Create and switch to factory/test-worker
     crate::bounded_process::Command::new("git")
         .args(["checkout", "-b", "factory/test-worker"])
         .current_dir(p)
@@ -392,8 +390,8 @@ pub fn install_worker_pre_commit_hook_does_not_leak_into_main_checkout() {
     TeamsManager::install_worker_pre_commit_hook(&wt_path)
         .expect("install into worker worktree should succeed");
 
-    // cas-31d0: go-git (Antigravity's git watcher) refuses to open a repo
-    // with extensions.worktreeConfig, so the scoping must not need it.
+    // Go-git (Antigravity's git watcher) refuses to open a repo with extensions.worktreeConfig, so
+    // the scoping must not need it.
     let extensions = crate::bounded_process::Command::new("git")
         .args(["config", "--local", "--get-regexp", r"^extensions\.worktreeconfig$"])
         .current_dir(repo)
@@ -693,7 +691,6 @@ pub fn worker_push_runs_the_repository_fast_rows_gate_cas_eac2() {
     ));
     assert!(git(repo, &["worktree", "add", "-q", "-b", "factory/w", &wt.to_string_lossy(), "main"]).status.success());
 
-    // A guard from a cas-38e7 build, without the delegation.
     TeamsManager::install_worker_pre_commit_hook(&wt).unwrap();
     let hooks = git(&wt, &["rev-parse", "--path-format=absolute", "--git-path", "hooks"]);
     let pre_push = std::path::PathBuf::from(String::from_utf8_lossy(&hooks.stdout).trim()).join("pre-push");
@@ -792,10 +789,6 @@ pub fn worker_push_runs_the_projects_declared_local_gate_cas_fee3() {
 pub fn worker_pre_push_hook_refuses_foreign_head_graft_cas_0efb() {
     let tmp = make_git_repo_for_hook_test();
     let repo = tmp.path();
-    // cas-1829: the pre-push hook runs `cas hook WorkerPushRejected`, which
-    // records into $CAS_ROOT under $CAS_SESSION_ID. Inherited from a factory
-    // shell, each run wrote fake 'credit-repairs' push blocks into the live
-    // project, attributed to the supervisor. Pushes use a throwaway root.
     let hook_cas_root = tempfile::tempdir().unwrap();
     let remote = repo.join("remote.git");
     let init_remote = crate::bounded_process::Command::new("git")
@@ -1025,10 +1018,6 @@ pub fn worker_pre_push_hook_allows_a_merge_in_that_preserves_the_parked_anchor()
 pub fn worker_hooks_allow_the_own_per_task_branch_cas_73b8() {
     let tmp = make_git_repo_for_hook_test();
     let repo = tmp.path();
-    // cas-1829: the pre-push hook runs `cas hook WorkerPushRejected`, which
-    // records into $CAS_ROOT under $CAS_SESSION_ID. Inherited from a factory
-    // shell, each run wrote fake 'credit-repairs' push blocks into the live
-    // project, attributed to the supervisor. Pushes use a throwaway root.
     let hook_cas_root = tempfile::tempdir().unwrap();
     let remote = repo.join("remote.git");
     assert!(
@@ -1076,12 +1065,9 @@ pub fn worker_hooks_allow_the_own_per_task_branch_cas_73b8() {
             .output()
             .unwrap()
     };
-    // The frozen delivery branch is on origin.
     let frozen = git(&["push", "-u", "origin", "factory/credit-repairs"]);
     assert!(frozen.status.success(), "{}", String::from_utf8_lossy(&frozen.stderr));
 
-    // GH #1353: publishing the parked tip under its own stable name
-    // while the original lane stays checked out must succeed.
     let archive = "factory/credit-repairs-cas-parked";
     assert!(git(&["branch", archive]).status.success());
     let archived = git(&["push", "origin", archive]);

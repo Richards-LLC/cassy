@@ -79,7 +79,6 @@ fn cas_7e24_operator_receipts_pass_and_breach() {
     let m = values(&conn);
     assert_eq!((m.operator_receipts, m.operator_events), (1, 1));
     assert_eq!(m.operator_unenrolled, Some(0));
-    // cas-5c12 (GH #1261): a local relay_receipt is not the enrolled lane.
     conn.execute(
         "UPDATE operator_delivery_outbox SET relay_receipt=NULL,retained_at=NULL",
         [],

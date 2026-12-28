@@ -490,9 +490,9 @@ fn stop_inner(
             pid: record.pid,
             ports: Vec::new(),
         },
-        // GH #1850: without a cgroup, the recorded setsid group is the scope.
-        // An empty scope proves a finite workload exited; a live member is
-        // reported, never signalled, because its group cannot be re-proven.
+        // Without a cgroup, the recorded setsid group is the scope. An empty scope proves a finite
+        // workload exited; a live member is reported, never signalled, because its group cannot be
+        // re-proven.
         ServerLiveness::Gone if record.process_group_scope.is_some() => {
             let survivors = scope_survivors(&record);
             if !survivors.is_empty() {

@@ -107,7 +107,6 @@ fn render(sweep: &Sweep) -> String {
     output
 }
 
-/// Task ids that commit subjects carry as `(cas-1234)`, the merge and commit form.
 fn tasks_in(subjects: &str) -> BTreeSet<String> {
     let id = regex::Regex::new(r"\((cas-[0-9a-f]+(?:-[a-z0-9]+)*)").expect("static pattern");
     id.captures_iter(subjects).map(|found| found[1].to_string()).collect()
@@ -170,7 +169,6 @@ mod tests {
         verdict
     }
 
-    /// cas-01b4 carried remarks over three approvals; the newest repeated none.
     #[test]
     fn release_lists_every_rounds_remarks_most_serious_first() {
         use FindingSeverity::{Awkward, Broken, DataLoss};

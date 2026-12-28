@@ -8,10 +8,6 @@ import { sceneCsp, sceneWrapperCsp } from "./journeys/scene-csp";
 import { FOREST, SUPERVISOR, ThemeDouble } from "./journeys/theme-double";
 import { ATLAS } from "./journeys/world";
 
-// cas-0625: a theme's scene is agent-written script. Served under the scene
-// policy it can draw, but it reaches no network, no storage, no parent page
-// and no other window. The same script served without the policy reaches the
-// network, which shows the attempts are real.
 
 test("the scene policy is the pinned string", () => {
   expect(sceneCsp("https://controller.example")).toBe(
@@ -84,7 +80,6 @@ function stop(server: Server) {
   return new Promise((done) => server.close(done));
 }
 
-/** Controller page framing the hostile scene, a hub serving it, and an unrelated host that logs every hit. */
 async function frame(policy: boolean) {
   const hits: string[] = [];
   const evil = createServer((request, response) => {
@@ -160,8 +155,6 @@ test("the same scene and worker without the policy reach the network", async ({ 
   }
 });
 
-// Only the worker draws. It owns the one scene port, so the watchdog hears
-// from the renderer itself, including when the scene is holding a still.
 const WORKER_SCENE = `<!doctype html><canvas width="256" height="128"></canvas>
 <script type="text/plain" id="renderer">
 self.beats = [];
@@ -274,7 +267,6 @@ for (const surface of ["Commander", "specimen"] as const) {
   });
 }
 
-/** Static production wrapper bytes, real HTTP headers and the full ancestor chain. */
 async function wrappedScene(containment: "path" | "origin" | "none", attack: string, local = false) {
   const hits: string[] = [];
   let controllerOrigin = "", hubOrigin = "";
@@ -351,8 +343,6 @@ test("the static wrapper confines an opaque scene and refuses parent, top, forei
 
 test("the wrapper blocks foreign and same-origin navigation before hello or signals, while removing containment admits navigation", async ({ page }) => {
   for (const destination of ["FOREIGN/destination", "HUB/v1/scenes/other/id/scene"]) {
-    // For the same-origin control, remove only the exact-path meta pin:
-    // the HTTP frame-src 'self' policy remains in force in both runs.
     for (const containment of ["path", destination.startsWith("HUB") ? "origin" : "none"] as const) {
       const fixture = await wrappedScene(containment, `<!doctype html><script>addEventListener("load", () => { location.href = "${destination}"; });</script>`);
       try {
@@ -363,8 +353,6 @@ test("the wrapper blocks foreign and same-origin navigation before hello or sign
           expect(await page.evaluate(() => (window as unknown as { reports: unknown[] }).reports)).toEqual([]);
         } else {
           const path = destination.startsWith("HUB") ? "/v1/scenes/other/id/scene" : "/destination";
-          // This sabotages navigation containment only. The wrapper's one-shot
-          // document port and second-load removal still protect message delivery.
           await expect.poll(() => fixture.hits).toContain(path);
         }
       } finally { await fixture.close(); }

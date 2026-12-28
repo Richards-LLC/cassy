@@ -119,8 +119,6 @@ async fn nested_harness_cannot_take_over_live_factory_identity_cas_b815() {
             assert_eq!(kept.status, parent.status, "{role}: {event}");
             assert_eq!(kept.factory_session, parent.factory_session);
         }
-        // Identity isolation must preserve tool-policy enforcement even when
-        // the caller belongs to a different process (verifier cas-b815).
         for (tool, tool_input) in [
             (
                 "mcp__claude_ai_Slack__slack_send_message",
@@ -169,11 +167,6 @@ async fn nested_harness_cannot_take_over_live_factory_identity_cas_b815() {
     );
 }
 
-/// cas-be49 / GH #161: a repeated SessionStart for a still-live factory
-/// worker used to insert the fresh hook session id as a second agent row.
-/// This is the narrow durable reproduction of the urgent-interrupt symptom:
-/// the first row represents the eager MCP/bootstrap registration, then the
-/// socket reports a different session id for the same Claude Code PID.
 #[test]
 fn repeated_factory_worker_session_start_reuses_live_pid_identity() {
     let mut env = TestEnvGuard::temp_home();
@@ -271,10 +264,6 @@ fn repeated_factory_worker_session_start_reuses_live_pid_identity() {
 
 }
 
-/// GH #742: clear_context advances the transcript session before the old
-/// SessionEnd hook arrives. The old hook must preserve the worker row and its
-/// lease, and the following Claude/Codex registration must bind back to that
-/// row even when no name hint is available.
 #[test]
 fn context_reset_rebind_preserves_worker_name_and_lease_for_claude_and_codex() {
     for worker_cli in ["claude", "codex"] {
@@ -351,13 +340,6 @@ fn context_reset_rebind_preserves_worker_name_and_lease_for_claude_and_codex() {
     }
 }
 
-/// cas-e9fc: `/clear` emits the old conversation's SessionEnd(reason=clear)
-/// before the worker row names the new session. Through the real hook path it
-/// must keep the worker registered with its lease, and the new SessionStart
-/// must rebind that same row. cas-ec5f (GH #1215): a supervisor's MCP server
-/// outlives `/clear` and caches the row id, so the supervisor keeps its row,
-/// name and leases the same way instead of reappearing as
-/// "Primary (re-registered)" beside a second identity.
 #[test]
 fn cas_e9fc_clear_session_end_before_rebind_keeps_the_agent_registered() {
     for (role, name, clone_path) in [

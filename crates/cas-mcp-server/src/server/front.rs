@@ -65,8 +65,6 @@ where
     let mut updates_open = true;
 
     loop {
-        // Private probes can encounter real notifications/requests. They stay
-        // in order and are forwarded before another attempt at the boundary.
         while let Some(frame) = serving.buffered.pop_front() {
             pending.server(&frame)?;
             write(&mut output, &frame).await?;
@@ -96,8 +94,6 @@ where
         {
             let mut candidate = prepared.take().unwrap().0;
             let switch = async {
-                // The ping orders earlier notifications ahead of the backend's
-                // idle acknowledgement, which also waits for their handlers.
                 serving.rpc("ping", None).await?;
                 serving.control("idle").await?;
                 serving.collect_ready().await?;
@@ -113,9 +109,6 @@ where
             };
             match timeout(STARTUP_TIMEOUT, switch).await {
                 Ok(Ok(())) => {
-                    // No client request is sent to the candidate until its
-                    // activation and private ping have both succeeded. Nothing
-                    // mutating is ever retried on either child.
                     let mut old = std::mem::replace(&mut serving, candidate);
                     let notify_tools = old.tools != serving.tools
                         && serving.supports_tools_list_changed();
@@ -956,7 +949,6 @@ pub struct ServingState {
     pub backend_starttime: u64,
 }
 
-// Only omission identifies an older front. A present null is a broken report.
 fn present_starttime<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<u64>, D::Error> {
     serde::Deserialize::deserialize(deserializer).map(Some)
 }
@@ -977,7 +969,6 @@ pub fn serving_state(root: &std::path::Path, front_pid: u32) -> Option<ServingSt
             stamp != 0 && parent == state.harness_pid
                 && crate::daemon::pid_matches_fingerprint(state.harness_pid, stamp)
         }
-        // Older reports never established ownership across a wrapper.
         None => parent == state.harness_pid,
     };
     (owned
@@ -993,7 +984,6 @@ fn backend_command(program: &std::path::Path, standby: bool, control_fd: std::os
     let mut command = crate::bounded_process::AsyncCommand::new(program);
     command.args(["serve", "--backend", "--control-fd", &control_fd.to_string()]);
     if standby { command.arg("--standby"); }
-    // A hot update swaps backends while the front lives on; readiness records outlive the swap by naming the front.
     command.env(crate::factory_tools_ready::FRONT_PID_ENV, std::process::id().to_string());
     command
 }
@@ -1048,8 +1038,6 @@ async fn watch_updates(
         if !stale || updates.capacity() == 0 { continue; }
         let installed = crate::socket::ExeIdentity::from_exe_path(program.clone());
         if attempted.as_ref() == Some(&installed) { continue; }
-        // Failures and incompatibility suppress this image until the next
-        // install. A drain timeout alone permits another idle-boundary attempt.
         attempted = Some(installed);
         crate::timings::auto_reload_noticed();
         match spawn(&program, true) {

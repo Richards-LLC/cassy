@@ -9,11 +9,6 @@ use crate::ui::factory::daemon::runtime::busy_claude_delivery_tests::*;
 use crate::ui::factory::daemon::runtime::test_mcp_hooks::test_hooks;
 use std::time::Duration;
 
-/// cas-d5ab (communication contract v2, P1.6): a send to a busy recipient
-/// returns the deferral reason in one line, through the real daemon's stamps.
-/// In session cassy-swift-gazelle-77, 102 of 183 supervisor→worker messages
-/// were deferred within 0.05 s of the send, yet every send result read
-/// "queued … (enqueued)".
 #[tokio::test(flavor = "current_thread")]
 async fn ct2_p1_send_returns_named_outcome() {
     use rmcp::handler::server::wrapper::Parameters;
@@ -76,10 +71,6 @@ async fn ct2_p1_send_returns_named_outcome() {
     );
 }
 
-/// cas-5463 (GH #2275, notification 2597724): an urgent send to a Claude
-/// worker mid tool call is held by design for that call (cas-73f7), reported
-/// as stage=gated, nudge_not_attempted. The send must say it is held and
-/// when Cassy interrupts, not fail as an unconfirmed interrupt.
 #[tokio::test(flavor = "current_thread")]
 async fn urgent_send_to_a_worker_mid_tool_call_reports_the_hold_gh2275() {
     use rmcp::handler::server::wrapper::Parameters;

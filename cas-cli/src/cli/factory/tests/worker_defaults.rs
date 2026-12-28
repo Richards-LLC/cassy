@@ -1,7 +1,5 @@
 use super::*;
 
-/// cas-2567 (AC1): a project that defaults its workers to Codex still
-/// launches Claude workers when the operator asks for Claude explicitly.
 #[test]
 fn cas_2567_explicit_claude_overrides_a_codex_project_default() {
     let stock_model = cas_factory::default_worker_model_for_cli(cas_mux::SupervisorCli::Claude);
@@ -234,8 +232,6 @@ fn explicit_supervisor_cli_claude_is_distinguishable_from_omission_cas_ef1d() {
     assert_eq!(spec.effort, Some(cas_mux::Effort::XHigh));
 }
 
-/// cas-73f74: every reader takes a model from the same place, whichever way
-/// the agent starts. `None` is a refusal naming both settings.
 #[test]
 fn every_reader_follows_one_model_precedence_cas_73f74() {
     use crate::mcp::tools::service::factory_ops::build_spawn_spec_json_with_project_config as mcp_spec;
@@ -310,8 +306,6 @@ fn every_reader_follows_one_model_precedence_cas_73f74() {
     }
 }
 
-/// cas-73f74: a launch refused for its model leaves the session it would
-/// replace running, and the corrected launch ends it.
 #[cfg(unix)]
 #[test]
 fn a_refused_replacement_keeps_the_running_session_cas_73f74() {

@@ -468,9 +468,6 @@ fn cas_bfa1_round4_focus_no_parent_preserves_old_tag_tip() {
     }
 }
 
-/// GH #1871: spawn_workers without task_id, then the first child assignment
-/// (update assignee, or create with an assignee), is the first time the epic
-/// reaches a worker; origin must have the lane afterwards.
 #[test]
 fn cas_2c0b_assigning_first_child_publishes_unpublished_epic() {
     let mut unpublished = Vec::new();
@@ -553,10 +550,6 @@ fn cas_2c0b_assigning_first_child_publishes_unpublished_epic() {
     assert!(unpublished.is_empty(), "first assignment left the epic lane off origin via: {unpublished:?}");
 }
 
-/// cas-0d51: publishing a freshly created epic branch at verified origin/main
-/// succeeds through the real fast-rows pre-push hook even when the supervisor
-/// checkout is dirty on an unrelated branch (leaving dirty files intact),
-/// while a new epic branch carrying unproven commits is still refused [H-38].
 #[cfg(unix)]
 #[test]
 fn cas_0d51_publishes_new_epic_at_origin_main_from_dirty_unrelated_checkout_and_refuses_unproven() {

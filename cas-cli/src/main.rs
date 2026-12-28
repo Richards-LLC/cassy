@@ -177,7 +177,6 @@ fn main() -> ExitCode {
             // Preserve crash reporting for parse/usage errors, including the
             // existing telemetry policy, before clap renders and exits.
             let _sentry_guard = sentry::init(sentry::is_sentry_enabled());
-            // Record the argument parsing error
             record_arg_error(&e);
 
             // Let clap handle the error display (includes help text)
@@ -195,9 +194,6 @@ fn main() -> ExitCode {
 
     cli::memoize_git_probes_for_command(&cli.command);
 
-    // cas-008b: an explicit --store choice settles the store, so the
-    // CAS_ROOT-default notice must be silenced before the first store lookup
-    // (startup config notices, logging and telemetry all look up the store).
     cli::silence_notice_for_explicit_store(&cli.command);
 
     // The updater owns retired-setting guidance through its maintenance
@@ -270,7 +266,6 @@ fn main() -> ExitCode {
                 let _ = fmt.error(&message);
 
                 if let Some(err) = e.downcast_ref::<error::CasError>() {
-                    // Show suggestion if available
                     if let Some(suggestion) = err.suggestion() {
                         let _ = fmt.newline();
                         let _ = fmt.warning("Suggestion:");
@@ -448,9 +443,6 @@ fn contains_factory_launch_flag(tokens: &[String]) -> bool {
 
 /// Initialize the logging system
 fn init_logging(cli: &cli::Cli) {
-    // cas-093a: the machine hub logs to its host-level directory
-    // (~/.cas/hub/logs), never the project it happened to be started from.
-    // Its logging settings come from the host config in ~/.cas.
     if let Some(hub_root) = cli::host_tracing_root(cli) {
         let logging_config = hub_root
             .parent()
@@ -477,7 +469,6 @@ fn init_logging(cli: &cli::Cli) {
         .and_then(|c| c.logging)
         .unwrap_or_default();
 
-    // Initialize logging with config
     if let Err(e) = logging::init(cas_root.as_deref(), cli.verbose, &logging_config) {
         // Don't fail the command, just warn if verbose
         if cli.verbose {

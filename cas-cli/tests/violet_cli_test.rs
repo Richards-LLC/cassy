@@ -98,7 +98,6 @@ fn json_failure_is_one_error_document_and_a_non_zero_exit() {
     assert_eq!(report["error"]["code"], "not_configured");
     assert_eq!(report["error"]["retryable"], false);
 
-    // GH #1779: exercise the real thread dispatch and outer binary error path.
     let temp = TempDir::new().unwrap();
     let output = violet(temp.path())
         .args(["thread", "--channel", "fixture", "--text", "Release is live.",

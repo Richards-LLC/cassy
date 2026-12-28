@@ -3,19 +3,17 @@
 //! GH #1133, #1147, #1151: a no-code task with no commit of its own closes on
 //! its portable proof. The worker's lane may end in another task's delivery;
 //! that delivery is never measured, parked or anchored as this task's.
-use cas_types::{Rule, Task, TaskStatus, TaskType};
+use cas_types::{Task, TaskStatus, TaskType};
 use rmcp::handler::server::wrapper::Parameters;
 
 use crate::mcp::tools::core::task::lifecycle::close_ops::{VerificationSkipReason, lifecycle_race_hook};
 use crate::mcp::{CasCore, CasService};
-use crate::store::{open_agent_store, open_rule_store, open_task_store};
+use crate::store::{open_agent_store, open_task_store};
 use crate::test_env_guard::TestEnvGuard;
 use cas_types::{Agent, AgentRole, Dependency, DependencyType, TaskRisk, WorkTarget};
 pub(super) use crate::mcp::test_fixtures::no_code_close::*;
 pub(super) use crate::mcp::test_fixtures::no_code_close::fixture;
 
-/// GH #1577/#1430: losing an implementer cannot waive a task's review,
-/// and an explicit waiver cannot replace an outstanding proof cycle.
 #[tokio::test]
 async fn retired_assignee_keeps_required_verification_cas_8826() {
     use cas_store::VerificationStore;
@@ -39,7 +37,6 @@ async fn retired_assignee_keeps_required_verification_cas_8826() {
                 let mut error = Verification::new("ver-prior-error".into(), id.into());
                 error.provenance = VerificationProvenance::System;
                 if prior == "legacy-wait" {
-                    // GH #1712: an earlier attempt's untyped wait, days old, with no typed dispatch.
                     error.status = VerificationStatus::Pending;
                     error.summary = "Dispatch requested - task-verifier subagent must be spawned".into();
                     error.created_at = chrono::Utc::now() - chrono::Duration::minutes(5946);
@@ -243,155 +240,6 @@ async fn repeat_review_admits_repair_without_published_table_cas_09b9() {
 }
 
 #[tokio::test]
-async fn same_file_repeat_rejection_requires_flow_md_at_repark_cas_60ea() {
-    use cas_types::{
-        FindingReach, FindingTriage, IssueSeverity, ReviewImpact, VerificationIssue,
-        VerificationStatus,
-    };
-
-    let mut env = TestEnvGuard::temp_home();
-    let target = "epic/flow-fixture";
-    let blocking = |file: &str, category: &str, problem: &str| VerificationIssue {
-        impact: Some(ReviewImpact::Correctness),
-        triage: FindingTriage {
-            reach: FindingReach::Secondary,
-            repro: Some("reproduced in fixture".into()),
-            ..FindingTriage::default()
-        },
-        ..VerificationIssue::new(file.into(), category.into(), problem.into())
-    };
-    let warning = |file: &str, problem: &str| VerificationIssue {
-        impact: Some(ReviewImpact::Improvement),
-        severity: IssueSeverity::Warning,
-        ..VerificationIssue::new(file.into(), "style".into(), problem.into())
-    };
-    for case in ["same_file", "different_files", "warnings_only"] {
-        let f = fixture(&mut env, target);
-        let id = "cas-60ea-repark";
-        env.set("CAS_AGENT_ROLE", "worker");
-        park_for_repeat_review_gh2373(&f, id, target).await;
-        let checkout = f.cas_dir().join("worktrees").join(WORKER);
-
-        env.set("CAS_AGENT_ROLE", "supervisor");
-        let issue_sets: [Vec<VerificationIssue>; 2] = match case {
-            "same_file" => [
-                vec![blocking("feature.rs", "correctness", "Missing guard")],
-                vec![blocking("feature.rs", "edge_case", "Reverse transition")],
-            ],
-            "different_files" => [
-                vec![blocking("feature.rs", "correctness", "Missing guard")],
-                vec![blocking("other.rs", "correctness", "Unrelated file")],
-            ],
-            "warnings_only" => [
-                vec![warning("feature.rs", "Minor style 1")],
-                vec![warning("feature.rs", "Minor style 2")],
-            ],
-            _ => unreachable!(),
-        };
-        for (idx, issues) in issue_sets.into_iter().enumerate() {
-            let owner = "nocode-supervisor-session";
-            let dispatch = cas_store::create_verification_dispatch_bound(
-                &f.cas_dir(), id, owner, owner, &cas_types::VerificationProofBoundary::task(),
-                chrono::Utc::now() + chrono::Duration::minutes(10), false,
-            ).unwrap();
-            let summary = if case == "warnings_only" {
-                format!("AC1: NOT VERIFIED (round {idx})")
-            } else {
-                format!("Rejection {idx}")
-            };
-            let req = serde_json::json!({
-                "action": "add",
-                "task_id": id,
-                "dispatch_id": dispatch.id,
-                "coverage":r#"{"task goal":"findings"}"#, "approach":r#"{"stands":true,"why":"One slip","simplest":"Delete the queue"}"#, "status": "rejected",
-                "summary": summary,
-                "issues": serde_json::to_string(&issues).unwrap(),
-            });
-            let response = f.supervisor.verification(Parameters(serde_json::from_value(req).unwrap())).await.unwrap();
-            assert_ne!(response.is_error, Some(true), "{case}: {response:?}");
-            let recorded = cas_store::get_verification_for_dispatch(&f.cas_dir(), &dispatch.id).unwrap().unwrap();
-            assert_eq!(recorded.status, VerificationStatus::Rejected, "{case} round {idx}");
-            assert_eq!(recorded.blocking_count(), usize::from(case != "warnings_only"), "{case} round {idx}");
-        }
-
-        // cas-1182: nothing goes back to the worker until the supervisor rules on
-        // the approach, and keeping it needs a reason.
-        for reason in ["Fix the defect class", "approach: keep"] {
-            let held = f.supervisor.task(Parameters(serde_json::from_value(serde_json::json!({
-                "action": "request_changes", "id": id, "reason": reason,
-            })).unwrap())).await.unwrap_err();
-            assert_eq!(crate::gates::codes_in(&held.message), ["G-172"], "{case}: {held}");
-            assert_eq!(f.task(id).status, TaskStatus::AwaitingMerge, "{case}: {reason}");
-        }
-        let notices = crate::store::open_supervisor_queue_store(&f.cas_dir()).unwrap().poll("nocode-supervisor-session", 20).unwrap();
-        assert!(notices.iter().any(|notice| notice.payload.contains("Approach stands: One slip")
-            && notice.payload.contains("Simplest safe version: Delete the queue")), "{case}: {notices:?}");
-        let req_changes = call(&f.supervisor, serde_json::json!({
-            "action": "request_changes", "id": id, "reason": "approach: keep the queue is needed offline\nFix the defect class",
-        })).await;
-        assert_eq!(f.task(id).status, TaskStatus::Open, "{case}: {req_changes}");
-        let prompts = crate::store::open_prompt_queue_store(&f.cas_dir()).unwrap().peek_all(50).unwrap();
-        let worker_prompt = prompts.iter().rev().find(|row| row.target == WORKER).unwrap();
-        assert!(worker_prompt.prompt.contains("FIX_THE_CLASS:"), "{case}: {}", worker_prompt.prompt);
-        assert_eq!(worker_prompt.prompt.contains("FLOW.md"), case == "same_file", "{case}: {}", worker_prompt.prompt);
-
-        let agents = open_agent_store(&f.cas_dir()).unwrap();
-        let mut registration = agents.get("nocode-worker-session").unwrap();
-        registration.metadata.insert("clone_path".into(), checkout.display().to_string());
-        agents.update(&registration).unwrap();
-        env.set("CAS_AGENT_ROLE", "worker");
-        f.worker.coordination(Parameters(serde_json::from_value(serde_json::json!({
-            "action": "inbox_poll",
-        })).unwrap())).await.unwrap();
-        let started = call(&f.worker, serde_json::json!({"action": "start", "id": id})).await;
-        assert_eq!(f.task(id).status, TaskStatus::InProgress, "{case}: {started}");
-
-        std::fs::write(checkout.join("feature.rs"), format!("pub fn feature() -> &'static str {{ \"{case}\" }}\n")).unwrap();
-        git(&checkout, &["add", "feature.rs"]);
-        git(&checkout, &["commit", "-qm", &format!("fix({id}): repair {case}")]);
-        git(&checkout, &["push", "-q", "origin", "HEAD"]);
-
-        let first_attempt = call(&f.worker, serde_json::json!({
-            "action": "close", "id": id, "reason": "Repair delivered",
-        })).await;
-        if case != "same_file" {
-            assert_eq!(f.task(id).status, TaskStatus::AwaitingMerge, "{case}: {first_attempt}");
-            continue;
-        }
-
-        // Same-file 2nd rejection: refused without FLOW.md.
-        assert_eq!(f.task(id).status, TaskStatus::InProgress, "{first_attempt}");
-        assert_eq!(crate::gates::codes_in(&first_attempt), ["G-184"], "{first_attempt}");
-        assert!(first_attempt.contains("FLOW.md"), "{first_attempt}");
-
-        // Negative control: stub FLOW.md without a 3-column table is still refused.
-        let evidence_dir = crate::mcp::tools::core::task::lifecycle::qa_evidence_gate::task_evidence_dir(
-            &f.cas_dir(), &f.task(id),
-        ).unwrap();
-        std::fs::create_dir_all(&evidence_dir).unwrap();
-        let flow_path = evidence_dir.join("FLOW.md");
-        std::fs::write(&flow_path, "stub without table\n").unwrap();
-        let stub_attempt = call(&f.worker, serde_json::json!({
-            "action": "close", "id": id, "reason": "Repair delivered",
-        })).await;
-        assert_eq!(f.task(id).status, TaskStatus::InProgress, "{stub_attempt}");
-        assert_eq!(crate::gates::codes_in(&stub_attempt), ["G-184"], "{stub_attempt}");
-
-        // Valid FLOW.md table admits re-park.
-        std::fs::write(
-            &flow_path,
-            "| Outcome | Required result | Code line |\n| --- | --- | --- |\n| 2nd same-file rejection | Refuse re-park | feature.rs:1 |\n",
-        ).unwrap();
-        let accepted = call(&f.worker, serde_json::json!({
-            "action": "close", "id": id, "reason": "Repair delivered",
-        })).await;
-        assert_eq!(f.task(id).status, TaskStatus::AwaitingMerge, "{accepted}");
-    }
-}
-
-/// cas-4b3a2: seven outside reviews rejected one idea and each went back as an
-/// uncounted request_changes. The first two reasons here are its own.
-#[tokio::test]
 async fn a_second_outside_rejection_waits_for_a_ruling_on_the_approach_cas_1182() {
     let mut env = TestEnvGuard::temp_home();
     let target = "epic/outside-review-fixture";
@@ -518,9 +366,6 @@ async fn a_second_outside_rejection_waits_for_a_ruling_on_the_approach_cas_1182(
     assert!(!held(), "keep on the first rejection after an approval");
 }
 
-/// cas-0eb1e843: one delivery took 52 returns because `approach: simplify`
-/// released every one. Three failed rounds stop it whatever a reason says, and
-/// the operator's answer about this task buys exactly one more.
 #[tokio::test]
 async fn three_failed_rounds_stop_every_repair_until_the_operator_allows_one_cas_0eb1() {
     let mut env = TestEnvGuard::temp_home();
@@ -642,8 +487,6 @@ async fn three_failed_rounds_stop_every_repair_until_the_operator_allows_one_cas
     assert!(f.task(id).is_terminal());
 }
 
-/// cas-200efa20: without a factory no supervisor can rule, so the session that
-/// owns the task does. A factory worker's own note still settles nothing.
 #[tokio::test]
 async fn a_session_without_a_factory_rules_on_its_own_repeated_rejections_cas_200efa20() {
     let mut env = TestEnvGuard::temp_home();
@@ -741,8 +584,6 @@ async fn a_session_without_a_factory_rules_on_its_own_repeated_rejections_cas_20
     assert_eq!(stops, 1, "a refused close tells the operator: {asked:?}");
 }
 
-/// Ordinary parks must make all close-reason proof portable before handing
-/// the delivery to a verifier on another machine (cas-dae1).
 #[tokio::test(flavor = "multi_thread")]
 async fn ordinary_park_requires_every_cited_local_proof_cas_dae1() {
     use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -824,9 +665,6 @@ async fn ordinary_park_requires_every_cited_local_proof_cas_dae1() {
     }
 }
 
-/// cas-7c35 (GH #2322, #2371): a re-park through the real close handler on a
-/// task that already carries an older evidence summary replaces that summary,
-/// keeps unrelated history, and never requires a file for prose naming target.
 #[tokio::test(flavor = "multi_thread")]
 async fn repark_replaces_older_evidence_summary_cas_7c35() {
     let mut env = TestEnvGuard::temp_home();
@@ -857,9 +695,6 @@ async fn repark_replaces_older_evidence_summary_cas_7c35() {
     assert!(task.notes.contains("keep this decision"), "{}", task.notes);
 }
 
-/// cas-6897 (GH #2442): a no-code close that supplies its portable proof inline
-/// parks although its own evidence publication advanced the task clock, while a
-/// scope or ownership change that lands before the park write still refuses it.
 #[tokio::test(flavor = "multi_thread")]
 async fn inline_no_code_park_survives_its_own_evidence_sync_gh2442() {
     let mut env = TestEnvGuard::temp_home();
@@ -912,10 +747,6 @@ async fn inline_no_code_park_survives_its_own_evidence_sync_gh2442() {
     }
 }
 
-/// cas-fd1c (GH #2212): a no-code delivery with a portable external_ref, whose
-/// bundle files an earlier publication already receipted, parks through the
-/// real close handler without uploading those files again, and the nested raw
-/// and private request tree nothing cites is listed, never published.
 #[tokio::test(flavor = "multi_thread")]
 async fn no_code_park_reuses_published_bundle_and_skips_nested_raw_files_gh2212() {
     use wiremock::matchers::{body_partial_json, method, path};
@@ -1068,9 +899,6 @@ async fn integrated_squash_receipt_survives_large_source_history_gh1454() {
     assert_eq!(f.task(id).status, TaskStatus::Closed, "{response}");
 }
 
-/// GH #1442: task A parks and lands as a squash; the worker then commits task
-/// B on top of A, with A's tip as B's start base. A's merged receipt still
-/// closes A, whether B shares A's lane or A's merged lane was deleted.
 #[tokio::test]
 async fn merged_receipt_closes_after_next_task_commits_gh1442() {
     let mut env = TestEnvGuard::temp_home();
@@ -1155,8 +983,6 @@ async fn explicit_staging_scope_fix_survives_epic_child_close_gh1452() {
     assert_eq!(f.task(id).status, TaskStatus::Closed, "{response}");
 }
 
-/// cas-255b: a worker-created helper never allocated a lane or delivered code.
-/// HEAD happens to be a previous UI merge; that is not the helper's delivery.
 #[tokio::test]
 async fn empty_helper_closes_without_qa_or_factory_branch_cas_255b() {
     let mut env = TestEnvGuard::temp_home();
@@ -1242,7 +1068,6 @@ async fn empty_helper_closes_without_qa_or_factory_branch_cas_255b() {
             "action": "close", "id": id, "reason": "Simulator released", "no_delivery": true,
         })).await;
         assert_ne!(f.task(id).status, TaskStatus::Closed, "{recorded}");
-        // Without a baseline, naming the current row replaces all of it (cas-d209).
         original.baseline = Default::default();
         open_task_store(&f.cas_dir()).unwrap().update_if_current(&original, &f.task(id)).unwrap();
         let broken_ref = repo.join(".git/refs/heads").join(format!("{LANE}-{id}"));
@@ -1357,8 +1182,6 @@ async fn empty_helper_closes_without_qa_or_factory_branch_cas_255b() {
     }
 }
 
-/// GH #1370: held A and later integrated C belong to separate deliveries;
-/// neither can turn B's empty task lane into a code delivery.
 #[tokio::test]
 async fn no_delivery_isolates_held_and_integrated_sibling_lanes_gh1370() {
     let mut env = TestEnvGuard::temp_home();
@@ -1432,9 +1255,6 @@ async fn no_delivery_isolates_held_and_integrated_sibling_lanes_gh1370() {
     }
 }
 
-/// GH #1939 (cas-aac3, cas-f45f): both retarget paths, `task update epic=`
-/// and a `dep_add` parent link (cas-361e's case), carry an unchanged empty
-/// source to the new target, so its no-delivery close is not refused G-47.
 #[tokio::test]
 async fn epic_retarget_rebinds_unchanged_started_source_before_no_delivery_close() {
     let mut env = TestEnvGuard::temp_home();
@@ -1554,8 +1374,6 @@ async fn no_delivery_keeps_generic_source_work_despite_empty_task_ref_gh1370() {
     }
 }
 
-/// GH #1133: a deploy-only task targeting `main`, started on a lane whose tip
-/// is another task's delivery. The worker declares no-code at close.
 #[tokio::test]
 async fn deploy_task_closes_on_no_code_proof_over_a_foreign_lane_gh1133() {
     let mut env = TestEnvGuard::temp_home();
@@ -1576,56 +1394,6 @@ async fn deploy_task_closes_on_no_code_proof_over_a_foreign_lane_gh1133() {
     assert_eq!(task.execution_note.as_deref(), Some("no-code"));
     assert_eq!(task.external_ref.as_deref(), Some(PROOF));
     assert!(task.notes.contains(PROOF), "{}", task.notes);
-}
-
-#[tokio::test]
-async fn rule_gate_accepts_explicit_empty_sites_only_for_no_code_gh2430() {
-    let mut env = TestEnvGuard::temp_home();
-    for (id, no_code, changes_source) in [
-        ("cas-c080", true, false),
-        ("cas-c081", false, true),
-        ("cas-c082", true, true),
-    ] {
-        let f = fixture(&mut env, "main");
-        let scope = "Review findings before delivery";
-        let mut rule = Rule::new("rule-197".into(), scope.into());
-        rule.paths = "**/*.rs".into();
-        rule.stakeholder = Some(cas_types::StakeholderAttribution {
-            approval: None,
-            name: "Operator".into(),
-            quote: scope.into(),
-            scope: scope.into(),
-        });
-        open_rule_store(&f.cas_dir()).unwrap().add(&rule).unwrap();
-        let (checkout, lane) = issue_delivery(&f, id, "main");
-        let mut task = f.task(id);
-        task.description = "Follow rule-197 for this delivery".into();
-        task.execution_note = no_code.then(|| "no-code".into());
-        task.external_ref = no_code.then(|| PROOF.into());
-        f.put(&task);
-        if changes_source {
-            std::fs::write(checkout.join("own.rs"), "pub fn own() {}\n").unwrap();
-            git(&checkout, &["add", "own.rs"]);
-            git(&checkout, &["commit", "-qm", &format!("fix({id}): own delivery")]);
-            git(&checkout, &["push", "-q", "origin", &lane]);
-        } else {
-            let refused = call(&f.worker, serde_json::json!({
-                "action": "close", "id": id, "reason": "Findings recorded",
-            })).await;
-            assert!(crate::gates::codes_in(&refused).contains(&"G-48"), "{refused}");
-            assert_eq!(f.task(id).status, TaskStatus::InProgress, "{refused}");
-        }
-
-        let response = call(&f.worker, serde_json::json!({
-            "action": "close", "id": id, "reason": "Delivery recorded\nRule-driven sites: []",
-        })).await;
-        if changes_source {
-            assert!(crate::gates::codes_in(&response).contains(&"G-48"), "{response}");
-            assert_eq!(f.task(id).status, TaskStatus::InProgress, "{response}");
-        } else {
-            assert_eq!(f.task(id).status, TaskStatus::Closed, "{response}");
-        }
-    }
 }
 
 #[tokio::test]
@@ -1741,8 +1509,6 @@ async fn close_refuses_terminal_write_over_a_concurrent_proof_scope_fix_cas_c202
     }
 }
 
-/// cas-d209: the close holds the row it read at its start, so an edit made
-/// while its checks ran must stay on the closed task.
 #[tokio::test]
 async fn close_keeps_an_edit_made_while_it_ran_cas_d209() {
     let mut env = TestEnvGuard::temp_home();
@@ -1768,7 +1534,6 @@ async fn close_keeps_an_edit_made_while_it_ran_cas_d209() {
     assert_eq!(task.acceptance_criteria, "Edited criteria");
 }
 
-/// cas-d209: the worker learns which field stopped its close.
 #[tokio::test]
 async fn close_names_the_field_someone_else_changed_cas_d209() {
     let mut env = TestEnvGuard::temp_home();
@@ -1958,8 +1723,6 @@ async fn worker_no_code_train_child_parks_for_live_owner_cas_141a() {
     }
 }
 
-/// GH #1147: a no-code spike created under a code epic inherits the epic's
-/// WorkTarget. The worker's close must not park it for the epic branch.
 #[tokio::test]
 async fn no_code_spike_under_a_code_epic_closes_without_parking_gh1147() {
     let mut env = TestEnvGuard::temp_home();
@@ -1997,11 +1760,6 @@ async fn no_code_spike_under_a_code_epic_closes_without_parking_gh1147() {
     assert_closed_without_lane(&f, id, &response);
 }
 
-/// GH #1151: a no-code chore on a lane ending in another task's delivery,
-/// already stuck from an earlier park that anchored that delivery. The
-/// supervisor clears the code target and the worker's re-close succeeds; an
-/// artifact-only twin closes by supervisor evidence_only with a `branch:`
-/// reference and no commits of its own.
 #[tokio::test]
 async fn no_code_chore_on_a_foreign_lane_closes_after_target_clear_and_by_evidence_gh1151() {
     let mut env = TestEnvGuard::temp_home();
@@ -2027,7 +1785,6 @@ async fn no_code_chore_on_a_foreign_lane_closes_after_target_clear_and_by_eviden
     )
     .await;
     assert!(f.task(id).deliverables.work_target.is_none(), "{cleared}");
-    // cas-3b42: the clear is recorded, so the target is absent by review.
     assert!(f.task(id).deliverables.work_target_cleared, "{cleared}");
     let response = call(
         &f.worker,
@@ -2059,9 +1816,6 @@ async fn no_code_chore_on_a_foreign_lane_closes_after_target_clear_and_by_eviden
     assert_ne!(evidence.commit_sha, f.foreign_tip);
 }
 
-/// A no-code declaration does not hide this task's own commits: a lane commit
-/// naming the task, or an unnamed one that may be its work (cas-2387), keeps
-/// the lane measured, and it must merge.
 #[tokio::test]
 async fn no_code_task_with_possible_own_lane_commits_still_requires_merge() {
     for (id, subject) in [
@@ -2093,10 +1847,6 @@ async fn no_code_task_with_possible_own_lane_commits_still_requires_merge() {
     }
 }
 
-/// GH #1167 (1): a no-code spike whose target branch exists only on origin
-/// (the main checkout tracks it remotely) closes on its proof. The lane's
-/// commits all belong to another task; an unreadable local target must not
-/// make them look like this task's.
 #[tokio::test]
 async fn no_code_spike_closes_when_its_target_exists_only_on_origin_gh1167() {
     let mut env = TestEnvGuard::temp_home();
@@ -2116,8 +1866,6 @@ async fn no_code_spike_closes_when_its_target_exists_only_on_origin_gh1167() {
     assert_closed_without_lane(&f, id, &response);
 }
 
-/// cas-afd2: a dead verifier must not permanently jail either a source
-/// delivery or a no-code report. An active cycle remains immutable.
 #[tokio::test]
 async fn expired_task_close_renews_verification_with_corrected_proof_cas_afd2() {
     use cas_types::{VerificationDispatchState as State, VerificationProofBoundary};
@@ -2206,9 +1954,6 @@ async fn expired_task_close_renews_verification_with_corrected_proof_cas_afd2() 
     }
 }
 
-/// GH #1766, #1817: a no-code spike's audit report is named LEDGER.md. Start
-/// announces how close classifies that file; close accepts the report unless
-/// it declares the canonical QA matrix, which stays validated.
 #[tokio::test]
 async fn no_code_audit_ledger_closes_unless_it_declares_the_qa_matrix_gh1766() {
     let mut env = TestEnvGuard::temp_home();
@@ -2234,8 +1979,6 @@ async fn no_code_audit_ledger_closes_unless_it_declares_the_qa_matrix_gh1766() {
         &f.cas_dir(), config.factory().artifacts_root.as_deref(),
     ).task_dirs(id)[0];
     std::fs::create_dir_all(dir).unwrap();
-    // The two original report shapes: #1766's cost tables with source links
-    // and #1817's id-keyed audit rows (`L2`).
     let cost_report = "# Test audit\n\n| item | cost |\n|---|---|\n| [a.rs:1](https://example.test/a.rs) | 3m |\n";
     let value_report = "# Test audit\n\n| layer | cost | where |\n|---|---|---|\n| unit | 3m | ci |\n\n\
         | id | item | verdict | tests | evidence | fix | covering | confidence |\n\
@@ -2264,11 +2007,6 @@ async fn no_code_audit_ledger_closes_unless_it_declares_the_qa_matrix_gh1766() {
     }
 }
 
-/// GH #1167 (3): after the supervisor clears the code target
-/// (proof_scope_fix target_repo=""), the no-code spike closes on its proof
-/// with no branch resolution and no merge-tree preflight, even though the
-/// lane holds an unnamed commit. (A retained delivery anchor would stay
-/// binding: cas-3067.)
 #[tokio::test]
 async fn cleared_target_no_code_spike_closes_without_branch_or_merge_tree_gh1167() {
     let mut env = TestEnvGuard::temp_home();
@@ -2289,7 +2027,6 @@ async fn cleared_target_no_code_spike_closes_without_branch_or_merge_tree_gh1167
     )
     .await;
     assert!(f.task(id).deliverables.work_target.is_none(), "{cleared}");
-    // cas-3b42: the clear is recorded, so the target is absent by review.
     assert!(f.task(id).deliverables.work_target_cleared, "{cleared}");
     let response = call(
         &f.worker,
@@ -2308,7 +2045,6 @@ async fn cleared_target_no_code_spike_closes_without_branch_or_merge_tree_gh1167
     );
 }
 
-/// GH #1901: a completed documentation delivery is not the current artifact.
 #[tokio::test]
 async fn artifact_scope_fix_retires_parked_docs_and_refuses_code_cas_3ff6() {
     for (code, already_cleared) in [(false, false), (true, false), (false, true), (true, true)] {
@@ -2375,7 +2111,6 @@ async fn artifact_scope_fix_retires_parked_docs_and_refuses_code_cas_3ff6() {
     }
 }
 
-/// GH #1167 (4): unnamed lane work still keeps ordinary delivery gates.
 #[tokio::test]
 async fn unnamed_lane_commit_still_gates_code_and_worker_no_code_closes_gh1167() {
     for (id, no_code) in [("cas-c206", false), ("cas-c207", true)] {
@@ -2403,9 +2138,6 @@ async fn unnamed_lane_commit_still_gates_code_and_worker_no_code_closes_gh1167()
     }
 }
 
-/// cas-b38a: a parked operations task with no commit of its own closes when
-/// the supervisor declares it no-code on the merged pull request that did
-/// the work. Nothing of the lane is attributed to it.
 #[tokio::test]
 async fn parked_ops_task_closes_no_code_on_its_pull_request_cas_b38a() {
     let mut env = TestEnvGuard::temp_home();

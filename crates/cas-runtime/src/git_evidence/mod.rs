@@ -216,8 +216,6 @@ fn split_owner_repo(rest: &str) -> Option<RepoRef> {
     })
 }
 
-/// A `git` command, reported to the daemon's blocking-call guard when it is
-/// built on an io or control lane (factory loop v2 §6.6, cas-6931).
 #[track_caller]
 fn lane_git() -> crate::bounded_process::Command {
     cas_store::lane_guard::note_blocking_call(cas_store::lane_guard::BlockingKind::Command, "git");
@@ -775,9 +773,6 @@ mod tests {
         String::from_utf8_lossy(&output.stdout).trim().to_string()
     }
 
-    /// cas-9184: a close re-asked git for the same pair hundreds of times.
-    /// Inside a memo each pair costs one probe, a moved ref is read afresh and
-    /// a question git cannot answer is asked again, never remembered.
     #[test]
     fn ancestry_memo_keeps_commit_pair_answers_not_moved_refs_or_failures_cas_9184() {
         let dir = tempfile::tempdir().unwrap();
@@ -837,9 +832,6 @@ mod tests {
         );
     }
 
-    /// cas-9184 review: the key names the commit ids a ref resolved to, so the
-    /// probe must ask about those ids. A ref moving between resolution and the
-    /// probe must not file the new pair's answer under the old pair's key.
     #[test]
     fn ancestry_probe_asks_the_resolved_ids_when_a_ref_moves_after_resolution_cas_9184() {
         let dir = tempfile::tempdir().unwrap();
@@ -872,7 +864,6 @@ mod tests {
         assert!(git_commit_is_ancestor(&repo, &side, "main"));
     }
 
-    // --- URL parsing -------------------------------------------------------
 
     #[test]
     fn parse_https_with_dot_git() {
@@ -949,7 +940,6 @@ mod tests {
         );
     }
 
-    // --- RepoRef::from_owner_slash_repo ------------------------------------
 
     #[test]
     fn from_flag_simple() {

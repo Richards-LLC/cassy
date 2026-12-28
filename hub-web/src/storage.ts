@@ -129,7 +129,6 @@ export class MachineCatalog {
       try {
         await this.rollback(envelope.identity);
       } catch {
-        // The staged envelope remains durable and invisible until a later recovery succeeds.
       }
     }
     return this.snapshot();
@@ -172,9 +171,6 @@ export class MachineCatalog {
         return current.pairingInstall.state === "active" ? stagedRecord(current.pairingInstall) : current;
       });
     } catch (error) {
-      // A transient failed active→staged write must not leave a cancelled, active credential
-      // visible on the next boot. Persist the invisible staged form before reporting cleanup
-      // as incomplete; later recovery restores the exact prior row.
       await this.backend.update(identity.machineId, (current) => {
         if (!sameInstall(current, identity) || current.pairingInstall.state !== "active") return current;
         return stagedRecord(current.pairingInstall);

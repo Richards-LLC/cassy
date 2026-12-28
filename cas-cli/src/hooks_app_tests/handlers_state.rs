@@ -4,8 +4,6 @@ use crate::hooks::{HookInput, handle_session_end, handle_session_start};
 use crate::store::open_agent_store;
 use crate::types::{Agent, AgentRole};
 
-/// GH #2519: an older supervisor's receipt was never claimed when the live
-/// predecessor exits. The successor's SessionStart leads with the newest exit.
 #[test]
 fn successor_startup_leads_with_the_newest_supervisor_receipt() {
     let mut env = super::fixtures::home_env();
@@ -109,8 +107,6 @@ fn gated_operator_and_violet_messages_survive_supervisor_exit() {
                 Some(session), None, None, false, None, &cas_store::OperatorStamp { verified, ..stamp.clone() }).unwrap().id();
             queue.mark_transport_delivered(id).unwrap();
         }
-        // cas-1dbd: the operator typed a hold in the pane, and an older pane
-        // go is captured last.
         let before = chrono::Utc::now();
         let [ship, meeting] = ["Ship it to production now.", "Schedule the review meeting at 2 PM."].map(|text| {
             let id = queue.enqueue_operator_message("commander:fixture@Phone", "ending", text,
@@ -121,14 +117,9 @@ fn gated_operator_and_violet_messages_survive_supervisor_exit() {
         let typed = |turn, text, at| (queue.record_terminal_transcript_turn("old-session", "pane", turn, text, at).unwrap(), text);
         let hold = typed("2", "Hold the release until I confirm.", chrono::Utc::now());
         let stale = typed("1", "Go live with the old build.", before - chrono::Duration::minutes(1));
-        // cas-131a: two asks sharing a first line stay two and a two-word ask
-        // counts.
         let [orders, refunds, zaprite] = ["For the finance meeting:\nMatch the outstanding orders.",
             "For the finance meeting:\nExport the refund list.", "Reconcile Zaprite"]
             .map(|text| typed(text, text, chrono::Utc::now()));
-        // cas-131a: the ending supervisor answered the ship-now in its pane and
-        // the refunds with a schema-1 reply that has no kind; its receipt for
-        // the hold is not an answer.
         let now = chrono::Utc::now();
         let answer = serde_json::json!({"schema_version": 2, "reply_to": ship.0, "message": "Shipping.",
             "summary": "Shipping.", "device_id": "*", "kind": "answer"});
@@ -146,8 +137,6 @@ fn gated_operator_and_violet_messages_survive_supervisor_exit() {
                     summary: Some(message), origin: Some(&cas_store::QueueOrigin::Daemon), kind,
                     acknowledge_prompt_id: Some(ask), ..Default::default() } }).unwrap();
         }
-        // cas-131a: the operator's threaded "Thanks!" to that answer is a bare
-        // acknowledgement under its reply envelope, not an ask.
         let attribution = crate::ui::factory::MessageAttribution { device_id: Some("phone-1".into()),
             credential_id: Some("credential-1".into()), device_label: Some("Phone".into()),
             operator_label: Some("fixture".into()), scopes: vec!["message:send".into()],
@@ -287,10 +276,6 @@ fn gated_operator_and_violet_messages_survive_supervisor_exit() {
     }
 }
 
-/// cas-8069: end-to-end supervisor restart continuity across hooks — each open
-/// ask appears once in the successor digest, closes on an ordinary reply
-/// without explicit `reply_to`, preserves no-replay on same-session hops, and
-/// keeps the newest ID and timestamp when an older unread row is retargeted.
 #[test]
 fn cas_8069_successor_digest_carries_open_ask_once_closes_on_ordinary_reply_and_keeps_newest_retarget() {
     let mut env = super::fixtures::home_env();

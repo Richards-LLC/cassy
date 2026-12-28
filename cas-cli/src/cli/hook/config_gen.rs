@@ -210,7 +210,6 @@ pub fn strip_cas_hooks(settings: &mut serde_json::Value) -> bool {
         hooks.remove(&event);
     }
 
-    // Remove empty hooks object
     if hooks.is_empty() {
         if let Some(obj) = settings.as_object_mut() {
             obj.remove("hooks");
@@ -388,30 +387,6 @@ pub(crate) fn get_cas_hooks_config(config: &crate::config::HookConfig) -> serde_
     }
 
     if config.pre_tool_use.enabled {
-        // Sealed verifier handoff lifecycle — ONE atomic installation unit
-        // (cas-fda1). PreToolUse (immediately above) is the only route that can
-        // issue a sealed task-verifier handoff, so every terminal route for that
-        // handoff must be installed by the same condition:
-        //
-        //   * SubagentStart          — binds the sole unbound handoff to the
-        //                              official distinct child agent_id.
-        //   * PostToolUseFailure     — cancels the exact still-unbound handoff
-        //                              when the Agent spawn fails.
-        //   * PermissionDenied       — same cancellation for a denied spawn.
-        //
-        // These previously hung off `stop.enabled`, `post_tool_use.enabled`, and
-        // `permission_request.enabled` respectively. Because those flags are
-        // independent of `pre_tool_use.enabled`, valid configurations could issue
-        // a handoff that could never bind or be cleaned up; `pre_tool.rs` then
-        // denies every later spawn with "already awaiting SubagentStart" until
-        // the handoff expires, wedging verification. Co-gating here makes the
-        // invariant structural: issuance installed => binding + both cleanup
-        // routes installed; issuance absent => the whole group is absent, which
-        // is fail-closed because no handoff can exist to bind or leak.
-        //
-        // All three handlers are pure handoff-lifecycle: each returns an empty
-        // output unless the event is a `task-verifier` Task/Agent spawn, so
-        // co-gating adds no behavior outside this lifecycle.
 
         // Must remain synchronous so verification cannot race binding.
         hooks.insert(
@@ -614,7 +589,6 @@ pub fn get_cas_mcp_permissions() -> Vec<String> {
     vec![
         "mcp__cas__task".to_string(),
         "mcp__cas__coordination".to_string(),
-        // cas-8563b (D2): supervisor fleet control, split out of coordination.
         "mcp__cas__factory".to_string(),
         "mcp__cas__memory".to_string(),
         "mcp__cas__search".to_string(),
@@ -637,7 +611,6 @@ pub fn get_cas_mcp_permissions() -> Vec<String> {
 pub fn configure_mcp_server(project_root: &Path) -> anyhow::Result<bool> {
     let mcp_json_path = project_root.join(".mcp.json");
 
-    // Read existing content for comparison
     let existing_content = if mcp_json_path.exists() {
         Some(
             std::fs::read_to_string(&mcp_json_path)
@@ -675,10 +648,8 @@ pub fn configure_mcp_server(project_root: &Path) -> anyhow::Result<bool> {
         }),
     );
 
-    // Write back with pretty formatting
     let formatted = canonical_json_pretty(&config)?;
 
-    // Check if content actually changed
     if existing_content.as_ref() == Some(&formatted) {
         return Ok(false);
     }
@@ -767,7 +738,7 @@ fn configure_codex_dir_excluding(codex_dir: &Path, layer: CodexHookLayer, skip_c
         .as_table_mut()
         .ok_or_else(|| anyhow::anyhow!("mcp_servers is not a table"))?;
 
-    // cas-8a20: Codex merges `[mcp_servers.*]` across the user config, each
+    // Codex merges `[mcp_servers.*]` across the user config, each
     // project layer and the factory's spawn-injected `cs` overrides, and
     // starts one `cas serve` per distinct key. Converge every Cassy entry onto
     // the canonical `cs` key (tool prefix `mcp__cs__`) so all layers merge
@@ -956,11 +927,6 @@ fn prepare_codex_user_hooks(
     Ok(cas_pty::prepare_cas_user_hooks_in(config_path, hooks_path, identity)?)
 }
 
-/// Pre-register Cassy's Codex hook trust for `hooks_path` under `identity`.
-///
-/// Provisioning runs before any worker launch, so a Codex whose version cannot
-/// be read registers nothing here and says so. The launch refuses to guess the
-/// trust hash and registers it once the version is readable (cas-9c16).
 fn trust_codex_hooks(
     config_path: &Path,
     hooks_path: &Path,
@@ -1033,9 +999,6 @@ fn provision_codex_user_config_with(
     Ok(configured)
 }
 
-/// Codex seconds for the lifecycle handlers (cas-d0fe). SessionStart builds
-/// the orientation context; Stop may record a session summary. Both stay well
-/// under Codex's 600-second default so a wedged handler cannot hold a turn.
 const CODEX_SESSION_START_TIMEOUT_SECS: u64 = 30;
 const CODEX_STOP_TIMEOUT_SECS: u64 = 60;
 
@@ -1131,7 +1094,7 @@ fn configure_codex_tool_hooks(codex_dir: &Path, layer: CodexHookLayer) -> anyhow
             .as_array_mut()
             .ok_or_else(|| anyhow::anyhow!("hooks.json `hooks.{event}` is not an array"))?;
 
-        // Cassy owns both the current harness-aware command and the pre-cas-a53c
+        // Cassy owns both the current harness-aware command and the legacy
         // form. Remove either before adding the canonical entry so an upgrade
         // never leaves two registrations for the same Codex event.
         let legacy_command = format!("cas hook {event}");
@@ -1169,12 +1132,12 @@ fn configure_codex_tool_hooks(codex_dir: &Path, layer: CodexHookLayer) -> anyhow
     Ok(true)
 }
 
-/// cas-49c0: the Codex hook matcher for `event`. PreToolUse must also see
+/// The Codex hook matcher for `event`. PreToolUse must also see
 /// `apply_patch`, Codex's file-edit tool, so the worker write guard covers
 /// edits and not only shell commands. Codex reports those calls with
 /// `tool_name: "apply_patch"` whichever matcher selects them.
 ///
-/// cas-d0fe: Codex 0.163 PreToolUse also sees MCP calls as
+/// Codex 0.163 PreToolUse also sees MCP calls as
 /// `mcp__<server>__<tool>`, so the user layer adds Claude's Slack/Violet
 /// policy alternation and the transport guard covers Codex MCP writes.
 fn codex_hook_matcher(event: &str, layer: CodexHookLayer) -> String {
@@ -1205,7 +1168,7 @@ mod codex_provision_tests {
         for tool in ["Bash", "mcp__cs__coordination", "mcp__cs__task", "mcp__cs__artifact"] {
             assert!(post.is_match(tool), "{tool}");
         }
-        // cas-d0fe: the user layer also routes Slack/Violet MCP calls through
+        // The user layer also routes Slack/Violet MCP calls through
         // the same policy Claude's PreToolUse matcher covers.
         let user = codex_hook_matcher("PreToolUse", CodexHookLayer::User);
         let re = regex::Regex::new(&user).unwrap();
@@ -1287,7 +1250,7 @@ mod codex_provision_tests {
         assert!(state.get(&pre_key).is_some());
         assert!(state.get(&post_key).is_some());
 
-        // cas-d0fe: the user layer carries the lifecycle handlers, Stop without
+        // The user layer carries the lifecycle handlers, Stop without
         // a matcher key, and Codex would start them without a review prompt.
         let hooks: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(&hooks_path).unwrap()).unwrap();

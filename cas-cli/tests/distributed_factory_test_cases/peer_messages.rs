@@ -634,8 +634,6 @@ async fn coordination_message_reaches_a_peer_and_message_status_reads_the_receip
     let invalid = coordinate(&service_b, json!({"action":"message", "target":"sup-a", "summary":"invalid", "message":"unknown kind", "kind":"answr", "in_reply_to":rows[0].id})).await.unwrap_err();
     // pin: an unsupported kind must return an actionable validation error.
     assert!(invalid.contains("unknown peer message kind"), "{invalid}");
-    // cas-7dd1d: an untyped peer message wakes like an ask; only an explicit
-    // receipt/quiet or wake=false stays quiet, even beside an explicit ask.
     for (kind, blocker, wake, wakes) in [
         (None, false, None, true), (None, false, Some(false), false),
         (Some("ask"), false, Some(false), false),
@@ -1938,7 +1936,6 @@ async fn gh1319_mail_for_an_ended_supervisor_reaches_its_successor() {
             "{sent}"
         );
     }
-    // cas-2db0: a split offer to the old identity names its successor too.
     let tasks = cas::store::open_task_store(&p).unwrap();
     let mut epic = cas::types::Task::new("cas-e1".into(), "shared epic".into());
     epic.task_type = cas::types::TaskType::Epic;

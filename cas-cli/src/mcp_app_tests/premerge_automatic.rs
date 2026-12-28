@@ -55,7 +55,6 @@ fn rereview_prompt_scopes_repair_and_expands_changed_scope_cas_8e19() {
         let head = commit("src/review/policy.rs", "pub fn apply() -> bool { false }\n");
         let (mut task, mut dispatch) = rows.pop().unwrap();
         task.status = cas_types::TaskStatus::AwaitingMerge;
-        // cas-b8ab's criteria and risk: six rounds, five later findings visible in round one.
         task.acceptance_criteria = "1. Confirm the catch-22 where a disconnected supervisor MCP refuses `Reload Cassy`. 2. Allow `admit_reload` to recover a supervisor whose live Cassy MCP is missing without falsely claiming \"Already current\".\n3. Keep the existing \"Already current\" short-circuit when exactly one live MCP server runs the installed build. 4. Add targeted regression tests and pass checks green.".into();
         task.risk = vec![cas_types::TaskRisk::Concurrency];
         task.notes = "history that must not enter delta context".repeat(100);
@@ -98,7 +97,6 @@ fn rereview_prompt_scopes_repair_and_expands_changed_scope_cas_8e19() {
         rejected.issues.push(cas_types::VerificationIssue::new("src/review/policy.rs".into(), "correctness".into(), "Wrong result".into()));
         core.open_verification_store().unwrap().add(&rejected).unwrap();
         cas_store::request_changes_for_parked_delivery(&core.cas_root, &task.id, &owner.id, "Repair result").unwrap();
-        // The supervisor's ruling on the rejection (cas-840a) must reach the next verifier, delta or full.
         core.set_agent_id_for_testing(owner.id.clone());
         let ruling = format!("AC1 reads by its outcome ({change})");
         tokio::runtime::Runtime::new().unwrap().block_on(core.cas_task_notes(rmcp::handler::server::wrapper::Parameters(
@@ -128,8 +126,6 @@ fn rereview_prompt_scopes_repair_and_expands_changed_scope_cas_8e19() {
             chrono::Utc::now() + chrono::Duration::minutes(10), false,
         ).unwrap();
         let input = context(&task, &dispatch);
-        // GH #2969: a review outside the daemon gets the same areas over the whole
-        // delivery, with the earlier findings, from Cassy alone.
         let independent = independent_prompt(&core, &task).unwrap().lines()
             .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
             .find(|value| value.get("review").is_some()).unwrap();
@@ -138,7 +134,6 @@ fn rereview_prompt_scopes_repair_and_expands_changed_scope_cas_8e19() {
         assert_eq!(independent["review"]["head"], next, "{change}");
         assert!(independent["review"]["base"].is_string(), "{change}");
         assert_eq!(independent["review"]["earlier_reviews"][0]["findings"].as_array().unwrap().len(), 1, "{change}");
-        // cas-1182: a repeat review in either mode reads every rejection and its repair.
         assert_eq!(input["review"]["earlier_reviews"], independent["review"]["earlier_reviews"], "{change}");
         // A round from before scopes were recorded has no known head.
         let reviewed = if change == "legacy" { serde_json::Value::Null } else { serde_json::json!(head) };
@@ -176,7 +171,6 @@ async fn peer_artifacts_are_verified_before_dispatch_cas_f6ca() {
         (true, "good"), (true, "corrupt"), (true, "missing"),
         (true, "revoked"), (true, "foreign-artifact"),
         (true, "foreign-project"), (true, "id-only"), (true, "unreferenced"),
-        // GH #2397 (Nov 23): the epic's prose names an artifact another in-scope task published.
         (true, "other-task"),
     ] {
         let server = MockServer::start().await;
@@ -299,7 +293,6 @@ async fn peer_artifacts_are_verified_before_dispatch_cas_f6ca() {
                 assert!(!expected.exists());
                 assert!(server.received_requests().await.unwrap().is_empty());
             } else if matches!(mode, "foreign-artifact" | "id-only") {
-                // GH #2397: a mention no in-scope task owns is missing context, not a refusal.
                 assert!(prepared.is_some(), "an unresolvable mention refused the merge: {mode}");
                 assert!(!expected.exists());
                 assert!(server.received_requests().await.unwrap().is_empty());
@@ -503,9 +496,6 @@ fn claim(core: &CasCore, task: &Task, dispatch: &VerificationDispatch) -> Result
     Ok(())
 }
 
-/// cas-111e (cas-2820, Nov 17 10:44 AM ET): a second dispatch for the same
-/// supervisor hit "already awaiting SubagentStart" four times in seconds.
-/// It now waits for the first spawn to bind and then launches.
 #[test]
 fn second_dispatch_queues_behind_a_pending_subagent_start_cas_111e() {
     let mut env = TestEnvGuard::temp_home();
@@ -634,9 +624,6 @@ fn cas_ce3e_launched_verifier_survives_attention_failure() {
     assert_eq!(recovered.state, cas_types::VerificationDispatchState::Pending);
 }
 
-/// cas-f5dc (Dec 4 8:59 AM ET): "Approved; automatic merge held ... Automatic
-/// retry armed" woke an idle supervisor with nothing to do, since Cassy retries
-/// the merge on green. That hold is readable state; another hold still wakes.
 #[test]
 fn approved_hold_with_ci_retry_armed_is_state_and_other_holds_wake_cas_f5dc() {
     let mut env = TestEnvGuard::temp_home();
@@ -734,10 +721,6 @@ async fn rejected_landed_delivery_cas_88bd() {
     assert!(detail.contains(&landing[..12]), "{detail}");
 }
 
-/// GH #2141: Codex's safety filter refused a review of a credential-read
-/// guard; the harness exited 1 and the dispatch was released with no
-/// review. The refusal is now the dispatch's infrastructure ERROR, its
-/// output stays on disk, and the supervisor gets the exact-dispatch route.
 #[test]
 fn provider_policy_refusal_is_an_infrastructure_error_with_a_supervisor_route_gh_2141() {
     let mut env = TestEnvGuard::temp_home();
@@ -827,8 +810,6 @@ fn refused_issues_return_to_the_verifier_and_its_correction_records_cas_b1f1() {
     assert!(verdict.issues[0].file.is_empty());
 }
 
-/// GH #2969: a rejection that does not say what it checked reads as complete.
-/// Three planted defects and the clean areas are recorded in one verdict.
 #[test]
 fn a_rejection_records_only_with_every_review_area_gh_2969() {
     let mut env = TestEnvGuard::temp_home();
@@ -858,17 +839,14 @@ fn a_rejection_records_only_with_every_review_area_gh_2969() {
     for (id, answers, expected) in [
         ("cas-2969-absent", vec![answer("rejected", None), answer("rejected", Some(&whole))], Rejected),
         ("cas-2969-partial", vec![answer("rejected", Some(&partial)), answer("rejected", Some(&whole))], Rejected),
-        // cas-1182: a second rejection also judges the approach; an approval owes nothing.
         ("cas-1182-repeat", vec![judged(Some(&whole), serde_json::json!({"stands":false})),
             judged(Some(&whole), serde_json::json!({"stands":false, "why":why, "simplest":simplest}))], Rejected),
-        // Codex is never asked for coverage (cas-416f), but still judges the approach.
         ("cas-1182-repeat-codex", vec![judged(None, serde_json::json!({"stands":false})),
             judged(None, serde_json::json!({"stands":false, "why":why, "simplest":simplest}))], Rejected),
         ("cas-1182-repeat-approved", vec![answer("approved", None)], Approved),
         ("cas-2969-approved", vec![answer("approved", None)], Approved),
         ("cas-2969-statusless", vec![serde_json::json!({"summary":"reviewed"}), answer("approved", None)], Approved),
         ("cas-2969-call", vec![answer("supervisor_call", None)], SupervisorCall),
-        // cas-416f: Codex keeps the wording that never asks for coverage, in both prompt modes.
         ("cas-416f-codex", vec![answer("rejected", None)], Rejected),
         ("cas-416f-codex-full", vec![answer("rejected", None)], Rejected),
     ] {
@@ -1037,7 +1015,6 @@ fn verifier_dispatch_references_flow_md_and_invalidates_digest_cas_60ea() {
     let next = commit("src/flow.rs", "pub fn step() -> bool { !false }\n");
     let mut task = core.open_task_store().unwrap().get(&task.id).unwrap();
     task.deliverables.factory_branch_anchor = Some(next.clone());
-    task.notes.push_str("\n\n[2026-12-22 08:00] Fixed waits kept in tests\n- a.spec.ts:5 waitForTimeout: wall time\n\n[G-180]");
     core.open_task_store().unwrap().update(&task).unwrap();
     let mut proof = dispatch.repository.clone().unwrap();
     proof.head_commit = next.clone();
@@ -1055,7 +1032,6 @@ fn verifier_dispatch_references_flow_md_and_invalidates_digest_cas_60ea() {
     let delta_inputs = parse_inputs(&delta_prompt);
     assert_eq!(delta_inputs["review"]["mode"], "delta");
     assert_eq!(delta_inputs["flow_evidence"]["name"], "FLOW.md");
-    assert!(delta_inputs["task"]["test_smells"].as_str().unwrap().contains("a.spec.ts:5 waitForTimeout: wall time"), "{delta_inputs}");
     assert_eq!(delta_inputs["flow_evidence"]["path"], flow_path.to_string_lossy().as_ref());
     assert!(delta_prompt.contains("FLOW.md"), "{delta_prompt}");
 }

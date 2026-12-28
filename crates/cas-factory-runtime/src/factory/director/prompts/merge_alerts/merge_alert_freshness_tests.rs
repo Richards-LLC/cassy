@@ -154,9 +154,6 @@ pub fn merge_required_relay_prefers_declared_work_target_over_parent_epic() {
     )
     .expect("AwaitingMerge task must render a relay");
 
-    // cas-6db4: main is the protected default branch, so the relay
-    // names the pull-request path, not a local merge and push. The
-    // PR's base must still come from the WorkTarget (cas-b62d).
 
     assert!(
         !prompt.text.contains("epic/pinned-focus"),
@@ -623,9 +620,6 @@ pub fn ac3_dedup_suppresses_identical_repeat_but_allows_changed_evidence() {
     );
 }
 
-// --- cas-e48f: check_merge_alert_freshness_for_task — the sweep-time
-// counterpart keyed on task_id, re-checked against the live epic tip
-// at sweep time rather than an event snapshot from generation time.
 
 /// AC1: the alert's merge has since landed — retract.
 #[test]

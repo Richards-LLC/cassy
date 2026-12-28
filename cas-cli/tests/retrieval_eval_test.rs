@@ -80,9 +80,6 @@ fn run(
     retrieval_eval::run_all(fixture).expect("harness run")
 }
 
-// --------------------------------------------------------------------------
-// Acceptance criterion 1: the fixture is real, labeled, and self-contained.
-// --------------------------------------------------------------------------
 
 #[test]
 fn the_committed_fixture_is_well_formed_and_self_contained() {
@@ -285,15 +282,6 @@ fn the_fixture_carries_the_real_tier_skew_it_claims_to_measure() {
     );
 }
 
-// --------------------------------------------------------------------------
-// cas-b06c: the PRODUCTION Helpful-Memories path.
-//
-// cas-e0ed's `helpful_memories` selector passes `ContextStores::empty()`, so
-// `build_start.rs` falls back to `BasicContextScorer`. Production does not:
-// `cas-cli/src/hooks/context.rs` opens `HybridContextScorer::open_with_graph`
-// and passes it as `entry_scorer`. Everything below measures that real path
-// and keeps the Basic selector as the labelled fallback control.
-// --------------------------------------------------------------------------
 
 fn the_production_selector_is_measured_and_gated_in_every_mode(
     fixture: &EvalFixture,
@@ -335,8 +323,6 @@ fn the_production_selector_is_measured_and_gated_in_every_mode(
 
 #[test]
 fn the_production_path_ranks_differently_from_the_basic_fallback() {
-    // AC3. If this ever stops being true, the production selector has silently
-    // degraded to the fallback and the whole point of cas-b06c is gone.
     let fixture = fixture();
     let dir = tempfile::tempdir().expect("tempdir");
     let corpus = EvalCorpus::materialize_with_index(&fixture, dir.path(), TierMode::AllWorking)
@@ -372,22 +358,6 @@ fn the_production_path_ranks_differently_from_the_basic_fallback() {
 
 #[test]
 fn a_fresh_session_is_query_aware_and_the_number_says_so() {
-    // This test was born asserting the defect: a fresh session had no
-    // in-progress task and no session_files.json, `has_content()` excluded cwd,
-    // and production collapsed to ONE ranking for all 56 cases (cas-b06c).
-    // cas-3b80 fixed that, so the assertion is re-aimed rather than deleted —
-    // but at the RIGHT mode. Each of the three modes pins a different claim:
-    //
-    // * fresh_session (true cold start) — cwd and branch are the only content,
-    //   and this fixture's 56 cases share one cwd in a non-repository temp dir.
-    //   Its query is therefore identical for every case and ONE distinct
-    //   ranking is the correct answer. What must be true is that it is no
-    //   longer the *Basic* list: the hybrid path now runs on a constant query
-    //   instead of early-returning.
-    // * fresh_session_carried_prompt — the previous session's prompt is in the
-    //   store, so ranking must vary case by case. This is where the cas-3b80
-    //   "off 1" result lives.
-    // * seeded_task — unchanged behaviour, still query-dependent.
     let fixture = fixture();
     let dir = tempfile::tempdir().expect("tempdir");
     let corpus = EvalCorpus::materialize_with_index(&fixture, dir.path(), TierMode::AllWorking)
@@ -421,9 +391,6 @@ fn a_fresh_session_is_query_aware_and_the_number_says_so() {
          got {seeded} distinct rankings"
     );
 
-    // The cold start's one ranking must be the HYBRID one, not the Basic
-    // fallback it used to take: that is the half of cas-3b80 the constant-query
-    // mode exists to measure.
     let case = &fixture.cases[0];
     let runner = retrieval_eval::ProductionRunner::open(&corpus).expect("runner");
     let cold = runner.rank(case, QueryMode::FreshSessionColdStart).expect("cold");
@@ -707,14 +674,6 @@ fn the_full_harness_run_is_bounded_deterministic_gated_and_explained() {
 
 #[test]
 fn the_scorer_replica_matches_production_under_the_production_config() {
-    // The A/B seam's licence to exist. `ConfigurableHybridScorer` replicates
-    // `HybridContextScorer::score_entries` so the channel options production
-    // hardcodes can be varied and a ranking question answered by measurement
-    // (cas-3b80, and the cas-e7ae fusion decision).
-    //
-    // Under ScorerConfig::PRODUCTION it must rank identically to the real
-    // scorer on every case, in both query modes. If this fails, no number the
-    // replica produces means anything.
     let fixture = fixture();
     let dir = tempfile::tempdir().expect("tempdir");
     let corpus = EvalCorpus::materialize_with_index(&fixture, dir.path(), TierMode::AllWorking)
@@ -740,24 +699,6 @@ fn the_scorer_replica_matches_production_under_the_production_config() {
 
 #[test]
 fn the_temporal_arms_agree_at_5_today_and_the_harness_says_why() {
-    // Exercises the surviving knob, and records an honest asymmetry rather than
-    // asserting a flattering one.
-    //
-    // `enable_temporal` is NOT dead the way the deleted `apply_boosts` flags
-    // were. Measured in cas-e979 at the search boundary, flipping it changes
-    // `HybridSearch::search`'s result set (189 hits -> 185) and its entire head.
-    // That is a real retrieval difference, and it is why the knob was kept.
-    //
-    // But that difference does NOT survive to the @5 window on this fixture:
-    // build_start filters to active-tier entries, `contextual_overlap_bonus`
-    // and the high-importance-preference sort dominate the surviving handful,
-    // and the top-5 truncates before the temporal reordering matters. So both
-    // arms score identically here.
-    //
-    // Asserting the equality (rather than a difference) is the honest pin: it
-    // is what is true today, and a future divergence then arrives explained
-    // instead of mysterious. If this starts failing, the temporal channel has
-    // begun reaching the metric — re-baseline and record which change did it.
     let fixture = fixture();
     let dir = tempfile::tempdir().expect("tempdir");
     let corpus = EvalCorpus::materialize_with_index(&fixture, dir.path(), TierMode::AllWorking)
@@ -860,9 +801,6 @@ fn distinct_rankings(
         .len()
 }
 
-// --------------------------------------------------------------------------
-// The measured findings, pinned so a future change has to notice them.
-// --------------------------------------------------------------------------
 
 #[test]
 fn helpful_memories_returns_the_same_ranking_for_every_prompt_context() {
@@ -951,9 +889,6 @@ fn the_two_tier_modes_agree_today_and_the_harness_says_why(
     }
 }
 
-// --------------------------------------------------------------------------
-// Acceptance criterion 2 + 3: report the metrics, gate on the baseline.
-// --------------------------------------------------------------------------
 
 fn harness_reports_precision_and_recall_and_holds_the_committed_baseline(
     fixture: &EvalFixture,
@@ -1024,9 +959,6 @@ fn harness_reports_precision_and_recall_and_holds_the_committed_baseline(
     );
 }
 
-// --------------------------------------------------------------------------
-// Acceptance criterion 3: the failure path is proven, not assumed.
-// --------------------------------------------------------------------------
 
 fn the_gate_fires_on_a_deliberate_corpus_regression(
     fixture: &EvalFixture,
@@ -1167,9 +1099,6 @@ fn a_dropped_selector_is_reported_rather_than_skipped() {
     assert!(missing[0].key.starts_with(SELECTOR_HELPFUL_MEMORIES));
 }
 
-// --------------------------------------------------------------------------
-// Acceptance criterion 4: the documented re-baseline path is the real one.
-// --------------------------------------------------------------------------
 
 #[test]
 // pin: The retrieval evaluation procedure documents unreplicated inputs and its public rebaseline switch alongside runtime coverage.
@@ -1186,9 +1115,6 @@ fn the_documented_rebaseline_switch_is_the_one_the_harness_reads() {
     );
 }
 
-// --------------------------------------------------------------------------
-// helpers
-// --------------------------------------------------------------------------
 
 fn metrics_stub(precision: f64, recall: f64) -> retrieval_eval::SelectorMetrics {
     retrieval_eval::SelectorMetrics {

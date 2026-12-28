@@ -152,8 +152,6 @@ fn promote_end(conn: &Connection, id: &str, epoch: &str, previous: &str, reason:
     Ok(())
 }
 
-/// The lane facts a session end records, without recording an end. cas-5f67
-/// reuses it for a supervisor whose context is cleared while it keeps running.
 fn snapshot(
     conn: &Connection,
     id: &str,
@@ -1427,10 +1425,6 @@ fn query_session_directions(
     })
 }
 
-/// Unified ask resolution shared by live mirroring and session-end capture
-/// (cas-8069): loads eligible current-session directions and live-refreshed
-/// inherited asks, resolves each canonical key to its newest eligible request
-/// by `(original_time, id)`, and then applies unbound ordinary-reply matching.
 fn resolve_supervisor_asks(
     conn: &Connection,
     name: &str,
@@ -1573,16 +1567,6 @@ fn capture_prompts(
     Ok(())
 }
 
-/// cas-131a / cas-8069: an ask lost among 64 id-only directions across a
-/// restart. Every direction of this session (plus open asks inherited from
-/// claimed predecessors) except a bare acknowledgement (ok, thanks, go) is an
-/// ask, keyed by its whole whitespace-collapsed text, so two asks sharing a
-/// first line stay two. Deduplication keeps the newest `(original_time, id)`
-/// per key so a resume-retargeted older row never overwrites a newer request,
-/// tracks superseded verified IDs and inherited authorization per channel,
-/// propagates answers covering newer same-key repeats, retains answered
-/// tombstones while matching unread rows remain in `directions`, and orders
-/// output oldest-first by original time.
 fn retain_newer_tombstone(
     tombstones: &mut std::collections::HashMap<String, Value>,
     key: String,
@@ -1831,9 +1815,6 @@ fn merge_operator_asks(
             }
         }
     }
-    // Propagate any same-key answer whose reply arrived after the winning
-    // (newest) repeat so deduplicating to the newer ID never drops an answer
-    // that already resolved the ask (cas-8069).
     for (key, entry) in &mut by_key {
         if entry.value["answered_at"].is_null()
             && let Some((ans_at, ans_rid)) = best_answer_by_key.get(key)

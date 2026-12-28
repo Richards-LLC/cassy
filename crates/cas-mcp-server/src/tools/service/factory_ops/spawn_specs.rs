@@ -293,9 +293,6 @@ pub(super) fn resolve_spawn_specs_with_project_config_and_quota(
     let parsed_cli = parse_spawn_cli(cli)?;
     let parsed_effort = parse_spawn_effort(effort)?;
 
-    // cas-28a4 (GH #71): an explicitly requested cli/model pair that crosses
-    // harnesses is rejected here — before anything is queued — instead of
-    // surfacing as workers that boot on the wrong CLI.
     if let (Some(requested_cli), Some(model)) = (parsed_cli, model) {
         validate_model_matches_cli(requested_cli, model)?;
     }
@@ -313,8 +310,6 @@ pub(super) fn resolve_spawn_specs_with_project_config_and_quota(
         .map_err(|e| format!("spawn refused: {e}"))?;
     let opencode_accepted_efforts = configured_opencode_efforts(project_config.as_deref())?;
     let mut source_notices = Vec::new();
-    // Slots whose model is only the registry's stock default, the one kind of
-    // model that may fall back when an account's catalogue lacks it (cas-3857).
     let mut registry_model = Vec::new();
 
     let mut specs = Vec::with_capacity(slots);
@@ -389,7 +384,6 @@ pub(super) fn resolve_spawn_specs_with_project_config_and_quota(
                     hosted_serving_identity(model)?;
                     validate_hosted_effort_for_lane(lane, spec.effort)?;
                 }
-                // The registry recipe holds this model's efforts.
                 OpenCodeRoute::HostedLogin => {}
                 // `hosted` is a T8-only receipt spelling and cannot be
                 // selected for a new spawn because it does not pin billing.

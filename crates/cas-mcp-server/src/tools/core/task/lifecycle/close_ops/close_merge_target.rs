@@ -7,10 +7,6 @@ pub use cas_landing::close_target::{
 };
 pub(super) use cas_landing::close_target::{resolve_close_gate_default_branch, resolve_standalone_merge_target};
 
-// ---------------------------------------------------------------------------
-// cas-762e (B2): factory branch merge-reality gate
-// ---------------------------------------------------------------------------
-
 /// Outcome of the B2 factory-branch merge-reality close gate.
 ///
 /// Mirrors [`MergeStateGateOutcome`] in shape. The gate refuses close when
@@ -64,7 +60,7 @@ pub enum MergeRealityOutcome {
 /// - `execution_note != "additive-only"` — no commit expected
 /// - `!bypass_close_gates` — delivered closes retain the merge-state guard
 /// - `effective_has_reviewable` — zero-diff tasks don't need commits
-#[cfg(test)] // cas-38e7: test-only delegate to the live gate
+#[cfg(test)]
 pub(crate) fn check_factory_branch_merge_reality(
     repo_path: &std::path::Path,
     assignee: &str,
@@ -127,8 +123,6 @@ pub(crate) fn check_factory_branch_merge_reality_with_delivery_mode(
         return MergeRealityOutcome::Proceed;
     }
 
-    // ≥1 unmerged commits: cas-95ce (run earlier in the pipeline) already
-    // blocks this case. Return Proceed so B2 doesn't double-reject.
     if count_unmerged_factory_commits(repo_path, &factory_branch, parent_branch) > 0 {
         return MergeRealityOutcome::Proceed;
     }
@@ -151,12 +145,6 @@ pub(crate) fn check_factory_branch_merge_reality_with_delivery_mode(
         return MergeRealityOutcome::Proceed;
     }
 
-    // Branch exists + 0 commits beyond parent + no remote push evidence.
-    // The worker's commits almost certainly landed on the wrong branch.
-    //
-    // cas-dc1b (M38/M03): the steps follow the delivery model. An epic
-    // parent integrates by a supervisor merge (never a PR against the epic
-    // branch), local_merge never pushes, and every command is complete.
     let tool_prefix = crate::tools::core::guidance::caller_prefix();
     let task_id = task_id.unwrap_or("<task-id>");
     let local_merge = delivery_mode == cas_types::DeliveryMode::LocalMerge;
@@ -194,8 +182,6 @@ pub(crate) fn check_factory_branch_merge_reality_with_delivery_mode(
         )
     };
     let integrate_step = if local_merge || parent_branch.starts_with("epic/") {
-        // cas-90e8 (M38 follow-through): the same merge-request renderer as
-        // MERGE REQUIRED, naming the tip rather than dictating the wording.
         let tip = resolve_branch_sha(repo_path, &factory_branch)
             .unwrap_or_else(|| "<current tip>".to_string());
         format!(
@@ -393,10 +379,6 @@ pub(super) fn format_close_success_message(
          {diff_stat_msg}{epic_close_msg}{commit_nudge_msg}{auto_unblock_msg}"
     )
 }
-
-// ---------------------------------------------------------------------------
-// cas-4b3f: System B (factory-isolation) worktree resolution
-// ---------------------------------------------------------------------------
 
 /// Resolve the filesystem path of a "System B" factory-isolation worktree
 /// for `assignee`, if one exists on disk.
@@ -609,10 +591,6 @@ pub(super) fn system_b_worktree_base_for_repo(
 ) -> std::path::PathBuf {
     crate::config::worktree_root_for_repo(cas_root, repo_root)
 }
-
-// ---------------------------------------------------------------------------
-// cas-490f: commit-claim integrity helpers
-// ---------------------------------------------------------------------------
 
 /// Count commits reachable from `HEAD` but not from `parent_branch`,
 /// running `git` inside `worker_worktree_path`.

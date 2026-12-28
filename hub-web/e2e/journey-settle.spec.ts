@@ -28,7 +28,6 @@ test("journey video bounds encoder work while retaining full-size frames", async
   })).toEqual(size);
 });
 
-// Observe browser work without replacing its native execution or scheduling.
 function observeEvaluations(page: Page) {
   let pending = 0;
   let notifyEvaluation!: () => void;
@@ -55,7 +54,6 @@ test("frozen screenshot settle drains evaluations before page teardown", async (
   await page.clock.install({ time: JOURNEY_NOW });
   await page.clock.pauseAt(JOURNEY_NOW + 60_000);
   await page.setContent("<h1>Held frame</h1>");
-  // Paint settling must not depend on the app's held animation callbacks.
   await page.evaluate(() => {
     window.requestAnimationFrame = () => { throw new Error("page animation callbacks are held"); };
   });
@@ -75,8 +73,6 @@ test("screenshot settle has a deadline when the renderer is suspended", async ({
   await page.setContent("<h1>Product assertions passed</h1>");
   await expect(page.getByRole("heading")).toHaveText("Product assertions passed");
   const session = await page.context().newCDPSession(page);
-  // Pause JS execution, including native paint polling and cleanup. Pausing
-  // virtual time alone can still deliver already queued native frames.
   await session.send("Debugger.enable");
   const paused = new Promise<void>((resolve) => { session.once("Debugger.paused", () => resolve()); });
   // Debugger.pause only requests a pause at the next JS task; an idle page
@@ -93,7 +89,6 @@ test("screenshot settle has a deadline when the renderer is suspended", async ({
 });
 
 test("screenshot settle tolerates a 1000ms renderer task after product assertions", async ({ page }) => {
-  // Trace snapshots can wait for the long task before the native timeout starts.
   await page.context().tracing.stop();
   await page.setContent("<h1>Product assertions passed</h1>");
   await expect(page.getByRole("heading")).toHaveText("Product assertions passed");
@@ -136,7 +131,6 @@ test("page closure during frozen settling rejects and drains the evaluation", as
   await page.clock.pauseAt(JOURNEY_NOW + 60_000);
   const observed = observeEvaluations(page);
   const settling = settle(observed.page);
-  // Observe rejection before triggering closure, even if it wins the race.
   const rejected = expect(settling).rejects.toThrow(Error);
   await observed.evaluationStarted;
   await page.close();

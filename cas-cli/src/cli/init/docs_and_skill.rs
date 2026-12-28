@@ -24,9 +24,6 @@ Bug routing (`issues.repo` for project bugs; `issues.components.{cassy,violet,cl
 Deliverables: use `cas-sow-delivery-report` for SOW deliveries, `cas-feature-report` for feature reports, `cas-release-notes` + `cas-release-report` for internal releases, `cas-client-report` for client findings, and `cas-customer-release-notes` for customer product updates; follow DESIGN.md and use real before/after pairs.
 Release notes: when a merge reaches `staging` or `main` and docs/release-notes/RUBRIC.md exists, use the `cas-release-notes` skill and follow docs/release-notes/RUBRIC.md."#;
 
-/// The Claude Code directive: only the import of the neutral AGENTS.md block.
-/// The MCP server publishes the role's core tools as always loaded, so no
-/// ToolSearch bootstrap line is needed (cas-2c0f).
 const CLAUDE_DIRECTIVE_CONTENT: &str = "@AGENTS.md";
 
 /// Build the CLAUDE.md managed section with markers.
@@ -324,9 +321,6 @@ pub fn update_agents_md(project_root: &Path) -> anyhow::Result<bool> {
     }
 }
 
-// ============================================================================
-// Cassy skill generation
-// ============================================================================
 
 pub(crate) const CAS_SKILL: &str = r#"---
 name: cas
@@ -394,13 +388,7 @@ pub fn generate_cas_skill(project_root: &Path) -> anyhow::Result<bool> {
     Ok(true)
 }
 
-// ============================================================================
-// Agent and command generation (using builtins)
-// ============================================================================
 
-// ============================================================================
-// Tests
-// ============================================================================
 
 #[cfg(test)]
 mod tests {
@@ -408,10 +396,6 @@ mod tests {
     use crate::test_env_guard::TestEnvGuard;
     use std::fs;
 
-    /// GH #65: the Cassy-managed block must breadcrumb the release-notes rubric
-    /// so every Cassy project inherits the "announce every staging/main merge"
-    /// expectation instead of it living only in one project's hand-edited
-    /// CLAUDE.md.
     #[test]
     fn template_breadcrumbs_release_notes_rubric() {
         let section = build_agents_section();
@@ -425,9 +409,6 @@ mod tests {
         );
     }
 
-    /// The full managed block (markers + content) must stay ≤ 18 lines to
-    /// keep the per-session context tax small (sister task cas-253e dedupes
-    /// the block; this bounds its cost when it *does* appear).
     #[test]
     fn managed_block_line_count_within_budget() {
         for section in [build_cas_section(), build_agents_section()] {
@@ -440,10 +421,6 @@ mod tests {
         }
     }
 
-    /// Audit D3/M44 (cas-6930d): AGENTS.md carries one harness-neutral
-    /// directive; CLAUDE.md only imports it. No harness sees another harness's
-    /// tool spelling as its own, and nothing names tools current models may
-    /// not have.
     #[test]
     fn agents_block_is_harness_neutral_and_claude_block_imports_it() {
         let agents = build_agents_section();
@@ -697,7 +674,6 @@ mod tests {
         );
     }
 
-    /// GH #963: the managed block names the current registry key only.
     #[test]
     fn template_names_violet_not_retired_issue_key() {
         let section = build_agents_section();

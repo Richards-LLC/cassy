@@ -71,8 +71,6 @@ pub(super) fn sync_project_knowledge_with_output(
     }
 
     let Some(_lease) = crate::cloud::sync_lease::SyncLease::try_acquire_knowledge(cas_root)? else {
-        // cas-2c75: the caller's summary says so; silence would read as
-        // "nothing new". Quality events ride in this round, so they wait too.
         return Ok(KnowledgeSyncSummary { knowledge_deferred: true, quality_deferred: true, ..Default::default() });
     };
 
@@ -131,8 +129,6 @@ pub(super) fn sync_project_knowledge_with_output(
     // no cloud call. Whether the endpoint actually implements the capability is
     // discovered on first use and reported as `capability_absent`.
     let mut embedded = 0usize;
-    // Everything the run could not cover, so the summary can say so out loud
-    // instead of printing a cheerful "0 embedded" (cas-a924).
     let mut awaiting = store.count_pending_embedding().unwrap_or(0);
     let mut embed_requests = 0usize;
     let mut embed_problems: Vec<String> = Vec::new();

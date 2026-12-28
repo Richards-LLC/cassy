@@ -26,7 +26,6 @@ async fn finding_priority_stays_derived_and_the_reply_says_why_gh1636() {
     task.labels = vec!["from-finding".into(), "severity:broken".into(), "reach:secondary".into()];
     tasks.add(&task).unwrap();
 
-    // GH #1781: mismatched priority rejects the whole mixed-field update.
     for requested in [1, 0] {
         let request: TaskUpdateRequest = serde_json::from_value(serde_json::json!({
             "id": task.id, "priority": requested, "labels": "incident", "design": "x",
@@ -79,8 +78,6 @@ async fn finding_priority_stays_derived_and_the_reply_says_why_gh1636() {
     assert_eq!(observations(), 1);
 }
 
-/// The cas-60ea replay: a supervisor's own P0 mentioned verifier findings, was
-/// stored as a P4 finding, and label updates reported success without applying.
 #[tokio::test]
 async fn supervisor_priority_is_kept_and_finding_labels_apply_or_refuse_cas_857a() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();

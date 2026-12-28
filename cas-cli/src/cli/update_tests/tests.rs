@@ -82,7 +82,6 @@ fn render_plain_at(width: u16, render: impl FnOnce(&mut Formatter<'_>) -> std::i
     String::from_utf8(bytes).expect("utf-8")
 }
 
-// One real Git repo carries the seven downstream drift shapes from cas-6718.
 fn cas_6718_git(project: &Path, args: &[&str]) -> String {
     let output = crate::bounded_process::Command::new("git")
         .arg("-C")

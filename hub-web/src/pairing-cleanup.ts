@@ -9,11 +9,6 @@ export interface PairingCleanupState {
   status: string;
 }
 
-/**
- * Produce the visible cleanup failure state only for the operation that still
- * owns the pending pairing. A rejected rollback can settle after a replacement
- * flow has begun, and must not erase that newer request or its draft.
- */
 export function pairingCleanupFailureUpdate(options: {
   coordinator: PairingOperationCoordinator;
   operation: PairingOperation;
@@ -31,7 +26,6 @@ export function pairingCleanupFailureUpdate(options: {
   };
 }
 
-/** Preserve the exchange failure while making reload safety explicit. */
 export function pairingStorageClearFailureMessage(message: string, cleared: PendingPairingClearResult): string {
   return cleared.failClosed
     ? message
@@ -39,19 +33,11 @@ export function pairingStorageClearFailureMessage(message: string, cleared: Pend
 }
 
 export interface CancellationOutcome {
-  /** Durable cleanup did not happen; the dialog stays open with a retry (F2). */
   readonly cleanupFailed: boolean;
-  /** The exchange is still unwinding; the dialog stays open until it reports. */
   readonly verifying: boolean;
   readonly status: string;
 }
 
-/**
- * Cancel is discard: the invitation is gone from this page either way. What
- * differs is whether the page can prove a reload will not resurrect it, and
- * that answer has to be visible in the dialog the operator is looking at, not
- * in a status sentence behind a dialog that just closed.
- */
 export function cancellationOutcome(cleared: PendingPairingClearResult, exchangeInFlight: boolean): CancellationOutcome {
   if (!cleared.failClosed) {
     return {
@@ -72,21 +58,12 @@ export function cancellationOutcome(cleared: PendingPairingClearResult, exchange
   };
 }
 
-/** Nonsecret feedback for a link or stored invitation that cannot be used (F6). */
 export const INVALID_PAIRING_LINK_MESSAGE = "This pairing link is invalid or incomplete, so nothing was paired. Create a pairing code here, or open a fresh link printed by cas hub pair on the machine.";
 export const EXPIRED_PAIRING_INVITATION_MESSAGE = "This pairing invitation expired before it was used. Create a pairing code here, or open a fresh link printed by cas hub pair on the machine.";
 
-/**
- * What the "cleanup incomplete" step has to say, and only what is true of
- * this cleanup. The step is reached by Cancel and by a failed exchange, and
- * either the session store, the catalog rollback, or both can be outstanding;
- * the earlier copy always blamed the session store.
- */
 export interface CleanupStepContext {
   readonly cause: "cancel" | "failure";
-  /** The pending-pairing store could not be fail-closed. */
   readonly storeOpen: boolean;
-  /** A staged/cancelled credential is still waiting for its catalog rollback. */
   readonly rollbackPending: boolean;
 }
 

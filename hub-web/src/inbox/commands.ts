@@ -27,7 +27,6 @@ export interface CommandContext {
   store: InboxStore;
   issuer: IssuerKeys;
   identity: InboxIdentity;
-  /** Re-fetch epoch keys (after `epoch_retired`). */
   refreshKeys: () => Promise<void>;
 }
 
@@ -35,9 +34,7 @@ export interface CommandTarget {
   machineId: string;
   hubId: string;
   projectId: string;
-  /** Opaque session routing ID (`s_` + base64url SHA-256 of the name). */
   sessionId: string;
-  /** Readable session name; travels only inside ciphertext. */
   sessionName: string;
 }
 
@@ -50,15 +47,10 @@ export class CommandRefusal extends Error {
 
 const encoder = new TextEncoder();
 
-/** The session routing ID the hub derives for a session name (DESIGN D7). */
 export async function sessionRoutingId(sessionName: string): Promise<string> {
   return `s_${b64urlEncode(await crypto.subtle.digest("SHA-256", encoder.encode(sessionName)))}`;
 }
 
-/**
- * The reply's state in the operator's words, naming the machine it waits on
- * (cas-97d58 F21): "Waiting for soundwave", then "soundwave received it".
- */
 export function commandStatusLabel(state: CommandState, machine = "the machine"): string {
   switch (state) {
     case "sealing":
@@ -210,7 +202,6 @@ async function save(context: CommandContext, command: QueuedCommand, patch: Part
   return next;
 }
 
-/** Submit (or re-submit) one stored command; never mints a new ID. */
 async function submitRequest(context: CommandContext, command: QueuedCommand, target: CommandTarget): Promise<QueuedCommand> {
   let current = command;
   for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -221,7 +212,6 @@ async function submitRequest(context: CommandContext, command: QueuedCommand, ta
     } catch (error) {
       if (!(error instanceof OperatorWireError)) throw error;
       if ((error.code === "epoch_retired" || error.code === "machine_key_stale") && attempt === 0) {
-        // Nothing was stored (§10.1): re-seal under the current keys, same IDs.
         if (error.code === "epoch_retired") await context.refreshKeys();
         current = await save(context, current, { request: null, state: "sealing" });
         continue;
@@ -233,8 +223,6 @@ async function submitRequest(context: CommandContext, command: QueuedCommand, ta
   return current;
 }
 
-// Coalesce callers in this store; Web Locks also serialize other tabs of the
-// same browser profile. A command's sealed bytes must be durable before retry.
 const submitting = new WeakMap<InboxStore, Map<string, Promise<QueuedCommand>>>();
 async function submit(context: CommandContext, command: QueuedCommand, target: CommandTarget): Promise<QueuedCommand> {
   let inFlight = submitting.get(context.store);
@@ -242,7 +230,6 @@ async function submit(context: CommandContext, command: QueuedCommand, target: C
   const existing = inFlight.get(command.commandId);
   if (existing) return existing;
   const work = async () => {
-    // syncCommands may have read its row before another caller finished.
     const current = (await context.store.commands(context.identity.accountId)).find(row => row.commandId === command.commandId);
     if (!current) throw new CommandRefusal("command_missing");
     if (current.state !== "sealing" && current.state !== "submitting") return current;
@@ -277,12 +264,10 @@ export async function queueOfflineMessage(context: CommandContext, target: Comma
     createdAt: now,
     updatedAt: now,
   };
-  // Durable identity first: everything after this reuses the same IDs.
   await context.store.saveCommand(command);
   return submit(context, command, { ...target });
 }
 
-/** Retry commands a crash or outage left on this device, then refresh statuses. */
 export async function syncCommands(context: CommandContext): Promise<QueuedCommand[]> {
   const out: QueuedCommand[] = [];
   for (const command of await context.store.commands(context.identity.accountId)) {

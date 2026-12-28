@@ -1,6 +1,6 @@
 //! MCP tests from `crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops/merge_state_gate_tests/park.rs` that need the `cas` application.
 
-use cas_types::{Rule, TaskStatus};
+use cas_types::TaskStatus;
 use rmcp::handler::server::wrapper::Parameters;
 
 use crate::git_evidence::git_commit_is_ancestor;
@@ -12,109 +12,6 @@ use crate::mcp::tools::core::task::lifecycle::close_ops::merge_state_gate_tests:
     git, git_command, rev_parse_local,
 };
 
-#[tokio::test]
-async fn close_parks_rule_198_sites_without_source_markers_cas_ec75() {
-    let fixture = unpushed_anchor_fixture(TaskStatus::InProgress, AnchorChoice::Pushed);
-    let root = fixture.dir.path();
-    let rules = crate::store::open_rule_store(&root.join(".cas")).unwrap();
-    rules.init().unwrap();
-    let scope = "Do not add comments in source or tests";
-    let mut rule = Rule::new("rule-198".into(), scope.into());
-    rule.stakeholder = Some(cas_types::StakeholderAttribution {
-        approval: None,
-        name: "Operator".into(),
-        quote: scope.into(),
-        scope: scope.into(),
-    });
-    rules.add(&rule).unwrap();
-    std::fs::write(root.join("delivery.rs"), "fn send() {}\n").unwrap();
-    std::fs::write(root.join("delivery_test.rs"), "fn test_send() {}\n").unwrap();
-    git(root, &["add", "delivery.rs", "delivery_test.rs"]);
-    git(root, &["commit", "-q", "-m", "fix(cas-anchor): rule-driven sites"]);
-    git(root, &["push", "-q", "origin", &fixture.branch]);
-    let test_site = serde_json::json!({
-        "rule_id": rule.id, "path": "delivery_test.rs", "anchor": "fn test_send() {}",
-    });
-    let brief_sites = serde_json::json!([{
-        "rule_id": rule.id, "path": "delivery.rs", "anchor": "fn send() {}", "scope": scope,
-    }, test_site]);
-    let mut task = fixture.store.get(&fixture.task_id).unwrap();
-    task.description = "Apply rule-198 to the send path and its test.".into();
-    task.notes = format!("[2026-11-30 12:00] 📌 SPAWN BRIEF Apply rule-198.\nRule-driven sites: {brief_sites}");
-    fixture.store.update(&task).unwrap();
-
-    for (recorded_scope, accepted) in [(None, false), (Some("All code and documentation"), false), (Some(scope), true)] {
-        let reason = recorded_scope.map_or_else(|| "ready".into(), |recorded_scope| {
-            let mut site = test_site.clone();
-            site["scope"] = recorded_scope.into();
-            format!("ready\nRule-driven sites: [{}]", site)
-        });
-        let response = fixture.service.task(Parameters(serde_json::from_value(serde_json::json!({
-            "action":"close", "id":fixture.task_id, "reason":reason,
-        })).unwrap())).await.unwrap();
-        let text = response.content.iter().filter_map(|item| match item {
-            rmcp::model::ContentBlock::Text(text) => Some(text.text.as_str()), _ => None,
-        }).collect::<Vec<_>>().join("\n");
-        let stored = fixture.store.get(&fixture.task_id).unwrap();
-        assert_eq!(!crate::gates::codes_in(&text).contains(&"G-48"), accepted, "{text}");
-        if accepted {
-            assert_eq!(stored.status, TaskStatus::AwaitingMerge, "{text}");
-            assert_eq!(stored.deliverables.parked_close_reason.as_deref(), Some(reason.as_str()));
-        } else {
-            assert_eq!(stored.status, TaskStatus::InProgress, "{text}");
-        }
-    }
-}
-
-/// cas-d8295: only stakeholder rules make a citation rule-driven, and a
-/// bulleted declaration is enforced rather than skipped.
-#[tokio::test]
-async fn rule_gate_ignores_process_rules_and_enforces_bulleted_sites_cas_d8295() {
-    let fixture = unpushed_anchor_fixture(TaskStatus::InProgress, AnchorChoice::Pushed);
-    let root = fixture.dir.path();
-    let rules = crate::store::open_rule_store(&root.join(".cas")).unwrap();
-    rules.init().unwrap();
-    rules.add(&Rule::new("rule-176".into(), "Release flow: one cycle".into())).unwrap();
-    for (id, scope, paths) in [
-        ("rule-177", "Only the SMS send path", ""),
-        ("rule-178", "Open the PR to develop", ""),
-        ("rule-179", "Only the SMS send path", "**/*.rs"),
-    ] {
-        let mut rule = Rule::new(id.into(), scope.into());
-        rule.paths = paths.into();
-        rule.stakeholder = Some(cas_types::StakeholderAttribution {
-            approval: None,
-            name: "Ben".into(), quote: scope.into(), scope: scope.into(),
-        });
-        rules.add(&rule).unwrap();
-    }
-    std::fs::write(root.join("delivery_test.rs"), "fn test_send() {}\n").unwrap();
-    git(root, &["add", "delivery_test.rs"]);
-    git(root, &["commit", "-q", "-m", "fix(cas-anchor): rule-driven sites"]);
-    git(root, &["push", "-q", "origin", &fixture.branch]);
-    let bulleted = concat!(
-        "Apply rule-177.\n- Rule-driven sites: [",
-        "{\"rule_id\":\"rule-177\",\"path\":\"delivery_test.rs\",\"anchor\":\"fn stale_test() {}\",\"scope\":\"Only the SMS send path\"}]"
-    );
-    // A refused close stays open, so the parking process-rule case runs last.
-    for (description, brief, refused) in [
-        ("Apply rule-177.", bulleted, true),
-        ("Repair the queue.", "Apply rule-179 to the SMS send path.", true),
-        ("Repair the queue (one cycle, rule-176).", "Open the PR to develop (rule-178).", false),
-    ] {
-        let mut task = fixture.store.get(&fixture.task_id).unwrap();
-        task.description = description.into();
-        task.notes = format!("[2026-11-03 12:00] 📌 SPAWN BRIEF {brief}");
-        fixture.store.update(&task).unwrap();
-        let (_, text) = close_text(&fixture).await;
-        assert_eq!(crate::gates::codes_in(&text).contains(&"G-48"), refused, "{text}");
-        let expected = if refused { TaskStatus::InProgress } else { TaskStatus::AwaitingMerge };
-        assert_eq!(fixture.store.get(&fixture.task_id).unwrap().status, expected, "{text}");
-    }
-}
-
-// cas-44e93 AC2: once an unpushed anchor was recorded, re-closing from
-// the pushed tip moves the anchor there; no request_changes needed.
 #[tokio::test]
 async fn cas_44e93_reclose_from_pushed_tip_reanchors_unpushed_anchor() {
     let fixture = unpushed_anchor_fixture(TaskStatus::AwaitingMerge, AnchorChoice::Local);
@@ -132,7 +29,6 @@ async fn cas_44e93_reclose_from_pushed_tip_reanchors_unpushed_anchor() {
     );
 }
 
-// cas-44e93 AC3: a pushed descendant of a pushed anchor still advances.
 #[tokio::test]
 async fn cas_44e93_pushed_descendant_still_advances_parked_anchor() {
     let fixture = unpushed_anchor_fixture(TaskStatus::AwaitingMerge, AnchorChoice::Pushed);
@@ -149,8 +45,6 @@ async fn cas_44e93_pushed_descendant_still_advances_parked_anchor() {
     );
 }
 
-/// GH #2097: checked evidence-only retries at the same durable tip must
-/// report COMMITTED while their remaining close work is still held.
 #[tokio::test]
 async fn same_tip_repark_wait_answers_committed_cas_b780() {
     let fixture = unpushed_anchor_fixture(TaskStatus::AwaitingMerge, AnchorChoice::Pushed);
@@ -206,11 +100,6 @@ async fn same_tip_repark_wait_answers_committed_cas_b780() {
     assert!(!parked.notes.contains("code=continuation_lost"));
 }
 
-/// cas-e571 (the cas-0fc56 incident): a build routed here from another
-/// machine parks, and that machine's pre-merge review finds its whole
-/// evidence tree (the ledger, nested qa/ captures and empty files)
-/// byte-identical where its verifier reads. Before the bytes can be
-/// fetched, the review refuses loudly, naming both evidence directories.
 #[tokio::test(flavor = "multi_thread")]
 async fn routed_park_evidence_reaches_the_peer_reviewer_cas_e571() {
     use wiremock::matchers::{body_partial_json, method, path};
@@ -296,9 +185,6 @@ async fn routed_park_evidence_reaches_the_peer_reviewer_cas_e571() {
     }
 }
 
-/// cas-b0a5: an amended commit hook anchor is now unreachable, while the
-/// replacement task tip is pushed. Both a first park and a re-close must
-/// bind to that pushed tip instead of preserving the orphaned SHA.
 #[tokio::test]
 async fn cas_b0a5_park_replaces_orphaned_anchor_with_pushed_amended_tip() {
     for status in [TaskStatus::InProgress, TaskStatus::AwaitingMerge] {

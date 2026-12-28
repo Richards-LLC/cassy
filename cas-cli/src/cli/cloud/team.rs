@@ -426,7 +426,6 @@ pub(super) fn execute_project_adopt_aliases(cli: &Cli, cas_root: &Path) -> anyho
     Ok(())
 }
 
-// ─── TEAM DEFAULT ────────────────────────────────────────────────────────────
 
 /// Testable entrypoint for `cas cloud team default` — call this directly from
 /// integration tests to avoid touching the real `~/.cas/cloud.json`.
@@ -566,17 +565,8 @@ fn execute_team_set(args: &CloudTeamSetArgs, cli: &Cli, cas_root: &Path) -> anyh
             config.team_slug = target.slug().map(ToString::to_string);
             config.save_to_cas_dir(cas_root)?;
 
-            // cas-1ced: eagerly resolve project canonical_id so the first
-            // sync from a new clone doesn't go out with the wrong scope.
-            // Resolution order: existing config.toml → git remote →
-            // defer (do NOT default to the working-directory basename,
-            // that's the exact bug this task fixes).
             let slug = resolve_project_slug_for_team_set(cas_root);
 
-            // cas-f07a (AC1): warn when the resolved slug is an under-populated
-            // bucket while another team project holds significantly more data.
-            // Best-effort — a network failure silently skips the check; the
-            // team_id is already persisted so the overall command still succeeds.
             let resolved_id_opt = match &slug {
                 SlugResolution::FromConfig(s) | SlugResolution::FromGitRemote(s) => {
                     Some(s.as_str())
@@ -967,14 +957,6 @@ pub(crate) fn check_bucket_ambiguity(
     }
 }
 
-/// Pure-data variant of `execute_team_show` — builds the JSON payload
-/// without doing IO. Used by `execute_team_show` and exposed (via the
-/// `_for_test` wrapper) so integration tests can assert on the shape
-/// without capturing stdout. cas-1ced.
-///
-/// cas-f07a (AC2): uses `resolve_canonical_id` (full 3-step chain) so the
-/// output is never `null` for an active project — the folder name is the
-/// minimum returned when no explicit pin exists.
 fn team_show_json(cas_root: &Path) -> anyhow::Result<serde_json::Value> {
     let config = CloudConfig::load_from_cas_dir(cas_root)?;
     let canonical_id = crate::cloud::resolve_canonical_id(cas_root);
@@ -1045,19 +1027,10 @@ pub fn execute_team_show_for_test(_cli: &Cli, cas_root: &Path) -> anyhow::Result
 
 fn execute_team_show(cli: &Cli, cas_root: &Path) -> anyhow::Result<()> {
     let config = CloudConfig::load_from_cas_dir(cas_root)?;
-    // cas-c117 finding #6: resolve the slug the same way `team auto` does —
-    // project config first, user-level membership cache second — so the two
-    // commands can never disagree about the same UUID.
     let resolved = resolve_team_display_for_show(&config);
 
     match (&resolved.team_id, &resolved.team_slug) {
         (Some(id), slug) => {
-            // cas-f07a (AC2): use the full resolution chain so the slug is
-            // never shown as "<not resolved>" for an active project.  The
-            // 3-step chain is: config.toml → folder name → path hash.  Only
-            // the config-toml step was called before this fix; the folder-name
-            // fallback makes the output actionable even without an explicit
-            // pin.
             let canonical_id = crate::cloud::resolve_canonical_id(cas_root);
             if cli.json {
                 let out = serde_json::json!({
@@ -1144,9 +1117,6 @@ fn execute_team_clear(cli: &Cli, cas_root: &Path) -> anyhow::Result<()> {
             "No team was configured"
         })?;
         fmt.newline()?;
-        // cas-c117: sync now adopts a resolvable team automatically, so
-        // clearing alone is not "make this project personal" — say so rather
-        // than letting the next sync silently re-adopt.
         fmt.write_muted(
             "  The next sync re-adopts your default team. Run `cas cloud team auto off` to keep this project personal.",
         )?;
@@ -1327,7 +1297,6 @@ pub(super) fn execute_team_memories(
         0u16
     };
 
-    // Step 1: Find the project UUID by listing team projects
     let projects_url = format!("{}/api/teams/{}/projects", config.endpoint, team_id);
     let projects_resp = ureq::get(&projects_url)
         .set("Authorization", &format!("Bearer {token}"))
@@ -1367,11 +1336,6 @@ pub(super) fn execute_team_memories(
             if prev_lines > 0 {
                 clear_inline(prev_lines)?;
             }
-            // cas-c117: the old wording ("run `cas cloud sync` to register
-            // it") was circular — the user reaches this line precisely after
-            // a green sync. Sync now registers the project or fails loudly,
-            // so the only remaining explanation is a bucket mismatch: name
-            // the ids involved instead of repeating the instruction.
             anyhow::bail!(
                 "Project '{canonical_id}' is not registered with team {team_id} on {}. \
                  `cas cloud sync` registers it (and now fails loudly if the server refuses), \
@@ -1383,7 +1347,6 @@ pub(super) fn execute_team_memories(
         }
     };
 
-    // Step 2: Fetch team memories for this project
     let mut memories_url = format!(
         "{}/api/teams/{}/projects/{}/memories",
         config.endpoint, team_id, project_uuid
@@ -1465,7 +1428,6 @@ pub(super) fn execute_team_memories(
         return Ok(());
     }
 
-    // Check if there's anything to merge
     if entry_count == 0 && rule_count == 0 && skill_count == 0 {
         if prev_lines > 0 {
             clear_inline(prev_lines)?;
@@ -1483,8 +1445,6 @@ pub(super) fn execute_team_memories(
         return Ok(());
     }
 
-    // Merge into local stores using LWW.
-    // cas-7fbb: apply remote team memories without re-enqueueing to SyncQueue.
     let store = open_store_local(cas_root)?;
     let rule_store = open_rule_store_local(cas_root)?;
     let skill_store = open_skill_store_local(cas_root)?;
@@ -1554,7 +1514,6 @@ pub(super) fn execute_team_memories(
         }
     }
 
-    // Save sync timestamp
     if let Some(pulled_at) = &body.pulled_at {
         config.set_team_memory_sync(&canonical_id, pulled_at);
         config.save_to_cas_dir(cas_root)?;

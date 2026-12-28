@@ -68,9 +68,6 @@ fn remember_dual_enqueues_via_user_level_default_team_id() {
     // Point active_team_id() at our controlled user-level cloud.json.
     env.set("CAS_USER_CLOUD_JSON", &user_cloud_json);
 
-    // Create a project cas_dir with a token, no team_id, but explicit opt-in
-    // so the user-level fallback (Steps 2-3) fires.  Without the opt-in, the
-    // project would stay personal (cas-f8e3 guard, Step 1.5).
     let project_temp = TempDir::new().unwrap();
     let mut project_cfg = make_project_cloud_config_no_team();
     project_cfg.team_auto_promote = Some(true); // explicit opt-in for user-level fallback
@@ -93,7 +90,6 @@ fn remember_dual_enqueues_via_user_level_default_team_id() {
     };
     store.add(&entry).expect("store.add must succeed");
 
-    // Verify the entry landed in the team queue for USER_DEFAULT_TEAM.
     let queue_rows = queue_len_for_team(project_temp.path(), USER_DEFAULT_TEAM);
     assert!(
         queue_rows > 0,
@@ -167,7 +163,6 @@ fn project_team_id_beats_user_default_in_open_store() {
     env.set("CAS_USER_CLOUD_JSON", &user_cloud_json);
 
     let project_temp = TempDir::new().unwrap();
-    // Build a project config WITH an explicit team_id.
     let mut project_cfg = make_project_cloud_config_no_team();
     project_cfg.set_team(PROJECT_TEAM, "project-team");
     project_cfg.save_to_cas_dir(project_temp.path()).unwrap();

@@ -1200,7 +1200,6 @@ mod tests {
                          duration: f64,
                          no_op: bool,
                          supersedes: Option<String>| {
-            // cas-2589: a turn the provider refused never ran.
             let failure = key.ends_with("-refused").then_some(cas_store::TurnFailure::ProviderPolicy);
             let mut event = NewQualityEvent::new(
                 key,
@@ -1351,8 +1350,6 @@ mod tests {
             Some(&task.id),
             refusal.created_at + Duration::minutes(20),
         );
-        // peer-1 is admitted twice and counts once. peer-2 is the second
-        // admission, which the lead's acted turn answers (cas-2589).
         for (id, admitted) in [("peer-1", 4), ("peer-1", 9), ("peer-2", 9)] {
             let message=serde_json::from_value(json!({"id":id,"project_id":"project","recipient_agent_id":lead.id,
                 "sender_agent_id":"remote","sender_name":"peer","sender_label":"other-machine","body":"fixture","created_at":at.to_rfc3339()})).unwrap();

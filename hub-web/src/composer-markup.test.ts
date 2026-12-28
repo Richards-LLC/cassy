@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import { CHECKING_VOICE_INPUT, DRAFT_NOT_SAVED_NOTE, DRAFT_TOO_LONG_NOTE, LISTENING_PLACEHOLDER, VOICE_INPUT_UNSUPPORTED, applyDraftNote, applyMicState, composerMarkup, micPresentation, type MicState } from "./composer-markup";
 import { COMPOSER_ROLE_PLACEHOLDER, composerPlaceholders, dressComposer, fitComposerPlaceholder, fittingPlaceholder } from "./conversation-shell";
 
-/** The production composer, dressed the way the conversation shell dresses it. */
 function composer(): { mic: HTMLButtonElement; field: HTMLTextAreaElement } {
   const slot = document.createElement("div");
   slot.innerHTML = composerMarkup("patient-pelican-9");
@@ -53,14 +52,12 @@ describe("mic states say what they mean (P6, cas-0c80)", () => {
     expect(field.placeholder).toBe(LISTENING_PLACEHOLDER);
     applyMicState(mic, LISTENING);
     expect(field.placeholder).toBe(LISTENING_PLACEHOLDER);
-    // A heartbeat re-render re-dresses the composer mid-dictation; the next sync re-applies Listening.
     dressComposer(field.closest<HTMLElement>(".message")!, "patient-pelican-9", "cas-src");
     applyMicState(mic, LISTENING);
     expect(field.placeholder).toBe(LISTENING_PLACEHOLDER);
     applyMicState(mic, IDLE);
     expect(field.placeholder).toContain("cas-src");
     expect(field.dataset.restingPlaceholder).toBeUndefined();
-    // A permission denial ends dictation in the unavailable state; the field is restored there too.
     applyMicState(mic, LISTENING);
     applyMicState(mic, { mode: "typing", listening: false, detail: "Mic permission was not granted. Type your message instead." });
 
@@ -80,16 +77,13 @@ describe("a long supervisor name keeps the composer one line (3.30.0 journey F9)
   const LONG = "an-extraordinarily-long-supervisor-name-for-truncation-checks-77";
   it("offers the full wording, then the role; never a project alone or a name cut inside the text (cas-1e0f QA F01/F02, cas-71f4)", () => {
     expect(LONG).toHaveLength(64);
-    // cas-71f4 (journey F20): "Message gabber-studio" read as messaging a project.
     expect(composerPlaceholders("gabber-studio")[0]).toContain("gabber-studio");
     expect(composerPlaceholders(undefined)).toEqual([COMPOSER_ROLE_PLACEHOLDER]);
     expect(composerPlaceholders(LONG).some((text) => text.includes("…"))).toBe(false);
-    // Sizing uses caller-owned candidates; changes to product copy do not affect it.
     const measure = (text: string) => text.length * 8;
     const wordings = ["a deliberately longer fixture candidate", "short fixture"];
     expect(fittingPlaceholder(wordings, 245, measure)).toBe(wordings[1]);
     expect(fittingPlaceholder(wordings, 400, measure)).toBe(wordings[0]);
-    // Nothing fits: the shortest, still whole.
     expect(fittingPlaceholder(wordings, 10, measure)).toBe(wordings[1]);
   });
   it("keeps a fitted wording when the field is re-dressed while detached, and refits into dictation's restore slot", () => {
@@ -98,17 +92,14 @@ describe("a long supervisor name keeps the composer one line (3.30.0 journey F9)
     const composer = slot.querySelector<HTMLElement>(".message")!;
     dressComposer(composer, "patient-pelican-9", "gabber-studio");
     const field = slot.querySelector<HTMLTextAreaElement>("#message-text")!;
-    field.placeholder = COMPOSER_ROLE_PLACEHOLDER; // as fitted on a phone
+    field.placeholder = COMPOSER_ROLE_PLACEHOLDER;
     dressComposer(composer, "patient-pelican-9", "gabber-studio");
     expect(field.placeholder).toBeTruthy();
-    // The role wording is every project's short wording, so it stays (cas-71f4)...
     dressComposer(composer, "calm-otter-4", "cas-src");
     expect(field.placeholder).toBe(COMPOSER_ROLE_PLACEHOLDER);
-    // ...while another project's full wording replaces this one's.
     field.placeholder = composerPlaceholders("gabber-studio")[0];
     dressComposer(composer, "calm-otter-4", "cas-src");
     expect(field.placeholder).toContain("cas-src");
-    // While dictation holds the placeholder, a refit only updates what it restores.
     field.dataset.restingPlaceholder = composerPlaceholders("cas-src")[0]; field.placeholder = "fixture dictation in progress";
     fitComposerPlaceholder(field);
     expect(field.placeholder).toBe("fixture dictation in progress");
@@ -124,7 +115,6 @@ describe("a long supervisor name keeps the composer one line (3.30.0 journey F9)
     const send = slot.querySelector("#message-send")!;
     expect(send.querySelector(".send-label")?.textContent).toBeTruthy();
     expect(send.getAttribute("aria-label")).toContain("forge-tools");
-    // No project: the role alone, still no codename.
     dressComposer(slot.querySelector<HTMLElement>(".message")!, LONG);
     expect(field.placeholder).toBe(COMPOSER_ROLE_PLACEHOLDER);
     expect(send.getAttribute("aria-label")).toBeTruthy();
@@ -151,7 +141,6 @@ describe("a draft too long to keep across a reload says so (cas-adfc)", () => {
     applyDraftNote(document, true);
     expect(note.hidden).toBe(false);
     expect(note.textContent).toBe(DRAFT_TOO_LONG_NOTE);
-    // Every further keystroke over the cap leaves the live region untouched.
     for (let index = 0; index < 5; index += 1) applyDraftNote(document, true);
     applyDraftNote(document, false);
     expect(note.hidden).toBe(true);
@@ -170,7 +159,6 @@ describe("a draft the browser could not save says so, and the composer is descri
     expect(note.hidden).toBe(false);
     expect(note.textContent).toBe(DRAFT_NOT_SAVED_NOTE);
     expect(described()).toEqual(["message-status", "message-draft-note"]);
-    // The too-long sentence takes its place when that is the reason.
     applyDraftNote(document, "too-long");
     expect(note.textContent).toBe(DRAFT_TOO_LONG_NOTE);
     expect(described()).toEqual(["message-status", "message-draft-note"]);

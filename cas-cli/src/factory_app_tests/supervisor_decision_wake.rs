@@ -4,9 +4,6 @@ use crate::ui::factory::daemon::runtime::queue_and_events::supervisor_decision_w
 use crate::ui::factory::daemon::FactoryDaemon;
 use crate::ui::factory::daemon::runtime::queue_and_events::{PaneWakeState, ToolCallEvidence};
 
-/// cas-cd3f: the startup brief a `cas claude` launch queues wakes the new
-/// supervisor, whose harness has not taken a turn, a fresh heartbeat and
-/// a repainting pane notwithstanding. Drives the real enqueue.
 #[test]
 fn cas_cd3f_startup_brief_wakes_a_freshly_launched_supervisor() {
     use crate::store::detect::open_prompt_queue_store;

@@ -2,7 +2,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { announce, announceTo } from "./live-region";
 
-/** Records every text the region holds, as a screen reader would hear it. */
 function observed(region: HTMLElement): { heard: string[]; flush(): Promise<void> } {
   const heard: string[] = [];
   const observer = new MutationObserver(() => { if (region.textContent) heard.push(region.textContent); });
@@ -23,7 +22,6 @@ describe("live-region announcements (cas-1380)", () => {
     expect(heard).toEqual(["Enter the folder to grant."]);
     expect(frames).toHaveLength(0);
 
-    // The same refusal again: cleared now, set again on the next frame.
     announceTo(region, "Enter the folder to grant.", { repeat: true }, nextFrame);
     await flush();
     expect(region.textContent).toBe("");
@@ -45,7 +43,6 @@ describe("live-region announcements (cas-1380)", () => {
     announceTo(region, "Write access granted.", {}, nextFrame);
     frames.splice(0).forEach((run) => run());
     expect(region.textContent).toBe("Write access granted.");
-    // An empty text never schedules a repeat.
     announceTo(region, "", { repeat: true }, nextFrame);
     announceTo(region, "", { repeat: true }, nextFrame);
     expect(frames).toHaveLength(0);
@@ -73,7 +70,6 @@ describe("announce: one announcer that works inside modal dialogs (cas-5e11)", (
     expect(polite.textContent).toBe("");
     announce("Copied twice", {}, nextFrame);
     flush();
-    // The newest text wins, in the one region.
     expect(polite.textContent).toBe("Copied twice");
     expect(dialog.querySelectorAll("[data-announcer]")).toHaveLength(1);
   });

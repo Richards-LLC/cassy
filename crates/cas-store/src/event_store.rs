@@ -488,7 +488,6 @@ impl EventStore for SqliteEventStore {
         session_id: &str,
         since: DateTime<Utc>,
     ) -> Result<bool> {
-        // GH #1165: the factory daemon loop calls this; honour its wait budget.
         let conn = crate::shared_db::lock_connection(&self.conn)?;
         Ok(conn.query_row(
             "SELECT EXISTS (SELECT 1 FROM events
@@ -816,7 +815,6 @@ mod tests {
     fn test_prune() {
         let (store, _dir) = setup_store();
 
-        // Record an event
         store
             .record(&Event::new(
                 EventType::TaskStarted,
@@ -850,9 +848,6 @@ mod tests {
             .unwrap_or(0)
     }
 
-    /// cas-e193: telemetry retention deletes only aged telemetry types; every
-    /// lifecycle type (task, commit, verification, ...) survives at any age
-    /// because provenance and task-ownership readers scan them unbounded.
     #[test]
     fn telemetry_retention_prunes_only_aged_telemetry_types_cas_e193() {
         let (store, _dir) = setup_store();
@@ -881,9 +876,6 @@ mod tests {
         assert_eq!(count_type(&store, EventType::SupervisorInjected), 2);
     }
 
-    /// cas-e193: one delete transaction never removes more than
-    /// EVENT_PRUNE_MAX_BATCH rows, whatever batch size the caller asks for,
-    /// and a run stops at its batch budget with the backlog reported.
     #[test]
     fn telemetry_retention_batches_never_exceed_the_bound_cas_e193() {
         let (store, _dir) = setup_store();
@@ -919,8 +911,6 @@ mod tests {
         assert_eq!(count_type(&store, EventType::SupervisorInjected), 0);
     }
 
-    /// cas-e193: archive_old works in bounded batches — each batch is archived
-    /// before its rows are deleted, and the run still drains the backlog.
     #[test]
     fn archive_old_archives_and_deletes_in_bounded_batches_cas_e193() {
         let (store, dir) = setup_store();

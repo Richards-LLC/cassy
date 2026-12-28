@@ -319,9 +319,6 @@ fn hub_restart_json_emits_one_value_with_stop_and_start_outcomes() {
         String::from_utf8_lossy(&stop.stderr)
     );
 
-    // cas-bcef: hold an old stop after quiescence but before cleanup. A peer
-    // launch must wait for that cleanup, rather than publish a record which
-    // the old stop can subsequently unlink.
     {
         let race_home = private_home();
         let paths = HubRuntimePaths::new(race_home.path().join(".cas/hub"));
@@ -876,8 +873,6 @@ fn factory_worker_hub_record_uses_its_joined_server_scope() {
             cgroup.contains("/cas-server-") && cgroup.ends_with(&format!("-hub-{pid}")),
             "worker hub must record its generation-specific cas-server scope: {cgroup}"
         );
-        // cas-719e: this restart retains the old scope snapshot, but pauses
-        // before its stop wait so a peer can publish a ready replacement.
         let old_scope = PathBuf::from(cgroup);
         let paths = HubRuntimePaths::new(home.path().join(".cas/hub"));
         let barrier = home.path().join("stop-adoption-barrier");

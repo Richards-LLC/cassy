@@ -218,8 +218,6 @@ fn extract_pid(output: &str) -> u32 {
 #[tokio::test]
 async fn server_start_list_stop_round_trip() {
     let env = TestEnv::new();
-    // GH #1368: disposable npm-exec -> shell -> server shape. The server
-    // publishes its actual port; no package installation or fixed host port.
     let fixture = env.workdir.join("npm-exec.py");
     std::fs::write(&fixture, r#"import json, os, pathlib, socket, subprocess, sys, time
 root = pathlib.Path(__file__).parent
@@ -522,7 +520,7 @@ async fn cas_7694_immediate_exit_reports_failure_and_log_tail() {
 async fn cas_9723_worker_stops_owned_server_but_not_another_workers() {
     use cas::types::{Agent, AgentRole, Task, TaskStatus};
     // Orphaned servers reparent here and are never reaped, so each stopped one
-    // stays a zombie: the state a busy init leaves for a moment (cas-776b).
+    // stays a zombie: the state a busy init leaves for a moment.
     // SAFETY: only changes which process adopts this process's orphans.
     #[cfg(target_os = "linux")]
     assert_eq!(unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1) }, 0);

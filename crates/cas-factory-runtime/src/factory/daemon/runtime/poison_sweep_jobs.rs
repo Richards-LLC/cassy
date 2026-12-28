@@ -326,8 +326,6 @@ pub fn page_operator_for_stalled_message(
     }
     let summary = format!("Delivery confirmation missing: {} to {}", row.source, row.target);
     let message = format!(
-        // cas-c1598: claim only what Cassy observed. A missing read receipt
-        // is not proof that the recipient never started a turn.
         "Cassy has no read, acknowledgement or observed turn for message #{} from {} (sent {}) to {}. Its sender has been told. If {} has not acted on it, type in its pane to wake it, or take the work over.\n\n{}",
         row.id,
         row.source,

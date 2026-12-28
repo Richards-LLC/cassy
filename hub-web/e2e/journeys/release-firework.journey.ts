@@ -7,7 +7,6 @@ import { test, expect, holdPageClock, journeyPart } from "./journey";
 import { SUPERVISOR, ThemeDouble } from "./theme-double";
 import { ATLAS, STUDIO } from "./world";
 
-/** Counts every firework surface the page mounts, from the first script of each load. */
 const watchShows = (page: Page) => page.addInitScript(() => {
   let seen = 0;
   new MutationObserver(records => {
@@ -20,7 +19,6 @@ const watchShows = (page: Page) => page.addInitScript(() => {
 });
 const shownCount = (page: Page) => page.evaluate(() => Number(document.documentElement.dataset.observedFireworks ?? 0));
 
-/** Pixels the show has painted: the rocket is a few hundred, a burst is thousands. */
 const painted = (page: Page) => page.getByTestId("firework-show").evaluate(surface => {
   const canvas = surface as HTMLCanvasElement;
   const pixels = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height).data;
@@ -30,11 +28,6 @@ const painted = (page: Page) => page.getByTestId("firework-show").evaluate(surfa
 });
 const BURST_PIXELS = 1500;
 
-/**
- * The show stops itself when its frames come slower than its budget, which a
- * loaded host makes them (src/firework-show.ts). The journey draws it on a held
- * page clock instead: one frame every 16 ms whatever the host, up to its burst.
- */
 const drawBurst = async (page: Page) => {
   await expect(page.getByTestId("firework-show")).toBeAttached();
   await page.clock.runFor(1200);
@@ -135,7 +128,6 @@ test("HUB-J3 the firework demo follows the active theme on desktop and phone", j
         await page.emulateMedia({ colorScheme });
         await holdPageClock(page);
         await page.goto("?celebrate=1");
-        // The release show is the table's preset: draw to its burst, not the rocket before it.
         await drawBurst(page);
         expect(await painted(page)).toBeGreaterThan(BURST_PIXELS);
         await expect(firework).toHaveCSS("pointer-events", "none");
@@ -171,7 +163,6 @@ test("HUB-J3 a supervisor's live show plays on the open page, and a hub's replay
   const streamOpen = () => expect.poll(() => page.evaluate(
     host => (window as unknown as { __journeyEventStreamOpens: Record<string, number> }).__journeyEventStreamOpens[host] ?? 0, `${ATLAS.id}.test`,
   )).toBeGreaterThan(0);
-  /** Delivers hub events and waits until the page has handled them: its catalog read follows every event. */
   const send = async (events: Parameters<typeof hub.sendMachineEvents>[1]) => {
     await streamOpen();
     const before = hub.catalogFetchCount(ATLAS.id);
@@ -191,14 +182,12 @@ test("HUB-J3 a supervisor's live show plays on the open page, and a hub's replay
   expect(await shownCount(page)).toBe(1);
   await page.clock.resume();
 
-  // A new page is sent the hub's retained rows first, then live ones: only a live row plays.
   await page.reload();
   await connected();
   await send([{ kind: "stream_metadata", epoch: "journey", oldest_sequence: 1, latest_sequence: 1, retained: 1 }, row(1), { kind: "replay_complete" }]);
   await send([row(2)]);
   expect(await shownCount(page)).toBe(1);
 
-  // Reduced motion plays nothing; the next show after it still does.
   await page.emulateMedia({ reducedMotion: "reduce" });
   await send([row(3)]);
   expect(await shownCount(page)).toBe(1);
@@ -232,7 +221,6 @@ test("HUB-J3 pick a saved show on desktop and play the built-in show on a phone 
       const serverTime = cooldownHubTime / 1000;
       const claims = JSON.parse(Buffer.from(request.headers().dpop.split(".")[1], "base64url").toString("utf8"));
       playProofTimes.push(claims.iat - serverTime);
-      // The real hub refuses a future DPoP timestamp and supplies its time.
       if (claims.iat > serverTime) {
         await route.fulfill({ status: 401, json: { error: "unauthorized", reason: "stale_proof", retryable: true, server_time: serverTime } });
         return;

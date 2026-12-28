@@ -139,11 +139,9 @@ describe("installation transaction using real WebCrypto and catalog code", () =>
     const broken: ExchangeOptions["fetcher"] = async () => { throw new TypeError("network unavailable"); };
     await expect(f.access.pair(options(f, broken))).rejects.toBeInstanceOf(PairingCleanupError);
     expect([...f.keys.values()][0]!.pending).toBeDefined();
-    // Pending recovery keeps a hash commitment, never the invitation bearer.
     const token = options(f, broken).invitation.token;
     expect(JSON.stringify([...f.keys.values()])).not.toContain(token);
     expect([...f.keys.values()][0]!.pending?.invitationHash).toHaveLength(43);
-    // The same record remains safe after the ten-minute invitation lifetime.
     vi.useFakeTimers();
     await vi.advanceTimersByTimeAsync(600_001);
     expect(JSON.stringify([...f.keys.values()])).not.toContain(token);

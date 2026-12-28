@@ -1,6 +1,4 @@
 // @vitest-environment jsdom
-// cas-16eed: failed sends and stale questions can be dismissed and never crowd
-// the conversation.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { installAttentionObjects, RETIRED_LINES } from "./attention-objects";
 import { ConversationHistory } from "./conversation-history";
@@ -26,7 +24,7 @@ describe("failed sends in the history", () => {
     const history = new ConversationHistory();
     refused(history, "x", "Do the burn down");
     history.submit("y", "sup", "Delivered one", at(9, 1));
-    expect(history.dismissSend("y")).toBe(false); // a send still in flight is not a failed send
+    expect(history.dismissSend("y")).toBe(false);
     expect(history.dismissSend("x")).toBe(true);
     expect(history.dismissSend("x")).toBe(false);
     expect(history.visibleEvents().map((event) => event.kind === "send" && event.value.id)).toEqual(["y"]);
@@ -221,9 +219,6 @@ describe("swipe to dismiss", () => {
     chip.dispatchEvent(pointer("pointerup", 150));
     chip.click();
     expect(clicked).not.toHaveBeenCalled();
-    // A swipe may produce no compatibility click (including a dismissed card
-    // restored from the unsent chip). Its suppression must not eat the next
-    // deliberate press on Edit, even before the fallback timer expires.
     swipe(element, 50);
     chip.dispatchEvent(pointer("pointerdown", 100, 0, "mouse"));
     chip.dispatchEvent(pointer("pointerup", 100, 0, "mouse"));
@@ -244,7 +239,6 @@ describe("in the thread", () => {
     const dismiss = bubble()!.querySelector<HTMLButtonElement>(".conversation-dismiss")!;
     expect(dismiss.getAttribute("aria-label")).toBeTruthy();
     expect(bubble()!.dataset.swipe).toBe("dismiss");
-    // Last in the card's tab order: Edit and Retry keep their row.
     expect([...bubble()!.querySelectorAll("button")].map((button) => button.className)).toEqual(["conversation-edit", "conversation-retry", "conversation-dismiss"]);
     expect(view.unsent.hidden).toBe(true);
     dismiss.focus();
@@ -254,10 +248,9 @@ describe("in the thread", () => {
     expect(view.unsent.hidden).toBe(false);
     expect(view.unsent.textContent).toContain("1");
     expect(view.unsent.getAttribute("aria-label")).toContain("1");
-    // Keyboard focus follows to the way back, never the page body.
     expect(document.activeElement).toBe(view.unsent);
     refused(history, "z", "Second try", at(9, 5)); view.update();
-    swipe(bubble()!, 0); // a tap is not a swipe
+    swipe(bubble()!, 0);
     expect(bubble()).not.toBeNull();
     bubble()!.querySelector<HTMLButtonElement>(".conversation-dismiss")!.click();
     expect(view.unsent.getAttribute("aria-label")).toContain("2");
@@ -353,14 +346,12 @@ describe("keyboard up while following the tail", () => {
     Object.defineProperty(thread, "clientHeight", { configurable: true, get: () => height });
     Object.defineProperty(thread, "scrollHeight", { configurable: true, get: () => 1000 });
     view.update();
-    await frames(); // the initial pin settles
-    thread.scrollTop = 400; thread.dispatchEvent(new Event("scroll")); // at the tail, 600 tall
-    // The keyboard comes up: the thread is 200 tall and the browser keeps the old scrollTop.
+    await frames();
+    thread.scrollTop = 400; thread.dispatchEvent(new Event("scroll"));
     height = 200; thread.scrollTop = 400; thread.dispatchEvent(new Event("scroll"));
     expect(view.jump.hidden).toBe(true);
     expect(thread.scrollTop).toBe(1000);
     await frames();
-    // A scroll at an unchanged height is the reader's: it stops following.
     thread.scrollTop = 100; thread.dispatchEvent(new Event("scroll"));
     expect(view.jump.hidden).toBe(false);
   });

@@ -1,8 +1,3 @@
-//! Unit tests for the cas-49f1 zero-hit search-manifest guardrail
-//! ([`run_search_manifest_gate`]). Covers the cas-94a3 regression
-//! scenario directly: a manifest where one search step (the
-//! operator-turn grep pattern) returned 0 hits while sibling greps
-//! against the same corpus returned hundreds.
 use super::*;
 
 fn spike_task() -> Task {

@@ -143,13 +143,11 @@ pub fn server_stop_reaps_script_wrapped_cas_factory_descendants() {
         record.pid, workload_pid,
         "the fixture must include a wrapper"
     );
-    // cas-c62f: `script -c` runs the command through a shell that leads the
-    // new session. Whether that shell execs `cas` or forks it varies by shell
-    // and host, so the workload's group is its own pid only sometimes; the
-    // assembly build saw the shell's group (309931 for workload 309933). The
-    // property this test depends on is that the workload has left the
-    // registry's session and group, so a group-wide signal cannot reach it
-    // and `stop` must reap the escaped descendant.
+    // `script -c` runs the command through a shell that leads the new session. Whether that shell
+    // execs `cas` or forks it varies by shell and host, so the workload's group is its own pid
+    // only sometimes; the assembly build saw the shell's group (309931 for workload 309933). The
+    // property this test depends on is that the workload has left the registry's session and
+    // group, so a group-wide signal cannot reach it and `stop` must reap the escaped descendant.
     let (workload_group, workload_session, registry_group, registry_session) = unsafe {
         (
             libc::getpgid(workload_pid as libc::pid_t),
@@ -562,10 +560,6 @@ pub fn forget_removes_only_the_named_record_and_is_idempotent() {
     let _ = stop(&cas_root, &b);
 }
 
-// ---------------------------------------------------------------------------
-// The headline claim (GH #87): a registered-shared server survives worker
-// teardown; an unregistered process does not.
-// ---------------------------------------------------------------------------
 
 /// Process-group tier, the floor on every host. Every registered server gets a
 /// dedicated process group. A private server remains in the worker's cgroup,

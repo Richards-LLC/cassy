@@ -8,9 +8,6 @@ use crate::mcp::tools::core::task::lifecycle::close_ops::zero_change_close_tests
     commit_file, git, head_sha, init_worker_repo_with_origin,
 };
 
-/// cas-defb: a no-code delivery is its validated external proof, not the
-/// moving epic head. A sibling merge into the epic during review must not
-/// stale its dispatch (three re-dispatches in 20 minutes on 2026-10-27).
 #[tokio::test]
 async fn no_code_dispatch_survives_a_sibling_merge_into_its_epic_cas_defb() {
     use crate::mcp::CasService;
@@ -82,10 +79,6 @@ async fn no_code_dispatch_survives_a_sibling_merge_into_its_epic_cas_defb() {
     let retry = cas_store::get_latest_verification_dispatch(&cas_dir, &task.id).unwrap().unwrap();
     assert_eq!(retry.id, dispatch.id, "close retries must reuse the no-code dispatch");
 
-    // cas-f43d (GH #1513 ask 4): a read-only investigation declared with
-    // no_delivery, without the no-code note, is pinned the same way: the
-    // epic tip moving and the checkout's uncommitted files changing must
-    // not stale its dispatch.
     let mut sweep = Task::new("cas-f43d-sweep".into(), "read-only sweep".into());
     sweep.status = TaskStatus::InProgress;
     sweep.assignee = Some(worker.into());

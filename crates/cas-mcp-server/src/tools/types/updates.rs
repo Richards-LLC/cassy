@@ -91,9 +91,6 @@ pub struct RuleUpdateRequest {
     pub change_note: Option<String>,
 }
 
-// ============================================================================
-// Skill Update Request
-// ============================================================================
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct SkillUpdateRequest {

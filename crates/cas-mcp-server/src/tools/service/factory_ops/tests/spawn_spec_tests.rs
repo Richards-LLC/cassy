@@ -226,9 +226,7 @@ fn codex_spawn_picks_most_binding_headroom_by_default_cas_2820() {
     let mut specs = build_spawn_specs_with_project_config(1, Some("codex"), None, None, None, None, None).unwrap();
     let receipt = recommend_spawn_accounts(&mut specs, false, &Default::default(), &Default::default(), now, |provider| {
         let row = crate::account_selection::tests::row;
-        // Fullest, but its weekly window resets first.
         let support = row(provider, "support", 2, 85.0, 0.0);
-        // Lowest weekly, but its 5h window binds.
         let daniel = row(provider, "daniel", 150, 3.0, 40.0);
         let pippenz = row(provider, "pippenz", 120, 6.0, 0.0);
         Ok(vec![support, daniel, pippenz])
@@ -423,12 +421,6 @@ fn lane_spawn_specs_reject_empty_or_zero_slot_requests() {
         .expect_err("lane must name a real worker slot");
 }
 
-// -----------------------------------------------------------------------
-// cas-28a4 / GH #71: an invalid cli+model pairing must never reach the
-// spawn queue. The live report: `model=claude-opus-4-5` with no `cli=`
-// resolved to the stock Codex default and spawned two Codex workers
-// carrying a Claude slug, with no error.
-// -----------------------------------------------------------------------
 
 #[test]
 fn spawn_spec_rejects_claude_model_on_explicit_codex_cli() {
@@ -883,8 +875,6 @@ fn model_slug_families_are_classified_conservatively() {
         "unknown slugs must not be guessed into a harness"
     );
 
-    // cas-2940: gemini-* infers cli=agy when omitted, rejects non-agy clis,
-    // and cli=agy continues accepting both Gemini and cross-provider slugs.
     let _home = TestEnvGuard::temp_home();
     let inferred = decoded_spawn_spec(&build_spawn_spec_json(None, Some("gemini-4-neon-xhigh"), None).unwrap());
     assert_eq!(inferred.cli, SupervisorCli::Agy);

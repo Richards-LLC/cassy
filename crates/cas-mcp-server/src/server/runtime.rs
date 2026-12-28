@@ -28,10 +28,6 @@ async fn run_transport(hooks: ServerHooks) -> anyhow::Result<()> {
     { run_server_impl(hooks).await }
 }
 
-// Startup pull is an apply-remote path: using the normal openers here wraps
-// the stores in Syncing*, which feeds each pulled row back into SyncQueue.
-// Keep these narrow helpers so the startup call site and its regression test
-// share the same non-syncing contract.
 fn open_startup_pull_entry_store(
     cas_root: &std::path::Path,
 ) -> crate::error::Result<Arc<dyn crate::store::Store>> {
@@ -95,8 +91,6 @@ fn ensure_mcp_schema(cas_root: &std::path::Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-// Kept at the startup call site so its scope and network behavior are tested
-// without starting an MCP transport or the background daemon.
 fn startup_cloud_pull(
     cas_root: &std::path::Path,
 ) -> crate::error::Result<crate::cloud::SyncResult> {
@@ -132,7 +126,6 @@ fn startup_cloud_pull(
     let prompt_store = open_prompt_store(cas_root)?;
     let file_change_store = open_file_change_store(cas_root)?;
     let commit_link_store = open_commit_link_store(cas_root)?;
-    // CloudSyncer::pull selects only pull_team when team_only is enabled.
     syncer.pull(
         store.as_ref(),
         task_store.as_ref(),
@@ -171,19 +164,9 @@ pub async fn prepare_service_with_credentials(
             }
         };
 
-    // Install panic hook before anything else can panic. Routes panics to a
-    // dedicated file under `.cas/logs/cas-serve-{date}.log` with timestamp,
-    // PID, and a full backtrace. The default hook still runs so stderr goes
-    // to the MCP client as before.
-    //
-    // Without this, panics in tool handlers kill the process and the crash
-    // output is lost — the MCP client only sees "Connection closed" and the
-    // auto-respawn path gives us no diagnostic trail.
     install_serve_panic_hook(&cas_root);
 
-    // GH #1170: refuse a `.cas` without an initialized store before anything
-    // opens `cas.db`. Opening it created an empty database here, which then
-    // read as "already initialized" to `cas init`.
+    // A SQLite store opener can create a missing database, so check initialization before opening it.
     if !crate::store::detect::cas_store_present(&cas_root) {
         anyhow::bail!(
             "no Cassy store in {} (no initialized cas.db); run `cas init` in {}",
@@ -192,9 +175,6 @@ pub async fn prepare_service_with_credentials(
         );
     }
 
-    // This is deliberately before every remaining background path and every
-    // store opener. All MCP configurations — including freshly spawned
-    // factory workers — enter through `cas serve` and share this boundary.
     ensure_mcp_schema(&cas_root)?;
     crate::qa_post_release::spawn_runner(cas_root.clone());
     crate::fast_lane_walk::spawn_runner(cas_root.clone());
@@ -222,12 +202,6 @@ pub async fn prepare_service_with_credentials(
         });
     }
 
-    // Run startup cloud pull in a background task with a short timeout
-    // so a slow/unreachable cloud endpoint never blocks MCP server startup.
-    //
-    // Hold the JoinHandle so that if `eager_init_stores` aborts startup we can
-    // cancel this task instead of leaving it racing the dying process to open
-    // the same DB that just refused to open (cas-5c05 review A2).
     let cloud_sync_handle = cloud_sync_allowed.then(|| {
         let cas_root_bg = cas_root.clone();
         tokio::task::spawn(async move {
@@ -256,9 +230,6 @@ pub async fn prepare_service_with_credentials(
         let daemon_config = cas_config.daemon();
         let cloud_config = cas_config.cloud.clone().unwrap_or_default();
         let project_dir = cas_factory_ops::daemon::indexing::code_project_root(&cas_root);
-        // cas-8256: one code index per project. Only the canonical checkout's
-        // process indexes, reconciles and purges; a factory worker or linked
-        // worktree reads the canonical index through the shared store.
         let code_role = cas_factory_ops::daemon::canonical_code_index::code_index_role(&cas_root);
         match &code_role {
             cas_factory_ops::daemon::canonical_code_index::CodeIndexRole::Reader(reason) => {
@@ -300,7 +271,6 @@ pub async fn prepare_service_with_credentials(
             cloud_sync_enabled: cloud_sync_allowed && cloud_config.auto_sync,
             cloud_sync_interval_secs: cloud_config.interval_secs.max(1),
             index_code: code_config.enabled && code_role.is_writer(),
-            // cas-ba66: the code-vector queue belongs to the canonical writer.
             drain_code_vectors: code_role.is_writer(),
             code_watch_paths,
             code_extensions: code_config.extensions.clone(),
@@ -325,25 +295,13 @@ pub async fn prepare_service_with_credentials(
 
     let core = CasCore::with_daemon(cas_root.clone(), activity, daemon.clone());
 
-    // Eagerly initialize all stores before serving MCP requests.
-    // This moves cold-start overhead (connection open, schema init) out of the
-    // first tool call path, preventing timeouts on the initial request.
-    //
-    // Failure here is fatal: a partially-initialized server would respond to
-    // `tools/list` with the full registry but every call would error, which is
-    // the silent-degradation mode this guard exists to prevent (cas-5c05).
     if let Err(e) = eager_init_stores(&core, &cas_root) {
-        // Cancel the cloud-sync task before bubbling the error so it stops
-        // racing for the same DB during the parent's shutdown window.
         if let Some(handle) = cloud_sync_handle {
             handle.abort();
         }
         return Err(e);
     }
 
-    // Eager auto-registration for factory workers where SessionStart hook may not fire.
-    // When CAS_SESSION_ID is set (by PtyConfig::claude()), register immediately so the
-    // agent appears in worker_status before any MCP tool call is made.
     if let Ok(session_id) = std::env::var("CAS_SESSION_ID") {
         if !session_id.is_empty() {
             let agent_name =
@@ -353,7 +311,6 @@ pub async fn prepare_service_with_credentials(
                 agent_name,
                 &session_id[..8.min(session_id.len())]
             );
-            // register_agent binds the committed canonical row before returning.
             if let Err(e) = core.register_agent(session_id, agent_name, None) {
                 serve_stderr!("[Cassy] Eager registration failed: {e}");
             }
@@ -371,8 +328,6 @@ pub async fn prepare_service_with_credentials(
         serve_stderr!("[Cassy] Failed to refresh managed Violet proxy config: {error}");
     }
 
-    // cas-1a9d: drop upstreams a `cas mcp add <name> --help` once registered
-    // (command a flag or URL scheme) so they stop failing to spawn.
     #[cfg(feature = "mcp-proxy")]
     for path in [
         Some(project_proxy_path.clone()),
@@ -393,7 +348,6 @@ pub async fn prepare_service_with_credentials(
         }
     }
 
-    // Load MCP proxy config from .cas/proxy.toml (project) and ~/.config/code-mode-mcp/config.toml (user)
     #[cfg(feature = "mcp-proxy")]
     let proxy = {
         let cfg = load_proxy_config_for_process(&cas_root);
@@ -409,8 +363,6 @@ pub async fn prepare_service_with_credentials(
                     cfg.servers.len()
                 );
                 let snapshot_config = cfg.clone();
-                // cas-b3b4a: cached upstreams start on their first call and
-                // stop when idle, so a session that never uses one never runs it.
                 let idle_timeout = proxy_idle_timeout(&snapshot_config);
                 match cmcp_core::ProxyEngine::from_configs_with_catalog(
                     cfg.servers,
@@ -483,7 +435,6 @@ pub async fn prepare_service_with_credentials(
     #[cfg(not(feature = "mcp-proxy"))]
     let _proxy: Option<()> = None;
 
-    // Register proxy with daemon for hot-reload watching
     #[cfg(feature = "mcp-proxy")]
     if let (Some(d), Some(p)) = (&daemon, &proxy) {
         d.set_proxy(Arc::clone(p)).await;
@@ -499,10 +450,6 @@ pub async fn prepare_service_with_credentials(
     #[cfg(not(feature = "mcp-proxy"))]
     let service = CasService::new(core);
 
-    // Empty-registry guard — if the tool router somehow ends up empty, refuse
-    // to start. Otherwise the server would respond to `tools/list` with `[]`
-    // and the MCP client (e.g. Claude Code) silently shows zero Cassy tools to
-    // the agent with no surfaced error. See cas-5c05.
     let tool_names = service.registered_tool_names();
     if tool_names.is_empty() {
         anyhow::bail!(
@@ -526,18 +473,10 @@ pub async fn prepare_service_with_credentials(
 async fn run_server_impl(hooks: ServerHooks) -> anyhow::Result<()> {
     use rmcp::ServiceExt;
     let cas_root = resolve_mcp_serve_root()?;
-    // Parent-death watchdog (cas-82d6c). Armed before any store is opened so a
-    // startup that wedges *before* the transport exists is covered too. It
-    // must also precede schema migration: an orphaned worker can otherwise
-    // hold the database mid-migration indefinitely. See `parent_watchdog` for
-    // why stdin EOF is not sufficient and why the server reaps itself rather
-    // than being reaped.
     let parent_watchdog = crate::server::parent_watchdog::spawn();
 
-    // cas-2a49 (GH #1143): start reading stdin now, ahead of the multi-second
-    // store, daemon and proxy boot. A client's pre-initialize version probe
-    // (Claude Code's `server/discover`) then gets an immediate Method-not-found
-    // reply instead of reaching rmcp first, which made this process exit.
+    // Claude Code sends server/discover before initialize.
+    // Intercept the probe before rmcp sees it and aborts the handshake.
     let guarded_stdin =
         crate::server::pre_initialize_guard::spawn(tokio::io::stdin(), tokio::io::stdout());
 
@@ -550,10 +489,7 @@ async fn run_server_impl(hooks: ServerHooks) -> anyhow::Result<()> {
     #[cfg(not(feature = "mcp-proxy"))]
     let _ = hooks;
     let server = service.serve((guarded_stdin, tokio::io::stdout())).await?;
-    // Two ways out: the transport ends (stdin EOF / client disconnect), or the
-    // watchdog proves the harness that spawned us is gone. The second exists
-    // because the first never fires when the stdin write end outlives the
-    // harness — a pty, or a sibling that inherited the pipe (cas-82d6c).
+    // A PTY or a sibling with an inherited stdin write end can prevent EOF after the harness exits.
     let waiting = server.waiting();
     tokio::pin!(waiting);
     let end_reason = tokio::select! {
@@ -591,14 +527,12 @@ pub async fn install_proxy_policy(
     engine: &cmcp_core::ProxyEngine,
     config: &cmcp_core::config::Config,
 ) {
-    // cas-53ce (GH #1168): proxy.toml `call_timeout_secs`, default 90 s.
     engine.set_call_timeout(config.call_timeout());
     let routes = config
         .allowlist
         .iter()
         .filter(|route| !route.supervisor_only)
         .map(|route| cmcp_core::ExternalToolRoute::new(route.server.clone(), route.tool.clone()));
-    // GH #988: `supervisor:` entries are callable by supervisors only.
     let supervisor_routes = config
         .allowlist
         .iter()
@@ -620,8 +554,6 @@ pub async fn install_proxy_policy(
                 ),
             ]
         });
-    // cas-ff74 (GH #1005 item 2): `worker_access = "read-only"` servers give
-    // workers their read routes only, e.g. vercel.get_runtime_errors.
     let worker_read_only_servers = config
         .worker_access
         .iter()
@@ -673,31 +605,10 @@ async fn proxy_boot_reachability_receipt(engine: &cmcp_core::ProxyEngine) -> Str
     )
 }
 
-/// Total time budget for the eager store-init phase before `cas serve` aborts.
-///
-/// This budget exists to convert silent zero-tools mode into a loud failure —
-/// not to time-police healthy startup. Three forces set its value:
-///
-/// 1. **Real-incident floor.** The cas-5c05 trigger was a 15-hour `cas init`
-///    hang on the same project. Anything in the seconds-to-minute range
-///    catches that with massive headroom.
-/// 2. **Thundering-herd ceiling.** investigation-mcp-worktree.md (cas-09f1,
-///    2026-03-25) documents 6 concurrent `cas serve` processes opening the
-///    same `cas.db`. Each store has a 5s SQLite `busy_timeout`, so realistic
-///    cross-process contention can stack to a low-tens-of-seconds for a
-///    legitimate factory startup. The budget must tolerate that.
-/// 3. **MCP client deadline.** Claude Code's `initialize`/`tools/list`
-///    handshake gives up around 60s. The budget must be strictly less so the
-///    abort surfaces as a visible error to the client rather than racing the
-///    client's own timeout.
-///
-/// 45s sits comfortably between all three: ~1200× the realistic contention
-/// floor, ~15s margin under the MCP client deadline, and orders of magnitude
-/// shorter than any pathological hang the original incident exhibited.
-/// Tuned per cas-5c05 review (supervisor verification).
+/// Claude Code allows about 60 seconds for `initialize` and `tools/list`.
+/// The budget leaves time for multiple SQLite busy waits during concurrent startup.
 const EAGER_INIT_BUDGET: std::time::Duration = std::time::Duration::from_secs(45);
 
-/// cas-b3b4a: where proxy upstream tool catalogs persist between serves.
 #[cfg(feature = "mcp-proxy")]
 const PROXY_CATALOG_FILE: &str = "proxy-catalog.json";
 
@@ -711,7 +622,6 @@ fn proxy_idle_timeout(config: &cmcp_core::config::Config) -> Option<std::time::D
     }
 }
 
-/// Stop idle upstreams once a minute for as long as the engine lives.
 #[cfg(feature = "mcp-proxy")]
 fn spawn_idle_upstream_sweeper(
     engine: &std::sync::Arc<cmcp_core::ProxyEngine>,
@@ -790,10 +700,6 @@ fn eager_init_stores(core: &CasCore, cas_root: &std::path::Path) -> anyhow::Resu
     step("search_index", &mut || {
         core.open_search_index().map(|_| ()).map_err(map_mcp_err)
     })?;
-    // Note: `core.load_config()` is intentionally not in the eager-init list.
-    // It returns Config (not Result) and falls back to a default on read
-    // failure, so it cannot signal anything actionable to surface here. It
-    // gets called lazily via the OnceLock cache on first tool dispatch.
 
     serve_stderr!(
         "[Cassy] Stores initialized in {}ms",
@@ -954,7 +860,6 @@ pub(super) fn release_backend_tasks(
         Err(crate::store::StoreError::NotFound(_)) => return Ok(()),
         Err(error) => return Err(error.into()),
     };
-    // An old front can finish draining after its replacement has registered.
     if agent.role == crate::types::AgentRole::Supervisor
         && (agent.pid != Some(backend) || agent.pid_starttime.is_some_and(|stamp| start != Some(stamp)))
     {
@@ -1134,17 +1039,12 @@ pub fn publish_proxy_snapshot(
     let bytes = serde_json::to_vec_pretty(snapshot)
         .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
     with_proxy_cache_lock(cas_root, true, || {
-        // This rename is the only authoritative commit point. The historical
-        // two-file projections below are compatibility/forensic artifacts;
-        // production readers never use them as evidence.
         atomic_write_proxy_cache_file(cas_root, PROXY_SNAPSHOT_CACHE, &bytes)?;
         if snapshot.state != ProxySnapshotState::Unavailable {
             let catalog = serde_json::to_vec(&snapshot.catalog)
                 .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
             let health = serde_json::to_vec_pretty(&snapshot.health)
                 .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
-            // Compatibility projections are best effort and never influence
-            // whether the authoritative commit succeeded.
             let _ = atomic_write_proxy_cache_file(cas_root, "proxy_catalog.json", &catalog);
             let _ = atomic_write_proxy_cache_file(cas_root, "proxy_health.json", &health);
         }
@@ -1294,9 +1194,6 @@ pub fn load_proxy_config_for_process(cas_root: &std::path::Path) -> anyhow::Resu
     let mut config = load_proxy_config(cas_root)?;
     if let Some(policy) = worker_proxy_policy(cas_root)? {
         config.servers.retain(|name, _| !policy.denies_server(name));
-        // Explicit stdio env is installed after inheriting the worker process
-        // environment. Remove denied keys here, before credential resolution,
-        // for both the initial engine and reloads of retained allowed servers.
         for server in config.servers.values_mut() {
             if let cmcp_core::config::ServerConfig::Stdio { env, .. } = server {
                 env.retain(|name, _| !policy.denies_env(name));
@@ -1482,8 +1379,6 @@ pub async fn write_proxy_snapshot_cache_for_config(
     engine: &cmcp_core::ProxyEngine,
     config: &cmcp_core::config::Config,
 ) -> anyhow::Result<()> {
-    // The shared project snapshot belongs to the full supervisor engine.
-    // A restricted worker must not erase its health/catalog or fingerprint.
     if worker_proxy_policy(cas_root)?.is_some() { return Ok(()) }
     let health = engine.health_snapshot().await.sanitized();
     let generated_at_ms = health.generated_at_ms;
@@ -1572,9 +1467,6 @@ pub async fn write_proxy_health_cache(cas_root: &std::path::Path, engine: &cmcp_
     }
 }
 
-// =============================================================================
-// Unit tests for resolve_mcp_serve_root (cas-7cc3)
-// =============================================================================
 #[cfg(test)]
 mod tests {
     #[test]
@@ -1837,9 +1729,6 @@ mod tests {
             .expect_err("a corrupt migration ledger must refuse MCP startup")
             .to_string();
 
-        // Derived from the migration ledger rather than hardcoded: the refusal
-        // names whichever schema version this binary requires, so adding a
-        // migration must not require editing this assertion.
         let required = crate::migration::MIGRATIONS
             .last()
             .map(|migration| migration.id)
@@ -1863,9 +1752,6 @@ mod tests {
         let queue = Arc::new(SyncQueue::open(&cas_root).unwrap());
         queue.init().unwrap();
 
-        // These adds stand in for the Created branch of CloudSyncer::pull's
-        // remote apply. Both entities are team-eligible, so a syncing wrapper
-        // would recreate the personal + team pair observed in production.
         let remote_entry = Entry::new("p-startup-pull".to_string(), "remote entry".to_string());
         let remote_task = Task::new("cas-startup-pull".to_string(), "remote task".to_string());
         open_startup_pull_entry_store(&cas_root)
@@ -1891,8 +1777,6 @@ mod tests {
             "startup pull must not enqueue team rows"
         );
 
-        // Local edits retain their existing Syncing* behavior: each eligible
-        // entity is still queued once for the personal and team scopes.
         open_store(&cas_root)
             .unwrap()
             .add(&Entry::new(
@@ -2050,7 +1934,6 @@ mod tests {
     fn errors_when_claude_project_dir_has_no_cas_dir() {
         let tmp = TempDir::new().unwrap();
         let tmp_path = tmp.path().canonicalize().unwrap();
-        // Deliberately do NOT call init_cas_dir — no .cas/ exists here.
 
         let _env = TestEnvGuard::with_optional_vars(&[
             ("CLAUDE_PROJECT_DIR", Some(tmp_path.to_str().unwrap())),
@@ -2086,7 +1969,6 @@ mod tests {
         let error = resolve_mcp_serve_root().unwrap_err();
     }
 
-    /// cas-3271: a QA sandbox refuses an inherited live CAS_ROOT and serves its own store.
     #[test]
     fn qa_sandbox_refuses_a_store_outside_its_scratch_directory() {
         let live = TempDir::new().unwrap();
@@ -2161,27 +2043,14 @@ mod tests {
         );
     }
 
-    /// When CLAUDE_PROJECT_DIR is set to the path of a Cassy factory worktree
-    /// (.cas/worktrees/<name>/), resolve_mcp_serve_root must return the PARENT
-    /// repo's .cas/ directory — not a nested .cas/ inside the worktree.
-    ///
-    /// This is the regression guard for the core bug (cas-9db0): before the fix,
-    /// `find_cas_root()` would walk up from the worktree path and find the main
-    /// repo's .cas/ by luck, but if a nested .cas/ were present it would stop
-    /// there. The `find_cas_root_from_cas_worktree()` fast-path now handles this
-    /// reliably by detecting `.cas/worktrees/` in the path string.
-    ///
-    /// Claude Code 2.1.139+ sets CLAUDE_PROJECT_DIR to the project root where
-    /// `cas serve` is launched, which for factory workers is the worktree root.
+    /// Claude Code 2.1.139+ sets CLAUDE_PROJECT_DIR to the project root, the worktree root in factory workers.
     #[test]
     fn resolves_to_parent_cas_when_claude_project_dir_is_worktree() {
         let tmp = TempDir::new().unwrap();
         let tmp_path = tmp.path().canonicalize().unwrap();
 
-        // Initialize Cassy in the project root
         init_cas_dir(&tmp_path).unwrap();
 
-        // Create the Cassy factory worktree directory (.cas/worktrees/<name>/)
         let worktree_path = tmp_path.join(".cas/worktrees/fox");
         std::fs::create_dir_all(&worktree_path).unwrap();
 
@@ -2208,7 +2077,6 @@ mod tests {
 
         init_cas_dir(&tmp_path).unwrap();
 
-        // Simulate a deeply nested cwd inside the worktree
         let nested_path = tmp_path.join(".cas/worktrees/fox/src/deep/nested");
         std::fs::create_dir_all(&nested_path).unwrap();
 

@@ -3,8 +3,6 @@ import { HubConnectionSupervisor, messageRejection, TransientAuthError, UPSTREAM
 import { ConversationHistory } from "./conversation-history";
 import type { StoredMachine } from "./types";
 
-// cas-0978: surviving network switches. The journey (HUB-J12) proves the
-// behaviour end to end; these pin the pieces it rests on.
 
 type Internals = {
   machineSocket?: unknown;
@@ -111,7 +109,6 @@ describe("network hints (cas-0978)", () => {
     (internals as unknown as { probePingId?: number }).probePingId = 17;
     expect(sup.send("patient-pelican-9", { SendMessage: { target: "t", text: "x" } }, "ref-1")).toBe(false);
     expect(machine.send).not.toHaveBeenCalled();
-    // Reads and keystrokes are not held.
     expect(sup.send("patient-pelican-9", "GetState")).toBe(true);
   });
 
@@ -132,12 +129,10 @@ describe("network hints (cas-0978)", () => {
     fields.attachLifecycles.set("patient-pelican-9", { phase: "live" });
     const message = { SendMessage: { target: "t", text: "x" } };
 
-    // One unanswered heartbeat is not yet unsteady: the message goes.
     fields.missedHeartbeats = 1;
     expect(sup.holdsMessages()).toBe(false);
     expect(sup.send("patient-pelican-9", message, "ref-1")).toBe(true);
 
-    // Two are: the header says Unsteady, and the message is held, not lost.
     fields.missedHeartbeats = 2;
     machine.send.mockClear();
     expect(sup.holdsMessages()).toBe(true);
@@ -145,8 +140,6 @@ describe("network hints (cas-0978)", () => {
     expect(machine.send).not.toHaveBeenCalled();
     expect(sup.send("patient-pelican-9", "GetState"), "reads and keystrokes are not held").toBe(true);
 
-    // The heartbeat answers: steady again, and every live attach is announced
-    // so the page sends what it held.
     fields.healthPing = { id: 41, startedAt: performance.now() };
     onAttachState.mockClear();
     await fields.handleMachineMessage(JSON.stringify({ channel: "health", pong: 41 }));
@@ -175,12 +168,10 @@ describe("network hints (cas-0978)", () => {
     let answer!: (value: unknown) => void;
     vi.spyOn(internals, "request").mockReturnValue(new Promise((resolve) => { answer = resolve; }));
     const opening = internals.openMachineSocket("patient-pelican-9");
-    // The network changed: every socket, and this opening, is abandoned.
     internals.abandonSockets("Reconnected after the network changed");
     answer({ ticket: "late" });
     expect(await opening).toBe(true);
     expect(opened, "the stale opening opened nothing").toEqual([]);
-    // A fresh opening still opens its socket.
     vi.spyOn(internals, "request").mockResolvedValue({ ticket: "fresh" });
     void internals.openMachineSocket("patient-pelican-9");
     await vi.waitFor(() => expect(opened).toHaveLength(1));
@@ -241,9 +232,6 @@ describe("held sends (cas-0978)", () => {
   });
 });
 
-// cas-0653: the hub answers `upstream_unavailable` (retryable) when the
-// session's daemon link is missing; the send is held and goes out once on the
-// next live attach instead of reading "Not sent".
 describe("a send the hub could not forward (cas-0653)", () => {
   it("reads the code and retry hint from both socket shapes, and nothing else as retryable", () => {
     expect(messageRejection({ code: "upstream_unavailable", retryable: true, client_ref: "send-1" }))
@@ -281,7 +269,6 @@ describe("a send the hub could not forward (cas-0653)", () => {
       error: { code: "upstream_unavailable", retryable: true, message: "The session's daemon connection is reconnecting.", client_ref: "send-4" },
     }));
     expect(onMessageRejected).toHaveBeenCalledWith("factory-a", "send-4", "The session's daemon connection is reconnecting.", { code: "upstream_unavailable", retryable: true });
-    // The hub drops the session's stream right after (cas-0653).
     void machine.handleMachineMessage(JSON.stringify({ channel: "pty:factory-a", closed: true }));
     expect(machine.machineSubscriptions.has("factory-a"), "the next attach subscribes afresh").toBe(false);
     expect(machine.attachRetryTimers.has("factory-a"), "an attach is scheduled").toBe(true);
@@ -301,9 +288,6 @@ describe("a send the hub could not forward (cas-0653)", () => {
   });
 });
 
-// cas-a355: while the daemon link stays down, each live attach used to resend
-// the held message and be refused again about once a second. And on the
-// legacy socket, a message written after the refused one was never answered.
 describe("held-send polish after cas-0653 (cas-a355)", () => {
   type Refusing = {
     desired: boolean;
@@ -328,7 +312,6 @@ describe("held-send polish after cas-0653 (cas-a355)", () => {
     machine.desired = true;
     const delays: number[] = [];
     const cycle = async (ref: string) => {
-      // A live attach (Welcome) resets the attempt count, as it does in the page.
       machine.socketAttempts.set("factory-a", 0);
       machine.machineSubscriptions.add("factory-a");
       await machine.handleMachineMessage(refused(ref));
@@ -349,9 +332,6 @@ describe("held-send polish after cas-0653 (cas-a355)", () => {
     vi.restoreAllMocks();
   });
 
-  // cas-4ce5: a session attach held down through several failures kept doubling
-  // (16 s at the fifth, 30 s later), so a machine back after a long outage
-  // stayed "Reconnecting" well past the 10 s the catalog promises (HUB-J11).
   it("caps the session attach backoff at ten seconds independently of machine retries", () => {
     vi.useFakeTimers();
     vi.stubGlobal("window", globalThis);
@@ -371,8 +351,6 @@ describe("held-send polish after cas-0653 (cas-a355)", () => {
     sup.stop();
   });
 
-  // cas-2036 (cas-a355 QA N3): only a receipt used to reset the streak, so a
-  // held send that expired unsent left the next drop starting at 8 s.
   it("starts the backoff afresh once the session stays live with no refusal, delivered send or not", async () => {
     vi.useFakeTimers();
     vi.stubGlobal("window", globalThis);
@@ -395,16 +373,12 @@ describe("held-send polish after cas-0653 (cas-a355)", () => {
       machine.attachRetryTimers.clear();
       return delay;
     };
-    // The upstream stays gone: every live attach is refused again at once.
     const delays: Array<number | undefined> = [];
     for (const ref of ["send-1", "send-2", "send-3"]) { live(); delays.push(await refusedThenClosed(ref)); }
     expect(delays).toEqual([1_000, 2_000, 4_000]);
-    // Live again and refused just inside the settle window: still gone, so it keeps backing off.
     live();
     vi.advanceTimersByTime(UPSTREAM_STREAK_SETTLE_MS - 1);
     expect(await refusedThenClosed("send-4")).toBe(8_000);
-    // Live and quiet for the settle window, nothing delivered (the held send
-    // expired unsent): the upstream is back, and the next drop starts at 1 s.
     live();
     vi.advanceTimersByTime(UPSTREAM_STREAK_SETTLE_MS);
     expect(await refusedThenClosed("send-5")).toBe(1_000);
@@ -425,8 +399,6 @@ describe("held-send polish after cas-0653 (cas-a355)", () => {
     for (const ref of ["send-1", "send-2", "send-3"]) {
       expect(sup.send("factory-a", { SendMessage: { target: "patient-pelican-9", message: ref, client_ref: ref } })).toBe(true);
     }
-    // send-1 was forwarded (its receipt is pending); send-2 is refused and
-    // the hub closes the socket, so send-3 is never read.
     await machine.handleDaemonMessage("factory-a", JSON.stringify({ error: "upstream_unavailable", retryable: true, message: "The session's daemon connection is reconnecting.", client_ref: "send-2" }));
     const rejection = { code: "upstream_unavailable", retryable: true };
     expect(onMessageRejected.mock.calls).toEqual([
@@ -434,7 +406,6 @@ describe("held-send polish after cas-0653 (cas-a355)", () => {
       ["factory-a", "send-3", "The session's daemon connection is reconnecting.", rejection],
     ]);
 
-    // A refusal that is not retryable speaks only for its own message.
     onMessageRejected.mockClear();
     const next = fakeSocket();
     machine.sockets.set("factory-a", next);
@@ -445,11 +416,6 @@ describe("held-send polish after cas-0653 (cas-a355)", () => {
   });
 });
 
-// cas-8fe2: HUB-J12 "stale proofs retry with no re-pair request" flaked in the
-// merge queue, stuck on "Reconnecting". Two attaches shared one refused
-// machine-socket ticket; the slower one's reachability probes finished after a
-// retry had opened the socket and subscribed the session, and marked it failed
-// with a retry that, finding the session already subscribed, changed nothing.
 describe("a late attach failure after a retry succeeded (cas-8fe2)", () => {
   type Late = {
     desired: boolean;
@@ -467,7 +433,6 @@ describe("a late attach failure after a retry succeeded (cas-8fe2)", () => {
     const { sup, internals } = supervisor({ onAttachState, onSocketError: vi.fn() });
     const machine = internals as unknown as Late;
     machine.desired = true;
-    // Another attach finished before this caller handles its shared failure.
     if (retrySubscribed) {
       machine.machineSocket = fakeSocket();
       machine.machineSocketReady = true;

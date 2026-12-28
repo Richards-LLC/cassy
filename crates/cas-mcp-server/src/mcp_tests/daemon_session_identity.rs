@@ -14,7 +14,6 @@ fn agy_hooks_and_mcp_own_their_identity_while_another_agy_stays_nested_cas_92f3(
     use std::io::BufRead;
     use std::process::Stdio;
 
-    // Each private backend binds its front once per process.
     const TEST: &str = "mcp_tests::daemon_session_identity::agy_hooks_and_mcp_own_their_identity_while_another_agy_stays_nested_cas_92f3";
     if let Ok(stage) = std::env::var("CAS_AGY_BACKEND_TEST") {
         let front = std::os::unix::process::parent_id();
@@ -51,7 +50,6 @@ fn agy_hooks_and_mcp_own_their_identity_while_another_agy_stays_nested_cas_92f3(
     std::os::unix::fs::symlink("/bin/sh", bin.join("agy")).unwrap();
     std::os::unix::fs::symlink("/bin/sh", bin.join("cas")).unwrap();
     let agy = || {
-        // Hold agy → sh → cas serve → cas serve --backend open on stdin.
         let mut child = Command::new(bin.join("agy"))
             .env("MCP", bin.join("cas"))
             .env("FRONT", r#"echo $$; "$MCP" -c 'echo $$; read a' serve --backend; read b"#)
@@ -75,7 +73,6 @@ fn agy_hooks_and_mcp_own_their_identity_while_another_agy_stays_nested_cas_92f3(
     let hook_pid = agy_harness_above_wrappers(shell).unwrap();
     assert_eq!(hook_pid, harness, "the launcher belongs to agy");
 
-    // Only a fingerprinted report can cross the shell between front and agy.
     use cas_runtime::server_signals::read_pid_starttime;
     let path = root.join("mcp-fronts").join(format!("{front}.json"));
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();

@@ -14,9 +14,6 @@ use cas::types::{
 pub(crate) use predicates::prelude::*;
 use tempfile::TempDir;
 
-// =============================================================================
-// Test Utilities
-// =============================================================================
 
 /// Create cas command for temp directory
 pub(crate) fn cas_cmd(dir: &TempDir) -> Command {
@@ -431,10 +428,6 @@ pub(crate) fn assert_stop_allowed(output: &str, forbidden_reason: Option<&str>) 
     }
 }
 
-// Check if entries contain a specific substring
-// =============================================================================
-// Part A: PostToolUse Handler Tests
-// =============================================================================
 
 pub(crate) fn register_agent(dir: &TempDir, session_id: &str, name: &str) -> String {
     let agent_store = open_agent_store(&dir.path().join(".cas")).expect("agent store should open");

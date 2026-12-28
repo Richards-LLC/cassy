@@ -68,10 +68,10 @@ impl ManagerProbe {
 /// `Restart=on-failure`, but that are never a deliberate stop of the hub.
 /// SIGTERM is left out on purpose: `systemctl stop` and `cas hub stop` both
 /// deliver it and both mean "stay stopped". A hub killed by SIGPIPE on
-/// soundwave (2026-09-26) sat dead for hours because of this gap (cas-621ec).
+/// soundwave (2026-09-26) sat dead for hours because of this gap.
 const SYSTEMD_FORCE_RESTART_SIGNALS: &str = "SIGHUP SIGINT SIGPIPE";
 /// Open-file limit for the supervised hub. launchd's default soft limit of
-/// 256 let Commander bursts exhaust it (EMFILE on accept, cas-6cc6).
+/// 256 let Commander bursts exhaust it.
 const HUB_FILE_LIMIT: u64 = 8192;
 // Both findings below point at `cas hub restart`: it stops a detached hub if
 // one is running and (re)starts the installed service.
@@ -885,16 +885,9 @@ fn service_https_port(definition: &str) -> u16 {
     443
 }
 
-/// Bring an installed unit's restart policy up to the current template
-/// (cas-621ec) without touching anything else in it: binary, ports,
-/// publication flags and any operator edits survive. It also adds the hub's
-/// `LimitNOFILE` (cas-6cc6) and resource reservations (cas-93356) when absent.
-/// Explicit operator values survive. Returns `None` when the unit already
-/// carries these policies, or has no `[Service]` section to amend.
 fn upgrade_systemd_restart_policy(definition: &str) -> Option<String> {
     let desired = format!("RestartForceExitStatus={SYSTEMD_FORCE_RESTART_SIGNALS}");
     let has_policy = definition.lines().any(|line| line.trim() == desired);
-    // An operator's own LimitNOFILE is kept; only its absence is stale (cas-6cc6).
     let has_limit = definition
         .lines()
         .any(|line| line.trim_start().starts_with("LimitNOFILE="));
@@ -1319,9 +1312,6 @@ pub(crate) fn inactive_detached_warning_for(
         return None;
     }
     if !hub_live {
-        // cas-621ec: an installed service that is not running leaves nothing
-        // to restart the hub on the next crash or reboot, so it is reported
-        // even when no detached hub is covering for it.
         return Some(INACTIVE_SERVICE_NO_HUB_ERROR);
     }
     (launched_by != Some("service")).then_some(INACTIVE_DETACHED_HUB_WARNING)
@@ -1843,7 +1833,7 @@ fn launchd_bootstrap_args(domain: &str, path: &Path) -> Vec<String> {
 
 /// Load the job. `bootstrap` already starts it (RunAtLoad), so there is no
 /// `kickstart -k` after it: that killed the fresh job 31 ms in and launchd held
-/// the relaunch for its default 10 s ThrottleInterval (cas-17f8).
+/// the relaunch for its default 10 s ThrottleInterval.
 fn launchd_load(domain: &str, path: &Path) -> Result<()> {
     run_manager_vec("launchctl", &launchd_bootstrap_args(domain, path))
 }
@@ -2026,8 +2016,6 @@ fn launchd_file_limit_block(key: &str, limit: u64) -> String {
     )
 }
 
-/// Give an installed plist that predates cas-6cc6 the hub's file limits. An
-/// existing `NumberOfFiles` (an operator's own value) is left alone.
 fn ensure_launchd_file_limits(definition: &str) -> Result<String> {
     let mut definition = definition.to_owned();
     let mut limit = HUB_FILE_LIMIT;

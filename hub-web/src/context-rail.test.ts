@@ -47,8 +47,6 @@ describe("desktop context rail (P10)", () => {
   it("names waiting only while a real conversation turn still needs me (cas-b113)", () => {
     const rail = mountShell();
     const history = new ConversationHistory();
-    // The static heading labels the section when shown, but an empty
-    // section is hidden and contributes no actionable waiting entries.
     expect(section(rail, "waiting").hidden).toBe(true);
     syncContextRail(document, { history, progress: true, attention: 0 });
     expect(section(rail, "waiting").hidden).toBe(true);
@@ -64,7 +62,6 @@ describe("desktop context rail (P10)", () => {
     syncContextRail(document, { history, progress: true, attention: 0 });
     expect(section(rail, "waiting").hidden).toBe(true);
     expect(section(rail, "waiting").querySelectorAll("li")).toHaveLength(0);
-    // Settling one blocker must not suppress a later genuine blocker.
     history.reply(reply(2, "blocker", "Please check another row."), at(9, 32));
     syncContextRail(document, { history, progress: true, attention: 0 });
     expect(section(rail, "waiting").hidden).toBe(false);
@@ -112,9 +109,7 @@ describe("desktop context rail (P10)", () => {
       ["blocker", "The release gate went red."],
       ["ask", "Keep the old runner pool for now?"],
     ]);
-    // A blocker's entry says how it clears (journey F12); the pinned question shows in its bubble and banner only.
     expect(jumps.map((jump) => jump.querySelector(".context-hint")?.textContent ?? null)).toEqual([BLOCKER_HINT, null]);
-    // Separate machines can use the same queue ids. Only this history owns the rail jump.
     const otherHistory = new ConversationHistory();
     for (const event of history.events) if (event.kind === "reply") otherHistory.reply(event.value, event.at);
     const otherView = new ConversationView(document, otherHistory, "other");
@@ -126,7 +121,6 @@ describe("desktop context rail (P10)", () => {
     const turn = view.element.querySelector<HTMLElement>('[data-key="reply:10"]')!;
     expect(document.activeElement).toBe(turn);
     expect(turn.tabIndex).toBe(-1);
-    // The same ids/text on another machine must rebind the cached rail's handlers.
     const targetUpdate = vi.spyOn(view, "update");
     syncContextRail(document, { history: otherHistory, progress: false, attention: 0 });
     rail.querySelector<HTMLButtonElement>('[data-reply-to="10"]')!.click();
@@ -148,7 +142,6 @@ describe("desktop context rail (P10)", () => {
     const history = new ConversationHistory();
     history.reply(reply(10, "ask", "Ship it?"), at(9, 57));
     history.reply(reply(11, "ask", "And tag it?"), at(9, 58));
-    // The older ask is listed; the newest is pinned above the composer, not repeated here.
     expect(syncContextRail(document, { history, progress: false, attention: 0 })).toBe(true);
     expect([...rail.querySelectorAll(".context-jump .context-text")].map((text) => text.textContent)).toEqual(["Ship it?"]);
     history.submit("r", "patient-pelican-9", "Ship it.", at(9, 59), 10);

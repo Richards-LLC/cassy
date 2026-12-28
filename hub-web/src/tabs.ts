@@ -1,19 +1,7 @@
-/**
- * The one tablist behaviour in Commander. Every `role="tablist"` binds here:
- * arrows, Home and End move focus (arrows wrap), and a click, Enter or Space
- * on a tab selects it. Enter and Space are the button's own click, so nothing
- * here listens for them.
- *
- * - `automatic`: focus arriving on a tab also selects it. For tabs that only
- *   show a panel that is already in the page.
- * - `manual`: moving focus selects nothing. For tabs whose selection does work
- *   (a fetch, a cleared choice), so a key press cannot trigger it by passing.
- */
 export type TabActivation = "automatic" | "manual";
 
 const MOVES = new Set(["ArrowLeft", "ArrowRight", "Home", "End"]);
 
-/** Bind a tablist. Rebinding the same element replaces the earlier handlers. */
 export function bindTablist(list: HTMLElement, activation: TabActivation, select: (tab: HTMLElement) => void): void {
   list.onclick = (event) => {
     const tab = (event.target as Element).closest<HTMLElement>('[role="tab"]');
@@ -35,7 +23,6 @@ export function bindTablist(list: HTMLElement, activation: TabActivation, select
   };
 }
 
-/** Mark one tab selected: `aria-selected`, and the only tab stop (roving tabindex). */
 export function markSelectedTab(list: HTMLElement, selected: HTMLElement): void {
   for (const tab of list.querySelectorAll<HTMLElement>('[role="tab"]')) {
     const on = tab === selected;

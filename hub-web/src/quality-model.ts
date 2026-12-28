@@ -1,14 +1,7 @@
-/**
- * Commander Quality sheet view model (cas-3dd7): release-over-release rubrics from the
- * friction ledger (`GET /v1/sessions/{s}/quality`, one `cas scorecard` per release).
- * Rubrics are a registry: adding one is one entry, and a rubric without a signal yet
- * shows its pending source instead of a number. Lower is better for every rubric.
- */
 export interface TurnTotals { wakes: number; no_op_wakes: number; input_tokens: number; output_tokens: number }
 export interface CheckRow { pass: number; fail: number }
 export interface FrictionRow { reference: string; severity?: string | null; title?: string | null; project?: string | null; link?: string | null; state: string; status?: string }
 export interface MergedRow { task: string; title?: string | null; merged_at: string }
-/** A ledger measure: the value, or why it is unknown. */
 export type Measure<T> = T | { unknown: string };
 const known = <T>(measure: Measure<T> | undefined): T | undefined => measure === undefined || (typeof measure === "object" && measure !== null && "unknown" in measure) ? undefined : measure as T;
 export interface LedgerRelease {
@@ -33,7 +26,6 @@ export type Actor = "workers" | "supervisors";
 type Pending = "session scoring" | "AI judge";
 interface Measured {
   actor: Actor; name: string; unit: string;
-  /** Rates are counted per merged delivery; per hour appears only in the drill-down. */
   rate?: true;
   read: (release: LedgerRelease) => number | undefined;
   format: (value: number) => string;
@@ -72,7 +64,6 @@ export const RUBRICS: readonly Rubric[] = [
 export const ACTORS: readonly [Actor, string][] = [["workers", "Workers"], ["supervisors", "Supervisors"]];
 
 export interface Point { label: string; release: number; value: number | undefined; perHour?: number; hours: number; change?: string }
-/** What stands behind one release's numbers: the merges counted and the friction filed. */
 export interface ReleaseRecords { label: string; deliveries?: number; coverage?: string; merged: MergedRow[]; friction: FrictionRow[]; wakeSources: WakeSourceRow[] }
 export interface Trend { change: string; word: "worse" | "better" | "no change" | "new"; ratio?: number }
 export interface RubricRow { actor: Actor; name: string; unit: string; points?: Point[]; trend?: Trend; format?: (value: number) => string; pending?: Pending }
@@ -87,7 +78,6 @@ export interface QualityView {
   records: ReleaseRecords[];
 }
 
-/** "v4.13.0" → "4.13"; work in progress takes the next minor after the newest release. */
 export function releaseLabel(releases: readonly LedgerRelease[], index: number): string {
   const short = (name: string) => name.replace(/^v/, "").replace(/\.0$/, "");
   const release = releases[index];
@@ -103,7 +93,6 @@ function windowHours(release: LedgerRelease, now: Date): number {
   return Math.max(0, (end - Date.parse(release.from)) / 3_600_000);
 }
 
-/** Factor since the previous release: "19.4× worse" for big moves, "+12% worse" for small ones. */
 export function trendOf(now?: number, was?: number): Trend | undefined {
   if (now === undefined || was === undefined) return undefined;
   if (was === 0) return now === 0 ? { change: "no change", word: "no change" } : { change: "new", word: "new" };
@@ -119,7 +108,6 @@ export function qualityView(report: QualityReport, now = new Date()): QualityVie
   if (!releases.length) return undefined;
   const labels = releases.map((_, index) => releaseLabel(releases, index));
   const hours = releases.map(release => windowHours(release, now));
-  // The skills, guards and gates git shows each release changed.
   const changes = releases.map(release => {
     const names = known(release.changes) ?? [];
     return names.length ? names.slice(0, 4).join(", ") + (names.length > 4 ? ` and ${names.length - 4} more` : "") : undefined;
@@ -136,14 +124,12 @@ export function qualityView(report: QualityReport, now = new Date()): QualityVie
     const trend = trendOf(points.at(-1)?.value, points.at(-2)?.value);
     return { actor: rubric.actor, name: rubric.name, unit: rubric.unit, points, trend, format: rubric.format };
   });
-  // Inside each actor group, the biggest move worse comes first; awaiting rubrics last.
   const order = (row: RubricRow) => row.pending ? -Infinity : row.trend?.word === "new" ? Infinity : row.trend?.ratio ?? 0;
   rubrics.sort((a, b) => ACTORS.findIndex(([key]) => key === a.actor) - ACTORS.findIndex(([key]) => key === b.actor) || order(b) - order(a));
   const movers = rubrics.filter((row): row is RubricRow & { points: Point[]; trend: Trend & { ratio: number } } => row.trend?.ratio !== undefined);
   const hero = movers.length ? movers.reduce((best, row) => row.trend.ratio > best.trend.ratio ? row : best) : undefined;
   const current = releases.at(-1)!;
   const names = report.supervisors ?? {};
-  // Each release's supervisor tokens by wake source, against the release before it.
   const wakeSourcesOf = (index: number): WakeSourceRow[] => Object.entries(releases[index].turns_by_actor ?? {}).flatMap(([actor, sources]) =>
     Object.entries(sources).map(([source, totals]) => {
       const before = releases[index - 1]?.turns_by_actor?.[actor]?.[source];
@@ -170,7 +156,6 @@ export function qualityView(report: QualityReport, now = new Date()): QualityVie
   };
 }
 
-/** Token counts for people: 2.4M, 950K, 12. */
 export function tokens(value: number): string {
   if (value >= 1e9) return `${(value / 1e9).toFixed(1)}B`;
   if (value >= 1e6) return `${(value / 1e6).toFixed(value >= 1e7 ? 0 : 1)}M`;

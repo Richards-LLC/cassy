@@ -4,7 +4,6 @@ import { PairingCleanupError, PairingExchangeError } from "./pairing-exchange-er
 import type { MachineCatalog } from "./storage";
 import type { PairingInstallIdentity, StoredMachine, Scope } from "./types";
 
-/** Verified by the hub from a cloud enrollment assertion (cas-4634). */
 export type AccountEnrollment =
   | { state: "unenrolled" }
   | { state: "enrolled"; account_id: string; relay_device_id: string; grant_generation: string; feed_generation: string; epoch: string; verified_at: string };
@@ -25,8 +24,6 @@ export const installationLock: InstallationLock = async (hubId, run, signal) => 
   return navigator.locks.request(`cassy-installation:${hubId}`, { mode: "exclusive", ...(signal ? { signal } : {}) }, run);
 };
 const encoder = new TextEncoder();
-// A signal alone cannot bound a stuck signing/fetch/body promise. Late results
-// cannot reach the caller or advance the local installation transaction.
 export async function installationDeadline<T>(run: (signal: AbortSignal) => Promise<T>, parent?: AbortSignal): Promise<T> {
   const controller = new AbortController();
   const signal = parent ? AbortSignal.any([parent, controller.signal]) : controller.signal;
@@ -59,7 +56,6 @@ export async function installationTranscript(options: ExchangeOptions, record: I
     scopeOrder.filter((scope) => scopes.includes(scope)), options.deviceLabel, options.operatorLabel];
 }
 
-/** Owns durable key retention and serializes every installation credential mutation. */
 export class InstallationAccess {
   constructor(private readonly store: InstallationStore, private readonly catalog: MachineCatalog,
     private readonly lock: InstallationLock = installationLock, private readonly createKey = createDeviceKey) {}
@@ -82,8 +78,6 @@ export class InstallationAccess {
     return this.lock(options.invitation.hubId, async () => {
       await this.recoverHub(options.invitation.hubId, options.fetcher);
       const baseUrl = options.invitation.hubUrl ?? new URL(options.legacyHubUrl!).origin;
-      // Old hubs ignore unknown exchange fields and would enroll immediately.
-      // Check support before sending a capability that they could consume.
       let protocol: number | undefined;
       try {
         protocol = await installationDeadline(async (signal) => {
@@ -117,7 +111,7 @@ export class InstallationAccess {
       options.signal?.throwIfAborted();
       if (options.isCurrent?.() === false) throw new PairingExchangeError("Pairing was cancelled before access could be saved.");
       record.pending = { operationId, baseUrl, controllerOrigin: options.controllerOrigin, invitationHash: await installationHash(options.invitation.token), previousKey };
-      await this.store.put(record); // Before POST: recovery can cancel even a lost response.
+      await this.store.put(record);
       const current = record;
       try {
         const { exchangePendingPairing } = await import("./pairing-exchange");
@@ -132,7 +126,6 @@ export class InstallationAccess {
             return options.stagePersisted(candidate, identity);
           },
           commitPrepared: () => this.action(current, "commit", options.fetcher, options.signal),
-          // Remote restoration must complete before the local prior can become active.
           abortPrepared: () => this.action(current, "abort", options.fetcher, AbortSignal.timeout(10_000)),
         });
         const completed = { ...current, known: { deviceId: machine.deviceId, credentialGeneration: machine.credentialGeneration! } };
@@ -143,7 +136,6 @@ export class InstallationAccess {
         notifyInstallation(machine.id);
         return machine;
       } catch (error) {
-        // This also covers cancellation before response decoding or before catalog staging.
         try {
           await this.action(current, "abort", options.fetcher, AbortSignal.timeout(10_000));
           if (current.pending?.identity) await this.catalog.rollback(current.pending.identity);
@@ -191,13 +183,12 @@ export class InstallationAccess {
   }
 }
 
-// Invalidation carries no credential or key material; readers use origin-local IDB.
 let invalidations: BroadcastChannel | undefined;
 function channel(): BroadcastChannel | undefined {
   if (typeof BroadcastChannel === "undefined") return undefined;
   return invalidations ??= new BroadcastChannel("cassy-installation-generations");
 }
-export function notifyInstallation(hubId: string): void { try { channel()?.postMessage({ hubId }); } catch { /* IDB remains authoritative when browser policy denies notifications. */ } }
+export function notifyInstallation(hubId: string): void { try { channel()?.postMessage({ hubId }); } catch {  } }
 export function watchInstallations(change: (hubId: string) => void): () => void {
   const bus = channel();
   const listener = (event: MessageEvent) => { if (typeof event.data?.hubId === "string") change(event.data.hubId); };

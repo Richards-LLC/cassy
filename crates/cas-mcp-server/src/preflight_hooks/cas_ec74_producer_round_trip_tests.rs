@@ -27,8 +27,6 @@ fn an_occurrence_derived_from_the_returned_stamp_matches_the_stored_row() {
     let mut task = Task::new(id.clone(), "producer round trip".to_string());
     store.add(&task).unwrap();
 
-    // Exactly what lifecycle.rs does on start: stamp, write, adopt the
-    // store's answer, derive the occurrence from it.
     task.status = TaskStatus::InProgress;
     task.updated_at = Utc::now();
     task.updated_at = store.update(&task).unwrap();
@@ -53,9 +51,6 @@ fn an_occurrence_derived_from_the_returned_stamp_matches_the_stored_row() {
     );
 }
 
-/// AC4 restated as a guard: with the producer fixed, the rewound-occurrence
-/// check cas-0147 kept (`current_updated_at < occurrence`) must still bite.
-/// A correct producer must not make the gate toothless.
 #[test]
 fn a_rewound_occurrence_is_still_rejected_after_the_producer_fix() {
     let temp = tempfile::TempDir::new().unwrap();
@@ -68,7 +63,6 @@ fn a_rewound_occurrence_is_still_rejected_after_the_producer_fix() {
     task.status = TaskStatus::InProgress;
     let persisted = store.update(&task).unwrap();
 
-    // An occurrence from a write that is not in this task's history.
     let from_the_future = occurrence_from_updated_at(persisted + chrono::Duration::seconds(30));
 
     assert_eq!(

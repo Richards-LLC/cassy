@@ -282,8 +282,6 @@ mod tests {
         assert_eq!(find_workspace_root(&member).as_deref(), Some(temp.path()));
     }
 
-    /// cas-3fc8: a fixture parent never follows another test's entered
-    /// directory, so a fixture cannot land inside it and be deleted with it.
     #[test]
     fn fixture_parent_ignores_a_directory_another_test_entered_cas_3fc8() {
         let mut env = crate::test_env_guard::TestEnvGuard::temp_home();

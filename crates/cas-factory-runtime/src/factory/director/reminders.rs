@@ -49,7 +49,6 @@ pub fn render_with_focus(
         return;
     }
 
-    // Calculate available width for message (area width - icon - trigger - padding)
     let available_msg_width = inner.width as usize;
 
     let items: Vec<ListItem> = data

@@ -172,10 +172,6 @@ pub fn create_metadata(
 
     let log_dir = session_log_dir(session_name);
     let _ = fs::create_dir_all(&log_dir);
-    // cas-60dd: an in-place daemon restart keeps deliberate worker holds for
-    // the same factory session. Intersect with the workers being restored so
-    // a stale name can never leak into a different worker roster. Clean
-    // shutdown removes the metadata file, which clears the entire set.
     let known_workers: std::collections::HashSet<&str> =
         worker_names.iter().map(String::as_str).collect();
     let previous_metadata = fs::read_to_string(metadata_path(session_name))
@@ -597,10 +593,6 @@ pub mod tests {
         let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let project = tempfile::tempdir().unwrap();
         let cas_root = init_cas_dir(project.path()).unwrap();
-        // `worker_names` resolves with RootOverride::Honor, so CAS_ROOT decides
-        // which registry it reads. The guard now pins that at a hermetic empty
-        // root (cas-4ccc); point it at the project this test just created,
-        // which is what the assertion has always meant.
         env.set("CAS_ROOT", &cas_root);
         let session_name = "factory-registry-count";
         let metadata = create_metadata(

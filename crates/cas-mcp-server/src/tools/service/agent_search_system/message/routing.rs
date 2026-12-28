@@ -231,10 +231,6 @@ impl CasService {
             if named_supervisor_is_registered {
                 target
             } else {
-                // cas-5068 / GH #335: peer contact is a narrow,
-                // supervisor-visible collision-warning lane, not general
-                // worker chat. Environment names alone must not grant
-                // cross-session access; both sides are typed store rows.
                 use crate::store::open_agent_store;
                 use cas_types::AgentRole;
 

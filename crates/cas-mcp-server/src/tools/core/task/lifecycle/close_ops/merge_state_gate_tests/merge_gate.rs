@@ -291,8 +291,6 @@ fn landed_anchor_does_not_clear_a_newer_unmerged_receipt_gh1022() {
     );
 }
 
-// --- The 6 named tests (per cas-95ce design / acceptance criteria) ----
-
 #[test]
 fn worker_task_close_rejects_when_factory_branch_unmerged() {
     // Worker committed two new files on factory/worker{a,b}!e that never
@@ -646,13 +644,6 @@ fn local_merge_merge_required_remediation_never_suggests_a_push() {
 
 #[test]
 fn worker_task_close_on_local_epic_branch_points_at_supervisor_merge_not_pr() {
-    // cas-c631: when the parent branch is a local-only `epic/<slug>`
-    // branch (the supervisor's EPIC workflow convention — never pushed
-    // to origin), the remediation must NOT tell the worker to open a PR
-    // against it (that `gh pr create --base epic/<slug>` call fails with
-    // no matching origin ref — the exact recurring friction this task
-    // fixes). It must instead hand the worker a push + supervisor-merge
-    // handoff.
     let parent = "epic/epic-triage-fix-the-docs-requests-bug-backlog-veri-cas-fff9";
     let dir = init_factory_repo_with_parent("worker", parent);
     std::fs::write(dir.path().join("a.rs"), "// a\n").unwrap();
@@ -994,9 +985,7 @@ fn worker_task_close_skipped_for_no_assignee() {
 fn worker_task_close_handles_missing_factory_branch() {
     // Worker convention is `factory/<assignee>`, but for a fresh
     // repo where no such branch ref exists, the guard must
-    // Proceed (treat-as-merged) instead of false-rejecting. This
-    // mirrors check_additive_only_branch_violations' graceful
-    // degradation when git can't reason about history.
+    // Proceed (treat-as-merged) instead of false-rejecting.
     let dir = tempfile::tempdir().unwrap();
     let p = dir.path();
     git(p, &["init", "-q", "-b", "main"]);

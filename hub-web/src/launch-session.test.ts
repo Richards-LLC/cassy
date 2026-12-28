@@ -18,7 +18,6 @@ function project(name: string, touched: string, running: string | null = null): 
 }
 
 beforeAll(() => {
-  // jsdom has <dialog> without the modal methods.
   const proto = HTMLDialogElement.prototype as HTMLDialogElement & { showModal: () => void; close: () => void };
   proto.showModal = function (this: HTMLDialogElement) { this.setAttribute("open", ""); };
   proto.close = function (this: HTMLDialogElement) { if (!this.hasAttribute("open")) return; this.removeAttribute("open"); this.dispatchEvent(new Event("close")); };
@@ -98,7 +97,6 @@ describe("launch model", () => {
     for (const [result, seat] of seats) {
       const refusal = launchRefusal(result, { cli: "claude", machine: "Atlas", profile: "main", project: "cas-src" });
       expect(refusal.seat, JSON.stringify(result)).toBe(seat);
-      // "use-account" is dropped when there is no other account, so it can never be the only one.
       expect(refusal.actions.some((action) => action !== "use-account"), JSON.stringify(result)).toBe(true);
     }
   });
@@ -125,16 +123,12 @@ describe("session launch scope (cas-0f51)", () => {
 
 type Calls = {
   launches: Array<{ machineId: string; request: LaunchRequest }>;
-  /** What the sheet told each machine about how long a landed launch took. */
   timings: Array<{ machineId: string; timing: LaunchTiming }>;
   grants: string[];
   opened: Array<[string, string]>;
   browsed: Array<[string, string]>;
-  /** The machines asked for their projects, in order. */
   projects: string[];
-  /** The machines whose Accounts panel was opened. */
   accounts: string[];
-  /** The machines whose pairing dialog was opened. */
   pairing: string[];
 };
 
@@ -148,7 +142,6 @@ function sheet(options: {
   profiles?: LaunchProfiles | ((target?: LaunchTarget, machineId?: string) => Promise<LaunchProfiles>);
   grantError?: SessionLaunchGrantError;
   grantWait?: Promise<void>;
-  /** The machine's reason the launched session ended before it was listed. */
   ended?: string;
 }): { sheet: LaunchSheet; calls: Calls; dialog: () => HTMLDialogElement } {
   const calls: Calls = { launches: [], timings: [], grants: [], opened: [], browsed: [], projects: [], accounts: [], pairing: [] };
@@ -173,13 +166,11 @@ function sheet(options: {
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 const q = <T extends HTMLElement = HTMLElement>(root: ParentNode, selector: string): T => root.querySelector<T>(selector)!;
-/** Choose a radio the way a press or an arrow key does. */
 const pick = (dialog: HTMLDialogElement, selector: string) => {
   const input = q<HTMLInputElement>(dialog, selector);
   input.checked = true;
   input.dispatchEvent(new Event("change", { bubbles: true }));
 };
-/** Start, as the form's own submit event (what Start and Enter in the filter both raise). */
 const submit = (dialog: HTMLDialogElement) => { q(dialog, "form").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); };
 const machineState = (dialog: HTMLDialogElement) => q(dialog, '[data-testid="launch-machine"]').dataset.state;
 const rail = (dialog: HTMLDialogElement) => [...dialog.querySelectorAll<HTMLElement>('[data-testid="launch-rail"] li')];
@@ -215,7 +206,6 @@ describe("LaunchSheet", () => {
     expect(calls.launches).toEqual([{ machineId: "atlas", request: { target: CAS_SRC, supervisor_cli: "claude" } }]);
     expect(calls.launches[0]!.request).not.toHaveProperty("workers");
     expect(dialog().open).toBe(false);
-    // cas-64fb9: one report, click to accepted then click to close, which spans the one-second wait for the listing.
     expect(calls.timings).toHaveLength(1);
     const { machineId, timing } = calls.timings[0]!;
     expect([machineId, timing.session, Object.keys(timing).sort()]).toEqual(["atlas", "new-otter-1", ["click_to_accepted_ms", "click_to_close_ms", "session"]]);
@@ -286,7 +276,6 @@ describe("LaunchSheet", () => {
     pick(dialog(), 'input[name="launch-project"]');
     q(dialog(), '[data-launch-action="browse"]').click();
     expect(q(dialog(), "[data-launch-known]").hidden).toBe(true);
-    // Two roots: the machine's roots are listed first, and nothing is asked of it yet.
     expect(calls.browsed).toEqual([]);
     q(dialog(), '[data-launch-root="root-1"][data-launch-folder=""]').click();
     await flush();
@@ -301,7 +290,6 @@ describe("LaunchSheet", () => {
     expect(known().checked).toBe(true);
     expect(foot(dialog(), "start").disabled).toBe(false);
     q(dialog(), '[data-launch-action="browse"]').click();
-    // The projects and the folders are one choice: taking a folder lets the project go.
     pick(dialog(), 'input[name="launch-folder"]');
     expect(known().checked).toBe(false);
     submit(dialog());
@@ -409,7 +397,6 @@ describe("the machine line", () => {
     await vi.waitFor(() => expect(machineState(dialog())).toBe("grant"));
     expect(q<HTMLFieldSetElement>(dialog(), ".launch-steps").disabled).toBe(true);
     expect(foot(dialog(), "start").disabled).toBe(true);
-    // The line is redrawn while the grant is pending, so the button is found again each time.
     const allow = () => q(dialog(), '[data-launch-action="allow"]');
     allow().click();
     expect(allow().getAttribute("aria-disabled")).toBe("true");
@@ -418,7 +405,6 @@ describe("the machine line", () => {
     release();
     await vi.waitFor(() => expect(machineState(dialog())).toBe("ok"));
     expect(calls.grants).toEqual(["atlas"]);
-    // Allowing never starts the refused session by itself.
     expect(calls.launches).toHaveLength(1);
   });
 
@@ -485,12 +471,10 @@ describe("the machine line", () => {
     const projects = () => dialog().querySelectorAll('input[name="launch-project"]');
     expect(machineState(dialog())).toBe("offline");
     expect(dialog().querySelector('[data-launch-action="pair-again"]')).not.toBeNull();
-    // What it says on opening is announced inside the modal, not in the inert page behind it (cas-5e11).
     expect(dialog().querySelector("[data-announcer]")).not.toBeNull();
     expect(document.body.querySelector(":scope > [data-announcer]")).toBeNull();
     expect(steps.disabled).toBe(true);
     expect([foot(dialog(), "next").disabled, foot(dialog(), "start").disabled]).toEqual([true, true]);
-    // No account search that can never finish.
     expect(q(dialog(), "[data-launch-accounts]").dataset.state).toBe("hidden");
     expect(calls.projects).toEqual([]);
     machines[0] = { ...ATLAS, connection: "Live" };
@@ -500,7 +484,6 @@ describe("the machine line", () => {
     expect(machineState(dialog())).toBe("ok");
     expect(steps.disabled).toBe(false);
     expect(projects()).toHaveLength(1);
-    // It drops while the sheet is open: its projects give way to the outage.
     machines[0] = { ...ATLAS, connection: "Reconnecting" };
     s.refresh();
     expect(machineState(dialog())).toBe("offline");
@@ -557,7 +540,6 @@ describe("accounts (cas-9666)", () => {
     await flush();
     expect(q(dialog(), "[data-launch-accounts]").dataset.state).toBe("list");
     expect(account(dialog(), "main").checked).toBe(true);
-    // A signed-out login is a row with a way to sign it in, never a choice and never a command.
     const out = q(dialog(), 'div[data-account="old@petrastella.io"]');
     expect(out.querySelector("input")).toBeNull();
     expect(dialog().querySelector("code")).toBeNull();
@@ -566,7 +548,6 @@ describe("accounts (cas-9666)", () => {
     pick(dialog(), 'input[name="launch-project"]');
     await flush();
     pick(dialog(), 'input[name="launch-account"][value="support@petrastella.io"]');
-    // An arrow key along the strip chooses each supervisor it passes; coming back keeps the account.
     pick(dialog(), 'input[name="launch-cli"][value="codex"]');
     pick(dialog(), 'input[name="launch-cli"][value="claude"]');
     expect(account(dialog(), "support@petrastella.io").checked).toBe(true);
@@ -657,7 +638,6 @@ describe("accounts (cas-9666)", () => {
       pick(dialog(), `input[name="launch-cli"][value="${cli}"]`);
       change("borealis");
       await flush();
-      // Start beats the machine's answer: nothing changes until it comes, and the replacement never starts unseen.
       pick(dialog(), 'input[name="launch-project"]');
       submit(dialog());
       expect([checked(), told()]).toEqual([cli, undefined]);
@@ -735,9 +715,7 @@ describe("accounts (cas-9666)", () => {
     expect(machineState(dialog())).toBe("ok");
     expect(rail(dialog())[1]!.dataset.state).toBe("current");
     expect(rail(dialog())[1]!.hasAttribute("data-warn")).toBe(true);
-    // A step's refusal shows no command and none of the machine's raw words.
     expect(dialog().querySelector("code, details")).toBeNull();
-    // The machine is asked for its accounts again; the refused one is no longer a choice.
     await flush();
     expect(dialog().querySelector('input[name="launch-account"][value="main"]')).toBeNull();
     q(note, '[data-launch-action="sign-in"]').click();
@@ -835,7 +813,6 @@ describe("accounts (cas-9666)", () => {
     directOptIn.sheet.close();
     document.body.innerHTML = "";
 
-    // Each project preselects its own harness, else the machine's default; it never keeps the last project's.
     const failing = new Set(["p-broken"]);
     const switching = sheet({
       machines: [{ ...ATLAS, defaultCli: "codex" }],
@@ -856,12 +833,10 @@ describe("accounts (cas-9666)", () => {
     for (const [name, harness] of [["configured", "grok"], ["unset", "codex"], ["configured", "grok"], ["broken", "codex"], ["configured", "grok"]]) {
       expect(await harnessFor(name!), name).toBe(harness);
     }
-    // A failed re-read of the same project keeps its answer.
     failing.add("p-configured");
     switching.sheet.accountsChanged("atlas");
     await flush();
     expect(q<HTMLInputElement>(switching.dialog(), 'input[name="launch-cli"]:checked').value).toBe("grok");
-    // The operator's own choice outlives every switch.
     failing.delete("p-configured");
     pick(switching.dialog(), 'input[name="launch-cli"][value="claude"]');
     for (const name of ["unset", "configured", "broken"]) expect(await harnessFor(name), name).toBe("claude");
@@ -942,7 +917,6 @@ describe("re-pairing and session launch (cas-0e14 F29)", () => {
     expect(copy).toContain("Atlas · Linux");
     expect(copy, "the command is not set as prose").not.toContain("cas hub pair");
     expect(repairCommand([...CONTROL, "session-launch"], "https://hub.example")).toBe("cas hub pair --origin https://hub.example --scopes machine:read,session:read,pane:read,pane:input,message:send,pane:interrupt,session:launch");
-    // Without launch there is nothing to lose: the plain wording stays, with no command.
     expect(repairStatus("Atlas · Linux", CONTROL)).toContain("Atlas · Linux");
     expect(repairCommand(CONTROL, "https://hub.example")).toBeUndefined();
   });

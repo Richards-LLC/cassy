@@ -891,11 +891,6 @@ pub fn apply_session_metadata_focus_retries_inference_once_assignee_lands_on_a_l
         "epic with no displayable subtask must stay unadopted"
     );
 
-    // Tick 2 (later): a worker starts a subtask and gets an assignee
-    // for free (cas-6945 lifecycle.rs fix). The epic's own Open/branch
-    // state is unchanged since tick 1, so the event detector would NOT
-    // refire `EpicStarted` for it — the periodic retry must still pick
-    // it up.
     app.director_data = DirectorData {
         ready_tasks: vec![task_summary(
             "cas-late-assignee-1",

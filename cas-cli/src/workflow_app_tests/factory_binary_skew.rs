@@ -112,7 +112,6 @@ fn worker_status_flags_live_old_mcp_against_installed_binary() {
     );
     let snapshot = snapshot_with_installed(&root, "9.99.2", Utc::now()).unwrap();
     assert_eq!(snapshot.servers[0].pid, child.0.id());
-    // cas-2d41: the between-task recycle asks this same question.
     assert!(agent_mcp_older_than(&root, "9.99.2", "old-worker"));
     assert!(!agent_mcp_older_than(&root, "9.99.1", "old-worker"));
     let status = render(&snapshot, Some("factory-release"));

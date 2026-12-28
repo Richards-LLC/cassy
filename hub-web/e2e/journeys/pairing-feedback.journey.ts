@@ -7,10 +7,8 @@ import { writeFileSync } from "node:fs";
 test.describe.configure({ mode: "parallel" });
 
 const pairDialog = (page: Page) => page.getByRole("dialog", { name: "Pair a machine", exact: true });
-// Timeout advice turns the status region into an alert; either role is the same node.
 const pairingFeedback = (dialog: Locator) => dialog.getByRole("status", { name: "Pairing status", exact: true })
   .or(dialog.getByRole("alert", { name: "Pairing status", exact: true }));
-// The footer opener reads "<machine> <state>", or "Paired machines Loading…" before the catalog.
 const pairedMachinesToggle = (page: Page) => page.getByRole("complementary", { name: "Supervisor conversations" })
   .getByRole("button", { name: /^(Atlas\b|Paired machines )/ });
 const inventorySheet = (page: Page) => page.getByRole("dialog", { name: / browser installations$/ });
@@ -126,9 +124,6 @@ for (const width of [390, 1280]) {
             await expect(time).toBeVisible();
           }
           await expect(row.getByRole("heading", { level: 3 })).toContainText("Work laptop");
-          // cas-205e QA F01: in the sheet's default view (no scrolling) Revoke
-          // shows whole, above the Close bar, which is the sheet's footer and
-          // never inside the scroller over its last row.
           const clearance = await inventorySheet(page).evaluate((sheet) => {
             const bar = sheet.querySelector(":scope > .dialog-actions")!;
             const body = sheet.querySelector(".installation-inventory-body")!;

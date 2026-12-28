@@ -1649,10 +1649,6 @@ mod tests {
         assert_eq!(snap.worked_task_ids.len(), 1);
     }
 
-    /// cas-647c: `~/.cas/artifacts/cas-1bfb/fresh-proxy` is a copied CAS root
-    /// used as a proxy-health fixture — 10 tables, no `tasks`. It is not a
-    /// project store, so there is nothing to compare and nothing is wrong with
-    /// it. Peer enumeration must say "skipped", not "could NOT be read".
     #[test]
     fn a_peer_database_without_a_tasks_table_is_skipped_not_unreadable_cas_647c() {
         let dir = tempfile::tempdir().unwrap();

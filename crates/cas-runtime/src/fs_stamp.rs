@@ -262,9 +262,6 @@ mod source_text_tests {
 
     #[test]
     fn a_utf8_bom_is_stripped_rather_than_left_on_the_first_token() {
-        // The quiet half of GH #698: read_to_string accepted this, so the BOM
-        // reached the parser attached to the first identifier. The decoded text
-        // must start with the code, not with U+FEFF.
         let mut bytes = BOM_UTF8.to_vec();
         bytes.extend_from_slice(b"import fs from 'fs';\n");
         let decoded = decode_source(&bytes).unwrap();
@@ -356,7 +353,6 @@ mod tests {
         );
     }
 
-    // --- atomic_write --------------------------------------------------------
 
     #[test]
     fn atomic_write_creates_new_file() {

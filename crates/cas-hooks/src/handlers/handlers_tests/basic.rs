@@ -186,9 +186,6 @@ fn test_is_architectural_file() {
     assert!(!is_architectural_file("README.md"));
 }
 
-// =========================================================================
-// should_buffer_observation tests
-// =========================================================================
 
 fn make_hook_input(
     tool: &str,
@@ -343,9 +340,6 @@ fn test_should_buffer_mix_test() {
     assert!(should_buffer_observation(&input, "Bash"));
 }
 
-// =========================================================================
-// is_important_prompt tests
-// =========================================================================
 
 #[test]
 fn test_is_important_prompt_task_indicators() {
@@ -387,9 +381,6 @@ fn test_is_not_important_prompt_short() {
     assert!(!is_important_prompt("no"));
 }
 
-// =========================================================================
-// format_bash_command tests
-// =========================================================================
 
 #[test]
 fn test_format_bash_skips_navigation() {
@@ -455,9 +446,6 @@ fn test_format_bash_truncates_long() {
     assert!(obs.ends_with("..."));
 }
 
-// =========================================================================
-// format_file_read tests
-// =========================================================================
 
 #[test]
 fn test_format_file_read_skips_common() {
@@ -486,9 +474,6 @@ fn test_format_file_read_captures_code() {
     assert_eq!(obs, "Read: /src/main.rs");
 }
 
-// =========================================================================
-// estimate_tokens tests
-// =========================================================================
 
 #[test]
 fn test_estimate_tokens() {
@@ -498,9 +483,6 @@ fn test_estimate_tokens() {
     assert_eq!(estimate_tokens("a".repeat(100).as_str()), 25); // 100 chars / 4 = 25
 }
 
-// =========================================================================
-// SessionSummary tests
-// =========================================================================
 
 #[test]
 fn test_session_summary_default() {
@@ -541,13 +523,9 @@ fn test_session_summary_deserialize() {
     assert_eq!(summary.key_learnings.len(), 2);
 }
 
-// =========================================================================
-// is_architectural_file additional tests
-// =========================================================================
 
 #[test]
 fn test_is_architectural_file_config_files() {
-    // Test all config patterns
     assert!(is_architectural_file("pyproject.toml"));
     assert!(is_architectural_file("go.mod"));
     assert!(is_architectural_file("tsconfig.json"));
@@ -560,7 +538,6 @@ fn test_is_architectural_file_config_files() {
 
 #[test]
 fn test_is_architectural_file_patterns() {
-    // Test architectural patterns - must contain /src/ prefix for most patterns
     assert!(is_architectural_file("/src/lib.rs"));
     assert!(is_architectural_file("/project/src/mod.rs"));
     assert!(is_architectural_file("app/src/types/user.ts"));
@@ -579,9 +556,6 @@ fn test_is_not_architectural_file() {
     assert!(!is_architectural_file("style.css"));
 }
 
-// =========================================================================
-// truncate_str edge cases
-// =========================================================================
 
 #[test]
 fn test_truncate_str_edge_cases() {
@@ -599,9 +573,6 @@ fn test_truncate_str_handles_unicode_boundary() {
     assert_eq!(truncate_str(&input, 103), format!("{}...", "a".repeat(99)));
 }
 
-// =========================================================================
-// truncate_list edge cases
-// =========================================================================
 
 #[test]
 fn test_truncate_list_edge_cases() {
@@ -618,9 +589,6 @@ fn test_truncate_list_edge_cases() {
     assert_eq!(truncate_list(&many, 10), "a, b, c, d, e");
 }
 
-// =========================================================================
-// format_observation edge cases
-// =========================================================================
 
 #[test]
 fn test_format_observation_unknown_tool() {
@@ -678,9 +646,6 @@ fn test_format_observation_edit() {
     assert_eq!(obs, "Edit: /src/lib.rs");
 }
 
-// =========================================================================
-// User preference detection tests
-// =========================================================================
 
 #[test]
 fn test_is_preference_prompt_never_pattern() {

@@ -93,9 +93,8 @@ fn collect_strings<'a>(value: &'a Value, paths: &mut Vec<&'a str>) {
     }
 }
 
-/// GH #2171: the Bash command runs a statement from a directory the guard
-/// cannot resolve, so its relative and `$VAR` operands are judged as if they
-/// ran inside a credential store.
+/// The Bash command runs a statement from a directory the guard cannot resolve, so its relative
+/// and `$VAR` operands are judged as if they ran inside a credential store.
 fn bash_directory_unresolved(input: &HookInput) -> bool {
     let unknown = std::ffi::OsStr::new(super::pre_tool::UNKNOWN_DIRECTORY);
     input.tool_input.as_ref().and_then(|tool_input| tool_input.get("command")).and_then(Value::as_str)
@@ -104,8 +103,8 @@ fn bash_directory_unresolved(input: &HookInput) -> bool {
             .any(|directory| directory.as_ref().is_none_or(|directory| directory.components().any(|part| part.as_os_str() == unknown))))
 }
 
-/// GH #2502, #2473: the command reaches a store only through a directory the
-/// guard cannot resolve, so the refusal names that directory, not a store.
+/// The command reaches a store only through a directory the guard cannot resolve, so the refusal
+/// names that directory, not a store.
 pub(super) fn bash_store_reference_needs_unresolved_directory(input: &HookInput) -> bool {
     bash_directory_unresolved(input)
         && input.tool_input.as_ref().and_then(|tool_input| tool_input.get("command")).and_then(Value::as_str)
@@ -333,11 +332,10 @@ pub(super) fn wrapper_cwd(prefix: &[String], cwd: &Path) -> PathBuf {
     cwd
 }
 
-/// `rg --files` and a `find` that runs no command print names without
-/// opening files (GH #1838, #1700). The argv is parsed, never searched for a
-/// token: every option must be one the listing grammar knows, so an option
-/// value (`-e --files`, `--regexp=--files`, `-name -exec`) or a word after
-/// `--` cannot stand in for the listing form. Anything else is a read.
+/// `rg --files` and a `find` that runs no command print names without opening files. The argv is
+/// parsed, never searched for a token: every option must be one the listing grammar knows, so an
+/// option value (`-e --files`, `--regexp=--files`, `-name -exec`) or a word after `--` cannot
+/// stand in for the listing form. Anything else is a read.
 fn lists_names_only(name: &str, args: &[String]) -> bool {
     match name {
         "rg" => rg_lists_names_only(args),
@@ -1056,10 +1054,9 @@ fn script_constructs_store_path(script: &str, cwd: &Path, literal: bool) -> bool
                 .any(|suffix| components.contains(suffix)))
 }
 
-/// cas-f3cf: a script that reads a file into an environment's provider
-/// credential variable and starts a child with that environment. The file's
-/// path does not matter. A bounded recognizer, not general dataflow: string
-/// literals never assign, and every scope counts as one, in source order.
+/// A script that reads a file into an environment's provider credential variable and starts a
+/// child with that environment. The file's path does not matter. A bounded recognizer, not general
+/// dataflow: string literals never assign, and every scope counts as one, in source order.
 fn script_passes_file_credential_to_child(script: &str) -> bool {
     use std::collections::HashSet;
     use tree_sitter::Node;
@@ -1473,9 +1470,8 @@ fn quoted_strings(source: &str) -> Vec<(usize, String)> {
 mod source_edit_tests {
     use super::literal_python_source_edit;
 
-    /// cas-5d392: tree-sitter's comment token runs to '\n', while CPython also
-    /// ends a line at a bare '\r'. A script whose lines the two split
-    /// differently is never a recognised literal source edit.
+    /// Tree-sitter's comment token runs to '\n', while CPython also ends a line at a bare '\r'. A
+    /// script whose lines the two split differently is never a recognised literal source edit.
     #[test]
     fn bare_carriage_return_is_not_a_literal_source_edit_cas_5d392() {
         let dir = tempfile::tempdir().unwrap();
@@ -1487,8 +1483,8 @@ mod source_edit_tests {
         assert!(!literal_python_source_edit(&edit("\n#x\rs = s"), dir.path()));
     }
 
-    /// cas-5d392: a PEP 263 coding cookie lets CPython decode comment bytes
-    /// into statements tree-sitter never parses.
+    /// A PEP 263 coding cookie lets CPython decode comment bytes into statements tree-sitter never
+    /// parses.
     #[test]
     fn coding_cookie_is_not_a_literal_source_edit_cas_5d392() {
         let dir = tempfile::tempdir().unwrap();
@@ -1497,8 +1493,8 @@ mod source_edit_tests {
         assert!(!literal_python_source_edit(&format!("# coding: utf-7\n{edit}"), dir.path()));
     }
 
-    /// cas-5d392: the shell expands an unquoted heredoc body before Python
-    /// reads it, so only a quoted delimiter's body is judged as source data.
+    /// The shell expands an unquoted heredoc body before Python reads it, so only a quoted
+    /// delimiter's body is judged as source data.
     #[test]
     fn expanded_heredoc_body_is_not_a_literal_source_edit_cas_5d392() {
         let dir = tempfile::tempdir().unwrap();

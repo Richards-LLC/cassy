@@ -340,10 +340,6 @@ fn qa_impact_commander_registry_matches_recent_merge_catalog_selection() {
     );
 }
 
-/// GH #1340: qa impact, `cas codemap status` and `cas qa journeys --status`
-/// share one CODEMAP freshness source. A regen commit that also adds files,
-/// plus untracked checkout debris, is fresh in all three; a later structural
-/// commit makes all three stale.
 #[test]
 fn codemap_freshness_agrees_across_qa_impact_status_and_journeys_gh_1340() {
     let temp = repo();

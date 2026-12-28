@@ -94,7 +94,6 @@ pub fn idle_detected_on_one_task_never_names_a_later_assignment_gh_1731() {
         task_id: id.to_string(),
         task_title: id.to_string(),
         task_status: status,
-        // A parked delivery's lease carries its close refusal (cas-627f).
         close_rejected_reason: (status == TaskStatus::AwaitingMerge).then(|| "MERGE REQUIRED".to_string()),
     };
     for (old_status, survives) in [(TaskStatus::InProgress, false), (TaskStatus::AwaitingMerge, true)] {
@@ -192,9 +191,6 @@ pub fn test_delivery_recheck_drops_task_assigned_for_already_closed_task() {
         task_title: "Stale assignment".to_string(),
         worker: "swift-fox".to_string(),
     };
-    // Delivery-time snapshot: cas-9789 is Closed, so it's absent from
-    // both `ready_tasks` and `in_progress_tasks` (the only two buckets
-    // `DirectorData` uses for non-terminal tasks).
     let data = make_data(0);
 
     assert!(
@@ -447,7 +443,6 @@ pub fn test_worker_idle_suppressed_when_worker_absent_from_live_snapshot() {
     );
 }
 
-// ── cas-889d regression tests ─────────────────────────────────────────────
 
 /// Build a DirectorData with one in-progress task assigned to `assignee`.
 fn make_data_with_in_progress(assignee: &str) -> DirectorData {
@@ -580,15 +575,6 @@ pub fn test_889d_worker_idle_suppressed_when_busy_by_display_name() {
     );
 }
 
-// --- cas-ed6c: worker_now_has_real_assignment + retract_worker tagging --
-//
-// Direct pin of the AC#1 finding: `worker_now_has_real_assignment` is
-// the SAME lease-independent predicate the WorkerIdle delivery-time
-// revalidation arm already uses (`worker_has_open_or_in_progress_assignment`),
-// so `prune_stale_idle_alerts` can never disagree with it. Also proves
-// the falsifiable hypothesis in the ticket's original framing ("keys on
-// lease presence") does NOT hold: a worker with a real InProgress
-// assignment and NO active_lease at all still reads as assigned here.
 
 /// The reclaimed-lease-but-still-InProgress-and-assigned shape from
 /// AC#4/AC#2: `make_data_with_in_progress` builds a task InProgress with
@@ -972,7 +958,6 @@ pub fn test_dbbb_agent_registered_suppressed_via_session_id_in_ready_open_task()
     );
 }
 
-// ── cas-c790 regression tests ─────────────────────────────────────────────
 
 /// cas-c790: WorkerIdle must return None when the "worker" is actually the
 /// supervisor / team-lead. This is defense-in-depth at the prompt layer — the
@@ -981,7 +966,6 @@ pub fn test_dbbb_agent_registered_suppressed_via_session_id_in_ready_open_task()
 /// resume/reconnect paths (the recurrence pattern described in cas-c790).
 #[test]
 pub fn test_c790_worker_idle_never_fires_for_supervisor() {
-    // The worker name in the event is the supervisor's name.
     let event = DirectorEvent::WorkerIdle {
         worker: "supervisor".to_string(),
         active_task: None,
@@ -1042,15 +1026,6 @@ pub fn test_c790_worker_idle_still_fires_for_real_workers() {
     );
 }
 
-// ── cas-efc4: Heterogeneous Claude+Codex smoke regression tests ───────────
-//
-// Verifies that `generate_prompt` routes MCP tool prefixes correctly when the
-// supervisor and worker use different CLI harnesses (AC3 + AC5).  All
-// homogeneous tests above use codex()+codex() or claude()+claude(); these
-// tests specifically exercise the mixed-harness surfaces identified in the
-// cas-efc4 scope: director assignment hints (cas-dbbb), harness-aware tool
-// aliases in prompts (cas-8aaf at the prompt layer), and stale-guidance
-// suppression for idle/completed events (cas-6aaf).
 
 /// cas-efc4 AC3 / cas-dbbb: TaskAssigned to a Codex worker from a Claude
 /// supervisor.  The prompt is sent TO the worker, so it must use the

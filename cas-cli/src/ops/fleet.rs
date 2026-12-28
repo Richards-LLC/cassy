@@ -160,7 +160,6 @@ pub(crate) async fn assign_task(
 
     let request: crate::mcp::tools::TaskUpdateRequest = serde_json::from_value(serde_json::json!({
         "id": task_id,
-        // An empty assignee is task_update's explicit unassign (cas-bf98).
         "assignee": assignee.unwrap_or(""),
         "notes": assign_note(assignee, attribution),
     }))

@@ -81,8 +81,8 @@ pub async fn cas_1ba0_held_copy_stamp_failure_warns_and_a_pty_fallback_is_not_he
     }
 }
 
-/// cas-02e81c1a: every input the worker's two channels carried: what was typed
-/// and submitted into its pane, and the rows in its Teams inbox.
+/// Every input the worker's two channels carried: what was typed and submitted into its pane, and
+/// the rows in its Teams inbox.
 struct Receiver {
     typed: std::path::PathBuf,
     inbox: std::path::PathBuf,

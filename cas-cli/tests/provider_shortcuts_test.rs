@@ -19,7 +19,6 @@ fn cas_cmd() -> Command {
     cmd
 }
 
-// ── Help / parse-level tests ──────────────────────────────────────────────────
 
 /// `cas codex --help` documents the launcher itself. Since cas-9cc3 it also owns
 /// an account profile, so factory flags such as `--default` moved behind the
@@ -123,7 +122,6 @@ fn test_agy_accepts_factory_flags() {
         .stdout(predicate::str::contains("--default"));
 }
 
-// ── `cas default` round-trip ──────────────────────────────────────────────────
 
 /// Helper: run `cas default <provider>` with HOME pointed at a TempDir
 /// (so we don't mutate the real `~/.cas/config.toml`).  Returns the path

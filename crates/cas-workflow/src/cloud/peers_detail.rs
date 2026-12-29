@@ -128,6 +128,9 @@ pub struct PeerReport {
     pub epic_splits_status: ObservationStatus,
     pub epic_splits: Vec<PeerEpicSplit>,
     pub canonical_id: Option<String>,
+    /// This project's configured display name; `canonical_id` is the identity.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project_display_name: Option<String>,
     pub detail: bool,
     pub peers: Vec<PeerDetail>,
     /// Same-repo supervisors of other accounts that `peers.same_repo_scope =
@@ -190,6 +193,7 @@ impl PeerReport {
             epic_splits_status,
             epic_splits,
             canonical_id: super::resolve_canonical_id(cas_root),
+            project_display_name: peers::configured_display_name(cas_root),
             detail,
             status: "ready".into(),
             peers: Vec::new(),
@@ -703,7 +707,11 @@ pub fn render_peer_report(report: &PeerReport, width: usize, ascii: bool) -> Str
         ));
         line(format!(
             "Repo {}",
-            report.canonical_id.as_deref().unwrap_or("-")
+            report
+                .project_display_name
+                .as_deref()
+                .or(report.canonical_id.as_deref())
+                .unwrap_or("-")
         ));
         if let Some(activation) = &report.activation {
             line(super::activation::line(activation));

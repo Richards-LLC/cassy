@@ -5479,7 +5479,7 @@ printf '%s\n' "$peer" > '{}'
         assert_eq!(open_asks(&cas_root, "merge-supervisor", 86400).len(), 1);
         let answer = PeerEnvelope {
             id: "review-answer".into(), sender_name: "reviewer".into(), sender_agent_id: "peer".into(),
-            machine: "prowl".into(), session: None, repo: "protected".into(),
+            machine: "prowl".into(), session: None, repo: "protected".into(), project_name: None,
             in_reply_to: Some("ask-pr37".into()), kind: Some(PeerMessageKind::Answer), scope: PeerScope::Project, user: None,
         };
         let prompt = if route_reply {

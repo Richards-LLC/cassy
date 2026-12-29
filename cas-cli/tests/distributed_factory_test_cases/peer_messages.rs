@@ -2007,6 +2007,80 @@ async fn gh1319_mail_nobody_can_read_is_refused_with_its_reason() {
     assert!(mailbox.lock().unwrap().is_empty());
 }
 
+/// cas-4edf: a project whose display name differs from its canonical id is
+/// shown by that name in discovery and on its messages, while every send and
+/// reply is still addressed by the canonical id. A project that sends no name
+/// is shown by its id.
+#[tokio::test]
+async fn cas_4edf_display_name_is_shown_and_canonical_id_still_routes() {
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let (server, registry, mailbox) = fake_cloud_with_mailbox().await;
+    let cassy = TestMachine::new("soundwave");
+    let widgets = TestMachine::new("prowl");
+    seed_project(&cassy, &server.uri(), "cas-src");
+    seed_project(&widgets, &server.uri(), "github.com/acme/widgets");
+    std::fs::write(
+        cassy.cas_dir.join("config.toml"),
+        "[project]\ncanonical_id = \"cas-src\"\ndisplay_name = \"Cassy\"\n",
+    )
+    .unwrap();
+    let (c, w) = (cassy.cas_dir.clone(), widgets.cas_dir.clone());
+    tokio::task::spawn_blocking(move || {
+        supervisor(&cassy, "c");
+        supervisor(&widgets, "w");
+        for row in registry.lock().unwrap().values_mut() {
+            row["user_id"] = json!("fixture-owner");
+        }
+        let user_peers = || match cas::cloud::peers::discover_user_peers(&w, Some("w")).unwrap() {
+            cas::cloud::peers::UserPeerDiscovery::Found { peers, .. } => peers,
+            other => panic!("expected peers, got {other:?}"),
+        };
+
+        let directory = cas::cloud::peers::render_user_peers(&user_peers(), false);
+        assert!(directory.contains("sup-c Cassy on soundwave"), "{directory}");
+        assert!(directory.contains("target=supervisor:cas-src"), "{directory}");
+        let own = cas::cloud::peers::peers_section(&c, Some("c"));
+        assert!(own.contains("Peers (Cassy, via Cassy Cloud):"), "{own}");
+
+        // The canonical name still addresses it; the nameless sender shows as its id.
+        let peers = user_peers();
+        let to = cas::cloud::peer_mailbox::resolve_user_peer_target(&peers, "supervisor:cas-src")
+            .unwrap()
+            .expect("the canonical name routes");
+        cas::cloud::peer_mailbox::send_to_user_peer(
+            &w, "w", "fixture-owner", to, "can we reuse it?", Some("reuse?"),
+        )
+            .unwrap();
+        assert_eq!(tick(&c, "c").delivered, 1);
+        let ask = inbox(&c).remove(0);
+        assert_eq!(parse_envelope(&ask.prompt).unwrap().project_name, None);
+        assert!(ask.prompt.contains("(github.com/acme/widgets), via Cassy Cloud"), "{}", ask.prompt);
+
+        let reply = |root: &Path, row: i64, id: &str, body: &str| {
+            let queue = open_prompt_queue_store(root).unwrap();
+            let name = format!("sup-{id}");
+            reply_to_peer_row(root, queue.as_ref(), row, id, &name, body, Some(body), None)
+                .unwrap()
+                .expect("row is a peer message")
+        };
+        reply(&c, ask.id, "c", "yes, take it");
+        assert_eq!(tick(&w, "w").delivered, 1);
+        let answer = inbox(&w).remove(0);
+        println!("{directory}\n{own}\n{}", answer.prompt);
+        let envelope = parse_envelope(&answer.prompt).unwrap();
+        assert_eq!(envelope.project_name.as_deref(), Some("Cassy"));
+        assert_eq!(envelope.repo, "cas-src", "replies keep the canonical id");
+        assert!(answer.prompt.contains("(Cassy), via Cassy Cloud"), "{}", answer.prompt);
+        assert_eq!(answer.summary.as_deref(), Some("peer sup-c@soundwave: yes, take it"));
+
+        assert_eq!(reply(&w, answer.id, "w", "thanks").to, "sup-c@soundwave");
+        assert_eq!(tick(&c, "c").delivered, 1, "the reply reached the same project");
+    })
+    .await
+    .unwrap();
+    assert_eq!(mailbox.lock().unwrap()[2]["recipient_agent_id"], "c");
+}
+
 /// The account-wide path must preserve the same successor receipt across
 /// project boundaries, and admit the message to that successor's real inbox.
 #[tokio::test]

@@ -120,6 +120,7 @@ pub(super) fn register_supervisor(cas_dir: &Path, id: &str, machine_id: &str, fo
     agent.role = AgentRole::Supervisor;
     agent.machine_id = Some(machine_id.to_string());
     agent.factory_session = Some(format!("factory-{id}"));
+    let agent = cas::cloud::peers_detail::presence_agent(cas_dir, &agent);
     coordinator
         .register_with_focus(&agent, Some(focus))
         .unwrap();

@@ -15,7 +15,10 @@ pub struct PeerEnvelope {
     pub sender_agent_id: String,
     pub machine: String,
     pub session: Option<String>,
+    /// The sender's canonical project id, which replies are addressed by.
     pub repo: String,
+    /// The sender's project display name, when it sent one. Display only.
+    pub project_name: Option<String>,
     pub in_reply_to: Option<String>,
     pub kind: Option<PeerMessageKind>,
     /// `User` when the sender is a supervisor of another project of the same
@@ -142,6 +145,9 @@ pub(super) fn render_envelope_with_ref(envelope: &PeerEnvelope, send_ref: Option
         attribute("session", session);
     }
     attribute("repo", &envelope.repo);
+    if let Some(name) = &envelope.project_name {
+        attribute("project", name);
+    }
     if let Some(reply) = &envelope.in_reply_to {
         attribute("in_reply_to", reply);
     }
@@ -218,6 +224,7 @@ pub(super) fn parse_envelope_with_ref(prompt: &str) -> Option<(PeerEnvelope, Opt
             machine: take("machine")?,
             session: take("session"),
             repo: take("repo")?,
+            project_name: take("project"),
             in_reply_to: take("in_reply_to"),
             kind: match take("kind") {
                 Some(kind) => Some(PeerMessageKind::parse(&kind)?),
@@ -369,6 +376,7 @@ pub fn split_attachments(mut body: &str) -> (Vec<PeerAttachment>, &str) {
 
 const SEND_REF: &str = "<cas-peer-send-ref ";
 const REPLY_REF: &str = "<cas-peer-reply-ref ";
+const PROJECT_NAME: &str = "<cas-peer-project ";
 const CLOUD_SUMMARY_MAX_UNITS: usize = 500;
 
 fn valid_ref(reference: &str) -> bool {
@@ -393,7 +401,42 @@ fn split_summary_ref<'a>(summary: &'a str, tag: &str) -> (&'a str, Option<&'a st
 pub(super) fn summary_parts(summary: &str) -> (&str, Option<&str>, Option<&str>) {
     let (summary, send_ref) = split_summary_ref(summary, SEND_REF);
     let (summary, reply_ref) = split_summary_ref(summary, REPLY_REF);
-    (summary, send_ref, reply_ref)
+    (split_project_name(summary).0, send_ref, reply_ref)
+}
+
+fn split_project_name(summary: &str) -> (&str, Option<String>) {
+    summary
+        .rsplit_once('\n')
+        .and_then(|(text, line)| {
+            let name = line.strip_prefix(PROJECT_NAME)?.strip_suffix("/>")?;
+            Some((text, crate::cloud::peers::clean_display_name(&unescape(name))))
+        })
+        .unwrap_or((summary, None))
+}
+
+/// The project display name a sender put in its summary, `None` from a
+/// sender that predates it.
+pub(super) fn summary_project_name(summary: &str) -> Option<String> {
+    let (summary, _) = split_summary_ref(summary, SEND_REF);
+    let (summary, _) = split_summary_ref(summary, REPLY_REF);
+    split_project_name(summary).1
+}
+
+/// Carry the sender's project display name in the summary, inside any
+/// reference lines so older receivers still read those. Skipped when it would
+/// leave no room for the send reference, which matters more.
+pub(super) fn attach_project_name(summary: &mut Option<String>, name: &str) {
+    let full = summary.as_deref().unwrap_or_default();
+    if summary_project_name(full).is_some() {
+        return;
+    }
+    let (text, _) = split_summary_ref(full, REPLY_REF);
+    let reply_ref = &full[text.len()..];
+    let named = format!("{text}\n{PROJECT_NAME}{}/>{reply_ref}", escape(name));
+    let send_ref_units = SEND_REF.len() + 64 + "\n/>".len();
+    if named.encode_utf16().count() + send_ref_units <= CLOUD_SUMMARY_MAX_UNITS {
+        *summary = Some(named);
+    }
 }
 
 fn attach_summary_ref(summary: &mut Option<String>, tag: &str, reference: &str) {

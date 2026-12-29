@@ -1,5 +1,5 @@
 //! The local logical-send ledger. Payload equality never implies send identity.
-use super::message_format::{attach_send_ref, summary_parts};
+use super::message_format::{attach_project_name, attach_send_ref, summary_parts};
 use super::*;
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -191,6 +191,9 @@ fn enqueue(
                 .map_err(crate::CasError::from)
         })
         .map_err(|e| failed(e, None))?;
+    if let Some(name) = crate::cloud::peers::configured_display_name(root) {
+        attach_project_name(&mut message.summary, &name);
+    }
     let result = (|| -> anyhow::Result<(i64, Option<String>)> {
         let mut conn = connection(root)?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;

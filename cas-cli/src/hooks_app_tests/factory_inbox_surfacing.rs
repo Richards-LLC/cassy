@@ -1604,7 +1604,7 @@ fn cas_bf890_peer_messages_lead_and_fifteen_notices_fold_into_one_digest_row() {
         sender_agent_id: "cloud-agent-7".into(),
         machine: "prowl".into(),
         session: Some("gabber-studio-calm".into()),
-        repo: "github.com/acme/gabber-studio".into(),
+        repo: "github.com/acme/gabber-studio".into(), project_name: None,
         in_reply_to: Some("pm-1".into()),
         kind: None,
         scope: crate::cloud::peer_mailbox::PeerScope::User,

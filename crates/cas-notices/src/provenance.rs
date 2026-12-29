@@ -141,7 +141,7 @@ fn message_provenance_at(
         // cas-2a5a: a supervisor of another project of the same account
         // names its project.
         let project = (peer.scope == crate::cloud::peer_mailbox::PeerScope::User)
-            .then(|| crate::cloud::peers::project_name(&peer.repo))
+            .then(|| peer.project_name.clone().or_else(|| crate::cloud::peers::project_name(&peer.repo)))
             .flatten()
             .map(|project| format!(" project={project}"))
             .unwrap_or_default();

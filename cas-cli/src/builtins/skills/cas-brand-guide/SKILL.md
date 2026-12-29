@@ -1,6 +1,6 @@
 ---
 name: cas-brand-guide
-description: Use when a project starts without a root brand-guide/, or when its brand guide needs creating or refreshing; not for the UI design file (design-spec) or a single client report.
+description: Use when setting up a new branded product, internal or client, that has no root brand-guide/, or when its guide needs refreshing; not for the UI design file (design-spec) or a single client report.
 metadata:
   managed_by: cas
 ---
@@ -21,8 +21,11 @@ brand-guide/
   examples/          delivery-report.pdf, client-update.pdf, sow.pdf
 ```
 
-A supervisor staffs this as one task in the target repository, beside the first feature work.
-A project that sends no client documents skips it; record that in the task instead.
+Every new product with its own identity gets one at setup, internal or client, even if no report
+is planned: other tools read the theme. Before staffing it, the supervisor searches open tasks for
+`brand-guide` and joins one already underway, then creates one task in that product's repository.
+Write only in the repository the task names. A library, script or scratch repository without a
+product identity needs no guide.
 
 ## Steps
 
@@ -32,8 +35,10 @@ A project that sends no client documents skips it; record that in the task inste
      Compare the source revisions in its README with `git log -1 --format=%h -- <source>`, then
      edit only what a changed source, a missing file or the request calls for, then follow steps
      5 to 7. If nothing does, report it current and stop.
-   - Leave any PDF the README's rebuild command does not write. If one holds a name you need,
-     ask its owner before replacing it.
+   - A guide the operator or a designer supplied, such as a PDF with no source here, is the
+     original. Never overwrite, move or re-render it, even when it is named `brand-guide.pdf`.
+     Follow its rules, link it from the README, and change the rebuild command to write yours as
+     `brand-guide-generated.pdf`. The same holds for any PDF that command did not write.
 
    Done when you can list each file as keep, edit or add.
 2. **Establish the identity.** From the target repository or the operator, name the file behind
@@ -75,7 +80,8 @@ A project that sends no client documents skips it; record that in the task inste
 
    Examples show form, not history. Label each one "Illustrative example" on its first page and
    beside every invented price, date, name or result. Use no real client's data. Use a screenshot
-   only if it is the product's; otherwise say no capture exists yet. Done when every unlabelled
+   only if it is the product's; otherwise say no capture exists yet. An internal product keeps the
+   same three samples, addressed to its own readers. Done when every unlabelled
    claim traces to a file in the repository.
 5. **Render.** Put this command in the README, with the project's name, and run it from the
    repository root. It writes beside the guide only after all four pass:
@@ -92,6 +98,7 @@ A project that sends no client documents skips it; record that in the task inste
      done && echo "pages: $out/pages"
    ```
 
+   Add `--allow "<word>"` when the text check refuses a word from the product's own vocabulary.
    Done when it copies four PDFs.
 6. **Look at every page** in the printed `pages` directory. Fix clipped or stranded content, wrong
    or missing marks, fallback type and unlabelled invention in the source, then render again.

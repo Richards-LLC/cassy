@@ -1,8 +1,8 @@
 ### Added — Skills
 
-- **Give each new project its own brand guide** — Was: a new project had no
-  prescribed way to set up branded documents. Now: the `cas-brand-guide` skill
-  builds a `brand-guide/` folder from the project's own identity, with a guide
-  and sample delivery report, client update and SOW as PDFs. It refreshes an
-  existing guide in place, and asks for a missing logo, palette or typeface
-  instead of inventing one.
+- **Give each new product its own brand guide** — Was: a new product had no
+  prescribed way to set up its brand. Now: the `cas-brand-guide` skill builds a
+  `brand-guide/` folder from the product's own identity, for internal and client
+  products, with a guide and sample delivery report, client update and SOW as
+  PDFs. It refreshes its own guide in place, never replaces a supplied original,
+  and asks for a missing logo, palette or typeface instead of inventing one.

@@ -27,6 +27,9 @@ fn opencode_observes_a_message_a_running_tool_and_the_turn_end() {
     assert_eq!(queued(7).wake.unwrap().at, ts("2026-12-23T02:34:19.655Z"));
     assert_eq!(queued(7).reaction.unwrap().at, ts("2026-12-23T02:34:19.688Z"));
     assert!(queued(8).wake.is_none());
+    lines.push(r#"{"timestamp":"2026-12-23T02:34:20.000Z","type":"prompt","id":"msg_3","text":"[cas #8 pending] (no receipt)\n[cas #9 agent-authored 0s first]\nact"}"#);
+    write_lines(&transcript, &lines);
+    assert!(queued(8).wake.is_none(), "a mention must not borrow the next message's body");
 
     lines.push(r#"{"timestamp":"2026-12-23T02:34:32.858Z","type":"turn_ended","outcome":"interrupted","text":""}"#);
     write_lines(&transcript, &lines);

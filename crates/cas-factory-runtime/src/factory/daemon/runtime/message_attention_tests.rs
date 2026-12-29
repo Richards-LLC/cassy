@@ -664,9 +664,13 @@ pub fn an_agy_worker_alarms_only_when_its_own_turn_no_longer_holds_the_message()
         ("its turn just ended", "own", vec![start.clone(), work(400), end(20)], MessageAttention::Held),
         ("its body was submitted", "own", vec![start.clone(), end(60), (60, "USER_INPUT", sent(BODY))], MessageAttention::Consumed),
         ("only a pointer was submitted", "own", vec![start.clone(), end(60), (60, "USER_INPUT", sent("Read message ID")), work(20)], MessageAttention::Needed),
+        ("another message mentions it above the same body", "own", vec![start.clone(), end(60), (60, "USER_INPUT", input(&format!(
+            "[cas #41 supervisor-authored 0s first]\n\nChecking delivery\n[cas #ID pending] (no receipt)\n[cas #43 supervisor-authored 0s first]\n\n{BODY}"))), work(20)], MessageAttention::Needed),
         ("a later turn runs without it", "own", vec![start.clone(), end(120), (110, "SYSTEM_MESSAGE", "task done".into()), work(20)], MessageAttention::Needed),
         ("idle", "own", vec![start.clone(), end(910)], MessageAttention::Needed),
         ("stale turn", "own", vec![start.clone(), work(700)], MessageAttention::Needed),
+        ("stale turn with a quota error and a notice", "own", vec![start.clone(), work(700), (30, "SYSTEM_MESSAGE", "task done".into()),
+            (20, "ERROR_MESSAGE", "RESOURCE_EXHAUSTED: quota exceeded".into())], MessageAttention::Needed),
         ("only a nested agy is active", "nested", vec![start.clone(), work(20)], MessageAttention::Needed),
     ] {
         let mut env = env();
@@ -675,9 +679,10 @@ pub fn an_agy_worker_alarms_only_when_its_own_turn_no_longer_holds_the_message()
         let id = f.aged("supervisor", "worker", BODY);
         let now = chrono::Utc::now();
         let ago = |secs| (now - chrono::Duration::seconds(secs)).to_rfc3339();
-        f.queue.mark_transport_delivered(id).unwrap();
-        rusqlite::Connection::open(f.cas_dir.join("cas.db")).unwrap()
-            .execute("UPDATE prompt_queue SET transport_delivered_at=? WHERE id=?", rusqlite::params![ago(895), id]).unwrap();
+        let decide = |f: &Fixture| {
+            let row = f.queue.queued_prompt(id).unwrap().unwrap();
+            f.daemon.message_attention_decisions(f.queue.as_ref(), &[row]).get(&id).copied()
+        };
         let store = open_agent_store(&f.cas_dir).unwrap();
         let mut worker = store.get("worker-id").unwrap();
         worker.metadata.insert("worker_cli".into(), "agy".into());
@@ -691,9 +696,11 @@ pub fn an_agy_worker_alarms_only_when_its_own_turn_no_longer_holds_the_message()
         }))).collect();
         std::fs::write(logs.join("transcript.jsonl"), rows).unwrap();
 
-        let row = f.queue.queued_prompt(id).unwrap().unwrap();
-        let got = f.daemon.message_attention_decisions(f.queue.as_ref(), &[row]);
-        assert_eq!(got.get(&id), Some(&attention), "{case}");
+        assert_eq!(decide(&f), Some(MessageAttention::Needed), "never typed into the pane: {case}");
+        f.queue.mark_transport_delivered(id).unwrap();
+        rusqlite::Connection::open(f.cas_dir.join("cas.db")).unwrap()
+            .execute("UPDATE prompt_queue SET transport_delivered_at=? WHERE id=?", rusqlite::params![ago(895), id]).unwrap();
+        assert_eq!(decide(&f), Some(attention), "{case}");
         assert_eq!(f.scan().is_empty(), attention != MessageAttention::Needed, "{case}");
         let receipt = f.queue.message_delivery_report(id).unwrap().unwrap().recipient_receipt;
         assert_eq!(

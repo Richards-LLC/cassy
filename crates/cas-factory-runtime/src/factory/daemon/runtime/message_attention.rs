@@ -222,8 +222,11 @@ impl AttentionInputs {
                     }
                 }
             }
+            // A message never typed into the pane is neither read nor held, even
+            // when another message quotes it.
             if let Some((path, cas_mux::SupervisorCli::Agy)) = transcript.as_ref()
                 && recipient.role == cas_types::AgentRole::Worker
+                && let Some(delivered_at) = report.delivered_at
             {
                 let consumed = cas_observe::harness_observation::observations_for_queued_message(
                     path, cas_mux::SupervisorCli::Agy, row.created_at, row.id, &row.prompt,
@@ -236,11 +239,9 @@ impl AttentionInputs {
                     crate::config::Config::load(&self.cas_dir).unwrap_or_default().factory().stall_threshold_secs as i64
                 });
                 // An urgent send breaks the running turn, so it is never held.
-                if !report.urgent && report.delivered_at.is_some_and(|delivered_at| {
-                    cas_observe::harness_observation::agy_holds_input(
-                        path, delivered_at, chrono::Utc::now(), cas_factory::agent_stall_threshold_secs(recipient, base),
-                    )
-                }) {
+                if !report.urgent && cas_observe::harness_observation::agy_holds_input(
+                    path, delivered_at, chrono::Utc::now(), cas_factory::agent_stall_threshold_secs(recipient, base),
+                ) {
                     decisions.insert(row.id, MessageAttention::Held);
                     continue;
                 }

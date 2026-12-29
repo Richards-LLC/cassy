@@ -136,7 +136,8 @@ fn scan_agy_message(path: &Path, created_at: DateTime<Utc>, id: i64, prompt: &st
 }
 
 /// agy submits every message typed during a turn as one `<USER_REQUEST>`, each
-/// under its own `[cas #N ...]` line. The body must fill its frame.
+/// under its own `[cas #N ...]` line. The body must fill its frame, up to the
+/// next frame or the end.
 fn agy_input_carries(content: &str, id: i64, body: &str) -> bool {
     let Some((request, _)) = content.strip_prefix("<USER_REQUEST>")
         .and_then(|rest| rest.rsplit_once("</USER_REQUEST>"))
@@ -144,10 +145,23 @@ fn agy_input_carries(content: &str, id: i64, body: &str) -> bool {
         return false;
     };
     request.split(&format!("\n[cas #{id} ")).skip(1).any(|frame| {
-        frame.split_once("]\n")
-            .and_then(|(_, text)| text.trim_start().strip_prefix(body))
-            .is_some_and(|rest| rest.trim().is_empty() || rest.trim_start().starts_with("[cas #"))
+        framed_body(frame)
+            .and_then(|text| text.trim_start().strip_prefix(body))
+            .is_some_and(|rest| {
+                rest.trim().is_empty()
+                    || rest.trim_start_matches([' ', '\t', '\r']).starts_with('\n')
+                        && rest.trim_start().strip_prefix("[cas #").is_some_and(|next| framed_body(next).is_some())
+            })
     })
+}
+
+/// The text below a `[cas #N ...]` line, given what follows the marker. The
+/// line must be a whole machine stamp (`cas_notices::provenance`), so prose
+/// that only mentions a message never borrows the next frame's body.
+fn framed_body(after_marker: &str) -> Option<&str> {
+    let (line, body) = after_marker.split_once('\n')?;
+    let (stamp, _) = line.split_once(']')?;
+    (line.trim_end().ends_with(']') && (stamp.ends_with("s first") || stamp.ends_with("s replay"))).then_some(body)
 }
 
 /// agy submitted held input 2 to 37 seconds after the turn end, in 43 recorded
@@ -157,8 +171,9 @@ const AGY_SUBMIT_SECS: i64 = 60;
 /// Whether agy still holds input typed at `delivered_at` behind the turn that
 /// was running then. agy submits all held input when that turn ends, so nothing
 /// is held once a new `USER_INPUT` appears or [`AGY_SUBMIT_SECS`] pass after the
-/// end. A transcript with no step for `stall_secs` holds nothing either. This is
-/// never evidence of a read.
+/// end. Nor is it when the worker has written no output for `stall_secs`: an
+/// error, a system notice or an unknown step is not its work. This is never
+/// evidence of a read.
 pub fn agy_holds_input(path: &Path, delivered_at: DateTime<Utc>, now: DateTime<Utc>, stall_secs: i64) -> bool {
     // Steps carry whole seconds. A turn end in the delivery second may be
     // either side of it, so it counts as after.
@@ -168,15 +183,21 @@ pub fn agy_holds_input(path: &Path, delivered_at: DateTime<Utc>, now: DateTime<U
         let Some(at) = agy_step_time(value).filter(|at| *at <= now) else {
             return;
         };
-        latest = Some(at);
         match agy_step(value) {
-            AgyStep::TurnStart if at.timestamp() <= delivered => running = true,
+            AgyStep::TurnStart if at.timestamp() <= delivered => {
+                running = true;
+                latest = Some(at);
+            }
             AgyStep::TurnStart => {
                 submitted |= value.get("type").and_then(Value::as_str) == Some("USER_INPUT");
             }
             AgyStep::TurnEnd if at.timestamp() < delivered => running = false,
-            AgyStep::TurnEnd => ended = ended.or(Some(at)),
-            _ => {}
+            AgyStep::TurnEnd => {
+                ended = ended.or(Some(at));
+                latest = Some(at);
+            }
+            AgyStep::ToolCalls(_) | AgyStep::ToolResult => latest = Some(at),
+            AgyStep::Other => {}
         }
     });
     let within = |at: DateTime<Utc>, secs| (now - at).num_seconds() <= secs;
@@ -587,7 +608,7 @@ fn text_matches_queued_prompt(text: &str, prompt: &str, notification_id: Option<
         let Some(frame) = text.strip_prefix(&format!("[cas #{id} ")) else {
             return false;
         };
-        let Some((_, body)) = frame.split_once("]\n") else {
+        let Some(body) = framed_body(frame) else {
             return false;
         };
         // A machine frame alone is never consumption: the entire stored body

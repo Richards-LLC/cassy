@@ -10,6 +10,20 @@ function replyMatchesSend(reply: OperatorReply, id: number | undefined): boolean
   return id !== undefined && (reply.reply_to === id || reply.answered_ids?.includes(id) === true);
 }
 
+export function replyText(message: string): string {
+  return message.replace(/^(?:\[CAS reply:[^\r\n]*\]\r?\n)?<cas-message-quiet\/>(?:\r?\n|$)/, "");
+}
+
+function conversationReply(reply: OperatorReply): OperatorReply {
+  return {
+    ...reply,
+    message: replyText(reply.message),
+    reply_to: reply.reply_to ?? null,
+    kind: reply.kind ?? "answer",
+    attachments: reply.attachments ?? [],
+  };
+}
+
 export interface ConversationSend {
   id: string;
   target: string;
@@ -555,12 +569,7 @@ export class ConversationHistory {
   }
   reply(reply: OperatorReply, at: number | undefined = Date.now(), session?: string, shownAt?: number, arrivedAt: number = Date.now(), placement: "time" | "durable" = "time", clockAhead = false, seenLive = false): void {
     if (this.events.some((event) => event.kind === "reply" && event.value.notification_id === reply.notification_id)) return;
-    const normalized: OperatorReply = {
-      ...reply,
-      reply_to: reply.reply_to ?? null,
-      kind: reply.kind ?? "answer",
-      attachments: reply.attachments ?? [],
-    };
+    const normalized = conversationReply(reply);
     const event: ConversationEvent = { kind: "reply", value: normalized, at, ...(shownAt === undefined ? {} : { shownAt }), arrivedAt, ...(clockAhead ? { clockAhead } : {}), ...(seenLive ? { seenLive } : {}), session };
     if (placement === "durable") this.insertDurable(event);
     else this.insert(event);
@@ -593,7 +602,7 @@ export class ConversationHistory {
       if (existing) existing.at = stamped;
     }
     if (this.foreign(reply.session)) {
-      this.keepEarlier({ kind: "reply", value: { ...live, reply_to: live.reply_to ?? null, kind: live.kind ?? "answer", attachments: live.attachments ?? [] }, at: stamped, session: reply.session }, reply.session!);
+      this.keepEarlier({ kind: "reply", value: conversationReply(live), at: stamped, session: reply.session }, reply.session!);
       return;
     }
     if (!kept) this.observeStamp(stamped, now);

@@ -112,6 +112,7 @@ for (const [width, colorScheme] of [[1280, "light"], [390, "dark"]] as const) {
           revision: saved ? `shared-${saves.length}` : null, status, recovery,
           changed: saved ? [] : Object.keys(sent.project ?? PREVIEW.project),
           evidence: saved ? "saved-snapshot" : "proposed-snapshot",
+          capabilities: ["preview", "apply", "sync"],
           infra: { sources: ["vercel.json"], services: [{ vendor_name: "Vercel", category: "Hosting" }] },
           missing: [...(!saved && !sent.project ? ["primary_owner", "backup_owner"] : []), "procedures", ...(!saved ? ["infra"] : []), "ci_deploy.rollback"],
           vaults: Object.values(PREVIEW.project.vaults).map(name => ({ name, state: "unverified" })),

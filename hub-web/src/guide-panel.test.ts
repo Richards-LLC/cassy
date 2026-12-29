@@ -16,7 +16,7 @@ const SCAN: GuideEntry["scan"] = { repo: "Richards-LLC/ozer-health", workflows: 
 // What the hub sends: a linked project with a checkout on the machine carries its scan; one without has scan null and no drift.
 const entry = (project: GuideProject = OZER, revision = "r1", scan: GuideEntry["scan"] = SCAN): GuideEntry => ({ revision, state: "linked", project, scan, scan_error: null, drift: [] });
 
-const plan = (item = entry()): GuidePlan => ({ entry: item, revision: "shared-1", evidence: "checkout-1", infra: { sources: [], services: [] }, status: "preview", changed: [], missing: ["backup_owner"], vaults: [], recovery: null });
+const plan = (item = entry()): GuidePlan => ({ entry: item, revision: "shared-1", evidence: "checkout-1", capabilities: ["preview", "apply", "sync"], infra: { sources: [], services: [] }, status: "preview", changed: [], missing: ["backup_owner"], vaults: [], recovery: null });
 
 beforeAll(() => {
   HTMLDialogElement.prototype.showModal = function() { this.setAttribute("open", ""); };
@@ -82,7 +82,7 @@ it("offers edit only with the editing permission and a checkout on the machine",
 });
 
 it.each(["unsupported", "auth_required"] as const)("keeps local editing available when sharing is %s", async status => {
-  const host = setup({ onboard: vi.fn(async () => ({ ...plan(), status, revision: null, recovery: "Check Hitchhiker on atlas" })) });
+  const host = setup({ onboard: vi.fn(async () => ({ ...plan(), status, capabilities: ["preview"], revision: null, recovery: "Check Hitchhiker on atlas" })) });
   await editOzer();
   expect($(".guide-callout").textContent).toContain("Check Hitchhiker on atlas");
   expect(document.querySelector('[data-act="review"]')).toBeNull();
@@ -124,7 +124,13 @@ it("keeps the operator's edit and brings in the machine's when a save is stale",
 it("holds a save until required fields and link addresses are filled in", async () => {
   // A hand-edited directory can hold an address with no scheme: it reads as text, and the form asks for a real one.
   const item = entry({ ...OZER, docs: [{ title: "Runbook", url: "docs.example/runbook", link_status: "verified" }] });
-  const host = setup({ project: vi.fn(async () => item), onboard: vi.fn(async () => plan(item)) });
+  const onboard = vi.fn<GuideHost["onboard"]>(async (_, body) => {
+    if (!body.project) return plan(item);
+    const edited = entry(body.project);
+    edited.drift = [{ kind: "link_broken", subject: "Runbook", message: "runbook.md is missing", evidence: "runbook.md" }];
+    return { ...plan(edited), evidence: "edited-link" };
+  });
+  const host = setup({ project: vi.fn(async () => item), onboard });
   await editOzer(async () => expect((await shown(".guide-item-link")).querySelector("a")).toBeNull());
   type("backup_owner", "   ");
   submit();
@@ -135,10 +141,14 @@ it("holds a save until required fields and link addresses are filled in", async 
   expect(host.save).not.toHaveBeenCalled();
 
   type("backup_owner", "Priya N");
-  type("docs[0].url", "https://docs.example/runbook-2");
+  const url = "https://github.com/Richards-LLC/ozer-health/blob/main/runbook.md";
+  type("docs[0].url", url);
+  $('[data-act="review"]').click();
+  expect((await shown('[data-testid="guide-drift"]')).textContent).toContain("runbook.md is missing");
+  $('[data-act="revise"]').click();
   submit();
   await vi.waitFor(() => expect(host.save).toHaveBeenCalledTimes(1));
-  expect(vi.mocked(host.save).mock.calls[0]![1]).toMatchObject({ project: { backup_owner: "Priya N", docs: [{ url: "https://docs.example/runbook-2" }] } });
+  expect(vi.mocked(host.save).mock.calls[0]![1]).toMatchObject({ project: { backup_owner: "Priya N", docs: [{ url }] } });
 });
 
 it("clears a rejected credential and never repeats it", async () => {

@@ -39,6 +39,7 @@ export interface GuidePlan {
   /** Sharing precondition, independent of entry.revision (local save). */
   revision: string | null;
   evidence: string;
+  capabilities: string[];
   infra: { sources: string[]; services: { vendor_name: string; category: string }[] } | null;
   changed: string[];
   missing: string[];

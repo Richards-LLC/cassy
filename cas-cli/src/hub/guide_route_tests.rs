@@ -107,6 +107,9 @@ async fn paired_device_imports_a_registered_project_and_a_read_only_device_canno
     let original = serde_json::to_vec(&serde_yaml::from_str::<Value>(REGISTRY).unwrap()).unwrap();
     std::fs::write(&registry, &original).unwrap();
     let endpoint = "/v1/guide/save";
+    let runbook = repo.join("runbook.md");
+    std::fs::write(&runbook, "Deploy steps").unwrap();
+    project["docs"] = json!([{"title":"Deploy", "url":"https://github.com/Acme/Ledger/blob/main/runbook.md", "link_status":"unverified"}]);
     let preview = json!({"project_key": "ledger-key", "action": "preview", "project": project});
     let (status, plan) = operator.call("POST", endpoint, Some(preview)).await;
     assert_eq!((status, &plan["status"]), (StatusCode::OK, &json!("preview")), "{plan}");
@@ -123,13 +126,12 @@ async fn paired_device_imports_a_registered_project_and_a_read_only_device_canno
     ] {
         assert_eq!(operator.call("POST", endpoint, invalid).await.0, StatusCode::BAD_REQUEST);
     }
-    let workflow = repo.join(".github/workflows/deploy.yml");
-    let original_workflow = std::fs::read(&workflow).unwrap();
-    std::fs::write(&workflow, "on: release\njobs: {}\n").unwrap();
+    // The registry and scanned workflow stay unchanged. Only the reviewed link breaks.
+    std::fs::remove_file(&runbook).unwrap();
     let (status, rejected) = operator.call("POST", endpoint, create.clone()).await;
     assert_eq!((status, &rejected["error"]), (StatusCode::CONFLICT, &json!("stale")), "{rejected}");
     assert_eq!(std::fs::read(&registry).unwrap(), original);
-    std::fs::write(workflow, original_workflow).unwrap();
+    std::fs::write(runbook, "Deploy steps").unwrap();
 
     let failure = guide_dir.join("sync-fails");
     std::fs::write(&failure, "").unwrap();

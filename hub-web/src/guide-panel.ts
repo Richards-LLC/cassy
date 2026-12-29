@@ -133,7 +133,7 @@ function entryMarkup(entry: GuideEntry): SafeHtml {
 }
 
 function syncAction(plan: GuidePlan): Exclude<GuideOnboard["action"], "preview"> | undefined {
-  if (plan.status !== "preview" || !plan.infra || !plan.evidence?.trim()) return;
+  if (plan.status !== "preview" || !plan.infra || !plan.evidence?.trim() || !plan.capabilities?.includes("apply") || !plan.capabilities.includes("sync")) return;
   if (plan.revision === null && plan.entry.state === "new") return "create_and_sync";
   if (plan.revision?.trim()) return { update_and_sync: { revision: plan.revision } };
 }
@@ -166,6 +166,7 @@ function reviewMarkup(view: Editor, plan: GuidePlan, machine: GuideMachine): Saf
   const retry = view.plan.status === "sync_failed" && plan.changed.length === 0;
   return html`<div class="guide-view-head"><h3 class="guide-view-title" tabindex="-1" data-focus="title">Review ${project.name}</h3><span class="status-chip">${named(SCOPES, project.scope) || "Scope not set"}</span></div>
     ${planMarkup(plan, view.key, machine, true)}
+    ${Boolean(plan.entry.drift?.length || plan.entry.scan_error) && driftMarkup(plan.entry, machine)}
     <details class="guide-evidence"><summary>Full project record</summary>${entryMarkup(plan.entry)}</details>
     <div class="dialog-actions"><button type="button" class="btn btn-secondary" data-act="revise">Back to edit</button><button type="button" class="btn btn-primary primary" data-act="sync">${plan.revision === null ? "Create and sync" : retry ? "Retry sync" : "Update and sync"}</button></div>`;
 }
@@ -509,7 +510,9 @@ export class GuideSheet {
           this.notice(`Sharing unavailable. ${plan.recovery ?? "Check this project again."} Your edits are still here.`, true);
           return;
         }
-        if (plan.entry.revision !== view.plan.entry.revision || plan.revision !== view.plan.revision || plan.evidence !== view.plan.evidence) {
+        // Editing a link changes the observations in the proposed review, even on the same checkout.
+        const editedLinks = changedFields(view.plan.entry.project, view.draft).some(key => key === "docs" || key === "procedures");
+        if (plan.entry.revision !== view.plan.entry.revision || plan.revision !== view.plan.revision || (!editedLinks && plan.evidence !== view.plan.evidence)) {
           await this.stale(view, machine);
           return;
         }

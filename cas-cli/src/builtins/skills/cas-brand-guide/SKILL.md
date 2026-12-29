@@ -16,7 +16,7 @@ brand-guide/
   README.md          document rules, provenance, rebuild command, open gaps
   DESIGN.md          document tokens, type and mark, inheriting the project's DESIGN.md
   assets/            copies of approved marks, fonts with their licences, cleared images
-  sources/           {brand-guide,delivery-report,client-update,sow}.html
+  sources/           {brand-guide,delivery-report,client-update,sow}.html, brand-guide.brief.md
   brand-guide.pdf
   examples/          delivery-report.pdf, client-update.pdf, sow.pdf
 ```
@@ -30,19 +30,21 @@ A project that sends no client documents skips it; record that in the task inste
    - Uncommitted edits belong to someone: leave the folder alone and ask their owner to commit.
    - A committed guide is refreshed, never regenerated. Keep its layout, wording and extra files.
      Compare the source revisions in its README with `git log -1 --format=%h -- <source>`, then
-     edit only what a changed source, a missing file or the request calls for. If nothing does,
-     report it current and stop.
-   - A PDF with no source here was made by hand: keep it, and write yours under another name.
+     edit only what a changed source, a missing file or the request calls for, then follow steps
+     5 to 7. If nothing does, report it current and stop.
+   - Leave any PDF the README's rebuild command does not write. If one holds a name you need,
+     ask its owner before replacing it.
 
    Done when you can list each file as keep, edit or add.
 2. **Establish the identity.** From the target repository or the operator, name the file behind
    each of these: product name, palette, typefaces and their licences, mark, and voice.
-   - No `DESIGN.md`, but a token source exists: run `design-spec` first.
+   - No `DESIGN.md`, but a token source exists: run `design-spec` first. With neither, the palette
+     and typefaces are missing; `design-spec` would fill them with Petrastella's.
    - Tokens inherited from Petrastella identify the product only when it is Petra Stella's own.
    - Copy a mark; never draw, trace or generate one. A mark is approved when the product ships it
      or the operator says so.
 
-   If the name, palette, typefaces or mark has no source, write nothing. Record a blocker listing
+   If any item has no source, write nothing. Record a blocker listing
    each missing item, where you looked and the file or answer that would supply it, then ask the
    operator. An operator may approve the name set in type as the mark. Done when every item has a
    source path and revision.
@@ -62,7 +64,7 @@ A project that sends no client documents skips it; record that in the task inste
 4. **Write the four sources.** One HTML draft each, keeping the `/*cas:brand*/` and
    `<!--cas:brand-mark-->` markers and relative asset paths. These drafts are the editable source;
    keep no second copy of their text. Write a [cas-ui-craft](../cas-ui-craft/SKILL.md) brief for
-   the guide in the task's artifacts directory; the examples reuse its design move.
+   the guide as `sources/brand-guide.brief.md`; the examples reuse its design move.
 
    | Source | Content |
    | --- | --- |
@@ -91,9 +93,11 @@ A project that sends no client documents skips it; record that in the task inste
    ```
 
    Done when it copies four PDFs.
-6. **Look at every page** in the printed `pages` directory and score the guide with the `cas-ui-craft`
-   critique rubric. Fix clipped or stranded content, wrong or missing marks, fallback type and
-   unlabelled invention in the source, then render again. Done when no page has a finding.
+6. **Look at every page** in the printed `pages` directory. Fix clipped or stranded content, wrong
+   or missing marks, fallback type and unlabelled invention in the source, then render again.
+   For a new or redesigned guide, score the printed pages with the `cas-ui-craft` critique rubric
+   in the brief; its screen checks do not apply to a PDF. Done when every remaining finding needs
+   someone else, such as a corrected mark, and is listed as an open gap in the README.
 7. **Write the README and commit.** State the document rules, a table of source path and revision
    for each identity item, the rebuild command and any open gaps. Commit the folder through the
    repository's normal review. Done when `git status --short brand-guide/` is empty and the

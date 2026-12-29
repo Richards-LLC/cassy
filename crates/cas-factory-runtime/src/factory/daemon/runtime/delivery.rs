@@ -1117,12 +1117,12 @@ impl FactoryDaemon {
                 if receipt.stamped {
                     self.queue_jobs.watch_operator_receipt(receipt.notification_id);
                 }
-                // The Commander card sends this through the verified relay.
-                // Resume even if the pane never starts an operator turn.
+                // Like a terminal prompt, a fresh operator message ends standby.
+                // The terminal hook excludes Commander relays, so resume here.
                 if matches!(outcome, SendOutcome::Enqueued(_))
                     && receipt.stamped
                     && target == self.app.supervisor_name()
-                    && text == "Resume from standby."
+                    && !text.trim().is_empty()
                     && !urgent
                     && in_reply_to.is_none()
                     && crate::factory_standby::active(self.app.cas_dir(), &self.session_name)

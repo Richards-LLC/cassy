@@ -1397,7 +1397,9 @@ impl CasService {
             })
             .unwrap_or_default();
 
-        let msg = if worker_names.is_empty() {
+        let msg = if req.action == "staff_ready" {
+            format!("queued {worker_names_text} (request {request_id}, check worker_status){lane_notice}{peer_notice}")
+        } else if worker_names.is_empty() {
             format!(
                 "Queued spawn request for {count} worker(s) (request ID: {request_id})\nWorker spec: {spec_summary}{account_selection_notice}{account_links_notice}{lane_notice}{default_sources_notice}{spec_warning}{codex_fallback_notice}{config_dir_notice}{connector_notice}{isolation_warning}{shared_clone_notice}{delivery_mode_notice}{task_id_note}{brief_delivery_note}{capability_notice}{triage_notice}{build_check_notice}{build_guard_notice}{throttle_notice}{liveness_note}{release_notice}{related_context}"
             )

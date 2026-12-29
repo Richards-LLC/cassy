@@ -694,6 +694,46 @@ pub fn assigned_worker_checkout(cas_root: &Path, task: &cas_types::Task) -> Resu
         .context("assigned worker checkout is unavailable")
 }
 
+/// A cross-repo worker runs under the source factory, but spawn allocates
+/// its Cargo cache in the target store. Resolve that store only for the
+/// caller's exact registered checkout and live task binding.
+fn assigned_target_cache_store(cas_root: &Path, repo: &Path) -> Option<PathBuf> {
+    let session = std::env::var("CAS_SESSION_ID").ok()?;
+    let agents = crate::store::open_agent_store(cas_root).ok()?;
+    let worker = agents.get(&session).ok()?;
+    if worker.role != cas_types::AgentRole::Worker
+        || worker.machine_id != Some(cas_types::Agent::get_or_generate_machine_id())
+        || Path::new(worker.metadata.get("clone_path")?).canonicalize().ok()? != repo
+    {
+        return None;
+    }
+    let tasks = crate::store::open_task_store_local(cas_root).ok()?;
+    let branch = crate::factory_isolation::branch_at(repo)?;
+    for lease in agents.list_renewable_task_leases(&worker.id).ok()? {
+        let task = tasks.get(&lease.task_id).ok()?;
+        let Some(start) = task.deliverables.factory_branch_start.as_ref().filter(|start| {
+            start.branch == branch
+                && task.deliverables.work_target.as_ref() == Some(&start.work_target)
+                && cas_types::task_assignee_matches(Some(&start.assignee), &worker.id, &worker.name)
+        }) else {
+            continue;
+        };
+        let context = cas_repo_facts::repo_context::resolve_repo_context(cas_root, &start.work_target).ok()?;
+        let target_store = context.repo_root.join(".cas").canonicalize().ok()?;
+        let worktrees = crate::config::worktree_root_for_repo(&target_store, &context.repo_root)
+            .canonicalize().ok()?;
+        let (_, common_dir) = cas_repo_facts::repo_context::git_layout(repo).ok()?;
+        if target_store != cas_root
+            && repo != context.repo_root
+            && repo.parent() == Some(worktrees.as_path())
+            && common_dir == context.git_common_dir
+        {
+            return Some(target_store);
+        }
+    }
+    None
+}
+
 pub fn read_supervisor_test_request(path: &Path) -> Result<String> {
     let metadata = std::fs::metadata(path).with_context(|| {
         format!(
@@ -1619,14 +1659,16 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
     let canonical_worktree_root = worktree_root
         .canonicalize()
         .unwrap_or_else(|_| worktree_root.clone());
-    if !repo.starts_with(&canonical_worktree_root)
-        && !crate::factory_review_scratch::is_managed_checkout(&cas_root, &repo)
+    let cache_store = if repo.starts_with(&canonical_worktree_root)
+        || crate::factory_review_scratch::is_managed_checkout(&cas_root, &repo)
     {
-        bail!(
+        cas_root.clone()
+    } else {
+        assigned_target_cache_store(&cas_root, &repo).with_context(|| format!(
             "Worker check requires an isolated worktree under {}",
             worktree_root.display()
-        );
-    }
+        ))?
+    };
     let head = clean_head(&repo)?;
     if logical.head.get_or_insert_with(|| head.clone()) != &head {
         bail!("Worker checkout moved before the owning crate could run; run the check again");
@@ -1856,14 +1898,14 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
     }
     // A parked target may contain proof logs but no debug artifacts. Seed only
     // missing children from the published immutable baseline under the lane lock.
-    if let Err(error) = Application.seed_worker_target_from_baseline(&cas_root, &repo) {
+    if let Err(error) = Application.seed_worker_target_from_baseline(&cache_store, &repo) {
         tracing::warn!(%error, "worker target re-seed skipped; Cargo will rebuild privately");
     }
     if let Err(error) = crate::factory_review_scratch::seed_target_from_worker(&cas_root, &repo) {
         tracing::warn!(%error, "review worker seed skipped; Cargo will rebuild privately");
     }
     #[cfg(unix)]
-    let target_lease = crate::factory_target_cache::owner::acquire(&cas_root, &repo)?;
+    let target_lease = crate::factory_target_cache::owner::acquire(&cache_store, &repo)?;
     // cas-3f93: the private target, relocated when `[factory] scratch_root` is set.
     let target_dir = crate::factory_scratch::worker_target_dir(&repo);
     #[cfg(unix)]

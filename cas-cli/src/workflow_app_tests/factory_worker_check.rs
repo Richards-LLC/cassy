@@ -2173,7 +2173,7 @@ fn live_worker_build_folder_is_cleared_after_the_build_that_passes_its_limit() {
 /// B6: Rust worker-check (through `owner::acquire` and check receipt), JS/TS
 /// worker-check admission, and target-cache ownership honor nondefault
 /// `[worktrees] base_path` even when `.cas/worktrees` does not exist, while
-/// still refusing checkouts outside that configured root.
+/// admitting only the registered task checkout outside that configured root.
 #[cfg(unix)]
 #[test]
 fn worker_check_honors_nondefault_worktrees_base_path() {
@@ -2183,23 +2183,44 @@ fn worker_check_honors_nondefault_worktrees_base_path() {
 
     let temp = tempfile::tempdir().unwrap();
     let main_repo = temp.path().join("main-repo");
-    let cas_root = main_repo.join(".cas");
+    let cas_root = crate::store::init_cas_dir(&main_repo).unwrap();
+    env.set("CAS_ROOT", &cas_root);
     let alt_root = temp.path().join("alt-worktrees");
     let wt = alt_root.join("worker-a");
-    let outside = temp.path().join("outside-repo");
-    std::fs::create_dir_all(&cas_root).unwrap();
+    let target = temp.path().join("target-repo");
+    let target_store = target.join(".cas");
+    let workers = target_store.join("worktrees");
+    let assigned = workers.join("worker-a");
+    let outside = workers.join("unrelated");
     // Deliberately do NOT create `cas_root.join("worktrees")`.
     assert!(!cas_root.join("worktrees").exists());
 
-    for repo in [&wt, &outside] {
-        fixture_commit(repo);
+    std::fs::create_dir_all(target.join("src")).unwrap();
+    std::fs::write(target.join("Cargo.toml"),
+        "[package]\nname = 'fixture'\nversion = '0.1.0'\nedition = '2021'\n").unwrap();
+    std::fs::write(target.join("Cargo.lock"),
+        "version = 4\n\n[[package]]\nname = \"fixture\"\nversion = \"0.1.0\"\n").unwrap();
+    std::fs::write(target.join("src/lib.rs"), "pub fn fixture() {}\n").unwrap();
+    for repo in [&wt, &target] {
+        std::fs::create_dir_all(repo).unwrap();
         std::fs::write(repo.join("smoke.test.ts"), "export const ok = true;\n").unwrap();
-        fixture_commit_as(repo, "add js spec");
+        fixture_commit(repo);
     }
+    git(&target, &["branch", "-M", "main"]).unwrap();
+    std::fs::create_dir_all(&workers).unwrap();
+    for (path, branch) in [(&assigned, "factory/worker-a"), (&outside, "factory/unrelated")] {
+        git(&target, &["worktree", "add", "-qb", branch, path.to_str().unwrap(), "main"]).unwrap();
+    }
+    let scratch = temp.path().join("scratch");
+    std::fs::write(target_store.join("config.toml"),
+        format!("[project]\ncanonical_id = 'worker-check-target'\n[factory]\nscratch_root = {:?}\n", scratch.to_str().unwrap())).unwrap();
+    crate::store::known_repos::ensure_host_schema().unwrap();
+    crate::store::known_repos::register_repo_strict(&target).unwrap();
 
     std::fs::write(
         cas_root.join("config.toml"),
-        format!("[worktrees]\nbase_path = {:?}\n", alt_root.to_str().unwrap()),
+        format!("[worktrees]\nbase_path = {:?}\n[factory]\nscratch_root = {:?}\n",
+            alt_root.to_str().unwrap(), scratch.to_str().unwrap()),
     )
     .unwrap();
 
@@ -2233,6 +2254,52 @@ fn worker_check_honors_nondefault_worktrees_base_path() {
         "expected check receipt at {}",
         receipt_path.display()
     );
+
+    let mut worker = cas_types::Agent::new_with_role("worker-a-session".into(), "worker-a".into(),
+        cas_types::AgentRole::Worker);
+    worker.machine_id = Some(cas_types::Agent::get_or_generate_machine_id());
+    worker.metadata.insert("clone_path".into(), assigned.display().to_string());
+    let agents = crate::store::open_agent_store(&cas_root).unwrap();
+    agents.register(&worker).unwrap();
+    env.set("CAS_SESSION_ID", &worker.id);
+    let mut task = cas_types::Task::new("cas-863f4986-fixture".into(), "cross-repo check".into());
+    task.assignee = Some(worker.name.clone());
+    task.status = cas_types::TaskStatus::InProgress;
+    let target = cas_types::WorkTarget {
+        repo_selector: "project:worker-check-target".into(),
+        target_branch: "main".into(),
+    };
+    let head = fixture_head(&assigned);
+    task.deliverables.work_target = Some(target.clone());
+    task.deliverables.factory_branch_start = Some(cas_types::FactoryBranchStart {
+        work_target: target,
+        assignee: worker.name.clone(),
+        branch: "factory/worker-a".into(),
+        base_sha: head.clone(),
+    });
+    crate::store::open_task_store_local(&cas_root).unwrap().add(&task).unwrap();
+
+    // Use the target cache slot already allocated by spawn and make Cargo
+    // produce real output in it.
+    crate::factory_target_cache::owner::assign_slot(&target_store, &assigned, Some(&task.id)).unwrap();
+    let check = ["-p", "fixture", "--lib"].map(str::to_owned);
+    let real_cargo = Path::new("cargo");
+    let refused = execute_at(&cas_root, &check, &assigned, real_cargo).unwrap_err().to_string();
+    assert!(refused.contains("requires an isolated worktree"), "{refused}");
+    agents.try_claim(&task.id, &worker.id, 3600, Some("working")).unwrap();
+    let refused = execute_at(&cas_root, &check, &outside, real_cargo).unwrap_err().to_string();
+    assert!(refused.contains("requires an isolated worktree"), "{refused}");
+    execute_at(&cas_root, &check, &assigned, real_cargo).unwrap();
+    let assigned = assigned.canonicalize().unwrap();
+    let packages = ["fixture".to_owned()];
+    let receipt = |store| check_receipt_path(store, &assigned, &head, false, None, Some((&packages, "--lib")));
+    assert!(receipt(&cas_root).is_file());
+    assert!(!receipt(&target_store).exists());
+    let cache = crate::factory_scratch::worker_target_dir(&assigned);
+    assert!(cache.join("debug/deps").is_dir());
+    let scratch_dir = crate::factory_scratch::prepare_test_tmp(&cas_root, &assigned).unwrap();
+    assert_eq!(crate::factory_scratch::test_tmp_dir(&target_store, &assigned), scratch_dir);
+    assert!(crate::factory_scratch::prepare_test_tmp(&target_store, &assigned).is_err());
 
     // JS/TS worker-check admission: outside is refused as non-isolated;
     // checkout under alt_root passes the isolated-checkout gate.

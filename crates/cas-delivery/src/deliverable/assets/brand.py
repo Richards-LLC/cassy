@@ -1500,10 +1500,13 @@ def brand_mark(root, chain, profile=None, delivery=None, warnings=None, guide_di
 
     A DESIGN.md that omits `brand-mark` inherits the next one. One that names a
     file the deliverable cannot inline is a problem and yields no mark: nothing
-    lower is read, so no other mark can replace it or hide the problem.
+    lower is read, so no other mark can replace it or hide the problem. A
+    PROFILE.md or DELIVERY.md file that is missing or empty warns by name and
+    is passed over; no empty image is returned.
     """
     marks = [(path, meta.get('brand-mark')) for path, meta, _ in chain]
-    marks.append((root / 'docs/deliverables/PROFILE.md', (profile or {}).get('mark')))
+    profile_path = root / 'docs/deliverables/PROFILE.md'
+    marks.append((profile_path, (profile or {}).get('mark')))
     delivery_path = root / 'docs/sow/DELIVERY.md'
     delivery_logo = (delivery or {}).get('logo')
     marks.append((delivery_path, delivery_logo))
@@ -1523,7 +1526,9 @@ def brand_mark(root, chain, profile=None, delivery=None, warnings=None, guide_di
                          f'{rel(root, path)} names brand-mark {named}, which is missing, unreadable, empty or unsupported '
                          f'(use an svg, png, jpg or webp file up to {FACE_BYTES // 1000} KB)')
             return None, None
-        if found:
+        if not data and path == profile_path and named and warnings is not None:
+            warnings.append(f'{rel(root, path)} names mark {named}, which is missing, empty or unsupported')
+        if data:
             candidate, kind = found
             chosen_file = candidate.resolve()
             chosen_uri = 'data:' + kind + ';base64,' + base64.b64encode(data).decode()
@@ -1533,7 +1538,9 @@ def brand_mark(root, chain, profile=None, delivery=None, warnings=None, guide_di
         dl_found = _find_mark_candidate(root, delivery_path, delivery_logo, guide_dir)
         if dl_found is None:
             warnings.append(f'docs/sow/DELIVERY.md names logo {delivery_logo.strip()}, which is missing or unsupported')
-        elif chosen_file is not None and dl_found[0].resolve() != chosen_file:
+        elif chosen_file is None:
+            warnings.append(f'docs/sow/DELIVERY.md names logo {delivery_logo.strip()}, which is empty')
+        elif dl_found[0].resolve() != chosen_file:
             warnings.append(
                 f'docs/sow/DELIVERY.md names logo {rel(root, dl_found[0])}, which differs from resolved mark {chosen["path"]}'
             )

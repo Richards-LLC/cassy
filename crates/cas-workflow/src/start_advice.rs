@@ -389,6 +389,10 @@ fn read(
             wait("operator", &why);
         } else if task.review_dispatch_id.is_some() {
             wait("review", "requires a registered verifier");
+        } else if task.status == TaskStatus::Blocked
+            && let Some(hold) = cas_factory_ops::answered_blocker::read(store, id).map_err(anyhow::Error::msg)?
+        {
+            wait("hold", &hold.reason);
         } else if awaits_decision(task, None) {
             wait("decision", "unresolved blocker or hold");
         } else {

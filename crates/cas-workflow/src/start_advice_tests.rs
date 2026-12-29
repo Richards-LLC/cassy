@@ -169,8 +169,13 @@ fn replay_of_2026_12_22_respects_start_links_then_fills_approved_slots() {
     // never takes a slot. Both tasks naming verification_store.rs can start.
     let mut held = Task::new("cas-held".into(), "Await the decision".into());
     held.status = TaskStatus::Blocked;
-    held.notes = "🚫 BLOCKER: waiting for approval".into();
     store.add(&held).unwrap();
+    store.patch_execution_state(&held.id, &serde_json::json!({
+        "blocked_hold": {"who":"operator", "reason":"freeze rollout", "when":"2026-12-22T14:00:00Z"}
+    })).unwrap();
+    let mut decision = Task::new("cas-decision".into(), "Confirm scope".into());
+    decision.notes = "[2026-12-22 14:00] 🚫 BLOCKER waiting for approval".into();
+    store.add(&decision).unwrap();
     link("cas-held", "cas-delivery-3", DependencyType::Blocks);
     let mut parent = Task::new("cas-paused".into(), "Paused".into());
     parent.task_type = TaskType::Epic;
@@ -185,7 +190,7 @@ fn replay_of_2026_12_22_respects_start_links_then_fills_approved_slots() {
     }).unwrap();
     let ids = [
         "cas-delivery-3", "cas-delivery-4", "cas-delivery-5", "cas-delivery-6", "cas-delivery-7",
-        "cas-store-a", "cas-store-b", "cas-needs", "cas-held", "cas-audit", "cas-reasoned",
+        "cas-store-a", "cas-store-b", "cas-needs", "cas-held", "cas-decision", "cas-audit", "cas-reasoned",
     ];
     let full = plan(8, &ids);
     assert_eq!(full.start.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(),
@@ -195,9 +200,10 @@ fn replay_of_2026_12_22_respects_start_links_then_fills_approved_slots() {
     let reasons: BTreeMap<_, _> = full.waits.iter().map(|(id, on, _)| (id.as_str(), on.as_str())).collect();
     assert_eq!(reasons, BTreeMap::from([
         ("cas-delivery-3", "assignment"), ("cas-delivery-6", "cas-external"),
-        ("cas-delivery-7", "cas-paused"), ("cas-held", "decision"),
+        ("cas-delivery-7", "cas-paused"), ("cas-held", "hold"), ("cas-decision", "decision"),
         ("cas-audit", "cas-delivery-3"), ("cas-reasoned", "cas-delivery-3"),
     ]));
+    assert!(full.waits.iter().any(|(id, _, why)| id == "cas-held" && why == "freeze rollout"));
     for slots in [0, 4] {
         let limited = plan(slots, &ids);
         assert_eq!(limited.start, full.start[..slots]);

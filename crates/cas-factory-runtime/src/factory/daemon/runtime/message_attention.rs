@@ -9,6 +9,9 @@ pub enum MessageAttention {
     Satisfied,
     /// A transcript correlated the durable id and full body; persist on Write.
     Consumed,
+    /// agy holds the typed message behind a turn that is still running. It is
+    /// unread, so nothing is recorded and the next scan decides again.
+    Held,
 }
 
 fn close_instruction_tasks(prompt: &str) -> Vec<String> {
@@ -69,6 +72,7 @@ impl AttentionInputs {
         let mut task_cache = HashMap::<String, Option<cas_types::Task>>::new();
         let mut transcript_cache = HashMap::new();
         let mut merge_cache = HashMap::<String, bool>::new();
+        let stall_secs = std::cell::OnceCell::new();
         let mut decisions = HashMap::new();
         // Only shutdown evidence needs a durable replacement lookup. Cache by
         // recipient, preserving pending intent when the store is unreadable.
@@ -216,6 +220,30 @@ impl AttentionInputs {
                         decisions.insert(row.id, MessageAttention::Satisfied);
                         continue;
                     }
+                }
+            }
+            // A message never typed into the pane is neither read nor held, even
+            // when another message quotes it.
+            if let Some((path, cas_mux::SupervisorCli::Agy)) = transcript.as_ref()
+                && recipient.role == cas_types::AgentRole::Worker
+                && let Some(delivered_at) = report.delivered_at
+            {
+                let consumed = cas_observe::harness_observation::observations_for_queued_message(
+                    path, cas_mux::SupervisorCli::Agy, row.created_at, row.id, &row.prompt,
+                );
+                if consumed.wake.is_some() {
+                    decisions.insert(row.id, MessageAttention::Consumed);
+                    continue;
+                }
+                let base = *stall_secs.get_or_init(|| {
+                    crate::config::Config::load(&self.cas_dir).unwrap_or_default().factory().stall_threshold_secs as i64
+                });
+                // An urgent send breaks the running turn, so it is never held.
+                if !report.urgent && cas_observe::harness_observation::agy_holds_input(
+                    path, delivered_at, chrono::Utc::now(), cas_factory::agent_stall_threshold_secs(recipient, base),
+                ) {
+                    decisions.insert(row.id, MessageAttention::Held);
+                    continue;
                 }
             }
             let envelope = crate::prompt_revalidation::parse_merge_request_envelope(&row.prompt);

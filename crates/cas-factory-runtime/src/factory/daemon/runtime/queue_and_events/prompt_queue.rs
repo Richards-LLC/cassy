@@ -69,7 +69,7 @@ impl FactoryDaemon {
         let now = chrono::Utc::now();
         let recheck = chrono::Duration::from_std(BUSY_RECIPIENT_RECHECK_INTERVAL).unwrap();
         let ready: Vec<_> = self.queue_jobs.inline_parked.iter().filter_map(|(id, (row, declined))| {
-            if row.target == "supervisor"
+            if (row.target == "supervisor" || row.target == self.app.supervisor_name())
                 && self.standby_denies(&self.wake_sender_for(row.origin.as_ref()), &row.source, &row.prompt) {
                 return None;
             }

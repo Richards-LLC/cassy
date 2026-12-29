@@ -290,6 +290,7 @@ fn prepare_finish(harness: SupervisorCli, target_dir: &Path) -> std::io::Result<
 
 /// All built-in skills managed by Cassy
 pub const BUILTIN_SKILLS: &[BuiltinFile] = &[
+    BuiltinFile { path: "skills/cas-brand-guide/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-brand-guide/SKILL.md") },
     BuiltinFile { path: "skills/cas-android-qa/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-android-qa/SKILL.md") },
     BuiltinFile { path: "skills/cas-browser-audit/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-browser-audit/SKILL.md") },
     BuiltinFile { path: "skills/cas-playwright-tests/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-playwright-tests/SKILL.md") },
@@ -1148,6 +1149,7 @@ pub const BUILTIN_WORKFLOWS: &[BuiltinFile] = &[
 /// (prefix-neutral, audit D1) files plus the Codex-tailored
 /// `cas-codex-supervisor-checklist` and the `agents/openai.yaml` policies.
 pub const CODEX_BUILTIN_SKILLS: &[BuiltinFile] = &[
+    BuiltinFile { path: "skills/cas-brand-guide/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-brand-guide/SKILL.md") },
     BuiltinFile { path: "skills/cas-android-qa/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-android-qa/SKILL.md") },
     BuiltinFile { path: "skills/cas-browser-audit/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-browser-audit/SKILL.md") },
     BuiltinFile { path: "skills/cas-playwright-tests/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-playwright-tests/SKILL.md") },
@@ -2030,6 +2032,7 @@ pub const GROK_BUILTIN_AGENTS: &[BuiltinFile] = &[
 /// supervisor checklist is the Claude one (not Codex's tailored twin), since
 /// Grok's SessionStart hooks follow the Claude contract.
 pub const GROK_BUILTIN_SKILLS: &[BuiltinFile] = &[
+    BuiltinFile { path: "skills/cas-brand-guide/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-brand-guide/SKILL.md") },
     BuiltinFile { path: "skills/cas-android-qa/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-android-qa/SKILL.md") },
     BuiltinFile { path: "skills/cas-browser-audit/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-browser-audit/SKILL.md") },
     BuiltinFile { path: "skills/cas-playwright-tests/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-playwright-tests/SKILL.md") },
@@ -3179,6 +3182,7 @@ pub const GENERAL_PARITY_CAPABILITIES: &[RequiredCapability] = &[
         note: "",
     },
     RequiredCapability { id: "cas-writing-tests", claude: Some("skills/cas-writing-tests"), codex: Some("skills/cas-writing-tests"), grok: Some("skills/cas-writing-tests"), note: "" },
+    RequiredCapability { id: "cas-brand-guide", claude: Some("skills/cas-brand-guide"), codex: Some("skills/cas-brand-guide"), grok: Some("skills/cas-brand-guide"), note: "" },
     RequiredCapability { id: "cas-android-qa", claude: Some("skills/cas-android-qa"), codex: Some("skills/cas-android-qa"), grok: Some("skills/cas-android-qa"), note: "" },
     RequiredCapability { id: "cas-playwright-tests", claude: Some("skills/cas-playwright-tests"), codex: Some("skills/cas-playwright-tests"), grok: Some("skills/cas-playwright-tests"), note: "" },
     RequiredCapability {

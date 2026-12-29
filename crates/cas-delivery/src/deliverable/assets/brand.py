@@ -1495,8 +1495,13 @@ def _find_mark_candidate(root, owner_path, named, guide_dir=None):
     return None
 
 
-def brand_mark(root, chain, profile=None, delivery=None, warnings=None, guide_dir=None):
-    """The DESIGN.md chain's `brand-mark`, else PROFILE.md `mark`, else DELIVERY.md `logo`."""
+def brand_mark(root, chain, profile=None, delivery=None, warnings=None, guide_dir=None, problems=None):
+    """The DESIGN.md chain's `brand-mark`, else PROFILE.md `mark`, else DELIVERY.md `logo`.
+
+    A DESIGN.md that omits `brand-mark` inherits the next one. One that names a
+    file the deliverable cannot inline is a problem and yields no mark: nothing
+    lower is read, so no other mark can replace it or hide the problem.
+    """
     marks = [(path, meta.get('brand-mark')) for path, meta, _ in chain]
     marks.append((root / 'docs/deliverables/PROFILE.md', (profile or {}).get('mark')))
     delivery_path = root / 'docs/sow/DELIVERY.md'
@@ -1504,12 +1509,24 @@ def brand_mark(root, chain, profile=None, delivery=None, warnings=None, guide_di
     marks.append((delivery_path, delivery_logo))
     chosen, chosen_uri = None, None
     chosen_file = None
-    for path, named in marks:
-        found = _find_mark_candidate(root, path, named, guide_dir)
+    for index, (path, named) in enumerate(marks):
+        in_design = index < len(chain)
+        try:
+            found = _find_mark_candidate(root, path, named, guide_dir)
+            data = found[0].read_bytes() if found else None
+        except OSError:
+            if not in_design:
+                raise
+            found = data = None
+        if not data and in_design and problems is not None and named and str(named).strip().lower() != 'none':
+            _add_problem(problems, 'brand-mark-unusable',
+                         f'{rel(root, path)} names brand-mark {named}, which is missing, unreadable, empty or unsupported '
+                         f'(use an svg, png, jpg or webp file up to {FACE_BYTES // 1000} KB)')
+            return None, None
         if found:
             candidate, kind = found
             chosen_file = candidate.resolve()
-            chosen_uri = 'data:' + kind + ';base64,' + base64.b64encode(candidate.read_bytes()).decode()
+            chosen_uri = 'data:' + kind + ';base64,' + base64.b64encode(data).decode()
             chosen = {'path': rel(root, candidate), 'bytes': candidate.stat().st_size}
             break
     if warnings is not None and isinstance(delivery_logo, str) and delivery_logo.strip():
@@ -1656,8 +1673,8 @@ def resolve(project_root, *, defaults, tokens=None, audience='internal', surface
                                  f'{rel(root, design)} has neither CSS sources with maps '
                                  'nor colors values the deliverable can wear')
             if css:
-                receipt['mark'], mark_uri = brand_mark(root, chain, profile, delivery, warnings, guide_dir)
-                if not receipt['mark']:
+                receipt['mark'], mark_uri = brand_mark(root, chain, profile, delivery, warnings, guide_dir, problems)
+                if not receipt['mark'] and not any(code == 'brand-mark-unusable' for code, _ in problems):
                     warnings.append(f'{rel(root, design)} names no brand-mark the deliverable can inline')
         elif not design and not problems:
             _add_problem(problems, 'no-design-md', f'no DESIGN.md in {root}; run design-spec to create one')

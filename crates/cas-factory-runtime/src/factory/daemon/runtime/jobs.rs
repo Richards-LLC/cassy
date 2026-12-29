@@ -55,11 +55,15 @@ pub enum Lane {
     /// writer, through [`on_writer`]. Its own thread, so a delivery never
     /// waits behind a snapshot or a CI poll.
     Select,
+    /// The Commander mirror scan (GH #3012): it reads and parses whole
+    /// transcripts for seconds, which would starve the writer and the
+    /// [`Lane::Blocking`] health probes. Its writes go through [`on_writer`].
+    Mirror,
 }
 
 impl Lane {
-    pub const ALL: [Lane; 5] =
-        [Lane::Read, Lane::Write, Lane::Blocking, Lane::External, Lane::Select];
+    pub const ALL: [Lane; 6] =
+        [Lane::Read, Lane::Write, Lane::Blocking, Lane::External, Lane::Select, Lane::Mirror];
 
     fn thread_name(self) -> &'static str {
         match self {
@@ -68,6 +72,7 @@ impl Lane {
             Lane::Blocking => "factory-jobs-blocking",
             Lane::External => "factory-jobs-external",
             Lane::Select => "factory-jobs-select",
+            Lane::Mirror => "factory-jobs-mirror",
         }
     }
 }

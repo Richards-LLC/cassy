@@ -477,26 +477,18 @@ publish_branch() {
     rm -f "$record"
 }
 
-dispatch_linux_prebuild() {
-    local sha="$1" ref="${2:-$branch}" run_id live=false
-    while read -r run_id; do
-        if "$gh_bin" api "repos/$repo_slug/actions/runs/$run_id/jobs" --jq '
-            [.jobs[] | select(.name == "Prebuild Linux x86_64"
-                and (.conclusion == null or .conclusion == "success")
-                and ([.steps[]? | select(.name == "Upload artifact"
-                    and .conclusion != null and .conclusion != "success")] | length) == 0)]
-            | length > 0' | grep -qx true; then
-            live=true
-            break
-        fi
-    done < <("$gh_bin" api "repos/$repo_slug/actions/workflows/release-prebuild.yml/runs?head_sha=$sha&event=workflow_dispatch" \
-        --jq '.workflow_runs[] | select(.conclusion == null or .conclusion == "success") | .id' || true)
-    if [[ "$live" == true ]]; then
-        say "Linux prebuild already dispatched for ${sha:0:10}"
-    elif "$gh_bin" workflow run release-prebuild.yml -R "$repo_slug" --ref "$ref" -f platform=linux >/dev/null; then
-        say "dispatched the Linux prebuild for ${sha:0:10}"
+dispatch_prebuild() {
+    local sha="$1" ref="${2:-$branch}" live platform=all
+    live="$(GITHUB_REPOSITORY="$repo_slug" "$script_dir/find-release-prebuild.sh" --dispatched "$sha" || true)"
+    case "$live" in
+        linux) platform=macos ;;
+        macos) platform=linux ;;
+        linux$'\n'macos) say "both prebuilds already dispatched for ${sha:0:10}"; return ;;
+    esac
+    if "$gh_bin" workflow run release-prebuild.yml -R "$repo_slug" --ref "$ref" -f platform="$platform" >/dev/null; then
+        say "dispatched the prebuild for ${sha:0:10} (platform=$platform)"
     else
-        say "warning: Linux prebuild dispatch failed; Release will build Linux after the merge"
+        say "warning: prebuild dispatch failed; Release will build missing packages after the merge"
     fi
 }
 
@@ -514,20 +506,20 @@ prebuild_merge_tree() {
         tip="$(git rev-parse "$remote/$base")"
         ! git merge-base --is-ancestor "$tip" "$head" || return 0
         if ! tree="$(git merge-tree --write-tree "$tip" "$head" 2>/dev/null)"; then
-            say "warning: cannot merge ${head:0:10} into $base ${tip:0:10} to predict its tree; Release will build Linux after the merge"
+            say "warning: cannot merge ${head:0:10} into $base ${tip:0:10} to predict its tree; Release will build missing packages after the merge"
             return 0
         fi
         when="$(git show -s --format=%ct "$head") +0000"
         commit="$(GIT_AUTHOR_NAME=release.sh GIT_AUTHOR_EMAIL=release@localhost GIT_AUTHOR_DATE="$when" \
             GIT_COMMITTER_NAME=release.sh GIT_COMMITTER_EMAIL=release@localhost GIT_COMMITTER_DATE="$when" \
-            git commit-tree "$tree" -p "$tip" -p "$head" -m "Merge ${head:0:10} into $base ${tip:0:10} for the Linux prebuild")"
+            git commit-tree "$tree" -p "$tip" -p "$head" -m "Merge ${head:0:10} into $base ${tip:0:10} for the release prebuild")"
         [[ "$commit" != "$last" ]] || return 0
         if ! git push --quiet --force "$remote" "$commit:refs/heads/$ref"; then
-            say "warning: could not push $ref; Release will build Linux after the merge"
+            say "warning: could not push $ref; Release will build missing packages after the merge"
             return 0
         fi
         say "$base moved past the cut to ${tip:0:10}; building the tree of the merge"
-        dispatch_linux_prebuild "$commit" "$ref"
+        dispatch_prebuild "$commit" "$ref"
         last="$commit"
     done
 }
@@ -687,7 +679,7 @@ fi
 candidate_sha="$(git rev-parse HEAD)"
 publish_branch
 repo_slug="$("$gh_bin" repo view --json nameWithOwner -q .nameWithOwner)"
-dispatch_linux_prebuild "$candidate_sha"
+dispatch_prebuild "$candidate_sha"
 open_or_update_pr "$version"
 # Only now: a failed handoff dies above and leaves the --notes draft where the
 # rerun reads it, instead of "--notes file not found".

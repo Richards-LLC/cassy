@@ -252,7 +252,7 @@ pub trait JobLanes: Send + Sync {
     fn over_budget_running(&self) -> Vec<super::jobs::RunningJob>;
 }
 
-const JOB_LANES: [super::jobs::Lane; 5] = super::jobs::Lane::ALL;
+const JOB_LANES: [super::jobs::Lane; 6] = super::jobs::Lane::ALL;
 
 impl<T: Send + 'static> JobLanes for super::jobs::JobRuntime<T> {
     fn lane_stats(&self) -> Vec<super::jobs::LaneStats> {
@@ -275,6 +275,7 @@ fn job_lane_name(lane: super::jobs::Lane) -> &'static str {
         super::jobs::Lane::Blocking => "blocking",
         super::jobs::Lane::External => "external",
         super::jobs::Lane::Select => "select",
+        super::jobs::Lane::Mirror => "mirror",
     }
 }
 

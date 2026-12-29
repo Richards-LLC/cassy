@@ -648,6 +648,69 @@ pub fn cas_07ee_exact_body_in_codex_turn_satisfies_only_that_row() {
     );
 }
 
+/// GH #3012: agy holds a message typed mid-turn until that turn ends. Steps
+/// are (seconds ago, type, text); the message was typed 895 seconds ago.
+#[test]
+pub fn an_agy_worker_alarms_only_when_its_own_turn_no_longer_holds_the_message() {
+    const BODY: &str = "Resolve the newest request first";
+    let input = |frames: &str| format!("<USER_REQUEST>\n{frames}\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\n</ADDITIONAL_METADATA>");
+    let start = (930, "USER_INPUT", input("[cas #1 supervisor-authored 0s first] [7:28 AM ET]\n\nStart"));
+    let work = |ago| (ago, "GENERIC", "a finished tool call".to_string());
+    let end = |ago| (ago, "PLANNER_RESPONSE", "Done.".to_string());
+    // agy submits everything typed during a turn as one request.
+    let sent = |text: &str| input(&format!("[cas #ID supervisor-authored 0s first] [7:28 AM ET]\n\n{text}\n[cas #9999 supervisor-authored 0s first] [7:30 AM ET]\n\nAnother"));
+    for (case, conversation, steps, attention) in [
+        ("active turn", "own", vec![start.clone(), work(400), work(20)], MessageAttention::Held),
+        ("its turn just ended", "own", vec![start.clone(), work(400), end(20)], MessageAttention::Held),
+        ("its body was submitted", "own", vec![start.clone(), end(60), (60, "USER_INPUT", sent(BODY))], MessageAttention::Consumed),
+        ("only a pointer was submitted", "own", vec![start.clone(), end(60), (60, "USER_INPUT", sent("Read message ID")), work(20)], MessageAttention::Needed),
+        ("another message mentions it above the same body", "own", vec![start.clone(), end(60), (60, "USER_INPUT", input(&format!(
+            "[cas #41 supervisor-authored 0s first]\n\nChecking delivery\n[cas #ID pending] (no receipt)\n[cas #43 supervisor-authored 0s first]\n\n{BODY}"))), work(20)], MessageAttention::Needed),
+        ("a later turn runs without it", "own", vec![start.clone(), end(120), (110, "SYSTEM_MESSAGE", "task done".into()), work(20)], MessageAttention::Needed),
+        ("idle", "own", vec![start.clone(), end(910)], MessageAttention::Needed),
+        ("stale turn", "own", vec![start.clone(), work(700)], MessageAttention::Needed),
+        ("stale turn with a quota error and a notice", "own", vec![start.clone(), work(700), (30, "SYSTEM_MESSAGE", "task done".into()),
+            (20, "ERROR_MESSAGE", "RESOURCE_EXHAUSTED: quota exceeded".into())], MessageAttention::Needed),
+        ("only a nested agy is active", "nested", vec![start.clone(), work(20)], MessageAttention::Needed),
+    ] {
+        let mut env = env();
+        let mut f = Fixture::new();
+        env.set("HOME", f.root.path());
+        let id = f.aged("supervisor", "worker", BODY);
+        let now = chrono::Utc::now();
+        let ago = |secs| (now - chrono::Duration::seconds(secs)).to_rfc3339();
+        let decide = |f: &Fixture| {
+            let row = f.queue.queued_prompt(id).unwrap().unwrap();
+            f.daemon.message_attention_decisions(f.queue.as_ref(), &[row]).get(&id).copied()
+        };
+        let store = open_agent_store(&f.cas_dir).unwrap();
+        let mut worker = store.get("worker-id").unwrap();
+        worker.metadata.insert("worker_cli".into(), "agy".into());
+        store.register(&worker).unwrap();
+        let state = cas_pty::agy_state_dir().unwrap();
+        cas_pty::record_agy_conversation_in(&state, "worker-id", "own").unwrap();
+        let logs = state.join("brain").join(conversation).join(".system_generated/logs");
+        std::fs::create_dir_all(&logs).unwrap();
+        let rows: String = steps.iter().map(|(secs, kind, text)| format!("{}\n", serde_json::json!({
+            "type": kind, "status": "DONE", "created_at": ago(*secs), "content": text.replace("ID", &id.to_string()),
+        }))).collect();
+        std::fs::write(logs.join("transcript.jsonl"), rows).unwrap();
+
+        assert_eq!(decide(&f), Some(MessageAttention::Needed), "never typed into the pane: {case}");
+        f.queue.mark_transport_delivered(id).unwrap();
+        rusqlite::Connection::open(f.cas_dir.join("cas.db")).unwrap()
+            .execute("UPDATE prompt_queue SET transport_delivered_at=? WHERE id=?", rusqlite::params![ago(895), id]).unwrap();
+        assert_eq!(decide(&f), Some(attention), "{case}");
+        assert_eq!(f.scan().is_empty(), attention != MessageAttention::Needed, "{case}");
+        let receipt = f.queue.message_delivery_report(id).unwrap().unwrap().recipient_receipt;
+        assert_eq!(
+            receipt.is_some_and(cas_store::SurfacingSource::is_surfaced),
+            attention == MessageAttention::Consumed,
+            "only the submitted body is a read: {case}"
+        );
+    }
+}
+
 #[test]
 pub fn cas_07ee_note_reference_prefix_does_not_satisfy_another_row() {
     let _env = env();

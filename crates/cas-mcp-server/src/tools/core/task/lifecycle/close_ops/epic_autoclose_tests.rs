@@ -252,8 +252,10 @@ struct HandlerClose {
     task: Task,
     notices: Vec<String>,
     closed_on_verdict: bool,
-    /// origin/main once the child shipped.
+    /// The published ref the child shipped on: origin/main, or the feature branch.
     release: String,
+    /// The reason carried by each lifecycle notice of the epic's close.
+    closed_reasons: Vec<String>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -261,6 +263,8 @@ enum Closer {
     Epic,
     LastChild,
     LastChildInVerifier,
+    /// The delivery is published on the declared epic branch; main never gets it.
+    EpicOnFeature,
 }
 
 /// The 2026-10-16 cleanup shape through the real handler: an epic owned by a
@@ -311,7 +315,15 @@ async fn close_finished_epic_by(
         git(p, &["merge", "-q", "--no-ff", "-m", "ship alpha", "factory/alpha"]);
         git(p, &["push", "-q", "origin", "main"]);
     }
-    let release = resolve_branch_sha(p, "refs/remotes/origin/main").unwrap();
+    let on_feature = closer == Closer::EpicOnFeature;
+    let mut release = resolve_branch_sha(p, "refs/remotes/origin/main").unwrap();
+    if on_feature {
+        git(p, &["branch", "-f", "epic/gone", "factory/alpha"]);
+        git(p, &["push", "-q", "origin", "epic/gone"]);
+        assert!(!Command::new("git").args(["merge-base", "--is-ancestor", &anchor, "origin/main"])
+            .current_dir(p).status().unwrap().success(), "main must lack the delivery");
+        release = anchor.clone();
+    }
     // The lane is gone locally and was never on origin; the anchor object
     // stays in the repository, as it does after a squash or merge.
     git(p, &["branch", "-D", "factory/alpha"]);
@@ -413,18 +425,19 @@ esac
         status: TaskStatus::Open,
         ..Default::default()
     };
-    if closer != Closer::Epic {
+    let closes_epic = matches!(closer, Closer::Epic | Closer::EpicOnFeature);
+    if !closes_epic {
         store.add(&last_child).unwrap();
         store
             .add_dependency(&Dependency::new(last_child.id.clone(), epic.id.clone(), DependencyType::ParentChild))
             .unwrap();
     }
 
-    let request: cas_mcp::TaskRequest = serde_json::from_value(if closer == Closer::Epic {
+    let request: cas_mcp::TaskRequest = serde_json::from_value(if closes_epic {
         serde_json::json!({
             "action": "close",
             "id": epic.id,
-            "reason": "all children terminal; content shipped to main",
+            "reason": "all children terminal; content shipped",
             "commit_receipt": declared.filter(|_| child_on_main).map(|_| &release),
         })
     } else {
@@ -447,7 +460,7 @@ esac
         service.task(Parameters(request.clone())).await
     };
     let mut closed_on_verdict = false;
-    if (declared.is_some() || verified) && child_on_main {
+    if (declared.is_some() || verified) && (child_on_main || on_feature) {
         let dispatch = cas_store::get_latest_verification_dispatch(&cas_dir, &epic.id)
             .unwrap().unwrap_or_else(|| panic!("missing verification dispatch: {response:?}"));
         if declared.is_some() {
@@ -462,7 +475,7 @@ esac
         closed_on_verdict = store.get(&epic.id).unwrap().status == TaskStatus::Closed;
         if closed_on_verdict {
             response = Ok(verdict);
-        } else if closer == Closer::Epic {
+        } else if closes_epic {
             response = service.task(Parameters(request)).await;
         }
     }
@@ -489,6 +502,15 @@ esac
         .filter(|notice| serde_json::from_str::<serde_json::Value>(&notice.payload).unwrap()["kind"] == "epic_close_held")
         .map(|notice| notice.payload)
         .collect();
+    let closed_reasons = crate::store::open_supervisor_queue_store(&cas_dir)
+        .unwrap()
+        .list_pending(actor)
+        .unwrap()
+        .into_iter()
+        .map(|notice| serde_json::from_str::<serde_json::Value>(&notice.payload).unwrap())
+        .filter(|payload| payload["transition"] == "task_closed" && payload["task_id"] == epic.id.as_str())
+        .map(|payload| payload["reason"].as_str().unwrap().to_string())
+        .collect();
     HandlerClose {
         is_error,
         text,
@@ -496,6 +518,7 @@ esac
         notices,
         closed_on_verdict,
         release,
+        closed_reasons,
     }
 }
 
@@ -863,6 +886,18 @@ async fn an_approved_epic_verdict_closes_the_epic_without_another_call_cas_fe25(
     let run = close_finished_epic_by(true, None, Closer::LastChild, true, None).await;
     assert!(run.closed_on_verdict, "{}", run.text);
     assert_eq!(run.task.status, TaskStatus::Closed, "{}", run.text);
+}
+
+/// The cas-03bcd8f7 close: the epic shipped to its declared feature branch while
+/// main was on hold, and its notice said the work was on the default branch.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_feature_only_epic_closes_and_its_notice_carries_the_stored_reason_cas_2da5() {
+    let run = close_finished_epic_by(false, Some(true), Closer::EpicOnFeature, false, None).await;
+    assert!(run.closed_on_verdict, "{}", run.text);
+    let reason = epic_selfclose::SELF_CLOSE_REASON;
+    assert_eq!(run.task.close_reason.as_deref(), Some(reason));
+    assert_eq!(run.closed_reasons, [reason]);
 }
 
 #[cfg(unix)]

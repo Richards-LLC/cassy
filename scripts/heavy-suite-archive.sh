@@ -55,7 +55,7 @@ count_slots() {
 # name ("Merge queue proof / ").
 heavy_filter='select(.name == env.HEAVY_JOB or (.name | endswith(" / " + env.HEAVY_JOB)))'
 
-# Print status|conclusion|created_at|started_at|upload_conclusion. Missing
+# Print status|conclusion|created_at|started_at|upload_conclusion|upload_status. Missing
 # steps must not hide a queued or running job from the pickup check.
 heavy_state() {
     gh api --paginate \
@@ -63,8 +63,8 @@ heavy_state() {
         | jq -rs "[.[].jobs[] | $heavy_filter]"'
             | if length > 1 then "ambiguous"
               else .[] | [ .steps[]? | select(.name == env.HEAVY_UPLOAD_STEP) ] as $uploads
-              | [.status, .conclusion, .created_at, .started_at,
-                 (if ($uploads | length) == 1 then $uploads[0].conclusion else null end)]
+              | (if ($uploads | length) == 1 then $uploads[0] else null end) as $upload
+              | [.status, .conclusion, .created_at, .started_at, $upload.conclusion, $upload.status]
               | join("|") end'
 }
 
@@ -188,7 +188,7 @@ case "$mode" in
         settle_deadline=''
         while :; do
             state="$(heavy_state)" || state=unreadable
-            IFS='|' read -r status conclusion created started upload_conclusion <<<"$state"
+            IFS='|' read -r status conclusion created started upload_conclusion upload_status <<<"$state"
             reason=''
             case "$status" in
                 ambiguous) reason="multiple heavy jobs in this attempt" ;;
@@ -232,7 +232,13 @@ case "$mode" in
                 echo 'adopted=false' >>"$GITHUB_OUTPUT"
                 exit 0
             fi
-            sleep "$poll_seconds"
+            # Only tighten the poll during upload and finalization. Still
+            # require both conclusions before looking up the run artifact.
+            if [[ "$upload_status" == in_progress || "$upload_conclusion" == success ]]; then
+                sleep $(( poll_seconds < 2 ? poll_seconds : 2 ))
+            else
+                sleep "$poll_seconds"
+            fi
         done
         ;;
     slots)

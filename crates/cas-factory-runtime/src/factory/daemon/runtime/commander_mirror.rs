@@ -15,6 +15,9 @@ use std::time::{Duration, Instant, SystemTime};
 
 use cas_store::PromptQueueStore;
 
+use super::jobs::on_writer;
+use super::prompt_queue_jobs::{MIRROR_WRITE, job_thread_prompt_queue};
+
 mod transcript;
 
 use transcript::{
@@ -128,6 +131,22 @@ fn resume_floor(
     }
 }
 
+/// Pause after each queue write. A first scan stores a whole window of turns back to back, and a
+/// store read waiting under a budget retries only every 5 ms: without a gap it never gets the
+/// connection before its budget ends (GH #3012).
+const QUEUE_WRITE_GAP: Duration = Duration::from_millis(6);
+
+/// Run one queue write on the store writer, with the writer's own handle.
+fn write_queue<R: Send + 'static>(
+    root: &Path,
+    write: impl FnOnce(&dyn PromptQueueStore) -> cas_store::Result<R> + Send + 'static,
+) -> anyhow::Result<R> {
+    let root = root.to_owned();
+    let written = on_writer(MIRROR_WRITE, move || Ok(write(job_thread_prompt_queue(&root)?.as_ref())?));
+    std::thread::sleep(QUEUE_WRITE_GAP);
+    written?
+}
+
 type TranscriptSource = (String, cas_mux::SupervisorCli, Option<String>);
 
 #[derive(Default)]
@@ -143,8 +162,11 @@ pub struct MirrorScanState {
     pub activation: Option<(crate::fs_stamp::Stamp, DateTime<Utc>)>,
     pub notes_activation: Option<(crate::fs_stamp::Stamp, DateTime<Utc>)>,
     pub receipt_next_poll: HashMap<i64, Instant>,
-    pub published_inputs: HashSet<i64>,
-    pub published_answers: HashSet<String>,
+    /// Terminal inputs recorded and broadcast, so an append does not write them again.
+    pub published_inputs: HashSet<String>,
+    /// Each turn's last stored payload digest. An append rereads every turn in the window; only a
+    /// turn whose payload changed is written again (GH #3012).
+    pub published_turns: HashMap<String, [u8; 32]>,
     pub published_notes: HashSet<String>,
     pub operator_messages: Vec<crate::factory::ConversationHistoryMessage>,
     pub pending_operator_receipts: HashSet<i64>,
@@ -554,8 +576,16 @@ fn scan_transcripts(
             if input.at < active_since || resumed_since.is_some_and(|floor| input.at < floor) {
                 continue;
             }
-            match queue.record_terminal_transcript_turn(session, session_id, &scoped(&input.key), &input.prompt, input.at) {
-                Ok(id) if !state.published_inputs.contains(&id) => {
+            let key = scoped(&input.key);
+            let published = format!("{session_id}:{key}");
+            if state.published_inputs.contains(&published) {
+                continue;
+            }
+            let (owned_session, owned_session_id) = (session.to_owned(), session_id.to_owned());
+            match write_queue(root, move |queue| queue.record_terminal_transcript_turn(
+                &owned_session, &owned_session_id, &key, &input.prompt, input.at,
+            )) {
+                Ok(id) => {
                     // Hook-created rows also need their first live broadcast.
                     // Read on this job's store lane, just like QueueStamp.
                     match queue.queued_prompt(id).and_then(|row| match row {
@@ -564,12 +594,11 @@ fn scan_transcripts(
                     }) {
                         Ok(Some(message)) => {
                             state.operator_messages.push(message);
-                            state.published_inputs.insert(id);
+                            state.published_inputs.insert(published);
                         }
                         _ => written = false,
                     }
                 }
-                Ok(_) => {}
                 Err(error) => {
                     written = false;
                     tracing::warn!(%error, "terminal Commander input capture failed");
@@ -597,7 +626,6 @@ fn scan_transcripts(
             while let Some(note) = notes.next_if(|note| note.at < turn.completed_at) {
                 written &= mirror_note(
                     root,
-                    queue,
                     session,
                     &agent.id,
                     &publisher_ids,
@@ -811,18 +839,23 @@ fn scan_transcripts(
                 continue;
             };
             let key = format!("commander-mirror:{}:{}:{}", session, agent.id, scoped(&turn.key));
+            let digest: [u8; 32] = Sha256::digest(encoded.as_bytes()).into();
+            if state.published_turns.get(&key) == Some(&digest) {
+                continue;
+            }
+            let (owned_session, owned_key, device) = (session.to_owned(), key.clone(), device.to_owned());
             // gate[N-34 notice]: Commander supervisor-turn mirror
-            match queue.mirror_supervisor_turn(
-                session,
-                &key,
+            match write_queue(root, move |queue| queue.mirror_supervisor_turn(
+                &owned_session,
+                &owned_key,
                 turn.started_at,
                 turn.completed_at,
                 &encoded,
                 &summary,
-                device,
+                &device,
                 kind.as_str(),
                 &attachments,
-            ) {
+            )) {
                 Err(error) => {
                     written = false;
                     tracing::warn!(%error, "supervisor Commander mirror queue write failed");
@@ -830,8 +863,8 @@ fn scan_transcripts(
                 // An explicit answer may already have reached the device.
                 // Refresh its inputs without changing that immutable reply.
                 Ok(created) => {
-                    if reply_to.is_some() && state.published_answers.insert(key) && created.is_none()
-                    {
+                    state.published_turns.insert(key, digest);
+                    if reply_to.is_some() && created.is_none() {
                         for id in reply_to.into_iter().chain(payload.answered_ids) {
                             state.receipt_next_poll.remove(&id);
                             state.pending_operator_receipts.insert(id);
@@ -843,7 +876,6 @@ fn scan_transcripts(
         for note in notes {
             written &= mirror_note(
                 root,
-                queue,
                 session,
                 &agent.id,
                 &publisher_ids,
@@ -875,7 +907,6 @@ fn scan_transcripts(
 /// carries no reply id. False when the row could not be written.
 fn mirror_note(
     root: &Path,
-    queue: &dyn PromptQueueStore,
     session: &str,
     agent_id: &str,
     publisher_ids: &[&str],
@@ -906,8 +937,9 @@ fn mirror_note(
             "schema_version": 2, "reply_to": null, "message": text, "summary": summary,
             "device_id": "*", "kind": kind, "attachments": [],
         });
-        if let Err(error) = queue.mirror_supervisor_turn(
-            session,
+        let (session, key) = (session.to_owned(), key.clone());
+        if let Err(error) = write_queue(root, move |queue| queue.mirror_supervisor_turn(
+            &session,
             &key,
             note.at,
             note.at,
@@ -916,7 +948,7 @@ fn mirror_note(
             "*",
             kind.as_str(),
             &attachments,
-        ) {
+        )) {
             tracing::warn!(%error, "supervisor progress note queue write failed");
             return false;
         }

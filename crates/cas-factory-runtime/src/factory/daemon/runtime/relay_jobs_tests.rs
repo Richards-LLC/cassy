@@ -1507,6 +1507,68 @@ fn worktree_fixture(worker: &str) -> (tempfile::TempDir, crate::worktree::Worktr
     (dir, manager)
 }
 
+/// cas-73843be0: completing an epic merged every session worker into its
+/// approved branch, including one delivering to an unrelated target.
+#[tokio::test]
+pub async fn epic_completion_leaves_approved_tree_and_unrelated_worker_intact() {
+    use crate::factory::app::{EpicFocusSource, SessionEpicFocus};
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let (_dir, cas_dir) = project_with_worker();
+    let mut daemon = daemon_on_lanes(&cas_dir);
+    let (repo_dir, mut manager) = worktree_fixture("approved-worker");
+    let repo = repo_dir.path().join("repo");
+    let git = |cwd: &std::path::Path, args: &[&str]| {
+        let output = crate::bounded_process::Command::new("git").args(args).current_dir(cwd).output().unwrap();
+        assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
+        String::from_utf8(output.stdout).unwrap().trim().to_string()
+    };
+    let commit = |cwd: &std::path::Path, file: &str| {
+        std::fs::write(cwd.join(file), file).unwrap();
+        git(cwd, &["add", file]);
+        git(cwd, &["commit", "-qm", file]);
+    };
+    let approved_worker = manager.worker_removal_plan("approved-worker").unwrap().worktree.path;
+    commit(&approved_worker, "approved.txt");
+    git(&repo, &["branch", "epic/approved", "factory/approved-worker"]);
+    git(&repo, &["branch", "fix/unrelated"]);
+    let unrelated = manager.create_for_worker_from("unrelated-worker", "fix/unrelated").unwrap();
+    commit(&unrelated.path, "unreviewed.txt");
+    std::fs::write(unrelated.path.join("unreviewed.txt"), "still editing").unwrap();
+    let refs = || git(&repo, &["for-each-ref", "--format=%(refname) %(objectname)", "refs/heads"]);
+    let work = || (git(&unrelated.path, &["symbolic-ref", "HEAD"]), git(&unrelated.path, &["diff", "HEAD"]));
+    let before = (refs(), work());
+    assert!(!before.1.1.is_empty(), "the unrelated worker has uncommitted work");
+
+    let mut data = daemon.app.director_data().clone();
+    data.epic_tasks = vec![cas_factory::TaskSummary {
+        id: "cas-aaa1".into(),
+        title: "Approved".into(),
+        status: cas_types::TaskStatus::InProgress,
+        priority: cas_types::Priority::HIGH,
+        assignee: None,
+        task_type: cas_types::TaskType::Epic,
+        epic: None,
+        branch: Some("epic/approved".into()),
+        updated_at: None,
+        epic_verification_owner: None,
+    }];
+    daemon.app.set_director_data_for_test(data);
+    daemon.app.apply_epic_focus(SessionEpicFocus {
+        epic_id: Some("cas-aaa1".into()),
+        source: Some(EpicFocusSource::SessionDefault),
+    });
+    daemon.app.set_worktree_manager_for_test(manager);
+    let changes = daemon.app.handle_epic_events(&[crate::factory::director::DirectorEvent::EpicCompleted {
+        epic_id: "cas-aaa1".into(),
+    }]);
+    assert_eq!(changes.len(), 1, "the focused epic completed");
+    for change in changes {
+        daemon.handle_epic_change(change).await.unwrap();
+    }
+
+    assert_eq!((refs(), work()), before, "completion changed a branch or an active worktree");
+}
+
 /// cas-58a3 review M2 control: the old shape, reaping and checking the
 /// worktree inline in the enforced step, trips the guard. With a tracked
 /// worktree the inline path reaches the store, so the proof below is real.

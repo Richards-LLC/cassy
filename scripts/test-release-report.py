@@ -96,13 +96,20 @@ class ReleaseRendererTests(unittest.TestCase):
         # The renderer holds no brand: `cas deliverable` fills these markers.
         self.assertEqual(output.count('/*cas:brand*/'), 1)
         self.assertEqual(output.count('<!--cas:brand-mark-->'), 1)
-        # This repo's root DESIGN.md supplies the brand: hub variables behind the
-        # report roles, Commander's faces inlined, the brand mark, no self-alias.
+        # This repo's brand-guide/ wins and inherits its brand from the root DESIGN.md: hub
+        # variables behind the report roles, Commander's faces and mark inlined, no self-alias.
         found = brand.resolve(ROOT, defaults=DEFAULTS)
         css = found['css']
-        self.assertEqual((found['receipt']['source'], found['receipt']['design']['path']), ('design-md-css', 'DESIGN.md'))
+        receipt = found['receipt']
+        self.assertEqual((receipt['source'], receipt['design']['path'], receipt['design']['found_by']),
+                         ('design-md-css', 'brand-guide/DESIGN.md', 'brand-guide'))
+        self.assertEqual(receipt['guide']['path'], 'brand-guide/README.md')
+        self.assertEqual(receipt['tokens']['from'], 'DESIGN.md')
+        self.assertEqual(receipt['mark']['path'], 'hub-web/public/favicon.svg')
         self.assertIn('--verdict:var(--color-verdict)', css)
         self.assertEqual(css.count('url("data:font/woff2;base64,'), 2)
+        self.assertIn('font-family: Inter;', css)
+        self.assertIn('font-family: "JetBrains Mono";', css)
         self.assertTrue(found['mark_uri'].startswith('data:image/svg+xml;base64,'))
         self.assertNotIn('--ink:var(--ink)', css)
         # Print is the light set without the beforeprint hook: dark blocks are screen-only.
@@ -344,6 +351,33 @@ Source: release assets.
             self.assertIn('--font-display:Newsreader,', found['css'])
             # Inherited body stack is preserved when brand-guide/DESIGN.md overrides display only.
             self.assertNotIn('--font-body:Newsreader', found['css'])
+
+            # A guide naming an unusable mark refuses and names the file, though the parent's mark is
+            # valid or PROFILE.md's is unreadable; a guide that omits brand-mark inherits the parent's.
+            parent, guide_md = root / 'DESIGN.md', root / 'brand-guide/DESIGN.md'
+            guided = guide_md.read_text()
+            unmarked = parent.read_text()
+            marked = unmarked.replace('name: Cedar Ops\n', 'name: Cedar Ops\nbrand-mark: old.svg\n')
+            (root / 'old.svg').write_text('<svg xmlns="http://www.w3.org/2000/svg"/>')
+            (root / 'brand-guide/empty.svg').write_bytes(b'')
+            (root / 'docs/deliverables').mkdir()
+            (root / 'docs/deliverables/PROFILE.md').write_text('---\nmark: brand-guide/locked.svg\n---\n')
+            (root / 'brand-guide/mark.gif').write_bytes(b'GIF89a')
+            (root / 'brand-guide/locked.svg').write_text('<svg/>')
+            (root / 'brand-guide/locked.svg').chmod(0)
+            for name, parent_text in (('gone.svg', marked), ('mark.gif', marked), ('locked.svg', marked),
+                                      ('empty.svg', marked), ('gone.svg', unmarked)):
+                parent.write_text(parent_text)
+                guide_md.write_text(guided.replace('brand-guide/mark.svg', f'brand-guide/{name}'))
+                refused = brand.resolve(root, defaults=DEFAULTS, audience='customer')
+                self.assertEqual([f['code'] for f in refused['receipt']['findings']], ['brand-mark-unusable'], name)
+                self.assertIn(f'brand-guide/{name}', refused['receipt']['findings'][0]['message'])
+                self.assertIsNone(refused['css'])
+                self.assertIsNone(refused['mark_uri'])
+            parent.write_text(marked)
+            guide_md.write_text(guided.replace('brand-mark: brand-guide/mark.svg\n', ''))
+            inherited = brand.resolve(root, defaults=DEFAULTS, audience='customer')['receipt']
+            self.assertEqual((inherited['findings'], inherited['mark']['path']), ([], 'old.svg'))
 
         # Guide README without brand-guide/DESIGN.md uses project DESIGN.md + DELIVERY.md logo.
         with tempfile.TemporaryDirectory() as tmp:

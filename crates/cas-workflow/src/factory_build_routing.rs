@@ -652,6 +652,28 @@ fn reused_receipt(route: &str, delivery: &str, created_at: i64) -> String {
     format!("{route}; existing delivery {delivery} ({age}s old)")
 }
 
+/// A spawn reserves its tasks before registration. Bound worker queues keep
+/// their reservations after the spawn request has been processed.
+pub(crate) fn queued_tasks(root: &Path) -> anyhow::Result<std::collections::HashSet<String>> {
+    crate::store::open_spawn_queue_store(root)?;
+    cas_store::worker_task_queue_store::SqliteWorkerTaskQueueStore::open(root)?;
+    let conn = rusqlite::Connection::open(root.join("cas.db"))?;
+    cas_store::shared_db::install_busy_handler(&conn)?;
+    let mut query = conn.prepare(
+        "WITH pending AS (
+            SELECT id, task_id FROM spawn_queue WHERE action='spawn'
+            AND (processed_at IS NULL OR spawn_state IN ('queued','provisioning','launched'))
+         )
+         SELECT task_id FROM pending WHERE task_id IS NOT NULL
+         UNION ALL SELECT j.value FROM pending p JOIN spawn_task_queues q ON q.request_id=p.id,
+             json_each(q.task_ids) j
+         UNION ALL SELECT json_extract(state,'$.current_task') FROM worker_task_queues
+             WHERE json_extract(state,'$.current_task') IS NOT NULL
+         UNION ALL SELECT j.value FROM worker_task_queues w, json_each(w.state,'$.pending') j",
+    )?;
+    Ok(query.query_map([], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?)
+}
+
 /// Revalidate unsent asks at mailbox duty, independently of another spawn.
 pub fn reconcile_retry(root: &Path, sender: &str, key: &str, send_failed: bool) -> Result<bool, String> {
     let task_id = key.rsplit(':').next().ok_or("build route has no task id")?;
@@ -673,18 +695,7 @@ pub fn reconcile_retry(root: &Path, sender: &str, key: &str, send_failed: bool) 
         return Ok(true);
     };
     let enabled = crate::config::Config::load(root).map_err(|error| error.to_string())?.factory().auto_route_builds;
-    let conn = rusqlite::Connection::open(root.join("cas.db")).map_err(|error| error.to_string())?;
-    cas_store::shared_db::install_busy_handler(&conn).map_err(|error| error.to_string())?;
-    // Batch spawns reserve a task before a worker has an assignee. Bound
-    // backlogs retain that reservation after the spawn request is processed.
-    let queued: bool = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM spawn_queue s LEFT JOIN spawn_task_queues q ON q.request_id=s.id
-         WHERE s.action='spawn' AND (s.processed_at IS NULL OR s.spawn_state IN ('queued','provisioning','launched'))
-         AND (s.task_id=?1 OR EXISTS(SELECT 1 FROM json_each(q.task_ids) WHERE value=?1)))
-         OR EXISTS(SELECT 1 FROM worker_task_queues w WHERE json_extract(w.state,'$.current_task')=?1
-         OR EXISTS(SELECT 1 FROM json_each(w.state,'$.pending') WHERE value=?1))",
-        [task_id], |row| row.get(0),
-    ).map_err(|error| error.to_string())?;
+    let queued = queued_tasks(root).map_err(|error| error.to_string())?.contains(task_id);
     let cause = if send_failed { "send_failed" }
         else if !enabled { "routing_disabled" }
         else if !platform_matches(required_platform(&expected), plan.recipient_platform.as_deref()) { "platform_mismatch" }

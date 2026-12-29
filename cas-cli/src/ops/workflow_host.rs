@@ -15,7 +15,7 @@ static HOST: Host = Host;
 /// library already did; `main` repeats it so the binary never depends on
 /// the loader alone.
 pub fn install_workflow_host() {
-    cas_workflow::host::install(&HOST);
+    cas_workflow::host::install(&HOST, &cas_delivery::ready_tasks::STAFFING_GATES);
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]

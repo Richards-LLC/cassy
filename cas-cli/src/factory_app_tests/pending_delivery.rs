@@ -142,10 +142,11 @@ fn task_ready_omits_contained_delivery_cas_cc6b() {
     let unlanded = git(&["rev-parse", "HEAD"]);
 
     let cas = crate::store::init_cas_dir(project.path()).unwrap();
-    std::fs::write(cas.join("config.toml"), "[project]\ncanonical_id = \"ready-fixture\"\n[factory]\nepic_base_branch = \"staging\"\n").unwrap();
+    std::fs::write(cas.join("config.toml"), "[project]\ncanonical_id = \"ready-fixture\"\n[factory]\nmax_workers = 1\nepic_base_branch = \"staging\"\n").unwrap();
     let stores = DirectorStores::open(&cas).unwrap();
     let mut ready = Task::new("cas-unlanded".into(), "Unlanded".into());
     let mut delivered = Task::new("cas-landed".into(), "Already delivered".into());
+    delivered.priority = cas_types::Priority(0);
     delivered.deliverables.work_target = Some(cas_types::WorkTarget {
         repo_selector: "project:ready-fixture".into(), target_branch: "epic/retired".into(),
     });
@@ -174,6 +175,20 @@ fn task_ready_omits_contained_delivery_cas_cc6b() {
     let listed = [&ready, &delivered, &outside_focus, &empty_park].into_iter().filter(|task| text.contains(task.id.as_str())).count();
     assert!(!text.contains(delivered.id.as_str()));
     assert_eq!(listed, 3);
+
+    let mut pinned = Task::new("cas-pinned".into(), "Missing target".into());
+    pinned.priority = cas_types::Priority(0);
+    pinned.deliverables.work_target = Some(cas_types::WorkTarget {
+        repo_selector: "project:ready-fixture".into(), target_branch: "epic/missing".into(),
+    });
+    pinned.deliverables.factory_branch_anchor = ready.deliverables.factory_branch_anchor.clone();
+    stores.task_store.add(&pinned).unwrap();
+    let plan = cas_workflow::start_advice::staffing_plan(&cas, &[delivered.id, pinned.id, ready.id, outside_focus.id]).unwrap();
+    assert_eq!(plan.start.len(), 1, "{plan:?}");
+    assert_eq!(plan.start[0].0, "cas-unlanded");
+    assert!(plan.waits.iter().any(|(id, _, why)| id == "cas-landed" && why.contains("merged")));
+    assert!(plan.waits.iter().any(|(id, _, why)| id == "cas-pinned" && why.contains("epic/missing")));
+    assert!(plan.waits.iter().any(|(id, on, _)| id == "cas-backlog" && on == "capacity"));
 }
 
 #[cfg(unix)]
@@ -196,6 +211,9 @@ async fn pending_delivery_is_listed_for_merge_not_staffing() {
     let ready = text(core.cas_task_ready(Parameters(ready)).await.unwrap());
     let available = text(core.cas_tasks_available(Parameters(available)).await.unwrap());
     let pending = text(core.cas_task_list(Parameters(pending)).await.unwrap());
+    let plan = cas_workflow::start_advice::staffing_plan(&cas, &["cas-delivered".into()]).unwrap();
+    assert!(plan.start.is_empty());
+    assert!(plan.waits[0].2.contains("factory/delivered"), "{plan:?}");
     let store = crate::store::open_task_store(&cas).unwrap();
     for id in ["cas-delivered", "cas-open-pr", "cas-queued-pr", "cas-start-queued"] {
         assert!(

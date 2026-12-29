@@ -8,6 +8,7 @@
 //! A unit test here has no `cas` application. A path that reaches the host
 //! panics; test it from `cas-cli/src/workflow_app_tests` instead.
 
+use crate::start_advice::StaffingGates;
 use std::sync::OnceLock;
 
 /// Every hook the workflow modules call, one supertrait per module.
@@ -64,17 +65,21 @@ impl std::ops::Deref for Application {
     }
 }
 
-static HOST: OnceLock<&'static dyn WorkflowHost> = OnceLock::new();
+static HOST: OnceLock<(&'static dyn WorkflowHost, &'static StaffingGates)> = OnceLock::new();
 
 /// Install the application's host. The first install wins.
-pub fn install(host: &'static dyn WorkflowHost) {
-    let _ = HOST.set(host);
+pub fn install(host: &'static dyn WorkflowHost, gates: &'static StaffingGates) {
+    let _ = HOST.set((host, gates));
+}
+
+pub(crate) fn staffing_gates() -> &'static StaffingGates {
+    HOST.get().expect("cas-workflow host not installed").1
 }
 
 /// The installed host, if the `cas` application has registered one.
 /// Returns `None` in standalone `cas_workflow` unit tests.
 pub(crate) fn try_host() -> Option<&'static dyn WorkflowHost> {
-    HOST.get().copied()
+    HOST.get().map(|(host, _)| *host)
 }
 
 /// The installed host.
@@ -85,8 +90,8 @@ pub(crate) fn try_host() -> Option<&'static dyn WorkflowHost> {
 /// application service.
 #[track_caller]
 pub fn host() -> &'static dyn WorkflowHost {
-    match HOST.get() {
-        Some(host) => *host,
+    match try_host() {
+        Some(host) => host,
         None => panic!(
             "cas-workflow host not installed; call cas_workflow::host::install first \
              (a unit test that reaches it belongs in cas-cli/src/workflow_app_tests)"

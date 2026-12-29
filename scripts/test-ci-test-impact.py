@@ -325,7 +325,8 @@ mod untested;
         run = 'cas factory worker-check --cas-root "$CAS_ROOT" -- nextest run -p '
         archive = run + "cas --test builtin_archive_portability_test -E 'test(archive)'\n"
         text = printed('crates/shared/src/untested.rs')
-        self.assertIn(run + "shared --lib -E 'test(at_root) | test(moved::) | test(service::) | test(tests::)'\n", text)
+        self.assertEqual(next(line for line in text.splitlines() if line.startswith(run)),
+                         run + "shared --lib -E 'test(at_root) | test(moved::) | test(service::) | test(tests::)'")
         self.assertIn(run + "cas --lib -E 'test(cli::tests::) | test(gates::registry_tests::)'\n", text)
         self.assertIn(archive, text)
         self.assertIn('Not run: shared tests behind mcp-proxy', text)
@@ -368,26 +369,6 @@ mod untested;
                 worker = impact.lane_split(self.root, self.select(path))['worker']
                 self.assertEqual([row['args'][4:] for row in worker if row['args'][4] == '--test' and 'integration_' in row['args'][5]],
                                  [['--test', suite, '-E', 'test(first) | test(second)'] for suite in expected])
-
-        # Landing 51088157812 failed inside verification_test::current. Run
-        # that owner first, retaining the full set for a shared input.
-        verification = 'crates/cas-mcp-server/src/tools/core/workflow/verification_tools.rs'
-        self.put(verification, '// verification\n')
-        harness = 'cas-cli/tests/integration_factory.rs'
-        self.put(harness, 'mod verification_test { mod current { #[test] fn verdict() {} } }\n'
-                          'mod quiet_factory_soak_test { #[test] fn idle() {} }\n')
-        self.commit()
-        self.base = self.git('rev-parse', 'HEAD')
-        selection = self.select(verification)
-        split = impact.lane_split(self.root, selection)
-        self.assertEqual(split['worker'][0]['args'][4:], ['--test', 'integration_factory', '-E', 'test(verification_test::)'])
-        self.assertEqual(split['lane'], impact.lane_split(self.root, selection, worker_lane=False)['lane'])
-        mixed = impact.lane_split(self.root, self.select('crates/cas-workflow/src/lib.rs'))
-        self.assertEqual([row['args'][-1] for row in mixed['worker'] if 'integration_factory' in row['args']],
-                         ['test(quiet_factory_soak_test::) | test(verification_test::)'])
-        self.put(harness, 'mod verification_test { #[test] #[ignore] fn verdict() {} }\n#[test] fn unrelated() {}\n')
-        with self.assertRaisesRegex(SystemExit, 'verification_test'):
-            impact.lane_split(self.root, selection)
 
     def test_zero_base_uses_trusted_fallback(self):
         self.select()

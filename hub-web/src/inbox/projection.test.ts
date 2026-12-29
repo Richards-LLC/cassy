@@ -58,13 +58,14 @@ describe("inbox projection", () => {
   });
 
   it("maps a supervisor reply to the hub history's notification id", () => {
+    const body = "Merged. Literal <cas-message-quiet/>";
     const turn = projectInboxEvent(
       event(
         hubTurn({
           prompt_id: 812,
           source: "supervisor",
           target: "operator",
-          prompt: "[CAS reply: in thread with notification_id=811]\r\n<cas-message-quiet/>\r\nMerged. Literal <cas-message-quiet/>",
+          prompt: `[CAS reply: in thread with notification_id=811]\r\n<cas-message-quiet/>\r\n${body}`,
           summary: "merge",
           kind: "answer",
           created_at: "2026-10-05T18:59:00Z",
@@ -78,7 +79,7 @@ describe("inbox projection", () => {
     expect(turn).toMatchObject({
       kind: "reply",
       notificationId: 812,
-      message: "Merged. Literal <cas-message-quiet/>",
+      message: body,
       replyTo: 811,
       session: "cas-src-quiet-hawk-74",
       turnKind: "answer",

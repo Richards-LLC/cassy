@@ -493,7 +493,7 @@ fn finalize_fixture(body: &str, images: &[(&str, usize)]) -> TempDir {
     let root = project.path();
     fs::write(
         root.join("DESIGN.md"),
-        "---\nname: Northwind\ncolors:\n  bg: '#fffdf3'\n  ink: '#232124'\n  verdict: '#ff682f'\n---\n",
+        "---\nname: Northwind\ncolors:\n  bg: '#fffdf3'\n  surface: '#ffffff'\n  ink: '#232124'\n  ink-muted: '#6b6670'\n  line: '#e4e0d8'\n  verdict: '#ff682f'\n---\n",
     )
     .unwrap();
     fs::create_dir_all(root.join("report/shots")).unwrap();
@@ -869,10 +869,21 @@ fn deliverable_cross_checkout_brand_guide_renders_distinct_targets_and_records_r
         "{cobalt_rcpt}"
     );
     assert!(
-        cobalt_rcpt["design"].as_str().unwrap().contains("cobalt/brand-guide/DESIGN.md@"),
+        cobalt_rcpt["design"].as_str().unwrap().contains("cobalt/brand-guide/DESIGN.md@sha256:"),
         "{cobalt_rcpt}"
     );
     assert_eq!(cobalt_rcpt["findings"], Value::Array(vec![]));
+
+    // Uncommitted edit to Cedar's committed brand-guide/DESIGN.md switches design provenance to a content digest.
+    let cedar_design_path = cedar.path().join("brand-guide/DESIGN.md");
+    let orig_cedar_design = fs::read_to_string(&cedar_design_path).unwrap();
+    fs::write(&cedar_design_path, orig_cedar_design.replace("#1a4d2e", "#1e5e38")).unwrap();
+    let (cedar_dirty_rcpt, _) = render(cedar.path(), None, "cedar-dirty-sow.html");
+    assert!(
+        cedar_dirty_rcpt["design"].as_str().unwrap().starts_with("brand-guide/DESIGN.md@sha256:"),
+        "{cedar_dirty_rcpt}"
+    );
+    fs::write(&cedar_design_path, orig_cedar_design).unwrap();
 
     assert!(cedar_html.contains("--verdict:#1a4d2e") && cedar_html.contains("--bg:#f5efe6"));
     assert!(cedar_html.contains("Newsreader") && cedar_html.contains("<img class=\"mark\" src=\"data:image/svg+xml;base64,"));
@@ -909,23 +920,47 @@ fn deliverable_cross_checkout_brand_guide_renders_distinct_targets_and_records_r
 fn deliverable_customer_refuses_invalid_guide_and_handles_overrides() {
     let project = finalize_fixture("<h1>Delivery</h1>", &[]);
     let root = project.path();
-    let override_tokens = root.join("override.json");
-    fs::write(&override_tokens, r##"{"color":{"light":{"verdict":{"$value":"#123456"}}}}"##).unwrap();
+    let partial_tokens = root.join("partial.json");
+    fs::write(&partial_tokens, r##"{"color":{"light":{"verdict":{"$value":"#123456"}}}}"##).unwrap();
+    let full_tokens = root.join("full.json");
+    fs::write(
+        &full_tokens,
+        r##"{"color":{"light":{"bg":{"$value":"#fafbfc"},"surface":{"$value":"#ffffff"},"ink":{"$value":"#102a43"},"ink-muted":{"$value":"#486581"},"line":{"$value":"#d9e2ec"},"verdict":{"$value":"#123456"}}}}"##,
+    )
+    .unwrap();
+    let bad_css = root.join("out/refused.css");
 
-    // 1. Outside a guide-managed repo, explicit --tokens remains supported.
+    // 1. Outside a guide-managed repo, complete --tokens works without Petrastella defaults;
+    //    partial --tokens refuses customer output with brand-roles-unresolved.
+    let unguided_css = root.join("out/unguided.css");
     let unguided = cas_cmd(root)
         .args(["--json", "deliverable", "brand", "--audience", "customer", "--tokens"])
-        .arg(&override_tokens)
+        .arg(&full_tokens)
+        .args(["--css-out"])
+        .arg(&unguided_css)
         .assert()
         .success();
     let receipt: Value = serde_json::from_slice(&unguided.get_output().stdout).unwrap();
     assert_eq!(receipt["source"], "tokens", "{receipt}");
     assert_eq!(receipt["findings"], Value::Array(vec![]));
+    let css = fs::read_to_string(&unguided_css).unwrap();
+    assert!(css.contains("--verdict:#123456") && !css.contains("#F7F4EE"), "{css}");
 
-    // 2. Empty brand-guide/README.md refuses customer output and writes no CSS.
+    let partial = cas_cmd(root)
+        .args(["--json", "deliverable", "brand", "--audience", "customer", "--tokens"])
+        .arg(&partial_tokens)
+        .args(["--css-out"])
+        .arg(&bad_css)
+        .assert()
+        .code(1);
+    let receipt: Value = serde_json::from_slice(&partial.get_output().stdout).unwrap();
+    assert_eq!(receipt["findings"][0]["code"], "brand-roles-unresolved", "{receipt}");
+    assert_eq!(receipt["source"], Value::Null);
+    assert!(!bad_css.exists(), "refused partial --tokens must not write --css-out");
+
+    // 2. Empty brand-guide/README.md refuses customer output (with or without --tokens) and writes no CSS.
     fs::create_dir_all(root.join("brand-guide")).unwrap();
     fs::write(root.join("brand-guide/README.md"), "   \n").unwrap();
-    let bad_css = root.join("out/refused.css");
     let invalid = cas_cmd(root)
         .args(["--json", "deliverable", "brand", "--audience", "customer", "--css-out"])
         .arg(&bad_css)
@@ -936,11 +971,37 @@ fn deliverable_customer_refuses_invalid_guide_and_handles_overrides() {
     assert_eq!(receipt["source"], Value::Null);
     assert!(!bad_css.exists(), "refused brand must not write --css-out");
 
-    // 3. Standalone brand-guide/DESIGN.md with differing DELIVERY.md: guide wins + warns.
+    let invalid_tok = cas_cmd(root)
+        .args(["--json", "deliverable", "brand", "--audience", "customer", "--tokens"])
+        .arg(&partial_tokens)
+        .args(["--css-out"])
+        .arg(&bad_css)
+        .assert()
+        .code(1);
+    let receipt: Value = serde_json::from_slice(&invalid_tok.get_output().stdout).unwrap();
+    let codes: Vec<&str> = receipt["findings"].as_array().unwrap().iter().filter_map(|f| f["code"].as_str()).collect();
+    assert!(codes.contains(&"tokens-override-guide") && codes.contains(&"brand-guide-invalid"), "{receipt}");
+    assert!(!bad_css.exists(), "invalid guide + --tokens must not write --css-out");
+
+    // 3. Incomplete value-key brand-guide/DESIGN.md refuses customer finalize with brand-roles-unresolved.
     fs::write(root.join("brand-guide/README.md"), "# Guide\n").unwrap();
     fs::write(
         root.join("brand-guide/DESIGN.md"),
-        "---\nname: StandaloneGuide\ncolors:\n  bg: '#ffffff'\n  ink: '#111111'\n  verdict: '#0055aa'\n---\n",
+        "---\nname: IncompleteGuide\ncolors:\n  bg: '#ffffff'\n  ink: '#111111'\n  verdict: '#0055aa'\n---\n",
+    )
+    .unwrap();
+    let incomplete = cas_cmd(root)
+        .args(["--json", "deliverable", "finalize", "report/draft.html", "--audience", "customer", "--out", "report/incomplete.html"])
+        .assert()
+        .code(1);
+    let receipt: Value = serde_json::from_slice(&incomplete.get_output().stdout).unwrap();
+    assert_eq!(receipt["findings"][0]["code"], "brand-roles-unresolved", "{receipt}");
+    assert!(!root.join("report/incomplete.html").exists());
+
+    // 4. Complete standalone brand-guide/DESIGN.md with differing DELIVERY.md: guide wins + warns.
+    fs::write(
+        root.join("brand-guide/DESIGN.md"),
+        "---\nname: StandaloneGuide\ncolors:\n  bg: '#ffffff'\n  surface: '#f8fafc'\n  ink: '#111111'\n  ink-muted: '#4b5563'\n  line: '#d1d5db'\n  verdict: '#0055aa'\n---\n",
     )
     .unwrap();
     fs::create_dir_all(root.join("docs/sow")).unwrap();
@@ -962,10 +1023,10 @@ fn deliverable_customer_refuses_invalid_guide_and_handles_overrides() {
     let html = fs::read_to_string(root.join("report/guided.html")).unwrap();
     assert!(html.contains("--verdict:#0055aa"), "{html}");
 
-    // 4. With a guide, explicit --tokens refuses customer and warns internal.
+    // 5. With a guide, explicit --tokens refuses customer and warns internal.
     let cust_tok = cas_cmd(root)
         .args(["--json", "deliverable", "brand", "--audience", "customer", "--tokens"])
-        .arg(&override_tokens)
+        .arg(&full_tokens)
         .args(["--css-out"])
         .arg(&bad_css)
         .assert()
@@ -976,7 +1037,7 @@ fn deliverable_customer_refuses_invalid_guide_and_handles_overrides() {
 
     let int_tok = cas_cmd(root)
         .args(["--json", "deliverable", "brand", "--audience", "internal", "--tokens"])
-        .arg(&override_tokens)
+        .arg(&partial_tokens)
         .assert()
         .success();
     let receipt: Value = serde_json::from_slice(&int_tok.get_output().stdout).unwrap();

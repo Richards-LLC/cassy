@@ -59,6 +59,7 @@ TYPE_ROLES = {
 }
 RADIUS_ALIASES = {'panel': ('panel', 'hero', 'dialog', 'card', 'xl', 'lg'),
                   'tile': ('tile', 'card', 'md', 'lg'), 'chip': ('chip', 'pill', 'sm')}
+DEFAULT_REQUIRED_ROLES = ('bg', 'surface', 'surface-hero', 'ink', 'line', 'verdict', 'evidence')
 
 
 def alias_roles(present):
@@ -184,61 +185,224 @@ def family_css(key, family):
     return '--font-' + key + ':' + ','.join('"' + f + '"' if ' ' in f else f for f in family)
 
 
-def token_json(defaults, project_root, token_path):
-    """CSS from the bundled defaults, overlaid by --tokens or design-tokens.json."""
-    tokens = json.loads(defaults.read_text())
-    candidates = [project_root / 'design-tokens.json', project_root / 'docs/design/design-tokens.json']
-    selected = token_path or next((p for p in candidates if p.is_file()), None)
-    if selected:
-        merge_tokens(tokens, json.loads(selected.read_text()))
-    def colors(scheme):
-        values = []
-        for key, token in tokens['color'][scheme].items():
-            if key.startswith('$'):
-                continue
-            value = token['$value']
-            if not re.fullmatch(r'[a-z][a-z0-9-]*', key) or not re.fullmatch(r'#[0-9a-fA-F]{6}|rgba?\([0-9.,% ]+\)', value):
-                raise ValueError('color tokens must use named roles and hex or numeric rgb/rgba values')
-            values.append('--' + key + ':' + value)
-        return ';'.join(values)
+TOKEN_COLOR = re.compile(r'#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})|rgba?\([0-9.,% ]+\)')
+
+
+def _parse_token_colors(scheme_map):
+    if not isinstance(scheme_map, dict):
+        return {}
+    roles = {}
+    for key, token in scheme_map.items():
+        if key.startswith('$'):
+            continue
+        if not isinstance(token, dict) or '$value' not in token:
+            raise ValueError('color tokens must be objects with a $value field')
+        value = token['$value']
+        if not isinstance(value, str) or not re.fullmatch(r'[a-z][a-z0-9-]*', key) or not TOKEN_COLOR.fullmatch(value):
+            raise ValueError('color tokens must use named roles and hex or numeric rgb/rgba values')
+        roles[key] = value
+    return roles
+
+
+def token_json(defaults, project_root, token_path, *, allow_defaults=True, required=()):
+    """CSS from design-tokens JSON.
+
+    When `allow_defaults` is True (internal audience), overlays `--tokens` or
+    repo `design-tokens.json` on the bundled defaults. When False (customer
+    audience with explicit `--tokens`), reads ONLY the supplied token file so
+    bundled Petrastella defaults never leak into customer output, and checks
+    `required` roles. Returns (css, selected, families, unresolved, scheme).
+    """
+    if allow_defaults:
+        tokens = json.loads(defaults.read_text(encoding='utf-8'))
+        candidates = [project_root / 'design-tokens.json', project_root / 'docs/design/design-tokens.json']
+        selected = token_path or next((p for p in candidates if p.is_file()), None)
+        if selected:
+            merge_tokens(tokens, json.loads(selected.read_text(encoding='utf-8')))
+        light_roles = _parse_token_colors((tokens.get('color') or {}).get('light'))
+        dark_roles = _parse_token_colors((tokens.get('color') or {}).get('dark'))
+        fonts, families = [], {}
+        for key in ('display', 'body', 'mono'):
+            family = tokens['typography']['family'][key]['$value']
+            if not isinstance(family, list) or not family or any(not re.fullmatch(r'[A-Za-z0-9 _-]+', f) for f in family):
+                raise ValueError('font family tokens must be nonempty arrays of local font names')
+            fonts.append(family_css(key, family))
+            families[key] = {'stack': family, 'face': None}
+        light = ';'.join('--' + k + ':' + v for k, v in light_roles.items())
+        dark = ';'.join('--' + k + ':' + v for k, v in dark_roles.items())
+        fonts_css = ';'.join(fonts)
+        css = (':root{' + light + ';' + fonts_css + ';color-scheme:light dark}\n'
+               '@media screen and (prefers-color-scheme:dark){:root{' + dark + '}}\n'
+               '@media print{:root{' + light + ';color-scheme:light}}')
+        return css, selected, families, [], None
+
+    selected = Path(token_path)
+    tokens = json.loads(selected.read_text(encoding='utf-8'))
+    if not isinstance(tokens, dict):
+        raise ValueError('design tokens file must contain a JSON object')
+    color_section = tokens.get('color') if isinstance(tokens.get('color'), dict) else {}
+    light_roles = _parse_token_colors(color_section.get('light'))
+    if light_roles:
+        for role, alias in alias_roles(light_roles)[0].items():
+            light_roles[role] = light_roles[alias]
+    unresolved = [role for role in required if role not in light_roles]
+    if not light_roles or unresolved:
+        return None, selected, None, unresolved, 'light'
+
+    has_dark = isinstance(color_section.get('dark'), dict) and any(
+        not k.startswith('$') for k in color_section['dark']
+    )
+    dark_roles = _parse_token_colors(color_section.get('dark')) if has_dark else {}
+    if dark_roles:
+        for role, alias in alias_roles(dark_roles)[0].items():
+            dark_roles[role] = dark_roles[alias]
+        dark_unresolved = [role for role in required if role not in dark_roles]
+        if dark_unresolved:
+            return None, selected, None, dark_unresolved, 'dark'
+
+    raw_family = ((tokens.get('typography') or {}).get('family') or {})
+    if not isinstance(raw_family, dict):
+        raw_family = {}
     fonts, families = [], {}
     for key in ('display', 'body', 'mono'):
-        family = tokens['typography']['family'][key]['$value']
-        if not isinstance(family, list) or not family or any(not re.fullmatch(r'[A-Za-z0-9 _-]+', f) for f in family):
-            raise ValueError('font family tokens must be nonempty arrays of local font names')
+        entry = raw_family.get(key)
+        if isinstance(entry, dict) and '$value' in entry:
+            family = entry['$value']
+            if not isinstance(family, list) or not family or any(not re.fullmatch(r'[A-Za-z0-9 _-]+', f) for f in family):
+                raise ValueError('font family tokens must be nonempty arrays of local font names')
+        else:
+            family = list(FALLBACK_STACK[key])
         fonts.append(family_css(key, family))
         families[key] = {'stack': family, 'face': None}
-    light, dark, fonts = colors('light'), colors('dark'), ';'.join(fonts)
-    css = (':root{' + light + ';' + fonts + ';color-scheme:light dark}\n'
-           '@media(prefers-color-scheme:dark){:root{' + dark + '}}\n'
-           '@media print{:root{' + light + ';color-scheme:light}}')
-    return css, selected, families
+    light = ';'.join('--' + k + ':' + v for k, v in light_roles.items())
+    fonts_css = ';'.join(fonts)
+    if dark_roles:
+        dark = ';'.join('--' + k + ':' + v for k, v in dark_roles.items())
+        css = (':root{' + light + ';' + fonts_css + ';color-scheme:light dark}\n'
+               '@media screen and (prefers-color-scheme:dark){:root{' + dark + '}}\n'
+               '@media print{:root{' + light + ';color-scheme:light}}')
+    else:
+        css = ':root{' + light + ';' + fonts_css + ';color-scheme:light}'
+    return css, selected, families, [], None
 
 
 DARK_SCHEME = re.compile(r'@media\s*\(\s*prefers-color-scheme\s*:\s*dark\s*\)')
 FONT_FILE = re.compile(r'url\("(\./[\w./-]+\.woff2)"\)')
 
 
+def _inside(base, path):
+    try:
+        Path(path).resolve().relative_to(Path(base).resolve())
+        return True
+    except ValueError:
+        return False
+
+
+def _strip_dark_media(css):
+    """Remove @media blocks guarded by prefers-color-scheme: dark."""
+    out, i, n = [], 0, len(css)
+    while i < n:
+        if css[i:i + 2] == '/*':
+            end = css.find('*/', i + 2)
+            end = n if end == -1 else end + 2
+            out.append(css[i:end])
+            i = end
+        elif css[i] in ('"', "'"):
+            q, j = css[i], i + 1
+            while j < n:
+                if css[j] == '\\':
+                    j += 2
+                    continue
+                if css[j] == q:
+                    j += 1
+                    break
+                j += 1
+            out.append(css[i:j])
+            i = j
+        elif css[i:i + 6].lower() == '@media' and (i + 6 == n or not (css[i + 6].isalnum() or css[i + 6] in '-_')):
+            j = i + 6
+            while j < n and css[j] not in '{;':
+                if css[j:j + 2] == '/*':
+                    end = css.find('*/', j + 2)
+                    j = n if end == -1 else end + 2
+                elif css[j] in ('"', "'"):
+                    q, j = css[j], j + 1
+                    while j < n:
+                        if css[j] == '\\':
+                            j += 2
+                            continue
+                        if css[j] == q:
+                            j += 1
+                            break
+                        j += 1
+                else:
+                    j += 1
+            if j >= n or css[j] != '{':
+                out.append(css[i:j + 1])
+                i = j + 1
+                continue
+            prelude = css[i + 6:j]
+            depth, k = 1, j + 1
+            while k < n and depth > 0:
+                if css[k:k + 2] == '/*':
+                    end = css.find('*/', k + 2)
+                    k = n if end == -1 else end + 2
+                elif css[k] in ('"', "'"):
+                    q, k = css[k], k + 1
+                    while k < n:
+                        if css[k] == '\\':
+                            k += 2
+                            continue
+                        if css[k] == q:
+                            k += 1
+                            break
+                        k += 1
+                elif css[k] == '{':
+                    depth += 1
+                    k += 1
+                elif css[k] == '}':
+                    depth -= 1
+                    k += 1
+                else:
+                    k += 1
+            if depth != 0:
+                out.append(css[i:k])
+            elif re.search(r'prefers-color-scheme\s*:\s*dark\b', re.sub(r'/\*.*?\*/', '', prelude, flags=re.S), re.I):
+                kept = [part.strip() for part in prelude.split(',')
+                        if not re.search(r'prefers-color-scheme\s*:\s*dark\b', re.sub(r'/\*.*?\*/', '', part, flags=re.S), re.I)]
+                if kept:
+                    out.append('@media ' + ', '.join(kept) + '{' + _strip_dark_media(css[j + 1:k - 1]) + '}')
+            else:
+                out.append(css[i:j + 1] + _strip_dark_media(css[j + 1:k - 1]) + '}')
+            i = k
+        else:
+            out.append(css[i])
+            i += 1
+    return ''.join(out)
+
+
 def _resolve_asset(project_root, owner_path, named, guide_dir=None):
-    """Resolve a CSS source or mark asset for repo-local and external --brand-guide suites."""
+    """Resolve a CSS source or mark asset inside the target repo or explicit --brand-guide."""
     if not isinstance(named, str) or not named.strip():
         return None
     token = named.strip()
+    owner_in_guide = guide_dir is not None and _inside(guide_dir, owner_path)
     candidates = []
     if guide_dir is not None and token.startswith('brand-guide/'):
-        candidates.append(guide_dir / token[len('brand-guide/'):])
-    candidates.append(owner_path.parent / token)
-    candidates.append(project_root / token)
-    if (
-        guide_dir is not None
-        and owner_path.resolve().parent == guide_dir.resolve()
-        and token.startswith('../')
-    ):
-        candidates.append(project_root / token[3:])
-    return next((p for p in candidates if p.is_file()), None)
+        candidates.append((guide_dir, guide_dir / token[len('brand-guide/'):]))
+    if owner_in_guide:
+        candidates.append((guide_dir, owner_path.parent / token))
+        if token.startswith('../'):
+            candidates.append((project_root, project_root / token[3:]))
+        candidates.append((project_root, project_root / token))
+    else:
+        candidates.append((project_root, owner_path.parent / token))
+        candidates.append((project_root, project_root / token))
+    return next((p for base, p in candidates if _inside(base, p) and p.is_file()), None)
 
 
-def design_md(project_root, path, meta, head, required=(), nearer_chain=(), warnings=None, local_fonts=(), guide_dir=None):
+def design_md(project_root, path, meta, head, required=(), nearer_chain=(), warnings=None,
+              problems=None, local_fonts=(), guide_dir=None):
     """Tokens a DESIGN.md names: its CSS `source` files and `maps` roles.
 
     Returns None unless the file lists at least one existing .css source and
@@ -248,47 +412,62 @@ def design_md(project_root, path, meta, head, required=(), nearer_chain=(), warn
     and no markup. Each role becomes `--role: var(--variable)`. When a nearer
     file in `nearer_chain` (such as `brand-guide/DESIGN.md`) declares explicit
     value overrides (`colors`, `typography`, `rounded`), those overrides are
-    layered after the inherited CSS. Returns (css, unresolved): the `required`
-    roles neither declared nor aliased.
+    layered after the inherited CSS; color overrides drop the parent's dark
+    scheme and lock `color-scheme:light` so dark mode never pairs a dark canvas
+    with light override ink. Returns (css, unresolved): the `required` roles
+    neither declared nor aliased.
     """
     sources = meta.get('source')
     sources = [sources] if isinstance(sources, str) else sources if isinstance(sources, list) else []
     maps = re.search(r'^maps:\n((?:[ \t]+.*\n?)+)', head, re.M)
-    if not maps:
-        return None
-    sheets = []
+    sheets, missing_css = [], []
     for item in sources:
         parts = str(item).split()
         if parts and parts[0].endswith('.css'):
             found = _resolve_asset(project_root, path, parts[0], guide_dir)
             if found:
                 sheets.append(found)
-    if not sheets:
+            else:
+                missing_css.append(parts[0])
+    if missing_css:
+        for missing in missing_css:
+            msg = f'{rel(project_root, path)} names CSS source {missing}, which does not exist'
+            if maps and problems is not None:
+                _add_problem(problems, 'css-source-missing', msg)
+            elif warnings is not None and msg not in warnings:
+                warnings.append(msg)
+    if not maps or not sheets:
         return None
     roles = re.findall(r'^\s+([a-z][a-z0-9-]*):\s*"?(--[a-z][\w-]*)"?\s*$', maps.group(1), re.M)
     if not roles:
         return None
+    override_css, override_roles = value_overrides(
+        project_root, nearer_chain, warnings if warnings is not None else [], local_fonts
+    )
     css = []
     for sheet in sheets:
         content = sheet.read_text(encoding='utf-8')
         def font(match):
             face = (sheet.parent / match.group(1)).resolve()
-            if not face.is_file() or face.stat().st_size > FACE_BYTES:
+            in_scope = _inside(project_root, face) or (guide_dir is not None and _inside(guide_dir, face))
+            if not in_scope or not face.is_file() or face.stat().st_size > FACE_BYTES:
                 raise ValueError(f'{rel(project_root, path)} font source missing or too large: ' + match.group(1))
             return 'url("data:font/woff2;base64,' + base64.b64encode(face.read_bytes()).decode() + '")'
         content = FONT_FILE.sub(font, content)
         if '</' in content or '@import' in content or re.search(r'url\(\s*(?!["\']?data:)', content):
             raise ValueError(f'{rel(project_root, path)} CSS sources may hold only tokens and local font faces: ' + sheet.name)
-        # Print is always the light set: a dark-scheme block applies on screen only.
-        css.append(DARK_SCHEME.sub('@media screen and (prefers-color-scheme: dark)', content))
+        if override_roles:
+            # Single-scheme light overrides must not leave a parent dark scheme active.
+            content = _strip_dark_media(content)
+        else:
+            # Print is always the light set: a dark-scheme block applies on screen only.
+            content = DARK_SCHEME.sub('@media screen and (prefers-color-scheme: dark)', content)
+        css.append(content)
     # A role named like its variable is already defined; aliasing it would be a cycle.
     aliases = ['--' + role + ':var(' + name + ')' for role, name in roles if '--' + role != name]
     # Declared roles stay authoritative; a report role neither maps nor sheets
     # define takes the project's semantic alias, as value keys do.
     present = {role for role, _ in roles} | set(re.findall(r'--([a-z][a-z0-9-]*)\s*:', '\n'.join(css)))
-    override_css, override_roles = value_overrides(
-        project_root, nearer_chain, warnings if warnings is not None else [], local_fonts
-    )
     present |= override_roles
     filled = alias_roles(present)[0]
     aliases += ['--' + role + ':var(--' + alias + ')' for role, alias in filled.items()]
@@ -406,11 +585,13 @@ def value_overrides(project_root, nearer_chain, warnings, local_fonts=()):
             css_vars.append('--radius-' + role + ':' + str(value))
     if not css_vars and not faces:
         return None, set()
+    if roles:
+        css_vars.append('color-scheme:light')
     css = '\n'.join(faces + ([':root{' + ';'.join(css_vars) + '}'] if css_vars else []))
     return css, set(roles)
 
 
-def value_keys(project_root, chain, warnings, local_fonts=()):
+def value_keys(project_root, chain, warnings, local_fonts=(), required=()):
     """CSS from the merged colors/typography/rounded values, or None without colors."""
     colors, typography, rounded = {}, {}, {}
     for path, meta in reversed(chain):  # ancestor first; the nearer file overrides
@@ -427,6 +608,7 @@ def value_keys(project_root, chain, warnings, local_fonts=()):
     filled, defaulted = alias_roles(roles)
     for role, alias in filled.items():
         roles[role] = roles[alias]
+    unresolved = [role for role in required if role not in roles]
     css_vars = ['--' + role + ':' + value for role, value in roles.items()]
     faces, picked, type_receipt = [], pick_type(typography), {}
     local = list(local_fonts)
@@ -444,7 +626,7 @@ def value_keys(project_root, chain, warnings, local_fonts=()):
             css_vars.append('--radius-' + role + ':' + str(value))
     # Value keys carry one scheme: print and screen both wear it.
     css = '\n'.join(faces + [':root{' + ';'.join(css_vars) + ';color-scheme:light}'])
-    return css, {'roles': len(roles), 'defaulted': defaulted}, type_receipt
+    return css, {'roles': len(roles), 'defaulted': defaulted}, type_receipt, unresolved
 
 
 # --- Target project, brand-guide/, DESIGN.md chain, conflicts, revision and mark.
@@ -476,11 +658,13 @@ def _config_project_id(root):
 
 
 def project_name(root, chain, profile):
-    """Best target project identifier for the receipt."""
+    """Best target project identifier for the receipt (never taken from an external suite)."""
     cid = _config_project_id(root)
     if cid:
         return cid
-    for _, meta, _ in chain:
+    for path, meta, _ in chain:
+        if not _inside(root, path):
+            continue
         name = meta.get('name')
         if isinstance(name, str) and name.strip():
             return name.strip()
@@ -512,6 +696,23 @@ def revision(root, path):
     except (OSError, subprocess.SubprocessError):
         return None
     return done.stdout.strip() or None
+
+
+def file_dirty(root, path):
+    """True when a file inside a git repo differs from HEAD or is untracked."""
+    resolved = Path(path).resolve()
+    try:
+        rel_path = resolved.relative_to(root).as_posix()
+        git_root = root
+    except ValueError:
+        rel_path = resolved.name
+        git_root = resolved.parent
+    try:
+        done = subprocess.run(['git', '-C', str(git_root), 'status', '--porcelain', '--', rel_path],
+                              capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return done.returncode == 0 and bool(done.stdout.strip())
 
 
 def file_digest(path):
@@ -557,6 +758,7 @@ def find_guide(root, guide_override, warnings, problems):
                         'path': rel(root, readme),
                         'revision': revision(root, readme),
                         'digest': file_digest(readme),
+                        'dirty': file_dirty(root, readme),
                         'found_by': found_by,
                     }
     design_path = None
@@ -640,13 +842,13 @@ def find_design(root, guide_design, profile, delivery, surface, problems):
     named = profile.get('design')
     if isinstance(named, str) and named.strip():
         path = root / named.strip()
-        if path.is_file():
+        if _inside(root, path) and path.is_file():
             return path, 'profile'
         _add_problem(problems, 'profile-design-missing', f'docs/deliverables/PROFILE.md names {named.strip()}, which does not exist')
     sow_design = delivery.get('design_md')
     if isinstance(sow_design, str) and sow_design.strip():
         path = root / sow_design.strip()
-        if path.is_file():
+        if _inside(root, path) and path.is_file():
             return path, 'delivery'
         _add_problem(problems, 'delivery-design-missing', f'docs/sow/DELIVERY.md names {sow_design.strip()}, which does not exist')
     if surface:
@@ -669,23 +871,23 @@ def find_design(root, guide_design, profile, delivery, surface, problems):
 
 def _resolve_inherit(root, current_path, parent, guide_dir=None):
     token = parent.strip()
-    is_external_guide = False
-    if guide_dir is not None:
-        try:
-            guide_dir.resolve().relative_to(root)
-        except ValueError:
-            is_external_guide = current_path.resolve().parent == guide_dir.resolve()
+    is_external_guide = guide_dir is not None and not _inside(root, guide_dir) and _inside(guide_dir, current_path)
     candidates = []
     if is_external_guide:
         if token.startswith('../'):
-            candidates.append(root / token[3:])
+            candidates.append((root, root / token[3:]))
+        elif token.startswith('./'):
+            candidates.append((guide_dir, current_path.parent / token))
         else:
-            candidates.append(guide_dir / token)
-            candidates.append(root / token)
+            candidates.append((guide_dir, current_path.parent / token))
+            candidates.append((root, root / token))
     else:
-        candidates.append(root / token)
-        candidates.append(current_path.parent / token)
-    return next((p for p in candidates if p.is_file()), None)
+        if token.startswith('../') or token.startswith('./'):
+            candidates.append((root, current_path.parent / token))
+        else:
+            candidates.append((root, root / token))
+            candidates.append((root, current_path.parent / token))
+    return next((p for base, p in candidates if _inside(base, p) and p.is_file()), None)
 
 
 def inherits_chain(root, path, warnings, problems, guide_dir=None):
@@ -712,7 +914,7 @@ def inherits_chain(root, path, warnings, problems, guide_dir=None):
     return chain
 
 
-def check_guide_project_identity(root, chain, how, problems):
+def check_guide_project_identity(root, chain, how, warnings, problems):
     """If brand-guide/DESIGN.md declares `project:`, verify it matches the target checkout."""
     if how != 'brand-guide' or not chain:
         return
@@ -721,6 +923,10 @@ def check_guide_project_identity(root, chain, how, problems):
         return
     repo_id = _config_project_id(root)
     if not repo_id:
+        warnings.append(
+            f'{rel(root, chain[0][0])} declares project {declared.strip()!r}, '
+            f'which could not be verified because {root.name} has no .cas/config.toml canonical_id'
+        )
         return
     norm = lambda s: re.sub(r'[^a-z0-9]+', '', s.lower())
     if norm(declared) != norm(repo_id):
@@ -742,7 +948,7 @@ def check_design_references(root, chain, how, profile, delivery, warnings, probl
         if not isinstance(named, str) or not named.strip():
             continue
         target = root / named.strip()
-        if not target.is_file():
+        if not _inside(root, target) or not target.is_file():
             msg = f'{label} names {named.strip()}, which does not exist'
             if how == 'brand-guide':
                 warnings.append(f'{msg} ({rel(root, chain[0][0])} wins)')
@@ -768,7 +974,7 @@ def profile_meta(root):
 def named_fonts(root, value):
     named = value or []
     named = [part.strip().strip('`') for part in named.split(',')] if isinstance(named, str) else [str(v).strip().strip('`') for v in named]
-    return [root / name for name in named if name.endswith('.woff2') and (root / name).is_file()]
+    return [root / name for name in named if name.endswith('.woff2') and _inside(root, root / name) and (root / name).is_file()]
 
 
 def collect_local_fonts(root, chain, profile, delivery, guide_dir=None):
@@ -834,8 +1040,10 @@ def brand_mark(root, chain, profile=None, delivery=None, warnings=None, guide_di
 NO_FALLBACK_CODES = {'no-design-md', 'design-md-unusable', 'ambiguous-design-md'}
 
 
-def resolve(project_root, *, defaults, tokens=None, audience='internal', surface=None, brand_guide=None, required=()):
+def resolve(project_root, *, defaults, tokens=None, audience='internal', surface=None, brand_guide=None, required=None):
     """Return {receipt, css, mark_uri}; css is None when a finding refuses the brand."""
+    if required is None:
+        required = DEFAULT_REQUIRED_ROLES
     root = Path(project_root).resolve()
     profile = profile_meta(root)
     delivery = delivery_meta(root)
@@ -846,7 +1054,15 @@ def resolve(project_root, *, defaults, tokens=None, audience='internal', surface
     css, mark_uri, chain = None, None, []
     guide, guide_design, guide_dir = find_guide(root, brand_guide, warnings, problems)
     receipt['guide'] = guide
-    guide_managed = (guide is not None or guide_design is not None or brand_guide is not None)
+    repo_guide = root / 'brand-guide'
+    guide_managed = (
+        guide is not None
+        or guide_design is not None
+        or guide_dir is not None
+        or brand_guide is not None
+        or repo_guide.exists()
+        or repo_guide.is_symlink()
+    )
     if tokens:
         design, _ = find_design(root, guide_design, profile, delivery, surface, [])
         if design:
@@ -859,27 +1075,60 @@ def resolve(project_root, *, defaults, tokens=None, audience='internal', surface
             for code, message in problems:
                 findings.append({'code': code, 'message': message})
         else:
-            css, _, receipt['type'] = token_json(defaults, root, Path(tokens))
-            receipt['source'], receipt['tokens'] = 'tokens', {'path': str(tokens)}
-            overridden = []
-            if guide:
-                overridden.append(guide['path'])
-            if design:
-                overridden.append(rel(root, design))
-            if overridden:
-                warnings.append('--tokens overrides ' + ' and '.join(overridden))
-            warnings.extend(message for _, message in problems)
+            css, _, receipt['type'], unresolved, scheme = token_json(
+                defaults, root, Path(tokens),
+                allow_defaults=(audience != 'customer'), required=required,
+            )
+            receipt['tokens'] = {'path': str(tokens)}
+            if css is None:
+                if unresolved:
+                    where = f'color.{scheme}' if scheme else 'color.light'
+                    message = (f'{rel(root, tokens)} {where} declares no report role or alias for: '
+                               + ', '.join('--' + role for role in unresolved)
+                               + '; a customer deliverable never wears the bundled defaults')
+                    _add_problem(problems, 'brand-roles-unresolved', message)
+                else:
+                    _add_problem(problems, 'tokens-unusable',
+                                 f'{rel(root, tokens)} declares no usable color.light tokens; '
+                                 'a customer deliverable never wears the bundled defaults')
+                for code, message in problems:
+                    findings.append({'code': code, 'message': message})
+                receipt['source'], receipt['type'] = None, None
+            else:
+                receipt['source'] = 'tokens'
+                overridden = []
+                if guide:
+                    overridden.append(guide['path'])
+                if design:
+                    overridden.append(rel(root, design))
+                if overridden:
+                    warnings.append('--tokens overrides ' + ' and '.join(overridden))
+                warnings.extend(message for _, message in problems)
     else:
         design, how = find_design(root, guide_design, profile, delivery, surface, problems)
         if design:
             chain = inherits_chain(root, design, warnings, problems, guide_dir)
             if chain:
-                receipt['design'] = {'path': rel(root, design), 'revision': revision(root, design), 'found_by': how,
-                                     'inherits': [{'path': rel(root, p), 'revision': revision(root, p)} for p, _, _ in chain[1:]]}
+                receipt['design'] = {
+                    'path': rel(root, design),
+                    'revision': revision(root, design),
+                    'digest': file_digest(design),
+                    'dirty': file_dirty(root, design),
+                    'found_by': how,
+                    'inherits': [
+                        {
+                            'path': rel(root, p),
+                            'revision': revision(root, p),
+                            'digest': file_digest(p),
+                            'dirty': file_dirty(root, p),
+                        }
+                        for p, _, _ in chain[1:]
+                    ],
+                }
                 final = chain[-1][1].get('inherits')
                 if isinstance(final, str) and final.strip() and not final.strip().endswith('.md'):
                     receipt['design']['inherits_base'] = final.strip()
-        check_guide_project_identity(root, chain, how, problems)
+        check_guide_project_identity(root, chain, how, warnings, problems)
         check_design_references(root, chain, how, profile, delivery, warnings, problems)
         if chain:
             local_fonts = collect_local_fonts(root, chain, profile, delivery, guide_dir)
@@ -887,11 +1136,16 @@ def resolve(project_root, *, defaults, tokens=None, audience='internal', surface
                 try:
                     css, unresolved = design_md(
                         root, path, meta, head, required,
-                        nearer_chain=chain[:idx], warnings=warnings, local_fonts=local_fonts,
-                        guide_dir=guide_dir,
+                        nearer_chain=chain[:idx], warnings=warnings, problems=problems,
+                        local_fonts=local_fonts, guide_dir=guide_dir,
                     ) or (None, [])
                 except ValueError as error:
-                    warnings.append(str(error) + '; using its design-spec value keys')
+                    if meta.get('colors'):
+                        warnings.append(str(error) + '; using its design-spec value keys')
+                    else:
+                        _add_problem(problems, 'css-source-invalid', str(error))
+                    if idx == 0:
+                        break
                 if css and unresolved:
                     # The report close gate requires these roles; refuse now, not at close.
                     message = (f'{rel(root, path)} maps declare no report role or alias for: '
@@ -904,10 +1158,14 @@ def resolve(project_root, *, defaults, tokens=None, audience='internal', surface
                         receipt['tokens']['overridden_by'] = [rel(root, p) for p, _, _ in chain[:idx]]
                     break
             if not css:
-                found = value_keys(root, [(p, m) for p, m, _ in chain], warnings, local_fonts)
+                found = value_keys(root, [(p, m) for p, m, _ in chain], warnings, local_fonts, required=required)
                 if found:
-                    css, receipt['tokens'], receipt['type'] = found
+                    css, receipt['tokens'], receipt['type'], unresolved = found
                     receipt['source'] = 'design-md-values'
+                    if unresolved:
+                        message = (f'{rel(root, design)} colors declare no report role or alias for: '
+                                   + ', '.join('--' + role for role in unresolved))
+                        _add_problem(problems, 'brand-roles-unresolved', message)
                 else:
                     _add_problem(problems, 'design-md-unusable',
                                  f'{rel(root, design)} has neither CSS sources with maps '
@@ -928,7 +1186,7 @@ def resolve(project_root, *, defaults, tokens=None, audience='internal', surface
         else:
             warnings.extend(message for _, message in problems)
             if css is None:
-                css, selected, receipt['type'] = token_json(defaults, root, None)
+                css, selected, receipt['type'], _, _ = token_json(defaults, root, None, allow_defaults=True)
                 receipt['source'] = 'design-tokens-json' if selected else 'defaults'
                 receipt['tokens'] = {'path': rel(root, selected)} if selected else None
     receipt['project'] = project_name(root, chain, profile)
@@ -944,13 +1202,13 @@ def main():
     parser.add_argument('--surface', type=Path)
     parser.add_argument('--brand-guide', type=Path)
     parser.add_argument('--audience', choices=('internal', 'customer'), default='internal')
-    parser.add_argument('--required-roles', default='', help='comma-separated roles the report close gate requires')
+    parser.add_argument('--required-roles', default=None, help='comma-separated roles the report close gate requires')
     args = parser.parse_args()
+    required = None if args.required_roles is None else [role for role in args.required_roles.split(',') if role]
     try:
         result = resolve(args.root, defaults=args.defaults, tokens=args.tokens,
                          audience=args.audience, surface=args.surface,
-                         brand_guide=args.brand_guide,
-                         required=[role for role in args.required_roles.split(',') if role])
+                         brand_guide=args.brand_guide, required=required)
     except (ValueError, KeyError, OSError, TypeError) as error:
         parser.exit(2, 'brand: ' + str(error) + '\n')
     json.dump(result, sys.stdout)

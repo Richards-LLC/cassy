@@ -352,7 +352,8 @@ Source: release assets.
             (root / 'brand-guide/README.md').write_text('# Guide Rules\n')
             (root / 'apps/web').mkdir(parents=True)
             (root / 'apps/web/DESIGN.md').write_text(
-                '---\nname: WebApp\ncolors:\n  bg: "#f8fafc"\n  ink: "#0f172a"\n  verdict: "#0284c7"\n---\n'
+                '---\nname: WebApp\ncolors:\n  bg: "#f8fafc"\n  surface: "#ffffff"\n'
+                '  ink: "#0f172a"\n  ink-muted: "#475569"\n  line: "#cbd5e1"\n  verdict: "#0284c7"\n---\n'
             )
             (root / 'assets').mkdir()
             (root / 'assets/logo.svg').write_text('<svg xmlns="http://www.w3.org/2000/svg"/>')
@@ -374,7 +375,8 @@ Source: release assets.
             (repo / '.cas').mkdir()
             (repo / '.cas/config.toml').write_text('[project]\ncanonical_id = "cobalt-ledger"\n')
             (repo / 'DESIGN.md').write_text(
-                '---\nname: Cobalt\ncolors:\n  bg: "#f4f7fb"\n  ink: "#102a43"\n  verdict: "#334e68"\n---\n'
+                '---\nname: Cobalt\ncolors:\n  bg: "#f4f7fb"\n  surface: "#ffffff"\n'
+                '  ink: "#102a43"\n  ink-muted: "#486581"\n  line: "#d9e2ec"\n  verdict: "#334e68"\n---\n'
             )
             suite.mkdir()
             (suite / 'README.md').write_text('# Cobalt Brand Guide\n')
@@ -388,30 +390,79 @@ Source: release assets.
             self.assertEqual(ext['receipt']['project'], 'cobalt-ledger')
             self.assertEqual(ext['receipt']['guide']['found_by'], 'explicit')
             self.assertTrue(ext['receipt']['guide']['digest'].startswith('sha256:'))
+            self.assertTrue(ext['receipt']['design']['digest'].startswith('sha256:'))
+            first_digest = ext['receipt']['design']['digest']
             self.assertEqual(ext['receipt']['design']['inherits'][0]['path'], 'DESIGN.md')
             self.assertIn('--verdict:#0b5fff', ext['css'])
             self.assertIn('--bg:#f4f7fb', ext['css'])
             self.assertTrue(ext['mark_uri'].startswith('data:image/svg+xml;base64,'))
 
+            # Modifying an external suite DESIGN.md changes its recorded content digest.
             (suite / 'DESIGN.md').write_text(
-                '---\nname: Wrong\nproject: other-app\ncolors:\n  bg: "#fff"\n  ink: "#111"\n  verdict: "#0b5fff"\n---\n'
+                '---\nname: Cobalt Documents\nproject: cobalt-ledger\ninherits: ../DESIGN.md\n'
+                'brand-mark: brand-guide/mark.svg\ncolors:\n  verdict: "#0948cc"\n---\n'
+            )
+            ext2 = brand.resolve(repo, defaults=DEFAULTS, audience='customer', brand_guide=suite)
+            self.assertNotEqual(ext2['receipt']['design']['digest'], first_digest)
+
+            (suite / 'DESIGN.md').write_text(
+                '---\nname: Wrong\nproject: other-app\ncolors:\n  bg: "#fff"\n  surface: "#fff"\n'
+                '  ink: "#111"\n  ink-muted: "#555"\n  line: "#ddd"\n  verdict: "#0b5fff"\n---\n'
             )
             mismatch = brand.resolve(repo, defaults=DEFAULTS, audience='customer', brand_guide=suite)
             self.assertIsNone(mismatch['css'])
             self.assertEqual(mismatch['receipt']['findings'][0]['code'], 'brand-guide-project-mismatch')
 
     def test_brand_conflicts_invalid_guide_and_tokens_override(self):
+        import json
+        import subprocess
+
+        complete_tokens = json.dumps({
+            'color': {
+                'light': {
+                    'bg': {'$value': '#fafbfc'},
+                    'surface': {'$value': '#ffffff'},
+                    'ink': {'$value': '#102a43'},
+                    'ink-muted': {'$value': '#486581'},
+                    'line': {'$value': '#d9e2ec'},
+                    'verdict': {'$value': '#123456'},
+                }
+            }
+        })
+        partial_tokens = '{"color":{"light":{"verdict":{"$value":"#123456"}}}}'
+
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            # Without a guide, explicit --tokens remains supported for customer and internal.
-            override = root / 'override.json'
-            override.write_text('{"color":{"light":{"verdict":{"$value":"#123456"}}}}')
-            unguided_tok = brand.resolve(root, defaults=DEFAULTS, tokens=override, audience='customer')
+            # Without a guide, complete explicit --tokens works for customer with zero Petrastella bleed.
+            full_tok = root / 'complete.json'
+            full_tok.write_text(complete_tokens)
+            unguided_tok = brand.resolve(root, defaults=DEFAULTS, tokens=full_tok, audience='customer')
             self.assertEqual(unguided_tok['receipt']['findings'], [], unguided_tok['receipt'])
             self.assertEqual(unguided_tok['receipt']['source'], 'tokens')
             self.assertIn('--verdict:#123456', unguided_tok['css'])
+            self.assertIn('color-scheme:light', unguided_tok['css'])
+            self.assertNotIn('#F7F4EE', unguided_tok['css'])
+            self.assertNotIn('Iowan Old Style', unguided_tok['css'])
+            self.assertNotIn('prefers-color-scheme:dark', unguided_tok['css'])
 
-            # Empty brand-guide/ directory is invalid.
+            # Partial --tokens with no brand refuses customer and never emits Petrastella defaults.
+            override = root / 'override.json'
+            override.write_text(partial_tokens)
+            partial_cust = brand.resolve(root, defaults=DEFAULTS, tokens=override, audience='customer')
+            self.assertIsNone(partial_cust['css'])
+            self.assertIsNone(partial_cust['receipt']['source'])
+            self.assertEqual(partial_cust['receipt']['findings'][0]['code'], 'brand-roles-unresolved')
+
+            # Partial color.dark in customer --tokens is also refused (no half-applied dark scheme).
+            partial_dark = root / 'partial-dark.json'
+            partial_dark_doc = json.loads(complete_tokens)
+            partial_dark_doc['color']['dark'] = {'bg': {'$value': '#111111'}}
+            partial_dark.write_text(json.dumps(partial_dark_doc))
+            pd_res = brand.resolve(root, defaults=DEFAULTS, tokens=partial_dark, audience='customer')
+            self.assertIsNone(pd_res['css'])
+            self.assertEqual(pd_res['receipt']['findings'][0]['code'], 'brand-roles-unresolved')
+
+            # Empty brand-guide/ directory is invalid, and also counts as guide-managed for --tokens.
             (root / 'brand-guide').mkdir()
             cust = brand.resolve(root, defaults=DEFAULTS, audience='customer')
             self.assertIsNone(cust['css'])
@@ -421,13 +472,34 @@ Source: release assets.
             self.assertEqual(internal['receipt']['source'], 'defaults')
             self.assertTrue(any('brand-guide/' in w for w in internal['receipt']['warnings']))
 
-            # Valid guide + standalone brand-guide/DESIGN.md with differing DELIVERY.md: guide wins + warns.
+            (root / 'brand-guide/README.md').write_text('   \n')
+            bad_guide_tok = brand.resolve(root, defaults=DEFAULTS, tokens=override, audience='customer')
+            self.assertIsNone(bad_guide_tok['css'])
+            codes = [f['code'] for f in bad_guide_tok['receipt']['findings']]
+            self.assertIn('tokens-override-guide', codes)
+            self.assertIn('brand-guide-invalid', codes)
+
+            # Incomplete value-key guide refuses customer with brand-roles-unresolved.
             (root / 'brand-guide/README.md').write_text('# Guide\n')
             (root / 'brand-guide/DESIGN.md').write_text(
-                '---\nname: GuideOnly\ncolors:\n  bg: "#ffffff"\n  ink: "#111111"\n  verdict: "#0055aa"\n---\n'
+                '---\nname: IncompleteGuide\ncolors:\n  bg: "#ffffff"\n  ink: "#111111"\n  verdict: "#0055aa"\n---\n'
             )
+            incomplete = brand.resolve(root, defaults=DEFAULTS, audience='customer')
+            self.assertIsNone(incomplete['css'])
+            self.assertIsNone(incomplete['receipt']['source'])
+            self.assertEqual(incomplete['receipt']['findings'][0]['code'], 'brand-roles-unresolved')
+            for missing_role in ('--surface', '--surface-hero', '--line', '--evidence'):
+                self.assertIn(missing_role, incomplete['receipt']['findings'][0]['message'])
+
+            # Valid guide + standalone brand-guide/DESIGN.md with differing DELIVERY.md: guide wins + warns.
+            complete_guide_md = (
+                '---\nname: GuideOnly\ncolors:\n  bg: "#ffffff"\n  surface: "#f8fafc"\n'
+                '  ink: "#111111"\n  ink-muted: "#4b5563"\n  line: "#d1d5db"\n  verdict: "#0055aa"\n---\n'
+            )
+            (root / 'brand-guide/DESIGN.md').write_text(complete_guide_md)
             (root / 'DESIGN.md').write_text(
-                '---\nname: RootOnly\ncolors:\n  bg: "#fefefe"\n  ink: "#222222"\n  verdict: "#aa5500"\n---\n'
+                '---\nname: RootOnly\ncolors:\n  bg: "#fefefe"\n  surface: "#ffffff"\n'
+                '  ink: "#222222"\n  ink-muted: "#555555"\n  line: "#dddddd"\n  verdict: "#aa5500"\n---\n'
             )
             (root / 'docs/sow').mkdir(parents=True)
             (root / 'docs/sow/DELIVERY.md').write_text(
@@ -443,16 +515,15 @@ Source: release assets.
             (root / 'docs/sow/DELIVERY.md').unlink()
             (root / 'brand-guide/DESIGN.md').write_text(
                 '---\nname: BrokenInherit\ninherits: ../missing.md\n'
-                'colors:\n  bg: "#ffffff"\n  ink: "#111111"\n  verdict: "#0055aa"\n---\n'
+                'colors:\n  bg: "#ffffff"\n  surface: "#f8fafc"\n  ink: "#111111"\n'
+                '  ink-muted: "#4b5563"\n  line: "#d1d5db"\n  verdict: "#0055aa"\n---\n'
             )
             missing_inh = brand.resolve(root, defaults=DEFAULTS, audience='customer')
             self.assertIsNone(missing_inh['css'])
             self.assertEqual(missing_inh['receipt']['findings'][0]['code'], 'inherits-missing')
 
             # Explicit --tokens override refused on guide-managed customer, warns on internal.
-            (root / 'brand-guide/DESIGN.md').write_text(
-                '---\nname: GuideOnly\ncolors:\n  bg: "#ffffff"\n  ink: "#111111"\n  verdict: "#0055aa"\n---\n'
-            )
+            (root / 'brand-guide/DESIGN.md').write_text(complete_guide_md)
             cust_tok = brand.resolve(root, defaults=DEFAULTS, tokens=override, audience='customer')
             self.assertIsNone(cust_tok['css'])
             self.assertIsNone(cust_tok['receipt']['source'])
@@ -462,6 +533,106 @@ Source: release assets.
             self.assertEqual(int_tok['receipt']['source'], 'tokens')
             self.assertEqual(int_tok['receipt']['guide']['path'], 'brand-guide/README.md')
             self.assertTrue(any('--tokens overrides' in w for w in int_tok['receipt']['warnings']))
+
+            # Missing .css source in guide refuses customer instead of silently wearing parent brand.
+            (root / 'brand-guide/DESIGN.md').write_text(
+                '---\nname: MissingCssGuide\ninherits: ../DESIGN.md\nsource: [missing.css]\n'
+                'maps:\n  bg: "--g-bg"\n  surface: "--g-surface"\n  ink: "--g-ink"\n'
+                '  ink-muted: "--g-muted"\n  line: "--g-line"\n  verdict: "--g-verdict"\n---\n'
+            )
+            miss_css = brand.resolve(root, defaults=DEFAULTS, audience='customer')
+            self.assertIsNone(miss_css['css'])
+            self.assertEqual(miss_css['receipt']['findings'][0]['code'], 'css-source-missing')
+            miss_css_int = brand.resolve(root, defaults=DEFAULTS, audience='internal')
+            self.assertTrue(any('missing.css' in w for w in miss_css_int['receipt']['warnings']))
+
+        # Light color overrides over inherited CSS strip the parent's dark scheme and lock color-scheme:light;
+        # typography-only overrides preserve the parent's dark scheme.
+        with tempfile.TemporaryDirectory() as suite_tmp:
+            suite = Path(suite_tmp) / 'brand-guide'
+            suite.mkdir()
+            (suite / 'README.md').write_text('# Cassy Document Guide\n')
+            (suite / 'DESIGN.md').write_text(
+                '---\nname: Cassy Docs\ninherits: ../DESIGN.md\n'
+                'colors:\n  verdict: "#1a4d2e"\n  ink: "#1a1f24"\n---\n'
+            )
+            colored = brand.resolve(ROOT, defaults=DEFAULTS, audience='customer', brand_guide=suite)
+            self.assertEqual(colored['receipt']['findings'], [], colored['receipt'])
+            self.assertIn('--verdict:#1a4d2e', colored['css'])
+            self.assertIn('--ink:#1a1f24', colored['css'])
+            self.assertIn('color-scheme:light', colored['css'])
+            no_comments = re.sub(r'/\*.*?\*/', '', colored['css'], flags=re.S)
+            self.assertNotRegex(no_comments, r'prefers-color-scheme\s*:\s*dark')
+
+            (suite / 'DESIGN.md').write_text(
+                '---\nname: Cassy Docs\ninherits: ../DESIGN.md\n'
+                'typography:\n  display: { fontFamily: Newsreader }\n---\n'
+            )
+            type_only = brand.resolve(ROOT, defaults=DEFAULTS, audience='customer', brand_guide=suite)
+            self.assertEqual(type_only['receipt']['findings'], [], type_only['receipt'])
+            self.assertIn('@media screen and (prefers-color-scheme: dark)', type_only['css'])
+
+        # Repo-local `inherits: ../DESIGN.md` resolves inside target repo and never escapes above repo root.
+        with tempfile.TemporaryDirectory() as outer_tmp:
+            outer = Path(outer_tmp)
+            (outer / 'DESIGN.md').write_text(
+                '---\nname: OutsideDecoy\ncolors:\n  bg: "#990099"\n  surface: "#990099"\n'
+                '  ink: "#111111"\n  ink-muted: "#555555"\n  line: "#cccccc"\n  verdict: "#990099"\n---\n'
+            )
+            repo = outer / 'target-app'
+            (repo / 'brand-guide').mkdir(parents=True)
+            (repo / 'brand-guide/README.md').write_text('# Target Guide\n')
+            (repo / 'brand-guide/DESIGN.md').write_text(
+                '---\nname: Target Docs\ninherits: ../DESIGN.md\ncolors:\n  verdict: "#0a6640"\n---\n'
+            )
+            # Without repo/DESIGN.md, must NOT inherit outer/DESIGN.md.
+            escaped = brand.resolve(repo, defaults=DEFAULTS, audience='customer')
+            self.assertIsNone(escaped['css'])
+            self.assertEqual(escaped['receipt']['findings'][0]['code'], 'inherits-missing')
+            # With repo/DESIGN.md present, inherits target-app/DESIGN.md, never outer/DESIGN.md.
+            (repo / 'DESIGN.md').write_text(
+                '---\nname: Target App\ncolors:\n  bg: "#f5f7fa"\n  surface: "#ffffff"\n'
+                '  ink: "#1a202c"\n  ink-muted: "#4a5568"\n  line: "#cbd5e0"\n  verdict: "#2b6cb0"\n---\n'
+            )
+            inside = brand.resolve(repo, defaults=DEFAULTS, audience='customer')
+            self.assertEqual(inside['receipt']['findings'], [], inside['receipt'])
+            self.assertEqual(inside['receipt']['design']['inherits'][0]['path'], 'DESIGN.md')
+            self.assertIn('--bg:#f5f7fa', inside['css'])
+            self.assertNotIn('#990099', inside['css'])
+
+            # Clean vs dirty in-git design file sets dirty flag accurately.
+            subprocess.run(['git', '-C', str(repo), 'init', '-q'], check=True)
+            subprocess.run(['git', '-C', str(repo), 'add', '.'], check=True)
+            subprocess.run(['git', '-C', str(repo), '-c', 'user.name=t', '-c', 'user.email=t@t',
+                            'commit', '-q', '-m', 'init'], check=True)
+            clean_res = brand.resolve(repo, defaults=DEFAULTS, audience='customer')
+            self.assertFalse(clean_res['receipt']['design']['dirty'])
+            self.assertTrue(clean_res['receipt']['design']['revision'])
+            (repo / 'brand-guide/DESIGN.md').write_text(
+                '---\nname: Target Docs\ninherits: ../DESIGN.md\ncolors:\n  verdict: "#0f7a4d"\n---\n'
+            )
+            dirty_res = brand.resolve(repo, defaults=DEFAULTS, audience='customer')
+            self.assertTrue(dirty_res['receipt']['design']['dirty'])
+            self.assertNotEqual(dirty_res['receipt']['design']['digest'], clean_res['receipt']['design']['digest'])
+
+        # Target lacking canonical_id warns on declared external project and never adopts external suite name.
+        with tempfile.TemporaryDirectory() as repo_tmp, tempfile.TemporaryDirectory() as suite_tmp:
+            repo = Path(repo_tmp) / 'goaldone'
+            repo.mkdir()
+            suite = Path(suite_tmp) / 'pantheon-suite'
+            suite.mkdir()
+            (suite / 'README.md').write_text('# Pantheon Guide\n')
+            (suite / 'DESIGN.md').write_text(
+                '---\nname: Pantheon\nproject: pantheon\ncolors:\n  bg: "#f9f8f6"\n  surface: "#ffffff"\n'
+                '  ink: "#1c1917"\n  ink-muted: "#57534e"\n  line: "#d6d3d1"\n  verdict: "#b45309"\n---\n'
+            )
+            unverified = brand.resolve(repo, defaults=DEFAULTS, audience='customer', brand_guide=suite)
+            self.assertEqual(unverified['receipt']['findings'], [], unverified['receipt'])
+            self.assertEqual(unverified['receipt']['project'], 'goaldone')
+            self.assertTrue(
+                any("declares project 'pantheon'" in w and 'canonical_id' in w for w in unverified['receipt']['warnings']),
+                unverified['receipt']['warnings'],
+            )
 
 
 

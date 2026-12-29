@@ -78,28 +78,31 @@ impl Receipt for BrandReceipt {
     }
 }
 
+fn versioned_line(entry: &Value) -> Option<String> {
+    let path = entry.get("path")?.as_str()?;
+    let dirty = entry.get("dirty").and_then(Value::as_bool).unwrap_or(false);
+    if !dirty
+        && let Some(revision) = entry.get("revision").and_then(Value::as_str)
+    {
+        return Some(format!("{path}@{revision}"));
+    }
+    if let Some(digest) = entry.get("digest").and_then(Value::as_str) {
+        return Some(format!("{path}@{digest}"));
+    }
+    Some(format!("{path}@uncommitted"))
+}
+
 impl BrandReceipt {
-    /// `path@revision` (or `@sha256:...` for non-git suites) of the resolved `brand-guide/README.md`.
+    /// `path@revision` (or `@sha256:...` for external suites or dirty working-tree files)
+    /// of the resolved `brand-guide/README.md`.
     pub fn guide_line(&self) -> Option<String> {
-        let guide = self.guide.as_ref()?;
-        let path = guide.get("path")?.as_str()?;
-        if let Some(revision) = guide.get("revision").and_then(Value::as_str) {
-            return Some(format!("{path}@{revision}"));
-        }
-        if let Some(digest) = guide.get("digest").and_then(Value::as_str) {
-            return Some(format!("{path}@{digest}"));
-        }
-        Some(format!("{path}@uncommitted"))
+        versioned_line(self.guide.as_ref()?)
     }
 
-    /// `path@revision` of the DESIGN.md worn, the line a task records.
+    /// `path@revision` (or `@sha256:...` for external suites or dirty working-tree files)
+    /// of the DESIGN.md worn, the line a task records.
     pub fn design_line(&self) -> Option<String> {
-        let design = self.design.as_ref()?;
-        let path = design.get("path")?.as_str()?;
-        Some(match design.get("revision").and_then(Value::as_str) {
-            Some(revision) => format!("{path}@{revision}"),
-            None => format!("{path}@uncommitted"),
-        })
+        versioned_line(self.design.as_ref()?)
     }
 }
 

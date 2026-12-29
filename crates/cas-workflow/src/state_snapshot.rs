@@ -417,14 +417,14 @@ fn update_approved<T>(
     Ok(result)
 }
 
-/// Remember only the IDs from validated staff_ready calls. Repeating a call
-/// or adding another batch leaves existing waits intact.
+/// Every ID in a validated call is held, refused or dispatched. Each outcome
+/// interrupts its wait, even if the next snapshot sees free capacity again.
 pub fn record_approved(root: &Path, session: &str, task_ids: &[String]) -> anyhow::Result<()> {
     let path = approved_path(root, session)?;
     fs::create_dir_all(path.parent().unwrap())?;
     update_approved(&path, |approved| {
         for id in task_ids {
-            approved.entry(id.clone()).or_default();
+            approved.insert(id.clone(), None);
         }
     })
 }

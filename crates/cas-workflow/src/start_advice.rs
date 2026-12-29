@@ -260,19 +260,30 @@ fn branch_overlap(own: &Named, their: &str, changed: &BTreeSet<String>) -> Optio
 /// Every distinct known ID gets one offer or one wait, even at zero capacity.
 /// The caller still uses normal spawn admission against current state.
 pub fn staffing_plan(cas_root: &Path, task_ids: &[String]) -> anyhow::Result<Advice> {
-    fresh(cas_root, None, Some(task_ids))
+    fresh(cas_root, None, Some(task_ids), Admission::Dispatch)
 }
 
-fn fresh(root: &Path, focus: Option<&str>, approved: Option<&[String]>) -> anyhow::Result<Advice> {
+#[derive(Clone, Copy)]
+enum Admission<'a> {
+    // The spawn handler can try a peer even when this host cannot run the task.
+    Dispatch,
+    Local,
+    Ordered(&'a str, &'a str),
+}
+
+/// Only the owner of the locked ordered queue may offer its first pending task.
+pub(crate) fn ordered_head(root: &Path, session: &str, worker: &str, id: &String) -> anyhow::Result<bool> {
+    let plan = fresh(root, None, Some(std::slice::from_ref(id)), Admission::Ordered(session, worker))?;
+    Ok(!plan.start.is_empty())
+}
+
+fn fresh(root: &Path, focus: Option<&str>, approved: Option<&[String]>, admission: Admission<'_>) -> anyhow::Result<Advice> {
     let store = crate::store::open_task_store_local(root)?;
     let mut tasks = Vec::new();
     for status in [TaskStatus::Open, TaskStatus::InProgress, TaskStatus::Blocked, TaskStatus::AwaitingMerge] {
         tasks.extend(store.list(Some(status))?);
     }
-    match approved {
-        Some(ids) => staffing_plan_for_turn(root, store.as_ref(), &tasks, ids),
-        None => read(root, store.as_ref(), &tasks, focus, None, staffing_resources),
-    }
+    read(root, store.as_ref(), &tasks, focus, approved, admission, staffing_resources)
 }
 
 /// Reuse the turn's freshly loaded task board without caching eligibility.
@@ -282,13 +293,14 @@ pub(crate) fn staffing_plan_for_turn(
     tasks: &[Task],
     task_ids: &[String],
 ) -> anyhow::Result<Advice> {
-    read(root, store, tasks, None, Some(task_ids), staffing_resources)
+    read(root, store, tasks, None, Some(task_ids), Admission::Local, staffing_resources)
 }
 
 /// Delivery-owned admission checks installed alongside the workflow host.
 pub struct StaffingGates {
     pub list_ready_tasks: fn(&Path, &dyn cas_store::TaskStore) -> cas_store::Result<(Vec<Task>, Vec<(Task, String)>)>,
     pub delivery_wait: fn(&Path, &dyn cas_store::TaskStore, &Task) -> Option<String>,
+    pub repair_refusal: fn(&dyn cas_store::TaskStore, &str) -> Option<String>,
     pub ensure_staffing_allowed: fn(&Path, &str) -> anyhow::Result<()>,
 }
 
@@ -306,6 +318,7 @@ fn read(
     tasks: &[Task],
     focus: Option<&str>,
     approved: Option<&[String]>,
+    admission: Admission<'_>,
     resources: impl FnOnce(&Path) -> anyhow::Result<(usize, &'static StaffingGates)>,
 ) -> anyhow::Result<Advice> {
     let mut requested = BTreeSet::new();
@@ -359,7 +372,12 @@ fn read(
             .cmp(&(!focused.contains(&b.id), b.priority.0, b.created_at, &b.id))
     });
     let scope = cas_repo_facts::project_scope::ProjectScope::current(cas_root);
-    let queued = crate::factory_build_routing::queued_tasks(cas_root)?;
+    let queue = match admission {
+        Admission::Ordered(session, worker) => Some((session, worker)),
+        _ => None,
+    };
+    let mut pressure = BTreeMap::new();
+    let queued = crate::factory_build_routing::queued_tasks(cas_root, queue)?;
     let leases = crate::store::open_agent_store(cas_root)?.list_active_leases()?;
     let now = chrono::Utc::now();
     let external = cas_store::ExternalTaskDependencyStore::open(cas_root)?;
@@ -444,9 +462,32 @@ fn read(
                 wait("design review", &error.to_string());
                 continue;
             }
+            if let Some(why) = (gates.repair_refusal)(store, id) {
+                wait("refused", &why);
+                continue;
+            }
             if offered.len() >= slots {
                 wait("capacity", "no free worker slot");
                 continue;
+            }
+            if !matches!(admission, Admission::Dispatch) {
+                if crate::factory_build_routing::routed_from(task).is_some() {
+                    wait("assignment", "already routed");
+                    continue;
+                }
+                if let Err(why) = crate::factory_build_routing::ensure_local_platform(task) {
+                    wait("platform", &why);
+                    continue;
+                }
+                let expectation = crate::factory_build_guard::task_build_expectation(Some(task));
+                if let Some(why) = pressure.entry(expectation).or_insert_with(|| {
+                    let config = crate::config::Config::load(cas_root).unwrap_or_default();
+                    crate::factory_build_guard::observe_spawn(cas_root, &config.factory(), task)
+                        .violations().into_iter().next()
+                }) {
+                    wait("host", why);
+                    continue;
+                }
             }
             let own = named(id);
             let shared = running.iter().chain(&offered).find_map(|other| own.shared(named(other)));
@@ -516,7 +557,7 @@ pub fn link_answer(cas_root: &Path, from: &Task, to: &Task) -> String {
 /// stores or the worker census cannot be read.
 pub fn current(cas_root: &Path, session: Option<&str>) -> Advice {
     let focus = session.and_then(|session| cas_runtime::factory_session::preferred_epic_id(session));
-    fresh(cas_root, focus.as_deref(), None).unwrap_or_else(|error| {
+    fresh(cas_root, focus.as_deref(), None, Admission::Local).unwrap_or_else(|error| {
         tracing::debug!(%error, "start advice unavailable");
         Advice::default()
     })
@@ -554,7 +595,7 @@ pub fn for_turn(cas_root: &Path, session: &str, store: &dyn cas_store::TaskStore
     if let Some(names) = reused {
         return names;
     }
-    match read(cas_root, store, tasks, focus.as_deref(), None, staffing_resources) {
+    match read(cas_root, store, tasks, focus.as_deref(), None, Admission::Local, staffing_resources) {
         Ok(advice) => {
             let names = advice.names();
             let _ = std::fs::create_dir_all(cas_root.join("state-snapshot"));

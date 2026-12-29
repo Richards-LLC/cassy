@@ -22,7 +22,7 @@ pub(crate) fn recorded_class(store: &dyn TaskStore, task_id: &str) -> Option<Str
 /// a class, and return the selector in force: the one offered now, else the
 /// stored one. Callers persist exactly that, so a repeat verdict that omits the
 /// class cannot erase the stored obligation.
-pub(crate) fn require_class(store: &dyn TaskStore, task_id: &str, offered: Option<&str>) -> Result<Option<String>, String> {
+pub fn require_class(store: &dyn TaskStore, task_id: &str, offered: Option<&str>) -> Result<Option<String>, String> {
     let state = store.get_execution_state(task_id).ok().flatten().unwrap_or_else(|| json!({}));
     let failing = state_list(&state, "failing_tests");
     let class = offered.map(str::trim).filter(|class| !class.is_empty())

@@ -41,6 +41,7 @@ impl CasService {
             for (id, on, why) in plan.waits {
                 match on.as_str() {
                     "capacity" if !plan.start.is_empty() => remaining.push(id),
+                    "refused" => rows.push(format!("{id} refused — {why}")),
                     "assignment" => rows.push(format!("{id} {why}")),
                     _ => rows.push(format!("{id} held — {on}: {why}")),
                 }

@@ -15,7 +15,13 @@ static HOST: Host = Host;
 /// library already did; `main` repeats it so the binary never depends on
 /// the loader alone.
 pub fn install_workflow_host() {
-    cas_workflow::host::install(&HOST, &cas_delivery::ready_tasks::STAFFING_GATES);
+    static GATES: cas_workflow::start_advice::StaffingGates = cas_workflow::start_advice::StaffingGates {
+        list_ready_tasks: cas_delivery::ready_tasks::list_ready_tasks,
+        delivery_wait: cas_delivery::ready_tasks::delivery_wait,
+        ensure_staffing_allowed: cas_delivery::epic_design_review::ensure_staffing_allowed,
+        repair_refusal: |store, id| crate::mcp::tools::core::task::repair_class::require_class(store, id, None).err(),
+    };
+    cas_workflow::host::install(&HOST, &GATES);
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]

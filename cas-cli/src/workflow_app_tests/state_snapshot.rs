@@ -50,7 +50,7 @@ fn snapshot_fields(text: &str) -> &str {
 #[test]
 fn claude_snapshot_is_bounded_shared_and_reset_after_start_compaction_clear() {
     let temp = tempfile::tempdir().unwrap();
-    let _env = env(temp.path());
+    let mut env = env(temp.path());
     let root = crate::store::init_cas_dir(temp.path()).unwrap();
     let queue = crate::store::open_prompt_queue_store(&root).unwrap();
     for n in 0..40 {
@@ -289,14 +289,27 @@ fn claude_snapshot_is_bounded_shared_and_reset_after_start_compaction_clear() {
     start(second, "pending-worker");
     change(first, &|task| task.status = TaskStatus::Open);
     assert!(wait(30).unwrap().contains("oldest cas-snapshot-open-2 0m"));
+    // The supervisor observes an interruption between snapshots.
     capacity(1);
-    assert_eq!(wait(33), None);
+    record_approved(&root, session, &[first.into()]).unwrap();
     capacity(4);
     assert!(wait(40).unwrap().contains("oldest cas-snapshot-open-2 0m"));
     change(first, &|task| task.labels.push(cas_store::FIXY_DRAFT_HOLD.into()));
-    assert_eq!(wait(44), None);
+    record_approved(&root, session, &[first.into()]).unwrap();
     change(first, &|task| task.labels.clear());
     assert!(wait(50).unwrap().contains("oldest cas-snapshot-open-2 0m"));
+    change(first, &|task| task.title = if cfg!(target_os = "macos") { "Linux: only" } else { "macOS: only" }.into());
+    assert_eq!(wait(51), None);
+    change(first, &|task| task.title = "Local".into());
+    assert!(wait(52).unwrap().contains("oldest cas-snapshot-open-2 0m"));
+    let proc = temp.path().join("proc");
+    fs::create_dir_all(proc.join("pressure")).unwrap();
+    fs::write(proc.join("pressure/cpu"), "some avg10=99.99").unwrap();
+    let _pressure = crate::factory_build_guard::host_fixture::HostFixture::new(&root, &proc);
+    env.remove("CAS_FACTORY_BUILD_GUARD");
+    assert_eq!(wait(53), None);
+    env.set("CAS_FACTORY_BUILD_GUARD", "off");
+    assert!(wait(55).unwrap().contains("oldest cas-snapshot-open-2 0m"));
     // A fresh launch with the same name inherits neither approvals nor age.
     metadata.created_at = chrono::DateTime::UNIX_EPOCH.to_rfc3339();
     manager.save_metadata(&metadata).unwrap();

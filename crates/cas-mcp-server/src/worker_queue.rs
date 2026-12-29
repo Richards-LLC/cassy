@@ -54,6 +54,27 @@ impl WorkflowContext for CasCore {
         )
     }
 
+    fn spawn_ordered<'a>(&'a self, session: &'a str, id: &'a str) -> QueuedStart<'a> {
+        Box::pin(async move {
+            // A one-entry ordered payload binds the fresh checkout before
+            // registration and keeps the handoff local to this factory.
+            let request = serde_json::from_value(serde_json::json!({
+                "action": "spawn_workers", "task_ids": [id], "isolate": true, "lane": "standard",
+            })).map_err(|e| McpError::invalid_params(e.to_string(), None))?;
+            let ctx = crate::fleet::FleetContext {
+                factory_session: Some(session.into()),
+                ..Default::default()
+            };
+            let service = crate::CasService::new(
+                CasCore::with_daemon(self.cas_root.clone(), None, None),
+                #[cfg(feature = "mcp-proxy")]
+                None,
+            );
+            let output = service.factory_spawn_workers_in(&ctx, request).await?;
+            Ok(!output.is_error.unwrap_or(false))
+        })
+    }
+
     fn start_queued<'a>(
         &'a self,
         id: &'a str,

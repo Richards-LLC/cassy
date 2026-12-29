@@ -21,6 +21,7 @@ pub trait WorkflowContext {
     fn supervisor(&self) -> Option<Agent>;
     fn config(&self) -> crate::config::Config;
     fn validate_assignee(&self, tasks: &dyn cas_store::TaskStore, task: &cas_types::Task, worker: &str) -> Result<String, String>;
+    fn spawn_ordered<'a>(&'a self, session: &'a str, id: &'a str) -> QueuedStart<'a>;
     fn start_queued<'a>(&'a self, id: &'a str, principal: QueueStartPrincipal<'a>) -> QueuedStart<'a>;
 }
 
@@ -69,8 +70,11 @@ fn error(message: impl std::fmt::Display) -> McpError {
 }
 
 fn worker_lock_file(root: &Path, worker: &Agent, operation: &str) -> Result<File, McpError> {
-    let session = worker.factory_session.as_deref().unwrap_or_default();
-    let key = format!("{session}-{}-{operation}", worker.name)
+    named_lock_file(root, worker.factory_session.as_deref().unwrap_or_default(), &worker.name, operation)
+}
+
+fn named_lock_file(root: &Path, session: &str, name: &str, operation: &str) -> Result<File, McpError> {
+    let key = format!("{session}-{name}-{operation}")
         .chars()
         .map(|c| {
             if c.is_ascii_alphanumeric() || c == '-' {
@@ -894,6 +898,53 @@ pub fn render(
     Ok(output)
 }
 
+/// A delivered worker never executes again. Its durable queue still owns the
+/// order, even after deregistration. Leave the head in place through launch
+/// and execution so a refusal or interrupted launch cannot release the tail.
+async fn handoff_closed_queues(
+    core: &dyn WorkflowContext,
+    session: &str,
+    queues: &SqliteWorkerTaskQueueStore,
+) -> Result<usize, McpError> {
+    let root = core.root();
+    let owners = {
+        let conn = rusqlite::Connection::open(root.join("cas.db")).map_err(error)?;
+        cas_store::shared_db::install_busy_handler(&conn).map_err(error)?;
+        let mut query = conn.prepare(
+            "SELECT worker_name FROM worker_task_queues WHERE factory_session=?
+             AND json_array_length(state,'$.pending') > 0",
+        ).map_err(error)?;
+        query.query_map([session], |row| row.get::<_, String>(0)).map_err(error)?
+            .collect::<rusqlite::Result<Vec<_>>>().map_err(error)?
+    };
+    let tasks = core.tasks()?;
+    let agents = core.agents()?;
+    let completed = |id: &str| {
+        tasks.get(id).is_ok_and(|task| task.status == TaskStatus::Closed && !task.deliverables.merge_conflicted)
+            && agents.get_lease(id).is_ok_and(|lease| lease.is_none_or(|lease| !lease.is_valid()))
+    };
+    let mut admitted = 0;
+    for owner in owners {
+        let lock = named_lock_file(root, session, &owner, "queue")?;
+        if lock.try_lock_exclusive().is_err() { continue; }
+        let mut queue = queues.get(session, &owner).map_err(error)?;
+        if !queue.current_task.as_deref().is_some_and(completed) { continue; }
+        let settled = queue.pending.iter().take_while(|id| completed(id)).count();
+        if settled > 0 {
+            queue.pending.drain(..settled);
+            queues.save(session, &owner, &mut queue).map_err(error)?;
+        }
+        let Some(head) = queue.pending.first() else { continue };
+        if !crate::start_advice::ordered_head(root, session, &owner, head).map_err(error)? { continue; }
+        match core.spawn_ordered(session, head).await {
+            Ok(true) => admitted += 1,
+            Ok(false) => {}
+            Err(cause) => tracing::debug!(%cause, %head, "ordered spawn deferred"),
+        }
+    }
+    Ok(admitted)
+}
+
 /// Recover durable cursors after lock contention, process loss or an invalid
 /// spawn head. Called only by the factory daemon on its external job lane.
 /// This core has no model identity: the sealed principal supplies only start's
@@ -918,7 +969,7 @@ pub async fn reconcile_worker_task_queues(
     }
     let tasks = core.tasks()?;
     let queues = SqliteWorkerTaskQueueStore::open(root).map_err(error)?;
-    let mut repaired = 0;
+    let mut repaired = handoff_closed_queues(&*core, session, &queues).await?;
     let mut registrations = std::collections::HashMap::<String, Agent>::new();
     for agent in agents.list(None).map_err(error)? {
         if agent.factory_session.as_deref() == Some(session) {
@@ -932,6 +983,7 @@ pub async fn reconcile_worker_task_queues(
     }
     for worker in registrations.into_values().filter(|a| {
         a.role == AgentRole::Worker
+            && !a.metadata.contains_key("worker_retired_task")
             && a.factory_session.as_deref() == Some(session)
             && a.is_alive()
             && (chrono::Utc::now() - a.last_heartbeat).num_seconds()

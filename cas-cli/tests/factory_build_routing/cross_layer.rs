@@ -2,7 +2,7 @@
     async fn receiver_that_cannot_staff_refuses_and_sender_staffs_the_routed_recipe_locally() {
         use crate::cloud::peer_mailbox::{PeerAckOutcome, PeerSend, PeerScope, ClaimedPeerMessage, build_routes};
         for (case, other_queued) in [
-            ("unsynced", true), ("unsynced", false), ("spawn_refused", false), ("provision_failed", false),
+            ("start_gate", false), ("unsynced", true), ("unsynced", false), ("spawn_refused", false), ("provision_failed", false),
         ] {
             let server = MockServer::start().await;
             let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -25,7 +25,7 @@
                 body, summary: None, in_reply_to: in_reply_to.map(Into::into), created_at: Utc::now().to_rfc3339(),
                 attempts: 0, sender_label: None, sender_user: None, sender_own: None, scope: PeerScope::Project,
             };
-            if case != "unsynced" {
+            if !matches!(case, "unsynced" | "start_gate") {
                 // The receiver holds the task, but staffing it fails here.
                 let task = crate::store::open_task_store(&root).unwrap().get("cas-retry").unwrap();
                 crate::store::open_task_store(&receiver_root).unwrap().add(&task).unwrap();
@@ -95,11 +95,18 @@
                     .enqueue_spawn(1, &[], true, None, Some("other"), None).unwrap();
                 assert_eq!(live_workers(&root).unwrap().total(), 2);
             }
+            if case == "start_gate" {
+                let tasks = crate::store::open_task_store(&root).unwrap();
+                tasks.add(&cas_types::Task::new("cas-before".into(), "Start prerequisite".into())).unwrap();
+                tasks.add_dependency(&cas_types::Dependency::new("cas-retry".into(), "cas-before".into(),
+                    cas_types::DependencyType::RequiresStart)).unwrap();
+                assert_eq!(tasks.get("cas-retry").unwrap().status, cas_types::TaskStatus::Open);
+            }
             // The sender settles the routed peer's refusal mechanically, with
             // the routed recipe rather than the session default.
             assert_eq!(ingest("best"), Some(PeerAckOutcome::Delivered));
             assert!(crate::cloud::peer_mailbox::build_route_ownership(&root, &ask.dedupe_key).unwrap().is_none());
-            if other_queued {
+            if other_queued || case == "start_gate" {
                 assert_eq!(spawn_session(&root, "cas-retry"), None);
                 continue;
             }

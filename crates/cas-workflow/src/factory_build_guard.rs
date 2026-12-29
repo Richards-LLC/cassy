@@ -595,7 +595,7 @@ pub fn evaluate_for_task(
     }
 }
 
-fn task_build_expectation(task: Option<&cas_types::Task>) -> &'static str {
+pub(crate) fn task_build_expectation(task: Option<&cas_types::Task>) -> &'static str {
     let Some(task) = task else {
         return "unknown (counted conservatively)";
     };
@@ -631,6 +631,11 @@ pub fn inspect_for_task(
     task: Option<&cas_types::Task>,
 ) -> BuildGuardSnapshot {
     inspect_task(cas_root, config, requested_workers, task, true, true)
+}
+
+/// Observe the same single-task spawn policy without reclaiming scratch.
+pub(crate) fn observe_spawn(root: &Path, config: &FactoryConfig, task: &cas_types::Task) -> BuildGuardSnapshot {
+    inspect_task(root, config, 1, Some(task), false, true)
 }
 
 /// Heartbeats observe admission without running destructive scratch reclaim.

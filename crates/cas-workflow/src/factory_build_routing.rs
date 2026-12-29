@@ -654,7 +654,7 @@ fn reused_receipt(route: &str, delivery: &str, created_at: i64) -> String {
 
 /// A spawn reserves its tasks before registration. Bound worker queues keep
 /// their reservations after the spawn request has been processed.
-pub(crate) fn queued_tasks(root: &Path) -> anyhow::Result<std::collections::HashSet<String>> {
+pub(crate) fn queued_tasks(root: &Path, handoff: Option<(&str, &str)>) -> anyhow::Result<std::collections::HashSet<String>> {
     crate::store::open_spawn_queue_store(root)?;
     cas_store::worker_task_queue_store::SqliteWorkerTaskQueueStore::open(root)?;
     let conn = rusqlite::Connection::open(root.join("cas.db"))?;
@@ -662,16 +662,18 @@ pub(crate) fn queued_tasks(root: &Path) -> anyhow::Result<std::collections::Hash
     let mut query = conn.prepare(
         "WITH pending AS (
             SELECT id, task_id FROM spawn_queue WHERE action='spawn'
-            AND (processed_at IS NULL OR spawn_state IN ('queued','provisioning','launched'))
+            AND (processed_at IS NULL OR COALESCE(spawn_state,'queued') IN ('queued','provisioning','launched'))
          )
          SELECT task_id FROM pending WHERE task_id IS NOT NULL
          UNION ALL SELECT j.value FROM pending p JOIN spawn_task_queues q ON q.request_id=p.id,
              json_each(q.task_ids) j
          UNION ALL SELECT json_extract(state,'$.current_task') FROM worker_task_queues
              WHERE json_extract(state,'$.current_task') IS NOT NULL
-         UNION ALL SELECT j.value FROM worker_task_queues w, json_each(w.state,'$.pending') j",
+         UNION ALL SELECT j.value FROM worker_task_queues w, json_each(w.state,'$.pending') j
+             WHERE NOT (w.factory_session IS ?1 AND w.worker_name IS ?2 AND j.key=0)",
     )?;
-    Ok(query.query_map([], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?)
+    let params = [handoff.map(|q| q.0), handoff.map(|q| q.1)];
+    Ok(query.query_map(params, |row| row.get(0))?.collect::<rusqlite::Result<_>>()?)
 }
 
 /// Revalidate unsent asks at mailbox duty, independently of another spawn.
@@ -695,7 +697,7 @@ pub fn reconcile_retry(root: &Path, sender: &str, key: &str, send_failed: bool) 
         return Ok(true);
     };
     let enabled = crate::config::Config::load(root).map_err(|error| error.to_string())?.factory().auto_route_builds;
-    let queued = queued_tasks(root).map_err(|error| error.to_string())?.contains(task_id);
+    let queued = queued_tasks(root, None).map_err(|error| error.to_string())?.contains(task_id);
     let cause = if send_failed { "send_failed" }
         else if !enabled { "routing_disabled" }
         else if !platform_matches(required_platform(&expected), plan.recipient_platform.as_deref()) { "platform_mismatch" }
@@ -779,6 +781,14 @@ pub fn reclaim(
         serde_json::from_str::<RoutePlan>(line.strip_prefix(ROUTE_MARKER)?).ok().filter(|plan| plan.key == key)
     }).map(|plan| plan.recipe).unwrap_or_default();
     if !retire_unstaffed(root, tasks.as_ref(), &mut task, key, &owned)? { return Ok(true); }
+    // Retirement ends peer ownership, not a dependency or hold added in flight.
+    // A full local machine can still route eligible work to another host.
+    let plan = || crate::start_advice::staffing_plan(root, std::slice::from_ref(&task.id))
+        .map_err(|error| error.to_string());
+    let ready = plan()?;
+    if ready.start.is_empty() && !ready.waits.iter().any(|(_, on, _)| on == "capacity") {
+        return Ok(true);
+    }
     let agents = crate::store::open_agent_store(root).map_err(|error| error.to_string())?;
     let sender = agents.list(None).map_err(|error| error.to_string())?.into_iter()
         .find(|agent| agent.role == cas_types::AgentRole::Supervisor
@@ -793,6 +803,7 @@ pub fn reclaim(
         _ => {}
     }
     // A retained route (send queued for retry) still owns the task.
+    if plan()?.start.is_empty() { return Ok(true); }
     let task = tasks.get(task_id).map_err(|error| error.to_string())?;
     if task.status == cas_types::TaskStatus::Open && task.assignee.is_none()
         && !task.notes.lines().any(|line| line.starts_with(ROUTE_MARKER))

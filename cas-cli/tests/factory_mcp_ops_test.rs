@@ -2004,20 +2004,26 @@ async fn staff_ready_refills_after_refusal_and_replays_without_duplicates() {
     };
     let repair = add("Repair", 0, TaskStatus::Open, None);
     tasks.patch_execution_state(&repair, &serde_json::json!({"failing_tests":["fixture::broken"]})).unwrap();
-    let a = add("First", 1, TaskStatus::Open, None);
-    let b = add("Second", 2, TaskStatus::Open, None);
+    let a = add("First in shared.rs", 1, TaskStatus::Open, None);
+    let b = add("Second in shared.rs", 2, TaskStatus::Open, None);
+    let c = add("Third", 1, TaskStatus::Open, None);
+    let d = add("Fourth", 1, TaskStatus::Open, None);
+    let gated = add("After first", 0, TaskStatus::Open, None);
+    tasks.add_dependency(&cas_types::Dependency::new(gated.clone(), a.clone(), cas_types::DependencyType::RequiresStart)).unwrap();
     let held = add("Blocked", 1, TaskStatus::Blocked, None);
     let owned = add("Assigned", 1, TaskStatus::Open, Some("alpha"));
     let pending = add("Next in queue", 0, TaskStatus::Open, None);
+    let tail = add("Last in queue", 0, TaskStatus::Open, None);
     let unrelated = add("Unapproved", 0, TaskStatus::Open, None);
     let queues = cas_store::worker_task_queue_store::SqliteWorkerTaskQueueStore::open(&env.cas_root).unwrap();
     let mut existing = queues.get("fixture", "alpha").unwrap();
     existing.current_task = Some(owned.clone());
-    existing.pending.push(pending.clone());
+    existing.pending = vec![pending.clone(), tail.clone()];
     queues.save("fixture", "alpha", &mut existing).unwrap();
 
     let mut req = coord_req("staff_ready");
-    req.task_ids = Some(vec![repair.clone(), a.clone(), b.clone(), held.clone(), owned.clone(), pending.clone()]);
+    req.task_ids = Some(vec![repair.clone(), a.clone(), b.clone(), c.clone(), d.clone(), gated.clone(),
+        held.clone(), owned.clone(), pending.clone(), tail.clone()]);
     let wrong_tool = env.service.coordination(Parameters(req.clone())).await.unwrap_err();
     assert_eq!(wrong_tool.code, rmcp::model::ErrorCode::INVALID_PARAMS);
     let denied = env.service.factory(Parameters(req.clone())).await.unwrap_err();
@@ -2037,34 +2043,94 @@ async fn staff_ready_refills_after_refusal_and_replays_without_duplicates() {
     assert!(env.spawn_queue().peek(10).unwrap().is_empty());
 
     let config = env.cas_root.join("config.toml");
-    std::fs::write(&config, "[factory]\nmax_workers = 2\n").unwrap();
+    std::fs::write(&config, "[factory]\nmax_workers = 4\n").unwrap();
     let text = get_text(&env.service.factory(Parameters(req.clone())).await.unwrap());
     for expected in [
         format!("{repair} refused — CLASS_AUDIT_REQUIRED"), format!("{held} held — status: task is blocked"),
         format!("{owned} already assigned to alpha"), format!("{pending} already queued"),
+        format!("{gated} held — {a}: requires-start"), format!("{tail} already queued"),
         format!("{a} queued "), format!("{b} queued "), "lane=standard".into(),
     ] {
         assert!(text.contains(&expected), "missing {expected} in {text}");
     }
     assert!(!text.contains(&unrelated));
     let rows = env.spawn_queue().peek(10).unwrap();
-    assert_eq!(rows.len(), 2, "{text}");
-    for (row, id) in rows.iter().zip([&a, &b]) {
-        assert_eq!(row.task_id.as_ref(), Some(id));
+    assert_eq!(rows.len(), 4, "{text}");
+    let ids = [&a, &b, &c, &d];
+    for id in ids {
+        let row = rows.iter().find(|row| row.task_id.as_ref() == Some(id)).unwrap();
         assert_eq!(row.factory_session.as_deref(), Some("fixture"));
         assert!(row.isolate && !row.force && row.count == Some(1));
         assert_eq!(row.worker_names.len(), 1);
     }
-    assert_ne!(rows[0].worker_names, rows[1].worker_names);
+    assert_eq!(rows.iter().map(|row| &row.worker_names).collect::<std::collections::HashSet<_>>().len(), 4);
 
     // A free slot and an open epic must not mask a replay bug.
-    std::fs::write(config, "[factory]\nmax_workers = 4\n").unwrap();
+    std::fs::write(config, "[factory]\nmax_workers = 8\n").unwrap();
+    // Poll commits processed_at before the daemon reports provisioning.
+    assert_eq!(env.spawn_queue().poll("fixture", 10).unwrap().len(), 4);
     let replay = get_text(&env.service.factory_request(Parameters(req.to_factory_request())).await.unwrap());
-    for id in [&a, &b] {
+    for id in ids {
         assert!(replay.contains(&format!("{id} already queued")), "{replay}");
     }
-    assert_eq!(env.spawn_queue().peek(10).unwrap().len(), 2);
+    assert!(env.spawn_queue().peek(10).unwrap().is_empty());
     assert_eq!(queues.get("fixture", "alpha").unwrap(), existing);
+    let snapshot = cas::state_snapshot::render(&env.cas_root, "fixture", &supervisor.id).unwrap();
+    assert!(!snapshot.text.contains("approved ready"), "{}", snapshot.text);
+
+    let agents = env.agent_store();
+    let old = env.register_worker_in_session("alpha", "fixture");
+    cas::worker_lifecycle::bind_task(&env.cas_root, &old, &owned).unwrap();
+    let mut predecessor = tasks.get(&owned).unwrap();
+    predecessor.status = TaskStatus::InProgress;
+    predecessor.execution_note = Some("no-code".into());
+    tasks.update(&predecessor).unwrap();
+    let mut next = tasks.get(&pending).unwrap();
+    next.labels.push(cas_store::FIXY_DRAFT_HOLD.into());
+    next.execution_note = Some("no-code".into());
+    tasks.update(&next).unwrap();
+    let close = env.service.inner.cas_task_close(Parameters(serde_json::from_value(serde_json::json!({
+        "id":owned, "reason":"Completed isolated queue fixture", "supervisor_override":true
+    })).unwrap())).await.unwrap();
+    assert_eq!(tasks.get(&owned).unwrap().status, TaskStatus::Closed, "{}", get_text(&close));
+    let tick = || cas::worker_task_queue::reconcile_worker_task_queues(&env.cas_root, "fixture");
+    tick().await.unwrap();
+    let shutdown = env.spawn_queue().poll("fixture", 10).unwrap();
+    assert_eq!(shutdown.len(), 1, "{shutdown:?}");
+    assert_eq!(shutdown[0].action, cas_store::SpawnAction::Shutdown);
+    assert_eq!(shutdown[0].worker_names, ["alpha"]);
+    let mut retired = agents.get(&old).unwrap();
+    assert_eq!(retired.metadata["worker_retired_task"], owned);
+    retired.status = AgentStatus::Shutdown;
+    agents.update(&retired).unwrap();
+    next.labels.clear();
+    tasks.update(&next).unwrap();
+    tick().await.unwrap();
+    let launches = env.spawn_queue().poll("fixture", 10).unwrap();
+    assert_eq!(launches.len(), 1, "{launches:?}");
+    let launch = &launches[0];
+    assert_eq!(launch.task_id.as_ref(), Some(&pending));
+    assert!(launch.isolate && !launch.force);
+    let name = &launch.worker_names[0];
+    assert_ne!(name, "alpha");
+    tick().await.unwrap();
+    assert!(env.spawn_queue().peek(10).unwrap().is_empty());
+    queues.bind_spawn(launch.id, "fixture", name).unwrap();
+    let checkout = env.cas_root.join("worktrees").join(name);
+    git_stdout(env.cas_root.parent().unwrap(), &["worktree", "add", "-b", &format!("factory/{name}"), checkout.to_str().unwrap(), "main"]);
+    let mut fresh = Agent::new_with_role("fresh-id".into(), name.clone(), AgentRole::Worker);
+    fresh.factory_session = Some("fixture".into());
+    fresh.metadata.insert("clone_path".into(), checkout.display().to_string());
+    agents.register(&fresh).unwrap();
+    env.spawn_queue().record_spawn_state(launch.id, cas_store::SpawnLifecycleState::Registered, Some(name), None).unwrap();
+    tick().await.unwrap();
+    let started = tasks.get(&pending).unwrap();
+    assert_eq!(started.status, TaskStatus::InProgress, "{:?}", queues.get("fixture", name));
+    assert_eq!(started.assignee.as_ref(), Some(name));
+    assert_eq!(agents.get_lease(&pending).unwrap().unwrap().agent_id, fresh.id);
+    tick().await.unwrap();
+    assert_eq!(tasks.get(&tail).unwrap().assignee, None);
+    assert!(env.spawn_queue().peek(10).unwrap().is_empty());
 }
 
 /// cas-549c review follow-up: one task authorizes ONE spawn. Nothing in the

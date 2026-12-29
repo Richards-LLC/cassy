@@ -437,3 +437,7 @@ fn print(
         }
     }
 }
+
+#[cfg(all(test, unix))]
+#[path = "finalize_tests.rs"]
+mod tests;

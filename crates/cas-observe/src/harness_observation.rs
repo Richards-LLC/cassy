@@ -23,8 +23,10 @@
 //!
 //! - **agy:** `transcript.jsonl` steps (see [`agy_step`]) give turn starts
 //!   (`USER_INPUT`, `SYSTEM_MESSAGE`), model output (`PLANNER_RESPONSE`) and
-//!   turn ends (a `PLANNER_RESPONSE` with no tool calls). Steps carry no
-//!   message correlation, so per-message wake and reaction stay unobserved.
+//!   turn ends (a `PLANNER_RESPONSE` with no tool calls). A `USER_INPUT` step
+//!   carries the submitted prompt, so a framed queued message is matched by its
+//!   id and whole body ([`observations_for_queued_message`]). An unframed one
+//!   stays unobserved.
 //!
 //! Codex urgent and non-urgent injections travel through different delivery
 //! paths (interrupt-then-inject versus direct injection) and have different
@@ -73,8 +75,8 @@ pub fn observations_after_delivery(
         cas_mux::SupervisorCli::OpenCode => {
             scan_opencode_message(artifact_path, delivered_at, prompt, None)
         }
-        // agy steps carry no message correlation (cas-ef31 owns delivery), so
-        // a per-message observation stays unknown rather than implying a turn.
+        // Without the notification id a matching body is not proof of this
+        // message, so the observation stays unknown rather than implying a turn.
         cas_mux::SupervisorCli::Agy => HarnessObservations::default(),
     }
 }
@@ -100,8 +102,79 @@ pub fn observations_for_queued_message(
         cas_mux::SupervisorCli::OpenCode => {
             scan_opencode_message(artifact_path, created_at, prompt, Some(notification_id))
         }
-        _ => HarnessObservations::default(),
+        cas_mux::SupervisorCli::Agy => {
+            scan_agy_message(artifact_path, created_at, notification_id, prompt)
+        }
+        cas_mux::SupervisorCli::Grok => HarnessObservations::default(),
     }
+}
+
+/// The `USER_INPUT` step that submitted notification `id` with its whole body.
+/// agy cuts long text in `transcript.jsonl` and keeps it whole in the sibling
+/// `transcript_full.jsonl`.
+fn scan_agy_message(path: &Path, created_at: DateTime<Utc>, id: i64, prompt: &str) -> HarnessObservations {
+    let mut observations = HarnessObservations::default();
+    if prompt.trim().is_empty() {
+        return observations;
+    }
+    let full = path.with_file_name("transcript_full.jsonl");
+    let path = if full.is_file() { full.as_path() } else { path };
+    for_each_jsonl(path, |value| {
+        if observations.wake.is_none()
+            && value.get("type").and_then(Value::as_str) == Some("USER_INPUT")
+            && let Some(at) = agy_step_time(value).filter(|at| at.timestamp() >= created_at.timestamp())
+            && value.get("content").and_then(Value::as_str)
+                .is_some_and(|content| agy_input_carries(content, id, prompt.trim()))
+        {
+            observations.wake = Some(ArtifactObservation {
+                at,
+                evidence: format!("agy transcript {} contains a USER_INPUT step matching the queued prompt", path.display()),
+            });
+        }
+    });
+    observations
+}
+
+/// agy submits every message typed during a turn as one `<USER_REQUEST>`, each
+/// under its own `[cas #N ...]` line. The body must fill its frame.
+fn agy_input_carries(content: &str, id: i64, body: &str) -> bool {
+    let Some((request, _)) = content.strip_prefix("<USER_REQUEST>")
+        .and_then(|rest| rest.rsplit_once("</USER_REQUEST>"))
+    else {
+        return false;
+    };
+    request.split(&format!("\n[cas #{id} ")).skip(1).any(|frame| {
+        frame.split_once("]\n")
+            .and_then(|(_, text)| text.trim_start().strip_prefix(body))
+            .is_some_and(|rest| rest.trim().is_empty() || rest.trim_start().starts_with("[cas #"))
+    })
+}
+
+/// Whether agy still holds input typed at `delivered_at` behind the turn that
+/// was running then. agy submits held input when that turn ends, so a turn end
+/// or a new `USER_INPUT` since delivery means nothing is held. So does a
+/// transcript with no step for `stall_secs`. This is never evidence of a read.
+pub fn agy_holds_input(path: &Path, delivered_at: DateTime<Utc>, now: DateTime<Utc>, stall_secs: i64) -> bool {
+    // Steps carry whole seconds. A turn end in the delivery second may be
+    // either side of it, so it counts as after.
+    let delivered = delivered_at.timestamp();
+    let (mut running, mut released, mut latest) = (false, false, None);
+    for_each_jsonl(path, |value| {
+        let Some(at) = agy_step_time(value).filter(|at| *at <= now) else {
+            return;
+        };
+        latest = Some(at);
+        match agy_step(value) {
+            AgyStep::TurnStart if at.timestamp() <= delivered => running = true,
+            AgyStep::TurnStart => {
+                released |= value.get("type").and_then(Value::as_str) == Some("USER_INPUT");
+            }
+            AgyStep::TurnEnd if at.timestamp() < delivered => running = false,
+            AgyStep::TurnEnd => released = true,
+            _ => {}
+        }
+    });
+    running && !released && latest.is_some_and(|at| (now - at).num_seconds() <= stall_secs)
 }
 
 /// Whether a Claude transcript's bounded tail holds a turn record written at or

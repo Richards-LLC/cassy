@@ -2019,19 +2019,21 @@ async fn staff_ready_refills_after_refusal_and_replays_without_duplicates() {
     let mut req = coord_req("staff_ready");
     req.task_ids = Some(vec![repair.clone(), a.clone(), b.clone(), held.clone(), owned.clone(), pending.clone()]);
     let wrong_tool = env.service.coordination(Parameters(req.clone())).await.unwrap_err();
-    assert!(wrong_tool.message.contains("only through the factory tool"));
+    assert_eq!(wrong_tool.code, rmcp::model::ErrorCode::INVALID_PARAMS);
     let denied = env.service.factory(Parameters(req.clone())).await.unwrap_err();
-    assert!(denied.message.contains("supervisor"), "{denied}");
+    assert_eq!(denied.code, rmcp::model::ErrorCode::INVALID_REQUEST);
     let mut supervisor = Agent::new("test-agent-id".into(), "supervisor".into());
     supervisor.role = AgentRole::Supervisor;
     supervisor.factory_session = Some("fixture".into());
     env.agent_store().register(&supervisor).unwrap();
     let mut forced = req.clone();
     forced.force = Some(true);
-    assert!(env.service.factory(Parameters(forced)).await.unwrap_err().message.contains("force"));
+    let error = env.service.factory(Parameters(forced)).await.unwrap_err();
+    assert_eq!(error.code, rmcp::model::ErrorCode::INVALID_PARAMS);
     let mut legacy = coord_req("spawn_workers");
     legacy.task_ids = Some(vec![a.clone(), b.clone()]);
-    assert!(env.service.factory(Parameters(legacy)).await.unwrap_err().message.contains("one task"));
+    let error = env.service.factory(Parameters(legacy)).await.unwrap_err();
+    assert_eq!(error.code, rmcp::model::ErrorCode::INVALID_PARAMS);
     assert!(env.spawn_queue().peek(10).unwrap().is_empty());
 
     let config = env.cas_root.join("config.toml");

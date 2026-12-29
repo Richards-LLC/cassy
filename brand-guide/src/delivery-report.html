@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cassy delivery report · Guide-first document branding · Round 1 (29 Dec 2026)</title>
+<style>
+/*cas:brand*/
+/*shared:begin*/
+/* Cassy document house style (brand-guide/DESIGN.md). Strata roles only:
+   every colour, face and radius is a var() the brand resolver declares.
+   build.sh copies this file between the shared markers of each draft. */
+* { box-sizing: border-box; }
+html, body { background: var(--bg); }
+body { margin: 0; color: var(--ink); font: 400 16px/1.55 var(--font-body); font-variant-numeric: tabular-nums; -webkit-text-size-adjust: 100%; }
+a { color: var(--verdict); text-underline-offset: 2px; }
+:focus-visible { outline: 3px solid var(--verdict); outline-offset: 2px; }
+.skip { position: absolute; left: -999px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.skip:focus { left: 8px; top: 8px; background: var(--surface); color: var(--ink); padding: 8px; z-index: 2; }
+.page { max-width: 1152px; margin: 0 auto; padding: 24px 16px 48px; }
+main { display: block; }
+p { margin: 0 0 10px; max-width: 68ch; }
+ul, ol { margin: 0 0 10px; padding-left: 20px; max-width: 68ch; }
+li + li { margin-top: 3px; }
+code, kbd, .mono { font-family: var(--font-mono); font-size: .9em; }
+b, strong { font-weight: 600; }
+h1, h2, h3, h4 { font-family: var(--font-display); color: var(--ink); }
+h1 { font-weight: 400; font-size: clamp(30px, 4.2vw, 44px); line-height: 1.1; letter-spacing: -.01em; margin: 0 0 18px; max-width: 26ch; }
+h1 em, .verdict-phrase { color: var(--verdict); font-style: italic; }
+h2 { font-weight: 600; font-size: 24px; line-height: 1.2; margin: 0 0 12px; }
+h3 { font-weight: 600; font-size: 17px; line-height: 1.3; margin: 18px 0 6px; }
+h4 { font-weight: 600; font-size: 15px; margin: 12px 0 4px; }
+.eyebrow { font: 600 12px/16px var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--ink-muted); margin: 0 0 8px; }
+.lede { font-size: 18px; line-height: 1.5; max-width: 60ch; }
+.muted, .caption, figcaption, caption { color: var(--ink-muted); }
+.caption, figcaption { font-size: 14px; line-height: 1.45; }
+
+/* Lockup line: page 1 only */
+.lockup { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin: 0 0 16px; }
+.lockup img.mark, .lockup .mark-img { width: 26px; height: 26px; flex: none; }
+.lockup .name { font: 500 18px/1 var(--font-display); color: var(--ink); }
+.lockup .eyebrow { margin: 0 0 0 auto; }
+
+/* Cards stepped by tone */
+.hero, .card { background: var(--surface); border-radius: var(--radius-panel); padding: 28px 28px 24px; margin: 0 0 16px; }
+.hero { padding-top: 22px; }
+.card > h2:first-child, .card > .eyebrow:first-child { margin-top: 0; }
+.tile { background: var(--card); border-radius: var(--radius-tile); padding: 14px 16px; }
+.grid { display: grid; gap: 12px; }
+.g2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.g3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.g4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.section-no { font: 600 12px/16px var(--font-mono); letter-spacing: .08em; color: var(--ink-muted); margin: 0 0 6px; }
+
+/* Metadata rows */
+.meta { display: flex; flex-wrap: wrap; gap: 6px 24px; margin: 14px 0 0; padding: 12px 0 0; border-top: 1px solid var(--line); font: 400 13px/18px var(--font-mono); color: var(--ink-muted); }
+.meta div { display: flex; gap: 6px; }
+.meta dt { margin: 0; }
+.meta dd { margin: 0; color: var(--ink); }
+
+/* Glance tiles: one lead on emphasis per document */
+.glance { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 16px 0 0; }
+.glance .tile b { display: block; font: 500 30px/1.1 var(--font-mono); color: var(--ink); margin-bottom: 4px; }
+.glance .tile span { display: block; font-size: 13px; line-height: 1.4; color: var(--ink-muted); }
+.glance .tile.lead { background: var(--emphasis); }
+.glance .tile.lead b, .glance .tile.lead span { color: var(--on-emphasis); }
+
+/* Outcome strip */
+.strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 12px; list-style: none; padding: 0; margin: 0 0 4px; max-width: none; }
+.strip li { border-top: 3px solid var(--line-strong); padding-top: 8px; font-size: 14px; line-height: 1.35; margin: 0; }
+.strip li.met { border-top-color: var(--good); }
+.strip li.partial { border-top: 3px dashed var(--warning); }
+.strip li.gap { border-top: 3px dotted var(--danger); }
+.strip li b { display: flex; align-items: center; gap: 6px; font: 600 11px/16px var(--font-mono); color: var(--ink-muted); margin-bottom: 2px; }
+
+/* Status words with shapes: never colour alone */
+.st { font-weight: 600; white-space: nowrap; }
+.st svg, .strip li b svg { width: .8em; height: .8em; flex: none; margin-right: .3em; vertical-align: -.06em; }
+.st.met { color: var(--good); }
+.st.partial { color: var(--warning); }
+.st.gap { color: var(--danger); }
+.st.open { color: var(--ink-muted); }
+
+/* Rule markers */
+.rule { display: inline-block; font: 600 11px/16px var(--font-mono); letter-spacing: .06em; text-transform: uppercase; border-radius: var(--radius-chip); padding: 1px 7px; margin-right: 6px; vertical-align: 1px; }
+.rule.must { background: var(--emphasis); color: var(--on-emphasis); }
+.rule.should { background: var(--verdict-soft); color: var(--verdict); }
+.rule.open { background: var(--card); color: var(--ink-muted); border: 1px dashed var(--line-strong); }
+.illustrative { display: inline-block; font: 600 11px/16px var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--warning); border: 1.5px solid var(--warning); border-radius: var(--radius-chip); padding: 0 6px; vertical-align: 2px; }
+
+/* Ledgers: ruled, never boxed */
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 14px; line-height: 1.45; margin: 4px 0 6px; }
+caption { text-align: left; font-size: 13px; line-height: 1.4; padding: 0 0 8px; caption-side: top; }
+th, td { text-align: left; vertical-align: top; padding: 8px 12px 8px 0; border-bottom: 1px solid var(--line); }
+thead th { font: 600 11px/15px var(--font-mono); letter-spacing: .06em; text-transform: uppercase; color: var(--ink-muted); border-bottom: 1px solid var(--line-strong); }
+tbody th { font-weight: 600; }
+td.num, th.num { text-align: right; font-family: var(--font-mono); white-space: nowrap; }
+td.id, th.id { font-family: var(--font-mono); white-space: nowrap; }
+tfoot td, tfoot th, tr.total td, tr.total th { border-top: 1px solid var(--line-strong); border-bottom: 0; font-weight: 600; }
+
+/* Was -> Now */
+.wasnow { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 6px 0 14px; }
+.wasnow > div { border-radius: var(--radius-tile); padding: 10px 14px; font-size: 14px; line-height: 1.45; }
+.wasnow .was { background: var(--card); color: var(--ink-muted); border-radius: var(--radius-panel) var(--radius-tile) var(--radius-tile) var(--radius-panel); }
+.wasnow .now { background: var(--surface); outline: 2px solid var(--action); outline-offset: -2px; border-radius: var(--radius-tile) var(--radius-panel) var(--radius-panel) var(--radius-tile); }
+.wasnow .label { display: block; font: 600 11px/16px var(--font-mono); letter-spacing: .08em; text-transform: uppercase; margin-bottom: 2px; }
+.wasnow .now .label { color: var(--verdict); }
+
+/* Notes and code wells */
+.note { background: var(--card); border-left: 3px solid var(--line-strong); border-radius: var(--radius-chip); padding: 10px 14px; margin: 10px 0; font-size: 14px; line-height: 1.45; }
+.note > :last-child { margin-bottom: 0; }
+pre.well { background: var(--card); border-left: 3px solid var(--verdict); border-radius: var(--radius-chip); padding: 10px 14px; margin: 8px 0 12px; overflow-x: auto; white-space: pre-wrap; word-break: break-word; font: 400 12.5px/1.5 var(--font-mono); color: var(--ink); }
+pre.well code { font-size: inherit; }
+
+/* Evidence figures */
+figure { margin: 0 0 14px; }
+.shot { border: 1px solid var(--line); border-radius: var(--radius-tile); overflow: hidden; background: var(--surface); }
+.shot img { display: block; width: 100%; height: auto; }
+.pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin: 8px 0 14px; }
+.pair figure { margin: 0; }
+.pair .after .shot { border-color: var(--verdict); }
+figcaption b { color: var(--ink); }
+
+/* Numbered rows and registers */
+.numbered { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 24px; max-width: none; counter-reset: n; }
+.numbered li { counter-increment: n; display: grid; grid-template-columns: 28px 1fr; gap: 8px; padding: 10px 0; border-top: 1px solid var(--line); margin: 0; font-size: 14px; line-height: 1.45; }
+.numbered li::before { content: counter(n); font: 600 15px/1.3 var(--font-mono); color: var(--verdict); }
+.numbered li b { display: block; color: var(--ink); }
+
+/* Approval block */
+.sign { width: 100%; }
+.sign td { height: 34px; }
+
+/* Folio inside the last card */
+.folio { margin-top: 16px; padding-top: 10px; border-top: 1px solid var(--line-strong); font: 400 12px/1.5 var(--font-mono); color: var(--ink-muted); }
+.folio p { max-width: none; margin: 0 0 4px; }
+
+@media screen and (max-width: 720px) {
+  .page { padding: 12px 8px 32px; }
+  .hero, .card { padding: 20px 16px; }
+  .g2, .g3, .g4, .glance, .wasnow, .pair, .numbered { grid-template-columns: minmax(0, 1fr); }
+  .lockup .eyebrow { margin-left: 0; flex-basis: 100%; }
+}
+
+@media print {
+  @page { size: letter; }
+  html, body { background: var(--bg); print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  body { font-size: 10pt; line-height: 1.5; }
+  .page { max-width: none; padding: 0; }
+  .skip { display: none; }
+  h1 { font-size: 26pt; margin-bottom: 10pt; }
+  h2 { font-size: 15pt; margin-bottom: 7pt; break-after: avoid; }
+  h3 { font-size: 11pt; margin: 10pt 0 4pt; break-after: avoid; }
+  h4 { font-size: 10pt; break-after: avoid; }
+  .lede { font-size: 11.5pt; }
+  .eyebrow, .section-no { font-size: 7.5pt; line-height: 10pt; }
+  .caption, figcaption { font-size: 8.5pt; line-height: 1.4; }
+  caption { font-size: 8.5pt; }
+  table { font-size: 8.5pt; }
+  thead th { font-size: 7pt; line-height: 10pt; }
+  th, td { padding: 4.5pt 8pt 4.5pt 0; }
+  thead { display: table-header-group; }
+  tr, .tile, figure, .wasnow, .note, pre.well, .numbered li, .strip li, .keep { break-inside: avoid; }
+  .hero, .card { padding: 14pt 16pt 12pt; margin-bottom: 9pt; }
+  .card { break-inside: auto; }
+  .card.keep { break-inside: avoid; }
+  .tile { padding: 8pt 10pt; }
+  .meta { font-size: 7.5pt; line-height: 10pt; }
+  .glance .tile b { font-size: 18pt; }
+  .glance .tile span { font-size: 8pt; }
+  .strip li { font-size: 8.5pt; }
+  .strip li b { font-size: 7pt; line-height: 10pt; }
+  .wasnow > div, .note, .numbered li { font-size: 8.5pt; }
+  .wasnow .label, .rule, .illustrative { font-size: 6.5pt; line-height: 9pt; }
+  pre.well { font-size: 7.5pt; line-height: 1.45; white-space: pre-wrap; }
+  .folio { font-size: 7pt; }
+  .closing { break-inside: avoid; }
+  a[href^="http"]::after { content: " (" attr(href) ")"; font-size: 7.5pt; color: var(--ink-muted); word-break: break-all; }
+  .part, .new-page { break-before: page; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+/*shared:end*/
+.strip { margin-top: 18px; }
+.ledger td:nth-child(2) { width: 30%; }
+.ledger td:nth-child(3) { width: 112px; }
+.receipts h3 { margin-top: 14px; }
+@media print {
+  .strip { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+}
+</style>
+</head>
+<body>
+<a class="skip" href="#outcomes">Skip to the outcomes</a>
+<div class="page">
+<header class="lockup">
+  <!--cas:brand-mark-->
+  <span class="name">Cassy</span>
+  <span class="eyebrow">Delivery report · round 1 of 2</span>
+</header>
+<main>
+<section class="hero" aria-labelledby="verdict">
+  <p class="eyebrow">Brand-guide epic · resolver delivery · checked 29 Dec 2026</p>
+  <h1 id="verdict">Reports now resolve the project's brand guide first; <em>what is left is a release.</em></h1>
+  <p class="lede">Four of the five requirements are met with receipts measured on the epic branch. The fifth is half proven: a missing guide is refused, but the two-project render test was not run for this report.</p>
+  <ul class="strip" aria-label="Requirement status, one mark per requirement">
+    <li class="met"><b><svg viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="5" fill="var(--good)"/></svg>R1 · Met</b>Guide resolved first</li>
+    <li class="met"><b><svg viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="5" fill="var(--good)"/></svg>R2 · Met</b>Design without a guide unchanged</li>
+    <li class="met"><b><svg viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="5" fill="var(--good)"/></svg>R3 · Met</b>Project and revision recorded</li>
+    <li class="met"><b><svg viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="5" fill="var(--good)"/></svg>R4 · Met</b>Overrides checked</li>
+    <li class="partial"><b><svg viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="4.6" fill="none" stroke="var(--warning)" stroke-width="1.6"/><path d="M6 1.4a4.6 4.6 0 0 1 0 9.2z" fill="var(--warning)"/></svg>R5 · Partial</b>Refusal measured, render test not run</li>
+  </ul>
+  <dl class="meta">
+    <div><dt>Branch</dt><dd>brand-guide epic @ 053299dc10</dd></div>
+    <div><dt>Released</dt><dd>no · cas 5.36.0 lacks it</dd></div>
+    <div><dt>Round</dt><dd>1 of 2</dd></div>
+    <div><dt>Reviewer</dt><dd>operator</dd></div>
+  </dl>
+</section>
+
+<section class="card" id="outcomes" aria-labelledby="h-outcomes">
+  <p class="section-no">01 / 05</p>
+  <h2 id="h-outcomes">Every requirement, and the evidence behind it</h2>
+  <div class="scroll"><table class="ledger">
+    <caption>Requirements quoted from the epic's technical requirements. Receipts are <code>brand.py</code> runs at 053299dc10, kept with this report's review evidence.</caption>
+    <thead><tr><th scope="col">#</th><th scope="col">The requirement says</th><th scope="col">Status</th><th scope="col">Evidence</th></tr></thead>
+    <tbody>
+      <tr><th scope="row" class="id">R1</th><td>“Resolve the target repository's /brand-guide/ first and reference its DESIGN.md.”</td><td><span class="st met"><svg viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="5" fill="currentColor"/></svg>Met (measured)</span></td><td>In a Cassy checkout the receipt names <code>brand-guide/README.md</code> (<code>found_by: repo</code>) and <code>brand-guide/DESIGN.md</code> (<code>found_by: brand-guide</code>), inheriting <code>DESIGN.md</code> and <code>hub-web/DESIGN.md</code>.</td></tr>
+      <tr><th scope="row" class="id">R2</th><td>“Preserve existing design resolution for non-document outputs.”</td><td><span class="st met"><svg viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="5" fill="currentColor"/></svg>Met (measured)</span></td><td>Without a guide, both the released 5.36.0 resolver and the epic's resolve <code>DESIGN.md@9f8633afb8</code> to the same 150,732-byte stylesheet. The epic leaves <code>DESIGN.md</code> and <code>hub-web/</code> untouched.</td></tr>
+      <tr><th scope="row" class="id">R3</th><td>“Record the resolved project and guide revision.”</td><td><span class="st met"><svg viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="5" fill="currentColor"/></svg>Met (measured)</span></td><td>Paired with the main checkout, the receipt reads <code>project: cas-src</code> with the guide's revision, digest and dirty flag, and no warning.</td></tr>
+      <tr><th scope="row" class="id">R4</th><td>“Inspect explicit token overrides and SOW DELIVERY.md references for conflicts.”</td><td><span class="st met"><svg viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="5" fill="currentColor"/></svg>Met (measured)</span></td><td>A customer run with <code>--tokens</code> is refused (<code>tokens-override-guide</code>); an internal one warns that the tokens override the guide. A differing <code>docs/sow/DELIVERY.md</code> design warns and the guide wins: <code>test_brand_conflicts_invalid_guide_and_tokens_override</code> passed.</td></tr>
+      <tr><th scope="row" class="id">R5</th><td>“Verify the report generators on two visually distinct projects and confirm a missing guide cannot produce generic client output.”</td><td><span class="st partial"><svg viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="4.6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M6 1.4a4.6 4.6 0 0 1 0 9.2z" fill="currentColor"/></svg>Partial</span></td><td>Measured: an empty project (<code>no-design-md</code>) and an empty guide (<code>brand-guide-invalid</code>) both return no stylesheet for a customer. Not run here: the Rust test that renders two fictional projects; it runs in CI.</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section class="card" aria-labelledby="h-change">
+  <p class="section-no">02 / 05</p>
+  <h2 id="h-change">What changed for a report</h2>
+  <div class="wasnow">
+    <div class="was"><span class="label">Was</span>A report wore the target's root <code>DESIGN.md</code>, often the app's screen design, and its receipt could not say which document guide it used.</div>
+    <div class="now"><span class="label">Now</span>It wears <code>brand-guide/</code> first, records the project, guide path, revision and digest, and refuses a customer document when no readable guide or design exists.</div>
+  </div>
+  <p><b>Benefit:</b> the receipt alone answers “did this document wear the right identity?”, and a broken guide stops the build instead of shipping house defaults.</p>
+</section>
+
+<section class="card" aria-labelledby="h-evidence">
+  <p class="section-no">03 / 05</p>
+  <h2 id="h-evidence">Same identity, now on the record</h2>
+  <p>Cassy's own guide inherits Strata without overriding a colour, so its documents should look exactly like the release reports before it. They do: the stylesheet is the same 150,732 bytes. What changes is the receipt.</p>
+  <div class="pair">
+    <figure class="before">
+      <div class="shot"><img src="../assets/evidence/release-report-v5.3.0-hero.jpg" alt="Top of page 1 of the v5.3.0 release report, in Strata: lockup, verdict and change map."></div>
+      <figcaption><b>Before</b> · v5.3.0 release report, 17 Dec 2026. Brand from <code>DESIGN.md@9f8633afb8</code>; the receipt has no guide line.</figcaption>
+    </figure>
+    <figure class="after">
+      <div class="shot"><img src="../assets/evidence/client-update-hero.jpg" alt="Top of page 1 of the December progress update, in the same Strata identity: lockup, verdict and four glance tiles."></div>
+      <figcaption><b>After</b> · December progress update, 29 Dec 2026. Brand through <code>brand-guide/DESIGN.md</code>; identical stylesheet, guide recorded.</figcaption>
+    </figure>
+  </div>
+  <div class="receipts">
+    <h3>The receipts, trimmed to the lines that decide</h3>
+    <pre class="well"><code>R1  brand.py --root . --audience customer          (Cassy checkout)
+    guide   brand-guide/README.md   found_by: repo
+    design  brand-guide/DESIGN.md   found_by: brand-guide
+            inherits DESIGN.md@9f8633afb8, hub-web/DESIGN.md@dd3f064717
+    source  design-md-css   css 150,732 bytes   findings: none</code></pre>
+    <pre class="well"><code>R4  brand.py --root . --tokens design-tokens.json --audience customer
+    source  none   css none
+    finding tokens-override-guide: --tokens cannot override a
+            brand-guide-managed customer deliverable</code></pre>
+    <pre class="well"><code>R5  brand.py --root &lt;empty project&gt; --audience customer
+    source  none   css none   finding no-design-md
+    brand.py --root &lt;project with an empty brand-guide/&gt; --audience customer
+    source  none   css none   finding brand-guide-invalid</code></pre>
+  </div>
+</section>
+
+<div class="closing">
+<section class="card" aria-labelledby="h-decide">
+  <p class="section-no">04 / 05</p>
+  <h2 id="h-decide">One decision</h2>
+  <div class="note"><p><b>Release it.</b> Merge the epic to main once this guide is approved, then publish one version that carries the resolver with the macOS sandbox print fix (f8849f2343, already on main). <b>Recommendation:</b> yes. Until then, <code>cas deliverable</code> in released Cassy keeps resolving <code>DESIGN.md</code>, which for Cassy gives the same look but no guide record.</p></div>
+</section>
+<section class="card" aria-labelledby="h-rounds">
+  <p class="section-no">05 / 05</p>
+  <h2 id="h-rounds">Review rounds and provenance</h2>
+  <div class="scroll"><table>
+    <caption>Two rounds, as in the statement of work.</caption>
+    <thead><tr><th scope="col">Round</th><th scope="col">Delivered</th><th scope="col">Status</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">1</th><td>29 Dec 2026: resolver on the epic, this guide and three examples</td><td><span class="st open"><svg viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="4.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-dasharray="2.4 1.6"/></svg>Awaiting review</span></td></tr>
+      <tr><th scope="row">2</th><td>Release candidate with the S1 to S4 checks</td><td>Not started</td></tr>
+    </tbody>
+  </table></div>
+  <div class="folio">
+    <p>Cassy delivery report · guide-first document branding · round 1 · sample for the Cassy document guide, built from real records.</p>
+    <p>Resolver: <code>crates/cas-delivery/src/deliverable/assets/brand.py</code> at 053299dc10 (commits 12da3bd7ae, 0e2e96998b, 5a6ad0096b), run with <code>--defaults cas-cli/src/builtins/skills/design-spec/references/design-tokens.json --required-roles bg,surface,surface-hero,ink,line,verdict,evidence</code>. Released resolver: <code>cas deliverable brand --root .</code> from cas 5.36.0 (39ebb98). Tests: <code>python3 scripts/test-release-report.py</code>, 20 passed. Not run: <code>deliverable_cross_checkout_brand_guide_renders_distinct_targets_and_records_revisions</code> (Rust, CI).</p>
+    <p>Markdown source: <a href="delivery-report.md">brand-guide/src/delivery-report.md</a>. Built with <code>cas deliverable finalize --audience internal --pdf letter</code>.</p>
+  </div>
+</section>
+</div>
+</main>
+</div>
+</body>
+</html>

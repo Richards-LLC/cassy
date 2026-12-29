@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cassy progress update · December 2026 (29 Dec 2026)</title>
+<style>
+/*cas:brand*/
+/*shared:begin*/
+/* Cassy document house style (brand-guide/DESIGN.md). Strata roles only:
+   every colour, face and radius is a var() the brand resolver declares.
+   build.sh copies this file between the shared markers of each draft. */
+* { box-sizing: border-box; }
+html, body { background: var(--bg); }
+body { margin: 0; color: var(--ink); font: 400 16px/1.55 var(--font-body); font-variant-numeric: tabular-nums; -webkit-text-size-adjust: 100%; }
+a { color: var(--verdict); text-underline-offset: 2px; }
+:focus-visible { outline: 3px solid var(--verdict); outline-offset: 2px; }
+.skip { position: absolute; left: -999px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.skip:focus { left: 8px; top: 8px; background: var(--surface); color: var(--ink); padding: 8px; z-index: 2; }
+.page { max-width: 1152px; margin: 0 auto; padding: 24px 16px 48px; }
+main { display: block; }
+p { margin: 0 0 10px; max-width: 68ch; }
+ul, ol { margin: 0 0 10px; padding-left: 20px; max-width: 68ch; }
+li + li { margin-top: 3px; }
+code, kbd, .mono { font-family: var(--font-mono); font-size: .9em; }
+b, strong { font-weight: 600; }
+h1, h2, h3, h4 { font-family: var(--font-display); color: var(--ink); }
+h1 { font-weight: 400; font-size: clamp(30px, 4.2vw, 44px); line-height: 1.1; letter-spacing: -.01em; margin: 0 0 18px; max-width: 26ch; }
+h1 em, .verdict-phrase { color: var(--verdict); font-style: italic; }
+h2 { font-weight: 600; font-size: 24px; line-height: 1.2; margin: 0 0 12px; }
+h3 { font-weight: 600; font-size: 17px; line-height: 1.3; margin: 18px 0 6px; }
+h4 { font-weight: 600; font-size: 15px; margin: 12px 0 4px; }
+.eyebrow { font: 600 12px/16px var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--ink-muted); margin: 0 0 8px; }
+.lede { font-size: 18px; line-height: 1.5; max-width: 60ch; }
+.muted, .caption, figcaption, caption { color: var(--ink-muted); }
+.caption, figcaption { font-size: 14px; line-height: 1.45; }
+
+/* Lockup line: page 1 only */
+.lockup { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin: 0 0 16px; }
+.lockup img.mark, .lockup .mark-img { width: 26px; height: 26px; flex: none; }
+.lockup .name { font: 500 18px/1 var(--font-display); color: var(--ink); }
+.lockup .eyebrow { margin: 0 0 0 auto; }
+
+/* Cards stepped by tone */
+.hero, .card { background: var(--surface); border-radius: var(--radius-panel); padding: 28px 28px 24px; margin: 0 0 16px; }
+.hero { padding-top: 22px; }
+.card > h2:first-child, .card > .eyebrow:first-child { margin-top: 0; }
+.tile { background: var(--card); border-radius: var(--radius-tile); padding: 14px 16px; }
+.grid { display: grid; gap: 12px; }
+.g2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.g3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.g4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.section-no { font: 600 12px/16px var(--font-mono); letter-spacing: .08em; color: var(--ink-muted); margin: 0 0 6px; }
+
+/* Metadata rows */
+.meta { display: flex; flex-wrap: wrap; gap: 6px 24px; margin: 14px 0 0; padding: 12px 0 0; border-top: 1px solid var(--line); font: 400 13px/18px var(--font-mono); color: var(--ink-muted); }
+.meta div { display: flex; gap: 6px; }
+.meta dt { margin: 0; }
+.meta dd { margin: 0; color: var(--ink); }
+
+/* Glance tiles: one lead on emphasis per document */
+.glance { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 16px 0 0; }
+.glance .tile b { display: block; font: 500 30px/1.1 var(--font-mono); color: var(--ink); margin-bottom: 4px; }
+.glance .tile span { display: block; font-size: 13px; line-height: 1.4; color: var(--ink-muted); }
+.glance .tile.lead { background: var(--emphasis); }
+.glance .tile.lead b, .glance .tile.lead span { color: var(--on-emphasis); }
+
+/* Outcome strip */
+.strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 12px; list-style: none; padding: 0; margin: 0 0 4px; max-width: none; }
+.strip li { border-top: 3px solid var(--line-strong); padding-top: 8px; font-size: 14px; line-height: 1.35; margin: 0; }
+.strip li.met { border-top-color: var(--good); }
+.strip li.partial { border-top: 3px dashed var(--warning); }
+.strip li.gap { border-top: 3px dotted var(--danger); }
+.strip li b { display: flex; align-items: center; gap: 6px; font: 600 11px/16px var(--font-mono); color: var(--ink-muted); margin-bottom: 2px; }
+
+/* Status words with shapes: never colour alone */
+.st { font-weight: 600; white-space: nowrap; }
+.st svg, .strip li b svg { width: .8em; height: .8em; flex: none; margin-right: .3em; vertical-align: -.06em; }
+.st.met { color: var(--good); }
+.st.partial { color: var(--warning); }
+.st.gap { color: var(--danger); }
+.st.open { color: var(--ink-muted); }
+
+/* Rule markers */
+.rule { display: inline-block; font: 600 11px/16px var(--font-mono); letter-spacing: .06em; text-transform: uppercase; border-radius: var(--radius-chip); padding: 1px 7px; margin-right: 6px; vertical-align: 1px; }
+.rule.must { background: var(--emphasis); color: var(--on-emphasis); }
+.rule.should { background: var(--verdict-soft); color: var(--verdict); }
+.rule.open { background: var(--card); color: var(--ink-muted); border: 1px dashed var(--line-strong); }
+.illustrative { display: inline-block; font: 600 11px/16px var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--warning); border: 1.5px solid var(--warning); border-radius: var(--radius-chip); padding: 0 6px; vertical-align: 2px; }
+
+/* Ledgers: ruled, never boxed */
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 14px; line-height: 1.45; margin: 4px 0 6px; }
+caption { text-align: left; font-size: 13px; line-height: 1.4; padding: 0 0 8px; caption-side: top; }
+th, td { text-align: left; vertical-align: top; padding: 8px 12px 8px 0; border-bottom: 1px solid var(--line); }
+thead th { font: 600 11px/15px var(--font-mono); letter-spacing: .06em; text-transform: uppercase; color: var(--ink-muted); border-bottom: 1px solid var(--line-strong); }
+tbody th { font-weight: 600; }
+td.num, th.num { text-align: right; font-family: var(--font-mono); white-space: nowrap; }
+td.id, th.id { font-family: var(--font-mono); white-space: nowrap; }
+tfoot td, tfoot th, tr.total td, tr.total th { border-top: 1px solid var(--line-strong); border-bottom: 0; font-weight: 600; }
+
+/* Was -> Now */
+.wasnow { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 6px 0 14px; }
+.wasnow > div { border-radius: var(--radius-tile); padding: 10px 14px; font-size: 14px; line-height: 1.45; }
+.wasnow .was { background: var(--card); color: var(--ink-muted); border-radius: var(--radius-panel) var(--radius-tile) var(--radius-tile) var(--radius-panel); }
+.wasnow .now { background: var(--surface); outline: 2px solid var(--action); outline-offset: -2px; border-radius: var(--radius-tile) var(--radius-panel) var(--radius-panel) var(--radius-tile); }
+.wasnow .label { display: block; font: 600 11px/16px var(--font-mono); letter-spacing: .08em; text-transform: uppercase; margin-bottom: 2px; }
+.wasnow .now .label { color: var(--verdict); }
+
+/* Notes and code wells */
+.note { background: var(--card); border-left: 3px solid var(--line-strong); border-radius: var(--radius-chip); padding: 10px 14px; margin: 10px 0; font-size: 14px; line-height: 1.45; }
+.note > :last-child { margin-bottom: 0; }
+pre.well { background: var(--card); border-left: 3px solid var(--verdict); border-radius: var(--radius-chip); padding: 10px 14px; margin: 8px 0 12px; overflow-x: auto; white-space: pre-wrap; word-break: break-word; font: 400 12.5px/1.5 var(--font-mono); color: var(--ink); }
+pre.well code { font-size: inherit; }
+
+/* Evidence figures */
+figure { margin: 0 0 14px; }
+.shot { border: 1px solid var(--line); border-radius: var(--radius-tile); overflow: hidden; background: var(--surface); }
+.shot img { display: block; width: 100%; height: auto; }
+.pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin: 8px 0 14px; }
+.pair figure { margin: 0; }
+.pair .after .shot { border-color: var(--verdict); }
+figcaption b { color: var(--ink); }
+
+/* Numbered rows and registers */
+.numbered { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 24px; max-width: none; counter-reset: n; }
+.numbered li { counter-increment: n; display: grid; grid-template-columns: 28px 1fr; gap: 8px; padding: 10px 0; border-top: 1px solid var(--line); margin: 0; font-size: 14px; line-height: 1.45; }
+.numbered li::before { content: counter(n); font: 600 15px/1.3 var(--font-mono); color: var(--verdict); }
+.numbered li b { display: block; color: var(--ink); }
+
+/* Approval block */
+.sign { width: 100%; }
+.sign td { height: 34px; }
+
+/* Folio inside the last card */
+.folio { margin-top: 16px; padding-top: 10px; border-top: 1px solid var(--line-strong); font: 400 12px/1.5 var(--font-mono); color: var(--ink-muted); }
+.folio p { max-width: none; margin: 0 0 4px; }
+
+@media screen and (max-width: 720px) {
+  .page { padding: 12px 8px 32px; }
+  .hero, .card { padding: 20px 16px; }
+  .g2, .g3, .g4, .glance, .wasnow, .pair, .numbered { grid-template-columns: minmax(0, 1fr); }
+  .lockup .eyebrow { margin-left: 0; flex-basis: 100%; }
+}
+
+@media print {
+  @page { size: letter; }
+  html, body { background: var(--bg); print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  body { font-size: 10pt; line-height: 1.5; }
+  .page { max-width: none; padding: 0; }
+  .skip { display: none; }
+  h1 { font-size: 26pt; margin-bottom: 10pt; }
+  h2 { font-size: 15pt; margin-bottom: 7pt; break-after: avoid; }
+  h3 { font-size: 11pt; margin: 10pt 0 4pt; break-after: avoid; }
+  h4 { font-size: 10pt; break-after: avoid; }
+  .lede { font-size: 11.5pt; }
+  .eyebrow, .section-no { font-size: 7.5pt; line-height: 10pt; }
+  .caption, figcaption { font-size: 8.5pt; line-height: 1.4; }
+  caption { font-size: 8.5pt; }
+  table { font-size: 8.5pt; }
+  thead th { font-size: 7pt; line-height: 10pt; }
+  th, td { padding: 4.5pt 8pt 4.5pt 0; }
+  thead { display: table-header-group; }
+  tr, .tile, figure, .wasnow, .note, pre.well, .numbered li, .strip li, .keep { break-inside: avoid; }
+  .hero, .card { padding: 14pt 16pt 12pt; margin-bottom: 9pt; }
+  .card { break-inside: auto; }
+  .card.keep { break-inside: avoid; }
+  .tile { padding: 8pt 10pt; }
+  .meta { font-size: 7.5pt; line-height: 10pt; }
+  .glance .tile b { font-size: 18pt; }
+  .glance .tile span { font-size: 8pt; }
+  .strip li { font-size: 8.5pt; }
+  .strip li b { font-size: 7pt; line-height: 10pt; }
+  .wasnow > div, .note, .numbered li { font-size: 8.5pt; }
+  .wasnow .label, .rule, .illustrative { font-size: 6.5pt; line-height: 9pt; }
+  pre.well { font-size: 7.5pt; line-height: 1.45; white-space: pre-wrap; }
+  .folio { font-size: 7pt; }
+  .closing { break-inside: avoid; }
+  a[href^="http"]::after { content: " (" attr(href) ")"; font-size: 7.5pt; color: var(--ink-muted); word-break: break-all; }
+  .part, .new-page { break-before: page; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+/*shared:end*/
+.chart { width: 100%; height: auto; display: block; margin: 4px 0 6px; }
+.chart .lbl, .chart .val, .chart .hd { font-family: var(--font-mono); font-size: 12px; fill: var(--ink-muted); }
+.chart .val { fill: var(--ink); font-weight: 500; }
+.chart .hd { font-size: 10px; letter-spacing: .08em; }
+.chart .dots { stroke: var(--series-neutral); stroke-width: 11; stroke-linecap: round; stroke-dasharray: 0 15; }
+.chart .key { fill: var(--verdict); }
+.chart .callout { stroke: var(--verdict); stroke-width: 1.5; fill: none; }
+.chart .ktext { font-family: var(--font-mono); font-size: 11px; fill: var(--verdict); font-weight: 600; }
+.chart .rule { stroke: var(--line); stroke-width: 1; }
+.share { display: inline-block; height: 8px; border-radius: 4px; background: var(--series-neutral); vertical-align: 0; }
+.share.key { background: var(--verdict); }
+.highlight h3 { margin-top: 4px; }
+.benefit { font-size: 14px; margin: -6px 0 4px; }
+.benefit b { color: var(--good); }
+@media print {
+  .benefit { font-size: 8.5pt; }
+  .chart .lbl, .chart .val { font-size: 12px; }
+}
+</style>
+</head>
+<body>
+<a class="skip" href="#cadence">Skip to the figures</a>
+<div class="page">
+<header class="lockup">
+  <!--cas:brand-mark-->
+  <span class="name">Cassy</span>
+  <span class="eyebrow">Progress update · December 2026</span>
+</header>
+<main>
+<section class="hero" aria-labelledby="verdict">
+  <p class="eyebrow">Operator update · 1–29 Dec 2026 · sample from real records</p>
+  <h1 id="verdict">December shipped 87 versions and 1,356 listed changes; <em>nearly three in four were fixes.</em></h1>
+  <p class="lede">The cadence held at 17 to 23 versions a week, and one major version, 5.0.0 on 16 December, split the factory, hooks and MCP server out of the main crate. Two finished pieces of work are waiting for a release.</p>
+  <div class="glance" role="list" aria-label="December at a glance">
+    <div class="tile lead" role="listitem"><b>87</b><span>versions in the CHANGELOG dated 1–29 Dec</span></div>
+    <div class="tile" role="listitem"><b>1,356</b><span>listed changes across those versions</span></div>
+    <div class="tile" role="listitem"><b>73%</b><span>were fixes: 993 of 1,356 entries</span></div>
+    <div class="tile" role="listitem"><b>9</b><span>merges on main since 5.36.0, not yet released</span></div>
+  </div>
+  <dl class="meta">
+    <div><dt>Source</dt><dd>CHANGELOG.md @ 3512f7f8c8</dd></div>
+    <div><dt>Window</dt><dd>1–29 Dec 2026</dd></div>
+    <div><dt>Prepared</dt><dd>29 Dec 2026</dd></div>
+    <div><dt>Reader</dt><dd>operator</dd></div>
+  </dl>
+</section>
+
+<section class="card" id="cadence" aria-labelledby="h-cadence">
+  <p class="section-no">01 / 05</p>
+  <h2 id="h-cadence">The cadence held all month</h2>
+  <p>One dot is one version in the CHANGELOG. Dots count versions, not their size: the 7–13 December versions listed 403 changes, the 14–20 December versions 227.</p>
+  <svg class="chart" viewBox="0 0 700 196" role="img" aria-labelledby="cad-title cad-desc">
+    <title id="cad-title">Versions released per week, 1–29 December 2026</title>
+    <desc id="cad-desc">17, 21, 23, 21 and 5 versions in the five weeks; the highlighted dot is 5.0.0 on 16 December.</desc>
+    <text x="0" y="12" class="hd">WEEK</text><text x="100" y="12" class="hd">ONE DOT = ONE VERSION</text><text x="470" y="12" class="hd">VERSIONS</text><text x="560" y="12" class="hd">CHANGES · FIXED</text>
+    <line x1="0" x2="700" y1="20" y2="20" class="rule"/>
+    <text x="0" y="42" class="lbl">1–6 Dec</text><line x1="100" x2="341" y1="38" y2="38" class="dots"/><text x="470" y="42" class="val">17</text><text x="560" y="42" class="lbl">373 · 284</text>
+    <text x="0" y="74" class="lbl">7–13 Dec</text><line x1="100" x2="401" y1="70" y2="70" class="dots"/><text x="470" y="74" class="val">21</text><text x="560" y="74" class="lbl">403 · 288</text>
+    <text x="0" y="106" class="lbl">14–20 Dec</text><line x1="100" x2="431" y1="102" y2="102" class="dots"/><circle cx="220" cy="102" r="6.5" class="key"/><text x="470" y="106" class="val">23</text><text x="560" y="106" class="lbl">227 · 163</text>
+    <path d="M220 110 V128 H236" class="callout"/><text x="242" y="132" class="ktext">5.0.0 · 16 Dec · the one major version</text>
+    <text x="0" y="158" class="lbl">21–27 Dec</text><line x1="100" x2="401" y1="154" y2="154" class="dots"/><text x="470" y="158" class="val">21</text><text x="560" y="158" class="lbl">316 · 242</text>
+    <text x="0" y="190" class="lbl">28–29 Dec</text><line x1="100" x2="161" y1="186" y2="186" class="dots"/><text x="470" y="190" class="val">5</text><text x="560" y="190" class="lbl">37 · 16</text>
+  </svg>
+  <div class="scroll"><table>
+    <caption>Versions and entries by week. Source: <code>git show 3512f7f8c8:CHANGELOG.md | python3 brand-guide/src/data/changelog-tally.py</code>, saved as <code>src/data/december-2026.json</code>.</caption>
+    <thead><tr><th scope="col">Week</th><th scope="col" class="num">Versions</th><th scope="col" class="num">Entries</th><th scope="col" class="num">Fixed</th><th scope="col" class="num">Added</th><th scope="col" class="num">Changed</th><th scope="col" class="num">Other</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">1–6 Dec</th><td class="num">17</td><td class="num">373</td><td class="num">284</td><td class="num">46</td><td class="num">35</td><td class="num">8</td></tr>
+      <tr><th scope="row">7–13 Dec</th><td class="num">21</td><td class="num">403</td><td class="num">288</td><td class="num">62</td><td class="num">47</td><td class="num">6</td></tr>
+      <tr><th scope="row">14–20 Dec</th><td class="num">23</td><td class="num">227</td><td class="num">163</td><td class="num">19</td><td class="num">43</td><td class="num">2</td></tr>
+      <tr><th scope="row">21–27 Dec</th><td class="num">21</td><td class="num">316</td><td class="num">242</td><td class="num">37</td><td class="num">35</td><td class="num">2</td></tr>
+      <tr><th scope="row">28–29 Dec</th><td class="num">5</td><td class="num">37</td><td class="num">16</td><td class="num">6</td><td class="num">11</td><td class="num">4</td></tr>
+      <tr class="total"><th scope="row">Total</th><td class="num">87</td><td class="num">1,356</td><td class="num">993</td><td class="num">170</td><td class="num">171</td><td class="num">22</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section class="card" aria-labelledby="h-areas">
+  <p class="section-no">02 / 05</p>
+  <h2 id="h-areas">Half the changes landed in the factory and Commander</h2>
+  <p>Each entry sits under one area heading in the CHANGELOG. The factory alone took a third of the month's entries.</p>
+  <div class="scroll"><table>
+    <caption>The eight areas with the most entries, of 1,356. Shares are rounded to one decimal.</caption>
+    <thead><tr><th scope="col">Area</th><th scope="col" class="num">Entries</th><th scope="col" class="num">Share</th><th scope="col" style="width:38%"><span class="sr">Bar</span></th></tr></thead>
+    <tbody>
+      <tr><th scope="row">Factory</th><td class="num">453</td><td class="num">33.4%</td><td><span class="share key" style="width:100%"></span></td></tr>
+      <tr><th scope="row">Commander</th><td class="num">222</td><td class="num">16.4%</td><td><span class="share" style="width:49%"></span></td></tr>
+      <tr><th scope="row">CI</th><td class="num">48</td><td class="num">3.5%</td><td><span class="share" style="width:10.6%"></span></td></tr>
+      <tr><th scope="row">OpenCode</th><td class="num">31</td><td class="num">2.3%</td><td><span class="share" style="width:6.8%"></span></td></tr>
+      <tr><th scope="row">Cloud sync</th><td class="num">28</td><td class="num">2.1%</td><td><span class="share" style="width:6.2%"></span></td></tr>
+      <tr><th scope="row">Releases</th><td class="num">21</td><td class="num">1.5%</td><td><span class="share" style="width:4.6%"></span></td></tr>
+      <tr><th scope="row">Build</th><td class="num">18</td><td class="num">1.3%</td><td><span class="share" style="width:4%"></span></td></tr>
+      <tr><th scope="row">Verification</th><td class="num">16</td><td class="num">1.2%</td><td><span class="share" style="width:3.5%"></span></td></tr>
+      <tr class="total"><th scope="row">All other areas</th><td class="num">519</td><td class="num">38.3%</td><td></td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section class="card highlight" aria-labelledby="h-changes">
+  <p class="section-no">03 / 05</p>
+  <h2 id="h-changes">Three changes worth knowing</h2>
+  <p>Problem, fix and benefit, in the CHANGELOG's own Was → Now words.</p>
+  <h3>Checks run while review runs <span class="muted mono">· 5.36.0 · CI</span></h3>
+  <div class="wasnow">
+    <div class="was"><span class="label">Was</span>CI waited for approval even when the queue was idle.</div>
+    <div class="now"><span class="label">Now</span>It can test one pending merge while review runs. Approved work takes priority, and the tested change still needs approval.</div>
+  </div>
+  <p class="benefit"><b>Benefit:</b> an idle queue no longer adds its wait to review time.</p>
+  <h3>The verifier's caller search has a deadline <span class="muted mono">· 5.0.0 · Pre-merge verification</span></h3>
+  <div class="wasnow">
+    <div class="was"><span class="label">Was</span>The delta review's caller search scanned every file, including docs, plans and lockfiles, and could take more than ten minutes.</div>
+    <div class="now"><span class="label">Now</span>It searches source files only, caps the symbol count and stops after thirty seconds.</div>
+  </div>
+  <p class="benefit"><b>Benefit:</b> a review spends its time on the delivery, not on the search.</p>
+  <h3>Small edits get small checks <span class="muted mono">· 5.36.0 · Factory</span></h3>
+  <div class="wasnow">
+    <div class="was"><span class="label">Was</span>Editing one function could make every check parse the whole workspace.</div>
+    <div class="now"><span class="label">Now</span>Checks resolve permissions across files only when a changed function contains a refusal that needs that lookup.</div>
+  </div>
+  <p class="benefit"><b>Benefit:</b> worker checks on a one-function edit stay local.</p>
+</section>
+
+<section class="card" aria-labelledby="h-report">
+  <p class="section-no">04 / 05</p>
+  <h2 id="h-report">How each version reports what shipped</h2>
+  <figure class="keep">
+    <div class="shot"><img src="../assets/evidence/release-report-v5.3.0-hero.jpg" alt="The hero of the Cassy v5.3.0 release report: the cas-src v5.3.0 lockup, the verdict that Codex starts lean, Antigravity watches git again and docs-only changes can land, and a change map with five dots for Sessions and two for Delivery."></div>
+    <figcaption><b>The v5.3.0 release report, top of page 1.</b> Cropped from <code>docs/release-reports/v5.3.0.pdf</code> as committed at 053299dc10: the verdict first, then a change map with one dot per change. This update borrows the same order.</figcaption>
+  </figure>
+</section>
+
+<div class="closing">
+<section class="card" aria-labelledby="h-next">
+  <p class="section-no">05 / 05</p>
+  <h2 id="h-next">In flight, and the one decision</h2>
+  <div class="scroll"><table>
+    <caption>Finished work that no published version carries yet.</caption>
+    <thead><tr><th scope="col">Work</th><th scope="col">State</th><th scope="col">Evidence</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">Brand guides resolve first for reports and SOWs</th><td><span class="st partial"><svg viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="4.6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M6 1.4a4.6 4.6 0 0 1 0 9.2z" fill="currentColor"/></svg>On the epic branch</span></td><td>Resolver at 053299dc10; 20 renderer and resolver tests pass there. Not on main.</td></tr>
+      <tr><th scope="row">PDFs print inside the macOS worker sandbox</th><td><span class="st partial"><svg viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="4.6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M6 1.4a4.6 4.6 0 0 1 0 9.2z" fill="currentColor"/></svg>On main, unreleased</span></td><td>f8849f2343, one of 9 merges on main after the 5.36.0 tag.</td></tr>
+      <tr><th scope="row">This document guide</th><td><span class="st open"><svg viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="4.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-dasharray="2.4 1.6"/></svg>Draft for review</span></td><td><code>brand-guide/</code> on the epic branch.</td></tr>
+    </tbody>
+  </table></div>
+  <div class="note"><p><b>Decision:</b> merge the brand-guide epic to main, then publish one version that carries it with the sandbox print fix. <b>Recommendation:</b> yes, after the guide's review, so every report printed after it records the guide it wore.</p></div>
+  <div class="folio">
+    <p>Cassy progress update · December 2026 · sample for the Cassy document guide, built from real records.</p>
+    <p>Counts: <code>git show 3512f7f8c8:CHANGELOG.md | python3 brand-guide/src/data/changelog-tally.py</code>. A version is a dated <code>## [x.y.z]</code> heading; an entry is a top-level bullet under a <code>### Kind — Area</code> heading. Unreleased merges: <code>git log --first-parent --oneline v5.36.0..3512f7f8c8</code> (9). Tests: <code>python3 scripts/test-release-report.py</code> at 053299dc10, 20 passed.</p>
+    <p>Markdown source: <a href="client-update.md">brand-guide/src/client-update.md</a>. Built with <code>cas deliverable finalize --audience internal --pdf letter</code>.</p>
+  </div>
+</section>
+</div>
+</main>
+</div>
+</body>
+</html>

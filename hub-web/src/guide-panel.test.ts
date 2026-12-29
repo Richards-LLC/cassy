@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { HubRequestError } from "./connection";
-import type { GuideEntry, GuideProject } from "./guide-model";
+import type { GuideEntry, GuidePlan, GuideProject } from "./guide-model";
 import { GUIDE_SETUP_COMMAND, GuideSheet, type GuideHost } from "./guide-panel";
 import type { Scope } from "./types";
 
@@ -16,6 +16,8 @@ const SCAN: GuideEntry["scan"] = { repo: "Richards-LLC/ozer-health", workflows: 
 // What the hub sends: a linked project with a checkout on the machine carries its scan; one without has scan null and no drift.
 const entry = (project: GuideProject = OZER, revision = "r1", scan: GuideEntry["scan"] = SCAN): GuideEntry => ({ revision, state: "linked", project, scan, scan_error: null, drift: [] });
 
+const plan = (item = entry()): GuidePlan => ({ entry: item, revision: "shared-1", status: "preview", changed: [], missing: ["backup_owner"], vaults: [], recovery: null });
+
 beforeAll(() => {
   HTMLDialogElement.prototype.showModal = function() { this.setAttribute("open", ""); };
   HTMLDialogElement.prototype.close = function() { this.removeAttribute("open"); this.dispatchEvent(new Event("close")); };
@@ -28,7 +30,7 @@ function setup(overrides: Partial<GuideHost> = {}, scopes: Scope[] = [...CONTROL
     machines: () => [machine],
     list: vi.fn(async () => ({ projects: [entry()], importable: [] })),
     project: vi.fn(async () => entry()),
-    preview: vi.fn(async () => entry()),
+    onboard: vi.fn(async () => plan()),
     save: vi.fn(async (_machine, body) => entry(body.project, "r2")),
     allowEditing: vi.fn(async () => { machine.scopes = [...machine.scopes, "factory-operate"]; }),
     copy: vi.fn(async () => {}),
@@ -79,11 +81,22 @@ it("offers edit only with the editing permission and a checkout on the machine",
   expect(document.querySelector('[data-testid="guide-drift-clear"]')).toBeNull();
 });
 
+it.each(["unsupported", "auth_required"] as const)("keeps local editing available when sharing is %s", async status => {
+  const host = setup({ onboard: vi.fn(async () => ({ ...plan(), status, revision: null, recovery: "Check Hitchhiker on atlas" })) });
+  await editOzer();
+  expect($(".guide-callout").textContent).toContain("Check Hitchhiker on atlas");
+  expect(document.querySelector('[data-act="review"]')).toBeNull();
+  type("backup_owner", "Priya N");
+  submit();
+  await vi.waitFor(() => expect($(".guide-notice").textContent).toContain("Nothing shared"));
+  expect(host.save).toHaveBeenCalledWith("atlas", expect.objectContaining({ base_revision: "r1" }));
+});
+
 it("keeps the operator's edit and brings in the machine's when a save is stale", async () => {
   const fresh = entry({ ...OZER, backup_owner: "Sam K", slack_channel: "ozer-ops" }, "r2");
   const save = vi.fn<GuideHost["save"]>().mockRejectedValueOnce(new HubRequestError("POST /v1/guide/save failed (409)", 409, "stale")).mockImplementation(async (_machine, body) => entry(body.project, "r3"));
-  const project = vi.fn<GuideHost["project"]>().mockResolvedValueOnce(entry()).mockResolvedValue(fresh);
-  setup({ save, project });
+  const onboard = vi.fn<GuideHost["onboard"]>().mockResolvedValueOnce(plan()).mockResolvedValue(plan(fresh));
+  setup({ save, onboard });
   await editOzer();
   type("backup_owner", "Priya N");
   submit();
@@ -97,7 +110,8 @@ it("keeps the operator's edit and brings in the machine's when a save is stale",
 
 it("holds a save until required fields and link addresses are filled in", async () => {
   // A hand-edited directory can hold an address with no scheme: it reads as text, and the form asks for a real one.
-  const host = setup({ project: vi.fn(async () => entry({ ...OZER, docs: [{ title: "Runbook", url: "docs.example/runbook", link_status: "verified" }] })) });
+  const item = entry({ ...OZER, docs: [{ title: "Runbook", url: "docs.example/runbook", link_status: "verified" }] });
+  const host = setup({ project: vi.fn(async () => item), onboard: vi.fn(async () => plan(item)) });
   await editOzer(async () => expect((await shown(".guide-item-link")).querySelector("a")).toBeNull());
   type("backup_owner", "   ");
   submit();

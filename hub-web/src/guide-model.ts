@@ -30,6 +30,21 @@ export interface GuideImportable { project_key: string; name: string; slug: stri
 export interface GuideDirectory { projects: GuideEntry[]; importable: GuideImportable[] }
 export interface GuideSave { project_key: string; base_revision: string | null; project: GuideProject }
 
+export type GuideOnboard = { project_key: string } & (
+  | { action: "preview"; project?: GuideProject }
+  | { action: "create_and_sync" | { update_and_sync: { revision: string } }; project: GuideProject }
+);
+export interface GuidePlan {
+  entry: GuideEntry;
+  /** Sharing precondition, independent of entry.revision (local save). */
+  revision: string | null;
+  changed: string[];
+  missing: string[];
+  vaults: { name: string; state: string }[];
+  status: "preview" | "unsupported" | "auth_required" | "local_only" | "sync_failed" | "synced";
+  recovery: string | null;
+}
+
 type Step = string | number;
 type Node = Record<Step, unknown>;
 

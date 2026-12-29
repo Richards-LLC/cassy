@@ -11,6 +11,7 @@ use cas_types::{Agent, Task, TaskStatus, WorkTarget};
 use fs2::FileExt;
 use serde_json::{Value, json};
 
+use crate::factory_worker_check::TestTarget;
 use crate::git_evidence::landed;
 
 pub use crate::host::Application;
@@ -30,6 +31,9 @@ pub trait DeliveryWakeHooks {
     ) -> Result<Option<ProvenCandidate>, String>;
     /// A reconciler acting as `agent`.
     fn reconciler(&self, root: &Path, agent: &Agent) -> Result<Box<dyn DeliveryReconciler>>;
+    /// cas-dab0755f: whether the G-95 hold `refusal` recorded on `task_id`'s
+    /// merge still stands for `supervisor_id`, read without Cloud or notices.
+    fn peer_ask_hold_stands(&self, root: &Path, supervisor_id: &str, task_id: &str, refusal: &str) -> bool;
 }
 
 pub struct GitProbe {
@@ -745,24 +749,107 @@ pub fn stage_landing_candidates(root: &Path, session: &str, tried: &[String]) ->
 /// supervisor is told.
 const GREEN_UNMERGED_MINUTES: i64 = 5;
 
-/// cas-dab0755f: the last hold the delivery timeline records against `tip`.
-/// It stands until any later row, which is newer evidence.
-enum TipHold {
-    Standing(String),
-    Followed(String),
+/// cas-dab0755f: the merge receipt that holds the published tip, read from
+/// the gate's own outcome and cleared only by evidence that gate accepts.
+struct TipHold {
+    receipt: String,
+    gate: HoldGate,
 }
 
-fn tip_hold(root: &Path, task: &str, tip: &str) -> Result<Option<TipHold>> {
-    let rows = cas_store::delivery_reasons_for_task(root, task)?;
-    let Some((index, gate)) = rows.iter().enumerate().rev().find_map(|(index, row)| {
-        let names_tip = row.detail.as_deref().and_then(|detail| detail.split_whitespace().next())
-            .is_some_and(|sha| sha.eq_ignore_ascii_case(tip));
-        match cas_store::DeliveryReason::parse(&row.reason) {
-            Some(cas_store::DeliveryReason::Held(gate)) if names_tip => Some((index, gate)),
-            _ => None,
+enum HoldGate {
+    /// The suites the hold printed as `(package, target, filter)`; `None`
+    /// when the receipt lacks a complete list, which never clears.
+    TestsNotRun(Vec<String>, Option<Vec<(String, TestTarget, String)>>),
+    PeerAsk(String),
+    Other(String),
+}
+
+impl TipHold {
+    /// `None` when the receipt does not hold `tip`: it names another commit,
+    /// or it waited on CI that is now green there.
+    fn read(hold: cas_factory::director::HeldMerge, tip: &str) -> Option<Self> {
+        let data = &hold.data;
+        if data["commit"].as_str().is_some_and(|commit| !commit.eq_ignore_ascii_case(tip)) {
+            return None;
         }
-    }) else { return Ok(None) };
-    Ok(Some(if index + 1 == rows.len() { TipHold::Standing(gate) } else { TipHold::Followed(gate) }))
+        let reason = data["reason"].as_str().unwrap_or_default();
+        let gate = match reason {
+            crate::factory_ci_retry::CI_PENDING | cas_types::CI_PENDING_RETRY_ARMED => return None,
+            "tests_not_run" => {
+                let labels = data["suites"].as_array().into_iter().flatten()
+                    .filter_map(|label| label.as_str().map(str::to_owned)).collect::<Vec<_>>();
+                HoldGate::TestsNotRun(labels.clone(), printed_suites(data).filter(|suites| suites.len() == labels.len()))
+            }
+            _ if crate::gates::codes_in(&hold.message).contains(&"G-95") => HoldGate::PeerAsk(hold.message),
+            "" => HoldGate::Other(crate::gates::codes_in(&hold.message).first().unwrap_or(&"a held merge").to_string()),
+            reason => HoldGate::Other(reason.to_owned()),
+        };
+        Some(Self { receipt: hold.receipt, gate })
+    }
+
+    fn name(&self) -> String {
+        match &self.gate {
+            HoldGate::TestsNotRun(labels, _) => format!("tests_not_run ({})", labels.join(", ")),
+            HoldGate::PeerAsk(_) => "G-95".into(),
+            HoldGate::Other(gate) => gate.clone(),
+        }
+    }
+
+    fn clears_when(&self) -> &'static str {
+        match &self.gate {
+            HoldGate::TestsNotRun(_, Some(_)) => "each listed suite passes on this tip",
+            HoldGate::TestsNotRun(_, None) => "a new merge outcome lists its suites",
+            HoldGate::PeerAsk(_) => "the peer ask is answered or overridden, or the operator decides",
+            HoldGate::Other(_) => "a new merge outcome or tip",
+        }
+    }
+
+    /// Whether the gate's own evidence now admits the merge it held.
+    fn cleared(&self, root: &Path, project: &Path, target: &str, branch: &str, task: &Task, tip: &str, supervisor: &str) -> bool {
+        match &self.gate {
+            HoldGate::TestsNotRun(_, Some(suites)) => {
+                let ran = |passed: &dyn Fn() -> Vec<(&str, TestTarget, &str)>| suites.iter()
+                    .all(|(package, target, filter)| crate::factory_worker_check::suite_ran(package, target, filter, passed()));
+                // Unvalidated passes at this exact tip first, so a poll that
+                // cannot clear the hold reads no logs and runs no Git.
+                let local = crate::factory_worker_check::passes_at_head(root, project, tip);
+                let synced = task.deliverables.test_receipts.iter()
+                    .filter(|receipt| receipt.head == tip && receipt.widened.is_none() && !receipt.package.is_empty())
+                    .collect::<Vec<_>>();
+                let candidates = || crate::factory_worker_check::record_filters(&local).chain(synced.iter().map(|receipt| (
+                    receipt.package.as_str(),
+                    receipt.harness.clone().map_or(TestTarget::Lib, TestTarget::Test),
+                    receipt.filter.as_str(),
+                ))).collect();
+                if !ran(&candidates) { return false }
+                // The gate's reader, from the checkout that ran the tests.
+                let checkout = crate::worktree::GitOperations::new(project.to_path_buf()).list_worktrees().unwrap_or_default()
+                    .into_iter().find(|worktree| worktree.branch.as_deref() == Some(branch))
+                    .map_or_else(|| project.to_path_buf(), |worktree| worktree.path);
+                let passing = crate::factory_worker_check::PassingTests::new(root, &checkout, tip).with_target(target)
+                    .with_synced(&task.deliverables.test_receipts);
+                ran(&|| crate::factory_worker_check::record_filters(passing.records()).collect())
+            }
+            HoldGate::PeerAsk(refusal) => !Application.peer_ask_hold_stands(root, supervisor, &task.id, refusal),
+            HoldGate::TestsNotRun(_, None) | HoldGate::Other(_) => false,
+        }
+    }
+}
+
+/// The structured suites a `tests_not_run` hold printed, or `None` when any
+/// is missing a package or a named filter.
+fn printed_suites(data: &serde_json::Value) -> Option<Vec<(String, TestTarget, String)>> {
+    let suites = data["filters"].as_array().filter(|suites| !suites.is_empty())?;
+    suites.iter().map(|suite| {
+        let package = suite["package"].as_str().filter(|package| !package.is_empty())?;
+        let filter = suite["filter"].as_str()
+            .filter(|filter| filter.split('|').all(|name| !name.trim().is_empty()))?;
+        let target = match &suite["harness"] {
+            serde_json::Value::Null => TestTarget::Lib,
+            harness => TestTarget::Test(harness.as_str().filter(|harness| !harness.is_empty())?.to_owned()),
+        };
+        Some((package.to_owned(), target, filter.to_owned()))
+    }).collect()
 }
 
 /// cas-30c2: wake the supervisor once for a parked delivery whose tip's lane CI
@@ -809,27 +896,38 @@ pub fn wake_green_unmerged(root: &Path, session: &str, runs: &[impl CiRunEvidenc
                 && matches!(cas_store::get_verification_dispatch(root, &approval.dispatch_id),
                     Err(cas_store::StoreError::NotFound(_)))
         });
-        let (basis, state, reason, instead) = match (cas_factory::director::task_merge_activity(root, &task), tip_hold(root, id, &tip)?, peer_review) {
-            (MergeActivity::InFlight, ..) => continue,
-            (MergeActivity::StalledPreparation(receipt), ..)
-                if task.deliverables.factory_branch_anchor.as_deref() == Some(tip.as_str()) =>
-            {
+        let hold = match cas_factory::director::task_merge_activity_in_cycle(root, &task) {
+            MergeActivity::InFlight => continue,
+            MergeActivity::StalledPreparation(receipt)
+                if task.deliverables.factory_branch_anchor.as_deref() == Some(tip.as_str()) => Err(receipt),
+            MergeActivity::Held(hold) => Ok(TipHold::read(hold, &tip)),
+            _ => Ok(None),
+        };
+        let hold = match hold {
+            Ok(Some(hold)) => {
+                let cleared = hold.cleared(root, &project, &target, &branch, &task, &tip, &supervisor.id);
+                Ok(Some((hold, cleared)))
+            }
+            other => other.map(|_| None),
+        };
+        let (basis, state, reason, instead) = match (hold, peer_review) {
+            (Err(receipt), _) => {
                 let reason = format!("candidate preparation appears stalled (see merge-receipts/{receipt})");
                 ("stalled_preparation", Some(receipt), reason, None)
             }
-            (_, Some(TipHold::Standing(gate)), _) => (
-                "held", Some(format!("held:{gate}")),
-                format!("its merge is held on {gate} at this tip"),
-                Some("A retry returns the same hold until newer evidence follows it."),
+            (Ok(Some((hold, false))), _) => (
+                "held", Some(format!("held:{}", hold.receipt)),
+                format!("its merge is held on {} at this tip (receipt {})", hold.name(), hold.receipt),
+                Some(format!("A retry returns the same hold until {}.", hold.clears_when())),
             ),
-            (_, _, Some(approval)) => (
+            (_, Some(approval)) => (
                 "peer_approved", Some(format!("approved:{}", approval.dispatch_id)),
                 format!("review {} from another machine approved it (verdict {})", approval.dispatch_id, approval.verdict_id),
-                Some("Check that review's merge before merging here."),
+                Some("Check that review's merge before merging here.".to_string()),
             ),
-            (_, Some(TipHold::Followed(gate)), _) => (
-                "evidence_after_hold", Some(format!("after:{gate}")),
-                format!("newer delivery evidence followed its {gate} hold"), None,
+            (Ok(Some((hold, true))), _) => (
+                "hold_cleared", Some(format!("cleared:{}", hold.receipt)),
+                format!("the {} hold in receipt {} has cleared", hold.name(), hold.receipt), None,
             ),
             _ => ("unattempted", None, "no merge was attempted".into(), None),
         };
@@ -837,10 +935,11 @@ pub fn wake_green_unmerged(root: &Path, session: &str, runs: &[impl CiRunEvidenc
             Some(state) => format!("{id}:{tip}:{state}"),
             None => format!("{id}:{tip}"),
         };
-        let next = instead.map_or_else(|| {
+        let merge_requested = instead.is_none();
+        let next = instead.unwrap_or_else(|| {
             let prefix = cas_factory_ops::tool_prefix::supervisor_prefix();
             format!("Merge it: {prefix}factory action=worktree_merge id={branch} task_id={id}.")
-        }, str::to_string);
+        });
         crate::supervisor_notices::enqueue_once(
             root, &crate::supervisor_notices::Recipient::agent(&supervisor), "green_unmerged_delivery",
             &format!(
@@ -848,7 +947,7 @@ pub fn wake_green_unmerged(root: &Path, session: &str, runs: &[impl CiRunEvidenc
                 short = &tip[..tip.len().min(12)], minutes = waited.num_minutes(),
             ),
             &occurrence,
-            Some(json!({"task_id": task.id, "tip": tip, "branch": branch, "basis": basis, "merge_requested": instead.is_none()})),
+            Some(json!({"task_id": task.id, "tip": tip, "branch": branch, "basis": basis, "merge_requested": merge_requested})),
         )?;
     }
     Ok(())

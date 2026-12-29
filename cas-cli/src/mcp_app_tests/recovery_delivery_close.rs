@@ -437,15 +437,44 @@ async fn green_unmerged_delivery_wakes_supervisor_once_after_five_minutes_cas_30
     assert_eq!(newest(), ("unattempted".into(), true));
 
     // cas-dab0755f: #602042 asked for a merge the tests_not_run hold had already refused at this tip.
-    let note = |reason: &cas_store::DeliveryReason, detail: &str|
-        cas_store::note_delivery_reason(&root, TASK, reason, Some(detail), "supervisor-session");
-    note(&cas_store::DeliveryReason::held("tests_not_run"), &format!("{refused} {}", chrono::Utc::now().to_rfc3339()));
+    let hold = |id: &str, data: serde_json::Value, message: &str| std::fs::write(receipts.join(format!("{id}.json")), serde_json::json!({
+        "task_id": TASK, "state": "held", "process_id": std::process::id(), "receipt_id": id, "task_status": "awaiting_merge",
+        "result": {"error": {"code": -32602, "data": data, "message": message}},
+    }).to_string()).unwrap();
+    let contracts = "test(gamma::)";
+    hold("cffa1c0b", serde_json::json!({
+        "reason": "tests_not_run", "commit": refused, "suites": ["cas --lib", "cas integration_contracts"],
+        "filters": [{"package": "cas", "harness": null, "filter": "test(alpha::) | test(beta::)"},
+            {"package": "cas", "harness": "integration_contracts", "filter": contracts}],
+    }), "PRE-MERGE VERIFICATION: task cas-c6e1: review not started. These suites have no passing run.\n\n[G-104]");
     assert_eq!(sweep(&refused, 10), 3);
     assert_eq!(newest(), ("held".into(), false));
-    assert_eq!(sweep(&refused, 11), 3, "one wake per hold");
-    note(&cas_store::DeliveryReason::QaWalkReceived, &refused);
-    assert_eq!(sweep(&refused, 10), 4, "newer evidence asks for the merge again");
-    assert_eq!(newest(), ("evidence_after_hold".into(), true));
+    // ver-ed83642a18fe: a QA walk is not a test run.
+    cas_store::note_delivery_reason(&root, TASK, &cas_store::DeliveryReason::QaWalkReceived, Some(&refused), "supervisor-session");
+    assert_eq!(sweep(&refused, 11), 3, "one wake per hold, and QA does not clear it");
+    let pass = |harness: Option<&str>, filter: &str| cas_workflow::factory_worker_check::record_passing_harness_test_for_tests(
+        &root, &f.worker_path, &refused, "cas", harness, filter);
+    pass(None, "test(alpha::)");
+    pass(Some("integration_contracts"), contracts);
+    assert_eq!(sweep(&refused, 10), 3, "test(beta::) has not run");
+    pass(None, "test(beta::)");
+    assert_eq!(sweep(&refused, 10), 4, "the missing runs passed; no timeline row needed");
+    assert_eq!(newest(), ("hold_cleared".into(), true));
+
+    // G-95 leaves only its merge receipt, which holds until the peer answers.
+    let conn = rusqlite::Connection::open(root.join("cas.db")).unwrap();
+    crate::mcp::test_fixtures::peer_ask_gate::sent_ask_from(&conn, "supervisor-session", "ask-95",
+        &format!("CAS_MERGE_HOLD {{\"task_id\":\"{TASK}\"}}\nPlease review {TASK} before I merge it."));
+    hold("f95e0001", serde_json::Value::Null,
+        "🚫 UNANSWERED PEER ASK: you asked lively-cheetah-57@prowl (ask ask-95) and no answer is linked to this ask.\n\n[G-95]");
+    assert_eq!(sweep(&refused, 10), 5);
+    assert_eq!(newest(), ("held".into(), false));
+    assert_eq!(sweep(&refused, 11), 5);
+    conn.execute("INSERT INTO prompt_queue (source, target, prompt) VALUES ('peer:lively-cheetah-57@prowl', 'supervisor-session',
+        '<cas-peer-message v=\"1\" id=\"r1\" from=\"lively-cheetah-57\" from_agent=\"p\" machine=\"prowl\" repo=\"cas\" in_reply_to=\"ask-95\" kind=\"answer\"/>')",
+        []).unwrap();
+    assert_eq!(sweep(&refused, 10), 6, "the linked answer clears the hold");
+    assert_eq!(newest(), ("hold_cleared".into(), true));
 
     // #602062: a review this host does not hold already approved the tip.
     let mut task = tasks.get(TASK).unwrap();
@@ -454,6 +483,6 @@ async fn green_unmerged_delivery_wakes_supervisor_once_after_five_minutes_cas_30
         approved_anchor: refused.clone(), delivery_cycle: task.deliverables.delivery_cycle,
     });
     tasks.update(&task).unwrap();
-    assert_eq!(sweep(&refused, 10), 5);
+    assert_eq!(sweep(&refused, 10), 7);
     assert_eq!(newest(), ("peer_approved".into(), false));
 }

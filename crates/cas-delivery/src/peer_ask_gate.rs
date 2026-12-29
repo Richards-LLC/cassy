@@ -19,6 +19,7 @@ use crate::cloud::peer_mailbox::OpenPeerAsk;
 /// Asks older than this no longer hold a merge.
 const ASK_WINDOW_SECS: i64 = 3 * 24 * 60 * 60;
 pub const OVERRIDE_MARKER: &str = "PEER ASK OVERRIDE";
+const FOREIGN_DELIVERY: &str = "ANOTHER USER'S DELIVERY";
 
 /// What is being merged.
 #[derive(Debug, Default, Clone)]
@@ -118,7 +119,6 @@ pub fn merge_refusal_with_overrides(
     )
 }
 
-// gate-audit[override_reason]: bypass G-95 An operator note authorizes merging despite an unresolved ask.
 fn merge_refusal_with_owner(
     cas_root: &Path,
     supervisor_agent_id: &str,
@@ -128,39 +128,68 @@ fn merge_refusal_with_owner(
     accepted_override_codes: &mut Vec<&'static str>,
     owner: &dyn Fn(&str) -> Option<String>,
 ) -> Option<String> {
+    let (overridden, refusal) = evaluate(cas_root, supervisor_agent_id, subject, owner);
+    for (ask, task_id, reason) in &overridden {
+        announce_override(cas_root, supervisor_name, operator_session, ask, task_id, reason);
+        accepted_override_codes.push("G-95");
+    }
+    refusal
+}
+
+/// cas-dab0755f: whether the G-95 hold a merge receipt recorded as `refusal`
+/// for `task_id` still stands. It applies the same asks, overrides and waiver
+/// without reading Cloud or announcing anything. Whether another member owns
+/// the delivery is the refusal's own finding, which only Cloud can make.
+pub fn merge_hold_stands(cas_root: &Path, supervisor_agent_id: &str, task_id: &str, refusal: &str) -> bool {
+    let foreign = refusal.contains(FOREIGN_DELIVERY);
+    let subject = MergeSubject { task_id: Some(task_id.to_string()), ..Default::default() };
+    evaluate(cas_root, supervisor_agent_id, &subject, &|_| foreign.then(String::new)).1.is_some()
+}
+
+/// The asks an override note releases before the first one that holds
+/// `subject`, then that refusal. Reads only; the caller announces.
+// gate-audit[override_reason]: bypass G-95 An operator note authorizes merging despite an unresolved ask.
+// gate-audit[accepted_by]: merge_refusal_with_owner
+fn evaluate(
+    cas_root: &Path,
+    supervisor_agent_id: &str,
+    subject: &MergeSubject,
+    owner: &dyn Fn(&str) -> Option<String>,
+) -> (Vec<(OpenPeerAsk, String, String)>, Option<String>) {
     if subject.task_id.is_none() && subject.pr.is_none() && !subject.any_pr {
-        return None;
+        return (Vec::new(), None);
     }
     if let Some(refusal) = merged_deliveries(cas_root, subject)
         .iter()
         .find_map(|task| foreign_delivery_refusal_with(cas_root, task, owner))
     {
-        return Some(refusal);
+        return (Vec::new(), Some(refusal));
     }
+    let mut overridden = Vec::new();
     let asks = crate::cloud::peer_mailbox::open_asks(cas_root, supervisor_agent_id, ASK_WINDOW_SECS);
-    for ask in asks.iter().filter(|ask| holds_subject(&ask.body, subject)) {
-        if let Some((task_id, reason)) = override_reason(cas_root, ask) {
-            announce_override(cas_root, supervisor_name, operator_session, ask, &task_id, &reason);
-            accepted_override_codes.push("G-95");
+    for ask in asks.into_iter().filter(|ask| holds_subject(&ask.body, subject)) {
+        if let Some((task_id, reason)) = override_reason(cas_root, &ask) {
+            overridden.push((ask, task_id, reason));
             continue;
         }
-        let note_task = task_for_override(ask, subject);
+        let note_task = task_for_override(&ask, subject);
         let answer_state = match ask.unlinked_answer.as_deref() {
             Some(id) => format!("peer answer {id} arrived but is not linked to this ask"),
             None => "no answer is linked to this ask".to_string(),
         };
-        return Some(format!(
+        let refusal = format!(
             "🚫 UNANSWERED PEER ASK: you asked {} \"{}\" (ask {}) and {answer_state}. \
              Wait for an answer that identifies this ask, or override visibly: \
              `task action=notes id={note_task} note_type=decision notes=\"{OVERRIDE_MARKER} {}: <reason>\"`, \
              then retry the merge (the operator is told).",
             ask.recipient,
             summary(&ask.body),
-            ask_id(ask),
-            ask_id(ask),
-        ));
+            ask_id(&ask),
+            ask_id(&ask),
+        );
+        return (overridden, Some(refusal));
     }
-    None
+    (overridden, None)
 }
 
 pub fn merged_deliveries(cas_root: &Path, subject: &MergeSubject) -> Vec<cas_types::Task> {
@@ -240,7 +269,7 @@ fn foreign_delivery_refusal_with(
         return None;
     }
     Some(format!(
-        "🚫 ANOTHER USER'S DELIVERY: task {} was delivered by {assignee}, an agent of {user}, \
+        "🚫 {FOREIGN_DELIVERY}: task {} was delivered by {assignee}, an agent of {user}, \
          another member of this team, not your account. Merging or adopting it needs the \
          operator's decision, whatever a peer asked. The operator records it from their own \
          terminal with `cas task recovery-decision --scope <epic of {}> --note \"...\"` (the \

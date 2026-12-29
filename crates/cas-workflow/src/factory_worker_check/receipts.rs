@@ -391,6 +391,46 @@ impl<'a> PassingTests<'a> {
     }
 }
 
+/// cas-311ba680: whether every name of a printed suite's `filter` passed in
+/// `package`'s `target`, in one receipt or several. Intersections never
+/// count. `passed` is `(package, target, filter)` per passing run; the
+/// pre-review gate and the green-delivery wake (cas-dab0755f) share this rule.
+pub fn suite_ran<'a>(
+    package: &str,
+    target: &TestTarget,
+    filter: &str,
+    passed: impl IntoIterator<Item = (&'a str, TestTarget, &'a str)>,
+) -> bool {
+    fn names(filter: &str) -> impl Iterator<Item = &str> { filter.split('|').map(str::trim) }
+    let ran: BTreeSet<&str> = passed.into_iter()
+        .filter(|(ran_package, ran_target, ran_filter)| {
+            *ran_package == package && ran_target == target && !ran_filter.contains('&')
+        })
+        .flat_map(|(_, _, ran_filter)| names(ran_filter))
+        .collect();
+    names(filter).all(|name| ran.contains(name))
+}
+
+/// The `(package, target, filter)` of each non-widened Rust receipt in
+/// `records`, as [`suite_ran`] reads them.
+pub fn record_filters(records: &[(String, Option<String>, TestReceipt)]) -> impl Iterator<Item = (&str, TestTarget, &str)> {
+    records.iter().filter(|(_, _, test)| test.widened.is_none())
+        .filter_map(|(_, package, test)| Some((package.as_deref()?, test.executed_target()?, test.executed_filter()?)))
+}
+
+/// cas-dab0755f: the passing receipts recorded at exactly `head` in `repo`
+/// or a sibling checkout, unvalidated. A cheap read that can only rule proof
+/// out before [`PassingTests`] judges it.
+pub fn passes_at_head(cas_root: &Path, repo: &Path, head: &str) -> Vec<(String, Option<String>, TestReceipt)> {
+    let Ok(repo) = repo.canonicalize() else { return Vec::new() };
+    let prefix = format!("{head}-test-");
+    worktree_receipt_entries(cas_root, &repo, head)
+        .filter(|(_, entry)| entry.file_name().to_str().is_some_and(|name| name.starts_with(&prefix)))
+        .filter_map(|(checkout, entry)| read_passing_test_record(cas_root, &checkout, &entry))
+        .filter(|(tested, ..)| tested == head)
+        .collect()
+}
+
 #[cfg(any(test, feature = "test-support"))]
 pub fn passing_test_receipts(cas_root: &Path, repo: &Path, head: &str) -> Vec<String> {
     PassingTests::new(cas_root, repo, head).receipts()

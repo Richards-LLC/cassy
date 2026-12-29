@@ -3227,6 +3227,10 @@ mod workflow_bindings {
             .map_err(|error| anyhow::anyhow!(error.to_string()))?;
             Ok(Box::new(core))
         }
+
+        fn peer_ask_hold_stands(&self, root: &Path, supervisor_id: &str, task_id: &str, refusal: &str) -> bool {
+            crate::peer_ask_gate::merge_hold_stands(root, supervisor_id, task_id, refusal)
+        }
     }
 
     impl BinarySkewHooks for Host {

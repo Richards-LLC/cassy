@@ -6,7 +6,7 @@
 
 use super::*;
 use crate::bounded_process::{Deadline, run_command};
-use crate::factory_worker_check::{PassingTests, TestReceipt, TestTarget};
+use crate::factory_worker_check::{PassingTests, TestReceipt, TestTarget, record_filters, suite_ran};
 
 const LANE_SCRIPT: &str = "scripts/ci-test-impact.py";
 const LANE_BUDGET: std::time::Duration = std::time::Duration::from_secs(30);
@@ -48,19 +48,13 @@ impl Suite {
 
     /// Every printed name ran, in one receipt or several.
     fn ran(&self, records: &[(String, Option<String>, TestReceipt)]) -> bool {
-        fn names(filter: &str) -> impl Iterator<Item = &str> { filter.split('|').map(str::trim) }
-        let expected_target = self
-            .harness()
-            .map_or(TestTarget::Lib, |harness| TestTarget::Test(harness.to_owned()));
-        let ran: std::collections::BTreeSet<_> = records.iter()
-            .filter(|(_, package, test)| test.widened.is_none()
-                && package.as_deref() == Some(self.package())
-                && test.executed_target().as_ref() == Some(&expected_target))
-            .filter_map(|(_, _, test)| test.executed_filter())
-            .filter(|filter| !filter.contains('&'))
-            .flat_map(names)
-            .collect();
-        self.args.last().is_some_and(|filter| names(filter).all(|name| ran.contains(name)))
+        let target = self.harness().map_or(TestTarget::Lib, |harness| TestTarget::Test(harness.to_owned()));
+        self.args.last().is_some_and(|filter| suite_ran(self.package(), &target, filter, record_filters(records)))
+    }
+
+    /// What [`Self::ran`] needs to judge this suite again, for the hold's data.
+    fn filter(&self) -> serde_json::Value {
+        serde_json::json!({"package": self.package(), "harness": self.harness(), "filter": self.args.last()})
     }
 }
 
@@ -164,6 +158,7 @@ pub(super) fn require(core: &CasCore, task: &Task, repo: &Path, source: &str, ta
     ));
     error.data = Some(serde_json::json!({
         "reason": "tests_not_run", "commit": head, "suites": missing.iter().map(Suite::label).collect::<Vec<_>>(),
+        "filters": missing.iter().map(Suite::filter).collect::<Vec<_>>(),
     }));
     Err(error)
 }

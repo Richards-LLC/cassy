@@ -261,23 +261,50 @@ pub fn task_merge_in_flight(cas_dir: &Path, task: &Task) -> bool {
 pub enum MergeActivity {
     InFlight,
     StalledPreparation(String),
+    /// cas-dab0755f: the delivery's newest merge outcome is a hold no live
+    /// process owns.
+    Held(HeldMerge),
     Idle,
+}
+
+/// The receipt of a `worktree_merge` that ended `held`, as its caller saw it.
+#[derive(Debug, Clone)]
+pub struct HeldMerge {
+    pub receipt: String,
+    /// The refusal's structured data, or `Null`.
+    pub data: serde_json::Value,
+    pub message: String,
 }
 
 /// Keep a stale hold available for diagnosis without giving it ownership
 /// of the merge or masking a live retry or landing candidate.
 pub fn task_merge_activity(cas_dir: &Path, task: &Task) -> MergeActivity {
+    merge_activity(cas_dir, task, std::time::SystemTime::now().checked_sub(RECEIPT_REFRESH_WINDOW))
+}
+
+/// [`task_merge_activity`] reading every merge receipt of the task's current
+/// delivery cycle, not only the refresh window's, so an old unretried hold
+/// still reads as held (cas-dab0755f).
+pub fn task_merge_activity_in_cycle(cas_dir: &Path, task: &Task) -> MergeActivity {
+    let since = task.deliverables.published_delivery.as_ref()
+        .map(|published| std::time::SystemTime::from(published.observed_at - chrono::Duration::seconds(1)));
+    merge_activity(cas_dir, task, Some(since.unwrap_or(std::time::UNIX_EPOCH)))
+}
+
+fn merge_activity(cas_dir: &Path, task: &Task, since: Option<std::time::SystemTime>) -> MergeActivity {
     if task.is_terminal() {
         return MergeActivity::Idle;
     }
     if task.deliverables.green_merge_commit.is_some() && !task.deliverables.merge_conflicted {
         return MergeActivity::InFlight;
     }
-    let mut pipelines = load_merge_pipelines(cas_dir, std::slice::from_ref(task));
+    let mut pipelines = load_merge_pipelines(cas_dir, std::slice::from_ref(task), since);
     if pipelines.states.get(&task.id).is_some_and(MergePipelineState::is_merge_in_flight) {
         MergeActivity::InFlight
     } else if let Some(receipt) = pipelines.stalled.remove(&task.id) {
         MergeActivity::StalledPreparation(receipt)
+    } else if let Some(hold) = pipelines.held.remove(&task.id) {
+        MergeActivity::Held(hold)
     } else {
         MergeActivity::Idle
     }
@@ -1056,16 +1083,21 @@ fn load_reminders(store: &SqliteReminderStore) -> Vec<Reminder> {
 /// for non-terminal tasks (cas-3d12). Read-only and bounded so director
 /// snapshots stay within their refresh budget even on long-lived stores.
 fn load_merge_pipeline_states(cas_dir: &Path, tasks: &[Task]) -> HashMap<String, MergePipelineState> {
-    load_merge_pipelines(cas_dir, tasks).states
+    load_merge_pipelines(cas_dir, tasks, std::time::SystemTime::now().checked_sub(RECEIPT_REFRESH_WINDOW)).states
 }
+
+/// A large receipt directory is read only through `.active` pointers touched
+/// this recently, so a refresh stays sub-millisecond.
+const RECEIPT_REFRESH_WINDOW: std::time::Duration = std::time::Duration::from_secs(6 * 3600);
 
 #[derive(Default)]
 struct MergePipelines {
     states: HashMap<String, MergePipelineState>,
     stalled: HashMap<String, String>,
+    held: HashMap<String, HeldMerge>,
 }
 
-fn load_merge_pipelines(cas_dir: &Path, tasks: &[Task]) -> MergePipelines {
+fn load_merge_pipelines(cas_dir: &Path, tasks: &[Task], since: Option<std::time::SystemTime>) -> MergePipelines {
     let active_tasks: HashMap<&str, &Task> = tasks
         .iter()
         .filter(|task| !task.is_terminal() && task.task_type != TaskType::Epic)
@@ -1192,8 +1224,9 @@ fn load_merge_pipelines(cas_dir: &Path, tasks: &[Task]) -> MergePipelines {
         .map(|(id, task)| (*id, *task))
         .collect();
     let mut stalled = HashMap::new();
+    let mut held = HashMap::new();
     if !remaining.is_empty() {
-        load_in_flight_merge_receipts(cas_dir, &remaining, &invalidated_at, &mut states, &mut stalled);
+        load_in_flight_merge_receipts(cas_dir, &remaining, &invalidated_at, since, &mut states, &mut stalled, &mut held);
     }
 
     // 5. Landing-candidate queue state (0-few small files per target branch).
@@ -1206,7 +1239,7 @@ fn load_merge_pipelines(cas_dir: &Path, tasks: &[Task]) -> MergePipelines {
         load_landing_candidate_states(cas_dir, &remaining, &mut states);
     }
 
-    MergePipelines { states, stalled }
+    MergePipelines { states, stalled, held }
 }
 
 /// Cross-platform liveness probe for a recorded PID: an in-flight merge
@@ -1284,8 +1317,10 @@ fn load_in_flight_merge_receipts(
     cas_dir: &Path,
     remaining: &HashMap<&str, &Task>,
     invalidated_at: &HashMap<String, chrono::DateTime<chrono::Utc>>,
+    since: Option<std::time::SystemTime>,
     states: &mut HashMap<String, MergePipelineState>,
     stalled: &mut HashMap<String, String>,
+    held: &mut HashMap<String, HeldMerge>,
 ) {
     let dir = cas_dir.join("merge-receipts");
     let Ok(entries) = std::fs::read_dir(&dir) else {
@@ -1304,12 +1339,11 @@ fn load_in_flight_merge_receipts(
 
     // Long-lived stores can accumulate thousands of historical receipt JSONs.
     // Scan all JSONs in small/test directories; in large directories follow
-    // only recently-updated `.active` pointers so refresh stays sub-millisecond.
+    // only `.active` pointers updated since `since`.
     let candidate_paths: Vec<PathBuf> = if json_files.len() <= 64 {
         json_files
     } else {
-        let cutoff = std::time::SystemTime::now()
-            .checked_sub(std::time::Duration::from_secs(6 * 3600));
+        let cutoff = since;
         let mut resolved = Vec::new();
         let mut seen_paths = HashSet::new();
         for active in active_files {
@@ -1349,6 +1383,7 @@ fn load_in_flight_merge_receipts(
         reason: Option<String>,
         process_id: Option<u32>,
         detail: Option<String>,
+        hold: Option<HeldMerge>,
     }
 
     // Track the newest receipt per task across all states so a newer
@@ -1409,6 +1444,20 @@ fn load_in_flight_merge_receipts(
             (None, Some(rid)) => Some(format!("receipt {rid}")),
             (None, None) => None,
         };
+        let hold = (state == "held").then(|| HeldMerge {
+            receipt: value.get("receipt_id").and_then(|v| v.as_str()).unwrap_or(&file_name).to_string(),
+            data: value
+                .pointer("/result/error/data")
+                .or_else(|| value.pointer("/result/ok/structuredContent"))
+                .or_else(|| value.pointer("/result/ok/structured_content"))
+                .cloned()
+                .unwrap_or_default(),
+            message: value
+                .pointer("/result/error/message")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string(),
+        });
         newest.insert(
             task_id.to_string(),
             NewestReceipt {
@@ -1418,6 +1467,7 @@ fn load_in_flight_merge_receipts(
                 reason,
                 process_id,
                 detail,
+                hold,
             },
         );
     }
@@ -1454,6 +1504,10 @@ fn load_in_flight_merge_receipts(
             ("preparing" | "merged", _) => live_process(),
             _ => false,
         };
+        if !is_live && let Some(hold) = receipt.hold {
+            held.insert(task_id, hold);
+            continue;
+        }
         if is_live {
             states.insert(
                 task_id,

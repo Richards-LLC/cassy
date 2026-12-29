@@ -703,7 +703,7 @@ fn guide_shell_guard_stops_interactive_auth_without_echoing_input() {
         "printf '%s' \"$(op read op://SENTINEL/item/key)\"",
         "env -S 'op account list'", "sh <<'SH'\nop vault list\nSH",
         "bash -c -- 'op vault list'", "sh -ec -- 'op whoami'",
-        "bash <<< 'op vault list'", "<<<'op vault list' env bash -s",
+        "bash <<< 'op vault list'", "<<<'op vault list' env bash -s", "bash -n +n /dev/stdin <<< 'op whoami'",
         "env bash <<'SH'\nop vault list\nSH", "printf '%s' 'op vault list' | sh",
         "timeout -- 5 op vault list", "flock -- lock op vault list", "chrt -- 1 op vault list",
         "env -S 'hitchhiker project plan' --check-vaults",
@@ -741,7 +741,7 @@ fn guide_shell_guard_stops_interactive_auth_without_echoing_input() {
         "bash -c -- 'echo ok' 'op vault list'", "env -S 'printf %s' 'ok; op vault list'",
         "env -S 'hitchhiker project plan' --input-json -",
         "env -S 'echo x;op vault list'", "printf 'echo %s\\n' 'op vault list' | sh",
-        "bash -n <<< 'op vault list'", "bash -nc 'op vault list'", "bash -o noexec -c 'op whoami'",
+        "bash -n /dev/stdin <<< 'op whoami'", "bash -nc 'op vault list'", "bash -o noexec -c 'op whoami'",
         "bash -c 'sh -n' <<'EOF'\nop vault list\nEOF", "printf '%s' 'op whoami' | bash -n",
     ] {
         shell(command, false);

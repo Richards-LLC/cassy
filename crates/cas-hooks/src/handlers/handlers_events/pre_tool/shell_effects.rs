@@ -1703,9 +1703,6 @@ pub(super) fn shell_source(shell: &str, args: &[String]) -> Result<ShellSource, 
         }
         at += 1 + values;
     }
-    if noexec {
-        return Ok(ShellSource::Rejected);
-    }
     if at > args.len() {
         return Err(UNRESOLVED);
     }
@@ -1715,9 +1712,10 @@ pub(super) fn shell_source(shell: &str, args: &[String]) -> Result<ShellSource, 
         return Err(UNRESOLVED);
     }
     match args.get(at) {
+        Some(path) if !command && !stdin && !matches!(path.as_str(), "/dev/stdin" | "/dev/fd/0") => Ok(ShellSource::Script(at)),
+        _ if noexec => Ok(ShellSource::Rejected),
         Some(_) if command => Ok(ShellSource::Command(at)),
         None if command => Err(UNRESOLVED),
-        Some(_) if !stdin => Ok(ShellSource::Script(at)),
         _ => Ok(ShellSource::Stdin),
     }
 }

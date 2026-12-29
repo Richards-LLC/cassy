@@ -1795,8 +1795,7 @@ fn scan_script(
                         Ok(ShellSource::Command(at)) => {
                             scan_script(&args[at], depth + 1, found, state.env, input);
                         }
-                        Ok(ShellSource::Rejected) => {}
-                        Ok(ShellSource::Script(i)) if !matches!(args[i].as_str(), "/dev/stdin" | "/dev/fd/0") => {}
+                        Ok(ShellSource::Rejected | ShellSource::Script(_)) => {}
                         Err(_) => {
                             if let Some(payload) = shell_command_payload(args) {
                                 scan_script(payload, depth + 1, found, state.env, input);
@@ -1804,7 +1803,7 @@ fn scan_script(
                                 found.unread.push(text.clone());
                             }
                         }
-                        _ => match input {
+                        Ok(ShellSource::Stdin) => match input {
                             Some(Ok(text)) => scan_script(text, depth + 1, found, state.env, None),
                             Some(Err(text)) => found.unread.push(text.clone()),
                             None => {}

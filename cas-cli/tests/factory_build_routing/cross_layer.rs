@@ -205,6 +205,11 @@
         let tasks = core.open_task_store().unwrap();
         for action in ["update", "create", "mac-unavailable", "wrong-local", "mac-peer", "spawn"] {
             mac_available.store(action == "mac-peer", Ordering::Relaxed);
+            // On macOS a busy builder alone still leaves a local implementation slot.
+            let _host = (action == "mac-unavailable").then(|| {
+                std::fs::write(root.join("loadavg"), "1000000").unwrap();
+                crate::factory_build_guard::host_fixture::HostFixture::new(&root, &root)
+            });
             let id = format!("cas-{action}");
             let title = match action {
                 "mac-unavailable" | "mac-peer" => "macOS: peer mailbox test fails (/var vs /private/var)".to_string(),

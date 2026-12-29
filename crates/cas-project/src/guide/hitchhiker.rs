@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
 use std::time::Duration;
 
+use cas_runtime::harness_policy::role_name_from_env;
 use cas_runtime::bounded_process::{Command, Deadline, run_command_with_stdin};
 use serde::Deserialize;
 use serde_json::Value;
@@ -24,7 +25,6 @@ pub(super) struct Applied {
     pub revision: String,
     pub pushed: bool,
 }
-
 
 pub(super) struct Hitchhiker<'a> {
     executable: PathBuf,
@@ -74,6 +74,14 @@ impl<'a> Hitchhiker<'a> {
             command.env("HOME", home);
         }
         command
+    }
+
+    // Only the explicit publishing action and its remote readback may use host SSH.
+    fn allow_host_ssh(command: &mut Command) {
+        if matches!(role_name_from_env().as_deref(), None | Some("supervisor"))
+            && let Some(socket) = std::env::var_os("SSH_AUTH_SOCK") {
+            command.env("SSH_AUTH_SOCK", socket);
+        }
     }
 
     fn run(&self, command: &mut Command, input: Option<&[u8]>) -> Option<Output> {
@@ -153,6 +161,9 @@ impl<'a> Hitchhiker<'a> {
         } else {
             command.arg("--create-only");
         }
+        if sync {
+            Self::allow_host_ssh(&mut command);
+        }
         let result = self.run(&mut command, (!retry).then_some(input)).ok_or(UNVERIFIED)?;
         let success = result.status.success();
         let body = if success {
@@ -178,7 +189,9 @@ impl<'a> Hitchhiker<'a> {
     }
 
     fn status(&self) -> Option<Status> {
-        self.run(self.command(&["sync", "status", "--json", "--hub"]).arg(self.hub), None)
+        let mut command = self.command(&["sync", "status", "--json", "--hub"]);
+        Self::allow_host_ssh(&mut command);
+        self.run(command.arg(self.hub), None)
             .filter(|result| result.status.success())
             .and_then(|result| serde_json::from_slice(&result.stdout).ok())
     }

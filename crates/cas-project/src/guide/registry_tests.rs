@@ -258,6 +258,8 @@ fn onboarding_is_revision_checked_and_verifies_the_selected_hub_after_sync() {
     fs::set_permissions(&cli, fs::Permissions::from_mode(0o700)).unwrap();
     env.set("PATH", "/usr/bin:/bin");
     env.set("OP_SERVICE_ACCOUNT_TOKEN", TOKEN);
+    env.set("SSH_AUTH_SOCK", "/fixture/agent");
+    fs::write(hub.join("expect-host-ssh"), "").unwrap();
     env.set("HITCHHIKER_HUB", hub);
     env.remove("HITCHHIKER_BIN");
     let mut env = env.enter_dir(cassy.path());

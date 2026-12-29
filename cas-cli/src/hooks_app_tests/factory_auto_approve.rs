@@ -187,11 +187,24 @@ fn h33_only_accepts_inspectable_guide_contracts() {
     use serde_json::json;
 
     let mut env = super::fixtures::home_env();
-    let (root, worktree) = fixture(&mut env);
+    env.remove("MEM_SYNC_DISABLED");
+    let (project, worktree) = fixture(&mut env);
+    let root = crate::store::init_cas_dir(project.path()).unwrap();
     let cwd = worktree.path().canonicalize().unwrap();
+    let mut rule = cas_types::Rule::new("rule-guide-read".into(), "Read fixture".into());
+    rule.status = cas_types::RuleStatus::Proven;
+    rule.helpful_count = crate::config::Config::load(&root).unwrap().sync.min_helpful;
+    rule.auto_approve_tools = Some("Read".into());
+    rule.auto_approve_paths = Some(format!("{}/*", cwd.display()));
+    crate::store::open_rule_store_local(&root).unwrap().add(&rule).unwrap();
+
     let check = |tool, data, allowed: bool| {
         let input = tool_input(&cwd, tool, data);
-        for output in [handle_pre_tool_use(&input, Some(root.path())).unwrap(), pre_tool_without_stores(&input)] {
+        for output in [
+            handle_pre_tool_use(&input, Some(&root)).unwrap(),
+            crate::hooks::handle_hook_with_root("PreToolUse", input.clone(), || None::<&std::path::Path>).unwrap(),
+            pre_tool_without_stores(&input),
+        ] {
             if allowed {
                 assert!(allow_reason(&output).is_some(), "{tool} should pass");
             } else {
@@ -209,6 +222,8 @@ fn h33_only_accepts_inspectable_guide_contracts() {
         std::fs::write(&path, valid).unwrap();
         check("Read", json!({"file_path": path}), true);
     }
+    let approved = call(&root, &cwd, "Read", json!({"file_path": nested}));
+    assert!(allow_reason(&approved).unwrap().contains(&rule.id));
     for name in [".env", ".env.local", ".env.production", ".env.op.bak"] {
         check("Write", json!({"file_path": cwd.join(name), "content": valid}), false);
         std::fs::write(cwd.join(name), valid).unwrap();
@@ -216,7 +231,12 @@ fn h33_only_accepts_inspectable_guide_contracts() {
     }
     check("Write", json!({"file_path": nested}), false);
     check("Edit", json!({"file_path": nested, "new_string": valid}), false);
+    std::fs::write(&nested, "API_KEY=op://ps-example-dev/backend/API_KEY").unwrap();
+    check("append_file", json!({"path": nested, "content": valid}), false);
+    check("Write", json!({"file_path": nested, "content": valid, "append": true}), false);
+    check("NotebookEdit", json!({"notebook_path": nested}), false);
     check("Bash", json!({"command": "printf x > apps/backend/.env.op"}), false);
+    check("Bash", json!({"command": "sed -i s/a/b/ apps/backend/.env.op"}), false);
     check("apply_patch", json!({"command": "*** Begin Patch\n*** Add File: .env.op\n+x\n*** End Patch"}), false);
     #[cfg(unix)]
     {
@@ -234,14 +254,15 @@ fn h33_only_accepts_inspectable_guide_contracts() {
     for invalid in [
         "LOG_LEVEL=debug", &format!("{valid}KEY=op://Personal/backend/key"), &format!("{valid}DB=op://ps-demo-prod/missing"),
         &format!("{valid}DB_PASSWORD=SYNTHETIC"), &format!("{valid}MODE=ghp_SYNTHETIC"),
+        &format!("{valid}# AWS_SECRET_ACCESS_KEY=SYNTHETIC"), &format!("{valid}MODE=dev # db_pass = SYNTHETIC"),
         &format!("{valid}# ghp_SYNTHETIC"), &format!("{valid}malformed"),
     ] {
         check("Write", json!({"file_path": ".env.op", "content": invalid}), false);
         std::fs::write(&nested, invalid).unwrap();
         check("Read", json!({"file_path": nested}), false);
     }
-    std::fs::write(root.path().join("config.toml"), "[hooks.pre_tool_use.protection]\nfiles = ['.env', '.env.op']\n").unwrap();
-    let output = call(root.path(), &cwd, "Read", json!({"file_path": cwd.join(".env.op")}));
+    std::fs::write(root.join("config.toml"), "[hooks.pre_tool_use.protection]\nfiles = ['.env', '.env.op']\n").unwrap();
+    let output = call(&root, &cwd, "Read", json!({"file_path": cwd.join(".env.op")}));
     assert!(deny_reason(&output).unwrap().contains("H-33"));
 }
 

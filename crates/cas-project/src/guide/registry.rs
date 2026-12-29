@@ -650,33 +650,33 @@ pub fn is_env_op_contract(text: &str) -> bool {
     static POINTER: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"^op://ps-[a-z0-9-]+-(dev|prod)/[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$").unwrap()
     });
-    const SECRET_MARKERS: &[&str] = &["KEY", "SECRET", "TOKEN", "PASS", "PRIVATE", "CREDENTIAL", "DATABASE_URL", "DSN", "AUTH"];
+    // The Guide matches these markers anywhere in an assignment key. A
+    // commented-out assignment or an inline comment is still visible to Read.
+    static SECRET_ASSIGNMENT: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)(KEY|SECRET|TOKEN|PASS|PRIVATE|CREDENTIAL|DATABASE_URL|DSN|AUTH)[a-z0-9_]*\s*[:=]").unwrap()
+    });
 
     if text.contains('\0') {
         return false;
     }
     let mut has_pointer = false;
     for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
-        if line.starts_with('#') {
-            if is_credential(line) {
+        if !line.starts_with('#') {
+            let Some((key, value)) = line.split_once('=') else { return false };
+            let value = value.trim();
+            if !KEY.is_match(key.trim()) {
                 return false;
             }
-            continue;
+            if POINTER.is_match(value) && !is_credential(value) {
+                has_pointer = true;
+                continue;
+            }
+            if value.to_ascii_lowercase().contains("op://") {
+                return false;
+            }
         }
-        let Some((key, value)) = line.split_once('=') else { return false };
-        let (key, value) = (key.trim(), value.trim());
-        if !KEY.is_match(key) || is_credential(value) {
+        if SECRET_ASSIGNMENT.is_match(line) || is_credential(line) {
             return false;
-        }
-        if POINTER.is_match(value) {
-            has_pointer = true;
-        } else {
-            let upper = key.to_ascii_uppercase();
-            if value.to_ascii_lowercase().contains("op://")
-                || SECRET_MARKERS.iter().any(|marker| upper.contains(marker))
-            {
-                return false;
-            }
         }
     }
     has_pointer

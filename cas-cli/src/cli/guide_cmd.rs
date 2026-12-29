@@ -33,7 +33,7 @@ pub enum GuideCommands {
     Onboard {
         /// Whole JSON plan from onboard, or - for stdin. Edit only entry.project and keep both revisions.
         plan: Option<PathBuf>,
-        /// Save the approved plan and sync it to the shared Guide
+        /// Save and share the approved project and its infrastructure snapshot through Guide sync
         #[arg(long)]
         apply: bool,
         /// With --apply, save locally without sharing

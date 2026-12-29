@@ -2119,6 +2119,9 @@ fn guide_entry_saved_in_the_cli_is_read_and_edited_over_mcp() {
         command
             .current_dir(&project)
             .env("HOME", home.path())
+            .env_remove("HITCHHIKER_HUB")
+            .env_remove("HITCHHIKER_BIN")
+            .env_remove("OP_SERVICE_ACCOUNT_TOKEN")
             .env("CAS_ROOT", project.join(".cas"))
             .env("CAS_DIR", project.join(".cas"))
             .env("CLAUDE_PROJECT_DIR", &project);
@@ -2190,4 +2193,87 @@ fn guide_entry_saved_in_the_cli_is_read_and_edited_over_mcp() {
     assert_eq!(refused["structuredContent"]["kind"], "secret");
     assert!(!refused.to_string().contains(&token));
     assert_eq!(std::fs::read(&registry).unwrap(), on_disk);
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        let hhg = home.path().join(".local/bin/hitchhiker");
+        std::fs::create_dir_all(hhg.parent().unwrap()).unwrap();
+        std::fs::write(&hhg, include_bytes!("../../crates/cas-project/src/guide/fixtures/hitchhiker")).unwrap();
+        std::fs::set_permissions(&hhg, std::fs::Permissions::from_mode(0o700)).unwrap();
+        // The shared Hitchhiker fixture reads the JSON subset of YAML.
+        let before = serde_json::to_vec(&serde_yaml::from_slice::<Value>(&on_disk).unwrap()).unwrap();
+        std::fs::write(&registry, &before).unwrap();
+        let mut plan = entry(&["guide", "onboard"]);
+        assert_eq!(plan, guide_tool(json!({"action":"onboard"}))["structuredContent"]);
+        assert_eq!(plan["status"], "preview");
+        assert_eq!(plan["entry"]["project"]["primary_owner"], "Dana");
+        for detail in ["docs", "procedures", "infra"] {
+            assert!(plan["missing"].as_array().unwrap().contains(&json!(detail)));
+        }
+        let path = file.to_str().unwrap();
+        plan["entry"]["project"]["backup_owner"] = json!("Robin");
+        std::fs::write(&file, plan.to_string()).unwrap();
+        let edited = entry(&["guide", "onboard", path]);
+        assert_eq!(edited, guide_tool(json!({"action":"onboard", "plan":plan}))["structuredContent"]);
+        assert!(edited["changed"].as_array().unwrap().contains(&json!("backup_owner")));
+        let mut incomplete = plan.clone();
+        incomplete.as_object_mut().unwrap().remove("revision");
+        for request in [
+            json!({"action":"onboard", "apply":true}),
+            json!({"action":"onboard", "plan":incomplete, "apply":true}),
+            json!({"action":"onboard", "plan":plan, "apply":true, "project":"/other"}),
+        ] {
+            assert_eq!(guide_tool(request)["structuredContent"]["kind"], "invalid");
+        }
+        let mut leaky = plan.clone();
+        leaky["entry"]["project"]["primary_owner"] = json!(token);
+        let secret = guide_tool(json!({"action":"onboard", "plan":leaky, "apply":true}));
+        assert_eq!(secret["structuredContent"]["kind"], "secret");
+        assert!(!secret.to_string().contains(&token));
+        assert_eq!(std::fs::read(&registry).unwrap(), before);
+        assert!(!guide.join("guide/infra/acme.json").exists());
+        let remote = guide.join("remote.json");
+        assert!(!remote.exists());
+
+        let saved = entry(&["guide", "onboard", path, "--apply", "--local-only"]);
+        assert_eq!(saved["status"], "local_only");
+        assert_ne!(saved["revision"], plan["revision"]);
+        assert!(!remote.exists());
+        let after = std::fs::read(&registry).unwrap();
+        for apply in [false, true] {
+            let stale = guide_tool(json!({"action":"onboard", "plan":plan, "apply":apply}));
+            assert_eq!(stale["isError"], true);
+            assert_eq!(stale["structuredContent"]["kind"], "stale");
+            assert!(stale["structuredContent"].get("status").is_none());
+            let mut cli = command();
+            cli.args(["--json", "guide", "onboard", path]);
+            if apply {
+                cli.arg("--apply");
+            }
+            let refusal = cli.output().unwrap();
+            assert!(!refusal.status.success());
+            assert_eq!(serde_json::from_slice::<Value>(&refusal.stdout).unwrap(), stale["structuredContent"]);
+        }
+        assert_eq!(std::fs::read(&registry).unwrap(), after);
+        assert_eq!(entry(&["guide", "onboard"])["entry"]["project"], plan["entry"]["project"]);
+        let failed = guide.join("sync-fails");
+        std::fs::write(&failed, "").unwrap();
+        std::fs::write(&file, saved.to_string()).unwrap();
+        let cli = command().args(["--json", "guide", "onboard", path, "--apply"]).output().unwrap();
+        assert!(!cli.status.success());
+        let retry = serde_json::from_slice::<Value>(&cli.stdout).unwrap();
+        assert_eq!(retry["status"], "sync_failed");
+        assert_eq!(retry["revision"], saved["revision"]);
+        let partial = guide_tool(json!({"action":"onboard", "plan":retry, "apply":true}));
+        assert_eq!(partial["isError"], true);
+        assert_eq!(partial["structuredContent"]["status"], "sync_failed");
+        assert!(partial["structuredContent"]["recovery"].is_string());
+        std::fs::remove_file(failed).unwrap();
+        let shared = guide_tool(json!({"action":"onboard", "plan":partial["structuredContent"], "apply":true}));
+        assert_eq!(shared["structuredContent"]["status"], "synced");
+        assert_eq!(std::fs::read(remote).unwrap(), after);
+        assert_eq!(entry(&["--json", "guide", "list"])["entries"].as_array().unwrap().len(), 1);
+    }
 }

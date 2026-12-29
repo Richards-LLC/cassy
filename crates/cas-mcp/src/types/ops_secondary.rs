@@ -685,7 +685,7 @@ pub struct GuideRequest {
     #[serde(default)]
     pub plan: Option<serde_json::Value>,
 
-    #[schemars(description = "onboard: preview by default. Set true only after approval to save and sync the plan.")]
+    #[schemars(description = "onboard: preview by default. True saves and syncs the project and its infrastructure snapshot after approval.")]
     #[serde(default, deserialize_with = "deser::option_bool")]
     pub apply: Option<bool>,
 

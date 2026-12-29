@@ -6,14 +6,14 @@ Cassy uses your Hitchhiker's Guide checkout for the CLI, MCP and Commander.
 
 From a registered Cassy checkout, run `cas guide onboard` or call the `guide`
 MCP tool with `{"action":"onboard"}`. This previews the project without saving.
-Review `entry.project`, `changed`, `missing` and the vault checks. Fill in
-missing owners, documentation, procedures and deployment details, including
-infrastructure targets in `ci_deploy.targets`. Use vault names only. Keep
-credentials in 1Password.
+Review `entry.project`, `changed`, `missing` and the vault status. Fill in
+owners, documentation, procedures and deployment details in `entry.project`.
+Use vault names only. Keep credentials in 1Password. A missing `infra` entry
+refers to the separate infrastructure inventory collected on apply.
 
 In MCP, send the whole result back as `plan` with only `entry.project` edited.
 Call `onboard` again to preview those changes. After approval, add `apply: true`
-to **save and sync to the shared Guide**. For a local save, also pass
+to **save and sync the project and its infrastructure snapshot**. For a local save, also pass
 `local_only: true`. No file is needed.
 
 The CLI accepts the same plan as a file or on standard input with `-`.
@@ -30,9 +30,11 @@ A null top-level `revision` permits creation only. If the plan is stale, start
 from a fresh preview and reapply your edits.
 
 Only `synced` confirms sharing. A `local_only` result stays on this machine.
-If sync fails, the CLI exits nonzero and MCP sets `isError`. Check the
-`sync_failed` result and follow `recovery` before retrying. For `unsupported`
-or `auth_required`, follow `recovery` and preview again before applying.
+If sync fails after saving, the CLI exits nonzero and MCP sets `isError`.
+Follow `recovery`. To retry sharing after approval, pass the entire
+`sync_failed` or `local_only` result back as the plan with `--apply` or
+`apply: true`. It contains the saved revision. For `unsupported` or
+`auth_required`, follow `recovery` and preview again before applying.
 
 ## Set up a machine once
 

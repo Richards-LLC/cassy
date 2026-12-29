@@ -7,6 +7,85 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [5.37.0] - 2026-12-29
+
+### Fixed — Factory
+
+- **Epic close reports what was checked** — Was: An automatic close could say every
+  delivery reached the default branch even when the epic targeted another branch.
+  Now: The close reason reports that every child task is closed or cancelled.
+- **Antigravity conversations link to their Mac session** — Was: Homebrew's `agy`
+  runs a binary named `antigravity`, which Cassy did not recognise, so the
+  conversation was never linked to its session. Now: Cassy recognises both names and
+  links the session's own conversation, while nested processes stay excluded.
+- **Epic completion leaves worker branches alone** — Was: Completing an epic could merge
+  branches from active workers on unrelated tasks.
+  Now: Completion clears the terminal title and leaves branches and worktrees alone.
+- **Commander mirroring no longer delays assignments** — Was: reading supervisor
+  and worker transcripts held the factory's only database writer for seconds,
+  and every new line rewrote all recent replies. Now: transcripts are read
+  separately, and only new or changed replies are written.
+- **Supervisor start-clock helper builds on non-Linux targets** — Was: The macOS and
+  other non-Linux implementations were private, so their caller could fail to compile.
+  Now: The helper has the same public visibility across supported targets.
+- **Routine worker starts avoid old triage history** — Was: Staffing could scan
+  historical triage entries before checking the requested tasks.
+  Now: Cassy checks those tasks first and consults open findings only when the triage
+  advisory applies.
+- **Antigravity alerts account for held messages** — Was: Queued messages on a busy
+  Antigravity session could trigger false stall alerts.
+  Now: Cassy looks for the message's complete delivery stamp in the worker's
+  transcript and allows for the gap after a turn ends before flagging a stall.
+  This requires the Antigravity conversation to be linked to its Cassy session
+  so Cassy can read the worker's transcript.
+
+### Fixed — Storage
+
+- **Bounded database reads wake on time on macOS** — Was: macOS could delay lock retries
+  past a bounded read’s deadline by grouping timer wakeups.
+  Now: SQLite, mutex and file-lock retries use a deadline-aware timer when a wait budget
+  applies.
+
+### Fixed — Reports
+
+- **Report PDFs print inside macOS worker sessions** — Was: Chromium could exit at
+  launch inside the macOS worker sandbox.
+  Now: The PDF printer retries with macOS-compatible Chromium settings when it hits that
+  launch error.
+- **Release report links respect the output directory** — Was: Reports saved outside
+  their project could expose a local path in a broken GitHub link.
+  Now: Report links use GitHub only for output inside the project and use sibling
+  filenames for outside output.
+
+### Added — Skills
+
+- **Give each new product its own brand guide** — Was: a new product had no
+  prescribed way to set up its brand. Now: the `cas-brand-guide` skill builds a
+  `brand-guide/` folder from the product's own identity, for internal and client
+  products, with a guide and sample delivery report, client update and SOW as
+  PDFs. It refreshes its own guide in place, never replaces a supplied guide or
+  example, accepts a product name set in type as the logo, and asks for
+  a missing logo, palette or typeface instead of inventing one.
+
+### Changed — CI
+
+- **Main can reuse a matching hosted precheck** — Was: Main could rerun validation after
+  a hosted precheck had already passed on the same source tree.
+  Now: Main can reuse the receipt from a fully green first attempt for that exact tree.
+
+### Changed — Factory
+
+- **Approved independent work starts in parallel by default** — Was: approved
+  tasks were staffed one at a time. Now: Cassy staffs eligible tasks together,
+  gives each task its own isolated worker, and explains when a dependency, hold
+  or capacity limit keeps a task waiting.
+
+### Fixed — CI
+
+- **Release prechecks fail when the test suite is red** — Was: A dispatched release
+  precheck could show green Fast Validation even when its test build or shards failed.
+  Now: Fast Validation requires the release precheck suite to pass.
+
 ## [5.36.0] - 2026-12-29
 
 ### Fixed — Factory

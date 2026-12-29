@@ -202,11 +202,11 @@ pub fn start_clock_at((at, _): Stamp) -> Option<u64> {
     Some(nanos / (1_000_000_000 / hz))
 }
 #[cfg(target_os = "macos")]
-fn start_clock_at((_, wall): Stamp) -> Option<u64> {
+pub fn start_clock_at((_, wall): Stamp) -> Option<u64> {
     u64::try_from(wall.duration_since(std::time::UNIX_EPOCH).ok()?.as_micros()).ok()
 }
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-fn start_clock_at(_: Stamp) -> Option<u64> { None }
+pub fn start_clock_at(_: Stamp) -> Option<u64> { None }
 
 /// The installed build a reconnect would bring the supervisor to, if its live Cassy MCP runs another.
 fn lagging_build(root: &std::path::Path, session: &str, supervisor: &str, attempted: Option<&str>) -> Option<String> {

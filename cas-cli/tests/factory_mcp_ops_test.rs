@@ -2134,6 +2134,8 @@ async fn staff_ready_refills_after_refusal_and_replays_without_duplicates() {
     let failed_name = &failed.worker_names[0];
     queues.bind_spawn(failed.id, "fixture", failed_name).unwrap();
     assert_eq!(queues.get("fixture", failed_name).unwrap().revision, 0);
+    cas::ui::factory::assign_task_to_new_worker_with_review(&env.cas_root, &pending, failed_name).unwrap();
+    cas::ui::factory::app::render_and_ops::epic_workers::release_preassign_if_bound(&env.cas_root, &pending, failed_name);
     env.spawn_queue().record_spawn_state(failed.id, cas_store::SpawnLifecycleState::Failed, Some(failed_name), None).unwrap();
 
     for id in [&pending, &direct, &tail] {

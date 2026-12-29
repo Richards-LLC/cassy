@@ -109,11 +109,7 @@ pub fn worker_lock(root: &Path, worker: &Agent, operation: &str) -> Result<File,
 /// Plain starts serialize without a queue-specific contention refusal. Keep
 /// the runtime free while waiting for another process's start to finish.
 pub async fn wait_for_worker_start(root: &Path, worker: &Agent) -> Result<File, McpError> {
-    wait_for_worker_lock(root, worker, "start").await
-}
-
-async fn wait_for_worker_lock(root: &Path, worker: &Agent, operation: &str) -> Result<File, McpError> {
-    wait_for_lock(worker_lock_file(root, worker, operation)?).await
+    wait_for_lock(worker_lock_file(root, worker, "start")?).await
 }
 
 async fn wait_for_lock(file: File) -> Result<File, McpError> {
@@ -1014,31 +1010,19 @@ pub async fn reconcile_worker_task_queues(
         if queue.revision == 0 {
             continue;
         }
-        // Repair an older execution cursor if its transfer or release was
-        // interrupted. A queue with a tail still owns the completion barrier.
+        // A blocked owner may yield its lease. A transferred task with a
+        // tail still orders that tail, but a standalone old cursor can go.
         if queue.current_started && let Some(id) = queue.current_task.as_deref()
             && let Ok(task) = tasks.get(id)
             && !task.is_terminal()
-            && !cas_types::task_assignee_matches(task.assignee.as_deref(), &worker.id, &worker.name)
         {
-            if task.assignee.is_some() && !queue.pending.is_empty() { continue; }
-            clear_cursor(&mut queue);
-            queues.save(session, &worker.name, &mut queue).map_err(error)?;
-        }
-        // Started work can yield its lease while blocked. Preserve that
-        // execution; only an unstarted spawn head is eligible for skip repair.
-        if queue.current_started
-            && queue.current_task.as_deref().is_some_and(|id| {
-                tasks.get(id).is_ok_and(|task| {
-                    cas_types::task_assignee_matches(task.assignee.as_deref(), &worker.id, &worker.name)
-                        && !task.is_terminal()
-                        && !(matches!(task.status, TaskStatus::Closed | TaskStatus::AwaitingMerge)
-                            && !task.deliverables.merge_conflicted)
-                        && !(queue.starting && task.status == TaskStatus::InProgress)
-                })
-            })
-        {
-            continue;
+            let owns = cas_types::task_assignee_matches(task.assignee.as_deref(), &worker.id, &worker.name);
+            if !owns && (queue.pending.is_empty() || task.assignee.is_none()) {
+                clear_cursor(&mut queue);
+                queues.save(session, &worker.name, &mut queue).map_err(error)?;
+            } else if !(owns && queue.starting && task.status == TaskStatus::InProgress) {
+                continue;
+            }
         }
         let predecessor = if queue.starting {
             queue.dispatch_from.clone()

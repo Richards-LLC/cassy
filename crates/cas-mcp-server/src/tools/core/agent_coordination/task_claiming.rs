@@ -1183,7 +1183,6 @@ impl CasCore {
             data: None,
         })?;
 
-        self.settle_task_queues(queues, &task).await?;
         // Release the prior lease after assignment and any branch adoption
         // succeed. A transfer without a lease has nothing to release.
         if prior_lease_holder.is_some() {
@@ -1228,6 +1227,7 @@ impl CasCore {
             ),
         };
 
+        self.settle_task_queues(queues, &task).await?;
         let override_note = if prior_lease_holder.is_some() {
             "\n⚠️ Supervisor force-transfer used — audit entry appended to task notes."
         } else {

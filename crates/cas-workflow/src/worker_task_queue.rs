@@ -113,7 +113,10 @@ pub async fn wait_for_worker_start(root: &Path, worker: &Agent) -> Result<File, 
 }
 
 async fn wait_for_worker_lock(root: &Path, worker: &Agent, operation: &str) -> Result<File, McpError> {
-    let file = worker_lock_file(root, worker, operation)?;
+    wait_for_lock(worker_lock_file(root, worker, operation)?).await
+}
+
+async fn wait_for_lock(file: File) -> Result<File, McpError> {
     tokio::task::spawn_blocking(move || {
         file.lock_exclusive().map_err(error)?;
         Ok(file)
@@ -337,6 +340,47 @@ pub fn admit_assignment(root: &Path, task: &cas_types::Task, live: Option<&Agent
     Ok(admitted)
 }
 
+/// Fence the task's order even if its executor changed or deregistered.
+/// Acquire in stable order for old deliveries with more than one cursor.
+pub struct TaskQueues {
+    store: SqliteWorkerTaskQueueStore,
+    locked: Vec<(String, String, File)>,
+}
+
+impl TaskQueues {
+    pub async fn lock(root: &Path, id: &str) -> Result<Self, McpError> {
+        let store = SqliteWorkerTaskQueueStore::open(root).map_err(error)?;
+        let owners = {
+            let conn = rusqlite::Connection::open(root.join("cas.db")).map_err(error)?;
+            cas_store::shared_db::install_busy_handler(&conn).map_err(error)?;
+            let mut query = conn.prepare(
+                "SELECT factory_session, worker_name FROM worker_task_queues
+                 WHERE json_extract(state,'$.current_task')=?1
+                    OR EXISTS (SELECT 1 FROM json_each(state,'$.pending') WHERE value=?1)
+                 ORDER BY factory_session, worker_name",
+            ).map_err(error)?;
+            query.query_map([id], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))
+                .map_err(error)?.collect::<rusqlite::Result<Vec<_>>>().map_err(error)?
+        };
+        let mut locked = Vec::new();
+        for (session, name) in owners {
+            let file = named_lock_file(root, &session, &name, "queue")?;
+            locked.push((session, name, wait_for_lock(file).await?));
+        }
+        Ok(Self { store, locked })
+    }
+}
+
+fn clear_cursor(queue: &mut WorkerTaskQueue) {
+    queue.current_task = None;
+    queue.current_started = false;
+    queue.starting = false;
+    queue.dispatch_from = None;
+    queue.dispatch_review_artifact = None;
+    queue.context_reset_from = None;
+    queue.context_reset_request = None;
+}
+
 pub struct WorkerQueue<'a, C: ?Sized>(pub &'a C);
 
 impl<C: WorkflowContext + ?Sized> WorkerQueue<'_, C> {
@@ -404,98 +448,42 @@ impl<C: WorkflowContext + ?Sized> WorkerQueue<'_, C> {
         Ok(None)
     }
 
-    /// cas-526e: a release returns work to the pool, so it also leaves the
-    /// worker's queue. Left as the cursor, queue repair restarted it at once.
-    /// A released cursor advances the queue to its next pending task.
-    pub async fn drop_released_from_queue(
+    /// Release consumes the task by ID. Transfer only retires a standalone
+    /// execution cursor; the order still waits for the new holder to finish.
+    pub async fn settle_task_queues(
         &self,
-        id: &str,
-        worker: &str,
+        queues: TaskQueues,
+        task: &cas_types::Task,
     ) -> Result<Option<String>, McpError> {
-        let Some((registration, lock)) = self.lock_assignment_queue(worker).await? else {
-            return Ok(None);
-        };
-        self.drop_from_locked_queue(id, registration, lock, "released").await
-    }
-
-    /// Hold the queue across assignment persistence and lease cleanup so repair
-    /// cannot reclaim the old cursor between unassignment and removal.
-    pub async fn lock_assignment_queue(
-        &self,
-        worker: &str,
-    ) -> Result<Option<(Agent, File)>, McpError> {
-        let Some(registration) = self.0.agents()?
-            .list(None)
-            .map_err(error)?
-            .into_iter()
-            .filter(|a| a.role == AgentRole::Worker && cas_types::task_assignee_matches(Some(worker), &a.id, &a.name))
-            .max_by_key(|a| a.registered_at)
-        else {
-            return Ok(None);
-        };
-        if registration.factory_session.is_none() {
-            return Ok(None);
-        }
-        let lock = wait_for_worker_lock(self.0.root(), &registration, "queue").await?;
-        Ok(Some((registration, lock)))
-    }
-
-    pub async fn drop_from_locked_queue(
-        &self,
-        id: &str,
-        registration: Agent,
-        lock: File,
-        reason: &str,
-    ) -> Result<Option<String>, McpError> {
-        let session = registration.factory_session.as_deref().expect("validated session");
-        let queues = SqliteWorkerTaskQueueStore::open(self.0.root()).map_err(error)?;
-        let mut queue = queues.get(session, &registration.name).map_err(error)?;
-        let current = queue.current_task.as_deref() == Some(id);
-        if current && self.0.agents()?.get_lease(id).map_err(error)?
-            .is_some_and(|lease| lease.status == cas_types::LeaseStatus::Active
-                && lease.expires_at > chrono::Utc::now())
+        let id = &task.id;
+        let released = task.assignee.is_none();
+        if queues.locked.is_empty() || (released && self.0.agents()?.get_lease(id).map_err(error)?
+            .is_some_and(|lease| lease.is_valid()))
         {
             return Ok(None);
         }
-        if queue.revision == 0 || (!current && !queue.pending.iter().any(|p| p == id)) {
-            return Ok(None);
-        }
-        if current {
-            // The retired queue holds the order until its successor settles.
-            // Consume that reservation before releasing the fresh cursor, so
-            // reconciliation never sees a gap in which it can relaunch id.
-            for owner in pending_owners(self.0.root(), session, Some(id))? {
-                if owner == registration.name { continue; }
-                let guard = named_lock_file(self.0.root(), session, &owner, "queue")?;
-                guard.lock_exclusive().map_err(error)?;
-                let mut prior = queues.get(session, &owner).map_err(error)?;
-                if prior.pending.first().is_some_and(|head| head == id)
-                    && let Some(previous) = prior.current_task.as_deref()
-                    && self.0.tasks()?.get(previous).map_err(error)?.is_terminal()
-                {
-                    prior.pending.remove(0);
-                    queues.save(session, &owner, &mut prior).map_err(error)?;
+        let mut advance = None;
+        for (session, name, _lock) in queues.locked {
+            let mut queue = queues.store.get(&session, &name).map_err(error)?;
+            let current = queue.current_task.as_ref() == Some(id);
+            if !released {
+                if !current || !queue.pending.is_empty() || task.assignee.as_deref() == Some(&name) {
+                    continue;
                 }
+            } else if !current && !queue.pending.contains(id) {
+                continue;
             }
+            queue.pending.retain(|entry| entry != id);
+            if current {
+                clear_cursor(&mut queue);
+                if !queue.pending.is_empty() { advance = Some(name.clone()); }
+            }
+            queues.store.save(&session, &name, &mut queue).map_err(error)?;
         }
-        queue.pending.retain(|p| p != id);
-        if current {
-            queue.current_task = None;
-            queue.current_started = false;
-            queue.starting = false;
-            queue.dispatch_from = None;
-            queue.context_reset_from = None;
-            queue.context_reset_request = None;
+        if let Some(name) = advance {
+            return self.advance_worker_task_queue(&name, None).await;
         }
-        let note = format!("Task queue dropped {id}: {reason}");
-        queue.notes.push(note.clone());
-        queues.save(&session, &registration.name, &mut queue).map_err(error)?;
-        drop(lock);
-        if !current {
-            return Ok(Some(note));
-        }
-        let advanced = self.advance_worker_task_queue(&registration.name, None).await?;
-        Ok(Some(advanced.map_or(note.clone(), |advanced| format!("{note}\n{advanced}"))))
+        Ok(None)
     }
 
     async fn advance_worker_task_queue(
@@ -920,15 +908,14 @@ pub fn render(
     Ok(output)
 }
 
-fn pending_owners(root: &Path, session: &str, head: Option<&str>) -> Result<Vec<String>, McpError> {
+fn pending_owners(root: &Path, session: &str) -> Result<Vec<String>, McpError> {
     let conn = rusqlite::Connection::open(root.join("cas.db")).map_err(error)?;
     cas_store::shared_db::install_busy_handler(&conn).map_err(error)?;
     let mut query = conn.prepare(
         "SELECT worker_name FROM worker_task_queues WHERE factory_session=?1
-         AND json_array_length(state,'$.pending') > 0
-         AND (?2 IS NULL OR json_extract(state,'$.pending[0]')=?2)",
+         AND json_array_length(state,'$.pending') > 0",
     ).map_err(error)?;
-    query.query_map([Some(session), head], |row| row.get::<_, String>(0)).map_err(error)?
+    query.query_map([session], |row| row.get::<_, String>(0)).map_err(error)?
         .collect::<rusqlite::Result<Vec<_>>>().map_err(error)
 }
 
@@ -941,7 +928,7 @@ async fn handoff_closed_queues(
     queues: &SqliteWorkerTaskQueueStore,
 ) -> Result<usize, McpError> {
     let root = core.root();
-    let owners = pending_owners(root, session, None)?;
+    let owners = pending_owners(root, session)?;
     let tasks = core.tasks()?;
     let agents = core.agents()?;
     let completed = |id: &str| {
@@ -1027,6 +1014,17 @@ pub async fn reconcile_worker_task_queues(
         if queue.revision == 0 {
             continue;
         }
+        // Repair an older execution cursor if its transfer or release was
+        // interrupted. A queue with a tail still owns the completion barrier.
+        if queue.current_started && let Some(id) = queue.current_task.as_deref()
+            && let Ok(task) = tasks.get(id)
+            && !task.is_terminal()
+            && !cas_types::task_assignee_matches(task.assignee.as_deref(), &worker.id, &worker.name)
+        {
+            if task.assignee.is_some() && !queue.pending.is_empty() { continue; }
+            clear_cursor(&mut queue);
+            queues.save(session, &worker.name, &mut queue).map_err(error)?;
+        }
         // Started work can yield its lease while blocked. Preserve that
         // execution; only an unstarted spawn head is eligible for skip repair.
         if queue.current_started
@@ -1056,13 +1054,6 @@ pub async fn reconcile_worker_task_queues(
                         .save(session, &worker.name, &mut queue)
                         .map_err(error)?;
                 }
-                continue;
-            }
-            // A release clears assignment before dropping the cursor. Never
-            // re-select that started task as a new unowned spawn head.
-            if queue.current_started && task.as_ref().is_some_and(|task| !task.is_terminal()
-                && !cas_types::task_assignee_matches(task.assignee.as_deref(), &worker.id, &worker.name))
-            {
                 continue;
             }
             if task.as_ref().is_some_and(|task| task.is_terminal() || task.status == TaskStatus::AwaitingMerge) {

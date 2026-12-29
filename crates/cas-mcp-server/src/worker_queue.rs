@@ -1,5 +1,4 @@
 //! Bind the worker task queue to the MCP core.
-use std::fs::File;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -56,10 +55,10 @@ impl WorkflowContext for CasCore {
 
     fn spawn_ordered<'a>(&'a self, session: &'a str, id: &'a str) -> QueuedStart<'a> {
         Box::pin(async move {
-            // A one-entry ordered payload binds the fresh checkout before
-            // registration and keeps the handoff local to this factory.
+            // The original queue owns order. Ordinary preassignment and the
+            // worker's start lease own execution, including across transfer.
             let request = serde_json::from_value(serde_json::json!({
-                "action": "spawn_workers", "task_ids": [id], "isolate": true, "lane": "standard",
+                "action": "spawn_workers", "task_id": id, "isolate": true, "lane": "standard",
             })).map_err(|e| McpError::invalid_params(e.to_string(), None))?;
             let ctx = crate::fleet::FleetContext {
                 factory_session: Some(session.into()),
@@ -101,30 +100,15 @@ impl CasCore {
         WorkerQueue(self).advance_queue_after_delivery(id).await
     }
 
-    pub async fn drop_released_from_queue(
-        &self,
-        id: &str,
-        worker: &str,
-    ) -> Result<Option<String>, McpError> {
-        WorkerQueue(self).drop_released_from_queue(id, worker).await
+    pub async fn lock_task_queues(&self, id: &str) -> Result<crate::worker_task_queue::TaskQueues, McpError> {
+        crate::worker_task_queue::TaskQueues::lock(&self.cas_root, id).await
     }
 
-    pub async fn lock_assignment_queue(
+    pub async fn settle_task_queues(
         &self,
-        worker: &str,
-    ) -> Result<Option<(Agent, File)>, McpError> {
-        WorkerQueue(self).lock_assignment_queue(worker).await
-    }
-
-    pub async fn drop_from_locked_queue(
-        &self,
-        id: &str,
-        registration: Agent,
-        lock: File,
-        reason: &str,
+        queues: crate::worker_task_queue::TaskQueues,
+        task: &Task,
     ) -> Result<Option<String>, McpError> {
-        WorkerQueue(self)
-            .drop_from_locked_queue(id, registration, lock, reason)
-            .await
+        WorkerQueue(self).settle_task_queues(queues, task).await
     }
 }

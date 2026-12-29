@@ -2019,12 +2019,13 @@ async fn staff_ready_refills_after_refusal_and_replays_without_duplicates() {
     let owned = add("Assigned", 1, TaskStatus::Open, Some("alpha"));
     let cancelled = add("Withdrawn", 0, TaskStatus::Open, None);
     let pending = add("Next in queue", 0, TaskStatus::Open, None);
+    let direct = add("Direct release", 0, TaskStatus::Open, None);
     let tail = add("Last in queue", 0, TaskStatus::Open, None);
     let unrelated = add("Unapproved", 0, TaskStatus::Open, None);
     let queues = cas_store::worker_task_queue_store::SqliteWorkerTaskQueueStore::open(&env.cas_root).unwrap();
     let mut existing = queues.get("fixture", "alpha").unwrap();
     existing.current_task = Some(owned.clone());
-    existing.pending = vec![cancelled.clone(), pending.clone(), tail.clone()];
+    existing.pending = vec![cancelled.clone(), pending.clone(), direct.clone(), tail.clone()];
     queues.save("fixture", "alpha", &mut existing).unwrap();
 
     let mut req = coord_req("staff_ready");
@@ -2132,9 +2133,10 @@ async fn staff_ready_refills_after_refusal_and_replays_without_duplicates() {
     assert_eq!(failed.task_id.as_ref(), Some(&pending));
     let failed_name = &failed.worker_names[0];
     queues.bind_spawn(failed.id, "fixture", failed_name).unwrap();
+    assert_eq!(queues.get("fixture", failed_name).unwrap().revision, 0);
     env.spawn_queue().record_spawn_state(failed.id, cas_store::SpawnLifecycleState::Failed, Some(failed_name), None).unwrap();
 
-    for id in [&pending, &tail] {
+    for id in [&pending, &direct, &tail] {
         tick().await.unwrap();
         let launches = env.spawn_queue().poll("fixture", 10).unwrap();
         assert_eq!(launches.len(), 1, "{launches:?}");
@@ -2147,6 +2149,8 @@ async fn staff_ready_refills_after_refusal_and_replays_without_duplicates() {
         tick().await.unwrap();
         assert!(env.spawn_queue().peek(10).unwrap().is_empty());
         queues.bind_spawn(launch.id, "fixture", name).unwrap();
+        assert_eq!(queues.get("fixture", name).unwrap().revision, 0);
+        cas::ui::factory::assign_task_to_new_worker_with_review(&env.cas_root, id, name).unwrap();
         let checkout = env.cas_root.join("worktrees").join(name);
         git_stdout(env.cas_root.parent().unwrap(), &["worktree", "add", "-b", &format!("factory/{name}"), checkout.to_str().unwrap(), "main"]);
         let mut fresh = Agent::new_with_role(format!("fresh-{id}"), name.clone(), AgentRole::Worker);
@@ -2154,14 +2158,31 @@ async fn staff_ready_refills_after_refusal_and_replays_without_duplicates() {
         fresh.metadata.insert("clone_path".into(), checkout.display().to_string());
         agents.register(&fresh).unwrap();
         env.spawn_queue().record_spawn_state(launch.id, cas_store::SpawnLifecycleState::Registered, Some(name), None).unwrap();
-        tick().await.unwrap();
+        let core = CasCore::with_daemon(env.cas_root.clone(), None, None);
+        core.set_agent_id_for_testing(fresh.id.clone());
+        let start = CasService::new(core, None).task(Parameters(task_req(serde_json::json!({
+            "action":"start", "id":id, "brief":true
+        })))).await.unwrap();
         let started = tasks.get(id).unwrap();
-        assert_eq!(started.status, TaskStatus::InProgress, "{:?}", queues.get("fixture", name));
+        assert_eq!(started.status, TaskStatus::InProgress, "{}", get_text(&start));
         assert_eq!(started.assignee.as_ref(), Some(name));
         assert_eq!(agents.get_lease(id).unwrap().unwrap().agent_id, fresh.id);
         tick().await.unwrap();
         assert!(env.spawn_queue().peek(10).unwrap().is_empty());
         if id == &pending {
+            let recipient = env.register_worker_in_session("recipient", "fixture");
+            let transfer = env.service.task(Parameters(task_req(serde_json::json!({
+                "action":"transfer", "id":id, "to_agent":"recipient"
+            })))).await.unwrap();
+            assert_eq!(agents.get_lease(id).unwrap().unwrap().agent_id, recipient, "{}", get_text(&transfer));
+            tick().await.unwrap();
+            assert!(env.spawn_queue().peek(10).unwrap().is_empty());
+            assert_eq!(queues.get("fixture", "alpha").unwrap().pending.first(), Some(id));
+            assert_eq!(queues.get("fixture", name).unwrap().current_task, None);
+            let mut successor = tasks.get(&direct).unwrap();
+            successor.deliverables.work_target = next.deliverables.work_target.clone();
+            tasks.update(&successor).unwrap();
+        } else if id == &direct {
             let mut last = tasks.get(&tail).unwrap();
             assert_eq!(last.assignee, None);
             last.deliverables.work_target = next.deliverables.work_target.clone();
@@ -2170,12 +2191,18 @@ async fn staff_ready_refills_after_refusal_and_replays_without_duplicates() {
                 "action":"dep_add", "id":tail, "to_id":a, "dep_type":"blocks"
             })))).await.unwrap();
             assert_eq!(tasks.get(&tail).unwrap().status, TaskStatus::Blocked, "{}", get_text(&link));
+        }
+        if id != &tail {
             let release = env.service.task(Parameters(task_req(serde_json::json!({
-                "action":"release", "id":pending
+                "action":"release", "id":id
             })))).await.unwrap();
-            assert_eq!(tasks.get(&pending).unwrap().status, TaskStatus::Open, "{}", get_text(&release));
-            assert_eq!(queues.get("fixture", "alpha").unwrap().pending, [tail.clone()]);
-            assert_eq!(queues.get("fixture", name).unwrap().current_task, None);
+            let released = tasks.get(id).unwrap();
+            assert_eq!(released.status, TaskStatus::Open, "{}", get_text(&release));
+            assert_eq!(released.assignee, None);
+            let ready = cas_workflow::start_advice::staffing_plan(&env.cas_root, std::slice::from_ref(id)).unwrap();
+            assert_eq!(ready.start.first().map(|row| &row.0), Some(id), "{ready:?}");
+            let expected = if id == &pending { &direct } else { &tail };
+            assert_eq!(queues.get("fixture", "alpha").unwrap().pending.first(), Some(expected));
         }
     }
     assert_eq!(tasks.get(&pending).unwrap().assignee, None);

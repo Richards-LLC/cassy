@@ -2190,11 +2190,8 @@ impl CasCore {
         }
         // Fence queue repair until the old assignment and its lease have been
         // removed. Otherwise repair can start the just-unassigned cursor again.
-        let prior_queue = if task.assignee != prior_assignee {
-            match prior_assignee.as_deref() {
-                Some(worker) => self.lock_assignment_queue(worker).await?,
-                None => None,
-            }
+        let prior_queue = if prior_assignee.is_some() && task.assignee != prior_assignee {
+            Some(self.lock_task_queues(&req.id).await?)
         } else {
             None
         };
@@ -2379,10 +2376,8 @@ impl CasCore {
             }
         }
 
-        if let Some((worker, lock)) = prior_queue.filter(|(worker, _)| {
-            !cas_types::task_assignee_matches(task.assignee.as_deref(), &worker.id, &worker.name)
-        }) {
-            match self.drop_from_locked_queue(&req.id, worker, lock, "assignment removed").await {
+        if let Some(queues) = prior_queue {
+            match self.settle_task_queues(queues, &task).await {
                 Ok(Some(note)) => warnings.push(note),
                 Ok(None) => {},
                 Err(error) => warnings.push(format!("Assignment persisted but task queue cleanup failed: {}", error.message)),

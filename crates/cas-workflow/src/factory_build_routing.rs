@@ -667,14 +667,8 @@ pub(crate) fn queued_tasks(root: &Path, handoff: Option<(&str, &str)>) -> anyhow
          SELECT task_id FROM pending WHERE task_id IS NOT NULL
          UNION ALL SELECT j.value FROM pending p JOIN spawn_task_queues q ON q.request_id=p.id,
              json_each(q.task_ids) j
-         UNION ALL SELECT json_extract(w.state,'$.current_task') FROM worker_task_queues w
-             WHERE json_extract(w.state,'$.current_task') IS NOT NULL
-             AND NOT (w.revision=1 AND COALESCE((
-                 SELECT s.spawn_state FROM spawn_task_queues q JOIN spawn_queue s ON s.id=q.request_id
-                 WHERE q.bound_worker=w.worker_name AND s.factory_session=w.factory_session
-                   AND s.task_id=json_extract(w.state,'$.current_task')
-                 ORDER BY s.id DESC LIMIT 1
-             ),'queued') IN ('failed','stopped'))
+         UNION ALL SELECT json_extract(state,'$.current_task') FROM worker_task_queues
+             WHERE json_extract(state,'$.current_task') IS NOT NULL
          UNION ALL SELECT j.value FROM worker_task_queues w, json_each(w.state,'$.pending') j
              WHERE NOT (w.factory_session IS ?1 AND w.worker_name IS ?2 AND j.key=0)",
     )?;

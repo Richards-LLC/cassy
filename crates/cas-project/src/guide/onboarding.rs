@@ -8,7 +8,7 @@ use super::hitchhiker::{AUTH, Hitchhiker, UNVERIFIED, inventory};
 pub enum OnboardMode<'a> {
     Preview,
     /// None is an explicit create-only request. Never infer an update revision.
-    Apply { revision: Option<&'a str>, sync: bool },
+    Apply { revision: Option<&'a str>, evidence: &'a str, sync: bool },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -29,10 +29,26 @@ pub struct VaultStatus {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InfraService {
+    pub vendor_name: String,
+    pub category: String,
+}
+
+/// The inventory fields suitable for display. No raw scanner output or environment names.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Infra {
+    pub sources: Vec<String>,
+    pub services: Vec<InfraService>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Onboarding {
     pub entry: Entry,
     /// Hitchhiker's opaque precondition. entry.revision is only for local Guide::save.
     pub revision: Option<String>,
+    /// Binds the approved scan and inventory independently of editable project fields.
+    pub evidence: String,
+    pub infra: Option<Infra>,
     pub changed: Vec<String>,
     pub missing: Vec<String>,
     pub vaults: Vec<VaultStatus>,
@@ -50,15 +66,9 @@ impl Guide {
         let id = identity(root)?;
         let loaded = self.load()?;
         let index = target(&loaded.projects, &id)?;
-        let mut entry = Self::observed(root, id, &loaded, index);
-        if let Some(edit) = edit {
-            if edit.slug != entry.project.slug || edit.cassy_project_id != entry.project.cassy_project_id || edit.repo != entry.project.repo {
-                return Err(GuideError::Conflict { reason: "the slug, repository and Cassy project ID must match the preview" });
-            }
-            entry.project = edit.clone();
-        }
-        if let Some(field) = secret_field(&entry.project, is_credential) {
-            return Err(GuideError::Secret { field });
+        let entry = Self::observed(root, id, &loaded, index, edit)?;
+        if let Some(field) = secret_field(&entry, is_credential) {
+            return Err(GuideError::Secret { field: field.strip_prefix("project.").unwrap_or("checkout evidence").into() });
         }
         let project = &entry.project;
         let issues = check_projects(std::slice::from_ref(project));
@@ -68,10 +78,16 @@ impl Guide {
         if index.is_none() && loaded.projects.iter().any(|other| other.slug == project.slug) {
             return Err(GuideError::Conflict { reason: "the proposed slug belongs to another Guide project" });
         }
-        let infra = !inventory(self.dir(), &project.slug)?;
         let input = patch(&loaded, index, &entry)?;
+        let root = root.canonicalize().map_err(|_| GuideError::UntrustedRoot { reason: "checkout unavailable" })?;
+        let cli = Hitchhiker::discover(self.dir(), &root)?.filter(Hitchhiker::supported);
+        let saved = inventory(self.dir(), &project.slug)?;
+        let save_infra = saved.is_none();
+        let (evidence, infra) = self.evidence(&root, &entry, saved, cli.as_ref())?;
         let mut result = Onboarding {
-            missing: missing(project, !infra),
+            evidence,
+            infra,
+            missing: missing(project, !save_infra),
             changed: input.keys().cloned().collect(),
             vaults: [&project.vaults.dev, &project.vaults.prod].map(|name| VaultStatus {
                 name: name.clone(),
@@ -82,8 +98,7 @@ impl Guide {
             status: OnboardStatus::Preview,
             recovery: None,
         };
-        let root = root.canonicalize().map_err(|_| GuideError::UntrustedRoot { reason: "checkout unavailable" })?;
-        let Some(cli) = Hitchhiker::discover(self.dir(), &root)?.filter(Hitchhiker::supported) else {
+        let Some(cli) = cli else {
             if matches!(mode, OnboardMode::Apply { .. }) {
                 return Err(GuideError::Unsafe { reason: UNSUPPORTED });
             }
@@ -105,26 +120,34 @@ impl Guide {
         if self.load()?.text != loaded.text {
             return Err(GuideError::Stale);
         }
+        result.vaults.clone_from(&plan.vaults);
         result.changed.clone_from(&plan.changed);
-        if infra {
+        if save_infra {
             result.changed.push("infra".into());
         }
-        let OnboardMode::Apply { revision, sync } = mode else {
+        let OnboardMode::Apply { revision, evidence, sync } = mode else {
             result.revision = plan.revision;
             return Ok(result);
         };
-        if revision != plan.revision.as_deref() {
+        if revision != plan.revision.as_deref() || evidence != result.evidence {
             return Err(GuideError::Stale);
         }
-        let applied = cli.apply(slug, &root, &input, &plan, infra, sync)?;
-        if !cli.validate() || !inventory(self.dir(), slug).unwrap_or(false) {
+        let applied = cli.apply(slug, &root, &input, &plan, save_infra, sync)?;
+        if !cli.validate() {
             return Err(UNVERIFIED);
         }
         let after = cli.plan(slug, &root, b"{}", false).map_err(|_| UNVERIFIED)?;
         let reread = self.preview(&root).map_err(|_| UNVERIFIED)?;
-        if after.revision.as_deref() != Some(&applied.revision) || reread.state != State::Linked || reread.project != result.entry.project {
+        if after.revision.as_deref() != Some(&applied.revision) || reread.state != State::Linked
+            || reread.project != result.entry.project || secret_field(&reread, is_credential).is_some() {
             return Err(UNVERIFIED);
         }
+        let saved = inventory(self.dir(), slug).map_err(|_| UNVERIFIED)?.ok_or(UNVERIFIED)?;
+        let (evidence, infra) = self.evidence(&root, &reread, Some(saved), None).map_err(|_| UNVERIFIED)?;
+        if infra != result.infra || reread.scan != result.entry.scan || !save_infra && result.evidence != evidence {
+            return Err(UNVERIFIED);
+        }
+        result.evidence = evidence;
         result.revision = after.revision;
         result.entry = reread;
         result.missing = missing(&result.entry.project, true);
@@ -137,6 +160,23 @@ impl Guide {
             OnboardStatus::SyncFailed
         };
         Ok(result)
+    }
+
+    fn evidence(&self, root: &Path, entry: &Entry, saved: Option<Json>, cli: Option<&Hitchhiker<'_>>) -> Result<(String, Option<Infra>), GuideError> {
+        let proposed = match (saved.is_none(), cli) {
+            (true, Some(cli)) => Some(cli.inspect(root)?),
+            _ => None,
+        };
+        let inputs = (self.dir(), root, &entry.project.slug, &entry.scan, &entry.scan_error, &saved, &proposed);
+        let bytes = serde_json::to_vec(&inputs).map_err(|_| UNWRITABLE)?;
+        let evidence = hex::encode(Sha256::digest(bytes));
+        let report = saved.map(|mut snapshot| snapshot["report"].take()).or(proposed);
+        if secret_field(&report, is_credential).is_some() {
+            return Err(GuideError::Secret { field: "infra".into() });
+        }
+        let infra = report.map(serde_json::from_value).transpose()
+            .map_err(|_| GuideError::Unsafe { reason: "the Guide infrastructure report is incomplete" })?;
+        Ok((evidence, infra))
     }
 }
 
@@ -164,12 +204,17 @@ fn patch(loaded: &Loaded, index: Option<usize>, entry: &Entry) -> Result<serde_j
         }
     }
     if let Some(scan) = &entry.scan && raw.and_then(baseline).as_ref() != Some(&scan.files) {
-        let mut detected = raw.and_then(|p| p.get(BASELINE)).map_or_else(|| serde_json::json!({}), |v| serde_json::json!(v));
+        let mut detected = raw.and_then(|p| p.get(BASELINE)).map(serde_json::to_value)
+            .transpose().map_err(|_| UNKNOWN_DATA)?.unwrap_or_else(|| serde_json::json!({}));
         if !detected.is_object() {
             return Err(UNKNOWN_DATA);
         }
         detected["files"] = serde_json::json!(scan.files);
         patch.insert(BASELINE.into(), detected);
+    }
+    // A changed field can carry unknown registry data that wasn't in the typed entry.
+    if secret_field(&patch, is_credential).is_some() {
+        return Err(GuideError::Secret { field: "project patch".into() });
     }
     Ok(patch)
 }

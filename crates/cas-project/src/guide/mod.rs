@@ -9,4 +9,4 @@ pub use model::*;
 pub use registered::registered_root;
 pub use registry::Guide;
 pub(crate) use registry::checkout_identity;
-pub use registry::onboarding::{OnboardMode, OnboardStatus, Onboarding, VaultStatus};
+pub use registry::onboarding::{Infra, InfraService, OnboardMode, OnboardStatus, Onboarding, VaultStatus};

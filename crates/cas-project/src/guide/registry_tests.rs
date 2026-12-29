@@ -292,12 +292,23 @@ fn onboarding_is_revision_checked_and_verifies_the_selected_hub_after_sync() {
     let mut edit = plan.entry.project;
     every_field(&mut edit);
     edit.rehearsal_status = RehearsalStatus::Unverified;
+    fs::write(hub.join("vault-states"), "").unwrap();
     let changed = onboard(Some(&edit), Preview).unwrap();
+    assert_eq!(changed.vaults[0].state, "no_access");
+    assert_eq!(changed.vaults[1].state, "missing");
+    fs::remove_file(hub.join("vault-states")).unwrap();
     assert!(changed.changed.iter().any(|field| field == "procedures"));
     let apply = |revision, sync| onboard(Some(&edit), Apply { revision, sync });
     assert_eq!(apply(None, true), Err(GuideError::Stale));
     assert_eq!(text(&guide), initial.to_string());
     assert!(!hub.join("guide/infra").exists());
+
+    let unsafe_input = initial.to_string().replace("kept", TOKEN);
+    fs::write(&registry, &unsafe_input).unwrap();
+    let error = onboard(Some(&edit), Preview).unwrap_err();
+    assert!(matches!(error, GuideError::Secret { .. }));
+    assert!(!error.to_string().contains(TOKEN));
+    assert_eq!(text(&guide), unsafe_input);
 
     let mut concurrent = initial.clone();
     concurrent["projects"][0]["x_runbook_owner"] = "changed outside Cassy".into();
@@ -338,6 +349,8 @@ fn onboarding_is_revision_checked_and_verifies_the_selected_hub_after_sync() {
     let synced = guide.onboard(fresh.path(), None, retry).unwrap();
     assert_eq!(synced.status, OnboardStatus::Synced);
     let bytes = text(&guide);
+    env.set("CAS_AGENT_ROLE", "worker");
+    fs::write(hub.join("expect-worker"), "").unwrap();
     assert_eq!(guide.onboard(fresh.path(), None, retry).unwrap().status, OnboardStatus::Synced);
     assert_eq!(text(&guide), bytes);
     assert_eq!(fs::read_to_string(hub.join("remote.json")).unwrap(), bytes);

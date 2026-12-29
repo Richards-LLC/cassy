@@ -9,7 +9,7 @@ use cas_runtime::bounded_process::{Command, Deadline, run_command_with_stdin};
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::GuideError;
+use super::{GuideError, onboarding::VaultStatus};
 
 pub(super) const AUTH: GuideError = GuideError::Unsafe { reason: "Hitchhiker requires authorized noninteractive access. Check host authentication and preview again" };
 pub(super) const UNVERIFIED: GuideError = GuideError::Io { reason: "could not be verified after apply. Preview again before retrying" };
@@ -19,6 +19,7 @@ const CONFLICT: GuideError = GuideError::Conflict { reason: "sharing was refused
 pub(super) struct Plan {
     pub revision: Option<String>,
     pub changed: Vec<String>,
+    pub vaults: Vec<VaultStatus>,
 }
 
 pub(super) struct Applied {
@@ -139,7 +140,21 @@ impl<'a> Hitchhiker<'a> {
             value.as_str().filter(|name| !super::is_credential(name) && name.bytes().all(|c| c.is_ascii_alphanumeric() || b"_.[]".contains(&c)))
                 .map(str::to_owned).ok_or(BAD_PLAN)
         }).collect::<Result<_, _>>()?;
-        Ok(Plan { revision, changed })
+        let mut vaults = Vec::new();
+        for role in ["dev", "prod"] {
+            let vault = &plan["vaults"][role];
+            let name = format!("ps-{slug}-{role}");
+            if vault["name"] != name {
+                return Err(BAD_PLAN);
+            }
+            let state = match vault["state"].as_str() {
+                Some("unchecked") => "unverified",
+                Some(state @ ("already_exists" | "no_access" | "missing")) => state,
+                _ => return Err(BAD_PLAN),
+            };
+            vaults.push(VaultStatus { name, state: state.into() });
+        }
+        Ok(Plan { revision, changed, vaults })
     }
 
     pub fn apply(&self, slug: &str, root: &Path, input: &[u8], plan: &Plan, infra: bool, sync: bool) -> Result<Applied, GuideError> {
@@ -188,16 +203,13 @@ impl<'a> Hitchhiker<'a> {
             .is_some_and(|result| result.status.success())
     }
 
-    fn status(&self) -> Option<Status> {
+    pub fn synced(&self) -> bool {
         let mut command = self.command(&["sync", "status", "--json", "--hub"]);
         Self::allow_host_ssh(&mut command);
         self.run(command.arg(self.hub), None)
             .filter(|result| result.status.success())
-            .and_then(|result| serde_json::from_slice(&result.stdout).ok())
-    }
-
-    pub fn synced(&self) -> bool {
-        self.status().is_some_and(|status| status.clean())
+            .and_then(|result| serde_json::from_slice::<Status>(&result.stdout).ok())
+            .is_some_and(|status| status.clean())
     }
 }
 
@@ -228,13 +240,10 @@ struct Status {
 }
 
 impl Status {
-    fn online(&self) -> bool {
-        self.is_git_repo && matches!(self.state.as_str(), "synced" | "non_hub_changes" | "changes_to_push")
-            && !self.last_synced_at.is_empty() && !self.branch.is_empty() && self.upstream == format!("origin/{}", self.branch)
-    }
-
     fn clean(&self) -> bool {
-        self.online() && self.state != "changes_to_push" && self.ahead == 0 && self.behind == 0 && self.dirty_hub_files.is_empty()
+        self.is_git_repo && matches!(self.state.as_str(), "synced" | "non_hub_changes")
+            && !self.last_synced_at.is_empty() && !self.branch.is_empty() && self.upstream == format!("origin/{}", self.branch)
+            && self.ahead == 0 && self.behind == 0 && self.dirty_hub_files.is_empty()
     }
 }
 

@@ -57,7 +57,7 @@ impl Guide {
             }
             entry.project = edit.clone();
         }
-        if let Some(field) = secret_field(&entry.project, is_credential) {
+        if let Some(field) = secret_field(&entry, is_credential) {
             return Err(GuideError::Secret { field });
         }
         let project = &entry.project;
@@ -105,6 +105,7 @@ impl Guide {
         if self.load()?.text != loaded.text {
             return Err(GuideError::Stale);
         }
+        result.vaults.clone_from(&plan.vaults);
         result.changed.clone_from(&plan.changed);
         if infra {
             result.changed.push("infra".into());
@@ -122,7 +123,8 @@ impl Guide {
         }
         let after = cli.plan(slug, &root, b"{}", false).map_err(|_| UNVERIFIED)?;
         let reread = self.preview(&root).map_err(|_| UNVERIFIED)?;
-        if after.revision.as_deref() != Some(&applied.revision) || reread.state != State::Linked || reread.project != result.entry.project {
+        if after.revision.as_deref() != Some(&applied.revision) || reread.state != State::Linked
+            || reread.project != result.entry.project || secret_field(&reread, is_credential).is_some() {
             return Err(UNVERIFIED);
         }
         result.revision = after.revision;
@@ -164,12 +166,17 @@ fn patch(loaded: &Loaded, index: Option<usize>, entry: &Entry) -> Result<serde_j
         }
     }
     if let Some(scan) = &entry.scan && raw.and_then(baseline).as_ref() != Some(&scan.files) {
-        let mut detected = raw.and_then(|p| p.get(BASELINE)).map_or_else(|| serde_json::json!({}), |v| serde_json::json!(v));
+        let mut detected = raw.and_then(|p| p.get(BASELINE)).map(serde_json::to_value)
+            .transpose().map_err(|_| UNKNOWN_DATA)?.unwrap_or_else(|| serde_json::json!({}));
         if !detected.is_object() {
             return Err(UNKNOWN_DATA);
         }
         detected["files"] = serde_json::json!(scan.files);
         patch.insert(BASELINE.into(), detected);
+    }
+    // A changed field can carry unknown registry data that wasn't in the typed entry.
+    if secret_field(&patch, is_credential).is_some() {
+        return Err(GuideError::Secret { field: "project patch".into() });
     }
     Ok(patch)
 }

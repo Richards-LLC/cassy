@@ -10,7 +10,9 @@ args = sys.argv[1:]
 hub = Path.cwd()
 registry = hub / "projects.yaml"
 assert Path(os.environ["HITCHHIKER_HUB"]) == hub
-if Path("expect-host-ssh").exists():
+if Path("expect-worker").exists():
+    assert "SSH_AUTH_SOCK" not in os.environ
+elif Path("expect-host-ssh").exists():
     network = "--sync-push" in args or "--sync-only" in args or args[:2] == ["sync", "status"]
     assert os.environ.get("SSH_AUTH_SOCK") == ("/fixture/agent" if network else None)
 assert not any(k.startswith("OP_") or k.endswith("_TOKEN") for k in os.environ)
@@ -65,18 +67,18 @@ project = dict(old or {
     "service_account": f"sa-ps-{slug}-dev", "rehearsal_status": "unverified",
 })
 assert not patch.keys() & {"vaults", "service_account", "rehearsal_status", "slug"}
-for key, value in patch.items():
-    if key in ("docs", "procedures", "strings"):
-        field = {"docs": "url", "procedures": "title", "strings": "key"}[key]
-        items = {item[field]: item for item in project.get(key, [])}
-        value = [{**items.get(item[field], {}), **item} for item in value]
-    project[key] = value
+project.update(patch)
 changed = [k for k in project if old is None or old.get(k) != project[k]]
 if args[1] == "plan":
+    states = {"dev": "no_access", "prod": "missing"} if Path("vault-states").exists() else {}
+    vaults = {k: dict(name=v, state=states.get(k, "unchecked"), recorded_id=None, groups=[])
+              for k, v in project["vaults"].items() if k in ("dev", "prod")}
     reply(schema_version=1, slug=slug, exists=old is not None, revision=before, changed_fields=changed,
-          would_create=old is None, vaults={k: dict(name=v, state="unchecked", recorded_id=None, groups=[]) for k,v in project["vaults"].items()}, valid=True)
+          would_create=old is None, vaults=vaults, valid=True)
 
 push = "--sync-push" in args or retry
+if Path("expect-worker").exists():
+    assert retry and "--input-json" not in args and "--save-infra" not in args
 if push and any(Path(name).exists() for name in ("dirty", "queued", "staged")):
     reply(6, code="sync_conflict", saved_locally=False)
 if "--create-only" in args:

@@ -648,13 +648,14 @@ fn check_projects(projects: &[Project]) -> Vec<Issue> {
     issues
 }
 
-/// Position of the first text in the entry that `is_secret` accepts, never the text.
-fn secret_field(project: &Project, is_secret: impl Fn(&str) -> bool) -> Option<String> {
+/// Position of the first secret. Never put the secret itself in an error path.
+fn secret_field(project: &impl serde::Serialize, is_secret: impl Fn(&str) -> bool) -> Option<String> {
     fn find(value: &Json, path: String, is_secret: &dyn Fn(&str) -> bool) -> Option<String> {
         match value {
             Json::String(text) => is_secret(text).then_some(path),
             Json::Array(items) => items.iter().enumerate().find_map(|(i, item)| find(item, format!("{path}[{i}]"), is_secret)),
             Json::Object(fields) => fields.iter().find_map(|(name, item)| {
+                if is_secret(name) { return Some(path.clone()); }
                 find(item, if path.is_empty() { name.clone() } else { format!("{path}.{name}") }, is_secret)
             }),
             _ => None,

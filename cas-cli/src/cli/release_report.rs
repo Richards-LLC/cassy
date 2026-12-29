@@ -306,20 +306,15 @@ pub fn execute(args: &ReleaseReportArgs, cli: &Cli) -> anyhow::Result<()> {
         Asset::builtin(RENDER_SCRIPT, "scripts/render.py")?,
         Asset::builtin(RENDER_TEMPLATE, "references/template.html")?,
     ])?;
-    let relative = |path: &Path| {
-        path.strip_prefix(&project_root)
-            .unwrap_or(path)
-            .to_string_lossy()
-            .replace('\\', "/")
-    };
     let default_branch = crate::worktree::GitOperations::new(project_root.clone())
         .default_branch()
         .unwrap_or_else(|_| "main".to_string());
     let links = report_link_hrefs(
         project_config.issue_repo_registry_for_project(&project_root).project.as_deref(),
         &default_branch,
-        &relative(&source_path),
-        &relative(&pdf_path),
+        &project_root,
+        &out_dir,
+        &tag,
     );
     let draft = renderer.path(&format!("{tag}.html"));
     render_html(

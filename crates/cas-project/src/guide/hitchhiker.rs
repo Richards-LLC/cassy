@@ -10,6 +10,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::{GuideError, onboarding::VaultStatus};
+use crate::store::known_repos::local_git_probe;
 
 pub(super) const AUTH: GuideError = GuideError::Unsafe { reason: "Hitchhiker requires authorized noninteractive access. Check host authentication and preview again" };
 pub(super) const UNVERIFIED: GuideError = GuideError::Io { reason: "could not be verified after apply. Preview again before retrying" };
@@ -24,7 +25,7 @@ pub(super) struct Plan {
 
 pub(super) struct Applied {
     pub revision: String,
-    pub pushed: bool,
+    pub pushed_to: Option<String>,
 }
 
 pub(super) struct Hitchhiker<'a> {
@@ -104,7 +105,7 @@ impl<'a> Hitchhiker<'a> {
         let Ok(info) = serde_json::from_slice::<Value>(&output.stdout) else { return false };
         output.status.success() && info["schema_version"] == 1 && info["hub_env"] == "HITCHHIKER_HUB"
             && info["features"].as_array().is_some_and(|features| {
-                ["opaque_project_revision", "create_only", "noninteractive_secrets_guard"].iter()
+                ["opaque_project_revision", "create_only", "noninteractive_secrets_guard", "scoped_sync_push"].iter()
                     .all(|feature| features.iter().any(|f| f == feature))
             })
     }
@@ -176,15 +177,21 @@ impl<'a> Hitchhiker<'a> {
         } else {
             command.arg("--create-only");
         }
-        if sync {
+        let upstream = if sync {
+            let status = self.status().ok_or(CONFLICT)?;
             Self::allow_host_ssh(&mut command);
-        }
+            Some(status.upstream)
+        } else {
+            None
+        };
         let result = self.run(&mut command, (!retry).then_some(input)).ok_or(UNVERIFIED)?;
         let success = result.status.success();
         let body = if success {
             serde_json::from_slice::<Value>(&result.stdout).map_err(|_| UNVERIFIED)?
         } else {
-            let error = serde_json::from_slice::<Value>(&result.stderr).unwrap_or_default();
+            // Git may write diagnostics before HHG prints its final one-line refusal.
+            let refusal_line = result.stderr.rsplit(|&b| b == b'\n').find(|line| !line.trim_ascii().is_empty());
+            let error = refusal_line.and_then(|line| serde_json::from_slice::<Value>(line).ok()).unwrap_or_default();
             if !sync || result.status.code() != Some(6) || error["code"] != "sync_conflict" || error["saved_locally"] != true || error["synced"] != false {
                 return Err(refusal(&result, UNVERIFIED));
             }
@@ -199,7 +206,7 @@ impl<'a> Hitchhiker<'a> {
             return Err(UNVERIFIED);
         }
         let revision = body["revision_after"].as_str().filter(|s| valid_revision(s)).ok_or(UNVERIFIED)?.to_owned();
-        Ok(Applied { revision, pushed: success && sync })
+        Ok(Applied { revision, pushed_to: upstream.filter(|_| success) })
     }
 
     pub fn inspect(&self, root: &Path) -> Result<Value, GuideError> {
@@ -219,13 +226,40 @@ impl<'a> Hitchhiker<'a> {
             .is_some_and(|result| result.status.success())
     }
 
-    pub fn synced(&self) -> bool {
+    fn git(&self, args: &[&str]) -> Option<Vec<u8>> {
+        let output = self.run(local_git_probe(self.hub).args(args), None)?;
+        output.status.success().then_some(output.stdout)
+    }
+
+    /// Both the initial publish and a sync-only retry must target the origin we read back.
+    fn status(&self) -> Option<Status> {
         let mut command = self.command(&["sync", "status", "--json", "--hub"]);
         Self::allow_host_ssh(&mut command);
-        self.run(command.arg(self.hub), None)
-            .filter(|result| result.status.success())
-            .and_then(|result| serde_json::from_slice::<Status>(&result.stdout).ok())
-            .is_some_and(|status| status.clean())
+        let output = self.run(command.arg(self.hub), None).filter(|result| result.status.success())?;
+        let status: Status = serde_json::from_slice(&output.stdout).ok()?;
+        if !status.is_git_repo || status.branch.is_empty() || status.upstream != format!("origin/{}", status.branch)
+            || status.last_synced_at.is_empty() {
+            return None;
+        }
+        let origin = self.git(&["remote", "get-url", "--all", "origin"])?;
+        let push = self.git(&["remote", "get-url", "--push", "--all", "origin"])?;
+        (origin == push && !origin.trim_ascii().is_empty() && !origin.trim_ascii().contains(&b'\n')).then_some(status)
+    }
+
+    pub fn synced(&self, upstream: &str, slug: &str) -> bool {
+        if !self.status().is_some_and(|status| status.upstream == upstream && status.clean()) {
+            return false;
+        }
+        // An ignored inventory can be missing even when status is clean. Pin both
+        // comparisons to the same commit fetched by the status command.
+        let reference = format!("refs/remotes/{upstream}^{{commit}}");
+        let Some(commit) = self.git(&["rev-parse", "--verify", &reference]) else { return false };
+        let Ok(commit) = std::str::from_utf8(&commit) else { return false };
+        [super::FILE, &format!("guide/infra/{slug}.json")].iter().all(|path| {
+            let blob = format!("{}:{path}", commit.trim());
+            self.git(&["cat-file", "blob", &blob])
+                .is_some_and(|bytes| std::fs::read(self.hub.join(path)).is_ok_and(|local| local == bytes))
+        })
     }
 }
 
@@ -257,8 +291,7 @@ struct Status {
 
 impl Status {
     fn clean(&self) -> bool {
-        self.is_git_repo && matches!(self.state.as_str(), "synced" | "non_hub_changes")
-            && !self.last_synced_at.is_empty() && !self.branch.is_empty() && self.upstream == format!("origin/{}", self.branch)
+        matches!(self.state.as_str(), "synced" | "non_hub_changes")
             && self.ahead == 0 && self.behind == 0 && self.dirty_hub_files.is_empty()
     }
 }

@@ -157,7 +157,7 @@ impl Guide {
         result.missing = missing(&result.entry.project, true);
         result.status = if !sync {
             OnboardStatus::LocalOnly
-        } else if applied.pushed && cli.synced() {
+        } else if applied.pushed_to.is_some_and(|upstream| cli.synced(&upstream, &result.entry.project.slug)) {
             OnboardStatus::Synced
         } else {
             result.recovery = Some("Saved locally. Check the Guide remote and retry sharing with the returned revision.".into());

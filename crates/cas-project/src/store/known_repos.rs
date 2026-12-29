@@ -315,6 +315,8 @@ pub(crate) fn local_git_probe(dir: &Path) -> Command {
     git.env_clear()
         .env("PATH", "/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin")
         .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .env("GIT_NO_REPLACE_OBJECTS", "1")
         .args(["-c", "core.fsmonitor=false", "-C"]).arg(dir);
     if let Some(home) = dirs::home_dir() {
         git.env("HOME", home);

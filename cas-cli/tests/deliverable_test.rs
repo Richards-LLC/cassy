@@ -910,7 +910,7 @@ fn deliverable_customer_refuses_invalid_guide_and_handles_overrides() {
     let project = finalize_fixture("<h1>Delivery</h1>", &[]);
     let root = project.path();
     let override_tokens = root.join("override.json");
-    fs::write(&override_tokens, r#"{"color":{"light":{"verdict":{"$value":"#123456"}}}}"#).unwrap();
+    fs::write(&override_tokens, r##"{"color":{"light":{"verdict":{"$value":"#123456"}}}}"##).unwrap();
 
     // 1. Outside a guide-managed repo, explicit --tokens remains supported.
     let unguided = cas_cmd(root)

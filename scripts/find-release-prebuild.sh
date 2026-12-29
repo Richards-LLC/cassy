@@ -2,6 +2,7 @@
 # Locate prebuilt release artifacts for an exact commit (cas-3b7c0).
 #
 # Prints `found=`, `run-id=` and `reason=` for the release workflow.
+# With --dispatched <commit>, list platforms dispatched for its tree instead.
 #
 # GITHUB_REPOSITORY defaults to the gh default repository, then the origin
 # remote, for a run by hand; when neither resolves the script exits 2 with an
@@ -120,6 +121,27 @@ if [[ -z "$repo" ]]; then
         printf 'error: set GITHUB_REPOSITORY=owner/repo and run again; no prebuild lookup was made.\n' >&2
         exit 2
     fi
+fi
+
+# Advisory only. The cut and the main push can have different commits with
+# identical inputs. Avoid scheduling the same platform twice, but never use
+# this signal to publish: the lookup below still requires a live upload.
+if [[ "$sha" == --dispatched ]]; then
+    tree="$(git rev-parse --verify "${2:?missing commit}^{tree}")"
+    "$gh_bin" api "repos/$repo/actions/workflows/$workflow/runs?event=workflow_dispatch&per_page=100" \
+        | jq -r --arg tree "$tree" '.workflow_runs[]
+            | select(.head_commit.tree_id == $tree and (.conclusion == null or .conclusion == "success")) | .id' \
+        | while read -r run_id; do
+            "$gh_bin" api "repos/$repo/actions/runs/$run_id/jobs?filter=latest&per_page=100" | jq -r '
+              .jobs[] | [.steps[]? | select(.name == "Upload artifact") | .conclusion] as $uploads
+              | select((.conclusion == null and ($uploads | all(. == null or . == "success")))
+                       or (.conclusion == "success" and $uploads == ["success"]))
+              | if .name == "Prebuild Linux x86_64" then "linux"
+                elif .name == "Prebuild macOS ARM64" or
+                     (.name == "Route macOS prebuild" and .conclusion == null) then "macos"
+                else empty end'
+        done | sort -u
+    exit
 fi
 
 api_failure_file="$(mktemp "${TMPDIR:-/tmp}/find-release-prebuild.XXXXXX")"

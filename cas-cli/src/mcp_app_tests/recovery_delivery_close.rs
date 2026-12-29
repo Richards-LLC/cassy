@@ -387,7 +387,7 @@ async fn merge_before_park_refuses_new_review_cas_d22c() {
 #[tokio::test]
 async fn green_unmerged_delivery_wakes_supervisor_once_after_five_minutes_cas_30c2() {
     let mut env = TestEnvGuard::temp_home();
-    let (f, _supervisor, tasks) = parked_for(&mut env, "main").await;
+    let (f, supervisor, tasks) = parked_for(&mut env, "main").await;
     let repo = f.dir.path();
     let root = repo.join(".cas");
     let sweep = |tip: &str, green_for_minutes: i64| {
@@ -422,6 +422,18 @@ async fn green_unmerged_delivery_wakes_supervisor_once_after_five_minutes_cas_30
             && row.prompt.contains("752eb9f8")).count();
     assert_eq!(stalled(), 1);
 
+    // cas-dab0755f: the new tip changes Rust and carries the lane script the
+    // pre-review gate runs, so the wake judges its hold with the gate's own plan.
+    let lane_runs = root.join("lane-runs.txt");
+    std::fs::create_dir_all(f.worker_path.join("scripts")).unwrap();
+    std::fs::write(f.worker_path.join("scripts/ci-test-impact.py"), format!(r#"import json, sys
+open({runs:?}, "a").write("plan\n")
+suite = lambda target, names: {{"args": ["nextest", "run", "-p", "cas", *target, "-E", names], "command": "nextest run -p cas " + " ".join(target) + " -E '" + names + "'"}}
+worker = [suite(["--lib"], "test(alpha::) | test(beta::)"), suite(["--test", "integration_contracts"], "test(gamma::)")]
+json.dump({{"split": {{"worker": worker, "unrun": []}}}}, open(sys.argv[sys.argv.index("--out") + 1], "w"))
+"#, runs = lane_runs.display().to_string())).unwrap();
+    std::fs::write(f.worker_path.join("other.rs"), "pub fn other() {}\n").unwrap();
+    git(&f.worker_path, &["add", "scripts/ci-test-impact.py", "other.rs"]);
     let refused = commit_file(&f.worker_path, "other.py", "fix(cas-other): unrelated work");
     git(repo, &["update-ref", &format!("refs/remotes/origin/{BRANCH}"), &refused]);
     crate::factory_delivery_wake::follow_parked_pushes(&root, "reconcile-fixture").unwrap();
@@ -441,36 +453,49 @@ async fn green_unmerged_delivery_wakes_supervisor_once_after_five_minutes_cas_30
         "task_id": TASK, "state": "held", "process_id": std::process::id(), "receipt_id": id, "task_status": "awaiting_merge",
         "result": {"error": {"code": -32602, "data": data, "message": message}},
     }).to_string()).unwrap();
-    let contracts = "test(gamma::)";
     hold("cffa1c0b", serde_json::json!({
         "reason": "tests_not_run", "commit": refused, "suites": ["cas --lib", "cas integration_contracts"],
-        "filters": [{"package": "cas", "harness": null, "filter": "test(alpha::) | test(beta::)"},
-            {"package": "cas", "harness": "integration_contracts", "filter": contracts}],
     }), "PRE-MERGE VERIFICATION: task cas-c6e1: review not started. These suites have no passing run.\n\n[G-104]");
     assert_eq!(sweep(&refused, 10), 3);
     assert_eq!(newest(), ("held".into(), false));
     // ver-ed83642a18fe: a QA walk is not a test run.
     cas_store::note_delivery_reason(&root, TASK, &cas_store::DeliveryReason::QaWalkReceived, Some(&refused), "supervisor-session");
     assert_eq!(sweep(&refused, 11), 3, "one wake per hold, and QA does not clear it");
-    let pass = |harness: Option<&str>, filter: &str| crate::factory_worker_check::record_passing_harness_test_for_tests(
-        &root, &f.worker_path, &refused, "cas", harness, filter);
-    pass(None, "test(alpha::)");
-    pass(Some("integration_contracts"), contracts);
-    assert_eq!(sweep(&refused, 10), 3, "test(beta::) has not run");
-    pass(None, "test(beta::)");
-    assert_eq!(sweep(&refused, 10), 4, "the missing runs passed; no timeline row needed");
+    let pass = |package: &str, harness: Option<&str>, filter: &str| crate::factory_worker_check::record_passing_harness_test_for_tests(
+        &root, &f.worker_path, &refused, package, harness, filter);
+    pass("widget", None, "test(alpha::) | test(beta::)");
+    pass("cas", None, "test(alpha::)");
+    pass("cas", Some("integration_contracts"), "test(gamma::)");
+    assert_eq!(sweep(&refused, 10), 3, "test(beta::) has not run, and another crate's run is not this one's");
+    supervisor.cas_task_notes(Parameters(crate::mcp::tools::TaskNotesRequest {
+        id: TASK.into(), note_type: "decision".into(), note: "tests not run: cas: needs a GPU".into(),
+        reason: None, supervisor_override: None,
+    })).await.unwrap();
+    assert_eq!(sweep(&refused, 10), 4, "the supervisor's ruling admits the review, as the gate reads it");
     assert_eq!(newest(), ("hold_cleared".into(), true));
+    let plans = || std::fs::read_to_string(&lane_runs).unwrap_or_default().lines().count();
+    assert_eq!(plans(), 1, "the gate's plan is computed once on the hold, then reused");
 
     // G-95 leaves only its merge receipt, which holds until the peer answers.
+    // A worker-only merge names no task, and the store holds more than 64 receipts.
+    for n in 0..65 {
+        std::fs::write(receipts.join(format!("filler-{n}.json")),
+            serde_json::json!({"task_id": "cas-filler", "state": "completed"}).to_string()).unwrap();
+    }
     let conn = rusqlite::Connection::open(root.join("cas.db")).unwrap();
     for statement in crate::migration::MIGRATIONS.iter().find(|migration| migration.name == "peer_message_outbox").unwrap().up {
         conn.execute(statement, []).unwrap();
     }
     crate::mcp::test_fixtures::peer_ask_gate::sent_ask_from(&conn, "supervisor-session", "ask-95",
         &format!("CAS_MERGE_HOLD {{\"task_id\":\"{TASK}\"}}\nPlease review {TASK} before I merge it."));
-    hold("f95e0001", serde_json::Value::Null,
-        "🚫 UNANSWERED PEER ASK: you asked lively-cheetah-57@prowl (ask ask-95) and no answer is linked to this ask.\n\n[G-95]");
-    assert_eq!(sweep(&refused, 10), 5);
+    let service = crate::mcp::tools::service::CasService::new(supervisor.clone(), #[cfg(feature = "mcp-proxy")] None);
+    let merging = supervisor.clone();
+    let merge = serde_json::json!({"action": "worktree_merge", "id": WORKER});
+    let refusal = service.call_with_deadline("factory", merge.as_object(), std::time::Duration::from_secs(60), async move {
+        merging.worktree_merge(WORKER, false, None, false, None, false, None).await
+    }).await;
+    service.tool_work.wait_idle().await;
+    assert_eq!(sweep(&refused, 10), 5, "{refusal:?}");
     assert_eq!(newest(), ("held".into(), false));
     assert_eq!(sweep(&refused, 11), 5);
     conn.execute("INSERT INTO prompt_queue (source, target, prompt) VALUES ('peer:lively-cheetah-57@prowl', 'supervisor-session',
@@ -488,4 +513,17 @@ async fn green_unmerged_delivery_wakes_supervisor_once_after_five_minutes_cas_30
     tasks.update(&task).unwrap();
     assert_eq!(sweep(&refused, 10), 7);
     assert_eq!(newest(), ("peer_approved".into(), false));
+
+    // A rejected review on the anchor does not hide the newer hold that followed it.
+    let mut task = tasks.get(TASK).unwrap();
+    task.deliverables.premerge_repair = Some(cas_types::PremergeRepair {
+        dispatch_id: "vdispatch-0b7e".into(), rejected_anchor: f.final_tip.clone(),
+        repair_cycle: task.deliverables.delivery_cycle, acceptance: None,
+    });
+    tasks.update(&task).unwrap();
+    hold("a172f00d", serde_json::json!({"reason": "release_freeze"}), "Release freeze holds every merge.\n\n[G-172]");
+    std::fs::write(receipts.join("a172f00d.active"), "\"a172f00d\"").unwrap();
+    assert_eq!(sweep(&refused, 10), 8);
+    assert_eq!(newest(), ("held".into(), false));
+    assert_eq!(plans(), 1, "no poll ran the plan again");
 }

@@ -1120,6 +1120,52 @@ fn qa_attribution_ignores_incoming_merge_and_whitespace_only_vue_gh_1037() {
         Some(vec![])
     );
 
+    git(repo, &["checkout", "-qb", "epic/fixture", "main"]);
+    let sibling = commit(repo, "sibling.vue", "<p>Sibling</p>\n", "desktop delivery");
+    git(repo, &["checkout", "-q", "factory/worker"]);
+    let native = commit(repo, "Reader.java", "class Reader {}\n", "native delivery");
+    git(repo, &["merge", "-q", "--no-ff", "-m", "import epic", "epic/fixture"]);
+    git(repo, &["checkout", "-q", "epic/fixture"]);
+    commit(repo, "foreign.rs", "fn sibling() {}\n", "cas-abcd: sibling service");
+    commit(repo, "another-sibling.vue", "<p>Other sibling</p>\n", "unnamed desktop follow-up");
+    git(repo, &["checkout", "-q", "factory/worker"]);
+    git(repo, &["merge", "-q", "--no-ff", "-m", "sync epic again", "epic/fixture"]);
+    let anchor = git(repo, &["rev-parse", "HEAD"]);
+    git(repo, &["checkout", "-q", "epic/fixture"]);
+    git(repo, &["merge", "-q", "--no-ff", "-m", "land native", &anchor]);
+    let mut task = Task::new("cas-taskb".into(), "Reader".into());
+    task.deliverables.work_target = Some(cas_types::WorkTarget {
+        repo_selector: "project:fixture".into(),
+        target_branch: "epic/fixture".into(),
+    });
+    task.deliverables.green_merge_commit = Some(git(repo, &["rev-parse", "HEAD"]));
+    let mut delivery = window();
+    delivery.identity.known_commits = vec![native, anchor.clone()];
+    assert_eq!(
+        batch_qa_own_paths(repo, "main", &task, &delivery, &anchor),
+        Some(vec!["Reader.java".into()])
+    );
+    assert_eq!(
+        batch_qa_own_paths(repo, "main", &task, &window(), &sibling),
+        Some(vec!["sibling.vue".into()])
+    );
+
+    // An edited merge still contributes the surface it integrates into the delivery.
+    commit(repo, "more-sibling.vue", "<p>More sibling UI</p>\n", "desktop follow-up");
+    git(repo, &["checkout", "-q", "factory/worker"]);
+    let own_ui = commit(repo, "own.vue", "<p>Own</p>\n", "worker UI");
+    git(repo, &["merge", "-q", "--no-ff", "--no-commit", "epic/fixture"]);
+    let mixed = commit(repo, "bridge.rs", "fn edited_in_merge() {}\n", "import epic with edit");
+    git(repo, &["checkout", "-q", "epic/fixture"]);
+    git(repo, &["merge", "-q", "--no-ff", "-m", "land mixed", &mixed]);
+    task.deliverables.green_merge_commit = Some(git(repo, &["rev-parse", "HEAD"]));
+    delivery.identity.known_commits.extend([own_ui, mixed.clone()]);
+    assert_eq!(
+        batch_qa_own_paths(repo, "main", &task, &delivery, &mixed),
+        Some(vec!["Reader.java".into(), "bridge.rs".into(), "more-sibling.vue".into(), "own.vue".into()])
+    );
+
+    git(repo, &["checkout", "-q", "factory/worker"]);
     commit(
         repo,
         "app.vue",

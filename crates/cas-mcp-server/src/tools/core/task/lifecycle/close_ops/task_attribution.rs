@@ -693,7 +693,7 @@ fn task_delivery_ranges(
     window: &TaskCommitReceiptWindow,
     tip: Option<&str>,
 ) -> Option<Vec<DeliveryRange>> {
-    task_delivery_selection(repo, parent, window, tip, true).map(|selection| selection.ranges)
+    task_delivery_selection(repo, parent, window, tip, true, None).map(|selection| selection.ranges)
 }
 
 /// A no-delivery declaration requires no attributed commits, including
@@ -714,7 +714,8 @@ pub(super) fn has_delivery_commits(
 /// the target into its lane", not an attribution failure.
 struct DeliverySelection {
     ranges: Vec<DeliveryRange>,
-    excluded_syncs: Vec<String>,
+    /// The merge and whether it can contribute unnamed off-target work.
+    excluded_syncs: Vec<(String, bool)>,
     /// Merges nothing ties to this task by themselves. A landed merge of the
     /// task's earlier branch is one when its subject names only branches.
     unclaimed_merges: Vec<String>,
@@ -726,6 +727,7 @@ fn task_delivery_selection(
     window: &TaskCommitReceiptWindow,
     tip: Option<&str>,
     include_unowned_unmerged: bool,
+    lane_base: Option<&str>,
 ) -> Option<DeliverySelection> {
     if !is_safe_git_refname(parent) {
         return None;
@@ -823,9 +825,13 @@ fn task_delivery_selection(
             }
             let approved_import = c.merged_parents.iter()
                 .any(|parent| window.identity.approved_merge_parents.contains(parent));
+            let clean_lane_import = candidate && c.merge && !approved_import
+                && lane_base.is_some_and(|base| is_target_sync_merge(repo, &c.merged_parents, base))
+                && crate::qa_pass::merge_edit_paths(repo, &c.sha).is_ok_and(|paths| paths.is_empty());
             if candidate
                 && c.merge
-                && ((!approved_import && is_target_sync_merge(repo, &c.merged_parents, &target))
+                && (clean_lane_import
+                    || (!approved_import && is_target_sync_merge(repo, &c.merged_parents, &target))
                     || merge_brings_foreign_work(
                         repo,
                         &c.parent,
@@ -835,7 +841,7 @@ fn task_delivery_selection(
                         &window.identity,
                     ))
             {
-                excluded_syncs.push(c.sha.clone());
+                excluded_syncs.push((c.sha.clone(), !clean_lane_import));
                 return false;
             }
             candidate
@@ -967,7 +973,7 @@ pub(super) fn identified_paths(
     target: &str,
     window: &TaskCommitReceiptWindow,
 ) -> Option<Vec<String>> {
-    let selection = task_delivery_selection(repo, target, window, None, false)?;
+    let selection = task_delivery_selection(repo, target, window, None, false, None)?;
     paths_from_ranges(repo, selection.ranges.iter().map(|range| (range.base.as_str(), range.tip.as_str())))
 }
 
@@ -991,6 +997,31 @@ pub(super) fn paths_from_ranges<'a>(repo: &Path, ranges: impl IntoIterator<Item 
     Some(paths)
 }
 
+/// Batch QA can walk production before it has received a delivery's epic lane.
+/// Recognize clean imports using the lane as it stood immediately before the
+/// recorded landing. Edited merges still carry a delivery into QA.
+pub fn batch_qa_own_paths(
+    repo: &Path,
+    target: &str,
+    task: &Task,
+    window: &TaskCommitReceiptWindow,
+    anchor: &str,
+) -> Option<Vec<String>> {
+    let lane_base = task.deliverables.work_target.as_ref()
+        .filter(|lane| lane.target_branch != target)
+        .and(task.deliverables.green_merge_commit.as_deref())
+        .and_then(|merge| resolve_task_commit_receipt_sha(repo, merge).ok())
+        .and_then(|merge| git_text(repo, &["show", "-s", "--format=%P", &merge]))
+        .and_then(|parents| {
+            let parents: Vec<_> = parents.split_whitespace().collect();
+            match parents.as_slice() {
+                [base, source] if *source == anchor => Some((*base).to_owned()),
+                _ => None,
+            }
+        });
+    delivery_own_paths_with_lane(repo, target, window, Some(anchor), lane_base.as_deref())
+}
+
 /// The files this delivery itself changed: the one answer park's evidence gate
 /// and the review inputs share. Files that arrived with the target or another
 /// task's work are left out; a merge of this task's own earlier branch, and a
@@ -1003,11 +1034,21 @@ pub fn delivery_own_paths(
     window: &TaskCommitReceiptWindow,
     receipt: Option<&str>,
 ) -> Option<Vec<String>> {
+    delivery_own_paths_with_lane(repo, target, window, receipt, None)
+}
+
+fn delivery_own_paths_with_lane(
+    repo: &Path,
+    target: &str,
+    window: &TaskCommitReceiptWindow,
+    receipt: Option<&str>,
+    lane_base: Option<&str>,
+) -> Option<Vec<String>> {
     let receipt = receipt
         .map(|receipt| resolve_task_commit_receipt_sha(repo, receipt))
         .transpose()
         .ok()?;
-    let selection = task_delivery_selection(repo, target, window, receipt.as_deref(), true)?;
+    let selection = task_delivery_selection(repo, target, window, receipt.as_deref(), true, lane_base)?;
     if selection.ranges.is_empty() && selection.excluded_syncs.is_empty() {
         return None;
     }
@@ -1019,9 +1060,9 @@ pub fn delivery_own_paths(
             paths.extend(crate::qa_evidence::content_paths(repo, &format!("{merge}^1"), merge).ok()?);
         }
     }
-    for merge in selection.excluded_syncs {
+    for (merge, include_unnamed) in selection.excluded_syncs {
         paths.extend(crate::qa_pass::merge_edit_paths(repo, &merge).ok()?);
-        paths.extend(own_paths_brought(repo, target, &merge, &window.identity, true)?);
+        paths.extend(own_paths_brought(repo, target, &merge, &window.identity, include_unnamed)?);
     }
     for merge in selection.unclaimed_merges {
         paths.extend(own_paths_brought(repo, target, &merge, &window.identity, false)?);

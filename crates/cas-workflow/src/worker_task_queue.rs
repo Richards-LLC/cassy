@@ -460,6 +460,24 @@ impl<C: WorkflowContext + ?Sized> WorkerQueue<'_, C> {
         if queue.revision == 0 || (!current && !queue.pending.iter().any(|p| p == id)) {
             return Ok(None);
         }
+        if current {
+            // The retired queue holds the order until its successor settles.
+            // Consume that reservation before releasing the fresh cursor, so
+            // reconciliation never sees a gap in which it can relaunch id.
+            for owner in pending_owners(self.0.root(), session, Some(id))? {
+                if owner == registration.name { continue; }
+                let guard = named_lock_file(self.0.root(), session, &owner, "queue")?;
+                guard.lock_exclusive().map_err(error)?;
+                let mut prior = queues.get(session, &owner).map_err(error)?;
+                if prior.pending.first().is_some_and(|head| head == id)
+                    && let Some(previous) = prior.current_task.as_deref()
+                    && self.0.tasks()?.get(previous).map_err(error)?.is_terminal()
+                {
+                    prior.pending.remove(0);
+                    queues.save(session, &owner, &mut prior).map_err(error)?;
+                }
+            }
+        }
         queue.pending.retain(|p| p != id);
         if current {
             queue.current_task = None;
@@ -592,7 +610,7 @@ impl<C: WorkflowContext + ?Sized> WorkerQueue<'_, C> {
                         cas_store::StoreError::NotFound(_) | cas_store::StoreError::TaskNotFound(_),
                     ) => Some("task missing".to_string()),
                     Err(e) => return Err(error(e)),
-                    Ok(task) if task.status != TaskStatus::Open => {
+                    Ok(task) if !matches!(task.status, TaskStatus::Open | TaskStatus::Blocked) => {
                         Some(format!("status {}", task.status))
                     }
                     Ok(task)
@@ -610,7 +628,9 @@ impl<C: WorkflowContext + ?Sized> WorkerQueue<'_, C> {
                     Ok(task) if matches!(task.task_type, TaskType::Epic | TaskType::Gate) => {
                         Some("not worker execution".into())
                     }
-                    Ok(_) if !ready.iter().any(|task| task.id == id) => {
+                    Ok(task) if !ready.iter().any(|task| task.id == id)
+                        || (task.status == TaskStatus::Blocked
+                            && !crate::start_advice::ready_for_preparation(tasks.as_ref(), &task)) => {
                         Some("start blocked".into())
                     }
                     Ok(_) => None,
@@ -670,9 +690,11 @@ impl<C: WorkflowContext + ?Sized> WorkerQueue<'_, C> {
                 && lease.expires_at > chrono::Utc::now()
                 && lease.agent_id != worker.id
         });
+        let startable = |task: &cas_types::Task| matches!(task.status, TaskStatus::Open | TaskStatus::InProgress)
+            || crate::start_advice::ready_for_preparation(tasks.as_ref(), task);
         if foreign_lease
             || selected_task.as_ref().is_none_or(|task| {
-                !matches!(task.status, TaskStatus::Open | TaskStatus::InProgress)
+                !startable(task)
                     || task.assignee.is_some() && !cas_types::task_assignee_matches(task.assignee.as_deref(), &worker.id, &worker.name)
             })
         {
@@ -725,7 +747,7 @@ impl<C: WorkflowContext + ?Sized> WorkerQueue<'_, C> {
         let result = async {
             let mut task = tasks.get(&id).map_err(error)?;
             if task.assignee.is_some() && !cas_types::task_assignee_matches(task.assignee.as_deref(), &worker.id, &worker.name)
-                || !matches!(task.status, TaskStatus::Open | TaskStatus::InProgress)
+                || !startable(&task)
             {
                 return Err(error(
                     "Selected task changed ownership or status; no start was applied",
@@ -746,7 +768,7 @@ impl<C: WorkflowContext + ?Sized> WorkerQueue<'_, C> {
                 cas_types::ClaimResult::AlreadyClaimed { held_by, .. } if held_by == worker.id => {}
                 other => return Err(error(format!("Queue reservation refused: {other:?}"))),
             }
-            if task.status == TaskStatus::Open
+            if task.status != TaskStatus::InProgress
                 // not ownership: rewrites a stored id to the name that branches use
                 && task.assignee.as_deref() != Some(worker.name.as_str())
             {
@@ -898,6 +920,18 @@ pub fn render(
     Ok(output)
 }
 
+fn pending_owners(root: &Path, session: &str, head: Option<&str>) -> Result<Vec<String>, McpError> {
+    let conn = rusqlite::Connection::open(root.join("cas.db")).map_err(error)?;
+    cas_store::shared_db::install_busy_handler(&conn).map_err(error)?;
+    let mut query = conn.prepare(
+        "SELECT worker_name FROM worker_task_queues WHERE factory_session=?1
+         AND json_array_length(state,'$.pending') > 0
+         AND (?2 IS NULL OR json_extract(state,'$.pending[0]')=?2)",
+    ).map_err(error)?;
+    query.query_map([Some(session), head], |row| row.get::<_, String>(0)).map_err(error)?
+        .collect::<rusqlite::Result<Vec<_>>>().map_err(error)
+}
+
 /// A delivered worker never executes again. Its durable queue still owns the
 /// order, even after deregistration. Leave the head in place through launch
 /// and execution so a refusal or interrupted launch cannot release the tail.
@@ -907,20 +941,11 @@ async fn handoff_closed_queues(
     queues: &SqliteWorkerTaskQueueStore,
 ) -> Result<usize, McpError> {
     let root = core.root();
-    let owners = {
-        let conn = rusqlite::Connection::open(root.join("cas.db")).map_err(error)?;
-        cas_store::shared_db::install_busy_handler(&conn).map_err(error)?;
-        let mut query = conn.prepare(
-            "SELECT worker_name FROM worker_task_queues WHERE factory_session=?
-             AND json_array_length(state,'$.pending') > 0",
-        ).map_err(error)?;
-        query.query_map([session], |row| row.get::<_, String>(0)).map_err(error)?
-            .collect::<rusqlite::Result<Vec<_>>>().map_err(error)?
-    };
+    let owners = pending_owners(root, session, None)?;
     let tasks = core.tasks()?;
     let agents = core.agents()?;
     let completed = |id: &str| {
-        tasks.get(id).is_ok_and(|task| task.status == TaskStatus::Closed && !task.deliverables.merge_conflicted)
+        tasks.get(id).is_ok_and(|task| task.is_terminal() && !task.deliverables.merge_conflicted)
             && agents.get_lease(id).is_ok_and(|lease| lease.is_none_or(|lease| !lease.is_valid()))
     };
     let mut admitted = 0;
@@ -937,7 +962,7 @@ async fn handoff_closed_queues(
         let Some(head) = queue.pending.first() else { continue };
         // A running successor stays here until close. Avoid planning the
         // entire board again on every daemon tick while it owns the lease.
-        if !tasks.get(head).is_ok_and(|task| task.status == TaskStatus::Open && task.assignee.is_none()) {
+        if !tasks.get(head).is_ok_and(|task| task.assignee.is_none()) {
             continue;
         }
         if !crate::start_advice::ordered_head(root, session, &owner, head).map_err(error)? { continue; }
@@ -1033,10 +1058,14 @@ pub async fn reconcile_worker_task_queues(
                 }
                 continue;
             }
-            if task.as_ref().is_some_and(|task| {
-                matches!(task.status, TaskStatus::Closed | TaskStatus::AwaitingMerge)
-                    && !task.deliverables.merge_conflicted
-            }) {
+            // A release clears assignment before dropping the cursor. Never
+            // re-select that started task as a new unowned spawn head.
+            if queue.current_started && task.as_ref().is_some_and(|task| !task.is_terminal()
+                && !cas_types::task_assignee_matches(task.assignee.as_deref(), &worker.id, &worker.name))
+            {
+                continue;
+            }
+            if task.as_ref().is_some_and(|task| task.is_terminal() || task.status == TaskStatus::AwaitingMerge) {
                 Some(id)
             } else {
                 // A spawn head may have become blocked/reassigned before

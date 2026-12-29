@@ -426,6 +426,17 @@ pub fn record_approved(root: &Path, session: &str, task_ids: &[String]) -> anyho
         for id in task_ids {
             approved.insert(id.clone(), None);
         }
+        // Other batches share the same slots and holds. Retain only clocks
+        // still eligible under the same selection used by the next snapshot.
+        if approved.values().any(Option::is_some) {
+            let ids = approved.keys().cloned().collect::<Vec<_>>();
+            let plan = crate::start_advice::local_plan(root, &ids).unwrap_or_default();
+            for (id, since) in approved {
+                if !plan.start.iter().any(|(ready, _)| ready == id) {
+                    *since = None;
+                }
+            }
+        }
     })
 }
 

@@ -35,6 +35,7 @@ impl CasService {
                 .map_err(|e| Self::error(ErrorCode::INTERNAL_ERROR, e.to_string()))?;
         }
 
+        let dispatched = !plan.start.is_empty();
         let mut rows = Vec::with_capacity(ids.len());
         loop {
             let mut remaining = Vec::new();
@@ -75,6 +76,11 @@ impl CasService {
                     break;
                 }
             }
+        }
+        // Filling the last slot also interrupts waits outside this batch.
+        if dispatched && let Some(session) = ctx.factory_session.as_deref() {
+            cas_workflow::state_snapshot::record_approved(root, session, &[])
+                .map_err(|e| Self::error(ErrorCode::INTERNAL_ERROR, e.to_string()))?;
         }
         Ok(Self::success(rows.join("\n")))
     }

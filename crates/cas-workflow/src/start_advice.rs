@@ -271,6 +271,19 @@ enum Admission<'a> {
     Ordered(&'a str, &'a str),
 }
 
+/// A completion edge projects Blocked, but only an explicit hold or a start
+/// gate prevents parallel preparation. Recheck the store at each ownership change.
+pub fn ready_for_preparation(store: &dyn cas_store::TaskStore, task: &Task) -> bool {
+    task.status == TaskStatus::Blocked
+        && !awaits_decision(task, None)
+        && matches!(cas_factory_ops::answered_blocker::read(store, &task.id), Ok(None))
+        && store.list_ready().is_ok_and(|ready| ready.iter().any(|t| t.id == task.id))
+}
+
+pub(crate) fn local_plan(root: &Path, ids: &[String]) -> anyhow::Result<Advice> {
+    fresh(root, None, Some(ids), Admission::Local)
+}
+
 /// Only the owner of the locked ordered queue may offer its first pending task.
 pub(crate) fn ordered_head(root: &Path, session: &str, worker: &str, id: &String) -> anyhow::Result<bool> {
     let plan = fresh(root, None, Some(std::slice::from_ref(id)), Admission::Ordered(session, worker))?;

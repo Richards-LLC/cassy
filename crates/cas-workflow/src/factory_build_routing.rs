@@ -667,13 +667,26 @@ pub(crate) fn queued_tasks(root: &Path, handoff: Option<(&str, &str)>) -> anyhow
          SELECT task_id FROM pending WHERE task_id IS NOT NULL
          UNION ALL SELECT j.value FROM pending p JOIN spawn_task_queues q ON q.request_id=p.id,
              json_each(q.task_ids) j
-         UNION ALL SELECT json_extract(state,'$.current_task') FROM worker_task_queues
-             WHERE json_extract(state,'$.current_task') IS NOT NULL
+         UNION ALL SELECT json_extract(w.state,'$.current_task') FROM worker_task_queues w
+             WHERE json_extract(w.state,'$.current_task') IS NOT NULL
+             AND NOT (w.revision=1 AND COALESCE((
+                 SELECT s.spawn_state FROM spawn_task_queues q JOIN spawn_queue s ON s.id=q.request_id
+                 WHERE q.bound_worker=w.worker_name AND s.factory_session=w.factory_session
+                   AND s.task_id=json_extract(w.state,'$.current_task')
+                 ORDER BY s.id DESC LIMIT 1
+             ),'queued') IN ('failed','stopped'))
          UNION ALL SELECT j.value FROM worker_task_queues w, json_each(w.state,'$.pending') j
              WHERE NOT (w.factory_session IS ?1 AND w.worker_name IS ?2 AND j.key=0)",
     )?;
     let params = [handoff.map(|q| q.0), handoff.map(|q| q.1)];
     Ok(query.query_map(params, |row| row.get(0))?.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Peer delivery needs current eligibility, but no free slot on the sender.
+fn can_route(root: &Path, id: &String) -> Result<bool, String> {
+    let plan = crate::start_advice::staffing_plan(root, std::slice::from_ref(id))
+        .map_err(|error| error.to_string())?;
+    Ok(!plan.start.is_empty() || plan.waits.iter().any(|(_, on, _)| on == "capacity"))
 }
 
 /// Revalidate unsent asks at mailbox duty, independently of another spawn.
@@ -697,11 +710,11 @@ pub fn reconcile_retry(root: &Path, sender: &str, key: &str, send_failed: bool) 
         return Ok(true);
     };
     let enabled = crate::config::Config::load(root).map_err(|error| error.to_string())?.factory().auto_route_builds;
-    let queued = queued_tasks(root, None).map_err(|error| error.to_string())?.contains(task_id);
     let cause = if send_failed { "send_failed" }
         else if !enabled { "routing_disabled" }
         else if !platform_matches(required_platform(&expected), plan.recipient_platform.as_deref()) { "platform_mismatch" }
-        else if expected.assignee.is_some() || expected.status != cas_types::TaskStatus::Open || queued { "staffed_locally" }
+        else if expected.assignee.is_some() { "staffed_locally" }
+        else if !can_route(root, &expected.id)? { "no_longer_ready" }
         else if recipient_departed(root, sender, &plan) { DEPARTED_CAUSE }
         else { return Ok(false) };
     let mut task = expected.clone();
@@ -783,10 +796,7 @@ pub fn reclaim(
     if !retire_unstaffed(root, tasks.as_ref(), &mut task, key, &owned)? { return Ok(true); }
     // Retirement ends peer ownership, not a dependency or hold added in flight.
     // A full local machine can still route eligible work to another host.
-    let plan = || crate::start_advice::staffing_plan(root, std::slice::from_ref(&task.id))
-        .map_err(|error| error.to_string());
-    let ready = plan()?;
-    if ready.start.is_empty() && !ready.waits.iter().any(|(_, on, _)| on == "capacity") {
+    if !can_route(root, &task.id)? {
         return Ok(true);
     }
     let agents = crate::store::open_agent_store(root).map_err(|error| error.to_string())?;
@@ -803,7 +813,8 @@ pub fn reclaim(
         _ => {}
     }
     // A retained route (send queued for retry) still owns the task.
-    if plan()?.start.is_empty() { return Ok(true); }
+    if crate::start_advice::local_plan(root, std::slice::from_ref(&task.id))
+        .map_err(|error| error.to_string())?.start.is_empty() { return Ok(true); }
     let task = tasks.get(task_id).map_err(|error| error.to_string())?;
     if task.status == cas_types::TaskStatus::Open && task.assignee.is_none()
         && !task.notes.lines().any(|line| line.starts_with(ROUTE_MARKER))

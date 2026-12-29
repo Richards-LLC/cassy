@@ -2017,13 +2017,14 @@ async fn staff_ready_refills_after_refusal_and_replays_without_duplicates() {
     tasks.add_dependency(&cas_types::Dependency::new(gated.clone(), a.clone(), cas_types::DependencyType::RequiresStart)).unwrap();
     let held = add("Blocked", 1, TaskStatus::Blocked, None);
     let owned = add("Assigned", 1, TaskStatus::Open, Some("alpha"));
+    let cancelled = add("Withdrawn", 0, TaskStatus::Open, None);
     let pending = add("Next in queue", 0, TaskStatus::Open, None);
     let tail = add("Last in queue", 0, TaskStatus::Open, None);
     let unrelated = add("Unapproved", 0, TaskStatus::Open, None);
     let queues = cas_store::worker_task_queue_store::SqliteWorkerTaskQueueStore::open(&env.cas_root).unwrap();
     let mut existing = queues.get("fixture", "alpha").unwrap();
     existing.current_task = Some(owned.clone());
-    existing.pending = vec![pending.clone(), tail.clone()];
+    existing.pending = vec![cancelled.clone(), pending.clone(), tail.clone()];
     queues.save("fixture", "alpha", &mut existing).unwrap();
 
     let mut req = coord_req("staff_ready");
@@ -2097,6 +2098,10 @@ async fn staff_ready_refills_after_refusal_and_replays_without_duplicates() {
     predecessor.execution_note = Some("no-code".into());
     predecessor.external_ref = Some("fixture:ordered-predecessor".into());
     tasks.update(&predecessor).unwrap();
+    let cancel = env.service.task(Parameters(task_req(serde_json::json!({
+        "action":"cancel", "id":cancelled, "reason":"Withdrawn before dispatch"
+    })))).await.unwrap();
+    assert_eq!(tasks.get(&cancelled).unwrap().status, TaskStatus::Cancelled, "{}", get_text(&cancel));
     let mut next = tasks.get(&pending).unwrap();
     next.labels.push(cas_store::FIXY_DRAFT_HOLD.into());
     next.deliverables.work_target = Some(WorkTarget {
@@ -2121,31 +2126,60 @@ async fn staff_ready_refills_after_refusal_and_replays_without_duplicates() {
     next.labels.clear();
     tasks.update(&next).unwrap();
     tick().await.unwrap();
-    let launches = env.spawn_queue().poll("fixture", 10).unwrap();
-    assert_eq!(launches.len(), 1, "{launches:?}");
-    let launch = &launches[0];
-    assert_eq!(launch.task_id.as_ref(), Some(&pending));
-    assert!(launch.isolate && !launch.force);
-    let name = &launch.worker_names[0];
-    assert_ne!(name, "alpha");
-    tick().await.unwrap();
-    assert!(env.spawn_queue().peek(10).unwrap().is_empty());
-    queues.bind_spawn(launch.id, "fixture", name).unwrap();
-    let checkout = env.cas_root.join("worktrees").join(name);
-    git_stdout(env.cas_root.parent().unwrap(), &["worktree", "add", "-b", &format!("factory/{name}"), checkout.to_str().unwrap(), "main"]);
-    let mut fresh = Agent::new_with_role("fresh-id".into(), name.clone(), AgentRole::Worker);
-    fresh.factory_session = Some("fixture".into());
-    fresh.metadata.insert("clone_path".into(), checkout.display().to_string());
-    agents.register(&fresh).unwrap();
-    env.spawn_queue().record_spawn_state(launch.id, cas_store::SpawnLifecycleState::Registered, Some(name), None).unwrap();
-    tick().await.unwrap();
-    let started = tasks.get(&pending).unwrap();
-    assert_eq!(started.status, TaskStatus::InProgress, "{:?}", queues.get("fixture", name));
-    assert_eq!(started.assignee.as_ref(), Some(name));
-    assert_eq!(agents.get_lease(&pending).unwrap().unwrap().agent_id, fresh.id);
-    tick().await.unwrap();
-    assert_eq!(tasks.get(&tail).unwrap().assignee, None);
-    assert!(env.spawn_queue().peek(10).unwrap().is_empty());
+    let failed = env.spawn_queue().poll("fixture", 10).unwrap();
+    assert_eq!(failed.len(), 1, "{failed:?}");
+    let failed = &failed[0];
+    assert_eq!(failed.task_id.as_ref(), Some(&pending));
+    let failed_name = &failed.worker_names[0];
+    queues.bind_spawn(failed.id, "fixture", failed_name).unwrap();
+    env.spawn_queue().record_spawn_state(failed.id, cas_store::SpawnLifecycleState::Failed, Some(failed_name), None).unwrap();
+
+    for id in [&pending, &tail] {
+        tick().await.unwrap();
+        let launches = env.spawn_queue().poll("fixture", 10).unwrap();
+        assert_eq!(launches.len(), 1, "{launches:?}");
+        let launch = &launches[0];
+        assert_eq!(launch.task_id.as_ref(), Some(id));
+        assert!(launch.isolate && !launch.force);
+        let name = &launch.worker_names[0];
+        assert_ne!(name, "alpha");
+        assert_ne!(name, failed_name);
+        tick().await.unwrap();
+        assert!(env.spawn_queue().peek(10).unwrap().is_empty());
+        queues.bind_spawn(launch.id, "fixture", name).unwrap();
+        let checkout = env.cas_root.join("worktrees").join(name);
+        git_stdout(env.cas_root.parent().unwrap(), &["worktree", "add", "-b", &format!("factory/{name}"), checkout.to_str().unwrap(), "main"]);
+        let mut fresh = Agent::new_with_role(format!("fresh-{id}"), name.clone(), AgentRole::Worker);
+        fresh.factory_session = Some("fixture".into());
+        fresh.metadata.insert("clone_path".into(), checkout.display().to_string());
+        agents.register(&fresh).unwrap();
+        env.spawn_queue().record_spawn_state(launch.id, cas_store::SpawnLifecycleState::Registered, Some(name), None).unwrap();
+        tick().await.unwrap();
+        let started = tasks.get(id).unwrap();
+        assert_eq!(started.status, TaskStatus::InProgress, "{:?}", queues.get("fixture", name));
+        assert_eq!(started.assignee.as_ref(), Some(name));
+        assert_eq!(agents.get_lease(id).unwrap().unwrap().agent_id, fresh.id);
+        tick().await.unwrap();
+        assert!(env.spawn_queue().peek(10).unwrap().is_empty());
+        if id == &pending {
+            let mut last = tasks.get(&tail).unwrap();
+            assert_eq!(last.assignee, None);
+            last.deliverables.work_target = next.deliverables.work_target.clone();
+            tasks.update(&last).unwrap();
+            let link = env.service.task(Parameters(task_req(serde_json::json!({
+                "action":"dep_add", "id":tail, "to_id":a, "dep_type":"blocks"
+            })))).await.unwrap();
+            assert_eq!(tasks.get(&tail).unwrap().status, TaskStatus::Blocked, "{}", get_text(&link));
+            let release = env.service.task(Parameters(task_req(serde_json::json!({
+                "action":"release", "id":pending
+            })))).await.unwrap();
+            assert_eq!(tasks.get(&pending).unwrap().status, TaskStatus::Open, "{}", get_text(&release));
+            assert_eq!(queues.get("fixture", "alpha").unwrap().pending, [tail.clone()]);
+            assert_eq!(queues.get("fixture", name).unwrap().current_task, None);
+        }
+    }
+    assert_eq!(tasks.get(&pending).unwrap().assignee, None);
+    assert_eq!(tasks.get(&a).unwrap().status, TaskStatus::Open);
 }
 
 /// cas-549c review follow-up: one task authorizes ONE spawn. Nothing in the

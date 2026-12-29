@@ -277,6 +277,7 @@ fn onboarding_is_revision_checked_and_verifies_the_selected_hub_after_sync() {
         fs::write(hub.join(marker), "").unwrap();
         let offline = onboard(None, Preview).unwrap();
         assert_eq!(offline.status, status);
+        assert_eq!(offline.capabilities, ["preview"]);
         assert_eq!(offline.entry.project.docs.len(), 1);
         assert!(onboard(None, Apply { revision: Some("not-current"), evidence: "", sync: true }).is_err());
         fs::remove_file(hub.join(marker)).unwrap();
@@ -296,6 +297,7 @@ fn onboarding_is_revision_checked_and_verifies_the_selected_hub_after_sync() {
     let plan = onboard(None, Preview).unwrap();
     assert_eq!(plan.infra.as_ref().unwrap().services[0].vendor_name, "Neon");
     assert_eq!(plan.status, OnboardStatus::Preview);
+    assert_eq!(plan.capabilities, ["preview", "apply", "sync"]);
     assert_ne!(plan.revision, plan.entry.revision);
     assert!(plan.vaults.iter().all(|v| v.state == "unverified"));
     assert!(!serde_json::json!(plan).to_string().contains(TOKEN));

@@ -1,10 +1,13 @@
 <!DOCTYPE html>
 <!--
   cas-sow-delivery-report skeleton. Copy it beside the report markdown, then:
-  1. Leave the brand marker in <style> as it is: `cas deliverable finalize
-     --audience customer` fills it from the project's DESIGN.md (colours by
-     design-spec role, display/body/mono faces, radii) and refuses a project
-     without one. Only layout tokens (--container, --radius) live here.
+  1. Leave both brand markers (`/*cas:brand*/` in <style> and
+     `<!--cas:brand-mark-->` in the header) as they are: `cas deliverable
+     finalize --root <target> --audience customer` (plus optional
+     `--brand-guide <dir>`) fills them from the target's `brand-guide/` first,
+     then `DESIGN.md` (colours by design-spec role, display/body/mono faces,
+     radii, mark) and refuses invalid or unresolved branding. Only layout
+     tokens (--container, --radius) live here.
   2. Replace the example content (a fictional "Northwind analytics" SOW) with
      the markdown's content. Keep every data-section marker and the order.
   3. Keep image src values relative (shots/<id>.jpg). `cas deliverable
@@ -27,7 +30,7 @@ a { color: var(--verdict); }
 .wrap { max-width: var(--container); margin: 0 auto; padding: 0 24px; }
 header.brand { display: flex; flex-wrap: wrap; gap: 12px 24px; justify-content: space-between; align-items: center; padding: 20px 0; color: var(--ink-muted); font: 600 12px/16px var(--font-mono); letter-spacing: .06em; text-transform: uppercase; }
 /* A logo's live <text> must not inherit the label's caps and tracking, which widen it past its viewBox. */
-header.brand svg { flex: none; height: 28px; width: auto; max-width: 100%; text-transform: none; letter-spacing: normal; }
+header.brand svg, header.brand img.mark { flex: none; height: 28px; width: auto; max-width: 100%; text-transform: none; letter-spacing: normal; }
 @media (max-width: 600px) { header.brand { flex-direction: column; align-items: flex-start; } }
 .sides { align-items: start; }
 section { padding: 40px 0; border-top: 1px solid var(--line); }
@@ -112,8 +115,7 @@ footer { padding: 32px 0 48px; border-top: 1px solid var(--line); font-size: 14p
 <a class="skip" href="#outcomes">Skip to outcomes</a>
 <div class="wrap">
 <header class="brand">
-  <!-- Client logo from DELIVERY.md → logo, inlined as SVG with role="img" and a <title>. -->
-  <svg viewBox="0 0 28 28" role="img" aria-labelledby="logo-t"><title id="logo-t">Northwind</title><rect width="28" height="28" rx="6" fill="currentColor"/></svg>
+  <!--cas:brand-mark-->
   <span>Delivery report · Round 2 of 3</span>
 </header>
 </div>

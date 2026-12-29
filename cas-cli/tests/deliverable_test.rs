@@ -742,3 +742,248 @@ fn deliverable_css_map_brand_declares_every_report_role_the_close_gate_requires(
         assert!(html.contains(evidence), "{html}");
     }
 }
+
+/// Cross-checkout document generation resolves both repo-local `brand-guide/`
+/// and an explicit private-artifact `--brand-guide <dir>` suite paired with a
+/// real source checkout, records project + guide/design revisions, and renders
+/// two visually distinct targets with zero bleed from the caller or defaults.
+#[test]
+fn deliverable_cross_checkout_brand_guide_renders_distinct_targets_and_records_revisions() {
+    let sow_skeleton = include_str!(
+        "../src/builtins/skills/cas-sow-delivery-report/references/report-skeleton.html"
+    );
+    // Caller checkout has its own unrelated DESIGN.md that must never bleed.
+    let caller = TempDir::new().unwrap();
+    fs::write(
+        caller.path().join("DESIGN.md"),
+        "---\nname: CallerOnly\ncolors:\n  bg: '#990099'\n  ink: '#111111'\n  verdict: '#990099'\n---\n",
+    )
+    .unwrap();
+
+    // Target A: repo-local brand-guide/ committed inside the product repo.
+    let cedar = TempDir::new().unwrap();
+    fs::create_dir_all(cedar.path().join(".cas")).unwrap();
+    fs::write(cedar.path().join(".cas/config.toml"), "[project]\ncanonical_id = \"cedar-ops\"\n").unwrap();
+    fs::write(
+        cedar.path().join("DESIGN.md"),
+        "---\nname: cedar-ops\ncolors:\n  bg: '#f5efe6'\n  surface: '#ffffff'\n  ink: '#1a1f24'\n  ink-muted: '#52606d'\n  line: '#d9e2ec'\n  verdict: '#444444'\n---\n",
+    )
+    .unwrap();
+    fs::create_dir_all(cedar.path().join("brand-guide")).unwrap();
+    fs::write(cedar.path().join("brand-guide/README.md"), "# cedar-ops Brand Guide\n\nEditorial rules.\n").unwrap();
+    fs::write(
+        cedar.path().join("brand-guide/mark.svg"),
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\"><rect width=\"24\" height=\"24\" fill=\"#1a4d2e\"/></svg>",
+    )
+    .unwrap();
+    fs::write(
+        cedar.path().join("brand-guide/DESIGN.md"),
+        "---\nname: cedar-ops Document Brand\nproject: cedar-ops\ninherits: ../DESIGN.md\nbrand-mark: brand-guide/mark.svg\n\
+         colors:\n  verdict: '#1a4d2e'\ntypography:\n  display: { fontFamily: 'Newsreader' }\n  body: { fontFamily: 'Newsreader' }\n---\n",
+    )
+    .unwrap();
+    fs::create_dir_all(cedar.path().join("docs/sow")).unwrap();
+    fs::write(
+        cedar.path().join("docs/sow/DELIVERY.md"),
+        "## Brand\n\n| Key | Value |\n| --- | --- |\n| `design_md` | `DESIGN.md` |\n| `logo` | `brand-guide/mark.svg` |\n",
+    )
+    .unwrap();
+    git(cedar.path(), &["init", "-q"]);
+    git(cedar.path(), &["add", "."]);
+    git(cedar.path(), &["commit", "-q", "-m", "brand guide"]);
+    let cedar_guide_rev = git(cedar.path(), &["log", "-1", "--format=%h", "--", "brand-guide/README.md"]);
+    let cedar_design_rev = git(cedar.path(), &["log", "-1", "--format=%h", "--", "brand-guide/DESIGN.md"]);
+
+    // Target B: real source checkout with DESIGN.md only, paired with a private
+    // external --brand-guide suite (not copied into the repo).
+    let cobalt = TempDir::new().unwrap();
+    fs::create_dir_all(cobalt.path().join(".cas")).unwrap();
+    fs::write(cobalt.path().join(".cas/config.toml"), "[project]\ncanonical_id = \"cobalt-ledger\"\n").unwrap();
+    fs::write(
+        cobalt.path().join("DESIGN.md"),
+        "---\nname: cobalt-ledger\ncolors:\n  bg: '#f4f7fb'\n  surface: '#ffffff'\n  ink: '#1a1f24'\n  ink-muted: '#52606d'\n  line: '#d9e2ec'\n  verdict: '#444444'\n---\n",
+    )
+    .unwrap();
+    git(cobalt.path(), &["init", "-q"]);
+    git(cobalt.path(), &["add", "."]);
+    git(cobalt.path(), &["commit", "-q", "-m", "product design"]);
+
+    let private_artifacts = TempDir::new().unwrap();
+    let cobalt_suite = private_artifacts.path().join("cobalt/brand-guide");
+    fs::create_dir_all(&cobalt_suite).unwrap();
+    fs::write(cobalt_suite.join("README.md"), "# cobalt-ledger Brand Guide\n\nCentral artifact suite.\n").unwrap();
+    fs::write(
+        cobalt_suite.join("mark.svg"),
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\"><circle cx=\"12\" cy=\"12\" r=\"10\" fill=\"#0b5fff\"/></svg>",
+    )
+    .unwrap();
+    fs::write(
+        cobalt_suite.join("DESIGN.md"),
+        "---\nname: cobalt-ledger Document Brand\nproject: cobalt-ledger\ninherits: ../DESIGN.md\nbrand-mark: brand-guide/mark.svg\n\
+         colors:\n  verdict: '#0b5fff'\ntypography:\n  display: { fontFamily: 'IBM Plex Sans' }\n  body: { fontFamily: 'IBM Plex Sans' }\n---\n",
+    )
+    .unwrap();
+
+    let draft_dir = caller.path().join("sow-draft");
+    fs::create_dir_all(draft_dir.join("shots")).unwrap();
+    for shot in [
+        "R3-store-ranking.before.jpg",
+        "R3-store-ranking.jpg",
+        "R4-digest-settings.jpg",
+        "R1-weekly-dashboard.jpg",
+    ] {
+        fs::write(draft_dir.join("shots").join(shot), b"\xff\xd8\xff\xe0jpeg").unwrap();
+    }
+    let draft = draft_dir.join("draft.html");
+    fs::write(&draft, sow_skeleton).unwrap();
+
+    let render = |target: &Path, suite: Option<&Path>, out_name: &str| {
+        let out = draft_dir.join(out_name);
+        let mut cmd = cas_cmd(caller.path());
+        cmd.args(["--json", "deliverable", "finalize"])
+            .arg(&draft)
+            .args(["--root"])
+            .arg(target)
+            .args(["--audience", "customer", "--out"])
+            .arg(&out);
+        if let Some(guide) = suite {
+            cmd.args(["--brand-guide"]).arg(guide);
+        }
+        let output = cmd.assert().success().get_output().stdout.clone();
+        let receipt: Value = serde_json::from_slice(&output).unwrap();
+        let html = fs::read_to_string(&out).unwrap();
+        (receipt, html)
+    };
+
+    let (cedar_rcpt, cedar_html) = render(cedar.path(), None, "cedar-sow.html");
+    let (cobalt_rcpt, cobalt_html) = render(cobalt.path(), Some(&cobalt_suite), "cobalt-sow.html");
+
+    assert_eq!(cedar_rcpt["project"], "cedar-ops", "{cedar_rcpt}");
+    assert_eq!(cedar_rcpt["guide"], format!("brand-guide/README.md@{cedar_guide_rev}"));
+    assert_eq!(cedar_rcpt["design"], format!("brand-guide/DESIGN.md@{cedar_design_rev}"));
+    assert_eq!(cedar_rcpt["findings"], Value::Array(vec![]));
+
+    assert_eq!(cobalt_rcpt["project"], "cobalt-ledger", "{cobalt_rcpt}");
+    assert!(
+        cobalt_rcpt["guide"].as_str().unwrap().contains("cobalt/brand-guide/README.md@sha256:"),
+        "{cobalt_rcpt}"
+    );
+    assert!(
+        cobalt_rcpt["design"].as_str().unwrap().contains("cobalt/brand-guide/DESIGN.md@"),
+        "{cobalt_rcpt}"
+    );
+    assert_eq!(cobalt_rcpt["findings"], Value::Array(vec![]));
+
+    assert!(cedar_html.contains("--verdict:#1a4d2e") && cedar_html.contains("--bg:#f5efe6"));
+    assert!(cedar_html.contains("Newsreader") && cedar_html.contains("<img class=\"mark\" src=\"data:image/svg+xml;base64,"));
+    assert!(!cedar_html.contains("#0b5fff") && !cedar_html.contains("#990099") && !cedar_html.contains("#F7F4EE"));
+    assert!(!cedar_html.contains("/*cas:brand*/") && !cedar_html.contains("<!--cas:brand-mark-->"));
+
+    assert!(cobalt_html.contains("--verdict:#0b5fff") && cobalt_html.contains("--bg:#f4f7fb"));
+    assert!(cobalt_html.contains("IBM Plex Sans") && cobalt_html.contains("<img class=\"mark\" src=\"data:image/svg+xml;base64,"));
+    assert!(!cobalt_html.contains("#1a4d2e") && !cobalt_html.contains("#990099") && !cobalt_html.contains("#F7F4EE"));
+    assert!(!cobalt_html.contains("/*cas:brand*/") && !cobalt_html.contains("<!--cas:brand-mark-->"));
+
+    // Pairing Cedar's repo with Cobalt's suite refuses on project identity mismatch.
+    let mismatch = cas_cmd(caller.path())
+        .args(["--json", "deliverable", "finalize"])
+        .arg(&draft)
+        .args(["--root"])
+        .arg(cedar.path())
+        .args(["--brand-guide"])
+        .arg(&cobalt_suite)
+        .args(["--audience", "customer", "--out"])
+        .arg(draft_dir.join("mismatch.html"))
+        .assert()
+        .code(1);
+    let mismatch_rcpt: Value = serde_json::from_slice(&mismatch.get_output().stdout).unwrap();
+    assert_eq!(mismatch_rcpt["findings"][0]["code"], "brand-guide-project-mismatch", "{mismatch_rcpt}");
+    assert!(!draft_dir.join("mismatch.html").exists());
+}
+
+/// Customer deliverables refuse invalid brand-guide state and guide-managed
+/// --tokens overrides without emitting CSS/HTML; a differing project DESIGN.md
+/// in DELIVERY.md lets the guide win with a warning; explicit --tokens outside
+/// a guide remains supported.
+#[test]
+fn deliverable_customer_refuses_invalid_guide_and_handles_overrides() {
+    let project = finalize_fixture("<h1>Delivery</h1>", &[]);
+    let root = project.path();
+    let override_tokens = root.join("override.json");
+    fs::write(&override_tokens, r#"{"color":{"light":{"verdict":{"$value":"#123456"}}}}"#).unwrap();
+
+    // 1. Outside a guide-managed repo, explicit --tokens remains supported.
+    let unguided = cas_cmd(root)
+        .args(["--json", "deliverable", "brand", "--audience", "customer", "--tokens"])
+        .arg(&override_tokens)
+        .assert()
+        .success();
+    let receipt: Value = serde_json::from_slice(&unguided.get_output().stdout).unwrap();
+    assert_eq!(receipt["source"], "tokens", "{receipt}");
+    assert_eq!(receipt["findings"], Value::Array(vec![]));
+
+    // 2. Empty brand-guide/README.md refuses customer output and writes no CSS.
+    fs::create_dir_all(root.join("brand-guide")).unwrap();
+    fs::write(root.join("brand-guide/README.md"), "   \n").unwrap();
+    let bad_css = root.join("out/refused.css");
+    let invalid = cas_cmd(root)
+        .args(["--json", "deliverable", "brand", "--audience", "customer", "--css-out"])
+        .arg(&bad_css)
+        .assert()
+        .code(1);
+    let receipt: Value = serde_json::from_slice(&invalid.get_output().stdout).unwrap();
+    assert_eq!(receipt["findings"][0]["code"], "brand-guide-invalid", "{receipt}");
+    assert_eq!(receipt["source"], Value::Null);
+    assert!(!bad_css.exists(), "refused brand must not write --css-out");
+
+    // 3. Standalone brand-guide/DESIGN.md with differing DELIVERY.md: guide wins + warns.
+    fs::write(root.join("brand-guide/README.md"), "# Guide\n").unwrap();
+    fs::write(
+        root.join("brand-guide/DESIGN.md"),
+        "---\nname: StandaloneGuide\ncolors:\n  bg: '#ffffff'\n  ink: '#111111'\n  verdict: '#0055aa'\n---\n",
+    )
+    .unwrap();
+    fs::create_dir_all(root.join("docs/sow")).unwrap();
+    fs::write(
+        root.join("docs/sow/DELIVERY.md"),
+        "## Brand\n\n| Key | Value |\n| --- | --- |\n| `design_md` | `DESIGN.md` |\n",
+    )
+    .unwrap();
+    let guide_wins = cas_cmd(root)
+        .args(["--json", "deliverable", "finalize", "report/draft.html", "--audience", "customer", "--out", "report/guided.html"])
+        .assert()
+        .success();
+    let receipt: Value = serde_json::from_slice(&guide_wins.get_output().stdout).unwrap();
+    assert_eq!(receipt["findings"], Value::Array(vec![]), "{receipt}");
+    assert!(
+        receipt["warnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().contains("differs from resolved brand-guide/DESIGN.md")),
+        "{receipt}"
+    );
+    let html = fs::read_to_string(root.join("report/guided.html")).unwrap();
+    assert!(html.contains("--verdict:#0055aa"), "{html}");
+
+    // 4. With a guide, explicit --tokens refuses customer and warns internal.
+    let cust_tok = cas_cmd(root)
+        .args(["--json", "deliverable", "brand", "--audience", "customer", "--tokens"])
+        .arg(&override_tokens)
+        .args(["--css-out"])
+        .arg(&bad_css)
+        .assert()
+        .code(1);
+    let receipt: Value = serde_json::from_slice(&cust_tok.get_output().stdout).unwrap();
+    assert_eq!(receipt["findings"][0]["code"], "tokens-override-guide", "{receipt}");
+    assert!(!bad_css.exists());
+
+    let int_tok = cas_cmd(root)
+        .args(["--json", "deliverable", "brand", "--audience", "internal", "--tokens"])
+        .arg(&override_tokens)
+        .assert()
+        .success();
+    let receipt: Value = serde_json::from_slice(&int_tok.get_output().stdout).unwrap();
+    assert_eq!(receipt["source"], "tokens", "{receipt}");
+    assert_eq!(receipt["guide"]["path"], "brand-guide/README.md");
+    assert!(
+        receipt["warnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().contains("--tokens overrides")),
+        "{receipt}"
+    );
+}

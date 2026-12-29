@@ -290,6 +290,179 @@ Source: release assets.
             with self.subTest(name), self.assertRaises(ValueError):
                 renderer.render(bad)
 
+    def test_brand_guide_precedence_inheritance_and_adoption(self):
+        import subprocess
+
+        def git(root, *args):
+            subprocess.run(
+                ['git', '-C', str(root), '-c', 'user.name=t', '-c', 'user.email=t@example.org', *args],
+                check=True, capture_output=True, text=True,
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / '.cas').mkdir()
+            (root / '.cas/config.toml').write_text('[project]\ncanonical_id = "cedar-ops"\n')
+            (root / 'styles').mkdir()
+            (root / 'styles/tokens.css').write_text(
+                ':root{--p-bg:#faf9f6;--p-surface:#ffffff;--p-ink:#1d2428;--p-muted:#5c6870;'
+                '--p-line:#dde3e6;--p-accent:#336699;--font-body:"BodyBase",sans-serif;}\n'
+            )
+            (root / 'DESIGN.md').write_text(
+                '---\nname: Cedar Ops\nsource:\n  - styles/tokens.css\nmaps:\n'
+                '  bg: "--p-bg"\n  surface: "--p-surface"\n  ink: "--p-ink"\n'
+                '  ink-muted: "--p-muted"\n  line: "--p-line"\n  verdict: "--p-accent"\n---\n'
+            )
+            (root / 'brand-guide').mkdir()
+            (root / 'brand-guide/README.md').write_text('# Cedar Ops Brand Guide\n\nDocument rules.\n')
+            (root / 'brand-guide/mark.svg').write_text('<svg xmlns="http://www.w3.org/2000/svg"><circle r="4"/></svg>')
+            (root / 'brand-guide/DESIGN.md').write_text(
+                '---\nname: Cedar Ops Documents\ninherits: ../DESIGN.md\nbrand-mark: brand-guide/mark.svg\n'
+                'colors:\n  verdict: "#1a4d2e"\ntypography:\n  display: { fontFamily: Newsreader }\n---\n'
+            )
+            (root / 'docs/sow').mkdir(parents=True)
+            (root / 'docs/sow/DELIVERY.md').write_text(
+                '# SOW Delivery\n\n## Brand\n\n| Key | Value |\n| --- | --- |\n'
+                '| `design_md` | `DESIGN.md` |\n| `logo` | `brand-guide/mark.svg` |\n'
+            )
+            git(root, 'init', '-q')
+            git(root, 'add', '.')
+            git(root, 'commit', '-q', '-m', 'guide')
+
+            found = brand.resolve(root, defaults=DEFAULTS, audience='customer',
+                                  required=('bg', 'surface', 'surface-hero', 'ink', 'line', 'verdict', 'evidence'))
+            receipt = found['receipt']
+            self.assertEqual(receipt['findings'], [], receipt)
+            self.assertEqual(receipt['project'], 'cedar-ops')
+            self.assertEqual(receipt['guide']['path'], 'brand-guide/README.md')
+            self.assertTrue(receipt['guide']['revision'])
+            self.assertEqual(receipt['design']['path'], 'brand-guide/DESIGN.md')
+            self.assertEqual(receipt['design']['found_by'], 'brand-guide')
+            self.assertEqual(receipt['design']['inherits'][0]['path'], 'DESIGN.md')
+            self.assertEqual(receipt['mark']['path'], 'brand-guide/mark.svg')
+            self.assertIn('--verdict:#1a4d2e', found['css'])
+            self.assertIn('--font-display:Newsreader,', found['css'])
+            # Inherited body stack is preserved when brand-guide/DESIGN.md overrides display only.
+            self.assertNotIn('--font-body:Newsreader', found['css'])
+
+        # Guide README without brand-guide/DESIGN.md uses project DESIGN.md + DELIVERY.md logo.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'brand-guide').mkdir()
+            (root / 'brand-guide/README.md').write_text('# Guide Rules\n')
+            (root / 'apps/web').mkdir(parents=True)
+            (root / 'apps/web/DESIGN.md').write_text(
+                '---\nname: WebApp\ncolors:\n  bg: "#f8fafc"\n  ink: "#0f172a"\n  verdict: "#0284c7"\n---\n'
+            )
+            (root / 'assets').mkdir()
+            (root / 'assets/logo.svg').write_text('<svg xmlns="http://www.w3.org/2000/svg"/>')
+            (root / 'docs/sow').mkdir(parents=True)
+            (root / 'docs/sow/DELIVERY.md').write_text(
+                '## Brand\n\n| Key | Value |\n| --- | --- |\n'
+                '| `design_md` | `apps/web/DESIGN.md` |\n| `logo` | `assets/logo.svg` |\n'
+            )
+            found = brand.resolve(root, defaults=DEFAULTS, audience='customer')
+            self.assertEqual(found['receipt']['findings'], [], found['receipt'])
+            self.assertEqual(found['receipt']['guide']['path'], 'brand-guide/README.md')
+            self.assertEqual(found['receipt']['design']['path'], 'apps/web/DESIGN.md')
+            self.assertEqual(found['receipt']['mark']['path'], 'assets/logo.svg')
+
+        # External --brand-guide suite paired with a real source checkout resolves portable
+        # relative assets and `inherits: ../DESIGN.md`, and checks optional `project:` identity.
+        with tempfile.TemporaryDirectory() as repo_tmp, tempfile.TemporaryDirectory() as suite_tmp:
+            repo, suite = Path(repo_tmp), Path(suite_tmp) / 'brand-guide'
+            (repo / '.cas').mkdir()
+            (repo / '.cas/config.toml').write_text('[project]\ncanonical_id = "cobalt-ledger"\n')
+            (repo / 'DESIGN.md').write_text(
+                '---\nname: Cobalt\ncolors:\n  bg: "#f4f7fb"\n  ink: "#102a43"\n  verdict: "#334e68"\n---\n'
+            )
+            suite.mkdir()
+            (suite / 'README.md').write_text('# Cobalt Brand Guide\n')
+            (suite / 'mark.svg').write_text('<svg xmlns="http://www.w3.org/2000/svg"><rect width="8" height="8"/></svg>')
+            (suite / 'DESIGN.md').write_text(
+                '---\nname: Cobalt Documents\nproject: cobalt-ledger\ninherits: ../DESIGN.md\n'
+                'brand-mark: brand-guide/mark.svg\ncolors:\n  verdict: "#0b5fff"\n---\n'
+            )
+            ext = brand.resolve(repo, defaults=DEFAULTS, audience='customer', brand_guide=suite)
+            self.assertEqual(ext['receipt']['findings'], [], ext['receipt'])
+            self.assertEqual(ext['receipt']['project'], 'cobalt-ledger')
+            self.assertEqual(ext['receipt']['guide']['found_by'], 'explicit')
+            self.assertTrue(ext['receipt']['guide']['digest'].startswith('sha256:'))
+            self.assertEqual(ext['receipt']['design']['inherits'][0]['path'], 'DESIGN.md')
+            self.assertIn('--verdict:#0b5fff', ext['css'])
+            self.assertIn('--bg:#f4f7fb', ext['css'])
+            self.assertTrue(ext['mark_uri'].startswith('data:image/svg+xml;base64,'))
+
+            (suite / 'DESIGN.md').write_text(
+                '---\nname: Wrong\nproject: other-app\ncolors:\n  bg: "#fff"\n  ink: "#111"\n  verdict: "#0b5fff"\n---\n'
+            )
+            mismatch = brand.resolve(repo, defaults=DEFAULTS, audience='customer', brand_guide=suite)
+            self.assertIsNone(mismatch['css'])
+            self.assertEqual(mismatch['receipt']['findings'][0]['code'], 'brand-guide-project-mismatch')
+
+    def test_brand_conflicts_invalid_guide_and_tokens_override(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # Without a guide, explicit --tokens remains supported for customer and internal.
+            override = root / 'override.json'
+            override.write_text('{"color":{"light":{"verdict":{"$value":"#123456"}}}}')
+            unguided_tok = brand.resolve(root, defaults=DEFAULTS, tokens=override, audience='customer')
+            self.assertEqual(unguided_tok['receipt']['findings'], [], unguided_tok['receipt'])
+            self.assertEqual(unguided_tok['receipt']['source'], 'tokens')
+            self.assertIn('--verdict:#123456', unguided_tok['css'])
+
+            # Empty brand-guide/ directory is invalid.
+            (root / 'brand-guide').mkdir()
+            cust = brand.resolve(root, defaults=DEFAULTS, audience='customer')
+            self.assertIsNone(cust['css'])
+            self.assertIsNone(cust['receipt']['source'])
+            self.assertEqual(cust['receipt']['findings'][0]['code'], 'brand-guide-invalid')
+            internal = brand.resolve(root, defaults=DEFAULTS, audience='internal')
+            self.assertEqual(internal['receipt']['source'], 'defaults')
+            self.assertTrue(any('brand-guide/' in w for w in internal['receipt']['warnings']))
+
+            # Valid guide + standalone brand-guide/DESIGN.md with differing DELIVERY.md: guide wins + warns.
+            (root / 'brand-guide/README.md').write_text('# Guide\n')
+            (root / 'brand-guide/DESIGN.md').write_text(
+                '---\nname: GuideOnly\ncolors:\n  bg: "#ffffff"\n  ink: "#111111"\n  verdict: "#0055aa"\n---\n'
+            )
+            (root / 'DESIGN.md').write_text(
+                '---\nname: RootOnly\ncolors:\n  bg: "#fefefe"\n  ink: "#222222"\n  verdict: "#aa5500"\n---\n'
+            )
+            (root / 'docs/sow').mkdir(parents=True)
+            (root / 'docs/sow/DELIVERY.md').write_text(
+                '## Brand\n\n| Key | Value |\n| --- | --- |\n| `design_md` | `DESIGN.md` |\n'
+            )
+            diff = brand.resolve(root, defaults=DEFAULTS, audience='customer')
+            self.assertEqual(diff['receipt']['findings'], [], diff['receipt'])
+            self.assertEqual(diff['receipt']['design']['path'], 'brand-guide/DESIGN.md')
+            self.assertIn('--verdict:#0055aa', diff['css'])
+            self.assertTrue(any('differs from resolved brand-guide/DESIGN.md' in w for w in diff['receipt']['warnings']))
+
+            # Missing inherits target refuses customer output.
+            (root / 'docs/sow/DELIVERY.md').unlink()
+            (root / 'brand-guide/DESIGN.md').write_text(
+                '---\nname: BrokenInherit\ninherits: ../missing.md\n'
+                'colors:\n  bg: "#ffffff"\n  ink: "#111111"\n  verdict: "#0055aa"\n---\n'
+            )
+            missing_inh = brand.resolve(root, defaults=DEFAULTS, audience='customer')
+            self.assertIsNone(missing_inh['css'])
+            self.assertEqual(missing_inh['receipt']['findings'][0]['code'], 'inherits-missing')
+
+            # Explicit --tokens override refused on guide-managed customer, warns on internal.
+            (root / 'brand-guide/DESIGN.md').write_text(
+                '---\nname: GuideOnly\ncolors:\n  bg: "#ffffff"\n  ink: "#111111"\n  verdict: "#0055aa"\n---\n'
+            )
+            cust_tok = brand.resolve(root, defaults=DEFAULTS, tokens=override, audience='customer')
+            self.assertIsNone(cust_tok['css'])
+            self.assertIsNone(cust_tok['receipt']['source'])
+            self.assertEqual(cust_tok['receipt']['findings'][0]['code'], 'tokens-override-guide')
+            self.assertEqual(cust_tok['receipt']['guide']['path'], 'brand-guide/README.md')
+            int_tok = brand.resolve(root, defaults=DEFAULTS, tokens=override, audience='internal')
+            self.assertEqual(int_tok['receipt']['source'], 'tokens')
+            self.assertEqual(int_tok['receipt']['guide']['path'], 'brand-guide/README.md')
+            self.assertTrue(any('--tokens overrides' in w for w in int_tok['receipt']['warnings']))
+
 
 
 @unittest.skipUnless(importlib.util.find_spec('pymupdf'), 'check-pdf needs PyMuPDF')

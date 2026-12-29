@@ -1,10 +1,11 @@
 //! `brand`: the project's tokens, type and mark for a deliverable.
 //!
-//! Resolution lives in the embedded `assets/brand.py`, lifted from the
-//! release report's renderer; see its docstring for the order (PROFILE,
-//! nearest-surface DESIGN.md, root, single nested, `inherits:`; CSS sources
-//! before design-spec value keys). Renderers leave [`STYLE_MARKER`] and
-//! [`MARK_MARKER`] in their HTML and [`Brand::fill`] replaces them.
+//! Resolution lives in the embedded `assets/brand.py`; see its docstring for
+//! the document-deliverable order (`brand-guide/README.md` +
+//! `brand-guide/DESIGN.md`, PROFILE, SOW DELIVERY, nearest-surface DESIGN.md,
+//! root, single nested, `inherits:`; CSS sources before design-spec value
+//! keys). Renderers leave [`STYLE_MARKER`] and [`MARK_MARKER`] in their HTML
+//! and [`Brand::fill`] replaces them.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -33,7 +34,9 @@ pub struct BrandRequest {
     pub audience: Audience,
     /// A file or directory the deliverable shows; its nearest DESIGN.md wins.
     pub surface: Option<PathBuf>,
-    /// An explicit design-tokens JSON that overrides every DESIGN.md.
+    /// An explicit brand-guide directory (e.g. private artifact suite) used ahead of `<root>/brand-guide`.
+    pub brand_guide: Option<PathBuf>,
+    /// An explicit design-tokens JSON override (not allowed over a customer brand-guide).
     pub tokens: Option<PathBuf>,
 }
 
@@ -42,9 +45,15 @@ pub struct BrandReceipt {
     pub schema: String,
     pub audience: Audience,
     pub root: String,
+    /// Target project name resolved from `.cas/config.toml`, DESIGN.md, PROFILE.md, or root dir.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
     /// tokens | design-md-css | design-md-values | design-tokens-json | defaults;
     /// absent when a finding refused the brand.
     pub source: Option<String>,
+    /// The target repo's document brand guide (`brand-guide/README.md`: path, revision).
+    #[serde(default)]
+    pub guide: Option<Value>,
     /// The DESIGN.md worn: path, revision, how it was found, its inherits chain.
     pub design: Option<Value>,
     pub tokens: Option<Value>,
@@ -70,6 +79,19 @@ impl Receipt for BrandReceipt {
 }
 
 impl BrandReceipt {
+    /// `path@revision` (or `@sha256:...` for non-git suites) of the resolved `brand-guide/README.md`.
+    pub fn guide_line(&self) -> Option<String> {
+        let guide = self.guide.as_ref()?;
+        let path = guide.get("path")?.as_str()?;
+        if let Some(revision) = guide.get("revision").and_then(Value::as_str) {
+            return Some(format!("{path}@{revision}"));
+        }
+        if let Some(digest) = guide.get("digest").and_then(Value::as_str) {
+            return Some(format!("{path}@{digest}"));
+        }
+        Some(format!("{path}@uncommitted"))
+    }
+
     /// `path@revision` of the DESIGN.md worn, the line a task records.
     pub fn design_line(&self) -> Option<String> {
         let design = self.design.as_ref()?;
@@ -104,6 +126,11 @@ pub fn resolve(request: &BrandRequest) -> anyhow::Result<Brand> {
         ))
         .into());
     }
+    if let Some(guide) = &request.brand_guide
+        && !guide.is_dir()
+    {
+        return Err(UsageError(format!("--brand-guide {} is not a directory", guide.display())).into());
+    }
     if let Some(tokens) = &request.tokens
         && !tokens.is_file()
     {
@@ -124,8 +151,11 @@ pub fn resolve(request: &BrandRequest) -> anyhow::Result<Brand> {
         "--required-roles".into(),
         super::report_quality::BRAND_TOKENS.join(",").into(),
     ];
+    if let Some(guide) = &request.brand_guide {
+        args.extend(["--brand-guide".into(), std::path::absolute(guide)?.into()]);
+    }
     if let Some(tokens) = &request.tokens {
-        args.extend(["--tokens".into(), tokens.clone().into()]);
+        args.extend(["--tokens".into(), std::path::absolute(tokens)?.into()]);
     }
     if let Some(surface) = &request.surface {
         args.extend(["--surface".into(), surface.clone().into()]);

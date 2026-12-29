@@ -864,6 +864,7 @@ fn human_output_wraps_paths_and_remedies_to_the_terminal_width() {
         release_published_at: None,
         green_to_published_seconds: None,
         brand_source: "defaults".to_string(),
+        guide: None,
         design: None,
     };
     let mut output = Vec::new();
@@ -917,6 +918,7 @@ fn human_output_uses_ascii_marks_for_c_locale() {
         release_published_at: None,
         green_to_published_seconds: None,
         brand_source: "defaults".to_string(),
+        guide: None,
         design: None,
     };
     let mut output = Vec::new();

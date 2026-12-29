@@ -462,8 +462,10 @@ async fn green_unmerged_delivery_wakes_supervisor_once_after_five_minutes_cas_30
     assert_eq!(newest(), ("hold_cleared".into(), true));
 
     // G-95 leaves only its merge receipt, which holds until the peer answers.
-    crate::migration::run_migrations(&root, false).unwrap();
     let conn = rusqlite::Connection::open(root.join("cas.db")).unwrap();
+    for statement in crate::migration::MIGRATIONS.iter().find(|migration| migration.name == "peer_message_outbox").unwrap().up {
+        conn.execute(statement, []).unwrap();
+    }
     crate::mcp::test_fixtures::peer_ask_gate::sent_ask_from(&conn, "supervisor-session", "ask-95",
         &format!("CAS_MERGE_HOLD {{\"task_id\":\"{TASK}\"}}\nPlease review {TASK} before I merge it."));
     hold("f95e0001", serde_json::Value::Null,

@@ -125,7 +125,7 @@ async fn review_before_integration_cas_1cd6() {
         }
         let held = core.worktree_merge(LANE, false, Some(ID), false, Some(false), false, None).await.unwrap_err();
         assert!(first.is_empty(), "automatic staging published before review: {first:?}");
-        assert!(publications().is_empty(), "direct merge published before approval: {held}");
+        assert!(publications().is_empty(), "the merge is not queued yet: {held}");
         let latest = |id: &str| cas_store::get_latest_verification_dispatch(&root, id).unwrap().unwrap();
         let review = latest(ID);
         assert_eq!(held.data.as_ref().unwrap()["dispatch_id"], review.id, "{held}");
@@ -143,6 +143,17 @@ async fn review_before_integration_cas_1cd6() {
         }
         assert!(record_queued_merge(&root, &review.id));
         eprintln!("mixed={mixed} {:?} first review, auto={first:?}, direct={:?}", start.elapsed(), publications());
+        assert!(stage_parked(&root, repo, "main", &parked, &[]).unwrap().is_none());
+        let early = publications();
+        assert_eq!(early.len(), 1);
+        let head = &early[0];
+        let reviewed = candidate_for_dispatch(&root, &review).unwrap().unwrap();
+        assert_eq!(run(repo, &["rev-parse", &format!("{head}^{{tree}}")]), reviewed.tree);
+        assert_eq!(run(repo, &["rev-parse", &format!("{head}^1")]), published);
+        assert_eq!(run(repo, &["rev-parse", &format!("{head}^2")]), good.sha);
+        assert_eq!(latest(ID).id, review.id);
+        assert!(cas_store::get_verification_for_dispatch(&root, &review.id).unwrap().is_none());
+        eprintln!("{:?} full CI published during review {} head={head}", start.elapsed(), review.id);
         if mixed {
             let peer = &parked[1];
             let mut task = tasks.get(&peer.task).unwrap();
@@ -159,20 +170,16 @@ async fn review_before_integration_cas_1cd6() {
             task.status = TaskStatus::InProgress;
             tasks.update(&task).unwrap();
             stage_parked(&root, repo, "main", &parked[..1], &[]).unwrap();
-            assert!(publications().is_empty());
+            assert_eq!(publications(), early);
         }
+        eprintln!("{:?} approving {}", start.elapsed(), review.id);
         record_approval(&root, &review, &review.owner_agent_id);
         let detail = core.continue_premerge_after_verdict(&review, VerificationStatus::Approved).await.unwrap();
         let built = publications();
         eprintln!("{:?} approved, pushes={built:?}", start.elapsed());
-        assert_eq!(built.len(), 1, "{detail}");
+        assert_eq!(built, early, "approval must reuse the run: {detail}");
         assert!(!landed(repo, &good.sha, "origin/main") && crate::factory_ci_retry::is_armed(&root, ID), "{detail}");
-        let head = built.last().unwrap();
-        if ahead {
-            assert_eq!(run(repo, &["rev-parse", &format!("{head}^1")]), published);
-            assert_eq!(run(repo, &["rev-parse", &format!("{head}^2")]), good.sha);
-            continue;
-        }
+        if ahead { continue; }
         fs::write(root.join(format!("{head}.green")), "").unwrap();
         crate::factory_ci_retry::retry_pending(&root, SESSION).await.unwrap();
         assert_eq!(run(repo, &["rev-parse", "origin/main"]), *head, "{:?}", cas_store::delivery_reasons_for_task(&root, ID));
@@ -411,7 +418,7 @@ async fn review_waits_for_the_changed_crates_tests_cas_311ba680() {
         }
         env.set("CAS_AGENT_ROLE", "supervisor");
         if case != "no_rust" {
-            waits(&["cas --lib", "widget --lib"]);
+            waits(&["widget --lib", "cas --lib"]);
             // One named test in the crate is not the crate's suite.
             passed("widget", "test(gear::other)");
             passed("cas", "test(gates::registry_tests::)");

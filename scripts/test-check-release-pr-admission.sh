@@ -20,7 +20,17 @@ case "$args" in
     *'/actions/workflows/ci.yml/runs?head_sha='*)
         [[ -z "${FAKE_API_DOWN:-}" ]] || exit 1
         sha="${args#*head_sha=}"; sha="${sha%%&*}"
-        [[ ! -f "$FAKE_API/runs/$sha" ]] || cat "$FAKE_API/runs/$sha" ;;
+        [[ "$args" == *"&event=push&branch=main&"* ]] || exit 1
+        run="$FAKE_API/runs/$sha"
+        [[ -f "$run" ]] || run=/dev/null
+        jq -s --arg url "$2" '{workflow_runs: map(select(
+            ($url | contains("&status=success&") | not) or .conclusion == "success"))}' "$run" | jq -r "${4:-.}" ;;
+    "run watch 52540640600 "*)
+        run="$FAKE_API/runs/$CUT"
+        jq -e '.id == 52540640600 and .status == "in_progress"' "$run" >/dev/null
+        jq --arg outcome "$OUTCOME" '.status="completed" | .conclusion=$outcome' "$run" >"$run.done"
+        mv "$run.done" "$run"
+        [[ "$OUTCOME" == success ]] ;;
     *'/actions/runs/'*'/jobs?'*)
         id="${args#*actions/runs/}"; id="${id%%/*}"
         jq -c '.[]' "$FAKE_API/jobs/$id" ;;
@@ -70,14 +80,19 @@ report_of() { version_bump; mkdir -p docs/release-reports; printf 'report\n' >"d
 check() {
     local name="$1" want="$2" text="$3" base="$4" head="$5" out rc=0
     shift 5
-    out="$(env PATH="$tmp/bin:$PATH" GITHUB_REPOSITORY=o/r FAKE_API="$tmp/api" "$@" "$script" "$base" "$head" 2>&1)" || rc=$?
+    out="$(env GH_BIN="$tmp/bin/gh" GITHUB_REPOSITORY=o/r FAKE_API="$tmp/api" "$@" "$script" "$base" "$head" 2>&1)" || rc=$?
     if [[ "$rc" == "$want" && "$out" == *"$text"* ]]; then
         pass=$((pass + 1)); echo "ok   $name"
     else
         fail=$((fail + 1)); echo "FAIL $name: rc=$rc (want $want), wanted '$text' in: $out"
     fi
 }
-serve() { printf '%s\n' "$2" >"$tmp/api/runs/$1"; printf '%s\n' "$3" >"$tmp/api/jobs/$2"; }
+serve() {
+    jq -n --arg sha "${5:-$1}" --argjson id "$2" --arg status "${4:-completed}" \
+        '{id: $id, head_sha: $sha, event: "push", head_branch: "main", status: $status,
+          conclusion: (if $status == "completed" then "success" else null end)}' >"$tmp/api/runs/$1"
+    printf '%s\n' "$3" >"$tmp/api/jobs/$2"
+}
 
 serve "$code_one" 11 "$built"
 serve "$code_two" 12 "$reused"
@@ -96,6 +111,17 @@ serve "$code_two" 12 "$reused"
 rm "$tmp/api/runs/$code_two"
 check "a cut with no successful run is refused naming that cut, not main's newer tip" 1 "${code_two:0:10}" "$moved_main" "$head"
 check "an unreadable Actions API fails closed" 1 "cannot read Fast Validation runs" "$code_two" "$head" FAKE_API_DOWN=1
+# PR #3007 (52540862862): the previous build predates a code change. Only
+# main push 52540640600 can supply the missing proof for this release cut.
+serve "$code_two" 52540640600 "$reused" in_progress
+TIMEFORMAT='PR #3007 replay (simulated completion) %3R seconds'
+time check "PR #3007 admits in one attempt when main finishes" 0 "built in run 52540640600" "$code_two" "$head" CUT="$code_two" OUTCOME=success
+serve "$code_two" 52540640600 "$reused" in_progress
+check "failed main completion cannot admit" 1 "cas-cli/src/a.rs" "$code_two" "$head" CUT="$code_two" OUTCOME=failure
+serve "$code_two" 52540640600 "$deferred" in_progress
+check "completion without a build or reuse cannot admit" 1 "cas-cli/src/a.rs" "$code_two" "$head" CUT="$code_two" OUTCOME=success
+serve "$code_two" 52540640600 "$reused" in_progress "$moved_main"
+check "a pending run for a different tree cannot admit" 1 "cas-cli/src/a.rs" "$code_two" "$head" CUT="$code_two" OUTCOME=success
 serve "$code_two" 12 "$reused"
 
 bad="$(release_head "$code_two" code_edit)"

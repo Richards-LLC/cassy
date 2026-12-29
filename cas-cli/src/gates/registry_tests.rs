@@ -401,6 +401,8 @@ fn delivery_selection_follows_the_scan_inventory_cas_19792() {
     std::fs::write(src.join("guard.rs"), "pub fn guard() {\n    tag(\"G-01\", \"denied\");\n}\n").unwrap();
     // An unchanged authority helper resolves across files, as in the full scan.
     std::fs::write(src.join("role.rs"), "pub fn is_boss() -> bool { std::env::var(\"CAS_AGENT_ROLE\") == Ok(\"supervisor\".into()) }\n").unwrap();
+    let deny = "pub fn deny() -> Result<(), String> {\n    if is_boss() { return Err(\"x\".into()); }\n    Ok(())\n}\n";
+    std::fs::write(src.join("factory/deny.rs"), deny).unwrap();
     git(&["init", "-q"]);
     git(&["add", "."]);
     git(&["commit", "-qm", "base"]);
@@ -412,7 +414,11 @@ fn delivery_selection_follows_the_scan_inventory_cas_19792() {
         ("parse.rs", "pub fn parse(s: &str) -> Result<u32, String> { if s.is_empty() { return Err(\"empty\".into()); } s.parse().map_err(|_| \"bad\".into()) }\n", false),
         ("probe.rs", "pub fn ok() {}\n#[cfg(test)]\nmod probe { fn refuse(force: bool) -> Result<(), String> { if force { return Err(\"x\".into()); } Ok(()) } }\n", false),
         ("flags.rs", "pub const ENABLED: bool = true;\npub struct Options { pub force: bool }\n", false),
-        ("factory/deny.rs", "pub fn deny() -> Result<(), String> { if is_boss() { return Err(\"x\".into()); } Ok(()) }\n", true),
+        ("factory/new.rs", deny, true),
+        // An untouched refusal in the same file is irrelevant. Editing another
+        // line of its own function still requires cross-file resolution.
+        ("factory/deny.rs", &format!("{deny}pub fn unrelated() {{}}\n"), false),
+        ("factory/deny.rs", &deny.replace("Ok(())", "return Ok(());"), true),
         ("declared.rs", "// gate-audit[force]: fixture\npub fn ok() {}\n", true),
         // The scan excludes *_tests.rs, so its declarations cannot move the verdict.
         ("probe_tests.rs", "// gate-audit[force]: fixture\npub fn ok() {}\n", false),

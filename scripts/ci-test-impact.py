@@ -750,8 +750,15 @@ def lane_split(root, selection, *, cross_crate_readers=True):
             if "--test" in build and "--lib" not in build:
                 build.append("--lib")
     own = " or ".join(own) or None
+
+    # Run directly changed crates' unit tests before the shared integration suites.
+    def worker_order(key):
+        package, harness = key
+        return (package not in direct or harness is not None, package, harness or "")
+
     commands = []
-    for (package, harness), filters in sorted(worker.items(), key=lambda item: (item[0][0], item[0][1] or "")):
+    for package, harness in sorted(worker, key=worker_order):
+        filters = worker[package, harness]
         args = ["nextest", "run", "-p", package, *(["--lib"] if harness is None else ["--test", harness]),
                 "-E", " | ".join(sorted(filters))]
         commands.append({"args": args, "command": 'cas factory worker-check --cas-root "$CAS_ROOT" -- ' + shlex.join(args)})

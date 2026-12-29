@@ -23,10 +23,6 @@ impl WorkflowContext for CasCore {
         self.open_task_store()
     }
 
-    fn caller_id(&self) -> Result<String, McpError> {
-        self.get_registered_agent_id_read_only()
-    }
-
     fn supervisor(&self) -> Option<Agent> {
         self.resolve_live_supervisor_authority().ok()
     }
@@ -104,11 +100,12 @@ impl CasCore {
         crate::worker_task_queue::TaskQueues::lock(&self.cas_root, id).await
     }
 
-    pub async fn settle_task_queues(
+    pub fn settle_task_queues(
         &self,
         queues: crate::worker_task_queue::TaskQueues,
         task: &Task,
-    ) -> Result<Option<String>, McpError> {
-        WorkerQueue(self).settle_task_queues(queues, task).await
+        prior_status: cas_types::TaskStatus,
+    ) -> Result<(), McpError> {
+        WorkerQueue(self).settle_task_queues(queues, task, prior_status)
     }
 }

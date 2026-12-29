@@ -17,7 +17,6 @@ pub trait WorkflowContext {
     fn root(&self) -> &Path;
     fn agents(&self) -> Result<Arc<dyn cas_store::AgentStore>, McpError>;
     fn tasks(&self) -> Result<Arc<dyn cas_store::TaskStore>, McpError>;
-    fn caller_id(&self) -> Result<String, McpError>;
     fn supervisor(&self) -> Option<Agent>;
     fn config(&self) -> crate::config::Config;
     fn validate_assignee(&self, tasks: &dyn cas_store::TaskStore, task: &cas_types::Task, worker: &str) -> Result<String, String>;
@@ -367,7 +366,10 @@ impl TaskQueues {
     }
 }
 
-fn clear_cursor(queue: &mut WorkerTaskQueue) {
+fn release_cursor(queue: &mut WorkerTaskQueue, prior_status: TaskStatus) {
+    // A direct start can commit before the daemon observes current_started.
+    queue.detached = !queue.pending.is_empty()
+        && (queue.current_started || prior_status == TaskStatus::InProgress);
     queue.current_task = None;
     queue.current_started = false;
     queue.starting = false;
@@ -380,11 +382,8 @@ fn clear_cursor(queue: &mut WorkerTaskQueue) {
 pub struct WorkerQueue<'a, C: ?Sized>(pub &'a C);
 
 impl<C: WorkflowContext + ?Sized> WorkerQueue<'_, C> {
-    // gate-audit[supervisor_only]: selector Restricts the caller to the owning supervisor; when false a worker reads only its own queue. Neither value waives G-162.
-    fn queue_worker(&self, name: &str, supervisor_only: bool) -> Result<Agent, McpError> {
+    fn queue_worker(&self, name: &str) -> Result<Agent, McpError> {
         let agents = self.0.agents()?;
-        let caller_id = self.0.caller_id()?;
-        let caller = agents.get(&caller_id).map_err(error)?;
         let worker = agents
             .list(None)
             .map_err(error)?
@@ -403,9 +402,6 @@ impl<C: WorkflowContext + ?Sized> WorkerQueue<'_, C> {
             .as_deref()
             .filter(|s| !s.is_empty())
             .ok_or_else(|| error("Worker task queues require a factory session"))?;
-        if !supervisor_only && caller.id == worker.id {
-            return Ok(worker);
-        }
         let supervisor = self.0.supervisor()
             .ok_or_else(|| error("Worker queues require a live owning supervisor"))?;
         let owner = Application.supervisor_id(agents.as_ref(), session);
@@ -422,7 +418,7 @@ impl<C: WorkflowContext + ?Sized> WorkerQueue<'_, C> {
     }
 
     pub fn inspect_worker_task_queue(&self, name: &str) -> Result<String, McpError> {
-        let worker = self.queue_worker(name, true)?;
+        let worker = self.queue_worker(name)?;
         let session = worker.factory_session.as_deref().expect("validated session");
         let queues = SqliteWorkerTaskQueueStore::open(self.0.root()).map_err(error)?;
         let queue = queues.get(session, &worker.name).map_err(error)?;
@@ -444,57 +440,44 @@ impl<C: WorkflowContext + ?Sized> WorkerQueue<'_, C> {
         Ok(None)
     }
 
-    /// Release consumes the task by ID. Transfer only retires a standalone
-    /// execution cursor; the order still waits for the new holder to finish.
-    pub async fn settle_task_queues(
+    /// Commit order under the existing queue locks. Only the daemon dispatches.
+    pub fn settle_task_queues(
         &self,
         queues: TaskQueues,
         task: &cas_types::Task,
-    ) -> Result<Option<String>, McpError> {
+        prior_status: TaskStatus,
+    ) -> Result<(), McpError> {
+        if queues.locked.is_empty() { return Ok(()); }
         let id = &task.id;
-        let released = task.assignee.is_none();
-        if queues.locked.is_empty() || (released && self.0.agents()?.get_lease(id).map_err(error)?
-            .is_some_and(|lease| lease.is_valid()))
-        {
-            return Ok(None);
-        }
-        let mut advance = None;
+        let released = task.assignee.is_none()
+            && !self.0.agents()?.get_lease(id).map_err(error)?.is_some_and(|lease| lease.is_valid());
         for (session, name, _lock) in queues.locked {
             let mut queue = queues.store.get(&session, &name).map_err(error)?;
             let current = queue.current_task.as_ref() == Some(id);
-            if !released {
-                if !current || !queue.pending.is_empty()
-                    || cas_types::task_assignee_matches(task.assignee.as_deref(), "", &name)
-                {
-                    continue;
+            if released {
+                if !current && !queue.pending.contains(id) { continue; }
+                queue.pending.retain(|entry| entry != id);
+                if current {
+                    release_cursor(&mut queue, prior_status);
+                } else if queue.pending.is_empty() {
+                    queue.detached = false;
                 }
-            } else if !current && !queue.pending.contains(id) {
-                continue;
-            }
-            queue.pending.retain(|entry| entry != id);
-            if current {
-                clear_cursor(&mut queue);
-                if !queue.pending.is_empty() { advance = Some(name.clone()); }
-            }
+            } else if current {
+                // Transfer retires a standalone executor, but a live lease or
+                // a transferred head with a tail still holds its position.
+                if queue.pending.is_empty() && task.assignee.is_some()
+                    && !cas_types::task_assignee_matches(task.assignee.as_deref(), "", &name)
+                {
+                    release_cursor(&mut queue, prior_status);
+                } else if prior_status == TaskStatus::InProgress && !queue.current_started {
+                    queue.current_started = true;
+                } else { continue; }
+            } else { continue; }
             queues.store.save(&session, &name, &mut queue).map_err(error)?;
         }
-        if let Some(name) = advance {
-            return self.advance_worker_task_queue(&name, None).await;
-        }
-        Ok(None)
+        Ok(())
     }
 
-    async fn advance_worker_task_queue(
-        &self,
-        name: &str,
-        predecessor: Option<&str>,
-    ) -> Result<Option<String>, McpError> {
-        let worker = self.queue_worker(name, false)?;
-        self.advance_queue_for_worker(worker, predecessor).await
-    }
-
-    // Only authenticated RPCs or the private, session-validated daemon repair
-    // below can reach this seam. Never rebind an MCP caller to a worker.
     async fn advance_queue_for_worker(
         &self,
         worker: Agent,
@@ -507,7 +490,7 @@ impl<C: WorkflowContext + ?Sized> WorkerQueue<'_, C> {
         let _lock = worker_lock(self.0.root(), &worker, "queue")?;
         let queues = SqliteWorkerTaskQueueStore::open(self.0.root()).map_err(error)?;
         let mut queue = queues.get(session, &worker.name).map_err(error)?;
-        if queue.revision == 0 {
+        if queue.revision == 0 || queue.detached {
             return Ok(None);
         }
         ensure_owned_queue_checkout(self.0.root(), &worker, None)?;
@@ -920,7 +903,7 @@ fn pending_owners(root: &Path, session: &str) -> Result<Vec<String>, McpError> {
 /// A delivered worker never executes again. Its durable queue still owns the
 /// order, even after deregistration. Leave the head in place through launch
 /// and execution so a refusal or interrupted launch cannot release the tail.
-async fn handoff_closed_queues(
+async fn handoff_ordered_queues(
     core: &dyn WorkflowContext,
     session: &str,
     queues: &SqliteWorkerTaskQueueStore,
@@ -930,7 +913,8 @@ async fn handoff_closed_queues(
     let tasks = core.tasks()?;
     let agents = core.agents()?;
     let completed = |id: &str| {
-        tasks.get(id).is_ok_and(|task| task.is_terminal() && !task.deliverables.merge_conflicted)
+        tasks.get(id).is_ok_and(|task| task.status == TaskStatus::Cancelled
+            || (task.status == TaskStatus::Closed && !task.deliverables.merge_conflicted))
             && agents.get_lease(id).is_ok_and(|lease| lease.is_none_or(|lease| !lease.is_valid()))
     };
     let mut admitted = 0;
@@ -938,10 +922,11 @@ async fn handoff_closed_queues(
         let lock = named_lock_file(root, session, &owner, "queue")?;
         if lock.try_lock_exclusive().is_err() { continue; }
         let mut queue = queues.get(session, &owner).map_err(error)?;
-        if !queue.current_task.as_deref().is_some_and(completed) { continue; }
+        if !queue.detached && !queue.current_task.as_deref().is_some_and(completed) { continue; }
         let settled = queue.pending.iter().take_while(|id| completed(id)).count();
         if settled > 0 {
             queue.pending.drain(..settled);
+            if queue.pending.is_empty() { queue.detached = false; }
             queues.save(session, &owner, &mut queue).map_err(error)?;
         }
         let Some(head) = queue.pending.first() else { continue };
@@ -984,7 +969,7 @@ pub async fn reconcile_worker_task_queues(
     }
     let tasks = core.tasks()?;
     let queues = SqliteWorkerTaskQueueStore::open(root).map_err(error)?;
-    let mut repaired = handoff_closed_queues(&*core, session, &queues).await?;
+    let mut repaired = handoff_ordered_queues(&*core, session, &queues).await?;
     let mut registrations = std::collections::HashMap::<String, Agent>::new();
     for agent in agents.list(None).map_err(error)? {
         if agent.factory_session.as_deref() == Some(session) {
@@ -1009,20 +994,25 @@ pub async fn reconcile_worker_task_queues(
             Err(_) => continue, // The durable cursor stays due on the next pass.
         };
         let mut queue = queues.get(session, &worker.name).map_err(error)?;
-        if queue.revision == 0 {
+        if queue.revision == 0 || queue.detached {
             continue;
         }
         // A blocked owner may yield its lease. A transferred task with a
         // tail still orders that tail, but a standalone old cursor can go.
-        if queue.current_started && let Some(id) = queue.current_task.as_deref()
+        if let Some(id) = queue.current_task.as_deref()
             && let Ok(task) = tasks.get(id)
+            && (queue.current_started || task.status == TaskStatus::InProgress)
             && !task.is_terminal()
         {
             let owns = cas_types::task_assignee_matches(task.assignee.as_deref(), &worker.id, &worker.name);
             if !owns && (queue.pending.is_empty() || task.assignee.is_none()) {
-                clear_cursor(&mut queue);
+                if task.assignee.is_none() && agents.get_lease(id).map_err(error)?
+                    .is_some_and(|lease| lease.is_valid()) { continue; }
+                release_cursor(&mut queue, task.status);
                 queues.save(session, &worker.name, &mut queue).map_err(error)?;
-            } else if !(owns && queue.starting && task.status == TaskStatus::InProgress) {
+                continue;
+            }
+            if !owns || (queue.current_started && !(queue.starting && task.status == TaskStatus::InProgress)) {
                 continue;
             }
         }

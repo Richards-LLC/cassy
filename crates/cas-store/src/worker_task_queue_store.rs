@@ -32,6 +32,9 @@ pub struct WorkerTaskQueue {
     /// An execution that later blocks is a hold, not an unstarted spawn head.
     #[serde(default)]
     pub current_started: bool,
+    /// The started head was released. Only fresh executions may take this tail.
+    #[serde(default)]
+    pub detached: bool,
     pub pending: Vec<String>,
     /// An interrupted selection is retried by its predecessor, never popped twice.
     pub dispatch_from: Option<String>,

@@ -1202,6 +1202,7 @@ impl CasCore {
                 code: ErrorCode::INVALID_PARAMS, message: Cow::from(message), data: None,
             })?
         } else { None };
+        let prior_status = task.status;
         let prior_assignee = task.assignee.clone();
         let mut changes = Vec::new();
         if let Some(review_dispatch_id) = review_dispatch_update {
@@ -2376,12 +2377,10 @@ impl CasCore {
             }
         }
 
-        if let Some(queues) = prior_queue {
-            match self.settle_task_queues(queues, &task).await {
-                Ok(Some(note)) => warnings.push(note),
-                Ok(None) => {},
-                Err(error) => warnings.push(format!("Assignment persisted but task queue cleanup failed: {}", error.message)),
-            }
+        if let Some(queues) = prior_queue
+            && let Err(error) = self.settle_task_queues(queues, &task, prior_status)
+        {
+            warnings.push(format!("Assignment persisted but task queue cleanup failed: {}", error.message));
         }
 
         if task.status == TaskStatus::InProgress

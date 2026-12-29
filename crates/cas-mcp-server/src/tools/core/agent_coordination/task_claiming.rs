@@ -522,6 +522,7 @@ impl CasCore {
                 })?;
 
                 if task.status == TaskStatus::InProgress {
+                    let prior_status = task.status;
                     let prior_assignee = task.assignee.clone();
                     task.status = TaskStatus::Open;
                     task.assignee = None;
@@ -546,9 +547,9 @@ impl CasCore {
                         )),
                         data: None,
                     })?;
-                    let queue = self.settle_task_queues(queues, &task).await?.unwrap_or_default();
+                    self.settle_task_queues(queues, &task, prior_status)?;
                     Ok(Self::success(format!(
-                        "Released task: {} (status reset from InProgress to Open){qa_warning}{queue}",
+                        "Released task: {} (status reset from InProgress to Open){qa_warning}",
                         req.task_id
                     )))
                 } else {
@@ -605,9 +606,9 @@ impl CasCore {
                                 )),
                                 data: None,
                             })?;
-                            let queue = self.settle_task_queues(queues, &task).await?.unwrap_or_default();
+                            self.settle_task_queues(queues, &task, prior_status)?;
                             return Ok(Self::success(format!(
-                                "Released task: {} (auto-recovered from {:?} — lease was absent; status reset to Open){qa_warning}{queue}",
+                                "Released task: {} (auto-recovered from {:?} — lease was absent; status reset to Open){qa_warning}",
                                 req.task_id, prior_status
                             )));
                         }
@@ -835,12 +836,13 @@ impl CasCore {
             data: None,
         })?;
 
-        self.settle_task_queues(queues, &task).await?;
+        let settlement = self.settle_task_queues(queues, &task, prior_status);
         cas_store::release_qa_claim_for_task(&self.cas_root, &req.task_id).map_err(|e| McpError {
             code: ErrorCode::INTERNAL_ERROR,
             message: Cow::from(format!("reset: failed to release QA pass claim: {e}")),
             data: None,
         })?;
+        settlement?;
 
         let _ = crate::config::operator_policy::append_factory_session_event(
             &self.cas_root,
@@ -1224,7 +1226,7 @@ impl CasCore {
             ),
         };
 
-        self.settle_task_queues(queues, &task).await?;
+        self.settle_task_queues(queues, &task, task.status)?;
         let override_note = if prior_lease_holder.is_some() {
             "\n⚠️ Supervisor force-transfer used — audit entry appended to task notes."
         } else {

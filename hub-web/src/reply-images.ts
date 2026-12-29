@@ -78,7 +78,14 @@ export function showNaturalAspect(box: HTMLElement, image: HTMLImageElement, vec
   if (!vector) box.style.setProperty("--media-width", `${width}px`);
 }
 
-function showAsText(button: HTMLElement): void {
+function unavailable(document: Document, ...label: (Node | string)[]): HTMLElement {
+  const note = document.createElement("span");
+  note.className = "preview-note";
+  note.append(...label, " · Preview unavailable. Check file access or reload to try again.");
+  return note;
+}
+
+function showAsText(button: HTMLElement, refused = false): void {
   const source = button.dataset.imageSource ?? "";
   const sheet = button.parentElement;
   if (sheet?.matches(".contact-sheet")) {
@@ -95,8 +102,13 @@ function showAsText(button: HTMLElement): void {
     return;
   }
   const compare = button.closest(".image-compare");
-  if (compare) compare.replaceWith(...compare.querySelectorAll(".markdown-image"));
-  button.replaceWith(button.ownerDocument.createTextNode(source));
+  if (compare) {
+    compare.replaceWith(...compare.querySelectorAll(".markdown-image"));
+    button.replaceWith(source);
+    return;
+  }
+  const label = refused || REMOTE_IMAGE.test(button.dataset.imageRef!) ? source : button.querySelector("img")!.alt || "Image";
+  button.replaceWith(unavailable(button.ownerDocument, label));
 }
 
 function watchImage(button: HTMLElement): void {
@@ -171,7 +183,8 @@ export function hydrateReplyImages(nodes: readonly HTMLElement[], resolveOnMachi
     if (!REMOTE_IMAGE.test(reference)) {
       watchImage(button);
       void resolve(reference).then(result => {
-        if (result?.ok) button.querySelector("img")!.src = result.view.url; else showAsText(button);
+        if (result?.ok) button.querySelector("img")!.src = result.view.url;
+        else showAsText(button, result?.status === 404);
       }, () => showAsText(button));
     }
     register(openers, button, () => {
@@ -239,7 +252,7 @@ export function hydrateReplyFiles(nodes: readonly HTMLElement[], resolve: (refer
   const openers = openersOf(nodes);
   for (const holder of holders) {
     const reference = holder.dataset.fileRef!;
-    const fallback = () => holder.replaceWith(...holder.childNodes);
+    const fallback = () => holder.replaceWith(unavailable(holder.ownerDocument, ...holder.childNodes));
     void resolve(reference).then(async result => {
       if (!result?.ok || result.view.artifact_id !== reference || !result.view.name || !result.view.mime) { fallback(); return; }
       const file: ArtifactRef = { artifact_id: reference, name: result.view.name, mime: result.view.mime, size_bytes: 0, sha256: "" };
@@ -260,12 +273,11 @@ export function hydrateReplyFiles(nodes: readonly HTMLElement[], resolve: (refer
       preview.classList.add("reply-file-card");
       register(openers, preview, () => ({ file, fetchView: view, thumb: preview.querySelector<HTMLImageElement>("commander-media-preview img")?.src }));
       preview.dataset.filePath = holder.dataset.filePath!;
-      const original = [...holder.childNodes];
       const viewport = preview.querySelector<HTMLElement & { previewStateChanged?: (state: string) => void }>("commander-media-preview");
       if (viewport) {
         const update = viewport.previewStateChanged;
         viewport.previewStateChanged = state => {
-          if (state === "failed" || state === "waiting") preview.replaceWith(...original);
+          if (state === "failed" || state === "waiting") preview.replaceWith(unavailable(document, file.name));
           else update?.(state);
         };
       }

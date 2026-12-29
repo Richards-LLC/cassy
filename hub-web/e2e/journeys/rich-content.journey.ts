@@ -927,7 +927,8 @@ for (const variant of variants) {
         await expect.poll(() => reportCard.evaluate(frame => frame.getBoundingClientRect().height), { message: "the card is as tall as the report, up to 80% of the screen" }).toBeCloseTo(Math.min(content, variant.height * 0.8), 0);
         await expect.poll(() => log.getByRole("img", { name: "Evidence beside the notes" }).evaluate((image: HTMLImageElement) => image.naturalWidth), { message: "the notes show the picture they name" }).toBeGreaterThan(0);
         await expect(page.locator("iframe[srcdoc]")).toHaveCount(0);
-        await expect(log).toContainText("/outside/refused.png");
+        await expect(log.getByText(/\/outside\/refused\.png.*Preview unavailable/)).toBeVisible();
+        await expect(log.getByRole("button", { name: "Open refused.png" })).toHaveCount(0);
         await expect(log).toContainText("/repo/.env");
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       });
@@ -1007,6 +1008,31 @@ for (const variant of variants) {
           await page.screenshot({ animations: "disabled", path: testInfo.outputPath(`file-card-${variant.name}-${file.name}-open.png`) });
           if (process.env.REPLY_FILE_QA) await page.screenshot({ animations: "disabled", path: `${process.env.REPLY_FILE_QA}/file-card-${variant.name}-${file.name}-open.png` });
           await page.keyboard.press("Escape"); await expect(viewer).toBeHidden(); await expect(opener).toBeFocused();
+        }
+      });
+      await journey.stage("Read a quiet report and open both documents live and after reload", async () => {
+        const pdf = files[1]!;
+        hub.supervisorSays(PELICAN, `<cas-message-quiet/>\n**Review bundle**\n\n- Ready for review\n\n![Report preview](${named.path})\n${pdf.path}\n${report.path}`, { kind: "status" });
+        const turn = log.getByTestId("conversation-turn").filter({ hasText: "Review bundle" });
+        for (const state of ["live", "reloaded"]) {
+          if (state === "reloaded") await page.reload();
+          await expect(connection(page)).toHaveAttribute("data-phase", "live");
+          await expect(turn.locator("strong")).toHaveText("Review bundle");
+          await expect(turn.getByRole("listitem")).toHaveText("Ready for review");
+          await expect(turn).not.toContainText("cas-message-quiet");
+          const image = turn.getByRole("img", { name: "Report preview", exact: true });
+          await image.scrollIntoViewIfNeeded();
+          await expect.poll(() => image.evaluate((node: HTMLImageElement) => node.naturalWidth)).toBe(640);
+          await expect(turn.locator(".reply-file-card")).toHaveCount(2);
+          await turn.screenshot({ path: testInfo.outputPath(`report-${state}.png`) });
+          for (const file of [pdf, report]) {
+            await turn.getByRole("button", { name: `Open ${file.name}`, exact: true }).click();
+            const viewer = page.getByRole("dialog", { name: file.name, exact: true });
+            if (file === pdf) await expect(viewer.getByRole("img", { name: /Report.pdf · Page 1 of/ })).toBeVisible();
+            else await expect(viewer.frameLocator("iframe").getByRole("heading", { name: "HTML report ready" })).toBeVisible();
+            await page.keyboard.press("Escape");
+            await expect(viewer).toBeHidden();
+          }
         }
       });
     });

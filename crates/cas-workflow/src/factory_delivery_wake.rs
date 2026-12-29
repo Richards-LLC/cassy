@@ -808,27 +808,30 @@ impl TipHold {
     fn cleared(&self, root: &Path, project: &Path, target: &str, branch: &str, task: &Task, tip: &str, supervisor: &str) -> bool {
         match &self.gate {
             HoldGate::TestsNotRun(_, Some(suites)) => {
-                let ran = |passed: &dyn Fn() -> Vec<(&str, TestTarget, &str)>| suites.iter()
-                    .all(|(package, target, filter)| crate::factory_worker_check::suite_ran(package, target, filter, passed()));
+                fn ran(suites: &[(String, TestTarget, String)], passed: &[(&str, TestTarget, &str)]) -> bool {
+                    suites.iter().all(|(package, target, filter)|
+                        crate::factory_worker_check::suite_ran(package, target, filter, passed.iter().cloned()))
+                }
                 // Unvalidated passes at this exact tip first, so a poll that
                 // cannot clear the hold reads no logs and runs no Git.
                 let local = crate::factory_worker_check::passes_at_head(root, project, tip);
-                let synced = task.deliverables.test_receipts.iter()
-                    .filter(|receipt| receipt.head == tip && receipt.widened.is_none() && !receipt.package.is_empty())
+                let candidates = crate::factory_worker_check::record_filters(&local)
+                    .chain(task.deliverables.test_receipts.iter()
+                        .filter(|receipt| receipt.head == tip && receipt.widened.is_none() && !receipt.package.is_empty())
+                        .map(|receipt| (
+                            receipt.package.as_str(),
+                            receipt.harness.clone().map_or(TestTarget::Lib, TestTarget::Test),
+                            receipt.filter.as_str(),
+                        )))
                     .collect::<Vec<_>>();
-                let candidates = || crate::factory_worker_check::record_filters(&local).chain(synced.iter().map(|receipt| (
-                    receipt.package.as_str(),
-                    receipt.harness.clone().map_or(TestTarget::Lib, TestTarget::Test),
-                    receipt.filter.as_str(),
-                ))).collect();
-                if !ran(&candidates) { return false }
+                if !ran(suites, &candidates) { return false }
                 // The gate's reader, from the checkout that ran the tests.
                 let checkout = crate::worktree::GitOperations::new(project.to_path_buf()).list_worktrees().unwrap_or_default()
                     .into_iter().find(|worktree| worktree.branch.as_deref() == Some(branch))
                     .map_or_else(|| project.to_path_buf(), |worktree| worktree.path);
                 let passing = crate::factory_worker_check::PassingTests::new(root, &checkout, tip).with_target(target)
                     .with_synced(&task.deliverables.test_receipts);
-                ran(&|| crate::factory_worker_check::record_filters(passing.records()).collect())
+                ran(suites, &crate::factory_worker_check::record_filters(passing.records()).collect::<Vec<_>>())
             }
             HoldGate::PeerAsk(refusal) => !Application.peer_ask_hold_stands(root, supervisor, &task.id, refusal),
             HoldGate::TestsNotRun(_, None) | HoldGate::Other(_) => false,

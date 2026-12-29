@@ -452,7 +452,7 @@ async fn green_unmerged_delivery_wakes_supervisor_once_after_five_minutes_cas_30
     // ver-ed83642a18fe: a QA walk is not a test run.
     cas_store::note_delivery_reason(&root, TASK, &cas_store::DeliveryReason::QaWalkReceived, Some(&refused), "supervisor-session");
     assert_eq!(sweep(&refused, 11), 3, "one wake per hold, and QA does not clear it");
-    let pass = |harness: Option<&str>, filter: &str| cas_workflow::factory_worker_check::record_passing_harness_test_for_tests(
+    let pass = |harness: Option<&str>, filter: &str| crate::factory_worker_check::record_passing_harness_test_for_tests(
         &root, &f.worker_path, &refused, "cas", harness, filter);
     pass(None, "test(alpha::)");
     pass(Some("integration_contracts"), contracts);

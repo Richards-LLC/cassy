@@ -1,5 +1,6 @@
 mod build_commands;
 mod git_scope;
+mod one_password;
 mod operator_guards;
 mod remote_run;
 mod role_tool_gates;
@@ -632,6 +633,16 @@ fn handle_pre_tool_use_checked(
     };
 
     // Run before factory auto-approval and the missing-root early return.
+    // Check before any diagnostic that might quote the command.
+    if tool_name == "Bash"
+        && let Some(command) = input.tool_input.as_ref().and_then(|args| args.get("command")).and_then(|value| value.as_str())
+        && one_password::requires_interaction(command)
+    {
+        return Ok(HookOutput::with_pre_tool_permission("deny", &crate::gates::tag("H-09",
+            "This command could open a 1Password prompt. Use `cas guide preview` for offline setup. If vault access is needed, ask the operator to configure noninteractive access before retrying."
+        )));
+    }
+
     // Slack transport is an operator policy for every session.
     // gate[H-06 pre-tool]: Slack transport (Violet only)
     if let Some(reason) =

@@ -340,14 +340,14 @@ class PolicyTests(unittest.TestCase):
             '{"name": "Run Commander journeys shard 2/2", "status": "completed", "conclusion": "success"}',
             '{"name": "Run Commander journeys shard 2/2", "status": "completed", "conclusion": "skipped"}'))
         self.assertNotEqual(unproven_browser, jobs)
-        # A rerun of failed jobs leaves the other jobs' earlier attempt in the latest list.
         rebound = lambda names, **fields: {**jobs, 'jobs': [{**job, **fields} if job['name'] in names else job
                                                             for job in jobs['jobs']]}
         shard = ['Fast Validation — suite shard 5/6']
+        # Run 51814594424: a rerun of failed jobs relists every carried-over job under the new attempt.
+        rerun = dict(run={**run, 'run_attempt': 2}, jobs=rebound([job['name'] for job in jobs['jobs']], run_attempt=2))
         suite_only = [('a red shard under a green run', dict(run={**red[0], 'conclusion': 'success'}, jobs=red[1])),
                       ('a missing shard', dict(jobs=without('Fast Validation — suite shard 6/6'))),
-                      ('a partial rerun', dict(run={**run, 'run_attempt': 2},
-                                               jobs=rebound(['Fast Validation'] + shard, run_attempt=2))),
+                      ('a shard of another attempt', dict(jobs=rebound(shard, run_attempt=2))),
                       ('a shard of another run', dict(jobs=rebound(shard, run_id=1))),
                       ('a shard of another commit', dict(jobs=rebound(shard, head_sha='b' * 40))),
                       ('a truncated job list', dict(jobs={**jobs, 'total_count': 29})),
@@ -358,6 +358,7 @@ class PolicyTests(unittest.TestCase):
                       ('a full-set dispatch', dict(run={**run, 'path': '.github/workflows/full-validation.yml'})),
                       ('a foreign head repository', dict(run={**run, 'head_repository': {'full_name': 'fork/cassy'}})),
                       ('a cancelled run', dict(run={**run, 'conclusion': 'cancelled'})),
+                      ('a rerun', rerun),
                       # The recorded commit's own tree is not this fixture's landing tree.
                       ('a changed tree', dict(commit_tree=load(f'commit-{run["head_sha"]}.json')['tree']['sha']))]
         for reason, change in suite_only + provenance:

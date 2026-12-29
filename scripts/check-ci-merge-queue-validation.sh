@@ -63,7 +63,7 @@ qualifying_jobs() {
 # tree. Any other dispatch, a cancelled run or a different tree does not.
 precheck_run() {
     IFS=$'\t' read -r precheck_attempt precheck_head < <(jq -er --arg repo "$repository" '
-        select(.status == "completed" and .conclusion == "success"
+        select(.status == "completed" and .conclusion == "success" and .run_attempt == 1
             and .event == "workflow_dispatch" and .path == ".github/workflows/ci.yml"
             and .repository.full_name == $repo and .head_repository.full_name == $repo
             and .head_branch == "precheck/\(.head_sha)") | [.run_attempt, .head_sha] | @tsv' <<<"$run") || return 1
@@ -71,10 +71,10 @@ precheck_run() {
     [[ "$(gh api "/repos/$repository/git/commits/$precheck_head" 2>/dev/null | jq -r '.tree.sha')" == "$tree_hash" ]]
 }
 
-# A rerun of failed jobs keeps every other job's earlier attempt, so a run can
-# end green without one attempt that ran the whole suite. A precheck vouches
-# only with the complete job list of its final attempt, each job bound to this
-# run, that attempt and the checked commit.
+# GitHub relists the jobs a rerun carries over under the new attempt with new
+# job IDs (run 51814594424), so a rerun cannot show one attempt that ran the
+# whole suite. A precheck vouches only on its first attempt, with that
+# attempt's complete job list bound to this run and the checked commit.
 one_attempt() {
     jq -e --argjson run "$run_id" --argjson attempt "$precheck_attempt" --arg head "$precheck_head" '
         .total_count == (.jobs | length)

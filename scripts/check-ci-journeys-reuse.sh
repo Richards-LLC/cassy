@@ -33,7 +33,8 @@ reuse_factory_journeys() {
                 and (.conclusion == "success" or .conclusion == "cancelled")
                 and (.path == ".github/workflows/candidate.yml" or .path == ".github/workflows/ci.yml") then "factory"
             elif .event == "workflow_dispatch" and .head_branch == "precheck/\(.head_sha)"
-                and .conclusion == "success" and .path == ".github/workflows/ci.yml" then "precheck"
+                and .conclusion == "success" and .run_attempt == 1
+                and .path == ".github/workflows/ci.yml" then "precheck"
             else empty end) as $route
         | [.run_attempt, .head_sha, $route, (if .path == ".github/workflows/candidate.yml" then "Full lane / " else "" end)]
         | @tsv' <<<"$run") || return 1

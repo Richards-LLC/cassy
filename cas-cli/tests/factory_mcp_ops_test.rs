@@ -2066,7 +2066,7 @@ async fn staff_ready_refills_after_refusal_and_replays_without_duplicates() {
     assert_eq!(rows.iter().map(|row| &row.worker_names).collect::<std::collections::HashSet<_>>().len(), 4);
 
     // A free slot and an open epic must not mask a replay bug.
-    std::fs::write(config, "[factory]\nmax_workers = 8\n[verification]\nenabled = false\n").unwrap();
+    std::fs::write(config, "[factory]\nmax_workers = 8\n[project]\ncanonical_id = \"staffing\"\n[verification]\nenabled = false\n").unwrap();
     // Poll commits processed_at before the daemon reports provisioning.
     assert_eq!(env.spawn_queue().poll("fixture", 10).unwrap().len(), 4);
     let replay = get_text(&env.service.factory_request(Parameters(req.to_factory_request())).await.unwrap());
@@ -2088,7 +2088,10 @@ async fn staff_ready_refills_after_refusal_and_replays_without_duplicates() {
     tasks.update(&predecessor).unwrap();
     let mut next = tasks.get(&pending).unwrap();
     next.labels.push(cas_store::FIXY_DRAFT_HOLD.into());
-    next.execution_note = Some("no-code".into());
+    next.deliverables.work_target = Some(WorkTarget {
+        repo_selector: "project:staffing".into(),
+        target_branch: "main".into(),
+    });
     tasks.update(&next).unwrap();
     let close = env.service.inner.cas_task_close(Parameters(serde_json::from_value(serde_json::json!({
         "id":owned, "reason":"Completed isolated queue fixture", "supervisor_override":true

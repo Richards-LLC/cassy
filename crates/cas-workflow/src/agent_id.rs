@@ -318,8 +318,8 @@ pub fn agy_harness_above_wrappers(parent: u32) -> Option<u32> {
     for _ in 0..8 {
         if is_harness_process(pid) {
             let raw = process_commandline(pid)?;
-            let name = raw.split(|b| *b == 0).next()?.rsplit(|b| *b == b'/').next()?;
-            return name.eq_ignore_ascii_case(b"agy").then_some(pid);
+            let argv0 = std::str::from_utf8(raw.split(|b| *b == 0).next()?).ok()?;
+            return is_agy_executable(argv0).then_some(pid);
         }
         let executable = process_executable(pid);
         if !matches!(executable.as_deref().and_then(Path::file_name).and_then(|s| s.to_str()),
@@ -351,8 +351,8 @@ pub fn is_cas_serve(raw: &[u8]) -> bool {
 
 /// Whether `pid` looks like a supported interactive harness process.
 ///
-/// Matches command names containing `claude`, `codex`, or `grok`, or named
-/// exactly `agy` (case-insensitive). Public for tests and for callers that
+/// Matches command names containing `claude`, `codex`, or `grok`
+/// (case-insensitive), or naming agy's executable. Public for tests and for callers that
 /// need the same recognition as SessionStart PID stamping (cas-3e56).
 #[cfg(target_os = "macos")]
 pub fn is_harness_process(pid: u32) -> bool {
@@ -398,6 +398,13 @@ pub fn is_harness_process(_pid: u32) -> bool {
     false
 }
 
+/// Homebrew's `agy` is a script that execs a binary named `antigravity`. The
+/// editor app's `Antigravity` is not the CLI, so that name is case-sensitive.
+fn is_agy_executable(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    name.eq_ignore_ascii_case("agy") || name == "antigravity"
+}
+
 /// Shared name matcher for harness process detection (cas-3e56).
 pub fn comm_looks_like_harness(comm: &str) -> bool {
     let c = comm.to_ascii_lowercase();
@@ -406,7 +413,7 @@ pub fn comm_looks_like_harness(comm: &str) -> bool {
     c.contains("claude")
         || c.contains("codex")
         || c.contains("grok")
-        || c.rsplit('/').next() == Some("agy")
+        || is_agy_executable(comm)
 }
 
 /// Back-compat alias used by older call sites / tests.
@@ -446,6 +453,8 @@ mod tests {
         assert!(comm_looks_like_harness("Grok"));
         assert!(comm_looks_like_harness("agy"));
         assert!(comm_looks_like_harness("/home/u/.local/bin/agy"));
+        assert!(comm_looks_like_harness("/opt/homebrew/Caskroom/antigravity-cli/1.6.4/antigravity"));
+        assert!(!comm_looks_like_harness("/Applications/Antigravity.app/Contents/MacOS/Antigravity"));
         assert!(!comm_looks_like_harness("stagy"));
         assert!(!comm_looks_like_harness("bash"));
         assert!(!comm_looks_like_harness("cargo"));

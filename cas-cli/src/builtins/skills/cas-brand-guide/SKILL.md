@@ -1,6 +1,6 @@
 ---
 name: cas-brand-guide
-description: Use when setting up a new branded product, internal or client, that has no root brand-guide/, or when its guide needs refreshing; not for the UI design file (design-spec) or a single client report.
+description: Use when setting up a new branded product, internal or client, that has no brand-guide/README.md, or when its guide needs refreshing; not for the UI design file (design-spec) or a single client report.
 metadata:
   managed_by: cas
 ---
@@ -36,9 +36,10 @@ product identity needs no guide.
      edit only what a changed source, a missing file or the request calls for, then follow steps
      5 to 7. If nothing does, report it current and stop.
    - A guide the operator or a designer supplied, such as a PDF with no source here, is the
-     original. Never overwrite, move or re-render it, even when it is named `brand-guide.pdf`.
-     Follow its rules, link it from the README, and change the rebuild command to write yours as
-     `brand-guide-generated.pdf`. The same holds for any PDF that command did not write.
+     original and stays the only guide. Never overwrite, move or re-render it, and follow its
+     rules. Wherever this skill says `brand-guide` source or PDF, make `document-supplement`
+     instead, covering only what the original leaves out for documents. Change that name in the
+     rebuild command, and link both from the README. Leave any other PDF that command does not write.
 
    Done when you can list each file as keep, edit or add.
 2. **Establish the identity.** From the target repository or the operator, name the file behind

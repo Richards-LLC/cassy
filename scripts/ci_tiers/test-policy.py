@@ -235,6 +235,132 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(values['web-check-needed'],'true')
         self.assertEqual(values['bridge-check-needed'],'true')
 
+    def test_green_hosted_precheck_hands_its_exact_tree_proof_to_main_cas_073a(self):
+        """Replay PR #3008. Precheck 52566944752 proved main's exact tree but
+        published no receipt, so main repeated the Rust suite and the Commander
+        journeys. Precheck 52560919923 had a red shard under a green rollup.
+        The real rollup decides publication; both real main guards decide reuse."""
+        fixtures = policy.ROOT / 'scripts/fixtures/ci-precheck-handoff'
+        load = lambda name: json.loads((fixtures / name).read_text())
+        green, red = ((load(f'run-{run}.json'), load(f'jobs-{run}.json')) for run in (52566944752, 52560919923))
+        rollup = self.ci()['jobs']['fast-validation']
+        lanes_pass = next(s for s in rollup['steps'] if 'SELECTED_SUITE_EVENT' in s.get('env', {}))
+        publish = next(s for s in rollup['steps'] if s.get('name') == 'Publish successful merge-queue tree receipt')
+        lanes = {'fast-validation-suite-build': 'Fast Validation — suite archive build',
+                 'fast-validation-suite-shards': 'Fast Validation — suite shard ',
+                 'fast-validation-light': 'Fast Validation — CI tiers, Commander web and Slack bridge',
+                 'fast-validation-journeys': 'Fast Validation — Commander journeys '}
+
+        def published(run, jobs, **facts):
+            """Whether the rollup of this recorded run publishes the tree receipt."""
+            context = {'github.event_name': run['event'], 'github.ref': 'refs/heads/' + run['head_branch'],
+                       'github.sha': run['head_sha'], 'inputs.full-set': False,
+                       'needs.ci-diff.outputs.class': 'rust-touched', 'needs.ci-diff.outputs.run-fast-validation': 'true',
+                       'needs.ci-diff.outputs.journeys-check-needed': 'true'}
+            for lane, label in lanes.items():
+                results = {job['conclusion'] for job in jobs['jobs']
+                           if job['name'] == label or (label.endswith(' ') and job['name'].startswith(label))}
+                context[f'needs.{lane}.result'] = 'success' if results == {'success'} else 'failure'
+            context.update(facts)
+            env = {key: str(value).lower() if isinstance(value, bool) else str(value)
+                   for key, value in ((key, self.gh_value(source, context)) for key, source in lanes_pass['env'].items())}
+            if self.gh_expr(lanes_pass['if'], context) and self.run_body(lanes_pass['run'], env).returncode:
+                return False
+            receipt = self.gh_value(rollup['env']['FACTORY_TREE_RECEIPT'], context)
+            return self.gh_expr(publish['if'], {**context, 'env.FACTORY_TREE_RECEIPT': str(bool(receipt)).lower()})
+
+        landing = self.root / 'landing'
+        (landing / '.github').mkdir(parents=True)
+        shutil.copyfile(policy.ROOT / '.github/landing-receipt.json', landing / '.github/landing-receipt.json')
+        git = ['git', '-C', str(landing), '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test']
+        for command in (['init', '-q'], ['add', '.'], ['commit', '-q', '-m', 'Landing']):
+            subprocess.run(git + command, check=True)
+        rev = lambda name: subprocess.run(git + ['rev-parse', name], check=True, capture_output=True, text=True).stdout.strip()
+        tree, api = rev('HEAD^{tree}'), self.root / 'api'
+        api.mkdir()
+        gh = self.root / 'handoff-bin/gh'
+        gh.parent.mkdir()
+        gh.write_text('#!/usr/bin/env bash\nprintf \'%s\\n\' "$*" >>"$API/calls"\ncase "$*" in\n'
+                      '  *actions/artifacts\\?name=*) cat "$API/artifacts.json" ;;\n'
+                      '  */jobs\\?*) cat "$API/jobs.json" ;;\n'
+                      '  *actions/runs/*) cat "$API/run.json" ;;\n'
+                      '  *git/commits/*) cat "$API/commit.json" ;;\n'
+                      '  *) exit 2 ;;\nesac\n')
+        gh.chmod(0o755)
+
+        def main_push(run, jobs, receipt, commit_tree=tree, expired=False):
+            """Outputs of main's Rust guard, and of its Commander guard for the same run."""
+            (api / 'artifacts.json').write_text(json.dumps({'artifacts': [
+                {'expired': expired, 'workflow_run': {'id': run['id']}}] if receipt else []}))
+            for name, body in (('run', run), ('jobs', jobs), ('commit', {'sha': run['head_sha'], 'tree': {'sha': commit_tree}})):
+                (api / f'{name}.json').write_text(json.dumps(body))
+            outputs = []
+            for script, extra in (('check-ci-merge-queue-validation.sh', {}),
+                                  ('check-ci-journeys-reuse.sh', {'MAIN_TREE': tree, 'FACTORY_RUN_ID': str(run['id'])})):
+                output = self.root / 'guard-output'
+                output.write_text('')
+                env = {**os.environ, 'PATH': f'{gh.parent}:{os.environ["PATH"]}', 'API': str(api), 'GITHUB_OUTPUT': str(output),
+                       'GITHUB_EVENT_NAME': 'push', 'GITHUB_REF': 'refs/heads/main', 'GITHUB_SHA': rev('HEAD'),
+                       'GITHUB_REPOSITORY': 'Richards-LLC/cassy', 'GITHUB_SERVER_URL': 'https://github.com', **extra}
+                result = subprocess.run(['bash', str(policy.ROOT / 'scripts' / script)], cwd=landing, env=env,
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                outputs.append(dict(line.split('=', 1) for line in output.read_text().splitlines()))
+            return outputs
+
+        self.assertTrue(published(*green), 'a green precheck of its own SHA publishes the tree receipt')
+        rust, commander = main_push(*green, receipt=published(*green))
+        self.assertIn(f'merge-queue-validated-tree-{tree}', (api / 'calls').read_text())
+        self.assertEqual({key: rust.get(key) for key in ('run-fast-validation', 'reuse-source', 'validating-run-id')},
+                         {'run-fast-validation': 'false', 'reuse-source': 'precheck', 'validating-run-id': '52566944752'})
+        self.assertEqual(commander, {'journeys-prior-url': 'https://github.com/Richards-LLC/cassy/actions/runs/52566944752'})
+
+        # The rollup of 52560919923 was green: a dispatch files an issue for a red suite.
+        self.assertEqual(next(job['conclusion'] for job in red[1]['jobs'] if job['name'] == 'Fast Validation'), 'success')
+        self.assertFalse(published(*red), 'a red shard publishes no receipt, whatever the rollup says')
+        rust, commander = main_push(*red, receipt=published(*red))
+        self.assertEqual((rust['run-fast-validation'], commander), ('true', {}))
+
+        # No other dispatch, and no factory or main push change, earns a receipt.
+        for facts, expected in [({'github.ref': 'refs/heads/main'}, False),
+                                ({'github.ref': 'refs/heads/precheck/' + 'a' * 40}, False),
+                                ({'inputs.full-set': True}, False),
+                                ({'needs.fast-validation-suite-build.result': 'skipped'}, False),
+                                ({'github.event_name': 'push', 'github.ref': 'refs/heads/main'}, False),
+                                ({'github.event_name': 'push', 'github.ref': 'refs/heads/factory/candidate/w/abc'}, True),
+                                ({'github.event_name': 'push', 'github.ref': 'refs/heads/factory/w',
+                                  'needs.ci-diff.outputs.run-fast-validation': 'false'}, False)]:
+            with self.subTest(producer=facts):
+                self.assertEqual(published(*green, **facts), expected)
+
+        # Each guard refuses on its own evidence, even when a receipt names the run.
+        run, jobs = green
+        without = lambda name: {'total_count': 27, 'jobs': [job for job in jobs['jobs'] if job['name'] != name]}
+        unproven_browser = json.loads(json.dumps(jobs).replace(
+            '{"name": "Run Commander journeys shard 2/2", "status": "completed", "conclusion": "success"}',
+            '{"name": "Run Commander journeys shard 2/2", "status": "completed", "conclusion": "skipped"}'))
+        self.assertNotEqual(unproven_browser, jobs)
+        suite_only = [('a red shard under a green run', dict(run={**red[0], 'conclusion': 'success'}, jobs=red[1])),
+                      ('a missing shard', dict(jobs=without('Fast Validation — suite shard 6/6'))),
+                      ('an expired receipt', dict(expired=True))]
+        provenance = [('the failed run as recorded', dict(run=red[0], jobs=red[1])),
+                      ('a general dispatch', dict(run={**run, 'head_branch': 'main'})),
+                      ('a precheck ref naming another commit', dict(run={**run, 'head_branch': 'precheck/' + 'a' * 40})),
+                      ('a full-set dispatch', dict(run={**run, 'path': '.github/workflows/full-validation.yml'})),
+                      ('a foreign head repository', dict(run={**run, 'head_repository': {'full_name': 'fork/cassy'}})),
+                      ('a cancelled run', dict(run={**run, 'conclusion': 'cancelled'})),
+                      # The recorded commit's own tree is not this fixture's landing tree.
+                      ('a changed tree', dict(commit_tree=load(f'commit-{run["head_sha"]}.json')['tree']['sha']))]
+        for reason, change in suite_only + provenance:
+            with self.subTest(refused=reason):
+                rust, commander = main_push(**{'run': run, 'jobs': jobs, 'receipt': True, **change})
+                self.assertEqual(rust['run-fast-validation'], 'true')
+                if (reason, change) in provenance:
+                    self.assertEqual(commander, {})
+        # Commander keeps its own proof: Rust reuse never implies browser reuse.
+        rust, commander = main_push(run, unproven_browser, receipt=True)
+        self.assertEqual((rust['run-fast-validation'], commander), ('false', {}))
+
     def test_every_ci_secret_reaches_ci_through_both_callers_cas_4939(self):
         """A secret ci.yml reads is empty on a candidate or queue run unless
         workflow_call declares it and both callers pass it."""

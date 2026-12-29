@@ -20,18 +20,31 @@ passed_shards() {
     printf 'journeys-prior-url=%s/%s/actions/runs/%s\n' "$GITHUB_SERVER_URL" "$repo" "$run" >>"$GITHUB_OUTPUT"
 }
 
+# cas-073a: a hosted precheck (ci.yml dispatched on precheck/<its head SHA>)
+# is checked here on its own run record, never on the Rust guard's word.
 reuse_factory_journeys() {
-    local run_id="${FACTORY_RUN_ID:-}" run attempt head prefix
+    local run_id="${FACTORY_RUN_ID:-}" run attempt head route prefix tree
     [[ "$run_id" =~ ^[0-9]+$ ]] || return 1
     run="$(gh api "repos/$repo/actions/runs/$run_id")" || return 1
-    IFS=$'\t' read -r attempt head prefix < <(jq -er --arg repo "$repo" --argjson id "$run_id" '
-        select(.id == $id and .event == "push" and (.head_branch | startswith("factory/"))
-            and .repository.full_name == $repo and .head_repository.full_name == $repo
-            and .status == "completed" and (.conclusion == "success" or .conclusion == "cancelled"))
-        | select(.path == ".github/workflows/candidate.yml" or .path == ".github/workflows/ci.yml")
-        | [.run_attempt, .head_sha, (if .path == ".github/workflows/candidate.yml" then "Full lane / " else "" end)]
+    IFS=$'\t' read -r attempt head route prefix < <(jq -er --arg repo "$repo" --argjson id "$run_id" '
+        select(.id == $id and .repository.full_name == $repo and .head_repository.full_name == $repo
+            and .status == "completed")
+        | (if .event == "push" and (.head_branch | startswith("factory/"))
+                and (.conclusion == "success" or .conclusion == "cancelled")
+                and (.path == ".github/workflows/candidate.yml" or .path == ".github/workflows/ci.yml") then "factory"
+            elif .event == "workflow_dispatch" and .head_branch == "precheck/\(.head_sha)"
+                and .conclusion == "success" and .path == ".github/workflows/ci.yml" then "precheck"
+            else empty end) as $route
+        | [.run_attempt, .head_sha, $route, (if .path == ".github/workflows/candidate.yml" then "Full lane / " else "" end)]
         | @tsv' <<<"$run") || return 1
-    [[ "$head" =~ ^[0-9a-f]{40}$ && "$(git rev-parse "$head^{tree}")" == "$main_tree" ]] || return 1
+    [[ "$head" =~ ^[0-9a-f]{40}$ ]] || return 1
+    if [[ "$route" == precheck ]]; then
+        # The precheck ref is deleted once its run completes, so GitHub names the tree.
+        tree="$(gh api "repos/$repo/git/commits/$head" | jq -er '.tree.sha')" || return 1
+    else
+        tree="$(git rev-parse "$head^{tree}")" || return 1
+    fi
+    [[ "$tree" == "$main_tree" ]] || return 1
     passed_shards "$run_id" "$attempt" "$head" "$prefix"
 }
 

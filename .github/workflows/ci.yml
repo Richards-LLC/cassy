@@ -1767,9 +1767,16 @@ jobs:
       && fromJSON('["self-hosted","Linux","X64","cas-ci-32core"]') || 'ubuntu-latest' }}
     timeout-minutes: 10
     env:
+      # cas-073a: a hosted precheck of precheck/<its own SHA> runs the same
+      # whole graph, so it publishes the same receipt. Its rollup files an
+      # issue for a red suite instead of failing, so the suite is required here.
       FACTORY_TREE_RECEIPT: >-
-        ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/heads/factory/')
-        && needs.ci-diff.outputs.class != 'docs-only' && needs.ci-diff.outputs.run-fast-validation == 'true' }}
+        ${{ needs.ci-diff.outputs.class != 'docs-only' && needs.ci-diff.outputs.run-fast-validation == 'true'
+        && ((github.event_name == 'push' && startsWith(github.ref, 'refs/heads/factory/'))
+        || (github.event_name == 'workflow_dispatch' && !inputs.full-set
+        && github.ref == format('refs/heads/precheck/{0}', github.sha)
+        && needs.fast-validation-suite-build.result == 'success'
+        && needs.fast-validation-suite-shards.result == 'success')) }}
       # cas-3169: a release/v* PR from this repository into the default branch.
       RELEASE_PR: >-
         ${{ github.event_name == 'pull_request'

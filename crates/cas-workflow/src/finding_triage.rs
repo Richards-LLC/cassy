@@ -111,20 +111,26 @@ pub fn focus_brief(root: &Path) -> String {
         .filter(|s| !s.trim().is_empty()).map(|s| format!("\n\nOperator focus: {}", s.trim())).unwrap_or_default()
 }
 
+fn has_label(task: &Task, label: &str) -> bool { task.labels.iter().any(|l| l == label) }
+
 /// Advisory on the existing spawn receipt: it does not hold the spawn.
 pub fn staffing_notice(root: &Path, ids: &[String]) -> String {
     let Ok(store) = crate::store::open_task_store_cached(root) else { return String::new(); };
-    let Ok(mut tasks) = store.list(None) else { return String::new(); };
-    for task in &mut tasks { apply(root, task); }
-    let theoretical: Vec<_> = tasks.iter().filter(|t| ids.contains(&t.id)
-        && t.labels.iter().any(|l| l == "reach:theoretical")).map(|t| t.id.as_str()).collect();
+    // Normalizing reads the task's checkout and journey registry, so it runs only
+    // on the requested tasks and on open findings that could be reported.
+    let theoretical: Vec<_> = ids.iter().filter_map(|id| store.get(id).ok())
+        .filter_map(|mut task| { apply(root, &mut task); has_label(&task, "reach:theoretical").then_some(task.id) }).collect();
     if theoretical.is_empty() { return String::new(); }
+    let Ok(tasks) = store.list(None) else { return String::new(); };
     let project = crate::cloud::resolve_canonical_id(root);
-    let unowned: Vec<_> = tasks.iter().filter(|t| !t.is_terminal() && t.assignee.is_none()
+    let unowned: Vec<_> = tasks.into_iter().filter(|t| !t.is_terminal() && t.assignee.is_none()
         && (t.origin_project.is_none() || t.origin_project == project)
-        && t.labels.iter().any(|l| l == "reach:main")
-        && t.labels.iter().any(|l| matches!(l.as_str(), "severity:broken" | "severity:money" | "severity:data_loss")))
-        .map(|t| t.id.as_str()).collect();
+        && has_label(t, "reach:main"))
+        .filter_map(|mut task| {
+            apply(root, &mut task);
+            (has_label(&task, "reach:main") && ["severity:broken", "severity:money", "severity:data_loss"]
+                .iter().any(|severity| has_label(&task, severity))).then_some(task.id)
+        }).collect();
     if unowned.is_empty() { return String::new(); }
     format!("\nTRIAGE: staffing theoretical {} while main-journey FAIL {} is unowned. Staff the visible failure first.", theoretical.join(", "), unowned.join(", "))
 }

@@ -43,6 +43,7 @@ case "$*" in
             missing) steps='' ;;
             null) steps=',"steps":null' ;;
             empty) steps=',"steps":[]' ;;
+            uploading) steps=',"steps":[{"name":"Upload full suite archive and CLI runner","status":"in_progress","conclusion":null}]' ;;
             unsettled) steps=",\"steps\":[${step/\"success\"/null}]" ;;
             duplicate) steps=",\"steps\":[$step,$step]" ;;
             *) steps=",\"steps\":[${step/success/${upload:-success}}]" ;;
@@ -193,8 +194,14 @@ expect 'with two slots, another active run leaves one slot to the shards' $'shar
     "$(FAKE_FACTORY_RUNS='6:completed' FAKE_PROBE='7:0 8:0' slots)"
 
 if [[ "$(uname -s)" == Linux ]]; then
-    expect 'adopts a successful heavy build that uploaded the archive' 'adopted=true' \
-        "$(run adopt 1 'queued - 10' 'in_progress - 60' 'completed success 200')"
+    # Replay the upload tail without sleeping or shortening the compile poll.
+    expect 'adopts only after the uploading job succeeds' 'adopted=true' "$(
+        sleep() { echo "$1" >>"$FAKE_STATES.polls"; }
+        export -f sleep
+        HEAVY_POLL_SECONDS=10 run adopt 1 'queued - 10 0 missing' 'in_progress - 60 3 missing' \
+            'in_progress - 180 3 uploading' 'in_progress - 198 3 success' 'completed success 200'
+    )"
+    expect 'polls faster during upload and finalization' $'10\n10\n2\n2' "$(cat "$tmp/states.polls")"
     : >"$tmp/retry"
     expect 'reruns always build hosted' 'adopted=false' \
         "$(ATTEMPT=2 FAKE_CALLS="$tmp/retry" run adopt 1 'completed success 100')"

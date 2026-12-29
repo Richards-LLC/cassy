@@ -463,6 +463,7 @@ fn call_shape_surface_comes_from_the_published_action_lists() {
         ("coordination", "message"),
         ("factory", "worktree_merge"),
         ("factory", "spawn_workers"),
+        ("factory", "staff_ready"),
         ("coordination", "interrupt"),
         ("coordination", "inbox"),
         ("task", "get"),
@@ -481,7 +482,9 @@ fn call_shape_surface_comes_from_the_published_action_lists() {
             "coordination action set leaked {bogus}"
         );
     }
-    for moved in ["spawn_workers", "worktree_merge", "epic_status", "server_start"] {
+    assert!(surface.fields["factory"].contains("task_ids"));
+    assert!(surface.fields["factory"].contains("lane"));
+    for moved in ["spawn_workers", "staff_ready", "worktree_merge", "epic_status", "server_start"] {
         assert!(!surface.actions["coordination"].contains(moved), "{moved}");
     }
     for external_work in cas_mcp::actions::EXTERNAL_WORK_ACTIONS {

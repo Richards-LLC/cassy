@@ -1053,13 +1053,13 @@ impl CasCore {
             crate::worker_lifecycle::ensure_assignment(task_store.as_ref(), worker, &task)
                 .map_err(|message| Self::error(ErrorCode::INVALID_PARAMS, message))?;
         }
-        let fresh_start = task.status == TaskStatus::Open
+        let open_for_start = task.status == TaskStatus::Open
             || (queued_start && cas_workflow::start_advice::ready_for_preparation(task_store.as_ref(), &task));
         let _queue_lock = if queued_start {
             let worker = worker.as_ref().ok_or_else(|| Self::error(ErrorCode::INVALID_PARAMS,
                 crate::gates::tag("G-09", "Queued start requires its registered worker")))?;
             let artifact_id = repair_review.as_deref();
-            let lock = if !fresh_start {
+            let lock = if !open_for_start {
                 None
             } else if let Some(principal) = principal.as_mut() {
                 principal.persist_review(artifact_id)?;
@@ -1192,7 +1192,7 @@ impl CasCore {
 
         if let Some(snapshot) = queued_start_snapshot.as_ref() {
             let fresh = task_store.get(&req.id).map_err(|e| Self::error(ErrorCode::INTERNAL_ERROR, e.to_string()))?;
-            if !fresh_start || worker.as_ref().map_or(
+            if !open_for_start || worker.as_ref().map_or(
                 snapshot.assignee.is_some(),
                 |worker| !cas_types::task_assignee_matches(snapshot.assignee.as_deref(), &worker.id, &worker.name),
             )
@@ -1355,7 +1355,7 @@ impl CasCore {
                     // same ancestry proof used at persistence permits succession;
                     // a fresh queued successor still gets its own target lane.
                     let inherited_reassignment = queued_start
-                        && fresh_start
+                        && open_for_start
                         && cas_types::task_assignee_matches(task.assignee.as_deref(), &worker.id, &worker.name)
                         && task.deliverables.factory_branch_start.as_ref().is_some_and(|start| {
                             !cas_types::task_assignee_matches(Some(&start.assignee), &worker.id, &worker.name) && start.branch != worker_branch
@@ -1365,14 +1365,14 @@ impl CasCore {
                             &self.cas_root, worker_checkout, &task, &worker, &worker_branch, queued_start,
                         ).is_some();
                     let parked_branch_note = if (queued_start || detached_checkout)
-                        && fresh_start && !inherited_reassignment {
+                        && open_for_start && !inherited_reassignment {
                         let previous = worker_branch.clone();
                         worker_branch = checkout_task_beside_parked_delivery(
                             worker_checkout, &worker.name, &task.id, target_branch,
                             task.deliverables.factory_branch_start.is_none(), &admit_switch,
                         ).map_err(|message| Self::error(ErrorCode::INVALID_PARAMS, message))?;
                         Some(format!("\nTask start preserved {previous}; starting on {worker_branch}."))
-                    } else if fresh_start {
+                    } else if open_for_start {
                         crate::tools::worktree_head(worker_checkout)
                             .and_then(|tip| crate::tools::parked_delivery_at_tip(
                                 task_store.as_ref(), &worker, &tip,
@@ -1394,8 +1394,8 @@ impl CasCore {
                     } else {
                         None
                     };
-                    let fresh_start =
-                        initial_factory_branch_reset_target(&task, task.status).is_some();
+                    let fresh_start = open_for_start
+                        && initial_factory_branch_reset_target(&task, TaskStatus::Open).is_some();
                     let mut beside_note = None;
                     if let Some(owner_task) = crate::factory_isolation::own_task_branch_task_id(
                         &worker.name,
@@ -1468,7 +1468,7 @@ impl CasCore {
                         ));
                     }
                     let mut reset_start_base = false;
-                    let reset_note = if fresh_start && !is_current_task_branch {
+                    let reset_note = if open_for_start && !is_current_task_branch {
                         let identity =
                             close_ops::task_commit_identity_in_repo(worker_checkout, &task, None)
                                 .map_err(|message| Self::error(ErrorCode::INVALID_PARAMS, message))?;
@@ -1633,7 +1633,7 @@ impl CasCore {
         // Deliberately source-filtered: the daemon's own `director` task brief
         // is also unread during this window and must not defer every spawn.
         if is_worker
-            && fresh_start
+            && open_for_start
             && let Ok(worker) = agent_store.get(&agent_id)
             && task.assignee.as_deref().is_some_and(|assignee| {
                 super::task_assignee_matches_agent(agent_store.as_ref(), Some(assignee), &worker)

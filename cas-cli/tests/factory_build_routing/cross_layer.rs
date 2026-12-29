@@ -1,7 +1,9 @@
     #[tokio::test(flavor = "multi_thread")]
     async fn receiver_that_cannot_staff_refuses_and_sender_staffs_the_routed_recipe_locally() {
         use crate::cloud::peer_mailbox::{PeerAckOutcome, PeerSend, PeerScope, ClaimedPeerMessage, build_routes};
-        for case in ["unsynced", "spawn_refused", "provision_failed"] {
+        for (case, other_queued) in [
+            ("unsynced", true), ("unsynced", false), ("spawn_refused", false), ("provision_failed", false),
+        ] {
             let server = MockServer::start().await;
             let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
             env.set("CAS_FACTORY_BUILD_GUARD", "off");
@@ -74,10 +76,33 @@
             assert_eq!(ingest("impostor"), Some(PeerAckOutcome::Delivered));
             assert_eq!(spawn_session(&root, "cas-retry"), None);
             assert!(crate::cloud::peer_mailbox::build_route_ownership(&root, &ask.dedupe_key).unwrap().is_some());
+            // One local reservation leaves room for exactly one more worker unless
+            // another project's queue has already reserved the last machine slot.
+            let user = env.home().join(".cas");
+            std::fs::create_dir_all(&user).unwrap();
+            std::fs::write(user.join("config.toml"), "[factory]\nmax_workers = 2\n").unwrap();
+            crate::store::open_spawn_queue_store(&root).unwrap()
+                .enqueue_spawn(1, &[], true, None, Some("local"), Some("cas-local")).unwrap();
+            if other_queued {
+                use crate::ui::factory::{SessionManager, create_metadata};
+                let other = env.home().join("other");
+                std::fs::create_dir_all(&other).unwrap();
+                let other_root = crate::store::init_cas_dir(&other).unwrap();
+                SessionManager::new().save_metadata(&create_metadata(
+                    "other", 0, "supervisor", &[], None, other.to_str(), None,
+                )).unwrap();
+                crate::store::open_spawn_queue_store(&other_root).unwrap()
+                    .enqueue_spawn(1, &[], true, None, Some("other"), None).unwrap();
+                assert_eq!(live_workers(&root).unwrap().total(), 2);
+            }
             // The sender settles the routed peer's refusal mechanically, with
             // the routed recipe rather than the session default.
             assert_eq!(ingest("best"), Some(PeerAckOutcome::Delivered));
             assert!(crate::cloud::peer_mailbox::build_route_ownership(&root, &ask.dedupe_key).unwrap().is_none());
+            if other_queued {
+                assert_eq!(spawn_session(&root, "cas-retry"), None);
+                continue;
+            }
             assert_eq!(spawn_session(&root, "cas-retry").as_deref(), Some("local"));
             let spec: String = rusqlite::Connection::open(root.join("cas.db")).unwrap()
                 .query_row("SELECT worker_spec FROM spawn_queue WHERE task_id='cas-retry'", [], |row| row.get(0)).unwrap();

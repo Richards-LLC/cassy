@@ -180,7 +180,7 @@ pub fn live_workers(root: &Path) -> Result<LiveWorkers, String> {
     worker_census(root, true)
 }
 
-fn worker_census(root: &Path, count_starting: bool) -> Result<LiveWorkers, String> {
+fn worker_census(root: &Path, count_local_starting: bool) -> Result<LiveWorkers, String> {
     use std::collections::{HashMap, HashSet};
     let sessions = Application.sessions()?;
     let project_root = root.canonicalize().map_err(|error| error.to_string())?;
@@ -213,7 +213,9 @@ fn worker_census(root: &Path, count_starting: bool) -> Result<LiveWorkers, Strin
                 );
             }
         }
-        if count_starting {
+        // enqueue_ready_workers subtracts its own queue inside the write transaction.
+        // Other projects' starting workers always reserve machine slots here.
+        if count_local_starting || root != project_root {
             let queue = crate::store::open_spawn_queue_store(&root).map_err(|error| error.to_string())?;
             for (session, name) in queue.starting_workers(since).map_err(|error| error.to_string())? {
                 let unscoped = (root.display().to_string(), name);
@@ -729,9 +731,7 @@ fn retire_unstaffed(
     Ok(true)
 }
 
-/// Worker slots for `enqueue_ready_workers`, which itself subtracts the spawns
-/// still starting: the machine/project limit and host-pressure guard
-/// `spawn_workers` admits against. Unknown is full.
+/// Slots before `enqueue_ready_workers` subtracts local reservations. Unknown is full.
 fn free_worker_slots(root: &Path) -> usize {
     let config = crate::config::Config::load(root).unwrap_or_default();
     let guard = crate::factory_build_guard::inspect_capacity(root, &config.factory());

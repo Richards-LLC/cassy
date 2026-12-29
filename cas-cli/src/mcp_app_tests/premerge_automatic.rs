@@ -376,6 +376,51 @@ async fn local_parent_proof_fixture(env: &mut TestEnvGuard, separate_owner: bool
         assert!(tasks.get(&owner.id).unwrap().notes.is_empty());
         tasks.append_note(&parent.id, &format!("See {} for the plan proof.", record.id)).unwrap();
     }
+    let child = &siblings[0].0;
+    let old_id = "art-6c7cd166";
+    let final_id = "art-04208ac9";
+    if !separate_owner {
+        // A second publication overwrote the intermediate ledger in place.
+        let ledger = owner_dir.join("LEDGER.md");
+        let final_bytes = b"Final batch walk\n";
+        let publish = |id: &str, bytes: &[u8]| store.record_local(&cas_store::NewArtifact {
+            id: id.into(), task_id: parent.id.clone(), name: "LEDGER.md".into(),
+            mime: "text/markdown".into(), size_bytes: bytes.len() as u64,
+            sha256: format!("{:x}", Sha256::digest(bytes)),
+        }).unwrap();
+        publish(old_id, b"Intermediate walk");
+        let current = publish(final_id, final_bytes);
+        std::fs::write(&ledger, final_bytes).unwrap();
+        tasks.append_note(&parent.id, &format!(
+            "[2026-12-29 12:00] 🧪 PLATFORM_PROOF Intermediate walk. {old_id} (local-only)\n\n\
+             [2026-12-29 12:05] 🧪 PLATFORM_PROOF Final walk. Supersedes {old_id}. Verified. {final_id} (local-only)"
+        )).unwrap();
+        let receipt = cas_store::QaBatchReceipt {
+            schema_version: cas_store::QA_BATCH_RECEIPT_SCHEMA,
+            id: format!("qab-{}", "a".repeat(32)),
+            project_id: crate::cloud::resolve_canonical_id(&core.cas_root).unwrap(),
+            ledger_artifact_id: current.id, ledger_path: ledger.to_string_lossy().into_owned(),
+            ledger_sha256: current.sha256, ledger_size_bytes: current.size_bytes,
+            staging_sha: "1".repeat(40), task_heads: [(child.id.clone(), "1".repeat(40))].into(),
+            recorder_agent_id: "fixture".into(), recorded_at: chrono::Utc::now().to_rfc3339(),
+            production_candidate: None, production_asset_hash: None, production_carry: None,
+            release_tag: None, ledger_author_id: None, ledger_author_role: None,
+            author_overrides: Default::default(), imported: false,
+        };
+        store.revoke(old_id, "fixture", &format!(
+            "Intermediate ledger replaced by ledger {final_id} bound to batch receipt {}.", receipt.id
+        )).unwrap();
+        // Even the revocation and matching prose cannot establish a batch receipt.
+        assert!(context_digest(&core.cas_root, child).unwrap_err().contains(old_id));
+        cas_store::record_qa_batch_receipt(&core.cas_root, &receipt).unwrap();
+        let context = materialize_parent_plan_artifacts(&core.cas_root, child).unwrap();
+        assert_eq!(context.len(), 2);
+        assert!(context.iter().any(|proof| proof["artifact_id"] == final_id && proof["sha256"] == receipt.ledger_sha256));
+        assert!(context.iter().all(|proof| proof["artifact_id"] != old_id));
+        std::fs::remove_file(&ledger).unwrap();
+        assert!(context_digest(&core.cas_root, child).unwrap_err().contains(final_id));
+        std::fs::write(&ledger, final_bytes).unwrap();
+    }
     let parent = tasks.get(&parent.id).unwrap();
     assert!(parent.notes.contains(&record.id));
     assert_eq!(parent.notes.contains("(local-only)"), !separate_owner);
@@ -404,7 +449,6 @@ async fn local_parent_proof_fixture(env: &mut TestEnvGuard, separate_owner: bool
         assert_eq!(proof["sha256"], record.sha256);
         assert_eq!(Path::new(proof["path"].as_str().unwrap()), source.canonicalize().unwrap());
     }
-    let child = &siblings[0].0;
     assert_ne!(context_digest(&core.cas_root, child).unwrap(), before);
 
     if separate_owner {
@@ -435,8 +479,18 @@ async fn local_parent_proof_fixture(env: &mut TestEnvGuard, separate_owner: bool
         std::fs::remove_file(&source).unwrap();
     }
     std::fs::write(&source, bytes).unwrap();
-    store.revoke(&record.id, "fixture", "withdrawn").unwrap();
-    assert!(materialize_parent_plan_artifacts(&core.cas_root, child).is_err());
+    if !separate_owner {
+        let mut active = parent.clone();
+        active.design = format!("Approved plan: {old_id}");
+        tasks.update(&active).unwrap();
+        assert!(context_digest(&core.cas_root, child).unwrap_err().contains(old_id));
+        tasks.update(&parent).unwrap();
+        assert!(context_digest(&core.cas_root, child).is_ok());
+        store.revoke(final_id, "fixture", "withdrawn").unwrap();
+    } else {
+        store.revoke(&record.id, "fixture", "withdrawn").unwrap();
+    }
+    assert!(materialize_parent_plan_artifacts(&core.cas_root, child).unwrap_err().contains("revoked"));
 
     let remote_dir = tempfile::tempdir().unwrap();
     let remote = crate::store::init_cas_dir(remote_dir.path()).unwrap();

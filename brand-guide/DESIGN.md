@@ -20,14 +20,14 @@ Readers are internal: the operator who approves, the contributor or reviewer who
 
 ## Typography
 
-- Faces are the hub's: Inter (variable, 100–900) for display and prose, JetBrains Mono (100–800) for eyebrows, identifiers, figures and the folio. Both are vendored OFL 1.1 latin subsets, inlined as data URIs. No other face, no network font.
+- Faces are the hub's: Inter (variable, 100–900) for display and prose, JetBrains Mono (100–800) for eyebrows, identifiers, figures and the closing block. Both are vendored OFL 1.1 latin subsets, inlined as data URIs. No other face in the page, no network font. The one exception is the folio: it asks for `font-mono`, but Chromium's page footer cannot load the page's inlined faces, so it falls back to the machine's own monospace (Menlo on macOS).
 - Print scale (Letter, 15 mm margins): title 26pt/1.1 at 400; section heading 15pt at 600; sub-heading 11pt at 600; body 10pt/1.5; caption 8.5pt/1.4 in `ink-muted`; eyebrow 7.5pt mono 600 uppercase, .08em tracking; table 8.5pt with mono 7pt headers; figures mono 500 tabular.
 - Strata ships no italic face. The browser slants Inter for the one verdict phrase; use italic nowhere else.
 
 ## Layout
 
 - US Letter portrait, 15 mm margins, printed by `cas deliverable finalize --pdf letter`. The content column is 7.3 in wide; prose holds 68ch or less.
-- The page template: page 1 opens with the lockup line (Cassy tile and product name, then the document type and date in a mono eyebrow) above the verdict hero. Every page, the cover included, carries the folio at the foot: the document title on the left and `n / N` on the right, 7px `font-mono` in `ink-muted`. There is no running header.
+- The page template: page 1 opens with the lockup line (Cassy tile and product name, then the document type and date in a mono eyebrow) above the verdict hero. Every page, the cover included, carries the folio at the foot: the document title on the left and `n / N` on the right, 7px in `ink-muted`, set in the `font-mono` stack (it prints in the machine's monospace; see Typography). There is no running header.
 - Reports and updates flow: sections continue on the same page and nothing breaks inside a card, row, figure or the closing block. The guide alone starts each part on a new page.
 
 ## Elevation & Depth
@@ -37,11 +37,11 @@ Readers are internal: the operator who approves, the contributor or reviewer who
 ## Shapes
 
 - `radius-panel` 16px for the hero and section cards, `radius-tile` 10px for tiles and evidence frames, `radius-chip` 6px for chips, note panels and code wells.
-- Rules: `line` 1px between rows, `line-strong` for totals, table heads and the closing folio rule, a 3px left rule on note panels and code wells.
+- Rules: `line` 1px between rows, `line-strong` for totals, table heads and the rule above the closing block, a 3px left rule on note panels and code wells.
 
 ## Components
 
-- **Lockup line.** The `brand-mark` tile at 22px beside "Cassy" in `font-display` 500, then the mono eyebrow. Page 1 only.
+- **Lockup line.** The `brand-mark` tile at 26px beside "Cassy" in `font-display` 500 at 18px, then the mono eyebrow. Page 1 only.
 - **Verdict hero.** Eyebrow, the verdict sentence as the title with its decisive phrase in `verdict`, then the outcome strip or the lead figure, then a metadata row in mono.
 - **Outcome strip.** One cell per requirement: shape, `R1 · Met (measured)` in mono, then a few plain words. Partial cells take a dashed top rule.
 - **Ledger.** Mono uppercase head, `line` row rules, `line-strong` closing rule, right-aligned tabular figures, a caption naming the source.

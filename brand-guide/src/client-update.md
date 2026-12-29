@@ -46,7 +46,7 @@ Versions and entries by week. Source: `git show 3512f7f8c8:CHANGELOG.md | python
 
 Each entry sits under one area heading in the CHANGELOG. The factory alone took a third of the month's entries.
 
-The eight areas with the most entries, of 1,356. Shares are rounded to one decimal.
+The eight areas with the most entries, of 1,356, counted under each section heading as written: the 48 under CI do not include, for example, the 3 under Continuous integration. Shares are rounded to one decimal.
 
 | Area | Entries | Share | Bar |
 | --- | --- | --- | --- |
@@ -64,9 +64,9 @@ The eight areas with the most entries, of 1,356. Shares are rounded to one decim
 
 ## Three changes worth knowing
 
-Problem, fix and benefit, in the CHANGELOG's own Was → Now words.
+Problem, fix and benefit. Was and Now quote each CHANGELOG entry in full; the headings and benefits are ours. Beside each heading are the version and the entry's CHANGELOG section.
 
-### Checks run while review runs · 5.36.0 · CI
+### Checks run while review runs · 5.36.0 · Continuous integration
 
 **Was:** CI waited for approval even when the queue was idle.
 
@@ -76,15 +76,15 @@ Problem, fix and benefit, in the CHANGELOG's own Was → Now words.
 
 ### The verifier's caller search has a deadline · 5.0.0 · Pre-merge verification
 
-**Was:** The delta review's caller search scanned every file, including docs, plans and lockfiles, and could take more than ten minutes.
+**Was:** The delta review's caller search scanned every file, including docs, plans, lockfiles, release notes and hidden tool state, and could take more than ten minutes.
 
-**Now:** It searches source files only, caps the symbol count and stops after thirty seconds.
+**Now:** It searches source files only, caps the symbol count and stops after thirty seconds. A capped search tells the verifier to finish the search itself.
 
 **Benefit:** a review spends its time on the delivery, not on the search.
 
 ### Small edits get small checks · 5.36.0 · Factory
 
-**Was:** Editing one function could make every check parse the whole workspace.
+**Was:** Editing one function could make every check parse the whole workspace because another function in the file could deny a request.
 
 **Now:** Checks resolve permissions across files only when a changed function contains a refusal that needs that lookup.
 

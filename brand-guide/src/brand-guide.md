@@ -69,14 +69,14 @@ Names as they appear in Cassy's README, CHANGELOG and receipts.
 
 ### The mark
 
-![The Cassy tile at 64 pixels.](../../hub-web/public/favicon.svg)
+![The Cassy tile at 64 pixels, its 16px clear space dashed.](../../hub-web/public/favicon.svg)
 ![The Cassy tile at 32 pixels.](../../hub-web/public/favicon.svg)
 ![The Cassy tile at 16 pixels, its minimum.](../../hub-web/public/favicon.svg)
 Cassy
 
 **Must:** Use `hub-web/public/favicon.svg`, the one asset for every scheme. Never rebuild it from the PNG.
 
-Must16px minimum. Keep a quarter of the tile clear on every side.
+**Must:** 16px minimum. Keep a quarter of the tile clear on every side.
 
 **Should:** In the lockup, the tile sits beside “Cassy” in Inter 500, page 1 only.
 
@@ -116,7 +116,7 @@ Light values resolved from `DESIGN.md@9f8633afb8` through `hub-web/DESIGN.md@dd3
 | surface | #F8FAFC | Hero and section cards, Now. | Inner tiles. |
 | card | #DCE2EA | Tiles, Was, notes, code wells. | The page. |
 | line | #C9D1DC | Rules between rows. | Text or any line that carries meaning. |
-| line-strong | #6C7889 | Table heads, totals, the folio rule. | Body text. |
+| line-strong | #6C7889 | Table heads, totals, the rule above the closing block. | Body text. |
 | ink | #1A2029 | Text. | Fills. |
 | ink-muted | #4A5564 | Captions, eyebrows, provenance. | The verdict. |
 | verdict | #2149A8 | The decisive phrase or mark; links. | A status. |
@@ -176,9 +176,9 @@ JetBrains Mono · variable 100–800
 
 Aa 87
 
-Eyebrows, IDs, figures, folio. 053299dc10 1,356 15.65:1
+Eyebrows, IDs, figures, provenance. 053299dc10 1,356 15.65:1
 
-Both vendored as Latin subsets from @fontsource-variable 5.3.0 under the SIL Open Font License 1.1 (`hub-web/src/fonts/`) and inlined into every document. No network font, no third face.
+Both vendored as Latin subsets from @fontsource-variable 5.3.0 under the SIL Open Font License 1.1 (`hub-web/src/fonts/`) and inlined into every document. No network font and no third face in the page; the one exception is the folio: Chromium's page footer cannot load the page's inlined faces, so it falls back to the machine's own monospace (Menlo on macOS).
 
 The print scale, set here at its real size.
 
@@ -198,14 +198,14 @@ The print scale, set here at its real size.
 
 ## One template, printed by Cassy
 
-[Figure: Page 1 of a Cassy document on US Letter, with five numbered parts.]
+[Figure: Page 1 of a Cassy document on US Letter, with six numbered parts.]
 
 - **Lockup line.** The tile, “Cassy”, then the document type and date in a mono eyebrow. Page 1 only; there is no running header.
 - **Verdict.** One sentence as the title, its decisive phrase in verdict blue.
 - **Figure and metadata.** Glance tiles with one lead, or the outcome strip; then source, window, date and reader in mono.
 - **Section cards.** Numbered “02 / 05” eyebrows above 600-weight headings. Ledgers are ruled, never boxed.
 - **Was → Now and evidence.** Was on card, Now on surface with a blue edge; screenshots in a tile frame with a caption below.
-- **Folio.** On every page, title left and “n / N” right in 7px mono muted ink, printed by `cas deliverable finalize`. The last card closes with sources, commands and the markdown path.
+- **Folio.** On every page, title left and “n / N” right in 7px muted ink, printed by `cas deliverable finalize` in the `font-mono` stack. Chromium's page footer cannot load the page's inlined faces, so it falls back to the machine's own monospace (Menlo on macOS). The last card closes with sources, commands and the markdown path.
 
 **Must:** US Letter, 15 mm margins, light set, backgrounds printed. Nothing breaks inside a card's tile, a table row, a figure or the closing block. Reports flow; only this guide starts each part on a new page.
 
@@ -272,16 +272,16 @@ Lines from the three examples in this guide, beside what they replace.
 | The moment | We write | We never write |
 | --- | --- | --- |
 | The verdict | “Reports now resolve the project's brand guide first; what is left is a release.” | “Great progress on branding this sprint!” |
-| A status | “Partial: refusal measured, render test not run.” | “Mostly done.” |
-| A change | “Was: CI waited for approval even when the queue was idle. Now: it tests one pending merge while review runs.” | “Improved CI performance.” |
-| An estimate | “18 agent-hours, judged by analogy, not measured. Illustrative.” | “About a day.” |
-| A source | “CHANGELOG.md at 3512f7f8c8.” | “The latest changelog.” |
-| What did not run | “Not run here: the Rust render test; it runs in CI.” | Leaving it out. |
+| A status | “The fifth is half proven: a missing guide is refused, but the two-project render test was not run for this report.” | “Mostly done.” |
+| A change | “Was: CI waited for approval even when the queue was idle. Now: it can test one pending merge while review runs.” | “Improved CI performance.” |
+| An estimate | “Hours are a judgement by analogy with the three resolver commits already on the epic; they are not measured.” | “About a day.” |
+| A source | “CHANGELOG.md @ 3512f7f8c8” | “The latest changelog.” |
+| What did not run | “Not run here: the Rust test that renders two fictional projects; it runs in CI.” | Leaving it out. |
 
-- **Spelling is UK.** Strata's design files write colour and colourway; the CHANGELOG on main has 26 “colour” to 10 “color”. One spelling per document.
+- **Spelling is UK.** Strata's design files write colour and colourway; the CHANGELOG at 3512f7f8c8 has 31 “colour” to 14 “color”, counted as whole words in any case. One spelling per document.
 - **Dates and times are plain.** “29 Dec 2026”, “12:22 PM ET”. Eastern, 12-hour, never UTC in prose.
 - **Plain words.** Sentence case, no emoji, no exclamation marks, no hype words.
-- **Identifiers go to provenance.** Commit IDs, task IDs and file paths belong in captions and the folio, not in headlines.
+- **Identifiers go to provenance.** Commit IDs, task IDs and file paths belong in captions and the closing block, not in headlines.
 
 07 · In use
 

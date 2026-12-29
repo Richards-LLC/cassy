@@ -27,7 +27,7 @@ Requirements quoted from the epic's technical requirements. Receipts are `brand.
 
 | # | The requirement says | Status | Evidence |
 | --- | --- | --- | --- |
-| R1 | “Resolve the target repository's /brand-guide/ first and reference its DESIGN.md.” | Met (measured) | In a Cassy checkout the receipt names `brand-guide/README.md` (`found_by: repo`) and `brand-guide/DESIGN.md` (`found_by: brand-guide`), inheriting `DESIGN.md` and `hub-web/DESIGN.md`. |
+| R1 | “Resolve the target repository's /brand-guide/ first and reference its DESIGN.md for existing identity and assets.” | Met (measured) | In a Cassy checkout the receipt names `brand-guide/README.md` (`found_by: repo`) and `brand-guide/DESIGN.md` (`found_by: brand-guide`), inheriting `DESIGN.md` and `hub-web/DESIGN.md`. |
 | R2 | “Preserve existing design resolution for non-document outputs.” | Met (measured) | Without a guide, both the released 5.36.0 resolver and the epic's resolve `DESIGN.md@9f8633afb8` to the same 150,732-byte stylesheet. The epic leaves `DESIGN.md` and `hub-web/` untouched. |
 | R3 | “Record the resolved project and guide revision.” | Met (measured) | Paired with the main checkout, the receipt reads `project: cas-src` with the guide's revision, digest and dirty flag, and no warning. |
 | R4 | “Inspect explicit token overrides and SOW DELIVERY.md references for conflicts.” | Met (measured) | A customer run with `--tokens` is refused (`tokens-override-guide`); an internal one warns that the tokens override the guide. A differing `docs/sow/DELIVERY.md` design warns and the guide wins: `test_brand_conflicts_invalid_guide_and_tokens_override` passed. |

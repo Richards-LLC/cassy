@@ -106,6 +106,8 @@ async fn paired_device_imports_a_registered_project_and_a_read_only_device_canno
     env.set("HITCHHIKER_HUB", &guide_dir);
     let original = serde_json::to_vec(&serde_yaml::from_str::<Value>(REGISTRY).unwrap()).unwrap();
     std::fs::write(&registry, &original).unwrap();
+    assert!(Command::new(&fixture).arg("init-fixture").current_dir(&guide_dir).env_clear()
+        .env("PATH", "/usr/bin:/bin").status().unwrap().success());
     let endpoint = "/v1/guide/save";
     let runbook = repo.join("runbook.md");
     std::fs::write(&runbook, "Deploy steps").unwrap();

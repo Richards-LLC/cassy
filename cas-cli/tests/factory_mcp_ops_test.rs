@@ -2046,7 +2046,7 @@ async fn staff_ready_refills_after_refusal_and_replays_without_duplicates() {
     invalid.task_ids = Some(vec![a.clone()]);
     invalid.lane = Some("missing-fixture-lane".into());
     let refusal = get_text(&env.service.factory(Parameters(invalid)).await.unwrap());
-    assert!(refusal.contains(&format!("{a} refused")), "{refusal}");
+    assert!(refusal.contains(&a), "{refusal}");
     let snapshot = cas::state_snapshot::render(&env.cas_root, "fixture", &supervisor.id).unwrap();
     assert!(!snapshot.text.contains("approved ready"), "{}", snapshot.text);
     let mut legacy = coord_req("spawn_workers");

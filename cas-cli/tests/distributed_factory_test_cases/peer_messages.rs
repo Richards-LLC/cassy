@@ -2073,12 +2073,44 @@ async fn cas_4edf_display_name_is_shown_and_canonical_id_still_routes() {
         assert!(answer.prompt.contains("(Cassy), via Cassy Cloud"), "{}", answer.prompt);
         assert_eq!(answer.summary.as_deref(), Some("peer sup-c@soundwave: yes, take it"));
 
+        // A preview that fills the Cloud limit gives way to the name and the
+        // send reference; one the daemon sends without the outbox is named too.
+        let to_w = match cas::cloud::peers::discover_user_peers(&c, Some("c")).unwrap() {
+            cas::cloud::peers::UserPeerDiscovery::Found { peers, .. } => peers,
+            other => panic!("expected peers, got {other:?}"),
+        };
+        for length in [389, 414, 500] {
+            cas::cloud::peer_mailbox::send_to_user_peer(
+                &c, "c", "fixture-owner", &to_w[0], "long preview", Some(&"x".repeat(length)),
+            )
+            .unwrap();
+            assert_eq!(tick(&w, "w").delivered, 1, "{length}");
+            let row = inbox(&w).pop().unwrap();
+            let envelope = parse_envelope(&row.prompt).unwrap();
+            assert_eq!(envelope.project_name.as_deref(), Some("Cassy"), "{length}");
+            assert_eq!(row.prompt.contains("outbox_ref="), length <= 414, "{length}");
+        }
+        cas::cloud::peer_mailbox::transcript::request(
+            &w, "w", "sup-c@soundwave", "current", "anything", 0,
+        )
+        .unwrap();
+        tick(&c, "c");
+        assert_eq!(tick(&w, "w").delivered, 1, "the daemon answered directly");
+        let direct = inbox(&w).pop().unwrap();
+        println!("{}", direct.prompt);
+        assert!(direct.prompt.contains("Peer transcript"), "{}", direct.prompt);
+        assert_eq!(parse_envelope(&direct.prompt).unwrap().project_name.as_deref(), Some("Cassy"));
+
         assert_eq!(reply(&w, answer.id, "w", "thanks").to, "sup-c@soundwave");
         assert_eq!(tick(&c, "c").delivered, 1, "the reply reached the same project");
     })
     .await
     .unwrap();
-    assert_eq!(mailbox.lock().unwrap()[2]["recipient_agent_id"], "c");
+    let mailbox = mailbox.lock().unwrap();
+    assert_eq!(mailbox.last().unwrap()["recipient_agent_id"], "c");
+    for message in mailbox.iter() {
+        assert!(message["summary"].as_str().unwrap().encode_utf16().count() <= 500, "{message}");
+    }
 }
 
 /// The account-wide path must preserve the same successor receipt across

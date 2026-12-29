@@ -423,20 +423,36 @@ pub(super) fn summary_project_name(summary: &str) -> Option<String> {
 }
 
 /// Carry the sender's project display name in the summary, inside any
-/// reference lines so older receivers still read those. Skipped when it would
-/// leave no room for the send reference, which matters more.
+/// reference lines so older receivers still read those. A preview too long to
+/// leave room is shortened; the body always holds the whole message. A summary
+/// already over the Cloud limit is left for the Cloud to refuse.
 pub(super) fn attach_project_name(summary: &mut Option<String>, name: &str) {
     let full = summary.as_deref().unwrap_or_default();
-    if summary_project_name(full).is_some() {
+    if summary_project_name(full).is_some() || full.encode_utf16().count() > CLOUD_SUMMARY_MAX_UNITS {
         return;
     }
-    let (text, _) = split_summary_ref(full, REPLY_REF);
-    let reply_ref = &full[text.len()..];
-    let named = format!("{text}\n{PROJECT_NAME}{}/>{reply_ref}", escape(name));
-    let send_ref_units = SEND_REF.len() + 64 + "\n/>".len();
-    if named.encode_utf16().count() + send_ref_units <= CLOUD_SUMMARY_MAX_UNITS {
-        *summary = Some(named);
+    let (text, _) = split_summary_ref(full, SEND_REF);
+    let (text, _) = split_summary_ref(text, REPLY_REF);
+    let suffix = format!("\n{PROJECT_NAME}{}/>{}", escape(name), &full[text.len()..]);
+    let room = CLOUD_SUMMARY_MAX_UNITS.saturating_sub(suffix.encode_utf16().count());
+    *summary = Some(format!("{}{suffix}", shorten(text, room)));
+}
+
+/// `text` in at most `units` UTF-16 units, ending in `…` when cut.
+fn shorten(text: &str, units: usize) -> String {
+    if text.encode_utf16().count() <= units {
+        return text.to_string();
     }
+    let mut used = 1;
+    let mut out: String = text
+        .chars()
+        .take_while(|ch| {
+            used += ch.len_utf16();
+            used <= units
+        })
+        .collect();
+    out.push('…');
+    out
 }
 
 fn attach_summary_ref(summary: &mut Option<String>, tag: &str, reference: &str) {

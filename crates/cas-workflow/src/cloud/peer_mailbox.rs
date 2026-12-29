@@ -1459,7 +1459,17 @@ pub fn reply_to_peer_row(
 pub fn http_mailbox(cas_root: &Path) -> Option<HttpPeerMailbox> {
     let config = crate::cloud::CloudConfig::load_from_cas_dir(cas_root).ok()?;
     let token = config.token.as_deref().filter(|token| !token.is_empty())?;
-    Some(HttpPeerMailbox::new(&config.endpoint, token))
+    Some(HttpPeerMailbox::new(&config.endpoint, token).for_project(cas_root))
+}
+
+/// `summary` naming the project at `cas_root`, for a message this machine
+/// renders for itself instead of sending.
+pub(super) fn named_summary(cas_root: &Path, summary: &str) -> Option<String> {
+    let mut named = Some(summary.to_string());
+    if let Some(name) = crate::cloud::peers::configured_display_name(cas_root) {
+        message_format::attach_project_name(&mut named, &name);
+    }
+    named
 }
 
 /// Fixtures shared with the `cas` application's mailbox tests, and the

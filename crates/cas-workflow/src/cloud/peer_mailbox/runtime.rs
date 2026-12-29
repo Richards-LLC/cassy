@@ -200,7 +200,7 @@ impl PeerMailboxRuntime {
                 .map_err(|error| format!("could not load cloud config: {error}"))?;
             let token = config.token.as_deref().filter(|token| !token.is_empty())
                 .ok_or("not logged in to Cassy Cloud (`cas login`)")?;
-            let mailbox = HttpPeerMailbox::new(&config.endpoint, token);
+            let mailbox = HttpPeerMailbox::new(&config.endpoint, token).for_project(&self.cas_dir);
             let canonical_id = crate::cloud::resolve_canonical_id(&self.cas_dir)
                 .ok_or("project has no canonical id")?;
             let aliases = crate::cloud::project_aliases_from_config_toml(&self.cas_dir);

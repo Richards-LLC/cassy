@@ -337,6 +337,7 @@ impl CasCore {
                             &req.task_id, &agent_id, lease.epoch, "Task claim status write failed",
                         );
                     })?;
+                    self.record_queue_start(&req.task_id)?;
                 }
 
                 // Record working epic if this task belongs to one
@@ -522,7 +523,6 @@ impl CasCore {
                 })?;
 
                 if task.status == TaskStatus::InProgress {
-                    let prior_status = task.status;
                     let prior_assignee = task.assignee.clone();
                     task.status = TaskStatus::Open;
                     task.assignee = None;
@@ -547,7 +547,7 @@ impl CasCore {
                         )),
                         data: None,
                     })?;
-                    self.settle_task_queues(queues, &task, prior_status)?;
+                    self.settle_task_queues(queues, &task)?;
                     Ok(Self::success(format!(
                         "Released task: {} (status reset from InProgress to Open){qa_warning}",
                         req.task_id
@@ -606,7 +606,7 @@ impl CasCore {
                                 )),
                                 data: None,
                             })?;
-                            self.settle_task_queues(queues, &task, prior_status)?;
+                            self.settle_task_queues(queues, &task)?;
                             return Ok(Self::success(format!(
                                 "Released task: {} (auto-recovered from {:?} — lease was absent; status reset to Open){qa_warning}",
                                 req.task_id, prior_status
@@ -836,7 +836,7 @@ impl CasCore {
             data: None,
         })?;
 
-        let settlement = self.settle_task_queues(queues, &task, prior_status);
+        let settlement = self.settle_task_queues(queues, &task);
         cas_store::release_qa_claim_for_task(&self.cas_root, &req.task_id).map_err(|e| McpError {
             code: ErrorCode::INTERNAL_ERROR,
             message: Cow::from(format!("reset: failed to release QA pass claim: {e}")),
@@ -1226,7 +1226,7 @@ impl CasCore {
             ),
         };
 
-        self.settle_task_queues(queues, &task, task.status)?;
+        self.settle_task_queues(queues, &task)?;
         let override_note = if prior_lease_holder.is_some() {
             "\n⚠️ Supervisor force-transfer used — audit entry appended to task notes."
         } else {

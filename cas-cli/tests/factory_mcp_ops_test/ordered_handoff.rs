@@ -40,7 +40,11 @@ pub(super) async fn start_fresh_successor(env: &FactoryTestEnv, id: &String) -> 
 }
 
 pub(super) async fn exercise_original_head(test: &str) {
-    for case in ["transfer", "transfer-before-tick", "direct", "unassign", "unassign-before-tick", "reset", "cancel"] {
+    for case in [
+        "unstarted", "failed", "block-before-tick", "reserved-before-tick",
+        "claim-before-tick", "lease-only-before-tick", "daemon-bind", "transfer", "transfer-before-tick",
+        "direct", "unassign", "unassign-before-tick", "reset", "cancel",
+    ] {
         let env = factory_env_in_isolated_codex_child(test);
         let checkout = init_sync_repo(&env, "alpha");
         let root = &env.cas_root;
@@ -69,6 +73,7 @@ pub(super) async fn exercise_original_head(test: &str) {
         let order = || queues.get("fixture", "alpha").unwrap();
         let mut queue = order();
         queue.current_task = Some(a.clone());
+        queue.starting = matches!(case, "reserved-before-tick" | "daemon-bind");
         queue.pending = vec![b.clone(), c.clone()];
         queues.save("fixture", "alpha", &mut queue).unwrap();
         let tick = || cas::worker_task_queue::reconcile_worker_task_queues(root, "fixture");
@@ -78,16 +83,63 @@ pub(super) async fn exercise_original_head(test: &str) {
             CasService::new(core, None)
         };
         let old = service(&worker.id);
-        let start = old.task(Parameters(task_req(serde_json::json!({
+        let start_head = || old.task(Parameters(task_req(serde_json::json!({
             "action":"start","id":a,"brief":true
-        })))).await.unwrap();
-        assert_eq!(tasks.get(&a).unwrap().status, TaskStatus::InProgress, "{}", get_text(&start));
+        }))));
+        let hold = || old.task(Parameters(task_req(serde_json::json!({
+            "action":"update","id":a,"status":"blocked","notes":"Waiting for operator decision"
+        }))));
+        if matches!(case, "unstarted" | "failed") {
+            if case == "failed" {
+                let mut draft = tasks.get(&a).unwrap();
+                draft.labels.push(cas_store::FIXY_DRAFT_HOLD.into());
+                tasks.update(&draft).unwrap();
+                let refusal = start_head().await.unwrap_err();
+                assert_eq!(refusal.code, rmcp::model::ErrorCode::INVALID_PARAMS);
+            }
+            assert!(!order().current_started);
+            assert!(agents.get_lease(&a).unwrap().is_none());
+            let held = hold().await.unwrap();
+            assert_eq!(tasks.get(&a).unwrap().status, TaskStatus::Blocked, "{}", get_text(&held));
+            let release = env.service.task(Parameters(task_req(serde_json::json!({"action":"release","id":a})))).await.unwrap();
+            assert_eq!(tasks.get(&a).unwrap().status, TaskStatus::Open, "{}", get_text(&release));
+            assert!(!order().detached && !order().current_started);
+            assert_eq!(order().pending, [b.clone(), c.clone()]);
+            continue;
+        }
+        if case == "daemon-bind" {
+            // Fail only the worker binding after the daemon commits the start.
+            let db = rusqlite::Connection::open(root.join("cas.db")).unwrap();
+            db.execute_batch("CREATE TRIGGER refuse_bind BEFORE UPDATE OF metadata ON agents
+                WHEN NEW.id='old-id' AND json_extract(NEW.metadata,'$.worker_task_id')='cas-first'
+                BEGIN SELECT RAISE(ABORT,'fixture binding failure'); END;").unwrap();
+            tick().await.unwrap();
+            assert_eq!(tasks.get(&a).unwrap().status, TaskStatus::InProgress, "{:?}", order());
+            assert!(order().current_started && order().starting);
+            assert!(!agents.get(&worker.id).unwrap().metadata.contains_key("worker_task_id"));
+            db.execute_batch("DROP TRIGGER refuse_bind").unwrap();
+            tick().await.unwrap();
+            assert!(!order().starting);
+        } else {
+            let start = if case == "claim-before-tick" {
+                old.task(Parameters(task_req(serde_json::json!({"action":"claim","id":a})))).await.unwrap()
+            } else {
+                let start = start_head().await.unwrap();
+                assert_eq!(agents.get(&worker.id).unwrap().metadata["worker_task_id"], a);
+                start
+            };
+            assert_eq!(tasks.get(&a).unwrap().status, TaskStatus::InProgress, "{}", get_text(&start));
+        }
+        assert!(order().current_started, "{case}");
         // Release and unassignment can precede the daemon's first observation.
         if case != "direct" && !case.ends_with("-before-tick") {
             tick().await.unwrap();
             assert!(order().current_started, "{:?}", order());
         }
-        assert_eq!(agents.get(&worker.id).unwrap().metadata["worker_task_id"], a);
+        if case == "daemon-bind" {
+            let prompts = env.prompt_queue().peek_all(10).unwrap();
+            assert_eq!(prompts.iter().filter(|p| p.source == "task-assignment" && p.target == "alpha").count(), 1);
+        }
         let lease = || agents.get_lease(&a).unwrap().filter(|lease| lease.is_valid()).map(|lease| lease.agent_id);
         assert_eq!(lease().as_ref(), Some(&worker.id));
         let result = match case {
@@ -102,6 +154,26 @@ pub(super) async fn exercise_original_head(test: &str) {
                 assert_eq!(agents.get(&worker.id).unwrap().metadata["worker_task_id"], a);
                 assert!(env.spawn_queue().peek(10).unwrap().is_empty());
                 service(&recipient).task(Parameters(task_req(serde_json::json!({"action":"release","id":a})))).await
+            }
+            "daemon-bind" | "block-before-tick" | "reserved-before-tick" | "claim-before-tick" | "lease-only-before-tick" => {
+                let release = || env.service.task(Parameters(task_req(serde_json::json!({"action":"release","id":a}))));
+                if case == "lease-only-before-tick" {
+                    // A supervisor hold keeps the worker lease. The first release only yields that lease.
+                    env.service.task(Parameters(task_req(serde_json::json!({
+                        "action":"update","id":a,"status":"blocked","notes":"Supervisor hold"
+                    })))).await.unwrap();
+                    assert_eq!(lease().as_ref(), Some(&worker.id));
+                    release().await.unwrap();
+                } else {
+                    hold().await.unwrap();
+                }
+                assert_eq!(tasks.get(&a).unwrap().status, TaskStatus::Blocked, "{case}");
+                assert_eq!(lease(), None);
+                if case != "block-before-tick" { tick().await.unwrap(); }
+                assert_eq!(order().current_task.as_ref(), Some(&a), "{case}");
+                assert!(order().current_started && !order().detached, "{case}");
+                assert!(env.spawn_queue().peek(10).unwrap().is_empty());
+                release().await
             }
             "direct" => old.task(Parameters(task_req(serde_json::json!({"action":"release","id":a})))).await,
             "unassign" | "unassign-before-tick" => old.task(Parameters(task_req(serde_json::json!({"action":"update","id":a,"assignee":""})))).await,

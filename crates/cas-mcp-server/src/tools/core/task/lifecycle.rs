@@ -2167,6 +2167,14 @@ impl CasCore {
                 None => task_store.update(&task),
             }
         };
+        // Record local execution before binding or sync reporting can fail.
+        // Reserved direct starts, unlike daemon starts, have no borrowed cursor.
+        if matches!(start_update, Ok(_) | Err(crate::store::StoreError::SyncDegradedAfterCommit { .. })) {
+            match principal.as_mut() {
+                Some(owner) => owner.persist_started()?,
+                None => self.record_queue_start(&req.id)?,
+            }
+        }
         task.updated_at = match start_update {
             Ok(updated_at) => updated_at,
             Err(error) => {

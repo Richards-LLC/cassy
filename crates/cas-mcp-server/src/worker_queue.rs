@@ -100,12 +100,19 @@ impl CasCore {
         crate::worker_task_queue::TaskQueues::lock(&self.cas_root, id).await
     }
 
+    pub(crate) fn record_queue_start(&self, id: &str) -> Result<(), McpError> {
+        cas_store::worker_task_queue_store::SqliteWorkerTaskQueueStore::open(&self.cas_root)
+            .and_then(|queues| queues.mark_started(id))
+            .map_err(|e| McpError::internal_error(
+                format!("Task {id} started but recording its queue position failed: {e}"), None,
+            ))
+    }
+
     pub fn settle_task_queues(
         &self,
         queues: crate::worker_task_queue::TaskQueues,
         task: &Task,
-        prior_status: cas_types::TaskStatus,
     ) -> Result<(), McpError> {
-        WorkerQueue(self).settle_task_queues(queues, task, prior_status)
+        WorkerQueue(self).settle_task_queues(queues, task)
     }
 }

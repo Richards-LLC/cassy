@@ -228,9 +228,26 @@ impl QueueStartPrincipal<'_> {
         &self.agent
     }
 
+    pub fn persist_started(&mut self) -> Result<(), McpError> {
+        persist_started(self.queues, &self.agent, self.queue)
+    }
+
     pub fn persist_review(&mut self, artifact_id: Option<&str>) -> Result<(), McpError> {
         persist_start_review(self.queues, &self.agent, self.queue, artifact_id)
     }
+}
+
+// Keep starting set until the brief is delivered. On replay, the status
+// may already have committed before the daemon reached its normal save.
+fn persist_started(
+    queues: &SqliteWorkerTaskQueueStore, worker: &Agent, queue: &mut WorkerTaskQueue,
+) -> Result<(), McpError> {
+    if !queue.current_started {
+        queue.current_started = true;
+        let session = worker.factory_session.as_deref().expect("validated session");
+        queues.save(session, &worker.name, queue).map_err(error)?;
+    }
+    Ok(())
 }
 
 fn persist_start_review(
@@ -366,10 +383,8 @@ impl TaskQueues {
     }
 }
 
-fn release_cursor(queue: &mut WorkerTaskQueue, prior_status: TaskStatus) {
-    // A direct start can commit before the daemon observes current_started.
-    queue.detached = !queue.pending.is_empty()
-        && (queue.current_started || prior_status == TaskStatus::InProgress);
+fn release_cursor(queue: &mut WorkerTaskQueue) {
+    queue.detached = queue.current_started && !queue.pending.is_empty();
     queue.current_task = None;
     queue.current_started = false;
     queue.starting = false;
@@ -445,7 +460,6 @@ impl<C: WorkflowContext + ?Sized> WorkerQueue<'_, C> {
         &self,
         queues: TaskQueues,
         task: &cas_types::Task,
-        prior_status: TaskStatus,
     ) -> Result<(), McpError> {
         if queues.locked.is_empty() { return Ok(()); }
         let id = &task.id;
@@ -458,21 +472,18 @@ impl<C: WorkflowContext + ?Sized> WorkerQueue<'_, C> {
                 if !current && !queue.pending.contains(id) { continue; }
                 queue.pending.retain(|entry| entry != id);
                 if current {
-                    release_cursor(&mut queue, prior_status);
+                    release_cursor(&mut queue);
                 } else if queue.pending.is_empty() {
                     queue.detached = false;
                 }
-            } else if current {
-                // Transfer retires a standalone executor, but a live lease or
-                // a transferred head with a tail still holds its position.
-                if queue.pending.is_empty() && task.assignee.is_some()
-                    && !cas_types::task_assignee_matches(task.assignee.as_deref(), "", &name)
-                {
-                    release_cursor(&mut queue, prior_status);
-                } else if prior_status == TaskStatus::InProgress && !queue.current_started {
-                    queue.current_started = true;
-                } else { continue; }
-            } else { continue; }
+            } else if current && queue.pending.is_empty() && task.assignee.is_some()
+                && !cas_types::task_assignee_matches(task.assignee.as_deref(), "", &name)
+            {
+                // Transfer retires only a standalone execution cursor.
+                release_cursor(&mut queue);
+            } else {
+                continue;
+            }
             queues.store.save(&session, &name, &mut queue).map_err(error)?;
         }
         Ok(())
@@ -779,7 +790,7 @@ impl<C: WorkflowContext + ?Sized> WorkerQueue<'_, C> {
             Ok(())
         }
         .await;
-        if result.is_err()
+        if result.is_err() && !queue.current_started
             && let Some(epoch) = reserved_epoch
             && tasks
                 .get(&id)
@@ -791,11 +802,7 @@ impl<C: WorkflowContext + ?Sized> WorkerQueue<'_, C> {
         }
         match result {
             Ok(()) => {
-                queue.current_started = true;
-                // Persist the executed cursor even if its brief cannot be queued.
-                queues
-                    .save(session, &worker.name, &mut queue)
-                    .map_err(error)?;
+                persist_started(&queues, &worker, &mut queue)?;
                 let repair_brief = queue.dispatch_review_artifact.as_deref()
                     .map(cas_landing::repair_hold::mismatch_brief)
                     .unwrap_or_default();
@@ -1008,7 +1015,7 @@ pub async fn reconcile_worker_task_queues(
             if !owns && (queue.pending.is_empty() || task.assignee.is_none()) {
                 if task.assignee.is_none() && agents.get_lease(id).map_err(error)?
                     .is_some_and(|lease| lease.is_valid()) { continue; }
-                release_cursor(&mut queue, task.status);
+                release_cursor(&mut queue);
                 queues.save(session, &worker.name, &mut queue).map_err(error)?;
                 continue;
             }
@@ -1024,12 +1031,7 @@ pub async fn reconcile_worker_task_queues(
                 task.status == TaskStatus::InProgress
                     && cas_types::task_assignee_matches(task.assignee.as_deref(), &worker.id, &worker.name)
             }) {
-                if !queue.current_started {
-                    queue.current_started = true;
-                    queues
-                        .save(session, &worker.name, &mut queue)
-                        .map_err(error)?;
-                }
+                persist_started(&queues, &worker, &mut queue)?;
                 continue;
             }
             if task.as_ref().is_some_and(|task| task.is_terminal() || task.status == TaskStatus::AwaitingMerge) {

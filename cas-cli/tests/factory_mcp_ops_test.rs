@@ -2084,6 +2084,7 @@ async fn staff_ready_refills_after_refusal_and_replays_without_duplicates() {
     let mut predecessor = tasks.get(&owned).unwrap();
     predecessor.status = TaskStatus::InProgress;
     predecessor.execution_note = Some("no-code".into());
+    predecessor.external_ref = Some("fixture:ordered-predecessor".into());
     tasks.update(&predecessor).unwrap();
     let mut next = tasks.get(&pending).unwrap();
     next.labels.push(cas_store::FIXY_DRAFT_HOLD.into());

@@ -7,6 +7,16 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [5.35.0] - 2026-12-29
+
+### Fixed — Hitchhiker's Guide
+
+- **Allow reads of validated Guide environment files** — The secret-file guard recognizes `.env.op` files with valid project 1Password references and checks literal values and comments for credentials.
+
+### Fixed — Factory
+
+- **Use the current parent plan evidence during review** — Pre-merge review skips explicitly superseded local QA ledgers when the parent plan corroborates the replacement. Active artifact references still require validation.
+
 ## [5.34.0] - 2026-12-29
 
 ### Fixed — Factory

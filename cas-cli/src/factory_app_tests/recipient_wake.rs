@@ -49,10 +49,64 @@ fn a_refused_eligible_row_is_reported_differently_from_a_non_wake_row() {
     assert_eq!(routine.kind.as_str(), "wake_not_applicable");
 }
 
+// A direct client can forge the attribution fields, but only the authenticated
+// hub relay keeps them.
+fn commander_send(
+    target: &str, text: &str, client_ref: &str, relay_trusted: bool,
+) -> crate::ui::factory::daemon::runtime::delivery::CommanderControl {
+    use crate::ui::factory::{ClientMessage, MessageAttribution};
+    let frame = ClientMessage::SendMessage {
+        target: target.into(), text: text.into(),
+        summary: Some("Cassy Cloud message".into()), urgent: false,
+        client_ref: Some(client_ref.into()), in_reply_to: None,
+        attribution: MessageAttribution {
+            device_id: Some("paired".into()), credential_id: Some("credential".into()),
+            scopes: vec!["message:send".into()], operator_verified: true, ..Default::default()
+        },
+    };
+    crate::ui::factory::daemon::runtime::delivery::commander_control_from_message(&frame, relay_trusted).unwrap()
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn agy_ci_wakes_after_an_ordinary_commander_message() {
+    use crate::factory_standby::{self as standby, Standby};
+    use crate::ui::factory::DaemonMessage;
+    use crate::ui::factory::daemon::runtime::queue_and_events::reminder_dispatch_tests::dispatch;
+    use crate::ui::factory::daemon::runtime::supervisor_single_turn_tests::{fixture_child, fixture_for, typed_once};
+
+    if !fixture_child("factory_app_tests::recipient_wake::agy_ci_wakes_after_an_ordinary_commander_message") { return; }
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let (root, mut daemon) = fixture_for(cas_mux::SupervisorCli::Agy).await;
+    let cas = daemon.app.cas_dir().to_path_buf();
+    let name = daemon.app.supervisor_name().to_string();
+    let marker = Standby {
+        session: daemon.session_name.clone(), since: chrono::Utc::now(), handoff: None, workers: vec![],
+    };
+    standby::enter(&cas, &marker).unwrap();
+    let send = commander_send(&name, "Continue the merge.", "morning", true);
+    let reply = daemon.dispatch_commander_control(send.clone()).await.unwrap();
+    let Some(DaemonMessage::MessageQueued { notification_id, stamped: true, .. }) = reply else {
+        panic!("expected a verified operator turn");
+    };
+    // The operator turn is over. Only the new CI event can start the next turn.
+    let queue = crate::store::open_prompt_queue_store(&cas).unwrap();
+    queue.mark_processed(notification_id).unwrap();
+    queue.ack(notification_id).unwrap();
+    let (id, _) = dispatch(&mut daemon, true, false);
+    daemon.process_prompt_queue().await.unwrap();
+    let report = queue.message_delivery_report(id).unwrap().unwrap();
+    assert!(!standby::active(&cas, &marker.session), "{:?}", report.pending_detail);
+    typed_once(&root, &mut daemon, &format!("(msg {id})")).await;
+
+    standby::enter(&cas, &marker).unwrap();
+    daemon.dispatch_commander_control(send).await.unwrap();
+    assert!(standby::active(&cas, &marker.session), "replay must not undo a later standby");
+}
+
 #[tokio::test]
 async fn standby_wakes_only_for_the_operator_and_lifecycle_cas_94a0() {
     use crate::factory_standby::{self as standby, HeldWorker, Standby};
-    use crate::ui::factory::{ClientMessage, DaemonMessage, MessageAttribution};
+    use crate::ui::factory::DaemonMessage;
     use cas_store::worker_task_queue_store::SqliteWorkerTaskQueueStore;
 
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -76,19 +130,8 @@ async fn standby_wakes_only_for_the_operator_and_lifecycle_cas_94a0() {
     assert!(denied(&supervisor_sender("peer-supervisor"), "peer", "can you merge this?"));
     assert!(denied(&worker_sender("alice"), "alice", "done"));
 
-    // The Resume button sends this frame. A direct client can forge the
-    // attribution fields, but only the authenticated hub relay keeps them.
     let resume = |client_ref: &str, relay_trusted| {
-        let frame = ClientMessage::SendMessage {
-            target: name.clone(), text: "Resume from standby.".into(),
-            summary: Some("Cassy Cloud message".into()), urgent: false,
-            client_ref: Some(client_ref.into()), in_reply_to: None,
-            attribution: MessageAttribution {
-                device_id: Some("paired".into()), credential_id: Some("credential".into()),
-                scopes: vec!["message:send".into()], operator_verified: true, ..Default::default()
-            },
-        };
-        crate::ui::factory::daemon::runtime::delivery::commander_control_from_message(&frame, relay_trusted).unwrap()
+        commander_send(&name, "Resume from standby.", client_ref, relay_trusted)
     };
     let worker = worker_sender("alice");
     let message = "Please review the delivered fix.";

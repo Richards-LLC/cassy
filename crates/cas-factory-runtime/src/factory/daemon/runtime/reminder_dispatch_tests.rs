@@ -262,34 +262,6 @@ pub async fn cas_3866_idle_claude_supervisor_wakes_for_stalled_relay_past_replay
     }
 }
 
-/// agy records the final input and reply in this real transcript in the same second.
-#[tokio::test(flavor = "current_thread")]
-pub async fn agy_idle_ci_wake_after_same_second_reply() {
-    if !child("agy_idle_ci_wake_after_same_second_reply") { return; }
-    let env = crate::test_env_guard::TestEnvGuard::temp_home();
-    let (root, mut daemon) = super::super::supervisor_single_turn_tests::fixture_for(cas_mux::SupervisorCli::Agy).await;
-    let agents = open_agent_store(daemon.app.cas_dir()).unwrap();
-    let mut agent = agents.get("single-sup").unwrap();
-    agent.status = cas_types::AgentStatus::Active;
-    agent.metadata.insert("supervisor_cli".into(), "agy".into());
-    agent.cc_session_id = Some("agy-sup".into());
-    agents.register(&agent).unwrap();
-    let state = env.home().join(".gemini/antigravity-cli");
-    let logs = state.join("brain/conv-3006/.system_generated/logs");
-    std::fs::create_dir_all(&logs).unwrap();
-    std::fs::write(logs.join("transcript.jsonl"), include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"), "/../../cas-cli/tests/fixtures/agy-commander-transcript.jsonl"
-    ))).unwrap();
-    cas_pty::record_agy_conversation_in(&state, "agy-sup", "conv-3006").unwrap();
-    let (id, _) = dispatch(&mut daemon, true, false);
-    daemon.pane_silent_since.insert(agent.name, Instant::now());
-    daemon.process_prompt_queue().await.unwrap();
-    super::super::supervisor_single_turn_tests::settle_injected_writes(&mut daemon).await;
-    let report = open_prompt_queue_store(daemon.app.cas_dir()).unwrap().message_delivery_report(id).unwrap().unwrap();
-    assert!(report.delivered_at.is_some(), "{report:?}");
-    typed_once(&root, &mut daemon, "Review the completed CI result.").await;
-}
-
 /// cas-c0d0 (GH #1246): an idle Claude supervisor with a running background
 /// task keeps repainting, so its pane is never 2 s silent. In the live cas-ca26 probe its
 /// own fired reminder sat gated 98.5 s until an unrelated turn started. With

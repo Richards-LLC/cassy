@@ -5,7 +5,7 @@ use crate::store::init_cas_dir;
 use cas_runtime::process_liveness::stamp_pid_fingerprint;
 use crate::test_env_guard::TestEnvGuard;
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn agy_hooks_and_mcp_own_their_identity_while_another_agy_stays_nested_cas_92f3() {
     use crate::agent_id::{agy_harness_above_wrappers, get_parent_of_pid, mcp_front_harness};
@@ -47,10 +47,13 @@ fn agy_hooks_and_mcp_own_their_identity_while_another_agy_stays_nested_cas_92f3(
     let mut env = TestEnvGuard::temp_home();
     let bin = env.home().join("bin");
     std::fs::create_dir_all(&bin).unwrap();
-    std::os::unix::fs::symlink("/bin/sh", bin.join("agy")).unwrap();
+    // Homebrew's `agy` execs a binary named `antigravity`.
+    for name in ["agy", "antigravity"] {
+        std::os::unix::fs::symlink("/bin/sh", bin.join(name)).unwrap();
+    }
     std::os::unix::fs::symlink("/bin/sh", bin.join("cas")).unwrap();
-    let agy = || {
-        let mut child = Command::new(bin.join("agy"))
+    let agy = |name: &str| {
+        let mut child = Command::new(bin.join(name))
             .env("MCP", bin.join("cas"))
             .env("FRONT", r#"echo $$; "$MCP" -c 'echo $$; read a' serve --backend; read b"#)
             .env("LAUNCHER", r#"echo $$; "$MCP" -c "$FRONT" serve; read c"#)
@@ -68,7 +71,7 @@ fn agy_hooks_and_mcp_own_their_identity_while_another_agy_stays_nested_cas_92f3(
     let root = init_cas_dir(&project).unwrap();
     env.set("CAS_FACTORY_SESSION", "factory-agy");
     let agents = crate::store::open_agent_store(&root).unwrap();
-    let (agy_owner, shell, front, backend) = agy();
+    let (agy_owner, shell, front, backend) = agy("antigravity");
     let harness = agy_owner.0.id();
     let hook_pid = agy_harness_above_wrappers(shell).unwrap();
     assert_eq!(hook_pid, harness, "the launcher belongs to agy");
@@ -124,7 +127,7 @@ fn agy_hooks_and_mcp_own_their_identity_while_another_agy_stays_nested_cas_92f3(
     ensure_factory_process_owner(agents.as_ref(), &row.id, Some(backend), Some(harness))
         .expect("agy's own MCP owns the row its SessionStart registered");
 
-    let (nested, _, _, nested_backend) = agy();
+    let (nested, _, _, nested_backend) = agy("antigravity");
     for (pid, ppid, stamped) in [
         (backend, Some(harness), true),
         (backend, Some(harness), false),

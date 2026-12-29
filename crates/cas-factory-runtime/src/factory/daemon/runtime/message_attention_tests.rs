@@ -672,6 +672,7 @@ pub fn an_agy_worker_alarms_only_when_its_own_turn_no_longer_holds_the_message()
         ("stale turn with a quota error and a notice", "own", vec![start.clone(), work(700), (30, "SYSTEM_MESSAGE", "task done".into()),
             (20, "ERROR_MESSAGE", "RESOURCE_EXHAUSTED: quota exceeded".into())], MessageAttention::Needed),
         ("only a nested agy is active", "nested", vec![start.clone(), work(20)], MessageAttention::Needed),
+        ("its conversation was never linked", "own", vec![start.clone(), work(20)], MessageAttention::Needed),
     ] {
         let mut env = env();
         let mut f = Fixture::new();
@@ -688,7 +689,9 @@ pub fn an_agy_worker_alarms_only_when_its_own_turn_no_longer_holds_the_message()
         worker.metadata.insert("worker_cli".into(), "agy".into());
         store.register(&worker).unwrap();
         let state = cas_pty::agy_state_dir().unwrap();
-        cas_pty::record_agy_conversation_in(&state, "worker-id", "own").unwrap();
+        if case != "its conversation was never linked" {
+            cas_pty::record_agy_conversation_in(&state, "worker-id", "own").unwrap();
+        }
         let logs = state.join("brain").join(conversation).join(".system_generated/logs");
         std::fs::create_dir_all(&logs).unwrap();
         let rows: String = steps.iter().map(|(secs, kind, text)| format!("{}\n", serde_json::json!({

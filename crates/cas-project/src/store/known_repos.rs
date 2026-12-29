@@ -309,16 +309,26 @@ pub fn is_project_root(dir: &Path) -> bool {
     git_project_root(dir)
 }
 
+/// Local repository probes never need the host's tokens, agent socket or Git overrides.
+pub(crate) fn local_git_probe(dir: &Path) -> Command {
+    let mut git = Command::new("git");
+    git.env_clear()
+        .env("PATH", "/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .args(["-c", "core.fsmonitor=false", "-C"]).arg(dir);
+    if let Some(home) = dirs::home_dir() {
+        git.env("HOME", home);
+    }
+    git
+}
+
 /// Discovery must not leave an unbounded Git child behind a timed-out read.
 pub fn git_project_root(dir: &Path) -> bool {
     use crate::bounded_process::{Deadline, run_command};
     use std::time::Duration;
     let budget = Duration::from_secs(1);
     let Ok(output) = run_command(
-        Command::new("git")
-            .arg("-C")
-            .arg(dir)
-            .args(["rev-parse", "--show-toplevel"]),
+        local_git_probe(dir).args(["rev-parse", "--show-toplevel"]),
         Deadline::after(budget),
         budget,
     ) else {

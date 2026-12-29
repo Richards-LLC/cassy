@@ -42,6 +42,8 @@ mod responses;
 use responses::{get_text, queued_notification_id, worker_status_block};
 #[path = "factory_mcp_ops_test/worker_caps.rs"]
 mod worker_caps;
+#[path = "factory_mcp_ops_test/ordered_handoff.rs"]
+mod ordered_handoff;
 #[path = "factory_mcp_ops_test/worker_context_status_tests.rs"]
 mod worker_context_status_tests;
 
@@ -1986,11 +1988,23 @@ async fn test_undispatchable_task_id_still_allowed_when_an_epic_is_open_in_isola
 }
 
 #[tokio::test]
+async fn original_queue_head_preserves_order_across_ownership_changes() {
+    const TEST: &str = "original_queue_head_preserves_order_across_ownership_changes";
+    if run_authenticated_recycle_child(TEST) { return; }
+    ordered_handoff::exercise_original_head(TEST).await;
+}
+
+#[tokio::test]
 async fn staff_ready_refills_after_refusal_and_replays_without_duplicates() {
     const TEST: &str = "staff_ready_refills_after_refusal_and_replays_without_duplicates";
     if run_authenticated_recycle_child(TEST) { return; }
     let env = factory_env_in_isolated_codex_child(TEST);
     init_sync_repo(&env, "fixture-unused-worker");
+    let config = env.cas_root.join("config.toml");
+    let capacity = |limit| std::fs::write(&config, format!(
+        "[project]\ncanonical_id = \"staffing\"\n[factory]\nmax_workers = {limit}\n[verification]\nenabled = false\n"
+    )).unwrap();
+    capacity(4);
     env.create_epic("Open epic permits ordinary repeat spawns");
     let tasks = env.task_store();
     let add = |title: &str, priority, status, owner: Option<&str>| {
@@ -2004,20 +2018,28 @@ async fn staff_ready_refills_after_refusal_and_replays_without_duplicates() {
     };
     let repair = add("Repair", 0, TaskStatus::Open, None);
     tasks.patch_execution_state(&repair, &serde_json::json!({"failing_tests":["fixture::broken"]})).unwrap();
-    let a = add("First", 1, TaskStatus::Open, None);
-    let b = add("Second", 2, TaskStatus::Open, None);
+    let a = add("First in shared.rs", 1, TaskStatus::Open, None);
+    let b = add("Second in shared.rs", 2, TaskStatus::Open, None);
+    let c = add("Third", 1, TaskStatus::Open, None);
+    let d = add("Fourth", 1, TaskStatus::Open, None);
+    let gated = add("After first", 0, TaskStatus::Open, None);
+    tasks.add_dependency(&cas_types::Dependency::new(gated.clone(), a.clone(), cas_types::DependencyType::RequiresStart)).unwrap();
     let held = add("Blocked", 1, TaskStatus::Blocked, None);
     let owned = add("Assigned", 1, TaskStatus::Open, Some("alpha"));
+    let cancelled = add("Withdrawn", 0, TaskStatus::Open, None);
     let pending = add("Next in queue", 0, TaskStatus::Open, None);
+    let direct = add("Direct release", 0, TaskStatus::Open, None);
+    let tail = add("Last in queue", 0, TaskStatus::Open, None);
     let unrelated = add("Unapproved", 0, TaskStatus::Open, None);
     let queues = cas_store::worker_task_queue_store::SqliteWorkerTaskQueueStore::open(&env.cas_root).unwrap();
     let mut existing = queues.get("fixture", "alpha").unwrap();
     existing.current_task = Some(owned.clone());
-    existing.pending.push(pending.clone());
+    existing.pending = vec![cancelled.clone(), pending.clone(), direct.clone(), tail.clone()];
     queues.save("fixture", "alpha", &mut existing).unwrap();
 
     let mut req = coord_req("staff_ready");
-    req.task_ids = Some(vec![repair.clone(), a.clone(), b.clone(), held.clone(), owned.clone(), pending.clone()]);
+    req.task_ids = Some(vec![repair.clone(), a.clone(), b.clone(), c.clone(), d.clone(), gated.clone(),
+        held.clone(), owned.clone(), pending.clone(), tail.clone()]);
     let wrong_tool = env.service.coordination(Parameters(req.clone())).await.unwrap_err();
     assert_eq!(wrong_tool.code, rmcp::model::ErrorCode::INVALID_PARAMS);
     let denied = env.service.factory(Parameters(req.clone())).await.unwrap_err();
@@ -2030,41 +2052,147 @@ async fn staff_ready_refills_after_refusal_and_replays_without_duplicates() {
     forced.force = Some(true);
     let error = env.service.factory(Parameters(forced)).await.unwrap_err();
     assert_eq!(error.code, rmcp::model::ErrorCode::INVALID_PARAMS);
+    // A bad recipe fails after planning. The next valid request can retry it.
+    let mut invalid = req.clone();
+    invalid.task_ids = Some(vec![a.clone()]);
+    invalid.lane = Some("missing-fixture-lane".into());
+    let refusal = get_text(&env.service.factory(Parameters(invalid)).await.unwrap());
+    assert!(refusal.contains(&a), "{refusal}");
+    let snapshot = cas::state_snapshot::render(&env.cas_root, "fixture", &supervisor.id).unwrap();
+    assert!(!snapshot.text.contains("approved ready"), "{}", snapshot.text);
     let mut legacy = coord_req("spawn_workers");
     legacy.task_ids = Some(vec![a.clone(), b.clone()]);
     let error = env.service.factory(Parameters(legacy)).await.unwrap_err();
     assert_eq!(error.code, rmcp::model::ErrorCode::INVALID_PARAMS);
     assert!(env.spawn_queue().peek(10).unwrap().is_empty());
 
-    let config = env.cas_root.join("config.toml");
-    std::fs::write(&config, "[factory]\nmax_workers = 2\n").unwrap();
     let text = get_text(&env.service.factory(Parameters(req.clone())).await.unwrap());
     for expected in [
         format!("{repair} refused — CLASS_AUDIT_REQUIRED"), format!("{held} held — status: task is blocked"),
         format!("{owned} already assigned to alpha"), format!("{pending} already queued"),
+        format!("{gated} held — {a}: requires-start"), format!("{tail} already queued"),
         format!("{a} queued "), format!("{b} queued "), "lane=standard".into(),
     ] {
         assert!(text.contains(&expected), "missing {expected} in {text}");
     }
     assert!(!text.contains(&unrelated));
     let rows = env.spawn_queue().peek(10).unwrap();
-    assert_eq!(rows.len(), 2, "{text}");
-    for (row, id) in rows.iter().zip([&a, &b]) {
-        assert_eq!(row.task_id.as_ref(), Some(id));
+    assert_eq!(rows.len(), 4, "{text}");
+    let ids = [&a, &b, &c, &d];
+    for id in ids {
+        let row = rows.iter().find(|row| row.task_id.as_ref() == Some(id)).unwrap();
         assert_eq!(row.factory_session.as_deref(), Some("fixture"));
         assert!(row.isolate && !row.force && row.count == Some(1));
         assert_eq!(row.worker_names.len(), 1);
     }
-    assert_ne!(rows[0].worker_names, rows[1].worker_names);
+    assert_eq!(rows.iter().map(|row| &row.worker_names).collect::<std::collections::HashSet<_>>().len(), 4);
 
     // A free slot and an open epic must not mask a replay bug.
-    std::fs::write(config, "[factory]\nmax_workers = 4\n").unwrap();
+    capacity(8);
+    // Poll commits processed_at before the daemon reports provisioning.
+    assert_eq!(env.spawn_queue().poll("fixture", 10).unwrap().len(), 4);
     let replay = get_text(&env.service.factory_request(Parameters(req.to_factory_request())).await.unwrap());
-    for id in [&a, &b] {
+    for id in ids {
         assert!(replay.contains(&format!("{id} already queued")), "{replay}");
     }
-    assert_eq!(env.spawn_queue().peek(10).unwrap().len(), 2);
+    assert!(env.spawn_queue().peek(10).unwrap().is_empty());
     assert_eq!(queues.get("fixture", "alpha").unwrap(), existing);
+    let snapshot = cas::state_snapshot::render(&env.cas_root, "fixture", &supervisor.id).unwrap();
+    assert!(!snapshot.text.contains("approved ready"), "{}", snapshot.text);
+
+    let agents = env.agent_store();
+    let old = env.register_worker_in_session("alpha", "fixture");
+    cas::worker_lifecycle::bind_task(&env.cas_root, &old, &owned).unwrap();
+    let mut predecessor = tasks.get(&owned).unwrap();
+    predecessor.status = TaskStatus::InProgress;
+    predecessor.execution_note = Some("no-code".into());
+    predecessor.external_ref = Some("fixture:ordered-predecessor".into());
+    tasks.update(&predecessor).unwrap();
+    let mut abandoned = tasks.get(&cancelled).unwrap();
+    abandoned.status = TaskStatus::AwaitingMerge;
+    abandoned.deliverables.merge_conflicted = true;
+    tasks.update(&abandoned).unwrap();
+    let cancel = env.service.task(Parameters(task_req(serde_json::json!({
+        "action":"cancel", "id":cancelled, "reason":"Withdrawn before dispatch"
+    })))).await.unwrap();
+    assert_eq!(tasks.get(&cancelled).unwrap().status, TaskStatus::Cancelled, "{}", get_text(&cancel));
+    assert!(tasks.get(&cancelled).unwrap().deliverables.merge_conflicted);
+    let mut next = tasks.get(&pending).unwrap();
+    next.labels.push(cas_store::FIXY_DRAFT_HOLD.into());
+    next.deliverables.work_target = Some(WorkTarget {
+        repo_selector: "project:staffing".into(),
+        target_branch: "main".into(),
+    });
+    tasks.update(&next).unwrap();
+    let close = env.service.inner.cas_task_close(Parameters(serde_json::from_value(serde_json::json!({
+        "id":owned, "reason":"Completed isolated queue fixture", "supervisor_override":true
+    })).unwrap())).await.unwrap();
+    assert_eq!(tasks.get(&owned).unwrap().status, TaskStatus::Closed, "{}", get_text(&close));
+    let tick = || cas::worker_task_queue::reconcile_worker_task_queues(&env.cas_root, "fixture");
+    tick().await.unwrap();
+    let shutdown = env.spawn_queue().poll("fixture", 10).unwrap();
+    assert_eq!(shutdown.len(), 1, "{shutdown:?}");
+    assert_eq!(shutdown[0].action, cas_store::SpawnAction::Shutdown);
+    assert_eq!(shutdown[0].worker_names, ["alpha"]);
+    let mut retired = agents.get(&old).unwrap();
+    assert_eq!(retired.metadata["worker_retired_task"], owned);
+    retired.status = AgentStatus::Shutdown;
+    agents.update(&retired).unwrap();
+    next.labels.clear();
+    tasks.update(&next).unwrap();
+    tick().await.unwrap();
+    let failed = env.spawn_queue().poll("fixture", 10).unwrap();
+    assert_eq!(failed.len(), 1, "{failed:?}");
+    let failed = &failed[0];
+    assert_eq!(failed.task_id.as_ref(), Some(&pending));
+    let failed_name = &failed.worker_names[0];
+    queues.bind_spawn(failed.id, "fixture", failed_name).unwrap();
+    assert_eq!(queues.get("fixture", failed_name).unwrap().revision, 0);
+    cas::ui::factory::assign_task_to_new_worker_with_review(&env.cas_root, &pending, failed_name).unwrap();
+    cas::ui::factory::app::render_and_ops::epic_workers::release_preassign_if_bound(&env.cas_root, &pending, failed_name);
+    env.spawn_queue().record_spawn_state(failed.id, cas_store::SpawnLifecycleState::Failed, Some(failed_name), None).unwrap();
+
+    for id in [&pending, &direct, &tail] {
+        let name = ordered_handoff::start_fresh_successor(&env, id).await;
+        assert_ne!(&name, failed_name);
+        if id == &pending {
+            let recipient = env.register_worker_in_session("recipient", "fixture");
+            let transfer = env.service.task(Parameters(task_req(serde_json::json!({
+                "action":"transfer", "id":id, "to_agent":"recipient"
+            })))).await.unwrap();
+            assert_eq!(agents.get_lease(id).unwrap().unwrap().agent_id, recipient, "{}", get_text(&transfer));
+            tick().await.unwrap();
+            assert!(env.spawn_queue().peek(10).unwrap().is_empty());
+            assert_eq!(queues.get("fixture", "alpha").unwrap().pending.first(), Some(id));
+            assert_eq!(queues.get("fixture", &name).unwrap().current_task, None);
+            let mut successor = tasks.get(&direct).unwrap();
+            successor.deliverables.work_target = next.deliverables.work_target.clone();
+            tasks.update(&successor).unwrap();
+        } else if id == &direct {
+            let mut last = tasks.get(&tail).unwrap();
+            assert_eq!(last.assignee, None);
+            last.deliverables.work_target = next.deliverables.work_target.clone();
+            tasks.update(&last).unwrap();
+            let link = env.service.task(Parameters(task_req(serde_json::json!({
+                "action":"dep_add", "id":tail, "to_id":a, "dep_type":"blocks"
+            })))).await.unwrap();
+            assert_eq!(tasks.get(&tail).unwrap().status, TaskStatus::Blocked, "{}", get_text(&link));
+        }
+        if id != &tail {
+            let release = env.service.task(Parameters(task_req(serde_json::json!({
+                "action":"release", "id":id
+            })))).await.unwrap();
+            let released = tasks.get(id).unwrap();
+            assert_eq!(released.status, TaskStatus::Open, "{}", get_text(&release));
+            assert_eq!(released.assignee, None);
+            let ready = cas_workflow::start_advice::staffing_plan(&env.cas_root, std::slice::from_ref(id)).unwrap();
+            assert_eq!(ready.start.first().map(|row| &row.0), Some(id), "{ready:?}");
+            let expected = if id == &pending { &direct } else { &tail };
+            assert_eq!(queues.get("fixture", "alpha").unwrap().pending.first(), Some(expected));
+        }
+    }
+    assert_eq!(tasks.get(&pending).unwrap().assignee, None);
+    assert_eq!(tasks.get(&a).unwrap().status, TaskStatus::Open);
 }
 
 /// cas-549c review follow-up: one task authorizes ONE spawn. Nothing in the

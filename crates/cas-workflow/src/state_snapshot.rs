@@ -417,15 +417,34 @@ fn update_approved<T>(
     Ok(result)
 }
 
-/// Remember only the IDs from validated staff_ready calls. Repeating a call
-/// or adding another batch leaves existing waits intact.
+/// Every ID in a validated call is held, refused or dispatched. Each outcome
+/// interrupts its wait, even if the next snapshot sees free capacity again.
 pub fn record_approved(root: &Path, session: &str, task_ids: &[String]) -> anyhow::Result<()> {
     let path = approved_path(root, session)?;
     fs::create_dir_all(path.parent().unwrap())?;
     update_approved(&path, |approved| {
         for id in task_ids {
-            approved.entry(id.clone()).or_default();
+            approved.insert(id.clone(), None);
         }
+        // Other batches share the same slots and holds. Retain only clocks
+        // still eligible under the same selection used by the next snapshot.
+        if approved.values().any(Option::is_some) {
+            let ids = approved.keys().cloned().collect::<Vec<_>>();
+            let plan = crate::start_advice::local_plan(root, &ids).unwrap_or_default();
+            for (id, since) in approved {
+                if !plan.start.iter().any(|(ready, _)| ready == id) {
+                    *since = None;
+                }
+            }
+        }
+    })
+}
+
+/// A lane or account can still fail after planning. A snapshot cannot retry
+/// the requested recipe, so only a new staffing request can reopen its wait.
+pub fn record_spawn_refusal(root: &Path, session: &str, id: &str) -> anyhow::Result<()> {
+    update_approved(&approved_path(root, session)?, |approved| {
+        approved.remove(id);
     })
 }
 

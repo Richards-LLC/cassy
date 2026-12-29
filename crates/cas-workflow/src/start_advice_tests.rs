@@ -142,10 +142,11 @@ fn replay_of_2026_12_22_respects_start_links_then_fills_approved_slots() {
         list_ready_tasks: |_, store| Ok((store.list_ready()?, vec![])),
         delivery_wait: |_, _, _| None,
         ensure_staffing_allowed: |_, _| Ok(()),
+        repair_refusal: |_, _| None,
     };
     let plan = |slots, ids: &[&str]| {
         let ids: Vec<String> = ids.iter().map(|id| id.to_string()).collect();
-        read(&cas, &store, &store.list(None).unwrap(), None, Some(&ids), |_| Ok((slots, &GATES))).unwrap()
+        read(&cas, &store, &store.list(None).unwrap(), None, Some(&ids), Admission::Dispatch, |_| Ok((slots, &GATES))).unwrap()
     };
     let chained = plan(6, &["cas-delivery-4", "cas-delivery-5", "cas-reasoned"]);
     assert!(chained.start.is_empty());
@@ -163,7 +164,7 @@ fn replay_of_2026_12_22_respects_start_links_then_fills_approved_slots() {
         store.remove_dependency(&format!("cas-delivery-{n}"), &format!("cas-delivery-{}", n - 1)).unwrap();
     }
     let wake = |focus, slots| {
-        read(&cas, &store, &store.list(None).unwrap(), focus, None, |_| Ok((slots, &GATES))).unwrap()
+        read(&cas, &store, &store.list(None).unwrap(), focus, None, Admission::Dispatch, |_| Ok((slots, &GATES))).unwrap()
     };
     let advice = wake(Some("cas-epic"), 6);
     let clear = |n| format!("cas-delivery-{n} (no common code file)");

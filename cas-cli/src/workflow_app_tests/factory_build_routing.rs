@@ -594,7 +594,7 @@ async fn cas_656d_mailbox_cancels_obsolete_routes_before_the_retry_is_due() {
     let server = MockServer::start().await;
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     env.set("CAS_USER_CLOUD_JSON", env.home().join("no-cloud.json"));
-    for case in ["revalidation-error", "due-revalidation-error", "disabled", "assigned", "batch", "interrupted-cancel", "platform-pinned", "live", "departed", "unavailable"] {
+    for case in ["revalidation-error", "due-revalidation-error", "disabled", "assigned", "start-gated", "batch", "interrupted-cancel", "platform-pinned", "live", "departed", "unavailable"] {
         server.reset().await;
         let project = env.home().join(case);
         std::fs::create_dir_all(&project).unwrap();
@@ -607,6 +607,13 @@ async fn cas_656d_mailbox_cancels_obsolete_routes_before_the_retry_is_due() {
                 let mut config = crate::config::Config::load(&root).unwrap();
                 config.set("factory.auto_route_builds", "false").unwrap();
                 config.save(&root).unwrap();
+            }
+            "start-gated" => {
+                let tasks = crate::store::open_task_store(&root).unwrap();
+                tasks.add(&cas_types::Task::new("cas-before".into(), "Start prerequisite".into())).unwrap();
+                tasks.add_dependency(&cas_types::Dependency::new("cas-retry".into(), "cas-before".into(),
+                    cas_types::DependencyType::RequiresStart)).unwrap();
+                conn.execute("UPDATE peer_message_outbox SET next_attempt_at=0", []).unwrap();
             }
             "assigned" | "interrupted-cancel" => {
                 let tasks = crate::store::open_task_store(&root).unwrap();

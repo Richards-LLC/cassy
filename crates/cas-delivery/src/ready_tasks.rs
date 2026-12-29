@@ -12,13 +12,7 @@ use cas_repo_facts::project_scope::ProjectScope;
 use cas_store::TaskStore;
 use cas_types::{Task, TaskLease, TaskType};
 
-pub static STAFFING_GATES: cas_workflow::start_advice::StaffingGates = cas_workflow::start_advice::StaffingGates {
-    list_ready_tasks,
-    delivery_wait,
-    ensure_staffing_allowed: crate::epic_design_review::ensure_staffing_allowed,
-};
-
-fn delivery_wait(root: &Path, store: &dyn TaskStore, task: &Task) -> Option<String> {
+pub fn delivery_wait(root: &Path, store: &dyn TaskStore, task: &Task) -> Option<String> {
     if crate::factory_delivery_wake::ready_delivery_contained(root, store, task) {
         return Some("delivery already merged".into());
     }

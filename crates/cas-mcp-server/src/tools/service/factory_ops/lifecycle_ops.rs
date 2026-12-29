@@ -35,12 +35,14 @@ impl CasService {
                 .map_err(|e| Self::error(ErrorCode::INTERNAL_ERROR, e.to_string()))?;
         }
 
+        let dispatched = !plan.start.is_empty();
         let mut rows = Vec::with_capacity(ids.len());
         loop {
             let mut remaining = Vec::new();
             for (id, on, why) in plan.waits {
                 match on.as_str() {
                     "capacity" if !plan.start.is_empty() => remaining.push(id),
+                    "refused" => rows.push(format!("{id} refused — {why}")),
                     "assignment" => rows.push(format!("{id} {why}")),
                     _ => rows.push(format!("{id} held — {on}: {why}")),
                 }
@@ -53,7 +55,13 @@ impl CasService {
                         let receipt = server_handler::first_tool_text(&reply).unwrap_or_default();
                         rows.push(format!("{id} {receipt} — {note}"));
                     }
-                    Err(error) => rows.push(format!("{id} refused — {}", error.message)),
+                    Err(error) => {
+                        if let Some(session) = ctx.factory_session.as_deref() {
+                            cas_workflow::state_snapshot::record_spawn_refusal(root, session, &id)
+                                .map_err(|e| Self::error(ErrorCode::INTERNAL_ERROR, e.to_string()))?;
+                        }
+                        rows.push(format!("{id} refused — {}", error.message));
+                    }
                 }
             }
             // A refusal or peer route can leave a slot free. Reconsider only
@@ -68,6 +76,11 @@ impl CasService {
                     break;
                 }
             }
+        }
+        // Filling the last slot also interrupts waits outside this batch.
+        if dispatched && let Some(session) = ctx.factory_session.as_deref() {
+            cas_workflow::state_snapshot::record_approved(root, session, &[])
+                .map_err(|e| Self::error(ErrorCode::INTERNAL_ERROR, e.to_string()))?;
         }
         Ok(Self::success(rows.join("\n")))
     }

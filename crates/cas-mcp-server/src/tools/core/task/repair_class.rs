@@ -12,6 +12,13 @@ use cas_review_facts::failing_tests::state_list;
 
 use crate::factory_worker_check::{TestTarget, named_filter, stability::rust::filter_matches};
 
+pub static STAFFING_GATES: cas_workflow::start_advice::StaffingGates = cas_workflow::start_advice::StaffingGates {
+    list_ready_tasks: cas_delivery::ready_tasks::list_ready_tasks,
+    delivery_wait: cas_delivery::ready_tasks::delivery_wait,
+    ensure_staffing_allowed: cas_delivery::epic_design_review::ensure_staffing_allowed,
+    repair_refusal: |store, id| require_class(store, id, None).err(),
+};
+
 /// The recorded class selector for the task, if a verdict set one.
 pub(crate) fn recorded_class(store: &dyn TaskStore, task_id: &str) -> Option<String> {
     let state = store.get_execution_state(task_id).ok()??;

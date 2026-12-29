@@ -44,7 +44,7 @@ const UNSUPPORTED: &str = "install Hitchhiker with project onboarding support an
 
 impl Guide {
     pub fn onboard(&self, root: &Path, edit: Option<&Project>, mode: OnboardMode<'_>) -> Result<Onboarding, GuideError> {
-        if Self::hub_override()?.is_some_and(|hub| hub != *self) {
+        if Self::hub_from_env()?.is_some_and(|hub| hub != *self) {
             return Err(GuideError::Conflict { reason: "HITCHHIKER_HUB and the configured Guide checkout differ" });
         }
         let id = identity(root)?;

@@ -514,7 +514,7 @@ pub enum Commands {
     #[command(subcommand)]
     Theme(theme_cmd::ThemeCommands),
 
-    /// The Hitchhiker's Guide project directory: set up, list, show, preview, save
+    /// Onboard this project or browse and edit the Hitchhiker's Guide directory
     #[command(subcommand)]
     Guide(guide_cmd::GuideCommands),
 }

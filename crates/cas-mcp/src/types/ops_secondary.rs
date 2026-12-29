@@ -675,10 +675,23 @@ pub struct ThemeRequest {
 
 /// Hitchhiker's Guide project directory request.
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct GuideRequest {
     /// Action to perform
     #[schemars(schema_with = "crate::actions::guide_action_schema")]
     pub action: String,
+
+    #[schemars(description = "onboard: whole returned plan with only entry.project edited. Keep revision, including null for a new project. No credentials.")]
+    #[serde(default)]
+    pub plan: Option<serde_json::Value>,
+
+    #[schemars(description = "onboard: preview by default. Set true only after approval to save and sync the plan.")]
+    #[serde(default, deserialize_with = "deser::option_bool")]
+    pub apply: Option<bool>,
+
+    #[schemars(description = "onboard with apply: save locally without syncing")]
+    #[serde(default, deserialize_with = "deser::option_bool")]
+    pub local_only: Option<bool>,
 
     /// Project to act on.
     #[schemars(
@@ -693,7 +706,7 @@ pub struct GuideRequest {
     pub scope: Option<String>,
 
     /// Edited entry.
-    #[schemars(description = "save: the whole object from show or preview, with `project` edited and `revision` unchanged. No credentials.")]
+    #[schemars(description = "save locally: whole show or preview result with project edited and revision unchanged. No credentials.")]
     #[serde(default)]
     pub entry: Option<serde_json::Value>,
 }

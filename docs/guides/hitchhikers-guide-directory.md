@@ -1,7 +1,38 @@
 # Hitchhiker's Guide project directory
 
-Cassy reads and writes the `projects.yaml` in your Hitchhiker's Guide checkout.
-There is no second copy: the CLI, MCP and Commander all use that file.
+Cassy uses your Hitchhiker's Guide checkout for the CLI, MCP and Commander.
+
+## Onboard the current project
+
+From a registered Cassy checkout, run `cas guide onboard` or call the `guide`
+MCP tool with `{"action":"onboard"}`. This previews the project without saving.
+Review `entry.project`, `changed`, `missing` and the vault checks. Fill in
+missing owners, documentation, procedures and deployment details, including
+infrastructure targets in `ci_deploy.targets`. Use vault names only. Keep
+credentials in 1Password.
+
+In MCP, send the whole result back as `plan` with only `entry.project` edited.
+Call `onboard` again to preview those changes. After approval, add `apply: true`
+to **save and sync to the shared Guide**. For a local save, also pass
+`local_only: true`. No file is needed.
+
+The CLI accepts the same plan as a file or on standard input with `-`.
+
+```bash
+cas guide onboard > plan.json
+$EDITOR plan.json
+cas guide onboard plan.json
+cas guide onboard plan.json --apply    # after approval to share
+```
+
+For local approval only, use `--apply --local-only`. Keep both revisions intact.
+A null top-level `revision` permits creation only. If the plan is stale, start
+from a fresh preview and reapply your edits.
+
+Only `synced` confirms sharing. A `local_only` result stays on this machine.
+If sync fails, the CLI exits nonzero and MCP sets `isError`. Check the
+`sync_failed` result and follow `recovery` before retrying. For `unsupported`
+or `auth_required`, follow `recovery` and preview again before applying.
 
 ## Set up a machine once
 
@@ -11,7 +42,7 @@ cas guide setup ~/path/to/hitchhikers_ps
 
 `CAS_GUIDE_DIR` overrides the saved checkout for one process.
 
-## Add an existing Cassy project
+## Add a local entry by project key
 
 ```bash
 cas guide preview <project-key> > entry.json   # omit the key for the current project
@@ -40,11 +71,8 @@ as MCP.
 Over MCP, the `guide` tool takes the same steps: `action=preview` or
 `action=show`, then `action=save` with the whole returned object as `entry`.
 
-## Sync
-
-A save changes only that entry in `projects.yaml`. Cassy never commits, pulls or
-pushes the Guide checkout. Pull before editing, then review, commit and push the
-change there so other machines and offline Guide builds get it.
+The `save` command and MCP action edit only the local entry in `projects.yaml`.
+Use `onboard` from the project checkout to review and approve sharing.
 
 ## Check for drift
 

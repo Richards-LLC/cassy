@@ -267,7 +267,7 @@ pub const THEME_ACTIONS: &[&str] = &[
     "save_show", "list_shows", "rename_show", "delete_show", "play_show",
 ];
 
-pub const GUIDE_ACTIONS: &[&str] = &["list", "show", "preview", "save"];
+pub const GUIDE_ACTIONS: &[&str] = &["list", "show", "onboard", "preview", "save"];
 
 pub const TEAM_ACTIONS: &[&str] = &["list", "show", "members", "sync"];
 

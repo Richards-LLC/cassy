@@ -13,7 +13,7 @@
 //! - cas_pattern: Personal patterns
 //! - cas_spec: Specifications
 //! - cas_artifact: Publish and inspect durable task artifacts
-//! - guide: List, show, preview and save Hitchhiker's Guide project entries
+//! - guide: Onboard this project or list, show, preview and save local Guide entries
 //! - theme: Read, preview, set and revert Commander's theme
 //! - mcp_search: Search tools across connected upstream MCP servers
 //! - mcp_execute: Execute tool calls across connected upstream MCP servers
@@ -1019,7 +1019,7 @@ impl CasService {
 
 
     #[tool(
-        description = "Hitchhiker's Guide project directory. Add a project: preview, then save. Edit: show, change `project`, then save."
+        description = "Hitchhiker's Guide. Use onboard to preview this project, complete the plan and apply after approval. Only synced confirms sharing. Local edits use show or preview, then save."
     )]
     pub async fn guide(
         &self,
@@ -1031,6 +1031,7 @@ impl CasService {
             let result = match action.as_str() {
                 "list" => this.guide_list(req).await,
                 "show" => this.guide_show(req).await,
+                "onboard" => this.guide_onboard(req).await,
                 "preview" => this.guide_preview(req).await,
                 "save" => this.guide_save(req).await,
                 _ => Err(Self::error(

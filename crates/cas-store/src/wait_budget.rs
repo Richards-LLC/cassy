@@ -208,6 +208,58 @@ pub fn clamp_wait(planned: Duration) -> Option<Duration> {
     }
 }
 
+/// Sleep between polls, waking on time when this thread has a deadline.
+///
+/// macOS may delay an ordinary sleep to group timer wakeups. In a throttled
+/// process a 5 ms sleep woke 24 ms late at the median and 40 ms at p99, so a
+/// 50 ms budget ran past 90 ms (cas-3eba372f). `NOTE_CRITICAL` opts one timer
+/// out of that. Unbounded waits keep the ordinary, cheaper sleep.
+pub(crate) fn sleep_on_time(duration: Duration) {
+    #[cfg(target_os = "macos")]
+    if wait_deadline().is_some() && critical_sleep(duration) {
+        return;
+    }
+    std::thread::sleep(duration);
+}
+
+/// False when the kernel refused the timer and nothing was slept.
+#[cfg(target_os = "macos")]
+fn critical_sleep(duration: Duration) -> bool {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+
+    // SAFETY: `kqueue` takes no arguments; a non-negative result is a new
+    // descriptor that nothing else owns.
+    let queue = unsafe {
+        let fd = libc::kqueue();
+        if fd < 0 {
+            return false;
+        }
+        OwnedFd::from_raw_fd(fd)
+    };
+    let timer = libc::kevent {
+        ident: 1,
+        filter: libc::EVFILT_TIMER,
+        flags: libc::EV_ADD | libc::EV_ONESHOT,
+        fflags: libc::NOTE_NSECONDS | libc::NOTE_CRITICAL,
+        data: isize::try_from(duration.as_nanos()).unwrap_or(isize::MAX),
+        udata: std::ptr::null_mut(),
+    };
+    let mut fired = timer;
+    // SAFETY: both pointers name one live `kevent`, matching the counts, and a
+    // null timeout waits for the timer.
+    if unsafe { libc::kevent(queue.as_raw_fd(), &timer, 1, std::ptr::null_mut(), 0, std::ptr::null()) } < 0 {
+        return false;
+    }
+    loop {
+        let count = unsafe {
+            libc::kevent(queue.as_raw_fd(), std::ptr::null(), 0, &mut fired, 1, std::ptr::null())
+        };
+        if count >= 0 || std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
+            return count > 0;
+        }
+    }
+}
+
 /// A `SQLITE_BUSY` error that names the spent budget, so callers that already
 /// treat busy as "retry later" do so here too.
 pub fn budget_exhausted_error(what: &str) -> rusqlite::Error {
@@ -331,7 +383,7 @@ pub fn lock_mutex_within_budget<'a, T>(
             Err(std::sync::TryLockError::WouldBlock) => {}
         }
         let sleep = clamp_wait(pause)?;
-        std::thread::sleep(sleep);
+        sleep_on_time(sleep);
         pause = (pause * 2).min(Duration::from_millis(5));
     }
 }
@@ -362,7 +414,7 @@ pub fn lock_file_exclusive_within_budget(file: &File, what: &'static str) -> std
                 format!("{what} is held by another process; this thread's wait budget is spent"),
             ));
         };
-        std::thread::sleep(sleep);
+        sleep_on_time(sleep);
         pause = (pause * 2).min(Duration::from_millis(10));
     }
 }
@@ -391,7 +443,7 @@ pub(crate) fn busy_handler(count: i32) -> bool {
     let planned = Duration::from_millis(delay.min(timeout_ms - waited));
     match clamp_wait(planned) {
         Some(sleep) => {
-            std::thread::sleep(sleep);
+            sleep_on_time(sleep);
             true
         }
         None => false,

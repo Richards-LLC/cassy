@@ -739,6 +739,7 @@ async fn cas_d1fe_routes_admission_overflow_once_and_preserves_local_fallbacks()
         ("absent", vec![], false, "", false),
         ("pinned-here", vec![], false, "", false),
         ("stale", vec![peer("best", 3, 4.0, 91)], false, "", false),
+        ("busy-builders-stale-peer", vec![peer("best", 3, 4.0, 91)], false, "", false),
         ("departed", vec![peer("best", 3, 4.0, 1131)], false, "", false),
         ("future", vec![peer("best", 3, 4.0, -30)], false, "", false),
         ("old-sample", vec![sample_only(91)], false, "", false),
@@ -791,6 +792,8 @@ async fn cas_d1fe_routes_admission_overflow_once_and_preserves_local_fallbacks()
         let config = config.factory();
         let guard = if case == "healthy" {
             crate::factory_build_guard::evaluate(8, Some(1.0), 0, 1, 5)
+        } else if matches!(case, "fresh" | "busy-builders-stale-peer") {
+            crate::factory_build_guard::evaluate_for_task(8, Some(1.0), 5, 1, 5, Some(&task))
         } else {
             crate::factory_build_guard::evaluate(8, Some(24.0), 5, 1, 5)
         };

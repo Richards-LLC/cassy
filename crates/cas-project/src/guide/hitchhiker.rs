@@ -190,10 +190,12 @@ impl<'a> Hitchhiker<'a> {
             }
             error
         };
-        if success && (body["schema_version"] != 1 || body["slug"] != slug || body["infra_snapshot_saved"] != infra
-            || body["sync"] != if sync { "synced" } else { "skipped" }
-            || retry && (body["revision_before"] != body["revision_after"] || body["changed_fields"] != serde_json::json!([])))
-            || body.get("revision_before") != Some(&serde_json::json!(plan.revision)) {
+        let expected_sync = if sync { "synced" } else { "skipped" };
+        if body.get("revision_before") != Some(&serde_json::json!(plan.revision))
+            || retry && body["revision_before"] != body["revision_after"]
+            || success && (body["schema_version"] != 1 || body["slug"] != slug
+                || body["infra_snapshot_saved"] != infra || body["sync"] != expected_sync
+                || body["changed_fields"] != serde_json::json!(plan.changed)) {
             return Err(UNVERIFIED);
         }
         let revision = body["revision_after"].as_str().filter(|s| valid_revision(s)).ok_or(UNVERIFIED)?.to_owned();
@@ -203,7 +205,7 @@ impl<'a> Hitchhiker<'a> {
     pub fn inspect(&self, root: &Path) -> Result<Value, GuideError> {
         // Without --save, HHG identifies this local report by the checkout folder.
         let mut command = self.command(&["infra"]);
-        command.arg(root).args(["--json", "--hub"]).arg(self.hub);
+        command.arg(root).arg("--json");
         let output = self.run(&mut command, None).ok_or(BAD_PLAN)?;
         let report: Value = serde_json::from_slice(&output.stdout).map_err(|_| BAD_PLAN)?;
         if !output.status.success() || report["slug"].as_str() != root.file_name().and_then(|name| name.to_str()) {

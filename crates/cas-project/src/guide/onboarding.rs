@@ -46,9 +46,10 @@ pub struct Onboarding {
     pub entry: Entry,
     /// Hitchhiker's opaque precondition. entry.revision is only for local Guide::save.
     pub revision: Option<String>,
-    /// Binds the approved scan and inventory independently of editable project fields.
+    /// Binds the checkout scan, inventory and reviewed documentation and procedure links.
     pub evidence: String,
     pub infra: Option<Infra>,
+    pub capabilities: Vec<String>,
     pub changed: Vec<String>,
     pub missing: Vec<String>,
     pub vaults: Vec<VaultStatus>,
@@ -83,11 +84,12 @@ impl Guide {
         let cli = Hitchhiker::discover(self.dir(), &root)?.filter(Hitchhiker::supported);
         let saved = inventory(self.dir(), &project.slug)?;
         let save_infra = saved.is_none();
-        let (evidence, infra) = self.evidence(&root, &entry, saved, cli.as_ref())?;
+        let (evidence, infra) = self.evidence(&root, &entry, saved.as_ref(), cli.as_ref())?;
         let mut result = Onboarding {
             evidence,
             infra,
             missing: missing(project, !save_infra),
+            capabilities: vec!["preview".into()],
             changed: input.keys().cloned().collect(),
             vaults: [&project.vaults.dev, &project.vaults.prod].map(|name| VaultStatus {
                 name: name.clone(),
@@ -120,6 +122,7 @@ impl Guide {
         if self.load()?.text != loaded.text {
             return Err(GuideError::Stale);
         }
+        result.capabilities.extend(["apply".into(), "sync".into()]);
         result.vaults.clone_from(&plan.vaults);
         result.changed.clone_from(&plan.changed);
         if save_infra {
@@ -136,15 +139,15 @@ impl Guide {
         if !cli.validate() {
             return Err(UNVERIFIED);
         }
-        let after = cli.plan(slug, &root, b"{}", false).map_err(|_| UNVERIFIED)?;
+        let after = cli.plan(slug, &root, &input, false).map_err(|_| UNVERIFIED)?;
         let reread = self.preview(&root).map_err(|_| UNVERIFIED)?;
-        if after.revision.as_deref() != Some(&applied.revision) || reread.state != State::Linked
+        if !after.changed.is_empty() || after.revision.as_deref() != Some(&applied.revision) || reread.state != State::Linked
             || reread.project != result.entry.project || secret_field(&reread, is_credential).is_some() {
             return Err(UNVERIFIED);
         }
-        let saved = inventory(self.dir(), slug).map_err(|_| UNVERIFIED)?.ok_or(UNVERIFIED)?;
-        let (evidence, infra) = self.evidence(&root, &reread, Some(saved), None).map_err(|_| UNVERIFIED)?;
-        if infra != result.infra || reread.scan != result.entry.scan || !save_infra && result.evidence != evidence {
+        let snapshot = inventory(self.dir(), slug).map_err(|_| UNVERIFIED)?.ok_or(UNVERIFIED)?;
+        let (evidence, infra) = self.evidence(&root, &reread, Some(&snapshot), None).map_err(|_| UNVERIFIED)?;
+        if infra != result.infra || reread.scan != result.entry.scan || saved.is_some_and(|before| before != snapshot) {
             return Err(UNVERIFIED);
         }
         result.evidence = evidence;
@@ -162,19 +165,27 @@ impl Guide {
         Ok(result)
     }
 
-    fn evidence(&self, root: &Path, entry: &Entry, saved: Option<Json>, cli: Option<&Hitchhiker<'_>>) -> Result<(String, Option<Infra>), GuideError> {
+    fn evidence(&self, root: &Path, entry: &Entry, saved: Option<&Json>, cli: Option<&Hitchhiker<'_>>) -> Result<(String, Option<Infra>), GuideError> {
         let proposed = match (saved.is_none(), cli) {
             (true, Some(cli)) => Some(cli.inspect(root)?),
             _ => None,
         };
-        let inputs = (self.dir(), root, &entry.project.slug, &entry.scan, &entry.scan_error, &saved, &proposed);
+        // Links may point outside the tracked runbook set. Saving a new baseline can
+        // clear stale findings, so return a fresh observation after each successful save.
+        let project = &entry.project;
+        let docs = project.docs.iter().map(|doc| &doc.url);
+        let links: Vec<_> = docs.chain(project.procedures.iter().filter_map(|p| p.doc_url.as_ref())).collect();
+        let findings: Vec<_> = entry.drift.iter().filter(|finding| {
+            matches!(finding.kind, scan::FindingKind::LinkBroken | scan::FindingKind::LinkStale)
+        }).collect();
+        let inputs = (self.dir(), root, &project.slug, &entry.scan, &entry.scan_error, saved, &proposed, links, findings);
         let bytes = serde_json::to_vec(&inputs).map_err(|_| UNWRITABLE)?;
         let evidence = hex::encode(Sha256::digest(bytes));
-        let report = saved.map(|mut snapshot| snapshot["report"].take()).or(proposed);
+        let report = saved.map(|snapshot| &snapshot["report"]).or(proposed.as_ref());
         if secret_field(&report, is_credential).is_some() {
             return Err(GuideError::Secret { field: "infra".into() });
         }
-        let infra = report.map(serde_json::from_value).transpose()
+        let infra = report.map(Infra::deserialize).transpose()
             .map_err(|_| GuideError::Unsafe { reason: "the Guide infrastructure report is incomplete" })?;
         Ok((evidence, infra))
     }
@@ -188,6 +199,11 @@ fn patch(loaded: &Loaded, index: Option<usize>, entry: &Entry) -> Result<serde_j
         return Err(GuideError::invalid("rehearsal_status", "must be recorded through a Guide rehearsal"));
     }
     let raw = index.map(|i| loaded.raw(i));
+    // Even a sync-only retry publishes preserved extensions that are absent from the patch.
+    if let Some(record) = raw
+        && secret_field(&serde_json::to_value(record).map_err(|_| UNKNOWN_DATA)?, is_credential).is_some() {
+        return Err(GuideError::Secret { field: "saved project".into() });
+    }
     let before = current.map(serde_yaml::to_value).transpose().map_err(|_| UNWRITABLE)?;
     let now = serde_yaml::to_value(project).map_err(|_| UNWRITABLE)?;
     let merged = graft(raw, before.as_ref(), &now)?;
@@ -212,10 +228,6 @@ fn patch(loaded: &Loaded, index: Option<usize>, entry: &Entry) -> Result<serde_j
         detected["files"] = serde_json::json!(scan.files);
         patch.insert(BASELINE.into(), detected);
     }
-    // A changed field can carry unknown registry data that wasn't in the typed entry.
-    if secret_field(&patch, is_credential).is_some() {
-        return Err(GuideError::Secret { field: "project patch".into() });
-    }
     Ok(patch)
 }
 
@@ -226,7 +238,7 @@ fn missing(project: &Project, inventory_saved: bool) -> Vec<String> {
         ("primary_owner", blank(&project.primary_owner)),
         ("backup_owner", blank(&project.backup_owner)),
         ("docs", project.docs.is_empty()),
-        ("procedures", project.procedures.iter().all(|p| p.steps.is_empty() && p.doc_url.is_none() && blank(&p.summary))),
+        ("procedures", project.procedures.iter().all(|p| blank(&p.summary) && p.doc_url.as_deref().is_none_or(blank) && p.steps.iter().all(|step| blank(step)))),
         ("infra", !inventory_saved),
         ("ci_deploy.targets", targets.is_empty() || targets.iter().any(|t| blank(&t.environment) || blank(&t.method))),
         ("ci_deploy.rollback", project.ci_deploy.as_ref().and_then(|ci| ci.rollback.as_deref()).is_none_or(blank)),

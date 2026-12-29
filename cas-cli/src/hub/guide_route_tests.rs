@@ -99,7 +99,7 @@ async fn paired_device_imports_a_registered_project_and_a_read_only_device_canno
 
     // Start the shared CLI fixture from the same unlinked directory, in JSON-compatible YAML.
     let fixture = env.home().join("hitchhiker");
-    std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/../crates/cas-project/src/guide/fixtures/hitchhiker"), &fixture).unwrap();
+    std::fs::write(&fixture, include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../crates/cas-project/src/guide/fixtures/hitchhiker"))).unwrap();
     #[cfg(unix)]
     std::fs::set_permissions(&fixture, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
     env.set("HITCHHIKER_BIN", &fixture);

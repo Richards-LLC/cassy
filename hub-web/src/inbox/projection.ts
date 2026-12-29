@@ -1,3 +1,4 @@
+import { replyText } from "../conversation-history";
 import type { InboxEvent } from "./store";
 
 export interface InboxMessage {
@@ -105,7 +106,7 @@ export function projectInboxEvent(event: InboxEvent): InboxTurn | null {
       kind: "reply",
       ...base,
       notificationId: promptId,
-      message: text(payload?.message) ?? text(snapshot.prompt) ?? "",
+      message: replyText(text(payload?.message) ?? text(snapshot.prompt) ?? ""),
       summary: text(payload?.summary) ?? text(snapshot.summary) ?? "",
       deviceId: text(payload?.device_id) ?? text(snapshot.recipient_device_id) ?? "",
       replyTo: positiveInt(payload?.reply_to) ?? positiveInt(snapshot.acknowledge_prompt_id) ?? null,

@@ -10,10 +10,14 @@ function replyMatchesSend(reply: OperatorReply, id: number | undefined): boolean
   return id !== undefined && (reply.reply_to === id || reply.answered_ids?.includes(id) === true);
 }
 
+export function replyText(message: string): string {
+  return message.replace(/^(?:\[CAS reply:[^\r\n]*\]\r?\n)?<cas-message-quiet\/>(?:\r?\n|$)/, "");
+}
+
 function conversationReply(reply: OperatorReply): OperatorReply {
   return {
     ...reply,
-    message: reply.message.replace(/^(?:\[CAS reply:[^\r\n]*\]\r?\n)?<cas-message-quiet\/>(?:\r?\n|$)/, ""),
+    message: replyText(reply.message),
     reply_to: reply.reply_to ?? null,
     kind: reply.kind ?? "answer",
     attachments: reply.attachments ?? [],

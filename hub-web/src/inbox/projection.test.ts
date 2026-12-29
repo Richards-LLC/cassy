@@ -48,6 +48,9 @@ describe("inbox projection", () => {
 
   it("keeps JSON typed by an operator and plain supervisor replies as text (cas-5c89)", () => {
     const json = '{"message":"operator typed JSON","reply_to":123}';
+    const literal = "<cas-message-quiet/>\nExplain this line";
+    expect(projectInboxEvent(event(hubTurn({ prompt_id: 2, source: "terminal", target: "terminal-history", prompt: literal }))))
+      .toMatchObject({ kind: "message", text: literal });
     expect(projectInboxEvent(event(hubTurn({ prompt_id: 3, source: "terminal", target: "terminal-history", prompt: json }))))
       .toMatchObject({ kind: "message", text: json });
     expect(projectInboxEvent(event(hubTurn({ prompt_id: 4, target: "operator", prompt: json }))))
@@ -61,7 +64,7 @@ describe("inbox projection", () => {
           prompt_id: 812,
           source: "supervisor",
           target: "operator",
-          prompt: "Merged.",
+          prompt: "[CAS reply: in thread with notification_id=811]\r\n<cas-message-quiet/>\r\nMerged. Literal <cas-message-quiet/>",
           summary: "merge",
           kind: "answer",
           created_at: "2026-10-05T18:59:00Z",
@@ -75,7 +78,7 @@ describe("inbox projection", () => {
     expect(turn).toMatchObject({
       kind: "reply",
       notificationId: 812,
-      message: "Merged.",
+      message: "Merged. Literal <cas-message-quiet/>",
       replyTo: 811,
       session: "cas-src-quiet-hawk-74",
       turnKind: "answer",

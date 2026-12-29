@@ -1,7 +1,7 @@
 import { appendEmojiText } from "./emoji-text";
 import { createCodeFrame } from "./code-frame";
 import {
-  bareFilePathAt, filePlaceholder, imagePlaceholder, imageReference,
+  bareFilePathAt, filePlaceholder, fileReference, imagePlaceholder, imageReference,
   isLocalFilePath, localFileUrlPath, pairReplyImages,
 } from "./reply-images";
 import { URL_PATTERN } from "./terminal-links";
@@ -116,6 +116,21 @@ function unwrapLinkTarget(target: string): string {
   return target.startsWith("<") && target.endsWith(">") ? target.slice(1, -1) : target;
 }
 
+function linkedPath(target: string): string {
+  return localFileUrlPath(target) ?? target.replace(/#L\d+(?:-L?\d+)?$/i, "");
+}
+
+// Compact status lines render inline text but never hydrate media placeholders.
+export function hasReplyMedia(source: string): boolean {
+  for (const match of source.matchAll(/`([^`\n]+)`|(!?)\[[^\]\n]*\]\(([^)\n]+)\)|\//g)) {
+    const [, code, image, url] = match;
+    if (code && fileReference(code)) return true;
+    if (url && (image ? imageReference(url) : fileReference(linkedPath(unwrapLinkTarget(url))))) return true;
+    if (match[0] === "/" && bareFilePathAt(source, match.index)) return true;
+  }
+  return false;
+}
+
 function inlineCode(document: Document, text: string): HTMLElement {
   const code = document.createElement("code");
   code.className = "markdown-inline-code";
@@ -203,7 +218,7 @@ export function appendInline(document: Document, parent: HTMLElement, source: st
         } else {
           const literal = document.createTextNode(source.slice(index, urlEnd + 1));
           const target = unwrapLinkTarget(url);
-          const path = localFileUrlPath(target) ?? target.replace(/#L\d+(?:-L?\d+)?$/i, "");
+          const path = linkedPath(target);
           if (isLocalFilePath(path)) {
             const code = inlineCode(document, label);
             code.title = path;

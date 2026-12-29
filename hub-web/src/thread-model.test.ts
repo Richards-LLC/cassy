@@ -134,23 +134,27 @@ describe("threadModel", () => {
     for (const ask of ["WAITING ON YOU: say post", "Need your call on the lane split", "Ship it or hold?", "Gate green — over to you", "Needs your approval to merge"]) {
       expect(foldsAsStatus(ask), ask).toBe(false);
     }
-    for (const tick of ["Gate 11 of 14 targets green", "Rebasing", "fetching https://example.test/run?id=4 · 3 of 5"]) {
+    for (const tick of ["Gate 11 of 14 targets green", "Rebasing", "fetching https://example.test/run?id=4 · 3 of 5", "Reading /repo/config.toml", "See [docs](https://example.test/doc.pdf)"]) {
       expect(foldsAsStatus(tick), tick).toBe(true);
     }
     for (const block of ["> [!WARNING]\n> **Blocked:** the queue is red.", "## Blocked", "- first\n- second", "[Ship](reply:Ship)", "[Docs](task:cas-1234)", "[Cut](time:2026-12-10T15:30:00Z)"]) {
       expect(foldsAsStatus(block), block).toBe(false);
     }
     expect(foldsAsStatus("**Merged.** Gate 11 of 14 green")).toBe(true);
+    for (const media of ["![Plot](artifact:art-1)", "![Plot](plots/a.png)", "/repo/report.pdf", "`/repo/one file.html`", "[Notes](file:///repo/notes.md#L2)"]) {
+      expect(foldsAsStatus(media), media).toBe(false);
+    }
   });
-  it("an ask-bearing status splits a status run and joins the supervisor turns beside it", () => {
+  it("questions and attachments split a status run and join the supervisor turns beside them", () => {
     const history = new ConversationHistory();
     history.reply(reply(1, "status", "Gate started"), at(9, 49));
     history.reply(reply(2, "status", "Gate red on macOS — rerun or skip?"), at(9, 50));
     history.reply(reply(3, "answer", "Details in the log."), at(9, 51));
+    history.reply({ ...reply(5, "status", "Report"), attachments: [{ artifact_id: "art-report", name: "report.pdf", mime: "application/pdf", size_bytes: 1024, sha256: "9f".repeat(32) }] }, at(9, 51));
     history.reply(reply(4, "status", "Rerunning"), at(9, 52));
     const items = threadModel(history.events, { now: NOW });
     expect(items.map((item) => item.type)).toEqual(["day", "coalesce", "group", "coalesce"]);
-    expect((items[2] as ThreadGroup).turns.map((turn) => turn.kind)).toEqual(["status", "answer"]);
+    expect((items[2] as ThreadGroup).turns.map((turn) => turn.kind)).toEqual(["status", "answer", "status"]);
   });
   it("leaves the working line out while the newest message still says Sending… (cas-71f4, journey F20)", () => {
     const history = new ConversationHistory();

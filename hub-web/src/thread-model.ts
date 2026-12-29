@@ -1,5 +1,5 @@
 import type { ConversationEvent, ConversationSend } from "./conversation-history";
-import { hasBlockMarkdown } from "./markdown-renderer";
+import { hasBlockMarkdown, hasReplyMedia } from "./markdown-renderer";
 import type { PairingCard } from "./operator-pairing";
 import type { OperatorReply, OperatorTurnKind } from "./types";
 import type { WorkEvent } from "./work-events";
@@ -129,7 +129,7 @@ export function statusAsks(message: string): boolean {
 }
 
 export function foldsAsStatus(message: string): boolean {
-  return message.trim().length <= STATUS_FOLD_LIMIT && !statusAsks(message) && !hasBlockMarkdown(message)
+  return message.trim().length <= STATUS_FOLD_LIMIT && !statusAsks(message) && !hasBlockMarkdown(message) && !hasReplyMedia(message)
     && !/\[[^\]\n]+\]\((?:reply|task|time):/i.test(message)
     && !messageBlocks(message).some(block => block.type === "table");
 }
@@ -201,7 +201,7 @@ export function threadModel(events: readonly ConversationEvent[], options: Threa
       });
     }
 
-    if (event.kind === "reply" && (event.value.kind ?? "answer") === "status" && foldsAsStatus(event.value.message)) {
+    if (event.kind === "reply" && event.value.kind === "status" && !event.value.attachments?.length && foldsAsStatus(event.value.message)) {
       closeGroup();
       if (!coalesce) {
         coalesce = { type: "coalesce", key: `coalesce:${event.value.notification_id}`, count: 0, latest: "", replies: [], time: undefined, ...(event.session ? { session: event.session } : {}) };

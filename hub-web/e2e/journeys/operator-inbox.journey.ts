@@ -477,7 +477,7 @@ test("HUB-J19 terminal question and supervisor answer survive cloud replay on tw
     snapshot: { prompt_id: 301, source: "terminal", target: "terminal-history", prompt: "What changed in Violet today?", operator: null, factory_session: SESSION, created_at: journeyDay(1, 12) },
   } });
   await cloud.appendSessionEvent({ hubId: HUB, projectId: PROJECT, sessionId, plaintext: supervisorTurn(302, JSON.stringify({
-    schema_version: 2, reply_to: 301, message: "**Two fixes landed.**", summary: "Two fixes", device_id: "*", kind: "answer", attachments: [],
+    schema_version: 2, reply_to: 301, message: "<cas-message-quiet/>\n**Two fixes landed.**", summary: "", device_id: "*", kind: "answer", attachments: [],
   }), journeyDay(1, 13)) });
   await routeOperatorCloud(page.context(), cloud);
   await page.setViewportSize({ width: 390, height: 844 });
@@ -491,7 +491,9 @@ test("HUB-J19 terminal question and supervisor answer survive cloud replay on tw
       const code = (await inbox.getByLabel("Sign-in code").textContent())!.trim();
       await cloud.approve(code);
     }
-    await inbox.getByRole("button", { name: /soundwave · amber-fox-29/ }).click({ timeout: 15_000 });
+    const thread = inbox.getByRole("button", { name: /soundwave · amber-fox-29/ });
+    await expect(thread.locator(".operator-inbox-preview")).toHaveText("**Two fixes landed.**", { timeout: 15_000 });
+    await thread.click();
     await expect(inbox.getByTestId("operator-inbox-bubble")).toHaveText(["What changed in Violet today?", "Two fixes landed."]);
     await expect(inbox.getByTestId("operator-inbox-author")).toHaveText(["You", "Supervisor"]);
     await expect(inbox.getByRole("strong")).toHaveText("Two fixes landed.");

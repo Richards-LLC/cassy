@@ -1012,26 +1012,40 @@ for (const variant of variants) {
       });
       await journey.stage("Read a quiet report and open both documents live and after reload", async () => {
         const pdf = files[1]!;
-        hub.supervisorSays(PELICAN, `<cas-message-quiet/>\n**Review bundle**\n\n- Ready for review\n\n![Report preview](${named.path})\n${pdf.path}\n${report.path}`, { kind: "status" });
-        const turn = log.getByTestId("conversation-turn").filter({ hasText: "Review bundle" });
-        for (const state of ["live", "reloaded"]) {
-          if (state === "reloaded") await page.reload();
-          await expect(connection(page)).toHaveAttribute("data-phase", "live");
-          await expect(turn.locator("strong")).toHaveText("Review bundle");
-          await expect(turn.getByRole("listitem")).toHaveText("Ready for review");
-          await expect(turn).not.toContainText("cas-message-quiet");
-          const image = turn.getByRole("img", { name: "Report preview", exact: true });
-          await image.scrollIntoViewIfNeeded();
-          await expect.poll(() => image.evaluate((node: HTMLImageElement) => node.naturalWidth)).toBe(640);
-          await expect(turn.locator(".reply-file-card")).toHaveCount(2);
-          await page.screenshot({ animations: "disabled", path: testInfo.outputPath(`report-${state}.png`) });
-          for (const file of [pdf, report]) {
-            await turn.getByRole("button", { name: `Open ${file.name}`, exact: true }).click();
-            const viewer = page.getByRole("dialog", { name: file.name, exact: true });
-            if (file === pdf) await expect(viewer.getByRole("img", { name: /Report.pdf · Page 1 of/ })).toBeVisible();
-            else await expect(viewer.frameLocator("iframe").getByRole("heading", { name: "HTML report ready" })).toBeVisible();
-            await page.keyboard.press("Escape");
-            await expect(viewer).toBeHidden();
+        const media = `![Report preview](${named.path})\n${pdf.path}\n${report.path}`;
+        const short = `Review bundle ready. Both formats are available.\n${media}`;
+        expect(short.length).toBeGreaterThanOrEqual(120);
+        expect(short.length).toBeLessThanOrEqual(140);
+        hub.supervisorSays(PELICAN, "Building the report", { kind: "status" });
+        for (const [layout, body, match] of [
+          ["block", `**Review bundle**\n\n- Ready for review\n\n${media}`, "Ready for review"],
+          ["short", short, "Review bundle ready."],
+        ] as const) {
+          await hub.socketOpen(PELICAN);
+          hub.supervisorSays(PELICAN, `<cas-message-quiet/>\n${body}`, { kind: "status" });
+          const turn = log.getByTestId("conversation-turn").filter({ hasText: match });
+          for (const state of ["live", "reloaded"]) {
+            if (state === "reloaded") await page.reload();
+            await expect(connection(page)).toHaveAttribute("data-phase", "live");
+            await expect(log.getByTestId("coalesce")).toHaveText("Building the report");
+            if (layout === "block") {
+              await expect(turn.locator("strong")).toHaveText("Review bundle");
+              await expect(turn.getByRole("listitem")).toHaveText("Ready for review");
+            }
+            await expect(turn).not.toContainText("cas-message-quiet");
+            const image = turn.getByRole("img", { name: "Report preview", exact: true });
+            await image.scrollIntoViewIfNeeded();
+            await expect.poll(() => image.evaluate((node: HTMLImageElement) => node.naturalWidth)).toBe(640);
+            await expect(turn.locator(".reply-file-card")).toHaveCount(2);
+            await page.screenshot({ animations: "disabled", path: testInfo.outputPath(`report-${layout}-${state}.png`) });
+            for (const file of [pdf, report]) {
+              await turn.getByRole("button", { name: `Open ${file.name}`, exact: true }).click();
+              const viewer = page.getByRole("dialog", { name: file.name, exact: true });
+              if (file === pdf) await expect(viewer.getByRole("img", { name: /Report.pdf · Page 1 of/ })).toBeVisible();
+              else await expect(viewer.frameLocator("iframe").getByRole("heading", { name: "HTML report ready" })).toBeVisible();
+              await page.keyboard.press("Escape");
+              await expect(viewer).toBeHidden();
+            }
           }
         }
       });

@@ -31,7 +31,7 @@ pub enum GuideCommands {
     },
     /// Preview this project's Guide entry. Only a synced result confirms sharing.
     Onboard {
-        /// Whole JSON plan from onboard, or - for stdin. Edit only entry.project and keep both revisions.
+        /// Whole JSON plan from onboard, or - for stdin. Edit only entry.project and keep evidence and revisions.
         plan: Option<PathBuf>,
         /// Save and share the approved project and its infrastructure snapshot through Guide sync
         #[arg(long)]

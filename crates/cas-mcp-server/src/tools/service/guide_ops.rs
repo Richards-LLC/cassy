@@ -44,14 +44,17 @@ pub fn onboard(root: &Path, plan: Option<&Value>, apply: bool, local_only: bool)
         return Ok(json!(Guide::configured()?.onboard(root, None, OnboardMode::Preview)?));
     };
     let revision = read_revision(plan)?;
+    let evidence = plan["evidence"].as_str().filter(|s| !s.is_empty())
+        .ok_or_else(|| invalid("evidence", "preview again and keep the returned evidence unchanged"))?;
     if apply && revision.is_none() && plan["entry"]["state"] != "new" {
         return Err(invalid("revision", "only a new project can use null. Preview again before applying"));
     }
     let project = parse_project(&plan["entry"]["project"].to_string())?;
-    let mode = if apply { OnboardMode::Apply { revision, sync: !local_only } } else { OnboardMode::Preview };
+    let mode = if apply { OnboardMode::Apply { revision, sync: !local_only, evidence } } else { OnboardMode::Preview };
     let result = Guide::configured()?.onboard(root, Some(&project), mode)?;
     // A second preview must not give an old edit a fresh revision.
-    if !apply && (result.revision.as_deref() != revision || result.entry.revision.as_deref() != read_revision(&plan["entry"])?) {
+    if !apply && (result.evidence != evidence || result.revision.as_deref() != revision
+        || result.entry.revision.as_deref() != read_revision(&plan["entry"])?) {
         return Err(GuideError::Stale);
     }
     Ok(json!(result))

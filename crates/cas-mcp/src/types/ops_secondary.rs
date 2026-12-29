@@ -673,6 +673,11 @@ pub struct ThemeRequest {
     pub new_name: Option<String>,
 }
 
+// Parameter errors reach the caller before the Guide can screen the request.
+fn guide_flag<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<bool>, D::Error> {
+    deser::option_bool(input).map_err(|_| serde::de::Error::custom("apply and local_only must be booleans"))
+}
+
 /// Hitchhiker's Guide project directory request.
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -681,16 +686,16 @@ pub struct GuideRequest {
     #[schemars(schema_with = "crate::actions::guide_action_schema")]
     pub action: String,
 
-    #[schemars(description = "onboard: whole returned plan with only entry.project edited. Keep revision, including null for a new project. No credentials.")]
+    #[schemars(description = "onboard: whole returned plan with only entry.project edited. Keep evidence and revision, including null for a new project. No credentials.")]
     #[serde(default)]
     pub plan: Option<serde_json::Value>,
 
     #[schemars(description = "onboard: preview by default. True saves and syncs the project and its infrastructure snapshot after approval.")]
-    #[serde(default, deserialize_with = "deser::option_bool")]
+    #[serde(default, deserialize_with = "guide_flag")]
     pub apply: Option<bool>,
 
     #[schemars(description = "onboard with apply: save locally without syncing")]
-    #[serde(default, deserialize_with = "deser::option_bool")]
+    #[serde(default, deserialize_with = "guide_flag")]
     pub local_only: Option<bool>,
 
     /// Project to act on.

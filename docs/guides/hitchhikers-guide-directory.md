@@ -6,10 +6,12 @@ Cassy uses your Hitchhiker's Guide checkout for the CLI, MCP and Commander.
 
 From a registered Cassy checkout, run `cas guide onboard` or call the `guide`
 MCP tool with `{"action":"onboard"}`. This previews the project without saving.
-Review `entry.project`, `changed`, `missing` and the vault status. Fill in
+`capabilities` lists available operations. Review `entry.project`, `changed`,
+`missing` and the vault status. Fill in
 owners, documentation, procedures and deployment details in `entry.project`.
-Use vault names only. Keep credentials in 1Password. A missing `infra` entry
-refers to the separate infrastructure inventory collected on apply.
+Use vault names only. Keep credentials in 1Password. Review the infrastructure
+summary in `infra`. When `missing` includes `infra`, the inventory has yet
+to be saved.
 
 In MCP, send the whole result back as `plan` with only `entry.project` edited.
 Call `onboard` again to preview those changes. After approval, add `apply: true`
@@ -25,9 +27,10 @@ cas guide onboard plan.json
 cas guide onboard plan.json --apply    # after approval to share
 ```
 
-For local approval only, use `--apply --local-only`. Keep both revisions intact.
-A null top-level `revision` permits creation only. If the plan is stale, start
-from a fresh preview and reapply your edits.
+For local approval only, use `--apply --local-only`. Keep `evidence` and both
+revisions intact. A null top-level `revision` permits creation only. If the
+checkout scan, inventory or registry entry changes, start from a fresh preview
+and reapply your edits.
 
 Only `synced` confirms sharing. A `local_only` result stays on this machine.
 If sync fails after saving, the CLI exits nonzero and MCP sets `isError`.

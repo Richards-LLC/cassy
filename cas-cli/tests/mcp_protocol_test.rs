@@ -2137,6 +2137,12 @@ fn guide_entry_saved_in_the_cli_is_read_and_edited_over_mcp() {
     run(&["init", "--yes", "--no-integrations"]);
     let mut client = McpTestClient::spawn_command(command());
     client.initialize();
+    let token = format!("ghp_{}", "a1B2c3D4e5F6".repeat(3));
+    for flag in ["apply", "local_only"] {
+        let error = client.call_tool("guide", json!({"action":"onboard", (flag):token})).error.unwrap();
+        assert_eq!(error.code, -32602);
+        assert!(!format!("{error:?}").contains(&token));
+    }
     let mut guide_tool = |arguments: Value| {
         let response = client.call_tool("guide", arguments);
         response.result.expect("guide answers")
@@ -2186,7 +2192,6 @@ fn guide_entry_saved_in_the_cli_is_read_and_edited_over_mcp() {
     assert!(stderr.contains(body["issues"][0]["field"].as_str().unwrap()), "{stderr}");
     assert!(!stderr.contains("echo_probe_7"), "{stderr}");
 
-    let token = format!("ghp_{}", "a1B2c3D4e5F6".repeat(3));
     let mut leaky = current;
     leaky["project"]["strings"] = json!([{"key": "token", "label": "Token", "value": token, "kind": "note"}]);
     let refused = guide_tool(json!({"action": "save", "entry": leaky}));
@@ -2205,9 +2210,15 @@ fn guide_entry_saved_in_the_cli_is_read_and_edited_over_mcp() {
         // The shared Hitchhiker fixture reads the JSON subset of YAML.
         let before = serde_json::to_vec(&serde_yaml::from_slice::<Value>(&on_disk).unwrap()).unwrap();
         std::fs::write(&registry, &before).unwrap();
+        let workflow = project.join(".github/workflows/deploy.yml");
+        std::fs::create_dir_all(workflow.parent().unwrap()).unwrap();
+        std::fs::write(&workflow, "name: Deploy").unwrap();
+        assert!(Command::new("git").arg("add").arg(&workflow).current_dir(&project).status().unwrap().success());
         let mut plan = entry(&["guide", "onboard"]);
         assert_eq!(plan, guide_tool(json!({"action":"onboard"}))["structuredContent"]);
         assert_eq!(plan["status"], "preview");
+        assert!(plan["capabilities"].as_array().unwrap().contains(&json!("sync")));
+        assert_eq!(plan["infra"]["services"][0]["vendor_name"], "Neon");
         assert_eq!(plan["entry"]["project"]["primary_owner"], "Dana");
         for detail in ["docs", "procedures", "infra"] {
             assert!(plan["missing"].as_array().unwrap().contains(&json!(detail)));
@@ -2218,11 +2229,14 @@ fn guide_entry_saved_in_the_cli_is_read_and_edited_over_mcp() {
         let edited = entry(&["guide", "onboard", path]);
         assert_eq!(edited, guide_tool(json!({"action":"onboard", "plan":plan}))["structuredContent"]);
         assert!(edited["changed"].as_array().unwrap().contains(&json!("backup_owner")));
-        let mut incomplete = plan.clone();
-        incomplete.as_object_mut().unwrap().remove("revision");
+        for required in ["revision", "evidence"] {
+            let mut incomplete = plan.clone();
+            incomplete.as_object_mut().unwrap().remove(required);
+            let refusal = guide_tool(json!({"action":"onboard", "plan":incomplete, "apply":true}));
+            assert_eq!(refusal["structuredContent"]["kind"], "invalid");
+        }
         for request in [
             json!({"action":"onboard", "apply":true}),
-            json!({"action":"onboard", "plan":incomplete, "apply":true}),
             json!({"action":"onboard", "plan":plan, "apply":true, "project":"/other"}),
         ] {
             assert_eq!(guide_tool(request)["structuredContent"]["kind"], "invalid");
@@ -2232,6 +2246,11 @@ fn guide_entry_saved_in_the_cli_is_read_and_edited_over_mcp() {
         let secret = guide_tool(json!({"action":"onboard", "plan":leaky, "apply":true}));
         assert_eq!(secret["structuredContent"]["kind"], "secret");
         assert!(!secret.to_string().contains(&token));
+        std::fs::write(&workflow, "name: Changed").unwrap();
+        let changed = command().args(["--json", "guide", "onboard", path, "--apply"]).output().unwrap();
+        assert!(!changed.status.success());
+        assert_eq!(serde_json::from_slice::<Value>(&changed.stdout).unwrap()["kind"], "stale");
+        std::fs::write(&workflow, "name: Deploy").unwrap();
         assert_eq!(std::fs::read(&registry).unwrap(), before);
         assert!(!guide.join("guide/infra/acme.json").exists());
         let remote = guide.join("remote.json");
@@ -2271,6 +2290,12 @@ fn guide_entry_saved_in_the_cli_is_read_and_edited_over_mcp() {
         assert_eq!(partial["structuredContent"]["status"], "sync_failed");
         assert!(partial["structuredContent"]["recovery"].is_string());
         std::fs::remove_file(failed).unwrap();
+        std::fs::write(&workflow, "name: Changed").unwrap();
+        let stale = guide_tool(json!({"action":"onboard", "plan":partial["structuredContent"], "apply":true}));
+        assert_eq!(stale["structuredContent"]["kind"], "stale");
+        assert_eq!(std::fs::read(&registry).unwrap(), after);
+        assert!(!remote.exists());
+        std::fs::write(&workflow, "name: Deploy").unwrap();
         let shared = guide_tool(json!({"action":"onboard", "plan":partial["structuredContent"], "apply":true}));
         assert_eq!(shared["structuredContent"]["status"], "synced");
         assert_eq!(std::fs::read(remote).unwrap(), after);

@@ -634,6 +634,99 @@ Source: release assets.
                 unverified['receipt']['warnings'],
             )
 
+    def test_light_palette_overrides_backing_values_and_rgb_arity(self):
+        import json
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'styles').mkdir()
+            (root / 'styles/tokens.css').write_text(
+                ':root{--p-bg:#111318;--p-surface:#1b1f27;--p-ink:#f0f2f5;'
+                '--p-muted:#9aa3b2;--p-line:#2d3440;--p-accent:#7aa7ff}\n'
+                '@media not (prefers-color-scheme: dark){:root{'
+                '--p-bg:#faf9f6;--p-surface:#ffffff;--p-ink:#1d2428;'
+                '--p-muted:#5c6870;--p-line:#dde3e6;--p-accent:#336699}}\n'
+                '@media (prefers-color-scheme: dark){:root{--p-bg:#0d0f14;--p-accent:#8ab4ff}}\n'
+            )
+            (root / 'DESIGN.md').write_text(
+                '---\nname: NegatedDark\nsource:\n  - styles/tokens.css\nmaps:\n'
+                '  bg: "--p-bg"\n  surface: "--p-surface"\n  ink: "--p-ink"\n'
+                '  ink-muted: "--p-muted"\n  line: "--p-line"\n  verdict: "--p-accent"\n---\n'
+            )
+            (root / 'brand-guide').mkdir()
+            (root / 'brand-guide/README.md').write_text('# NegatedDark Brand Guide\n')
+            (root / 'brand-guide/DESIGN.md').write_text(
+                '---\nname: NegatedDark Docs\ninherits: ../DESIGN.md\n'
+                'colors:\n  verdict: "#1a4d2e"\n---\n'
+            )
+            res = brand.resolve(root, defaults=DEFAULTS, audience='customer')
+            self.assertEqual(res['receipt']['findings'], [], res['receipt'])
+            self.assertIn('--p-bg:#faf9f6', res['css'])
+            self.assertIn('--p-surface:#ffffff', res['css'])
+            self.assertIn('--verdict:#1a4d2e', res['css'])
+            self.assertIn('color-scheme:light', res['css'])
+            self.assertNotIn('#0d0f14', res['css'])
+            self.assertNotRegex(re.sub(r'/\*.*?\*/', '', res['css'], flags=re.S), r'prefers-color-scheme\s*:\s*dark')
+
+            (root / 'brand-guide/DESIGN.md').write_text(
+                '---\nname: BadOverride\ninherits: ../DESIGN.md\n'
+                'colors:\n  verdict: "rgb(12,34)"\n---\n'
+            )
+            bad_override = brand.resolve(root, defaults=DEFAULTS, audience='customer')
+            self.assertIsNone(bad_override['css'])
+            self.assertEqual(bad_override['receipt']['findings'][0]['code'], 'brand-roles-unresolved')
+            self.assertIn('--verdict', bad_override['receipt']['findings'][0]['message'])
+
+            (root / 'brand-guide/DESIGN.md').unlink()
+            (root / 'brand-guide/README.md').unlink()
+            (root / 'brand-guide').rmdir()
+            for label, css_text in (
+                ('missing-var', ':root{--p-bg:#faf9f6;--p-surface:#fff;--p-ink:#1d2428;--p-muted:#5c6870;--p-line:#dde3e6}'),
+                ('dark-only', '@media (prefers-color-scheme: dark){:root{--p-bg:#111;--p-surface:#222;--p-ink:#eee;--p-muted:#aaa;--p-line:#333;--p-accent:#7af}}'),
+                ('comment-and-nonroot', '/* --p-accent:#336699; */ .dark{--p-accent:#336699} :root{--p-bg:#faf9f6;--p-surface:#fff;--p-ink:#1d2428;--p-muted:#5c6870;--p-line:#dde3e6}'),
+                ('cyclic-var', ':root{--p-bg:#faf9f6;--p-surface:#fff;--p-ink:#1d2428;--p-muted:#5c6870;--p-line:#dde3e6;--p-accent:var(--loop);--loop:var(--p-accent)}'),
+                ('bad-rgb-arity', ':root{--p-bg:#faf9f6;--p-surface:#fff;--p-ink:#1d2428;--p-muted:#5c6870;--p-line:#dde3e6;--p-accent:rgb(12,34)}'),
+            ):
+                with self.subTest(case=label):
+                    (root / 'styles/tokens.css').write_text(css_text)
+                    unbacked = brand.resolve(root, defaults=DEFAULTS, audience='customer')
+                    self.assertIsNone(unbacked['css'], label)
+                    self.assertEqual(unbacked['receipt']['findings'][0]['code'], 'brand-roles-unresolved', label)
+
+            for good_val in ('rgb(12, 34, 56)', 'rgba(35, 33, 36, 0.14)', 'rgb(100%, 50%, 0%)', 'rgb(20 16 10 / 0.18)'):
+                with self.subTest(good_token=good_val):
+                    tok_path = root / 'good-tokens.json'
+                    tok_path.write_text(json.dumps({
+                        'color': {'light': {
+                            'bg': {'$value': '#fafbfc'}, 'surface': {'$value': '#ffffff'},
+                            'ink': {'$value': '#102a43'}, 'ink-muted': {'$value': '#486581'},
+                            'line': {'$value': '#d9e2ec'}, 'verdict': {'$value': good_val},
+                        }}
+                    }))
+                    ok = brand.resolve(root, defaults=DEFAULTS, tokens=tok_path, audience='customer')
+                    self.assertEqual(ok['receipt']['findings'], [], good_val)
+                    self.assertIn(f'--verdict:{good_val}', ok['css'])
+
+            for bad_val in ('rgb(12,34)', 'rgba(12, 34, 56)', 'rgb(12, 34, 56, 0.5)', 'rgba(1, 2, 3, 0.5, 1)', 'rgb(12 34 56 0.5)', 'rgb(12, 50%, 56)', 'rgb(256, 0, 0)'):
+                with self.subTest(bad_token=bad_val):
+                    tok_path = root / 'bad-tokens.json'
+                    tok_path.write_text(json.dumps({
+                        'color': {'light': {
+                            'bg': {'$value': '#fafbfc'}, 'surface': {'$value': '#ffffff'},
+                            'ink': {'$value': '#102a43'}, 'ink-muted': {'$value': '#486581'},
+                            'line': {'$value': '#d9e2ec'}, 'verdict': {'$value': bad_val},
+                        }}
+                    }))
+                    with self.assertRaises(ValueError):
+                        brand.resolve(root, defaults=DEFAULTS, tokens=tok_path, audience='customer')
+                    (root / 'DESIGN.md').write_text(
+                        '---\nname: BadColorMd\ncolors:\n  bg: "#fafbfc"\n  surface: "#ffffff"\n'
+                        f'  ink: "#102a43"\n  ink-muted: "#486581"\n  line: "#d9e2ec"\n  verdict: "{bad_val}"\n---\n'
+                    )
+                    bad_md = brand.resolve(root, defaults=DEFAULTS, audience='customer')
+                    self.assertIsNone(bad_md['css'], bad_val)
+                    self.assertEqual(bad_md['receipt']['findings'][0]['code'], 'brand-roles-unresolved', bad_val)
+
 
 
 @unittest.skipUnless(importlib.util.find_spec('pymupdf'), 'check-pdf needs PyMuPDF')

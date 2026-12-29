@@ -62,7 +62,7 @@ RADIUS_ALIASES = {'panel': ('panel', 'hero', 'dialog', 'card', 'xl', 'lg'),
 DEFAULT_REQUIRED_ROLES = ('bg', 'surface', 'surface-hero', 'ink', 'line', 'verdict', 'evidence')
 
 
-def alias_roles(present):
+def alias_roles(present, blocked=()):
     """Report roles absent from `present`, each named by its first present alias.
 
     Both brand paths use it, so every DESIGN.md wears the same report roles the
@@ -70,7 +70,7 @@ def alias_roles(present):
     """
     filled, defaulted = {}, []
     for role, aliases in ROLE_ALIASES.items():
-        if role not in present:
+        if role not in present and role not in blocked:
             alias = next((a for a in aliases if a in present or a in filled), None)
             if alias:
                 filled[role] = alias
@@ -79,8 +79,94 @@ def alias_roles(present):
     return filled, defaulted
 
 
-COLOR = re.compile(r'#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})\b|rgba?\([0-9.,% ]+\)')
+_HEX_RE = re.compile(r'#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})')
+_NUM_RE = re.compile(r'(?:\d+(?:\.\d+)?|\.\d+)')
+_PCT_RE = re.compile(r'(?:\d+(?:\.\d+)?|\.\d+)%')
+_SIGNED_NUM_RE = re.compile(r'-?(?:\d+(?:\.\d+)?|\.\d+)')
+_SIGNED_PCT_RE = re.compile(r'-?(?:\d+(?:\.\d+)?|\.\d+)%')
+_ANGLE_RE = re.compile(r'-?(?:\d+(?:\.\d+)?|\.\d+)(?:deg|rad|grad|turn)?', re.I)
+_COLOR_CANDIDATE = re.compile(
+    r'(?<![0-9a-fA-F])#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})(?![0-9a-fA-F])|\brgba?\([^()]*\)',
+    re.I,
+)
+_CSS_COLOR_SPACES = frozenset({
+    'srgb', 'srgb-linear', 'display-p3', 'a98-rgb', 'prophoto-rgb',
+    'rec2020', 'xyz', 'xyz-d50', 'xyz-d65',
+})
+_CSS_NAMED_COLORS = frozenset({
+    'aliceblue', 'antiquewhite', 'aqua', 'aquamarine', 'azure', 'beige', 'bisque', 'black',
+    'blanchedalmond', 'blue', 'blueviolet', 'brown', 'burlywood', 'cadetblue', 'chartreuse',
+    'chocolate', 'coral', 'cornflowerblue', 'cornsilk', 'crimson', 'cyan', 'darkblue',
+    'darkcyan', 'darkgoldenrod', 'darkgray', 'darkgreen', 'darkgrey', 'darkkhaki',
+    'darkmagenta', 'darkolivegreen', 'darkorange', 'darkorchid', 'darkred', 'darksalmon',
+    'darkseagreen', 'darkslateblue', 'darkslategray', 'darkslategrey', 'darkturquoise',
+    'darkviolet', 'deeppink', 'deepskyblue', 'dimgray', 'dimgrey', 'dodgerblue', 'firebrick',
+    'floralwhite', 'forestgreen', 'fuchsia', 'gainsboro', 'ghostwhite', 'gold', 'goldenrod',
+    'gray', 'green', 'greenyellow', 'grey', 'honeydew', 'hotpink', 'indianred', 'indigo',
+    'ivory', 'khaki', 'lavender', 'lavenderblush', 'lawngreen', 'lemonchiffon', 'lightblue',
+    'lightcoral', 'lightcyan', 'lightgoldenrodyellow', 'lightgray', 'lightgreen', 'lightgrey',
+    'lightpink', 'lightsalmon', 'lightseagreen', 'lightskyblue', 'lightslategray',
+    'lightslategrey', 'lightsteelblue', 'lightyellow', 'lime', 'limegreen', 'linen',
+    'magenta', 'maroon', 'mediumaquamarine', 'mediumblue', 'mediumorchid', 'mediumpurple',
+    'mediumseagreen', 'mediumslateblue', 'mediumspringgreen', 'mediumturquoise',
+    'mediumvioletred', 'midnightblue', 'mintcream', 'mistyrose', 'moccasin', 'navajowhite',
+    'navy', 'oldlace', 'olive', 'olivedrab', 'orange', 'orangered', 'orchid', 'palegoldenrod',
+    'palegreen', 'paleturquoise', 'palevioletred', 'papayawhip', 'peachpuff', 'peru', 'pink',
+    'plum', 'powderblue', 'purple', 'rebeccapurple', 'red', 'rosybrown', 'royalblue',
+    'saddlebrown', 'salmon', 'sandybrown', 'seagreen', 'seashell', 'sienna', 'silver',
+    'skyblue', 'slateblue', 'slategray', 'slategrey', 'snow', 'springgreen', 'steelblue',
+    'tan', 'teal', 'thistle', 'tomato', 'transparent', 'turquoise', 'violet', 'wheat',
+    'white', 'whitesmoke', 'yellow', 'yellowgreen',
+})
 SKIP_DIRS = {'node_modules', 'dist', 'build', 'out', 'coverage', 'target', 'vendor'}
+
+
+def _in_range(token, pattern, hi):
+    if not pattern.fullmatch(token):
+        return False
+    num = float(token[:-1] if token.endswith('%') else token)
+    return 0.0 <= num <= hi
+
+
+def _valid_alpha(token):
+    return _in_range(token, _NUM_RE, 1.0) or _in_range(token, _PCT_RE, 100.0)
+
+
+def _valid_rgb_color(value):
+    match = re.fullmatch(r'(rgba?)\(\s*(.+?)\s*\)', value.strip(), re.I)
+    if not match:
+        return False
+    fn, inner = match.group(1).lower(), match.group(2)
+    if ',' in inner:
+        if '/' in inner:
+            return False
+        parts = [p.strip() for p in inner.split(',')]
+        if len(parts) != (4 if fn == 'rgba' else 3):
+            return False
+        channels = parts[:3]
+        all_num = all(_in_range(c, _NUM_RE, 255.0) for c in channels)
+        all_pct = all(_in_range(c, _PCT_RE, 100.0) for c in channels)
+        if not (all_num or all_pct):
+            return False
+        return len(parts) == 3 or _valid_alpha(parts[3])
+    if '/' in inner:
+        halves = inner.split('/')
+        if len(halves) != 2 or not _valid_alpha(halves[1].strip()):
+            return False
+        channels = halves[0].split()
+    else:
+        if fn == 'rgba':
+            return False
+        channels = inner.split()
+    if len(channels) != 3:
+        return False
+    return all(_in_range(c, _NUM_RE, 255.0) or _in_range(c, _PCT_RE, 100.0) for c in channels)
+
+
+def _valid_token_color(value):
+    return isinstance(value, str) and value == value.strip() and bool(
+        _HEX_RE.fullmatch(value) or _valid_rgb_color(value)
+    )
 
 
 # --- A small YAML subset: the DESIGN.md frontmatter shapes design-spec writes.
@@ -185,9 +271,6 @@ def family_css(key, family):
     return '--font-' + key + ':' + ','.join('"' + f + '"' if ' ' in f else f for f in family)
 
 
-TOKEN_COLOR = re.compile(r'#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})|rgba?\([0-9.,% ]+\)')
-
-
 def _parse_token_colors(scheme_map):
     if not isinstance(scheme_map, dict):
         return {}
@@ -198,7 +281,7 @@ def _parse_token_colors(scheme_map):
         if not isinstance(token, dict) or '$value' not in token:
             raise ValueError('color tokens must be objects with a $value field')
         value = token['$value']
-        if not isinstance(value, str) or not re.fullmatch(r'[a-z][a-z0-9-]*', key) or not TOKEN_COLOR.fullmatch(value):
+        if not isinstance(value, str) or not re.fullmatch(r'[a-z][a-z0-9-]*', key) or not _valid_token_color(value):
             raise ValueError('color tokens must use named roles and hex or numeric rgb/rgba values')
         roles[key] = value
     return roles
@@ -288,6 +371,8 @@ def token_json(defaults, project_root, token_path, *, allow_defaults=True, requi
 
 DARK_SCHEME = re.compile(r'@media\s*\(\s*prefers-color-scheme\s*:\s*dark\s*\)')
 FONT_FILE = re.compile(r'url\("(\./[\w./-]+\.woff2)"\)')
+_PREFERS_SCHEME = re.compile(r'^prefers-color-scheme\s*:\s*(dark|light)$', re.I)
+_ROOT_NEGATION = re.compile(r':not\(\s*(?:\.[A-Za-z_-][\w-]*|\[[^\[\]]+\])\s*\)$', re.I)
 
 
 def _inside(base, path):
@@ -298,8 +383,209 @@ def _inside(base, path):
         return False
 
 
-def _strip_dark_media(css):
-    """Remove @media blocks guarded by prefers-color-scheme: dark."""
+def _skip_css_str(text, i):
+    q, j, n = text[i], i + 1, len(text)
+    while j < n:
+        if text[j] == '\\':
+            j += 2
+            continue
+        if text[j] == q:
+            return j + 1
+        j += 1
+    return n
+
+
+def _scan_balanced(text, i, open_c, close_c, *, comments=False):
+    depth, j, n = 1, i + 1, len(text)
+    while j < n and depth > 0:
+        if comments and text[j:j + 2] == '/*':
+            end = text.find('*/', j + 2)
+            j = n if end == -1 else end + 2
+        elif text[j] in ('"', "'"):
+            j = _skip_css_str(text, j)
+        elif text[j] == open_c:
+            depth += 1
+            j += 1
+        elif text[j] == close_c:
+            depth -= 1
+            j += 1
+        else:
+            j += 1
+    return j if depth == 0 else None
+
+
+def _strip_css_comments(css):
+    out, i, n = [], 0, len(css)
+    while i < n:
+        if css[i:i + 2] == '/*':
+            end = css.find('*/', i + 2)
+            i = n if end == -1 else end + 2
+            out.append(' ')
+        elif css[i] in ('"', "'"):
+            j = _skip_css_str(css, i)
+            out.append(css[i:j])
+            i = j
+        else:
+            out.append(css[i])
+            i += 1
+    return ''.join(out)
+
+
+def _split_top_level(text, sep):
+    parts, start, depth, bracket, i, n = [], 0, 0, 0, 0, len(text)
+    while i < n:
+        c = text[i]
+        if c in ('"', "'"):
+            i = _skip_css_str(text, i)
+            continue
+        depth += (c == '(') - (c == ')' and depth > 0)
+        bracket += (c == '[') - (c == ']' and bracket > 0)
+        if c == sep and depth == 0 and bracket == 0:
+            parts.append(text[start:i])
+            start = i + 1
+        i += 1
+    parts.append(text[start:])
+    return parts
+
+
+def _tokenize_media(expr):
+    tokens, i, n = [], 0, len(expr)
+    while i < n:
+        if expr[i].isspace():
+            i += 1
+        elif expr[i] == '(':
+            j = _scan_balanced(expr, i, '(', ')')
+            if j is None:
+                return None
+            tokens.append(('paren', expr[i + 1:j - 1].strip()))
+            i = j
+        else:
+            j = i
+            while j < n and not expr[j].isspace() and expr[j] not in '()':
+                j += 1
+            tokens.append(('word', expr[i:j]))
+            i = j
+    return tokens
+
+
+def _media_not(val):
+    if isinstance(val, bool):
+        return not val
+    s = val.strip()
+    return f'not {s}' if (s.startswith('(') or ' ' not in s) else f'not ({s})'
+
+
+def _media_and(items):
+    kept = []
+    for item in items:
+        if item is False:
+            return False
+        if item is not True:
+            kept.append(item)
+    if not kept:
+        return True
+    if len(kept) == 1:
+        return kept[0]
+    parts = [f'({p})' if re.search(r'\bor\b', p, re.I) and not (p.startswith('(') and p.endswith(')')) else p for p in kept]
+    return ' and '.join(parts)
+
+
+def _media_or(items, sep=' or '):
+    kept = []
+    for item in items:
+        if item is True:
+            return True
+        if item is not False:
+            kept.append(item)
+    return False if not kept else kept[0] if len(kept) == 1 else sep.join(kept)
+
+
+def _eval_media_paren(inner, medium):
+    match = _PREFERS_SCHEME.fullmatch(inner)
+    if match:
+        return match.group(1).lower() == 'light'
+    low = inner.lower()
+    if low.startswith('not ') or low.startswith('not(') or '(' in inner:
+        res = _eval_media_branch(inner, medium=medium)
+        if res is None or isinstance(res, bool) or (res.startswith('(') and res.endswith(')')):
+            return res
+        return f'({res})'
+    return f'({inner})'
+
+
+def _split_media_op(tokens, op):
+    groups, cur = [], []
+    for tok in tokens:
+        if tok[0] == 'word' and tok[1].lower() == op:
+            groups.append(cur)
+            cur = []
+        else:
+            cur.append(tok)
+    groups.append(cur)
+    return groups
+
+
+def _eval_media_seq(tokens, medium):
+    if not tokens:
+        return True
+    if tokens[0][0] == 'word' and tokens[0][1].lower() == 'only':
+        tokens = tokens[1:]
+        if not tokens:
+            return True
+    if tokens[0][0] == 'word' and tokens[0][1].lower() == 'not':
+        rest = _eval_media_seq(tokens[1:], medium)
+        return None if rest is None else _media_not(rest)
+    or_groups = _split_media_op(tokens, 'or')
+    if len(or_groups) > 1:
+        vals = [_eval_media_seq(group, medium) for group in or_groups]
+        return None if any(v is None for v in vals) else _media_or(vals)
+    vals = []
+    for group in _split_media_op(tokens, 'and'):
+        if not group:
+            return None
+        if group[0][0] == 'word' and group[0][1].lower() == 'not':
+            sub = _eval_media_seq(group[1:], medium)
+            if sub is None:
+                return None
+            vals.append(_media_not(sub))
+            continue
+        if len(group) != 1:
+            return None
+        kind, text = group[0]
+        if kind == 'paren':
+            sub = _eval_media_paren(text, medium)
+            if sub is None:
+                return None
+            vals.append(sub)
+        else:
+            low = text.lower()
+            vals.append(True if low == 'all' else (low == medium if medium is not None and low in ('screen', 'print', 'speech') else text))
+    return _media_and(vals)
+
+
+def _eval_media_branch(expr, *, medium=None):
+    tokens = _tokenize_media(expr)
+    return None if tokens is None else _eval_media_seq(tokens, medium)
+
+
+def _eval_media_prelude(prelude, *, medium=None):
+    cleaned = _strip_css_comments(prelude).strip()
+    if not cleaned:
+        return True
+    branches = []
+    for part in _split_top_level(cleaned, ','):
+        part = part.strip()
+        if not part:
+            continue
+        res = _eval_media_branch(part, medium=medium)
+        if res is None:
+            return None if medium is not None else cleaned
+        branches.append(res)
+    return True if not branches else _media_or(branches, sep=', ')
+
+
+def _materialize_light_media(css):
+    """Evaluate prefers-color-scheme @media blocks for light mode: unwrap light/negated-dark, drop dark."""
     out, i, n = [], 0, len(css)
     while i < n:
         if css[i:i + 2] == '/*':
@@ -308,15 +594,7 @@ def _strip_dark_media(css):
             out.append(css[i:end])
             i = end
         elif css[i] in ('"', "'"):
-            q, j = css[i], i + 1
-            while j < n:
-                if css[j] == '\\':
-                    j += 2
-                    continue
-                if css[j] == q:
-                    j += 1
-                    break
-                j += 1
+            j = _skip_css_str(css, i)
             out.append(css[i:j])
             i = j
         elif css[i:i + 6].lower() == '@media' and (i + 6 == n or not (css[i + 6].isalnum() or css[i + 6] in '-_')):
@@ -326,15 +604,7 @@ def _strip_dark_media(css):
                     end = css.find('*/', j + 2)
                     j = n if end == -1 else end + 2
                 elif css[j] in ('"', "'"):
-                    q, j = css[j], j + 1
-                    while j < n:
-                        if css[j] == '\\':
-                            j += 2
-                            continue
-                        if css[j] == q:
-                            j += 1
-                            break
-                        j += 1
+                    j = _skip_css_str(css, j)
                 else:
                     j += 1
             if j >= n or css[j] != '{':
@@ -342,43 +612,232 @@ def _strip_dark_media(css):
                 i = j + 1
                 continue
             prelude = css[i + 6:j]
-            depth, k = 1, j + 1
-            while k < n and depth > 0:
-                if css[k:k + 2] == '/*':
-                    end = css.find('*/', k + 2)
-                    k = n if end == -1 else end + 2
-                elif css[k] in ('"', "'"):
-                    q, k = css[k], k + 1
-                    while k < n:
-                        if css[k] == '\\':
-                            k += 2
-                            continue
-                        if css[k] == q:
-                            k += 1
-                            break
-                        k += 1
-                elif css[k] == '{':
-                    depth += 1
-                    k += 1
-                elif css[k] == '}':
-                    depth -= 1
-                    k += 1
-                else:
-                    k += 1
-            if depth != 0:
-                out.append(css[i:k])
-            elif re.search(r'prefers-color-scheme\s*:\s*dark\b', re.sub(r'/\*.*?\*/', '', prelude, flags=re.S), re.I):
-                kept = [part.strip() for part in prelude.split(',')
-                        if not re.search(r'prefers-color-scheme\s*:\s*dark\b', re.sub(r'/\*.*?\*/', '', part, flags=re.S), re.I)]
-                if kept:
-                    out.append('@media ' + ', '.join(kept) + '{' + _strip_dark_media(css[j + 1:k - 1]) + '}')
+            k = _scan_balanced(css, j, '{', '}', comments=True)
+            if k is None:
+                out.append(css[i:])
+                break
+            body = _materialize_light_media(css[j + 1:k - 1])
+            if re.search(r'prefers-color-scheme\b', _strip_css_comments(prelude), re.I):
+                res = _eval_media_prelude(prelude, medium=None)
+                if res is True:
+                    out.append(body)
+                elif res is not False:
+                    out.append('@media ' + res + '{' + body + '}')
             else:
-                out.append(css[i:j + 1] + _strip_dark_media(css[j + 1:k - 1]) + '}')
+                out.append(css[i:j + 1] + body + '}')
             i = k
         else:
             out.append(css[i])
             i += 1
     return ''.join(out)
+
+
+def _single_root_specificity(selector):
+    s, negations = ' '.join(selector.strip().split()), 0
+    while True:
+        match = _ROOT_NEGATION.search(s)
+        if not match:
+            break
+        negations += 1
+        s = s[:match.start()].strip()
+    base = {
+        ':where(html)': 0, ':where(:root)': 0, ':where(html:root)': 0,
+        'html': 1, ':is(html)': 1, ':root': 2, ':is(:root)': 2,
+        'html:root': 3, ':is(html:root)': 3, ':root:root': 4,
+    }.get(s.lower())
+    return None if base is None else base + negations * 2
+
+
+def _root_selector_specificity(selector_list):
+    valid = [sp for sp in (_single_root_specificity(part) for part in _split_top_level(selector_list, ',')) if sp is not None]
+    return max(valid) if valid else None
+
+
+def _walk_css_block(css, medium, state, in_root_spec=None):
+    i, n = 0, len(css)
+    while i < n:
+        while i < n and css[i].isspace():
+            i += 1
+        if i >= n:
+            break
+        start, depth = i, 0
+        while i < n:
+            c = css[i]
+            if c in ('"', "'"):
+                i = _skip_css_str(css, i)
+                continue
+            if c == '(':
+                depth += 1
+            elif c == ')' and depth > 0:
+                depth -= 1
+            elif depth == 0 and c in '{;':
+                break
+            i += 1
+        if i < n and css[i] == '{':
+            end = _scan_balanced(css, i, '{', '}')
+            if end is None:
+                break
+            prelude, body, i = css[start:i].strip(), css[i + 1:end - 1], end
+            if prelude.startswith('@'):
+                at = re.match(r'^@([A-Za-z-]+)', prelude)
+                at_name = at.group(1).lower() if at else ''
+                if at_name == 'media':
+                    if _eval_media_prelude(prelude[len('@media'):], medium=medium) is True:
+                        _walk_css_block(body, medium, state, in_root_spec=in_root_spec)
+                elif at_name == 'layer':
+                    _walk_css_block(body, medium, state, in_root_spec=in_root_spec)
+            elif in_root_spec is None:
+                spec = _root_selector_specificity(prelude)
+                if spec is not None:
+                    _walk_css_block(body, medium, state, in_root_spec=spec)
+        else:
+            chunk = css[start:i].strip()
+            if i < n and css[i] == ';':
+                i += 1
+            if in_root_spec is not None and ':' in chunk:
+                prop, val = chunk.split(':', 1)
+                prop = prop.strip()
+                if re.fullmatch(r'--[A-Za-z0-9_-]+', prop):
+                    val = val.strip()
+                    imp = re.search(r'\s*!\s*important\s*$', val, re.I)
+                    if imp:
+                        val = val[:imp.start()].strip()
+                    key = prop[2:]
+                    state['order'] += 1
+                    rank = (1 if imp else 0, in_root_spec, state['order'])
+                    if key not in state['props'] or rank >= state['props'][key][0]:
+                        state['props'][key] = (rank, val)
+
+
+def _extract_light_root_props(css, medium):
+    state = {'order': 0, 'props': {}}
+    _walk_css_block(_strip_css_comments(css), medium, state)
+    return {k: v for k, (_, v) in state['props'].items()}
+
+
+def _valid_hsl_color(value):
+    match = re.fullmatch(r'(hsla?)\(\s*(.+?)\s*\)', value.strip(), re.I)
+    if not match:
+        return False
+    fn, inner = match.group(1).lower(), match.group(2)
+    if ',' in inner:
+        if '/' in inner:
+            return False
+        parts = [p.strip() for p in inner.split(',')]
+        if len(parts) != (4 if fn == 'hsla' else 3):
+            return False
+        if not (_ANGLE_RE.fullmatch(parts[0]) and _in_range(parts[1], _PCT_RE, 100.0) and _in_range(parts[2], _PCT_RE, 100.0)):
+            return False
+        return len(parts) == 3 or _valid_alpha(parts[3])
+    if '/' in inner:
+        halves = inner.split('/')
+        if len(halves) != 2 or not _valid_alpha(halves[1].strip()):
+            return False
+        channels = halves[0].split()
+    else:
+        if fn == 'hsla':
+            return False
+        channels = inner.split()
+    return (
+        len(channels) == 3
+        and bool(_ANGLE_RE.fullmatch(channels[0]))
+        and (_in_range(channels[1], _PCT_RE, 100.0) or _in_range(channels[1], _NUM_RE, 100.0))
+        and (_in_range(channels[2], _PCT_RE, 100.0) or _in_range(channels[2], _NUM_RE, 100.0))
+    )
+
+
+def _valid_css4_color_fn(value):
+    match = re.fullmatch(r'(hwb|oklch|lch|oklab|lab|color)\(\s*(.+?)\s*\)', value.strip(), re.I)
+    if not match or ',' in match.group(2):
+        return False
+    fn, inner = match.group(1).lower(), match.group(2)
+    if '/' in inner:
+        halves = inner.split('/')
+        if len(halves) != 2 or not _valid_alpha(halves[1].strip()):
+            return False
+        parts = halves[0].split()
+    else:
+        parts = inner.split()
+    if fn == 'color':
+        return len(parts) == 4 and parts[0].lower() in _CSS_COLOR_SPACES and all(
+            _SIGNED_NUM_RE.fullmatch(c) or _SIGNED_PCT_RE.fullmatch(c) for c in parts[1:]
+        )
+    if len(parts) != 3:
+        return False
+    if fn == 'hwb':
+        return bool(
+            _ANGLE_RE.fullmatch(parts[0])
+            and (_in_range(parts[1], _PCT_RE, 100.0) or _in_range(parts[1], _NUM_RE, 100.0))
+            and (_in_range(parts[2], _PCT_RE, 100.0) or _in_range(parts[2], _NUM_RE, 100.0))
+        )
+    if fn in ('oklch', 'lch'):
+        return bool(
+            (_NUM_RE.fullmatch(parts[0]) or _PCT_RE.fullmatch(parts[0]))
+            and (_NUM_RE.fullmatch(parts[1]) or _PCT_RE.fullmatch(parts[1]))
+            and _ANGLE_RE.fullmatch(parts[2])
+        )
+    return all(_SIGNED_NUM_RE.fullmatch(c) or _SIGNED_PCT_RE.fullmatch(c) for c in parts)
+
+
+def _strip_mix_pct(part):
+    s = part.strip()
+    m = re.match(r'^((?:\d+(?:\.\d+)?|\.\d+)%)\s+(.+)$', s)
+    if m and _in_range(m.group(1), _PCT_RE, 100.0):
+        return m.group(2).strip()
+    m = re.match(r'^(.+?)\s+((?:\d+(?:\.\d+)?|\.\d+)%)$', s)
+    return m.group(1).strip() if m and _in_range(m.group(2), _PCT_RE, 100.0) else s
+
+
+def _is_valid_css_color(value, depth=0):
+    if not isinstance(value, str):
+        return False
+    val = value.strip()
+    if not val:
+        return False
+    if _HEX_RE.fullmatch(val) or _valid_rgb_color(val) or _valid_hsl_color(val) or _valid_css4_color_fn(val) or val.lower() in _CSS_NAMED_COLORS:
+        return True
+    if depth < 6 and val.lower().startswith('color-mix(') and val.endswith(')'):
+        args = [a.strip() for a in _split_top_level(val[len('color-mix('):-1], ',')]
+        if len(args) == 3 and args[0].lower().startswith('in '):
+            return _is_valid_css_color(_strip_mix_pct(args[1]), depth + 1) and _is_valid_css_color(_strip_mix_pct(args[2]), depth + 1)
+    return False
+
+
+def _expand_css_vars(expr, props, visiting):
+    out, i, n = [], 0, len(expr)
+    while i < n:
+        if expr[i:i + 4].lower() == 'var(' and (i == 0 or not (expr[i - 1].isalnum() or expr[i - 1] in '-_')):
+            j = _scan_balanced(expr, i + 3, '(', ')')
+            if j is None:
+                return None
+            parts = _split_top_level(expr[i + 4:j - 1], ',')
+            var_name = parts[0].strip()
+            fallback = ','.join(parts[1:]).strip() if len(parts) > 1 else None
+            if not re.fullmatch(r'--[A-Za-z0-9_-]+', var_name):
+                return None
+            key, resolved = var_name[2:], None
+            if key not in visiting and key in props:
+                cand = _expand_css_vars(props[key], props, visiting | {key})
+                resolved = cand if cand and cand.strip() else None
+            if resolved is None and fallback is not None:
+                cand = _expand_css_vars(fallback, props, visiting | {key})
+                resolved = cand if cand and cand.strip() else None
+            if resolved is None:
+                return None
+            out.append(resolved)
+            i = j
+        else:
+            out.append(expr[i])
+            i += 1
+    return ''.join(out)
+
+
+def _resolve_css_color(name, props):
+    raw = props.get(name)
+    if raw is None:
+        return None
+    expanded = _expand_css_vars(raw, props, {name})
+    return expanded.strip() if expanded is not None and _is_valid_css_color(expanded) else None
 
 
 def _resolve_asset(project_root, owner_path, named, guide_dir=None):
@@ -441,7 +900,7 @@ def design_md(project_root, path, meta, head, required=(), nearer_chain=(), warn
     roles = re.findall(r'^\s+([a-z][a-z0-9-]*):\s*"?(--[a-z][\w-]*)"?\s*$', maps.group(1), re.M)
     if not roles:
         return None
-    override_css, override_roles = value_overrides(
+    override_css, override_roles, invalid_override_roles = value_overrides(
         project_root, nearer_chain, warnings if warnings is not None else [], local_fonts
     )
     css = []
@@ -457,32 +916,51 @@ def design_md(project_root, path, meta, head, required=(), nearer_chain=(), warn
         if '</' in content or '@import' in content or re.search(r'url\(\s*(?!["\']?data:)', content):
             raise ValueError(f'{rel(project_root, path)} CSS sources may hold only tokens and local font faces: ' + sheet.name)
         if override_roles:
-            # Single-scheme light overrides must not leave a parent dark scheme active.
-            content = _strip_dark_media(content)
+            content = _materialize_light_media(content)
         else:
-            # Print is always the light set: a dark-scheme block applies on screen only.
             content = DARK_SCHEME.sub('@media screen and (prefers-color-scheme: dark)', content)
         css.append(content)
-    # A role named like its variable is already defined; aliasing it would be a cycle.
     aliases = ['--' + role + ':var(' + name + ')' for role, name in roles if '--' + role != name]
-    # Declared roles stay authoritative; a report role neither maps nor sheets
-    # define takes the project's semantic alias, as value keys do.
-    present = {role for role, _ in roles} | set(re.findall(r'--([a-z][a-z0-9-]*)\s*:', '\n'.join(css)))
-    present |= override_roles
-    filled = alias_roles(present)[0]
+    base_blocks = css + [':root{' + ';'.join(aliases) + '}'] + ([override_css] if override_css else [])
+    base_css = '\n'.join(base_blocks)
+    screen_props = _extract_light_root_props(base_css, 'screen')
+    print_props = _extract_light_root_props(base_css, 'print')
+    for role in invalid_override_roles:
+        screen_props.pop(role, None)
+        print_props.pop(role, None)
+    valid_roles = {
+        name for name in (set(screen_props) & set(print_props))
+        if _resolve_css_color(name, screen_props) and _resolve_css_color(name, print_props)
+    }
+    explicit_roles = {role for role, _ in roles} | override_roles | invalid_override_roles
+    filled = alias_roles(valid_roles, blocked=explicit_roles - valid_roles)[0]
     aliases += ['--' + role + ':var(--' + alias + ')' for role, alias in filled.items()]
-    unresolved = [role for role in required if role not in present and role not in filled]
     blocks = css + [':root{' + ';'.join(aliases) + '}']
     if override_css:
         blocks.append(override_css)
-    return '\n'.join(blocks), unresolved
+    final_css = '\n'.join(blocks)
+    final_screen = _extract_light_root_props(final_css, 'screen')
+    final_print = _extract_light_root_props(final_css, 'print')
+    for role in invalid_override_roles:
+        final_screen.pop(role, None)
+        final_print.pop(role, None)
+    unresolved = [
+        role for role in required
+        if not (_resolve_css_color(role, final_screen) and _resolve_css_color(role, final_print))
+    ]
+    return final_css, unresolved
 
 
 # --- design-spec value keys: colors, typography, rounded.
 
 def color_value(value):
-    match = COLOR.search(str(value)) if value is not None else None
-    return match.group(0) if match else None
+    if value is None:
+        return None
+    for match in _COLOR_CANDIDATE.finditer(str(value)):
+        token = match.group(0)
+        if _valid_token_color(token):
+            return token
+    return None
 
 
 def families(value):
@@ -556,17 +1034,21 @@ def _font_decl(project_root, role, names, local, warnings, faces):
 def value_overrides(project_root, nearer_chain, warnings, local_fonts=()):
     """Explicit color/typography/rounded overrides declared by nearer DESIGN.md files."""
     if not nearer_chain:
-        return None, set()
+        return None, set(), set()
     colors, typography, rounded = {}, {}, {}
     for _, meta, *_ in reversed(nearer_chain):
         for target, key in ((colors, 'colors'), (typography, 'typography'), (rounded, 'rounded')):
             if isinstance(meta.get(key), dict):
                 target.update(meta[key])
-    roles = {}
+    roles, invalid_roles = {}, set()
     for role, value in colors.items():
+        if not re.fullmatch(r'[a-z][a-z0-9-]*', str(role)):
+            continue
         color = color_value(value)
-        if re.fullmatch(r'[a-z][a-z0-9-]*', str(role)) and color:
+        if color:
             roles[role] = color
+        else:
+            invalid_roles.add(role)
     css_vars = ['--' + role + ':' + value for role, value in roles.items()]
     faces, picked = [], pick_type(typography, fill_missing=False)
     for role in ('display', 'body', 'mono'):
@@ -584,28 +1066,32 @@ def value_overrides(project_root, nearer_chain, warnings, local_fonts=()):
         if role not in rounded and value is not None and re.fullmatch(r'[0-9.]+(?:px|rem|em|%)?', str(value)):
             css_vars.append('--radius-' + role + ':' + str(value))
     if not css_vars and not faces:
-        return None, set()
+        return None, set(), invalid_roles
     if roles:
         css_vars.append('color-scheme:light')
     css = '\n'.join(faces + ([':root{' + ';'.join(css_vars) + '}'] if css_vars else []))
-    return css, set(roles)
+    return css, set(roles), invalid_roles
 
 
 def value_keys(project_root, chain, warnings, local_fonts=(), required=()):
     """CSS from the merged colors/typography/rounded values, or None without colors."""
     colors, typography, rounded = {}, {}, {}
-    for path, meta in reversed(chain):  # ancestor first; the nearer file overrides
+    for path, meta in reversed(chain):
         for target, key in ((colors, 'colors'), (typography, 'typography'), (rounded, 'rounded')):
             if isinstance(meta.get(key), dict):
                 target.update(meta[key])
-    roles = {}
+    roles, invalid_roles = {}, set()
     for role, value in colors.items():
+        if not re.fullmatch(r'[a-z][a-z0-9-]*', str(role)):
+            continue
         color = color_value(value)
-        if re.fullmatch(r'[a-z][a-z0-9-]*', str(role)) and color:
+        if color:
             roles[role] = color
+        else:
+            invalid_roles.add(role)
     if not roles:
         return None
-    filled, defaulted = alias_roles(roles)
+    filled, defaulted = alias_roles(roles, blocked=invalid_roles)
     for role, alias in filled.items():
         roles[role] = roles[alias]
     unresolved = [role for role in required if role not in roles]
@@ -1147,8 +1633,7 @@ def resolve(project_root, *, defaults, tokens=None, audience='internal', surface
                     if idx == 0:
                         break
                 if css and unresolved:
-                    # The report close gate requires these roles; refuse now, not at close.
-                    message = (f'{rel(root, path)} maps declare no report role or alias for: '
+                    message = (f'{rel(root, path)} maps declare no backed light color for: '
                                + ', '.join('--' + role for role in unresolved))
                     _add_problem(problems, 'brand-roles-unresolved', message)
                 if css:

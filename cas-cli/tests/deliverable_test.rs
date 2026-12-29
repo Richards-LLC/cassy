@@ -1047,4 +1047,71 @@ fn deliverable_customer_refuses_invalid_guide_and_handles_overrides() {
         receipt["warnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().contains("--tokens overrides")),
         "{receipt}"
     );
+
+    fs::remove_dir_all(root.join("brand-guide")).unwrap();
+    fs::remove_dir_all(root.join("docs")).unwrap();
+    let bad_rgb_tokens = root.join("bad-rgb.json");
+    fs::write(
+        &bad_rgb_tokens,
+        r##"{"color":{"light":{"bg":{"$value":"#fafbfc"},"surface":{"$value":"#ffffff"},"ink":{"$value":"#102a43"},"ink-muted":{"$value":"#486581"},"line":{"$value":"#d9e2ec"},"verdict":{"$value":"rgb(12,34)"}}}}"##,
+    )
+    .unwrap();
+    cas_cmd(root)
+        .args(["--json", "deliverable", "brand", "--audience", "customer", "--tokens"])
+        .arg(&bad_rgb_tokens)
+        .args(["--css-out"])
+        .arg(&bad_css)
+        .assert()
+        .failure();
+    assert!(!bad_css.exists(), "invalid rgb arity must not write --css-out");
+
+    fs::create_dir_all(root.join("styles")).unwrap();
+    fs::write(
+        root.join("styles/tokens.css"),
+        "@media not (prefers-color-scheme: dark){:root{--p-bg:#faf9f6;--p-surface:#ffffff;--p-ink:#1d2428;--p-muted:#5c6870;--p-line:#dde3e6;--p-accent:#336699}}\n\
+         @media (prefers-color-scheme: dark){:root{--p-bg:#0d0f14;--p-accent:#8ab4ff}}\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("DESIGN.md"),
+        "---\nname: NegatedDark\nsource:\n  - styles/tokens.css\nmaps:\n  bg: \"--p-bg\"\n  surface: \"--p-surface\"\n  ink: \"--p-ink\"\n  ink-muted: \"--p-muted\"\n  line: \"--p-line\"\n  verdict: \"--p-accent\"\n---\n",
+    )
+    .unwrap();
+    fs::create_dir_all(root.join("brand-guide")).unwrap();
+    fs::write(root.join("brand-guide/README.md"), "# Guide\n").unwrap();
+    fs::write(
+        root.join("brand-guide/DESIGN.md"),
+        "---\nname: NegatedDark Docs\ninherits: ../DESIGN.md\ncolors:\n  verdict: '#1a4d2e'\n---\n",
+    )
+    .unwrap();
+    let negated_out = root.join("report/negated-dark.html");
+    let negated = cas_cmd(root)
+        .args(["--json", "deliverable", "finalize", "report/draft.html", "--audience", "customer", "--out"])
+        .arg(&negated_out)
+        .assert()
+        .success();
+    let receipt: Value = serde_json::from_slice(&negated.get_output().stdout).unwrap();
+    assert_eq!(receipt["findings"], Value::Array(vec![]), "{receipt}");
+    let html = fs::read_to_string(&negated_out).unwrap();
+    assert!(html.contains("--p-bg:#faf9f6") && html.contains("--verdict:#1a4d2e") && !html.contains("#0d0f14"), "{html}");
+
+    fs::write(
+        root.join("styles/tokens.css"),
+        ":root{--p-bg:#faf9f6;--p-surface:#ffffff;--p-ink:#1d2428;--p-muted:#5c6870;--p-line:#dde3e6}\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("brand-guide/DESIGN.md"),
+        "---\nname: UnbackedGuide\ninherits: ../DESIGN.md\ntypography:\n  display: { fontFamily: Newsreader }\n---\n",
+    )
+    .unwrap();
+    let unbacked_out = root.join("report/unbacked.html");
+    let unbacked = cas_cmd(root)
+        .args(["--json", "deliverable", "finalize", "report/draft.html", "--audience", "customer", "--out"])
+        .arg(&unbacked_out)
+        .assert()
+        .code(1);
+    let receipt: Value = serde_json::from_slice(&unbacked.get_output().stdout).unwrap();
+    assert_eq!(receipt["findings"][0]["code"], "brand-roles-unresolved", "{receipt}");
+    assert!(!unbacked_out.exists(), "unbacked CSS mapping must not write customer HTML");
 }

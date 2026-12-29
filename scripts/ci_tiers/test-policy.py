@@ -1369,8 +1369,28 @@ shutil.copyfile(os.environ['FIXTURE_INSTALLER'],sys.argv[sys.argv.index('-o')+1]
                                ({'SELECTED_SUITE_EVENT': 'false', 'TEST_COMPILE': 'skipped'}, True)]:
             with self.subTest(**values):
                 self.assertEqual(self.run_body(step['run'], {**healthy, **values}).returncode == 0, passes)
-        self.assertIs(self.gh_value(step['env']['FULL_SUITE_EVENT'], {'github.event_name': 'schedule'}), True)
-        self.assertIs(self.gh_value(step['env']['FULL_SUITE_EVENT'], {'github.event_name': 'merge_group'}), False)
+        # A release precheck is a dispatch whose suite gates its verdict (run
+        # 52560919923 was green with shard 5/6 red); other full suites only file an issue.
+        issue = next(s for s in job['steps'] if s.get('name') == 'File the failed full suite')
+        for event, ref, gates in [('workflow_dispatch', 'refs/heads/precheck/' + 'a' * 40, True),
+                                  ('workflow_dispatch', 'refs/heads/main', False),
+                                  ('schedule', 'refs/heads/main', False),
+                                  ('merge_group', 'refs/heads/gh-readonly-queue/main/pr-1', True)]:
+            for build, shards in [('success', 'success'), ('success', 'failure'), ('success', 'cancelled'),
+                                  ('failure', 'skipped'), ('cancelled', 'skipped')]:
+                with self.subTest(event=event, ref=ref, build=build, shards=shards):
+                    context = {**{f'needs.{name}.result': 'success' for name in results.values()},
+                               'github.event_name': event, 'github.ref': ref,
+                               'needs.ci-diff.outputs.class': 'rust-touched',
+                               'needs.ci-diff.outputs.run-fast-validation': 'true',
+                               'needs.fast-validation-suite-build.result': build,
+                               'needs.fast-validation-suite-shards.result': shards}
+                    self.assertTrue(self.gh_expr(step['if'], context))
+                    env = {key: str(value).lower() if isinstance(value := self.gh_value(raw, context), bool) else value
+                           for key, raw in step['env'].items()}
+                    red = shards != 'success'
+                    self.assertEqual(self.run_body(step['run'], env).returncode != 0, gates and red)
+                    self.assertEqual(self.gh_expr(issue['if'], context), event != 'merge_group' and red)
         # Every red input-gated lane is reported in the same run, not just the first.
         result = self.run_body(step['run'], {**healthy, 'LIGHT': 'failure', 'JOURNEYS': 'failure'})
         self.assertIn('LIGHT', result.stdout)

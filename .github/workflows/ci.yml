@@ -1927,7 +1927,7 @@ jobs:
           JOURNEYS_PRIOR_URL: ${{ needs.ci-diff.outputs.journeys-prior-url }}
           TEST_COMPILE: ${{ needs.test-compile-guard.result }}
           SUITE_SHARDS: ${{ needs.fast-validation-suite-build.outputs.shards }}
-          FULL_SUITE_EVENT: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+          FULL_SUITE_EVENT: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !startsWith(github.ref, 'refs/heads/precheck/')) }}
           SELECTED_SUITE_EVENT: ${{ !inputs.full-set && github.event_name == 'merge_group' }}
         run: |
           # cas-9b47: a queue entry runs only its affected tests, so it needs the
@@ -1938,7 +1938,8 @@ jobs:
             if [[ "$SELECTED_SUITE_EVENT" == true ]]; then
               test "$TEST_COMPILE" = success
             fi
-            # Scheduled and dispatched full suites file an issue instead.
+            # Scheduled and dispatched full suites file an issue instead. A
+            # release precheck is a dispatch whose verdict must include its suite.
             if [[ "$FULL_SUITE_EVENT" != true ]]; then
               test "$SUITE_BUILD" = success
               [[ "$SHARDS" == success || ( "$SHARDS" == skipped && "$SUITE_SHARDS" == "[]" ) ]]

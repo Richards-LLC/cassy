@@ -640,6 +640,55 @@ fn is_credential(text: &str) -> bool {
     looks_like_secret(text) || cas_core::secrets::first_secret(text).is_some()
 }
 
+/// The Guide's env_op.rs grammar, requiring at least one project pointer.
+/// Comments and non-secret literals must pass the same screen as Guide entries.
+pub fn is_env_op_contract(text: &str) -> bool {
+    use regex::Regex;
+    use std::sync::LazyLock;
+
+    static KEY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-zA-Z_][a-zA-Z0-9_]*$").unwrap());
+    static POINTER: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^op://ps-[a-z0-9-]+-(dev|prod)/[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$").unwrap()
+    });
+    // The Guide matches these markers anywhere in an assignment key. A
+    // commented-out assignment or an inline comment is still visible to Read.
+    static SECRET_ASSIGNMENT: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)(KEY|SECRET|TOKEN|PASS|PRIVATE|CREDENTIAL|DATABASE_URL|DSN|AUTH)[a-z0-9_]*\s*[:=]").unwrap()
+    });
+
+    if text.contains('\0') {
+        return false;
+    }
+    let mut has_pointer = false;
+    for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
+        // Header detection is anchored at the start of the value or comment.
+        if let Some((_, comment)) = line.split_once('#')
+            && (is_credential(comment.trim())
+                || comment.split_once('=').is_some_and(|(_, value)| is_credential(value.trim())))
+        {
+            return false;
+        }
+        if !line.starts_with('#') {
+            let Some((key, value)) = line.split_once('=') else { return false };
+            let value = value.trim();
+            if !KEY.is_match(key.trim()) || is_credential(value) {
+                return false;
+            }
+            if POINTER.is_match(value) {
+                has_pointer = true;
+                continue;
+            }
+            if value.to_ascii_lowercase().contains("op://") {
+                return false;
+            }
+        }
+        if SECRET_ASSIGNMENT.is_match(line) || is_credential(line) {
+            return false;
+        }
+    }
+    has_pointer
+}
+
 /// The Guide's credential test: a known token format, a private key, a secret query parameter or a URL with a password.
 fn looks_like_secret(text: &str) -> bool {
     const TOKEN_PREFIXES: [&str; 9] = ["sk_live_", "sk_test_", "rk_live_", "ghp_", "gho_", "ghs_", "ghu_", "github_pat_", "AKIA"];

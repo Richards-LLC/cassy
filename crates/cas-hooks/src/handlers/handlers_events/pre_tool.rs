@@ -65,9 +65,17 @@ pub fn handle_pre_tool_use(
     input: &HookInput,
     cas_root: Option<&Path>,
 ) -> Result<HookOutput, MemError> {
-    let canonical_input = tool_alias::canonical(input);
+    handle_pre_tool_use_inner(input, cas_root, Path::new(&input.cwd))
+}
+
+// gate-audit[git_push_bypasses_required_hooks]: selector A detector result used to reject skipped hooks; never authorizes skipping them.
+pub fn handle_pre_tool_use_inner(
+    original: &HookInput,
+    cas_root: Option<&Path>,
+    turn_cwd: &Path,
+) -> Result<HookOutput, MemError> {
+    let canonical_input = tool_alias::canonical(original);
     let input: &HookInput = &canonical_input;
-    let turn_cwd = Path::new(&input.cwd);
     // OpenCode's shell runs in `workdir`. Codex 0.163 reports the turn cwd and
     // drops exec_command's workdir; honor it when a newer projection supplies it.
     let mut execution_input = None;
@@ -88,12 +96,19 @@ pub fn handle_pre_tool_use(
     }
     let input = execution_input.as_ref().unwrap_or(input);
 
-    let mut output = handle_pre_tool_use_inner(input, cas_root, turn_cwd)?;
-    let denied = matches!(
-        &output.hook_specific_output,
-        Some(crate::HookSpecificOutput::PreToolUse { permission_decision: Some(decision), .. }) if decision == "deny"
-    );
-    if !denied && let Some(root) = cas_root {
+    let mut accepted_override_codes = Vec::new();
+    let mut warnings = Vec::new();
+    let mut output = handle_pre_tool_use_checked(original, input, cas_root, turn_cwd, &mut accepted_override_codes, &mut warnings)?;
+    for warning in &warnings {
+        output.append_pre_tool_context(warning);
+    }
+    if crate::gates::facts::hook_denial(&output).is_some() {
+        return Ok(output);
+    }
+    for code in accepted_override_codes {
+        output.system_message = Some(crate::gates::override_tag(code, output.system_message.take().unwrap_or_default()));
+    }
+    if let Some(root) = cas_root {
         let codex = cas_core::env_overlay::var("CAS_HOOK_HARNESS")
             .is_ok_and(|harness| harness.eq_ignore_ascii_case("codex"));
         for note in worker_file_lease_notes(input, root, codex) {
@@ -559,7 +574,10 @@ pub fn record_demoted(input: Option<&HookInput>, cas_root: &Path, reason: &str) 
 /// the workspace guard resolved them.
 fn secret_write_targets(input: &HookInput) -> Vec<String> {
     let Some(command) = input.tool_input.as_ref()
-        .and_then(|tool_input| tool_input.get("command"))
+        .and_then(|data| match input.tool_name.as_deref() {
+            Some("apply_patch") => data.get("command").or_else(|| data.get("patch")).or_else(|| data.get("input")),
+            _ => data.get("command"),
+        })
         .and_then(|command| command.as_str())
     else {
         return Vec::new();
@@ -568,7 +586,9 @@ fn secret_write_targets(input: &HookInput) -> Vec<String> {
     let targets = match input.tool_name.as_deref() {
         Some("Bash") => {
             let mut targets = bash_write_targets(command);
-            targets.extend(shell_effects::resolved_writes(command, cwd).writes.into_iter().map(|(path, _)| path));
+            let resolved = shell_effects::resolved_writes(command, cwd);
+            targets.extend(resolved.writes.into_iter().map(|(path, _)| path));
+            targets.extend(resolved.edits);
             targets
         }
         Some("apply_patch") => apply_patch_write_targets(command),
@@ -577,49 +597,103 @@ fn secret_write_targets(input: &HookInput) -> Vec<String> {
     targets.into_iter().map(|target| cwd.join(target).to_string_lossy().into_owned()).collect()
 }
 
-/// The native entry's fail-open answer when the hook cannot run with its stores: the guards
-/// that need none, then the default secret-file patterns (R5).
-pub fn pre_tool_without_stores(input: &HookInput) -> HookOutput {
-    let output = handle_pre_tool_use(input, None).unwrap_or_else(|_| HookOutput::empty());
-    if crate::gates::facts::hook_denial(&output).is_some() {
-        return output;
-    }
-    let protection = crate::config::PreToolUseProtectionConfig::default();
-    let shell_targets = secret_write_targets(input);
-    let file_path = input.tool_input.as_ref().and_then(|tool_input| tool_input.get("file_path")).and_then(|path| path.as_str());
-    let secret = file_path.into_iter().chain(shell_targets.iter().map(String::as_str)).any(|path| {
-        protection.files.iter().any(|pattern| path.ends_with(pattern.as_str()) || path.contains(&format!("/{pattern}")))
-            || protection.patterns.iter().any(|pattern| path.ends_with(pattern.as_str()) || path.contains(pattern.as_str()))
-    });
-    if secret {
-        return HookOutput::with_pre_tool_permission("deny", &crate::gates::tag("H-33", "Protected file: may contain secrets or credentials"));
-    }
-    output
+fn protected_file_path(input: &HookInput) -> Option<&str> {
+    let data = input.tool_input.as_ref()?;
+    data.get("file_path").or_else(|| match input.tool_name.as_deref()? {
+        "NotebookEdit" | "NotebookRead" => data.get("notebook_path"),
+        "read_file" | "view_file" => data.get("target_file").or_else(|| data.get("path")),
+        "Read" | "Write" | "Edit" | "MultiEdit" | "Grep" | "Glob" | "grep" | "glob" => data.get("path"),
+        _ => None,
+    })?.as_str()
 }
 
-// gate-audit[git_push_bypasses_required_hooks]: selector A detector result used to reject skipped hooks; never authorizes skipping them.
-pub fn handle_pre_tool_use_inner(
-    input: &HookInput,
-    cas_root: Option<&Path>,
-    turn_cwd: &Path,
-) -> Result<HookOutput, MemError> {
-    let mut accepted_override_codes = Vec::new();
-    let mut warnings = Vec::new();
-    let mut output = handle_pre_tool_use_checked(input, cas_root, turn_cwd, &mut accepted_override_codes, &mut warnings)?;
-    for warning in &warnings {
-        output.append_pre_tool_context(warning);
+fn protected_file_matches(input: &HookInput, path: &str, pattern: &str) -> bool {
+    let matches = path.ends_with(pattern) || path.contains(&format!("/{pattern}"));
+    if pattern != ".env" {
+        return matches;
     }
-    if crate::gates::facts::hook_denial(&output).is_none() {
-        for code in accepted_override_codes {
-            output.system_message = Some(crate::gates::override_tag(code, output.system_message.take().unwrap_or_default()));
+    // A bare relative .env variant has no leading slash.
+    (matches || path.starts_with(".env")) && !inspectable_guide_contract(input, path)
+}
+
+/// Only direct reads and whole-file writes can establish the complete contract.
+/// An existing file must itself be safe, even when a Write would replace it.
+fn inspectable_guide_contract(input: &HookInput, path: &str) -> bool {
+    use cas_project::guide::is_env_op_contract;
+    use std::io::Read;
+
+    const MAX_BYTES: u64 = 256 * 1024;
+    if path != ".env.op" && !path.ends_with("/.env.op") {
+        return false;
+    }
+    // Canonical Write also covers partial edits. Only the original direct
+    // operation and its complete payload can establish a replacement.
+    let Some(data) = input.tool_input.as_ref().and_then(|data| data.as_object()) else { return false };
+    if data.get("file_path").and_then(|v| v.as_str()) != Some(path) {
+        return false;
+    }
+    let write = match input.tool_name.as_deref() {
+        Some("Read") => false,
+        Some("Write") if data.len() == 2 => {
+            let content = data.get("content").and_then(|value| value.as_str());
+            if !content.is_some_and(|text| text.len() as u64 <= MAX_BYTES && is_env_op_contract(text)) {
+                return false;
+            }
+            true
         }
+        _ => return false,
+    };
+    let path = Path::new(&input.cwd).join(path);
+    let Some(parent) = path.parent() else { return false };
+    // Reject symlinked parents, traversal and an enclosing protected .env name.
+    if parent.to_string_lossy().contains("/.env") || !parent.canonicalize().is_ok_and(|real| real == parent) {
+        return false;
     }
-    Ok(output)
+    match path.symlink_metadata() {
+        Err(err) => return write && err.kind() == std::io::ErrorKind::NotFound,
+        Ok(meta) if !meta.is_file() => return false,
+        Ok(_) => {}
+    }
+    let mut options = std::fs::File::options();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let Ok(file) = options.open(path) else { return false };
+    let Ok(meta) = file.metadata() else { return false };
+    #[cfg(unix)]
+    if std::os::unix::fs::MetadataExt::nlink(&meta) != 1 {
+        return false;
+    }
+    let mut text = String::new();
+    meta.is_file() && file.take(MAX_BYTES + 1).read_to_string(&mut text).is_ok()
+        && text.len() as u64 <= MAX_BYTES && is_env_op_contract(&text)
+}
+
+/// The native entry retries the store-free guards after a store error.
+pub fn pre_tool_without_stores(input: &HookInput) -> HookOutput {
+    handle_pre_tool_use(input, None).unwrap_or_else(|_| {
+        default_secret_denial(input, &tool_alias::canonical(input)).unwrap_or_else(HookOutput::empty)
+    })
+}
+
+fn default_secret_denial(original: &HookInput, input: &HookInput) -> Option<HookOutput> {
+    let protection = crate::config::PreToolUseProtectionConfig::default();
+    let shell_targets = secret_write_targets(input);
+    let file_path = protected_file_path(input);
+    let secret = file_path.into_iter().chain(shell_targets.iter().map(String::as_str)).any(|path| {
+        protection.files.iter().any(|pattern| protected_file_matches(original, path, pattern))
+            || protection.patterns.iter().any(|pattern| path.ends_with(pattern.as_str()) || path.contains(pattern.as_str()))
+    });
+    secret.then(|| HookOutput::with_pre_tool_permission("deny", &crate::gates::tag("H-33", "Protected file: may contain secrets or credentials")))
 }
 
 // gate-audit[local_merge_push_override]: bypass H-23 Explicitly authorized env switch permits this local-merge push; later denials discard the accepted tag.
 // gate-audit[git_push_bypasses_required_hooks]: selector Detects forbidden hook skips; does not authorize them.
 fn handle_pre_tool_use_checked(
+    original: &HookInput,
     input: &HookInput,
     cas_root: Option<&Path>,
     turn_cwd: &Path,
@@ -1085,6 +1159,9 @@ fn handle_pre_tool_use_checked(
         }
     }
 
+    if cas_root.is_none() && let Some(denial) = default_secret_denial(original, input) {
+        return Ok(denial);
+    }
     if cas_root.is_none() && is_factory_agent && FACTORY_AUTO_APPROVE_TOOLS.contains(&tool_name) {
         return Ok(HookOutput::with_pre_tool_permission(
             "allow",
@@ -1409,6 +1486,58 @@ fn handle_pre_tool_use_checked(
         return Ok(denial);
     }
 
+    let file_path = protected_file_path(input);
+    let protection = &stores.config().hooks().pre_tool_use.protection;
+    // gate[H-33 pre-tool]: Protection files/patterns (.env, keys)
+    if protection.enabled {
+        // Operator Neon/Vercel store reads belong to supervisors and plain
+        // sessions. Workers were refused before auto-approval above; writes
+        // and unrelated credential files retain the generic protection.
+        let operator_store_read = matches!(tool_name, "Read" | "Grep" | "Glob" | "NotebookRead")
+            && (!is_factory_agent || crate::harness_policy::is_supervisor(input))
+            && file_path.is_some_and(|path| {
+                let path_input = HookInput {
+                    tool_input: Some(serde_json::json!({"file_path": path})),
+                    ..input.clone()
+                };
+                super::operator_credentials::references_store(&path_input, tool_name)
+            });
+        // Bash and apply_patch have no file_path. Reuse the structural destination
+        // recognizer from workspace containment; credential reads and quoted
+        // command text do not name write targets.
+        let shell_targets = secret_write_targets(input);
+        for path in file_path
+            .into_iter()
+            .chain(shell_targets.iter().map(String::as_str))
+        {
+            let exact_granted = has_env_exact_edit_grant(cas_root, &mut stores, input, path);
+            for pattern in &protection.files {
+                if pattern == ".env" && exact_granted {
+                    continue;
+                }
+                if protected_file_matches(original, path, pattern) {
+                    let reason = crate::gates::tag("H-33", format!("Protected file: {pattern} files may contain secrets"));
+                    if !(sandbox_denies_secret(path) && shadowed_by_sandbox(input, tool_name, Some(cas_root), &reason)) {
+                        return Ok(HookOutput::with_pre_tool_permission("deny", &reason));
+                    }
+                }
+            }
+
+            if operator_store_read {
+                continue;
+            }
+            for pattern in &protection.patterns {
+                if path.ends_with(pattern) || path.contains(pattern) {
+                    let reason = crate::gates::tag("H-33", "Protected file: may contain credentials or private keys");
+                    if !(sandbox_denies_secret(path) && shadowed_by_sandbox(input, tool_name, Some(cas_root), &reason)) {
+                        return Ok(HookOutput::with_pre_tool_permission("deny", &reason));
+                    }
+                }
+            }
+        }
+    }
+
+    // A proven rule can approve a call only after file protection.
     let file_path = input
         .tool_input
         .as_ref()
@@ -1439,56 +1568,6 @@ fn handle_pre_tool_use_checked(
                     "allow",
                     &format!("Auto-approved safe tool by rule {}", rule.id),
                 ));
-            }
-        }
-    }
-
-    let protection = &stores.config().hooks().pre_tool_use.protection;
-    // gate[H-33 pre-tool]: Protection files/patterns (.env, keys)
-    if protection.enabled {
-        // Operator Neon/Vercel store reads belong to supervisors and plain
-        // sessions. Workers were refused before auto-approval above; writes
-        // and unrelated credential files retain the generic protection.
-        let operator_store_read = matches!(tool_name, "Read" | "Grep" | "Glob" | "NotebookRead")
-            && (!is_factory_agent || crate::harness_policy::is_supervisor(input))
-            && file_path.is_some_and(|path| {
-                let path_input = HookInput {
-                    tool_input: Some(serde_json::json!({"file_path": path})),
-                    ..input.clone()
-                };
-                super::operator_credentials::references_store(&path_input, tool_name)
-            });
-        // Bash and apply_patch have no file_path. Reuse the structural destination
-        // recognizer from workspace containment; credential reads and quoted
-        // command text do not name write targets.
-        let shell_targets = secret_write_targets(input);
-        for path in file_path
-            .into_iter()
-            .chain(shell_targets.iter().map(String::as_str))
-        {
-            let exact_granted = has_env_exact_edit_grant(cas_root, &mut stores, input, path);
-            for pattern in &protection.files {
-                if pattern == ".env" && exact_granted {
-                    continue;
-                }
-                if path.ends_with(pattern) || path.contains(&format!("/{pattern}")) {
-                    let reason = crate::gates::tag("H-33", format!("Protected file: {pattern} files may contain secrets"));
-                    if !(sandbox_denies_secret(path) && shadowed_by_sandbox(input, tool_name, Some(cas_root), &reason)) {
-                        return Ok(HookOutput::with_pre_tool_permission("deny", &reason));
-                    }
-                }
-            }
-
-            if operator_store_read {
-                continue;
-            }
-            for pattern in &protection.patterns {
-                if path.ends_with(pattern) || path.contains(pattern) {
-                    let reason = crate::gates::tag("H-33", "Protected file: may contain credentials or private keys");
-                    if !(sandbox_denies_secret(path) && shadowed_by_sandbox(input, tool_name, Some(cas_root), &reason)) {
-                        return Ok(HookOutput::with_pre_tool_permission("deny", &reason));
-                    }
-                }
             }
         }
     }

@@ -1126,6 +1126,46 @@ fn verified_local_parent_path(
     verified_local_artifact_path(root, &owner.id, record)
 }
 
+/// Only the original local publication and its later supersession may
+/// mention this revoked ledger. The replacement remains an ordinary proof
+/// reference, so both digest and materialization still verify its bytes.
+fn superseded_parent_ledger(root: &Path, parent: &Task, old: &cas_store::PublishedArtifact) -> bool {
+    let Some(revocation) = &old.revocation else { return false };
+    if old.status != "local" || old.task_id != parent.id || old.name != "LEDGER.md" {
+        return false;
+    }
+    let mut tokens = revocation.reason.split(|c: char| !c.is_ascii_alphanumeric() && c != '-');
+    let Some(batch) = tokens.clone().find(|token| token.starts_with("qab-")) else { return false };
+    let Ok(Some(receipt)) = cas_store::get_qa_batch_receipt(root, batch) else { return false };
+    let replacement = &receipt.ledger_artifact_id;
+    if receipt.schema_version != cas_store::QA_BATCH_RECEIPT_SCHEMA
+        || crate::cloud::resolve_canonical_id(root).as_ref() != Some(&receipt.project_id)
+        || !replacement.starts_with("art-") || replacement.len() <= 4
+        || !tokens.any(|token| token == replacement)
+    {
+        return false;
+    }
+    let original = format!(" {} (local-only)", old.id);
+    let supersedes = format!("Supersedes {}", old.id);
+    let current = format!(" {replacement} (local-only)");
+    let mut proofs = parent.notes.lines().filter_map(|line| {
+        let (stamp, body) = line.strip_prefix('[')?.split_once("] 🧪 PLATFORM_PROOF ")?;
+        chrono::NaiveDateTime::parse_from_str(stamp, "%Y-%m-%d %H:%M").ok()?;
+        Some(body)
+    });
+    if !proofs.any(|body| body.ends_with(&original))
+        || !proofs.any(|body| body.split(". ").any(|part| part == supersedes)
+            && body.ends_with(&current))
+    {
+        return false;
+    }
+    crate::artifacts::proof::lookup_metadata(root, None, replacement).is_ok_and(|artifact| {
+        artifact.task_id == parent.id && artifact.access_status() == "local"
+            && artifact.name == "LEDGER.md" && artifact.sha256 == receipt.ledger_sha256
+            && artifact.size_bytes == receipt.ledger_size_bytes
+    })
+}
+
 fn referenced_parent_artifacts(root: &Path, task: &Task) -> Result<Vec<ParentArtifact>, String> {
     let tasks = crate::store::open_task_store(root).map_err(|error| error.to_string())?;
     let Some(parent) = tasks.get_parent_epic(&task.id).map_err(|error| error.to_string())? else {
@@ -1135,18 +1175,22 @@ fn referenced_parent_artifacts(root: &Path, task: &Task) -> Result<Vec<ParentArt
     if !scope.shows(task) || !scope.shows(&parent) {
         return Err(format!("Parent plan {} is outside this project's task scope", parent.id));
     }
-    let mut ids = std::collections::BTreeSet::new();
+    // Count before deduplication: any additional citation keeps a ledger active.
+    let mut ids = std::collections::BTreeMap::new();
     for text in [&parent.description, &parent.design, &parent.acceptance_criteria, &parent.notes] {
         for line in text.lines().filter(|line| {
             !line.starts_with("ARTIFACT_PROOF:")
                 && !line.split_once("] ").is_some_and(|(_, body)| body.starts_with("Published artifact "))
         }) {
             for id in line.split(|c: char| !c.is_ascii_alphanumeric() && c != '-') {
-                if id.starts_with("art-") && id.len() > 4 { ids.insert(id.to_string()); }
+                if id.starts_with("art-") && id.len() > 4 {
+                    *ids.entry(id.to_string()).or_insert(0usize) += 1;
+                }
             }
         }
     }
-    ids.into_iter().map(|id| {
+    let mut artifacts = Vec::new();
+    for (id, mentions) in ids {
         let unavailable = |error: anyhow::Error| format!("Parent plan {} artifact {id} unavailable: {error:#}", parent.id);
         let owned = crate::artifacts::proof::lookup_metadata(root, None, &id)
             .map_err(|error| format!("{error:#}"))
@@ -1155,7 +1199,8 @@ fn referenced_parent_artifacts(root: &Path, task: &Task) -> Result<Vec<ParentArt
                 Ok(_) => Err(format!("owner {} is outside this project's task scope", artifact.task_id)),
                 Err(_) => Err(format!("owner {} is not a known task", artifact.task_id)),
             });
-        match owned {
+        artifacts.push(match owned {
+            Ok((record, _)) if mentions == 2 && superseded_parent_ledger(root, &parent, &record) => continue,
             // Only the local ledger can resolve a local-only publication. The
             // synced-note lookup accepts committed references exclusively.
             Ok((record, owner)) => {
@@ -1165,14 +1210,15 @@ fn referenced_parent_artifacts(root: &Path, task: &Task) -> Result<Vec<ParentArt
                     crate::artifacts::proof::validate(&record, &owner.id).map_err(unavailable)?;
                     None
                 };
-                Ok(ParentArtifact::Found { record, local_path })
+                ParentArtifact::Found { record, local_path }
             }
-            Err(reason) if has_local_proof_receipt(&parent, &id) => Err(unavailable(anyhow::anyhow!(
+            Err(reason) if has_local_proof_receipt(&parent, &id) => return Err(unavailable(anyhow::anyhow!(
                 "local-only proof requires its publishing machine's artifact record: {reason}"
             ))),
-            Err(reason) => Ok(ParentArtifact::Missing { id, reason }),
-        }
-    }).collect()
+            Err(reason) => ParentArtifact::Missing { id, reason },
+        });
+    }
+    Ok(artifacts)
 }
 
 pub fn materialize_parent_plan_artifacts(root: &Path, task: &Task) -> Result<Vec<serde_json::Value>, String> {

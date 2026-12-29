@@ -102,6 +102,7 @@
 
 - **Package checks:** each member’s `src/lib.rs` documents dependency rules and a scoped `cas factory worker-check` command. `cas-operator-crypto` uses `--test interop`.
 - **Extracted tests:** `cas-cli/src/cli/factory/tests/worker_names.rs`, `cas-cli/src/mcp_app_tests/premerge_verification/candidate_reuse.rs`, `crates/cas-mux/src/mux_tests/launch_options.rs`.
+- `scripts/check-ci-journeys-reuse.sh` checks both hosted Commander journey shards before CI reuses a run.
 - **QA ownership:** `docs/qa/journeys.yaml` maps paths to journeys. `scripts/journeys-for-diff.py` selects them and `scripts/test-journey-selection.py` checks routing.
 - **Android QA:** `cas-cli/src/builtins/skills/cas-android-qa/SKILL.md` walks through emulator leases, evidence capture and release checks.
 - **Journey paths:** HUB-J26 covers `crates/cas-pty/src/pty/` (including `cpr_tests.rs`), HUB-J27 covers `crates/cas-factory-runtime/src/factory/daemon/runtime/supervisor_commands/` (including `tests.rs`).

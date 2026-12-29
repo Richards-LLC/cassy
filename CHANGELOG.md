@@ -7,6 +7,22 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [5.34.0] - 2026-12-29
+
+### Fixed — Factory
+
+- **Keep automatic reviews on the selected harness** — Was: a Codex reviewer could fall back to Claude when quota ran out. Now: set `factory.strict_cli = true` and `llm.reviewer.harness = "codex"` in the project configuration to keep reviews on Codex and leave unavailable reviews ready for retry.
+
+### Fixed — CI
+
+- **Commander browser checks run once for an unchanged merge** — Was: a pull request and its identical main landing ran both browser shards. Now: main can reuse both successful hosted shards when the pull request tree matches exactly. A factory Rust receipt skips browser work only when it also proves both browser shards.
+
+### Fixed — CI runners
+
+- **Keep sccache available on heavy runners** — The installer provisions
+  `sccache` in `/usr/local/bin`, outside Cargo's cache. Heavy runner startup
+  and Rust compilation use that executable by absolute path.
+
 ## [5.33.0] - 2026-12-28
 
 ### Added — Commander

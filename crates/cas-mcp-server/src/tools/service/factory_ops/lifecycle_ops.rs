@@ -3,6 +3,88 @@
 use super::*;
 
 impl CasService {
+    pub(in crate::tools::service) async fn factory_staff_ready(
+        &self,
+        mut req: FactoryRequest,
+    ) -> Result<CallToolResult, McpError> {
+        use cas_workflow::start_advice::staffing_plan;
+        use fs2::FileExt;
+
+        let caller = self.inner.resolve_live_supervisor_authority().map_err(|_| {
+            Self::error(ErrorCode::INVALID_REQUEST, "staff_ready requires a live registered supervisor")
+        })?;
+        let mut ctx = mcp_fleet_context();
+        ctx.factory_session = caller.factory_session.or(ctx.factory_session);
+        let root = &self.inner.cas_root;
+        let ids = req.task_ids.take().unwrap_or_default();
+        req.isolate = Some(true);
+        req.lane.get_or_insert_with(|| "standard".into());
+
+        // Registration follows enqueue. Serialize overlapping calls across MCP
+        // processes so a replay sees the first call's pending reservations.
+        let lock = std::fs::OpenOptions::new().create(true).truncate(false).write(true)
+            .open(root.join("staff_ready.lock"))
+            .map_err(|e| Self::error(ErrorCode::INTERNAL_ERROR, e.to_string()))?;
+        lock.try_lock_exclusive().map_err(|e| Self::error(ErrorCode::INVALID_REQUEST,
+            format!("Cannot reserve staff_ready dispatch ({e}). Retry after the active call finishes.")))?;
+
+        let mut plan = staffing_plan(root, &ids)
+            .map_err(|e| Self::error(ErrorCode::INVALID_PARAMS, e.to_string()))?;
+        if let Some(session) = ctx.factory_session.as_deref() {
+            cas_workflow::state_snapshot::record_approved(root, session, &ids)
+                .map_err(|e| Self::error(ErrorCode::INTERNAL_ERROR, e.to_string()))?;
+        }
+
+        let dispatched = !plan.start.is_empty();
+        let mut rows = Vec::with_capacity(ids.len());
+        loop {
+            let mut remaining = Vec::new();
+            for (id, on, why) in plan.waits {
+                match on.as_str() {
+                    "capacity" if !plan.start.is_empty() => remaining.push(id),
+                    "refused" => rows.push(format!("{id} refused — {why}")),
+                    "assignment" => rows.push(format!("{id} {why}")),
+                    _ => rows.push(format!("{id} held — {on}: {why}")),
+                }
+            }
+            for (id, note) in plan.start {
+                req.task_id = Some(id.clone());
+                let result = heap_future(|| self.factory_spawn_workers_in(&ctx, req.clone())).await;
+                match result {
+                    Ok(reply) => {
+                        let receipt = server_handler::first_tool_text(&reply).unwrap_or_default();
+                        rows.push(format!("{id} {receipt} — {note}"));
+                    }
+                    Err(error) => {
+                        if let Some(session) = ctx.factory_session.as_deref() {
+                            cas_workflow::state_snapshot::record_spawn_refusal(root, session, &id)
+                                .map_err(|e| Self::error(ErrorCode::INTERNAL_ERROR, e.to_string()))?;
+                        }
+                        rows.push(format!("{id} refused — {}", error.message));
+                    }
+                }
+            }
+            // A refusal or peer route can leave a slot free. Reconsider only
+            // capacity waits, never a task already attempted in this call.
+            if remaining.is_empty() {
+                break;
+            }
+            match staffing_plan(root, &remaining) {
+                Ok(next) => plan = next,
+                Err(error) => {
+                    rows.extend(remaining.iter().map(|id| format!("{id} held — {error}")));
+                    break;
+                }
+            }
+        }
+        // Filling the last slot also interrupts waits outside this batch.
+        if dispatched && let Some(session) = ctx.factory_session.as_deref() {
+            cas_workflow::state_snapshot::record_approved(root, session, &[])
+                .map_err(|e| Self::error(ErrorCode::INTERNAL_ERROR, e.to_string()))?;
+        }
+        Ok(Self::success(rows.join("\n")))
+    }
+
     pub async fn factory_spawn_workers(
         &self,
         req: FactoryRequest,

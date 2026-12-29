@@ -121,6 +121,7 @@ pub const COORDINATION_ACTIONS: &[&str] = &[
 pub const FACTORY_ACTIONS: &[&str] = &[
     // Fleet
     "spawn_workers",
+    "staff_ready",
     "shutdown_workers",
     "recycle_worker",
     "hold_worker",

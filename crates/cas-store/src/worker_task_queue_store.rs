@@ -32,6 +32,9 @@ pub struct WorkerTaskQueue {
     /// An execution that later blocks is a hold, not an unstarted spawn head.
     #[serde(default)]
     pub current_started: bool,
+    /// The started head was released. Only fresh executions may take this tail.
+    #[serde(default)]
+    pub detached: bool,
     pub pending: Vec<String>,
     /// An interrupted selection is retried by its predecessor, never popped twice.
     pub dispatch_from: Option<String>,
@@ -73,6 +76,21 @@ impl SqliteWorkerTaskQueueStore {
             .map(|json| serde_json::from_str(&json).map_err(|e| StoreError::Other(e.to_string())))
             .transpose()
             .map(Option::unwrap_or_default)
+    }
+
+    /// A direct start can run on a transferred worker. Mark the order by task
+    /// ID, preserving concurrent appends and fencing stale cursor writers.
+    pub fn mark_started(&self, task_id: &str) -> Result<()> {
+        let conn = crate::shared_db::lock_connection(&self.conn)?;
+        conn.execute(
+            "UPDATE worker_task_queues
+             SET state=json_set(state, '$.current_started', json('true'), '$.revision', revision+1),
+                 revision=revision+1
+             WHERE json_extract(state, '$.current_task')=?1
+               AND NOT coalesce(json_extract(state, '$.current_started'), 0)",
+            [task_id],
+        )?;
+        Ok(())
     }
 
     /// Compare-and-swap the complete queue, including selection/recovery state.
@@ -203,7 +221,6 @@ mod tests {
         let mut first = store.get("session", "worker").unwrap();
         let mut stale = first.clone();
         first.current_task = Some("cas-running".into());
-        first.current_started = true;
         first.context_reset_from = Some("old-agent|old-session".into());
         first.context_reset_request = Some(123);
         first.pending = vec!["cas-b".into(), "cas-a".into()];
@@ -212,6 +229,15 @@ mod tests {
         assert!(store.save("session", "worker", &mut stale).is_err());
         let reopened = SqliteWorkerTaskQueueStore::open(root.path()).unwrap();
         assert_eq!(reopened.get("session", "worker").unwrap(), first);
+        // Starting a pending task elsewhere must not mark the current head.
+        reopened.mark_started("cas-b").unwrap();
+        assert_eq!(store.get("session", "worker").unwrap(), first);
+        reopened.mark_started("cas-running").unwrap();
+        reopened.mark_started("cas-running").unwrap();
+        assert!(store.save("session", "worker", &mut first).is_err());
+        first.current_started = true;
+        first.revision += 1;
+        assert_eq!(store.get("session", "worker").unwrap(), first);
         // Admission while a cursor writer holds an old revision preserves the
         // cursor and fences its stale replacement; replay appends only once.
         assert!(reopened.admit_assignment("session", "worker", "cas-tail", None).unwrap());

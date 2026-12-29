@@ -12,6 +12,14 @@ use cas_repo_facts::project_scope::ProjectScope;
 use cas_store::TaskStore;
 use cas_types::{Task, TaskLease, TaskType};
 
+pub fn delivery_wait(root: &Path, store: &dyn TaskStore, task: &Task) -> Option<String> {
+    if crate::factory_delivery_wake::ready_delivery_contained(root, store, task) {
+        return Some("delivery already merged".into());
+    }
+    crate::pending_delivery::pending_branch(root, store, task)
+        .map(|branch| format!("delivery pending on {branch}"))
+}
+
 /// Ready tasks partitioned into `(staffable, pinned_lane_blocked)`.
 ///
 /// Starts from `store.list_ready()` (which enforces `requires-start`,
@@ -23,10 +31,7 @@ pub fn list_ready_tasks(
     store: &dyn TaskStore,
 ) -> cas_store::Result<(Vec<Task>, Vec<(Task, String)>)> {
     let mut tasks = store.list_ready()?;
-    tasks.retain(|task| {
-        !crate::factory_delivery_wake::ready_delivery_contained(cas_root, store, task)
-            && crate::pending_delivery::pending_branch(cas_root, store, task).is_none()
-    });
+    tasks.retain(|task| delivery_wait(cas_root, store, task).is_none());
     let mut unstaffable = crate::pinned_lane::unstaffable(cas_root, store, &tasks);
     let (staffable, pinned): (Vec<_>, Vec<_>) = tasks
         .into_iter()

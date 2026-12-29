@@ -337,6 +337,7 @@ impl CasCore {
                             &req.task_id, &agent_id, lease.epoch, "Task claim status write failed",
                         );
                     })?;
+                    self.record_queue_start(&req.task_id)?;
                 }
 
                 // Record working epic if this task belongs to one
@@ -454,18 +455,6 @@ impl CasCore {
         }
     }
 
-    /// Released work leaves its worker's queue (cas-526e). The release has
-    /// committed, so a queue failure is reported rather than returned.
-    async fn released_queue_notice(&self, id: &str, worker: Option<&str>) -> String {
-        let Some(worker) = worker else { return String::new() };
-        match self.drop_released_from_queue(id, worker).await {
-            Ok(Some(note)) => format!("\n{note}"),
-            Ok(None) => String::new(),
-            Err(e) => format!("\nTask queue not updated: {}", e.message),
-        }
-    }
-
-    /// Release a claimed task
     /// Release a task lease, with auto-recovery for dead-session orphans.
     ///
     /// ### Dead-session auto-recovery (EPIC cas-9508 / cas-1a7c)
@@ -496,6 +485,7 @@ impl CasCore {
             agent.role == cas_types::AgentRole::Supervisor && agent.is_alive()
         });
         let reviewer_name = caller.as_ref().map(|agent| agent.name.as_str()).unwrap_or(&agent_id);
+        let queues = self.lock_task_queues(&req.task_id).await?;
         let release_result = if is_live_supervisor {
             agent_store
                 .release_lease_for_task(
@@ -557,9 +547,9 @@ impl CasCore {
                         )),
                         data: None,
                     })?;
-                    let queue = self.released_queue_notice(&req.task_id, prior_assignee.as_deref()).await;
+                    self.settle_task_queues(queues, &task)?;
                     Ok(Self::success(format!(
-                        "Released task: {} (status reset from InProgress to Open){qa_warning}{queue}",
+                        "Released task: {} (status reset from InProgress to Open){qa_warning}",
                         req.task_id
                     )))
                 } else {
@@ -616,9 +606,9 @@ impl CasCore {
                                 )),
                                 data: None,
                             })?;
-                            let queue = self.released_queue_notice(&req.task_id, prior_assignee.as_deref()).await;
+                            self.settle_task_queues(queues, &task)?;
                             return Ok(Self::success(format!(
-                                "Released task: {} (auto-recovered from {:?} — lease was absent; status reset to Open){qa_warning}{queue}",
+                                "Released task: {} (auto-recovered from {:?} — lease was absent; status reset to Open){qa_warning}",
                                 req.task_id, prior_status
                             )));
                         }
@@ -810,6 +800,7 @@ impl CasCore {
             ))));
         }
 
+        let queues = self.lock_task_queues(&req.task_id).await?;
         // Force-release any active lease on the task (no ownership check).
         // `release_lease_for_task` returns Ok(true) if a lease was released,
         // Ok(false) if none existed — either is fine here.
@@ -845,11 +836,13 @@ impl CasCore {
             data: None,
         })?;
 
+        let settlement = self.settle_task_queues(queues, &task);
         cas_store::release_qa_claim_for_task(&self.cas_root, &req.task_id).map_err(|e| McpError {
             code: ErrorCode::INTERNAL_ERROR,
             message: Cow::from(format!("reset: failed to release QA pass claim: {e}")),
             data: None,
         })?;
+        settlement?;
 
         let _ = crate::config::operator_policy::append_factory_session_event(
             &self.cas_root,
@@ -1178,6 +1171,7 @@ impl CasCore {
                 &mut task, adoption, &target_agent.name, &agent_id, "transfer adopt_branch",
             );
         }
+        let queues = self.lock_task_queues(&req.task_id).await?;
         task.assignee = Some(target_name);
         task.deliverables.split_takeover = None;
         task.updated_at = chrono::Utc::now();
@@ -1232,6 +1226,7 @@ impl CasCore {
             ),
         };
 
+        self.settle_task_queues(queues, &task)?;
         let override_note = if prior_lease_holder.is_some() {
             "\n⚠️ Supervisor force-transfer used — audit entry appended to task notes."
         } else {

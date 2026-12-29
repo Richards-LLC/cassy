@@ -111,7 +111,9 @@ for (const [width, colorScheme] of [[1280, "light"], [390, "dark"]] as const) {
           entry: { ...(saved ?? PREVIEW), project: sent.project ?? saved?.project ?? PREVIEW.project },
           revision: saved ? `shared-${saves.length}` : null, status, recovery,
           changed: saved ? [] : Object.keys(sent.project ?? PREVIEW.project),
-          missing: sent.project ? ["infra", "ci_deploy.rollback"] : ["primary_owner", "backup_owner", "infra", "ci_deploy.rollback"],
+          evidence: saved ? "saved-snapshot" : "proposed-snapshot",
+          infra: { sources: ["vercel.json"], services: [{ vendor_name: "Vercel", category: "Hosting" }] },
+          missing: [...(!saved && !sent.project ? ["primary_owner", "backup_owner"] : []), "procedures", ...(!saved ? ["infra"] : []), "ci_deploy.rollback"],
           vaults: Object.values(PREVIEW.project.vaults).map(name => ({ name, state: "unverified" })),
         });
         if (sent.action === "preview") return route.fulfill({ headers, json: plan("preview") });
@@ -163,6 +165,8 @@ for (const [width, colorScheme] of [[1280, "light"], [390, "dark"]] as const) {
         await expect(sheet(page)).toContainText("share the entire project record and its infrastructure snapshot");
         await expect(sheet(page)).toContainText("Daniel V · backup Sam K");
         await expect(sheet(page)).toContainText("Infrastructure, Rollback");
+        await expect(sheet(page)).toContainText("Vercel · Hosting");
+        await expect(sheet(page)).toContainText("vercel.json");
         await expect(sheet(page)).toContainText(KEY);
         expect(saves).toHaveLength(0);
       });
@@ -171,14 +175,14 @@ for (const [width, colorScheme] of [[1280, "light"], [390, "dark"]] as const) {
         await expect(notice).toContainText("Sync failed");
         await expect(notice).not.toContainText("synced");
         await expect(field("backup_owner")).toHaveValue("Sam K");
-        expect(saves).toEqual([{ project_key: KEY, action: "create_and_sync", project: { ...PREVIEW.project, name: "Gabber Studio", scope: "client", primary_owner: "Daniel V", backup_owner: "Sam K" } }]);
+        expect(saves).toEqual([{ project_key: KEY, action: "create_and_sync", evidence: "proposed-snapshot", project: { ...PREVIEW.project, name: "Gabber Studio", scope: "client", primary_owner: "Daniel V", backup_owner: "Sam K" } }]);
       });
       await journey.stage("Review again and confirm verified sync", async () => {
         await press("Review sync");
         await press("Retry sync");
         await expect(notice).toContainText("Gabber Studio synced");
         await expect(sheet(page).locator("[data-platform='mobile_ios']")).toContainText("testflight");
-        expect(saves[1]).toEqual({ ...saves[0], action: { update_and_sync: { revision: "shared-1" } } });
+        expect(saves[1]).toEqual({ ...saves[0], evidence: "saved-snapshot", action: { update_and_sync: { revision: "shared-1" } } });
       });
       await journey.stage("Change the backup owner locally", async () => {
         await press("Edit");

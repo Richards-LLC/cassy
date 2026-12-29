@@ -16,7 +16,7 @@ const SCAN: GuideEntry["scan"] = { repo: "Richards-LLC/ozer-health", workflows: 
 // What the hub sends: a linked project with a checkout on the machine carries its scan; one without has scan null and no drift.
 const entry = (project: GuideProject = OZER, revision = "r1", scan: GuideEntry["scan"] = SCAN): GuideEntry => ({ revision, state: "linked", project, scan, scan_error: null, drift: [] });
 
-const plan = (item = entry()): GuidePlan => ({ entry: item, revision: "shared-1", status: "preview", changed: [], missing: ["backup_owner"], vaults: [], recovery: null });
+const plan = (item = entry()): GuidePlan => ({ entry: item, revision: "shared-1", evidence: "checkout-1", infra: { sources: [], services: [] }, status: "preview", changed: [], missing: ["backup_owner"], vaults: [], recovery: null });
 
 beforeAll(() => {
   HTMLDialogElement.prototype.showModal = function() { this.setAttribute("open", ""); };
@@ -92,9 +92,9 @@ it.each(["unsupported", "auth_required"] as const)("keeps local editing availabl
   expect(host.save).toHaveBeenCalledWith("atlas", expect.objectContaining({ base_revision: "r1" }));
 });
 
-it("stops review when only the shared revision changed", async () => {
+it.each(["revision", "evidence"])("stops review when only the shared %s changed", async key => {
   const onboard = vi.fn<GuideHost["onboard"]>().mockResolvedValueOnce(plan())
-    .mockResolvedValue({ ...plan(), revision: "shared-2" });
+    .mockResolvedValue({ ...plan(), [key]: "changed" });
   const host = setup({ onboard });
   await editOzer();
   type("backup_owner", "Priya N");
@@ -144,7 +144,9 @@ it("holds a save until required fields and link addresses are filled in", async 
 it("clears a rejected credential and never repeats it", async () => {
   const secret = ["sk", "live", "NotARealKeyButShapedLikeOne"].join("_"); // assembled so secret scanners do not match the fixture
   const save = vi.fn<GuideHost["save"]>().mockRejectedValueOnce(new HubRequestError("POST /v1/guide/save failed (422)", 422, "secret", undefined, { error: "secret", field: "strings[0].value" })).mockImplementation(async (_machine, body) => entry(body.project, "r2"));
-  setup({ save });
+  const onboard = vi.fn<GuideHost["onboard"]>().mockResolvedValueOnce(plan())
+    .mockRejectedValue(new HubRequestError("POST /v1/guide/save failed (422)", 422, "secret", undefined, { error: "secret", field: "checkout evidence" }));
+  setup({ save, onboard });
   await editOzer();
   type("strings[0].value", secret);
   submit();
@@ -154,7 +156,10 @@ it("clears a rejected credential and never repeats it", async () => {
   expect(field.getAttribute("aria-invalid")).toBe("true");
   expect(document.body.innerHTML).not.toContain(secret);
   type("strings[0].value", "https://staging.ozer.example"); // the cleared value is required, so the save waits for its replacement
+  $('[data-act="review"]').click();
+  await vi.waitFor(() => expect($(".guide-notice").textContent).toContain("Your edits are still here"));
   submit();
   await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+  expect(save.mock.calls[1]![1].project).toEqual(OZER);
   expect(JSON.stringify(save.mock.calls[1])).not.toContain(secret);
 });

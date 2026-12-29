@@ -32,12 +32,14 @@ export interface GuideSave { project_key: string; base_revision: string | null; 
 
 export type GuideOnboard = { project_key: string } & (
   | { action: "preview"; project?: GuideProject }
-  | { action: "create_and_sync" | { update_and_sync: { revision: string } }; project: GuideProject }
+  | { action: "create_and_sync" | { update_and_sync: { revision: string } }; project: GuideProject; evidence: string }
 );
 export interface GuidePlan {
   entry: GuideEntry;
   /** Sharing precondition, independent of entry.revision (local save). */
   revision: string | null;
+  evidence: string;
+  infra: { sources: string[]; services: { vendor_name: string; category: string }[] } | null;
   changed: string[];
   missing: string[];
   vaults: { name: string; state: string }[];

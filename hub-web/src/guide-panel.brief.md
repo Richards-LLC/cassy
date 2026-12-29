@@ -26,7 +26,7 @@ No raw YAML or JSON editor, no secret fields, no 1Password or deploy controls an
 
 ## Interface direction
 
-`GET /v1/guide/projects` and `GET /v1/guide/project` need machine read access. The editor uses `POST /v1/guide/save` with factory operate access. A local save carries the local revision. Preview sends the registered project key and optionally the edited entry. Sharing requires a separate create or update action after review. Updates carry the opaque revision from that preview. A failed sync keeps the draft and only verified sharing gets a success notice.
+`GET /v1/guide/projects` and `GET /v1/guide/project` need machine read access. The editor uses `POST /v1/guide/save` with factory operate access. A local save carries the local revision. Preview sends the registered project key and optionally the edited entry. Sharing requires a separate create or update action after reviewing the record and infrastructure inventory. Both actions carry the reviewed checkout evidence. Updates also carry the opaque revision from that preview. A failed sync keeps the draft and only verified sharing gets a success notice.
 
 ## Acceptance and proof
 

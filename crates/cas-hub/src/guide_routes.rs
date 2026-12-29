@@ -166,6 +166,7 @@ enum SaveRequest {
         project_key: String,
         action: Action,
         project: Option<serde_json::Value>,
+        evidence: Option<String>,
     },
 }
 
@@ -219,15 +220,15 @@ pub(super) async fn save<R: SessionReadModel>(
                     let entry = guide.save(&root, base_revision.as_deref(), &edit)?;
                     Ok((serde_json::json!(entry), true))
                 }
-                SaveRequest::Onboard { action, project, .. } => {
+                SaveRequest::Onboard { action, project, evidence, .. } => {
                     let edit = project.as_ref().map(|value| parse_project(&value.to_string())).transpose()?;
-                    let mode = match action {
-                        Action::Preview => OnboardMode::Preview,
-                        Action::CreateAndSync if edit.is_some() => OnboardMode::Apply { revision: None, sync: true },
-                        Action::UpdateAndSync { revision } if edit.is_some() && !revision.trim().is_empty() => {
-                            OnboardMode::Apply { revision: Some(revision), sync: true }
+                    let mode = match (action, edit.as_ref(), evidence.as_deref().filter(|v| !v.trim().is_empty())) {
+                        (Action::Preview, _, _) => OnboardMode::Preview,
+                        (Action::CreateAndSync, Some(_), Some(evidence)) => OnboardMode::Apply { revision: None, sync: true, evidence },
+                        (Action::UpdateAndSync { revision }, Some(_), Some(evidence)) if !revision.trim().is_empty() => {
+                            OnboardMode::Apply { revision: Some(revision), sync: true, evidence }
                         }
-                        _ => return Err(GuideError::Conflict { reason: "sync needs a project and updates need a revision" }),
+                        _ => return Err(GuideError::Conflict { reason: "sync needs the reviewed project and checkout evidence, and updates need a revision" }),
                     };
                     let plan = guide.onboard(&root, edit.as_ref(), mode)?;
                     let allowed = matches!(action, Action::Preview) || plan.status == OnboardStatus::Synced;

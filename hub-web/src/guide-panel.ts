@@ -133,7 +133,7 @@ function entryMarkup(entry: GuideEntry): SafeHtml {
 }
 
 function syncAction(plan: GuidePlan): Exclude<GuideOnboard["action"], "preview"> | undefined {
-  if (plan.status !== "preview") return;
+  if (plan.status !== "preview" || !plan.infra || !plan.evidence?.trim()) return;
   if (plan.revision === null && plan.entry.state === "new") return "create_and_sync";
   if (plan.revision?.trim()) return { update_and_sync: { revision: plan.revision } };
 }
@@ -143,18 +143,20 @@ function planMarkup(plan: GuidePlan, key: string, machine: GuideMachine, review:
   const { project, state } = plan.entry;
   const unavailable = plan.status === "auth_required" ? "Sign in to Hitchhiker to share."
     : plan.status === "unsupported" ? "This version of Hitchhiker cannot sync projects."
-    : plan.status === "sync_failed" ? "Review the local entry to retry."
+    : plan.status === "sync_failed" ? "Check the Guide remote, then choose Review sync to retry."
     : !syncAction(plan) ? "Sync unavailable. Check the project again." : "";
   return html`<div class="guide-callout">
     <p><strong>${machine.label}</strong> · <code>${key}</code></p>
     ${review && html`<p>Sync will share the entire project record and its infrastructure snapshot through the Hitchhiker’s Guide. It includes vault names and leaves vaults and permissions unchanged.</p>`}
     ${!review && !unavailable && html`<p>Save locally to keep changes on this machine. Review before sharing.</p>`}
-    ${unavailable && html`<p><strong>${unavailable}</strong> ${plan.recovery}</p>`}
+    ${unavailable && html`<p><strong>${unavailable}</strong> ${plan.status !== "sync_failed" && plan.recovery}</p>`}
   </div>
   <dl class="guide-facts">
     ${fact(review ? "Changes" : "Initial changes", state === "new" ? `New entry · ${project.slug}` : fields(plan.changed) || "No field changes", false, false)}
     ${review && fact("Owners", `${project.primary_owner} · backup ${project.backup_owner}`, false, false)}
     ${fact(review ? "Missing details" : "Initially missing", fields(plan.missing) || "None", false, false)}
+    ${plan.infra && fact(plan.missing.includes("infra") ? "Proposed inventory" : "Saved inventory", plan.infra.services.map(service => `${service.vendor_name} · ${service.category}`).join(", ") || "No services detected", false, false)}
+    ${plan.infra && fact("Inventory sources", plan.infra.sources.join(", ") || "None", true, false)}
     ${plan.vaults.map(vault => fact(vault.name, vault.state.replaceAll("_", " "), false, false))}
   </dl>`;
 }
@@ -507,7 +509,7 @@ export class GuideSheet {
           this.notice(`Sharing unavailable. ${plan.recovery ?? "Check this project again."} Your edits are still here.`, true);
           return;
         }
-        if (plan.entry.revision !== view.plan.entry.revision || plan.revision !== view.plan.revision) {
+        if (plan.entry.revision !== view.plan.entry.revision || plan.revision !== view.plan.revision || plan.evidence !== view.plan.evidence) {
           await this.stale(view, machine);
           return;
         }
@@ -519,7 +521,7 @@ export class GuideSheet {
       if (view.review) {
         const action = syncAction(view.review);
         if (!action) return;
-        const result = await this.host.onboard(machine.id, { project_key, action, project: view.review.entry.project }, this.loads.signal);
+        const result = await this.host.onboard(machine.id, { project_key, action, project: view.review.entry.project, evidence: view.review.evidence }, this.loads.signal);
         if (result.status !== "synced") {
           view.review = undefined;
           if (result.status === "sync_failed" || result.status === "local_only") {
@@ -562,7 +564,7 @@ export class GuideSheet {
     const both = theirs.filter(key => mine.includes(key)).map(key => FIELD_NAMES[key] ?? key);
     view.plan = fresh;
     this.render("title");
-    this.notice(`Not saved. This entry changed on ${machine.label}. ${both.length ? `You both changed ${both.join(", ")}. Saving replaces the value on ${machine.label} with your edit.` : "Your edits are still here."} Review the changes again.`, true);
+    this.notice(`Not saved. The entry or checkout changed on ${machine.label}. ${both.length ? `You both changed ${both.join(", ")}. Saving replaces the value on ${machine.label} with your edit.` : "Your edits are still here."} Review the changes again.`, true);
   }
 
   private async refused(view: Editor, machine: GuideMachine, error: unknown): Promise<void> {
@@ -570,12 +572,14 @@ export class GuideSheet {
     if (code === "stale") return this.stale(view, machine);
     if (code === "secret" && typeof body?.field === "string") {
       const found = this.control(body.field), what = typeof body.what === "string" ? body.what : "a credential";
-      if (found?.line !== undefined) (valueAt(view.draft, found.control.name) as string[]).splice(found.line, 1);
-      else setAt(view.draft, body.field, found?.control.dataset.as === "null" ? null : "");
-      if (found) {
-        found.control.value = found.line === undefined ? "" : (valueAt(view.draft, found.control.name) as string[]).join("\n");
-        fieldFeedback(found.control).show(`Cleared: that looked like ${what}. The directory holds names and references only; keep the secret in 1Password.`);
+      if (!found) {
+        this.notice("Not saved. Check the repository and Guide record for a possible credential. Your edits are still here.", true);
+        return;
       }
+      if (found.line !== undefined) (valueAt(view.draft, found.control.name) as string[]).splice(found.line, 1);
+      else setAt(view.draft, body.field, found.control.dataset.as === "null" ? null : "");
+      found.control.value = found.line === undefined ? "" : (valueAt(view.draft, found.control.name) as string[]).join("\n");
+      fieldFeedback(found.control).show(`Cleared: that looked like ${what}. The directory holds names and references only; keep the secret in 1Password.`);
       this.notice(`Not saved. One value looked like ${what} and was cleared.`, true);
       return;
     }

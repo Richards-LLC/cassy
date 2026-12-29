@@ -1,13 +1,15 @@
+use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
+use chrono::{DateTime, Utc};
 use fs2::FileExt;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use sha2::{Digest, Sha256};
 
-use crate::types::{AgentRole, AgentStatus, TaskStatus};
+use crate::types::{AgentRole, AgentStatus, Task, TaskStatus};
 use cas_project::store;
 use cas_runtime::harness_policy;
 
@@ -375,6 +377,108 @@ fn restated_stall(prompt: &str, age: chrono::Duration, windows: &[(&str, i64)]) 
     })
 }
 
+// The factory name can be reused on restart. Scope both approvals and their
+// observed start times to this launch, across the pane and hook processes.
+fn approved_path(root: &Path, session: &str) -> anyhow::Result<PathBuf> {
+    #[derive(serde::Deserialize)]
+    struct Launch {
+        created_at: String,
+    }
+    anyhow::ensure!(crate::factory_session_scope::valid_session_name(session), "invalid factory session");
+    let metadata = cas_runtime::factory_session::metadata_path(session);
+    let launch = match cas_runtime::config::read_cached_text(&metadata) {
+        Ok(text) => serde_json::from_str::<Launch>(&text)?.created_at,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) => return Err(error.into()),
+    };
+    Ok(receipt_path(root, session, &launch).with_extension("approved"))
+}
+
+// A fresh staff_ready call can arrive while a snapshot is being rendered.
+// Serialize the read/modify/write and only replace the file on transitions.
+fn update_approved<T>(
+    path: &Path,
+    update: impl FnOnce(&mut BTreeMap<String, Option<DateTime<Utc>>>) -> T,
+) -> anyhow::Result<T> {
+    let lock = OpenOptions::new().create(true).truncate(false).write(true)
+        .open(path.with_extension("approved.lock"))?;
+    lock.lock_exclusive()?;
+    let previous = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => "{}".to_owned(),
+        Err(error) => return Err(error.into()),
+    };
+    let mut approved = serde_json::from_str(&previous)?;
+    let result = update(&mut approved);
+    let next = serde_json::to_string(&approved)?;
+    if next != previous {
+        cas_runtime::fs_stamp::atomic_write(path, &next)?;
+    }
+    Ok(result)
+}
+
+/// Remember only the IDs from validated staff_ready calls. Repeating a call
+/// or adding another batch leaves existing waits intact.
+pub fn record_approved(root: &Path, session: &str, task_ids: &[String]) -> anyhow::Result<()> {
+    let path = approved_path(root, session)?;
+    fs::create_dir_all(path.parent().unwrap())?;
+    update_approved(&path, |approved| {
+        for id in task_ids {
+            approved.entry(id.clone()).or_default();
+        }
+    })
+}
+
+/// Count only uninterrupted observations of a free slot and the same
+/// eligible task. Cached turn advice can include unrelated or stale work.
+fn approved_wait(
+    root: &Path,
+    session: &str,
+    store: &dyn cas_store::TaskStore,
+    tasks: &[Task],
+    registered: Option<DateTime<Utc>>,
+    now: DateTime<Utc>,
+) -> anyhow::Result<Option<String>> {
+    let path = approved_path(root, session)?;
+    if !path.exists() {
+        return Ok(None);
+    }
+    update_approved(&path, |approved| {
+        let mut ids = Vec::new();
+        for task in tasks {
+            if task.is_terminal() {
+                approved.remove(&task.id);
+            } else if task.assignee.is_none() && approved.contains_key(&task.id) {
+                ids.push(task.id.clone());
+            }
+        }
+        let previous = std::mem::take(approved);
+        approved.extend(previous.keys().cloned().map(|id| (id, None)));
+        if ids.is_empty() {
+            return None;
+        }
+        let plan = crate::start_advice::staffing_plan_for_turn(root, store, tasks, &ids)
+            .unwrap_or_else(|error| {
+                tracing::debug!(%error, "approved staffing plan unavailable");
+                Default::default()
+            });
+        let count = plan.start.len();
+        let oldest = plan.start.into_iter().map(|(id, _)| {
+            let since = previous[&id]
+                .filter(|since| *since <= now && registered.is_none_or(|launch| *since >= launch))
+                .unwrap_or(now);
+            approved.insert(id.clone(), Some(since));
+            (since, id)
+        }).min();
+        // An active approved set supersedes the general backlog, including
+        // when no approved task can start and cached advice still names one.
+        Some(oldest.map_or_else(String::new, |(since, id)| {
+            let minutes = (now - since).num_minutes();
+            format!("{count} approved ready with capacity · oldest {id} {minutes}m · run staff_ready")
+        }))
+    })
+}
+
 /// The supervisor's one-block state. It never shows the supervisor its own
 /// context fill: it announced the figure instead of acting, and the daemon
 /// clears it at the idle boundary (`supervisor_auto_clear`).
@@ -382,9 +486,10 @@ fn render_snapshot(
     root: &Path,
     session: &str,
     recipient: &str,
+    now: DateTime<Utc>,
     stall_windows: &[(&str, i64)],
     answered_blocker: fn(&Path, &cas_store::QueuedPrompt) -> bool,
-    quota_summary: fn(&Path) -> Option<String>,
+    quota_summary: impl FnOnce(&Path) -> Option<String>,
 ) -> anyhow::Result<Snapshot> {
     let db = Connection::open_with_flags(root.join("cas.db"), OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     db.busy_timeout(std::time::Duration::from_millis(50))?;
@@ -496,12 +601,12 @@ fn render_snapshot(
             };
             if acked
                 || resolved
-                || restated_stall(&row.prompt, chrono::Utc::now() - row.created_at, stall_windows)
+                || restated_stall(&row.prompt, now - row.created_at, stall_windows)
                 || answered_blocker(root, &row)
             {
                 continue;
             }
-            let age = (chrono::Utc::now() - row.created_at).num_minutes().max(0);
+            let age = (now - row.created_at).num_minutes().max(0);
             let summary = row.summary.as_deref().unwrap_or("question/blocker");
             asks.push((
                 format!(
@@ -605,7 +710,7 @@ fn render_snapshot(
             }
         };
         let held = cas_types::TaskMergeHold::recorded(&state)
-            .filter(|hold| hold.covers(task, chrono::Utc::now()));
+            .filter(|hold| hold.covers(task, now));
         let held_automatically = has_notices
             && task.status == TaskStatus::AwaitingMerge
             && merge_held_automatically(&db, has_dispatches, root, &task.id)?;
@@ -646,15 +751,18 @@ fn render_snapshot(
             idle += 1;
         }
     }
-    // cas-244b8b12: what can start beside the running work. One line, three
-    // ids at most; none when nothing can start or no worker slot is free.
-    // Reused for up to a minute while no task starts or ends.
-    let start = crate::start_advice::for_turn(root, session, tasks.as_ref(), &all_tasks);
-    let start = if start.is_empty() {
-        String::new()
-    } else {
-        format!("\n{}", short(&format!("can start now: {start}"), 260))
-    };
+    let start = approved_wait(root, session, tasks.as_ref(), &all_tasks, own.map(|a| a.registered_at), now)
+        .unwrap_or_else(|error| {
+            tracing::debug!(%error, "approved wait unavailable");
+            None
+        })
+        .or_else(|| {
+            let names = crate::start_advice::for_turn(root, session, tasks.as_ref(), &all_tasks);
+            (!names.is_empty()).then(|| format!("can start now: {names}"))
+        })
+        .filter(|line| !line.is_empty())
+        .map(|line| format!("\n{}", short(&line, 260)))
+        .unwrap_or_default();
     let train: Vec<(String, String)> = Vec::new();
     let reminders = crate::store::open_reminder_store(root)?.list_all_pending()?;
     let mut reminders: Vec<_> = reminders
@@ -677,7 +785,7 @@ fn render_snapshot(
         .map(|reminder| {
             let when = reminder
                 .trigger_at
-                .map(|at| format!("in {}m", (at - chrono::Utc::now()).num_minutes().max(0)))
+                .map(|at| format!("in {}m", (at - now).num_minutes().max(0)))
                 .or_else(|| reminder.trigger_event.clone())
                 .unwrap_or_default();
             (
@@ -942,15 +1050,20 @@ pub mod host {
     }
 
     pub fn render(root: &Path, session: &str, recipient: &str) -> anyhow::Result<Snapshot> {
+        render_at(root, session, recipient, Utc::now())
+    }
+
+    pub fn render_at(root: &Path, session: &str, recipient: &str, now: DateTime<Utc>) -> anyhow::Result<Snapshot> {
         render_snapshot(
             root,
             session,
             recipient,
+            now,
             STALL_WINDOWS,
             cas_factory_ops::answered_blocker::answered_blocker_alert,
             |root| {
                 crate::provider_quota::read_for_root(Some(root), true)
-                    .format_compact_summary(chrono::Utc::now())
+                    .format_compact_summary(now)
             },
         )
     }

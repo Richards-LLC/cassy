@@ -5,9 +5,10 @@
 Before work is assigned:
 
 - **SRP:** split a task with more than one responsibility; "and" in a task description is a red flag.
-- **Dependency ordering:** sequence tasks so no worker blocks on unfinished work.
+- **Dependencies.** A `blocks` link delays closure but allows parallel preparation. Split out work that can start now. If the rest must wait, record why with `task action=dep_add id=<waiting> to_id=<prerequisite> dep_type=requires-start reason="Needs the generated schema to compile the client"`. Respect unresolved start gates even if the reason is missing. Supply the concrete reason or correct the edge.
 - **Scope lock:** the brief freezes at assignment; link the plan section and its metric so workers can check plan fit without expanding scope, and withhold what the task does not need.
-- **Hot files:** list each task's hot files (those other tasks in the plan also edit) and give every shared one a single owner or a landing order (adapted from pstack by Lauren Tan, MIT).
+- **Shared files.** Name the edits each worker owns and set merge order. Start them together unless one must rewrite the other's change. Record the specific overlap and which edit lands first (adapted from pstack by Lauren Tan, MIT).
+- **Timing.** Before staffing, list what runs together, what waits and the expected finish from measured times. Build releases and migrations alongside independent work and land them separately.
 
 ## Trajectory Gate
 

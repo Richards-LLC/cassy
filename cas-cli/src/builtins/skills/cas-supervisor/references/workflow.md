@@ -32,7 +32,19 @@ label before assignment. Use a worker with no other tasks, including held work.
 Recycle if you add the label after launch. Specify a loopback host in the brief
 because the binding grant also allows wildcard listeners.
 
-1. Group tasks that touch the same files into one lane; the worker count is the number of parallel lanes. Spawn one isolated worker per lane, pre-assigned to its first task, with `lane=<light|standard|taste|heavy>` (the registry reports any fallback) or a complete recipe ([model-selection.md](model-selection.md)):
+Send one `factory` request with distinct IDs from the approved scope only. Each eligible task gets its own isolated worker.
+
+```json
+{"action":"staff_ready","task_ids":["<id1>","<id2>"],"lane":"standard"}
+```
+
+Read each outcome. Confirm queued workers register with `factory action=worker_status`. Leave assigned or routed work with its owner. For each hold or refusal, record the specific reason and retry only affected, still-approved IDs when it clears. Keep independent edits moving while builds wait for capacity.
+
+If the installed tool lacks `staff_ready`, use `factory action=spawn_workers count=1 isolate=true lane=standard task_id=<id>` for each independent task in parallel. Preserve explicit ordered queues for sequential work. Where `spawn_workers` accepts just one task, submit each successor after its prerequisite finishes.
+
+### Explicit worker recipes
+
+Use [model selection](model-selection.md) when a task needs a specific recipe.
 
 <!-- BEGIN GENERATED SPAWN RECIPES: cas-factory lane registry -->
 Copy-paste commands generated from the registry; every recipe pins `cli`, `model`, and `effort`:

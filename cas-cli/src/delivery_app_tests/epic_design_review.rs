@@ -144,6 +144,11 @@ async fn nth_stakeholder_bug_pauses_only_its_epic() {
     );
     assert_eq!(tasks.get("next-start").unwrap().status, TaskStatus::Open);
     add_child("unrelated", "epic-other", 0, 2, false);
+    let plan = cas_workflow::start_advice::staffing_plan(&root, &["next-start".into(), "unrelated".into()]).unwrap();
+    assert_eq!(plan.start.len(), 1, "{plan:?}");
+    assert_eq!(plan.start[0].0, "unrelated");
+    assert_eq!(plan.waits[0].0, "next-start");
+    assert!(plan.waits[0].2.contains("epic-risk"));
     task_start(&core, "unrelated").await.unwrap();
 
     let update = serde_json::json!({
@@ -206,6 +211,8 @@ async fn nth_stakeholder_bug_pauses_only_its_epic() {
         lifted_at,
     )
     .unwrap();
+    let resumed = cas_workflow::start_advice::staffing_plan(&root, &["next-start".into()]).unwrap();
+    assert_eq!(resumed.start[0].0, "next-start");
     task_start(&core, "next-start").await.unwrap();
     assert!(
         tasks

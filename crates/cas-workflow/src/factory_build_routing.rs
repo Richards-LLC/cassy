@@ -180,7 +180,7 @@ pub fn live_workers(root: &Path) -> Result<LiveWorkers, String> {
     worker_census(root, true)
 }
 
-fn worker_census(root: &Path, count_starting: bool) -> Result<LiveWorkers, String> {
+fn worker_census(root: &Path, count_local_starting: bool) -> Result<LiveWorkers, String> {
     use std::collections::{HashMap, HashSet};
     let sessions = Application.sessions()?;
     let project_root = root.canonicalize().map_err(|error| error.to_string())?;
@@ -213,7 +213,9 @@ fn worker_census(root: &Path, count_starting: bool) -> Result<LiveWorkers, Strin
                 );
             }
         }
-        if count_starting {
+        // enqueue_ready_workers subtracts its own queue inside the write transaction.
+        // Other projects' starting workers always reserve machine slots here.
+        if count_local_starting || root != project_root {
             let queue = crate::store::open_spawn_queue_store(&root).map_err(|error| error.to_string())?;
             for (session, name) in queue.starting_workers(since).map_err(|error| error.to_string())? {
                 let unscoped = (root.display().to_string(), name);
@@ -650,6 +652,28 @@ fn reused_receipt(route: &str, delivery: &str, created_at: i64) -> String {
     format!("{route}; existing delivery {delivery} ({age}s old)")
 }
 
+/// A spawn reserves its tasks before registration. Bound worker queues keep
+/// their reservations after the spawn request has been processed.
+pub(crate) fn queued_tasks(root: &Path) -> anyhow::Result<std::collections::HashSet<String>> {
+    crate::store::open_spawn_queue_store(root)?;
+    cas_store::worker_task_queue_store::SqliteWorkerTaskQueueStore::open(root)?;
+    let conn = rusqlite::Connection::open(root.join("cas.db"))?;
+    cas_store::shared_db::install_busy_handler(&conn)?;
+    let mut query = conn.prepare(
+        "WITH pending AS (
+            SELECT id, task_id FROM spawn_queue WHERE action='spawn'
+            AND (processed_at IS NULL OR spawn_state IN ('queued','provisioning','launched'))
+         )
+         SELECT task_id FROM pending WHERE task_id IS NOT NULL
+         UNION ALL SELECT j.value FROM pending p JOIN spawn_task_queues q ON q.request_id=p.id,
+             json_each(q.task_ids) j
+         UNION ALL SELECT json_extract(state,'$.current_task') FROM worker_task_queues
+             WHERE json_extract(state,'$.current_task') IS NOT NULL
+         UNION ALL SELECT j.value FROM worker_task_queues w, json_each(w.state,'$.pending') j",
+    )?;
+    Ok(query.query_map([], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?)
+}
+
 /// Revalidate unsent asks at mailbox duty, independently of another spawn.
 pub fn reconcile_retry(root: &Path, sender: &str, key: &str, send_failed: bool) -> Result<bool, String> {
     let task_id = key.rsplit(':').next().ok_or("build route has no task id")?;
@@ -671,18 +695,7 @@ pub fn reconcile_retry(root: &Path, sender: &str, key: &str, send_failed: bool) 
         return Ok(true);
     };
     let enabled = crate::config::Config::load(root).map_err(|error| error.to_string())?.factory().auto_route_builds;
-    let conn = rusqlite::Connection::open(root.join("cas.db")).map_err(|error| error.to_string())?;
-    cas_store::shared_db::install_busy_handler(&conn).map_err(|error| error.to_string())?;
-    // Batch spawns reserve a task before a worker has an assignee. Bound
-    // backlogs retain that reservation after the spawn request is processed.
-    let queued: bool = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM spawn_queue s LEFT JOIN spawn_task_queues q ON q.request_id=s.id
-         WHERE s.action='spawn' AND (s.processed_at IS NULL OR s.spawn_state IN ('queued','provisioning','launched'))
-         AND (s.task_id=?1 OR EXISTS(SELECT 1 FROM json_each(q.task_ids) WHERE value=?1)))
-         OR EXISTS(SELECT 1 FROM worker_task_queues w WHERE json_extract(w.state,'$.current_task')=?1
-         OR EXISTS(SELECT 1 FROM json_each(w.state,'$.pending') WHERE value=?1))",
-        [task_id], |row| row.get(0),
-    ).map_err(|error| error.to_string())?;
+    let queued = queued_tasks(root).map_err(|error| error.to_string())?.contains(task_id);
     let cause = if send_failed { "send_failed" }
         else if !enabled { "routing_disabled" }
         else if !platform_matches(required_platform(&expected), plan.recipient_platform.as_deref()) { "platform_mismatch" }
@@ -729,12 +742,11 @@ fn retire_unstaffed(
     Ok(true)
 }
 
-/// Worker slots for `enqueue_ready_workers`, which itself subtracts the spawns
-/// still starting: the machine/project limit and host-pressure guard
-/// `spawn_workers` admits against. Unknown is full.
+/// Slots before `enqueue_ready_workers` subtracts local reservations. Unknown is full.
 fn free_worker_slots(root: &Path) -> usize {
     let config = crate::config::Config::load(root).unwrap_or_default();
-    if !crate::factory_build_guard::inspect_capacity(root, &config.factory()).violations().is_empty() {
+    let guard = crate::factory_build_guard::inspect_capacity(root, &config.factory());
+    if !guard.for_implementation().violations().is_empty() {
         return 0;
     }
     worker_census(root, false).map(|workers| workers.remaining(&config)).unwrap_or(0)
@@ -827,9 +839,11 @@ fn prepare(
     }
     let limits = crate::config::Config::load(root).map_err(|error| error.to_string())?;
     let required = required_platform(task);
-    let local_ready = platform_matches(required, Some(std::env::consts::OS))
+    let worker_ready = platform_matches(required, Some(std::env::consts::OS))
         && guard.violations().is_empty()
         && live_workers(root)?.remaining(&limits) > 0;
+    // Prefer a ready peer as before, but a stale peer need not block local coding.
+    let local_ready = worker_ready && !guard.builder_deferred;
     // Only unsent routes reach this point. Recheck local capacity before discovery.
     if has_route(task) {
         let plan = task.notes.lines().find_map(|line| {
@@ -966,7 +980,7 @@ fn prepare(
     let Some((peer, capacity, ratio)) = candidates.into_iter().next() else {
         // This host may still fit: local admission then names its own capacity reason.
         ensure_local_platform(task)?;
-        if unsynced { return Ok(None); }
+        if unsynced || worker_ready { return Ok(None); }
         // cas-25ad: a peer that is not live (no heartbeat within
         // PEER_LIVE_SECS, the peers card's test) is gone, not late: it is
         // skipped and local admission decides. Dec 16 three spawns were

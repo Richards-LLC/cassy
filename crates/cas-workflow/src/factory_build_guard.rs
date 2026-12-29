@@ -186,6 +186,7 @@ pub struct BuildGuardSnapshot {
     pub requested_workers: usize,
     pub requested_builders: usize,
     pub expected_build: &'static str,
+    pub(crate) builder_deferred: bool,
     pub max_concurrent_builders: usize,
     pub disabled: bool,
     pub pressure: HostPressure,
@@ -200,6 +201,15 @@ pub struct BuildGuardSnapshot {
 }
 
 impl BuildGuardSnapshot {
+    /// A preassigned worker can implement while worker-check waits for a slot.
+    /// Keep the projected builder for disk admission. A zero cap never frees.
+    pub(crate) fn for_implementation(mut self) -> Self {
+        self.builder_deferred = self.requested_builders == 1
+            && self.max_concurrent_builders > 0
+            && self.live_cargo_workers >= self.max_concurrent_builders;
+        self
+    }
+
     pub fn build_capacity(&self, observed_at: chrono::DateTime<chrono::Utc>) -> crate::factory_build_routing::BuildCapacity {
         crate::factory_build_routing::BuildCapacity {
             observed_at,
@@ -429,7 +439,7 @@ impl BuildGuardSnapshot {
                 self.limits.min_available_memory_gib
             ));
         }
-        if self.requested_builders > 0 {
+        if self.requested_builders > 0 && !self.builder_deferred {
             let projected = self
                 .live_cargo_workers
                 .saturating_add(self.requested_builders);
@@ -502,6 +512,8 @@ impl BuildGuardSnapshot {
         let violations = self.violations();
         let state = if self.disabled {
             "disabled by CAS_FACTORY_BUILD_GUARD=off".to_string()
+        } else if violations.is_empty() && self.builder_deferred {
+            "implementation can proceed while capped builds wait for a free slot".to_string()
         } else if violations.is_empty() {
             "within limits".to_string()
         } else if forced {
@@ -533,20 +545,18 @@ pub fn evaluate(
     requested_workers: usize,
     max_concurrent_builders: usize,
 ) -> BuildGuardSnapshot {
-    evaluate_with_builders(
+    evaluate_for_task(
         cpu_count,
         load_1m,
         live_cargo_workers,
         requested_workers,
-        requested_workers,
-        "unknown (counted conservatively)",
         max_concurrent_builders,
+        None,
     )
 }
 
-/// Evaluate a spawn with its pre-assigned task's build expectation. Tasks
-/// explicitly marked no-code or docs-only do not consume Cargo builder slots;
-/// all other and unassigned work is counted conservatively.
+/// A preassigned task can wait for a builder, but still reserves disk headroom
+/// unless marked no-code or docs-only. Unassigned work and builds need a slot.
 pub fn evaluate_for_task(
     cpu_count: usize,
     load_1m: Option<f64>,
@@ -561,33 +571,14 @@ pub fn evaluate_for_task(
     } else {
         requested_workers
     };
-    evaluate_with_builders(
-        cpu_count,
-        load_1m,
-        live_cargo_workers,
-        requested_workers,
-        requested_builders,
-        expected_build,
-        max_concurrent_builders,
-    )
-}
-
-fn evaluate_with_builders(
-    cpu_count: usize,
-    load_1m: Option<f64>,
-    live_cargo_workers: usize,
-    requested_workers: usize,
-    requested_builders: usize,
-    expected_build: &'static str,
-    max_concurrent_builders: usize,
-) -> BuildGuardSnapshot {
-    BuildGuardSnapshot {
+    let snapshot = BuildGuardSnapshot {
         cpu_count: cpu_count.max(1),
         load_1m,
         live_cargo_workers,
         requested_workers,
         requested_builders,
         expected_build,
+        builder_deferred: false,
         max_concurrent_builders,
         disabled: false,
         pressure: HostPressure::default(),
@@ -596,6 +587,11 @@ fn evaluate_with_builders(
         disk_path: None,
         reclaimable: Vec::new(),
         holders: Vec::new(),
+    };
+    if task.is_some() {
+        snapshot.for_implementation()
+    } else {
+        snapshot
     }
 }
 
@@ -1068,8 +1064,12 @@ mod tests {
                     "{available_gib}GiB: {violations:?}"
                 );
             }
-            if refused {
+            let spawn = BuildGuardSnapshot {
+                max_concurrent_builders: 1,
+                ..snapshot.clone()
             }
+            .for_implementation();
+            assert_eq!(spawn.violations().is_empty(), !refused);
             let no_build = BuildGuardSnapshot {
                 requested_builders: 0,
                 ..snapshot
@@ -1336,15 +1336,19 @@ mod tests {
     }
 
     #[test]
-    fn rust_preassigned_spawn_at_builder_cap_is_refused_with_named_retry() {
+    fn rust_preassigned_spawn_defers_only_the_build_at_capacity() {
         let mut task = cas_types::Task::new("cas-rust".into(), "Fix a Rust bug".into());
         task.execution_note = Some("test-first".into());
         let snapshot = evaluate_for_task(32, Some(2.0), 3, 1, 3, Some(&task));
-
+        assert!(snapshot.violations().is_empty());
         assert_eq!(snapshot.requested_builders, 1);
-        assert!(!snapshot.violations().is_empty());
-        let refusal = snapshot.refusal_message();
-        assert!(refusal.contains("expected_build=yes"), "{refusal}");
+        assert_eq!(snapshot.build_capacity(chrono::Utc::now()).free_slots, 0);
+        assert!(snapshot.receipt_notice(false).contains("capped builds wait"));
+
+        let busy = evaluate_for_task(32, Some(33.0), 3, 1, 3, Some(&task));
+        assert!(busy.violations().iter().any(|v| v.contains("load")));
+        let closed = evaluate_for_task(32, Some(2.0), 0, 1, 0, Some(&task));
+        assert!(!closed.violations().is_empty());
     }
 
     #[test]

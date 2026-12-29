@@ -217,7 +217,7 @@ fn claude_snapshot_is_bounded_shared_and_reset_after_start_compaction_clear() {
     assert_eq!(
         offered.lines().filter(|line| line.starts_with("can start now")).collect::<Vec<_>>(),
         ["can start now: cas-snapshot-open-0 (files unknown), cas-snapshot-open-1 (files unknown), \
-          cas-snapshot-open-2 (files unknown)"]
+          cas-snapshot-open-2 (files unknown) (+1 more)"]
     );
     let line = || {
         let state = cas_workflow::state_snapshot::render(&root, "snapshot-factory", "snapshot-supervisor").unwrap();
@@ -249,11 +249,59 @@ fn claude_snapshot_is_bounded_shared_and_reset_after_start_compaction_clear() {
     let mut busy = crate::types::Agent::new_with_role("busy-id".into(), "busy-worker".into(), AgentRole::Worker);
     busy.pid = Some(std::process::id());
     crate::store::open_agent_store(&root).unwrap().register(&busy).unwrap();
-    let mut config = crate::config::Config::load(&root).unwrap();
-    config.factory.get_or_insert_with(Default::default).max_workers = Some(1);
-    config.save(&root).unwrap();
+    let capacity = |limit| {
+        let mut config = crate::config::Config::load(&root).unwrap();
+        config.factory.get_or_insert_with(Default::default).max_workers = Some(limit);
+        config.save(&root).unwrap();
+    };
+    capacity(1);
     start("cas-snapshot-open-1", "busy-worker");
     assert!(line().is_empty(), "{:?}", line());
+
+    let session = "snapshot-factory";
+    let supervisor = "snapshot-supervisor";
+    let mut metadata = crate::ui::factory::session::create_metadata(
+        session, std::process::id(), supervisor, &[], None, None, None,
+    );
+    let manager = crate::ui::factory::SessionManager::new();
+    manager.save_metadata(&metadata).unwrap();
+    let wait = |minute| {
+        let now = chrono::DateTime::UNIX_EPOCH + chrono::Duration::minutes(minute);
+        let state = host::render_at(&root, session, supervisor, now).unwrap();
+        state.text.lines().find(|line| line.contains("staff_ready")).map(str::to_owned)
+    };
+    let first = "cas-snapshot-open-2";
+    let second = "cas-snapshot-open-3";
+    record_approved(&root, session, &[first.into()]).unwrap();
+    assert_eq!(wait(0), None);
+    capacity(4);
+    // The higher-priority backlog task is outside the first approval.
+    assert_eq!(wait(10).unwrap(), "1 approved ready with capacity · oldest cas-snapshot-open-2 0m · run staff_ready");
+    record_approved(&root, session, &[second.into()]).unwrap();
+    assert_eq!(wait(14).unwrap(), "2 approved ready with capacity · oldest cas-snapshot-open-2 4m · run staff_ready");
+    change(first, &|task| task.status = TaskStatus::Blocked);
+    assert!(wait(16).unwrap().contains("oldest cas-snapshot-open-3 2m"));
+    change(second, &|task| task.assignee = Some("pending-worker".into()));
+    assert_eq!(wait(20), None);
+    change(second, &|task| task.assignee = None);
+    assert!(wait(24).unwrap().contains("oldest cas-snapshot-open-3 0m"));
+    start(second, "pending-worker");
+    change(first, &|task| task.status = TaskStatus::Open);
+    assert!(wait(30).unwrap().contains("oldest cas-snapshot-open-2 0m"));
+    capacity(1);
+    assert_eq!(wait(33), None);
+    capacity(4);
+    assert!(wait(40).unwrap().contains("oldest cas-snapshot-open-2 0m"));
+    change(first, &|task| task.labels.push(cas_store::FIXY_DRAFT_HOLD.into()));
+    assert_eq!(wait(44), None);
+    change(first, &|task| task.labels.clear());
+    assert!(wait(50).unwrap().contains("oldest cas-snapshot-open-2 0m"));
+    // A fresh launch with the same name inherits neither approvals nor age.
+    metadata.created_at = chrono::DateTime::UNIX_EPOCH.to_rfc3339();
+    manager.save_metadata(&metadata).unwrap();
+    assert_eq!(wait(60), None);
+    record_approved(&root, session, &[first.into()]).unwrap();
+    assert!(wait(61).unwrap().contains("oldest cas-snapshot-open-2 0m"));
 }
 
 #[test]

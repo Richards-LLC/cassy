@@ -702,7 +702,15 @@ fn guide_shell_guard_stops_interactive_auth_without_echoing_input() {
         "true && env FOO=bar timeout 5 bash -lc '/opt/bin/hitchhiker secrets vaults check demo --json'",
         "printf '%s' \"$(op read op://SENTINEL/item/key)\"",
         "env -S 'op account list'", "sh <<'SH'\nop vault list\nSH",
+        "bash -c -- 'op vault list'", "sh -ec -- 'op whoami'",
+        "bash <<< 'op vault list'", "<<<'op vault list' env bash -s",
+        "env bash <<'SH'\nop vault list\nSH", "printf '%s' 'op vault list' | sh",
+        "timeout -- 5 op vault list", "flock -- lock op vault list", "chrt -- 1 op vault list",
+        "env -S 'hitchhiker project plan' --check-vaults",
+        "timeout 1s env --split-string='bash -lc' 'op read op://SENTINEL/item/key'",
+        "env -vS'hitchhiker project plan' --check-vaults",
         "hitchhiker doctor", "hitchhiker setup demo", "hitchhiker secrets seed demo --yes",
+        "hitchhiker setup help", "hitchhiker secrets vaults check help",
         "hitchhiker --non-interactive secrets add demo --yes",
         "hitchhiker --registry help --json secrets vaults check demo",
         "hitchhiker --non-interactive --hub /demo project plan --input-json - --check-vaults",
@@ -720,10 +728,14 @@ fn guide_shell_guard_stops_interactive_auth_without_echoing_input() {
     for command in [
         "cas guide preview", "hitchhiker setup demo --dry-run", "hitchhiker secrets seed demo --dry-run",
         "hitchhiker secrets vaults check --help", "hitchhiker sync status --json", "hitchhiker validate",
+        "hitchhiker secrets help seed", "hitchhiker secrets vaults help check",
         "hitchhiker project plan --input-json -", "hitchhiker project plan --check-vaults --help",
         "hitchhiker --registry=demo project apply --input-json - --create-only --save-infra --sync-push",
         "op --version", "op item get -h", "command -v op", "git status",
         "printf '%s' 'op vault list; hitchhiker doctor'", "cat <<'EOF'\nop read op://demo/item/key\nEOF",
+        "cat <<< 'op vault list'", "bash -c cat <<< 'op vault list'",
+        "bash -c -- 'echo ok' 'op vault list'", "env -S 'printf %s' 'ok; op vault list'",
+        "env -S 'hitchhiker project plan' --input-json -",
     ] {
         shell(command, false);
     }
@@ -733,9 +745,12 @@ fn guide_shell_guard_stops_interactive_auth_without_echoing_input() {
     shell("op vault list", false);
     shell("hitchhiker secrets vaults check demo", false);
     shell("hitchhiker project plan --check-vaults", false);
+    shell("env -vS'hitchhiker project plan' --check-vaults", false);
     shell("op --account demo signin", true);
     for command in [
         "env -i op vault list", "unset OP_SERVICE_ACCOUNT_TOKEN; op vault list",
+        "env -iv op vault list", "env -vi op vault list", "exec -cl op vault list",
+        "env -vu OP_SERVICE_ACCOUNT_TOKEN op vault list", "env -S '-i op vault list'",
         "env -u OP_SERVICE_ACCOUNT_TOKEN sh -c 'hitchhiker doctor'",
         "OP_SERVICE_ACCOUNT_TOKEN=SENTINEL op vault list",
     ] {

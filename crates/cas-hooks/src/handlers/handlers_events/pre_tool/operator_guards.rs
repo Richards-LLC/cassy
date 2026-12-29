@@ -245,10 +245,13 @@ pub(super) fn unwrapped_command_index_with_alternatives(
         while next < words.len() {
             let word = words[next].as_str();
             if word == "--" {
-                next += 1;
+                // End of options still leaves any required positional operand.
+                next += 1 + usize::from(positional);
                 break;
             }
-            if value_options.contains(&word) {
+            if value_options.contains(&word)
+                || (name == "exec" && word.strip_prefix('-').is_some_and(|flags| flags.trim_start_matches(['c', 'l']) == "a"))
+            {
                 next += 2;
             } else if name == "xargs" && xargs_short_option_needs_value(word, value_options) {
                 next += 2;
@@ -1007,7 +1010,7 @@ pub(super) fn role_env_tampering_denial(command: &str) -> Option<String> {
                     }
                     if arg == "-i" || arg == "--ignore-environment" || arg == "-" {
                         clears_all = true;
-                    } else if ENV_VALUE_OPTIONS.contains(&arg.as_str()) {
+                    } else if env_option_takes_value(arg) {
                         position += 1;
                     } else if let Some(name) = assigned_role(arg) {
                         return Some(role_env_denial(&format!("this command assigns {name}")));

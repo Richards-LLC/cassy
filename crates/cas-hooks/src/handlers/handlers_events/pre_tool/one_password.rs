@@ -53,9 +53,11 @@ pub(super) fn requires_interaction(command: &str) -> bool {
         let second = verb();
         if name == "hitchhiker" {
             let uses_op = match (first, second) {
+                (Some("secrets"), Some("help")) => false,
+                (Some("secrets"), Some("vaults")) => verb() != Some("help"),
                 (Some("setup"), _) | (Some("secrets"), Some("seed")) => !flag("--dry-run"),
                 (Some("doctor" | "secrets"), _) => true,
-                (Some("project"), _) => flag("--check-vaults"),
+                (Some("project"), Some("plan")) => flag("--check-vaults"),
                 _ => false,
             };
             if !uses_op {
@@ -95,16 +97,40 @@ fn changes_auth(words: &[String]) -> bool {
     if let Some(program) = words.get(end)
         && matches!(
             shell_word_basename(program),
-            "unset" | "export" | "declare" | "typeset" | "local" | "readonly"
+            "su" | "runuser" | "unset" | "export" | "declare" | "typeset" | "local" | "readonly"
         )
     {
         end = words.len();
     }
-    words[..end].iter().any(|word| {
-        matches!(shell_word_basename(word), "sudo" | "doas")
-            || matches!(word.as_str(), "-" | "-i" | "--ignore-environment" | "-c")
+    let mut wrapper = "";
+    for word in &words[..end] {
+        match shell_word_basename(word) {
+            "sudo" | "doas" | "su" | "runuser" => return true,
+            "env" | "exec" => wrapper = shell_word_basename(word),
+            _ => {}
+        }
+        // Stop at value-taking flags. For example -vS'…' carries a
+        // command string, not more flags, whereas -viS also clears auth.
+        let short = word.strip_prefix('-').unwrap_or_default();
+        let clears = match wrapper {
+            "env" => {
+                word == "-"
+                    || (word.starts_with("--i") && "--ignore-environment".starts_with(word))
+                    || short
+                        .chars()
+                        .take_while(|c| matches!(c, 'i' | 'v' | '0'))
+                        .any(|c| c == 'i')
+            }
+            "exec" => short.trim_start_matches('l').starts_with('c'),
+            _ => false,
+        };
+        if clears
             || [SERVICE, HOST, CONNECT]
                 .iter()
                 .any(|key| word.contains(key))
-    })
+        {
+            return true;
+        }
+    }
+    false
 }

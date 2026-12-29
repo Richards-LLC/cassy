@@ -533,6 +533,11 @@ pub(in super::super) fn shell_statement_arguments(command: &str) -> Vec<Vec<Stri
 
 /// `shell_statement_arguments` plus, per statement, whether a pipe feeds it.
 pub(in super::super) fn shell_statement_arguments_with_pipes(command: &str) -> (Vec<Vec<String>>, Vec<bool>) {
+    project_arguments(command, None)
+}
+
+fn project_arguments(command: &str, mut inputs: Option<&mut Vec<String>>) -> (Vec<Vec<String>>, Vec<bool>) {
+    let mut here_strings = Vec::new();
     let command = shell_command_without_heredoc_bodies(command);
     let (tokens, _) = factory_shell_tokens_for_projection(&command, ShellProjection::Arguments);
     let mut tokens = tokens.into_iter().peekable();
@@ -545,20 +550,79 @@ pub(in super::super) fn shell_statement_arguments_with_pipes(command: &str) -> (
         if matches!(token, ShellToken::Operator('>' | '<')) {
             // Consume the operator's remaining characters (>>, <<, <>, >|,
             // >& and <&) and its one target, without ending the statement.
+            let mut width = 1;
             while matches!(
                 tokens.peek(),
                 Some(ShellToken::Operator('>' | '<' | '&' | '|'))
             ) {
                 tokens.next();
+                width += 1;
             }
-            if matches!(tokens.peek(), Some(ShellToken::Word(_))) {
+            if let Some(ShellToken::Word(target)) = tokens.peek() {
+                if inputs.is_some() && token == ShellToken::Operator('<') && width == 3 {
+                    here_strings.push((arguments.len(), target.clone()));
+                }
                 tokens.next();
             }
             continue;
         }
         arguments.push(token);
     }
-    shell_statements_with_pipes(arguments)
+    // Bind a here-string to its own simple command, including a redirect
+    // before argv. Quoted text for cat or a shell running -c is just data.
+    if let Some(inputs) = inputs.as_mut() {
+        for (at, target) in here_strings {
+            let boundary = |token: &ShellToken| matches!(token, ShellToken::Operator(_));
+            let start = arguments[..at].iter().rposition(boundary).map_or(0, |i| i + 1);
+            let end = arguments[at..].iter().position(boundary).map_or(arguments.len(), |i| at + i);
+            let words = shell_statements_from_tokens(arguments[start..end].to_vec());
+            if words.first().is_some_and(|words| shell_reads_stdin(words)) {
+                inputs.push(target);
+            }
+        }
+    }
+    let (statements, piped) = shell_statements_with_pipes(arguments);
+    if let Some(inputs) = inputs {
+        for (pair, pipe) in statements.windows(2).zip(piped.iter().skip(1)) {
+            if !pipe || !shell_reads_stdin(&pair[1]) { continue; }
+            let Some(at) = unwrapped_command_index(&pair[0]) else { continue };
+            let args = &pair[0][at + 1..];
+            match shell_word_basename(&pair[0][at]) {
+                "echo" => {
+                    let start = args.iter().take_while(|a| matches!(a.as_str(), "-n" | "-e" | "-E")).count();
+                    inputs.push(args[start..].join(" "));
+                }
+                "printf" => match args.split_first() {
+                    Some((fmt, values)) if fmt == "%s" => inputs.push(values.concat()),
+                    Some((fmt, values)) if fmt == r"%s\n" || fmt == "%s\n" => inputs.push(values.join("\n")),
+                    Some((fmt, [])) => inputs.push(fmt.clone()),
+                    _ => {}
+                },
+                _ => {}
+            }
+        }
+    }
+    (statements, piped)
+}
+
+fn shell_reads_stdin(words: &[String]) -> bool {
+    let expanded;
+    let words = if let Some(payload) = env_split_invocation(words) {
+        expanded = shell_statement_arguments(&payload);
+        let Some(argv) = expanded.first() else { return false };
+        argv.as_slice()
+    } else {
+        words
+    };
+    let Some(at) = unwrapped_command_index(words) else { return false };
+    let name = shell_word_basename(&words[at]);
+    let args = &words[at + 1..];
+    matches!(name, "bash" | "sh" | "dash" | "ksh" | "zsh")
+        && match shell_effects::shell_source(name, args) {
+            Ok(shell_effects::ShellSource::Stdin) => true,
+            Ok(shell_effects::ShellSource::Script(i)) => matches!(args[i].as_str(), "/dev/stdin" | "/dev/fd/0"),
+            _ => false,
+        }
 }
 
 pub(super) fn shell_statements_from_tokens(tokens: Vec<ShellToken>) -> Vec<Vec<String>> {
@@ -641,10 +705,15 @@ pub(in super::super) fn shell_word_basename(word: &str) -> &str {
         .unwrap_or(word)
 }
 
-/// Find the executable word after the small set of shell wrappers commonly used by worker
-/// commands. This is deliberately not a shell evaluator. `env` options whose value is the
-/// following word.
-pub(super) const ENV_VALUE_OPTIONS: &[&str] = &["-u", "--unset", "-C", "--chdir", "-S", "--split-string"];
+/// GNU env options taking a separate value, also at the end of a bundle.
+pub(super) fn env_option_takes_value(word: &str) -> bool {
+    matches!(word, "--unset" | "--chdir" | "--split-string" | "--argv0")
+        || matches!(env_short_value_option(word), "u" | "C" | "S" | "a")
+}
+
+fn env_short_value_option(word: &str) -> &str {
+    word.strip_prefix('-').unwrap_or_default().trim_start_matches(['i', 'v', '0'])
+}
 
 /// `sudo` options whose value is the following word.
 pub(super) const SUDO_VALUE_OPTIONS: &[&str] = &[
@@ -653,44 +722,35 @@ pub(super) const SUDO_VALUE_OPTIONS: &[&str] = &[
     "--other-user", "-R", "--chroot",
 ];
 
-/// The command string an `env -S STRING` / `--split-string[=]STRING` runs, for statements whose
-/// executable position is `env`. It keeps an `env ` prefix: the string's words are `env` operands,
-/// so a leading `NAME=value` follows `env`'s rule, not the shell's.
+/// The split string alone for callers tracking its original literal provenance.
 pub(super) fn env_split_string_payload(words: &[String]) -> Option<String> {
-    // Only an `env` in command position: after leading assignments and the
-    // wrappers the build guard already unwraps, never a quoted argument.
-    let start = words.iter().position(|word| {
-        !(word
-            .split_once('=')
-            .is_some_and(|(name, _)| is_shell_variable_name(name))
-            || matches!(
-                shell_word_basename(word),
-                "sudo" | "command" | "nohup" | "setsid" | "time" | "exec" | "nice" | "timeout"
-            )
-            || word.starts_with('-')
-            || word.parse::<f64>().is_ok())
-    })?;
-    if shell_word_basename(&words[start]) != "env" {
-        return None;
-    }
-    let mut index = start + 1;
-    while index < words.len() {
+    env_split_string_parts(words).map(|(value, _)| format!("env {value}"))
+}
+
+/// GNU env inserts the split words ahead of the remaining argv. Quote
+/// each trailing argument so it never becomes shell syntax.
+fn env_split_invocation(words: &[String]) -> Option<String> {
+    let (value, tail) = env_split_string_parts(words)?;
+    Some(format!("env {value} {}", shell_words_as_command(tail)))
+}
+
+fn env_split_string_parts(words: &[String]) -> Option<(&str, &[String])> {
+    let mut index = words.iter().position(|word| shell_word_basename(word) == "env")? + 1;
+    let end = unwrapped_command_index(words).unwrap_or(words.len());
+    while index < end {
         let word = words[index].as_str();
         if let Some(value) = word.strip_prefix("--split-string=") {
-            return Some(format!("env {value}"));
+            return Some((value, &words[index + 1..]));
         }
-        if word == "-S" || word == "--split-string" {
-            return words.get(index + 1).map(|value| format!("env {value}"));
+        // -S can follow short flags in the same argument, e.g. -vS.
+        let short = env_short_value_option(word);
+        if word == "--split-string" || short == "S" {
+            return Some((words.get(index + 1)?, &words[index + 2..]));
         }
-        if let Some(value) = word.strip_prefix("-S").filter(|value| !value.is_empty()) {
-            return Some(format!("env {value}"));
+        if let Some(value) = short.strip_prefix('S') {
+            return Some((value, &words[index + 1..]));
         }
-        if word == "--" || !(word.starts_with('-') || word.contains('=')) {
-            // The program may be another `env`, directly or behind a wrapper.
-            let program = words[index..].iter().position(|word| word != "--" && !word.contains('='))?;
-            return env_split_string_payload(&words[index + program..]);
-        }
-        index += if ENV_VALUE_OPTIONS.contains(&word) { 2 } else { 1 };
+        index += if env_option_takes_value(word) { 2 } else { 1 };
     }
     None
 }
@@ -738,7 +798,7 @@ pub(super) fn executable_word_index_with_alternatives(
                             index += 1;
                         }
                         break;
-                    } else if ENV_VALUE_OPTIONS.contains(&word) {
+                    } else if env_option_takes_value(word) {
                         index += 2;
                     } else if word.starts_with('-') || word.contains('=') {
                         // `env` takes any `NAME=value`, not only shell identifiers.
@@ -1533,7 +1593,7 @@ pub(super) fn heredoc_consumer(line: &str) -> (bool, bool, bool) {
     let Some(last) = statements.last() else { return (false, false, false) };
     let Some((executable, args)) = last.split_first() else { return (false, false, false) };
     let name = shell_word_basename(executable);
-    let shell = matches!(name, "bash" | "sh" | "zsh" | "dash" | "ksh");
+    let shell = shell_reads_stdin(last);
     let python = statements.len() == 1
         && name.strip_prefix("python").is_some_and(|version| version.chars().all(|c| c.is_ascii_digit() || c == '.'))
         && args.last().is_some_and(|last| last == "-")
@@ -1661,14 +1721,20 @@ pub(super) fn collect_shell_invocations(command: &str, depth: usize, found: &mut
         }
     }
     let statements = if found.arguments_only {
-        shell_statement_arguments(command)
+        let mut inputs = Vec::new();
+        let (statements, _) = project_arguments(command, Some(&mut inputs));
+        for input in inputs {
+            collect_shell_invocations(&input, depth + 1, found);
+        }
+        statements
     } else {
         shell_statement_words(command)
     };
     for words in statements {
         found.statements.push(words.clone());
-        if let Some(payload) = env_split_string_payload(&words) {
+        if let Some(payload) = env_split_invocation(&words) {
             collect_shell_invocations(&payload, depth + 1, found);
+            continue;
         }
         let mut pending = vec![0];
         let mut visited = vec![false; words.len()];
@@ -1687,13 +1753,13 @@ pub(super) fn collect_shell_invocations(command: &str, depth: usize, found: &mut
             let args = &words[index + 1..];
             let name = shell_word_basename(&words[index]);
             match name {
-                "sh" | "bash" | "zsh" | "dash" | "ksh" if found.arguments_only => {
+                "sh" | "bash" | "zsh" | "dash" | "ksh" => {
                     if let Some(payload) = shell_command_payload(args) {
                         collect_shell_invocations(payload, depth + 1, found);
                     }
                 }
                 // Wrappers whose option value is itself a shell command.
-                "sh" | "bash" | "zsh" | "dash" | "ksh" | "script" | "su" | "runuser" => {
+                "script" | "su" | "runuser" => {
                     for (position, arg) in args.iter().enumerate() {
                         let flags_c =
                             arg.starts_with('-') && !arg.starts_with("--") && arg.contains('c');
@@ -1717,22 +1783,14 @@ pub(super) fn collect_shell_invocations(command: &str, depth: usize, found: &mut
 }
 
 pub(super) fn shell_command_payload(args: &[String]) -> Option<&str> {
-    let mut options = args.iter();
-    while let Some(option) = options.next() {
-        match option.as_str() {
-            "-" | "--" => break,
-            "-o" | "+o" | "-O" | "+O" | "--rcfile" | "--init-file" => {
-                options.next();
-            }
-            flag if flag.starts_with("--") || flag.starts_with('+') => {}
-            flag if flag.starts_with('-') && flag.contains('c') => {
-                return options.next().map(String::as_str);
-            }
-            flag if flag.starts_with('-') => {}
-            _ => break,
-        }
+    match shell_effects::shell_source("sh", args) {
+        Ok(shell_effects::ShellSource::Command(at)) => Some(&args[at]),
+        // Other shells accept options outside the shared sh grammar.
+        Err(_) => args.iter().position(|arg| {
+            arg == "--command" || (arg.starts_with('-') && !arg.starts_with("--") && arg.contains('c'))
+        }).and_then(|i| args[i + 1..].iter().find(|word| *word != "--")).map(String::as_str),
+        _ => None,
     }
-    None
 }
 
 /// Command text one shell line runs through substitution, for every guard

@@ -179,6 +179,17 @@ def read_results(engine, report):
     return tests
 
 
+def rust_partition(shard, selection):
+    # Full two-slot runs 52426173009 and 52535463583 spent 51% of test
+    # seconds in these three binaries. Keep the high-priority soak on the
+    # other slot. The complement includes new binaries without timing data.
+    if not selection and shard in ('1/2', '2/2'):
+        first = 'binary_id(=cas) or binary_id(=cas::mcp_tools_test) or binary_id(=cas-mcp-server)'
+        return ['-E', first if shard == '1/2' else f'not ({first})']
+    # A selected archive may contain only one binary.
+    return ['--partition', f'count:{shard}', *(['-E', selection] if selection else [])]
+
+
 def run(args):
     repo, out = args.repo.resolve(), args.out.resolve()
     head, tree = git(repo,'rev-parse','HEAD'), git(repo,'rev-parse','HEAD^{tree}')
@@ -196,7 +207,7 @@ def run(args):
                    '--archive-file',str(repo/'fast-validation-suite.tar.zst'),
                    '--workspace-remap',str(repo),'--no-fail-fast','--profile','queue',
                    '--retries','1' if os.environ.get('GITHUB_EVENT_NAME')=='merge_group' else '0',
-                   '--partition',f'count:{args.shard}',*(['-E',args.filter] if args.filter else [])]
+                   *rust_partition(args.shard, args.filter)]
         native = repo/'target/nextest/queue/junit.xml'
         native.unlink(missing_ok=True)
     else:

@@ -90,6 +90,7 @@ fn age_claim(root: &Path, claim: &VerificationDispatch, by: chrono::Duration) {
 
 #[cfg(target_os = "linux")]
 fn merge_retry(case: &'static str) {
+    use crate::factory_ci_retry::{CiRetryHooks, MergeOutcome, Retry};
     use crate::mcp::tools::core::workflow_bindings::test_fixtures::{
         ClientMessage, DaemonMessage, FRAME_HEADER_SIZE, PROTOCOL_VERSION, SessionState,
         decode_length, encode_message, gui_socket_path, local_gui_capabilities,
@@ -129,9 +130,13 @@ fn merge_retry(case: &'static str) {
     task.status = cas_types::TaskStatus::AwaitingMerge;
     task.depth = cas_types::TaskDepth::Deep;
     task.assignee = Some("worker".into());
-    task.deliverables.factory_branch_anchor = Some(source);
+    task.delivery_mode = cas_types::DeliveryMode::LocalMerge;
+    task.deliverables.factory_branch_anchor = Some(source.clone());
     task.deliverables.parked_branch = Some("factory/worker".into());
     core.open_task_store().unwrap().add(&task).unwrap();
+    core.open_worktree_store().unwrap().add(&cas_types::Worktree::new(
+        "factory/worker".into(), "factory/worker".into(), "epic/train".into(), lane,
+    )).unwrap();
     let socket = gui_socket_path("gh-2023");
     std::fs::create_dir_all(socket.parent().unwrap()).unwrap();
     let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
@@ -182,8 +187,23 @@ fn merge_retry(case: &'static str) {
         started.unwrap().map(|review| (review, resume))
     };
 
-    assert!(core.prepare_premerge_verification(&task, repo, "factory/worker", "epic/train").is_err());
+    // CI re-entry can require a new review. It must request the verifier
+    // before any supervisor retry or recovery sweep (cas-f29b8d6b).
+    let retry = Retry {
+        task: task.id.clone(), worktree: "factory/worker".into(), branch: "factory/worker".into(),
+        sha: source.clone(), ci_sha: source, target: "epic/train".into(), repo: repo.into(),
+        supervisor: owner.id.clone(), session: "gh-2023".into(), force: false, allow_trunk: false,
+        cleanup: Some(false), armed_at: Some(chrono::Utc::now()), delivery: None,
+        ci_rerun: Vec::new(), fast_lane: false, gate_hold: None, unparked: None,
+    };
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    match runtime.block_on(crate::ops::workflow_host::Host.merge_checked(&root, &retry, &owner, false)).unwrap() {
+        MergeOutcome::Reviewing => {}
+        MergeOutcome::Refused(reason) | MergeOutcome::Held(reason) => panic!("{reason}"),
+        _ => panic!("unreviewed retry must wait for review"),
+    }
     let dispatch = cas_store::get_latest_verification_dispatch(&root, &task.id).unwrap().unwrap();
+    assert_eq!(dispatch.owner_agent_id, owner.id);
     let (first, resume_first) = serve_launch(1, &dispatch.id).expect("the first request claims the dispatch");
     let stalled = if case == "harness-failure" {
         first.join().unwrap();

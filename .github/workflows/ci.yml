@@ -1462,9 +1462,14 @@ jobs:
       - name: Package CLI runner
         if: steps.late.outputs.skip != 'true' && steps.build.outputs.yielded != 'true'
         run: |
+          # Keep the shard's gzip format and the slot's CPU budget.
+          compressor=gzip
+          if command -v pigz >/dev/null; then
+            compressor="pigz -p ${CARGO_BUILD_JOBS:-1}"
+          fi
           tar -C "${CARGO_TARGET_DIR:-target}/debug" \
             --transform='s,^cas$,target/debug/cas,' \
-            -czf fast-validation-suite-runner.tar.gz cas
+            -I "$compressor" -cf fast-validation-suite-runner.tar.gz cas
 
       - name: Upload full suite archive and CLI runner
         if: steps.late.outputs.skip != 'true' && steps.build.outputs.yielded != 'true'
@@ -1590,7 +1595,8 @@ jobs:
           tar -xzf fast-validation-suite-runner.tar.gz
           test -x target/debug/cas
 
-      # count:1/N through count:N/N are disjoint and exhaustive. Keep
+      # Full two-shard runs use complementary binary filters balanced by
+      # recorded duration. Other runs use nextest count partitions. Keep
       # --no-fail-fast so failures never mask later binaries (nextest cannot
       # run doctests; the release gate does, cas-4d76). Remap the
       # self-hosted producer workspace to this hosted checkout (cas-c4a5).

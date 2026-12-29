@@ -132,7 +132,7 @@ function entryMarkup(entry: GuideEntry): SafeHtml {
     ${section("Guide record", undefined, html`<dl class="guide-facts">${fact("Classification", named(CLASSIFICATIONS, project.classification), false, false)}${fact("Reason", project.classification_reason)}${fact("Directory slug", project.slug, true)}${fact("Cassy project", project.cassy_project_id, true)}</dl>`)}`;
 }
 
-function syncAction(plan: GuidePlan): GuideOnboard["action"] | undefined {
+function syncAction(plan: GuidePlan): Exclude<GuideOnboard["action"], "preview"> | undefined {
   if (plan.status !== "preview") return;
   if (plan.revision === null && plan.entry.state === "new") return "create_and_sync";
   if (plan.revision?.trim()) return { update_and_sync: { revision: plan.revision } };
@@ -488,7 +488,7 @@ export class GuideSheet {
 
   private async save(operation: "local" | "review" | "sync"): Promise<void> {
     const view = this.view, machine = this.machine();
-    if (view.kind !== "edit" || view.saving || !!view.review !== (operation === "sync")) return;
+    if (view.kind !== "edit" || view.saving || Boolean(view.review) !== (operation === "sync")) return;
     if (!machine || machine.id !== view.machineId || !this.canEdit(machine)) {
       this.notice("Your editing connection is unavailable. Your edits are still here.", true);
       return;

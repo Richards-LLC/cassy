@@ -92,6 +92,19 @@ it.each(["unsupported", "auth_required"] as const)("keeps local editing availabl
   expect(host.save).toHaveBeenCalledWith("atlas", expect.objectContaining({ base_revision: "r1" }));
 });
 
+it("stops review when only the shared revision changed", async () => {
+  const onboard = vi.fn<GuideHost["onboard"]>().mockResolvedValueOnce(plan())
+    .mockResolvedValue({ ...plan(), revision: "shared-2" });
+  const host = setup({ onboard });
+  await editOzer();
+  type("backup_owner", "Priya N");
+  $('[data-act="review"]').click();
+  await vi.waitFor(() => expect($(".guide-notice").textContent).toContain("Review the changes again"));
+  expect($<HTMLInputElement>('[name="backup_owner"]').value).toBe("Priya N");
+  expect(document.querySelector('[data-act="sync"]')).toBeNull();
+  expect(host.save).not.toHaveBeenCalled();
+});
+
 it("keeps the operator's edit and brings in the machine's when a save is stale", async () => {
   const fresh = entry({ ...OZER, backup_owner: "Sam K", slack_channel: "ozer-ops" }, "r2");
   const save = vi.fn<GuideHost["save"]>().mockRejectedValueOnce(new HubRequestError("POST /v1/guide/save failed (409)", 409, "stale")).mockImplementation(async (_machine, body) => entry(body.project, "r3"));

@@ -45,7 +45,7 @@ code.guide-project-meta { font-size: var(--fs-xs); }
 .guide-facts { display: grid; margin: 0; }
 .guide-fact { display: grid; grid-template-columns: minmax(7rem, 11rem) minmax(0, 1fr) auto; align-items: center; gap: var(--space-1) var(--space-3); min-height: var(--pill-action-height); padding: var(--space-1) 0; }
 .guide-fact + .guide-fact { border-top: var(--line-width) var(--line-style) var(--line-subtle); }
-.guide-fact dt { color: var(--ink-mid); font-size: var(--fs-meta); }
+.guide-fact dt { color: var(--ink-mid); font-size: var(--fs-meta); overflow-wrap: anywhere; }
 .guide-fact dd { margin: 0; min-width: 0; font-size: var(--fs-base); overflow-wrap: anywhere; }
 .guide-fact dd.guide-unset { color: var(--ink-mid); font-size: var(--fs-meta); }
 .guide-paths, .guide-items, .guide-drift ul, .guide-evidence ul { display: grid; gap: var(--space-1); margin: 0; padding: 0; list-style: none; }

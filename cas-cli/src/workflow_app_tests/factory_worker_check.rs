@@ -2219,7 +2219,9 @@ fn worker_check_honors_nondefault_worktrees_base_path() {
 
     std::fs::write(
         cas_root.join("config.toml"),
-        format!("[worktrees]\nbase_path = {:?}\n[factory]\nscratch_root = {:?}\n",
+        // The outer capped runner budgets for the Cassy build. This disposable
+        // crate has no dependencies and needs only a few files of build output.
+        format!("[worktrees]\nbase_path = {:?}\n[factory]\nscratch_root = {:?}\ntarget_cache_high_watermark_percent = 95\n",
             alt_root.to_str().unwrap(), scratch.to_str().unwrap()),
     )
     .unwrap();

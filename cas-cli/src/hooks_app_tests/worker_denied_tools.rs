@@ -704,6 +704,8 @@ fn guide_shell_guard_stops_interactive_auth_without_echoing_input() {
         "env -S 'op account list'", "sh <<'SH'\nop vault list\nSH",
         "hitchhiker doctor", "hitchhiker setup demo", "hitchhiker secrets seed demo --yes",
         "hitchhiker --non-interactive secrets add demo --yes",
+        "hitchhiker --registry help --json secrets vaults check demo",
+        "hitchhiker --non-interactive --hub /demo project plan --input-json - --check-vaults",
     ] {
         shell(command, true);
     }
@@ -718,6 +720,8 @@ fn guide_shell_guard_stops_interactive_auth_without_echoing_input() {
     for command in [
         "cas guide preview", "hitchhiker setup demo --dry-run", "hitchhiker secrets seed demo --dry-run",
         "hitchhiker secrets vaults check --help", "hitchhiker sync status --json", "hitchhiker validate",
+        "hitchhiker project plan --input-json -", "hitchhiker project plan --check-vaults --help",
+        "hitchhiker --registry=demo project apply --input-json - --create-only --save-infra --sync-push",
         "op --version", "op item get -h", "command -v op", "git status",
         "printf '%s' 'op vault list; hitchhiker doctor'", "cat <<'EOF'\nop read op://demo/item/key\nEOF",
     ] {
@@ -728,6 +732,8 @@ fn guide_shell_guard_stops_interactive_auth_without_echoing_input() {
     env.set("OP_SERVICE_ACCOUNT_TOKEN", "SENTINEL");
     shell("op vault list", false);
     shell("hitchhiker secrets vaults check demo", false);
+    shell("hitchhiker project plan --check-vaults", false);
+    shell("op --account demo signin", true);
     for command in [
         "env -i op vault list", "unset OP_SERVICE_ACCOUNT_TOKEN; op vault list",
         "env -u OP_SERVICE_ACCOUNT_TOKEN sh -c 'hitchhiker doctor'",

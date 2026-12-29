@@ -32,19 +32,30 @@ pub(super) fn requires_interaction(command: &str) -> bool {
                 .take_while(|arg| *arg != "--")
                 .any(|arg| arg == value)
         };
-        let mut words = args
-            .iter()
-            .map(String::as_str)
-            .filter(|arg| *arg != "--non-interactive");
-        let first = words.next();
-        if matches!(first, Some("help" | "--version")) || flag("--help") || flag("-h") {
+        let mut words = args.iter().map(String::as_str);
+        // Skip global flags, including options with a separate path or account.
+        // A value such as `--registry help` must not be taken as the verb.
+        let mut verb = || loop {
+            match words.next()? {
+                "--hub" | "--registry" | "--checkout" | "--account" | "--config" | "--session"
+                | "--format" | "--encoding" => {
+                    words.next()?;
+                }
+                "help" | "--version" | "-V" => return Some("help"),
+                option if option.starts_with('-') => continue,
+                word => return Some(word),
+            }
+        };
+        let first = verb();
+        if first == Some("help") || flag("--help") || flag("-h") {
             continue;
         }
-        let second = words.next();
+        let second = verb();
         if name == "hitchhiker" {
             let uses_op = match (first, second) {
                 (Some("setup"), _) | (Some("secrets"), Some("seed")) => !flag("--dry-run"),
                 (Some("doctor" | "secrets"), _) => true,
+                (Some("project"), _) => flag("--check-vaults"),
                 _ => false,
             };
             if !uses_op {

@@ -20,6 +20,8 @@ use crate::cloud::config::{
 };
 use crate::store::known_repos::host_cas_dir;
 
+#[path = "hitchhiker.rs"]
+mod hitchhiker;
 #[path = "onboarding.rs"]
 pub(crate) mod onboarding;
 
@@ -71,7 +73,7 @@ struct Identity {
 }
 
 impl Guide {
-    /// `CAS_GUIDE_DIR` when set, otherwise the checkout saved by [`Guide::remember`].
+    /// Prefer `CAS_GUIDE_DIR`, then the saved checkout, then Hitchhiker’s configured hub.
     pub fn configured() -> Result<Self, GuideError> {
         match Self::resolve(std::env::var_os("CAS_GUIDE_DIR"), &host_cas_dir()) {
             Err(GuideError::NotConfigured) => Self::hub_override()?.ok_or(GuideError::NotConfigured),
@@ -87,7 +89,10 @@ impl Guide {
         if let Some(dir) = env.filter(|dir| !dir.is_empty()) {
             return Self::at(Path::new(&dir));
         }
-        let saved = std::fs::read_to_string(host.join(SETTING)).map_err(|_| GuideError::NotConfigured)?;
+        let saved = std::fs::read_to_string(host.join(SETTING)).map_err(|error| match error.kind() {
+            std::io::ErrorKind::NotFound => GuideError::NotConfigured,
+            _ => GuideError::Unsafe { reason: "the saved Guide checkout setting could not be read" },
+        })?;
         Self::at(Path::new(saved.trim()))
     }
 
@@ -577,8 +582,15 @@ fn check(registry: &Registry) -> Vec<Issue> {
             flag(format!("vault_convention.{field}"), "does not match the vault contract");
         }
     }
+    issues.extend(check_projects(&registry.projects));
+    issues
+}
+
+fn check_projects(projects: &[Project]) -> Vec<Issue> {
+    let mut issues = Vec::new();
+    let mut flag = |field: String, problem: &'static str| issues.push(Issue { field, problem });
     let mut slugs = HashSet::new();
-    for (i, project) in registry.projects.iter().enumerate() {
+    for (i, project) in projects.iter().enumerate() {
         let at = |field: &str| format!("projects[{i}].{field}");
         let slug = &project.slug;
         let kebab = slug.split('-').all(|word| !word.is_empty() && word.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()));

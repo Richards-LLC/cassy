@@ -266,7 +266,7 @@ pub(crate) mod task_tests {
 
     pub(crate) fn wake_green_unmerged(root: &Path, session: &str, run: Value) {
         let run: ci_watch::CiRun = serde_json::from_value(run).unwrap();
-        crate::factory_delivery_wake::wake_green_unmerged(root, session, &[run]).unwrap();
+        crate::factory_delivery_wake::wake_green_unmerged(root, session, &[run], crate::peer_ask_gate::merge_hold_stands).unwrap();
     }
 
     pub(crate) fn commander_reply_options(payload: &str) -> Vec<String> {

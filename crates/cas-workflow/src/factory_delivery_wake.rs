@@ -31,10 +31,12 @@ pub trait DeliveryWakeHooks {
     ) -> Result<Option<ProvenCandidate>, String>;
     /// A reconciler acting as `agent`.
     fn reconciler(&self, root: &Path, agent: &Agent) -> Result<Box<dyn DeliveryReconciler>>;
-    /// cas-dab0755f: whether the G-95 hold `refusal` recorded on `task_id`'s
-    /// merge still stands for `supervisor_id`, read without Cloud or notices.
-    fn peer_ask_hold_stands(&self, root: &Path, supervisor_id: &str, task_id: &str, refusal: &str) -> bool;
 }
+
+/// cas-dab0755f: whether the G-95 hold `refusal` recorded on `task_id`'s
+/// merge still stands for `supervisor_id`: `(root, supervisor_id, task_id,
+/// refusal)`. The delivery gate's own read, without Cloud or notices.
+pub type PeerAskHoldStands = fn(&Path, &str, &str, &str) -> bool;
 
 pub struct GitProbe {
     pub success: bool,
@@ -805,7 +807,9 @@ impl TipHold {
     }
 
     /// Whether the gate's own evidence now admits the merge it held.
-    fn cleared(&self, root: &Path, project: &Path, target: &str, branch: &str, task: &Task, tip: &str, supervisor: &str) -> bool {
+    #[allow(clippy::too_many_arguments)]
+    fn cleared(&self, root: &Path, project: &Path, target: &str, branch: &str, task: &Task, tip: &str, supervisor: &str,
+        peer_ask_hold_stands: PeerAskHoldStands) -> bool {
         match &self.gate {
             HoldGate::TestsNotRun(_, Some(suites)) => {
                 fn ran(suites: &[(String, TestTarget, String)], passed: &[(&str, TestTarget, &str)]) -> bool {
@@ -833,7 +837,7 @@ impl TipHold {
                     .with_synced(&task.deliverables.test_receipts);
                 ran(suites, &crate::factory_worker_check::record_filters(passing.records()).collect::<Vec<_>>())
             }
-            HoldGate::PeerAsk(refusal) => !Application.peer_ask_hold_stands(root, supervisor, &task.id, refusal),
+            HoldGate::PeerAsk(refusal) => !peer_ask_hold_stands(root, supervisor, &task.id, refusal),
             HoldGate::TestsNotRun(_, None) | HoldGate::Other(_) => false,
         }
     }
@@ -861,7 +865,8 @@ fn printed_suites(data: &serde_json::Value) -> Option<Vec<(String, TestTarget, S
 /// approved on another machine each get their own wake; the last two never
 /// ask for the merge again. `runs` is the poll's completed-run read, so this
 /// adds no GitHub request.
-pub fn wake_green_unmerged(root: &Path, session: &str, runs: &[impl CiRunEvidence]) -> Result<()> {
+pub fn wake_green_unmerged(root: &Path, session: &str, runs: &[impl CiRunEvidence],
+    peer_ask_hold_stands: PeerAskHoldStands) -> Result<()> {
     let Some(supervisor) = session_supervisor(root, session)? else { return Ok(()) };
     let project_id = crate::cloud::resolve_canonical_id(root);
     let tasks = crate::store::open_task_store_local(root)?;
@@ -908,7 +913,7 @@ pub fn wake_green_unmerged(root: &Path, session: &str, runs: &[impl CiRunEvidenc
         };
         let hold = match hold {
             Ok(Some(hold)) => {
-                let cleared = hold.cleared(root, &project, &target, &branch, &task, &tip, &supervisor.id);
+                let cleared = hold.cleared(root, &project, &target, &branch, &task, &tip, &supervisor.id, peer_ask_hold_stands);
                 Ok(Some((hold, cleared)))
             }
             other => other.map(|_| None),

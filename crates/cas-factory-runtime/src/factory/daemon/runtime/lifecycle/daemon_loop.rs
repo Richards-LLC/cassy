@@ -609,6 +609,7 @@ impl FactoryDaemon {
                         if !completed_runs.is_empty()
                             && let Err(error) = crate::factory_delivery_wake::wake_green_unmerged(
                                 &watch_cas_dir, &session_name, &completed_runs,
+                                cas_delivery::peer_ask_gate::merge_hold_stands,
                             )
                         {
                             tracing::warn!(%error, "green unmerged delivery sweep deferred");

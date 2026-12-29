@@ -236,3 +236,110 @@ fn a_pasted_credential_is_refused_without_being_repeated_or_written() {
     }
     assert_eq!(text(&guide), before);
 }
+
+#[cfg(unix)]
+#[test]
+fn onboarding_is_revision_checked_and_verifies_the_selected_hub_after_sync() {
+    use crate::guide::{OnboardMode::{Apply, Preview}, OnboardStatus};
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let (_dir, guide) = checkout();
+    let hub = guide.dir();
+    let registry = hub.join(FILE);
+    let initial = serde_yaml::from_str::<Json>(REGISTRY).unwrap();
+    fs::write(&registry, initial.to_string()).unwrap();
+    let cassy = project("cas-src", "Richards-LLC/cassy");
+    let fresh = project("fresh-key", "Acme/Fresh_App");
+    let cli = env.home().join(".local/bin/hitchhiker");
+    fs::create_dir_all(cli.parent().unwrap()).unwrap();
+    fs::write(&cli, include_bytes!("fixtures/hitchhiker")).unwrap();
+    fs::set_permissions(&cli, fs::Permissions::from_mode(0o700)).unwrap();
+    env.set("PATH", "/usr/bin:/bin");
+    env.set("OP_SERVICE_ACCOUNT_TOKEN", TOKEN);
+    env.set("HITCHHIKER_HUB", hub);
+    env.remove("HITCHHIKER_BIN");
+    let mut env = env.enter_dir(cassy.path());
+    let configured = Guide::configured().unwrap();
+    assert_eq!(configured, guide);
+    let onboard = |edit: Option<&Project>, mode| configured.onboard(cassy.path(), edit, mode);
+    let (other_dir, _) = checkout();
+    env.set("HITCHHIKER_HUB", other_dir.path());
+    assert!(matches!(onboard(None, Preview), Err(GuideError::Conflict { .. })));
+    env.set("HITCHHIKER_HUB", hub);
+    env.set("HITCHHIKER_BIN", "hitchhiker");
+    assert!(matches!(onboard(None, Preview), Err(GuideError::Unsafe { .. })));
+    env.remove("HITCHHIKER_BIN");
+    for (marker, status) in [("old-cli", OnboardStatus::Unsupported), ("auth-required", OnboardStatus::AuthRequired)] {
+        fs::write(hub.join(marker), "").unwrap();
+        let offline = onboard(None, Preview).unwrap();
+        assert_eq!(offline.status, status);
+        assert_eq!(offline.entry.project.docs.len(), 1);
+        assert!(onboard(None, Apply { revision: Some("not-current"), sync: true }).is_err());
+        fs::remove_file(hub.join(marker)).unwrap();
+    }
+    let plan = onboard(None, Preview).unwrap();
+    assert_eq!(plan.status, OnboardStatus::Preview);
+    assert_ne!(plan.revision, plan.entry.revision);
+    assert!(plan.vaults.iter().all(|v| v.state == "unverified"));
+    assert!(!serde_json::json!(plan).to_string().contains(TOKEN));
+    for field in ["primary_owner", "backup_owner", "procedures", "infra", "ci_deploy.targets"] {
+        assert!(plan.missing.iter().any(|name| name == field));
+    }
+    let mut edit = plan.entry.project;
+    every_field(&mut edit);
+    edit.rehearsal_status = RehearsalStatus::Unverified;
+    let changed = onboard(Some(&edit), Preview).unwrap();
+    assert!(changed.changed.iter().any(|field| field == "procedures"));
+    let apply = |revision, sync| onboard(Some(&edit), Apply { revision, sync });
+    assert_eq!(apply(None, true), Err(GuideError::Stale));
+    assert_eq!(text(&guide), initial.to_string());
+    assert!(!hub.join("guide/infra").exists());
+
+    let mut concurrent = initial.clone();
+    concurrent["projects"][0]["x_runbook_owner"] = "changed outside Cassy".into();
+    fs::write(&registry, concurrent.to_string()).unwrap();
+    assert_eq!(apply(plan.revision.as_deref(), true), Err(GuideError::Stale));
+    assert_eq!(text(&guide), concurrent.to_string());
+    let current = onboard(Some(&edit), Preview).unwrap();
+    env.set("HITCHHIKER_BIN", &cli);
+    for marker in ["dirty", "queued", "staged"] {
+        fs::write(hub.join(marker), "").unwrap();
+        assert!(matches!(apply(current.revision.as_deref(), true), Err(GuideError::Conflict { .. })));
+        assert_eq!(text(&guide), concurrent.to_string());
+        fs::remove_file(hub.join(marker)).unwrap();
+    }
+    let local = apply(current.revision.as_deref(), false).unwrap();
+    assert_eq!(local.status, OnboardStatus::LocalOnly);
+    assert_eq!(guide.show("cassy").unwrap().project, edit);
+    let saved: Json = serde_yaml::from_str(&text(&guide)).unwrap();
+    assert_eq!(saved["projects"][1], initial["projects"][1]);
+    assert_eq!(saved["projects"][0]["x_runbook_owner"], "changed outside Cassy");
+    assert_eq!(saved["projects"][0]["docs"][0]["x_checked_by"], "kept");
+    assert!(hitchhiker::inventory(hub, "cassy").unwrap());
+    assert!(!local.missing.iter().any(|field| field == "infra"));
+
+    let create = Apply { revision: None, sync: true };
+    let draft = guide.onboard(fresh.path(), None, Preview).unwrap();
+    assert!(draft.revision.is_none() && draft.missing.iter().any(|field| field == "docs"));
+    fs::write(hub.join("sync-fails"), "").unwrap();
+    let failed = guide.onboard(fresh.path(), Some(&draft.entry.project), create).unwrap();
+    assert_eq!(failed.status, OnboardStatus::SyncFailed);
+    assert!(failed.recovery.is_some());
+    assert_eq!(guide.onboard(fresh.path(), None, create), Err(GuideError::Stale));
+    fs::remove_file(hub.join("sync-fails")).unwrap();
+    let retry = Apply { revision: failed.revision.as_deref(), sync: true };
+    fs::write(hub.join("wrong-upstream"), "").unwrap();
+    assert_eq!(guide.onboard(fresh.path(), None, retry).unwrap().status, OnboardStatus::SyncFailed);
+    fs::remove_file(hub.join("wrong-upstream")).unwrap();
+    let synced = guide.onboard(fresh.path(), None, retry).unwrap();
+    assert_eq!(synced.status, OnboardStatus::Synced);
+    let bytes = text(&guide);
+    assert_eq!(guide.onboard(fresh.path(), None, retry).unwrap().status, OnboardStatus::Synced);
+    assert_eq!(text(&guide), bytes);
+    assert_eq!(fs::read_to_string(hub.join("remote.json")).unwrap(), bytes);
+    assert_eq!(guide.list(None).unwrap().len(), 3);
+    assert_eq!(guide.show("fresh-key").unwrap().project, draft.entry.project);
+    assert!(hitchhiker::inventory(hub, "fresh-app").unwrap());
+}

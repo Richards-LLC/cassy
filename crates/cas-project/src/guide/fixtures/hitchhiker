@@ -1,0 +1,99 @@
+#!/usr/bin/env python3
+"""Controlled HHG boundary for Guide roundtrips. Only JSON-compatible fixture registries."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import sys
+
+args = sys.argv[1:]
+hub = Path.cwd()
+registry = hub / "projects.yaml"
+assert Path(os.environ["HITCHHIKER_HUB"]) == hub
+assert not any(k.startswith("OP_") or k.endswith("_TOKEN") for k in os.environ)
+assert not any("ghp_" in arg or "ops_" in arg for arg in args)
+
+
+def reply(exit_code=0, **fields):
+    print(json.dumps(fields), file=sys.stderr if exit_code else sys.stdout)
+    sys.exit(exit_code)
+
+
+def revision(project):
+    if project is not None:
+        return "sha256:" + hashlib.sha256(json.dumps(project, sort_keys=True).encode()).hexdigest()
+
+
+if args == ["capabilities", "--json"]:
+    if Path("old-cli").exists():
+        sys.exit(1)
+    reply(version="0.4.3", schema_version=1, hub_env="HITCHHIKER_HUB",
+          features=["opaque_project_revision", "create_only", "noninteractive_secrets_guard"])
+
+data = json.loads(registry.read_text())
+if args == ["validate", str(registry)]:
+    assert len({p["slug"] for p in data["projects"]}) == len(data["projects"])
+    sys.exit(0)
+
+assert args[args.index("--hub") + 1] == str(hub) and "--json" in args
+if args[:2] == ["sync", "status"]:
+    reply(is_git_repo=True, branch="main", upstream="other/main" if Path("wrong-upstream").exists() else "origin/main", state="synced", last_synced_at="2026-12-28T00:00:00Z",
+          ahead=int(Path("queued").exists()), behind=0, dirty_other_files=["untracked-file"],
+          dirty_hub_files=["guide/infra/another.json"] if Path("dirty").exists() else [])
+
+assert args[0] == "project" and args[1] in ("plan", "apply")
+slug = args[2]
+retry = "--sync-only" in args
+if not retry:
+    checkout = Path(args[args.index("--checkout") + 1])
+    assert checkout.is_absolute() and (checkout / ".cas").is_dir() and checkout != hub
+assert not any(arg.startswith(("--check", "--vault", "--seed", "--share")) and arg != "--checkout" for arg in args)
+if Path("auth-required").exists():
+    reply(5, code="op_token_required")
+
+old = next((p for p in data["projects"] if p["slug"] == slug), None)
+before = revision(old)
+patch = {}
+if "--input-json" in args:
+    assert args[args.index("--input-json") + 1] == "-"
+    patch = json.load(sys.stdin)
+project = dict(old or {
+    "slug": slug, "vaults": {"dev": f"ps-{slug}-dev", "prod": f"ps-{slug}-prod"},
+    "service_account": f"sa-ps-{slug}-dev", "rehearsal_status": "unverified",
+})
+assert not patch.keys() & {"vaults", "service_account", "rehearsal_status", "slug"}
+for key, value in patch.items():
+    if key in ("docs", "procedures", "strings"):
+        field = {"docs": "url", "procedures": "title", "strings": "key"}[key]
+        items = {item[field]: item for item in project.get(key, [])}
+        value = [{**items.get(item[field], {}), **item} for item in value]
+    project[key] = value
+changed = [k for k in project if old is None or old.get(k) != project[k]]
+if args[1] == "plan":
+    reply(schema_version=1, slug=slug, exists=old is not None, revision=before, changed_fields=changed,
+          would_create=old is None, vaults={k: dict(name=v, state="unchecked", recorded_id=None, groups=[]) for k,v in project["vaults"].items()}, valid=True)
+
+push = "--sync-push" in args or retry
+if push and any(Path(name).exists() for name in ("dirty", "queued", "staged")):
+    reply(6, code="sync_conflict", saved_locally=False)
+if "--create-only" in args:
+    if old is not None:
+        reply(4, code="already_exists")
+elif before is None or args[args.index("--expected-revision") + 1] != before:
+    reply(3, code="stale_revision")
+if old is None:
+    data["projects"].append(project)
+else:
+    old.update(project)
+if changed:
+    registry.write_text(json.dumps(data))
+if "--save-infra" in args:
+    path = Path("guide/infra") / (slug + ".json")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(dict(schema_version=1, slug=slug, report=dict(slug=slug))))
+if push and Path("sync-fails").exists():
+    reply(6, code="sync_conflict", saved_locally=True, synced=False, revision_before=before, revision_after=revision(project))
+if push:
+    Path("remote.json").write_bytes(registry.read_bytes())
+reply(schema_version=1, slug=slug, revision_before=before, revision_after=revision(project),
+      changed_fields=changed, infra_saved="--save-infra" in args, sync="synced" if push else None)

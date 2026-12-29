@@ -587,28 +587,32 @@ fn report_group_heading(group: &str, user_facing: bool) -> String {
     }
 }
 
-/// The report's "Markdown source" and "Print edition" link targets, given
-/// their repository-relative paths. cas-692a: Chromium prints a relative link
-/// as a file:// URL into the generating checkout, so with a known GitHub
-/// repository both name the files on its default branch: reports are committed after the
-/// release tag is created. Without one they stay
-/// sibling names; the PDF printer then drops their link targets.
+/// The report's "Markdown source" and "Print edition" link targets. cas-692a:
+/// Chromium prints a relative link as a file:// URL into the generating
+/// checkout, so for a report inside the project with a known GitHub repository
+/// both name the files on its default branch: reports are committed after the
+/// release tag is created. Otherwise they stay sibling names, so no local path
+/// is published; the PDF printer then drops their link targets. `out_dir` must
+/// exist: symlinks and `..` are resolved before it is compared to the project.
 pub(super) fn report_link_hrefs(
     github_repo: Option<&str>,
     default_branch: &str,
-    source: &str,
-    pdf: &str,
+    project_root: &Path,
+    out_dir: &Path,
+    tag: &str,
 ) -> (String, String) {
-    match github_repo {
-        Some(repo) => (
-            format!("https://github.com/{repo}/blob/{default_branch}/{source}"),
-            format!("https://github.com/{repo}/blob/{default_branch}/{pdf}"),
-        ),
-        None => {
-            let name = |path: &str| path.rsplit('/').next().unwrap_or(path).to_string();
-            (name(source), name(pdf))
+    let repo_dir = project_root.canonicalize().ok().and_then(|root| {
+        let out_dir = out_dir.canonicalize().ok()?;
+        out_dir.strip_prefix(root).ok().map(Path::to_path_buf)
+    });
+    let href = |name: String| match (github_repo, &repo_dir) {
+        (Some(repo), Some(dir)) => {
+            let path = dir.join(name).to_string_lossy().replace('\\', "/");
+            format!("https://github.com/{repo}/blob/{default_branch}/{path}")
         }
-    }
+        _ => name,
+    };
+    (href(format!("{tag}.md")), href(format!("{tag}.pdf")))
 }
 
 pub(super) fn render_html(

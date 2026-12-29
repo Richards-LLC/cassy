@@ -1,4 +1,4 @@
-//! CI v2 phase 2 (cas-8ac3): prove the exact landing tree after review.
+//! CI v2 phase 2 (cas-8ac3): prove the exact landing tree.
 //!
 //! On a branch that takes landing receipts ([`landing_receipt`]), parked
 //! deliveries wait in one queue per target. A candidate merges a group of
@@ -9,7 +9,9 @@
 //! proof by tree hash.
 //!
 //! No timer batches work: a candidate is built only when none is in flight,
-//! from deliveries whose required reviews stand. A group holding a P0 goes
+//! from deliveries whose required reviews stand. An idle queue can prove one
+//! queued review alone. Its run yields to approved work and cannot be used
+//! until that dispatch approves the exact delivery. A group holding a P0 goes
 //! first, then displaced approvals. A moved target or a changed member spends
 //! the proof and the candidate is rebuilt. A red batch drops the one member whose
 //! own tip run is red and proves the reduced batch once; with no single
@@ -26,7 +28,7 @@
 
 use cas_workflow::landing_line::ProvenCandidate;
 use super::*;
-use super::super::premerge_verification::Approval;
+use super::super::premerge_verification::{self as review, Approval};
 use crate::factory_ci_retry::{CiStatus, Retry};
 use crate::worktree::GitOperations;
 use landing_receipt::{Jobs, Policy, Refusal};
@@ -86,6 +88,9 @@ pub(super) struct Candidate {
     pub(super) commits: Vec<String>,
     pub(super) reference: String,
     published_at: chrono::DateTime<chrono::Utc>,
+    /// Only an idle queue publishes a single delivery still under review.
+    #[serde(default)]
+    review_dispatch: Option<String>,
     /// The reduced batch that re-proves a red batch, once.
     reproof: bool,
     /// Republished after a cancelled required job, once.
@@ -736,23 +741,49 @@ impl Engine<'_> {
         self.approval(member, tip)?.map_or(Ok(()), |(_, approval)| approval.candidate.verify_landing(commit))
     }
 
+    /// Use the immutable tree already prepared for a queued merge. A parked
+    /// tip alone, a review prompt or a verdict on an older base cannot start CI.
+    fn pending_review(&self, member: &Member, tip: &str) -> Option<(String, String)> {
+        use cas_types::VerificationDispatchState::{Claimed, Pending};
+        let dispatch = cas_store::get_latest_verification_dispatch(self.root, &member.task).ok()??;
+        if !member.parked || !matches!(dispatch.state, Pending | Claimed)
+            || dispatch.deadline_at <= chrono::Utc::now()
+            || !(review::queued_merge_marker(self.root, &dispatch.id).is_file() || review::automatic::owns(self.root, &dispatch))
+        {
+            return None;
+        }
+        let candidate = review::original_candidate_for_dispatch(self.root, &dispatch).ok()??;
+        if candidate.source_sha != member.sha || candidate.source_branch != member.branch
+            || candidate.target_sha != tip || candidate.target_branch != self.target
+            || queue_repo(&candidate.repository) != queue_repo(self.repo)
+            || (self.standing)(member) != Some(true)
+        {
+            return None;
+        }
+        let task = crate::store::open_task_store(self.root).ok()?.get(&member.task).ok()?;
+        candidate.validate(self.root, &task).ok()?;
+        Some((dispatch.id, candidate.tree))
+    }
+
     /// Merge `members` onto `tip` in order and publish the head. A member that
     /// conflicts with the batch so far, or cannot land in its place there,
     /// waits for the next candidate, and one whose merge fails any other way
     /// proves alone. Alone on `tip` there is
     /// nobody else to blame: the delivery is recorded with what failed.
-    fn build(&self, state: &mut State, tip: &str, members: Vec<Member>, reproof: bool, republished: bool) {
+    fn build(&self, state: &mut State, tip: &str, members: Vec<Member>, reproof: bool, republished: bool, parked: &[Member]) {
         let git = self.git();
         let (mut kept, mut commits, mut later) = (Vec::new(), Vec::new(), Vec::new());
         let mut head = tip.to_string();
         let unbuilt = |member: Member, cause: Cause, reason: String| Unbuilt { member, base: tip.to_string(), cause, reason };
+        let idle = members.is_empty();
+        let message = |member: &Member| format!("Merge {} ({}) into {}", member.branch, member.task, self.target);
         let mut alone = false;
         for member in self.stacked(tip, members) {
             if alone {
                 later.push(member);
                 continue;
             }
-            let mut message = format!("Merge {} ({}) into {}", member.branch, member.task, self.target);
+            let mut message = message(&member);
             if republished {
                 // A new commit, so the push starts a new run.
                 message.push_str("\n\nCandidate republished after a cancelled CI run.");
@@ -795,20 +826,38 @@ impl Engine<'_> {
             }
         }
         state.prepend(later);
-        let Some(first) = kept.first() else {
-            return;
+        // Only an idle pass can publish a pending review. Never regenerate
+        // its tree or combine it with another delivery.
+        let review_dispatch = if idle {
+            let (member, (dispatch, tree)) = match parked.iter()
+                .filter(|member| !state.members().any(|own| own.same_revision(member)))
+                .find_map(|member| self.pending_review(member, tip).map(|review| (member, review)))
+            {
+                Some(early) => early,
+                None => return,
+            };
+            let Ok(commit) = self.commit_merge(&state.retired_commits, &tree, tip, &member.sha, &message(member)) else { return };
+            head = commit;
+            commits.push(head.clone());
+            kept.push(member.clone());
+            Some(dispatch)
+        } else {
+            // Generation can take minutes. Never publish a stale local batch.
+            if !kept.iter().all(|member| (self.standing)(member) == Some(true) && self.review_stands(member, tip, None)) {
+                state.prepend(kept);
+                return;
+            }
+            None
         };
-        // Generation can take minutes. Never publish a stale local batch.
-        if !kept.iter().all(|member| (self.standing)(member) == Some(true) && self.review_stands(member, tip, None)) {
-            state.prepend(kept);
-            return;
-        }
+        let Some(first) = kept.first() else { return };
         let reference = format!("factory/candidate/{}/{head}", namespace(first));
         let outcome = git.publish_pinned_source_to_origin(&reference, &head, Duration::from_secs(120));
         if !outcome.is_published() {
             let reason = format!("candidate {head} could not be published to {reference} ({})", outcome.push_state_label());
             tracing::warn!(target = %self.target, %reason, "landing candidate not published");
-            state.unbuilt.extend(kept.into_iter().map(|member| unbuilt(member, Cause::Publication, reason.clone())));
+            if review_dispatch.is_none() {
+                state.unbuilt.extend(kept.into_iter().map(|member| unbuilt(member, Cause::Publication, reason.clone())));
+            }
             return;
         }
         state.reproof.retain(|member| !kept.contains(member));
@@ -818,6 +867,7 @@ impl Engine<'_> {
             commits,
             reference,
             published_at: chrono::Utc::now(),
+            review_dispatch,
             reproof,
             republished,
             admitted: Vec::new(),
@@ -826,14 +876,14 @@ impl Engine<'_> {
 
     /// Settle the candidate in flight against `tip` and its CI, then build the
     /// next one when none is left.
-    fn advance(&self, state: &mut State, tip: &str) {
-        self.settle(state, tip);
+    fn advance(&self, state: &mut State, tip: &str, parked: &[Member]) {
+        self.settle(state, tip, parked);
         if let Err(error) = self.report_stall(state) {
             tracing::warn!(target = %self.target, %error, "landing stall notice deferred");
         }
     }
 
-    fn settle(&self, state: &mut State, tip: &str) {
+    fn settle(&self, state: &mut State, tip: &str, parked: &[Member]) {
         let git = self.git();
         // An unmeasured delivery keeps its place; only the gate refuses it.
         let standing = |member: &Member| (self.standing)(member) != Some(false) && !git.is_ancestor(&member.sha, tip);
@@ -866,21 +916,57 @@ impl Engine<'_> {
                 matches!(landing_receipt::judge(self.policy, &runs), Jobs::Pending { .. } | Jobs::Complete { .. })
             })));
         let mut next = None;
-        if let Some(candidate) = state.candidate.take() {
+        let mut republish = None;
+        if let Some(mut candidate) = state.candidate.take() {
             let head = candidate.head().to_string();
             let live: Vec<_> = candidate.members.iter().filter(|member| standing(member)).cloned().collect();
             let read = || self.runs(&head).map(|runs| proof(self.policy, &runs, candidate.published_at));
             let alone = candidate.members.len() == 1 && live.len() == 1;
-            let verdict = if alone { read() } else { None };
-            if alone && let Some(Proof::Red { job, url, reason }) = verdict {
+            // Only the original approval converts a speculative run into an
+            // ordinary candidate. The usual review and base checks follow.
+            if let Some(id) = &candidate.review_dispatch && alone
+                && self.approval(&live[0], tip).is_ok_and(|approval|
+                    approval.is_some_and(|(_, approval)| approval.dispatch_id == *id))
+            {
+                candidate.review_dispatch = None;
+            }
+            let reviewing = candidate.review_dispatch.as_ref().is_some_and(|id| {
+                alone && candidate.base == tip
+                    && self.pending_review(&live[0], tip).is_some_and(|(current, _)| current == *id)
+            });
+            let verdict = if alone && (candidate.review_dispatch.is_none() || reviewing) { read() } else { None };
+            if candidate.review_dispatch.is_some() && !reviewing {
+                self.retire(state, &candidate);
+                state.waiting.extend(live.into_iter().filter(|member|
+                    (self.requested)(member) && self.review_stands(member, tip, None)));
+            } else if alone && let Some(Proof::Red { job, url, reason }) = verdict {
                 // Red alone is final, also when the target moved before this
                 // pass saw it: the outcome never depends on which came first.
+                if reviewing {
+                    let member = &live[0];
+                    let detail = format!("Landing CI failed during review of {} at {}. Candidate {head} reported {reason}. {}",
+                        member.task, member.sha, url.as_deref().unwrap_or_default());
+                    if let Err(error) = self.stall_recipient(&[member]).and_then(|recipient| recipient.map_or(Ok(()), |recipient|
+                        crate::supervisor_notices::enqueue_once(self.root, &recipient, "landing_ci_red", &detail, &head, None)))
+                    {
+                        tracing::warn!(%head, %error, "early CI failure notice failed");
+                    }
+                }
                 self.retire(state, &candidate);
                 state.rejoin(&candidate, Vec::new());
                 state.red.extend(live.into_iter().map(|member| Red {
                     member, base: candidate.base.clone(), at: Some(chrono::Utc::now()), head: head.clone(),
                     job: job.clone(), url: url.clone(), reason: reason.clone(),
                 }));
+            } else if reviewing {
+                // Even a green run yields to an approved group in this pass.
+                let ready = self.next_group(state, tip);
+                if ready.is_empty() {
+                    state.candidate = Some(candidate);
+                } else {
+                    self.retire(state, &candidate);
+                    next = Some(ready);
+                }
             } else {
                 if candidate.base == tip {
                     state.record_loss(&candidate, &live, "left the batch");
@@ -908,7 +994,8 @@ impl Engine<'_> {
                     match verdict.or_else(read) {
                         Some(Proof::Cancelled { .. }) if !candidate.republished => {
                             self.retire(state, &candidate);
-                            next = Some((candidate.members, candidate.reproof, true));
+                            next = Some(candidate.members);
+                            republish = Some(candidate.reproof);
                         }
                         Some(Proof::Red { .. }) => {
                             self.retire(state, &candidate);
@@ -933,12 +1020,9 @@ impl Engine<'_> {
             }
         }
         if state.candidate.is_none() {
-            let (members, reproof, republished) = next.unwrap_or_else(|| {
-                let members = self.next_group(state, tip);
-                let reproof = members.iter().any(|member| state.reproof.contains(member));
-                (members, reproof, false)
-            });
-            self.build(state, tip, members, reproof, republished);
+            let members = next.unwrap_or_else(|| self.next_group(state, tip));
+            let reproof = republish.unwrap_or_else(|| members.iter().any(|member| state.reproof.contains(member)));
+            self.build(state, tip, members, reproof, republish.is_some(), parked);
         }
         if let Some(mut history) = state.rebuild.take() && history.base == tip {
             history.losses.retain(|loss| state.members().any(|member| member.same_revision(&loss.survivor)));
@@ -1081,13 +1165,13 @@ impl Engine<'_> {
             queue.save()?;
             return Ok(ready);
         }
-        self.advance(&mut queue.state, tip);
+        self.advance(&mut queue.state, tip, if passive { members } else { &[] });
         queue.save()?;
         Ok(self.proven(&queue.state))
     }
 
     fn proven(&self, state: &State) -> Option<ProvenCandidate> {
-        let candidate = state.candidate.as_ref()?;
+        let candidate = state.candidate.as_ref().filter(|candidate| candidate.review_dispatch.is_none())?;
         let runs = self.runs(candidate.head())?;
         matches!(proof(self.policy, &runs, candidate.published_at), Proof::Complete).then(|| ProvenCandidate {
             head: candidate.head().to_string(), repo: self.repo.to_path_buf(), target: self.target.to_string(),
@@ -1194,6 +1278,9 @@ impl Engine<'_> {
         }
         self.measure_candidate(state, member)?;
         let candidate = state.candidate.as_ref().expect("candidate in flight");
+        if candidate.review_dispatch.is_some() {
+            return Err(pending(candidate.head(), None, "Landing candidate awaits approval of its review.\n\n".into()));
+        }
         let index = candidate.position(member).expect("member of the candidate");
         let (head, reference) = (candidate.head().to_string(), candidate.reference.clone());
         let Some(runs) = self.runs(&head) else {
@@ -1235,7 +1322,7 @@ impl Engine<'_> {
             .map_err(|error| error.message.to_string())
     }
 
-    /// Publication needs a valid review. A batch peer already admitted under
+    /// Ordinary publication and landing need a valid review. A batch peer already admitted under
     /// the target lock must still have the same dispatch and verdict.
     fn review_stands(&self, member: &Member, base: &str, admitted: Option<&Admitted>) -> bool {
         let (task, approval) = match self.approval(member, base) {
@@ -1463,7 +1550,7 @@ fn merge_is_armed(root: &Path, member: &Member) -> bool {
 }
 
 /// The daemon batches eligible parked deliveries without starting reviews.
-/// It takes only those whose merge is armed: a poll grants no merge authority.
+/// Only armed merges can batch. An idle queue may prove one queued review.
 /// Returns a candidate that is proven and waits to land; one whose landing was
 /// already `tried` no longer holds back other work.
 pub fn stage_parked(
@@ -1564,6 +1651,9 @@ pub fn candidate_ci_status(root: &Path, request: &Retry, failing_tests: impl Fn(
             CiStatus::Green { sha: request.ci_sha.clone() }
         });
     };
+    if candidate.review_dispatch.is_some() {
+        return Some(CiStatus::Pending);
+    }
     let reenter = Some(CiStatus::Green { sha: candidate.head().to_string() });
     let Some(runs) = standing_ci_reads(|| landing_receipt::check_runs(repo, candidate.head(), slug(repo).as_deref())) else {
         return Some(CiStatus::Pending);
@@ -2212,11 +2302,15 @@ mod tests {
     }
 
     fn approve(fixture: &Fixture, member: &Member) -> (String, String) {
-        use cas_types::{Verification, VerificationProvenance, VerificationStatus};
+        verdict(fixture, member, cas_types::VerificationStatus::Approved)
+    }
+
+    fn verdict(fixture: &Fixture, member: &Member, status: cas_types::VerificationStatus) -> (String, String) {
+        use cas_types::{Verification, VerificationProvenance};
         let root = fixture.root();
         let dispatch = cas_store::get_latest_verification_dispatch(root, &member.task).unwrap().unwrap();
         let mut verdict = Verification::new(format!("ver-{}", member.task), member.task.clone());
-        verdict.status = VerificationStatus::Approved;
+        verdict.status = status;
         verdict.provenance = VerificationProvenance::SupervisorDirect;
         verdict.agent_id = Some(dispatch.owner_agent_id.clone());
         verdict.issuer_agent_id = verdict.agent_id.clone();
@@ -2227,6 +2321,50 @@ mod tests {
         assert!(cas_store::resolve_verification_dispatch_with_conn(&tx, &dispatch.id, &dispatch.owner_agent_id, None, true).unwrap().is_some());
         tx.commit().unwrap();
         (dispatch.id, verdict.id)
+    }
+
+    #[test]
+    fn early_green_waits_for_review_and_yields_to_approved_work() {
+        for change in ["approved peer", "rejection", "revision", "base", "red"] {
+            let fixture = Fixture::new();
+            let (a, b) = (fixture.delivery("a"), fixture.delivery("b"));
+            dispatch_reviews(&fixture, &[&a, &b]);
+            for member in [&a, &b] {
+                let dispatch = cas_store::get_latest_verification_dispatch(fixture.root(), &member.task).unwrap().unwrap();
+                assert!(review::record_queued_merge(fixture.root(), &dispatch.id));
+            }
+            fixture.stage(&[a.clone(), b.clone()]);
+            let early = fixture.candidate();
+            assert_eq!(early.members, [a.clone()]);
+            assert!(fixture.on_origin(&early.reference));
+            fixture.checks(early.head(), &complete());
+            let ready = fixture.engine(|engine| engine.stage(&fixture.tip(), &[a.clone(), b.clone()], true, &[])).unwrap();
+            assert!(ready.is_none() && fixture.admit(&a).is_err(), "green alone must never land");
+            assert!(matches!(fixture.retry(&a), CiStatus::Pending));
+            assert_eq!(fixture.candidate().head(), early.head());
+            match change {
+                "approved peer" => { approve(&fixture, &b); }
+                "rejection" => { verdict(&fixture, &a, cas_types::VerificationStatus::Rejected); }
+                "revision" => {
+                    fixture.git(&["switch", "-q", &a.branch]);
+                    fixture.commit("a.rs", "// revised\n");
+                }
+                "base" => { fixture.move_main("other"); }
+                "red" => fixture.checks(early.head(), &complete_except("Fast Validation", Some("failure"))),
+                _ => unreachable!(),
+            }
+            fixture.stage(&[a.clone(), b.clone()]);
+            assert!(!fixture.on_origin(&early.reference), "{change} must retire the earlier run");
+            if change == "base" {
+                assert!(fixture.state().candidate.is_none());
+            } else {
+                assert_eq!(fixture.candidate().members, [b], "{change}");
+            }
+            assert!(!fixture.git(&["rev-list", "origin/main"]).contains(early.head()));
+            if change == "red" {
+                assert!(matches!(fixture.retry(&a), CiStatus::RedAlone { .. }));
+            }
+        }
     }
 
     #[test]

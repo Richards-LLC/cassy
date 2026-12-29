@@ -24,7 +24,8 @@
 //!   checks (git) and the inbox flock run on the blocking lane, and the checks
 //!   finish before the flock is taken.
 //! - **MirrorWrite**: the Commander mirror scan, with its cursor state moved
-//!   into the job and handed back with the result.
+//!   into the job and handed back with the result. It reads transcripts on its
+//!   own lane and takes the writer only for each durable row.
 //! - [`ConfigCache`]: `Config` is reloaded only when its file changes.
 
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -56,7 +57,8 @@ pub const MIRROR_WRITE_BUDGET: Duration = Duration::from_secs(2);
 pub const INJECT_OUTCOME_TIMEOUT: Duration = Duration::from_secs(10);
 
 const QUEUE_SELECT_KEY: &str = "QueueSelect";
-const MIRROR_WRITE_KEY: &str = "MirrorWrite";
+/// The mirror scan's kind and key, and the label of its writes on the writer.
+pub(super) const MIRROR_WRITE: &str = "MirrorWrite";
 const LANE_CAPACITY: usize = 256;
 
 /// What one store write records about a delivery.
@@ -1466,9 +1468,9 @@ impl QueueJobs {
         state.pending_operator_receipts.extend(self.operator_receipt_watches.iter().copied());
         let generation = self.generation();
         let spec = JobSpec {
-            kind: "MirrorWrite",
-            key: MIRROR_WRITE_KEY.to_string(),
-            lane: Lane::Write,
+            kind: MIRROR_WRITE,
+            key: MIRROR_WRITE.to_string(),
+            lane: Lane::Mirror,
             criticality: Criticality::Refresh,
             generation,
             budget: MIRROR_WRITE_BUDGET,

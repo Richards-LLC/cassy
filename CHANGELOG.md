@@ -7,6 +7,33 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [5.36.0] - 2026-12-29
+
+### Fixed — Factory
+
+- **A standby backlog no longer blocks lifecycle wakes** — Was: on standby,
+  notices addressed to the supervisor by name were retried continuously, and
+  ten of them kept a later lifecycle wake from being selected. Now: declined
+  notices wait for their recheck and the lifecycle wake is delivered promptly.
+- **Faster worker checks for small edits** — Was: editing one function could
+  make every check parse the whole workspace because another function in the
+  file could deny a request. Now: checks resolve permissions across files only
+  when a changed function contains a refusal that needs that lookup.
+- **Restart review on retry** — Was: a CI retry could open a review without starting a verifier. Now: the retry starts the verifier automatically.
+- **Identify peer projects** — Was: peer listings and messages could leave the project unclear. Now: both show the configured project name.
+- **Resume from Commander** — Was: standby required a specific resume message. Now: a fresh, verified operator message to the supervisor also resumes work.
+- **Attribute batch QA after landing** — Was: a merge could obscure which files a delivery changed. Now: QA uses the delivery’s branch before it landed to identify those files.
+
+### Changed — Continuous integration
+
+- **Run checks during review** — Was: CI waited for approval even when the queue was idle. Now: it can test one pending merge while review runs. Approved work takes priority, and the tested change still needs approval.
+- **Start with the edited crate** — Was: shared tests could run before the unit tests closest to an edit. Now: those unit tests run first, with the same set of tests selected.
+- **Share the Rust test load** — Was: two equal test counts could take very different times. Now: full two-way runs group binaries by recorded duration. CI also compresses the CLI in parallel when available and picks up completed archives sooner.
+
+### Changed — Releases
+
+- **Prepare both packages together** — Was: only Linux built ahead of the merge. Now: Linux and hosted macOS can build the same release tree together. If validation on main is still running, the release check waits up to five minutes and verifies the result.
+
 ## [5.35.0] - 2026-12-29
 
 ### Fixed — Hitchhiker's Guide

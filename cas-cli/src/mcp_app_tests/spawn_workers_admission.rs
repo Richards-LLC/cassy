@@ -77,8 +77,10 @@ async fn ct2_p3_spawn_brief_is_stored_on_the_preassigned_task() {
     let focus = "visible chunks first";
     std::fs::write(cas_root.join("config.toml"), format!("[factory]\nfocus_mode='{focus}'\n")).unwrap();
     std::fs::create_dir_all(temp.path().join("docs/qa")).unwrap();
+    // Registry sized like a real one, so reading it per closed finding is visibly slow.
+    let others: String = (0..2_000).map(|n| format!("- id: other{n}\n  status: active\n")).collect();
     std::fs::write(temp.path().join("docs/qa/journeys.yaml"),
-        "main_journeys: [save]\njourneys:\n- id: save\n  status: active\n").unwrap();
+        format!("main_journeys: [save]\njourneys:\n- id: save\n  status: active\n{others}")).unwrap();
     let core = CasCore::with_daemon(cas_root.clone(), None, None);
     let task_store = core.open_task_store().expect("open task store");
     task_store.init().expect("init task store");
@@ -92,6 +94,13 @@ async fn ct2_p3_spawn_brief_is_stored_on_the_preassigned_task() {
     main.notes = "Repro: Save fails for the person using the main journey".into();
     main.labels = vec!["reach:main".into(), "severity:broken".into(), "journey:save".into(), "runtime-repro".into()];
     task_store.add(&main).unwrap();
+    // Closed findings must not slow the launch or join the advisory.
+    for n in 0..1_081 {
+        let mut closed = main.clone();
+        closed.id = format!("cas-closed{n}");
+        closed.status = cas_types::TaskStatus::Closed;
+        task_store.add(&closed).unwrap();
+    }
     #[cfg(feature = "mcp-proxy")]
     let service = CasService::new(core, None);
     #[cfg(not(feature = "mcp-proxy"))]
@@ -117,10 +126,13 @@ async fn ct2_p3_spawn_brief_is_stored_on_the_preassigned_task() {
         "spawn_brief": "Rebase onto the epic first; tests are part of the task."
     }))
     .expect("valid spawn request");
+    let requested = std::time::Instant::now();
     let response = service
         .factory_spawn_workers(request)
         .await
         .expect("queue worker spawn");
+    let queued = requested.elapsed();
+    assert!(queued < std::time::Duration::from_secs(5), "queued after {queued:?}");
     let text = response
         .content
         .into_iter()
@@ -131,7 +143,7 @@ async fn ct2_p3_spawn_brief_is_stored_on_the_preassigned_task() {
         .collect::<Vec<_>>()
         .join("\n");
     assert!(text.contains("Supervisor brief: stored on cas-brief1"), "{text}");
-    assert!(text.contains(&main.id), "{text}");
+    assert!(text.contains(&main.id) && !text.contains("cas-closed"), "{text}");
     let prompt = Application::worker_spawn_prompt(
         &cas_root, "worker-1", "cas-brief1", "Fix the sweep", cas_mux::SupervisorCli::Claude, None,
     );

@@ -259,9 +259,8 @@ pub fn ac1_drops_when_task_no_longer_awaiting_merge() {
 /// dropped at the last mile if the merge lands before injection.
 ///
 /// Order matters here and mirrors production: the daemon tick
-/// generates prompts FIRST, then runs `handle_epic_change` (which
-/// performs merges), then injects. Before this fix `retract_task` was
-/// the only state-bearing tag with no last-mile check, so this alert
+/// generates prompts FIRST, a supervisor merge can land, then it injects.
+/// Before this fix `retract_task` was the only state-bearing tag with no last-mile check, so this alert
 /// was delivered quoting a tip the epic had already moved past.
 #[test]
 pub fn merge_alert_generated_before_the_merge_is_dropped_at_injection() {

@@ -1462,9 +1462,14 @@ jobs:
       - name: Package CLI runner
         if: steps.late.outputs.skip != 'true' && steps.build.outputs.yielded != 'true'
         run: |
+          # Keep the shard's gzip format and the slot's CPU budget.
+          compressor=gzip
+          if command -v pigz >/dev/null; then
+            compressor="pigz -p ${CARGO_BUILD_JOBS:-1}"
+          fi
           tar -C "${CARGO_TARGET_DIR:-target}/debug" \
             --transform='s,^cas$,target/debug/cas,' \
-            -czf fast-validation-suite-runner.tar.gz cas
+            -I "$compressor" -cf fast-validation-suite-runner.tar.gz cas
 
       - name: Upload full suite archive and CLI runner
         if: steps.late.outputs.skip != 'true' && steps.build.outputs.yielded != 'true'
@@ -1590,7 +1595,8 @@ jobs:
           tar -xzf fast-validation-suite-runner.tar.gz
           test -x target/debug/cas
 
-      # count:1/N through count:N/N are disjoint and exhaustive. Keep
+      # Full two-shard runs use complementary binary filters balanced by
+      # recorded duration. Other runs use nextest count partitions. Keep
       # --no-fail-fast so failures never mask later binaries (nextest cannot
       # run doctests; the release gate does, cas-4d76). Remap the
       # self-hosted producer workspace to this hosted checkout (cas-c4a5).
@@ -1761,9 +1767,16 @@ jobs:
       && fromJSON('["self-hosted","Linux","X64","cas-ci-32core"]') || 'ubuntu-latest' }}
     timeout-minutes: 10
     env:
+      # cas-073a: a hosted precheck of precheck/<its own SHA> runs the same
+      # whole graph, so it publishes the same receipt. Its rollup files an
+      # issue for a red suite instead of failing, so the suite is required here.
       FACTORY_TREE_RECEIPT: >-
-        ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/heads/factory/')
-        && needs.ci-diff.outputs.class != 'docs-only' && needs.ci-diff.outputs.run-fast-validation == 'true' }}
+        ${{ needs.ci-diff.outputs.class != 'docs-only' && needs.ci-diff.outputs.run-fast-validation == 'true'
+        && ((github.event_name == 'push' && startsWith(github.ref, 'refs/heads/factory/'))
+        || (github.event_name == 'workflow_dispatch' && !inputs.full-set
+        && github.ref == format('refs/heads/precheck/{0}', github.sha)
+        && needs.fast-validation-suite-build.result == 'success'
+        && needs.fast-validation-suite-shards.result == 'success')) }}
       # cas-3169: a release/v* PR from this repository into the default branch.
       RELEASE_PR: >-
         ${{ github.event_name == 'pull_request'
@@ -1921,7 +1934,7 @@ jobs:
           JOURNEYS_PRIOR_URL: ${{ needs.ci-diff.outputs.journeys-prior-url }}
           TEST_COMPILE: ${{ needs.test-compile-guard.result }}
           SUITE_SHARDS: ${{ needs.fast-validation-suite-build.outputs.shards }}
-          FULL_SUITE_EVENT: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+          FULL_SUITE_EVENT: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !startsWith(github.ref, 'refs/heads/precheck/')) }}
           SELECTED_SUITE_EVENT: ${{ !inputs.full-set && github.event_name == 'merge_group' }}
         run: |
           # cas-9b47: a queue entry runs only its affected tests, so it needs the
@@ -1932,7 +1945,8 @@ jobs:
             if [[ "$SELECTED_SUITE_EVENT" == true ]]; then
               test "$TEST_COMPILE" = success
             fi
-            # Scheduled and dispatched full suites file an issue instead.
+            # Scheduled and dispatched full suites file an issue instead. A
+            # release precheck is a dispatch whose verdict must include its suite.
             if [[ "$FULL_SUITE_EVENT" != true ]]; then
               test "$SUITE_BUILD" = success
               [[ "$SHARDS" == success || ( "$SHARDS" == skipped && "$SUITE_SHARDS" == "[]" ) ]]

@@ -23,15 +23,23 @@ use super::{
 
 #[test]
 fn report_links_name_the_main_github_files_not_the_checkout_cas_692a() {
-    let (source, pdf) = report_link_hrefs(
-        Some("o/r"),
-        "main",
-        "docs/release-reports/v9.99.1.md",
-        "docs/release-reports/v9.99.1.pdf",
-    );
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("checkout");
+    let reports = root.join("docs/release-reports");
+    let outside = temp.path().join("private");
+    fs::create_dir_all(&reports).unwrap();
+    fs::create_dir_all(&outside).unwrap();
+    let links = |out: &Path| report_link_hrefs(Some("o/r"), "main", &root, out, "v9.99.1");
+
+    let (source, pdf) = links(&reports);
     // pin: the exact URL is the link a reader of the published PDF follows.
     assert_eq!(source, "https://github.com/o/r/blob/main/docs/release-reports/v9.99.1.md");
     assert_eq!(pdf, "https://github.com/o/r/blob/main/docs/release-reports/v9.99.1.pdf");
+
+    // An output outside the checkout is not a repository file, however --out spells it.
+    let siblings = ("v9.99.1.md".to_string(), "v9.99.1.pdf".to_string());
+    assert_eq!(links(&outside), siblings);
+    assert_eq!(links(&root.join("../private")), siblings);
 }
 
 #[test]

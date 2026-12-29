@@ -101,6 +101,29 @@ async fn agy_ci_wakes_after_an_ordinary_commander_message() {
     standby::enter(&cas, &marker).unwrap();
     daemon.dispatch_commander_control(send).await.unwrap();
     assert!(standby::active(&cas, &marker.session), "replay must not undo a later standby");
+
+    // Notices standby declines, addressed by name, fill one selection batch.
+    // They must stay parked, not hold every slot ahead of a lifecycle wake.
+    let add = |source: &str, body: &str| queue.enqueue_urgent_with_outcome(
+        source, &name, body, Some(&marker.session), None,
+        Some(cas_store::NotificationPriority::High), false, Some(&cas_store::QueueOrigin::Daemon),
+    ).unwrap().id();
+    let declined: Vec<i64> = (0..10).map(|n| add("delivery-watchdog",
+        &crate::prompt_revalidation::attach_blocker_envelope(&format!("Refused merge {n}."), "daemon", None))).collect();
+    let wake = add("lifecycle-wake:worker-attention:42",
+        "<worker-attention kind=\"worker_unavailable\" worker=\"w\" notification_id=\"42\">\nRecover w.\n</worker-attention>");
+    let input = || std::fs::read_to_string(root.path().join("input")).unwrap();
+    let woke = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while !input().contains("Recover w.") {
+            daemon.process_prompt_queue().await.unwrap();
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    }).await;
+    assert!(woke.is_ok(), "lifecycle wake starved: {:?}", queue.message_delivery_report(wake).unwrap());
+    assert!(!input().contains("Refused merge"), "standby still holds the declined notices");
+    for id in declined {
+        assert_eq!(queue.wake_gate_state(id).unwrap().0, 1, "a declined notice waits for its recheck");
+    }
 }
 
 #[tokio::test]

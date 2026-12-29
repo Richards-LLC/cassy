@@ -37,19 +37,21 @@ case "$1 $2" in
     all="$*"; ref="${all#*--ref }"; ref="${ref%% *}"
     runs="$(cat "$state/prebuild-runs" 2>/dev/null || echo '[]')"
     id=$((901 + $(jq length <<<"$runs")))
-    jq -c --argjson id "$id" --arg sha "$(git ls-remote origin "refs/heads/$ref" | cut -f1)" \
-        '. + [{id: $id, head_sha: $sha, conclusion: null}]' <<<"$runs" >"$state/prebuild-runs.new"
+    sha="$(git ls-remote origin "refs/heads/$ref" | cut -f1)"
+    jq -c --argjson id "$id" --arg sha "$sha" --arg tree "$(git rev-parse "$sha^{tree}")" \
+        '. + [{id: $id, head_sha: $sha, head_commit:{tree_id:$tree}, conclusion: null}]' <<<"$runs" >"$state/prebuild-runs.new"
     mv "$state/prebuild-runs.new" "$state/prebuild-runs"
-    echo '{"jobs":[{"name":"Prebuild Linux x86_64","conclusion":null,"steps":[{"name":"Build","conclusion":null},{"name":"Upload artifact","conclusion":null}]}]}' >"$state/jobs-$id.json" ;;
+    jq -n --arg platform "${all##*platform=}" '
+      {jobs:[["linux","Prebuild Linux x86_64"],["macos","Prebuild macOS ARM64"]]
+        | map(select($platform == "all" or .[0] == $platform)
+          | {name:.[1],conclusion:null,steps:[{name:"Upload artifact",conclusion:null}]})}' >"$state/jobs-$id.json" ;;
   "api repos/"*)
-    if [[ "$2" == repos/example/repo/actions/workflows/release-prebuild.yml/runs\?* ]]; then
-      # The real API filters by head_sha; runs a test preloads without one match any.
-      sha="${2#*head_sha=}"; [[ "$sha" != "$2" ]] && sha="${sha%%&*}" || sha=""
-      jq -c --arg sha "$sha" '{workflow_runs: [.[] | select($sha == "" or .head_sha == null or .head_sha == $sha)]}' \
-          <<<"$(cat "$state/prebuild-runs" 2>/dev/null || echo '[]')" | jq -r "${!#}"
-    elif [[ "$2" == repos/example/repo/actions/runs/*/jobs ]]; then
+    if [[ "$2" == repos/example/repo/actions/workflows/release-prebuild.yml/runs\?event=workflow_dispatch* ]]; then
+      jq -c --arg tree "$(git rev-parse 'HEAD^{tree}')" '{workflow_runs: map(.head_commit.tree_id //= $tree)}' \
+          <<<"$(cat "$state/prebuild-runs" 2>/dev/null || echo '[]')"
+    elif [[ "$2" == repos/example/repo/actions/runs/*/jobs\?* ]]; then
       id="${2#*/runs/}"
-      jq -r "${!#}" "$state/jobs-${id%/jobs}.json"
+      cat "$state/jobs-${id%%/*}.json"
     elif [[ "$2" == "repos/example/repo/actions/runs?head_sha=$(git rev-parse origin/main)&per_page=100" ]]; then
       if [[ -f "$state/main-runs" ]]; then cat "$state/main-runs"; else echo '[{"workflow_runs":[]}]'; fi
     elif [[ "$2" == */pulls ]]; then echo '{}'
@@ -407,7 +409,7 @@ cut_head="$(git -C "$tmp/origin.git" rev-parse refs/heads/release/v9.99.8)"
 merge_ref=refs/heads/release-merge/v9.99.8
 check '[[ "$status" == 0 && "$moved_main" != "$cut_main" && "$(git -C "$tmp/origin.git" rev-parse "$merge_ref^1")" == "$moved_main" && "$(git -C "$tmp/origin.git" rev-parse "$merge_ref^2")" == "$cut_head" && "$(git -C "$tmp/origin.git" rev-parse "$merge_ref^{tree}")" == "$(git -C "$tmp/origin.git" merge-tree --write-tree "$moved_main" "$cut_head")" ]]' 'a main that moved after the cut gets a branch holding the tree the release PR will merge to'
 moved_log="$(grep -nE '^(workflow run|pr merge) ' "$FAKE_GH_LOG" | cut -d: -f2-)"
-check '[[ "$moved_log" == "$(printf "%s\n" "workflow run release-prebuild.yml -R example/repo --ref release/v9.99.8 -f platform=linux" "workflow run release-prebuild.yml -R example/repo --ref release-merge/v9.99.8 -f platform=linux" "pr merge 77 --admin --merge --match-head-commit $cut_head")" ]]' 'the merge-tree Linux prebuild is dispatched before the PR merges, the cut one stays'
+check '[[ "$moved_log" == "$(printf "%s\n" "workflow run release-prebuild.yml -R example/repo --ref release/v9.99.8 -f platform=all" "workflow run release-prebuild.yml -R example/repo --ref release-merge/v9.99.8 -f platform=all" "pr merge 77 --admin --merge --match-head-commit $cut_head")" ]]' 'both platforms start on the cut and the changed merge tree before PR merge'
 git -C "$tmp/origin.git" update-ref refs/heads/main "$cut_main"
 git -C "$tmp/origin.git" update-ref -d refs/heads/release/v9.99.8
 git -C "$tmp/origin.git" update-ref -d "$merge_ref" 2>/dev/null || true
@@ -480,9 +482,14 @@ sed -i 's/{{VERSION}}/9.99.7/g' "$tmp/handoff-retry/$draft"
 status=0
 FAKE_MERGE_EXIT=1 run "$tmp/handoff-retry" --version 9.99.7 --notes "$draft" >"$tmp/handoff-retry.log" 2>&1 || status=$?
 check '[[ "$status" != 0 ]] && git -C "$tmp/handoff-retry" ls-remote --exit-code origin refs/heads/release/v9.99.7 >/dev/null && [[ -f "$tmp/handoff-retry/$draft" ]]' 'a failed PR handoff leaves the untracked notes draft in the checkout'
+# A retry while Linux is building should schedule only the failed macOS job.
+jq '(.jobs[] | select(.name == "Prebuild macOS ARM64")).conclusion = "failure"' \
+    "$FAKE_GH_STATE/jobs-901.json" >"$FAKE_GH_STATE/retry.json"
+mv "$FAKE_GH_STATE/retry.json" "$FAKE_GH_STATE/jobs-901.json"
 status=0
 run "$tmp/handoff-retry" --version 9.99.7 --notes "$draft" >"$tmp/handoff-retry2.log" 2>&1 || status=$?
 check '[[ "$status" == 0 && ! -e "$tmp/handoff-retry/$draft" ]]' 'rerunning the same --notes command after a failed handoff finishes and then settles the draft'
+check '[[ "$(grep "^workflow run " "$FAKE_GH_LOG" | cut -d= -f2)" == "$(printf "all\nmacos")" ]]' 'retry dispatches only the missing macOS job while Linux is running'
 
 git -C "$tmp/release" checkout --quiet main
 git -C "$tmp/release" merge --quiet --no-ff -m 'queue landing' release/v9.99.1

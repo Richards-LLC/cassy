@@ -55,13 +55,20 @@ unreleasable() {
     done
 }
 
+main_runs() {
+    "$gh_bin" api "repos/$repo/actions/workflows/ci.yml/runs?head_sha=$1&event=push&branch=main&$2" |
+        jq -c --arg sha "$1" '.workflow_runs[] | select(.head_sha == $sha and .event == "push"
+            and .head_branch == "main" and (.id | type) == "number")'
+}
+
 # 0 when a successful main-push run at <sha> built the suite or reused an
 # exact-tree receipt; 1 when none did; the API failing stops the check.
 built_at() {
     local runs id jobs
-    runs="$("$gh_bin" api "repos/$repo/actions/workflows/ci.yml/runs?head_sha=$1&event=push&branch=main&status=success&per_page=10" \
-        --jq '.workflow_runs[].id')" || { echo "cannot read Fast Validation runs at $1" >&2; exit 1; }
+    runs="$(main_runs "$1" 'status=success&per_page=10' | jq -r 'select(.status == "completed" and .conclusion == "success") | .id')" \
+        || { echo "cannot read Fast Validation runs at $1" >&2; exit 1; }
     for id in $runs; do
+        [[ -z "${2:-}" || "$id" == "$2" ]] || continue
         jobs="$("$gh_bin" api --paginate "repos/$repo/actions/runs/$id/jobs?per_page=100" --jq '.jobs[]' | jq -s .)" \
             || { echo "cannot read the jobs of run $id" >&2; exit 1; }
         if jq -e '
@@ -75,6 +82,23 @@ built_at() {
         fi
     done
     return 1
+}
+
+# Only an otherwise uncovered cut needs to wait. Main may have finished
+# during the ancestor walk. In either case recheck the same run's proof.
+await_cut() {
+    local run id status
+    run="$(main_runs "$base" per_page=1 | jq -r '[.id, (.conclusion // .status)] | @tsv')" \
+        || { echo "cannot read Fast Validation runs at $base" >&2; exit 1; }
+    read -r id status <<<"$run"
+    case "$status" in
+        queued|in_progress)
+            echo "Waiting up to 5 minutes for main $short in run $id"
+            timeout 5m "$gh_bin" run watch "$id" --repo "$repo" --interval 20 --exit-status >/dev/null || return 1 ;;
+        success) ;;
+        *) return 1 ;;
+    esac
+    built_at "$base" "$id"
 }
 
 base="$(git merge-base "$main_ref" "$head")" \
@@ -92,13 +116,16 @@ mapfile -t candidates < <(git rev-list --first-parent -n "$depth" "$base")
 for sha in "${candidates[@]}"; do
     if built_at "$sha"; then validated="$sha"; break; fi
 done
-if [[ -z "$validated" ]]; then
-    fail "main $short has no successful main-push Fast Validation run that built, nor does any of its $depth previous first-parent commits; wait for main's run to go green, then re-run this check"
-elif [[ "$validated" != "$base" ]]; then
+code=""
+if [[ -n "$validated" && "$validated" != "$base" ]]; then
     code="$(unreleasable "$validated" "$base" "" docs)"
-    if [[ -n "$code" ]]; then
-        fail "main $short has no successful main-push Fast Validation run that built; the latest that did is ${validated:0:10}, and code changed since: $(tr '\n' ' ' <<<"$code")"
-    fi
+fi
+if [[ -z "$stray" && ( -z "$validated" || -n "$code" ) ]] && await_cut; then
+    validated="$base"
+elif [[ -z "$validated" ]]; then
+    fail "main $short has no successful main-push Fast Validation run that built, nor does any of its $depth previous first-parent commits; wait for main's run to go green, then re-run this check"
+elif [[ -n "$code" ]]; then
+    fail "main $short has no successful main-push Fast Validation run that built; the latest that did is ${validated:0:10}, and code changed since: $(tr '\n' ' ' <<<"$code")"
 fi
 
 if (( ${#failures[@]} > 0 )); then

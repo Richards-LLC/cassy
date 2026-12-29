@@ -6,6 +6,9 @@ use std::time::{Duration, Instant};
 
 const MAX_ATTEMPTS: usize = 16;
 const MAX_ELAPSED: Duration = Duration::from_secs(40);
+/// States only what holds for every target: an epic may ship to a feature
+/// branch, so this never says where the work landed.
+pub(super) const SELF_CLOSE_REASON: &str = "Every child task is closed or cancelled.";
 
 enum EpicSelfClose {
     Closed,
@@ -103,7 +106,7 @@ impl CasCore {
         for _ in 0..MAX_ATTEMPTS {
             let request = TaskCloseRequest {
                 id: epic.id.clone(),
-                reason: Some("Every child task is closed and its delivery is on the default branch.".into()),
+                reason: Some(SELF_CLOSE_REASON.into()),
                 commit_receipt: None,
                 supervisor_override: None,
                 no_delivery: None,

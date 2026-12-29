@@ -432,9 +432,8 @@ impl FactoryApp {
     /// Batch revalidation happens earlier in the tick; a worker
     /// assignment, epic close, subtask reopen, or — cas-6eab (GH #74) — the
     /// merge this alert is asking for may all land after that snapshot and
-    /// before this prompt's turn in the delivery loop. The merge case is not
-    /// hypothetical: `handle_epic_change` runs merges inside the very same
-    /// tick, between prompt generation and this loop.
+    /// before this prompt's turn in the delivery loop. A supervisor
+    /// merge can land at any point between prompt generation and this loop.
     ///
     /// Always a fresh read. Failure to load authoritative state is
     /// uncertainty: deliver. Never remove a legitimate notification based on

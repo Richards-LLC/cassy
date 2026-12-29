@@ -935,40 +935,45 @@ fn scanned(path: &str) -> bool {
         && name.rsplit_once('.').is_some_and(|(_, extension)| matches!(extension, "rs" | "sh" | "py" | "registry"))
 }
 
-/// 1-based inclusive line ranges of `source` that the scan inventories:
+/// Whether changed lines overlap any item the scan inventories:
 /// items with codes, tags, declarations, result producers, bypass candidates
 /// or authority refusals. Scripts have no item structure, so an audited
 /// script counts whole. A source the scan cannot parse is a gap: all of it.
 /// `tree` is every scanned function at HEAD, so authority helpers resolve
 /// across files as in `scan_against`; it is parsed only when a refusal site needs it.
-fn audited_lines(root: &Path, path: &str, source: &str, policy_files: &BTreeSet<String>, tree: &std::cell::OnceCell<Vec<Function>>) -> Vec<(usize, usize)> {
-    let whole = vec![(1, usize::MAX)];
+fn touches_audited_lines(root: &Path, path: &str, source: &str, lines: &[usize], policy_files: &BTreeSet<String>, tree: &std::cell::OnceCell<Vec<Function>>) -> bool {
     if !path.ends_with(".rs") {
         let mut sites = Vec::new();
         refusals::script(path, source, policy_files, &mut sites);
-        let audited = !sites.is_empty() || source.contains("gates record-") || source.contains("CAS_SKIP_")
+        return !sites.is_empty() || source.contains("gates record-") || source.contains("CAS_SKIP_")
             || source.lines().filter(|line| !line.trim_start().starts_with('#')).any(|line| !bracket_codes(line, "").is_empty());
-        return if audited { whole } else { Vec::new() };
     }
-    let Ok(file) = syn::parse_file(source) else { return whole };
+    let Ok(file) = syn::parse_file(source) else { return true };
     let mut functions = Vec::new();
     Functions { path, lines: source.lines().collect(), output: &mut functions }.visit_file(&file);
-    let mut sites = Vec::new();
-    if refusals::policy_module(path, policy_files) {
-        refusals::rust(path, source, &file, &mut sites);
-    }
-    let authority = if sites.is_empty() { Vec::new() } else {
-        // This revision's own items stand in for the tree's copy of this file.
-        let others = tree.get_or_init(|| tree_functions(root)).iter()
-            .filter(|f| f.site.rsplit_once(':').is_none_or(|(site, _)| site != path));
-        refusals::authority_lines(&sites, others.chain(&functions))
-    };
-    functions.iter().filter(|f| {
+    let changed = functions.iter().filter(|f| lines.iter().any(|line| (f.lines.0..=f.lines.1).contains(line)))
+        .collect::<Vec<_>>();
+    if changed.iter().any(|f| {
         f.policy || f.script_sink || f.producer.is_some() || !f.annotations.is_empty() || !f.emissions.is_empty()
             || !f.refused.is_empty() || !f.overridden.is_empty() || !f.conditional.is_empty()
             || f.flags.iter().any(|flag| candidate(flag))
-            || authority.iter().any(|line| (f.lines.0..=f.lines.1).contains(line))
-    }).map(|f| f.lines).collect()
+    }) {
+        return true;
+    }
+    if changed.is_empty() || !refusals::policy_module(path, policy_files) {
+        return false;
+    }
+    // Only refusals in changed functions need whole-tree helper resolution.
+    let mut sites = Vec::new();
+    refusals::rust(path, source, &file, &mut sites);
+    sites.retain(|site| changed.iter().any(|f| (f.lines.0..=f.lines.1).contains(&site.line)));
+    if sites.is_empty() {
+        return false;
+    }
+    // This revision's own items stand in for the tree's copy of this file.
+    let others = tree.get_or_init(|| tree_functions(root)).iter()
+        .filter(|f| f.site.rsplit_once(':').is_none_or(|(site, _)| site != path));
+    refusals::has_authority_refusal(&sites, others.chain(&functions))
 }
 
 /// Every function `scan_against` collects, for cross-file helper resolution.
@@ -1039,7 +1044,7 @@ pub fn touches_audited(root: &Path, base: &str, registry: &[(String, String, Str
             }
             let object = format!("{revision}:{path}");
             let source = git(&["show", object.as_str()])?;
-            if audited_lines(root, path, &source, &policy_files, &tree).iter().any(|(first, last)| lines.iter().any(|line| first <= line && line <= last)) {
+            if touches_audited_lines(root, path, &source, lines, &policy_files, &tree) {
                 return Ok(true);
             }
         }

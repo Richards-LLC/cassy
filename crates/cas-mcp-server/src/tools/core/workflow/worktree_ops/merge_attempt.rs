@@ -185,6 +185,11 @@ impl CasCore {
         }
         let implicit_delivery = implicit_delivery.transpose()?;
         let task_id = task_id.or_else(|| implicit_delivery.as_ref().map(|(task, _)| task.id.as_str()));
+        // cas-dab0755f: the receipt names the delivery this request resolved
+        // before any gate below can hold it.
+        if let Some(task) = scoped_task.as_deref().filter(|task| Some(task.id.as_str()) == task_id) {
+            crate::tools::service::mutation_receipt::merge_bound_delivery(task);
+        }
 
         if let Some(task_id) = task_id {
             let tasks = crate::store::open_task_store(&cas_root)

@@ -247,6 +247,20 @@ pub fn merge_committed(commit: &str, target: &str, push_state: &str) {
     }
 }
 
+/// cas-dab0755f: bind the task and delivery this merge request resolved to
+/// its receipt, before any gate can hold it.
+pub fn merge_bound_delivery(task: &cas_types::Task) {
+    if let Some(receipt) = current()
+        && receipt.action() == "worktree_merge"
+        && let Some(response) = receipt.merge_response.get()
+    {
+        response.bind(&task.id, serde_json::json!({
+            "anchor": task.deliverables.factory_branch_anchor,
+            "cycle": task.deliverables.delivery_cycle,
+        }));
+    }
+}
+
 /// cas-3937 review: record what the task close after a merge concluded, so
 /// the post-commit note says it rather than the merge's first answer line.
 pub fn merge_followup(outcome: &str) {

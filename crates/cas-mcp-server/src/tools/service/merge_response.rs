@@ -44,6 +44,9 @@ pub(super) struct MutationResponseReceipt {
     kind: Kind,
     allow_trunk: bool,
     _merge_owner: Option<Arc<File>>,
+    /// cas-dab0755f: the task and delivery the merge resolved before its
+    /// first gate, shared by every copy of this receipt.
+    bound: Arc<std::sync::OnceLock<(String, Value)>>,
 }
 
 impl MutationResponseReceipt {
@@ -62,7 +65,7 @@ impl MutationResponseReceipt {
         });
         let directory = if spawn { "spawn-receipts" } else { "merge-receipts" };
         let receipt = Self { path: root.join(directory).join(format!("{id}.json")), id,
-            task, source: get("id"), kind, _merge_owner: None,
+            task, source: get("id"), kind, _merge_owner: None, bound: Arc::default(),
             allow_trunk: arguments.and_then(|args| args.get("allow_trunk")).and_then(Value::as_bool).unwrap_or(false) };
         if kind == Kind::Merge && receipt.task.is_some() {
             return receipt.begin_tracked_merge(root, arguments);
@@ -262,7 +265,7 @@ impl MutationResponseReceipt {
     fn begin_record(root: &Path, task: Option<String>, payload: Option<String>) -> io::Result<Admission> {
         let id = format!("{:x}", Sha256::digest(serde_json::to_vec(&(&task, &payload))?));
         let receipt = Self { path: root.join("test-receipt-records").join(format!("{id}.json")),
-            id, task, source: None, kind: Kind::Record, allow_trunk: false, _merge_owner: None };
+            id, task, source: None, kind: Kind::Record, allow_trunk: false, _merge_owner: None, bound: Arc::default() };
         if let Some(previous) = std::fs::read(&receipt.path).ok()
             .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
         {
@@ -289,10 +292,26 @@ impl MutationResponseReceipt {
         answer
     }
 
+    /// cas-dab0755f: name the task and delivery this merge resolved, so a
+    /// worker-only request's outcome is that task's. An explicit request
+    /// keeps its own task, fingerprint and replay; the first binding stands.
+    pub(super) fn bind(&self, task: &str, delivery: Value) {
+        if self.kind != Kind::Merge || self.bound.set((task.to_owned(), delivery)).is_err() {
+            return;
+        }
+        if let Err(error) = self.save(json!({"state":"preparing", "mutation_outcome":"IN_PROGRESS"})) {
+            tracing::warn!(%error, receipt_id = %self.id, "Merge receipt could not name its task");
+        }
+    }
+
     fn save(&self, mut value: Value) -> io::Result<()> {
         let pid = std::process::id();
+        let bound = self.bound.get();
         value["receipt_id"] = json!(self.id);
-        value["task_id"] = json!(self.task);
+        value["task_id"] = json!(self.task.as_deref().or(bound.map(|(task, _)| task.as_str())));
+        if let Some((_, delivery)) = bound {
+            value["delivery"] = delivery.clone();
+        }
         value["source"] = json!(self.source);
         value["process_id"] = pid.into();
         if let Some(starttime) = cas_runtime::process_liveness::read_pid_starttime(pid) {
@@ -333,6 +352,12 @@ impl MutationResponseReceipt {
             "mutation_outcome":outcome, "commit":commit.map(|commit| &commit.description),
             "timings":receipt.timings(),
             "merge_close_outcome":receipt.followup.lock().ok().and_then(|followup| followup.clone())}))?;
+        // A worker-only merge has no request pointer; its final outcome gets
+        // one so a large receipt directory still finds it. Only final states
+        // are pointed at, and the dead-receipt sweep acts on none of them.
+        if self.task.is_none() && let Some((task, _)) = self.bound.get() {
+            persist_json(&self.path.with_file_name(format!("worker-{task}.active")), &self.id)?;
+        }
         Ok(state)
     }
 

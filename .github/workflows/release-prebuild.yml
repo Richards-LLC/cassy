@@ -3,10 +3,9 @@ name: Release Prebuild
 # Build the shipped release artifacts once, ahead of the merge (cas-f95b, cas-6682).
 #
 # scripts/release.sh commits the version bump into the release PR, pushes the
-# branch and dispatches this workflow with platform=linux on the branch tip, so
-# the Linux build runs in parallel with the PR's checks. The merge commit that
-# lands the PR has the tip's tree, so release.yml adopts the archive by exact
-# commit or tree id (scripts/find-release-prebuild.sh) and does not rebuild.
+# branch and dispatches both packages on the branch tip, alongside the PR's
+# checks. release.yml adopts each archive by exact commit or tree id
+# (scripts/find-release-prebuild.sh).
 # When main moved after the cut, the merge's tree is not the tip's: release.sh
 # then dispatches this workflow again on release-merge/v<version>, a commit of
 # the tree the merge will produce (cas-ed41), and release.yml adopts that run.
@@ -269,6 +268,35 @@ jobs:
       mode: ${{ steps.route.outputs.mode }}
       release: ${{ steps.release.outputs.release }}
     steps:
+      # cas-aaee: a push that moves the cas-cli version is a release merge.
+      # Unless the cut already dispatched macOS for this tree, compile and
+      # upload the archive even on a dependency cache hit.
+      - id: release
+        if: github.event_name == 'push' && inputs.platform == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          version() {
+            gh api "repos/$REPO/contents/cas-cli/Cargo.toml?ref=$1" -H 'Accept: application/vnd.github.raw' \
+              | sed -n 's/^version = "\([^"]*\)"/\1/p' | head -n 1
+          }
+          if [[ "$(version "$BEFORE")" != "$(version "$GITHUB_SHA")" ]]; then
+            echo 'release=true' >> "$GITHUB_OUTPUT"
+          fi
+
+      # Check only the trusted main checkout. A release branch always builds
+      # on hosted macOS and never gets access to the persistent runner.
+      - uses: actions/checkout@v5
+        if: steps.release.outputs.release == 'true'
+        continue-on-error: true
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: scripts/find-release-prebuild.sh
+          sparse-checkout-cone-mode: false
+
       - id: route
         env:
           GH_TOKEN: ${{ github.token }}
@@ -277,6 +305,7 @@ jobs:
           REF: ${{ github.ref }}
           REF_NAME: ${{ github.ref_name }}
           PLATFORM: ${{ inputs.platform }}
+          RELEASE_PUSH: ${{ steps.release.outputs.release }}
         run: |
           route() {
             printf 'runner=%s\nmode=%s\n' "$1" "$2" >> "$GITHUB_OUTPUT"
@@ -288,6 +317,9 @@ jobs:
             push:refs/heads/main:* | workflow_dispatch:refs/heads/main:macos | workflow_dispatch:refs/heads/main:all) ;;
             *) route "$hosted" hosted ;;
           esac
+          if [[ "$RELEASE_PUSH" == true ]] && ./scripts/find-release-prebuild.sh --dispatched "$GITHUB_SHA" | grep -x macos >/dev/null; then
+            route "$hosted" already-dispatched
+          fi
           if ! run_id="$(gh api -X POST "repos/$REPO/actions/workflows/release-prebuild.yml/dispatches" \
               -f ref="$REF_NAME" -f 'inputs[platform]=mac-runner-probe' -F return_run_details=true \
               --jq .workflow_run_id)" || [[ -z "$run_id" ]]; then
@@ -308,25 +340,6 @@ jobs:
           echo "::warning::No Mac release runner started the probe; building on hosted macOS"
           route "$hosted" hosted
 
-      # cas-aaee: a push that moves the cas-cli version is a release merge.
-      # release.yml adopts this run's macOS archive, so the build below
-      # compiles and uploads it instead of seeding. Any failure here reads as
-      # "not a release": the seed path, and release.yml builds macOS itself.
-      - id: release
-        if: github.event_name == 'push' && inputs.platform == ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          BEFORE: ${{ github.event.before }}
-        run: |
-          version() {
-            gh api "repos/$REPO/contents/cas-cli/Cargo.toml?ref=$1" -H 'Accept: application/vnd.github.raw' \
-              | sed -n 's/^version = "\([^"]*\)"/\1/p' | head -n 1
-          }
-          if [[ "$(version "$BEFORE")" != "$(version "$GITHUB_SHA")" ]]; then
-            echo 'release=true' >> "$GITHUB_OUTPUT"
-          fi
-
   # Started at the self-hosted runner's assignment, a no-op proving it is online.
   mac-runner-probe:
     name: Mac release runner probe
@@ -342,6 +355,7 @@ jobs:
     if: >-
       !cancelled()
       && needs.macos-route.result == 'success'
+      && needs.macos-route.outputs.mode != 'already-dispatched'
       && (inputs.platform == '' || inputs.platform == 'all' || inputs.platform == 'macos')
     # Zig 0.15.2 needs the Xcode 26.3 / macOS 26.2 SDK; macos-latest uses an
     # incompatible newer SDK. cas-4d76: ci.yml's macOS Check is gone; this

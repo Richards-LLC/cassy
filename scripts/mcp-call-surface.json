@@ -221,13 +221,17 @@
     "guide": {
       "actions": [
         "list",
+        "onboard",
         "preview",
         "save",
         "show"
       ],
       "fields": [
         "action",
+        "apply",
         "entry",
+        "local_only",
+        "plan",
         "project",
         "scope"
       ]

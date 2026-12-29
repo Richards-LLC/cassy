@@ -603,6 +603,9 @@
     "guide": {
       "subcommands": {
         "list": {},
+        "onboard": {
+          "args": true
+        },
         "preview": {
           "args": true
         },

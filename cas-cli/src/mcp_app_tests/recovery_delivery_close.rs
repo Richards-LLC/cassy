@@ -448,6 +448,24 @@ json.dump({{"split": {{"worker": worker, "unrun": []}}}}, open(sys.argv[sys.argv
     };
     assert_eq!(newest(), ("unattempted".into(), true));
 
+    // ver-80c7285019be: a review that ended before CI went green is still this
+    // delivery's outcome. It is named, and the merge is not asked for again.
+    let rejected = cas_store::create_verification_dispatch(&root, TASK, "supervisor-session", "supervisor-session",
+        chrono::Utc::now() - chrono::Duration::minutes(60)).unwrap();
+    let mut verdict = cas_types::Verification::new("ver-rejected-early".into(), TASK.into());
+    verdict.status = cas_types::VerificationStatus::Rejected;
+    verdict.provenance = cas_types::VerificationProvenance::SupervisorDirect;
+    verdict.agent_id = Some("supervisor-session".into());
+    verdict.issuer_agent_id = verdict.agent_id.clone();
+    verdict.dispatch_id = Some(rejected.id.clone());
+    cas_store::VerificationStore::add(&cas_store::SqliteVerificationStore::open(&root).unwrap(), &verdict).unwrap();
+    let db = rusqlite::Connection::open(root.join("cas.db")).unwrap();
+    cas_store::resolve_verification_dispatch_with_conn(&db, &rejected.id, "supervisor-session", None, true).unwrap();
+    db.execute("UPDATE verification_dispatches SET resolved_at = ?2 WHERE id = ?1",
+        rusqlite::params![rejected.id, (chrono::Utc::now() - chrono::Duration::minutes(50)).to_rfc3339()]).unwrap();
+    assert_eq!(sweep(&refused, 10), 3, "review rejected before green");
+    assert_eq!(newest(), ("review_rejected".into(), false));
+
     // cas-dab0755f: #602042 asked for a merge the tests_not_run hold had already refused at this tip.
     let hold = |id: &str, data: serde_json::Value, message: &str| std::fs::write(receipts.join(format!("{id}.json")), serde_json::json!({
         "task_id": TASK, "state": "held", "process_id": std::process::id(), "receipt_id": id, "task_status": "awaiting_merge",
@@ -456,22 +474,22 @@ json.dump({{"split": {{"worker": worker, "unrun": []}}}}, open(sys.argv[sys.argv
     hold("cffa1c0b", serde_json::json!({
         "reason": "tests_not_run", "commit": refused, "suites": ["cas --lib", "cas integration_contracts"],
     }), "PRE-MERGE VERIFICATION: task cas-c6e1: review not started. These suites have no passing run.\n\n[G-104]");
-    assert_eq!(sweep(&refused, 10), 3);
+    assert_eq!(sweep(&refused, 10), 4);
     assert_eq!(newest(), ("held".into(), false));
     // ver-ed83642a18fe: a QA walk is not a test run.
     cas_store::note_delivery_reason(&root, TASK, &cas_store::DeliveryReason::QaWalkReceived, Some(&refused), "supervisor-session");
-    assert_eq!(sweep(&refused, 11), 3, "one wake per hold, and QA does not clear it");
+    assert_eq!(sweep(&refused, 11), 4, "one wake per hold, and QA does not clear it");
     let pass = |package: &str, harness: Option<&str>, filter: &str| crate::factory_worker_check::record_passing_harness_test_for_tests(
         &root, &f.worker_path, &refused, package, harness, filter);
     pass("widget", None, "test(alpha::) | test(beta::)");
     pass("cas", None, "test(alpha::)");
     pass("cas", Some("integration_contracts"), "test(gamma::)");
-    assert_eq!(sweep(&refused, 10), 3, "test(beta::) has not run, and another crate's run is not this one's");
+    assert_eq!(sweep(&refused, 10), 4, "test(beta::) has not run, and another crate's run is not this one's");
     supervisor.cas_task_notes(Parameters(crate::mcp::tools::TaskNotesRequest {
         id: TASK.into(), note_type: "decision".into(), note: "tests not run: cas: needs a GPU".into(),
         reason: None, supervisor_override: None,
     })).await.unwrap();
-    assert_eq!(sweep(&refused, 10), 4, "the supervisor's ruling admits the review, as the gate reads it");
+    assert_eq!(sweep(&refused, 10), 5, "the supervisor's ruling admits the review, as the gate reads it");
     assert_eq!(newest(), ("hold_cleared".into(), true));
     let plans = || std::fs::read_to_string(&lane_runs).unwrap_or_default().lines().count();
     assert_eq!(plans(), 1, "the gate's plan is computed once on the hold, then reused");
@@ -495,13 +513,13 @@ json.dump({{"split": {{"worker": worker, "unrun": []}}}}, open(sys.argv[sys.argv
         merging.worktree_merge(WORKER, false, None, false, None, false, None).await
     }).await;
     service.tool_work.wait_idle().await;
-    assert_eq!(sweep(&refused, 10), 5, "{refusal:?}");
+    assert_eq!(sweep(&refused, 10), 6, "{refusal:?}");
     assert_eq!(newest(), ("held".into(), false));
-    assert_eq!(sweep(&refused, 11), 5);
+    assert_eq!(sweep(&refused, 11), 6);
     conn.execute("INSERT INTO prompt_queue (source, target, prompt) VALUES ('peer:lively-cheetah-57@prowl', 'supervisor-session',
         '<cas-peer-message v=\"1\" id=\"r1\" from=\"lively-cheetah-57\" from_agent=\"p\" machine=\"prowl\" repo=\"cas\" in_reply_to=\"ask-95\" kind=\"answer\"/>')",
         []).unwrap();
-    assert_eq!(sweep(&refused, 10), 6, "the linked answer clears the hold");
+    assert_eq!(sweep(&refused, 10), 7, "the linked answer clears the hold");
     assert_eq!(newest(), ("hold_cleared".into(), true));
 
     // #602062: a review this host does not hold already approved the tip.
@@ -511,7 +529,7 @@ json.dump({{"split": {{"worker": worker, "unrun": []}}}}, open(sys.argv[sys.argv
         approved_anchor: refused.clone(), delivery_cycle: task.deliverables.delivery_cycle,
     });
     tasks.update(&task).unwrap();
-    assert_eq!(sweep(&refused, 10), 7);
+    assert_eq!(sweep(&refused, 10), 8);
     assert_eq!(newest(), ("peer_approved".into(), false));
 
     // A rejected review on the anchor does not hide the newer hold that followed it.
@@ -523,7 +541,10 @@ json.dump({{"split": {{"worker": worker, "unrun": []}}}}, open(sys.argv[sys.argv
     tasks.update(&task).unwrap();
     hold("a172f00d", serde_json::json!({"reason": "release_freeze"}), "Release freeze holds every merge.\n\n[G-172]");
     std::fs::write(receipts.join("a172f00d.active"), "\"a172f00d\"").unwrap();
-    assert_eq!(sweep(&refused, 10), 8);
-    assert_eq!(newest(), ("held".into(), false));
+    assert_eq!(sweep(&refused, 10), 9);
+    assert_eq!(newest(), ("hold_unassessed".into(), false));
+    let notice = crate::store::open_prompt_queue_store(&root).unwrap().peek_all(50).unwrap().into_iter()
+        .map(|row| row.prompt).filter(|prompt| prompt.contains("kind=\"green_unmerged_delivery\"")).last().unwrap();
+    assert!(notice.contains("receipt a172f00d") && notice.contains("once") && !notice.contains("until"), "{notice}");
     assert_eq!(plans(), 1, "no poll ran the plan again");
 }

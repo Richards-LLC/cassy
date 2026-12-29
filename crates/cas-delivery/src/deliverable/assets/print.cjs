@@ -10,6 +10,7 @@
 const fs = require('node:fs/promises');
 const { existsSync } = require('node:fs');
 const { createRequire } = require('node:module');
+const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { pathToFileURL } = require('node:url');
@@ -43,13 +44,30 @@ const { pathToFileURL } = require('node:url');
     const cli = path.join(path.dirname(module), 'cli.js');
     return new Error(`${first}\nPlaywright module: ${module}\nRemedy: node ${JSON.stringify(cli)} install chromium-headless-shell\n${rest.join('\n')}`);
   };
+  // cas-c6b02ffb: under a macOS Seatbelt profile, such as an isolated
+  // worker's, Chromium exits at launch because it cannot register the Mach
+  // service that hands its child processes their ports. One process needs
+  // no such service, so only that refusal is retried, once, in a single
+  // process. Its PDF stream then spools to os.tmpdir(), which the sandbox
+  // grants, not to the macOS per-user temporary folder, which it refuses.
+  // The sandbox profile itself is not widened.
+  const rendezvousRefused = error =>
+    /bootstrap_check_in \S+\.MachPortRendezvousServer\.\d+: Permission denied/.test(String(error.message));
+  const launch = options => playwright.chromium.launch(options).catch(error => {
+    if (!rendezvousRefused(error)) throw error;
+    return playwright.chromium.launch({
+      ...options,
+      args: [...(options.args || []), '--single-process'],
+      env: { ...process.env, MAC_CHROMIUM_TMPDIR: process.env.MAC_CHROMIUM_TMPDIR || os.tmpdir() },
+    });
+  });
   let browser;
-  try { browser = await playwright.chromium.launch({ headless: true }); }
+  try { browser = await launch({ headless: true }); }
   catch (error) {
     const full = playwright.chromium.executablePath();
     if (String(error.message).includes("Executable doesn't exist") && existsSync(full)) {
       // Use only this module's matching full Chromium when its shell is absent.
-      try { browser = await playwright.chromium.launch({ headless: true, executablePath: full }); }
+      try { browser = await launch({ headless: true, executablePath: full }); }
       catch (fallback) { throw launchFailure(fallback); }
     } else throw launchFailure(error);
   }

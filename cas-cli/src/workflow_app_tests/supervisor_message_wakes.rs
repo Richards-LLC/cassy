@@ -240,7 +240,7 @@ fn peer_cap_reports_eta_and_releases_linked_answer_cas_0e49() {
         let mut envelope = PeerEnvelope {
             id: "pm-release-go".into(), sender_name: "peer".into(),
             sender_agent_id: "remote-sup".into(), machine: "other-box".into(),
-            session: Some("peer-session".into()), repo: repo.into(),
+            session: Some("peer-session".into()), repo: repo.into(), project_name: None,
             in_reply_to: None, kind: Some(PeerMessageKind::Status), scope, user: None,
         };
         let queue = crate::store::open_prompt_queue_store(&cas).unwrap();

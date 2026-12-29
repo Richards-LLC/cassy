@@ -172,6 +172,11 @@ pub fn presence_agent(root: &Path, agent: &crate::types::Agent) -> crate::types:
     if let Some(path) = worktree {
         agent.metadata.insert("clone_path".into(), path);
     }
+    // Empty clears a name the project no longer configures.
+    agent.metadata.insert(
+        super::peers::META_PROJECT_NAME.into(),
+        super::peers::configured_display_name(root).unwrap_or_default(),
+    );
     let scratch = crate::config::Config::load(root)
         .ok()
         .and_then(|c| c.staging)

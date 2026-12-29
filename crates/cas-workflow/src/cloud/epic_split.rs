@@ -680,6 +680,7 @@ pub fn reconcile(cas_root: &Path, session: &str, now: DateTime<Utc>) -> Result<(
                 let body = format!("{}\nEpic split {} expired unanswered; its split guard is lifted. Each side releases only its own frozen claims; use decision=status to inspect pending cleanup.", line.render(), split.id);
                 // The local notice is authored by this daemon's own supervisor,
                 // never presented as a statement from the remote peer.
+                let summary = format!("epic split {} expired", split.id);
                 let message = ClaimedPeerMessage {
                     id: expiry_notice_id(&owner.id, &split.id),
                     project_id: crate::cloud::resolve_canonical_id(cas_root).ok_or("project has no canonical id")?,
@@ -687,13 +688,13 @@ pub fn reconcile(cas_root: &Path, session: &str, now: DateTime<Utc>) -> Result<(
                     sender_name: owner.name.clone(), sender_machine_id: owner.machine_id.clone(),
                     sender_label: Some(crate::cloud::peers::machine_label_for(cas_root)), sender_user: None, sender_own: None,
                     sender_session: owner.factory_session.clone(), body: body.clone(),
-                    summary: Some(format!("epic split {} expired", split.id)), in_reply_to: None,
+                    summary: peer_mailbox::named_summary(cas_root, &summary), in_reply_to: None,
                     created_at: line.at.to_rfc3339(), attempts: 1, scope: Default::default(),
                 };
                 crate::store::open_prompt_queue_store(cas_root).map_err(|error| error.to_string())?
                     .enqueue_idempotent(&format!("peer:{}@{}", owner.name, message.sender_machine()),
                         &owner.name, &peer_mailbox::render_prompt(&message), Some(session),
-                        message.summary.as_deref(), Some(cas_store::NotificationPriority::High),
+                        Some(&summary), Some(cas_store::NotificationPriority::High),
                         &message.id, Some(&cas_store::QueueOrigin::Daemon))
                     .map_err(|error| error.to_string())?;
                 sent(peer_mailbox::send_split_expiry(cas_root, &owner.id, &split.peer_agent_id,

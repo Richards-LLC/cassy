@@ -8,6 +8,10 @@ use crate::types::Agent;
 
 /// Metadata key carrying the repo's canonical id (e.g. `github.com/o/r`).
 pub const META_CANONICAL_ID: &str = "canonical_id";
+/// Metadata key carrying the project's configured `[project] display_name`,
+/// for display only; [`META_CANONICAL_ID`] stays the identity. Empty when
+/// none is configured.
+pub const META_PROJECT_NAME: &str = "project_name";
 /// Metadata key carrying the agent role (`supervisor`, `worker`, ...).
 pub const META_ROLE: &str = "role";
 /// Metadata key carrying the supervisor's epic focus.

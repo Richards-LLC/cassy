@@ -523,7 +523,7 @@ fn asks_survive_surfacing_until_reply_or_task_action_and_operator_blockers_stay_
         sender_agent_id: "remote-peer-id".into(),
         machine: "other-machine".into(),
         session: Some("remote-session".into()),
-        repo: "fixture-repo".into(),
+        repo: "fixture-repo".into(), project_name: None,
         in_reply_to: None,
         kind: Some(crate::cloud::peer_mailbox::PeerMessageKind::Ask),
         scope: crate::cloud::peer_mailbox::PeerScope::Project,

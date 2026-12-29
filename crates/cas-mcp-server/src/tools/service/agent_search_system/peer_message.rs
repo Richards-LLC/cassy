@@ -660,7 +660,7 @@ impl CasService {
              with coordination action=message_status id={}.",
             peer.name,
             peer.machine,
-            peer.project_name().unwrap_or_else(|| "unknown".into()),
+            peer.project_label().unwrap_or_else(|| "unknown".into()),
             receipt.id,
             receipt.status,
             receipt.id

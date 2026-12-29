@@ -85,7 +85,7 @@ fn delayed_messages_and_wakes_show_the_host_clock_cas_06eb() {
         row.prompt = render_envelope(&PeerEnvelope {
             id: "pm_clock".into(), sender_name: "peer-supervisor".into(),
             sender_agent_id: "remote".into(), machine: "soundwave".into(),
-            session: None, repo: "repo".into(), in_reply_to: None,
+            session: None, repo: "repo".into(), project_name: None, in_reply_to: None,
             kind: None, scope: PeerScope::Project, user: None,
         });
         let peer = queued_message_provenance_at(&row, now);

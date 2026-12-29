@@ -152,6 +152,7 @@ fn cas_cd42_two_machine_inventory_preserves_private_stale_and_claim_authority() 
     local
         .metadata
         .insert("clone_path".into(), "/alpha/worktree".into());
+    std::fs::write(root.join("config.toml"), "[project]\ndisplay_name = \"Widget Works\"\n").unwrap();
     let published = presence_agent(&root, &local);
     // Exercise the production presence metadata path, not a second serializer.
     let coordinator = crate::cloud::CloudCoordinator::new(crate::cloud::CloudConfig {
@@ -190,6 +191,7 @@ fn cas_cd42_two_machine_inventory_preserves_private_stale_and_claim_authority() 
         now,
     );
     let a = details.iter().find(|d| d.owner == "sup-a").unwrap();
+    assert_eq!(a.supervisor.project_label().as_deref(), Some("Widget Works"));
     assert_eq!(a.work.epics[0].owner.as_deref(), Some("sup-a"));
     assert_eq!(a.work.splits_status.state, "ready");
     assert_eq!(a.work.splits[0].id, "split-lanes");

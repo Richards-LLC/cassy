@@ -303,6 +303,7 @@ pub fn heartbeat_metadata(
         "peer_splits_v1",
         crate::factory_build_routing::CAPACITY_META,
         crate::cloud::peers::META_FOCUS_TITLE,
+        crate::cloud::peers::META_PROJECT_NAME,
         crate::cloud::peers::META_HARNESS_AUTH_FAILED,
         crate::cloud::peers::META_SUPERSEDES,
     ] {

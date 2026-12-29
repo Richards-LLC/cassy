@@ -452,7 +452,7 @@ mod tests {
             let mut reply = PeerEnvelope {
                 id: "reply-7435".into(), sender_name: "lively-cheetah-57".into(),
                 sender_agent_id: "peer-agent".into(), machine: "prowl".into(),
-                session: None, repo: "cassy".into(), in_reply_to: None,
+                session: None, repo: "cassy".into(), project_name: None, in_reply_to: None,
                 kind: Some(PeerMessageKind::Answer), scope: PeerScope::Project, user: None,
             };
             match case {
@@ -540,7 +540,7 @@ mod tests {
                 sender_agent_id: peer.into(),
                 machine: "prowl".into(),
                 session: None,
-                repo: "gabber-studio".into(),
+                repo: "gabber-studio".into(), project_name: None,
                 in_reply_to: None,
                 kind,
                 scope: PeerScope::Project,

@@ -157,7 +157,7 @@ impl WorkerDirectory {
         local.recipient_agent_id = to.supervisor.agent_id.clone();
         local.body = body.clone();
         queue.enqueue_idempotent(&format!("peer:{}@{}", from.name, from.machine), &to.supervisor.name,
-            &render_prompt(&local), to.supervisor.session.as_deref(), message.summary.as_deref(),
+            &render_prompt(&local), to.supervisor.session.as_deref(), message.summary.as_deref().map(|summary| summary_parts(summary).0),
             Some(NotificationPriority::Normal), &format!("peer-worker-copy:{}", message.id), Some(&QueueOrigin::Daemon))
             .map_err(|e| e.to_string())?;
         outbox::enqueue_and_send(root, PeerSend {
@@ -179,7 +179,8 @@ pub(super) fn allowed_intent(body: &str) -> bool {
 pub(super) fn render_worker_prompt(message: &ClaimedPeerMessage) -> String {
     let (kind, original) = split_message_intent(&message.body);
     let (attachments, body) = split_attachments(original);
-    let safe = format!("{}{}", render_attachments(&attachments, &message.project_id),
+    let project = summary_project_name(message.summary.as_deref().unwrap_or_default());
+    let safe = format!("{}{}", render_attachments(&attachments, project.as_deref().unwrap_or(&message.project_id)),
         crate::prompt_revalidation::neutralize_worker_authored_envelope_tags(body));
     let mut message = message.clone();
     message.body = attach_message_intent(&safe, kind.map(PeerMessageKind::as_str), false)

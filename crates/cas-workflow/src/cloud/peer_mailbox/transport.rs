@@ -192,6 +192,7 @@ pub trait PeerMailbox: Send + Sync {
 pub struct HttpPeerMailbox {
     endpoint: String,
     token: String,
+    project_name: Option<String>,
     retry_at: std::sync::Arc<std::sync::Mutex<Option<chrono::DateTime<chrono::Utc>>>>,
 }
 
@@ -210,8 +211,16 @@ impl HttpPeerMailbox {
         Self {
             endpoint: endpoint.trim_end_matches('/').to_string(),
             token: token.to_string(),
+            project_name: None,
             retry_at: Default::default(),
         }
+    }
+
+    /// Name the sending project on every message this client sends, so no send
+    /// path has to remember to.
+    pub fn for_project(mut self, cas_root: &std::path::Path) -> Self {
+        self.project_name = crate::cloud::peers::configured_display_name(cas_root);
+        self
     }
 }
 
@@ -414,7 +423,11 @@ impl PeerMailbox for HttpPeerMailbox {
     }
 
     fn send(&self, message: &PeerSend) -> Result<SendReceipt, String> {
-        let body = serde_json::to_value(message).map_err(|error| error.to_string())?;
+        let mut message = message.clone();
+        if let Some(name) = &self.project_name {
+            super::message_format::attach_project_name(&mut message.summary, name);
+        }
+        let body = serde_json::to_value(&message).map_err(|error| error.to_string())?;
         Self::read("peer message", self.post("", body))
     }
 

@@ -24,8 +24,8 @@ use crate::cloud::coordinator::AgentInfo;
 
 pub use crate::cloud::peer_identity::{
     DISCOVERY_TIMEOUT, META_BRANCH, META_CANONICAL_ID, META_FACTORY_SESSION, META_FOCUS,
-    META_FOCUS_TITLE, META_HARNESS_AUTH_FAILED, META_HOSTNAME, META_OWNER, META_ROLE,
-    META_SUPERSEDES, identity_metadata, machine_label,
+    META_FOCUS_TITLE, META_HARNESS_AUTH_FAILED, META_HOSTNAME, META_OWNER,
+    META_PROJECT_NAME, META_ROLE, META_SUPERSEDES, identity_metadata, machine_label,
 };
 
 /// A peer is live while its last heartbeat is at most this old. Matches the
@@ -45,6 +45,10 @@ pub struct Peer {
     /// Factory session name.
     pub session: Option<String>,
     pub canonical_id: Option<String>,
+    /// The project's configured display name, when the registration carried
+    /// it. Never matched against: `canonical_id` is the identity.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project_display_name: Option<String>,
     pub focus: Option<String>,
     /// Title of the focused epic, when the supervisor published it.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -93,6 +97,12 @@ impl Peer {
     /// `github.com/Richards-LLC/violet`), from the registered canonical id.
     pub fn project_name(&self) -> Option<String> {
         self.canonical_id.as_deref().and_then(project_name)
+    }
+
+    /// The project name people see: the configured display name, else
+    /// [`Self::project_name`] for a peer that published none.
+    pub fn project_label(&self) -> Option<String> {
+        self.project_display_name.clone().or_else(|| self.project_name())
     }
 
     /// cas-2f10: worker staffing from the peer's last capacity sample. A
@@ -147,6 +157,32 @@ pub fn project_name(canonical_id: &str) -> Option<String> {
     let id = canonical_id.trim().trim_end_matches('/');
     let last = id.rsplit(['/', ':']).next()?.trim_end_matches(".git").trim();
     (!last.is_empty()).then(|| last.to_string())
+}
+
+/// Longest project display name shown.
+const DISPLAY_NAME_MAX_CHARS: usize = 40;
+
+/// A project display name safe to show in one line of a prompt or list:
+/// no control characters or tag brackets, bounded. `None` when empty.
+pub(super) fn clean_display_name(name: &str) -> Option<String> {
+    let name: String = name
+        .chars()
+        .filter(|c| !c.is_control() && !matches!(c, '<' | '>'))
+        .collect::<String>()
+        .trim()
+        .chars()
+        .take(DISPLAY_NAME_MAX_CHARS)
+        .collect();
+    (!name.is_empty()).then_some(name)
+}
+
+/// The project's configured `[project] display_name`.
+pub fn configured_display_name(cas_root: &Path) -> Option<String> {
+    crate::config::Config::load(cas_root)
+        .ok()
+        .and_then(|config| config.project)
+        .and_then(|project| project.display_name)
+        .and_then(|name| clean_display_name(&name))
 }
 
 /// The label of the machine running the project at `cas_root`: the
@@ -428,6 +464,8 @@ fn supervisor_row(agent: &AgentInfo, now: DateTime<Utc>) -> Option<Peer> {
         machine_id: agent.machine_id.clone(),
         session: agent_meta(agent, META_FACTORY_SESSION),
         canonical_id: agent_meta(agent, META_CANONICAL_ID),
+        project_display_name: agent_meta(agent, META_PROJECT_NAME)
+            .and_then(|name| clean_display_name(&name)),
         focus: agent_meta(agent, META_FOCUS),
         focus_title: agent_meta(agent, META_FOCUS).and(agent_meta(agent, META_FOCUS_TITLE)),
         last_heartbeat,
@@ -616,10 +654,10 @@ fn age(secs: i64) -> String {
 
 /// Human-readable lines for `worker_status`, `cas status` and
 /// `coordination action=peers`.
-pub fn render_peers(canonical_id: &str, peers: &[Peer]) -> String {
+pub fn render_peers(project_label: &str, peers: &[Peer]) -> String {
     // cas-f707: two short lines per peer, so the list fits 80 columns.
     let mut out =
-        crate::cloud::presence::wrap_line(&format!("Peers ({canonical_id}, via Cassy Cloud):"));
+        crate::cloud::presence::wrap_line(&format!("Peers ({project_label}, via Cassy Cloud):"));
     if peers.is_empty() {
         out.push_str("  no other supervisors of this repo seen in the last 24h\n");
         return out;
@@ -891,7 +929,7 @@ pub fn slot_holder<'a>(peers: &'a [Peer], addressed: &Peer, ended: bool) -> Slot
         }
     }
     let project_name = addressed
-        .project_name()
+        .project_label()
         .unwrap_or_else(|| "its project".to_string());
     match successors.as_slice() {
         [successor] => SlotHolder::Successor {
@@ -1116,7 +1154,9 @@ pub fn render_user_peers(peers: &[Peer], verbose: bool) -> String {
             ))
         })
         .collect();
+    // Projects are counted and addressed by canonical name, shown by label.
     let project = |peer: &Peer| peer.project_name().unwrap_or_else(|| "unknown".to_string());
+    let label = |peer: &Peer| peer.project_label().unwrap_or_else(|| "unknown".to_string());
     let projects: std::collections::BTreeSet<String> = rows.iter().map(|p| project(p)).collect();
     let (live, stale): (Vec<&Peer>, Vec<&Peer>) = rows.iter().partition(|peer| peer.live);
     let mut out = format!(
@@ -1142,7 +1182,7 @@ pub fn render_user_peers(peers: &[Peer], verbose: bool) -> String {
         format!(
             "  {} {} on {}, seen {} ago\n    session {} | epic {}{logged_out}\n",
             peer.name,
-            project(peer),
+            label(peer),
             peer.machine,
             age(peer.heartbeat_age_secs),
             peer.session.as_deref().unwrap_or("-"),
@@ -1164,13 +1204,14 @@ pub fn render_user_peers(peers: &[Peer], verbose: bool) -> String {
                 out.push_str(&row(peer));
             }
         } else {
-            let mut counts: std::collections::BTreeMap<String, usize> = Default::default();
+            let mut counts: std::collections::BTreeMap<String, (String, usize)> =
+                Default::default();
             for peer in &stale {
-                *counts.entry(project(peer)).or_default() += 1;
+                counts.entry(project(peer)).or_insert_with(|| (label(peer), 0)).1 += 1;
             }
             let counts = counts
-                .iter()
-                .map(|(project, count)| format!("{project} {count}"))
+                .values()
+                .map(|(label, count)| format!("{label} {count}"))
                 .collect::<Vec<_>>()
                 .join(", ");
             out.push_str(&wrap_line(&format!(
@@ -1324,9 +1365,10 @@ fn peers_discovery_section(cas_root: &Path, self_id: Option<&str>) -> (String, S
             hidden,
             ..
         }) => {
+            let label = configured_display_name(cas_root).unwrap_or(canonical_id);
             return (
                 idle_peer_hint(&peers),
-                format!("{}{}", render_peers(&canonical_id, &peers), render_hidden_note(hidden.len())),
+                format!("{}{}", render_peers(&label, &peers), render_hidden_note(hidden.len())),
             );
         }
         Ok(PeerDiscovery::NotLoggedIn) => crate::cloud::presence::wrap_line(

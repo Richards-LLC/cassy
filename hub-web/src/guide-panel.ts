@@ -134,25 +134,26 @@ function entryMarkup(entry: GuideEntry): SafeHtml {
 
 function syncAction(plan: GuidePlan): GuideOnboard["action"] | undefined {
   if (plan.status !== "preview") return;
-  if (plan.revision === null) return "create_and_sync";
+  if (plan.revision === null && plan.entry.state === "new") return "create_and_sync";
   if (plan.revision?.trim()) return { update_and_sync: { revision: plan.revision } };
 }
 
 function planMarkup(plan: GuidePlan, key: string, machine: GuideMachine, review: boolean): SafeHtml {
   const fields = (names: string[]) => names.map(name => FIELD_NAMES[name] ?? name).join(", ");
-  const action = syncAction(plan);
+  const { project, state } = plan.entry;
   const unavailable = plan.status === "auth_required" ? "Sign in to Hitchhiker to share."
     : plan.status === "unsupported" ? "This version of Hitchhiker cannot sync projects."
-    : plan.status === "sync_failed" ? "Sync failed. Review the local entry to retry."
-    : !action ? "Sync unavailable. Check the project again." : "";
+    : plan.status === "sync_failed" ? "Review the local entry to retry."
+    : !syncAction(plan) ? "Sync unavailable. Check the project again." : "";
   return html`<div class="guide-callout">
     <p><strong>${machine.label}</strong> · <code>${key}</code></p>
-    ${review && html`<p>${action === "create_and_sync" ? "Create a new entry" : "Update this entry"} on ${machine.label} and share the entire project record below through the Hitchhiker’s Guide. Vault names are included. No vaults or permissions will change.</p>`}
-    ${!review && html`<p>Save locally to keep changes on this machine. Review before sharing.</p>`}
+    ${review && html`<p>Sync will share the entire project record and its infrastructure snapshot through the Hitchhiker’s Guide. It includes vault names and leaves vaults and permissions unchanged.</p>`}
+    ${!review && !unavailable && html`<p>Save locally to keep changes on this machine. Review before sharing.</p>`}
     ${unavailable && html`<p><strong>${unavailable}</strong> ${plan.recovery}</p>`}
   </div>
   <dl class="guide-facts">
-    ${fact(review ? "Changes" : "Initial changes", fields(plan.changed) || "No field changes", false, false)}
+    ${fact(review ? "Changes" : "Initial changes", state === "new" ? `New entry · ${project.slug}` : fields(plan.changed) || "No field changes", false, false)}
+    ${review && fact("Owners", `${project.primary_owner} · backup ${project.backup_owner}`, false, false)}
     ${fact(review ? "Missing details" : "Initially missing", fields(plan.missing) || "None", false, false)}
     ${plan.vaults.map(vault => fact(vault.name, vault.state.replaceAll("_", " "), false, false))}
   </dl>`;
@@ -160,10 +161,11 @@ function planMarkup(plan: GuidePlan, key: string, machine: GuideMachine, review:
 
 function reviewMarkup(view: Editor, plan: GuidePlan, machine: GuideMachine): SafeHtml {
   const project = plan.entry.project;
+  const retry = view.plan.status === "sync_failed" && plan.changed.length === 0;
   return html`<div class="guide-view-head"><h3 class="guide-view-title" tabindex="-1" data-focus="title">Review ${project.name}</h3><span class="status-chip">${named(SCOPES, project.scope) || "Scope not set"}</span></div>
     ${planMarkup(plan, view.key, machine, true)}
     <details class="guide-evidence"><summary>Full project record</summary>${entryMarkup(plan.entry)}</details>
-    <div class="dialog-actions"><button type="button" class="btn btn-secondary" data-act="revise">Back to edit</button><button type="button" class="btn btn-primary primary" data-act="sync">${plan.revision === null ? "Create and sync" : "Update and sync"}</button></div>`;
+    <div class="dialog-actions"><button type="button" class="btn btn-secondary" data-act="revise">Back to edit</button><button type="button" class="btn btn-primary primary" data-act="sync">${plan.revision === null ? "Create and sync" : retry ? "Retry sync" : "Update and sync"}</button></div>`;
 }
 
 function formMarkup(view: Editor, machine: GuideMachine): SafeHtml {
@@ -280,6 +282,7 @@ export class GuideSheet {
       bindForm(form, () => { void this.save("local"); });
     }
     if (view.kind === "list" && machine) this.renderRows(machine);
+    body.inert = false;
     if (focus) body.scrollTop = 0;
     if (held) this.marked("focus", held)?.focus();
   }
@@ -426,6 +429,7 @@ export class GuideSheet {
   }
 
   private async openEntry(machine: GuideMachine, key: string, shown?: GuideEntry): Promise<void> {
+    if (this.view.kind === "entry") this.notice("");
     const view: View = this.view = { kind: "entry", key, entry: shown };
     this.render(shown ? undefined : "title");
     try {
@@ -522,7 +526,7 @@ export class GuideSheet {
             view.plan = result;
             view.back = { kind: "entry", key: entryKey(result.entry), entry: result.entry };
             this.reload();
-            this.notice(`Saved locally on ${machine.label}. ${result.status === "sync_failed" ? "Sync failed." : "Sharing was not confirmed."} ${result.recovery ?? ""}`, true);
+            this.notice(`Saved locally on ${machine.label}. ${result.status === "sync_failed" ? "Sync failed." : "Sharing was not confirmed."}`, true);
           } else this.notice(`Sync unconfirmed. ${result.recovery ?? "Check the entry before retrying."}`, true);
           this.render("title");
           return;

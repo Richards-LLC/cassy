@@ -160,7 +160,8 @@ for (const [width, colorScheme] of [[1280, "light"], [390, "dark"]] as const) {
         await field("backup_owner").fill("Sam K");
         await press("Review sync");
         await expect(sheet(page).getByRole("heading", { name: "Review Gabber Studio" })).toBeVisible();
-        await expect(sheet(page)).toContainText("share the entire project record");
+        await expect(sheet(page)).toContainText("share the entire project record and its infrastructure snapshot");
+        await expect(sheet(page)).toContainText("Daniel V · backup Sam K");
         await expect(sheet(page)).toContainText("Infrastructure, Rollback");
         await expect(sheet(page)).toContainText(KEY);
         expect(saves).toHaveLength(0);
@@ -174,7 +175,7 @@ for (const [width, colorScheme] of [[1280, "light"], [390, "dark"]] as const) {
       });
       await journey.stage("Review again and confirm verified sync", async () => {
         await press("Review sync");
-        await press("Update and sync");
+        await press("Retry sync");
         await expect(notice).toContainText("Gabber Studio synced");
         await expect(sheet(page).locator("[data-platform='mobile_ios']")).toContainText("testflight");
         expect(saves[1]).toEqual({ ...saves[0], action: { update_and_sync: { revision: "shared-1" } } });

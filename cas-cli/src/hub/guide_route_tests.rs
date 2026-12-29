@@ -96,4 +96,47 @@ async fn paired_device_imports_a_registered_project_and_a_read_only_device_canno
         let (status, shown) = reader.call("GET", &format!("/v1/guide/project?key={key}"), None).await;
         assert_eq!((status, &shown["project"]["slug"]), (StatusCode::OK, &json!("ledger")), "{key}: {shown}");
     }
+
+    // Start the shared CLI fixture from the same unlinked directory, in JSON-compatible YAML.
+    let fixture = env.home().join("hitchhiker");
+    std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/../crates/cas-project/src/guide/fixtures/hitchhiker"), &fixture).unwrap();
+    #[cfg(unix)]
+    std::fs::set_permissions(&fixture, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    env.set("HITCHHIKER_BIN", &fixture);
+    env.set("HITCHHIKER_HUB", &guide_dir);
+    let original = serde_json::to_vec(&serde_yaml::from_str::<Value>(REGISTRY).unwrap()).unwrap();
+    std::fs::write(&registry, &original).unwrap();
+    let endpoint = "/v1/guide/save";
+    let preview = json!({"project_key": "ledger-key", "action": "preview", "project": project});
+    let (status, plan) = operator.call("POST", endpoint, Some(preview)).await;
+    assert_eq!((status, &plan["status"]), (StatusCode::OK, &json!("preview")), "{plan}");
+    assert_eq!(plan["entry"]["project"]["slug"], "ledger");
+    assert!(plan["missing"].as_array().unwrap().contains(&json!("backup_owner")));
+    let apply = |action: Value| Some(json!({"project_key": "ledger-key", "action": action, "project": plan["entry"]["project"]}));
+    let create = apply(json!("create_and_sync"));
+    let (status, refused) = reader.call("POST", endpoint, create.clone()).await;
+    assert_eq!((status, &refused["required_scope"]), (StatusCode::FORBIDDEN, &json!("factory:operate")));
+    for invalid in [
+        apply(json!({"update_and_sync": {}})),
+        Some(json!({"project_key": "ledger-key", "project": project})),
+        Some(json!({"project_key": "ledger-key", "action": "preview", "root": "/etc"})),
+    ] {
+        assert_eq!(operator.call("POST", endpoint, invalid).await.0, StatusCode::BAD_REQUEST);
+    }
+    assert_eq!(std::fs::read(&registry).unwrap(), original);
+
+    let failure = guide_dir.join("sync-fails");
+    std::fs::write(&failure, "").unwrap();
+    let (status, local) = operator.call("POST", endpoint, create).await;
+    assert_eq!((status, &local["status"]), (StatusCode::OK, &json!("sync_failed")), "{local}");
+    assert!(!guide_dir.join("remote.json").exists());
+    std::fs::remove_file(failure).unwrap();
+    let update = apply(json!({"update_and_sync": {"revision": local["revision"]}}));
+    let (status, shared) = operator.call("POST", endpoint, update).await;
+    assert_eq!((status, &shared["status"]), (StatusCode::OK, &json!("synced")), "{shared}");
+    let remote: Value = serde_json::from_slice(&std::fs::read(guide_dir.join("remote.json")).unwrap()).unwrap();
+    assert_eq!(remote["projects"][1]["cassy_project_id"], "ledger-key");
+    let audit = operator.audit("guide:sync");
+    let outcomes: Vec<_> = audit.iter().map(|row| row["outcome"].as_str().unwrap()).collect();
+    assert_eq!(outcomes, ["requested", "failed", "requested", "allowed"]);
 }

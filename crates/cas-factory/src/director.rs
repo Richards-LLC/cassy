@@ -261,19 +261,21 @@ pub fn task_merge_in_flight(cas_dir: &Path, task: &Task) -> bool {
 pub enum MergeActivity {
     InFlight,
     StalledPreparation(String),
-    /// cas-dab0755f: the delivery's newest merge outcome is a hold no live
-    /// process owns.
-    Held(HeldMerge),
+    /// cas-dab0755f: the delivery's newest merge receipt, which no live
+    /// process owns: held, refused, interrupted and so on.
+    Ended(MergeOutcome),
     Idle,
 }
 
-/// The receipt of a `worktree_merge` that ended `held`, as its caller saw it.
+/// The final receipt of a `worktree_merge`, as its caller saw it.
 #[derive(Debug, Clone)]
-pub struct HeldMerge {
+pub struct MergeOutcome {
     pub receipt: String,
+    pub state: String,
     /// The refusal's structured data, or `Null`.
     pub data: serde_json::Value,
     pub message: String,
+    pub at: chrono::DateTime<chrono::Utc>,
 }
 
 /// Keep a stale hold available for diagnosis without giving it ownership
@@ -303,8 +305,8 @@ fn merge_activity(cas_dir: &Path, task: &Task, since: Option<std::time::SystemTi
         MergeActivity::InFlight
     } else if let Some(receipt) = pipelines.stalled.remove(&task.id) {
         MergeActivity::StalledPreparation(receipt)
-    } else if let Some(hold) = pipelines.held.remove(&task.id) {
-        MergeActivity::Held(hold)
+    } else if let Some(outcome) = pipelines.ended.remove(&task.id) {
+        MergeActivity::Ended(outcome)
     } else {
         MergeActivity::Idle
     }
@@ -1094,7 +1096,7 @@ const RECEIPT_REFRESH_WINDOW: std::time::Duration = std::time::Duration::from_se
 struct MergePipelines {
     states: HashMap<String, MergePipelineState>,
     stalled: HashMap<String, String>,
-    held: HashMap<String, HeldMerge>,
+    ended: HashMap<String, MergeOutcome>,
 }
 
 fn load_merge_pipelines(cas_dir: &Path, tasks: &[Task], since: Option<std::time::SystemTime>) -> MergePipelines {
@@ -1220,15 +1222,15 @@ fn load_merge_pipelines(cas_dir: &Path, tasks: &[Task], since: Option<std::time:
     // 4. One newest-outcome scan of worktree_merge receipts (bounded read)
     // across every active task (cas-dab0755f). Only a task that still
     // accepts a live merge is promoted to in flight or stalled, so a
-    // resolved rejection stands; a newer hold is collected for every task.
+    // resolved rejection stands; a final outcome is collected for every task.
     let promotable: HashSet<&str> = active_tasks
         .keys()
         .filter(|id| accepts_live_merge(&states, id))
         .copied()
         .collect();
     let mut stalled = HashMap::new();
-    let mut held = HashMap::new();
-    load_in_flight_merge_receipts(cas_dir, &active_tasks, &promotable, &invalidated_at, since, &mut states, &mut stalled, &mut held);
+    let mut ended = HashMap::new();
+    load_in_flight_merge_receipts(cas_dir, &active_tasks, &promotable, &invalidated_at, since, &mut states, &mut stalled, &mut ended);
 
     // 5. Landing-candidate queue state (0-few small files per target branch).
     let remaining: HashMap<&str, &Task> = active_tasks
@@ -1240,7 +1242,7 @@ fn load_merge_pipelines(cas_dir: &Path, tasks: &[Task], since: Option<std::time:
         load_landing_candidate_states(cas_dir, &remaining, &mut states);
     }
 
-    MergePipelines { states, stalled, held }
+    MergePipelines { states, stalled, ended }
 }
 
 /// Cross-platform liveness probe for a recorded PID: an in-flight merge
@@ -1323,7 +1325,7 @@ fn load_in_flight_merge_receipts(
     since: Option<std::time::SystemTime>,
     states: &mut HashMap<String, MergePipelineState>,
     stalled: &mut HashMap<String, String>,
-    held: &mut HashMap<String, HeldMerge>,
+    ended: &mut HashMap<String, MergeOutcome>,
 ) {
     let dir = cas_dir.join("merge-receipts");
     let Ok(entries) = std::fs::read_dir(&dir) else {
@@ -1386,7 +1388,7 @@ fn load_in_flight_merge_receipts(
         reason: Option<String>,
         process_id: Option<u32>,
         detail: Option<String>,
-        hold: Option<HeldMerge>,
+        outcome: MergeOutcome,
     }
 
     // Track the newest receipt per task across all states so a newer
@@ -1460,8 +1462,10 @@ fn load_in_flight_merge_receipts(
             (None, Some(rid)) => Some(format!("receipt {rid}")),
             (None, None) => None,
         };
-        let hold = (state == "held").then(|| HeldMerge {
+        let outcome = MergeOutcome {
             receipt: value.get("receipt_id").and_then(|v| v.as_str()).unwrap_or(&file_name).to_string(),
+            state: state.to_string(),
+            at: chrono::DateTime::<chrono::Utc>::from(mtime),
             data: value
                 .pointer("/result/error/data")
                 .or_else(|| value.pointer("/result/ok/structuredContent"))
@@ -1473,7 +1477,7 @@ fn load_in_flight_merge_receipts(
                 .and_then(|v| v.as_str())
                 .unwrap_or_default()
                 .to_string(),
-        });
+        };
         newest.insert(
             task_id.to_string(),
             NewestReceipt {
@@ -1483,7 +1487,7 @@ fn load_in_flight_merge_receipts(
                 reason,
                 process_id,
                 detail,
-                hold,
+                outcome,
             },
         );
     }
@@ -1522,11 +1526,11 @@ fn load_in_flight_merge_receipts(
             ("preparing" | "merged", _) => live_process(),
             _ => false,
         };
-        if !is_live && let Some(hold) = receipt.hold {
-            held.insert(task_id, hold);
+        if !is_live {
+            ended.insert(task_id, receipt.outcome);
             continue;
         }
-        if is_live && promotable.contains(task_id.as_str()) {
+        if promotable.contains(task_id.as_str()) {
             states.insert(
                 task_id,
                 MergePipelineState::MergeInFlight {

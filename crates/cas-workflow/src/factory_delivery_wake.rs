@@ -751,7 +751,7 @@ pub fn stage_landing_candidates(root: &Path, session: &str, tried: &[String]) ->
 const GREEN_UNMERGED_MINUTES: i64 = 5;
 
 /// cas-dab0755f: the merge receipt that holds the published tip, read from
-/// the gate's own outcome and cleared only by evidence that gate accepts.
+/// the gate's own outcome.
 struct TipHold {
     receipt: String,
     gate: HoldGate,
@@ -762,20 +762,21 @@ enum HoldGate {
     /// not this list, says whether the hold still stands.
     TestsNotRun(Vec<String>),
     PeerAsk(String),
+    /// It waited on lane CI, which is green at this tip by now.
+    CiPending,
+    /// A gate with no read-only decision here.
     Other(String),
 }
 
 impl TipHold {
-    /// `None` when the receipt does not hold `tip`: it names another commit,
-    /// or it waited on CI that is now green there.
-    fn read(hold: cas_factory::director::HeldMerge, tip: &str) -> Option<Self> {
+    /// `Err((receipt, commit))` when the receipt held another commit than `tip`.
+    fn read(hold: cas_factory::director::MergeOutcome, tip: &str) -> Result<Self, (String, String)> {
         let data = &hold.data;
-        if data["commit"].as_str().is_some_and(|commit| !commit.eq_ignore_ascii_case(tip)) {
-            return None;
+        if let Some(commit) = data["commit"].as_str().filter(|commit| !commit.eq_ignore_ascii_case(tip)) {
+            return Err((hold.receipt, commit.to_owned()));
         }
-        let reason = data["reason"].as_str().unwrap_or_default();
-        let gate = match reason {
-            crate::factory_ci_retry::CI_PENDING | cas_types::CI_PENDING_RETRY_ARMED => return None,
+        let gate = match data["reason"].as_str().unwrap_or_default() {
+            crate::factory_ci_retry::CI_PENDING | cas_types::CI_PENDING_RETRY_ARMED => HoldGate::CiPending,
             "tests_not_run" => {
                 HoldGate::TestsNotRun(data["suites"].as_array().into_iter().flatten()
                     .filter_map(|label| label.as_str().map(str::to_owned)).collect())
@@ -784,13 +785,14 @@ impl TipHold {
             "" => HoldGate::Other(crate::gates::codes_in(&hold.message).first().unwrap_or(&"a held merge").to_string()),
             reason => HoldGate::Other(reason.to_owned()),
         };
-        Some(Self { receipt: hold.receipt, gate })
+        Ok(Self { receipt: hold.receipt, gate })
     }
 
     fn name(&self) -> String {
         match &self.gate {
             HoldGate::TestsNotRun(labels) => format!("tests_not_run ({})", labels.join(", ")),
             HoldGate::PeerAsk(_) => "G-95".into(),
+            HoldGate::CiPending => "ci_pending".into(),
             HoldGate::Other(gate) => gate.clone(),
         }
     }
@@ -799,34 +801,103 @@ impl TipHold {
         match &self.gate {
             HoldGate::TestsNotRun(_) => "the gate's printed suites pass on this tip or a supervisor rules them out",
             HoldGate::PeerAsk(_) => "the peer ask is answered or overridden, or the operator decides",
-            HoldGate::Other(_) => "a new merge outcome or tip",
+            HoldGate::CiPending | HoldGate::Other(_) => "its condition is met",
         }
     }
 
-    /// Whether the gate's own evidence now admits the merge it held.
+    /// The gate's own read-only decision: `Some(true)` once it admits the
+    /// merge, `Some(false)` while it holds it, `None` when nothing here can
+    /// judge it.
     #[allow(clippy::too_many_arguments)]
-    fn cleared(&self, root: &Path, project: &Path, target: &str, branch: &str, task: &Task, tip: &str, supervisor: &str,
-        peer_ask_hold_stands: PeerAskHoldStands) -> bool {
+    fn assess(&self, root: &Path, project: &Path, target: &str, branch: &str, task: &Task, tip: &str, supervisor: &str,
+        peer_ask_hold_stands: PeerAskHoldStands) -> Option<bool> {
         match &self.gate {
-            // The pre-review gate's own read-only decision on the inputs it
-            // would use; a poll with no current test hold never gets here.
+            // The pre-review gate's decision on the inputs it would use. With
+            // no review base the gate stops before deciding, and so does this.
             HoldGate::TestsNotRun(_) => {
                 use crate::factory_worker_check::test_decision::{decide, review_base};
-                review_base(project, target, task.delivery_mode)
-                    .is_ok_and(|base| !decide(root, task, project, branch, tip, target, &base).holds())
+                review_base(project, target, task.delivery_mode).ok()
+                    .map(|base| !decide(root, task, project, branch, tip, target, &base).holds())
             }
-            HoldGate::PeerAsk(refusal) => !peer_ask_hold_stands(root, supervisor, &task.id, refusal),
-            HoldGate::Other(_) => false,
+            HoldGate::PeerAsk(refusal) => Some(!peer_ask_hold_stands(root, supervisor, &task.id, refusal)),
+            HoldGate::CiPending => Some(true),
+            HoldGate::Other(_) => None,
         }
     }
 }
 
+/// cas-dab0755f: the current delivery's newest review, however long before
+/// CI went green it ran (ver-80c7285019be).
+struct Review {
+    dispatch: String,
+    state: cas_types::VerificationDispatchState,
+    verdict: Option<cas_types::VerificationStatus>,
+    at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+impl Review {
+    /// The newest dispatch the director's merge pipeline reads, unless it
+    /// reviewed another delivery; else a rejected repair still on its anchor.
+    fn of(root: &Path, task: &Task) -> Result<Option<Self>> {
+        use cas_types::{VerificationDispatchState, VerificationStatus};
+        let latest = cas_store::latest_verification_dispatch_states(root, std::slice::from_ref(&task.id))?
+            .remove(&task.id)
+            .filter(|(id, state, _, _)| *state != VerificationDispatchState::Invalidated && reviews_this_delivery(root, task, id));
+        Ok(match latest {
+            Some((dispatch, state, verdict, at)) => Some(Self { dispatch, state, verdict, at }),
+            None => task.deliverables.premerge_repair.as_ref()
+                .filter(|repair| task.deliverables.factory_branch_anchor.as_deref() == Some(repair.rejected_anchor.as_str()))
+                .map(|repair| Self {
+                    dispatch: repair.dispatch_id.clone(), state: VerificationDispatchState::Resolved,
+                    verdict: Some(VerificationStatus::Rejected), at: None,
+                }),
+        })
+    }
+
+    fn live(&self) -> bool {
+        use cas_types::VerificationDispatchState::{Claimed, Pending};
+        matches!(self.state, Pending | Claimed)
+    }
+
+    fn approved(&self) -> bool {
+        self.state == cas_types::VerificationDispatchState::Resolved
+            && self.verdict == Some(cas_types::VerificationStatus::Approved)
+    }
+
+    /// How it ended without approval, and what the supervisor does next.
+    fn ended(&self) -> (String, &'static str) {
+        use cas_types::VerificationStatus::{Rejected, SupervisorCall};
+        if self.state == cas_types::VerificationDispatchState::TimedOut {
+            return ("timed_out".into(), "Recover that timed-out review, then retry the merge.");
+        }
+        let next = match self.verdict {
+            Some(Rejected) => "Return it to the worker with the verdict's findings.",
+            Some(SupervisorCall) => "Answer the verifier's question on that dispatch.",
+            _ => "Read that dispatch's verdict before retrying the merge.",
+        };
+        (self.verdict.as_ref().map_or("without_verdict".into(), ToString::to_string), next)
+    }
+}
+
+/// Whether `dispatch` reviewed the task's current delivery: one bound to
+/// another cycle than the anchor's open one reviewed that delivery. Without
+/// both cycles it counts.
+fn reviews_this_delivery(root: &Path, task: &Task, dispatch: &str) -> bool {
+    use cas_landing::verification_cycle::{current, receipt_cycle};
+    let (Ok(conn), Ok(dispatch), Some(anchor)) = (crate::qa_batch::release_close::read_connection(root),
+        cas_store::get_verification_dispatch(root, dispatch), task.deliverables.factory_branch_anchor.as_deref())
+    else { return true };
+    match (receipt_cycle(&conn, &dispatch), current(&conn, task, anchor)) {
+        (Ok(Some(bound)), Ok(Some(current))) => bound == current,
+        _ => true,
+    }
+}
+
 /// cas-30c2: wake the supervisor once for a parked delivery whose tip's lane CI
-/// went green more than [`GREEN_UNMERGED_MINUTES`] ago with no active merge
-/// or recent review. A stalled preparation, a hold on this tip and a review
-/// approved on another machine each get their own wake; the last two never
-/// ask for the merge again. `runs` is the poll's completed-run read, so this
-/// adds no GitHub request.
+/// went green more than [`GREEN_UNMERGED_MINUTES`] ago with no live merge or
+/// review. Its newest receipt or review says where it stands; only a cleared
+/// hold, a local approval, a new tip or no attempt asks for the merge. `runs`
+/// is the poll's completed-run read, so this adds no GitHub request.
 pub fn wake_green_unmerged(root: &Path, session: &str, runs: &[impl CiRunEvidence],
     peer_ask_hold_stands: PeerAskHoldStands) -> Result<()> {
     let Some(supervisor) = session_supervisor(root, session)? else { return Ok(()) };
@@ -854,8 +925,6 @@ pub fn wake_green_unmerged(root: &Path, session: &str, runs: &[impl CiRunEvidenc
         // Its closeout runs beside this poll.
         if landed(&project, &tip, &target).is_some() { continue }
         if root.join("merge-ci-retries").join(format!("{}.json", task.id)).exists()
-            || cas_store::get_latest_verification_dispatch(root, &task.id)?
-                .is_some_and(|dispatch| dispatch.requested_at >= green_at)
             || !owned_by(root, &task, &supervisor)
         { continue }
         use cas_factory::director::MergeActivity;
@@ -866,40 +935,79 @@ pub fn wake_green_unmerged(root: &Path, session: &str, runs: &[impl CiRunEvidenc
                 && matches!(cas_store::get_verification_dispatch(root, &approval.dispatch_id),
                     Err(cas_store::StoreError::NotFound(_)))
         });
-        let hold = match cas_factory::director::task_merge_activity_in_cycle(root, &task) {
+        // Where this delivery stands, whenever CI went green (ver-80c7285019be):
+        // a live review or merge waits, and only no evidence of an attempt
+        // is "unattempted".
+        let review = Review::of(root, &task)?;
+        if review.as_ref().is_some_and(Review::live) { continue }
+        let outcome = match cas_factory::director::task_merge_activity_in_cycle(root, &task) {
             MergeActivity::InFlight => continue,
             MergeActivity::StalledPreparation(receipt)
                 if task.deliverables.factory_branch_anchor.as_deref() == Some(tip.as_str()) => Err(receipt),
-            MergeActivity::Held(hold) => Ok(TipHold::read(hold, &tip)),
+            MergeActivity::Ended(outcome) => Ok(Some(outcome)),
             _ => Ok(None),
         };
-        let hold = match hold {
-            Ok(Some(hold)) => {
-                let cleared = hold.cleared(root, &project, &target, &branch, &task, &tip, &supervisor.id, peer_ask_hold_stands);
-                Ok(Some((hold, cleared)))
-            }
-            other => other.map(|_| None),
+        // The newer of its last receipt and its review is where it stands.
+        let outcome = match (outcome, &review) {
+            (Ok(Some(outcome)), Some(review)) if review.at.is_some_and(|at| at > outcome.at) => Ok(None),
+            (outcome, _) => outcome,
         };
-        let (basis, state, reason, instead) = match (hold, peer_review) {
-            (Err(receipt), _) => {
-                let reason = format!("candidate preparation appears stalled (see merge-receipts/{receipt})");
-                ("stalled_preparation", Some(receipt), reason, None)
+        let (basis, state, reason, instead, receipt): (String, Option<String>, String, Option<String>, Option<String>) =
+            match (outcome, review) {
+            (Err(receipt), _) => (
+                "stalled_preparation".into(), Some(receipt.clone()),
+                format!("candidate preparation appears stalled (see merge-receipts/{receipt})"), None, Some(receipt),
+            ),
+            (Ok(Some(outcome)), _) if outcome.state == "held" => match TipHold::read(outcome, &tip) {
+                Err((receipt, commit)) => (
+                    "new_tip".into(), None,
+                    format!("its last merge attempt (receipt {receipt}) held {}, not this tip", &commit[..commit.len().min(12)]),
+                    None, Some(receipt),
+                ),
+                Ok(hold) => match hold.assess(root, &project, &target, &branch, &task, &tip, &supervisor.id, peer_ask_hold_stands) {
+                    Some(false) => (
+                        "held".into(), Some(format!("held:{}", hold.receipt)),
+                        format!("its merge is held on {} at this tip (receipt {})", hold.name(), hold.receipt),
+                        Some(format!("A retry returns the same hold until {}.", hold.clears_when())), Some(hold.receipt),
+                    ),
+                    Some(true) => (
+                        "hold_cleared".into(), Some(format!("cleared:{}", hold.receipt)),
+                        format!("the {} hold in receipt {} has cleared", hold.name(), hold.receipt), None, Some(hold.receipt),
+                    ),
+                    None => (
+                        "hold_unassessed".into(), Some(format!("held:{}", hold.receipt)),
+                        format!("its merge is held on {} (receipt {}), which this check cannot judge", hold.name(), hold.receipt),
+                        Some(format!("Retry the merge once {}; merge-receipts/{}.json has it.", hold.clears_when(), hold.receipt)),
+                        Some(hold.receipt),
+                    ),
+                },
+            },
+            (Ok(Some(outcome)), _) => (
+                "attempt_ended".into(), Some(format!("{}:{}", outcome.state, outcome.receipt)),
+                format!("its last merge attempt left receipt {} in state {}", outcome.receipt, outcome.state),
+                Some(format!("Retry the merge once what stopped it no longer applies; merge-receipts/{}.json has it.", outcome.receipt)),
+                Some(outcome.receipt),
+            ),
+            (Ok(None), Some(review)) if review.approved() => (
+                "review_approved".into(), Some(format!("approved:{}", review.dispatch)),
+                format!("review {} approved it", review.dispatch), None, None,
+            ),
+            (Ok(None), Some(review)) => {
+                let (result, next) = review.ended();
+                (format!("review_{result}"), Some(format!("review:{}", review.dispatch)),
+                    format!("review {} ended {result}", review.dispatch), Some(next.into()), None)
             }
-            (Ok(Some((hold, false))), _) => (
-                "held", Some(format!("held:{}", hold.receipt)),
-                format!("its merge is held on {} at this tip (receipt {})", hold.name(), hold.receipt),
-                Some(format!("A retry returns the same hold until {}.", hold.clears_when())),
-            ),
-            (_, Some(approval)) => (
-                "peer_approved", Some(format!("approved:{}", approval.dispatch_id)),
+            (Ok(None), None) => ("unattempted".into(), None, "no merge was attempted".into(), None, None),
+        };
+        // A review another machine approved outranks all but a stalled
+        // preparation and a hold that stands or cannot be judged.
+        let (basis, state, reason, instead, receipt) = match peer_review {
+            Some(approval) if !matches!(basis.as_str(), "stalled_preparation" | "held" | "hold_unassessed") => (
+                "peer_approved".into(), Some(format!("approved:{}", approval.dispatch_id)),
                 format!("review {} from another machine approved it (verdict {})", approval.dispatch_id, approval.verdict_id),
-                Some("Check that review's merge before merging here.".to_string()),
+                Some("Check that review's merge before merging here.".to_string()), None,
             ),
-            (Ok(Some((hold, true))), _) => (
-                "hold_cleared", Some(format!("cleared:{}", hold.receipt)),
-                format!("the {} hold in receipt {} has cleared", hold.name(), hold.receipt), None,
-            ),
-            _ => ("unattempted", None, "no merge was attempted".into(), None),
+            _ => (basis, state, reason, instead, receipt),
         };
         let occurrence = match state {
             Some(state) => format!("{id}:{tip}:{state}"),
@@ -917,7 +1025,8 @@ pub fn wake_green_unmerged(root: &Path, session: &str, runs: &[impl CiRunEvidenc
                 short = &tip[..tip.len().min(12)], minutes = waited.num_minutes(),
             ),
             &occurrence,
-            Some(json!({"task_id": task.id, "tip": tip, "branch": branch, "basis": basis, "merge_requested": merge_requested})),
+            Some(json!({"task_id": task.id, "tip": tip, "branch": branch, "basis": basis, "merge_requested": merge_requested,
+                "receipt": receipt})),
         )?;
     }
     Ok(())

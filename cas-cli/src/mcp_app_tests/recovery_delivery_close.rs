@@ -461,8 +461,9 @@ json.dump({{"split": {{"worker": worker, "unrun": []}}}}, open(sys.argv[sys.argv
     cas_store::VerificationStore::add(&cas_store::SqliteVerificationStore::open(&root).unwrap(), &verdict).unwrap();
     let db = rusqlite::Connection::open(root.join("cas.db")).unwrap();
     cas_store::resolve_verification_dispatch_with_conn(&db, &rejected.id, "supervisor-session", None, true).unwrap();
-    db.execute("UPDATE verification_dispatches SET resolved_at = ?2 WHERE id = ?1",
-        rusqlite::params![rejected.id, (chrono::Utc::now() - chrono::Duration::minutes(50)).to_rfc3339()]).unwrap();
+    let ago = |minutes| (chrono::Utc::now() - chrono::Duration::minutes(minutes)).to_rfc3339();
+    db.execute("UPDATE verification_dispatches SET requested_at = ?2, resolved_at = ?3 WHERE id = ?1",
+        rusqlite::params![rejected.id, ago(60), ago(50)]).unwrap();
     assert_eq!(sweep(&refused, 10), 3, "review rejected before green");
     assert_eq!(newest(), ("review_rejected".into(), false));
 

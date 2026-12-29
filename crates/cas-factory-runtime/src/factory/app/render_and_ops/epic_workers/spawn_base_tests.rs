@@ -3,6 +3,7 @@ use super::spawn_base::{
     prefer_fresher_base_ref, ref_exists, short_sha, stale_legacy_slug_notice, stale_spawn_base_notice,
     worker_base_for_spawn, worker_base_mismatch_notice,
 };
+use super::spawn_readiness_tests::git;
 use super::*;
 use crate::test_env_guard::TestEnvGuard;
 use crate::bounded_process::Command;
@@ -40,65 +41,56 @@ pub fn without_spawn_disk_floor(repo: &std::path::Path) {
     config.save(&cas_dir).unwrap();
 }
 
+/// Every step is checked: after a failed `git init`, Git would find and change
+/// whatever repository encloses `dir`.
 pub fn init_repo(dir: &std::path::Path) {
-    Command::new("git")
-        .args(["init", "-b", "main"])
-        .current_dir(dir)
-        .output()
-        .expect("git init");
-    Command::new("git")
-        .args(["config", "user.email", "test@cas.test"])
-        .current_dir(dir)
-        .output()
-        .unwrap();
-    Command::new("git")
-        .args(["config", "user.name", "Cassy Test"])
-        .current_dir(dir)
-        .output()
-        .unwrap();
+    git(dir, &["init", "-b", "main"]);
+    git(dir, &["config", "user.email", "test@cas.test"]);
+    git(dir, &["config", "user.name", "Cassy Test"]);
     std::fs::write(dir.join("README.md"), "# test").unwrap();
-    Command::new("git")
-        .args(["add", "."])
-        .current_dir(dir)
-        .output()
-        .unwrap();
-    Command::new("git")
-        .args(["commit", "-m", "initial"])
-        .current_dir(dir)
-        .output()
-        .expect("git commit");
+    git(dir, &["add", "."]);
+    git(dir, &["commit", "-m", "initial"]);
+}
+
+#[test]
+pub fn failed_fixture_init_leaves_the_enclosing_repo_untouched() {
+    let tmp = TempDir::new().unwrap();
+    init_repo(tmp.path());
+    let nested = tmp.path().join("nested");
+    std::fs::create_dir_all(nested.join(".git")).unwrap();
+    // Git refuses to initialize over a malformed config, and still resolves
+    // `nested` to the enclosing repository afterwards.
+    std::fs::write(nested.join(".git/config"), "[broken").unwrap();
+    assert_eq!(
+        std::path::Path::new(&git(&nested, &["rev-parse", "--show-toplevel"])),
+        tmp.path().canonicalize().unwrap()
+    );
+    let state = || {
+        (
+            std::fs::read(tmp.path().join(".git/HEAD")).unwrap(),
+            std::fs::read(tmp.path().join(".git/index")).unwrap(),
+            git(tmp.path(), &["for-each-ref"]),
+        )
+    };
+    let before = state();
+    assert!(std::panic::catch_unwind(|| init_repo(&nested)).is_err());
+    assert_eq!(state(), before);
 }
 
 /// cas-7587 (GH #122) fixtures: two epics with real branches, plus a task
 /// store where a child task hangs off the *second* epic.
 pub fn commit_file(repo: &std::path::Path, name: &str, body: &str) {
     std::fs::write(repo.join(name), body).unwrap();
-    Command::new("git")
-        .args(["add", name])
-        .current_dir(repo)
-        .output()
-        .unwrap();
-    Command::new("git")
-        .args(["commit", "-m", name])
-        .current_dir(repo)
-        .output()
-        .unwrap();
+    git(repo, &["add", name]);
+    git(repo, &["commit", "-m", name]);
 }
 
 fn branch_at(repo: &std::path::Path, branch: &str, start: &str) {
-    Command::new("git")
-        .args(["branch", branch, start])
-        .current_dir(repo)
-        .output()
-        .unwrap();
+    git(repo, &["branch", branch, start]);
 }
 
 fn add_origin(repo: &std::path::Path, url: &str) {
-    Command::new("git")
-        .args(["remote", "add", "origin", url])
-        .current_dir(repo)
-        .output()
-        .expect("git remote add origin");
+    git(repo, &["remote", "add", "origin", url]);
 }
 
 fn seed_epic(cas_dir: &std::path::Path, epic_id: &str, title: &str, branch: Option<&str>) {
@@ -129,12 +121,11 @@ fn seed_child(cas_dir: &std::path::Path, task_id: &str, epic_id: &str) {
 /// target-only branch exists, rather than from the session repository.
 #[test]
 pub fn cross_repo_spawn_resolves_target_only_branch_and_worktree_repo_cas_052a() {
-    TestEnvGuard::run_with_temp_home(|_| {
+    TestEnvGuard::run_with_temp_home(|home| {
         crate::store::known_repos::ensure_host_schema().unwrap();
 
-        let tmp = TempDir::new_in(crate::test_paths::runtime_fixture_parent()).unwrap();
-        let session_repo = tmp.path().join("session-repo");
-        let target_repo = tmp.path().join("target-repo");
+        let session_repo = home.join("session-repo");
+        let target_repo = home.join("target-repo");
         std::fs::create_dir(&session_repo).unwrap();
         std::fs::create_dir(&target_repo).unwrap();
         init_repo(&session_repo);
@@ -144,17 +135,9 @@ pub fn cross_repo_spawn_resolves_target_only_branch_and_worktree_repo_cas_052a()
         add_origin(&session_repo, "https://github.com/example/session.git");
         add_origin(&target_repo, "https://github.com/example/target.git");
         branch_at(&target_repo, "cursor/target-only", "main");
-        Command::new("git")
-            .args(["checkout", "-q", "cursor/target-only"])
-            .current_dir(&target_repo)
-            .output()
-            .unwrap();
+        git(&target_repo, &["checkout", "-q", "cursor/target-only"]);
         commit_file(&target_repo, "target-only.txt", "target");
-        Command::new("git")
-            .args(["checkout", "-q", "main"])
-            .current_dir(&target_repo)
-            .output()
-            .unwrap();
+        git(&target_repo, &["checkout", "-q", "main"]);
         crate::store::known_repos::register_repo_strict(&target_repo).unwrap();
 
         let target = SpawnWorkTarget {
@@ -235,11 +218,10 @@ pub fn cross_repo_spawn_resolves_target_only_branch_and_worktree_repo_cas_052a()
 /// absent there (and the session repo does not have it either).
 #[test]
 pub fn cross_repo_spawn_missing_target_branch_has_explicit_failure_cas_052a() {
-    TestEnvGuard::run_with_temp_home(|_| {
+    TestEnvGuard::run_with_temp_home(|home| {
         crate::store::known_repos::ensure_host_schema().unwrap();
-        let tmp = TempDir::new_in(crate::test_paths::runtime_fixture_parent()).unwrap();
-        let session_repo = tmp.path().join("session-repo");
-        let target_repo = tmp.path().join("target-repo");
+        let session_repo = home.join("session-repo");
+        let target_repo = home.join("target-repo");
         std::fs::create_dir(&session_repo).unwrap();
         std::fs::create_dir(&target_repo).unwrap();
         init_repo(&session_repo);
@@ -1710,16 +1692,8 @@ pub fn cancelled_created_worktree_without_manager_returns_an_error() {
 
 fn commit(repo: &std::path::Path, file: &str, message: &str) {
     std::fs::write(repo.join(file), message).unwrap();
-    Command::new("git")
-        .args(["add", "."])
-        .current_dir(repo)
-        .output()
-        .unwrap();
-    Command::new("git")
-        .args(["commit", "-m", message])
-        .current_dir(repo)
-        .output()
-        .unwrap();
+    git(repo, &["add", "."]);
+    git(repo, &["commit", "-m", message]);
 }
 
 pub fn head_sha(repo: &std::path::Path, reference: &str) -> String {

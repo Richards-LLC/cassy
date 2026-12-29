@@ -188,7 +188,7 @@ fn lock_connection_with(
                 &contention_detail(conn),
             ));
         };
-        std::thread::sleep(sleep);
+        crate::wait_budget::sleep_on_time(sleep);
         pause = (pause * 2).min(Duration::from_millis(5));
     }
 }
@@ -805,7 +805,7 @@ pub fn begin_immediate_with_retry_bounded<'a>(
                     attempts,
                     "write lock held by another connection, retrying after backoff with jitter"
                 );
-                std::thread::sleep(sleep);
+                crate::wait_budget::sleep_on_time(sleep);
             }
             Err(error) => return Err(StoreError::Database(error)),
         }
@@ -1018,7 +1018,7 @@ pub fn begin_immediate_pooled_bounded(
                 else {
                     break error;
                 };
-                std::thread::sleep(sleep);
+                crate::wait_budget::sleep_on_time(sleep);
             }
             Err(error) => {
                 restored?;
@@ -1196,7 +1196,7 @@ where
                     delay_ms,
                     "SQLite busy, retrying after backoff with jitter"
                 );
-                std::thread::sleep(sleep);
+                crate::wait_budget::sleep_on_time(sleep);
             }
             Err(e) => return Err(e),
         }

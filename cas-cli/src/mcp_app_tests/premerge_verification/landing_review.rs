@@ -418,7 +418,7 @@ async fn review_waits_for_the_changed_crates_tests_cas_311ba680() {
         }
         env.set("CAS_AGENT_ROLE", "supervisor");
         if case != "no_rust" {
-            waits(&["cas --lib", "widget --lib"]);
+            waits(&["widget --lib", "cas --lib"]);
             // One named test in the crate is not the crate's suite.
             passed("widget", "test(gear::other)");
             passed("cas", "test(gates::registry_tests::)");

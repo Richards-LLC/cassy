@@ -55,9 +55,14 @@ operator for a test account that can.
 
 ## Brand
 
+When the repository has a root `brand-guide/` (or `--brand-guide <dir>` is
+passed), `cas deliverable brand` resolves `brand-guide/README.md` and
+`brand-guide/DESIGN.md` first. If `design_md` here names a different project
+`DESIGN.md`, the guide wins with a warning.
+
 | Key | Value |
 | --- | --- |
-| `design_md` | `<<path to the client product's DESIGN.md>>` |
+| `design_md` | `<<path to brand-guide/DESIGN.md or the client product's DESIGN.md>>` |
 | `logo` | `<<path to the SVG logo the report header uses>>` |
 | `fonts` | `<<paths to font files to embed, or system>>` |
 | `report_author` | `<<name stamped as the PDF author, e.g. the agency>>` |

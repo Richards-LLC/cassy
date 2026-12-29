@@ -11,10 +11,12 @@ metadata:
    version remains a draft.
 2. Fill `v<version>.brief.md` from
    [references/brief-template.md](references/brief-template.md). The report
-   wears the brand `cas deliverable brand` resolves from the project's
-   `DESIGN.md` (exemplar.md); its JSON `design` and `source` fields, also in
-   the report command's `--json`, name the file and revision. Record them in the
-   brief. A project with no `DESIGN.md` gets one first
+   wears the brand `cas deliverable brand` resolves from the target project's
+   `brand-guide/` (or `--brand-guide <dir>`) first, then `DESIGN.md`
+   (exemplar.md); its JSON `guide`, `design` and `source` fields, also in the
+   report command's `--json`, name the guide, design file and revisions. Record
+   them in the brief. Bundled Petrastella defaults are internal-only; a customer
+   report requires a valid `brand-guide/` or `DESIGN.md`
    ([DESIGN.md first](../design-spec/references/design-md-first.md)).
 3. Apply the brief's rubric to 1280×800 and 390×844 in both color schemes, with
    keyboard and JavaScript-disabled checks, and run the strict visual-QA script

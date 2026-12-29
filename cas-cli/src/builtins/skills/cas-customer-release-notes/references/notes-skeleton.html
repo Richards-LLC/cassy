@@ -4,8 +4,10 @@
   (notes-contract.md) and the brand markers, nothing else. Copy it beside the
   notes' markdown, then:
   1. Keep the cas:brand style marker and the cas:brand-mark comment as they
-     are: `cas deliverable finalize --audience customer` fills them from the
-     client's DESIGN.md (colours by design-spec role, faces, radii, mark).
+     are: `cas deliverable finalize --root <target> --audience customer` (plus
+     optional `--brand-guide <dir>`) fills them from the target's
+     `brand-guide/` first, then `DESIGN.md` (colours by design-spec role,
+     faces, radii, mark) and refuses invalid or unresolved branding.
   2. Restyle the layout rules below from the client's DESIGN.md: its Layout,
      Components and Do's & Don'ts decide hierarchy, density, shapes and
      imagery. The rules here are a neutral starting point that reads only

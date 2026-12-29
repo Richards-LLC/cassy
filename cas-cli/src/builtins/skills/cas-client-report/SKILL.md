@@ -44,15 +44,20 @@ and print rules here without replacing those contracts or producing a second rep
    [accounting entries](references/accounting-entries.md) before emitting any grids; reports
    without entries skip this branch.
 4. **Render for the reader.** Follow [DESIGN.md first](../design-spec/references/design-md-first.md)
-   and the [technical contract](../cas-html-reports/references/technical-contract.md)
+   (target project's `brand-guide/` first, then `DESIGN.md`) and the
+   [technical contract](../cas-html-reports/references/technical-contract.md)
    for the project's default theme on screen and in print.
    Write the [cas-ui-craft](../cas-ui-craft/SKILL.md) brief, then HTML with no required
-   JavaScript. Use the project's brand, high contrast, a restrained
-   serif/sans hierarchy and whitespace; reflow at 375 px, with tables reflowing or scrolling.
+   JavaScript, keeping `/*cas:brand*/` and `<!--cas:brand-mark-->`. Use the project's
+   brand, high contrast, a restrained serif/sans hierarchy and whitespace; reflow at
+   375 px, with tables reflowing or scrolling.
    Use green for confirmed/money-in, amber for conditional and red for warnings, with text labels
    so color never carries meaning alone. Remove review metadata from rendered content; use the
    approved preparer/date sign-off. Finalize the HTML with
-   `cas deliverable finalize <draft.html> --audience customer --out <report.html>`.
+   `cas deliverable finalize <draft.html> --root <target> --audience customer --out <report.html>`
+   (adding `--brand-guide <dir>` when using a central artifact suite), which
+   resolves `brand-guide/` first and refuses invalid or unresolved branding.
+   Record the receipt's `guide` (when present) and `design` revisions in the task close reason.
    Done when the branded HTML works with JavaScript disabled.
 5. **Print and inspect.** Print through finalize with `--pdf letter` (another paper size only if
    the project requires it). Flow content

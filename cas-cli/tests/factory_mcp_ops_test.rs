@@ -2066,7 +2066,7 @@ async fn staff_ready_refills_after_refusal_and_replays_without_duplicates() {
     assert_eq!(rows.iter().map(|row| &row.worker_names).collect::<std::collections::HashSet<_>>().len(), 4);
 
     // A free slot and an open epic must not mask a replay bug.
-    std::fs::write(config, "[factory]\nmax_workers = 8\n").unwrap();
+    std::fs::write(config, "[factory]\nmax_workers = 8\n[verification]\nenabled = false\n").unwrap();
     // Poll commits processed_at before the daemon reports provisioning.
     assert_eq!(env.spawn_queue().poll("fixture", 10).unwrap().len(), 4);
     let replay = get_text(&env.service.factory_request(Parameters(req.to_factory_request())).await.unwrap());

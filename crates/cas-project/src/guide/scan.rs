@@ -5,8 +5,11 @@ use std::path::Path;
 use std::sync::LazyLock;
 use std::time::Duration;
 
-use cas_runtime::bounded_process::{BoundedCommandError, Command, Deadline, run_command};
-use cas_runtime::git_evidence::{git_origin_url, parse_origin_url};
+use cas_runtime::bounded_process::{BoundedCommandError, Deadline, run_command};
+use cas_runtime::git_evidence::parse_origin_url;
+use crate::store::known_repos::local_git_probe;
+#[cfg(test)]
+use cas_runtime::bounded_process::Command;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -119,7 +122,7 @@ pub fn scan(root: &Path) -> Result<Scan, ScanError> {
     let tracked: BTreeSet<&str> = listing.split('\0').filter(|path| !path.is_empty()).collect();
 
     let mut scan = Scan {
-        repo: git_origin_url(&root)
+        repo: origin(&root)
             .and_then(|url| parse_origin_url(&url))
             .map(|repo| repo.full_name()),
         docs: tracked.iter().filter(|path| is_runbook(path)).take(MAX_DOCS).map(|path| path.to_string()).collect(),
@@ -220,14 +223,18 @@ pub fn drift(root: &Path, baseline: Option<&Files>, now: &Scan, links: &[Link<'_
     findings
 }
 
-fn git(root: &Path, deadline: Deadline, args: &[&str]) -> Result<String, ScanError> {
-    let mut command = Command::new("git");
-    // A repository's own config may name an fsmonitor program to run.
-    command.args(["-c", "core.fsmonitor=false", "-C"]).arg(root).args(args);
-    for name in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"] {
-        command.env_remove(name);
+/// Never borrow a parent repository's remote for a nested registered folder.
+pub(super) fn origin(root: &Path) -> Option<String> {
+    let deadline = Deadline::after(TIMEOUT);
+    let top = git(root, deadline, &["rev-parse", "--show-toplevel"]).ok()?;
+    if Path::new(top.trim()).canonicalize().ok()? != root.canonicalize().ok()? {
+        return None;
     }
-    let output = run_command(&mut command, deadline, TIMEOUT).map_err(|error| match error {
+    Some(git(root, deadline, &["remote", "get-url", "origin"]).ok()?.trim().to_owned())
+}
+
+fn git(root: &Path, deadline: Deadline, args: &[&str]) -> Result<String, ScanError> {
+    let output = run_command(local_git_probe(root).args(args), deadline, TIMEOUT).map_err(|error| match error {
         BoundedCommandError::TimedOut => ScanError::TimedOut,
         BoundedCommandError::Io => ScanError::NotACheckout,
     })?;

@@ -6,7 +6,6 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use cas_runtime::fs_stamp::{atomic_write, atomic_write_if_unchanged};
-use cas_runtime::git_evidence::git_origin_url;
 use serde::Deserialize;
 use serde_json::Value as Json;
 use serde_yaml::{Mapping, Value as Yaml};
@@ -15,8 +14,7 @@ use sha2::{Digest, Sha256};
 use super::model::*;
 use super::scan::{self, Files, Link, Scan, ScanError, TargetKind, TargetStatus};
 use crate::cloud::config::{
-    CanonicalIdSource, canonical_project_id, normalize_git_remote_url, normalized_git_remote_for_push,
-    resolve_canonical_id_with_source,
+    canonical_id_from_cas_root, canonical_id_from_config_toml, canonical_project_id, normalize_git_remote_url,
 };
 use crate::store::known_repos::host_cas_dir;
 
@@ -286,9 +284,10 @@ fn identity(root: &Path) -> Result<Identity, GuideError> {
     if !root.is_absolute() || !cas_root.is_dir() {
         return Err(GuideError::UntrustedRoot { reason: "it is not a Cassy project root" });
     }
-    let (key, origin) = checkout_identity(&cas_root)
+    let remote = scan::origin(root).and_then(|url| normalize_git_remote_url(&url));
+    let (key, origin) = identity_keys(&cas_root, remote.as_deref())
         .ok_or(GuideError::UntrustedRoot { reason: "it has no registered project key that is safe to store" })?;
-    let repo = git_origin_url(&cas_root).and_then(|url| normalize_git_remote_url(&url)).and_then(|origin| {
+    let repo = remote.and_then(|origin| {
         let origin = bare(&origin);
         let (host, repo) = origin.trim_end_matches('/').trim_end_matches(".git").split_once('/')?;
         (host.eq_ignore_ascii_case("github.com") && repo.matches('/').count() == 1 && !is_credential(repo)).then(|| repo.to_owned())
@@ -299,10 +298,16 @@ fn identity(root: &Path) -> Result<Identity, GuideError> {
 /// A checkout's registered key and normalized origin, for every Guide surface. URL user info, queries and
 /// fragments are dropped; a path hash or a key that still looks like a credential is no identity.
 pub(crate) fn checkout_identity(cas_root: &Path) -> Option<(String, Option<String>)> {
+    let remote = scan::origin(cas_root.parent()?).and_then(|url| normalize_git_remote_url(&url));
+    identity_keys(cas_root, remote.as_deref())
+}
+
+fn identity_keys(cas_root: &Path, remote: Option<&str>) -> Option<(String, Option<String>)> {
     let safe = |id: String| canonical_project_id(&bare(&id)).filter(|id| !id.contains('@') && !is_credential(id));
-    let (key, source) = resolve_canonical_id_with_source(cas_root)?;
-    let key = (source != CanonicalIdSource::PathHash).then_some(key).and_then(safe)?;
-    Some((key, normalized_git_remote_for_push(cas_root).and_then(safe)))
+    let origin = remote.and_then(canonical_project_id);
+    let key = canonical_id_from_config_toml(cas_root).or_else(|| origin.clone())
+        .or_else(|| canonical_id_from_cas_root(cas_root)).and_then(safe)?;
+    Some((key, origin.and_then(safe)))
 }
 
 fn bare(id: &str) -> String {

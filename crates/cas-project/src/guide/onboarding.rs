@@ -67,6 +67,7 @@ impl Guide {
         let id = identity(root)?;
         let loaded = self.load()?;
         let index = target(&loaded.projects, &id)?;
+        let key = id.key.clone();
         let entry = Self::observed(root, id, &loaded, index, edit)?;
         if let Some(field) = secret_field(&entry, is_credential) {
             return Err(GuideError::Secret { field: field.strip_prefix("project.").unwrap_or("checkout evidence").into() });
@@ -84,7 +85,7 @@ impl Guide {
         let cli = Hitchhiker::discover(self.dir(), &root)?.filter(Hitchhiker::supported);
         let saved = inventory(self.dir(), &project.slug)?;
         let save_infra = saved.is_none();
-        let (evidence, infra) = self.evidence(&root, &entry, saved.as_ref(), cli.as_ref())?;
+        let (evidence, infra) = self.evidence(&root, &key, &entry, saved.as_ref(), cli.as_ref())?;
         let mut result = Onboarding {
             evidence,
             infra,
@@ -146,7 +147,7 @@ impl Guide {
             return Err(UNVERIFIED);
         }
         let snapshot = inventory(self.dir(), slug).map_err(|_| UNVERIFIED)?.ok_or(UNVERIFIED)?;
-        let (evidence, infra) = self.evidence(&root, &reread, Some(&snapshot), None).map_err(|_| UNVERIFIED)?;
+        let (evidence, infra) = self.evidence(&root, &key, &reread, Some(&snapshot), None).map_err(|_| UNVERIFIED)?;
         if infra != result.infra || reread.scan != result.entry.scan || saved.is_some_and(|before| before != snapshot) {
             return Err(UNVERIFIED);
         }
@@ -156,7 +157,7 @@ impl Guide {
         result.missing = missing(&result.entry.project, true);
         result.status = if !sync {
             OnboardStatus::LocalOnly
-        } else if applied.pushed && cli.synced() {
+        } else if applied.pushed_to.is_some_and(|upstream| cli.synced(&upstream, &result.entry.project.slug)) {
             OnboardStatus::Synced
         } else {
             result.recovery = Some("Saved locally. Check the Guide remote and retry sharing with the returned revision.".into());
@@ -165,7 +166,7 @@ impl Guide {
         Ok(result)
     }
 
-    fn evidence(&self, root: &Path, entry: &Entry, saved: Option<&Json>, cli: Option<&Hitchhiker<'_>>) -> Result<(String, Option<Infra>), GuideError> {
+    fn evidence(&self, root: &Path, key: &str, entry: &Entry, saved: Option<&Json>, cli: Option<&Hitchhiker<'_>>) -> Result<(String, Option<Infra>), GuideError> {
         let proposed = match (saved.is_none(), cli) {
             (true, Some(cli)) => Some(cli.inspect(root)?),
             _ => None,
@@ -178,11 +179,11 @@ impl Guide {
         let findings: Vec<_> = entry.drift.iter().filter(|finding| {
             matches!(finding.kind, scan::FindingKind::LinkBroken | scan::FindingKind::LinkStale)
         }).collect();
-        let inputs = (self.dir(), root, &project.slug, &entry.scan, &entry.scan_error, saved, &proposed, links, findings);
+        let inputs = (self.dir(), root, key, &project.cassy_project_id, &project.repo, &project.slug, &entry.scan, &entry.scan_error, saved, &proposed, links, findings);
         let bytes = serde_json::to_vec(&inputs).map_err(|_| UNWRITABLE)?;
         let evidence = hex::encode(Sha256::digest(bytes));
         let report = saved.map(|snapshot| &snapshot["report"]).or(proposed.as_ref());
-        if secret_field(&report, is_credential).is_some() {
+        if secret_field(&saved.or(proposed.as_ref()), is_credential).is_some() {
             return Err(GuideError::Secret { field: "infra".into() });
         }
         let infra = report.map(Infra::deserialize).transpose()

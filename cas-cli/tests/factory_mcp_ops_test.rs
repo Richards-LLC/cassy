@@ -1985,6 +1985,88 @@ async fn test_undispatchable_task_id_still_allowed_when_an_epic_is_open_in_isola
     }
 }
 
+#[tokio::test]
+async fn staff_ready_refills_after_refusal_and_replays_without_duplicates() {
+    const TEST: &str = "staff_ready_refills_after_refusal_and_replays_without_duplicates";
+    if run_authenticated_recycle_child(TEST) { return; }
+    let env = factory_env_in_isolated_codex_child(TEST);
+    init_sync_repo(&env, "fixture-unused-worker");
+    env.create_epic("Open epic permits ordinary repeat spawns");
+    let tasks = env.task_store();
+    let add = |title: &str, priority, status, owner: Option<&str>| {
+        let id = tasks.generate_id().unwrap();
+        let mut task = Task::new(id.clone(), title.to_owned());
+        task.priority = cas_types::Priority(priority);
+        task.status = status;
+        task.assignee = owner.map(str::to_owned);
+        tasks.add(&task).unwrap();
+        id
+    };
+    let repair = add("Repair", 0, TaskStatus::Open, None);
+    tasks.patch_execution_state(&repair, &serde_json::json!({"failing_tests":["fixture::broken"]})).unwrap();
+    let a = add("First", 1, TaskStatus::Open, None);
+    let b = add("Second", 2, TaskStatus::Open, None);
+    let held = add("Blocked", 1, TaskStatus::Blocked, None);
+    let owned = add("Assigned", 1, TaskStatus::Open, Some("alpha"));
+    let pending = add("Next in queue", 0, TaskStatus::Open, None);
+    let unrelated = add("Unapproved", 0, TaskStatus::Open, None);
+    let queues = cas_store::worker_task_queue_store::SqliteWorkerTaskQueueStore::open(&env.cas_root).unwrap();
+    let mut existing = queues.get("fixture", "alpha").unwrap();
+    existing.current_task = Some(owned.clone());
+    existing.pending.push(pending.clone());
+    queues.save("fixture", "alpha", &mut existing).unwrap();
+
+    let mut req = coord_req("staff_ready");
+    req.task_ids = Some(vec![repair.clone(), a.clone(), b.clone(), held.clone(), owned.clone(), pending.clone()]);
+    let wrong_tool = env.service.coordination(Parameters(req.clone())).await.unwrap_err();
+    assert_eq!(wrong_tool.code, rmcp::model::ErrorCode::INVALID_PARAMS);
+    let denied = env.service.factory(Parameters(req.clone())).await.unwrap_err();
+    assert_eq!(denied.code, rmcp::model::ErrorCode::INVALID_REQUEST);
+    let mut supervisor = Agent::new("test-agent-id".into(), "supervisor".into());
+    supervisor.role = AgentRole::Supervisor;
+    supervisor.factory_session = Some("fixture".into());
+    env.agent_store().register(&supervisor).unwrap();
+    let mut forced = req.clone();
+    forced.force = Some(true);
+    let error = env.service.factory(Parameters(forced)).await.unwrap_err();
+    assert_eq!(error.code, rmcp::model::ErrorCode::INVALID_PARAMS);
+    let mut legacy = coord_req("spawn_workers");
+    legacy.task_ids = Some(vec![a.clone(), b.clone()]);
+    let error = env.service.factory(Parameters(legacy)).await.unwrap_err();
+    assert_eq!(error.code, rmcp::model::ErrorCode::INVALID_PARAMS);
+    assert!(env.spawn_queue().peek(10).unwrap().is_empty());
+
+    let config = env.cas_root.join("config.toml");
+    std::fs::write(&config, "[factory]\nmax_workers = 2\n").unwrap();
+    let text = get_text(&env.service.factory(Parameters(req.clone())).await.unwrap());
+    for expected in [
+        format!("{repair} refused — CLASS_AUDIT_REQUIRED"), format!("{held} held — status: task is blocked"),
+        format!("{owned} already assigned to alpha"), format!("{pending} already queued"),
+        format!("{a} queued "), format!("{b} queued "), "lane=standard".into(),
+    ] {
+        assert!(text.contains(&expected), "missing {expected} in {text}");
+    }
+    assert!(!text.contains(&unrelated));
+    let rows = env.spawn_queue().peek(10).unwrap();
+    assert_eq!(rows.len(), 2, "{text}");
+    for (row, id) in rows.iter().zip([&a, &b]) {
+        assert_eq!(row.task_id.as_ref(), Some(id));
+        assert_eq!(row.factory_session.as_deref(), Some("fixture"));
+        assert!(row.isolate && !row.force && row.count == Some(1));
+        assert_eq!(row.worker_names.len(), 1);
+    }
+    assert_ne!(rows[0].worker_names, rows[1].worker_names);
+
+    // A free slot and an open epic must not mask a replay bug.
+    std::fs::write(config, "[factory]\nmax_workers = 4\n").unwrap();
+    let replay = get_text(&env.service.factory_request(Parameters(req.to_factory_request())).await.unwrap());
+    for id in [&a, &b] {
+        assert!(replay.contains(&format!("{id} already queued")), "{replay}");
+    }
+    assert_eq!(env.spawn_queue().peek(10).unwrap().len(), 2);
+    assert_eq!(queues.get("fixture", "alpha").unwrap(), existing);
+}
+
 /// cas-549c review follow-up: one task authorizes ONE spawn. Nothing in the
 /// MCP call mutates the task (binding happens at worker registration), so
 /// without a duplicate guard a single open task_id could authorize an

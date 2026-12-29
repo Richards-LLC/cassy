@@ -725,7 +725,7 @@ pub struct TeamRequest {
 pub struct FactoryRequest {
     /// Action to perform
     #[schemars(
-        description = "Action: 'spawn_workers', 'shutdown_workers', 'recycle_worker' (recycle one idle worker in place while preserving its name, worktree, and recipe), 'hold_worker', 'release_worker', 'worker_status', 'worker_queue' (inspect, reorder or clear pending task_ids for id=<worker>), 'worker_activity', 'clear_context' (real harness context reset — confirmed against the recipient's new session id, or it errors; never reports an unverified success), 'my_context', 'sync_all_workers', 'gc_report', 'gc_cleanup', 'epic_status' (per-child branch merge state), 'focus_epic' (pin or clear displayed epic focus), 'epic_split' (split an epic's children with a peer supervisor: propose with id=<epic> target=<peer> mine= theirs=; answer, cancel, or release a moved child with id=<split> decision= and task_id=<child>; list with no arguments), 'remind' (create reminder), 'remind_list' (list reminders), 'remind_cancel' (cancel a reminder), 'server_start' (run a long-lived server under CAS), 'server_stop', 'server_list' (what is listening and who started it), 'candidate_request' (worker: the daemon builds your task's binary at revision= and messages you), 'restart_spawn_queue' (supervisor-only: recover a stalled spawn queue without restarting the session), 'restart_supervisor' (supervisor-only: replace only this supervisor's session; workers keep running. Record a handoff first), 'standby' (supervisor-only: park the session; status=resume)"
+        description = "Action: 'spawn_workers', 'staff_ready' (supervisor only, one isolated worker per approved ready task), 'shutdown_workers', 'recycle_worker' (recycle one idle worker in place while preserving its name, worktree, and recipe), 'hold_worker', 'release_worker', 'worker_status', 'worker_queue' (inspect, reorder or clear pending task_ids for id=<worker>), 'worker_activity', 'clear_context' (real harness context reset — confirmed against the recipient's new session id, or it errors; never reports an unverified success), 'my_context', 'sync_all_workers', 'gc_report', 'gc_cleanup', 'epic_status' (per-child branch merge state), 'focus_epic' (pin or clear displayed epic focus), 'epic_split' (split an epic's children with a peer supervisor: propose with id=<epic> target=<peer> mine= theirs=; answer, cancel, or release a moved child with id=<split> decision= and task_id=<child>; list with no arguments), 'remind' (create reminder), 'remind_list' (list reminders), 'remind_cancel' (cancel a reminder), 'server_start' (run a long-lived server under CAS), 'server_stop', 'server_list' (what is listening and who started it), 'candidate_request' (worker: the daemon builds your task's binary at revision= and messages you), 'restart_spawn_queue' (supervisor-only: recover a stalled spawn queue without restarting the session), 'restart_supervisor' (supervisor-only: replace only this supervisor's session; workers keep running. Record a handoff first), 'standby' (supervisor-only: park the session; status=resume)"
     )]
     pub action: String,
 
@@ -801,8 +801,8 @@ pub struct FactoryRequest {
     #[serde(default)]
     pub task_id: Option<String>,
 
-    /// Ordered task queue for one spawned worker, replacement pending IDs for
-    /// worker_queue.
+    /// staff_ready takes distinct approved IDs for independent isolated workers.
+    /// spawn_workers keeps one ordered queue. worker_queue replaces pending IDs.
     #[serde(default)]
     pub task_ids: Option<Vec<String>>,
 
@@ -961,7 +961,7 @@ pub struct FactoryRequest {
     /// Registry lane to resolve for spawn_workers. A lane is mutually
     /// exclusive with explicit cli/model/effort recipe fields.
     #[schemars(
-        description = "spawn_workers only: registry lane to resolve (for example 'light', 'standard', 'taste', or 'heavy'). The lane chooses the ordered recipe; do not combine it with cli, model, or effort."
+        description = "staff_ready (default standard) or spawn_workers: registry lane to resolve (for example 'light', 'standard', 'taste', or 'heavy'). The lane chooses the ordered recipe; do not combine it with cli, model, or effort."
     )]
     #[serde(default)]
     pub lane: Option<String>,
@@ -1080,7 +1080,7 @@ pub struct FactoryRequest {
 ///   session_start, session_end, loop_start, loop_cancel, loop_status, lease_history,
 ///   queue_notify, queue_poll, queue_peek, queue_ack, inbox_poll, message,
 ///   message_ack, message_status.
-/// Factory actions: spawn_workers, shutdown_workers, recycle_worker, hold_worker, release_worker, worker_status, worker_activity,
+/// Factory actions: spawn_workers, staff_ready, shutdown_workers, recycle_worker, hold_worker, release_worker, worker_status, worker_activity,
 ///   clear_context, my_context, sync_all_workers, gc_report, gc_cleanup, focus_epic,
 ///   remind, remind_list, remind_cancel, restart_spawn_queue, restart_supervisor, claim, claim_status,
 ///   release_claim, transfer_claim, accept_claim.
@@ -1182,7 +1182,8 @@ pub struct CoordinationRequest {
     #[serde(default)]
     pub task_id: Option<String>,
 
-    /// Ordered tasks for legacy factory dispatch.
+    /// staff_ready takes distinct approved IDs for independent isolated workers.
+    /// spawn_workers keeps one ordered queue. worker_queue replaces pending IDs.
     #[serde(default)]
     pub task_ids: Option<Vec<String>>,
 
@@ -1470,7 +1471,7 @@ pub struct CoordinationRequest {
     /// Registry lane to resolve for spawn_workers. Mutually exclusive with
     /// explicit cli/model/effort recipe fields.
     #[schemars(
-        description = "spawn_workers only: registry lane to resolve (for example 'light', 'standard', 'taste', or 'heavy'). The lane chooses the ordered recipe; do not combine it with cli, model, or effort."
+        description = "staff_ready (default standard) or spawn_workers: registry lane to resolve (for example 'light', 'standard', 'taste', or 'heavy'). The lane chooses the ordered recipe; do not combine it with cli, model, or effort."
     )]
     #[serde(default)]
     pub lane: Option<String>,

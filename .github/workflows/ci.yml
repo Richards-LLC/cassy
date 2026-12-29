@@ -1595,7 +1595,8 @@ jobs:
           tar -xzf fast-validation-suite-runner.tar.gz
           test -x target/debug/cas
 
-      # count:1/N through count:N/N are disjoint and exhaustive. Keep
+      # Full two-shard runs use complementary binary filters balanced by
+      # recorded duration. Other runs use nextest count partitions. Keep
       # --no-fail-fast so failures never mask later binaries (nextest cannot
       # run doctests; the release gate does, cas-4d76). Remap the
       # self-hosted producer workspace to this hosted checkout (cas-c4a5).

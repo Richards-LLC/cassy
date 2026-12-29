@@ -140,12 +140,36 @@ class QueueRecovery(unittest.TestCase):
     def calls(self):
         return [json.loads(line) for line in (self.repo/'attempts.jsonl').read_text().splitlines()]
 
-    def run_queue(self, engine, test="sometimes", event="merge_group"):
+    def run_queue(self, engine, test="sometimes", event="merge_group", shard="1/3", selection=None):
         shutil.rmtree(self.repo/'receipts',ignore_errors=True)
         return subprocess.run([sys.executable,str(SCRIPT),'run',engine,'--repo',str(self.repo),
-                               '--shard','1/3','--out',str(self.repo/'receipts')],
+                               '--shard',shard,'--out',str(self.repo/'receipts'),
+                               *(['--filter',selection] if selection else [])],
                               env={**self.env,"FIXTURE_TEST":test,"GITHUB_EVENT_NAME":event},
                               capture_output=True,text=True)
+
+    def test_full_pair_splits_by_duration_without_narrowing_a_selection(self):
+        self.env['FIXTURE_PASS'] = '1'
+        filters = []
+        for shard in ('1/2','2/2'):
+            result = self.run_queue('rust',shard=shard)
+            self.assertEqual(result.returncode,0,result.stderr)
+            args = self.calls()[-1]
+            self.assertNotIn('--partition',args)
+            filters.append(args[args.index('-E')+1])
+        # The complement carries the factory soak and even a brand new binary.
+        self.assertEqual(filters[1],f'not ({filters[0]})')
+        self.assertCountEqual(filters[0].split(' or '),[
+            'binary_id(=cas)', 'binary_id(=cas::mcp_tools_test)', 'binary_id(=cas-mcp-server)'])
+
+        # A selection can lie entirely on one side of the full-suite split.
+        selection = 'binary_id(=cas)'
+        for shard in ('1/2','2/2'):
+            result = self.run_queue('rust',shard=shard,selection=selection)
+            self.assertEqual(result.returncode,0,result.stderr)
+            args = self.calls()[-1]
+            self.assertEqual(args[args.index('--partition')+1],'count:'+shard)
+            self.assertEqual(args[args.index('-E')+1],selection)
 
     def test_first_failure_runs_once_and_preserves_the_tree(self):
         for engine in ('rust','playwright'):

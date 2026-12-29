@@ -624,13 +624,23 @@ CRATE_SUITES = {
     "crates/cas-review-facts/": "integration_factory",
     "crates/cas-sessions/": "integration_factory",
 }
+# Only these files have known local owners in the consolidated factory binary.
+# A shared entry point or any other factory input still needs the whole harness.
+STAFFING_TESTS = ("factory_mcp_ops_test", "distributed_factory_test", "factory_preflight_test", "worker_hold_mcp_test")
+FACTORY_OWNERS = {
+    "crates/cas-mcp-server/src/tools/core/workflow/verification_tools.rs": ("verification_test",),
+    "crates/cas-mcp-server/src/tools/core/workflow/loop_tools.rs": ("loop_test",),
+    "crates/cas-mcp-server/src/tools/service/server_ops.rs": ("server_registry_mcp_test",),
+    "crates/cas-workflow/src/start_advice.rs": STAFFING_TESTS,
+    "crates/cas-workflow/src/start_advice_tests.rs": STAFFING_TESTS,
+}
 # cas-7834: these cost 4 to 10 minutes per delivery and more machine time than
 # they save, so a worker runs them only when their own module changed.
 LANDING_ONLY = re.compile(r"(?:ui|\w+_app_tests)::")
 
 
 # cas-rule: rule-176 scope: "(4) Run tests only for what changed. Plumbing changes get a smoke check, not the full suite."
-def lane_split(root, selection, *, cross_crate_readers=True):
+def lane_split(root, selection, *, worker_lane=True):
     """Turn the selection into a suite filter and the worker's own commands.
 
     `lane` is what the main suite runs: `own` (changed modules, edited suites
@@ -679,7 +689,7 @@ def lane_split(root, selection, *, cross_crate_readers=True):
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
         crates, direct, mapping = {}, set(), {}
         unrun.append(f"changed crates: the workspace could not be read ({error})")
-    if cross_crate_readers and crates and path_owners:
+    if worker_lane and crates and path_owners:
         # The workspace fallback still emits scoped worker commands.
         try:
             reader_mapping = mapping or (inventory(root, crates["cas"][1]) if "cas" in crates else {})
@@ -725,10 +735,29 @@ def lane_split(root, selection, *, cross_crate_readers=True):
                 prove("cas", target, *(suite_of("cas", roots[target]) if target == stem else [f"{stem}::"]))
         if parts:
             own.append("(package(cas) and (" + " or ".join(parts) + "))")
+    suites = {}
+    for path in paths:
+        for prefix, suite in CRATE_SUITES.items():
+            if path.startswith(prefix):
+                suites.setdefault(suite, set()).add(path)
+    roots = harnesses(root, *crates["cas"]) if "cas" in crates else {}
+    first = None
+    if worker_lane and "integration_factory" in suites:
+        paths_for_factory = suites.pop("integration_factory")
+        if "integration_factory" not in roots:
+            raise SystemExit("integration_factory: missing test harness")
+        names = suite_of("cas", roots["integration_factory"])
+        required = {f"{owner}::" for path in paths_for_factory for owner in FACTORY_OWNERS.get(path, ())}
+        if missing := required.difference(names):
+            raise SystemExit(f"integration_factory: no runnable tests for {', '.join(sorted(missing))}")
+        if not names:
+            raise SystemExit("integration_factory: no runnable tests found")
+        if selection["mode"] == "scoped" and paths_for_factory <= FACTORY_OWNERS.keys():
+            first = ("cas", "integration_factory")
+            names = required
+        prove("cas", "integration_factory", *names)
     if "cas" in crates:
         prove("cas", None, "cli::tests::")
-        roots = harnesses(root, *crates["cas"])
-        suites = {suite for prefix, suite in CRATE_SUITES.items() if any(path.startswith(prefix) for path in paths)}
         for target in (*TEXT_HARNESSES, *sorted(suites)):
             if target in roots:
                 prove("cas", target, *suite_of("cas", roots[target]))
@@ -751,7 +780,8 @@ def lane_split(root, selection, *, cross_crate_readers=True):
                 build.append("--lib")
     own = " or ".join(own) or None
     commands = []
-    for (package, harness), filters in sorted(worker.items(), key=lambda item: (item[0][0], item[0][1] or "")):
+    for package, harness in sorted(worker, key=lambda key: (key != first, key[0], key[1] or "")):
+        filters = worker[package, harness]
         args = ["nextest", "run", "-p", package, *(["--lib"] if harness is None else ["--test", harness]),
                 "-E", " | ".join(sorted(filters))]
         commands.append({"args": args, "command": 'cas factory worker-check --cas-root "$CAS_ROOT" -- ' + shlex.join(args)})
@@ -979,7 +1009,7 @@ def suite(root, args):
     shard only the tests the push base selects. A whole-workspace plan, or a
     selection that counts zero tests, leaves the full archive to the job."""
     selection = plan(root, args.base_sha, args.zero_base_ref, args.history, delivery=True)
-    split = lane_split(root, selection, cross_crate_readers=False)
+    split = lane_split(root, selection, worker_lane=False)
     scope, tests, shards, expression = "full", 0, SUITE_SHARDS, ""
     if selection["mode"] == "scoped" and not split["lane"]:
         scope, shards, why = "selected", 0, "no affected test"

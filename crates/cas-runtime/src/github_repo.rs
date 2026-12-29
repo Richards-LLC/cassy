@@ -314,6 +314,22 @@ fn queue_report(repo: &serde_json::Value) -> Result<QueueReport, &'static str> {
     })
 }
 
+/// Why the merge queue of a branch is unknown.
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub enum QueueUnknown {
+    /// No answer in time; the same question can succeed later.
+    #[error("merge queue lookup timed out")]
+    TimedOut,
+    #[error("{0}")]
+    Failed(String),
+}
+
+impl From<&str> for QueueUnknown {
+    fn from(reason: &str) -> Self {
+        Self::Failed(reason.into())
+    }
+}
+
 /// GitHub's nullable Repository.mergeQueue(branch) names the queue for this
 /// branch, including ruleset-backed queues. Do not infer one from workflows,
 /// plan names or branch protection alone. Provider errors are not absence.
@@ -325,7 +341,7 @@ pub fn merge_queue_enabled(
     cwd: &Path,
     binary: &Path,
     timeout: Duration,
-) -> Result<bool, String> {
+) -> Result<bool, QueueUnknown> {
     let (owner, name) = repo.split_once('/').ok_or("invalid GitHub repository")?;
     let mut command = Command::new(binary);
     command.current_dir(cwd).env("GH_HOST", "github.com").args([
@@ -336,9 +352,12 @@ pub fn merge_queue_enabled(
         "-f", &format!("branch={branch}"),
     ]);
     let output = run_command(&mut command, Deadline::after(timeout), timeout)
-        .map_err(|_| "merge queue lookup unavailable or timed out".to_string())?;
+        .map_err(|error| match error {
+            crate::bounded_process::BoundedCommandError::TimedOut => QueueUnknown::TimedOut,
+            crate::bounded_process::BoundedCommandError::Io => "merge queue lookup could not run gh".into(),
+        })?;
     if let Some(refusal) = crate::gh_budget::local_refusal(&output) {
-        return Err(format!("merge queue lookup: {refusal}"));
+        return Err(QueueUnknown::Failed(format!("merge queue lookup: {refusal}")));
     }
     if !output.status.success() {
         return Err("merge queue lookup failed".into());

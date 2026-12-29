@@ -72,6 +72,14 @@ pub enum BranchCiState {
 }
 
 pub const BRANCH_CI_LOOKUP_TIMEOUT: Duration = Duration::from_secs(2);
+const GH_TIMED_OUT: &str = "timed out";
+
+impl GhApiOutput {
+    /// GitHub gave no answer in time, as opposed to answering with an error.
+    pub fn timed_out(&self) -> bool {
+        !self.success && self.status == GH_TIMED_OUT
+    }
+}
 
 impl BranchCiState {
     /// The commit this state describes.
@@ -214,7 +222,13 @@ pub const BRANCH_CI_HOST: &str = "github.com";
 /// Fresh unless the caller is inside [`standing_ci_reads`].
 #[track_caller]
 pub fn fetch_branch_ci(sha: &str, cwd: &Path, repo: &str, binary: &Path) -> GhApiOutput {
-    let mut output = fetch_branch_check_runs(sha, cwd, repo, binary);
+    fetch_branch_ci_within(sha, cwd, repo, binary, BRANCH_CI_LOOKUP_TIMEOUT)
+}
+
+/// [`fetch_branch_ci`] that waits up to `timeout` for a fresh check-runs answer.
+#[track_caller]
+pub fn fetch_branch_ci_within(sha: &str, cwd: &Path, repo: &str, binary: &Path, timeout: Duration) -> GhApiOutput {
+    let mut output = fetch_branch_check_runs(sha, cwd, repo, binary, timeout);
     let standing = STANDING_CI_READS.with(std::cell::Cell::get).is_some();
     let read = |endpoint: String| {
         let fetch = || {
@@ -322,10 +336,10 @@ fn reconcile_cancelled_workflow_checks(
 }
 
 #[track_caller]
-fn fetch_branch_check_runs(sha: &str, cwd: &Path, repo: &str, binary: &Path) -> GhApiOutput {
+fn fetch_branch_check_runs(sha: &str, cwd: &Path, repo: &str, binary: &Path, timeout: Duration) -> GhApiOutput {
     let endpoint = format!("repos/{repo}/commits/{sha}/check-runs");
     let Some(unfinished) = STANDING_CI_READS.with(std::cell::Cell::get) else {
-        return gh_api_get(&endpoint, cwd, binary);
+        return gh_api_get_within(&endpoint, cwd, binary, timeout);
     };
     // Every parked delivery's tip was read again by each merge alert and
     // idle-relay lookup, 988 core calls an hour. A failure is not shared,
@@ -373,6 +387,11 @@ fn names_missing_commit(output: &GhApiOutput) -> bool {
 
 #[track_caller]
 pub fn gh_api_get(endpoint: &str, cwd: &Path, binary: &Path) -> GhApiOutput {
+    gh_api_get_within(endpoint, cwd, binary, BRANCH_CI_LOOKUP_TIMEOUT)
+}
+
+#[track_caller]
+fn gh_api_get_within(endpoint: &str, cwd: &Path, binary: &Path, timeout: Duration) -> GhApiOutput {
     let mut command = Command::new(binary);
     command
         .current_dir(cwd)
@@ -381,8 +400,8 @@ pub fn gh_api_get(endpoint: &str, cwd: &Path, binary: &Path) -> GhApiOutput {
     command.arg(endpoint).args(["-F", "per_page=100"]);
     match crate::bounded_process::run_command(
         &mut command,
-        crate::bounded_process::Deadline::after(BRANCH_CI_LOOKUP_TIMEOUT),
-        BRANCH_CI_LOOKUP_TIMEOUT,
+        crate::bounded_process::Deadline::after(timeout),
+        timeout,
     ) {
         Ok(output) => GhApiOutput {
             success: output.status.success(),
@@ -392,7 +411,7 @@ pub fn gh_api_get(endpoint: &str, cwd: &Path, binary: &Path) -> GhApiOutput {
         },
         Err(crate::bounded_process::BoundedCommandError::TimedOut) => GhApiOutput {
             success: false,
-            status: "timed out".to_string(),
+            status: GH_TIMED_OUT.to_string(),
             stdout: Vec::new(),
             stderr: b"gh api timed out".to_vec(),
         },

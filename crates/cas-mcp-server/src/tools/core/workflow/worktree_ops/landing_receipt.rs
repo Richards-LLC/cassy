@@ -244,7 +244,28 @@ pub(super) fn no_receipt(tip: &str, reason: impl std::fmt::Display) -> Refusal {
 /// The check runs at `sha` on `repo`; `None` when the repository is unresolved
 /// or GitHub could not be read.
 pub(super) fn check_runs(cwd: &Path, sha: &str, repo: Option<&str>) -> Option<Vec<serde_json::Value>> {
-    let output = fetch_branch_ci(sha, cwd, repo?, &crate::github_repo::gh_binary());
+    listed_runs(&fetch_branch_ci(sha, cwd, repo?, &crate::github_repo::gh_binary()))
+}
+
+/// How long admission waits for GitHub once the usual bound was too short.
+const SLOW_GITHUB_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// [`check_runs`] for the merge that lands on them. A read that timed out is
+/// made once more with a longer bound: on Dec 29, 2026 GitHub took longer than
+/// two seconds for minutes, and a proven candidate was refused three times.
+/// Any answer GitHub gives, an error included, is final. The error says
+/// whether GitHub still had not answered.
+pub(super) fn admission_check_runs(cwd: &Path, sha: &str, repo: Option<&str>) -> Result<Vec<serde_json::Value>, bool> {
+    let repo = repo.ok_or(false)?;
+    let binary = crate::github_repo::gh_binary();
+    let mut output = fetch_branch_ci(sha, cwd, repo, &binary);
+    if output.timed_out() {
+        output = super::branch_ci::fetch_branch_ci_within(sha, cwd, repo, &binary, SLOW_GITHUB_TIMEOUT);
+    }
+    listed_runs(&output).ok_or(output.timed_out())
+}
+
+fn listed_runs(output: &super::branch_ci::GhApiOutput) -> Option<Vec<serde_json::Value>> {
     let parsed: serde_json::Value = serde_json::from_slice(&output.stdout).ok().filter(|_| output.success)?;
     parsed.get("check_runs")?.as_array().cloned()
 }

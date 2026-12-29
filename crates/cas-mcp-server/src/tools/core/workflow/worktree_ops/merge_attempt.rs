@@ -943,7 +943,8 @@ impl CasCore {
             let mut data = None;
             let refusal = ci_refusal_reason(&branch_ci_state);
             let pending = refusal == cas_store::DeliveryReason::CiPending;
-            if expected_delivery.is_some() && pending {
+            let unanswered = landing_code == Some(landing_candidate::code::GITHUB_TIMED_OUT);
+            if expected_delivery.is_some() && (pending || unanswered) {
                 data = Some(serde_json::json!({ "reason": crate::factory_ci_retry::CI_PENDING_RETRY_ARMED }));
             } else if pending
                 && let Some(request) = self.pending_ci_retry(
@@ -1271,7 +1272,16 @@ impl CasCore {
                 let source = parked_source_tip.as_deref().or(observed_source_tip.as_deref())
                     .map(str::to_string).or_else(|| manager.git().resolve_commit(&worktree.branch))
                     .ok_or_else(|| Self::error(ErrorCode::INVALID_PARAMS, crate::gates::tag("G-111", "PR source tip is unresolved")))?;
-                let queued = super::super::protected_pr::queued(&cwd, slug, &worktree.parent_branch).map_err(protected_pr_refusal)?;
+                let queued = super::super::protected_pr::queued(&cwd, slug, &worktree.parent_branch).map_err(|unknown| {
+                    let mut refusal = protected_pr_refusal(format!(
+                        "merge queue state unknown for {} ({unknown}); no merge was attempted, retry worktree_merge", worktree.parent_branch,
+                    ));
+                    // An armed merge keeps waiting for the answer, as it does for CI.
+                    if expected_delivery.is_some() && unknown == crate::github_repo::QueueUnknown::TimedOut {
+                        refusal.data = Some(serde_json::json!({"reason": crate::factory_ci_retry::CI_PENDING_RETRY_ARMED}));
+                    }
+                    refusal
+                })?;
                 Ok(queued.then_some((slug, source)))
             })?;
             if let Some(landing) = proven_landing.as_ref() {

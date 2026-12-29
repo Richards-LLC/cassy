@@ -571,7 +571,7 @@ pub(super) struct Hold {
 }
 
 /// The queue's own findings, as the `reason` of the refusal that reports them.
-mod code {
+pub(super) mod code {
     pub(super) const SCOPE_CHANGED: &str = "landing_scope_changed";
     pub(super) const SCOPE_UNVERIFIED: &str = "landing_scope_unverified";
     pub(super) const PROOF_SPENT: &str = "landing_proof_spent";
@@ -579,6 +579,8 @@ mod code {
     pub(super) const CONFLICT: &str = "landing_candidate_conflict";
     pub(super) const NOT_GENERATED: &str = "landing_candidate_not_generated";
     pub(super) const NOT_PUBLISHED: &str = "landing_candidate_not_published";
+    /// GitHub did not answer in time, so an armed merge asks again.
+    pub(in super::super) const GITHUB_TIMED_OUT: &str = "github_timed_out";
     pub(super) const QUEUE_UNAVAILABLE: &str = "landing_queue_unavailable";
 }
 
@@ -1283,9 +1285,10 @@ impl Engine<'_> {
         }
         let index = candidate.position(member).expect("member of the candidate");
         let (head, reference) = (candidate.head().to_string(), candidate.reference.clone());
-        let Some(runs) = self.runs(&head) else {
-            return Err(landing_receipt::no_receipt(&head, "the candidate's check runs could not be read").into());
-        };
+        let runs = landing_receipt::admission_check_runs(self.repo, &head, self.slug).map_err(|timed_out| Hold {
+            code: timed_out.then_some(code::GITHUB_TIMED_OUT),
+            ..landing_receipt::no_receipt(&head, "the candidate's check runs could not be read").into()
+        })?;
         match proof(self.policy, &runs, candidate.published_at) {
             Proof::Running { url } => return Err(pending(&head, url, format!(
                 "Landing candidate {head} ({reference}): the full suite is running on the exact landing tree.\n\n",
@@ -1708,6 +1711,7 @@ mod tests {
                 "#!/bin/sh\n[ \"$1 $2\" = 'repo view' ] && echo '{{\"nameWithOwner\":\"acme/cas\"}}' && exit 0\n\
                  [ \"$1 $2\" = 'run view' ] && {{ cat '{}'; exit; }}\n\
                  case \"$4\" in\n*/check-runs) sha=${{4%/check-runs}}\n\
+                 at=${{0%/*}}; echo read >> $at/reads\n[ -f $at/slow ] && rm $at/slow && exec sleep 30\n[ -f $at/down ] && exit 1\n\
                  cat '{}'/\"${{sha##*/}}.json\" 2>/dev/null || echo '{{\"check_runs\":[]}}' ;;\n*) exit 97 ;;\nesac\n",
                 dir.path().join("failed.log").display(), dir.path().join("checks").display(),
             ));
@@ -1973,8 +1977,24 @@ mod tests {
         assert!(fixture.on_origin(&candidate.reference), "candidate CI runs on the pushed ref");
         assert_eq!(fixture.tip(), fixture.base, "nothing lands before the candidate's receipt");
 
+        // Dec 29, 2026: GitHub answered too late, three merges in a row. One
+        // slower read is allowed, and only its answer decides.
+        let reads = || std::fs::read_to_string(fixture.dir.path().join("reads")).unwrap_or_default().lines().count();
+        let slow_admission = || {
+            std::fs::write(fixture.dir.path().join("slow"), "").unwrap();
+            let before = reads();
+            let admitted = fixture.admit(&a);
+            assert_eq!(reads() - before, 2, "one timeout buys one more read");
+            admitted
+        };
+        fixture.checks(candidate.head(), &complete_except("suite shard 2/3", Some("failure")));
+        assert_eq!(waits_on(&slow_admission().unwrap_err()), candidate.head(), "a red answer still holds the merge");
         fixture.checks(candidate.head(), &complete());
-        let landing = fixture.admit(&a).unwrap();
+        std::fs::write(fixture.dir.path().join("down"), "").unwrap();
+        let unread = slow_admission().unwrap_err();
+        assert!(matches!(unread.refusal, Refusal::Ci(BranchCiState::UnvalidatedCode { .. })), "{unread:?}");
+        std::fs::remove_file(fixture.dir.path().join("down")).unwrap();
+        let landing = slow_admission().unwrap();
         assert_pr_held(&landing);
         let local = merge_attempt::protected_pr_route::<()>(false, true, None, false, || panic!("local merge probed GitHub"));
         assert_eq!(local.unwrap(), None);

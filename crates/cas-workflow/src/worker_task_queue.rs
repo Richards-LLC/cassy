@@ -463,7 +463,9 @@ impl<C: WorkflowContext + ?Sized> WorkerQueue<'_, C> {
             let mut queue = queues.store.get(&session, &name).map_err(error)?;
             let current = queue.current_task.as_ref() == Some(id);
             if !released {
-                if !current || !queue.pending.is_empty() || task.assignee.as_deref() == Some(&name) {
+                if !current || !queue.pending.is_empty()
+                    || cas_types::task_assignee_matches(task.assignee.as_deref(), "", &name)
+                {
                     continue;
                 }
             } else if !current && !queue.pending.contains(id) {

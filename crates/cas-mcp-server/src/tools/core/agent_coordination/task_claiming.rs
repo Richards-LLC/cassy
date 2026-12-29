@@ -454,9 +454,6 @@ impl CasCore {
         }
     }
 
-    /// Released work leaves its worker's queue (cas-526e). The release has
-    /// committed, so a queue failure is reported rather than returned.
-    /// Release a claimed task
     /// Release a task lease, with auto-recovery for dead-session orphans.
     ///
     /// ### Dead-session auto-recovery (EPIC cas-9508 / cas-1a7c)

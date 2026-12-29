@@ -255,6 +255,8 @@ fn h33_only_accepts_inspectable_guide_contracts() {
         "LOG_LEVEL=debug", &format!("{valid}KEY=op://Personal/backend/key"), &format!("{valid}DB=op://ps-demo-prod/missing"),
         &format!("{valid}DB_PASSWORD=SYNTHETIC"), &format!("{valid}MODE=ghp_SYNTHETIC"),
         &format!("{valid}# AWS_SECRET_ACCESS_KEY=SYNTHETIC"), &format!("{valid}MODE=dev # db_pass = SYNTHETIC"),
+        &format!("{valid}MODE= Cookie: SYNTHETIC"), &format!("{valid}# Set-Cookie: SYNTHETIC"),
+        &format!("{valid}LOG=info # Cookie: SYNTHETIC"), &format!("{valid}# MODE=Cookie: SYNTHETIC"),
         &format!("{valid}# ghp_SYNTHETIC"), &format!("{valid}malformed"),
     ] {
         check("Write", json!({"file_path": ".env.op", "content": invalid}), false);

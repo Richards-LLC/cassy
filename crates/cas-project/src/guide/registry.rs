@@ -661,13 +661,20 @@ pub fn is_env_op_contract(text: &str) -> bool {
     }
     let mut has_pointer = false;
     for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
+        // Header detection is anchored at the start of the value or comment.
+        if let Some((_, comment)) = line.split_once('#')
+            && (is_credential(comment.trim())
+                || comment.split_once('=').is_some_and(|(_, value)| is_credential(value.trim())))
+        {
+            return false;
+        }
         if !line.starts_with('#') {
             let Some((key, value)) = line.split_once('=') else { return false };
             let value = value.trim();
-            if !KEY.is_match(key.trim()) {
+            if !KEY.is_match(key.trim()) || is_credential(value) {
                 return false;
             }
-            if POINTER.is_match(value) && !is_credential(value) {
+            if POINTER.is_match(value) {
                 has_pointer = true;
                 continue;
             }

@@ -58,8 +58,9 @@ product identity needs no guide.
    (or the frontend app's path), `brand-mark` and only the values documents need to differ. Copy
    the approved files into `assets/`. When the project keeps its colours in a CSS file, name that
    file in `source`, with `brand-guide/assets/fonts.css` for the `@font-face` rules and
-   `--font-display`, `--font-body` and `--font-mono`, and fill `maps`. Colours then stay in one
-   place and every weight is embedded. Then run:
+   `--font-display`, `--font-body` and `--font-mono`, and fill `maps`. Each face needs exactly
+   this form: `src: url("./fonts/<file>.woff2") format("woff2")`. Colours then stay in one place
+   and every weight is embedded. Then run:
 
    ```bash
    cas deliverable brand --root . --surface brand-guide --audience customer --json
@@ -69,7 +70,7 @@ product identity needs no guide.
    no warning says a typeface fell back.
 4. **Write the four sources.** One HTML draft each, keeping the `/*cas:brand*/` and
    `<!--cas:brand-mark-->` markers and relative asset paths. These drafts are the editable source;
-   keep no second copy of their text. Write a [cas-ui-craft](../cas-ui-craft/SKILL.md) brief for
+   keep no second copy of their text, and drop a skeleton's `Markdown source:` line. Write a [cas-ui-craft](../cas-ui-craft/SKILL.md) brief for
    the guide as `sources/brand-guide.brief.md`; the examples reuse its design move.
 
    | Source | Content |

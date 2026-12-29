@@ -340,8 +340,17 @@ class PolicyTests(unittest.TestCase):
             '{"name": "Run Commander journeys shard 2/2", "status": "completed", "conclusion": "success"}',
             '{"name": "Run Commander journeys shard 2/2", "status": "completed", "conclusion": "skipped"}'))
         self.assertNotEqual(unproven_browser, jobs)
+        # A rerun of failed jobs leaves the other jobs' earlier attempt in the latest list.
+        rebound = lambda names, **fields: {**jobs, 'jobs': [{**job, **fields} if job['name'] in names else job
+                                                            for job in jobs['jobs']]}
+        shard = ['Fast Validation — suite shard 5/6']
         suite_only = [('a red shard under a green run', dict(run={**red[0], 'conclusion': 'success'}, jobs=red[1])),
                       ('a missing shard', dict(jobs=without('Fast Validation — suite shard 6/6'))),
+                      ('a partial rerun', dict(run={**run, 'run_attempt': 2},
+                                               jobs=rebound(['Fast Validation'] + shard, run_attempt=2))),
+                      ('a shard of another run', dict(jobs=rebound(shard, run_id=1))),
+                      ('a shard of another commit', dict(jobs=rebound(shard, head_sha='b' * 40))),
+                      ('a truncated job list', dict(jobs={**jobs, 'total_count': 29})),
                       ('an expired receipt', dict(expired=True))]
         provenance = [('the failed run as recorded', dict(run=red[0], jobs=red[1])),
                       ('a general dispatch', dict(run={**run, 'head_branch': 'main'})),

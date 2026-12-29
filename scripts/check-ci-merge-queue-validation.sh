@@ -62,13 +62,23 @@ qualifying_jobs() {
 # on the branch named for its head commit, and that commit has this exact
 # tree. Any other dispatch, a cancelled run or a different tree does not.
 precheck_run() {
-    local head
-    head="$(jq -er --arg repo "$repository" 'select(.status == "completed" and .conclusion == "success"
+    IFS=$'\t' read -r precheck_attempt precheck_head < <(jq -er --arg repo "$repository" '
+        select(.status == "completed" and .conclusion == "success"
             and .event == "workflow_dispatch" and .path == ".github/workflows/ci.yml"
             and .repository.full_name == $repo and .head_repository.full_name == $repo
-            and .head_branch == "precheck/\(.head_sha)") | .head_sha' <<<"$run")" || return 1
-    [[ "$head" =~ ^[0-9a-f]{40}$ ]] || return 1
-    [[ "$(gh api "/repos/$repository/git/commits/$head" 2>/dev/null | jq -r '.tree.sha')" == "$tree_hash" ]]
+            and .head_branch == "precheck/\(.head_sha)") | [.run_attempt, .head_sha] | @tsv' <<<"$run") || return 1
+    [[ "$precheck_attempt" =~ ^[0-9]+$ && "$precheck_head" =~ ^[0-9a-f]{40}$ ]] || return 1
+    [[ "$(gh api "/repos/$repository/git/commits/$precheck_head" 2>/dev/null | jq -r '.tree.sha')" == "$tree_hash" ]]
+}
+
+# A rerun of failed jobs keeps every other job's earlier attempt, so a run can
+# end green without one attempt that ran the whole suite. A precheck vouches
+# only with the complete job list of its final attempt, each job bound to this
+# run, that attempt and the checked commit.
+one_attempt() {
+    jq -e --argjson run "$run_id" --argjson attempt "$precheck_attempt" --arg head "$precheck_head" '
+        .total_count == (.jobs | length)
+        and all(.jobs[]; .run_id == $run and .run_attempt == $attempt and .head_sha == $head)' >/dev/null
 }
 
 mapfile -t run_ids < <(jq -r '.artifacts[] | select(.expired == false) | .workflow_run.id // empty' <<<"$artifacts")
@@ -78,13 +88,16 @@ for run_id in "${run_ids[@]}"; do
         continue
     fi
     reuse_source=factory
+    jobs_path="jobs?filter=latest&per_page=100"
     if ! jq -e 'select(.status == "completed" and (.conclusion == "success" or .conclusion == "cancelled")
             and .event == "push" and ((.head_branch // "") | startswith("factory/")))' <<<"$run" >/dev/null; then
         precheck_run || continue
         reuse_source=precheck
+        jobs_path="attempts/$precheck_attempt/jobs?per_page=100"
     fi
-    if ! jobs="$(gh api "/repos/$repository/actions/runs/$run_id/jobs?filter=latest&per_page=100" 2>/dev/null)" \
-            || ! qualifying_jobs <<<"$jobs"; then
+    if ! jobs="$(gh api "/repos/$repository/actions/runs/$run_id/$jobs_path" 2>/dev/null)" \
+            || ! qualifying_jobs <<<"$jobs" \
+            || { [[ "$reuse_source" == precheck ]] && ! one_attempt <<<"$jobs"; }; then
         echo "Run $run_id carries the tree receipt but is not a qualifying full proof; not reusing it."
         continue
     fi

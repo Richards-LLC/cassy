@@ -543,8 +543,9 @@ json.dump({{"split": {{"worker": worker, "unrun": []}}}}, open(sys.argv[sys.argv
     std::fs::write(receipts.join("a172f00d.active"), "\"a172f00d\"").unwrap();
     assert_eq!(sweep(&refused, 10), 9);
     assert_eq!(newest(), ("hold_unassessed".into(), false));
-    let notice = crate::store::open_prompt_queue_store(&root).unwrap().peek_all(50).unwrap().into_iter()
-        .map(|row| row.prompt).filter(|prompt| prompt.contains("kind=\"green_unmerged_delivery\"")).last().unwrap();
-    assert!(notice.contains("receipt a172f00d") && notice.contains("once") && !notice.contains("until"), "{notice}");
+    let cited = crate::store::open_supervisor_queue_store(&root).unwrap().list_pending("supervisor-session").unwrap()
+        .into_iter().filter_map(|row| serde_json::from_str::<serde_json::Value>(&row.payload).ok())
+        .filter(|payload| payload["kind"] == "green_unmerged_delivery").last().unwrap()["context"]["receipt"].clone();
+    assert_eq!(cited, "a172f00d", "the unassessed hold cites its receipt");
     assert_eq!(plans(), 1, "no poll ran the plan again");
 }

@@ -1991,6 +1991,11 @@ async fn staff_ready_refills_after_refusal_and_replays_without_duplicates() {
     if run_authenticated_recycle_child(TEST) { return; }
     let env = factory_env_in_isolated_codex_child(TEST);
     init_sync_repo(&env, "fixture-unused-worker");
+    let config = env.cas_root.join("config.toml");
+    let capacity = |limit| std::fs::write(&config, format!(
+        "[project]\ncanonical_id = \"staffing\"\n[factory]\nmax_workers = {limit}\n[verification]\nenabled = false\n"
+    )).unwrap();
+    capacity(4);
     env.create_epic("Open epic permits ordinary repeat spawns");
     let tasks = env.task_store();
     let add = |title: &str, priority, status, owner: Option<&str>| {
@@ -2042,8 +2047,6 @@ async fn staff_ready_refills_after_refusal_and_replays_without_duplicates() {
     assert_eq!(error.code, rmcp::model::ErrorCode::INVALID_PARAMS);
     assert!(env.spawn_queue().peek(10).unwrap().is_empty());
 
-    let config = env.cas_root.join("config.toml");
-    std::fs::write(&config, "[factory]\nmax_workers = 4\n").unwrap();
     let text = get_text(&env.service.factory(Parameters(req.clone())).await.unwrap());
     for expected in [
         format!("{repair} refused — CLASS_AUDIT_REQUIRED"), format!("{held} held — status: task is blocked"),
@@ -2066,7 +2069,7 @@ async fn staff_ready_refills_after_refusal_and_replays_without_duplicates() {
     assert_eq!(rows.iter().map(|row| &row.worker_names).collect::<std::collections::HashSet<_>>().len(), 4);
 
     // A free slot and an open epic must not mask a replay bug.
-    std::fs::write(config, "[factory]\nmax_workers = 8\n[project]\ncanonical_id = \"staffing\"\n[verification]\nenabled = false\n").unwrap();
+    capacity(8);
     // Poll commits processed_at before the daemon reports provisioning.
     assert_eq!(env.spawn_queue().poll("fixture", 10).unwrap().len(), 4);
     let replay = get_text(&env.service.factory_request(Parameters(req.to_factory_request())).await.unwrap());

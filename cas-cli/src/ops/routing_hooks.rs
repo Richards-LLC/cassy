@@ -7,6 +7,7 @@ use crate::factory_ci_retry::{
     CI_PENDING_RETRY_ARMED, CiRetryHooks, CiStatus, MergeFuture, MergeOutcome, PR_MERGE_QUEUED,
     Retry,
 };
+use crate::mcp::daemon::{EmbeddedDaemon, EmbeddedDaemonConfig};
 use crate::mcp::tools::core::task::lifecycle::merge_close::held_gate;
 use crate::mcp::tools::core::workflow::{self, gate_hold};
 use crate::mcp::tools::service::factory_ops;
@@ -114,7 +115,14 @@ impl CiRetryHooks for Host {
         let request = request.clone();
         let supervisor = supervisor.id.clone();
         Box::pin(async move {
-            let core = CasCore::with_daemon(root, None, None);
+            // A CI retry can open a fresh review. Give it the same automatic
+            // verifier handoff as a supervisor merge before retiring the retry.
+            let daemon = EmbeddedDaemon::new(EmbeddedDaemonConfig {
+                cas_root: root.clone(),
+                cloud_sync_enabled: false,
+                ..Default::default()
+            });
+            let core = CasCore::with_daemon(root, None, Some(std::sync::Arc::new(daemon)));
             core.bind_agent_identity(supervisor, AgentIdentitySource::ServerInternal)
                 .map_err(|e| anyhow::anyhow!("retry identity binding failed: {e}"))?;
             let result = core

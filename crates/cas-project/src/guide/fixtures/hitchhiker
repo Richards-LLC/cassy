@@ -41,6 +41,10 @@ if args == ["validate", str(registry)]:
     sys.exit(0)
 
 assert args[args.index("--hub") + 1] == str(hub) and "--json" in args
+report = dict(sources=["Cargo.lock"], services=[dict(vendor_name="Neon", category="database")])
+if args[0] == "infra":
+    assert "--save" not in args and (Path(args[1]) / ".cas").is_dir()
+    reply(slug=Path(args[1]).name, **report)
 if args[:2] == ["sync", "status"]:
     reply(is_git_repo=True, branch="main", upstream="other/main" if Path("wrong-upstream").exists() else "origin/main", state="synced", last_synced_at="2026-12-28T00:00:00Z",
           ahead=int(Path("queued").exists()), behind=0, dirty_other_files=["untracked-file"],
@@ -95,10 +99,10 @@ if changed:
 if "--save-infra" in args:
     path = Path("guide/infra") / (slug + ".json")
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(dict(schema_version=1, slug=slug, report=dict(slug=slug))))
+    path.write_text(json.dumps(dict(schema_version=1, slug=slug, report=dict(slug=slug, **report))))
 if push and Path("sync-fails").exists():
     reply(6, code="sync_conflict", saved_locally=True, synced=False, revision_before=before, revision_after=revision(project))
 if push:
     Path("remote.json").write_bytes(registry.read_bytes())
 reply(schema_version=1, slug=slug, revision_before=before, revision_after=revision(project),
-      changed_fields=changed, infra_saved="--save-infra" in args, sync="synced" if push else None)
+      changed_fields=changed, infra_snapshot_saved="--save-infra" in args, sync="synced" if push else "skipped")

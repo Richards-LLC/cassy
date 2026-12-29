@@ -185,17 +185,31 @@ impl<'a> Hitchhiker<'a> {
             serde_json::from_slice::<Value>(&result.stdout).map_err(|_| UNVERIFIED)?
         } else {
             let error = serde_json::from_slice::<Value>(&result.stderr).unwrap_or_default();
-            if !sync || result.status.code() != Some(6) || error["saved_locally"] != true || error["synced"] != false {
+            if !sync || result.status.code() != Some(6) || error["code"] != "sync_conflict" || error["saved_locally"] != true || error["synced"] != false {
                 return Err(refusal(&result, UNVERIFIED));
             }
             error
         };
-        if success && (body["schema_version"] != 1 || body["slug"] != slug || infra && body["infra_saved"] != true)
+        if success && (body["schema_version"] != 1 || body["slug"] != slug || body["infra_snapshot_saved"] != infra
+            || body["sync"] != if sync { "synced" } else { "skipped" }
+            || retry && (body["revision_before"] != body["revision_after"] || body["changed_fields"] != serde_json::json!([])))
             || body.get("revision_before") != Some(&serde_json::json!(plan.revision)) {
             return Err(UNVERIFIED);
         }
         let revision = body["revision_after"].as_str().filter(|s| valid_revision(s)).ok_or(UNVERIFIED)?.to_owned();
-        Ok(Applied { revision, pushed: success && sync && body["sync"] == "synced" })
+        Ok(Applied { revision, pushed: success && sync })
+    }
+
+    pub fn inspect(&self, root: &Path) -> Result<Value, GuideError> {
+        // Without --save, HHG identifies this local report by the checkout folder.
+        let mut command = self.command(&["infra"]);
+        command.arg(root).args(["--json", "--hub"]).arg(self.hub);
+        let output = self.run(&mut command, None).ok_or(BAD_PLAN)?;
+        let report: Value = serde_json::from_slice(&output.stdout).map_err(|_| BAD_PLAN)?;
+        if !output.status.success() || report["slug"].as_str() != root.file_name().and_then(|name| name.to_str()) {
+            return Err(BAD_PLAN);
+        }
+        Ok(report)
     }
 
     pub fn validate(&self) -> bool {
@@ -248,13 +262,13 @@ impl Status {
 }
 
 /// A Guide inventory is a saved per-project report, independent of deployment platforms.
-pub(super) fn inventory(hub: &Path, slug: &str) -> Result<bool, GuideError> {
+pub(super) fn inventory(hub: &Path, slug: &str) -> Result<Option<Value>, GuideError> {
     let invalid = GuideError::Unsafe { reason: "the Guide infrastructure snapshot path or project is invalid" };
     let mut path = hub.to_owned();
     for part in ["guide", "infra", &format!("{slug}.json")] {
         path.push(part);
         match path.symlink_metadata() {
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Ok(meta) if !meta.is_symlink() => {}
             _ => return Err(invalid),
         }
@@ -263,5 +277,5 @@ pub(super) fn inventory(hub: &Path, slug: &str) -> Result<bool, GuideError> {
     if snapshot["schema_version"] != 1 || snapshot["slug"] != slug || snapshot["report"]["slug"] != slug {
         return Err(invalid);
     }
-    Ok(true)
+    Ok(Some(snapshot))
 }

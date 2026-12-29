@@ -278,10 +278,23 @@ fn onboarding_is_revision_checked_and_verifies_the_selected_hub_after_sync() {
         let offline = onboard(None, Preview).unwrap();
         assert_eq!(offline.status, status);
         assert_eq!(offline.entry.project.docs.len(), 1);
-        assert!(onboard(None, Apply { revision: Some("not-current"), sync: true }).is_err());
+        assert!(onboard(None, Apply { revision: Some("not-current"), evidence: "", sync: true }).is_err());
         fs::remove_file(hub.join(marker)).unwrap();
     }
+    let workflows = cassy.path().join(".github/workflows");
+    fs::create_dir_all(&workflows).unwrap();
+    let unsafe_name = workflows.join(format!("{TOKEN}.yml"));
+    fs::write(&unsafe_name, "name: deploy").unwrap();
+    let stage = || assert!(Command::new("git").args(["add", "-A", ".github"]).status().unwrap().success());
+    stage();
+    let error = onboard(None, Preview).unwrap_err();
+    assert!(matches!(error, GuideError::Secret { .. }));
+    assert!(!error.to_string().contains(TOKEN));
+    let workflow = workflows.join("deploy.yml");
+    fs::rename(unsafe_name, &workflow).unwrap();
+    stage();
     let plan = onboard(None, Preview).unwrap();
+    assert_eq!(plan.infra.as_ref().unwrap().services[0].vendor_name, "Neon");
     assert_eq!(plan.status, OnboardStatus::Preview);
     assert_ne!(plan.revision, plan.entry.revision);
     assert!(plan.vaults.iter().all(|v| v.state == "unverified"));
@@ -298,7 +311,11 @@ fn onboarding_is_revision_checked_and_verifies_the_selected_hub_after_sync() {
     assert_eq!(changed.vaults[1].state, "missing");
     fs::remove_file(hub.join("vault-states")).unwrap();
     assert!(changed.changed.iter().any(|field| field == "procedures"));
-    let apply = |revision, sync| onboard(Some(&edit), Apply { revision, sync });
+    assert!(changed.entry.drift.iter().any(|finding| finding.subject == "Cut a release"));
+    let apply = |revision, sync| onboard(Some(&edit), Apply { revision, evidence: &changed.evidence, sync });
+    fs::write(&workflow, "name: new deploy").unwrap();
+    assert_eq!(apply(changed.revision.as_deref(), true), Err(GuideError::Stale));
+    fs::write(&workflow, "name: deploy").unwrap();
     assert_eq!(apply(None, true), Err(GuideError::Stale));
     assert_eq!(text(&guide), initial.to_string());
     assert!(!hub.join("guide/infra").exists());
@@ -330,11 +347,21 @@ fn onboarding_is_revision_checked_and_verifies_the_selected_hub_after_sync() {
     assert_eq!(saved["projects"][1], initial["projects"][1]);
     assert_eq!(saved["projects"][0]["x_runbook_owner"], "changed outside Cassy");
     assert_eq!(saved["projects"][0]["docs"][0]["x_checked_by"], "kept");
-    assert!(hitchhiker::inventory(hub, "cassy").unwrap());
+    assert_eq!(local.infra, plan.infra);
+    assert_ne!(local.evidence, plan.evidence);
+    let retry_local = Apply { revision: local.revision.as_deref(), evidence: &local.evidence, sync: true };
+    fs::write(&workflow, "name: different").unwrap();
+    assert_eq!(onboard(None, retry_local), Err(GuideError::Stale));
+    fs::write(&workflow, "name: deploy").unwrap();
+    let snapshot = hub.join("guide/infra/cassy.json");
+    let original = fs::read_to_string(&snapshot).unwrap();
+    fs::write(&snapshot, original.replace("Neon", "Other")).unwrap();
+    assert_eq!(onboard(None, retry_local), Err(GuideError::Stale));
+    assert!(!hub.join("remote.json").exists());
     assert!(!local.missing.iter().any(|field| field == "infra"));
 
-    let create = Apply { revision: None, sync: true };
     let draft = guide.onboard(fresh.path(), None, Preview).unwrap();
+    let create = Apply { revision: None, evidence: &draft.evidence, sync: true };
     assert!(draft.revision.is_none() && draft.missing.iter().any(|field| field == "docs"));
     fs::write(hub.join("sync-fails"), "").unwrap();
     let failed = guide.onboard(fresh.path(), Some(&draft.entry.project), create).unwrap();
@@ -342,7 +369,7 @@ fn onboarding_is_revision_checked_and_verifies_the_selected_hub_after_sync() {
     assert!(failed.recovery.is_some());
     assert_eq!(guide.onboard(fresh.path(), None, create), Err(GuideError::Stale));
     fs::remove_file(hub.join("sync-fails")).unwrap();
-    let retry = Apply { revision: failed.revision.as_deref(), sync: true };
+    let retry = Apply { revision: failed.revision.as_deref(), evidence: &failed.evidence, sync: true };
     fs::write(hub.join("wrong-upstream"), "").unwrap();
     assert_eq!(guide.onboard(fresh.path(), None, retry).unwrap().status, OnboardStatus::SyncFailed);
     fs::remove_file(hub.join("wrong-upstream")).unwrap();
@@ -356,5 +383,5 @@ fn onboarding_is_revision_checked_and_verifies_the_selected_hub_after_sync() {
     assert_eq!(fs::read_to_string(hub.join("remote.json")).unwrap(), bytes);
     assert_eq!(guide.list(None).unwrap().len(), 3);
     assert_eq!(guide.show("fresh-key").unwrap().project, draft.entry.project);
-    assert!(hitchhiker::inventory(hub, "fresh-app").unwrap());
+    assert!(hitchhiker::inventory(hub, "fresh-app").unwrap().is_some());
 }

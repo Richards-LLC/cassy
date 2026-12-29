@@ -2233,7 +2233,7 @@ fn guide_entry_saved_in_the_cli_is_read_and_edited_over_mcp() {
             let mut incomplete = plan.clone();
             incomplete.as_object_mut().unwrap().remove(required);
             let refusal = guide_tool(json!({"action":"onboard", "plan":incomplete, "apply":true}));
-            assert_eq!(refusal["structuredContent"]["kind"], "invalid");
+            assert_eq!(refusal["structuredContent"]["issues"][0]["field"], required);
         }
         for request in [
             json!({"action":"onboard", "apply":true}),
@@ -2249,7 +2249,8 @@ fn guide_entry_saved_in_the_cli_is_read_and_edited_over_mcp() {
         std::fs::write(&workflow, "name: Changed").unwrap();
         let changed = command().args(["--json", "guide", "onboard", path, "--apply"]).output().unwrap();
         assert!(!changed.status.success());
-        assert_eq!(serde_json::from_slice::<Value>(&changed.stdout).unwrap()["kind"], "stale");
+        let body: Value = serde_json::from_slice(&changed.stdout).unwrap();
+        assert_eq!(body["kind"], "stale");
         std::fs::write(&workflow, "name: Deploy").unwrap();
         assert_eq!(std::fs::read(&registry).unwrap(), before);
         assert!(!guide.join("guide/infra/acme.json").exists());

@@ -345,6 +345,26 @@ Source: release assets.
             # Inherited body stack is preserved when brand-guide/DESIGN.md overrides display only.
             self.assertNotIn('--font-body:Newsreader', found['css'])
 
+            # A guide naming an unusable mark refuses and names the file, though the parent's mark
+            # is valid; a guide that omits brand-mark inherits the parent's.
+            parent, guide_md = root / 'DESIGN.md', root / 'brand-guide/DESIGN.md'
+            guided = guide_md.read_text()
+            (root / 'old.svg').write_text('<svg xmlns="http://www.w3.org/2000/svg"/>')
+            parent.write_text(parent.read_text().replace('name: Cedar Ops\n', 'name: Cedar Ops\nbrand-mark: old.svg\n'))
+            (root / 'brand-guide/mark.gif').write_bytes(b'GIF89a')
+            (root / 'brand-guide/locked.svg').write_text('<svg/>')
+            (root / 'brand-guide/locked.svg').chmod(0)
+            for name in ('gone.svg', 'mark.gif', 'locked.svg'):
+                guide_md.write_text(guided.replace('brand-guide/mark.svg', f'brand-guide/{name}'))
+                refused = brand.resolve(root, defaults=DEFAULTS, audience='customer')
+                self.assertEqual([f['code'] for f in refused['receipt']['findings']], ['brand-mark-unusable'], name)
+                self.assertIn(f'brand-guide/{name}', refused['receipt']['findings'][0]['message'])
+                self.assertIsNone(refused['css'])
+                self.assertIsNone(refused['mark_uri'])
+            guide_md.write_text(guided.replace('brand-mark: brand-guide/mark.svg\n', ''))
+            inherited = brand.resolve(root, defaults=DEFAULTS, audience='customer')['receipt']
+            self.assertEqual((inherited['findings'], inherited['mark']['path']), ([], 'old.svg'))
+
         # Guide README without brand-guide/DESIGN.md uses project DESIGN.md + DELIVERY.md logo.
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

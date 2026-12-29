@@ -8,10 +8,10 @@ use anyhow::Result;
 use cas_store::{KnownRepo, KnownRepoStore};
 use rayon::prelude::*;
 
-use crate::bounded_process::{Command, Deadline, run_command};
+use crate::bounded_process::{Deadline, run_command};
 use crate::cloud::{LocalRootIdentity, detect_canonical_id_collisions};
 use crate::store::known_repos::{
-    RegistrySkip, bounded_registry_read, host_cas_dir, open_host_known_repo_store,
+    RegistrySkip, bounded_registry_read, host_cas_dir, local_git_probe, open_host_known_repo_store,
     privacy_protected, registry_skip,
 };
 
@@ -88,7 +88,7 @@ fn identity(path: &Path) -> Option<LocalRootIdentity> {
 
 fn git_output(path: &Path, args: &[&str]) -> Option<PathBuf> {
     let output = run_command(
-        Command::new("git").arg("-C").arg(path).args(args),
+        local_git_probe(path).args(args),
         Deadline::after(ROW_BUDGET),
         ROW_BUDGET,
     )

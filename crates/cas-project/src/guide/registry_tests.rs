@@ -257,8 +257,20 @@ fn onboarding_is_revision_checked_and_verifies_the_selected_hub_after_sync() {
     fs::write(&cli, include_bytes!("fixtures/hitchhiker")).unwrap();
     fs::set_permissions(&cli, fs::Permissions::from_mode(0o700)).unwrap();
     env.set("PATH", "/usr/bin:/bin");
+    assert!(Command::new(&cli).arg("init-fixture").current_dir(hub).env_clear()
+        .env("PATH", "/usr/bin:/bin").status().unwrap().success());
+    let git = |args: &[&str]| {
+        let output = crate::store::known_repos::local_git_probe(hub)
+            .env("GIT_ALLOW_PROTOCOL", "file").args(args).output().unwrap();
+        assert!(output.status.success(), "{args:?}");
+        output.stdout
+    };
     env.set("OP_SERVICE_ACCOUNT_TOKEN", TOKEN);
     env.set("SSH_AUTH_SOCK", "/fixture/agent");
+    let probe = crate::store::known_repos::local_git_probe(cassy.path())
+        .args(["-c", "alias.check-env=!test -z \"$OP_SERVICE_ACCOUNT_TOKEN$SSH_AUTH_SOCK\"", "check-env"])
+        .status().unwrap();
+    assert!(probe.success());
     fs::write(hub.join("expect-host-ssh"), "").unwrap();
     env.set("HITCHHIKER_HUB", hub);
     env.remove("HITCHHIKER_BIN");
@@ -357,7 +369,7 @@ fn onboarding_is_revision_checked_and_verifies_the_selected_hub_after_sync() {
     assert_eq!(text(&guide), concurrent.to_string());
     let current = onboard(Some(&edit), Preview).unwrap();
     env.set("HITCHHIKER_BIN", &cli);
-    for marker in ["dirty", "queued", "staged"] {
+    for marker in ["dirty", "queued", "staged", "wrong-upstream"] {
         fs::write(hub.join(marker), "").unwrap();
         assert!(matches!(apply(current.revision.as_deref(), true), Err(GuideError::Conflict { .. })));
         assert_eq!(text(&guide), concurrent.to_string());
@@ -381,20 +393,45 @@ fn onboarding_is_revision_checked_and_verifies_the_selected_hub_after_sync() {
     let error = onboard(None, retry_local).unwrap_err();
     assert!(matches!(error, GuideError::Secret { .. }));
     assert!(!error.to_string().contains(TOKEN));
-    fs::write(&registry, raw).unwrap();
+    fs::write(&registry, &raw).unwrap();
     fs::write(&workflow, "name: different").unwrap();
     assert_eq!(onboard(None, retry_local), Err(GuideError::Stale));
     fs::write(&workflow, "name: deploy").unwrap();
     let snapshot = hub.join("guide/infra/cassy.json");
     let original = fs::read_to_string(&snapshot).unwrap();
+    let mut unsafe_snapshot: Json = serde_json::from_str(&original).unwrap();
+    unsafe_snapshot["metadata"] = TOKEN.into();
+    fs::write(&snapshot, unsafe_snapshot.to_string()).unwrap();
+    assert!(matches!(onboard(None, Preview), Err(GuideError::Secret { .. })));
+    assert!(matches!(onboard(None, retry_local), Err(GuideError::Secret { .. })));
     fs::write(&snapshot, original.replace("Neon", "Other")).unwrap();
     assert_eq!(onboard(None, retry_local), Err(GuideError::Stale));
+    fs::write(&snapshot, original).unwrap();
     assert!(!hub.join("remote.json").exists());
     assert!(!local.missing.iter().any(|field| field == "infra"));
 
     let draft = guide.onboard(fresh.path(), None, Preview).unwrap();
     let create = Apply { revision: None, evidence: &draft.evidence, sync: true };
     assert!(draft.revision.is_none() && draft.missing.iter().any(|field| field == "docs"));
+    let config = fresh.path().join(".cas/config.toml");
+    let pin = fs::read_to_string(&config).unwrap();
+    fs::write(&config, pin.replace("fresh-key", "another-key")).unwrap();
+    assert_eq!(guide.onboard(fresh.path(), None, create), Err(GuideError::Stale));
+    assert_eq!(text(&guide), raw);
+    assert!(!hub.join("guide/infra/fresh-app.json").exists());
+    fs::write(&config, pin).unwrap();
+    // Same branch and identical starting commit, different destination.
+    git(&["clone", "-q", "--bare", ".git/fixture.git", ".git/other.git"]);
+    let other_tip = || git(&["--git-dir=.git/other.git", "rev-parse", "refs/heads/main"]);
+    let start = git(&["rev-parse", "refs/remotes/origin/main"]);
+    assert_eq!(other_tip(), start);
+    git(&["remote", "set-url", "origin", ".git/other.git"]);
+    assert_eq!(guide.onboard(fresh.path(), None, create), Err(GuideError::Stale));
+    assert_eq!(text(&guide), raw);
+    git(&["remote", "set-url", "origin", ".git/fixture.git"]);
+    git(&["branch", "-m", "different"]);
+    assert_eq!(guide.onboard(fresh.path(), None, create), Err(GuideError::Stale));
+    git(&["branch", "-m", "main"]);
     fs::write(hub.join("sync-fails"), "").unwrap();
     let failed = guide.onboard(fresh.path(), Some(&draft.entry.project), create).unwrap();
     assert_eq!(failed.status, OnboardStatus::SyncFailed);
@@ -403,8 +440,22 @@ fn onboarding_is_revision_checked_and_verifies_the_selected_hub_after_sync() {
     fs::remove_file(hub.join("sync-fails")).unwrap();
     let retry = Apply { revision: failed.revision.as_deref(), evidence: &failed.evidence, sync: true };
     fs::write(hub.join("wrong-upstream"), "").unwrap();
-    assert_eq!(guide.onboard(fresh.path(), None, retry).unwrap().status, OnboardStatus::SyncFailed);
+    assert!(matches!(guide.onboard(fresh.path(), None, retry), Err(GuideError::Conflict { .. })));
+    assert!(!hub.join("remote.json").exists());
     fs::remove_file(hub.join("wrong-upstream")).unwrap();
+    git(&["remote", "set-url", "origin", ".git/other.git"]);
+    assert_eq!(guide.onboard(fresh.path(), None, retry), Err(GuideError::Stale));
+    assert_eq!(other_tip(), start);
+    git(&["remote", "set-url", "origin", ".git/fixture.git"]);
+    git(&["config", "remote.origin.pushurl", ".git/other.git"]);
+    assert_eq!(guide.onboard(fresh.path(), None, retry), Err(GuideError::Stale));
+    assert!(!hub.join("remote.json").exists());
+    git(&["config", "--unset", "remote.origin.pushurl"]);
+    fs::write(hub.join("omit-snapshot"), "").unwrap();
+    let incomplete = guide.onboard(fresh.path(), None, retry).unwrap();
+    assert_eq!(incomplete.status, OnboardStatus::SyncFailed);
+    assert_eq!(incomplete.revision, failed.revision);
+    fs::remove_file(hub.join("omit-snapshot")).unwrap();
     let synced = guide.onboard(fresh.path(), None, retry).unwrap();
     assert_eq!(synced.status, OnboardStatus::Synced);
     let bytes = text(&guide);
@@ -416,4 +467,9 @@ fn onboarding_is_revision_checked_and_verifies_the_selected_hub_after_sync() {
     assert_eq!(guide.list(None).unwrap().len(), 3);
     assert_eq!(guide.show("fresh-key").unwrap().project, draft.entry.project);
     assert!(hitchhiker::inventory(hub, "fresh-app").unwrap().is_some());
+    let tracking = git(&["rev-parse", "refs/remotes/origin/main"]);
+    git(&["--git-dir=.git/fixture.git", "update-ref", "-d", "refs/heads/main"]);
+    assert_eq!(git(&["rev-parse", "refs/remotes/origin/main"]), tracking);
+    assert_eq!(guide.onboard(fresh.path(), None, retry).unwrap().status, OnboardStatus::SyncFailed);
+    assert!(git(&["ls-remote", "--refs", "origin", "refs/heads/main"]).is_empty());
 }

@@ -5,11 +5,12 @@ use std::process::{Output, Stdio};
 use std::time::Duration;
 
 use cas_runtime::harness_policy::role_name_from_env;
-use cas_runtime::bounded_process::{Command, Deadline, run_command_with_stdin};
-use serde::Deserialize;
+use cas_runtime::bounded_process::{Command, Deadline, run_command, run_command_with_stdin};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{GuideError, onboarding::VaultStatus};
+use crate::store::known_repos::local_git_probe;
 
 pub(super) const AUTH: GuideError = GuideError::Unsafe { reason: "Hitchhiker requires authorized noninteractive access. Check host authentication and preview again" };
 pub(super) const UNVERIFIED: GuideError = GuideError::Io { reason: "could not be verified after apply. Preview again before retrying" };
@@ -27,9 +28,38 @@ pub(super) struct Applied {
     pub pushed: bool,
 }
 
+/// Only serialized into the private approval digest. Never print remote URLs.
+#[derive(PartialEq, Serialize)]
+pub(super) struct Destination {
+    branch: String,
+    fetch: Vec<u8>,
+    push: Vec<u8>,
+}
+
+fn git(hub: &Path, args: &[&str]) -> Option<Vec<u8>> {
+    let cap = Duration::from_secs(5);
+    let output = run_command(local_git_probe(hub).args(args), Deadline::after(cap), cap).ok()?;
+    output.status.success().then_some(output.stdout)
+}
+
+impl Destination {
+    fn read(hub: &Path) -> Option<Self> {
+        if !hub.join(".git").exists() {
+            return None;
+        }
+        let head = git(hub, &["symbolic-ref", "--quiet", "HEAD"])?;
+        Some(Self {
+            branch: std::str::from_utf8(&head).ok()?.trim_end().strip_prefix("refs/heads/")?.to_owned(),
+            fetch: git(hub, &["remote", "get-url", "--all", "origin"])?,
+            push: git(hub, &["remote", "get-url", "--push", "--all", "origin"])?,
+        })
+    }
+}
+
 pub(super) struct Hitchhiker<'a> {
     executable: PathBuf,
     hub: &'a Path,
+    pub destination: Option<Destination>,
 }
 
 impl<'a> Hitchhiker<'a> {
@@ -50,7 +80,7 @@ impl<'a> Hitchhiker<'a> {
                     return None;
                 }
             }
-            Some(Self { executable: path, hub })
+            Some(Self { executable: path, hub, destination: Destination::read(hub) })
         };
         if let Some(path) = std::env::var_os("HITCHHIKER_BIN").filter(|path| !path.is_empty()) {
             return trusted(Path::new(&path)).map(Some).ok_or(GuideError::Unsafe {
@@ -104,7 +134,7 @@ impl<'a> Hitchhiker<'a> {
         let Ok(info) = serde_json::from_slice::<Value>(&output.stdout) else { return false };
         output.status.success() && info["schema_version"] == 1 && info["hub_env"] == "HITCHHIKER_HUB"
             && info["features"].as_array().is_some_and(|features| {
-                ["opaque_project_revision", "create_only", "noninteractive_secrets_guard"].iter()
+                ["opaque_project_revision", "create_only", "noninteractive_secrets_guard", "scoped_sync_push"].iter()
                     .all(|feature| features.iter().any(|f| f == feature))
             })
     }
@@ -177,6 +207,7 @@ impl<'a> Hitchhiker<'a> {
             command.arg("--create-only");
         }
         if sync {
+            self.status().ok_or(CONFLICT)?;
             Self::allow_host_ssh(&mut command);
         }
         let result = self.run(&mut command, (!retry).then_some(input)).ok_or(UNVERIFIED)?;
@@ -184,7 +215,9 @@ impl<'a> Hitchhiker<'a> {
         let body = if success {
             serde_json::from_slice::<Value>(&result.stdout).map_err(|_| UNVERIFIED)?
         } else {
-            let error = serde_json::from_slice::<Value>(&result.stderr).unwrap_or_default();
+            // Git may write diagnostics before HHG prints its final one-line refusal.
+            let refusal_line = result.stderr.rsplit(|&b| b == b'\n').find(|line| !line.trim_ascii().is_empty());
+            let error = refusal_line.and_then(|line| serde_json::from_slice::<Value>(line).ok()).unwrap_or_default();
             if !sync || result.status.code() != Some(6) || error["code"] != "sync_conflict" || error["saved_locally"] != true || error["synced"] != false {
                 return Err(refusal(&result, UNVERIFIED));
             }
@@ -199,7 +232,7 @@ impl<'a> Hitchhiker<'a> {
             return Err(UNVERIFIED);
         }
         let revision = body["revision_after"].as_str().filter(|s| valid_revision(s)).ok_or(UNVERIFIED)?.to_owned();
-        Ok(Applied { revision, pushed: success && sync })
+        Ok(Applied { revision, pushed: sync && success })
     }
 
     pub fn inspect(&self, root: &Path) -> Result<Value, GuideError> {
@@ -219,13 +252,44 @@ impl<'a> Hitchhiker<'a> {
             .is_some_and(|result| result.status.success())
     }
 
-    pub fn synced(&self) -> bool {
+    /// Both the initial publish and a sync-only retry must target the origin we read back.
+    fn status(&self) -> Option<Status> {
+        let target = self.destination.as_ref()?;
+        if target.fetch != target.push || target.fetch.trim_ascii().is_empty() || target.fetch.trim_ascii().contains(&b'\n') {
+            return None;
+        }
         let mut command = self.command(&["sync", "status", "--json", "--hub"]);
         Self::allow_host_ssh(&mut command);
-        self.run(command.arg(self.hub), None)
-            .filter(|result| result.status.success())
-            .and_then(|result| serde_json::from_slice::<Status>(&result.stdout).ok())
-            .is_some_and(|status| status.clean())
+        let output = self.run(command.arg(self.hub), None).filter(|result| result.status.success())?;
+        let status: Status = serde_json::from_slice(&output.stdout).ok()?;
+        if !status.is_git_repo || status.branch != target.branch || status.upstream != format!("origin/{}", status.branch)
+            || status.last_synced_at.is_empty() {
+            return None;
+        }
+        (Destination::read(self.hub) == self.destination).then_some(status)
+    }
+
+    // A non-pruning fetch leaves tracking refs behind for deleted remote branches.
+    fn advertised_commit(&self) -> Option<String> {
+        let status = self.status().filter(Status::clean)?;
+        let reference = format!("refs/heads/{}", status.branch);
+        let mut command = local_git_probe(self.hub);
+        command.env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes")
+            .args(["-c", "credential.interactive=false", "ls-remote", "--exit-code", "--refs", "origin", &reference]);
+        Self::allow_host_ssh(&mut command);
+        let output = self.run(&mut command, None).filter(|result| result.status.success())?;
+        let (oid, name) = std::str::from_utf8(&output.stdout).ok()?.trim_end().split_once('\t')?;
+        (name == reference && matches!(oid.len(), 40 | 64) && oid.bytes().all(|c| c.is_ascii_hexdigit())
+            && Destination::read(self.hub) == self.destination).then(|| oid.to_owned())
+    }
+
+    pub fn synced(&self, slug: &str) -> bool {
+        let Some(commit) = self.advertised_commit() else { return false };
+        [super::FILE, &format!("guide/infra/{slug}.json")].iter().all(|path| {
+            let blob = format!("{commit}:{path}");
+            git(self.hub, &["cat-file", "blob", &blob])
+                .is_some_and(|bytes| std::fs::read(self.hub.join(path)).is_ok_and(|local| local == bytes))
+        })
     }
 }
 
@@ -257,8 +321,7 @@ struct Status {
 
 impl Status {
     fn clean(&self) -> bool {
-        self.is_git_repo && matches!(self.state.as_str(), "synced" | "non_hub_changes")
-            && !self.last_synced_at.is_empty() && !self.branch.is_empty() && self.upstream == format!("origin/{}", self.branch)
+        matches!(self.state.as_str(), "synced" | "non_hub_changes")
             && self.ahead == 0 && self.behind == 0 && self.dirty_hub_files.is_empty()
     }
 }

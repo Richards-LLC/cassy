@@ -4,11 +4,33 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 
 args = sys.argv[1:]
 hub = Path.cwd()
 registry = hub / "projects.yaml"
+
+
+def git(*args):
+    return subprocess.check_output(["git", "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid",
+                                    *args], text=True, env={"PATH": "/usr/bin:/bin", "GIT_ALLOW_PROTOCOL": "file"}).strip()
+
+
+if args == ["init-fixture"]:
+    assert registry.is_file()
+    if not Path(".git").exists():
+        git("init", "-q")
+    assert not git("remote") and not git("for-each-ref") and not git("ls-files")
+    git("symbolic-ref", "HEAD", "refs/heads/main")
+    git("init", "-q", "--bare", "-b", "main", ".git/fixture.git")
+    git("remote", "add", "origin", ".git/fixture.git")
+    git("add", "projects.yaml")
+    git("commit", "-qm", "Initial registry")
+    git("push", "-qu", "origin", "main")
+    sys.exit(0)
+
+
 assert Path(os.environ["HITCHHIKER_HUB"]) == hub
 if Path("expect-worker").exists():
     assert "SSH_AUTH_SOCK" not in os.environ
@@ -33,7 +55,7 @@ if args == ["capabilities", "--json"]:
     if Path("old-cli").exists():
         sys.exit(1)
     reply(version="0.4.3", schema_version=1, hub_env="HITCHHIKER_HUB",
-          features=["opaque_project_revision", "create_only", "noninteractive_secrets_guard"])
+          features=["opaque_project_revision", "create_only", "noninteractive_secrets_guard", "scoped_sync_push"])
 
 data = json.loads(registry.read_text())
 if args == ["validate", str(registry)]:
@@ -101,8 +123,16 @@ if "--save-infra" in args:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(dict(schema_version=1, slug=slug, report=dict(slug=slug, **report))))
 if push and Path("sync-fails").exists():
+    print("remote: pre-receive hook declined", file=sys.stderr)
     reply(6, code="sync_conflict", saved_locally=True, synced=False, revision_before=before, revision_after=revision(project))
 if push:
-    Path("remote.json").write_bytes(registry.read_bytes())
+    git("add", "projects.yaml")
+    if not Path("omit-snapshot").exists():
+        git("add", f"guide/infra/{slug}.json")
+    # HHG skips the push when nothing changed, even with a stale tracking ref.
+    if git("diff", "--cached", "--name-only"):
+        git("commit", "-qm", "Fixture")
+        git("push", "-q", "origin", "main")
+        Path("remote.json").write_text(git("show", "origin/main:projects.yaml"))
 reply(schema_version=1, slug=slug, revision_before=before, revision_after=revision(project),
       changed_fields=changed, infra_snapshot_saved="--save-infra" in args, sync="synced" if push else "skipped")

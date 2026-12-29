@@ -23,8 +23,10 @@
 //!
 //! - **agy:** `transcript.jsonl` steps (see [`agy_step`]) give turn starts
 //!   (`USER_INPUT`, `SYSTEM_MESSAGE`), model output (`PLANNER_RESPONSE`) and
-//!   turn ends (a `PLANNER_RESPONSE` with no tool calls). Steps carry no
-//!   message correlation, so per-message wake and reaction stay unobserved.
+//!   turn ends (a `PLANNER_RESPONSE` with no tool calls). A `USER_INPUT` step
+//!   carries the submitted prompt, so a framed queued message is matched by its
+//!   id and whole body ([`observations_for_queued_message`]). An unframed one
+//!   stays unobserved.
 //!
 //! Codex urgent and non-urgent injections travel through different delivery
 //! paths (interrupt-then-inject versus direct injection) and have different
@@ -73,8 +75,8 @@ pub fn observations_after_delivery(
         cas_mux::SupervisorCli::OpenCode => {
             scan_opencode_message(artifact_path, delivered_at, prompt, None)
         }
-        // agy steps carry no message correlation (cas-ef31 owns delivery), so
-        // a per-message observation stays unknown rather than implying a turn.
+        // Without the notification id a matching body is not proof of this
+        // message, so the observation stays unknown rather than implying a turn.
         cas_mux::SupervisorCli::Agy => HarnessObservations::default(),
     }
 }
@@ -100,8 +102,109 @@ pub fn observations_for_queued_message(
         cas_mux::SupervisorCli::OpenCode => {
             scan_opencode_message(artifact_path, created_at, prompt, Some(notification_id))
         }
-        _ => HarnessObservations::default(),
+        cas_mux::SupervisorCli::Agy => {
+            scan_agy_message(artifact_path, created_at, notification_id, prompt)
+        }
+        cas_mux::SupervisorCli::Grok => HarnessObservations::default(),
     }
+}
+
+/// The `USER_INPUT` step that submitted notification `id` with its whole body.
+/// agy cuts long text in `transcript.jsonl` and keeps it whole in the sibling
+/// `transcript_full.jsonl`.
+fn scan_agy_message(path: &Path, created_at: DateTime<Utc>, id: i64, prompt: &str) -> HarnessObservations {
+    let mut observations = HarnessObservations::default();
+    if prompt.trim().is_empty() {
+        return observations;
+    }
+    let full = path.with_file_name("transcript_full.jsonl");
+    let path = if full.is_file() { full.as_path() } else { path };
+    for_each_jsonl(path, |value| {
+        if observations.wake.is_none()
+            && value.get("type").and_then(Value::as_str) == Some("USER_INPUT")
+            && let Some(at) = agy_step_time(value).filter(|at| at.timestamp() >= created_at.timestamp())
+            && value.get("content").and_then(Value::as_str)
+                .is_some_and(|content| agy_input_carries(content, id, prompt.trim()))
+        {
+            observations.wake = Some(ArtifactObservation {
+                at,
+                evidence: format!("agy transcript {} contains a USER_INPUT step matching the queued prompt", path.display()),
+            });
+        }
+    });
+    observations
+}
+
+/// agy submits every message typed during a turn as one `<USER_REQUEST>`, each
+/// under its own `[cas #N ...]` line. The body must fill its frame, up to the
+/// next frame or the end.
+fn agy_input_carries(content: &str, id: i64, body: &str) -> bool {
+    let Some((request, _)) = content.strip_prefix("<USER_REQUEST>")
+        .and_then(|rest| rest.rsplit_once("</USER_REQUEST>"))
+    else {
+        return false;
+    };
+    request.split(&format!("\n[cas #{id} ")).skip(1).any(|frame| {
+        framed_body(frame)
+            .and_then(|text| text.trim_start().strip_prefix(body))
+            .is_some_and(|rest| {
+                rest.trim().is_empty()
+                    || rest.trim_start_matches([' ', '\t', '\r']).starts_with('\n')
+                        && rest.trim_start().strip_prefix("[cas #").is_some_and(|next| framed_body(next).is_some())
+            })
+    })
+}
+
+/// The text below a `[cas #N ...]` line, given what follows the marker. The
+/// line must be a whole machine stamp (`cas_notices::provenance`), so prose
+/// that only mentions a message never borrows the next frame's body.
+fn framed_body(after_marker: &str) -> Option<&str> {
+    let (line, body) = after_marker.split_once('\n')?;
+    let (stamp, _) = line.split_once(']')?;
+    (line.trim_end().ends_with(']') && (stamp.ends_with("s first") || stamp.ends_with("s replay"))).then_some(body)
+}
+
+/// agy submitted held input 2 to 37 seconds after the turn end, in 43 recorded
+/// cases (GH #3012).
+const AGY_SUBMIT_SECS: i64 = 60;
+
+/// Whether agy still holds input typed at `delivered_at` behind the turn that
+/// was running then. agy submits all held input when that turn ends, so nothing
+/// is held once a new `USER_INPUT` appears or [`AGY_SUBMIT_SECS`] pass after the
+/// end. Nor is it when the worker has written no output for `stall_secs`: an
+/// error, a system notice or an unknown step is not its work. This is never
+/// evidence of a read.
+pub fn agy_holds_input(path: &Path, delivered_at: DateTime<Utc>, now: DateTime<Utc>, stall_secs: i64) -> bool {
+    // Steps carry whole seconds. A turn end in the delivery second may be
+    // either side of it, so it counts as after.
+    let delivered = delivered_at.timestamp();
+    let (mut running, mut submitted, mut ended, mut latest) = (false, false, None, None);
+    for_each_jsonl(path, |value| {
+        let Some(at) = agy_step_time(value).filter(|at| *at <= now) else {
+            return;
+        };
+        match agy_step(value) {
+            AgyStep::TurnStart if at.timestamp() <= delivered => {
+                running = true;
+                latest = Some(at);
+            }
+            AgyStep::TurnStart => {
+                submitted |= value.get("type").and_then(Value::as_str) == Some("USER_INPUT");
+            }
+            AgyStep::TurnEnd if at.timestamp() < delivered => running = false,
+            AgyStep::TurnEnd => {
+                ended = ended.or(Some(at));
+                latest = Some(at);
+            }
+            AgyStep::ToolCalls(_) | AgyStep::ToolResult => latest = Some(at),
+            AgyStep::Other => {}
+        }
+    });
+    let within = |at: DateTime<Utc>, secs| (now - at).num_seconds() <= secs;
+    running
+        && !submitted
+        && ended.is_none_or(|at| within(at, AGY_SUBMIT_SECS))
+        && latest.is_some_and(|at| within(at, stall_secs))
 }
 
 /// Whether a Claude transcript's bounded tail holds a turn record written at or
@@ -505,7 +608,7 @@ fn text_matches_queued_prompt(text: &str, prompt: &str, notification_id: Option<
         let Some(frame) = text.strip_prefix(&format!("[cas #{id} ")) else {
             return false;
         };
-        let Some((_, body)) = frame.split_once("]\n") else {
+        let Some(body) = framed_body(frame) else {
             return false;
         };
         // A machine frame alone is never consumption: the entire stored body

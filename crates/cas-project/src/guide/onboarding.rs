@@ -147,7 +147,7 @@ impl Guide {
             return Err(UNVERIFIED);
         }
         let snapshot = inventory(self.dir(), slug).map_err(|_| UNVERIFIED)?.ok_or(UNVERIFIED)?;
-        let (evidence, infra) = self.evidence(&root, &key, &reread, Some(&snapshot), None).map_err(|_| UNVERIFIED)?;
+        let (evidence, infra) = self.evidence(&root, &key, &reread, Some(&snapshot), Some(&cli)).map_err(|_| UNVERIFIED)?;
         if infra != result.infra || reread.scan != result.entry.scan || saved.is_some_and(|before| before != snapshot) {
             return Err(UNVERIFIED);
         }
@@ -157,7 +157,7 @@ impl Guide {
         result.missing = missing(&result.entry.project, true);
         result.status = if !sync {
             OnboardStatus::LocalOnly
-        } else if applied.pushed_to.is_some_and(|upstream| cli.synced(&upstream, &result.entry.project.slug)) {
+        } else if applied.pushed && cli.synced(&result.entry.project.slug) {
             OnboardStatus::Synced
         } else {
             result.recovery = Some("Saved locally. Check the Guide remote and retry sharing with the returned revision.".into());
@@ -179,7 +179,8 @@ impl Guide {
         let findings: Vec<_> = entry.drift.iter().filter(|finding| {
             matches!(finding.kind, scan::FindingKind::LinkBroken | scan::FindingKind::LinkStale)
         }).collect();
-        let inputs = (self.dir(), root, key, &project.cassy_project_id, &project.repo, &project.slug, &entry.scan, &entry.scan_error, saved, &proposed, links, findings);
+        let destination = cli.and_then(|cli| cli.destination.as_ref());
+        let inputs = (self.dir(), destination, root, key, &project.cassy_project_id, &project.repo, &project.slug, &entry.scan, &entry.scan_error, saved, &proposed, links, findings);
         let bytes = serde_json::to_vec(&inputs).map_err(|_| UNWRITABLE)?;
         let evidence = hex::encode(Sha256::digest(bytes));
         let report = saved.map(|snapshot| &snapshot["report"]).or(proposed.as_ref());

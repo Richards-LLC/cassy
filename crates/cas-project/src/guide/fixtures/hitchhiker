@@ -6,11 +6,31 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-import tempfile
 
 args = sys.argv[1:]
 hub = Path.cwd()
 registry = hub / "projects.yaml"
+
+
+def git(*args):
+    return subprocess.check_output(["git", "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid",
+                                    *args], text=True, env={"PATH": "/usr/bin:/bin", "GIT_ALLOW_PROTOCOL": "file"}).strip()
+
+
+if args == ["init-fixture"]:
+    assert registry.is_file()
+    if not Path(".git").exists():
+        git("init", "-q")
+    assert not git("remote") and not git("for-each-ref") and not git("ls-files")
+    git("symbolic-ref", "HEAD", "refs/heads/main")
+    git("init", "-q", "--bare", "-b", "main", ".git/fixture.git")
+    git("remote", "add", "origin", ".git/fixture.git")
+    git("add", "projects.yaml")
+    git("commit", "-qm", "Initial registry")
+    git("push", "-qu", "origin", "main")
+    sys.exit(0)
+
+
 assert Path(os.environ["HITCHHIKER_HUB"]) == hub
 if Path("expect-worker").exists():
     assert "SSH_AUTH_SOCK" not in os.environ
@@ -31,11 +51,6 @@ def revision(project):
         return "sha256:" + hashlib.sha256(json.dumps(project, sort_keys=True).encode()).hexdigest()
 
 
-def git(*args):
-    return subprocess.check_output(["git", "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid",
-                                    *args], text=True).strip()
-
-
 if args == ["capabilities", "--json"]:
     if Path("old-cli").exists():
         sys.exit(1)
@@ -53,10 +68,6 @@ if args[0] == "infra":
     reply(slug=Path(args[1]).name, **report)
 assert args[args.index("--hub") + 1] == str(hub) and "--json" in args
 if args[:2] == ["sync", "status"]:
-    if not Path(".git").exists():
-        git("init", "-q")
-    if "origin" not in git("remote").splitlines():
-        git("remote", "add", "origin", "https://example.invalid/hub.git")
     reply(is_git_repo=True, branch="main", upstream="other/main" if Path("wrong-upstream").exists() else "origin/main", state="synced", last_synced_at="2026-12-28T00:00:00Z",
           ahead=int(Path("queued").exists()), behind=0, dirty_other_files=["untracked-file"],
           dirty_hub_files=["guide/infra/another.json"] if Path("dirty").exists() else [])
@@ -115,14 +126,13 @@ if push and Path("sync-fails").exists():
     print("remote: pre-receive hook declined", file=sys.stderr)
     reply(6, code="sync_conflict", saved_locally=True, synced=False, revision_before=before, revision_after=revision(project))
 if push:
-    # Simulate the fetched tracking ref without network access or touching the caller's index.
-    with tempfile.TemporaryDirectory() as tmp:
-        os.environ["GIT_INDEX_FILE"] = str(Path(tmp) / "index")
-        git("add", "projects.yaml")
-        if not Path("omit-snapshot").exists():
-            git("add", f"guide/infra/{slug}.json")
-        commit = git("commit-tree", git("write-tree"), "-m", "Fixture")
-        git("update-ref", "refs/remotes/origin/main", commit)
-    Path("remote.json").write_bytes(registry.read_bytes())
+    git("add", "projects.yaml")
+    if not Path("omit-snapshot").exists():
+        git("add", f"guide/infra/{slug}.json")
+    # HHG skips the push when nothing changed, even with a stale tracking ref.
+    if git("diff", "--cached", "--name-only"):
+        git("commit", "-qm", "Fixture")
+        git("push", "-q", "origin", "main")
+        Path("remote.json").write_text(git("show", "origin/main:projects.yaml"))
 reply(schema_version=1, slug=slug, revision_before=before, revision_after=revision(project),
       changed_fields=changed, infra_snapshot_saved="--save-infra" in args, sync="synced" if push else "skipped")

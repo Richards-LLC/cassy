@@ -572,10 +572,9 @@ pub fn revalidate_event_for_delivery_with_context(
 /// live git when its prompt was GENERATED (`check_merge_alert_freshness`, at
 /// the top of the daemon tick) and could be retracted afterwards only if it
 /// was still sitting unread in a Teams inbox (`prune_stale_merge_alerts`) —
-/// so nothing covered the window in between, which is not idle time: the same
-/// tick runs `handle_epic_change`, and that performs merges. An alert whose
-/// premise was killed by the daemon's own merge, mid-tick, was still injected
-/// quoting the pre-merge tip. A PTY-delivered factory (no Teams inbox) had no
+/// so nothing covered the window in between, when a supervisor merge can land.
+/// An alert whose premise was killed by that merge was still injected quoting
+/// the pre-merge tip. A PTY-delivered factory (no Teams inbox) had no
 /// retraction path at all, so for it this is the only check that ever runs.
 ///
 /// `repo_root` is the main checkout all `factory/*` and `epic/*` branches live

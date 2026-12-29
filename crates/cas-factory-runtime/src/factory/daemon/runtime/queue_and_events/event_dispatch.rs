@@ -1129,9 +1129,8 @@ impl FactoryDaemon {
 
     /// Handle epic state change
     ///
-    /// Manages git branches when epic state transitions:
     /// - Started: Creates epic branch, workers branch from it
-    /// - Completed: Merges worker branches to epic branch
+    /// - Completed: Clears the title; no branch or worktree changes
     pub(in super::super) async fn handle_epic_change(
         &mut self,
         change: EpicStateChange,
@@ -1173,56 +1172,10 @@ impl FactoryDaemon {
             } => {
                 set_terminal_title(self.app.project_path(), None);
 
-                // Merge worker branches to epic branch
-                tracing::info!(
-                    "EPIC {} ({}) completed - merging worker branches",
-                    epic_id,
-                    epic_title
-                );
-
-                match self.app.merge_workers_to_epic() {
-                    Ok(results) => {
-                        let success_count = results.iter().filter(|(_, ok, _)| *ok).count();
-                        let fail_count = results.len() - success_count;
-
-                        if fail_count > 0 {
-                            let failures: Vec<_> = results
-                                .iter()
-                                .filter(|(_, ok, _)| !ok)
-                                .map(|(name, _, msg)| {
-                                    format!(
-                                        "{}: {}",
-                                        name,
-                                        msg.as_deref().unwrap_or("unknown error")
-                                    )
-                                })
-                                .collect();
-                            tracing::warn!(
-                                "EPIC {} merge: {}/{} workers merged. Failures: {:?}",
-                                epic_id,
-                                success_count,
-                                results.len(),
-                                failures
-                            );
-                            self.app.set_error(format!(
-                                "Epic merge: {fail_count} worker(s) failed to merge"
-                            ));
-                        } else {
-                            tracing::info!(
-                                "EPIC {} merge complete: all {} workers merged",
-                                epic_id,
-                                success_count
-                            );
-                        }
-                    }
-                    Err(e) => {
-                        tracing::error!("Failed to merge workers for EPIC {}: {}", epic_id, e);
-                        self.app.set_error(format!("Failed to merge workers: {e}"));
-                    }
-                }
-
-                // Note: Worker branch cleanup is handled via /factory-merge-epic skill
-                // to give supervisor control over the cleanup process
+                // The close gate already verified the epic branch, and the session's
+                // workers may be on unrelated targets. Merging and cleanup stay
+                // explicit supervisor actions.
+                tracing::info!("EPIC {} ({}) completed", epic_id, epic_title);
             }
         }
         Ok(())

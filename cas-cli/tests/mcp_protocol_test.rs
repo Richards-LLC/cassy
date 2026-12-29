@@ -2210,6 +2210,8 @@ fn guide_entry_saved_in_the_cli_is_read_and_edited_over_mcp() {
         // The shared Hitchhiker fixture reads the JSON subset of YAML.
         let before = serde_json::to_vec(&serde_yaml::from_slice::<Value>(&on_disk).unwrap()).unwrap();
         std::fs::write(&registry, &before).unwrap();
+        assert!(Command::new(&hhg).arg("init-fixture").current_dir(&guide).env_clear()
+            .env("PATH", "/usr/bin:/bin").status().unwrap().success());
         let workflow = project.join(".github/workflows/deploy.yml");
         std::fs::create_dir_all(workflow.parent().unwrap()).unwrap();
         std::fs::write(&workflow, "name: Deploy").unwrap();

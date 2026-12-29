@@ -23,6 +23,8 @@ use serde_json::Value;
 
 use crate::factory::daemon::hooks;
 use super::commander_mirror::{RolloutOwnership, codex_rollout_owns_recipient, no_action_reply};
+use super::jobs::on_writer;
+use super::prompt_queue_jobs::{MIRROR_WRITE, job_thread_prompt_queue};
 use super::provider_refusal::Refusal;
 use cas_delivery::provider_refusal::is_provider_policy_refusal;
 use super::work_events::{
@@ -872,9 +874,14 @@ impl Pending {
             self.observed_task_id = extract_assignment_task_id(prompt);
         }
         let (channel, may_answer, notice_kind, message_id) = wake(root, prompt, origin, agent, session, queue, agents);
-        if agent.role == AgentRole::Supervisor && let (Some(id), Some(at)) = (message_id, self.started)
-            && let Err(error) = crate::supervisor_message_wakes::record_started(root, id, &agent.name, at) {
-            tracing::warn!(%error, "could not record supervisor wake start");
+        if agent.role == AgentRole::Supervisor && let (Some(id), Some(at)) = (message_id, self.started) {
+            let (root, name) = (root.to_owned(), agent.name.clone());
+            let recorded = on_writer(MIRROR_WRITE, move || {
+                crate::supervisor_message_wakes::record_started(&root, id, &name, at)
+            });
+            if let Err(error) = recorded.and_then(|recorded| recorded) {
+                tracing::warn!(%error, "could not record supervisor wake start");
+            }
         }
         self.wake = Some(channel);
         self.notice_kind = notice_kind;
@@ -1039,6 +1046,7 @@ impl Cursor {
                 .native_session
                 .as_deref()
                 .unwrap_or(&self.source.harness_session);
+            let mut invocations = Vec::new();
             for read in completed_skill_reads {
                 let canonical_call_id = if self.source.cli == cas_mux::SupervisorCli::Agy {
                     if let Some(native_id) = read.native_call_id.as_deref() {
@@ -1094,7 +1102,7 @@ impl Cursor {
                     &read.skill_name,
                     &read.resource_path,
                 );
-                let _ = store.record_skill_invocation(&cas_store::NewSkillInvocation {
+                invocations.push(cas_store::NewSkillInvocation {
                     event_key,
                     project_id: project_id.clone(),
                     session_id: self.source.agent_id.clone(),
@@ -1109,6 +1117,11 @@ impl Cursor {
                     invoked_at: Some(at.to_rfc3339()),
                 });
             }
+            let _ = on_writer(MIRROR_WRITE, move || {
+                for invocation in &invocations {
+                    let _ = store.record_skill_invocation(invocation);
+                }
+            });
         }
         // agy turns were never recorded under an actor key, and its step
         // indexes restart in every conversation of one Cassy session.
@@ -1141,7 +1154,11 @@ impl Cursor {
             return;
         }
         while let Some((event, aliases, _)) = self.outbox.front() {
-            match crate::quality_ledger::emit_turn_checked(root, event, aliases) {
+            let (cas, event, aliases) = (root.to_owned(), event.clone(), aliases.clone());
+            let recorded = on_writer(MIRROR_WRITE, move || {
+                crate::quality_ledger::emit_turn_checked(&cas, &event, &aliases)
+            });
+            match recorded.and_then(|recorded| Ok(recorded?)) {
                 Ok((inserted, _)) => {
                     self.inserted += usize::from(inserted);
                     // Whether an alert went out is its own keyed writes' fact,
@@ -1729,7 +1746,10 @@ impl Cursor {
             for row in live_registrations_of_this_thread {
                 let recorded = crate::agent_model::AgentModel::from_agent(row);
                 if (recorded.model.as_deref(), recorded.effort.as_deref()) != (Some(model.as_str()), effort.as_deref()) {
-                    crate::agent_model::record(root, &row.id, Some(model.as_str()), effort.as_deref());
+                    let (root, id, model, effort) = (root.to_owned(), row.id.clone(), model.clone(), effort.clone());
+                    let _ = on_writer(MIRROR_WRITE, move || {
+                        crate::agent_model::record(&root, &id, Some(model.as_str()), effort.as_deref());
+                    });
                 }
             }
         }
@@ -1739,24 +1759,30 @@ impl Cursor {
 
 /// A recorded supervisor turn may start the automatic handoff and clear; a queued clear is
 /// confirmed from the new transcript.
-fn auto_clear(root: &Path, session: &str, queue: &dyn PromptQueueStore, agent: &Agent, cursor: &mut Cursor) {
+fn auto_clear(root: &Path, session: &str, agent: &Agent, cursor: &mut Cursor) {
     use crate::supervisor_auto_clear as auto;
     if !cursor.caught_up { return; }
     let Some(at) = cursor.clear_boundary else { return; };
-    let turn = auto::TurnEnd {
-        agent,
-        cli: cursor.source.cli,
-        factory_session: session,
-        harness_session: &cursor.source.harness_session,
-        usage: cursor.context_usage.map(|usage| auto::ContextOccupancy {
-            input_tokens: usage.input_tokens,
-            model_context_window: usage.model_context_window,
-        }),
-        hard_limit: cursor.context_exhausted,
-        at,
-        mid_turn: cursor.pending.is_some(),
-    };
-    match auto::on_turn_end(root, queue, &turn) {
+    let (root, session, agent) = (root.to_owned(), session.to_owned(), agent.clone());
+    let (cli, harness_session) = (cursor.source.cli, cursor.source.harness_session.clone());
+    let usage = cursor.context_usage.map(|usage| auto::ContextOccupancy {
+        input_tokens: usage.input_tokens,
+        model_context_window: usage.model_context_window,
+    });
+    let (hard_limit, mid_turn) = (cursor.context_exhausted, cursor.pending.is_some());
+    let advanced = on_writer(MIRROR_WRITE, move || {
+        auto::on_turn_end(&root, job_thread_prompt_queue(&root)?.as_ref(), &auto::TurnEnd {
+            agent: &agent,
+            cli,
+            factory_session: &session,
+            harness_session: &harness_session,
+            usage,
+            hard_limit,
+            at,
+            mid_turn,
+        })
+    });
+    match advanced.and_then(|advanced| advanced) {
         Ok(false) => cursor.clear_boundary = None,
         Ok(true) => {}
         Err(error) => tracing::warn!(%error, "automatic supervisor clear step deferred"),
@@ -1944,14 +1970,17 @@ impl Scanner {
                     tracing::debug!(%error, "turn ledger transcript read deferred");
                 }
                 if self.since.is_none() && agent.role == AgentRole::Supervisor && agent.is_alive() {
-                    auto_clear(root, session, queue, agent, cursor);
+                    auto_clear(root, session, agent, cursor);
                 }
                 // Alert in transcript order once every read turn is recorded;
                 // a failed write keeps that refusal and the ones after it.
                 if self.since.is_none() && agent.is_alive() && cursor.caught_up && cursor.outbox.is_empty() {
-                    while cursor.refused.front()
-                        .is_some_and(|refusal| super::provider_refusal::alert(root, session, agent, refusal))
-                    {
+                    while let Some(refusal) = cursor.refused.front().cloned() {
+                        let (root, session, agent) = (root.to_owned(), session.to_owned(), agent.clone());
+                        let alerted = on_writer(MIRROR_WRITE, move || {
+                            super::provider_refusal::alert(&root, &session, &agent, &refusal)
+                        });
+                        if !alerted.unwrap_or(false) { break; }
                         cursor.refused.pop_front();
                     }
                 }

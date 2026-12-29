@@ -1429,3 +1429,74 @@ pub async fn reexec_flush_refusal_names_writes_stuck_behind_the_store_writer_gh2
     jobs.flush_for_reexec(&cas_dir, Duration::from_millis(200)).await.unwrap();
     drop(release);
 }
+
+/// GH #3012: the mirror scan held the single writer while it read transcripts, so assignments
+/// waited behind it. A held read now leaves the writer free, a failed reply write is retried, and
+/// each reply is delivered once.
+#[test]
+pub fn a_held_transcript_read_leaves_the_writer_free_and_loses_no_reply() {
+    use super::super::commander_mirror::{scan_supervisor_replies, tests::TurnFixture};
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let mut fixture = TurnFixture::new(cas_mux::SupervisorCli::Claude);
+    std::fs::remove_file(fixture.root.join("config.toml")).unwrap();
+    let agent = &mut fixture.agents[0];
+    agent.role = cas_types::AgentRole::Supervisor;
+    for suffix in ["cli", "account_dir"] {
+        let value = agent.metadata.remove(&format!("worker_{suffix}")).unwrap();
+        agent.metadata.insert(format!("supervisor_{suffix}"), value);
+    }
+    let turn = |id: &str| {
+        let at = chrono::Utc::now().to_rfc3339();
+        [serde_json::json!({"type":"user","promptId":id,"uuid":id,"timestamp":at,"message":{"content":format!("question {id}")}}),
+            serde_json::json!({"type":"assistant","timestamp":at,"message":{"role":"assistant","stop_reason":"end_turn",
+                "content":[{"type":"text","text":format!("Answer {id}")}]}})]
+    };
+    let root = fixture.root.clone();
+    let db = rusqlite::Connection::open(root.join("cas.db")).unwrap();
+    db.busy_timeout(Duration::from_secs(5)).unwrap();
+    let replies = || db.prepare("SELECT json_extract(prompt, '$.message') FROM prompt_queue WHERE target = 'operator' ORDER BY id")
+        .unwrap().query_map([], |row| row.get::<_, String>(0)).unwrap().map(Result::unwrap).collect::<Vec<_>>();
+    let writer = TestWriter::start(false);
+    let mut jobs = jobs_on(&writer);
+    let scan = |jobs: &mut QueueJobs, hook: Option<Box<dyn FnOnce(&Path) + Send>>| {
+        let (root, project, agents) = (root.clone(), fixture.temp.path().to_owned(), fixture.agents.clone());
+        jobs.submit_mirror_scan(move |state| {
+            state.turns.before_read = hook;
+            let queue = job_thread_prompt_queue(&root).unwrap();
+            scan_supervisor_replies(&root, &project, "factory-1", queue.as_ref(), &agents, state);
+        });
+    };
+
+    fixture.append(&turn("first"));
+    db.execute_batch("CREATE TRIGGER reply_down BEFORE INSERT ON prompt_queue WHEN NEW.target = 'operator'
+        BEGIN SELECT RAISE(ABORT, 'store unavailable'); END").unwrap();
+    let (reading_tx, reading) = mpsc::channel::<()>();
+    let (release, held) = mpsc::channel::<()>();
+    scan(&mut jobs, Some(Box::new(move |_| {
+        reading_tx.send(()).unwrap();
+        let _ = held.recv();
+    })));
+    reading.recv_timeout(Duration::from_secs(10)).unwrap();
+    let assigned = root.clone();
+    jobs.submit_external(refresh_spec("AssignmentWrite", "AssignmentWrite", Lane::Write, 1), move || {
+        Box::new(enqueue(&assigned, "worker-a", "assignment"))
+    });
+    settle(&mut jobs, |jobs| !jobs.take_external_completions().is_empty());
+    assert!(jobs.mirror_in_flight, "the assignment landed while the transcript read was still held");
+    release.send(()).unwrap();
+    settle(&mut jobs, |jobs| !jobs.mirror_in_flight);
+    assert!(replies().is_empty(), "the reply write failed");
+
+    db.execute_batch("DROP TRIGGER reply_down").unwrap();
+    scan(&mut jobs, None);
+    settle(&mut jobs, |jobs| !jobs.mirror_in_flight);
+    assert_eq!(replies(), ["Answer first"], "an unchanged transcript is read again after a failed write");
+    fixture.append(&turn("second"));
+    for _ in 0..2 {
+        scan(&mut jobs, None);
+        settle(&mut jobs, |jobs| !jobs.mirror_in_flight);
+    }
+    assert_eq!(replies(), ["Answer first", "Answer second"]);
+    let mirrored: Vec<_> = writer.ran().into_iter().filter(|(label, _)| *label == "MirrorWrite").collect();
+    assert!(!mirrored.is_empty() && mirrored.iter().all(|(_, thread)| thread == "test-store-writer"), "{mirrored:?}");
+}

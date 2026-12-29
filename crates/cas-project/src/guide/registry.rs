@@ -20,6 +20,9 @@ use crate::cloud::config::{
 };
 use crate::store::known_repos::host_cas_dir;
 
+#[path = "onboarding.rs"]
+pub(crate) mod onboarding;
+
 const FILE: &str = "projects.yaml";
 const SETTING: &str = "guide-dir";
 /// Entry key holding the scanned file hashes that drift is measured against.
@@ -70,7 +73,14 @@ struct Identity {
 impl Guide {
     /// `CAS_GUIDE_DIR` when set, otherwise the checkout saved by [`Guide::remember`].
     pub fn configured() -> Result<Self, GuideError> {
-        Self::resolve(std::env::var_os("CAS_GUIDE_DIR"), &host_cas_dir())
+        match Self::resolve(std::env::var_os("CAS_GUIDE_DIR"), &host_cas_dir()) {
+            Err(GuideError::NotConfigured) => Self::hub_override()?.ok_or(GuideError::NotConfigured),
+            result => result,
+        }
+    }
+
+    fn hub_override() -> Result<Option<Self>, GuideError> {
+        std::env::var_os("HITCHHIKER_HUB").filter(|dir| !dir.is_empty()).map(|dir| Self::at(Path::new(&dir))).transpose()
     }
 
     fn resolve(env: Option<OsString>, host: &Path) -> Result<Self, GuideError> {
@@ -128,8 +138,13 @@ impl Guide {
     pub fn preview(&self, project_root: &Path) -> Result<Entry, GuideError> {
         let id = identity(project_root)?;
         let loaded = self.load()?;
+        let index = target(&loaded.projects, &id)?;
+        Ok(Self::observed(project_root, id, &loaded, index))
+    }
+
+    fn observed(project_root: &Path, id: Identity, loaded: &Loaded, index: Option<usize>) -> Entry {
         let scanned = scan::scan(project_root);
-        let (mut entry, baseline) = match target(&loaded.projects, &id)? {
+        let (mut entry, baseline) = match index {
             Some(i) => (on_disk(loaded.raw(i), &loaded.projects[i]), baseline(loaded.raw(i))),
             None => (
                 Entry {
@@ -145,7 +160,7 @@ impl Guide {
         };
         entry.project.cassy_project_id.get_or_insert(id.key);
         observe(&mut entry, project_root, scanned, baseline.as_ref());
-        Ok(entry)
+        entry
     }
 
     /// Adds or replaces the entry of `project_root`. `base_revision` is the revision the edit was read at.

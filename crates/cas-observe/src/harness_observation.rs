@@ -150,15 +150,20 @@ fn agy_input_carries(content: &str, id: i64, body: &str) -> bool {
     })
 }
 
+/// agy submitted held input 2 to 37 seconds after the turn end, in 43 recorded
+/// cases (GH #3012).
+const AGY_SUBMIT_SECS: i64 = 60;
+
 /// Whether agy still holds input typed at `delivered_at` behind the turn that
-/// was running then. agy submits held input when that turn ends, so a turn end
-/// or a new `USER_INPUT` since delivery means nothing is held. So does a
-/// transcript with no step for `stall_secs`. This is never evidence of a read.
+/// was running then. agy submits all held input when that turn ends, so nothing
+/// is held once a new `USER_INPUT` appears or [`AGY_SUBMIT_SECS`] pass after the
+/// end. A transcript with no step for `stall_secs` holds nothing either. This is
+/// never evidence of a read.
 pub fn agy_holds_input(path: &Path, delivered_at: DateTime<Utc>, now: DateTime<Utc>, stall_secs: i64) -> bool {
     // Steps carry whole seconds. A turn end in the delivery second may be
     // either side of it, so it counts as after.
     let delivered = delivered_at.timestamp();
-    let (mut running, mut released, mut latest) = (false, false, None);
+    let (mut running, mut submitted, mut ended, mut latest) = (false, false, None, None);
     for_each_jsonl(path, |value| {
         let Some(at) = agy_step_time(value).filter(|at| *at <= now) else {
             return;
@@ -167,14 +172,18 @@ pub fn agy_holds_input(path: &Path, delivered_at: DateTime<Utc>, now: DateTime<U
         match agy_step(value) {
             AgyStep::TurnStart if at.timestamp() <= delivered => running = true,
             AgyStep::TurnStart => {
-                released |= value.get("type").and_then(Value::as_str) == Some("USER_INPUT");
+                submitted |= value.get("type").and_then(Value::as_str) == Some("USER_INPUT");
             }
             AgyStep::TurnEnd if at.timestamp() < delivered => running = false,
-            AgyStep::TurnEnd => released = true,
+            AgyStep::TurnEnd => ended = ended.or(Some(at)),
             _ => {}
         }
     });
-    running && !released && latest.is_some_and(|at| (now - at).num_seconds() <= stall_secs)
+    let within = |at: DateTime<Utc>, secs| (now - at).num_seconds() <= secs;
+    running
+        && !submitted
+        && ended.is_none_or(|at| within(at, AGY_SUBMIT_SECS))
+        && latest.is_some_and(|at| within(at, stall_secs))
 }
 
 /// Whether a Claude transcript's bounded tail holds a turn record written at or

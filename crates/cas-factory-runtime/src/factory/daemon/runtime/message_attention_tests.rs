@@ -661,9 +661,10 @@ pub fn an_agy_worker_alarms_only_when_its_own_turn_no_longer_holds_the_message()
     let sent = |text: &str| input(&format!("[cas #ID supervisor-authored 0s first] [7:28 AM ET]\n\n{text}\n[cas #9999 supervisor-authored 0s first] [7:30 AM ET]\n\nAnother"));
     for (case, conversation, steps, attention) in [
         ("active turn", "own", vec![start.clone(), work(400), work(20)], MessageAttention::Held),
+        ("its turn just ended", "own", vec![start.clone(), work(400), end(20)], MessageAttention::Held),
         ("its body was submitted", "own", vec![start.clone(), end(60), (60, "USER_INPUT", sent(BODY))], MessageAttention::Consumed),
         ("only a pointer was submitted", "own", vec![start.clone(), end(60), (60, "USER_INPUT", sent("Read message ID")), work(20)], MessageAttention::Needed),
-        ("a later turn runs without it", "own", vec![start.clone(), end(60), (50, "SYSTEM_MESSAGE", "task done".into()), work(20)], MessageAttention::Needed),
+        ("a later turn runs without it", "own", vec![start.clone(), end(120), (110, "SYSTEM_MESSAGE", "task done".into()), work(20)], MessageAttention::Needed),
         ("idle", "own", vec![start.clone(), end(910)], MessageAttention::Needed),
         ("stale turn", "own", vec![start.clone(), work(700)], MessageAttention::Needed),
         ("only a nested agy is active", "nested", vec![start.clone(), work(20)], MessageAttention::Needed),

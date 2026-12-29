@@ -122,11 +122,17 @@ function linkedPath(target: string): string {
 
 // Compact status lines render inline text but never hydrate media placeholders.
 export function hasReplyMedia(source: string): boolean {
-  for (const match of source.matchAll(/`([^`\n]+)`|(!?)\[[^\]\n]*\]\(([^)\n]+)\)|\//g)) {
+  for (const match of source.matchAll(/`([^`\n]+)`|(!?)\[[^\]\n]*\]\(([^)\n]+)\)/g)) {
     const [, code, image, url] = match;
     if (code && fileReference(code)) return true;
     if (url && (image ? imageReference(url) : fileReference(linkedPath(unwrapLinkTarget(url))))) return true;
-    if (match[0] === "/" && bareFilePathAt(source, match.index)) return true;
+  }
+  // appendInline also sees paths inside emphasis and link labels. Keep the
+  // original for paths whose filenames contain literal formatting characters.
+  for (const text of [source, source.replace(/\*|~~|\[/g, " ")]) {
+    for (const slash of text.matchAll(/\//g)) {
+      if (bareFilePathAt(text, slash.index)) return true;
+    }
   }
   return false;
 }

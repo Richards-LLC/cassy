@@ -141,7 +141,11 @@ describe("threadModel", () => {
       expect(foldsAsStatus(block), block).toBe(false);
     }
     expect(foldsAsStatus("**Merged.** Gate 11 of 14 green")).toBe(true);
-    for (const media of ["![Plot](artifact:art-1)", "![Plot](plots/a.png)", "/repo/report.pdf", "`/repo/one file.html`", "[Notes](file:///repo/notes.md#L2)"]) {
+    for (const media of [
+      "![Plot](artifact:art-1)", "![Plot](plots/a.png)", "`/repo/one file.html`", "[Notes](file:///repo/notes.md#L2)",
+      "/repo/report.pdf", "**/repo/report.pdf**", "*/repo/report.pdf*", "~~/repo/report.pdf~~",
+      "[/repo/report.pdf](https://example.test)",
+    ]) {
       expect(foldsAsStatus(media), media).toBe(false);
     }
   });

@@ -577,9 +577,70 @@ fn secret_write_targets(input: &HookInput) -> Vec<String> {
     targets.into_iter().map(|target| cwd.join(target).to_string_lossy().into_owned()).collect()
 }
 
+fn protected_file_matches(input: &HookInput, path: &str, pattern: &str) -> bool {
+    let matches = path.ends_with(pattern) || path.contains(&format!("/{pattern}"));
+    if pattern != ".env" {
+        return matches;
+    }
+    // A bare relative .env variant has no leading slash.
+    (matches || path.starts_with(".env")) && !inspectable_guide_contract(input, path)
+}
+
+/// Only direct reads and whole-file writes can establish the complete contract.
+/// An existing file must itself be safe, even when a Write would replace it.
+fn inspectable_guide_contract(input: &HookInput, path: &str) -> bool {
+    use cas_project::guide::is_env_op_contract;
+    use std::io::Read;
+
+    const MAX_BYTES: u64 = 256 * 1024;
+    if path != ".env.op" && !path.ends_with("/.env.op") {
+        return false;
+    }
+    let write = match input.tool_name.as_deref() {
+        Some("Read") => false,
+        Some("Write") => {
+            let content = input.tool_input.as_ref().and_then(|data| data.get("content")).and_then(|value| value.as_str());
+            if !content.is_some_and(|text| text.len() as u64 <= MAX_BYTES && is_env_op_contract(text)) {
+                return false;
+            }
+            true
+        }
+        _ => return false,
+    };
+    let path = Path::new(&input.cwd).join(path);
+    let Some(parent) = path.parent() else { return false };
+    // Reject symlinked parents, traversal and an enclosing protected .env name.
+    if parent.to_string_lossy().contains("/.env") || !parent.canonicalize().is_ok_and(|real| real == parent) {
+        return false;
+    }
+    match path.symlink_metadata() {
+        Err(err) => return write && err.kind() == std::io::ErrorKind::NotFound,
+        Ok(meta) if !meta.is_file() => return false,
+        Ok(_) => {}
+    }
+    let mut options = std::fs::File::options();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let Ok(file) = options.open(path) else { return false };
+    let Ok(meta) = file.metadata() else { return false };
+    #[cfg(unix)]
+    if std::os::unix::fs::MetadataExt::nlink(&meta) != 1 {
+        return false;
+    }
+    let mut text = String::new();
+    meta.is_file() && file.take(MAX_BYTES + 1).read_to_string(&mut text).is_ok()
+        && text.len() as u64 <= MAX_BYTES && is_env_op_contract(&text)
+}
+
 /// The native entry's fail-open answer when the hook cannot run with its stores: the guards
 /// that need none, then the default secret-file patterns (R5).
 pub fn pre_tool_without_stores(input: &HookInput) -> HookOutput {
+    let canonical_input = tool_alias::canonical(input);
+    let input = &*canonical_input;
     let output = handle_pre_tool_use(input, None).unwrap_or_else(|_| HookOutput::empty());
     if crate::gates::facts::hook_denial(&output).is_some() {
         return output;
@@ -588,7 +649,7 @@ pub fn pre_tool_without_stores(input: &HookInput) -> HookOutput {
     let shell_targets = secret_write_targets(input);
     let file_path = input.tool_input.as_ref().and_then(|tool_input| tool_input.get("file_path")).and_then(|path| path.as_str());
     let secret = file_path.into_iter().chain(shell_targets.iter().map(String::as_str)).any(|path| {
-        protection.files.iter().any(|pattern| path.ends_with(pattern.as_str()) || path.contains(&format!("/{pattern}")))
+        protection.files.iter().any(|pattern| protected_file_matches(input, path, pattern))
             || protection.patterns.iter().any(|pattern| path.ends_with(pattern.as_str()) || path.contains(pattern.as_str()))
     });
     if secret {
@@ -1471,7 +1532,7 @@ fn handle_pre_tool_use_checked(
                 if pattern == ".env" && exact_granted {
                     continue;
                 }
-                if path.ends_with(pattern) || path.contains(&format!("/{pattern}")) {
+                if protected_file_matches(input, path, pattern) {
                     let reason = crate::gates::tag("H-33", format!("Protected file: {pattern} files may contain secrets"));
                     if !(sandbox_denies_secret(path) && shadowed_by_sandbox(input, tool_name, Some(cas_root), &reason)) {
                         return Ok(HookOutput::with_pre_tool_permission("deny", &reason));

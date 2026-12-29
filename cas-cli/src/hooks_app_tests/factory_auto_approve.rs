@@ -20,7 +20,11 @@ fn call(
     tool: &str,
     data: serde_json::Value,
 ) -> cas_core::hooks::types::HookOutput {
-    let input = HookInput {
+    handle_pre_tool_use(&tool_input(cwd, tool, data), Some(root)).expect("pending tool handler")
+}
+
+fn tool_input(cwd: &std::path::Path, tool: &str, data: serde_json::Value) -> HookInput {
+    HookInput {
         session_id: "credential-write-cas-5c83".into(),
         cwd: cwd.to_string_lossy().into(),
         hook_event_name: "PreToolUse".into(),
@@ -28,8 +32,7 @@ fn call(
         tool_input: Some(data),
         agent_role: Some("worker".into()),
         ..HookInput::default()
-    };
-    handle_pre_tool_use(&input, Some(root)).expect("pending tool handler")
+    }
 }
 
 fn assert_same_denial(
@@ -176,6 +179,70 @@ fn bash_credential_reads_and_quoted_text_stay_allowed_cas_5c83() {
             "read/text/safe destination must stay allowed: {command}: {output:?}"
         );
     }
+}
+
+#[test]
+fn h33_only_accepts_inspectable_guide_contracts() {
+    use crate::hooks::handlers::handlers_events::pre_tool_without_stores;
+    use serde_json::json;
+
+    let mut env = super::fixtures::home_env();
+    let (root, worktree) = fixture(&mut env);
+    let cwd = worktree.path().canonicalize().unwrap();
+    let check = |tool, data, allowed: bool| {
+        let input = tool_input(&cwd, tool, data);
+        for output in [handle_pre_tool_use(&input, Some(root.path())).unwrap(), pre_tool_without_stores(&input)] {
+            if allowed {
+                assert!(allow_reason(&output).is_some(), "{tool} should pass");
+            } else {
+                let reason = deny_reason(&output).expect("protected operand must be denied");
+                assert!(crate::gates::codes_in(&reason).contains(&"H-33"), "{tool}");
+                assert!(!reason.contains("SYNTHETIC"));
+            }
+        }
+    };
+    let valid = "# Guide\nAPI_KEY=op://ps-example-dev/backend/API_KEY\nLOG_LEVEL=debug\n";
+    let nested = cwd.join("apps/backend/.env.op");
+    std::fs::create_dir_all(nested.parent().unwrap()).unwrap();
+    for path in [cwd.join(".env.op"), nested.clone()] {
+        check("Write", json!({"file_path": path, "content": valid}), true);
+        std::fs::write(&path, valid).unwrap();
+        check("Read", json!({"file_path": path}), true);
+    }
+    for name in [".env", ".env.local", ".env.production", ".env.op.bak"] {
+        check("Write", json!({"file_path": cwd.join(name), "content": valid}), false);
+        std::fs::write(cwd.join(name), valid).unwrap();
+        check("Read", json!({"file_path": cwd.join(name)}), false);
+    }
+    check("Write", json!({"file_path": nested}), false);
+    check("Edit", json!({"file_path": nested, "new_string": valid}), false);
+    check("Bash", json!({"command": "printf x > apps/backend/.env.op"}), false);
+    check("apply_patch", json!({"command": "*** Begin Patch\n*** Add File: .env.op\n+x\n*** End Patch"}), false);
+    #[cfg(unix)]
+    {
+        let alias = cwd.join("alias");
+        std::os::unix::fs::symlink(nested.parent().unwrap(), &alias).unwrap();
+        check("Read", json!({"file_path": alias.join(".env.op")}), false);
+        std::fs::remove_file(&nested).unwrap();
+        std::os::unix::fs::symlink(cwd.join(".env.op"), &nested).unwrap();
+        check("Write", json!({"file_path": nested, "content": valid}), false);
+        std::fs::remove_file(&nested).unwrap();
+        std::fs::hard_link(cwd.join(".env.op"), &nested).unwrap();
+        check("Read", json!({"file_path": nested}), false);
+        std::fs::remove_file(&nested).unwrap();
+    }
+    for invalid in [
+        "LOG_LEVEL=debug", &format!("{valid}KEY=op://Personal/backend/key"), &format!("{valid}DB=op://ps-demo-prod/missing"),
+        &format!("{valid}DB_PASSWORD=SYNTHETIC"), &format!("{valid}MODE=ghp_SYNTHETIC"),
+        &format!("{valid}# ghp_SYNTHETIC"), &format!("{valid}malformed"),
+    ] {
+        check("Write", json!({"file_path": ".env.op", "content": invalid}), false);
+        std::fs::write(&nested, invalid).unwrap();
+        check("Read", json!({"file_path": nested}), false);
+    }
+    std::fs::write(root.path().join("config.toml"), "[hooks.pre_tool_use.protection]\nfiles = ['.env', '.env.op']\n").unwrap();
+    let output = call(root.path(), &cwd, "Read", json!({"file_path": cwd.join(".env.op")}));
+    assert!(deny_reason(&output).unwrap().contains("H-33"));
 }
 
 #[test]

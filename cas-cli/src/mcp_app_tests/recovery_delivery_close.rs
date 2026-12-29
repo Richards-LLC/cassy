@@ -428,4 +428,32 @@ async fn green_unmerged_delivery_wakes_supervisor_once_after_five_minutes_cas_30
     assert_eq!(tasks.get(TASK).unwrap().deliverables.factory_branch_anchor.as_deref(), Some(f.final_tip.as_str()));
     assert_eq!(sweep(&refused, 10), 2, "a published tip the anchor did not follow wakes too");
     assert_eq!(stalled(), 1, "the hold belongs only to the parked tip");
+    let newest = || {
+        let notice = crate::store::open_supervisor_queue_store(&root).unwrap().list_pending("supervisor-session").unwrap()
+            .into_iter().map(|row| (row.id, serde_json::from_str::<serde_json::Value>(&row.payload).unwrap()))
+            .filter(|(_, payload)| payload["kind"] == "green_unmerged_delivery").max_by_key(|(id, _)| *id).unwrap().1;
+        (notice["context"]["basis"].as_str().unwrap().to_owned(), notice["context"]["merge_requested"] == true)
+    };
+    assert_eq!(newest(), ("unattempted".into(), true));
+
+    // cas-dab0755f: #602042 asked for a merge the tests_not_run hold had already refused at this tip.
+    let note = |reason: &cas_store::DeliveryReason, detail: &str|
+        cas_store::note_delivery_reason(&root, TASK, reason, Some(detail), "supervisor-session");
+    note(&cas_store::DeliveryReason::held("tests_not_run"), &format!("{refused} {}", chrono::Utc::now().to_rfc3339()));
+    assert_eq!(sweep(&refused, 10), 3);
+    assert_eq!(newest(), ("held".into(), false));
+    assert_eq!(sweep(&refused, 11), 3, "one wake per hold");
+    note(&cas_store::DeliveryReason::QaWalkReceived, &refused);
+    assert_eq!(sweep(&refused, 10), 4, "newer evidence asks for the merge again");
+    assert_eq!(newest(), ("evidence_after_hold".into(), true));
+
+    // #602062: a review this host does not hold already approved the tip.
+    let mut task = tasks.get(TASK).unwrap();
+    task.deliverables.premerge_approval = Some(cas_types::PortablePremergeApproval {
+        verdict_id: "ver-1425d930a5e2".into(), dispatch_id: "vdispatch-f5410dd7".into(),
+        approved_anchor: refused.clone(), delivery_cycle: task.deliverables.delivery_cycle,
+    });
+    tasks.update(&task).unwrap();
+    assert_eq!(sweep(&refused, 10), 5);
+    assert_eq!(newest(), ("peer_approved".into(), false));
 }

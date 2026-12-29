@@ -745,10 +745,32 @@ pub fn stage_landing_candidates(root: &Path, session: &str, tried: &[String]) ->
 /// supervisor is told.
 const GREEN_UNMERGED_MINUTES: i64 = 5;
 
+/// cas-dab0755f: the last hold the delivery timeline records against `tip`.
+/// It stands until any later row, which is newer evidence.
+enum TipHold {
+    Standing(String),
+    Followed(String),
+}
+
+fn tip_hold(root: &Path, task: &str, tip: &str) -> Result<Option<TipHold>> {
+    let rows = cas_store::delivery_reasons_for_task(root, task)?;
+    let Some((index, gate)) = rows.iter().enumerate().rev().find_map(|(index, row)| {
+        let names_tip = row.detail.as_deref().and_then(|detail| detail.split_whitespace().next())
+            .is_some_and(|sha| sha.eq_ignore_ascii_case(tip));
+        match cas_store::DeliveryReason::parse(&row.reason) {
+            Some(cas_store::DeliveryReason::Held(gate)) if names_tip => Some((index, gate)),
+            _ => None,
+        }
+    }) else { return Ok(None) };
+    Ok(Some(if index + 1 == rows.len() { TipHold::Standing(gate) } else { TipHold::Followed(gate) }))
+}
+
 /// cas-30c2: wake the supervisor once for a parked delivery whose tip's lane CI
 /// went green more than [`GREEN_UNMERGED_MINUTES`] ago with no active merge
-/// or recent review. A stalled preparation gets its own wake. `runs` is the
-/// poll's completed-run read, so this adds no GitHub request.
+/// or recent review. A stalled preparation, a hold on this tip and a review
+/// approved on another machine each get their own wake; the last two never
+/// ask for the merge again. `runs` is the poll's completed-run read, so this
+/// adds no GitHub request.
 pub fn wake_green_unmerged(root: &Path, session: &str, runs: &[impl CiRunEvidence]) -> Result<()> {
     let Some(supervisor) = session_supervisor(root, session)? else { return Ok(()) };
     let project_id = crate::cloud::resolve_canonical_id(root);
@@ -780,26 +802,53 @@ pub fn wake_green_unmerged(root: &Path, session: &str, runs: &[impl CiRunEvidenc
             || !owned_by(root, &task, &supervisor)
         { continue }
         use cas_factory::director::MergeActivity;
-        let mut occurrence = format!("{}:{tip}", task.id);
-        let reason = match cas_factory::director::task_merge_activity(root, &task) {
-            MergeActivity::InFlight => continue,
-            MergeActivity::StalledPreparation(receipt)
+        let id = &task.id;
+        let peer_review = task.deliverables.premerge_approval.as_ref().filter(|approval| {
+            approval.approved_anchor.eq_ignore_ascii_case(&tip)
+                && approval.delivery_cycle == task.deliverables.delivery_cycle
+                && matches!(cas_store::get_verification_dispatch(root, &approval.dispatch_id),
+                    Err(cas_store::StoreError::NotFound(_)))
+        });
+        let (basis, state, reason, instead) = match (cas_factory::director::task_merge_activity(root, &task), tip_hold(root, id, &tip)?, peer_review) {
+            (MergeActivity::InFlight, ..) => continue,
+            (MergeActivity::StalledPreparation(receipt), ..)
                 if task.deliverables.factory_branch_anchor.as_deref() == Some(tip.as_str()) =>
             {
-                occurrence.push_str(&format!(":{receipt}"));
-                format!("candidate preparation appears stalled (see merge-receipts/{receipt})")
+                let reason = format!("candidate preparation appears stalled (see merge-receipts/{receipt})");
+                ("stalled_preparation", Some(receipt), reason, None)
             }
-            _ => "no merge was attempted".into(),
+            (_, Some(TipHold::Standing(gate)), _) => (
+                "held", Some(format!("held:{gate}")),
+                format!("its merge is held on {gate} at this tip"),
+                Some("A retry returns the same hold until newer evidence follows it."),
+            ),
+            (_, _, Some(approval)) => (
+                "peer_approved", Some(format!("approved:{}", approval.dispatch_id)),
+                format!("review {} from another machine approved it (verdict {})", approval.dispatch_id, approval.verdict_id),
+                Some("Check that review's merge before merging here."),
+            ),
+            (_, Some(TipHold::Followed(gate)), _) => (
+                "evidence_after_hold", Some(format!("after:{gate}")),
+                format!("newer delivery evidence followed its {gate} hold"), None,
+            ),
+            _ => ("unattempted", None, "no merge was attempted".into(), None),
         };
-        let prefix = cas_factory_ops::tool_prefix::supervisor_prefix();
+        let occurrence = match state {
+            Some(state) => format!("{id}:{tip}:{state}"),
+            None => format!("{id}:{tip}"),
+        };
+        let next = instead.map_or_else(|| {
+            let prefix = cas_factory_ops::tool_prefix::supervisor_prefix();
+            format!("Merge it: {prefix}factory action=worktree_merge id={branch} task_id={id}.")
+        }, str::to_string);
         crate::supervisor_notices::enqueue_once(
             root, &crate::supervisor_notices::Recipient::agent(&supervisor), "green_unmerged_delivery",
             &format!(
-                "Task {id}: lane CI has been green on {short} for {minutes} min and {reason}. Merge it: {prefix}factory action=worktree_merge id={branch} task_id={id}.",
-                id = task.id, short = &tip[..tip.len().min(12)], minutes = waited.num_minutes(),
+                "Task {id}: lane CI has been green on {short} for {minutes} min and {reason}. {next}",
+                short = &tip[..tip.len().min(12)], minutes = waited.num_minutes(),
             ),
             &occurrence,
-            Some(json!({"task_id": task.id, "tip": tip, "branch": branch})),
+            Some(json!({"task_id": task.id, "tip": tip, "branch": branch, "basis": basis, "merge_requested": instead.is_none()})),
         )?;
     }
     Ok(())

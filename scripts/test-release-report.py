@@ -352,22 +352,29 @@ Source: release assets.
             # Inherited body stack is preserved when brand-guide/DESIGN.md overrides display only.
             self.assertNotIn('--font-body:Newsreader', found['css'])
 
-            # A guide naming an unusable mark refuses and names the file, though the parent's mark
-            # is valid; a guide that omits brand-mark inherits the parent's.
+            # A guide naming an unusable mark refuses and names the file, though the parent's mark is
+            # valid or PROFILE.md's is unreadable; a guide that omits brand-mark inherits the parent's.
             parent, guide_md = root / 'DESIGN.md', root / 'brand-guide/DESIGN.md'
             guided = guide_md.read_text()
+            unmarked = parent.read_text()
+            marked = unmarked.replace('name: Cedar Ops\n', 'name: Cedar Ops\nbrand-mark: old.svg\n')
             (root / 'old.svg').write_text('<svg xmlns="http://www.w3.org/2000/svg"/>')
-            parent.write_text(parent.read_text().replace('name: Cedar Ops\n', 'name: Cedar Ops\nbrand-mark: old.svg\n'))
+            (root / 'brand-guide/empty.svg').write_bytes(b'')
+            (root / 'docs/deliverables').mkdir()
+            (root / 'docs/deliverables/PROFILE.md').write_text('---\nmark: brand-guide/locked.svg\n---\n')
             (root / 'brand-guide/mark.gif').write_bytes(b'GIF89a')
             (root / 'brand-guide/locked.svg').write_text('<svg/>')
             (root / 'brand-guide/locked.svg').chmod(0)
-            for name in ('gone.svg', 'mark.gif', 'locked.svg'):
+            for name, parent_text in (('gone.svg', marked), ('mark.gif', marked), ('locked.svg', marked),
+                                      ('empty.svg', marked), ('gone.svg', unmarked)):
+                parent.write_text(parent_text)
                 guide_md.write_text(guided.replace('brand-guide/mark.svg', f'brand-guide/{name}'))
                 refused = brand.resolve(root, defaults=DEFAULTS, audience='customer')
                 self.assertEqual([f['code'] for f in refused['receipt']['findings']], ['brand-mark-unusable'], name)
                 self.assertIn(f'brand-guide/{name}', refused['receipt']['findings'][0]['message'])
                 self.assertIsNone(refused['css'])
                 self.assertIsNone(refused['mark_uri'])
+            parent.write_text(marked)
             guide_md.write_text(guided.replace('brand-mark: brand-guide/mark.svg\n', ''))
             inherited = brand.resolve(root, defaults=DEFAULTS, audience='customer')['receipt']
             self.assertEqual((inherited['findings'], inherited['mark']['path']), ([], 'old.svg'))

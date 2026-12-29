@@ -1499,7 +1499,8 @@ def brand_mark(root, chain, profile=None, delivery=None, warnings=None, guide_di
     """The DESIGN.md chain's `brand-mark`, else PROFILE.md `mark`, else DELIVERY.md `logo`.
 
     A DESIGN.md that omits `brand-mark` inherits the next one. One that names a
-    file the deliverable cannot inline is a problem, never a silent fallback.
+    file the deliverable cannot inline is a problem and yields no mark: nothing
+    lower is read, so no other mark can replace it or hide the problem.
     """
     marks = [(path, meta.get('brand-mark')) for path, meta, _ in chain]
     marks.append((root / 'docs/deliverables/PROFILE.md', (profile or {}).get('mark')))
@@ -1516,11 +1517,12 @@ def brand_mark(root, chain, profile=None, delivery=None, warnings=None, guide_di
         except OSError:
             if not in_design:
                 raise
-            found = None
-        if not found and in_design and problems is not None and named and str(named).strip().lower() != 'none':
+            found = data = None
+        if not data and in_design and problems is not None and named and str(named).strip().lower() != 'none':
             _add_problem(problems, 'brand-mark-unusable',
-                         f'{rel(root, path)} names brand-mark {named}, which is missing, unreadable or unsupported '
+                         f'{rel(root, path)} names brand-mark {named}, which is missing, unreadable, empty or unsupported '
                          f'(use an svg, png, jpg or webp file up to {FACE_BYTES // 1000} KB)')
+            return None, None
         if found:
             candidate, kind = found
             chosen_file = candidate.resolve()

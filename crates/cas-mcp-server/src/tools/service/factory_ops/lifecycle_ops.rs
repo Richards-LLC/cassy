@@ -54,7 +54,13 @@ impl CasService {
                         let receipt = server_handler::first_tool_text(&reply).unwrap_or_default();
                         rows.push(format!("{id} {receipt} — {note}"));
                     }
-                    Err(error) => rows.push(format!("{id} refused — {}", error.message)),
+                    Err(error) => {
+                        if let Some(session) = ctx.factory_session.as_deref() {
+                            cas_workflow::state_snapshot::record_spawn_refusal(root, session, &id)
+                                .map_err(|e| Self::error(ErrorCode::INTERNAL_ERROR, e.to_string()))?;
+                        }
+                        rows.push(format!("{id} refused — {}", error.message));
+                    }
                 }
             }
             // A refusal or peer route can leave a slot free. Reconsider only

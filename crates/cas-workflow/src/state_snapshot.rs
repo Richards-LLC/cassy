@@ -429,6 +429,14 @@ pub fn record_approved(root: &Path, session: &str, task_ids: &[String]) -> anyho
     })
 }
 
+/// A lane or account can still fail after planning. A snapshot cannot retry
+/// the requested recipe, so only a new staffing request can reopen its wait.
+pub fn record_spawn_refusal(root: &Path, session: &str, id: &str) -> anyhow::Result<()> {
+    update_approved(&approved_path(root, session)?, |approved| {
+        approved.remove(id);
+    })
+}
+
 /// Count only uninterrupted observations of a free slot and the same
 /// eligible task. Cached turn advice can include unrelated or stale work.
 fn approved_wait(

@@ -935,6 +935,11 @@ async fn handoff_closed_queues(
             queues.save(session, &owner, &mut queue).map_err(error)?;
         }
         let Some(head) = queue.pending.first() else { continue };
+        // A running successor stays here until close. Avoid planning the
+        // entire board again on every daemon tick while it owns the lease.
+        if !tasks.get(head).is_ok_and(|task| task.status == TaskStatus::Open && task.assignee.is_none()) {
+            continue;
+        }
         if !crate::start_advice::ordered_head(root, session, &owner, head).map_err(error)? { continue; }
         match core.spawn_ordered(session, head).await {
             Ok(true) => admitted += 1,

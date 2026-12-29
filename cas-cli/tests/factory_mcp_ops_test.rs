@@ -2041,6 +2041,14 @@ async fn staff_ready_refills_after_refusal_and_replays_without_duplicates() {
     forced.force = Some(true);
     let error = env.service.factory(Parameters(forced)).await.unwrap_err();
     assert_eq!(error.code, rmcp::model::ErrorCode::INVALID_PARAMS);
+    // A bad recipe fails after planning. The next valid request can retry it.
+    let mut invalid = req.clone();
+    invalid.task_ids = Some(vec![a.clone()]);
+    invalid.lane = Some("missing-fixture-lane".into());
+    let refusal = get_text(&env.service.factory(Parameters(invalid)).await.unwrap());
+    assert!(refusal.contains(&format!("{a} refused")), "{refusal}");
+    let snapshot = cas::state_snapshot::render(&env.cas_root, "fixture", &supervisor.id).unwrap();
+    assert!(!snapshot.text.contains("approved ready"), "{}", snapshot.text);
     let mut legacy = coord_req("spawn_workers");
     legacy.task_ids = Some(vec![a.clone(), b.clone()]);
     let error = env.service.factory(Parameters(legacy)).await.unwrap_err();

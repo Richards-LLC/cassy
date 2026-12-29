@@ -289,11 +289,19 @@ fn claude_snapshot_is_bounded_shared_and_reset_after_start_compaction_clear() {
     start(second, "pending-worker");
     change(first, &|task| task.status = TaskStatus::Open);
     assert!(wait(30).unwrap().contains("oldest cas-snapshot-open-2 0m"));
+    capacity(1);
+    assert_eq!(wait(33), None);
+    capacity(4);
+    assert!(wait(34).unwrap().contains("oldest cas-snapshot-open-2 0m"));
     // The supervisor observes an interruption between snapshots.
     capacity(1);
     record_approved(&root, session, &[first.into()]).unwrap();
     capacity(4);
     assert!(wait(40).unwrap().contains("oldest cas-snapshot-open-2 0m"));
+    change(first, &|task| task.labels.push(cas_store::FIXY_DRAFT_HOLD.into()));
+    assert_eq!(wait(44), None);
+    change(first, &|task| task.labels.clear());
+    assert!(wait(45).unwrap().contains("oldest cas-snapshot-open-2 0m"));
     change(first, &|task| task.labels.push(cas_store::FIXY_DRAFT_HOLD.into()));
     record_approved(&root, session, &[first.into()]).unwrap();
     change(first, &|task| task.labels.clear());

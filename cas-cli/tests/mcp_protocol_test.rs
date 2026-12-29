@@ -2138,8 +2138,8 @@ fn guide_entry_saved_in_the_cli_is_read_and_edited_over_mcp() {
     let mut client = McpTestClient::spawn_command(command());
     client.initialize();
     let token = format!("ghp_{}", "a1B2c3D4e5F6".repeat(3));
-    for flag in ["apply", "local_only"] {
-        let error = client.call_tool("guide", json!({"action":"onboard", (flag):token})).error.unwrap();
+    for key in ["apply", "local_only", token.as_str()] {
+        let error = client.call_tool("guide", json!({"action":"onboard", (key):token})).error.unwrap();
         assert_eq!(error.code, -32602);
         assert!(!format!("{error:?}").contains(&token));
     }
@@ -2225,10 +2225,15 @@ fn guide_entry_saved_in_the_cli_is_read_and_edited_over_mcp() {
         }
         let path = file.to_str().unwrap();
         plan["entry"]["project"]["backup_owner"] = json!("Robin");
+        plan["entry"]["project"]["docs"] = json!([{"title":"Deploy","url":"docs/deploy.md","link_status":"unverified"}]);
         std::fs::write(&file, plan.to_string()).unwrap();
         let edited = entry(&["guide", "onboard", path]);
         assert_eq!(edited, guide_tool(json!({"action":"onboard", "plan":plan}))["structuredContent"]);
         assert!(edited["changed"].as_array().unwrap().contains(&json!("backup_owner")));
+        assert_ne!(edited["evidence"], plan["evidence"]);
+        assert!(edited["entry"]["drift"].as_array().unwrap().iter().any(|item| item["kind"] == "link_broken"));
+        let plan = edited;
+        std::fs::write(&file, plan.to_string()).unwrap();
         for required in ["revision", "evidence"] {
             let mut incomplete = plan.clone();
             incomplete.as_object_mut().unwrap().remove(required);

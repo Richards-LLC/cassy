@@ -14,7 +14,8 @@ summary in `infra`. When `missing` includes `infra`, the inventory has yet
 to be saved.
 
 In MCP, send the whole result back as `plan` with only `entry.project` edited.
-Call `onboard` again to preview those changes. After approval, add `apply: true`
+Call `onboard` again to preview changes and review the updated link findings.
+Use this latest result as `plan`. After approval, add `apply: true`
 to **save and sync the project and its infrastructure snapshot**. For a local save, also pass
 `local_only: true`. No file is needed.
 
@@ -23,8 +24,9 @@ The CLI accepts the same plan as a file or on standard input with `-`.
 ```bash
 cas guide onboard > plan.json
 $EDITOR plan.json
-cas guide onboard plan.json
-cas guide onboard plan.json --apply    # after approval to share
+cas guide onboard plan.json > reviewed.json
+cat reviewed.json
+cas guide onboard reviewed.json --apply    # after approval to share
 ```
 
 For local approval only, use `--apply --local-only`. Keep `evidence` and both

@@ -402,6 +402,26 @@ Source: release assets.
             self.assertEqual(found['receipt']['design']['path'], 'apps/web/DESIGN.md')
             self.assertEqual(found['receipt']['mark']['path'], 'assets/logo.svg')
 
+            # With no DESIGN.md mark, an empty or missing PROFILE.md mark or DELIVERY.md logo warns by
+            # name and never becomes an empty image; a valid lower logo still wins.
+            (root / 'assets/empty.svg').write_bytes(b'')
+            (root / 'docs/deliverables').mkdir()
+            profile_md, delivery_md = root / 'docs/deliverables/PROFILE.md', root / 'docs/sow/DELIVERY.md'
+            delivery_text = delivery_md.read_text()
+            for mark, logo, wins in (('empty', 'logo', 'logo'), ('gone', 'logo', 'logo'), ('logo', 'logo', 'logo'),
+                                     ('none', 'empty', None), ('none', 'gone', None), ('empty', 'empty', None)):
+                with self.subTest(mark=mark, logo=logo):
+                    profile_md.write_text('---\nmark: ' + (mark if mark == 'none' else f'assets/{mark}.svg') + '\n---\n')
+                    delivery_md.write_text(delivery_text.replace('assets/logo.svg', f'assets/{logo}.svg'))
+                    legacy = brand.resolve(root, defaults=DEFAULTS, audience='customer')
+                    receipt = legacy['receipt']
+                    self.assertEqual(receipt['findings'], [])
+                    self.assertEqual(receipt['mark'] and receipt['mark']['path'], wins and f'assets/{wins}.svg')
+                    self.assertEqual(bool(legacy['mark_uri']), bool(wins))
+                    for owner, name in (('PROFILE.md names mark', mark), ('DELIVERY.md names logo', logo)):
+                        named = [w for w in receipt['warnings'] if f'{owner} assets/{name}.svg' in w]
+                        self.assertEqual(len(named), int(name in ('empty', 'gone')), receipt['warnings'])
+
         # External --brand-guide suite paired with a real source checkout resolves portable
         # relative assets and `inherits: ../DESIGN.md`, and checks optional `project:` identity.
         with tempfile.TemporaryDirectory() as repo_tmp, tempfile.TemporaryDirectory() as suite_tmp:

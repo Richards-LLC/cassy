@@ -92,11 +92,11 @@ async fn agy_ci_wakes_after_an_ordinary_commander_message() {
     let queue = crate::store::open_prompt_queue_store(&cas).unwrap();
     queue.mark_processed(notification_id).unwrap();
     queue.ack(notification_id).unwrap();
-    let (id, _) = dispatch(&mut daemon, true, false);
+    let (id, body) = dispatch(&mut daemon, true, false);
     daemon.process_prompt_queue().await.unwrap();
     let report = queue.message_delivery_report(id).unwrap().unwrap();
     assert!(!standby::active(&cas, &marker.session), "{:?}", report.pending_detail);
-    typed_once(&root, &mut daemon, &format!("(msg {id})")).await;
+    typed_once(&root, &mut daemon, &body).await;
 
     standby::enter(&cas, &marker).unwrap();
     daemon.dispatch_commander_control(send).await.unwrap();

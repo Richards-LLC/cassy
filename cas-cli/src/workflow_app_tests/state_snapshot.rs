@@ -265,8 +265,9 @@ fn claude_snapshot_is_bounded_shared_and_reset_after_start_compaction_clear() {
     );
     let manager = crate::ui::factory::SessionManager::new();
     manager.save_metadata(&metadata).unwrap();
+    let observed = chrono::Utc::now();
     let wait = |minute| {
-        let now = chrono::DateTime::UNIX_EPOCH + chrono::Duration::minutes(minute);
+        let now = observed + chrono::Duration::minutes(minute);
         let state = host::render_at(&root, session, supervisor, now).unwrap();
         state.text.lines().find(|line| line.contains("staff_ready")).map(str::to_owned)
     };

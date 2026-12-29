@@ -126,33 +126,46 @@ fn replay_of_2026_12_22_respects_start_links_then_fills_approved_slots() {
         store.add(&task).unwrap();
     }
 
-    // A projected blocked status permits preparation, while a start link waits.
     let mut needs = Task::new("cas-needs".into(), "Report on the split".into());
     needs.status = TaskStatus::Blocked;
     store.add(&needs).unwrap();
     link("cas-needs", "cas-delivery-3", DependencyType::Blocks);
-    let mut reasoned = Task::new("cas-reasoned".into(), "Tidy after the split".into());
-    reasoned.notes = link_reason_note("cas-delivery-3", "it deletes what delivery 3 still reads");
+    let reasoned = Task::new("cas-reasoned".into(), "Tidy after the split".into());
     store.add(&reasoned).unwrap();
-    link("cas-reasoned", "cas-delivery-3", DependencyType::RequiresStart);
+    let mut edge = Dependency::new(reasoned.id.clone(), "cas-delivery-3".into(), DependencyType::RequiresStart);
+    edge.created_at = "2026-12-22T14:00:01.123456789Z".parse().unwrap();
+    store.add_dependency(&edge).unwrap();
+    assert_eq!(store.get_dependencies(&reasoned.id).unwrap()[0].created_at, edge.created_at);
+    store.append_note(&reasoned.id, &link_reason_note(&edge, "it deletes what delivery 3 still reads")).unwrap();
 
+    static GATES: StaffingGates = StaffingGates {
+        list_ready_tasks: |_, store| Ok((store.list_ready()?, vec![])),
+        delivery_wait: |_, _, _| None,
+        ensure_staffing_allowed: |_, _| Ok(()),
+    };
     let plan = |slots, ids: &[&str]| {
         let ids: Vec<String> = ids.iter().map(|id| id.to_string()).collect();
-        read(&cas, &store, &store.list(None).unwrap(), None, Some(&ids), |_| Ok(slots)).unwrap()
+        read(&cas, &store, &store.list(None).unwrap(), None, Some(&ids), |_| Ok((slots, &GATES))).unwrap()
     };
     let chained = plan(6, &["cas-delivery-4", "cas-delivery-5", "cas-reasoned"]);
     assert!(chained.start.is_empty());
     assert_eq!(chained.waits[0].1, "cas-delivery-3");
     assert_eq!(chained.waits[1].1, "cas-delivery-4");
     assert_eq!(chained.waits[2].2, "it deletes what delivery 3 still reads");
+    store.remove_dependency(&edge.from_id, &edge.to_id).unwrap();
+    edge.created_at += chrono::Duration::nanoseconds(1);
+    store.add_dependency(&edge).unwrap();
+    store.append_note(&reasoned.id, "[2026-12-22 14:00] 🔗 START AFTER cas-delivery-3: legacy reason").unwrap();
+    assert_eq!(plan(1, &["cas-reasoned"]).waits[0].2, "requires-start link still open");
+    store.append_note(&reasoned.id, &link_reason_note(&edge, "needs the new schema")).unwrap();
+    assert_eq!(plan(1, &["cas-reasoned"]).waits[0].2, "needs the new schema");
     for n in 4..=10 {
         store.remove_dependency(&format!("cas-delivery-{n}"), &format!("cas-delivery-{}", n - 1)).unwrap();
     }
     let wake = |focus, slots| {
-        read(&cas, &store, &store.list(None).unwrap(), focus, None, |_| Ok(slots)).unwrap()
+        read(&cas, &store, &store.list(None).unwrap(), focus, None, |_| Ok((slots, &GATES))).unwrap()
     };
     let advice = wake(Some("cas-epic"), 6);
-    // Names are bounded, even when the planner can place six workers.
     let clear = |n| format!("cas-delivery-{n} (no common code file)");
     assert_eq!(advice.start.len(), 6);
     assert_eq!(advice.names(), format!("{}, {}, {} (+3 more)", clear(4), clear(5), clear(8)));
@@ -165,8 +178,6 @@ fn replay_of_2026_12_22_respects_start_links_then_fills_approved_slots() {
          cas-delivery-3's branch also changed roster.rs), "
     ));
 
-    // An explicit hold still wins over a blocks edge. An unrelated urgent task
-    // never takes a slot. Both tasks naming verification_store.rs can start.
     let mut held = Task::new("cas-held".into(), "Await the decision".into());
     held.status = TaskStatus::Blocked;
     store.add(&held).unwrap();
@@ -210,6 +221,19 @@ fn replay_of_2026_12_22_respects_start_links_then_fills_approved_slots() {
         assert_eq!(limited.waits.len(), ids.len() - slots);
         assert_eq!(limited.waits.iter().filter(|(_, on, _)| on == "capacity").count(), 5 - slots);
     }
+    let now = chrono::Utc::now();
+    cas_store::insert_epic_split(&cas, &cas_store::EpicSplit {
+        id: "split-1".into(), epic_id: epic.id, local_agent_id: "local".into(), peer_agent_id: "peer".into(),
+        peer_name: "lead".into(), peer_machine: "beta".into(), direction: cas_store::SplitDirection::Outgoing,
+        mine: vec!["cas-delivery-5".into()], theirs: vec!["cas-delivery-4".into()],
+        state: cas_store::SplitState::Accepted, reason: None, message_id: None,
+        expires_at: now + chrono::Duration::minutes(30), created_at: now, decided_at: Some(now),
+        decided_by: None, cleanup_pending: false, expiry_notice_pending: false,
+    }).unwrap();
+    let split = plan(1, &["cas-delivery-4", "cas-delivery-5"]);
+    assert_eq!(split.start[0].0, "cas-delivery-5");
+    assert_eq!(split.waits[0].0, "cas-delivery-4");
+    assert!(split.waits[0].2.contains("lead@beta"));
     crate::store::open_spawn_queue_store(&cas).unwrap().enqueue_spawn_with_task_queue(
         1, &[], true, None, Some("fixture"), Some("cas-store-a"), None, None, &["cas-store-b".into()],
     ).unwrap();

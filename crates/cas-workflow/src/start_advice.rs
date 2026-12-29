@@ -25,7 +25,7 @@ use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use crate::types::{DependencyType, Task, TaskStatus, TaskType};
+use crate::types::{Dependency, DependencyType, Task, TaskStatus, TaskType};
 
 /// Limit names and waits in a wake, never the staffing plan.
 pub const NAMED: usize = 3;
@@ -78,19 +78,19 @@ pub fn awaits_decision(task: &Task, container: Option<&Task>) -> bool {
         })
 }
 
-/// The note that records why `to` must finish before the noted task starts.
-/// A start link with one is taken as given.
-pub fn link_reason_note(to: &str, reason: &str) -> String {
-    format!(
-        "[{}] 🔗 START AFTER {to}: {}",
-        chrono::Utc::now().format("%Y-%m-%d %H:%M"),
-        reason.trim()
-    )
+fn link_marker(link: &Dependency) -> String {
+    format!("[{}] 🔗 START AFTER {} [{}]:", link.created_at.format("%Y-%m-%d %H:%M"),
+        link.to_id, link.created_at.to_rfc3339())
 }
 
-fn link_reason<'a>(from: &'a Task, to: &str) -> &'a str {
-    let marker = format!("🔗 START AFTER {to}:");
-    from.notes.lines().rev().find_map(|line| line.split_once(&marker).map(|(_, reason)| reason.trim()))
+/// Bind a reason to this dependency, even if the same pair is later linked again.
+pub fn link_reason_note(link: &Dependency, reason: &str) -> String {
+    format!("{} {}", link_marker(link), reason.trim())
+}
+
+fn link_reason<'a>(from: &'a Task, link: &Dependency) -> &'a str {
+    let marker = link_marker(link);
+    from.notes.lines().rev().find_map(|line| line.strip_prefix(&marker).map(str::trim))
         .filter(|reason| !reason.is_empty())
         .unwrap_or("requires-start link still open")
 }
@@ -271,7 +271,7 @@ fn fresh(root: &Path, focus: Option<&str>, approved: Option<&[String]>) -> anyho
     }
     match approved {
         Some(ids) => staffing_plan_for_turn(root, store.as_ref(), &tasks, ids),
-        None => read(root, store.as_ref(), &tasks, focus, None, free_slots),
+        None => read(root, store.as_ref(), &tasks, focus, None, staffing_resources),
     }
 }
 
@@ -282,12 +282,20 @@ pub(crate) fn staffing_plan_for_turn(
     tasks: &[Task],
     task_ids: &[String],
 ) -> anyhow::Result<Advice> {
-    read(root, store, tasks, None, Some(task_ids), free_slots)
+    read(root, store, tasks, None, Some(task_ids), staffing_resources)
 }
 
-fn free_slots(root: &Path) -> anyhow::Result<usize> {
+/// Delivery-owned admission checks installed alongside the workflow host.
+pub struct StaffingGates {
+    pub list_ready_tasks: fn(&Path, &dyn cas_store::TaskStore) -> cas_store::Result<(Vec<Task>, Vec<(Task, String)>)>,
+    pub delivery_wait: fn(&Path, &dyn cas_store::TaskStore, &Task) -> Option<String>,
+    pub ensure_staffing_allowed: fn(&Path, &str) -> anyhow::Result<()>,
+}
+
+fn staffing_resources(root: &Path) -> anyhow::Result<(usize, &'static StaffingGates)> {
     let config = crate::config::Config::load(root)?;
-    Ok(crate::factory_build_routing::live_workers(root).map_err(anyhow::Error::msg)?.remaining(&config))
+    let workers = crate::factory_build_routing::live_workers(root).map_err(anyhow::Error::msg)?;
+    Ok((workers.remaining(&config), crate::host::staffing_gates()))
 }
 
 /// Wake and turn reads have no approved list. They may suggest work, never
@@ -298,7 +306,7 @@ fn read(
     tasks: &[Task],
     focus: Option<&str>,
     approved: Option<&[String]>,
-    capacity: impl FnOnce(&Path) -> anyhow::Result<usize>,
+    resources: impl FnOnce(&Path) -> anyhow::Result<(usize, &'static StaffingGates)>,
 ) -> anyhow::Result<Advice> {
     let mut requested = BTreeSet::new();
     if let Some(ids) = approved {
@@ -333,7 +341,7 @@ fn read(
         }
         return Ok(advice);
     }
-    let slots = capacity(cas_root)?;
+    let (slots, gates) = resources(cas_root)?;
     if slots == 0 && approved.is_none() {
         return Ok(advice);
     }
@@ -355,7 +363,9 @@ fn read(
     let leases = crate::store::open_agent_store(cas_root)?.list_active_leases()?;
     let now = chrono::Utc::now();
     let external = cas_store::ExternalTaskDependencyStore::open(cas_root)?;
-    let ready: BTreeSet<_> = store.list_ready()?.into_iter().map(|task| task.id).collect();
+    let (ready, pinned) = (gates.list_ready_tasks)(cas_root, store)?;
+    let ready: BTreeSet<_> = ready.into_iter().map(|task| task.id).collect();
+    let pinned: BTreeMap<_, _> = pinned.into_iter().map(|(task, why)| (task.id, why)).collect();
     let repo = cas_root.parent().unwrap_or(cas_root);
     let tracked = OnceCell::new();
     let files: BTreeMap<&str, OnceCell<Named>> = unfinished.keys().map(|id| (*id, OnceCell::new())).collect();
@@ -407,16 +417,31 @@ fn read(
                 wait(&parent.id, "parent is blocked or held");
                 continue;
             }
-            if let Some(on) = linked(DependencyType::RequiresStart).next() {
-                wait(&on.id, link_reason(task, &on.id));
+            if let Some(link) = links.iter().find(|link| {
+                link.dep_type == DependencyType::RequiresStart && unfinished.contains_key(link.to_id.as_str())
+            }) {
+                wait(&link.to_id, link_reason(task, link));
+                continue;
+            }
+            if let Some(hold) = crate::cloud::epic_split::split_hold_for(cas_root, id) {
+                wait(&hold.epic_id, &format!("reserved for {}@{} by {} split {}",
+                    hold.peer_name, hold.peer_machine, hold.state, hold.split_id));
                 continue;
             }
             if !ready.contains(id) {
                 if let Some(dep) = external.list_blocking_for_task(id)?.first() {
                     wait(&dep.target_task_id, "unresolved external dependency");
+                } else if let Some(why) = pinned.get(id) {
+                    wait("target", why);
+                } else if let Some(why) = (gates.delivery_wait)(cas_root, store, task) {
+                    wait("delivery", &why);
                 } else {
                     wait("status", &format!("task is {} and not ready", task.status));
                 }
+                continue;
+            }
+            if let Err(error) = (gates.ensure_staffing_allowed)(cas_root, id) {
+                wait("design review", &error.to_string());
                 continue;
             }
             if offered.len() >= slots {
@@ -529,7 +554,7 @@ pub fn for_turn(cas_root: &Path, session: &str, store: &dyn cas_store::TaskStore
     if let Some(names) = reused {
         return names;
     }
-    match read(cas_root, store, tasks, focus.as_deref(), None, free_slots) {
+    match read(cas_root, store, tasks, focus.as_deref(), None, staffing_resources) {
         Ok(advice) => {
             let names = advice.names();
             let _ = std::fs::create_dir_all(cas_root.join("state-snapshot"));

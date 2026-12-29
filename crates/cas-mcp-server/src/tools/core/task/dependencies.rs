@@ -432,6 +432,7 @@ impl CasCore {
                 task_store.as_ref(),
                 &from_task,
                 &to_task,
+                &dep,
                 reason.as_deref(),
             ));
         }
@@ -558,12 +559,13 @@ fn start_link_answer(
     task_store: &dyn cas_store::TaskStore,
     from: &Task,
     to: &Task,
+    dep: &Dependency,
     reason: Option<&str>,
 ) -> String {
     use cas_workflow::start_advice;
     let answer = match reason.map(str::trim).filter(|reason| !reason.is_empty()) {
         Some(reason) => task_store
-            .append_note(&from.id, &start_advice::link_reason_note(&to.id, reason))
+            .append_note(&from.id, &start_advice::link_reason_note(dep, reason))
             .err()
             .map(|error| format!("The reason was not recorded: {error}"))
             .unwrap_or_default(),

@@ -9,6 +9,7 @@ use cas_types::{Agent, AgentRole};
 use chrono::{DateTime, Duration, Utc};
 
 /// A refused turn the scanner recorded first, with what its alert needs.
+#[derive(Clone)]
 pub(super) struct Refusal {
     /// The transcript the turn is in. With `turn` it names the refusal for
     /// good; the agent id does not, because a re-registered pane gets a new one.

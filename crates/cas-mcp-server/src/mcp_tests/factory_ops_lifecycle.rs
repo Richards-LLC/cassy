@@ -1,6 +1,5 @@
 //! `factory_ops_lifecycle` tests that need nothing from the `cas` application.
 
-#[cfg(target_os = "linux")]
 use crate::tools::service::factory_ops::shutdown_safety::{
     ShutdownWorkerSnapshot, shutdown_worktree_cleanup_verdict,
 };

@@ -120,7 +120,7 @@ pub(super) fn authority_symbol(name: &str) -> bool {
 pub(super) struct Site {
     path: String,
     function: String,
-    line: usize,
+    pub(super) line: usize,
     key: String,
     payload: Payload,
     condition: Payload,
@@ -577,11 +577,11 @@ fn helpers(names: &BTreeMap<String, Vec<&Function>>) -> BTreeSet<String> {
     }
 }
 
-/// Lines of `sites` whose condition reads caller authority, resolved through
+/// Whether any condition reads caller authority, resolved through
 /// the whole tree's `functions` exactly as `finish` resolves them.
-pub(super) fn authority_lines<'a>(sites: &[Site], functions: impl IntoIterator<Item = &'a Function>) -> Vec<usize> {
+pub(super) fn has_authority_refusal<'a>(sites: &[Site], functions: impl IntoIterator<Item = &'a Function>) -> bool {
     let helpers = helpers(&names(functions));
-    sites.iter().filter(|site| site.condition.reads_authority(&helpers)).map(|site| site.line).collect()
+    sites.iter().any(|site| site.condition.reads_authority(&helpers))
 }
 
 pub(super) fn finish(root: &Path, target: &str, sites: Vec<Site>, functions: &[Function], registered: &BTreeSet<String>, audit: &mut Audit) {

@@ -225,19 +225,21 @@ pub(super) const COMMAND_WRAPPERS: &[&str] = &[
 /// The index of the command a wrapper chain runs, or `None` when the
 /// statement has no command word.
 pub(in super::super) fn unwrapped_command_index(words: &[String]) -> Option<usize> {
-    unwrapped_command_index_with_alternatives(words, &mut |_| {})
+    unwrapped_command_index_with_alternatives(words, &mut |_| {}, &mut WrapperState::default())
 }
 
 pub(super) fn unwrapped_command_index_with_alternatives(
     words: &[String],
     alternative: &mut dyn FnMut(usize),
+    state: &mut WrapperState,
 ) -> Option<usize> {
-    let mut index = executable_word_index_with_alternatives(words, alternative)?;
+    let mut index = executable_word_index_with_alternatives(words, alternative, state)?;
     for _ in 0..16 {
         let name = shell_word_basename(&words[index]);
         if !COMMAND_WRAPPERS.contains(&name) {
             return Some(index);
         }
+        state.env.cleared |= name == "doas";
         let value_options = wrapper_value_options(name);
         let mut next = index + 1;
         // File/FD, duration and scheduling priority, respectively.
@@ -249,9 +251,9 @@ pub(super) fn unwrapped_command_index_with_alternatives(
                 next += 1 + usize::from(positional);
                 break;
             }
-            if value_options.contains(&word)
-                || (name == "exec" && word.strip_prefix('-').is_some_and(|flags| flags.trim_start_matches(['c', 'l']) == "a"))
-            {
+            let exec_flags = if name == "exec" { word.strip_prefix('-').unwrap_or_default() } else { "" };
+            state.env.cleared |= exec_flags.trim_start_matches('l').starts_with('c');
+            if value_options.contains(&word) || exec_flags.trim_start_matches(['c', 'l']) == "a" {
                 next += 2;
             } else if name == "xargs" && xargs_short_option_needs_value(word, value_options) {
                 next += 2;
@@ -269,7 +271,7 @@ pub(super) fn unwrapped_command_index_with_alternatives(
         }
         let rest = words.get(next..)?;
         index = next + executable_word_index_with_alternatives(
-            rest, &mut |offset| alternative(next + offset),
+            rest, &mut |offset| alternative(next + offset), state,
         )?;
     }
     Some(index)

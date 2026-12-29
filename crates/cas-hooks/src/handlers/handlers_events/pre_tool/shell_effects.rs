@@ -1655,7 +1655,7 @@ pub(super) enum ShellSource {
     Command(usize),
     Script(usize),
     Stdin,
-    /// Bash refuses an option it does not know and runs nothing.
+    /// Rejected options and syntax-only invocations execute no commands.
     Rejected,
 }
 
@@ -1666,6 +1666,7 @@ pub(super) fn shell_source(shell: &str, args: &[String]) -> Result<ShellSource, 
     const UNRESOLVED: &str = "a shell command without a resolvable payload";
     let rejected = || if shell == "bash" { Ok(ShellSource::Rejected) } else { Err(UNRESOLVED) };
     let (mut at, mut command, mut stdin, mut short) = (0, false, false, false);
+    let mut noexec = false;
     while let Some(arg) = args.get(at) {
         if arg == "--" || arg == "-" {
             at += 1;
@@ -1686,15 +1687,24 @@ pub(super) fn shell_source(shell: &str, args: &[String]) -> Result<ShellSource, 
         let mut values = 0;
         for flag in flags.chars() {
             match flag {
+                'n' => noexec = arg.starts_with('-'),
                 'c' | 's' if arg.starts_with('+') => return rejected(),
                 'c' => command = true,
                 's' => stdin = true,
-                'o' | 'O' => values += 1,
+                'o' | 'O' => {
+                    values += 1;
+                    if flag == 'o' && args.get(at + values).is_some_and(|option| option == "noexec") {
+                        noexec = arg.starts_with('-');
+                    }
+                },
                 _ if "abefhkmnptuvxBCEHPTilrD".contains(flag) => {}
                 _ => return rejected(),
             }
         }
         at += 1 + values;
+    }
+    if noexec {
+        return Ok(ShellSource::Rejected);
     }
     if at > args.len() {
         return Err(UNRESOLVED);

@@ -709,6 +709,10 @@ fn guide_shell_guard_stops_interactive_auth_without_echoing_input() {
         "env -S 'hitchhiker project plan' --check-vaults",
         "timeout 1s env --split-string='bash -lc' 'op read op://SENTINEL/item/key'",
         "env -vS'hitchhiker project plan' --check-vaults",
+        "env -S 'TAG=x;y op vault list'", "env -S 'TAG=x|y hitchhiker project plan' --check-vaults",
+        "bash -c 'sh' <<'EOF'\nop vault list\nEOF", "bash -lc 'exec bash -s' <<< 'op whoami'",
+        "printf 'op %s\\n' 'vault list' | sh", "printf '%s %s\\n' op whoami | bash -c sh",
+        "cat <<'EOF' | bash -c sh\nop vault list\nEOF", "printf '%b' 'op whoami' | bash",
         "hitchhiker doctor", "hitchhiker setup demo", "hitchhiker secrets seed demo --yes",
         "hitchhiker setup help", "hitchhiker secrets vaults check help",
         "hitchhiker --non-interactive secrets add demo --yes",
@@ -736,6 +740,9 @@ fn guide_shell_guard_stops_interactive_auth_without_echoing_input() {
         "cat <<< 'op vault list'", "bash -c cat <<< 'op vault list'",
         "bash -c -- 'echo ok' 'op vault list'", "env -S 'printf %s' 'ok; op vault list'",
         "env -S 'hitchhiker project plan' --input-json -",
+        "env -S 'echo x;op vault list'", "printf 'echo %s\\n' 'op vault list' | sh",
+        "bash -n <<< 'op vault list'", "bash -nc 'op vault list'", "bash -o noexec -c 'op whoami'",
+        "bash -c 'sh -n' <<'EOF'\nop vault list\nEOF", "printf '%s' 'op whoami' | bash -n",
     ] {
         shell(command, false);
     }
@@ -746,11 +753,16 @@ fn guide_shell_guard_stops_interactive_auth_without_echoing_input() {
     shell("hitchhiker secrets vaults check demo", false);
     shell("hitchhiker project plan --check-vaults", false);
     shell("env -vS'hitchhiker project plan' --check-vaults", false);
+    shell("env -u sudo op whoami", false);
+    shell("env -i true; op whoami", false);
+    shell("op whoami; unset OP_SERVICE_ACCOUNT_TOKEN", false);
     shell("op --account demo signin", true);
     for command in [
         "env -i op vault list", "unset OP_SERVICE_ACCOUNT_TOKEN; op vault list",
         "env -iv op vault list", "env -vi op vault list", "exec -cl op vault list",
         "env -vu OP_SERVICE_ACCOUNT_TOKEN op vault list", "env -S '-i op vault list'",
+        "env -u exec -i op vault list", "env -S '-u exec -i op whoami'",
+        "exec -a env -c op whoami", "env -i bash -c sh <<< 'op vault list'",
         "env -u OP_SERVICE_ACCOUNT_TOKEN sh -c 'hitchhiker doctor'",
         "OP_SERVICE_ACCOUNT_TOKEN=SENTINEL op vault list",
     ] {

@@ -62,10 +62,10 @@ Names as they appear in Cassy's README, CHANGELOG and receipts.
 
 | Write | Means | Rule |
 | --- | --- | --- |
-| Cassy | The product: factory, context system and knowledge in one binary. | MustThe name in prose, always capitalised. Not “CAS”, which survives only in old headings. |
-| `cas` | The command a reader types. | MustLower case, in mono, only when it is the command. |
-| Commander | The hub web client whose Strata look these documents wear. | ShouldName it when a document shows its screens. |
-| `cas-src` | The project ID in receipts and the brand guide's `project:` key. | MustProvenance only, never in a headline. |
+| Cassy | The product: factory, context system and knowledge in one binary. | **Must:** The name in prose, always capitalised. Not “CAS”, which survives only in old headings. |
+| `cas` | The command a reader types. | **Must:** Lower case, in mono, only when it is the command. |
+| Commander | The hub web client whose Strata look these documents wear. | **Should:** Name it when a document shows its screens. |
+| `cas-src` | The project ID in receipts and the brand guide's `project:` key. | **Must:** Provenance only, never in a headline. |
 
 ### The mark
 
@@ -74,11 +74,11 @@ Names as they appear in Cassy's README, CHANGELOG and receipts.
 ![The Cassy tile at 16 pixels, its minimum.](../../hub-web/public/favicon.svg)
 Cassy
 
-MustUse `hub-web/public/favicon.svg`, the one asset for every scheme. Never rebuild it from the PNG.
+**Must:** Use `hub-web/public/favicon.svg`, the one asset for every scheme. Never rebuild it from the PNG.
 
 Must16px minimum. Keep a quarter of the tile clear on every side.
 
-ShouldIn the lockup, the tile sits beside “Cassy” in Inter 500, page 1 only.
+**Should:** In the lockup, the tile sits beside “Cassy” in Inter 500, page 1 only.
 
 ### Five ways to break it
 
@@ -160,7 +160,7 @@ Aa
 
 **1.47:1** line on surface: never text
 
-MustNever type a hex value into a document stylesheet. A colour the hub lacks becomes a hub token first. Ratios are WCAG 2 relative luminance from the values above.
+**Must:** Never type a hex value into a document stylesheet. A colour the hub lacks becomes a hub token first. Ratios are WCAG 2 relative luminance from the values above.
 
 04 · Type
 
@@ -192,7 +192,7 @@ The print scale, set here at its real size.
 | Eyebrow | 02 / 05 · Delivery report | Mono 600 · 7.5pt · caps .08em |
 | Figure | 1,356 | Mono 500 · tabular |
 
-MustHeadings stop at weight 600. ShouldItalic marks only the verdict's decisive phrase: Strata ships no italic face, so the browser slants Inter.
+**Must:** Headings stop at weight 600. **Should:** Italic marks only the verdict's decisive phrase: Strata ships no italic face, so the browser slants Inter.
 
 05 · The page
 
@@ -207,7 +207,7 @@ MustHeadings stop at weight 600. ShouldItalic marks only the verdict's decisive 
 - **Was → Now and evidence.** Was on card, Now on surface with a blue edge; screenshots in a tile frame with a caption below.
 - **Folio.** On every page, title left and “n / N” right in 7px mono muted ink, printed by `cas deliverable finalize`. The last card closes with sources, commands and the markdown path.
 
-MustUS Letter, 15 mm margins, light set, backgrounds printed. Nothing breaks inside a card's tile, a table row, a figure or the closing block. Reports flow; only this guide starts each part on a new page.
+**Must:** US Letter, 15 mm margins, light set, backgrounds printed. Nothing breaks inside a card's tile, a table row, a figure or the closing block. Reports flow; only this guide starts each part on a new page.
 
 05 · The page
 
@@ -249,7 +249,7 @@ Note panel · one decision
 
 Status words and markers
 
-Met (measured) Partial Gap Awaiting review Illustrative MustShouldOpen
+Met (measured) Partial Gap Awaiting review Illustrative · Must · Should · Open
 
 Ledger · ruled, mono head, tabular figures
 
@@ -314,12 +314,12 @@ Lines from the three examples in this guide, beside what they replace.
 
 ## What still needs a decision
 
-- **OpenRelease the guide-first resolver.** Released cas 5.36.0 resolves `DESIGN.md`, not this guide. For Cassy the stylesheet is identical (150,732 bytes either way), but the receipt cannot record the guide until a release carries it.
-- **OpenAn italic face.** Strata ships none, so the verdict phrase is a slanted Inter. Ship Inter Italic, or drop italics from documents.
-- **OpenFont export.** Chromium embeds the variable faces as Type 3 subsets. Text extracts cleanly, but the PDFs are untagged. Decide whether static instances are worth their bytes.
-- **OpenPaper.** This suite prints US Letter; release reports print both A4 and Letter. Pick one default for every document type.
-- **OpenDark documents.** Commander has a dark scheme on screen; paper is light only. Decide whether a dark PDF is ever wanted.
-- **OpenOne spelling.** Design files write UK English; parts of the CHANGELOG write US. Confirm UK for all documents.
+- **Open:** **Release the guide-first resolver.** Released cas 5.36.0 resolves `DESIGN.md`, not this guide. For Cassy the stylesheet is identical (150,732 bytes either way), but the receipt cannot record the guide until a release carries it.
+- **Open:** **An italic face.** Strata ships none, so the verdict phrase is a slanted Inter. Ship Inter Italic, or drop italics from documents.
+- **Open:** **Font export.** Chromium embeds the variable faces as Type 3 subsets. Text extracts cleanly, but the PDFs are untagged. Decide whether static instances are worth their bytes.
+- **Open:** **Paper.** This suite prints US Letter; release reports print both A4 and Letter. Pick one default for every document type.
+- **Open:** **Dark documents.** Commander has a dark scheme on screen; paper is light only. Decide whether a dark PDF is ever wanted.
+- **Open:** **One spelling.** Design files write UK English; parts of the CHANGELOG write US. Confirm UK for all documents.
 
 Cassy document guide · v1.0 · draft for review · 29 December 2026 · cas-src. Scope: Cassy's own internal documents; client documents use their product's guide.
 

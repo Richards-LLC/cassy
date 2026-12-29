@@ -14,6 +14,7 @@ main { display: block; }
 p { margin: 0 0 10px; max-width: 68ch; }
 ul, ol { margin: 0 0 10px; padding-left: 20px; max-width: 68ch; }
 li + li { margin-top: 3px; }
+.arw { display: inline-block; width: .85em; height: .62em; vertical-align: .02em; }
 code, kbd, .mono { font-family: var(--font-mono); font-size: .9em; }
 b, strong { font-weight: 600; }
 h1, h2, h3, h4 { font-family: var(--font-display); color: var(--ink); }

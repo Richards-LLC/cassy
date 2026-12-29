@@ -23,6 +23,7 @@ main { display: block; }
 p { margin: 0 0 10px; max-width: 68ch; }
 ul, ol { margin: 0 0 10px; padding-left: 20px; max-width: 68ch; }
 li + li { margin-top: 3px; }
+.arw { display: inline-block; width: .85em; height: .62em; vertical-align: .02em; }
 code, kbd, .mono { font-family: var(--font-mono); font-size: .9em; }
 b, strong { font-weight: 600; }
 h1, h2, h3, h4 { font-family: var(--font-display); color: var(--ink); }
@@ -211,7 +212,7 @@ figcaption b { color: var(--ink); }
 .misuse .frame { height: 56px; display: grid; place-items: center; border-radius: var(--radius-chip); }
 .misuse img { width: 40px; height: 40px; }
 .misuse figcaption { margin-top: 6px; font-size: 12px; line-height: 1.3; color: var(--danger); font-weight: 600; }
-.misuse figcaption::before { content: "✕ "; }
+.misuse figcaption::before { content: "× "; }
 .x-stretch img { width: 64px; height: 32px; }
 .x-colour img { filter: grayscale(1) brightness(.55); }
 .x-fill { background: var(--emphasis); }
@@ -313,7 +314,7 @@ figcaption b { color: var(--ink); }
     </ol>
     <dl class="meta">
       <div><dt>Applies to</dt><dd>reports, updates, SOWs</dd></div>
-      <div><dt>Inherits</dt><dd>DESIGN.md → hub-web/DESIGN.md</dd></div>
+      <div><dt>Inherits</dt><dd>DESIGN.md <svg class="arw" viewBox="0 0 14 10" role="img" aria-label="to"><path d="M1 5h11M8 1.5 11.5 5 8 8.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg> hub-web/DESIGN.md</dd></div>
       <div><dt>Paper</dt><dd>US Letter, 15 mm</dd></div>
       <div><dt>Readers</dt><dd>internal only</dd></div>
     </dl>
@@ -331,7 +332,7 @@ figcaption b { color: var(--ink); }
   <h3>Six principles the documents keep</h3>
   <ol class="numbered">
     <li><span><b>Verdict first.</b> The first screen and the top of page 1 hold the conclusion as a sentence and a figure. Nothing above it but the lockup line.</span></li>
-    <li><span><b>Was → Now.</b> Every change is told as what was true before and what is true now, in plain sentences.</span></li>
+    <li><span><b>Was <svg class="arw" viewBox="0 0 14 10" role="img" aria-label="to"><path d="M1 5h11M8 1.5 11.5 5 8 8.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg> Now.</b> Every change is told as what was true before and what is true now, in plain sentences.</span></li>
     <li><span><b>Evidence is quiet.</b> Captions, receipts and provenance sit in muted ink and mono. They are there to be checked, not admired.</span></li>
     <li><span><b>Nothing floats.</b> Depth is a step in tone. No shadow, blur, glow or gradient on any page.</span></li>
     <li><span><b>Every number is traceable.</b> Each figure names its source and command; an estimate says it is one; a check that did not run says so.</span></li>
@@ -463,7 +464,7 @@ figcaption b { color: var(--ink); }
       <li><span><b>Verdict.</b> One sentence as the title, its decisive phrase in verdict blue.</span></li>
       <li><span><b>Figure and metadata.</b> Glance tiles with one lead, or the outcome strip; then source, window, date and reader in mono.</span></li>
       <li><span><b>Section cards.</b> Numbered “02 / 05” eyebrows above 600-weight headings. Ledgers are ruled, never boxed.</span></li>
-      <li><span><b>Was → Now and evidence.</b> Was on card, Now on surface with a blue edge; screenshots in a tile frame with a caption below.</span></li>
+      <li><span><b>Was <svg class="arw" viewBox="0 0 14 10" role="img" aria-label="to"><path d="M1 5h11M8 1.5 11.5 5 8 8.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg> Now and evidence.</b> Was on card, Now on surface with a blue edge; screenshots in a tile frame with a caption below.</span></li>
       <li><span><b>Folio.</b> On every page, title left and “n / N” right in 7px mono muted ink, printed by <code>cas deliverable finalize</code>. The last card closes with sources, commands and the markdown path.</span></li>
     </ol>
   </div>
@@ -491,7 +492,7 @@ figcaption b { color: var(--ink); }
     </div>
   </div>
   <div class="comp keep">
-    <p class="eyebrow">Was → Now · Commander's bubble shapes</p>
+    <p class="eyebrow">Was <svg class="arw" viewBox="0 0 14 10" role="img" aria-label="to"><path d="M1 5h11M8 1.5 11.5 5 8 8.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg> Now · Commander's bubble shapes</p>
     <div class="wasnow">
       <div class="was"><span class="label">Was</span>CI waited for approval even when the queue was idle.</div>
       <div class="now"><span class="label">Now</span>It tests one pending merge while review runs.</div>
@@ -548,8 +549,8 @@ figcaption b { color: var(--ink); }
 <section class="card part" aria-labelledby="h-use">
   <div class="part-head"><p class="eyebrow">07 · In use</p><h2 id="h-use">Three documents, three decisions</h2></div>
   <div class="thumbs">
-    <figure><div class="shot"><img src="../assets/evidence/delivery-report-p1.jpg" alt="Page 1 of the example delivery report: verdict, outcome strip with four Met and one Partial, and the requirement ledger."></div><figcaption><b>Delivery report: judge a delivery.</b> Verdict, outcome strip, quoted requirements with evidence, Was → Now, before and after, receipts, one decision. <code>examples/delivery-report.pdf</code></figcaption></figure>
-    <figure><div class="shot"><img src="../assets/evidence/client-update-p1.jpg" alt="Page 1 of the example progress update: verdict about December's 87 versions, four glance tiles and the weekly unit-dot chart."></div><figcaption><b>Progress update: see progress.</b> Verdict and glance tiles, one chart with its table, three changes as Was → Now, what is in flight, one decision. <code>examples/client-update.pdf</code></figcaption></figure>
+    <figure><div class="shot"><img src="../assets/evidence/delivery-report-p1.jpg" alt="Page 1 of the example delivery report: verdict, outcome strip with four Met and one Partial, and the requirement ledger."></div><figcaption><b>Delivery report: judge a delivery.</b> Verdict, outcome strip, quoted requirements with evidence, Was <svg class="arw" viewBox="0 0 14 10" role="img" aria-label="to"><path d="M1 5h11M8 1.5 11.5 5 8 8.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg> Now, before and after, receipts, one decision. <code>examples/delivery-report.pdf</code></figcaption></figure>
+    <figure><div class="shot"><img src="../assets/evidence/client-update-p1.jpg" alt="Page 1 of the example progress update: verdict about December's 87 versions, four glance tiles and the weekly unit-dot chart."></div><figcaption><b>Progress update: see progress.</b> Verdict and glance tiles, one chart with its table, three changes as Was <svg class="arw" viewBox="0 0 14 10" role="img" aria-label="to"><path d="M1 5h11M8 1.5 11.5 5 8 8.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg> Now, what is in flight, one decision. <code>examples/client-update.pdf</code></figcaption></figure>
     <figure><div class="shot"><img src="../assets/evidence/sow-p1.jpg" alt="Page 1 of the example statement of work: the ask, an illustrative estimate tile and the problem stated as today and after."></div><figcaption><b>Statement of work: decide what to approve.</b> The ask, scope with acceptance checks, rounds, an ILLUSTRATIVE estimate, assumptions and an unsigned approval block. <code>examples/sow.pdf</code></figcaption></figure>
   </div>
   <h3>Limits every Cassy document keeps</h3>

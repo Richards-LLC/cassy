@@ -372,7 +372,7 @@ mod batch_evidence {
             let window = close_ops::resolve_task_commit_receipt_window(
                 task.created_at, history, close_ops::task_commit_identity(task, Some(anchor.into())),
             );
-            close_ops::task_attribution::delivery_own_paths(repo, target, &window, Some(anchor))
+            close_ops::task_attribution::batch_qa_own_paths(repo, target, task, &window, anchor)
         }
 
         fn content(&self, repo: &Path, target: &str, delivery: &DeliveryRange<'_>) -> DeliveryContent {

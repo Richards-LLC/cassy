@@ -607,7 +607,7 @@ fn project_arguments(command: &str, mut inputs: Option<&mut Vec<String>>) -> (Ve
 
 fn shell_reads_stdin(words: &[String]) -> bool {
     let expanded;
-    let words = if let Some(payload) = env_split_invocation(words) {
+    let words = if let Some(payload) = env_split_string_payload(words) {
         expanded = shell_statement_arguments(&payload);
         let Some(argv) = expanded.first() else { return false };
         argv.as_slice()
@@ -722,16 +722,16 @@ pub(super) const SUDO_VALUE_OPTIONS: &[&str] = &[
     "--other-user", "-R", "--chroot",
 ];
 
-/// The split string alone for callers tracking its original literal provenance.
 pub(super) fn env_split_string_payload(words: &[String]) -> Option<String> {
-    env_split_string_parts(words).map(|(value, _)| format!("env {value}"))
+    env_split_string_with_index(words).map(|(_, payload)| payload)
 }
 
 /// GNU env inserts the split words ahead of the remaining argv. Quote
-/// each trailing argument so it never becomes shell syntax.
-fn env_split_invocation(words: &[String]) -> Option<String> {
+/// the trailing arguments and preserve the source index for literal checks.
+pub(super) fn env_split_string_with_index(words: &[String]) -> Option<(usize, String)> {
     let (value, tail) = env_split_string_parts(words)?;
-    Some(format!("env {value} {}", shell_words_as_command(tail)))
+    let at = words.len() - tail.len() - 1;
+    Some((at, format!("env {value} {}", shell_words_as_command(tail))))
 }
 
 fn env_split_string_parts(words: &[String]) -> Option<(&str, &[String])> {
@@ -1732,7 +1732,7 @@ pub(super) fn collect_shell_invocations(command: &str, depth: usize, found: &mut
     };
     for words in statements {
         found.statements.push(words.clone());
-        if let Some(payload) = env_split_invocation(&words) {
+        if let Some(payload) = env_split_string_payload(&words) {
             collect_shell_invocations(&payload, depth + 1, found);
             continue;
         }

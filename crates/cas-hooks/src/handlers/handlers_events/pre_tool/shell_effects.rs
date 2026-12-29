@@ -2654,27 +2654,13 @@ fn collect_script(
                     .iter()
                     .all(|literal| *literal);
                 Some(args[skip..].join(" "))
+            } else if continuation {
+                None
             } else {
-                let payload = if continuation {
-                    None
-                } else {
-                    env_split_string_payload(&words)
-                };
-                if let Some(payload) = payload.as_deref().and_then(|payload| payload.strip_prefix("env ")) {
-                    let candidates: Vec<bool> = words
-                        .iter()
-                        .zip(&word_literals)
-                        .filter(|(word, _)| {
-                            *word == payload
-                                || word.strip_prefix("-S") == Some(payload)
-                                || word.strip_prefix("--split-string=") == Some(payload)
-                        })
-                        .map(|(_, literal)| *literal)
-                        .collect();
-                    payload_literal =
-                        !candidates.is_empty() && candidates.iter().all(|literal| *literal);
-                }
-                payload
+                env_split_string_with_index(&words).map(|(at, payload)| {
+                    payload_literal = word_literals[at..].iter().all(|literal| *literal);
+                    payload
+                })
             };
             if let Some(payload) = payload {
                 if !payload_literal {

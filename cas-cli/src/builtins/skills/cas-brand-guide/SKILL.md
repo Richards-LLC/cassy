@@ -13,10 +13,11 @@ work; [design-spec](../design-spec/SKILL.md) writes design files and `cas delive
 
 ```text
 brand-guide/
-  README.md          document rules, provenance, rebuild command, open gaps
+  README.md          document rules, provenance, supplied files, open gaps
   DESIGN.md          document tokens, type and mark, inheriting the project's DESIGN.md
   assets/            copies of approved marks, fonts with their licences, cleared images
-  sources/           {brand-guide,delivery-report,client-update,sow}.html, brand-guide.brief.md
+  sources/           {brand-guide,delivery-report,client-update,sow}.html, brand-guide.brief.md, built.txt
+  rebuild             renders only the PDFs this project generates
   brand-guide.pdf
   examples/          delivery-report.pdf, client-update.pdf, sow.pdf
 ```
@@ -35,13 +36,16 @@ product identity needs no guide.
      Compare the source revisions in its README with `git log -1 --format=%h -- <source>`, then
      edit only what a changed source, a missing file or the request calls for, then follow steps
      5 to 7. If nothing does, report it current and stop.
-   - A guide the operator or a designer supplied, such as a PDF with no source here, is the
-     original and stays the only guide. Never overwrite, move or re-render it, and follow its
-     rules. Wherever this skill says `brand-guide` source or PDF, make `document-supplement`
-     instead, covering only what the original leaves out for documents. Change that name in the
-     rebuild command, and link both from the README. Leave any other PDF that command does not write.
+   - A file the operator or a designer supplied is an original: a guide, an example, a
+     `DESIGN.md`, a font or a mark. A PDF with no source here counts as supplied, and so does any
+     file whose maker you cannot tell. Never overwrite, move or re-render an original. Follow its
+     rules and list it as supplied in the README.
+   - A supplied guide PDF stays the only guide. Wherever this skill says `brand-guide` source or
+     PDF, make `document-supplement` instead, covering only what the original leaves out for
+     documents, and link both from the README.
+   - A supplied example fills its place in the set: write no source for it.
 
-   Done when you can list each file as keep, edit or add.
+   Done when you can list each file as supplied, keep, edit or add.
 2. **Establish the identity.** From the target repository or the operator, name the file behind
    each of these: product name, palette, typefaces and their licences, mark, and voice.
    - No `DESIGN.md`, but a token source exists: run `design-spec` first. With neither, the palette
@@ -52,24 +56,79 @@ product identity needs no guide.
 
    If any item has no source, write nothing. Record a blocker listing
    each missing item, where you looked and the file or answer that would supply it, then ask the
-   operator. An operator may approve the name set in type as the mark. Done when every item has a
-   source path and revision.
+   operator. An operator may approve the name set in type as the mark; cite that approval as its
+   source. Done when every item has a source path and revision, or the operator's answer.
 3. **Write `brand-guide/DESIGN.md`.** Use the `design-spec` format with `inherits: ../DESIGN.md`
    (or the frontend app's path), `brand-mark` and only the values documents need to differ. Copy
-   the approved files into `assets/`. When the project keeps its colours in a CSS file, name that
+   the approved files into `assets/` under names not already taken. Use a supplied
+   `brand-guide/DESIGN.md` as it is, and list what it lacks as an open gap. For a mark set in type,
+   leave out `brand-mark`. When the project keeps its colours in a CSS file, name that
    file in `source`, with `brand-guide/assets/fonts.css` for the `@font-face` rules and
    `--font-display`, `--font-body` and `--font-mono`, and fill `maps`. Each face needs exactly
    this form: `src: url("./fonts/<file>.woff2") format("woff2")`. Colours then stay in one place
-   and every weight is embedded. Then run:
+   and every weight is embedded.
+
+   Save this as `brand-guide/rebuild` and fill in its three settings:
 
    ```bash
-   cas deliverable brand --root . --surface brand-guide --audience customer --json
+   #!/usr/bin/env bash
+   # Rebuild this project's generated PDFs: bash brand-guide/rebuild [--brand]
+   set -euo pipefail
+   cd "$(dirname "$0")/.."
+   product="<product>"
+   # Only PDFs with a source here. Leave out every supplied one.
+   own="brand-guide delivery-report client-update sow"
+   # The guide, plus every file its DESIGN.md inherits or names outside it.
+   inputs="brand-guide DESIGN.md web/theme.css"
+
+   built=brand-guide/sources/built.txt
+   pdf() {
+     case $1 in
+       brand-guide | document-supplement) echo "brand-guide/$1.pdf" ;;
+       *) echo "brand-guide/examples/$1.pdf" ;;
+     esac
+   }
+   stamp() { echo "$(git hash-object --no-filters "$1") $1"; }
+
+   # Stop at a PDF the last build did not write: it may be someone's original.
+   for n in $own; do
+     f=$(pdf "$n")
+     if [ -e "$f" ] && ! grep -qsxF "$(stamp "$f")" "$built"; then
+       echo "$f is not from the last build. If it was supplied, take $n out of own." >&2
+       echo "If this project generated it, commit it, delete it and run this again." >&2
+       exit 1
+     fi
+   done
+
+   # Render from a copy holding only the inputs, so no other brand setting applies.
+   out=$(mktemp -d "${TMPDIR:-/tmp}/brand-guide.XXXXXX")
+   work=$(mktemp -d "$PWD/.brand-guide.XXXXXX")
+   trap 'rm -rf "$work"' EXIT
+   tree=$work/root # one level down, so ../DESIGN.md cannot reach the live file
+   mkdir "$tree"
+   tar -cf - $inputs | tar -xf - -C "$tree"
+   wear=(--root "$tree" --surface brand-guide --audience customer)
+   cas deliverable brand "${wear[@]}" --json | tee "$out/brand.json"
+   [ "${1:-}" != --brand ] || exit 0
+   for n in $own; do
+     cas deliverable finalize "$tree/brand-guide/sources/$n.html" "${wear[@]}" \
+       --author "$product" --pdf letter --out "$out/$n.html" --check-dir "$out/pages/$n"
+   done
+
+   mkdir -p brand-guide/examples
+   for n in $own; do cp "$out/$n-Letter.pdf" "$(pdf "$n")"; done
+   for n in $own; do stamp "$(pdf "$n")"; done > "$built"
+   echo "pages: $out/pages"
    ```
 
-   Done when it exits 0, `design.path` is `brand-guide/DESIGN.md`, `mark` is the approved file and
-   no warning says a typeface fell back.
-4. **Write the four sources.** One HTML draft each, keeping the `/*cas:brand*/` and
-   `<!--cas:brand-mark-->` markers and relative asset paths. These drafts are the editable source;
+   Then run `bash brand-guide/rebuild --brand`. Done when it exits 0, `design.path` is
+   `brand-guide/DESIGN.md`, no warning names a missing file or a typeface that fell back, and
+   `tokens.from` is that same file if you filled `maps`. `mark` is the
+   approved file, or null for a mark set in type. If a file appears there instead, the project's
+   `DESIGN.md` names one: ask the operator which is right.
+4. **Write a source for each PDF in `own`.** One HTML draft each, keeping the `/*cas:brand*/`
+   and `<!--cas:brand-mark-->` markers and relative asset paths. For a mark set in type, replace the
+   second marker with the product name in `var(--font-display)`. These drafts are the editable source;
    keep no second copy of their text, and drop a skeleton's `Markdown source:` line. Write a [cas-ui-craft](../cas-ui-craft/SKILL.md) brief for
    the guide as `sources/brand-guide.brief.md`; the examples reuse its design move.
 
@@ -85,29 +144,16 @@ product identity needs no guide.
    only if it is the product's; otherwise say no capture exists yet. An internal product keeps the
    same three samples, addressed to its own readers. Done when every unlabelled
    claim traces to a file in the repository.
-5. **Render.** Put this command in the README, with the project's name, and run it from the
-   repository root. It writes beside the guide only after all four pass:
-
-   ```bash
-   out=$(mktemp -d "${TMPDIR:-/tmp}/brand-guide.XXXXXX") && for n in brand-guide delivery-report client-update sow; do
-     cas deliverable finalize "brand-guide/sources/$n.html" --root . --surface brand-guide \
-       --audience customer --author "<product>" --pdf letter \
-       --out "$out/$n.html" --check-dir "$out/pages/$n" || { out=; break; }
-   done; [ -n "$out" ] && mkdir -p brand-guide/examples &&
-     cp "$out/brand-guide-Letter.pdf" brand-guide/brand-guide.pdf &&
-     for n in delivery-report client-update sow; do
-       cp "$out/$n-Letter.pdf" "brand-guide/examples/$n.pdf"
-     done && echo "pages: $out/pages"
-   ```
-
-   Add `--allow "<word>"` when the text check refuses a word from the product's own vocabulary.
-   Done when it copies four PDFs.
+5. **Render.** Run `bash brand-guide/rebuild`. It writes beside the guide only after every
+   draft passes. Add `--allow "<word>"` to its `finalize` call when the text check refuses a word
+   from the product's own vocabulary. Done when it prints the `pages` directory, a second run also
+   succeeds and `git status --short` shows no change to a supplied file.
 6. **Look at every page** in the printed `pages` directory. Fix clipped or stranded content, wrong
    or missing marks, fallback type and unlabelled invention in the source, then render again.
    For a new or redesigned guide, score the printed pages with the `cas-ui-craft` critique rubric
    in the brief; its screen checks do not apply to a PDF. Done when every remaining finding needs
    someone else, such as a corrected mark, and is listed as an open gap in the README.
 7. **Write the README and commit.** State the document rules, a table of source path and revision
-   for each identity item, the rebuild command and any open gaps. Commit the folder through the
-   repository's normal review. Done when `git status --short brand-guide/` is empty and the
+   for each identity item, the supplied files, `bash brand-guide/rebuild` and any open gaps.
+   Commit the folder through the repository's normal review. Done when `git status --short brand-guide/` is empty and the
    operator has the PDF paths. Sending any of it to a client needs their explicit approval.

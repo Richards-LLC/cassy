@@ -49,6 +49,7 @@ pub struct Onboarding {
     /// Binds the approved scan and inventory independently of editable project fields.
     pub evidence: String,
     pub infra: Option<Infra>,
+    pub capabilities: Vec<String>,
     pub changed: Vec<String>,
     pub missing: Vec<String>,
     pub vaults: Vec<VaultStatus>,
@@ -88,6 +89,7 @@ impl Guide {
             evidence,
             infra,
             missing: missing(project, !save_infra),
+            capabilities: vec!["preview".into()],
             changed: input.keys().cloned().collect(),
             vaults: [&project.vaults.dev, &project.vaults.prod].map(|name| VaultStatus {
                 name: name.clone(),
@@ -120,6 +122,7 @@ impl Guide {
         if self.load()?.text != loaded.text {
             return Err(GuideError::Stale);
         }
+        result.capabilities.extend(["apply".into(), "sync".into()]);
         result.vaults.clone_from(&plan.vaults);
         result.changed.clone_from(&plan.changed);
         if save_infra {
@@ -136,9 +139,9 @@ impl Guide {
         if !cli.validate() {
             return Err(UNVERIFIED);
         }
-        let after = cli.plan(slug, &root, b"{}", false).map_err(|_| UNVERIFIED)?;
+        let after = cli.plan(slug, &root, &input, false).map_err(|_| UNVERIFIED)?;
         let reread = self.preview(&root).map_err(|_| UNVERIFIED)?;
-        if after.revision.as_deref() != Some(&applied.revision) || reread.state != State::Linked
+        if !after.changed.is_empty() || after.revision.as_deref() != Some(&applied.revision) || reread.state != State::Linked
             || reread.project != result.entry.project || secret_field(&reread, is_credential).is_some() {
             return Err(UNVERIFIED);
         }

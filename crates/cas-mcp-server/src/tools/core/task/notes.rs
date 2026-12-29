@@ -1,25 +1,7 @@
 use crate::tools::core::imports::*;
 pub use cas_notices::holds::note_notification_ids;
 
-/// Decision notes a live supervisor recorded on this task, oldest first. The
-/// notes tool stamps their body on the event, so a worker cannot author one.
-pub fn supervisor_decisions(cas_root: &std::path::Path, task_id: &str) -> Vec<String> {
-    use cas_types::{EventEntityType, EventType};
-    let Ok(events) = crate::store::open_event_store(cas_root)
-        .and_then(|store| Ok(store.list_for_entity(EventEntityType::Task, task_id, 10_000)?))
-    else {
-        return Vec::new();
-    };
-    let mut decisions: Vec<_> = events.into_iter()
-        .filter(|event| event.event_type == EventType::TaskNoteAdded)
-        .filter_map(|event| {
-            let note = event.metadata.as_ref()?.get("supervisor_decision")?.as_str()?.to_string();
-            Some((event.id, note))
-        })
-        .collect();
-    decisions.sort();
-    decisions.into_iter().map(|(_, note)| note).collect()
-}
+pub use crate::factory_worker_check::test_decision::supervisor_decisions;
 
 fn record_platform_proof(
     store: &dyn cas_store::TaskStore,

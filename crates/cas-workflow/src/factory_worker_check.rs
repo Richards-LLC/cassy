@@ -16,6 +16,7 @@ use sha2::{Digest, Sha256};
 pub mod stability;
 pub mod widened;
 pub mod javascript;
+pub mod test_decision;
 mod admission;
 mod lane_lock;
 mod receipts;

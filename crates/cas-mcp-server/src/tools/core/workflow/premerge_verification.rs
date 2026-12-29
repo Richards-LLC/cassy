@@ -661,19 +661,7 @@ pub fn review_target_for_mode(
     target: &str,
     mode: cas_types::DeliveryMode,
 ) -> Result<String, String> {
-    if mode != cas_types::DeliveryMode::LocalMerge
-        && let Ok(remote) = git(
-            repo,
-            &["rev-parse", "--verify", "--quiet", &format!("refs/remotes/origin/{target}^{{commit}}")],
-        )
-    {
-        return Ok(remote);
-    }
-    git(
-        repo,
-        &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{target}^{{commit}}")],
-    )
-    .or_else(|_| git(repo, &["rev-parse", target]))
+    crate::factory_worker_check::test_decision::review_base(repo, target, mode)
 }
 
 /// Outcome of refreshing a delivery target tip once per attempt (cas-80a2).

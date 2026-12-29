@@ -11,7 +11,6 @@ use cas_types::{Agent, Task, TaskStatus, WorkTarget};
 use fs2::FileExt;
 use serde_json::{Value, json};
 
-use crate::factory_worker_check::TestTarget;
 use crate::git_evidence::landed;
 
 pub use crate::host::Application;
@@ -759,9 +758,9 @@ struct TipHold {
 }
 
 enum HoldGate {
-    /// The suites the hold printed as `(package, target, filter)`; `None`
-    /// when the receipt lacks a complete list, which never clears.
-    TestsNotRun(Vec<String>, Option<Vec<(String, TestTarget, String)>>),
+    /// The suites the hold printed, for the notice. The gate's own decision,
+    /// not this list, says whether the hold still stands.
+    TestsNotRun(Vec<String>),
     PeerAsk(String),
     Other(String),
 }
@@ -778,9 +777,8 @@ impl TipHold {
         let gate = match reason {
             crate::factory_ci_retry::CI_PENDING | cas_types::CI_PENDING_RETRY_ARMED => return None,
             "tests_not_run" => {
-                let labels = data["suites"].as_array().into_iter().flatten()
-                    .filter_map(|label| label.as_str().map(str::to_owned)).collect::<Vec<_>>();
-                HoldGate::TestsNotRun(labels.clone(), printed_suites(data).filter(|suites| suites.len() == labels.len()))
+                HoldGate::TestsNotRun(data["suites"].as_array().into_iter().flatten()
+                    .filter_map(|label| label.as_str().map(str::to_owned)).collect())
             }
             _ if crate::gates::codes_in(&hold.message).contains(&"G-95") => HoldGate::PeerAsk(hold.message),
             "" => HoldGate::Other(crate::gates::codes_in(&hold.message).first().unwrap_or(&"a held merge").to_string()),
@@ -791,7 +789,7 @@ impl TipHold {
 
     fn name(&self) -> String {
         match &self.gate {
-            HoldGate::TestsNotRun(labels, _) => format!("tests_not_run ({})", labels.join(", ")),
+            HoldGate::TestsNotRun(labels) => format!("tests_not_run ({})", labels.join(", ")),
             HoldGate::PeerAsk(_) => "G-95".into(),
             HoldGate::Other(gate) => gate.clone(),
         }
@@ -799,8 +797,7 @@ impl TipHold {
 
     fn clears_when(&self) -> &'static str {
         match &self.gate {
-            HoldGate::TestsNotRun(_, Some(_)) => "each listed suite passes on this tip",
-            HoldGate::TestsNotRun(_, None) => "a new merge outcome lists its suites",
+            HoldGate::TestsNotRun(_) => "the gate's printed suites pass on this tip or a supervisor rules them out",
             HoldGate::PeerAsk(_) => "the peer ask is answered or overridden, or the operator decides",
             HoldGate::Other(_) => "a new merge outcome or tip",
         }
@@ -811,52 +808,17 @@ impl TipHold {
     fn cleared(&self, root: &Path, project: &Path, target: &str, branch: &str, task: &Task, tip: &str, supervisor: &str,
         peer_ask_hold_stands: PeerAskHoldStands) -> bool {
         match &self.gate {
-            HoldGate::TestsNotRun(_, Some(suites)) => {
-                fn ran(suites: &[(String, TestTarget, String)], passed: &[(&str, TestTarget, &str)]) -> bool {
-                    suites.iter().all(|(package, target, filter)|
-                        crate::factory_worker_check::suite_ran(package, target, filter, passed.iter().cloned()))
-                }
-                // Unvalidated passes at this exact tip first, so a poll that
-                // cannot clear the hold reads no logs and runs no Git.
-                let local = crate::factory_worker_check::passes_at_head(root, project, tip);
-                let candidates = crate::factory_worker_check::record_filters(&local)
-                    .chain(task.deliverables.test_receipts.iter()
-                        .filter(|receipt| receipt.head == tip && receipt.widened.is_none() && !receipt.package.is_empty())
-                        .map(|receipt| (
-                            receipt.package.as_str(),
-                            receipt.harness.clone().map_or(TestTarget::Lib, TestTarget::Test),
-                            receipt.filter.as_str(),
-                        )))
-                    .collect::<Vec<_>>();
-                if !ran(suites, &candidates) { return false }
-                // The gate's reader, from the checkout that ran the tests.
-                let checkout = crate::worktree::GitOperations::new(project.to_path_buf()).list_worktrees().unwrap_or_default()
-                    .into_iter().find(|worktree| worktree.branch.as_deref() == Some(branch))
-                    .map_or_else(|| project.to_path_buf(), |worktree| worktree.path);
-                let passing = crate::factory_worker_check::PassingTests::new(root, &checkout, tip).with_target(target)
-                    .with_synced(&task.deliverables.test_receipts);
-                ran(suites, &crate::factory_worker_check::record_filters(passing.records()).collect::<Vec<_>>())
+            // The pre-review gate's own read-only decision on the inputs it
+            // would use; a poll with no current test hold never gets here.
+            HoldGate::TestsNotRun(_) => {
+                use crate::factory_worker_check::test_decision::{decide, review_base};
+                review_base(project, target, task.delivery_mode)
+                    .is_ok_and(|base| !decide(root, task, project, branch, tip, target, &base).holds())
             }
             HoldGate::PeerAsk(refusal) => !peer_ask_hold_stands(root, supervisor, &task.id, refusal),
-            HoldGate::TestsNotRun(_, None) | HoldGate::Other(_) => false,
+            HoldGate::Other(_) => false,
         }
     }
-}
-
-/// The structured suites a `tests_not_run` hold printed, or `None` when any
-/// is missing a package or a named filter.
-fn printed_suites(data: &serde_json::Value) -> Option<Vec<(String, TestTarget, String)>> {
-    let suites = data["filters"].as_array().filter(|suites| !suites.is_empty())?;
-    suites.iter().map(|suite| {
-        let package = suite["package"].as_str().filter(|package| !package.is_empty())?;
-        let filter = suite["filter"].as_str()
-            .filter(|filter| filter.split('|').all(|name| !name.trim().is_empty()))?;
-        let target = match &suite["harness"] {
-            serde_json::Value::Null => TestTarget::Lib,
-            harness => TestTarget::Test(harness.as_str().filter(|harness| !harness.is_empty())?.to_owned()),
-        };
-        Some((package.to_owned(), target, filter.to_owned()))
-    }).collect()
 }
 
 /// cas-30c2: wake the supervisor once for a parked delivery whose tip's lane CI

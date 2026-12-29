@@ -1,5 +1,4 @@
 //! Bind the worker task queue to the MCP core.
-use std::fs::File;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -22,10 +21,6 @@ impl WorkflowContext for CasCore {
 
     fn tasks(&self) -> Result<Arc<dyn TaskStore>, McpError> {
         self.open_task_store()
-    }
-
-    fn caller_id(&self) -> Result<String, McpError> {
-        self.get_registered_agent_id_read_only()
     }
 
     fn supervisor(&self) -> Option<Agent> {
@@ -54,6 +49,27 @@ impl WorkflowContext for CasCore {
         )
     }
 
+    fn spawn_ordered<'a>(&'a self, session: &'a str, id: &'a str) -> QueuedStart<'a> {
+        Box::pin(async move {
+            // The original queue owns order. Ordinary preassignment and the
+            // worker's start lease own execution, including across transfer.
+            let request = serde_json::from_value(serde_json::json!({
+                "action": "spawn_workers", "task_id": id, "isolate": true, "lane": "standard",
+            })).map_err(|e| McpError::invalid_params(e.to_string(), None))?;
+            let ctx = crate::fleet::FleetContext {
+                factory_session: Some(session.into()),
+                ..Default::default()
+            };
+            let service = crate::CasService::new(
+                CasCore::with_daemon(self.cas_root.clone(), None, None),
+                #[cfg(feature = "mcp-proxy")]
+                None,
+            );
+            let output = service.factory_spawn_workers_in(&ctx, request).await?;
+            Ok(!output.is_error.unwrap_or(false))
+        })
+    }
+
     fn start_queued<'a>(
         &'a self,
         id: &'a str,
@@ -80,30 +96,23 @@ impl CasCore {
         WorkerQueue(self).advance_queue_after_delivery(id).await
     }
 
-    pub async fn drop_released_from_queue(
-        &self,
-        id: &str,
-        worker: &str,
-    ) -> Result<Option<String>, McpError> {
-        WorkerQueue(self).drop_released_from_queue(id, worker).await
+    pub async fn lock_task_queues(&self, id: &str) -> Result<crate::worker_task_queue::TaskQueues, McpError> {
+        crate::worker_task_queue::TaskQueues::lock(&self.cas_root, id).await
     }
 
-    pub async fn lock_assignment_queue(
-        &self,
-        worker: &str,
-    ) -> Result<Option<(Agent, File)>, McpError> {
-        WorkerQueue(self).lock_assignment_queue(worker).await
+    pub(crate) fn record_queue_start(&self, id: &str) -> Result<(), McpError> {
+        cas_store::worker_task_queue_store::SqliteWorkerTaskQueueStore::open(&self.cas_root)
+            .and_then(|queues| queues.mark_started(id))
+            .map_err(|e| McpError::internal_error(
+                format!("Task {id} started but recording its queue position failed: {e}"), None,
+            ))
     }
 
-    pub async fn drop_from_locked_queue(
+    pub fn settle_task_queues(
         &self,
-        id: &str,
-        registration: Agent,
-        lock: File,
-        reason: &str,
-    ) -> Result<Option<String>, McpError> {
-        WorkerQueue(self)
-            .drop_from_locked_queue(id, registration, lock, reason)
-            .await
+        queues: crate::worker_task_queue::TaskQueues,
+        task: &Task,
+    ) -> Result<(), McpError> {
+        WorkerQueue(self).settle_task_queues(queues, task)
     }
 }

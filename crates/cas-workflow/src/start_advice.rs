@@ -5,12 +5,9 @@
 //! with each other, and nobody compared the lists. This compares them, for
 //! the turn state, the idle wake and the answer to a new start link.
 //!
-//! It only informs: it never spawns, refuses or removes a link. And it never
-//! holds a task back for what it does not know. A task waits only for a
-//! result it needs (a `blocks` link) or behind a start link that states a
-//! reason. Everything else is offered: tasks with no code file in common with
-//! running or parked work first, then those that share one, the file named
-//! beside them. A start link with no reason is named and holds nothing back.
+//! Explicit start gates and holds delay starts. Ordinary blocks links
+//! constrain completion only. Shared files inform landing order and never
+//! prevent a start. Only a staffing plan selects approved work.
 //!
 //! What is compared is the task text: the files a title, description, design
 //! and proof targets name. A name is the tracked file it is the only ending
@@ -28,9 +25,9 @@ use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use crate::types::{DependencyType, Task, TaskStatus, TaskType};
+use crate::types::{Dependency, DependencyType, Task, TaskStatus, TaskType};
 
-/// The most tasks, and the most waits, one answer names.
+/// Limit names and waits in a wake, never the staffing plan.
 pub const NAMED: usize = 3;
 
 /// Said only of a task that names code files and shares none.
@@ -41,26 +38,31 @@ pub struct Advice {
     /// Tasks that can start now, best first, each with what is known of its
     /// files: none in common, "files unknown", or the file it shares.
     pub start: Vec<(String, String)>,
-    /// `(task, the task it waits for, why)`.
+    /// `(task, prerequisite ID or resource, why)`.
     pub waits: Vec<(String, String, String)>,
 }
 
 impl Advice {
     /// `cas-a (no common code file), cas-b (files unknown)`.
     pub fn names(&self) -> String {
-        self.start.iter().map(|(id, note)| format!("{id} ({note})")).collect::<Vec<_>>().join(", ")
+        let mut names = self.start.iter().take(NAMED)
+            .map(|(id, note)| format!("{id} ({note})")).collect::<Vec<_>>().join(", ");
+        if self.start.len() > NAMED {
+            names.push_str(&format!(" (+{} more)", self.start.len() - NAMED));
+        }
+        names
     }
 
     /// The offer and up to [`NAMED`] waits, those behind an offered task first.
     pub fn sentence(&self) -> String {
-        let offered = |on: &String| self.start.iter().any(|(id, _)| id == on);
+        let offered = |on: &String| self.start.iter().take(NAMED).any(|(id, _)| id == on);
         let (behind_offer, behind_other): (Vec<_>, Vec<_>) =
             self.waits.iter().partition(|(_, on, _)| offered(on));
         let waits: String = behind_offer
             .into_iter()
             .chain(behind_other)
             .take(NAMED)
-            .map(|(task, on, why)| format!(" {task} waits for {on}: {why}."))
+            .map(|(task, on, why)| format!(" {task} waits for {on}: {}.", why.chars().take(120).collect::<String>()))
             .collect();
         format!("Can start now, side by side: {}.{waits}", self.names())
     }
@@ -76,18 +78,21 @@ pub fn awaits_decision(task: &Task, container: Option<&Task>) -> bool {
         })
 }
 
-/// The note that records why `to` must finish before the noted task starts.
-/// A start link with one is taken as given.
-pub fn link_reason_note(to: &str, reason: &str) -> String {
-    format!(
-        "[{}] 🔗 START AFTER {to}: {}",
-        chrono::Utc::now().format("%Y-%m-%d %H:%M"),
-        reason.trim()
-    )
+fn link_marker(link: &Dependency) -> String {
+    format!("[{}] 🔗 START AFTER {} [{}]:", link.created_at.format("%Y-%m-%d %H:%M"),
+        link.to_id, link.created_at.to_rfc3339())
 }
 
-fn link_has_reason(from: &Task, to: &str) -> bool {
-    from.notes.contains(&format!("🔗 START AFTER {to}:"))
+/// Bind a reason to this dependency, even if the same pair is later linked again.
+pub fn link_reason_note(link: &Dependency, reason: &str) -> String {
+    format!("{} {}", link_marker(link), reason.trim())
+}
+
+fn link_reason<'a>(from: &'a Task, link: &Dependency) -> &'a str {
+    let marker = link_marker(link);
+    from.notes.lines().rev().find_map(|line| line.strip_prefix(&marker).map(str::trim))
+        .filter(|reason| !reason.is_empty())
+        .unwrap_or("requires-start link still open")
 }
 
 /// The files a task's text names.
@@ -251,47 +256,120 @@ fn branch_overlap(own: &Named, their: &str, changed: &BTreeSet<String>) -> Optio
     Some(format!("{their}'s branch also changed {}{more}", file_name(both[0])))
 }
 
-/// Decide which of `tasks` can start now. `tasks` holds every unfinished
-/// task; `slots` is the free worker slots; `held` leaves out a task that waits
-/// on a decision, given its epic.
-///
-/// A task waits when it needs an open task's result or its start link states
-/// a reason. Every other open, unassigned task can be offered: first those
-/// whose text names no code file that running or parked work, or a task
-/// offered before them, names too; then, while places remain, those that
-/// share one. What is known of its files stands beside each.
-///
-/// `whole` reads every waiting task, for the waits. Without it the read stops
-/// once every place is taken, and a task's links, its files and the live
-/// branches are read only when a comparison needs them: the turn state asks
-/// on every turn and shows the offer alone.
-pub fn advise(
-    repo: &Path,
+/// Plan only the supplied work, without reserving or starting a worker.
+/// Every distinct known ID gets one offer or one wait, even at zero capacity.
+/// The caller still uses normal spawn admission against current state.
+pub fn staffing_plan(cas_root: &Path, task_ids: &[String]) -> anyhow::Result<Advice> {
+    fresh(cas_root, None, Some(task_ids), Admission::Dispatch)
+}
+
+#[derive(Clone, Copy)]
+enum Admission<'a> {
+    // The spawn handler can try a peer even when this host cannot run the task.
+    Dispatch,
+    Local,
+    Ordered(&'a str, &'a str),
+}
+
+/// A completion edge projects Blocked, but only an explicit hold or a start
+/// gate prevents parallel preparation. Recheck the store at each ownership change.
+pub fn ready_for_preparation(store: &dyn cas_store::TaskStore, task: &Task) -> bool {
+    task.status == TaskStatus::Blocked
+        && !awaits_decision(task, None)
+        && matches!(cas_factory_ops::answered_blocker::read(store, &task.id), Ok(None))
+        && store.list_ready().is_ok_and(|ready| ready.iter().any(|t| t.id == task.id))
+}
+
+pub(crate) fn local_plan(root: &Path, ids: &[String]) -> anyhow::Result<Advice> {
+    fresh(root, None, Some(ids), Admission::Local)
+}
+
+/// Only the owner of the locked ordered queue may offer its first pending task.
+pub(crate) fn ordered_head(root: &Path, session: &str, worker: &str, id: &String) -> anyhow::Result<bool> {
+    let plan = fresh(root, None, Some(std::slice::from_ref(id)), Admission::Ordered(session, worker))?;
+    Ok(!plan.start.is_empty())
+}
+
+fn fresh(root: &Path, focus: Option<&str>, approved: Option<&[String]>, admission: Admission<'_>) -> anyhow::Result<Advice> {
+    let store = crate::store::open_task_store_local(root)?;
+    let mut tasks = Vec::new();
+    for status in [TaskStatus::Open, TaskStatus::InProgress, TaskStatus::Blocked, TaskStatus::AwaitingMerge] {
+        tasks.extend(store.list(Some(status))?);
+    }
+    read(root, store.as_ref(), &tasks, focus, approved, admission, staffing_resources)
+}
+
+/// Reuse the turn's freshly loaded task board without caching eligibility.
+pub(crate) fn staffing_plan_for_turn(
+    root: &Path,
+    store: &dyn cas_store::TaskStore,
+    tasks: &[Task],
+    task_ids: &[String],
+) -> anyhow::Result<Advice> {
+    read(root, store, tasks, None, Some(task_ids), Admission::Local, staffing_resources)
+}
+
+/// Delivery-owned admission checks installed alongside the workflow host.
+pub struct StaffingGates {
+    pub list_ready_tasks: fn(&Path, &dyn cas_store::TaskStore) -> cas_store::Result<(Vec<Task>, Vec<(Task, String)>)>,
+    pub delivery_wait: fn(&Path, &dyn cas_store::TaskStore, &Task) -> Option<String>,
+    pub repair_refusal: fn(&dyn cas_store::TaskStore, &str) -> Option<String>,
+    pub ensure_staffing_allowed: fn(&Path, &str) -> anyhow::Result<()>,
+}
+
+fn staffing_resources(root: &Path) -> anyhow::Result<(usize, &'static StaffingGates)> {
+    let config = crate::config::Config::load(root)?;
+    let workers = crate::factory_build_routing::live_workers(root).map_err(anyhow::Error::msg)?;
+    Ok((workers.remaining(&config), crate::host::staffing_gates()))
+}
+
+/// Wake and turn reads have no approved list. They may suggest work, never
+/// authorize it. Only the turn read reuses its caller's task snapshot.
+fn read(
+    cas_root: &Path,
     store: &dyn cas_store::TaskStore,
     tasks: &[Task],
     focus: Option<&str>,
-    slots: usize,
-    held: &dyn Fn(&Task, Option<&Task>) -> bool,
-    whole: bool,
+    approved: Option<&[String]>,
+    admission: Admission<'_>,
+    resources: impl FnOnce(&Path) -> anyhow::Result<(usize, &'static StaffingGates)>,
 ) -> anyhow::Result<Advice> {
-    if slots == 0 {
-        return Ok(Advice::default());
+    let mut requested = BTreeSet::new();
+    if let Some(ids) = approved {
+        anyhow::ensure!(!ids.is_empty(), "task_ids must not be empty");
+        for id in ids {
+            anyhow::ensure!(!id.is_empty() && id.trim() == id, "invalid task ID {id:?}");
+            anyhow::ensure!(requested.insert(id.as_str()), "duplicate task ID {id}");
+        }
     }
     let unfinished: BTreeMap<&str, &Task> =
         tasks.iter().filter(|task| !task.is_terminal()).map(|task| (task.id.as_str(), task)).collect();
     let work = |task: &&Task| !matches!(task.task_type, TaskType::Epic | TaskType::Gate);
-    let mut waiting: Vec<&Task> = unfinished
-        .values()
-        .copied()
-        .filter(work)
-        .filter(|task| {
-            task.status == TaskStatus::Open
-                && !live(task)
-                && !task.labels.iter().any(|label| label == cas_store::FIXY_DRAFT_HOLD)
-        })
-        .collect();
+    let mut advice = Advice::default();
+    for &id in &requested {
+        if !unfinished.contains_key(id) {
+            let task = store.get(id)?;
+            anyhow::ensure!(task.is_terminal(), "task {id} changed during selection, retry");
+            advice.waits.push((id.to_owned(), "status".into(), format!("already {}", task.status)));
+        }
+    }
+    let mut waiting: Vec<&Task> = unfinished.values().copied().filter(|task| match approved {
+        Some(_) => requested.contains(task.id.as_str()),
+        None => work(task) && !live(task),
+    }).collect();
     if waiting.is_empty() {
-        return Ok(Advice::default());
+        return Ok(advice);
+    }
+    if let Some(hold) = cas_store::project_hold::notice(cas_root) {
+        if approved.is_some() {
+            let why = hold.lines().next().unwrap_or("project held");
+            advice.waits.extend(waiting.iter().map(|task| (task.id.clone(), "project".into(), why.to_owned())));
+        }
+        return Ok(advice);
+    }
+    let (slots, gates) = resources(cas_root)?;
+    if slots == 0 && approved.is_none() {
+        return Ok(advice);
     }
     let focused: BTreeSet<String> = match focus.filter(|focus| unfinished.contains_key(focus)) {
         Some(focus) => store
@@ -306,14 +384,20 @@ pub fn advise(
         (!focused.contains(&a.id), a.priority.0, a.created_at, &a.id)
             .cmp(&(!focused.contains(&b.id), b.priority.0, b.created_at, &b.id))
     });
-    // A `blocks` link or an unresolved cross-project dependency: the task
-    // needs a result that does not exist yet.
-    let needs: BTreeMap<String, Option<String>> = store
-        .list_blocked()?
-        .into_iter()
-        .map(|(task, blockers)| (task.id, blockers.into_iter().next().map(|blocker| blocker.id)))
-        .collect();
-
+    let scope = cas_repo_facts::project_scope::ProjectScope::current(cas_root);
+    let queue = match admission {
+        Admission::Ordered(session, worker) => Some((session, worker)),
+        _ => None,
+    };
+    let mut pressure = BTreeMap::new();
+    let queued = crate::factory_build_routing::queued_tasks(cas_root, queue)?;
+    let leases = crate::store::open_agent_store(cas_root)?.list_active_leases()?;
+    let now = chrono::Utc::now();
+    let external = cas_store::ExternalTaskDependencyStore::open(cas_root)?;
+    let (ready, pinned) = (gates.list_ready_tasks)(cas_root, store)?;
+    let ready: BTreeSet<_> = ready.into_iter().map(|task| task.id).collect();
+    let pinned: BTreeMap<_, _> = pinned.into_iter().map(|(task, why)| (task.id, why)).collect();
+    let repo = cas_root.parent().unwrap_or(cas_root);
     let tracked = OnceCell::new();
     let files: BTreeMap<&str, OnceCell<Named>> = unfinished.keys().map(|id| (*id, OnceCell::new())).collect();
     let named = |id: &str| {
@@ -323,64 +407,131 @@ pub fn advise(
     let changed = || branches.get_or_init(|| branch_files(repo, unfinished.values().copied()));
     let running: Vec<&str> =
         unfinished.values().copied().filter(work).filter(|task| live(task)).map(|task| task.id.as_str()).collect();
-    // What stands beside an offered id: its files first, then its link.
-    let beside = |task: &Task, files: String, after: &[&str]| {
-        let own = named(task.id.as_str());
-        let mut notes = vec![files];
-        if !own.is_empty() {
-            notes.extend(own.unplaced_note());
-            notes.extend(changed().iter().find_map(|(other, changed)| branch_overlap(own, other, changed)));
-        }
-        // `task start` refuses it until the link is removed.
-        notes.extend(after.first().map(|on| format!("start link to {on} still set")));
-        (task.id.clone(), notes.join("; "))
-    };
-
-    let mut advice = Advice::default();
     let mut offered: Vec<&str> = Vec::new();
     let mut sharing = Vec::new();
-    let room = slots.min(NAMED);
     for task in waiting {
-        let full = offered.len() >= room;
-        if full && !whole {
-            break;
-        }
-        let links = store.get_dependencies(&task.id)?;
-        let epic = links
-            .iter()
-            .find(|link| link.dep_type == DependencyType::ParentChild)
-            .and_then(|link| unfinished.get(link.to_id.as_str()));
-        if held(task, epic.copied()) {
-            continue;
-        }
-        let after: Vec<&str> = links
-            .iter()
-            .filter(|link| link.dep_type == DependencyType::RequiresStart)
-            .filter_map(|link| unfinished.get_key_value(link.to_id.as_str()).map(|(id, _)| *id))
-            .collect();
-        if let Some(need) = needs.get(&task.id) {
-            advice.waits.extend(need.clone().map(|on| (task.id.clone(), on, "needs its result".to_owned())));
-        } else if let Some(on) = after.iter().find(|on| link_has_reason(task, on)) {
-            advice.waits.push((task.id.clone(), (*on).to_owned(), "the start link gives a reason".to_owned()));
-        } else if !full {
-            let own = named(task.id.as_str());
-            match running.iter().chain(&offered).find_map(|other| own.shared(named(*other))) {
-                // Offered after every task that shares no file.
-                Some(file) => {
-                    let files = format!("both name {}; second to land merges", file_name(file));
-                    sharing.push((task, files, after));
+        let id = task.id.as_str();
+        let mut wait = |on: &str, why: &str| advice.waits.push((id.to_owned(), on.to_owned(), why.to_owned()));
+        if !scope.shows(task) {
+            wait("project", "belongs to another project");
+        } else if !work(&task) {
+            wait("supervisor", &format!("{} is supervisor-owned", task.task_type));
+        } else if let Some(owner) = &task.assignee {
+            wait("assignment", &format!("already assigned to {owner}"));
+        } else if live(task) {
+            wait("assignment", &format!("already {}", task.status));
+        } else if queued.contains(id) {
+            wait("assignment", "already queued");
+        } else if let Some(lease) = leases.iter().find(|lease| lease.task_id == id && lease.is_valid_at(now)) {
+            wait("assignment", &format!("leased by {}", lease.agent_id));
+        } else if task.labels.iter().any(|label| label == cas_store::FIXY_DRAFT_HOLD) {
+            wait("Fixy", "draft hold");
+        } else if let Err(why) = crate::task_assignment::ensure_worker_staffing(task) {
+            wait("operator", &why);
+        } else if task.review_dispatch_id.is_some() {
+            wait("review", "requires a registered verifier");
+        } else if task.status == TaskStatus::Blocked
+            && let Some(hold) = cas_factory_ops::answered_blocker::read(store, id).map_err(anyhow::Error::msg)?
+        {
+            wait("hold", &hold.reason);
+        } else if awaits_decision(task, None) {
+            wait("decision", "unresolved blocker or hold");
+        } else {
+            let links = store.get_dependencies(id)?;
+            let linked = |kind| links.iter().filter(move |link| link.dep_type == kind)
+                .filter_map(|link| unfinished.get(link.to_id.as_str()).copied());
+            let completion = linked(DependencyType::Blocks).next();
+            if let Some(parent) = linked(DependencyType::ParentChild).find(|parent| {
+                awaits_decision(task, Some(parent)) || awaits_decision(parent, None)
+                    || parent.labels.iter().any(|label| label == cas_store::FIXY_DRAFT_HOLD)
+            }) {
+                wait(&parent.id, "parent is blocked or held");
+                continue;
+            }
+            if let Some(link) = links.iter().find(|link| {
+                link.dep_type == DependencyType::RequiresStart && unfinished.contains_key(link.to_id.as_str())
+            }) {
+                wait(&link.to_id, link_reason(task, link));
+                continue;
+            }
+            if let Some(hold) = crate::cloud::epic_split::split_hold_for(cas_root, id) {
+                wait(&hold.epic_id, &format!("reserved for {}@{} by {} split {}",
+                    hold.peer_name, hold.peer_machine, hold.state, hold.split_id));
+                continue;
+            }
+            if !ready.contains(id) {
+                if let Some(dep) = external.list_blocking_for_task(id)?.first() {
+                    wait(&dep.target_task_id, "unresolved external dependency");
+                } else if let Some(why) = pinned.get(id) {
+                    wait("target", why);
+                } else if let Some(why) = (gates.delivery_wait)(cas_root, store, task) {
+                    wait("delivery", &why);
+                } else {
+                    wait("status", &format!("task is {} and not ready", task.status));
                 }
-                None => {
-                    let files = if own.is_empty() { "files unknown" } else { NO_COMMON };
-                    advice.start.push(beside(task, files.to_owned(), &after));
-                    offered.push(task.id.as_str());
+                continue;
+            }
+            if let Err(error) = (gates.ensure_staffing_allowed)(cas_root, id) {
+                wait("design review", &error.to_string());
+                continue;
+            }
+            if let Some(why) = (gates.repair_refusal)(store, id) {
+                wait("refused", &why);
+                continue;
+            }
+            if offered.len() >= slots {
+                wait("capacity", "no free worker slot");
+                continue;
+            }
+            if !matches!(admission, Admission::Dispatch) {
+                if crate::factory_build_routing::routed_from(task).is_some() {
+                    wait("assignment", "already routed");
+                    continue;
                 }
+                if let Err(why) = crate::factory_build_routing::ensure_local_platform(task) {
+                    wait("platform", &why);
+                    continue;
+                }
+                let expectation = crate::factory_build_guard::task_build_expectation(Some(task));
+                if let Some(why) = pressure.entry(expectation).or_insert_with(|| {
+                    let config = crate::config::Config::load(cas_root).unwrap_or_default();
+                    crate::factory_build_guard::observe_spawn(cas_root, &config.factory(), task)
+                        .violations().into_iter().next()
+                }) {
+                    wait("host", why);
+                    continue;
+                }
+            }
+            let own = named(id);
+            let shared = running.iter().chain(&offered).find_map(|other| own.shared(named(other)));
+            let mut notes = vec![match shared {
+                Some(file) => format!("both name {}; second to land merges", file_name(file)),
+                None if own.is_empty() => "files unknown".into(),
+                None => NO_COMMON.into(),
+            }];
+            if !own.is_empty() {
+                notes.extend(own.unplaced_note());
+                notes.extend(changed().iter().find_map(|(other, changed)| branch_overlap(own, other, changed)));
+            }
+            if let Some(on) = completion {
+                notes.push(format!("completion needs {}", on.id));
+            }
+            let offer = (id.to_owned(), notes.join("; "));
+            if shared.is_some() {
+                sharing.push(offer);
+            } else {
+                offered.push(id);
+                advice.start.push(offer);
             }
         }
     }
-    // A free place is not left empty for a shared file.
-    for (task, files, after) in sharing.into_iter().take(room.saturating_sub(offered.len())) {
-        advice.start.push(beside(task, files, &after));
+    // Shared files affect landing order alone. Fill every remaining slot.
+    for (id, note) in sharing {
+        if advice.start.len() < slots {
+            advice.start.push((id, note));
+        } else {
+            advice.waits.push((id, "capacity".into(), "no free worker slot".into()));
+        }
     }
     Ok(advice)
 }
@@ -419,44 +570,10 @@ pub fn link_answer(cas_root: &Path, from: &Task, to: &Task) -> String {
 /// stores or the worker census cannot be read.
 pub fn current(cas_root: &Path, session: Option<&str>) -> Advice {
     let focus = session.and_then(|session| cas_runtime::factory_session::preferred_epic_id(session));
-    read(cas_root, focus.as_deref(), None).unwrap_or_else(|error| {
+    fresh(cas_root, focus.as_deref(), None, Admission::Local).unwrap_or_else(|error| {
         tracing::debug!(%error, "start advice unavailable");
         Advice::default()
     })
-}
-
-/// `turn` is the turn state's open task store and every task it has read; it
-/// gets the offer alone. Without it the waits are read too. Nothing is
-/// offered on a held project or with no free worker slot.
-fn read(
-    cas_root: &Path,
-    focus: Option<&str>,
-    turn: Option<(&dyn cas_store::TaskStore, &[Task])>,
-) -> anyhow::Result<Advice> {
-    if cas_store::project_hold::is_held(cas_root) {
-        return Ok(Advice::default());
-    }
-    let (opened, loaded);
-    let (store, tasks) = match turn {
-        Some(turn) => turn,
-        None => {
-            opened = crate::store::open_task_store_local(cas_root)?;
-            let mut all = Vec::new();
-            for status in [TaskStatus::Open, TaskStatus::InProgress, TaskStatus::Blocked, TaskStatus::AwaitingMerge] {
-                all.extend(opened.list(Some(status))?);
-            }
-            loaded = all;
-            (opened.as_ref(), loaded.as_slice())
-        }
-    };
-    if !tasks.iter().any(|task| task.status == TaskStatus::Open && task.assignee.is_none()) {
-        return Ok(Advice::default());
-    }
-    let config = crate::config::Config::load(cas_root).unwrap_or_default();
-    let slots =
-        crate::factory_build_routing::live_workers(cas_root).map_err(anyhow::Error::msg)?.remaining(&config);
-    let repo = cas_root.parent().unwrap_or(cas_root);
-    advise(repo, store, tasks, focus, slots, &awaits_decision, turn.is_none())
 }
 
 /// How long the turn state reuses its answer while no task starts or ends.
@@ -491,7 +608,7 @@ pub fn for_turn(cas_root: &Path, session: &str, store: &dyn cas_store::TaskStore
     if let Some(names) = reused {
         return names;
     }
-    match read(cas_root, focus.as_deref(), Some((store, tasks))) {
+    match read(cas_root, store, tasks, focus.as_deref(), None, Admission::Local, staffing_resources) {
         Ok(advice) => {
             let names = advice.names();
             let _ = std::fs::create_dir_all(cas_root.join("state-snapshot"));

@@ -46,7 +46,7 @@ fn branch_3() -> Vec<String> {
 /// "one moving delivery at a time". Delivery 3 was running on its branch and
 /// two workers of eight were busy, with the file lists known.
 #[test]
-fn replay_of_2026_12_22_offers_deliveries_4_5_and_8_beside_3_and_says_why_9_waits() {
+fn replay_of_2026_12_22_respects_start_links_then_fills_approved_slots() {
     let project = tempfile::tempdir().unwrap();
     let repo = project.path();
     let deliveries = cut_map();
@@ -112,7 +112,7 @@ fn replay_of_2026_12_22_offers_deliveries_4_5_and_8_beside_3_and_says_why_9_wait
     other.priority = Priority(0);
     store.add(&other).unwrap();
     // Names a directory and a document, no code file: "files unknown", which
-    // keeps nothing back, and neither does its start link with no reason.
+    // keeps nothing back. Its start link still applies without a reason.
     store.add(&Task::new("cas-audit".into(), "Audit the tests in cas-cli, as cut-map.md says.".into())).unwrap();
     link("cas-audit", "cas-delivery-3", DependencyType::RequiresStart);
     // Both name a file that is not in the repository, one by a longer path:
@@ -126,83 +126,130 @@ fn replay_of_2026_12_22_offers_deliveries_4_5_and_8_beside_3_and_says_why_9_wait
         store.add(&task).unwrap();
     }
 
-    // The two things a task waits for: a result it needs, and a start link
-    // that states its reason.
-    store.add(&Task::new("cas-needs".into(), "Report on the split".into())).unwrap();
+    let mut needs = Task::new("cas-needs".into(), "Report on the split".into());
+    needs.status = TaskStatus::Blocked;
+    store.add(&needs).unwrap();
     link("cas-needs", "cas-delivery-3", DependencyType::Blocks);
-    let mut reasoned = Task::new("cas-reasoned".into(), "Tidy after the split".into());
-    reasoned.notes = link_reason_note("cas-delivery-3", "it deletes what delivery 3 still reads");
+    let reasoned = Task::new("cas-reasoned".into(), "Tidy after the split".into());
     store.add(&reasoned).unwrap();
-    link("cas-reasoned", "cas-delivery-3", DependencyType::RequiresStart);
+    let mut edge = Dependency::new(reasoned.id.clone(), "cas-delivery-3".into(), DependencyType::RequiresStart);
+    edge.created_at = "2026-12-22T14:00:01.123456789Z".parse().unwrap();
+    store.add_dependency(&edge).unwrap();
+    assert_eq!(store.get_dependencies(&reasoned.id).unwrap()[0].created_at, edge.created_at);
+    store.append_note(&reasoned.id, &link_reason_note(&edge, "it deletes what delivery 3 still reads")).unwrap();
 
-    let tasks = store.list(None).unwrap();
-    let read = |focus, slots, whole, only: &[&str]| {
-        let held = |task: &Task, _: Option<&Task>| !only.is_empty() && !only.contains(&task.id.as_str());
-        advise(repo, &store, &tasks, focus, slots, &held, whole).unwrap()
+    static GATES: StaffingGates = StaffingGates {
+        list_ready_tasks: |_, store| Ok((store.list_ready()?, vec![])),
+        delivery_wait: |_, _, _| None,
+        ensure_staffing_allowed: |_, _| Ok(()),
+        repair_refusal: |_, _| None,
     };
-    let advise = |focus, slots| read(focus, slots, true, &[]);
-    let advice = advise(Some("cas-epic"), 6);
-
-    // The map writes paths without `crates/`; each is the one tracked file
-    // ending so. 4, 5 and 8 share no code file with delivery 3 or each other.
-    // Each stands behind a start link with no reason, which keeps none back.
-    let clear = |delivery: u8| {
-        format!(
-            "cas-delivery-{delivery} (no common code file; start link to cas-delivery-{} still set)",
-            delivery - 1
-        )
+    let plan = |slots, ids: &[&str]| {
+        let ids: Vec<String> = ids.iter().map(|id| id.to_string()).collect();
+        read(&cas, &store, &store.list(None).unwrap(), None, Some(&ids), Admission::Dispatch, |_| Ok((slots, &GATES))).unwrap()
     };
-    assert_eq!(advice.names(), [clear(4), clear(5), clear(8)].join(", "));
-    assert_eq!(
-        advice.sentence(),
-        format!(
-            "Can start now, side by side: {}, {}, {}. cas-needs waits for cas-delivery-3: needs its result. \
-             cas-reasoned waits for cas-delivery-3: the start link gives a reason.",
-            clear(4),
-            clear(5),
-            clear(8)
-        )
-    );
-    // Nothing else waits: not 9, which shares a file with 8, and not the
-    // audit, whose files are unknown.
-    assert_eq!(advice.waits.len(), 2, "{:?}", advice.waits);
+    let chained = plan(6, &["cas-delivery-4", "cas-delivery-5", "cas-reasoned"]);
+    assert!(chained.start.is_empty());
+    assert_eq!(chained.waits[0].1, "cas-delivery-3");
+    assert_eq!(chained.waits[1].1, "cas-delivery-4");
+    assert_eq!(chained.waits[2].2, "it deletes what delivery 3 still reads");
+    store.remove_dependency(&edge.from_id, &edge.to_id).unwrap();
+    edge.created_at += chrono::Duration::nanoseconds(1);
+    store.add_dependency(&edge).unwrap();
+    store.append_note(&reasoned.id, "[2026-12-22 14:00] 🔗 START AFTER cas-delivery-3: legacy reason").unwrap();
+    assert_eq!(plan(1, &["cas-reasoned"]).waits[0].2, "requires-start link still open");
+    store.append_note(&reasoned.id, &link_reason_note(&edge, "needs the new schema")).unwrap();
+    assert_eq!(plan(1, &["cas-reasoned"]).waits[0].2, "needs the new schema");
+    for n in 4..=10 {
+        store.remove_dependency(&format!("cas-delivery-{n}"), &format!("cas-delivery-{}", n - 1)).unwrap();
+    }
+    let wake = |focus, slots| {
+        read(&cas, &store, &store.list(None).unwrap(), focus, None, Admission::Dispatch, |_| Ok((slots, &GATES))).unwrap()
+    };
+    let advice = wake(Some("cas-epic"), 6);
+    let clear = |n| format!("cas-delivery-{n} (no common code file)");
+    assert_eq!(advice.start.len(), 6);
+    assert_eq!(advice.names(), format!("{}, {}, {} (+3 more)", clear(4), clear(5), clear(8)));
+    assert!(advice.sentence().matches(" waits for ").count() <= NAMED);
+    assert_eq!(wake(Some("cas-epic"), 2).names(), [clear(4), clear(5)].join(", "));
+    assert_eq!(wake(None, 0), Advice::default());
+    assert!(wake(None, 6).names().starts_with(
+        "cas-other (no common code file; cas-delivery-3's branch also changed hub.rs and 1 more), \
+         cas-store-a (no common code file; 2 file names not placed; \
+         cas-delivery-3's branch also changed roster.rs), "
+    ));
 
-    // A shared file orders the offer and blocks nothing: 9 comes after every
-    // task that shares none, with the file named.
-    assert_eq!(
-        read(Some("cas-epic"), 6, true, &["cas-delivery-8", "cas-delivery-9", "cas-audit"]).names(),
-        format!(
-            "{}, cas-audit (files unknown; start link to cas-delivery-3 still set), \
-             cas-delivery-9 (both name task.rs; second to land merges; start link to cas-delivery-8 still set)",
-            clear(8)
-        )
-    );
+    let mut held = Task::new("cas-held".into(), "Await the decision".into());
+    held.status = TaskStatus::Blocked;
+    store.add(&held).unwrap();
+    store.patch_execution_state(&held.id, &serde_json::json!({
+        "blocked_hold": {"who":"operator", "reason":"freeze rollout", "when":"2026-12-22T14:00:00Z"}
+    })).unwrap();
+    let mut decision = Task::new("cas-decision".into(), "Confirm scope".into());
+    decision.notes = "[2026-12-22 14:00] 🚫 BLOCKER waiting for approval".into();
+    store.add(&decision).unwrap();
+    link("cas-held", "cas-delivery-3", DependencyType::Blocks);
+    let mut parent = Task::new("cas-paused".into(), "Paused".into());
+    parent.task_type = TaskType::Epic;
+    parent.labels.push("backlog".into());
+    store.add(&parent).unwrap();
+    link("cas-delivery-7", &parent.id, DependencyType::ParentChild);
+    cas_store::ExternalTaskDependencyStore::open(&cas).unwrap().upsert(&cas_store::ExternalTaskDependencyProjection {
+        origin_task_id: "cas-delivery-6".into(), proposal_id: "proposal".into(),
+        target_project_canonical_id: "elsewhere".into(), target_task_id: "cas-external".into(),
+        proposal_state: "accepted".into(), target_task_status: Some("open".into()),
+        resolution_state: "unresolved".into(), resolved_at: None,
+    }).unwrap();
+    let ids = [
+        "cas-delivery-3", "cas-delivery-4", "cas-delivery-5", "cas-delivery-6", "cas-delivery-7",
+        "cas-store-a", "cas-store-b", "cas-needs", "cas-held", "cas-decision", "cas-audit", "cas-reasoned",
+    ];
+    let full = plan(8, &ids);
+    assert_eq!(full.start.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(),
+        ["cas-store-a", "cas-delivery-4", "cas-delivery-5", "cas-needs", "cas-store-b"]);
+    assert!(full.start[3].1.contains("completion needs cas-delivery-3"));
+    assert!(full.start[4].1.contains("both name verification_store.rs"));
+    let reasons: BTreeMap<_, _> = full.waits.iter().map(|(id, on, _)| (id.as_str(), on.as_str())).collect();
+    assert_eq!(reasons, BTreeMap::from([
+        ("cas-delivery-3", "assignment"), ("cas-delivery-6", "cas-external"),
+        ("cas-delivery-7", "cas-paused"), ("cas-held", "hold"), ("cas-decision", "decision"),
+        ("cas-audit", "cas-delivery-3"), ("cas-reasoned", "cas-delivery-3"),
+    ]));
+    assert!(full.waits.iter().any(|(id, _, why)| id == "cas-held" && why == "freeze rollout"));
+    for slots in [0, 4] {
+        let limited = plan(slots, &ids);
+        assert_eq!(limited.start, full.start[..slots]);
+        assert_eq!(limited.waits.len(), ids.len() - slots);
+        assert_eq!(limited.waits.iter().filter(|(_, on, _)| on == "capacity").count(), 5 - slots);
+    }
+    let now = chrono::Utc::now();
+    cas_store::insert_epic_split(&cas, &cas_store::EpicSplit {
+        id: "split-1".into(), epic_id: epic.id, local_agent_id: "local".into(), peer_agent_id: "peer".into(),
+        peer_name: "lead".into(), peer_machine: "beta".into(), direction: cas_store::SplitDirection::Outgoing,
+        mine: vec!["cas-delivery-5".into()], theirs: vec!["cas-delivery-4".into()],
+        state: cas_store::SplitState::Accepted, reason: None, message_id: None,
+        expires_at: now + chrono::Duration::minutes(30), created_at: now, decided_at: Some(now),
+        decided_by: None, cleanup_pending: false, expiry_notice_pending: false,
+    }).unwrap();
+    let split = plan(1, &["cas-delivery-4", "cas-delivery-5"]);
+    assert_eq!(split.start[0].0, "cas-delivery-5");
+    assert_eq!(split.waits[0].0, "cas-delivery-4");
+    assert!(split.waits[0].2.contains("lead@beta"));
+    crate::store::open_spawn_queue_store(&cas).unwrap().enqueue_spawn_with_task_queue(
+        1, &[], true, None, Some("fixture"), Some("cas-store-a"), None, None, &["cas-store-b".into()],
+    ).unwrap();
+    let replay = plan(8, &["cas-store-a", "cas-store-b"]);
+    assert!(replay.start.is_empty());
+    assert_eq!(replay.waits.iter().filter(|(_, on, _)| on == "assignment").count(), 2);
 
-    // The lists are not the real overlap. A file only the running branch
-    // shows is named beside the task. A name with no file to place it on is
-    // counted beside the task; the second task that writes it comes after
-    // the tasks that share nothing, here past the last place.
-    assert_eq!(
-        advise(None, 6).names(),
-        format!(
-            "cas-other (no common code file; cas-delivery-3's branch also changed hub.rs and 1 more), \
-             cas-store-a (no common code file; 2 file names not placed; \
-             cas-delivery-3's branch also changed roster.rs), {}",
-            clear(4)
-        )
-    );
-    assert_eq!(
-        read(None, 6, true, &["cas-store-a", "cas-store-b"]).start[1],
-        (
-            "cas-store-b".to_owned(),
-            "both name verification_store.rs; second to land merges; 1 file name not placed".to_owned()
-        )
-    );
-    assert_eq!(advise(Some("cas-epic"), 2).names(), [clear(4), clear(5)].join(", "));
-    // The turn state's read stops at its last offer: the same offer, and no
-    // wait past it.
-    let turn = read(Some("cas-epic"), 6, false, &[]);
-    assert_eq!(turn.start, advice.start);
-    assert!(turn.waits.is_empty(), "{:?}", turn.waits);
-    assert_eq!(advise(Some("cas-epic"), 0), Advice::default());
+    for invalid in [vec![], vec![" ".into()], vec!["cas-audit".into(), "cas-audit".into()],
+        vec!["cas-needs".into(), "cas-missing".into()]] {
+        assert!(staffing_plan(&cas, &invalid).is_err());
+    }
+    let path = cas.join(cas_store::project_hold::STATE_FILE);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, r#"{"active":{"operator":"fixture","reason":"freeze","set_at":"2026-12-22T14:00:00Z"},"history":[]}"#).unwrap();
+    let stopped = staffing_plan(&cas, &["cas-needs".into()]).unwrap();
+    assert!(stopped.start.is_empty());
+    assert!(stopped.waits[0].2.contains("freeze"));
 }

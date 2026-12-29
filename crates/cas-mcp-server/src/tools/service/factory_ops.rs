@@ -435,7 +435,8 @@ impl CasService {
             // pre-assignment target, so it is held to a stricter bar: the task
             // must be work a NEW worker can actually pick up. A task parked in
             // AwaitingMerge is finished and waiting on
-            // the supervisor; a Blocked task cannot be started; a task that
+            // the supervisor; only a completion edge allows parallel preparation;
+            // a task that
             // already has an assignee belongs to another worker, and
             // `assign_task_to_new_worker` will refuse to steal it — the spawned
             // worker would boot a pane and worktree only to sit permanently
@@ -443,6 +444,8 @@ impl CasService {
             // pre-assignment rules above are unchanged, so a request made with
             // an open epic behaves exactly as before.
             task_id_authorization = Some(match (&task.status, &task.assignee) {
+                (TaskStatus::Blocked, None)
+                    if cas_workflow::start_advice::ready_for_preparation(task_store.as_ref(), &task) => Ok(()),
                 (TaskStatus::Open | TaskStatus::InProgress, None) => Ok(()),
                 (TaskStatus::Open | TaskStatus::InProgress, Some(_)) if stale_holder => Ok(()),
                 (TaskStatus::Open | TaskStatus::InProgress, Some(assignee)) => Err(format!(
@@ -1397,7 +1400,9 @@ impl CasService {
             })
             .unwrap_or_default();
 
-        let msg = if worker_names.is_empty() {
+        let msg = if req.action == "staff_ready" {
+            format!("queued {worker_names_text} (request {request_id}, check worker_status){lane_notice}{peer_notice}")
+        } else if worker_names.is_empty() {
             format!(
                 "Queued spawn request for {count} worker(s) (request ID: {request_id})\nWorker spec: {spec_summary}{account_selection_notice}{account_links_notice}{lane_notice}{default_sources_notice}{spec_warning}{codex_fallback_notice}{config_dir_notice}{connector_notice}{isolation_warning}{shared_clone_notice}{delivery_mode_notice}{task_id_note}{brief_delivery_note}{capability_notice}{triage_notice}{build_check_notice}{build_guard_notice}{throttle_notice}{liveness_note}{release_notice}{related_context}"
             )

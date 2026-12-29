@@ -594,7 +594,7 @@ async fn cas_656d_mailbox_cancels_obsolete_routes_before_the_retry_is_due() {
     let server = MockServer::start().await;
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     env.set("CAS_USER_CLOUD_JSON", env.home().join("no-cloud.json"));
-    for case in ["revalidation-error", "due-revalidation-error", "disabled", "assigned", "batch", "interrupted-cancel", "platform-pinned", "live", "departed", "unavailable"] {
+    for case in ["revalidation-error", "due-revalidation-error", "disabled", "assigned", "start-gated", "batch", "interrupted-cancel", "platform-pinned", "live", "departed", "unavailable"] {
         server.reset().await;
         let project = env.home().join(case);
         std::fs::create_dir_all(&project).unwrap();
@@ -607,6 +607,13 @@ async fn cas_656d_mailbox_cancels_obsolete_routes_before_the_retry_is_due() {
                 let mut config = crate::config::Config::load(&root).unwrap();
                 config.set("factory.auto_route_builds", "false").unwrap();
                 config.save(&root).unwrap();
+            }
+            "start-gated" => {
+                let tasks = crate::store::open_task_store(&root).unwrap();
+                tasks.add(&cas_types::Task::new("cas-before".into(), "Start prerequisite".into())).unwrap();
+                tasks.add_dependency(&cas_types::Dependency::new("cas-retry".into(), "cas-before".into(),
+                    cas_types::DependencyType::RequiresStart)).unwrap();
+                conn.execute("UPDATE peer_message_outbox SET next_attempt_at=0", []).unwrap();
             }
             "assigned" | "interrupted-cancel" => {
                 let tasks = crate::store::open_task_store(&root).unwrap();
@@ -739,6 +746,7 @@ async fn cas_d1fe_routes_admission_overflow_once_and_preserves_local_fallbacks()
         ("absent", vec![], false, "", false),
         ("pinned-here", vec![], false, "", false),
         ("stale", vec![peer("best", 3, 4.0, 91)], false, "", false),
+        ("busy-builders-stale-peer", vec![peer("best", 3, 4.0, 91)], false, "", false),
         ("departed", vec![peer("best", 3, 4.0, 1131)], false, "", false),
         ("future", vec![peer("best", 3, 4.0, -30)], false, "", false),
         ("old-sample", vec![sample_only(91)], false, "", false),
@@ -791,6 +799,8 @@ async fn cas_d1fe_routes_admission_overflow_once_and_preserves_local_fallbacks()
         let config = config.factory();
         let guard = if case == "healthy" {
             crate::factory_build_guard::evaluate(8, Some(1.0), 0, 1, 5)
+        } else if matches!(case, "fresh" | "busy-builders-stale-peer") {
+            crate::factory_build_guard::evaluate_for_task(8, Some(1.0), 5, 1, 5, Some(&task))
         } else {
             crate::factory_build_guard::evaluate(8, Some(24.0), 5, 1, 5)
         };

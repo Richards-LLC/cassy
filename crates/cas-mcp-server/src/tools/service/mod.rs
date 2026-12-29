@@ -1304,12 +1304,14 @@ fn normalize_factory_aliases(
     }
 }
 
+const STAFF_READY_FIELDS: &[&str] = &["action", "task_ids", "lane"];
+
 /// Return explicitly supplied fields outside an action's allow-list.
 ///
 /// Serialization keeps this fail-closed when a new union field is added: a
 /// destructive action must opt into that field deliberately before accepting
 /// it. `None` fields serialize as null and therefore do not count as supplied.
-fn coordination_params_not_in(req: &CoordinationRequest, allowed: &[&str]) -> Vec<String> {
+fn coordination_params_not_in(req: &impl serde::Serialize, allowed: &[&str]) -> Vec<String> {
     let Ok(serde_json::Value::Object(fields)) = serde_json::to_value(req) else {
         return vec!["<request serialization failed>".to_string()];
     };
@@ -1353,6 +1355,7 @@ impl CasService {
                 && req.blocker == Some(true);
 
             let allowed: Option<&[&str]> = match action.as_str() {
+                "staff_ready" => Some(STAFF_READY_FIELDS),
                 "recycle_worker" => Some(&["action", "target"]),
                 "restart_supervisor" => Some(&["action"]),
                 "shutdown_workers" => {
@@ -1511,7 +1514,7 @@ impl CasService {
                         .map_err(|error| Self::error(ErrorCode::INVALID_PARAMS, error.to_string()))
                 }
 
-                "spawn_workers" | "shutdown_workers" | "recycle_worker" | "hold_worker" | "release_worker"
+                "spawn_workers" | "staff_ready" | "shutdown_workers" | "recycle_worker" | "hold_worker" | "release_worker"
                 | "worker_status" | "worker_activity" | "worker_queue"
                 | "clear_context" | "my_context" | "sync_all_workers" | "gc_report"
                 | "gc_cleanup" | "epic_status" | "focus_epic" | "epic_split" | "remind" | "remind_list"
@@ -1519,6 +1522,7 @@ impl CasService {
                 | "candidate_request" | "restart_spawn_queue" | "restart_supervisor" | "standby" => {
                     let factory_req = req.to_factory_request();
                     match action.as_str() {
+                        "staff_ready" => heap_future(|| this.factory_staff_ready(factory_req)).await,
                         "spawn_workers" => heap_future(|| this.factory_spawn_workers(factory_req)).await,
                         "shutdown_workers" => heap_future(|| this.factory_shutdown_workers(factory_req)).await,
                         "recycle_worker" => heap_future(|| this.factory_recycle_worker(factory_req)).await,
@@ -1652,6 +1656,7 @@ impl CasService {
             } else if matches!(
                 action.as_str(),
                 "spawn_workers"
+                    | "staff_ready"
                     | "shutdown_workers"
                     | "recycle_worker"
                     | "hold_worker"
@@ -1710,6 +1715,12 @@ impl CasService {
         normalize_factory_aliases(&req.action, &mut req.target, &mut req.worker_names);
         let action = req.action.clone();
         let result = match action.as_str() {
+            "staff_ready" => {
+                if !coordination_params_not_in(&req, STAFF_READY_FIELDS).is_empty() {
+                    return Err(Self::error(ErrorCode::INVALID_PARAMS, "staff_ready takes only task_ids and lane"));
+                }
+                self.factory_staff_ready(req).await
+            }
             "spawn_workers" => self.factory_spawn_workers(req).await,
             "shutdown_workers" => self.factory_shutdown_workers(req).await,
             "recycle_worker" => self.factory_recycle_worker(req).await,

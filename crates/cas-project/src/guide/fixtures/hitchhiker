@@ -10,7 +10,9 @@ args = sys.argv[1:]
 hub = Path.cwd()
 registry = hub / "projects.yaml"
 assert Path(os.environ["HITCHHIKER_HUB"]) == hub
-if Path("expect-host-ssh").exists():
+if Path("expect-worker").exists():
+    assert "SSH_AUTH_SOCK" not in os.environ
+elif Path("expect-host-ssh").exists():
     network = "--sync-push" in args or "--sync-only" in args or args[:2] == ["sync", "status"]
     assert os.environ.get("SSH_AUTH_SOCK") == ("/fixture/agent" if network else None)
 assert not any(k.startswith("OP_") or k.endswith("_TOKEN") for k in os.environ)
@@ -39,6 +41,10 @@ if args == ["validate", str(registry)]:
     sys.exit(0)
 
 assert args[args.index("--hub") + 1] == str(hub) and "--json" in args
+report = dict(sources=["Cargo.lock"], services=[dict(vendor_name="Neon", category="database")])
+if args[0] == "infra":
+    assert "--save" not in args and (Path(args[1]) / ".cas").is_dir()
+    reply(slug=Path(args[1]).name, **report)
 if args[:2] == ["sync", "status"]:
     reply(is_git_repo=True, branch="main", upstream="other/main" if Path("wrong-upstream").exists() else "origin/main", state="synced", last_synced_at="2026-12-28T00:00:00Z",
           ahead=int(Path("queued").exists()), behind=0, dirty_other_files=["untracked-file"],
@@ -65,18 +71,18 @@ project = dict(old or {
     "service_account": f"sa-ps-{slug}-dev", "rehearsal_status": "unverified",
 })
 assert not patch.keys() & {"vaults", "service_account", "rehearsal_status", "slug"}
-for key, value in patch.items():
-    if key in ("docs", "procedures", "strings"):
-        field = {"docs": "url", "procedures": "title", "strings": "key"}[key]
-        items = {item[field]: item for item in project.get(key, [])}
-        value = [{**items.get(item[field], {}), **item} for item in value]
-    project[key] = value
+project.update(patch)
 changed = [k for k in project if old is None or old.get(k) != project[k]]
 if args[1] == "plan":
+    states = {"dev": "no_access", "prod": "missing"} if Path("vault-states").exists() else {}
+    vaults = {k: dict(name=v, state=states.get(k, "unchecked"), recorded_id=None, groups=[])
+              for k, v in project["vaults"].items() if k in ("dev", "prod")}
     reply(schema_version=1, slug=slug, exists=old is not None, revision=before, changed_fields=changed,
-          would_create=old is None, vaults={k: dict(name=v, state="unchecked", recorded_id=None, groups=[]) for k,v in project["vaults"].items()}, valid=True)
+          would_create=old is None, vaults=vaults, valid=True)
 
 push = "--sync-push" in args or retry
+if Path("expect-worker").exists():
+    assert retry and "--input-json" not in args and "--save-infra" not in args
 if push and any(Path(name).exists() for name in ("dirty", "queued", "staged")):
     reply(6, code="sync_conflict", saved_locally=False)
 if "--create-only" in args:
@@ -93,10 +99,10 @@ if changed:
 if "--save-infra" in args:
     path = Path("guide/infra") / (slug + ".json")
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(dict(schema_version=1, slug=slug, report=dict(slug=slug))))
+    path.write_text(json.dumps(dict(schema_version=1, slug=slug, report=dict(slug=slug, **report))))
 if push and Path("sync-fails").exists():
     reply(6, code="sync_conflict", saved_locally=True, synced=False, revision_before=before, revision_after=revision(project))
 if push:
     Path("remote.json").write_bytes(registry.read_bytes())
 reply(schema_version=1, slug=slug, revision_before=before, revision_after=revision(project),
-      changed_fields=changed, infra_saved="--save-infra" in args, sync="synced" if push else None)
+      changed_fields=changed, infra_snapshot_saved="--save-infra" in args, sync="synced" if push else "skipped")

@@ -144,10 +144,10 @@ impl Guide {
         let id = identity(project_root)?;
         let loaded = self.load()?;
         let index = target(&loaded.projects, &id)?;
-        Ok(Self::observed(project_root, id, &loaded, index))
+        Self::observed(project_root, id, &loaded, index, None)
     }
 
-    fn observed(project_root: &Path, id: Identity, loaded: &Loaded, index: Option<usize>) -> Entry {
+    fn observed(project_root: &Path, id: Identity, loaded: &Loaded, index: Option<usize>, edit: Option<&Project>) -> Result<Entry, GuideError> {
         let scanned = scan::scan(project_root);
         let (mut entry, baseline) = match index {
             Some(i) => (on_disk(loaded.raw(i), &loaded.projects[i]), baseline(loaded.raw(i))),
@@ -164,8 +164,14 @@ impl Guide {
             ),
         };
         entry.project.cassy_project_id.get_or_insert(id.key);
+        if let Some(edit) = edit {
+            if edit.slug != entry.project.slug || edit.cassy_project_id != entry.project.cassy_project_id || edit.repo != entry.project.repo {
+                return Err(GuideError::Conflict { reason: "the slug, repository and Cassy project ID must match the preview" });
+            }
+            entry.project = edit.clone();
+        }
         observe(&mut entry, project_root, scanned, baseline.as_ref());
-        entry
+        Ok(entry)
     }
 
     /// Adds or replaces the entry of `project_root`. `base_revision` is the revision the edit was read at.
@@ -648,13 +654,14 @@ fn check_projects(projects: &[Project]) -> Vec<Issue> {
     issues
 }
 
-/// Position of the first text in the entry that `is_secret` accepts, never the text.
-fn secret_field(project: &Project, is_secret: impl Fn(&str) -> bool) -> Option<String> {
+/// Position of the first secret. Never put the secret itself in an error path.
+fn secret_field(project: &impl serde::Serialize, is_secret: impl Fn(&str) -> bool) -> Option<String> {
     fn find(value: &Json, path: String, is_secret: &dyn Fn(&str) -> bool) -> Option<String> {
         match value {
             Json::String(text) => is_secret(text).then_some(path),
             Json::Array(items) => items.iter().enumerate().find_map(|(i, item)| find(item, format!("{path}[{i}]"), is_secret)),
             Json::Object(fields) => fields.iter().find_map(|(name, item)| {
+                if is_secret(name) { return Some(path.clone()); }
                 find(item, if path.is_empty() { name.clone() } else { format!("{path}.{name}") }, is_secret)
             }),
             _ => None,

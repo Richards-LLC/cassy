@@ -96,13 +96,20 @@ class ReleaseRendererTests(unittest.TestCase):
         # The renderer holds no brand: `cas deliverable` fills these markers.
         self.assertEqual(output.count('/*cas:brand*/'), 1)
         self.assertEqual(output.count('<!--cas:brand-mark-->'), 1)
-        # This repo's root DESIGN.md supplies the brand: hub variables behind the
-        # report roles, Commander's faces inlined, the brand mark, no self-alias.
+        # This repo's brand-guide/ wins and inherits its brand from the root DESIGN.md: hub
+        # variables behind the report roles, Commander's faces and mark inlined, no self-alias.
         found = brand.resolve(ROOT, defaults=DEFAULTS)
         css = found['css']
-        self.assertEqual((found['receipt']['source'], found['receipt']['design']['path']), ('design-md-css', 'DESIGN.md'))
+        receipt = found['receipt']
+        self.assertEqual((receipt['source'], receipt['design']['path'], receipt['design']['found_by']),
+                         ('design-md-css', 'brand-guide/DESIGN.md', 'brand-guide'))
+        self.assertEqual(receipt['guide']['path'], 'brand-guide/README.md')
+        self.assertEqual(receipt['tokens']['from'], 'DESIGN.md')
+        self.assertEqual(receipt['mark']['path'], 'hub-web/public/favicon.svg')
         self.assertIn('--verdict:var(--color-verdict)', css)
         self.assertEqual(css.count('url("data:font/woff2;base64,'), 2)
+        self.assertIn('font-family: Inter;', css)
+        self.assertIn('font-family: "JetBrains Mono";', css)
         self.assertTrue(found['mark_uri'].startswith('data:image/svg+xml;base64,'))
         self.assertNotIn('--ink:var(--ink)', css)
         # Print is the light set without the beforeprint hook: dark blocks are screen-only.

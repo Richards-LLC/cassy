@@ -43,6 +43,7 @@ fn print_retries_a_seatbelt_refused_chromium_launch_in_one_process() {
         audience: Audience::Customer,
         root: root.path().to_path_buf(),
         surface: None,
+        brand_guide: None,
         tokens: None,
         allow: Vec::new(),
         budget: Budget::for_audience(Audience::Customer),

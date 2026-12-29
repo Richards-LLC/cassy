@@ -76,12 +76,12 @@ impl Guide {
     /// Prefer `CAS_GUIDE_DIR`, then the saved checkout, then Hitchhiker’s configured hub.
     pub fn configured() -> Result<Self, GuideError> {
         match Self::resolve(std::env::var_os("CAS_GUIDE_DIR"), &host_cas_dir()) {
-            Err(GuideError::NotConfigured) => Self::hub_override()?.ok_or(GuideError::NotConfigured),
+            Err(GuideError::NotConfigured) => Self::hub_from_env()?.ok_or(GuideError::NotConfigured),
             result => result,
         }
     }
 
-    fn hub_override() -> Result<Option<Self>, GuideError> {
+    fn hub_from_env() -> Result<Option<Self>, GuideError> {
         std::env::var_os("HITCHHIKER_HUB").filter(|dir| !dir.is_empty()).map(|dir| Self::at(Path::new(&dir))).transpose()
     }
 

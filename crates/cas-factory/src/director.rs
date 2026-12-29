@@ -1217,17 +1217,18 @@ fn load_merge_pipelines(cas_dir: &Path, tasks: &[Task], since: Option<std::time:
         );
     }
 
-    // 4. In-flight or live-held worktree_merge receipts (bounded read).
-    let remaining: HashMap<&str, &Task> = active_tasks
-        .iter()
-        .filter(|(id, _)| accepts_live_merge(&states, id))
-        .map(|(id, task)| (*id, *task))
+    // 4. One newest-outcome scan of worktree_merge receipts (bounded read)
+    // across every active task (cas-dab0755f). Only a task that still
+    // accepts a live merge is promoted to in flight or stalled, so a
+    // resolved rejection stands; a newer hold is collected for every task.
+    let promotable: HashSet<&str> = active_tasks
+        .keys()
+        .filter(|id| accepts_live_merge(&states, id))
+        .copied()
         .collect();
     let mut stalled = HashMap::new();
     let mut held = HashMap::new();
-    if !remaining.is_empty() {
-        load_in_flight_merge_receipts(cas_dir, &remaining, &invalidated_at, since, &mut states, &mut stalled, &mut held);
-    }
+    load_in_flight_merge_receipts(cas_dir, &active_tasks, &promotable, &invalidated_at, since, &mut states, &mut stalled, &mut held);
 
     // 5. Landing-candidate queue state (0-few small files per target branch).
     let remaining: HashMap<&str, &Task> = active_tasks
@@ -1313,9 +1314,11 @@ fn receipt_is_fresh_in_memory(
     within_age && not_older_than_update
 }
 
+#[allow(clippy::too_many_arguments)]
 fn load_in_flight_merge_receipts(
     cas_dir: &Path,
     remaining: &HashMap<&str, &Task>,
+    promotable: &HashSet<&str>,
     invalidated_at: &HashMap<String, chrono::DateTime<chrono::Utc>>,
     since: Option<std::time::SystemTime>,
     states: &mut HashMap<String, MergePipelineState>,
@@ -1403,7 +1406,20 @@ fn load_in_flight_merge_receipts(
         let Some(task_id) = value.get("task_id").and_then(|v| v.as_str()) else {
             continue;
         };
-        if !remaining.contains_key(task_id) {
+        let Some(task) = remaining.get(task_id) else {
+            continue;
+        };
+        // A receipt bound to an earlier delivery of the task is not its outcome.
+        let delivery = value.get("delivery");
+        if delivery
+            .and_then(|delivery| delivery.get("cycle"))
+            .and_then(|cycle| cycle.as_u64())
+            .is_some_and(|cycle| cycle != u64::from(task.deliverables.delivery_cycle))
+            || delivery
+                .and_then(|delivery| delivery.get("anchor"))
+                .and_then(|anchor| anchor.as_str())
+                .is_some_and(|anchor| task.deliverables.factory_branch_anchor.as_deref() != Some(anchor))
+        {
             continue;
         }
         let Some(state) = value.get("state").and_then(|v| v.as_str()) else {
@@ -1496,7 +1512,9 @@ fn load_in_flight_merge_receipts(
             }
             ("held", Some("candidate_preparation_pending")) => {
                 if !live_process() {
-                    stalled.insert(task_id, receipt.file_name);
+                    if promotable.contains(task_id.as_str()) {
+                        stalled.insert(task_id, receipt.file_name);
+                    }
                     continue;
                 }
                 true
@@ -1508,7 +1526,7 @@ fn load_in_flight_merge_receipts(
             held.insert(task_id, hold);
             continue;
         }
-        if is_live {
+        if is_live && promotable.contains(task_id.as_str()) {
             states.insert(
                 task_id,
                 MergePipelineState::MergeInFlight {

@@ -484,8 +484,10 @@ async fn local_parent_proof_fixture(env: &mut TestEnvGuard, separate_owner: bool
         active.design = format!("Approved plan: {old_id}");
         tasks.update(&active).unwrap();
         assert!(context_digest(&core.cas_root, child).unwrap_err().contains(old_id));
-        tasks.update(&parent).unwrap();
-        assert!(context_digest(&core.cas_root, child).is_ok());
+        let mut restored = tasks.get(&parent.id).unwrap();
+        restored.design = parent.design.clone();
+        tasks.update(&restored).unwrap();
+        context_digest(&core.cas_root, child).unwrap();
         store.revoke(final_id, "fixture", "withdrawn").unwrap();
     } else {
         store.revoke(&record.id, "fixture", "withdrawn").unwrap();

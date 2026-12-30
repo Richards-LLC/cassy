@@ -55,6 +55,15 @@ case "$1 $2" in
     elif [[ "$2" == "repos/example/repo/actions/runs?head_sha=$(git rev-parse origin/main)&per_page=100" ]]; then
       if [[ -f "$state/main-runs" ]]; then cat "$state/main-runs"; else echo '[{"workflow_runs":[]}]'; fi
     elif [[ "$2" == */pulls ]]; then echo '{}'
+    elif [[ "$2" == *'/check-runs?check_name=Fast%20Validation&'* ]]; then
+      # FAKE_HEAD_CI: one conclusion per poll of the PR head; the last one stays.
+      read -ra polls <<<"${FAKE_HEAD_CI:-success}"
+      n="$(cat "$state/head-polls" 2>/dev/null || echo 0)"; echo $((n + 1)) >"$state/head-polls"
+      (( n < ${#polls[@]} )) || n=$((${#polls[@]} - 1))
+      sha="${2#*/commits/}"
+      jq -n --arg sha "${sha%%/*}" --arg result "${polls[n]}" '{check_runs: [{id: 1, name: "Fast Validation", head_sha: $sha,
+          status: (if $result == "pending" then "in_progress" else "completed" end),
+          conclusion: (if $result == "pending" then null else $result end)}]}'
     elif [[ "${FAKE_MAIN_CI:-green}" == missing ]]; then echo '[{"check_runs":[]}]'
     else
       sha="${2#*/commits/}"
@@ -212,6 +221,7 @@ fixture() {
     : >"$FAKE_CAS_LOG"
 }
 
+slack_paths() { git -C "$1" log --format= --name-only --no-renames --diff-filter=AM "origin/main..$2" -- '*-slack.md'; }
 worktrees() { git -C "$1" worktree list --porcelain | grep -c '^worktree '; }
 
 fixture "$tmp/dry"
@@ -225,7 +235,7 @@ check '[[ "$(git -C "$tmp/dry" rev-parse release/v9.99.1^)" == "$before" ]] && !
 
 fixture "$tmp/default-draft"
 git -C "$tmp/default-draft" switch --quiet -c release/v9.99.1
-draft="$(run "$tmp/default-draft" --next-version --hotfix | sed -n 's/^draft=//p')"
+draft="$(HOME="$tmp/home" run "$tmp/default-draft" --next-version --hotfix | sed -n 's/^draft=//p')"
 : >"$FAKE_GH_LOG"
 : >"$FAKE_CAS_LOG"
 sed 's/The release is easier to follow/A worker makes the release easier to follow/' \
@@ -240,11 +250,11 @@ run "$tmp/default-draft" --check-notes ../notes.md >"$tmp/check-draft.log" 2>&1 
 check '[[ "$lint_status" == 0 ]] && grep -q "announce lint PASS" "$tmp/check-draft.log"' 'draft check passes a clean draft at a relative path'
 check '[[ "$(git -C "$tmp/default-draft" show-ref)" == "$draft_refs" && "$(git -C "$tmp/default-draft" status --porcelain)" == "$draft_tree" && "$(worktrees "$tmp/default-draft")" == 1 && ! -s "$FAKE_GH_LOG" && ! -s "$FAKE_CAS_LOG" && ! -e "$tmp/default-draft/.git/cas" ]]' 'draft check leaves refs, checkout, worktrees and release state untouched'
 status=0
-run "$tmp/default-draft" --dry-run --hotfix >"$tmp/missing-draft.log" 2>&1 || status=$?
-mkdir -p "$(dirname "$tmp/default-draft/$draft")"
-write_valid_draft "$tmp/default-draft/$draft"
-run "$tmp/default-draft" --dry-run --hotfix >"$tmp/default-draft.log" 2>&1 || { cat "$tmp/default-draft.log"; exit 1; }
-check '[[ "$status" == 1 && "$(git -C "$tmp/default-draft" rev-parse HEAD^)" == "$(git -C "$tmp/default-draft" rev-parse origin/main)" ]] && git -C "$tmp/default-draft" cat-file -e "HEAD:$draft"' 'a release branch accepts a newly written draft at the previewed path after refusing a missing draft'
+HOME="$tmp/home" run "$tmp/default-draft" --dry-run --hotfix >"$tmp/missing-draft.log" 2>&1 || status=$?
+mkdir -p "$(dirname "$draft")"
+write_valid_draft "$draft"
+HOME="$tmp/home" run "$tmp/default-draft" --dry-run --hotfix >"$tmp/default-draft.log" 2>&1 || { cat "$tmp/default-draft.log"; exit 1; }
+check '[[ "$status" == 1 && "$(git -C "$tmp/default-draft" rev-parse HEAD^)" == "$(git -C "$tmp/default-draft" rev-parse origin/main)" && "$draft" == "$tmp/home/.cas/artifacts/release/v9.99.1-slack.md" && -z "$(slack_paths "$tmp/default-draft" HEAD)" ]]' 'after refusing a missing draft, a release takes it from the previewed private path without committing it'
 
 fixture "$tmp/release"
 echo '[{"id":899,"conclusion":"success"},{"id":900,"conclusion":"success"}]' >"$FAKE_GH_STATE/prebuild-runs"
@@ -274,20 +284,20 @@ run "$tmp/release" --hotfix --merge-main --notes "$tmp/notes.md" >"$tmp/merge-ma
 check '[[ "$(git -C "$tmp/release" rev-parse release/v9.99.1^1)" == "$prepared" && "$(git -C "$tmp/release" rev-parse release/v9.99.1^2)" == "$(git -C "$tmp/release" rev-parse main)" ]]' '--merge-main merges the newer main'
 git -C "$tmp/release" push --quiet origin "$(git -C "$tmp/release" commit-tree 'main^{tree}' -p main -m 'main moves again'):refs/heads/main"
 git -C "$tmp/release" pull --quiet --ff-only origin main
-run "$tmp/release" --hotfix >"$tmp/moved.log" 2>&1 || { cat "$tmp/moved.log"; exit 1; }
+run "$tmp/release" --hotfix --notes "$tmp/notes.md" >"$tmp/moved.log" 2>&1 || { cat "$tmp/moved.log"; exit 1; }
 rebuilt="release/v9.99.1"
 check '[[ "$(git -C "$tmp/release" rev-parse $rebuilt^)" == "$(git -C "$tmp/release" rev-parse main)" && "$(git -C "$tmp/origin.git" rev-parse refs/heads/$rebuilt)" == "$(git -C "$tmp/release" rev-parse $rebuilt)" && "$(git -C "$tmp/release" rev-parse $rebuilt)" != "$prepared" ]] && [[ "$(grep -c "^release: $rebuilt was cut from main " "$tmp/moved.log")" == 1 && "$(grep -c "^pr create " "$FAKE_GH_LOG")" == 1 ]] && grep -q "^release: updated PR #77 to v9.99.1" "$tmp/moved.log"' 'prepared retry after main moves rebuilds the release on the new main, publishes it, says so once and updates the same PR'
-check '[[ "$(git -C "$tmp/release" show $rebuilt:docs/release-reports/v9.99.1.md)" == "carried report" && "$(git -C "$tmp/release" show $rebuilt:.claude/CODEMAP.md)" == "refreshed map" ]] && git -C "$tmp/release" show $rebuilt:docs/release-notes/2026-10-15-v9.99.1-slack.md | grep -q 9.99.1 && ! git -C "$tmp/release" cat-file -e $rebuilt:docs/release-reports/v9.99.0.md 2>/dev/null' 'the rebuilt release keeps its draft, carried report and codemap without --notes'
+check '[[ "$(git -C "$tmp/release" show $rebuilt:docs/release-reports/v9.99.1.md)" == "carried report" && "$(git -C "$tmp/release" show $rebuilt:.claude/CODEMAP.md)" == "refreshed map" ]] && ! git -C "$tmp/release" cat-file -e $rebuilt:docs/release-reports/v9.99.0.md 2>/dev/null' 'the rebuilt release keeps its carried report and codemap'
 git -C "$tmp/release" push --quiet origin "$(git -C "$tmp/release" commit-tree 'main^{tree}' -p main -m 'main moves a third time'):refs/heads/main"
 git -C "$tmp/release" pull --quiet --ff-only origin main
-run "$tmp/release" --hotfix --dry-run >"$tmp/dry-rebuild.log" 2>&1 || { cat "$tmp/dry-rebuild.log"; exit 1; }
-run "$tmp/release" --hotfix >"$tmp/dry-publish.log" 2>&1 || { cat "$tmp/dry-publish.log"; exit 1; }
+run "$tmp/release" --hotfix --dry-run --notes "$tmp/notes.md" >"$tmp/dry-rebuild.log" 2>&1 || { cat "$tmp/dry-rebuild.log"; exit 1; }
+run "$tmp/release" --hotfix --notes "$tmp/notes.md" >"$tmp/dry-publish.log" 2>&1 || { cat "$tmp/dry-publish.log"; exit 1; }
 check '[[ "$(git -C "$tmp/release" rev-parse $rebuilt^)" == "$(git -C "$tmp/release" rev-parse main)" && "$(git -C "$tmp/origin.git" rev-parse refs/heads/$rebuilt)" == "$(git -C "$tmp/release" rev-parse $rebuilt)" ]] && grep -q "^release: updated PR #77 to v9.99.1" "$tmp/dry-publish.log"' 'a dry-run rebuild followed by a normal run still updates the published branch and PR'
 
 remote_only="$(git -C "$tmp/origin.git" commit-tree "$rebuilt^{tree}" -p "$(git -C "$tmp/origin.git" rev-parse main~1)" -m 'remote only')"
 git -C "$tmp/origin.git" update-ref "refs/heads/$rebuilt" "$remote_only"
 status=0
-run "$tmp/release" --hotfix >"$tmp/remote-only.log" 2>&1 || status=$?
+run "$tmp/release" --hotfix --notes "$tmp/notes.md" >"$tmp/remote-only.log" 2>&1 || status=$?
 check '[[ "$status" != 0 && "$(git -C "$tmp/origin.git" rev-parse refs/heads/$rebuilt)" == "$remote_only" ]] && grep -q "^error: origin/$rebuilt is at $remote_only " "$tmp/remote-only.log"' 'a push with no rebuild refuses a divergent remote release branch, names its tip and keeps its commit'
 
 for surface in backend commander; do
@@ -305,10 +315,15 @@ for surface in backend commander; do
     git -C "$tmp/$surface" commit --quiet -m "fix(cas-beef): release delivery"
     git -C "$tmp/$surface" push --quiet origin main
     status=0
-    FAKE_QUEUE_ENABLED=false run "$tmp/$surface" --hotfix --notes "$tmp/notes.md" >"$tmp/$surface.log" 2>&1 || status=$?
+    FAKE_HEAD_CI='pending success' FAKE_QUEUE_ENABLED=false run "$tmp/$surface" --hotfix --notes "$tmp/notes.md" >"$tmp/$surface.log" 2>&1 || status=$?
     surface_head="$(git -C "$tmp/$surface" rev-parse release/v9.99.1)"
-    check '[[ "$status" == 0 && -f "$FAKE_GH_STATE/pr" && "$(grep "^pr merge " "$FAKE_GH_LOG")" == "pr merge 77 --admin --merge --match-head-commit $surface_head" ]] && ! grep -Fq "api repos/example/repo/commits/$surface_head/" "$FAKE_GH_LOG" && ! grep -Ev "^gates record-refusal " "$FAKE_CAS_LOG"' "$surface release opens and merges a PR as admin without batch-QA admission or waiting on checks"
+    check '[[ "$status" == 0 && -f "$FAKE_GH_STATE/pr" && "$(grep -E "^pr merge |/check-runs" "$FAKE_GH_LOG" | cut -d"?" -f1)" == "$(printf "%s\n" "api repos/example/repo/commits/$surface_head/check-runs" "api repos/example/repo/commits/$surface_head/check-runs" "pr merge 77 --admin --merge --match-head-commit $surface_head")" ]] && ! grep -Ev "^gates record-refusal " "$FAKE_CAS_LOG"' "$surface release merges its PR as admin only once Fast Validation passed on that exact head"
 done
+
+fixture "$tmp/red-head"
+status=0
+FAKE_HEAD_CI=failure FAKE_QUEUE_ENABLED=false run "$tmp/red-head" --version 9.99.4 --notes "$tmp/notes.md" >"$tmp/red-head.log" 2>&1 || status=$?
+check '[[ "$status" != 0 ]] && grep -q "^error: Fast Validation ended failure on PR #77 " "$tmp/red-head.log" && ! grep -q "^pr merge " "$FAKE_GH_LOG"' 'a release PR whose Fast Validation failed is not merged'
 
 for result in failure missing; do
     fixture "$tmp/$result"
@@ -354,14 +369,12 @@ git init --quiet --bare -b main "$tmp/on-branch-origin.git"
 git -C "$tmp/on-branch" push --quiet "$tmp/on-branch-origin.git" main
 git -C "$tmp/on-branch" remote set-url origin "$tmp/on-branch-origin.git"
 git -C "$tmp/on-branch" switch --quiet -c release/v9.99.1
-draft="$(run "$tmp/on-branch" --next-version --hotfix | sed -n 's/^draft=//p')"
-mkdir -p "$tmp/on-branch/$(dirname "$draft")" "$tmp/on-branch/docs/release-reports"
-write_valid_draft "$tmp/on-branch/$draft"
+mkdir -p "$tmp/on-branch/docs/release-reports"
 printf 'earlier report\n' >"$tmp/on-branch/docs/release-reports/v9.99.0.md"
-run "$tmp/on-branch" --dry-run --hotfix >"$tmp/on-branch.log" 2>&1 || { cat "$tmp/on-branch.log"; exit 1; }
+run "$tmp/on-branch" --dry-run --hotfix --notes "$tmp/notes.md" >"$tmp/on-branch.log" 2>&1 || { cat "$tmp/on-branch.log"; exit 1; }
 check '! git -C "$tmp/on-branch" cat-file -e HEAD:docs/release-reports/v9.99.0.md 2>/dev/null && [[ "$(git -C "$tmp/on-branch" status --porcelain --untracked-files=all)" == "?? docs/release-reports/v9.99.0.md" ]]' 'a cut from a release branch leaves an earlier version'"'"'s report untracked and out of the commit'
 git -C "$tmp/on-branch" push --quiet origin "$(git -C "$tmp/on-branch" commit-tree 'origin/main^{tree}' -p origin/main -m 'main moves on'):refs/heads/main"
-run "$tmp/on-branch" --dry-run --hotfix --merge-main >"$tmp/on-branch-merge.log" 2>&1 || { cat "$tmp/on-branch-merge.log"; exit 1; }
+run "$tmp/on-branch" --dry-run --hotfix --merge-main --notes "$tmp/notes.md" >"$tmp/on-branch-merge.log" 2>&1 || { cat "$tmp/on-branch-merge.log"; exit 1; }
 check '[[ "$(grep -Em1 "^release: (leaving|merging)" "$tmp/on-branch-merge.log")" == "release: leaving 1 file(s) that are not release files for v9.99.1 in place: docs/release-reports/v9.99.0.md" ]] && grep -q "^release: merging origin/main into release/v9.99.1" "$tmp/on-branch-merge.log"' 'the notice for a report left in place comes before main merges into a prepared release branch'
 
 fixture "$tmp/queue-refusal"
@@ -378,7 +391,7 @@ status=0
 FAKE_QUEUE_ENABLED=false FAKE_UPDATE_RESTRICTED=1 run "$tmp/draft" --version 9.99.3 --notes "$tmp/notes.md" >"$tmp/draft.log" 2>&1 || status=$?
 draft_head="$(git -C "$tmp/draft" rev-parse release/v9.99.3)"
 admission="$(grep -E "^pr (create|ready|merge) |^api repos/example/repo/commits/$draft_head/" "$FAKE_GH_LOG" || true)"
-check '[[ "$status" == 0 && "$admission" == "$(printf "%s\n" "pr ready 77" "pr merge 77 --admin --merge --match-head-commit $draft_head")" ]]' 'update-restricted ruleset with no merge queue: reused draft merges as admin without waiting on its required checks'
+check '[[ "$status" == 0 && "$admission" == "$(printf "%s\n" "pr ready 77" "api repos/example/repo/commits/$draft_head/check-runs?check_name=Fast%20Validation&per_page=100" "pr merge 77 --admin --merge --match-head-commit $draft_head")" ]]' 'update-restricted ruleset with no merge queue: a reused draft merges as admin after its Fast Validation'
 
 fixture "$tmp/auto-merge-no-queue"
 echo 77 >"$FAKE_GH_STATE/pr"
@@ -414,77 +427,25 @@ git -C "$tmp/origin.git" update-ref refs/heads/main "$cut_main"
 git -C "$tmp/origin.git" update-ref -d refs/heads/release/v9.99.8
 git -C "$tmp/origin.git" update-ref -d "$merge_ref" 2>/dev/null || true
 
-# cas-7cb0c: the supervisor's draft sits untracked in the checkout; the cut commits
-# it, and the merged release must still fast-forward that checkout (G-110). A draft
-# the cut rewrote ({{VERSION}} left in it) differs from the committed copy and stays.
-for notes in identical differing; do
-    fixture "$tmp/$notes-draft"
-    git init --quiet --bare -b main "$tmp/$notes-draft-origin.git"
-    git -C "$tmp/$notes-draft" push --quiet "$tmp/$notes-draft-origin.git" main
-    git -C "$tmp/$notes-draft" remote set-url origin "$tmp/$notes-draft-origin.git"
-    draft="docs/release-notes/2026-10-15-v9.99.6-slack.md"
-    mkdir -p "$tmp/$notes-draft/docs/release-notes"
-    write_valid_draft "$tmp/$notes-draft/$draft"
-    [[ "$notes" == differing ]] || sed -i 's/{{VERSION}}/9.99.6/g' "$tmp/$notes-draft/$draft"
-    cp "$tmp/$notes-draft/$draft" "$tmp/$notes-draft.local"
-    run "$tmp/$notes-draft" --version 9.99.6 --notes "$draft" >"$tmp/$notes-draft.log" 2>&1 || { cat "$tmp/$notes-draft.log"; exit 1; }
-    git -C "$tmp/$notes-draft-origin.git" update-ref refs/heads/main refs/heads/release/v9.99.6
-    status=0
-    git -C "$tmp/$notes-draft" pull --ff-only >"$tmp/$notes-draft-pull.log" 2>&1 || status=$?
-    if [[ "$notes" == identical ]]; then
-        check '[[ "$status" == 0 && -z "$(git -C "$tmp/identical-draft" status --porcelain)" ]] && git -C "$tmp/identical-draft" ls-files --error-unmatch "$draft" >/dev/null' 'an untracked notes draft the release commit holds unchanged no longer blocks the fast-forward onto the merged release'
-    else
-        check '[[ "$status" != 0 ]] && grep -Fq "$draft" "$tmp/differing-draft-pull.log" && cmp -s "$tmp/differing-draft.local" "$tmp/differing-draft/$draft"' 'a notes draft that differs from the committed copy is kept, and the fast-forward refuses naming it'
-    fi
-done
-
-fixture "$tmp/posted-draft"
-git init --quiet --bare -b main "$tmp/posted-draft-origin.git"
-git -C "$tmp/posted-draft" remote set-url origin "$tmp/posted-draft-origin.git"
-posted="docs/release-notes/2026-10-14-v9.99.0-slack.md"
-posted_other="docs/release-notes/2026-10-13-v9.98.0-slack.md"
-mkdir -p "$tmp/posted-draft/docs/release-notes"
-for draft in "$posted" "$posted_other"; do
-    write_valid_draft "$tmp/posted-draft/$draft"
-    printf 'Linux x86_64 SHA-256: `{{LINUX_SHA256}}`\n' >>"$tmp/posted-draft/$draft"
-done
-git -C "$tmp/posted-draft" add "$posted" "$posted_other"
-git -C "$tmp/posted-draft" commit --quiet -m 'draft the base release notes'
-git -C "$tmp/posted-draft" push --quiet origin main
-sed -i 's/{{LINUX_SHA256}}/0123456789abcdef/; s/{{VERSION}}/9.99.0/g' "$tmp/posted-draft/$posted" "$tmp/posted-draft/$posted_other"
-cp "$tmp/posted-draft/$posted" "$tmp/posted-draft.posted"
-printf 'edited by hand\n' >"$tmp/posted-draft/app.txt"
+fixture "$tmp/dirty"
+printf 'edited by hand\n' >"$tmp/dirty/app.txt"
 status=0
-run "$tmp/posted-draft" --version 9.99.9 --notes "$tmp/notes.md" >"$tmp/posted-draft-dirty.log" 2>&1 || status=$?
-git -C "$tmp/posted-draft" checkout --quiet -- app.txt
-check '[[ "$status" != 0 ]] && grep -Fq "the worktree has uncommitted changes" "$tmp/posted-draft-dirty.log" && ! git -C "$tmp/posted-draft" show-ref --verify --quiet refs/heads/release/v9.99.9' 'a modified file that is not a release notes draft still refuses the cut'
-status=0
-run "$tmp/posted-draft" --version 9.99.9 --notes "$tmp/notes.md" >"$tmp/posted-draft.log" 2>&1 || status=$?
-check '[[ "$status" == 0 ]] && git -C "$tmp/posted-draft" show "release/v9.99.9:$posted" | cmp -s - "$tmp/posted-draft.posted" && [[ -z "$(git -C "$tmp/posted-draft" status --porcelain)" ]]' 'a filled, posted draft left modified in the checkout rides the next release commit and leaves the checkout clean'
-printf 'merged after the posted cut\n' >"$tmp/posted-draft/app.txt"
-printf 'edited on main\n' >>"$tmp/posted-draft/$posted_other"
-git -C "$tmp/posted-draft" commit --quiet -am 'main moves on'
-git -C "$tmp/posted-draft" push --quiet origin main
-run "$tmp/posted-draft" --version 9.99.9 --notes "$tmp/notes.md" >"$tmp/posted-draft-rebuild.log" 2>&1 || { cat "$tmp/posted-draft-rebuild.log"; exit 1; }
-check '[[ "$(git -C "$tmp/posted-draft" rev-parse release/v9.99.9^)" == "$(git -C "$tmp/posted-draft" rev-parse main)" ]] && git -C "$tmp/posted-draft" show "release/v9.99.9:$posted" | cmp -s - "$tmp/posted-draft.posted"' 'rebuilding the release on a newer main keeps the posted draft'
-check '[[ "$(git -C "$tmp/posted-draft" show "release/v9.99.9:$posted_other")" == "$(git -C "$tmp/posted-draft" show "main:$posted_other")" ]] && grep -Fq "main changed $posted_other since the cut" "$tmp/posted-draft-rebuild.log"' 'a posted draft main also changed keeps main'"'"'s copy and the rebuild names it'
-git -C "$tmp/posted-draft-origin.git" update-ref refs/heads/main refs/heads/release/v9.99.9
-git -C "$tmp/posted-draft" pull --quiet --ff-only >"$tmp/posted-draft-pull.log" 2>&1 || { cat "$tmp/posted-draft-pull.log"; exit 1; }
-check 'cmp -s "$tmp/posted-draft.posted" "$tmp/posted-draft/$posted"' 'the merged release lands the posted draft on main'
+run "$tmp/dirty" --version 9.99.9 --notes "$tmp/notes.md" >"$tmp/dirty.log" 2>&1 || status=$?
+check '[[ "$status" != 0 ]] && grep -Fq "the worktree has uncommitted changes" "$tmp/dirty.log" && ! git -C "$tmp/dirty" show-ref --verify --quiet refs/heads/release/v9.99.9' 'a modified file refuses the cut'
 
-# cas-7cb0c: a PR handoff that fails after the branch is pushed must leave the
-# untracked --notes draft in the checkout, so rerunning the same command works.
+# A cut on Dec 30, 2026 committed the Slack draft to public main. A draft inside the
+# checkout stays untracked through a failed handoff and its rerun, which fills it.
 fixture "$tmp/handoff-retry"
 draft="docs/release-notes/2026-10-15-v9.99.7-slack.md"
 mkdir -p "$tmp/handoff-retry/docs/release-notes"
 write_valid_draft "$tmp/handoff-retry/$draft"
-sed -i 's/{{VERSION}}/9.99.7/g' "$tmp/handoff-retry/$draft"
+cp "$tmp/handoff-retry/$draft" "$tmp/handoff-retry.draft"
 status=0
 FAKE_MERGE_EXIT=1 run "$tmp/handoff-retry" --version 9.99.7 --notes "$draft" >"$tmp/handoff-retry.log" 2>&1 || status=$?
-check '[[ "$status" != 0 ]] && git -C "$tmp/handoff-retry" ls-remote --exit-code origin refs/heads/release/v9.99.7 >/dev/null && [[ -f "$tmp/handoff-retry/$draft" ]]' 'a failed PR handoff leaves the untracked notes draft in the checkout'
+check '[[ "$status" != 0 ]] && git -C "$tmp/handoff-retry" ls-remote --exit-code origin refs/heads/release/v9.99.7 >/dev/null && cmp -s "$tmp/handoff-retry.draft" "$tmp/handoff-retry/$draft"' 'a failed PR handoff leaves the notes draft untouched'
 status=0
 run "$tmp/handoff-retry" --version 9.99.7 --notes "$draft" >"$tmp/handoff-retry2.log" 2>&1 || status=$?
-check '[[ "$status" == 0 && ! -e "$tmp/handoff-retry/$draft" ]]' 'rerunning the same --notes command after a failed handoff finishes and then settles the draft'
+check '[[ "$status" == 0 && -z "$(slack_paths "$tmp/handoff-retry" release/v9.99.7)" && "$(git -C "$tmp/handoff-retry" status --porcelain --untracked-files=all)" == "?? $draft" ]] && grep -q "Cassy v9.99.7" "$tmp/handoff-retry/$draft" && ! grep -q "{{VERSION}}" "$tmp/handoff-retry/$draft"' 'the rerun commits no Slack path and fills the draft where it is'
 check '[[ "$(grep "^workflow run " "$FAKE_GH_LOG" | cut -d= -f2)" == linux ]]' 'a retry while Linux is building dispatches nothing'
 
 git -C "$tmp/release" checkout --quiet main

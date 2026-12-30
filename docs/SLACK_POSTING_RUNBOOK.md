@@ -38,7 +38,8 @@ HTTP output. Record statuses, tool names and redacted failures only.
 ## Publication procedure
 
 1. Save the exact reviewed bodies in
-   `docs/release-notes/<date>-<topic>-slack.md`, with each body in a fenced block.
+   `~/.cas/artifacts/release/<date>-<topic>-slack.md` (a release uses
+   `v<version>-slack.md`), with each body in a fenced block. Never commit it.
    Follow the content rubric and lint Slack mrkdwn before any write. Send the
    fenced body verbatim, excluding fences or handoff separators.
 2. If an earlier run died, deduplicate through the bounded read before retrying.

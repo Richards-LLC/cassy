@@ -34,8 +34,8 @@ Live on production — **Dev** — {{DEV_IMPACT_PUNCH}}
 ## Posting sequence
 
 1. Replace the narrative placeholders after the release PR is merged.
-2. `scripts/release.sh` committed this draft with the version bump in the
-   epic PR. When that PR lands, `release.yml` tags and publishes both assets;
+2. Keep this draft in `~/.cas/artifacts/release/`; never commit it. When the
+   release PR lands, `release.yml` tags and publishes both assets;
    nobody pushes a tag.
 3. Run `release-published-receipt.sh --write-draft` against this draft. It
    downloads and hashes both published assets before replacing every digest

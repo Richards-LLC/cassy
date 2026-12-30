@@ -78,8 +78,10 @@ Post order: user top-level → capture `message.message_id` → user reply → d
 
 ## Artifact
 
-Save the postable draft as `docs/release-notes/<date>-<topic>-slack.md`
-(date `YYYY-MM-DD`, topic kebab-case) before posting.
+Save the postable draft in the private artifacts directory before posting:
+`~/.cas/artifacts/release/v<version>-slack.md` for a release, or
+`~/.cas/artifacts/release/<date>-<topic>-slack.md` otherwise (date `YYYY-MM-DD`,
+topic kebab-case). Never commit Slack copy, drafts or post payloads.
 
 Immediately after posting, before ending the task or turn, annotate that saved
 draft with a `## POSTED` block containing the Eastern 12-hour posting time (for example `9:45 AM ET`), channel, and a

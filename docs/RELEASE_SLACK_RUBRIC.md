@@ -53,9 +53,9 @@ After a release is pushed + tagged, post to **#cas-internal** (pass the name `ca
 `main` requires the `Fast Validation` check. The release rides
 in the epic PR (cas-f95b): run `scripts/release.sh` on the epic branch (a
 hotfix branch from `main` uses `scripts/release.sh --hotfix`). It commits the
-version bump, the CHANGELOG section and this release-note draft to the branch,
-opens the PR to `main` and enables auto-merge, so one tree passes one
-required check. Never push the bump to `main` directly, never push a release tag by
+version bump and the CHANGELOG section to the branch and opens the PR to `main`.
+The PR merges after `Fast Validation` passes on that head. The release-note draft
+is never committed. Never push the bump to `main` directly, never push a release tag by
 hand, and never open a separate release PR.
 
 When the version change lands, `release.yml` adopts the archives the queue
@@ -78,8 +78,8 @@ After the workflow finishes, fill that draft's checksum placeholders from the
 published release only:
 
 ```bash
-cp docs/release-notes/runtime-release-template.md docs/release-notes/YYYY-MM-DD-vX.Y.Z-slack.md
-./scripts/release-published-receipt.sh vX.Y.Z --write-draft docs/release-notes/YYYY-MM-DD-vX.Y.Z-slack.md
+cp docs/release-notes/runtime-release-template.md ~/.cas/artifacts/release/vX.Y.Z-slack.md
+./scripts/release-published-receipt.sh vX.Y.Z --write-draft ~/.cas/artifacts/release/vX.Y.Z-slack.md
 ```
 
 It fails closed until the release is published, both required assets
@@ -88,8 +88,8 @@ It fails closed until the release is published, both required assets
 GitHub's SHA-256 metadata. `--write-draft` requires each digest placeholder
 and replaces every occurrence, so it fails rather than leaving a human to
 transcribe a local build's values.
-Leave the filled, posted draft modified in main's checkout; the next
-`scripts/release.sh` cut commits it with the release.
+Never commit Slack copy: the draft, its post payloads and its `## POSTED`
+receipt stay in the private artifacts directory, `~/.cas/artifacts/release/`.
 The workflow publishes macOS ARM64 from its macOS runner regardless of the host
 that tagged the release; never describe the release as Linux-only because a
 local audit host cannot build Darwin.

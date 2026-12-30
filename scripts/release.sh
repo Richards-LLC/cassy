@@ -45,9 +45,9 @@ usage() {
 Options:
   --hotfix            bump the patch version instead of the minor version
   --version <x.y.z>   use this version (must be above the base branch's)
-  --notes <file>      release-notes draft to commit. Without this option, use
-                      the draft added by the release branch, or the path
-                      from --next-version when run on the release branch.
+  --notes <file>      release-notes draft to lint and check. It is never
+                      committed. Without this option, use the private path
+                      --next-version prints.
   --next-version      print the version and draft path, change nothing
   --check-notes <file> lint a draft without preparing a release (standalone)
   --no-watch          compatible alias; reminders are armed automatically
@@ -82,8 +82,6 @@ done
 say() { printf 'release: %s\n' "$*" >&2; }
 
 if [[ -n "$notes_file" && "$notes_file" != /* ]]; then
-    # Keep the caller's directory, but resolve a missing path after finding the
-    # release commit: the first run may have renamed this very draft.
     notes_file="$PWD/$notes_file"
 fi
 
@@ -106,7 +104,6 @@ release_manifests=(
     crates/cas-mcp/Cargo.toml
 )
 release_packages='cas|cas-types|cas-search|cas-store|cas-core|cas-mcp'
-posted_drafts='docs/release-notes/*-slack.md'
 release_doc_paths=(
     docs/qa/journeys.yaml
     docs/qa/bug-families
@@ -158,19 +155,13 @@ next_version() {
     printf '%s\n' "$candidate"
 }
 
-draft_path() { printf 'docs/release-notes/%s-v%s-slack.md\n' "$(release_date)" "$1"; }
+# Slack copy never enters Git, so the default draft sits outside every checkout.
+draft_path() { printf '%s/.cas/artifacts/release/v%s-slack.md\n' "$HOME" "$1"; }
 
 fetch_base() {
     git fetch --quiet "$remote" "+refs/heads/$base:refs/remotes/$remote/$base" \
         || die "could not fetch $remote/$base"
 }
-
-# Drafts this branch adds relative to the base branch.
-branch_drafts() {
-    git diff --name-only --diff-filter=A "$remote/$base...HEAD" -- 'docs/release-notes/*-v*-slack.md'
-}
-
-our_conflict_draft=""
 
 # 0 when sync_with_base leaves the branch on the main commit it was cut from.
 keeps_cut() {
@@ -205,7 +196,7 @@ sync_with_base() {
     mapfile -t conflicted < <(git diff --name-only --diff-filter=U)
     for file in "${conflicted[@]}"; do
         case "$file" in
-            CHANGELOG.md|Cargo.lock|cas-cli/Cargo.toml|crates/cas-*/Cargo.toml|docs/release-notes/*-slack.md|hub-web/dist/*) ;;
+            CHANGELOG.md|Cargo.lock|cas-cli/Cargo.toml|crates/cas-*/Cargo.toml|hub-web/dist/*) ;;
             *) other+=("$file") ;;
         esac
     done
@@ -235,12 +226,6 @@ sync_with_base() {
                 python3 "$script_dir/release_changelog.py" rebase "$scratch/ours-changelog.md" \
                     "$scratch/base-changelog.md" "$merge_base_version" "$file"
                 ;;
-            docs/release-notes/*)
-                # Both sides added this path: theirs is a published draft.
-                our_conflict_draft="$scratch/$(basename "$file")"
-                git show ":2:$file" >"$our_conflict_draft"
-                git checkout --theirs -- "$file"
-                ;;
             *)
                 # Version lines and lock entries: take the base side of each
                 # conflicting hunk only; the bump below rewrites the versions.
@@ -268,48 +253,15 @@ set_versions() {
         Cargo.lock
 }
 
-draft_source() {
-    local version="$1" drafts=() default_draft
-    if [[ -n "$notes_file" ]]; then
-        printf '%s\n' "$notes_file"
-    elif [[ -n "$our_conflict_draft" ]]; then
-        printf '%s\n' "$our_conflict_draft"
-    else
-        mapfile -t drafts < <(branch_drafts)
-        case "${#drafts[@]}" in
-            0)
-                [[ -z "$release_worktree" ]] \
-                    || die "no release-notes draft: follow docs/release-notes/RUBRIC.md and rerun with --notes <file>"
-                default_draft="$(draft_path "$version")"
-                [[ -f "$default_draft" ]] \
-                    || die "no release-notes draft: write $default_draft (follow docs/release-notes/RUBRIC.md) or rerun with --notes <file>"
-                printf '%s\n' "$default_draft"
-                ;;
-            1) printf '%s\n' "${drafts[0]}" ;;
-            *) die "this branch adds ${#drafts[@]} release-notes drafts (${drafts[*]}); keep one or pass --notes" ;;
-        esac
-    fi
-}
-
-# Name the draft for this version and rewrite its version text.
-place_draft() {
-    local version="$1" source="$2" target old_version
-    target="$(draft_path "$version")"
-    old_version="$(basename "$source" | sed -n 's/.*-v\([0-9]*\.[0-9]*\.[0-9]*\)-slack\.md$/\1/p')"
-    mkdir -p "$(dirname "$target")"
-    if [[ "$source" != "$target" ]]; then
-        cp "$source" "$target.new"
-        if git ls-files --error-unmatch "$source" >/dev/null 2>&1; then
-            git rm --quiet -- "$source"
-        fi
-        mv "$target.new" "$target"
-    fi
-    perl -pi -e "s/\\{\\{VERSION\\}\\}/$version/g" "$target"
+# Fill the private draft, in place, with the version and date that shipped.
+fill_draft() {
+    local version="$1" old_version
+    old_version="$(basename "$notes_file" | sed -nE 's/^(.*-)?v([0-9]+\.[0-9]+\.[0-9]+)-slack\.md$/\2/p')"
+    perl -pi -e "s/\\{\\{VERSION\\}\\}/$version/g; s/^(Release date: )\\d{4}-\\d{2}-\\d{2}/\${1}$(release_date)/" "$notes_file"
     if [[ -n "$old_version" && "$old_version" != "$version" ]]; then
-        perl -pi -e "s/\\Q$old_version\\E/$version/g" "$target"
+        perl -pi -e "s/\\Q$old_version\\E/$version/g" "$notes_file"
     fi
-    perl -pi -e "s/^(Release date: )\\d{4}-\\d{2}-\\d{2}/\${1}$(release_date)/" "$target"
-    git add -- "$target"
+    say "release-notes draft, kept out of Git: $notes_file"
 }
 
 verify_release_draft() {
@@ -322,7 +274,7 @@ verify_release_draft() {
 # Steps 1-3 plus the commit. Prints the version prepared. It does not fetch: it
 # prepares on the main commit $remote/$base named when the cut began.
 prepare() {
-    local base_version version current prepared_commit drafts=() prepared_drafts=()
+    local base_version version current prepared_commit
     base_version="$(version_at "$remote/$base")"
     [[ "$base_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "cannot read $base's version"
     version="$(next_version "$base_version")"
@@ -330,34 +282,13 @@ prepare() {
     sync_with_base
     current="$(version_at HEAD)"
     prepared_commit="$(git log -1 --format=%H --grep="^release: v${version//./[.]}$" "$remote/$base..HEAD")"
-    if [[ -n "$notes_file" && ! -f "$notes_file" ]]; then
-        # Only accept a vanished --notes path if this release actually removed
-        # it. An unrelated typo must still fail instead of selecting any draft.
-        if [[ -n "$prepared_commit" && -n "$(git diff --no-renames --name-only --diff-filter=D "$prepared_commit^" "$prepared_commit" -- "$notes_file")" ]]; then
-            mapfile -t drafts < <(git diff --no-renames --name-only --diff-filter=A "$prepared_commit^" "$prepared_commit" -- "docs/release-notes/*-v$version-slack.md")
-            if ((${#drafts[@]} == 1)); then
-                say "--notes $notes_file was renamed to ${drafts[0]}"
-                notes_file="${drafts[0]}"
-            fi
-        fi
-        [[ -f "$notes_file" ]] || die "--notes file not found: $notes_file"
-    fi
+    verify_release_draft "$notes_file"
     if [[ -n "$prepared_commit" && "$current" == "$version" ]] && grep -q "^## \[$version\] - " CHANGELOG.md \
-        && [[ -f "$(draft_path "$version")" || -n "$(git ls-files "docs/release-notes/*-v$version-slack.md")" ]] \
         && git diff --quiet HEAD -- .claude/CODEMAP.md; then
-        mapfile -t prepared_drafts < <(git ls-files "docs/release-notes/*-v$version-slack.md")
-        if ((${#prepared_drafts[@]} == 1)); then
-            verify_release_draft "${prepared_drafts[0]}"
-        else
-            verify_release_draft "$(draft_path "$version")"
-        fi
         say "v$version is already prepared on $branch"
         printf '%s\n' "$version"
         return 0
     fi
-    local source
-    source="$(draft_source "$version")"
-    verify_release_draft "$source"
     set_versions "$version"
     # Vite embeds cas-cli's version. Build after the bump, before committing,
     # so the merge queue sees exactly the bundle a fresh build will produce.
@@ -370,12 +301,10 @@ prepare() {
     # cas-4b33: deliveries add per-task doc fragments; fold them in once here.
     python3 "$script_dir/doc-fragments.py" compile >&2 \
         || die "doc fragment compile failed; fix what scripts/doc-fragments.py check reports"
-    place_draft "$version" "$source"
     if git ls-files --error-unmatch .claude/CODEMAP.md >/dev/null 2>&1; then
         git add -- .claude/CODEMAP.md
     fi
     git add -- CHANGELOG.md Cargo.lock "${release_manifests[@]}" hub-web/dist
-    git add -u -- "$posted_drafts"
     local file
     while IFS= read -r -d '' file; do
         ! release_file_for_version "$file" "$version" || git add -A -- "$file"
@@ -398,7 +327,7 @@ open_or_update_pr() {
     body="$(mktemp "${TMPDIR:-/tmp}/release.XXXXXX")"
     {
         printf 'Release v%s, prepared by `scripts/release.sh`.\n\n' "$version"
-        printf 'The version bump, CHANGELOG promotion and release-notes draft ride in this PR. Landing on %s triggers the Release workflow.\n\n' "$base"
+        printf 'The version bump and CHANGELOG promotion ride in this PR. Landing on %s triggers the Release workflow.\n\n' "$base"
         printf '## Changelog\n\n'
         python3 "$script_dir/release_changelog.py" section CHANGELOG.md "$version"
     } >"$body"
@@ -422,10 +351,12 @@ open_or_update_pr() {
             "$gh_bin" pr ready "$pr_number" >/dev/null
         fi
         if ! jq -e '.isMergeQueueEnabled' <<<"$state" >/dev/null; then
+            wait_for_fast_validation "$candidate_sha"
             prebuild_merge_tree "$candidate_sha" "$version"
             # The ruleset's `update` rule refuses a plain merge to main and only the
             # admin role bypasses it, the same bypass worktree_merge's push to main
-            # uses. --match-head-commit pins the merge to the prepared head.
+            # uses. --admin also skips required checks, so the wait above is what
+            # holds the merge; --match-head-commit pins it to the head that passed.
             "$gh_bin" pr merge "$pr_number" --admin --merge --match-head-commit "$candidate_sha" >/dev/null
             say "PR #$pr_number merged"
             return
@@ -442,6 +373,25 @@ open_or_update_pr() {
     else
         say "PR #$pr_number auto-merge requested; not admitted yet"
     fi
+}
+
+# Without a merge queue nothing else holds the PR until its CI ends. The newest
+# Fast Validation run on this exact commit decides.
+wait_for_fast_validation() {
+    local sha="$1" deadline=$((SECONDS + 1200)) result
+    say "waiting for Fast Validation on PR #$pr_number at ${sha:0:10}"
+    while :; do
+        result="$("$gh_bin" api "repos/$repo_slug/commits/$sha/check-runs?check_name=Fast%20Validation&per_page=100" \
+            | jq -r --arg sha "$sha" '[.check_runs[] | select(.name == "Fast Validation" and .head_sha == $sha)]
+                | max_by(.id) | if .status == "completed" then .conclusion else "pending" end')" || result=pending
+        case "$result" in
+            success) return ;;
+            pending) ;;
+            *) die "Fast Validation ended $result on PR #$pr_number at $sha; nothing was merged. Repair it and rerun" ;;
+        esac
+        (( SECONDS < deadline )) || die "Fast Validation has not passed on PR #$pr_number at $sha after 20 minutes; nothing was merged. Rerun once it passes"
+        sleep 10
+    done
 }
 
 # One enqueue smoke check, never a watch or CI polling loop.
@@ -534,7 +484,7 @@ say_left_in_place() {
 }
 
 recover_prepared_inputs() {
-    local base="$1" tip="$2" file drafts=()
+    local base="$1" tip="$2" file
     [[ -n "$base" ]] || return 0
     while IFS= read -r -d '' file; do
         case "$file" in docs/release-notes/* | hub-web/dist/* | changelog.d/*) continue ;; esac
@@ -545,21 +495,6 @@ recover_prepared_inputs() {
     done < <(git diff --no-renames --name-only -z --diff-filter=A "$base" "$tip")
     if ! git diff --quiet "$base" "$tip" -- .claude/CODEMAP.md && git cat-file -e "$tip:.claude/CODEMAP.md" 2>/dev/null; then
         git show "$tip:.claude/CODEMAP.md" >.claude/CODEMAP.md
-    fi
-    while IFS= read -r -d '' file; do
-        if git diff --quiet "$base" "$main_sha" -- "$file"; then
-            git show "$tip:$file" >"$file"
-        else
-            say "main changed $file since the cut; keeping main's copy"
-        fi
-    done < <(git diff --no-renames --name-only -z --diff-filter=M "$base" "$tip" -- "$posted_drafts")
-    if [[ -z "$notes_file" ]]; then
-        mapfile -t drafts < <(git diff --no-renames --name-only --diff-filter=A "$base" "$tip" -- 'docs/release-notes/*-v*-slack.md')
-        if ((${#drafts[@]} == 1)); then
-            mkdir -p "$(dirname "${drafts[0]}")"
-            git show "$tip:${drafts[0]}" >"${drafts[0]}"
-            notes_file="$PWD/${drafts[0]}"
-        fi
     fi
 }
 
@@ -595,10 +530,6 @@ enter_release_worktree() {
         cp "$invoking_root/$file" "$file"
         carried_files+=("$file")
     done < <(git -C "$invoking_root" ls-files --others --exclude-standard -z -- "${release_doc_paths[@]}")
-    while IFS= read -r -d '' file; do
-        cp "$invoking_root/$file" "$file"
-        carried_files+=("$file")
-    done < <(git -C "$invoking_root" ls-files --modified -z -- "$posted_drafts")
     if [[ -f "$invoking_root/.claude/CODEMAP.md" ]] \
         && ! git -C "$invoking_root" diff --quiet HEAD -- .claude/CODEMAP.md; then
         cp "$invoking_root/.claude/CODEMAP.md" .claude/CODEMAP.md
@@ -614,14 +545,11 @@ remove_release_worktree() {
 
 # Once the PR handoff succeeds, a carried file the release commit holds
 # unchanged no longer needs to sit in the invoking checkout, where it would
-# block the fast-forward onto the merged release. The notes draft settles the
-# same way: --notes hands it over from the invoking checkout, which keeps an
-# untracked copy at the path the release commit adds (G-110). A copy that
-# differs is the operator's and stays.
+# block the fast-forward onto the merged release. A copy that differs is the
+# operator's and stays.
 settle_carried_files() {
-    local file drafts=()
-    mapfile -t drafts < <(git ls-files "docs/release-notes/*-v$version-slack.md")
-    for file in "${carried_files[@]}" "${drafts[@]}"; do
+    local file
+    for file in "${carried_files[@]}"; do
         git cat-file -e "HEAD:$file" 2>/dev/null || continue
         git show "HEAD:$file" | cmp -s - "$invoking_root/$file" || continue
         if git -C "$invoking_root" ls-files --error-unmatch -- "$file" >/dev/null 2>&1; then
@@ -646,7 +574,7 @@ if "$print_only"; then
     exit 0
 fi
 
-[[ -z "$(git status --porcelain --untracked-files=no -- . ':(exclude).claude/CODEMAP.md' ":(exclude)$posted_drafts")" ]] \
+[[ -z "$(git status --porcelain --untracked-files=no -- . ':(exclude).claude/CODEMAP.md')" ]] \
     || die "the worktree has uncommitted changes; commit or stash them first"
 
 fetch_base
@@ -669,6 +597,9 @@ for record_root in "$invoking_root" "$PWD"; do
     mkdir -p "$(dirname "$release_branch_record")"
     printf '%s\n' "$recorded_branch" >"$release_branch_record"
 done
+notes_file="${notes_file:-$(draft_path "${recorded_branch#release/v}")}"
+[[ -f "$notes_file" ]] \
+    || die "no release-notes draft at $notes_file: follow docs/release-notes/RUBRIC.md, keep it out of Git, and pass --notes <file>"
 version="$(prepare)"
 if "$dry_run"; then
     say "dry run: v$version committed locally on $branch; nothing pushed"
@@ -679,7 +610,6 @@ publish_branch
 repo_slug="$("$gh_bin" repo view --json nameWithOwner -q .nameWithOwner)"
 dispatch_prebuild "$candidate_sha"
 open_or_update_pr "$version"
-# Only now: a failed handoff dies above and leaves the --notes draft where the
-# rerun reads it, instead of "--notes file not found".
 settle_carried_files
+fill_draft "$version"
 say "v$version is prepared; PR handoff complete"

@@ -15,6 +15,7 @@ pub(super) struct ShellEffects {
     read_contexts: Option<Vec<ShellReadContext>>,
     /// The read projection saw a function or coprocess body.
     deferred_bodies: bool,
+    subscript_payload: bool,
 }
 
 type Directories = Vec<Option<PathBuf>>;
@@ -313,6 +314,24 @@ fn numeric_names(tokens: &[ShellToken], loops: &[LoopBinding]) -> HashSet<String
         if names.len() == known.len() {
             return names;
         }
+    }
+}
+
+fn reads_operands(words: &[String]) -> bool {
+    static SED_PRINT: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    match words {
+        [name, args @ ..] if name == "sed" => {
+            let print = SED_PRINT.get_or_init(|| {
+                regex::Regex::new(r"^(?:\$\(\([^()]*\)\)|\$\{?\w+\}?|[0-9$,;{}pdq=!\s])+$").expect("valid sed pattern")
+            });
+            let program = args.iter().position(|arg| !arg.starts_with('-')).unwrap_or(args.len());
+            args[..program].iter().all(|arg| matches!(arg.as_str(), "-n" | "-E" | "-r" | "-s" | "-u" | "-e" | "-ne"))
+                && args.get(program).is_some_and(|script| print.is_match(script))
+                && args[program + 1..].iter().all(|arg| !arg.starts_with('-'))
+        }
+        [name, ..] if matches!(name.as_str(), "echo" | "printf" | "cas") => false,
+        [name, sub, ..] if name == "git" && sub == "commit" => false,
+        _ => read_only_statement(words),
     }
 }
 
@@ -1905,6 +1924,10 @@ fn collect_script(
         })
         .collect();
     let numeric = numeric_names(&tokens, &loops);
+    let named: HashSet<String> = script.split(|ch: char| ch != '_' && !ch.is_ascii_alphanumeric())
+        .filter(|name| is_shell_variable_name(name)).map(String::from).collect();
+    effects.subscript_payload |= tokens.iter().any(|token| matches!(token, ShellToken::Word(word)
+        if word.split_once('[').is_some_and(|(_, rest)| rest.contains("$(") || rest.contains('`'))));
     // Credential reads use bindings visible before each statement.
     let mut directory_values = inherited.clone();
     for name in ENVIRONMENT_DIRECTORIES {
@@ -2320,9 +2343,11 @@ fn collect_script(
                 .map(String::as_str)
                 .zip(word_literals.iter().copied())
                 .chain(redirect_targets.iter().copied());
-            for (word, literal) in every_word {
+            let reads = !continuation && !effects.subscript_payload && reads_operands(&words);
+            for (at, (word, literal)) in every_word.enumerate() {
                 if !literal {
-                    for body in substitution_bodies(word, (&numeric, Some(&directory_values)))? {
+                    let known = if reads && at < words.len() { (&named, None) } else { (&numeric, Some(&directory_values)) };
+                    for body in substitution_bodies(word, known)? {
                         collect_script(
                             &body,
                             statement_dirs.clone(),

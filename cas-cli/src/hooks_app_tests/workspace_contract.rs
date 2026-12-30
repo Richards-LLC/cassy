@@ -550,6 +550,44 @@ fn cas_3147_arithmetic_subscript_sources_are_denied() {
     assert!(failures.is_empty(), "arithmetic re-expansion must be refused: {failures:#?}");
 }
 
+#[test]
+fn unresolved_words_refuse_only_commands_that_can_write_cas_c759132f() {
+    let mut env = TestEnvGuard::temp_home();
+    env.set("CAS_AGENT_ROLE", "worker");
+    env.set("CAS_FACTORY_MODE", "1");
+    let project = tempfile::tempdir().unwrap();
+    env.set("CAS_CLONE_PATH", project.path());
+    let root = crate::store::init_cas_dir(project.path()).unwrap();
+    let mut failures = Vec::new();
+    for (command, denied) in [
+        (r#"git show origin/main:src/a.rs | sed -n "$((N-2)),$((N+130))p" | grep -nE 'sleep' | cut -c1-170 | head -9"#, false),
+        (r#"L=$(rg -n 'fn a' a.rs | cut -d: -f1); sed -n "$((L>130?L-130:1)),$((L+30))p" $F"#, false),
+        (r#"N=$(grep -n a "$F" | cut -d: -f1); sed -n "$N,$(($N+75))p" "$F" | tail -n +$((N+1))"#, false),
+        (r#"sed -n "$((N-2))p" a.rs > "$OUT""#, true),
+        (r#"sed -n "$((N-2))p" a.rs | tee "$OUT""#, true),
+        (r#"sed -i "$((N-2))d" "$F""#, true),
+        (r#"sed -n "$((N-2))w $OUT" a.rs"#, true),
+        (r#"rm "$OUT""#, true),
+        (r#"cp a.rs "$OUT""#, true),
+        (r#"mv a.rs "$OUT""#, true),
+        (r#"$TOOL "$((N-2))" a.rs"#, true),
+        (r#"unknown-tool "$((N-2))" a.rs"#, true),
+        (r#"x='a[$(touch /outside/c759)]'; sed -n "$((x))p" a.rs"#, true),
+        (r#"tail -n "$((N + $(touch /outside/c759)))" a.rs"#, true),
+        (r#"sed -n "$((N-2))p" ~/.config/neonctl/credentials.json"#, true),
+    ] {
+        let response = handle_pre_tool_use(&bash_input(command, project.path()), Some(&root)).unwrap();
+        let response = serde_json::to_value(response).unwrap();
+        let reason = response["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap_or("");
+        let code = if command.contains("credentials") { "H-09" } else { "H-29" };
+        let refused = response["hookSpecificOutput"]["permissionDecision"] == "deny";
+        if refused != denied || (denied && !crate::gates::codes_in(reason).contains(&code)) {
+            failures.push(format!("{command}: {response}"));
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
 #[cfg(unix)]
 #[test]
 fn sandbox_shadow_logs_stage_a_denials_for_bash_only_cas_3751a() {

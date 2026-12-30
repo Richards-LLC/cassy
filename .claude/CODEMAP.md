@@ -8,6 +8,7 @@
 - `hub-web/`, `slack-bridge/` — Commander browser client and TypeScript Slack routing services.
 - `contrib/`, `homebrew/` — shell integrations and package formulas.
 - `docs/`, `site/` — architecture, design, QA, release documents, website and system PDF.
+- `brand-guide/` — Cassy's own document guide: `DESIGN.md`, sources and build script in `src/`, and example PDFs.
 - `fixtures/`, `migration/`, `eval/` — retrieval/verifier fixtures, historical Cloud migration scripts and offline PR-replay eval pilot pack (`scripts/cas_eval/`).
 - `ops/`, `scripts/` — service units, host installation, proof runners and release tooling (`scripts/release.sh`, `scripts/worker-run.sh`, `scripts/cleanup-merged-epics.sh`).
 - `.cargo/`, `.config/` — Cargo settings and nextest profiles.
@@ -67,7 +68,7 @@
 - `crates/cas-mcp-server/src/tools/core/task/lifecycle/close_ops/epic_selfclose.rs` — automatic epic close and the reason written to the task.
 - `crates/cas-mcp-server/src/tools/core/task/repeat_review.rs` — repeated rejection checks, `FLOW.md` validation and review evidence.
 - `crates/cas-mcp-server/src/tools/core/workflow/` — `premerge_verification.rs`, `worktree_ops.rs`, `protected_pr.rs`, `gate_hold.rs`.
-- `crates/cas-mcp-server/src/tools/core/workflow/worktree_ops/` — `branch_ci.rs` classifies preview and test checks. `landing_receipt.rs` verifies required landing jobs.
+- `crates/cas-mcp-server/src/tools/core/workflow/worktree_ops/` — `branch_ci.rs` classifies preview and test checks. `landing_receipt.rs` verifies required landing jobs and repeats a check-runs read that timed out.
 - `crates/cas-mcp-server/src/tools/core/workflow/premerge_verification/` — `automatic.rs` handles review notices, `automatic/prompt.rs` builds the review request, `automatic/reviewer.rs` picks the model that does it, and `automatic/rejection.rs` selects the outcome for a rejected delivery.
 - `crates/cas-factory/src/director.rs` tracks merge activity. `crates/cas-workflow/src/factory_delivery_wake.rs` selects the live supervisor and reports stalled merges.
 - `crates/cas-mcp-server/src/tools/service/` — bounded tool dispatch (`server_handler.rs`, `mutation_receipt.rs`, `merge_response.rs`, `close_continuation.rs`, `factory_ops/`, `agent_search_system/`).
@@ -80,6 +81,7 @@
 - `crates/cas-workflow/src/finding_triage.rs` — staffing admission and the open-findings advisory.
 - `crates/cas-workflow/src/start_advice.rs`, `crates/cas-workflow/src/worker_task_queue.rs` and `crates/cas-mcp-server/src/tools/service/factory_ops/lifecycle_ops.rs` — reasons a ready task waits, ordered worker queues and the `staff_ready` action.
 - `crates/cas-workflow/src/agent_id.rs` — harness process ownership for hooks and MCP, including Antigravity's executable names.
+- `crates/cas-workflow/src/factory_worker_check.rs` and `crates/cas-workflow/src/factory_build_guard.rs` — capped worker checks, the binding that admits a registered checkout in another repository, and disk admission for its build output.
 - `crates/cas-workflow/src/cloud/` — `presence.rs` (Cloud supervisor presence), `peer_claims.rs` (focus/source claim renewal), `crown.rs` (project crown), `epic_split.rs`, `shutdown.rs`, `peer_mailbox/`.
 - `crates/cas-factory-ops/build.rs` — generates the gate registry using `crates/cas-factory-ops/src/gates/declarations.rs`.
 - `crates/cas-factory-ops/src/gates/mod.rs` — exposes the registry and `cas-cli/gate_audit.rs` for `cas gates audit` and `cas-cli/src/gates/registry_tests.rs`.
@@ -101,12 +103,14 @@
 - `hub-web/fixtures/theme-specimen.ts` — preview page for desktop and phone theme captures.
 - `hub-web/src/stage.ts`, `hub-web/src/stage-image.ts`, `hub-web/src/stage-video.ts`, `hub-web/src/stage-audio.ts` — unified Stage, image comparisons and the Video and Audio Studio players.
 - `hub-web/src/rich-deck.ts`, `hub-web/src/reply-images.ts`, `hub-web/src/reply-documents.ts` — deck playback, contact sheets and reply document cards.
+- `hub-web/src/thread-model.ts` — which status replies fold into one line; replies with images or files stay full turns.
 - `crates/cas-hub/src/local_image.rs` — checks local reply media paths and file types on the machine that owns the session.
 - `crates/cas-hub/src/server/artifact_views.rs`, `crates/cas-hub/src/visual_pages.rs` — hub page tickets, sandbox policy and sibling assets for published pages, local pages and live HTML.
 - `hub-web/src/broadcast-panel.ts`, `crates/cas-hub/src/server/broadcast.rs` — preview and delivery of one message to multiple supervisor sessions.
 - `hub-web/e2e/journeys/`, `hub-web/preview/` — Playwright journeys, protocol doubles and real-hub fixtures.
 - `slack-bridge/src/router-main.ts`, `slack-bridge/src/daemon-main.ts` — Slack router and user-daemon entrypoints.
 - `crates/cas-delivery/src/deliverable/finalize.rs` and `crates/cas-delivery/src/deliverable/assets/print.cjs` — page finalization and Chromium PDF printing.
+- `crates/cas-delivery/src/deliverable/brand.rs` and `crates/cas-delivery/src/deliverable/assets/brand.py` — brand resolution for reports, `brand-guide/` first, and the source revisions in the receipt.
 
 ## Cross-cutting
 

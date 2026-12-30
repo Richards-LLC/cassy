@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cassy statement of work · Guide-first branding release · ILLUSTRATIVE (29 Dec 2026)</title>
+<style>
+/*cas:brand*/
+/*shared:begin*/
+/* Cassy document house style (brand-guide/DESIGN.md). Strata roles only:
+   every colour, face and radius is a var() the brand resolver declares.
+   build.sh copies this file between the shared markers of each draft. */
+* { box-sizing: border-box; }
+html, body { background: var(--bg); }
+body { margin: 0; color: var(--ink); font: 400 16px/1.55 var(--font-body); font-variant-numeric: tabular-nums; -webkit-text-size-adjust: 100%; }
+a { color: var(--verdict); text-underline-offset: 2px; }
+:focus-visible { outline: 3px solid var(--verdict); outline-offset: 2px; }
+.skip { position: absolute; left: -999px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.skip:focus { left: 8px; top: 8px; background: var(--surface); color: var(--ink); padding: 8px; z-index: 2; }
+.page { max-width: 1152px; margin: 0 auto; padding: 24px 16px 48px; }
+main { display: block; }
+p { margin: 0 0 10px; max-width: 68ch; }
+ul, ol { margin: 0 0 10px; padding-left: 20px; max-width: 68ch; }
+li + li { margin-top: 3px; }
+.arw { display: inline-block; width: .85em; height: .62em; vertical-align: .02em; }
+code, kbd, .mono { font-family: var(--font-mono); font-size: .9em; }
+b, strong { font-weight: 600; }
+h1, h2, h3, h4 { font-family: var(--font-display); color: var(--ink); }
+h1 { font-weight: 400; font-size: clamp(30px, 4.2vw, 44px); line-height: 1.1; letter-spacing: -.01em; margin: 0 0 18px; max-width: 26ch; }
+h1 em, .verdict-phrase { color: var(--verdict); font-style: italic; }
+h2 { font-weight: 600; font-size: 24px; line-height: 1.2; margin: 0 0 12px; }
+h3 { font-weight: 600; font-size: 17px; line-height: 1.3; margin: 18px 0 6px; }
+h4 { font-weight: 600; font-size: 15px; margin: 12px 0 4px; }
+.eyebrow { font: 600 12px/16px var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--ink-muted); margin: 0 0 8px; }
+.lede { font-size: 18px; line-height: 1.5; max-width: 60ch; }
+.muted, .caption, figcaption, caption { color: var(--ink-muted); }
+.caption, figcaption { font-size: 14px; line-height: 1.45; }
+
+/* Lockup line: page 1 only */
+.lockup { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin: 0 0 16px; }
+.lockup img.mark, .lockup .mark-img { width: 26px; height: 26px; flex: none; }
+.lockup .name { font: 500 18px/1 var(--font-display); color: var(--ink); }
+.lockup .eyebrow { margin: 0 0 0 auto; }
+
+/* Cards stepped by tone */
+.hero, .card { background: var(--surface); border-radius: var(--radius-panel); padding: 28px 28px 24px; margin: 0 0 16px; }
+.hero { padding-top: 22px; }
+.card > h2:first-child, .card > .eyebrow:first-child { margin-top: 0; }
+.tile { background: var(--card); border-radius: var(--radius-tile); padding: 14px 16px; }
+.grid { display: grid; gap: 12px; }
+.g2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.g3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.g4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.section-no { font: 600 12px/16px var(--font-mono); letter-spacing: .08em; color: var(--ink-muted); margin: 0 0 6px; }
+
+/* Metadata rows */
+.meta { display: flex; flex-wrap: wrap; gap: 6px 24px; margin: 14px 0 0; padding: 12px 0 0; border-top: 1px solid var(--line); font: 400 13px/18px var(--font-mono); color: var(--ink-muted); }
+.meta div { display: flex; gap: 6px; }
+.meta dt { margin: 0; }
+.meta dd { margin: 0; color: var(--ink); }
+
+/* Glance tiles: one lead on emphasis per document */
+.glance { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 16px 0 0; }
+.glance .tile > b { display: block; font: 500 30px/1.1 var(--font-mono); color: var(--ink); margin-bottom: 4px; }
+.glance .tile > span { display: block; font-size: 13px; line-height: 1.4; color: var(--ink-muted); }
+.glance .tile.lead { background: var(--emphasis); }
+.glance .tile.lead > b, .glance .tile.lead > span { color: var(--on-emphasis); }
+
+/* Outcome strip */
+.strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 12px; list-style: none; padding: 0; margin: 0 0 4px; max-width: none; }
+.strip li { border-top: 3px solid var(--line-strong); padding-top: 8px; font-size: 14px; line-height: 1.35; margin: 0; }
+.strip li.met { border-top-color: var(--good); }
+.strip li.partial { border-top: 3px dashed var(--warning); }
+.strip li.gap { border-top: 3px dotted var(--danger); }
+.strip li > b { display: flex; align-items: center; gap: 6px; font: 600 11px/16px var(--font-mono); color: var(--ink-muted); margin-bottom: 2px; }
+
+/* Status words with shapes: never colour alone */
+.st { font-weight: 600; white-space: nowrap; }
+.st > svg, .strip li > b > svg { width: .8em; height: .8em; flex: none; margin-right: .3em; vertical-align: -.06em; }
+.st.met { color: var(--good); }
+.st.partial { color: var(--warning); }
+.st.gap { color: var(--danger); }
+.st.open { color: var(--ink-muted); }
+
+/* Rule markers */
+.rule { display: inline-block; font: 600 11px/16px var(--font-mono); letter-spacing: .06em; text-transform: uppercase; border-radius: var(--radius-chip); padding: 1px 7px; margin-right: 6px; vertical-align: 1px; }
+.rule.must { background: var(--emphasis); color: var(--on-emphasis); }
+.rule.should { background: var(--verdict-soft); color: var(--verdict); }
+.rule.open { background: var(--card); color: var(--ink-muted); border: 1px dashed var(--line-strong); }
+.illustrative { display: inline-block; font: 600 11px/16px var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--warning); border: 1.5px solid var(--warning); border-radius: var(--radius-chip); padding: 0 6px; vertical-align: 2px; }
+
+/* Ledgers: ruled, never boxed */
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 14px; line-height: 1.45; margin: 4px 0 6px; }
+caption { text-align: left; font-size: 13px; line-height: 1.4; padding: 0 0 8px; caption-side: top; }
+th, td { text-align: left; vertical-align: top; padding: 8px 12px 8px 0; border-bottom: 1px solid var(--line); }
+thead th { font: 600 11px/15px var(--font-mono); letter-spacing: .06em; text-transform: uppercase; color: var(--ink-muted); border-bottom: 1px solid var(--line-strong); }
+tbody th { font-weight: 600; }
+td.num, th.num { text-align: right; font-family: var(--font-mono); white-space: nowrap; }
+td.id, th.id { font-family: var(--font-mono); white-space: nowrap; }
+tfoot td, tfoot th, tr.total td, tr.total th { border-top: 1px solid var(--line-strong); border-bottom: 0; font-weight: 600; }
+
+/* Was -> Now */
+.wasnow { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 6px 0 14px; }
+.wasnow > div { border-radius: var(--radius-tile); padding: 10px 14px; font-size: 14px; line-height: 1.45; }
+.wasnow .was { background: var(--card); color: var(--ink-muted); border-radius: var(--radius-panel) var(--radius-tile) var(--radius-tile) var(--radius-panel); }
+.wasnow .now { background: var(--surface); outline: 2px solid var(--action); outline-offset: -2px; border-radius: var(--radius-tile) var(--radius-panel) var(--radius-panel) var(--radius-tile); }
+.wasnow .label { display: block; font: 600 11px/16px var(--font-mono); letter-spacing: .08em; text-transform: uppercase; margin-bottom: 2px; }
+.wasnow .now .label { color: var(--verdict); }
+
+/* Notes and code wells */
+.note { background: var(--card); border-left: 3px solid var(--line-strong); border-radius: var(--radius-chip); padding: 10px 14px; margin: 10px 0; font-size: 14px; line-height: 1.45; }
+.note > :last-child { margin-bottom: 0; }
+pre.well { background: var(--card); border-left: 3px solid var(--verdict); border-radius: var(--radius-chip); padding: 10px 14px; margin: 8px 0 12px; overflow-x: auto; white-space: pre-wrap; word-break: break-word; font: 400 12.5px/1.5 var(--font-mono); color: var(--ink); }
+pre.well code { font-size: inherit; }
+
+/* Evidence figures */
+figure { margin: 0 0 14px; }
+.shot { border: 1px solid var(--line); border-radius: var(--radius-tile); overflow: hidden; background: var(--surface); }
+.shot > img { display: block; width: 100%; height: auto; }
+.pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin: 8px 0 14px; }
+.pair figure { margin: 0; }
+.pair .after .shot { border-color: var(--verdict); }
+figcaption b { color: var(--ink); }
+
+/* Numbered rows and registers */
+.numbered { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 24px; max-width: none; counter-reset: n; }
+.numbered li { counter-increment: n; display: grid; grid-template-columns: 28px 1fr; gap: 8px; padding: 10px 0; border-top: 1px solid var(--line); margin: 0; font-size: 14px; line-height: 1.45; }
+.numbered li::before { content: counter(n); font: 600 15px/1.3 var(--font-mono); color: var(--verdict); }
+.numbered li > span > b:first-child { display: block; color: var(--ink); }
+
+/* Approval block */
+.sign { width: 100%; }
+.sign td { height: 34px; }
+
+/* Folio inside the last card */
+.folio { margin-top: 16px; padding-top: 10px; border-top: 1px solid var(--line-strong); font: 400 12px/1.5 var(--font-mono); color: var(--ink-muted); }
+.folio p { max-width: none; margin: 0 0 4px; }
+
+@media screen and (max-width: 720px) {
+  .page { padding: 12px 8px 32px; }
+  .hero, .card { padding: 20px 16px; }
+  .g2, .g3, .g4, .glance, .wasnow, .pair, .numbered { grid-template-columns: minmax(0, 1fr); }
+  .lockup .eyebrow { margin-left: 0; flex-basis: 100%; }
+}
+
+@media print {
+  @page { size: letter; }
+  html, body { background: var(--bg); print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  body { font-size: 10pt; line-height: 1.5; }
+  .page { max-width: none; padding: 0; }
+  .skip { display: none; }
+  h1 { font-size: 26pt; margin-bottom: 10pt; }
+  h2 { font-size: 15pt; margin-bottom: 7pt; break-after: avoid; }
+  h3 { font-size: 11pt; margin: 10pt 0 4pt; break-after: avoid; }
+  h4 { font-size: 10pt; break-after: avoid; }
+  .lede { font-size: 11.5pt; }
+  .eyebrow, .section-no { font-size: 7.5pt; line-height: 10pt; }
+  .caption, figcaption { font-size: 8.5pt; line-height: 1.4; }
+  caption { font-size: 8.5pt; }
+  table { font-size: 8.5pt; }
+  thead th { font-size: 7pt; line-height: 10pt; }
+  th, td { padding: 4.5pt 8pt 4.5pt 0; }
+  thead { display: table-header-group; }
+  tr, .tile, figure, .wasnow, .note, pre.well, .numbered li, .strip li, .keep { break-inside: avoid; }
+  .hero, .card { padding: 14pt 16pt 12pt; margin-bottom: 9pt; }
+  .card { break-inside: auto; }
+  .card.keep { break-inside: avoid; }
+  .tile { padding: 8pt 10pt; }
+  .meta { font-size: 7.5pt; line-height: 10pt; }
+  .glance .tile > b { font-size: 18pt; }
+  .glance .tile > span { font-size: 8pt; }
+  .strip li { font-size: 8.5pt; }
+  .strip li > b { font-size: 7pt; line-height: 10pt; }
+  .wasnow > div, .note, .numbered li { font-size: 8.5pt; }
+  .wasnow .label, .rule, .illustrative { font-size: 6.5pt; line-height: 9pt; }
+  pre.well { font-size: 7.5pt; line-height: 1.45; white-space: pre-wrap; }
+  .folio { font-size: 7pt; }
+  .closing { break-inside: avoid; }
+  a[href^="http"]::after { content: " (" attr(href) ")"; font-size: 7.5pt; color: var(--ink-muted); word-break: break-all; }
+  .part, .new-page { break-before: page; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+/*shared:end*/
+.ask { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 12px; margin-top: 14px; }
+.ask .tile > b { display: block; font: 500 28px/1.1 var(--font-mono); margin: 4px 0; }
+.ask .tile .eyebrow { margin: 0; }
+.ask ol { margin: 4px 0 0; padding-left: 18px; font-size: 14px; }
+.scope td:first-child, .scope th:first-child { width: 38px; }
+.decision { display: flex; flex-wrap: wrap; gap: 8px 22px; list-style: none; padding: 0; margin: 8px 0 12px; font-size: 15px; max-width: none; }
+.decision li { display: flex; align-items: center; gap: 8px; margin: 0; }
+.box { width: 14px; height: 14px; border: 1.5px solid var(--line-strong); border-radius: 3px; display: inline-block; }
+@media screen and (max-width: 720px) { .ask { grid-template-columns: minmax(0, 1fr); } }
+@media print {
+  .ask .tile > b { font-size: 18pt; }
+  .ask ol, .decision { font-size: 9pt; }
+}
+</style>
+</head>
+<body>
+<a class="skip" href="#scope">Skip to the scope</a>
+<div class="page">
+<header class="lockup">
+  <!--cas:brand-mark-->
+  <span class="name">Cassy</span>
+  <span class="eyebrow">Statement of work · illustrative sample</span>
+</header>
+<main>
+<section class="hero" aria-labelledby="verdict">
+  <p class="eyebrow">Draft for approval · prepared 29 Dec 2026 · <span class="illustrative">Illustrative</span></p>
+  <h1 id="verdict">Ship guide-first branding in one Cassy release: five outcomes, two review rounds, <em>18 agent-hours estimated.</em></h1>
+  <p class="lede">The resolver that reads a project's <code>brand-guide/</code> first is finished on the brand-guide epic branch, but no published Cassy version carries it. This statement asks for approval to release it, with the fix that lets workers print PDFs inside the macOS sandbox.</p>
+  <div class="ask">
+    <div class="tile">
+      <p class="eyebrow">What you approve</p>
+      <ol>
+        <li>Five outcomes, S1 to S5, each with a check you can run.</li>
+        <li>Two review rounds before anything is published.</li>
+        <li>No change to branch policy, release triggers, client kits or terms.</li>
+      </ol>
+    </div>
+    <div class="tile">
+      <p class="eyebrow">Estimate · <span class="illustrative">Illustrative</span></p>
+      <b>$1,170</b>
+      <span class="muted">18 agent-hours and 3 review hours at sample rates. Not a quote.</span>
+    </div>
+  </div>
+  <dl class="meta">
+    <div><dt>Approver</dt><dd>operator</dd></div>
+    <div><dt>Basis</dt><dd>epic head 053299dc10</dd></div>
+    <div><dt>Release base</dt><dd>main 3512f7f8c8</dd></div>
+    <div><dt>Status</dt><dd>not signed</dd></div>
+  </dl>
+</section>
+
+<section class="card" aria-labelledby="h-why">
+  <p class="section-no">01 / 06</p>
+  <h2 id="h-why">The problem, the fix and what it buys</h2>
+  <div class="wasnow">
+    <div class="was"><span class="label">Today</span>Released Cassy (5.36.0) brands a report from the target's root <code>DESIGN.md</code>. In many product repositories that file describes the app's screens, not its documents, and the receipt cannot say which document guide a report wore.</div>
+    <div class="now"><span class="label">After this work</span>Every report and SOW resolves <code>brand-guide/</code> first, records the project and the guide's revision in its receipt, and a customer document with no readable guide is refused instead of wearing house defaults.</div>
+  </div>
+  <p><b>Benefit:</b> a reviewer can check that a document wore the right identity from its receipt alone, and nothing generic reaches a reader by accident.</p>
+</section>
+
+<section class="card new-page" id="scope" aria-labelledby="h-scope">
+  <p class="section-no">02 / 06</p>
+  <h2 id="h-scope">Scope and acceptance criteria</h2>
+  <div class="scroll"><table class="scope">
+    <caption>Each outcome is met only when its check passes on the release candidate. Sources are on the epic branch at 053299dc10 unless stated.</caption>
+    <thead><tr><th scope="col">#</th><th scope="col">Outcome</th><th scope="col">Acceptance check</th></tr></thead>
+    <tbody>
+      <tr><th scope="row" class="id">S1</th><td><b>The guide-first resolver is on main.</b> <code>brand.py</code> from 12da3bd7ae, 0e2e96998b and 5a6ad0096b.</td><td><code>python3 scripts/test-release-report.py</code> passes on main (20 tests passed at 053299dc10), and <code>cas deliverable brand --root .</code> in a Cassy checkout names <code>brand-guide/README.md</code> as its guide.</td></tr>
+      <tr><th scope="row" class="id">S2</th><td><b>The <code>--brand-guide &lt;dir&gt;</code> selector ships.</b> A guide kept outside the product checkout can brand its documents.</td><td><code>cas deliverable finalize --help</code> from the released binary lists <code>--brand-guide</code>, and a run with it records <code>found_by: explicit</code>.</td></tr>
+      <tr><th scope="row" class="id">S3</th><td><b>Every report skill reads the guide first.</b> SOW delivery, feature, client, release and customer release-note templates.</td><td>The shipped skill text of all five names <code>brand-guide/</code> before <code>DESIGN.md</code>.</td></tr>
+      <tr><th scope="row" class="id">S4</th><td><b>Workers print PDFs inside the macOS sandbox.</b> The single-process retry from f8849f2343, already on main.</td><td>A sandboxed worker runs <code>cas deliverable finalize --pdf letter</code> with the released binary and no local workaround.</td></tr>
+      <tr><th scope="row" class="id">S5</th><td><b>Cassy's own document guide is approved.</b> <code>brand-guide/</code> with its three examples.</td><td>A reviewer signs off on the rendered PDFs; the guide merges with the epic.</td></tr>
+    </tbody>
+  </table></div>
+  <div class="note"><p><b>Out of scope:</b> client product guides, how another tool presents guides, rebranding any product screen, branch policy, release triggers and any pricing or commercial terms.</p></div>
+</section>
+
+<section class="card" aria-labelledby="h-rounds">
+  <p class="section-no">03 / 06</p>
+  <h2 id="h-rounds">Two review rounds</h2>
+  <div class="scroll"><table>
+    <caption>Nothing is published between rounds. Feedback arrives as one bundle per round.</caption>
+    <thead><tr><th scope="col">Round</th><th scope="col">You receive</th><th scope="col">You decide</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">1 · Guide</th><td>This guide and its three example PDFs, with page previews and build receipts.</td><td>Approve the guide, or return one list of changes.</td></tr>
+      <tr><th scope="row">2 · Release candidate</th><td>The candidate version with S1 to S4 checks run, and the receipts of one report built with it.</td><td>Publish, or hold with a reason.</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section class="card keep" aria-labelledby="h-price">
+  <p class="section-no">04 / 06</p>
+  <h2 id="h-price">Estimate <span class="illustrative">Illustrative</span></h2>
+  <p>Hours are a judgement by analogy with the three resolver commits already on the epic; they are not measured. Rates are samples chosen for this example. Cassy has no price list, and this table is not an offer.</p>
+  <div class="scroll"><table>
+    <caption>ILLUSTRATIVE: sample hours and sample rates ($40 per agent-hour, $150 per review hour). Not a quote.</caption>
+    <thead><tr><th scope="col">Item</th><th scope="col" class="num">Agent-hours</th><th scope="col" class="num">Review hours</th><th scope="col" class="num">Amount</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">S1 Merge the resolver to main and re-run its tests</th><td class="num">6</td><td class="num">—</td><td class="num">$240</td></tr>
+      <tr><th scope="row">S2 Release the selector and its help text</th><td class="num">4</td><td class="num">—</td><td class="num">$160</td></tr>
+      <tr><th scope="row">S3 Confirm the five report skills</th><td class="num">3</td><td class="num">—</td><td class="num">$120</td></tr>
+      <tr><th scope="row">S4 Sandbox print check on the candidate</th><td class="num">2</td><td class="num">—</td><td class="num">$80</td></tr>
+      <tr><th scope="row">S5 Guide corrections after round 1</th><td class="num">3</td><td class="num">—</td><td class="num">$120</td></tr>
+      <tr><th scope="row">Rounds 1 and 2: operator review</th><td class="num">—</td><td class="num">3</td><td class="num">$450</td></tr>
+      <tr class="total"><th scope="row">Total <span class="illustrative">Illustrative</span></th><td class="num">18</td><td class="num">3</td><td class="num">$1,170</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section class="card" aria-labelledby="h-assume">
+  <p class="section-no">05 / 06</p>
+  <h2 id="h-assume">Assumptions</h2>
+  <ol class="numbered">
+    <li><span><b>The epic merges cleanly.</b> The branch still applies to main; a conflict adds a round, not scope.</span></li>
+    <li><span><b>CI is green on the release tree.</b> A red main pauses the work until it is green.</span></li>
+    <li><span><b>Policy stays put.</b> Branch policy and release triggers do not change.</span></li>
+    <li><span><b>Client kits stay where they are.</b> They live in their own repositories and are not touched.</span></li>
+    <li><span><b>Machine time is not counted.</b> Hours cover agent and review time, not CI runners.</span></li>
+    <li><span><b>Sample numbers stay samples.</b> Any real estimate replaces this table before approval.</span></li>
+  </ol>
+</section>
+
+<div class="closing">
+<section class="card" aria-labelledby="h-approve">
+  <p class="section-no">06 / 06</p>
+  <h2 id="h-approve">Approval</h2>
+  <ul class="decision" aria-label="Decision">
+    <li><span class="box" aria-hidden="true"></span>Approve as written</li>
+    <li><span class="box" aria-hidden="true"></span>Approve with the changes noted</li>
+    <li><span class="box" aria-hidden="true"></span>Decline</li>
+  </ul>
+  <table class="sign">
+    <caption>Left blank until a person signs. This sample is not a commitment.</caption>
+    <thead><tr><th scope="col">Name</th><th scope="col">Role</th><th scope="col">Decision</th><th scope="col">Date</th></tr></thead>
+    <tbody><tr><td></td><td>Operator</td><td></td><td></td></tr></tbody>
+  </table>
+  <div class="folio">
+    <p>Cassy statement of work · guide-first branding release · ILLUSTRATIVE sample for the Cassy document guide.</p>
+    <p>Sources: resolver commits 12da3bd7ae, 0e2e96998b and 5a6ad0096b on the brand-guide epic at 053299dc10; print fix f8849f2343 on main at 3512f7f8c8; released binary checked as <code>cas 5.36.0 (39ebb98)</code>. Tests: <code>python3 scripts/test-release-report.py</code>, 20 passed at 053299dc10. Hours and rates are illustrative.</p>
+    <p>Markdown source: <a href="sow.md">brand-guide/src/sow.md</a>. Built with <code>cas deliverable finalize --audience internal --pdf letter</code>.</p>
+  </div>
+</section>
+</div>
+</main>
+</div>
+</body>
+</html>

@@ -33,7 +33,7 @@ It adds only what an SOW delivery needs and reuses the rest:
 | SOW | `docs/sow/<sow-slug>/SOW.md`. Its **Outcome** section is the Definition of Done (DoD). If the SOW lives outside the repo, import it as markdown first, because the report cites it by path. |
 | Gap check | `docs/sow/<sow-slug>/GAP-CHECK.md` |
 | Round | `n = 1` for the first delivery. The next bundle of client feedback opens `n + 1` |
-| Brand | The `DESIGN.md` and logo asset that `DELIVERY.md` names |
+| Brand | Target repo's root `brand-guide/` (`brand-guide/README.md` and optional `brand-guide/DESIGN.md`) first, otherwise the `DESIGN.md` and logo `DELIVERY.md` names |
 
 ## Steps
 
@@ -43,12 +43,18 @@ It adds only what an SOW delivery needs and reuses the rest:
    length, the round counts and the approval threshold are business terms, so
    do not infer them from code. Commit the file. Done when
    `grep -nE '<<[^>]+>>' docs/sow/DELIVERY.md` prints nothing.
-2. **Confirm the brand source.** Open the `DESIGN.md` that `DELIVERY.md` names
-   ([DESIGN.md first](../design-spec/references/design-md-first.md)).
-   Compare its primary colour and font family with one live screen of the
-   environment. If it is missing or disagrees, refresh it with `design-spec`
-   first. A report branded from stale tokens looks foreign to the client. Done
-   when the tokens you will use match the live app.
+2. **Confirm the brand source.** Run
+   `cas deliverable brand --root <target> --audience customer` (adding
+   `--brand-guide <dir>` when using a central artifact suite)
+   ([DESIGN.md first](../design-spec/references/design-md-first.md)). It resolves
+   the target's `brand-guide/` first (`brand-guide/README.md` and optional
+   `brand-guide/DESIGN.md`), then the `DESIGN.md` that `DELIVERY.md` names; the
+   guide wins with a warning if `DELIVERY.md` names a different project
+   `DESIGN.md`, and invalid or unresolved branding is refused. Read
+   `brand-guide/README.md` when present and compare the primary colour and font
+   family with one live screen of the environment. If the design file is missing
+   or disagrees, refresh it with `design-spec` first. Done when the resolver
+   exits 0 and the tokens match the live app.
 3. **Gap-check the DoD.** Write `GAP-CHECK.md` in the table format at the top
    of [scripts/check-sow.py](scripts/check-sow.py): one row per atomic Outcome
    requirement, `R1..Rn`, the SOW sentence quoted, a status, the evidence and
@@ -112,7 +118,13 @@ It adds only what an SOW delivery needs and reuses the rest:
 8. **Brief, render and finalize.** Write the `cas-ui-craft` brief. The default
    hero is the one in report-contract.md. Fill a copy of
    [references/report-skeleton.html](references/report-skeleton.html) with the
-   markdown's content, keeping its brand marker, then run
+   markdown's content, keeping its `/*cas:brand*/` and `<!--cas:brand-mark-->`
+   markers, then run
+   `cas deliverable finalize <draft.html> --root <target> --audience customer --out <report.html> --pdf a4,letter`
+   (adding `--brand-guide <dir>` for a central suite and `--author` from
+   `DELIVERY.md` when set). Record the receipt's `guide` (if present) and
+   `design` revisions in the task close reason. Done when finalize exits 0 with
+   no brand or hygiene findings.
 9. **Critique and view every page.** Run the strict visual QA from the
    `cas-ui-craft` critique rubric on the final HTML. This is a public
    surface, so distinctiveness, fit and hierarchy must each score at least 4.

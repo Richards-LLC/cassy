@@ -88,9 +88,11 @@ pub struct FinalizeRequest {
     /// Where the single-file HTML is written.
     pub out: PathBuf,
     pub audience: Audience,
-    /// The project whose DESIGN.md brands the deliverable.
+    /// The project whose `brand-guide/` or `DESIGN.md` brands the deliverable.
     pub root: PathBuf,
     pub surface: Option<PathBuf>,
+    /// An explicit brand-guide directory used ahead of `<root>/brand-guide`.
+    pub brand_guide: Option<PathBuf>,
     pub tokens: Option<PathBuf>,
     /// Words that are the client's own and pass hygiene.
     pub allow: Vec<String>,
@@ -124,7 +126,12 @@ pub struct FinalizeReceipt {
     pub html: Option<String>,
     pub bytes: u64,
     pub image_bytes: u64,
+    /// Target project whose brand was resolved.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
     pub brand_source: Option<String>,
+    /// `path@revision` of the target repo's `brand-guide/README.md`, if present.
+    pub guide: Option<String>,
     /// `path@revision` of the DESIGN.md worn.
     pub design: Option<String>,
     pub inlined: usize,
@@ -150,7 +157,7 @@ pub fn finalize(request: &FinalizeRequest) -> anyhow::Result<FinalizeReceipt> {
     for path in [&mut request.draft, &mut request.out] {
         *path = std::path::absolute(&*path)?;
     }
-    for dir in [&mut request.pdf_dir, &mut request.check_dir]
+    for dir in [&mut request.brand_guide, &mut request.pdf_dir, &mut request.check_dir]
         .into_iter()
         .flatten()
     {
@@ -163,6 +170,7 @@ pub fn finalize(request: &FinalizeRequest) -> anyhow::Result<FinalizeReceipt> {
         root: request.root.clone(),
         audience: request.audience,
         surface: request.surface.clone(),
+        brand_guide: request.brand_guide.clone(),
         tokens: request.tokens.clone(),
     })?;
     let mut receipt = FinalizeReceipt {
@@ -172,7 +180,9 @@ pub fn finalize(request: &FinalizeRequest) -> anyhow::Result<FinalizeReceipt> {
         html: None,
         bytes: 0,
         image_bytes: 0,
+        project: brand.receipt.project.clone(),
         brand_source: brand.receipt.source.clone(),
+        guide: brand.receipt.guide_line(),
         design: brand.receipt.design_line(),
         inlined: 0,
         dropped: Vec::new(),

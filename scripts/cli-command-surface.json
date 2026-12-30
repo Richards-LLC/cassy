@@ -602,6 +602,9 @@
     },
     "guide": {
       "subcommands": {
+        "exec": {
+          "args": true
+        },
         "list": {},
         "preview": {
           "args": true
@@ -614,6 +617,13 @@
         },
         "show": {
           "args": true
+        },
+        "token": {
+          "subcommands": {
+            "clear": {},
+            "set": {},
+            "status": {}
+          }
         }
       }
     },

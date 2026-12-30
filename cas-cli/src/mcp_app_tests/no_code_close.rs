@@ -392,11 +392,17 @@ async fn three_failed_rounds_stop_every_repair_until_the_operator_allows_one_cas
         let worker = service("nocode-worker-session");
         worker.coordination(Parameters(serde_json::from_value(serde_json::json!({"action":"inbox_poll"})).unwrap())).await.unwrap();
         call(&worker, serde_json::json!({"action":"start", "id":id})).await;
-        std::fs::write(checkout.join("feature.rs"), format!("pub fn feature() {{}} // {round}\n")).unwrap();
+        let lines = if round == 2 { 4 } else { 1 };
+        std::fs::write(checkout.join("feature.rs"), format!("pub fn feature() {{}} // {round}\n").repeat(lines)).unwrap();
         git(&checkout, &["commit", "-qam", &format!("fix({id}): repair {round}")]);
         git(&checkout, &["push", "-q", "origin", "HEAD"]);
-        let parked = call(&worker, serde_json::json!({"action":"close", "id":id, "reason":"Repair delivered"})).await;
-        assert_eq!(f.task(id).status, TaskStatus::AwaitingMerge, "{parked}");
+        let receipt = crate::mcp::tools::service::mutation_receipt::Receipt::new("task", "close", Some(id));
+        let parked = crate::mcp::tools::service::mutation_receipt::scope(receipt.clone(), worker.task(Parameters(serde_json::from_value(
+            serde_json::json!({"action":"close", "id":id, "reason":"Repair delivered"})).unwrap()))).await.unwrap();
+        assert_eq!(receipt.outcome.get().unwrap().contains("WARNING"), round == 2, "the answer a close gives before it finishes");
+        assert_eq!(f.task(id).status, TaskStatus::AwaitingMerge, "{parked:?}");
+        let grew = &parked.structured_content.as_ref().unwrap()["grew_after_simplify"];
+        assert_eq!((grew[0]["added"].as_u64(), grew[1]["added"].as_u64()), if round == 2 { (Some(1), Some(4)) } else { (None, None) }, "{parked:?}");
     };
 
     env.set("CAS_AGENT_ROLE", "supervisor");
@@ -408,8 +414,12 @@ async fn three_failed_rounds_stop_every_repair_until_the_operator_allows_one_cas
             4 => format!("CI is red, round {round}"),
             0 => format!("approach: drop\nReview {round} found a lost row"),
             3 => format!("Kept row conflicts with the one cas-0473 wrote, round {round}"),
+            2 => format!("Review {round} found a lost row"),
             _ => format!("approach: simplify\nReview {round} found a lost row"),
         };
+        if round == 2 {
+            request(serde_json::json!({"action":"notes", "id":id, "note_type":"decision", "notes":"approach: simplify"})).await.unwrap();
+        }
         match send_back(&reason).await {
             Ok(_) => {
                 repairs += 1;
@@ -420,6 +430,20 @@ async fn three_failed_rounds_stop_every_repair_until_the_operator_allows_one_cas
         }
     }
     assert_eq!(repairs, 2, "repairs admitted across 52 failed reviews");
+
+    // The hold names each rejected version's size. The first verdict recorded no
+    // commit, then one Git can't read, then a real one.
+    let first = CasCore::with_daemon(f.cas_dir(), None, None).open_verification_store().unwrap().get_for_task(id).unwrap().pop().unwrap().dispatch_id.unwrap();
+    let scope = cas_review_facts::rejections::review_scope_path(&f.cas_dir(), &first);
+    std::fs::create_dir_all(scope.parent().unwrap()).unwrap();
+    let start = git(&checkout, &["rev-list", "--reverse", "HEAD", "--grep", "implement transition"]);
+    for (head, sizes) in [(None, vec![(1, 1), (4, 1)]), (Some("0".repeat(40)), vec![(1, 1), (4, 1)]), (Some(start), vec![(1, 1), (1, 1), (4, 1)])] {
+        if let Some(head) = head { std::fs::write(&scope, serde_json::json!({"head":head}).to_string()).unwrap(); }
+        let held = cas_review_facts::rejections::approach_ruling_owed(&f.cas_dir(), id, None).unwrap().unwrap();
+        let listed: Vec<_> = held.data.unwrap()["versions"].as_array().unwrap().iter()
+            .map(|version| (version["added"].as_u64().unwrap(), version["files"].as_u64().unwrap())).collect();
+        assert_eq!(listed, sizes, "{}", held.message);
+    }
 
     // Nothing else starts the next round either, and no refusal leaves a trace.
     env.set("CAS_AGENT_ROLE", "supervisor");
@@ -459,7 +483,7 @@ async fn three_failed_rounds_stop_every_repair_until_the_operator_allows_one_cas
     let asked = crate::store::open_supervisor_queue_store(&f.cas_dir()).unwrap()
         .list_pending_prompt_outbox("operator", "supervisor_notice", 10).unwrap();
     assert_eq!(asked.len(), 1, "{asked:?}");
-    for part in [id, "3 failed", "Last decision: approach: simplify", "Last failure: Kept row conflicts with the one another task wrote"] {
+    for part in [id, "3 failed", "Last decision: Review 2 found a lost row", "Last failure: Kept row conflicts with the one another task wrote"] {
         assert!(asked[0].payload.contains(part), "{part}: {}", asked[0].payload);
     }
 

@@ -2158,7 +2158,7 @@ fn verification_status_emoji(status: VerificationStatus) -> &'static str {
     }
 }
 
-fn reviewed_tip_unchanged(root: &Path, dispatch: &VerificationDispatch) -> bool {
+fn reviewed_tip_unchanged(root: &std::path::Path, dispatch: &VerificationDispatch) -> bool {
     use super::premerge_verification::{candidate_for_dispatch, git};
     candidate_for_dispatch(root, dispatch).ok().flatten().is_some_and(|candidate|
         git(&candidate.repository, &["rev-parse", &candidate.source_branch]).is_ok_and(|tip| tip == candidate.source_sha))

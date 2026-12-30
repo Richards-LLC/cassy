@@ -77,6 +77,12 @@ case "$2" in
     printf '%s\n' "$FAKE_TREE"
     ;;
   *"/actions/workflows/"*"/runs?event=workflow_dispatch"*)
+    if [[ -n "${FAKE_RECENT_SEQUENCE_DIR:-}" ]]; then
+      file="$FAKE_RECENT_SEQUENCE_DIR/recent-$(<"$FAKE_RUNS_SEQUENCE_DIR/count").json"
+      if [[ ! -f "$file" ]]; then echo "request failed: HTTP 502" >&2; exit 1; fi
+      cat "$file"
+      exit 0
+    fi
     cat "${FAKE_RECENT_RUNS_JSON:?}"
     ;;
   *"/actions/workflows/"*"/runs?"*)
@@ -464,6 +470,48 @@ expect_field "$out" run-id 222 'adoption names the dispatched run'
 out="$(FAKE_TREE=1111111111111111111111111111111111111111 FAKE_RECENT_RUNS_JSON="$tmp/recent.json" \
     run_lookup 5fe54c3d5 2>/dev/null)"
 expect_field "$out" found false 'a prebuild of a different tree is not adopted'
+
+# v5.38.0: the push run finished without an archive while the dispatched run of
+# the same tree was still building, and one listing lacked the dispatched run.
+# Each scenario names what is wrong with that listing, and on which poll.
+seq="$tmp/two-run-sequence"
+mkdir -p "$seq"
+tree=64029c40317a2a94809d15a31ec88b32167049bf
+push_run() { printf '{"workflow_runs":[{"id":52764791246,"status":"%s","conclusion":%s}]}' "$1" "$2"; }
+dispatched_run() {
+    printf '{"workflow_runs":[{"id":52764569508,"status":"%s","conclusion":%s,"head_commit":{"tree_id":"%s"}}]}' \
+        "$1" "$2" "$tree"
+}
+push_run completed '"success"' >"$seq/last.json"
+echo '{"artifacts":[]}' >"$tmp/artifacts/52764791246.json"
+echo '{"jobs":[]}' >"$tmp/jobs.json"
+for scenario in failed-second omitted-second failed-first no-archive; do
+    rm -f "$seq/count"
+    push_run in_progress null >"$seq/1.json"
+    dispatched_run in_progress null | tee "$seq/recent-1.json" >"$seq/recent-2.json"
+    dispatched_run completed '"success"' >"$seq/recent-3.json"
+    printf '%s' "$linux_only" >"$tmp/artifacts/52764569508.json"
+    expected=true
+    case "$scenario" in
+        failed-second) rm "$seq/recent-2.json" ;;
+        omitted-second) echo '{"workflow_runs":[]}' >"$seq/recent-2.json" ;;
+        failed-first) cp "$seq/last.json" "$seq/1.json"; rm "$seq/recent-1.json" ;;
+        no-archive) echo '{"artifacts":[]}' >"$tmp/artifacts/52764569508.json"; expected=false ;;
+    esac
+    out="$(FAKE_TREE="$tree" FAKE_RUNS_SEQUENCE_DIR="$seq" FAKE_RECENT_SEQUENCE_DIR="$seq" \
+        FAKE_JOBS_JSON="$tmp/jobs.json" FAKE_LOOKUP_CLOCK_FILE="$tmp/query-clock" \
+        RELEASE_PREBUILD_PLATFORM=linux RELEASE_PREBUILD_WAIT_SECONDS=1800 \
+        RELEASE_PREBUILD_POLL_SECONDS=15 run_lookup 64b785831a28 2>/dev/null)"
+    expect_field "$out" found "$expected" "finished push run beside a dispatched run: $scenario"
+    expect_field "clock=$(<"$tmp/query-clock")" clock 30 "the wait ends when the dispatched run does: $scenario"
+done
+
+# A failed commit API call reads the tree from the checkout instead.
+head="$(git -C "$script_dir" rev-parse HEAD)"
+jq --arg tree "$(git -C "$script_dir" rev-parse 'HEAD^{tree}')" \
+    '.workflow_runs[0].head_commit.tree_id = $tree' "$tmp/recent.json" >"$tmp/recent-head.json"
+out="$(cd "$script_dir" && FAKE_RECENT_RUNS_JSON="$tmp/recent-head.json" run_lookup "$head" 2>/dev/null)"
+expect_field "$out" found true 'a failed commit API call still finds the same-tree run'
 
 # A platform is ready after its successful upload, before the sibling build
 # or cache housekeeping completes. Read the real Jobs API boundary.

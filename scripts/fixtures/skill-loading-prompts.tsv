@@ -1,0 +1,65 @@
+# skill	should it load? (yes/no)	prompt
+hitchhiker-guide	yes	the HHG page for cassy still shows the old deploy steps, fix it
+hitchhiker-guide	yes	update our hitchhikers guide entry, the rollback steps changed
+hitchhiker-guide	yes	hhg says we have 4 setup gaps on this project, clear them
+hitchhiker-guide	yes	add the new slack channel to this projects guide entry
+hitchhiker-guide	yes	our readiness score in the guide is garbage, get it up
+hitchhiker-guide	yes	put the new brand guide in HHG so the team can see it
+hitchhiker-guide	yes	the guide has the wrong prod vault for this project, can you correct that
+hitchhiker-guide	yes	record the vendor map for this repo in the hitchhikers guide
+hitchhiker-guide	yes	why is the audit tab red for cassy in the guide? get it green
+hitchhiker-guide	yes	maya is an owner on this project now, make sure the guide knows
+hitchhiker-guide	yes	we moved ci off github, the hitchhiker entry needs to say that
+hitchhiker-guide	yes	add a procedure to our HHG for restarting the hub
+hitchhiker-guide	no	give me the summary of the contributing guide
+hitchhiker-guide	no	write a short how-to for picking a commander theme, just put it here in chat
+hitchhiker-guide	no	add a line to the README about running the scoped tests
+hitchhiker-guide	no	what does the architecture doc say about hooks?
+cas-release-notes	yes	did you post notes for the last merge? if not get them written
+cas-release-notes	yes	we just merged to main, do the release notes
+cas-release-notes	yes	we didnt do release notes for the big batch that went live friday, write them up
+cas-release-notes	yes	draft the team notes for todays release
+cas-release-notes	yes	staging is live, get the was/now notes ready for the team
+cas-release-notes	yes	write the user and dev threads for what just shipped
+cas-release-notes	yes	this repo has no release notes rubric, set one up
+cas-release-notes	yes	PR 3025 is in main, tell the team what changed
+cas-release-notes	yes	the dev thread for the last release is missing half the changes, redo the draft
+cas-release-notes	yes	post the notes when it hits main. ok its in main now
+cas-release-notes	yes	need a slack update for the team on todays production deploy
+cas-release-notes	yes	catch up the release notes, we skipped the last two merges
+cas-release-notes	no	whats in the latest release? just tell me here
+cas-release-notes	no	add a changelog.d fragment for the codex skill listing fix
+cas-release-notes	no	how many commits landed on main this week?
+cas-release-notes	no	bump the version in Cargo.toml to the next patch
+cas-diagnosing-bugs	yes	cas codemap status is slow as fuck, figure out why
+cas-diagnosing-bugs	yes	hound not working, worker just sits there after it spawns
+cas-diagnosing-bugs	yes	all our backup jobs are failing, please investigate
+cas-diagnosing-bugs	yes	workers keep getting a stale branch, root cause it
+cas-diagnosing-bugs	yes	the hub throws a 500 when i open the queue page
+cas-diagnosing-bugs	yes	feature not working, check the logs. commander wont switch themes
+cas-diagnosing-bugs	yes	this test passes on my machine and fails 1 in 5 in ci, whats going on
+cas-diagnosing-bugs	yes	cas serve crashes when two sessions start at the same time
+cas-diagnosing-bugs	yes	search got way slower after the last release, is it something we changed?
+cas-diagnosing-bugs	yes	i close a task and it comes back as open, why is this happening
+cas-diagnosing-bugs	yes	messages to the supervisor show up twice, track that down
+cas-diagnosing-bugs	yes	debug the session start hook, it times out about half the time
+cas-diagnosing-bugs	no	why are we using sqlite instead of postgres?
+cas-diagnosing-bugs	no	explain how the session start hook decides what to print
+cas-diagnosing-bugs	no	rename the --full flag on cas codemap to --all
+cas-diagnosing-bugs	no	why do we have both a .codex and an .agents skills folder?
+violet	yes	post an update to the cassy internal channel, the hub is back up
+violet	yes	post the question to alex in slack and tag him
+violet	yes	check slack, alex asked for something this morning, find it and get back to me
+violet	yes	do a test post to our channel with a pdf attached
+violet	yes	post a shutdown message in the channel and say you will post when you are back online
+violet	yes	the notes are approved, put them in slack
+violet	yes	reply in alexs thread that the fix is live
+violet	yes	post an incident report to the channel, what happened, blast radius, what we did
+violet	yes	todays diary needs to go out to the team channel
+violet	yes	edit your last slack post so it gives some options
+violet	yes	slack embargo is over, post the queued updates in order
+violet	yes	let the team know in slack that staging is down for 20 minutes
+violet	no	write alex an email about why the reminder fired, i will send it
+violet	no	which of our theme tokens is closest to violet?
+violet	no	how many open issues do we have on github?
+violet	no	what is our slack channel called? its in the repo docs somewhere

@@ -1541,7 +1541,17 @@ mod tests {
             }
         }
 
-        let live = serde_json::json!({ "commands": tree(&Cli::command()) });
+        let mut live = serde_json::json!({ "commands": tree(&Cli::command()) });
+        // The snapshot is the Linux surface. macOS must add exactly these commands and nothing else.
+        if cfg!(target_os = "macos") {
+            for harness in ["agy", "factory", "grok"] {
+                let mac_only = live
+                    .pointer_mut(&format!("/commands/{harness}/subcommands/gc/subcommands"))
+                    .and_then(Value::as_object_mut)
+                    .and_then(|gc| gc.remove("deep-reclaim"));
+                assert_eq!(mac_only, Some(serde_json::json!({ "args": true })), "macOS `cas {harness} gc deep-reclaim`");
+            }
+        }
         let committed: Value = serde_json::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../scripts/cli-command-surface.json"

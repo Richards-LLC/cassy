@@ -129,7 +129,7 @@ pub fn accept_rejection_with_conn(conn: &Connection, dispatch_id: &str, summary:
     for id in summary.lines().filter_map(|line| message_id(line.trim().strip_prefix("operator #")?)) {
         let Some((words, _)) = operator_message(conn, id, Some(verdict.created_at))? else { continue };
         let named = named_tasks(&words, &task_id);
-        if says(&words, "merge it") && (named.is_empty() || named.contains(&task_id)) {
+        if says(&words, "merge it") && named.iter().all(|id| *id == task_id) {
             return Ok(conn.execute(
                 "UPDATE verification_dispatches SET state='pending', resolved_at=NULL WHERE id=?1 AND state='resolved'
                    AND id=(SELECT id FROM verification_dispatches WHERE task_id=?2 ORDER BY requested_at DESC, id DESC LIMIT 1)
@@ -155,7 +155,7 @@ fn operator_message(conn: &Connection, id: i64, since: Option<DateTime<Utc>>) ->
 }
 
 fn says(words: &str, phrase: &str) -> bool {
-    words.lines().any(|line| {
+    words.replace('’', "'").lines().any(|line| {
         let line = line.trim_start();
         line.strip_prefix("yes").unwrap_or(line).trim_start_matches([' ', ',', '.', ':', '!']).strip_prefix(phrase)
             .is_some_and(|rest| !rest.starts_with(|c: char| c.is_ascii_alphanumeric()) && !rest.contains("n't")

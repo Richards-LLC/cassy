@@ -682,7 +682,8 @@ async fn premerge_rejection_reports_findings_and_lands_on_the_operators_merge_it
     let unverified = queue.enqueue("commander:Operator@Phone", "supervisor", "merge it").unwrap();
     let lane = root.join("worktrees/worker");
     for (case, message) in [("early", early), ("unverified", unverified), ("negated", says("don't merge it")),
-        ("withdrawn", says("merge it? no")), ("other task", says("merge it, cas-0eb1")), ("moved tip", says("merge it"))] {
+        ("withdrawn", says("merge it? no")), ("other task", says("merge it, cas-0eb1")),
+        ("held task", says(&format!("merge it for cas-0eb1, keep {} on hold", task.id))), ("curly", says("merge it? don’t")), ("moved tip", says("merge it"))] {
         if case == "moved tip" { commit_file(&lane, "later.txt", "later\n", "later"); }
         let refused = approve(message).await.expect_err(case);
         assert_eq!(crate::gates::codes_in(&refused.message), ["G-155"], "{case}");

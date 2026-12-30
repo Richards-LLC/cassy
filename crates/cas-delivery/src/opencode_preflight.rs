@@ -1164,5 +1164,7 @@ esac
         let project_settings = serde_json::json!({"providers": {"local-qwen4": {"settings": {"baseURL": "http://127.0.0.1:5005/v1"}}}});
         std::fs::write(repo.path().join("opencode.json"), serde_json::json!([{"info": project_settings}]).to_string()).unwrap();
         assert_eq!(at.local_endpoint("local-qwen4/qwen4-35b", None).unwrap().port(), Some(5005));
+        assert_eq!(std::fs::read_dir(scratch.path()).unwrap().count(), 0, "a copy of the login stayed behind");
+        assert!(!dirs::home_dir().unwrap().join(".cas/opencode").exists(), "a check kept its database");
     }
 }

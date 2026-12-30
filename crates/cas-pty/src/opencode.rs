@@ -13,6 +13,31 @@ use std::time::Duration;
 /// Environment variable naming an agent's own OpenCode database file.
 pub(crate) const DATABASE_ENV: &str = "OPENCODE_DB";
 
+/// Under a project's `.cas`: one folder per agent, holding its database. OpenCode
+/// copies the user's logins into every database it creates.
+pub const AGENTS_DIRECTORY: &str = "opencode/agents";
+
+/// Let only the user into the folders that hold agents' databases.
+pub fn close_agent_folders(agents: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(agents, std::fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(())
+}
+
+/// Remove a retired agent's folder: its database, `-wal` and `-shm` files and state.
+pub fn remove_agent_folder(cas_root: &Path, name: &str) -> std::io::Result<()> {
+    if Path::new(name).file_name() != Some(name.as_ref()) {
+        return Err(std::io::Error::other("invalid OpenCode agent name"));
+    }
+    match std::fs::remove_dir_all(cas_root.join(AGENTS_DIRECTORY).join(name)) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
 /// The one hosted model a worker reaches through OpenCode's own login.
 pub const DEEPSEEK_MODEL: &str = "deepseek/deepseek-flash";
 pub const DEEPSEEK_ENDPOINT: &str = "https://api.deepseek.com";
@@ -99,7 +124,7 @@ impl OpenCodeAt {
         Ok(Self { folder, path: None })
     }
 
-    // Keep probe state in Cassy's home while OpenCode reads settings from the selected project.
+    // Every probe runs `with_fresh_database`, so nothing is kept at these paths.
     fn config(&self, name: &str, model: Option<&str>) -> Result<PtyConfig, String> {
         let home = dirs::home_dir().ok_or("home directory is unavailable")?;
         let mut config = PtyConfig::opencode(name, "worker", self.folder.clone(), Some(&home.join(".cas")), None, None, model, None, None);
@@ -109,13 +134,13 @@ impl OpenCodeAt {
 
     /// The flag check on a bare worker launch.
     pub fn check_install(&self) -> Result<(), String> {
-        check_opencode_flags(&self.config("flag-check", None)?)
+        with_fresh_database(&self.config("flag-check", None)?, |config, _| check_opencode_flags(config))
     }
 
     /// Where a launch from here sends requests for a local `model`.
     pub fn local_endpoint(&self, model: &str, budget: Option<Duration>) -> Result<url::Url, String> {
         let budget = budget.unwrap_or(PROBE_BUDGET).min(PROBE_BUDGET);
-        local_endpoint(&self.config("settings", Some(model))?, model, budget)
+        with_fresh_database(&self.config("settings", Some(model))?, |config, _| local_endpoint(config, model, budget))
     }
 
     /// Every model a new launch from here could name, as `provider/model`.
@@ -249,13 +274,6 @@ fn require_loopback(raw: &str, model: &str) -> Result<url::Url, String> {
 
 /// The models OpenCode offers `config`.
 fn listed_models(config: &PtyConfig) -> Result<Vec<String>, String> {
-    for variable in [DATABASE_ENV, "XDG_STATE_HOME"] {
-        let folder = config.env.iter().rev().find(|(key, _)| key == variable);
-        if let Some(folder) = folder.and_then(|(_, path)| Path::new(path).parent()) {
-            std::fs::create_dir_all(folder)
-                .map_err(|error| format!("could not create {}: {error}", folder.display()))?;
-        }
-    }
     // Listing models starts the configured MCP servers and plugins. Under this
     // launch's identity they would register the agent before it exists.
     let mut listing = config.clone();
@@ -281,6 +299,12 @@ fn listed_models(config: &PtyConfig) -> Result<Vec<String>, String> {
 /// hosted one, so this refuses a model OpenCode does not list and turns off
 /// every other model it does.
 pub fn settle_opencode_launch(config: &mut PtyConfig) -> Result<(), String> {
+    let database = config.env.iter().rev().find(|(key, _)| key == DATABASE_ENV);
+    if let Some(folder) = database.and_then(|(_, path)| Path::new(path).parent()) {
+        std::fs::create_dir_all(folder)
+            .and_then(|()| folder.ancestors().take(2).try_for_each(close_agent_folders))
+            .map_err(|error| format!("could not prepare {}: {error}", folder.display()))?;
+    }
     check_opencode_flags(config)?;
 
     let inline = config
@@ -437,7 +461,8 @@ case "$1" in
   debug) echo '[{"info":{"providers":{"local":{"settings":{"baseURL":"http://127.0.0.1:1/v1"}}}}},ADDRESS]'; exit 0 ;;
   models)
     case "$OPENCODE_CONFIG_CONTENT" in *'"mcp"'*|*'"plugins"'*) echo "a listing started Cassy" >&2; exit 1 ;; esac
-    [ -d "$(dirname "$OPENCODE_DB")" ] && printf 'local/qwen3.8\nlocal/other\nopencode/free\ndeepseek/deepseek-flash\n'; exit 0 ;;
+    folder=$(dirname "$OPENCODE_DB")
+    [ "$(find "$folder" "$(dirname "$folder")" -prune -perm 700 | wc -l)" -eq 2 ] && printf 'local/qwen3.8\nlocal/other\nopencode/free\ndeepseek/deepseek-flash\n'; exit 0 ;;
   auth)
     [ "$OPENCODE_CONFIG_CONTENT" = '{}' ] && [ "$OPENCODE_DISABLE_PROJECT_CONFIG" = 1 ] || exit 1
     echo '[]'; exit 0 ;;

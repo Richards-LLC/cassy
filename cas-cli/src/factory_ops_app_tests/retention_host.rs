@@ -221,3 +221,39 @@ fn host_retention_replays_inventory_cas_d740() {
     assert!(!crate::store::known_repos::host_cas_dir().join("retention").join("last-sweep.json").exists());
     eprintln!("fixture inventory: cassy artifacts=40GiB gabber artifacts=42GiB worktrees=73GiB review-scratch=32GiB scratch=6GiB targets=1GiB; input disk=84%; preview reclaimed_bytes=0 elapsed_ms={}", started.elapsed().as_millis());
 }
+
+#[cfg(unix)]
+#[test]
+fn host_retention_removes_the_opencode_databases_of_agents_that_are_gone() {
+    use std::os::unix::fs::PermissionsExt;
+    let env = crate::test_env_guard::TestEnvGuard::temp_home();
+    crate::store::known_repos::ensure_host_schema().unwrap();
+    let project = env.home().join("project");
+    let root = crate::store::init_cas_dir(&project).unwrap();
+    let agents = cas_store::SqliteAgentStore::open(&root).unwrap();
+    for (name, status) in [("live", cas_types::AgentStatus::Active), ("retired", cas_types::AgentStatus::Shutdown)] {
+        let mut agent = cas_types::Agent::new(format!("{name}-id"), name.into());
+        agent.role = cas_types::AgentRole::Worker;
+        agent.status = status;
+        agents.register(&agent).unwrap();
+    }
+    let old = SystemTime::now() - Duration::from_secs(3600);
+    let database = |root: &Path, name: &str, modified: SystemTime| {
+        let folder = root.join("opencode/agents").join(name);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("opencode.db"), "fake login").unwrap();
+        File::open(&folder).unwrap().set_times(fs::FileTimes::new().set_modified(modified)).unwrap();
+        folder
+    };
+    let host = env.home().join(".cas");
+    let gone = [database(&root, "retired", old), database(&root, "unregistered", old), database(&host, "settings", old)];
+    // A launching worker is not registered yet, and the host may run a factory.
+    let kept = [database(&root, "live", old), database(&root, "launching", SystemTime::now()), database(&host, "home-worker", old)];
+
+    sweep(&root, false).unwrap();
+    assert!(gone.iter().chain(&kept).all(|folder| folder.exists()), "a preview deletes nothing");
+    let report = sweep(&root, true).unwrap();
+    assert!(gone.iter().all(|folder| !folder.exists()), "{report:?}");
+    assert!(kept.iter().all(|folder| folder.join("opencode.db").exists()), "{report:?}");
+    assert_eq!(fs::metadata(root.join("opencode/agents")).unwrap().permissions().mode() & 0o777, 0o700);
+}

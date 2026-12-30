@@ -1636,7 +1636,7 @@ impl PtyConfig {
         let state = cas_root
             .cloned()
             .unwrap_or_else(|| cwd.join(".cas"))
-            .join("opencode/agents")
+            .join(crate::opencode::AGENTS_DIRECTORY)
             .join(name);
         env.push((
             crate::opencode::DATABASE_ENV.to_string(),

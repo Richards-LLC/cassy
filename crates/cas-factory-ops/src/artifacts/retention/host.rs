@@ -481,6 +481,39 @@ fn validate_candidate(candidate: &Candidate, projects: &[Project]) -> Result<boo
     checked_exists(&candidate.path)
 }
 
+/// Folders OpenCode checks kept in the host's own `.cas` before they used
+/// temporary ones. The host may also run a factory, whose names stay.
+const OPENCODE_CHECKS: [&str; 4] = ["flag-check", "login-check", "model-list", "settings"];
+/// A launch checks its settings in the folder before its worker registers.
+const OPENCODE_LAUNCH: Duration = Duration::from_secs(600);
+
+/// Each OpenCode agent's database holds a copy of the user's logins. Shutdown
+/// deletes it; this deletes those of agents that ended any other way.
+fn remove_opencode_databases(policy: &impl ArtifactPolicy, root: &Path, agents: Option<&[cas_types::Agent]>, apply: bool, report: &mut SweepReport) -> Result<()> {
+    let folder = root.join(cas_pty::opencode::AGENTS_DIRECTORY);
+    let found = children(&folder)?;
+    if apply && !found.is_empty() { cas_pty::opencode::close_agent_folders(&folder)?; }
+    for path in found {
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else { continue };
+        let metadata = fs::symlink_metadata(&path)?;
+        let kept = match agents {
+            Some(agents) => agents.iter().any(|agent| agent.name == name && policy.supervision_is_live(agent)),
+            None => !OPENCODE_CHECKS.contains(&name),
+        };
+        if kept || !metadata.is_dir()
+            || SystemTime::now().duration_since(metadata.modified()?).unwrap_or_default() < OPENCODE_LAUNCH
+            || cas_runtime::agent_liveness::find_worker_pid(&cas_runtime::agent_liveness::RealProcessTable, name).is_some()
+        { continue; }
+        let bytes = walkdir::WalkDir::new(&path).into_iter().flatten()
+            .filter_map(|entry| entry.metadata().ok()).filter(|metadata| metadata.is_file()).map(|metadata| metadata.len()).sum();
+        if apply { cas_pty::opencode::remove_agent_folder(root, name)?; }
+        report.rows.push(Row { project: root.to_path_buf(), category: "opencode".into(), bytes,
+            reclaimed_bytes: if apply { bytes } else { 0 },
+            disposition: if apply { "reclaimed" } else { "reclaimable" }.into(), path });
+    }
+    Ok(())
+}
+
 pub fn sweep(cas: &Path, apply: bool) -> Result<SweepReport> {
     sweep_until(&Application, cas, apply, Instant::now() + BUDGET)
 }
@@ -530,6 +563,15 @@ pub fn sweep_until(
         .and_then(|row| projects.iter().position(|project| project.root == row.project)) {
         let count = projects.len();
         projects.rotate_left((index + 1) % count);
+    }
+    let host = crate::store::known_repos::host_cas_dir();
+    let host = host.canonicalize().unwrap_or(host);
+    let mut stores: Vec<_> = projects.iter().map(|project| (project.root.as_path(), Some(project.agents.as_slice()))).collect();
+    if !stores.iter().any(|(root, _)| *root == host) { stores.push((&host, None)); }
+    for (root, agents) in stores {
+        if let Err(error) = remove_opencode_databases(policy, root, agents, apply, &mut report) {
+            report.errors.push(format!("{}: {error}", root.display()));
+        }
     }
     let trash = state.join("trash");
     if apply {

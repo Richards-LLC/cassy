@@ -7,6 +7,65 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [5.38.0] - 2026-12-30
+
+### Fixed — Tests
+
+- **Worker spawn tests stop when Git setup fails** — Was: a failed `git init` in a
+  test fixture was ignored, so later commands could change the enclosing checkout.
+  Now: every fixture Git command is checked and the test stops at the first failure.
+- **The command list test passes on macOS** — Was: the test compared macOS with the
+  Linux command list and failed on the macOS-only `gc deep-reclaim` commands. Now:
+  macOS must add exactly those three commands and nothing else.
+
+### Added — Documentation
+
+- **The v5.37.0 release report is in the repository** — Was: the report was not
+  stored with the project. Now: its HTML, PDF, Markdown, brief and visual QA record
+  are in `docs/release-reports/`.
+
+### Fixed — Factory
+
+- **A slow GitHub answer no longer strands a green landing** — Was: when GitHub
+  took longer than two seconds to list a commit's checks, a landing with a green
+  suite was refused. Now: Cassy asks once more with a ten-second limit, and an
+  armed merge stays armed if GitHub still does not answer. Check results that
+  name another commit are refused.
+- **Rust checks run in another repository's worker checkout** — Was: a worker
+  assigned to another repository had its capped Rust check refused because the
+  checkout was outside the factory's own worktrees. Now: the check runs in that
+  worker's registered checkout while its task is active, under the same build
+  limits, and is refused if the assignment changes. JavaScript checks there are
+  still refused.
+
+### Fixed — Deliverables
+
+- **A broken logo path stops a customer report** — Was: when a brand guide named
+  a logo file that was missing or unsupported, the report silently used the
+  parent project's logo or none. Now: the customer report is refused and the
+  message names the file. A guide that names no logo still inherits one.
+
+### Fixed — Commander
+
+- **Short report updates show their image and documents** — Was: a short status
+  reply that held a report was folded into a one-line status, so its image and
+  files never appeared, and an internal quiet marker could show as text. Now: the
+  image shows inline and the PDF and HTML open from cards, on arrival and after a
+  reload. A preview that cannot load says so.
+- **Report labels with brackets keep their previews** — Was: a short status whose
+  image or file label contained brackets, such as `Report [PDF]`, was still folded
+  into one line. Now: it stays a full reply with its image and document cards.
+
+### Changed — Reports
+
+- **Reports and statements of work wear the target project's brand guide** — Was:
+  branding came from the project's `DESIGN.md` or delivery profile, and a
+  document brand guide was not read. Now: the target repository's `brand-guide/`
+  is used first, `--brand-guide` accepts a guide kept elsewhere, and the receipt
+  records the guide's source revision, or a content digest when it is uncommitted
+  or outside the repository. A customer report with invalid or unresolved
+  branding is refused.
+
 ## [5.37.0] - 2026-12-29
 
 ### Fixed — Factory

@@ -300,7 +300,7 @@ impl CloudSyncer {
         self.fetch_collection_snapshot(team_id, project_id, collection, since.as_deref())
     }
 
-    fn fetch_collection_snapshot(
+    pub fn fetch_collection_snapshot(
         &self,
         team_id: Option<&str>,
         project_id: &str,

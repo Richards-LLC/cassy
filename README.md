@@ -390,7 +390,7 @@ After an admin creates a team in the dashboard:
 cas login                             # single-team users are auto-scoped
 cas cloud team default <team-slug>    # multi-team: pick a user-wide default
 cas cloud team set <uuid>             # per-project override
-cas cloud team-memories               # pull the team's memories for this project
+cas cloud team-memories               # pull the team's entries, tasks, rules and skills for this project
 cas cloud unlink                       # detach this project locally; keep local data
 cas cloud unlink --purge-remote       # detach and remove owned cloud rows first
 ```

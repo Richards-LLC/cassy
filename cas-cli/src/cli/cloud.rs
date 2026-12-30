@@ -92,7 +92,7 @@ pub enum CloudCommands {
     Project(CloudProjectArgs),
     /// List team projects in cloud
     Projects(CloudProjectsArgs),
-    /// Pull team memories for the current project
+    /// Pull the team's entries, tasks, rules and skills for the current project
     TeamMemories(CloudTeamMemoriesArgs),
     /// Remove this project's local cloud link, optionally purging owned cloud rows
     Unlink(CloudUnlinkArgs),

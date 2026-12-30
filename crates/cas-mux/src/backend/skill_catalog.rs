@@ -45,7 +45,7 @@ fn is_role_skill(name: &str) -> bool {
 
 /// The names of real skills: a directory holding a `SKILL.md`, which is what the
 /// harness lists. A private skill's contents are never read here.
-fn skill_names(root: &Path) -> Vec<String> {
+pub(super) fn skill_names(root: &Path) -> Vec<String> {
     let Ok(entries) = std::fs::read_dir(root) else {
         return Vec::new();
     };

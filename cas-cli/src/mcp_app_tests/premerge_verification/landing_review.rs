@@ -38,10 +38,12 @@ fn landing_fixture(env: &mut TestEnvGuard) -> (Fixture, CasCore) {
 case "$1 $2" in
   'repo view') echo '{"nameWithOwner":"org/landing"}'; exit 0 ;;
   'run view') printf 'Validation\tTests\ttest turns_gear ... FAILED\n'; exit 0 ;;
-  'api graphql') echo '{"data":{"repository":{"mergeQueue":null}}}'; exit 0 ;;
+  'api graphql') test -f "$CAS_ROOT/queue-outage" && exec sleep 30
+    echo '{"data":{"repository":{"mergeQueue":null}}}'; exit 0 ;;
 esac
 case "$4" in
   */commits/*/check-runs)
+    test -f "$CAS_ROOT/checks-outage" && exec sleep 30
     head=${4%/check-runs}
     if test -f "$CAS_ROOT/${head##*/}.red"; then
       echo '{"check_runs":[{"name":"Archive","status":"completed","conclusion":"success"},{"name":"Validation","status":"completed","conclusion":"failure","html_url":"https://github.com/org/landing/actions/runs/7/job/9"}]}'
@@ -181,6 +183,24 @@ async fn review_before_integration_cas_1cd6() {
         assert!(!landed(repo, &good.sha, "origin/main") && crate::factory_ci_retry::is_armed(&root, ID), "{detail}");
         if ahead { continue; }
         fs::write(root.join(format!("{head}.green")), "").unwrap();
+        if !mixed {
+            // Dec 29, 2026: a GitHub timeout held the armed merge and also
+            // ended its retry. It still holds the merge, and the retry stays.
+            let outage = root.join("queue-outage");
+            fs::write(&outage, "").unwrap();
+            crate::factory_ci_retry::retry_pending(&root, SESSION).await.unwrap();
+            assert!(crate::factory_ci_retry::is_armed(&root, ID), "{:?}", cas_store::delivery_reasons_for_task(&root, ID));
+            fs::remove_file(outage).unwrap();
+            let outage = root.join("checks-outage");
+            fs::write(&outage, "").unwrap();
+            let armed = fs::read(root.join(cas_store::MERGE_CI_RETRY_DIR).join(format!("{ID}.json"))).unwrap();
+            let armed = serde_json::from_slice(&armed).unwrap();
+            let held = core.worktree_merge_checked(LANE, false, Some(ID), false, Some(false), Some(&armed), None, false).await.unwrap_err();
+            assert_eq!(held.data.as_ref().unwrap()["reason"], crate::factory_ci_retry::CI_PENDING_RETRY_ARMED, "{held}");
+            assert_eq!(crate::gates::codes_in(&held.message), ["G-108"], "{held}");
+            fs::remove_file(outage).unwrap();
+            assert_eq!(run(repo, &["ls-remote", "origin", "refs/heads/main"]).split_whitespace().next(), Some(published.as_str()));
+        }
         crate::factory_ci_retry::retry_pending(&root, SESSION).await.unwrap();
         assert_eq!(run(repo, &["rev-parse", "origin/main"]), *head, "{:?}", cas_store::delivery_reasons_for_task(&root, ID));
         let rejected = built.iter().filter(|sha| mixed && landed(repo, &parked[1].sha, sha)).count();

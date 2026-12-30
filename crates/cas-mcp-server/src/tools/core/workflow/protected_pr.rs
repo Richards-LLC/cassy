@@ -8,6 +8,7 @@ use cas_types::Task;
 use serde_json::Value;
 
 use crate::bounded_process::{Deadline, run_command};
+use crate::github_repo::QueueUnknown;
 
 const PROBE: Duration = Duration::from_secs(10);
 const WRITE: Duration = Duration::from_secs(30);
@@ -97,11 +98,10 @@ fn find_pr(
 /// Whether a merge queue lands `target`, so a delivery reaches it through a
 /// pull request. A confirmed absent queue leaves the existing
 /// merge/publication path in force. Nothing is written here.
-pub(super) fn queued(repo: &Path, slug: &str, target: &str) -> Result<bool, String> {
+pub(super) fn queued(repo: &Path, slug: &str, target: &str) -> Result<bool, QueueUnknown> {
     let binary = crate::github_repo::gh_binary();
-    crate::github_repo::merge_queue_enabled(slug, target, repo, &binary, PROBE).map_err(|error| {
+    crate::github_repo::merge_queue_enabled(slug, target, repo, &binary, PROBE).inspect_err(|error| {
         tracing::warn!(%slug, %target, %error, "merge queue probe failed; merge refused before any local merge");
-        format!("merge queue state unknown for {target} ({error}); no merge was attempted, retry worktree_merge")
     })
 }
 

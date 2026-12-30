@@ -8,7 +8,7 @@ pub(super) use failed_steps::bind_delivery;
 pub use cas_landing::branch_ci::{delivery_tip_ci_conclusion, standing_ci_reads};
 pub(super) use cas_landing::branch_ci::{
     BRANCH_CI_HOST, BRANCH_CI_LOOKUP_TIMEOUT, BranchCiState, GhApiOutput, classify_branch_ci_response,
-    fetch_branch_ci, gh_api_get, standing_ci_reads_within,
+    fetch_branch_ci, fetch_branch_ci_within, gh_api_get, standing_ci_reads_within,
 };
 use cas_landing::branch_ci::{
     check_run_failed, check_run_unfinished, check_run_workflow_id, delivery_tip_ci_runs,

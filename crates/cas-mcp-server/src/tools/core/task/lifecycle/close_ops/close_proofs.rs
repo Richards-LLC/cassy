@@ -200,6 +200,7 @@ pub(super) fn epic_build_proof_basis(
                         &binary,
                         timeout,
                     )
+                    .map_err(|unknown| unknown.to_string())
                 });
             match queue {
                 Ok(true) => {

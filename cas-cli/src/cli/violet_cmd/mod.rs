@@ -120,8 +120,7 @@ pub struct ThreadArgs {
     /// Top-level message text
     #[arg(long)]
     pub text: String,
-    /// Local file to attach to the top-level message (repeatable, up to 10); makes --reply optional
-    #[arg(long = "file", value_name = "PATH")]
+    #[arg(long = "file", value_name = "PATH", help = "Local file to attach to the top-level message (repeatable, up to 10); makes --reply optional")]
     pub files: Vec<PathBuf>,
     /// Reply text, posted in the order given (repeatable, up to 20)
     #[arg(long = "reply", value_name = "TEXT")]
@@ -754,7 +753,8 @@ fn run_thread(
         })?;
     }
     let shares_files = !files.is_empty() || replies.iter().any(|reply| !reply.files.is_empty());
-    let epic = publication_epic(args.epic.as_ref(), context, &args.files);
+    let shared = if args.files.is_empty() { Vec::new() } else { [&args.files[..], &args.reply_files].concat() };
+    let epic = publication_epic(args.epic.as_ref(), context, &shared);
     let mut post = json!({"channel":channel,"kind":"thread","text":text,"release_notes":args.release_notes,"epic_id":epic});
     if shares_files {
         post["replies"] = json!([{"files":[]}]);

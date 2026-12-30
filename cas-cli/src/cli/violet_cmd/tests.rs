@@ -1501,6 +1501,14 @@ printf '%s' '[{"number":85,"title":"Release v3.85.0","headRefName":"epic/release
         assert!(error.message.contains("cas-focused"), "{error:?}");
         assert_eq!(blocked.connects(), 0);
     }
+    let blocked = ScriptedHub::default();
+    let (_, result) = run_cli_at(
+        &["thread", "--channel", "cas-internal", "--text", "Report", "--idempotency-key", "k",
+            "--file", pdf.to_str().unwrap(), "--reply-file", shift.to_str().unwrap()],
+        &blocked, false, &gate, None, Some(&root),
+    );
+    assert_eq!(result.unwrap_err().code, "publication_blocked");
+    assert_eq!(blocked.connects(), 0);
     let custom = dir.path().join("custom");
     std::fs::create_dir_all(&custom).unwrap();
     let custom_pdf = custom.join("v3.85.0.pdf");

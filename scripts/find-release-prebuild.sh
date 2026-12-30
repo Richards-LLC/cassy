@@ -136,7 +136,8 @@ if [[ "$sha" == --dispatched ]]; then
               .jobs[] | [.steps[]? | select(.name == "Upload artifact") | .conclusion] as $uploads
               | select((.conclusion == null and ($uploads | all(. == null or . == "success")))
                        or (.conclusion == "success" and $uploads == ["success"]))
-              | if .name == "Prebuild Linux x86_64" then "linux"
+              | if .name == "Prebuild Linux x86_64" or
+                     (.name == "Route Linux prebuild" and .conclusion == null) then "linux"
                 elif .name == "Prebuild macOS ARM64" or
                      (.name == "Route macOS prebuild" and .conclusion == null) then "macos"
                 else empty end'
@@ -190,26 +191,37 @@ api_request() {
 }
 
 # Runs for this exact commit, plus recent $event runs whose head commit has its
-# tree. A failed tree or recent-run lookup leaves only the exact-commit runs.
-target_tree="$(api_request "" "repos/$repo/git/commits/$sha" --jq .tree.sha || true)"
+# tree. Unfinished runs from the previous poll stay until a listing shows them
+# finished: v5.38.0 rebuilt Linux because one poll's listing lacked the
+# dispatched run that was still building the tree. A failed recent-run listing
+# sets tree_runs_unknown, which keeps the bounded wait open.
+target_tree="$(api_request "" "repos/$repo/git/commits/$sha" --jq .tree.sha \
+    || git rev-parse --verify --quiet "$sha^{tree}" || true)"
+runs_json='{}'
 fetch_runs() {
-    local deadline="${1:-}" exact recent
+    local deadline="${1:-}" exact recent='{}' failure_reason
     exact="$(api_request "$deadline" \
         "repos/$repo/actions/workflows/$workflow/runs?head_sha=$sha&per_page=20")" || return 1
-    if [[ "$target_tree" =~ ^[0-9a-f]{40}$ ]] \
-        && recent="$(api_request "$deadline" \
-            "repos/$repo/actions/workflows/$workflow/runs?event=$event&per_page=100")" \
-        && jq -s --arg tree "$target_tree" \
-            '{workflow_runs: ([.[0].workflow_runs[]?]
-              + [.[1].workflow_runs[]? | select(.head_commit.tree_id == $tree)] | unique_by(.id))}' \
-            <<<"$exact$recent" 2>/dev/null; then
-        return 0
+    if [[ "$target_tree" =~ ^[0-9a-f]{40}$ ]]; then
+        if ! recent="$(api_request "$deadline" \
+                "repos/$repo/actions/workflows/$workflow/runs?event=$event&per_page=100")" \
+            || ! jq -e '.workflow_runs | arrays' <<<"$recent" >/dev/null 2>&1; then
+            failure_reason="$(<"$api_failure_file")"
+            printf 'warning: Release Prebuild same-tree run listing failed (%s)\n' \
+                "${failure_reason:-unreadable response}" >&2
+            recent='{"tree_runs_unknown":true}'
+        fi
     fi
-    printf '%s\n' "$exact"
+    jq -s --arg tree "$target_tree" \
+        '{tree_runs_unknown: .[1].tree_runs_unknown,
+          workflow_runs: ([.[0].workflow_runs[]?]
+            + [.[1].workflow_runs[]? | select(.head_commit.tree_id == $tree)]
+            + [.[2].workflow_runs[]? | select(.status != "completed")] | unique_by(.id))}' \
+        <<<"$exact$recent$runs_json" 2>/dev/null
 }
 
 has_pending_run() {
-    jq -e '[.workflow_runs[]? | select(.status == "queued" or .status == "in_progress")] | length > 0' \
+    jq -e '.tree_runs_unknown or any(.workflow_runs[]?; .status != "completed")' \
         <<<"$1" >/dev/null 2>&1
 }
 
@@ -335,7 +347,6 @@ find_complete_run() {
     return 1
 }
 
-runs_json=""
 if ! runs_json="$(fetch_runs)"; then
     failure_reason="$(<"$api_failure_file")"
     decline "prebuild run lookup failed for $sha (${failure_reason:-exit code 1})"
@@ -411,7 +422,7 @@ if has_pending_run "$runs_json" || [[ "$artifacts_query_failed" == true ]]; then
     elif [[ "$artifacts_query_failed" == true ]]; then
         decline "prebuild artifacts query failed for $sha after ${wait_seconds}s"
     elif has_pending_run "$runs_json"; then
-        decline "prebuild still queued or in progress after ${wait_seconds}s"
+        decline "prebuild still queued, in progress or not listable after ${wait_seconds}s"
     fi
 fi
 

@@ -654,7 +654,7 @@ fn the_fixture_seeds_none_of_the_unreplicated_production_inputs() {
 fn the_full_harness_run_is_bounded_deterministic_gated_and_explained() {
     let fixture = fixture();
     // The full harness has a named sixty-second budget.
-    let ((metrics, _), (again, _)) = std::thread::scope(|scope| {
+    let ((metrics, _), (again, _)) = thread::scope(|scope| {
         let again = scope.spawn(|| run(&fixture));
         let started = Instant::now();
         let first = run(&fixture);
@@ -994,15 +994,11 @@ fn the_gate_fires_on_a_deliberate_corpus_regression(
     };
     assert!(victims.len() > 20, "perturbation must be substantial");
 
-    let damaged_live = tempfile::tempdir().expect("tempdir");
-    let damaged_working = tempfile::tempdir().expect("tempdir");
-    let mut damaged = Vec::new();
-    for (mode, dir) in [
-        (TierMode::Live, damaged_live.path()),
-        (TierMode::AllWorking, damaged_working.path()),
-    ] {
-        let corpus = EvalCorpus::materialize_with_index(&fixture, dir, mode).expect("seed");
-        archive_entries(dir, &victims);
+    let measure = |mode: TierMode| {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut damaged = Vec::new();
+        let corpus = EvalCorpus::materialize_with_index(fixture, dir.path(), mode).expect("seed");
+        archive_entries(dir.path(), &victims);
 
         // The production selector is gated too, so the perturbation has to
         // cover it — otherwise `compare` reports missing coverage instead of a
@@ -1023,7 +1019,15 @@ fn the_gate_fires_on_a_deliberate_corpus_regression(
             retrieval_eval::helpful_memories_ranking(&corpus, c).unwrap_or_default()
         });
         damaged.push(m);
-    }
+        damaged
+    };
+    let damaged = thread::scope(|scope| {
+        let live = scope.spawn(|| measure(TierMode::Live));
+        let working = measure(TierMode::AllWorking);
+        let mut damaged = live.join().expect("live corpus");
+        damaged.extend(working);
+        damaged
+    });
 
     let (regressions, missing) =
         retrieval_eval::compare(&reference, &damaged, REGRESSION_TOLERANCE);

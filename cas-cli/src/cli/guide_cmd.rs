@@ -127,9 +127,7 @@ fn token(cmd: &TokenCommands) -> Result<Value> {
     let (status, fix) = match cmd {
         TokenCommands::Set(_) => {
             let input = std::io::stdin();
-            if input.is_terminal() {
-                eprintln!("Paste the token, then press Enter and Ctrl-D. It will show on screen; pipe it in to avoid that.");
-            }
+            anyhow::ensure!(!input.is_terminal(), "the token would show on screen; pipe it to `cas guide token set` instead");
             store.set(&account, input)?;
             ("saved", None)
         }

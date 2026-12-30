@@ -2,7 +2,7 @@
 
 use std::io::{ErrorKind, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 
 const LIMIT: u64 = 64 * 1024;
 
@@ -16,7 +16,7 @@ pub enum TokenError {
     InvalidToken,
     #[error("no 1Password token is saved for {account}; pipe it to `cas guide token set --account {account}`")]
     Missing { account: String },
-    #[error("the token file {} is unsafe: {problem}; {fix}", .path.display())]
+    #[error("{} is unsafe: {problem}; {fix}", .path.display())]
     Unsafe { path: PathBuf, problem: &'static str, fix: String },
     #[error("could not {action} {}: {kind}", .path.display())]
     Io { action: &'static str, path: PathBuf, kind: ErrorKind },
@@ -32,7 +32,14 @@ impl TokenStore {
     pub fn configured() -> Result<Self, TokenError> {
         let set = |name| std::env::var_os(name).filter(|dir| !dir.is_empty()).map(PathBuf::from);
         if let Some(dir) = set("CAS_OP_TOKENS_DIR") {
-            return if dir.is_absolute() { Ok(Self { dir }) } else { Err(TokenError::NoFolder("CAS_OP_TOKENS_DIR is not absolute")) };
+            if !dir.is_absolute() || dir.components().any(|part| part == Component::ParentDir) {
+                return Err(TokenError::NoFolder("CAS_OP_TOKENS_DIR is not an absolute path without `..`"));
+            }
+            if in_git_tree(&dir) {
+                return Err(TokenError::NoFolder("CAS_OP_TOKENS_DIR is inside a Git working tree"));
+            }
+            // Rebuilt without a trailing slash, which would hide that the folder is a symlink.
+            return Ok(Self { dir: dir.components().collect() });
         }
         let config = set("XDG_CONFIG_HOME").filter(|dir| dir.is_absolute()).or_else(|| dirs::home_dir().map(|home| home.join(".config")));
         Ok(Self { dir: config.ok_or(TokenError::NoFolder("HOME is not set"))?.join("cas/op-tokens") })
@@ -43,11 +50,25 @@ impl TokenStore {
         if safe { Ok(self.dir.join(format!("{account}.token"))) } else { Err(TokenError::InvalidAccount) }
     }
 
+    /// Refuses a folder that someone else controls. One that does not exist yet is fine.
+    fn check_folder(&self) -> Result<(), TokenError> {
+        let meta = match std::fs::symlink_metadata(&self.dir) {
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+            meta => meta.map_err(|error| TokenError::Io { action: "read", path: self.dir.clone(), kind: error.kind() })?,
+        };
+        if meta.is_dir() && owned(&meta) {
+            return Ok(());
+        }
+        let fix = "move it away, then save the token again".into();
+        Err(TokenError::Unsafe { path: self.dir.clone(), problem: "it is not a folder owned by you", fix })
+    }
+
     /// Reads the token from `input` and replaces the account's file in one step.
     pub fn set(&self, account: &str, input: impl Read) -> Result<PathBuf, TokenError> {
         let path = self.path(account)?;
         let text = read(input).ok_or(TokenError::InvalidToken)?;
         let token = one_line(&text).ok_or(TokenError::InvalidToken)?;
+        self.check_folder()?;
         let write = || -> std::io::Result<()> {
             std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&self.dir)?;
             std::fs::set_permissions(&self.dir, std::fs::Permissions::from_mode(0o700))?;
@@ -64,17 +85,20 @@ impl TokenStore {
     /// The saved token, only from a regular file that nobody but the current user can open.
     pub fn load(&self, account: &str) -> Result<String, TokenError> {
         let path = self.path(account)?;
+        self.check_folder()?;
         let again = || format!("clear it, then run `cas guide token set --account {account}`");
         let refuse = |problem, fix| Err(TokenError::Unsafe { path: path.clone(), problem, fix });
         let file = match std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(&path) {
             Ok(file) => file,
             Err(error) if error.kind() == ErrorKind::NotFound => return Err(TokenError::Missing { account: account.into() }),
             Err(error) if error.raw_os_error() == Some(libc::ELOOP) => return refuse("it is a symlink", again()),
+            Err(error) if error.kind() == ErrorKind::PermissionDenied => {
+                return refuse("you cannot open it", format!("run `chmod 700 '{}'`, then {}", self.dir.display(), again()));
+            }
             Err(error) => return Err(TokenError::Io { action: "open", path, kind: error.kind() }),
         };
         let meta = file.metadata().map_err(|error| TokenError::Io { action: "read", path: path.clone(), kind: error.kind() })?;
-        // SAFETY: geteuid has no preconditions and cannot fail.
-        if !meta.is_file() || meta.uid() != unsafe { libc::geteuid() } {
+        if !meta.is_file() || !owned(&meta) {
             return refuse("it is not a regular file owned by you", again());
         }
         if meta.mode() & 0o077 != 0 {
@@ -89,12 +113,24 @@ impl TokenStore {
     /// Whether there was a file to remove.
     pub fn clear(&self, account: &str) -> Result<bool, TokenError> {
         let path = self.path(account)?;
+        self.check_folder()?;
         match std::fs::remove_file(&path) {
             Ok(()) => Ok(true),
             Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
             Err(error) => Err(TokenError::Io { action: "remove", path, kind: error.kind() }),
         }
     }
+}
+
+fn owned(meta: &std::fs::Metadata) -> bool {
+    // SAFETY: geteuid has no preconditions and cannot fail.
+    meta.uid() == unsafe { libc::geteuid() }
+}
+
+/// Resolves the part of `dir` that exists, so a symlink into a checkout counts.
+fn in_git_tree(dir: &Path) -> bool {
+    let real = dir.ancestors().find_map(|dir| dir.canonicalize().ok()).unwrap_or_default();
+    real.ancestors().any(|dir| dir.join(".git").try_exists().unwrap_or(true))
 }
 
 fn read(input: impl Read) -> Option<String> {

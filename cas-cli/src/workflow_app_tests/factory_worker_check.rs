@@ -1416,6 +1416,7 @@ fn failing_sccache_env_dump_reaches_no_log_or_pane() {
     std::fs::create_dir(&bin).unwrap();
     // The incident: sccache fails and prints the environment it was given.
     fake_cargo(&bin.join("sccache"), "env >&2\nexit 2");
+    fake_cargo(&bin.join("rustc"), "exit 0");
     // Stripping cannot reach a value the caller's environment never held, such
     // as one a test reads from a file, so the captured log also redacts.
     fake_cargo(&root.join("cargo"), r#""$RUSTC_WRAPPER" rustc

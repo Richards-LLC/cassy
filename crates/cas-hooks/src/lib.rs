@@ -241,7 +241,8 @@ pub fn handle_hook_with_root<R: Deref<Target = Path>>(
             handle_verifier_spawn_cleanup(&input, cas_root.as_deref())
         }
         "PreToolUse" => handle_pre_tool_use(&input, cas_root.as_deref()),
-        "UserPromptSubmit" => handle_user_prompt_submit(&input, cas_root.as_deref()),
+        "UserPromptSubmit" => handle_user_prompt_submit(&input, cas_root.as_deref())
+            .map(|output| personal_rules::attach(output, cas_root.as_deref(), &input.session_id)),
         "PermissionRequest" => handle_permission_request(&input, cas_root.as_deref()),
         "Notification" => handle_notification(&input, cas_root.as_deref()),
         "PreCompact" => handle_pre_compact(&input, cas_root.as_deref()),

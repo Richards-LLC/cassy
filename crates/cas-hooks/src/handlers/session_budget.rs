@@ -380,6 +380,24 @@ impl SessionContextAssembler {
                 .sum::<usize>()
     }
 
+    /// Apply every `(from, to)` swap, unless the undegraded payload would then
+    /// be over budget. Returns whether the swaps were made.
+    pub(crate) fn replace_if_fits(&mut self, swaps: &[(&str, &str)]) -> bool {
+        let mut segments = self.segments.clone();
+        for (from, to) in swaps {
+            let Some(segment) = segments.iter_mut().find(|segment| segment.full.contains(from)) else {
+                return false;
+            };
+            segment.full = segment.full.replacen(from, to, 1);
+        }
+        let expanded = Self { segments, budget: self.budget };
+        let fits = expanded.rendered_len() <= self.budget.unwrap_or(SESSION_START_BUDGET_BYTES);
+        if fits {
+            *self = expanded;
+        }
+        fits
+    }
+
     /// Measure the payload before any degradation is applied.
     ///
     /// This is the value that matters for headroom: `render()` can make an

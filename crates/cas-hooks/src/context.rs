@@ -395,7 +395,7 @@ pub fn build_context_with_scope(
     // Inject personal patterns and team suggestions from cloud (if logged in)
     let context = {
         let mut ctx = context;
-        if let Ok(patterns_section) = fetch_personal_patterns_for_context(cas_root) {
+        if let Ok(patterns_section) = fetch_personal_patterns_for_context(cas_root, input) {
             if !patterns_section.is_empty() {
                 ctx.push_str("\n\n");
                 ctx.push_str(&patterns_section);
@@ -1002,7 +1002,7 @@ fn call_claude_for_selection(prompt: &str, model: &str) -> Result<String, MemErr
 /// Returns empty string if not logged in, no patterns, or on any error.
 /// Failures are silent — personal patterns are optional enhancement.
 // gate[N-51 notice]: Personal Patterns from Cloud
-fn fetch_personal_patterns_for_context(cas_root: &Path) -> Result<String, MemError> {
+fn fetch_personal_patterns_for_context(cas_root: &Path, input: &HookInput) -> Result<String, MemError> {
     use crate::cloud::CloudConfig;
 
     let cloud_config = CloudConfig::load_from_cas_dir_inheriting_user_credentials(cas_root)
@@ -1042,34 +1042,12 @@ fn fetch_personal_patterns_for_context(cas_root: &Path) -> Result<String, MemErr
          They should be treated as high-priority proven rules.\n\n",
     );
 
-    for pattern in patterns.iter().take(20) {
-        let content = pattern
-            .get("content")
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
-        let category = pattern
-            .get("category")
-            .and_then(|v| v.as_str())
-            .unwrap_or("general");
-        let priority = pattern
-            .get("priority")
-            .and_then(|v| v.as_u64())
-            .unwrap_or(2);
-
-        let priority_label = match priority {
-            0 => "Critical",
-            1 => "High",
-            2 => "Medium",
-            _ => "Low",
-        };
-
-        // Truncate long content for context injection
-        let display_content = truncate(content, 200);
-
-        section.push_str(&format!(
-            "- [{category}] [P{priority} {priority_label}] {display_content}\n"
-        ));
+    let rules: Vec<_> = patterns.iter().take(20).map(crate::personal_rules::Rule::new).collect();
+    for rule in &rules {
+        section.push_str(&rule.line);
+        section.push('\n');
     }
+    crate::personal_rules::remember(cas_root, input, rules);
 
     if patterns.len() > 20 {
         let prefix = crate::harness_policy::own_tool_prefix();

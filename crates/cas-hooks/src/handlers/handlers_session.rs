@@ -590,6 +590,8 @@ pub fn handle_session_start(
         );
     }
 
+    crate::personal_rules::expand(&mut assembler, cas_root, &input.session_id);
+
     // Render under the aggregate budget before the worktree assertion, which
     // must stay verbatim at the very top of whatever survives.
     let context = if suppress_custom_profile_context {

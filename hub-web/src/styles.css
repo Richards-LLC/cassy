@@ -2747,7 +2747,7 @@ dialog.context-sheet[data-section="progress"] .context-sheet-where { display: bl
 .supervisor-state.idle { background: var(--state-idle); }
 .supervisor-state.needs-you { border-radius: 0; background: var(--state-warn); }
 .supervisor-state.offline { border-style: dashed; border-color: var(--state-off); background: var(--bg-raised); }
-.project-card-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-1); min-width: 0; }
+.project-card-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-1); min-width: 0; padding-right: var(--sk-project-card-seal, 0px); }
 .project-card-toggle { display: flex; flex: 1 0 auto; align-items: center; gap: var(--space-1); min-width: 0; max-width: 100%; min-height: 32px; padding: var(--space-1) var(--space-2); border: 0; border-radius: var(--radius-control); background: var(--color-transparent); color: var(--ink); text-align: left; }
 .project-card-toggle:hover { background: var(--bg-hover); color: var(--ink); }
 .project-card-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--weight-semibold) var(--fs-md)/var(--line-ui) var(--font-ui); }

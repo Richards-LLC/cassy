@@ -38,7 +38,7 @@ if ! objdump="$(release_portable_gnu_objdump)"; then
 fi
 
 file_description="$(file -Lb -- "$artifact")"
-if ! "$objdump" -f -- "$artifact" 2>/dev/null | grep -qF 'architecture: i386:x86-64'; then
+if ! "$objdump" -f -- "$artifact" 2>/dev/null | grep -qF 'file format elf64-x86-64'; then
   echo "error: ISA audit requires an x86_64 ELF object or archive; got: $file_description" >&2
   exit 2
 fi

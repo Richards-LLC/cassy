@@ -111,6 +111,29 @@ if [[ "$wrong_arch_status" -ne 2 ]]; then
   echo "$wrong_arch_output" >&2
   exit 1
 fi
+# objdump reports a Windows PE32+ executable as i386:x86-64 too.
+python3 - "$tmpdir/pe.exe" <<'PY_PE'
+import struct
+import sys
+
+dos = b"MZ" + bytes(58) + struct.pack("<I", 64)
+coff = b"PE\0\0" + struct.pack("<HHIIIHH", 0x8664, 1, 0, 0, 0, 240, 0x22)
+optional = struct.pack("<HBBIIIII", 0x20B, 0, 0, 512, 0, 0, 0x1000, 0x1000)
+optional += struct.pack("<QIIHHHHHHIIIIHH", 0x140000000, 0x1000, 512, 6, 0, 0, 0, 6, 0, 0, 0x2000, 512, 0, 3, 0)
+optional += struct.pack("<QQQQII", 0x100000, 0x1000, 0x100000, 0x1000, 0, 16) + bytes(128)
+text = struct.pack("<8sIIIIIIHHI", b".text", 1, 0x1000, 512, 512, 0, 0, 0, 0, 0x60000020)
+with open(sys.argv[1], "wb") as pe:
+    pe.write((dos + coff + optional + text).ljust(512, b"\0") + b"\xc3".ljust(512, b"\0"))
+PY_PE
+set +e
+pe_output="$($guard "$tmpdir/pe.exe" 2>&1)"
+pe_status=$?
+set -e
+if [[ "$pe_status" -ne 2 ]]; then
+  echo "FAIL PE32+ input: expected exit 2, got $pe_status" >&2
+  echo "$pe_output" >&2
+  exit 1
+fi
 echo 'ok   missing or wrong artifact fails closed'
 
 cat >"$tmpdir/ring-tree.txt" <<'EOF'

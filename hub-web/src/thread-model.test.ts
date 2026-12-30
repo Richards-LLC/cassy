@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
 import { ConversationHistory, type ConversationEvent } from "./conversation-history";
 import { blockerEvidence, cellTone, clockLabel, coalesceText, dayLabel, foldsAsStatus, messageBlocks, shownTimes, stampLabel, tableCsv, STATUS_FOLD_LIMIT, statusAsks, threadModel, type ThreadGroup } from "./thread-model";
@@ -145,6 +146,7 @@ describe("threadModel", () => {
       "![Plot](artifact:art-1)", "![Plot](plots/a.png)", "`/repo/one file.html`", "[Notes](file:///repo/notes.md#L2)",
       "/repo/report.pdf", "**/repo/report.pdf**", "*/repo/report.pdf*", "~~/repo/report.pdf~~",
       "[/repo/report.pdf](https://example.test)",
+      "![Preview [PDF]](plots/a.png)", "[Report [PDF]](file:///repo/report.pdf)",
     ]) {
       expect(foldsAsStatus(media), media).toBe(false);
     }

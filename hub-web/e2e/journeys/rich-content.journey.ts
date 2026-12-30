@@ -1013,13 +1013,13 @@ for (const variant of variants) {
       await journey.stage("Read a quiet report and open both documents live and after reload", async () => {
         const pdf = files[1]!;
         const media = `![Report preview](${named.path})\n${pdf.path}\n${report.path}`;
-        const short = `Review bundle ready. Both formats are available.\n${media}`;
+        const short = `Bundle ready.\n![Preview [PNG]](${named.path})\n[Report [PDF]](file://${pdf.path})\n[Page [HTML]](file://${report.path})`;
         expect(short.length).toBeGreaterThanOrEqual(120);
         expect(short.length).toBeLessThanOrEqual(140);
         hub.supervisorSays(PELICAN, "Building the report", { kind: "status" });
         for (const [layout, body, match] of [
           ["block", `**Review bundle**\n\n- Ready for review\n\n${media}`, "Ready for review"],
-          ["short", short, "Review bundle ready."],
+          ["short", short, "Bundle ready."],
         ] as const) {
           await hub.socketOpen(PELICAN);
           hub.supervisorSays(PELICAN, `<cas-message-quiet/>\n${body}`, { kind: "status" });
@@ -1033,7 +1033,7 @@ for (const variant of variants) {
               await expect(turn.getByRole("listitem")).toHaveText("Ready for review");
             }
             await expect(turn).not.toContainText("cas-message-quiet");
-            const image = turn.getByRole("img", { name: "Report preview", exact: true });
+            const image = turn.getByRole("img", { name: layout === "short" ? "Preview [PNG]" : "Report preview", exact: true });
             await image.scrollIntoViewIfNeeded();
             await expect.poll(() => image.evaluate((node: HTMLImageElement) => node.naturalWidth)).toBe(640);
             await expect(turn.locator(".reply-file-card")).toHaveCount(2);

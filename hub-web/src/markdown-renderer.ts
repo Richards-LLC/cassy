@@ -120,23 +120,6 @@ function linkedPath(target: string): string {
   return localFileUrlPath(target) ?? target.replace(/#L\d+(?:-L?\d+)?$/i, "");
 }
 
-// Compact status lines render inline text but never hydrate media placeholders.
-export function hasReplyMedia(source: string): boolean {
-  for (const match of source.matchAll(/`([^`\n]+)`|(!?)\[[^\]\n]*\]\(([^)\n]+)\)/g)) {
-    const [, code, image, url] = match;
-    if (code && fileReference(code)) return true;
-    if (url && (image ? imageReference(url) : fileReference(linkedPath(unwrapLinkTarget(url))))) return true;
-  }
-  // appendInline also sees paths inside emphasis and link labels. Keep the
-  // original for paths whose filenames contain literal formatting characters.
-  for (const text of [source, source.replace(/\*|~~|\[/g, " ")]) {
-    for (const slash of text.matchAll(/\//g)) {
-      if (bareFilePathAt(text, slash.index)) return true;
-    }
-  }
-  return false;
-}
-
 function inlineCode(document: Document, text: string): HTMLElement {
   const code = document.createElement("code");
   code.className = "markdown-inline-code";
@@ -394,6 +377,15 @@ function renderList(document: Document, lines: string[], start: number, baseInde
 
 export function renderMarkdown(document: Document, source: string): HTMLElement[] {
   return pairReplyImages(renderBlocks(document, source, 0));
+}
+
+// Compact status lines never hydrate media, so ask the renderer whether the full turn would.
+export function hasReplyMedia(source: string): boolean {
+  // A template's document is inert, so remote images are not fetched here.
+  const inert = document.createElement("template").content.ownerDocument;
+  const probe = inert.createElement("div");
+  probe.append(...renderMarkdown(inert, source));
+  return probe.querySelector(".markdown-image, .reply-file-pending") !== null;
 }
 
 function renderBlocks(document: Document, source: string, quoteDepth: number): HTMLElement[] {

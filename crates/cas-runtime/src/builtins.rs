@@ -291,6 +291,13 @@ fn prepare_finish(harness: SupervisorCli, target_dir: &Path) -> std::io::Result<
 /// All built-in skills managed by Cassy
 pub const BUILTIN_SKILLS: &[BuiltinFile] = &[
     BuiltinFile { path: "skills/cas-brand-guide/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-brand-guide/SKILL.md") },
+    BuiltinFile { path: "skills/hitchhiker-guide/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/hitchhiker-guide/SKILL.md") },
+    BuiltinFile { path: "skills/hitchhiker-guide/references/brand-kit.md", content: include_str!("../../../cas-cli/src/builtins/skills/hitchhiker-guide/references/brand-kit.md") },
+    BuiltinFile { path: "skills/hitchhiker-guide/references/ci-and-deploy.md", content: include_str!("../../../cas-cli/src/builtins/skills/hitchhiker-guide/references/ci-and-deploy.md") },
+    BuiltinFile { path: "skills/hitchhiker-guide/references/infra.md", content: include_str!("../../../cas-cli/src/builtins/skills/hitchhiker-guide/references/infra.md") },
+    BuiltinFile { path: "skills/hitchhiker-guide/references/overview-and-strings.md", content: include_str!("../../../cas-cli/src/builtins/skills/hitchhiker-guide/references/overview-and-strings.md") },
+    BuiltinFile { path: "skills/hitchhiker-guide/references/procedures-and-docs.md", content: include_str!("../../../cas-cli/src/builtins/skills/hitchhiker-guide/references/procedures-and-docs.md") },
+    BuiltinFile { path: "skills/hitchhiker-guide/references/setup-and-audit.md", content: include_str!("../../../cas-cli/src/builtins/skills/hitchhiker-guide/references/setup-and-audit.md") },
     BuiltinFile { path: "skills/cas-android-qa/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-android-qa/SKILL.md") },
     BuiltinFile { path: "skills/cas-browser-audit/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-browser-audit/SKILL.md") },
     BuiltinFile { path: "skills/cas-playwright-tests/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-playwright-tests/SKILL.md") },
@@ -1150,6 +1157,13 @@ pub const BUILTIN_WORKFLOWS: &[BuiltinFile] = &[
 /// `cas-codex-supervisor-checklist` and the `agents/openai.yaml` policies.
 pub const CODEX_BUILTIN_SKILLS: &[BuiltinFile] = &[
     BuiltinFile { path: "skills/cas-brand-guide/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-brand-guide/SKILL.md") },
+    BuiltinFile { path: "skills/hitchhiker-guide/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/hitchhiker-guide/SKILL.md") },
+    BuiltinFile { path: "skills/hitchhiker-guide/references/brand-kit.md", content: include_str!("../../../cas-cli/src/builtins/skills/hitchhiker-guide/references/brand-kit.md") },
+    BuiltinFile { path: "skills/hitchhiker-guide/references/ci-and-deploy.md", content: include_str!("../../../cas-cli/src/builtins/skills/hitchhiker-guide/references/ci-and-deploy.md") },
+    BuiltinFile { path: "skills/hitchhiker-guide/references/infra.md", content: include_str!("../../../cas-cli/src/builtins/skills/hitchhiker-guide/references/infra.md") },
+    BuiltinFile { path: "skills/hitchhiker-guide/references/overview-and-strings.md", content: include_str!("../../../cas-cli/src/builtins/skills/hitchhiker-guide/references/overview-and-strings.md") },
+    BuiltinFile { path: "skills/hitchhiker-guide/references/procedures-and-docs.md", content: include_str!("../../../cas-cli/src/builtins/skills/hitchhiker-guide/references/procedures-and-docs.md") },
+    BuiltinFile { path: "skills/hitchhiker-guide/references/setup-and-audit.md", content: include_str!("../../../cas-cli/src/builtins/skills/hitchhiker-guide/references/setup-and-audit.md") },
     BuiltinFile { path: "skills/cas-android-qa/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-android-qa/SKILL.md") },
     BuiltinFile { path: "skills/cas-browser-audit/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-browser-audit/SKILL.md") },
     BuiltinFile { path: "skills/cas-playwright-tests/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-playwright-tests/SKILL.md") },
@@ -2033,6 +2047,13 @@ pub const GROK_BUILTIN_AGENTS: &[BuiltinFile] = &[
 /// Grok's SessionStart hooks follow the Claude contract.
 pub const GROK_BUILTIN_SKILLS: &[BuiltinFile] = &[
     BuiltinFile { path: "skills/cas-brand-guide/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-brand-guide/SKILL.md") },
+    BuiltinFile { path: "skills/hitchhiker-guide/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/hitchhiker-guide/SKILL.md") },
+    BuiltinFile { path: "skills/hitchhiker-guide/references/brand-kit.md", content: include_str!("../../../cas-cli/src/builtins/skills/hitchhiker-guide/references/brand-kit.md") },
+    BuiltinFile { path: "skills/hitchhiker-guide/references/ci-and-deploy.md", content: include_str!("../../../cas-cli/src/builtins/skills/hitchhiker-guide/references/ci-and-deploy.md") },
+    BuiltinFile { path: "skills/hitchhiker-guide/references/infra.md", content: include_str!("../../../cas-cli/src/builtins/skills/hitchhiker-guide/references/infra.md") },
+    BuiltinFile { path: "skills/hitchhiker-guide/references/overview-and-strings.md", content: include_str!("../../../cas-cli/src/builtins/skills/hitchhiker-guide/references/overview-and-strings.md") },
+    BuiltinFile { path: "skills/hitchhiker-guide/references/procedures-and-docs.md", content: include_str!("../../../cas-cli/src/builtins/skills/hitchhiker-guide/references/procedures-and-docs.md") },
+    BuiltinFile { path: "skills/hitchhiker-guide/references/setup-and-audit.md", content: include_str!("../../../cas-cli/src/builtins/skills/hitchhiker-guide/references/setup-and-audit.md") },
     BuiltinFile { path: "skills/cas-android-qa/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-android-qa/SKILL.md") },
     BuiltinFile { path: "skills/cas-browser-audit/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-browser-audit/SKILL.md") },
     BuiltinFile { path: "skills/cas-playwright-tests/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-playwright-tests/SKILL.md") },
@@ -3183,6 +3204,7 @@ pub const GENERAL_PARITY_CAPABILITIES: &[RequiredCapability] = &[
     },
     RequiredCapability { id: "cas-writing-tests", claude: Some("skills/cas-writing-tests"), codex: Some("skills/cas-writing-tests"), grok: Some("skills/cas-writing-tests"), note: "" },
     RequiredCapability { id: "cas-brand-guide", claude: Some("skills/cas-brand-guide"), codex: Some("skills/cas-brand-guide"), grok: Some("skills/cas-brand-guide"), note: "" },
+    RequiredCapability { id: "hitchhiker-guide", claude: Some("skills/hitchhiker-guide"), codex: Some("skills/hitchhiker-guide"), grok: Some("skills/hitchhiker-guide"), note: "" },
     RequiredCapability { id: "cas-android-qa", claude: Some("skills/cas-android-qa"), codex: Some("skills/cas-android-qa"), grok: Some("skills/cas-android-qa"), note: "" },
     RequiredCapability { id: "cas-playwright-tests", claude: Some("skills/cas-playwright-tests"), codex: Some("skills/cas-playwright-tests"), grok: Some("skills/cas-playwright-tests"), note: "" },
     RequiredCapability {
@@ -4793,6 +4815,7 @@ pub const SHIPPED_NON_CAS_SKILL_DIRS: &[&str] = &[
     "design-spec",
     "fallow",
     "finish",
+    "hitchhiker-guide",
     "mcp-integration",
     "project-overview",
     // Retired: renamed cas-release-notes (it collided with Grok's built-in

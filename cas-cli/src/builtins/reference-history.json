@@ -2668,6 +2668,7 @@
       "6fa38ff3df12fbd144760a36762fa8f82cec061a4b4fd0ff705c1d108fe123ff",
       "707015ea12b8794adfeaa3b0f878a35cb8e9073298502cf0867c34e833bc4021",
       "713bbb2ac570f90d548649e888c36b89b4ec6a72d6a3ebddee8c3b8f2bbd0d1e",
+      "715b3ea8097761adbf5e7e252ee619ccc01918ed1c00d354963120158319a9f3",
       "71dfc4134206d52da5de47adba68061ab2d31aecbddd44a279732744132d87d2",
       "720ef9587b83853db3c9a2cf31d41c4bd98cf964a35b6e7db8a53c0e46698961",
       "726aadd4fe13c2135d6aece6452438fb2a76928b45cba9c3f12c2af3e5e601cc",
@@ -5495,6 +5496,36 @@
       "e6ba7845be8ad0e6fde60cfc7ba4f24c200c5a6f4d75cab7e4dcadb463796e10",
       "fb4ed2ad89b1dfebad972d033b1aea12cc964448e66a66be80a3a01d2d8ad008",
       "fbf37c50491642d4e80d92a312b08f2c1b92d507a892841f4e92c259a136fdab"
+    ],
+    "skills/hitchhiker-guide/SKILL.md": [
+      "02b0fffbf9ff4b8ede3db86d383ef11f5b46d541b01ccfb6ea36bbebf15fc172",
+      "338b581505aa142d99c660c76103b4910dff0da9b3412386a375ed60b1697285",
+      "4f7b962acfbe0467858ea40ea02d78aee2145ba0906d8bc69bb40ae7603e9288",
+      "9206e3ca1172355c56f4e9d3157f439be0e158e221c7d849b8ae97b579009aef"
+    ],
+    "skills/hitchhiker-guide/references/brand-kit.md": [
+      "03f4e2c9d4619fb1dca6b90b49b8e24b60077b6dae94ece48726fa10da24d9d7",
+      "f214a2680c3e0b2497d6ee4c444f66efa4d9adc7581c1f618e5125a572f24102"
+    ],
+    "skills/hitchhiker-guide/references/ci-and-deploy.md": [
+      "b88f4e980f90a819a6ff6b27915b1882235a2572641a493957e586e19b7d9f2e",
+      "ff5f3befe3c6dbedc3ea07e029e402adc1c07fad443f783f31cc7dd2f376d5b7"
+    ],
+    "skills/hitchhiker-guide/references/infra.md": [
+      "bc4b881fd866a9fcdf5194476ea178678c362a4b81fcc481937ed8b6338968cb",
+      "f75a4f9316ed41ca5812cb473bcd9639a06d3d903d33776a2c32941d7c776e98"
+    ],
+    "skills/hitchhiker-guide/references/overview-and-strings.md": [
+      "223ecec0996e7175fc2751d38f33eb3df0168b1e96a14113487ad5fac1855e70",
+      "a7e2f97b8970f3a4675947495ceb06a76b87675e147e46c2eb7c56ac2b375e3d"
+    ],
+    "skills/hitchhiker-guide/references/procedures-and-docs.md": [
+      "7035b2413db58b2d68754004a1aa687c278c1a2642c6ea87f9125d96d7d9132e",
+      "bbba6ee6cdfd12d9184d433f03bb715bb382377643022b2971216a97d90c58d6"
+    ],
+    "skills/hitchhiker-guide/references/setup-and-audit.md": [
+      "14c8506d109d163f24d7d9d57c786a96468e507af9b9ce2be96a47580927e053",
+      "cb3537b586a57373f5d8ab377c862a648417b52aa3feb897f8c8c53d7cb9ea94"
     ],
     "skills/mcp-integration/SKILL.md": [
       "071b55cf3eba62aefde0c6a59aa61310945b71d742b2ee4939f2bb7c9f6cb6cd",

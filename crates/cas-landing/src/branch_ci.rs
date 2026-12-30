@@ -229,6 +229,15 @@ pub fn fetch_branch_ci(sha: &str, cwd: &Path, repo: &str, binary: &Path) -> GhAp
 #[track_caller]
 pub fn fetch_branch_ci_within(sha: &str, cwd: &Path, repo: &str, binary: &Path, timeout: Duration) -> GhApiOutput {
     let mut output = fetch_branch_check_runs(sha, cwd, repo, binary, timeout);
+    if output.success && names_another_commit(sha, &output.stdout) {
+        output = GhApiOutput {
+            success: false,
+            status: "wrong commit".to_string(),
+            stdout: Vec::new(),
+            // No SHA here: the classifier reads "404" or "422" as a missing commit.
+            stderr: b"GitHub's check runs name another commit".to_vec(),
+        };
+    }
     let standing = STANDING_CI_READS.with(std::cell::Cell::get).is_some();
     let read = |endpoint: String| {
         let fetch = || {
@@ -257,6 +266,17 @@ pub fn fetch_branch_ci_within(sha: &str, cwd: &Path, repo: &str, binary: &Path, 
         output.stdout = checks;
     }
     output
+}
+
+/// Whether any of these check runs names a commit other than `sha`. One such
+/// run makes the whole answer contradictory, so none of it is evidence for
+/// `sha`. A run that names no commit is taken as the answer to the question.
+fn names_another_commit(sha: &str, checks: &[u8]) -> bool {
+    serde_json::from_slice::<serde_json::Value>(checks).ok()
+        .and_then(|response| response.get("check_runs")?.as_array().cloned())
+        .is_some_and(|runs| runs.iter()
+            .filter_map(|run| run.get("head_sha")?.as_str())
+            .any(|head| head != sha))
 }
 
 const SLOT_PROBE_WORKFLOW: &str = "mac-ci-runner-probe.yml";

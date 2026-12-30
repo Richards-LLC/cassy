@@ -1624,7 +1624,7 @@ pub fn run_harness_with_timing(
             stop(&mut child);
             return Err(format!("harness stopped at its deadline {}", deadline.to_rfc3339()));
         }
-        std::thread::sleep(HARNESS_POLL);
+        std::thread::sleep(cas_types::test_wait("harness_poll").unwrap_or(HARNESS_POLL));
     };
     record_harness(root, dispatch, None);
     let read = |path: &Path| std::fs::read(path).map_err(|e| e.to_string());

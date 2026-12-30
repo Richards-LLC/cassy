@@ -675,6 +675,10 @@ pub async fn command_receipts_expire_after_the_replay_window_but_replays_inside_
         let reference = format!("cmd-{n}");
         let sent = daemon.dispatch_supervisor_command(compact.clone(), reference.clone(), owner.clone()).await
             .unwrap_or_else(|error| panic!("command {n} refused: {error:#}"));
+        tokio::task::yield_now().await;
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_millis(200)).await;
+        tokio::time::resume();
         assert!(matches!(sent, DaemonMessage::SupervisorCommandReceipt { receipt } if receipt.phase == Phase::Submitted));
         tokio::time::timeout(Duration::from_secs(5), async {
             while daemon.app.mux.pane_inject_busy(&name) { tokio::task::yield_now().await; }

@@ -39,7 +39,7 @@
 pub const CAS_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 mod unit_test_process;
-pub use unit_test_process::{in_unit_test_process, mark_unit_test_process};
+pub use unit_test_process::{in_unit_test_process, mark_unit_test_process, set_test_wait, test_wait};
 
 pub mod error;
 pub mod fs_stamp;

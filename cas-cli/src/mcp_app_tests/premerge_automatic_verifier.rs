@@ -673,6 +673,7 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
         eprintln!("{}", String::from_utf8_lossy(&result.stderr));
         return;
     }
+    cas_types::set_test_wait("harness_poll", Some(std::time::Duration::from_millis(50)));
     for status in [
         "harness_failed",
         "approved",

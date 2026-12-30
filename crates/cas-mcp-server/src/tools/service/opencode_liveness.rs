@@ -121,6 +121,10 @@ fn export_session_with_deadline(
         .current_dir(&directory)
         .env_remove("OPENCODE_CONFIG_CONTENT");
     if let Some(database) = &observation.state.database {
+        // Without its folder OpenCode says only that its server did not start.
+        if !Path::new(database).is_file() {
+            return Err("its database was removed when the worker was retired".to_string());
+        }
         command.env("OPENCODE_DB", database);
     }
     if let Some(account_dir) = account_dir {
@@ -281,25 +285,31 @@ mod tests {
         let account = TempDir::new().unwrap();
         let cas_id = "opencode-isolated";
         let mut state = state(&root, cas_id, directory.path());
-        state.database = Some("/data/worker.db".to_string());
+        let database = root.path().join("worker.db").display().to_string();
+        state.database = Some(database.clone());
         let script = root.path().join("fake-opencode");
         crate::test_paths::warm_stub(
             &script,
             "#!/bin/sh\nprintf '{\"messages\":[{\"type\":\"user\",\"text\":\"%s|%s|%s|%s\"}]}' \"$PWD\" \"$CAS_OPENCODE_ACCOUNT_DIR\" \"$OPENCODE_DB\" \"$*\"\n",
         );
 
-        let rendered = export_session_with_deadline(
-            &script,
-            &OpenCodeObservation {
-                state,
-                verdict: OpenCodeLivenessVerdict::Signal(OpenCodeLiveness::Idle),
-            },
-            Some(account.path().to_str().unwrap()),
-            Duration::from_secs(30),
-        )
-        .unwrap();
+        let observation = OpenCodeObservation {
+            state,
+            verdict: OpenCodeLivenessVerdict::Signal(OpenCodeLiveness::Idle),
+        };
+        let export = || {
+            export_session_with_deadline(
+                &script,
+                &observation,
+                Some(account.path().to_str().unwrap()),
+                Duration::from_secs(30),
+            )
+        };
+        assert!(export().is_err(), "OpenCode never runs on a retired worker's missing database");
+        std::fs::write(&database, "").unwrap();
+        let rendered = export().unwrap();
         assert_eq!(rendered, format!(
-            "[user] {}|{}|/data/worker.db|session export ses_test-root --standalone\n",
+            "[user] {}|{}|{database}|session export ses_test-root --standalone\n",
             directory.path().canonicalize().unwrap().display(),
             account.path().display()
         ));

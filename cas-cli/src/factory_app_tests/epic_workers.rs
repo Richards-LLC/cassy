@@ -276,6 +276,13 @@ async fn held_worktree_cleanup_leaves_control_and_reserves_name_cas_f9f7() {
     });
     let mut app = FactoryApp::for_test_at(cas.clone());
     app.set_worktree_manager_for_test(manager);
+    let databases = cas.join("opencode/agents");
+    for agent in [name, "other-worker"] {
+        std::fs::create_dir_all(databases.join(agent)).unwrap();
+        for file in ["opencode.db", "opencode.db-wal", "opencode.db-shm"] {
+            std::fs::write(databases.join(agent).join(file), "fake login").unwrap();
+        }
+    }
     if !dead {
     let pty = cas_mux::Pty::spawn(name, cas_mux::PtyConfig {
         command: "/bin/sleep".into(), args: vec!["300".into()],
@@ -327,6 +334,8 @@ async fn held_worktree_cleanup_leaves_control_and_reserves_name_cas_f9f7() {
         app.poll_worker_worktree_cleanups();
         std::thread::park_timeout(Duration::from_millis(1));
     }
+    assert!(!databases.join(name).exists(), "dead={dead}: a retired worker keeps no copy of the logins");
+    assert!(databases.join("other-worker/opencode.db").exists());
     assert_eq!(worker.exists(), dead, "dead registrations retain their checkout; live shutdown reclaims it");
     assert!(!target.exists(), "target retirement finishes before checkout removal");
     assert!(!recovery_path.exists(), "successful cleanup removes its recovery intent");

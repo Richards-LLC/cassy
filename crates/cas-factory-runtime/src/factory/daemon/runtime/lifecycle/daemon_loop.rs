@@ -1189,6 +1189,9 @@ impl FactoryDaemon {
                 "still running; tasks retained".to_string()
             } else if !records.is_empty() && records.iter().all(|record| status(record) == ProcessGroupStatus::Gone) {
                 ended.workers_stopped.push(name.clone());
+                if let Err(error) = cas_pty::opencode::remove_agent_folder(self.app.cas_dir(), &name) {
+                    tracing::warn!(%error, worker = %name, "OpenCode database left for host retention");
+                }
                 use crate::factory::app::render_and_ops::epic_workers as bindings;
                 let interruption = bindings::Interruption {
                     session: &self.session_name, reason: &ended.reason, evidence: &state,

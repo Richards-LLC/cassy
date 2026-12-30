@@ -7,6 +7,32 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [5.40.0] - 2026-12-30
+
+### Removed — CI
+
+- **Pushes to main no longer start a failing release-notes run** — Was: every
+  push to main started an internal release notes workflow that failed with zero
+  jobs, because a public repository cannot call a private reusable workflow.
+  Now: the workflow is gone.
+
+<!-- ci-jobs-removed: internal-release-notes.yml:release-notes -->
+
+### Added — Hitchhiker's Guide
+
+- **Supervisors can manage their own project's Guide entry and secrets** — Was:
+  running `hitchhiker` against 1Password without prompts needed the service
+  account token in the shell. Now: `cas guide token set` saves it in a private
+  file, and `cas guide exec -- <hitchhiker arguments>` gives it to that one
+  process. Workers cannot use it, and a supervisor gets only its own project's
+  token.
+
+### Fixed — Hitchhiker's Guide
+
+- **Retired projects no longer block the Guide** — Was: one entry with
+  `classification: legacy` made Cassy refuse all of `projects.yaml`. Now: the
+  CLI, MCP and Commander read and save it.
+
 ## [5.39.0] - 2026-12-30
 
 ### Added — Factory

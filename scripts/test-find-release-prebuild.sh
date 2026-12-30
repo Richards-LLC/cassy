@@ -513,6 +513,16 @@ jq --arg tree "$(git -C "$script_dir" rev-parse 'HEAD^{tree}')" \
 out="$(cd "$script_dir" && FAKE_RECENT_RUNS_JSON="$tmp/recent-head.json" run_lookup "$head" 2>/dev/null)"
 expect_field "$out" found true 'a failed commit API call still finds the same-tree run'
 
+# A live Linux route job counts as a dispatched Linux build; a finished one does not.
+for conclusion in null '"success"'; do
+    printf '{"jobs":[{"name":"Route Linux prebuild","conclusion":%s,"steps":[]}]}' "$conclusion" >"$tmp/jobs.json"
+    expected=linux
+    [[ "$conclusion" == null ]] || expected=''
+    out="$(cd "$script_dir" && FAKE_JOBS_JSON="$tmp/jobs.json" FAKE_RECENT_RUNS_JSON="$tmp/recent-head.json" \
+        run_lookup --dispatched "$head")"
+    expect_field "platform=$out" platform "$expected" "dispatched platforms with a Linux route conclusion of $conclusion"
+done
+
 # A platform is ready after its successful upload, before the sibling build
 # or cache housekeeping completes. Read the real Jobs API boundary.
 echo '{"workflow_runs":[{"id":111,"status":"in_progress","conclusion":null}]}' >"$tmp/runs.json"

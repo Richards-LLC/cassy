@@ -136,7 +136,8 @@ if [[ "$sha" == --dispatched ]]; then
               .jobs[] | [.steps[]? | select(.name == "Upload artifact") | .conclusion] as $uploads
               | select((.conclusion == null and ($uploads | all(. == null or . == "success")))
                        or (.conclusion == "success" and $uploads == ["success"]))
-              | if .name == "Prebuild Linux x86_64" then "linux"
+              | if .name == "Prebuild Linux x86_64" or
+                     (.name == "Route Linux prebuild" and .conclusion == null) then "linux"
                 elif .name == "Prebuild macOS ARM64" or
                      (.name == "Route macOS prebuild" and .conclusion == null) then "macos"
                 else empty end'

@@ -656,31 +656,45 @@ async fn replay_premerge_rejection(transactional: bool) {
 }
 
 #[tokio::test]
-async fn premerge_rejection_notice_carries_findings_cas_381f() {
-    let mut env = TestEnvGuard::temp_home();
-    let dir = tempfile::tempdir().unwrap();
-    let root = crate::store::init_cas_dir(dir.path()).unwrap();
-    env.set("CAS_ROOT", &root);
-    let core = CasCore::with_daemon(root.clone(), None, None);
-    let owner = cas_types::Agent::new_with_role("owner".into(), "supervisor".into(), cas_types::AgentRole::Supervisor);
-    core.open_agent_store().unwrap().register(&owner).unwrap();
-    let task = Task::new("cas-381f-fixture".into(), "Review".into());
-    core.open_task_store().unwrap().add(&task).unwrap();
-    let dispatch = cas_store::create_verification_dispatch(&root, &task.id, "worker", &owner.id,
-        chrono::Utc::now() + chrono::Duration::minutes(10)).unwrap();
-    let mut verdict = cas_types::Verification::new("verdict".into(), task.id.clone());
+async fn premerge_rejection_reports_findings_and_lands_on_the_operators_merge_it() {
+    let ApprovedTrainDelivery { _env, dir, root, core, task, source, dispatch, .. } = train_delivery("epic/train", None, None);
+    core.set_agent_id_for_testing(dispatch.owner_agent_id.clone());
+    let says = |words: &str| super::memory_lifecycle_regressions::policy_operator_message(dir.path(), words);
+    let early = says("merge it");
+    let mut verdict = Verification::new("verdict".into(), task.id.clone());
     verdict.status = VerificationStatus::Rejected;
     verdict.provenance = VerificationProvenance::SupervisorDirect;
-    verdict.agent_id = Some(owner.id.clone());
-    verdict.issuer_agent_id = Some(owner.id.clone());
+    verdict.agent_id = Some(dispatch.owner_agent_id.clone());
+    verdict.issuer_agent_id = verdict.agent_id.clone();
     verdict.summary = "REJECTED: candidate loses the operator draft".into();
     verdict.dispatch_id = Some(dispatch.id.clone());
     record_supervisor_rejection(&root, &verdict, &dispatch);
     assert!(crate::mcp::tools::core::task::repeat_review::settle(&root, &task.id).unwrap().is_none());
     core.continue_premerge_after_verdict(&dispatch, verdict.status).await.unwrap();
-    let prompts = crate::store::open_prompt_queue_store(&root).unwrap().peek_all(10).unwrap();
-    assert_eq!(prompts.len(), 1);
-    assert!(prompts[0].prompt.contains(&verdict.summary), "supervisor needs the actual findings: {:?}", prompts[0]);
+    let queue = crate::store::open_prompt_queue_store(&root).unwrap();
+    let prompts = queue.peek_all(10).unwrap();
+    assert_eq!(prompts.iter().filter(|row| row.prompt.contains(&verdict.summary)).count(), 1, "{prompts:?}");
+
+    let approve = |message: i64| core.cas_verification_add(rmcp::handler::server::wrapper::Parameters(serde_json::from_value(serde_json::json!({
+        "task_id": task.id, "dispatch_id": dispatch.id, "status": "approved", "summary": format!("operator #{message}"),
+    })).unwrap()));
+    let history = || core.open_verification_store().unwrap().get_for_task(&task.id).unwrap();
+    let unverified = queue.enqueue("commander:Operator@Phone", "supervisor", "merge it").unwrap();
+    let lane = root.join("worktrees/worker");
+    for (case, message) in [("early", early), ("unverified", unverified), ("negated", says("don't merge it")),
+        ("withdrawn", says("merge it? no")), ("other task", says("merge it, cas-0eb1")),
+        ("held task", says(&format!("merge it for cas-0eb1, keep {} on hold", task.id))), ("curly", says("merge it? don’t")), ("moved tip", says("merge it"))] {
+        if case == "moved tip" { commit_file(&lane, "later.txt", "later\n", "later"); }
+        let refused = approve(message).await.expect_err(case);
+        assert_eq!(crate::gates::codes_in(&refused.message), ["G-155"], "{case}");
+        assert_eq!(history().len(), 1, "{case}");
+        assert_eq!(core.open_task_store().unwrap().get(&task.id).unwrap().status, cas_types::TaskStatus::AwaitingMerge, "{case}");
+    }
+    run(&lane, &["reset", "-q", "--hard", &source]);
+    let accepted = approve(says("yes, merge it")).await.unwrap();
+    assert!(landed(dir.path(), &source, "epic/train"), "{accepted:?}");
+    assert_eq!(cas_store::get_latest_verification_dispatch(&root, &task.id).unwrap().unwrap().id, dispatch.id);
+    assert!(history().len() == 2 && history().iter().any(|row| row.id == verdict.id && row.is_rejected() && row.summary == verdict.summary));
 }
 
 #[tokio::test]

@@ -29,6 +29,13 @@ pub fn direct_verdict(dispatch: &VerificationDispatch) -> String {
     )
 }
 
+pub fn operator_merge(task_id: &str, dispatch_id: &str) -> String {
+    format!(
+        "If the operator answers this rejection with \"merge it\", record that on the same dispatch and the merge continues: {}verification action=add task_id={task_id} dispatch_id={dispatch_id} status=approved summary=\"operator #<message id>\".",
+        tool_prefix::supervisor_prefix(),
+    )
+}
+
 pub const ACCOUNTS_EXHAUSTED_CODE: &str = "verifier_accounts_exhausted";
 
 pub fn waiting_on_exhausted_accounts(verdict: &Verification) -> bool {

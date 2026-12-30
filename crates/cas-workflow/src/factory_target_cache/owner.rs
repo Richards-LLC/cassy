@@ -822,6 +822,11 @@ pub fn write_release_runner(dir: &Path) -> io::Result<PathBuf> {
     write_executable(dir, "release-target-lease-runner.sh", RELEASE_RUNNER)
 }
 
+/// cas-5b1144f9: the shared sccache server remembers the first compiler path it
+/// sees. A worker check's PATH names rustc through a per-run symlink that is
+/// deleted with the run, so hand sccache the permanent file behind it. When
+/// that file has another name (a rustup proxy dispatches on argv[0]), run the
+/// compiler without sccache.
 pub fn write_sccache_wrapper(dir: &Path) -> io::Result<PathBuf> {
     let entry = r#"if [[ ! -x "$CAS_WORKER_SCCACHE" ]]; then exec "$@"; fi
 if [[ -n "${CAS_WORKER_SANDBOX_SCCACHE_DIR:-}" ]]; then
@@ -831,7 +836,17 @@ if [[ -n "${CAS_WORKER_SANDBOX_SCCACHE_DIR:-}" ]]; then
 else
   export TMPDIR=/tmp
 fi
-set -- "$CAS_WORKER_SCCACHE" "$@"
+compiler="$(type -P -- "$1")"
+while [[ -L "$compiler" ]]; do
+  link="$(readlink "$compiler")"
+  [[ "$link" == /* ]] || link="${compiler%/*}/$link"
+  compiler="$link"
+done
+if [[ -x "$compiler" && "${compiler##*/}" == "${1##*/}" ]]; then
+  set -- "$CAS_WORKER_SCCACHE" "$compiler" "${@:2}"
+else
+  exec "$@"
+fi
 "#;
     write_executable(dir, "worker-sccache-wrapper.sh", &RELEASE_RUNNER.replacen("#!/bin/bash\n", &format!("#!/bin/bash\n{entry}"), 1))
 }
@@ -950,6 +965,42 @@ mod tests {
         // without changing the process-wide umask in parallel tests.
         fs::set_permissions(&worker, fs::Permissions::from_mode(0o775)).unwrap();
         (temp, root, worker)
+    }
+
+    #[test]
+    fn sccache_outlives_the_run_that_started_it_cas_5b1144f9() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let wrapper = write_sccache_wrapper(root).unwrap();
+        // Like the shared server: keep using the first compiler path it saw.
+        let sccache = write_executable(root, "sccache", r#"#!/bin/bash
+server="${0%/*}/server"
+[[ -e "$server" ]] || type -P -- "$1" > "$server"
+exec "$(cat "$server")" "${@:2}"
+"#).unwrap();
+        let report = "#!/bin/bash\nprintf '%s|' \"${0##*/}\" \"$@\"\n";
+        let rustc = write_executable(&root.join("toolchain"), "rustc", report).unwrap();
+        let rustup = write_executable(&root.join("cargo"), "rustup", report).unwrap();
+        // Each run reaches its compiler through a symlink deleted with the run.
+        let run = |target: &Path| {
+            let bin = tempfile::tempdir_in(root).unwrap();
+            std::os::unix::fs::symlink(target, bin.path().join("rustc")).unwrap();
+            let output = std::process::Command::new(&wrapper)
+                .args(["rustc", "--crate-name", "a b", ""])
+                .env("PATH", format!("{}:/usr/bin:/bin", bin.path().display()))
+                .env("CAS_WORKER_SCCACHE", &sccache)
+                .env_remove("CAS_WORKER_SANDBOX_SCCACHE_DIR")
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+            String::from_utf8(output.stdout).unwrap()
+        };
+        assert_eq!(run(&rustc), "rustc|--crate-name|a b||");
+        assert_eq!(run(&rustc), "rustc|--crate-name|a b||");
+        // A rustup proxy must still be called as rustc, not as rustup.
+        fs::remove_file(root.join("server")).unwrap();
+        assert_eq!(run(&rustup), "rustc|--crate-name|a b||");
+        assert_eq!(run(&rustup), "rustc|--crate-name|a b||");
     }
 
     #[test]

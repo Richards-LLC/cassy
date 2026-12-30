@@ -64,6 +64,44 @@ fi
 grep -qi 'vcvttsd2usi' <<<"$seeded_output"
 echo 'ok   seeded AVX-512 artifact rejected'
 
+# 0x62 as an immediate or displacement is data, so it must pass. Several MiB of
+# it makes the audit split the file at addresses inside those immediates.
+cat >"$tmpdir/data-62.S" <<'EOF'
+.text
+.globl main
+.type main, @function
+main:
+  mov $0x62, %al
+  mov 0x62(%rax), %ecx
+  mov 0x62626262(%rax), %rcx
+  .rept 300000
+  movabs $0x6262626262626262, %rax
+  xor %eax, %eax
+  nop
+  .endr
+#ifdef PREFIXED_EVEX
+  .byte 0x66, 0x48, 0x62, 0xf1, 0xff, 0x08, 0x78, 0xc8
+#endif
+  ret
+EOF
+"${compiler[@]}" "$tmpdir/data-62.S" -o "$tmpdir/data-62"
+"${compiler[@]}" -DPREFIXED_EVEX "$tmpdir/data-62.S" -o "$tmpdir/prefixed-evex"
+
+data_output="$($guard "$tmpdir/data-62")"
+grep -qF 'evex_avx512=absent' <<<"$data_output"
+echo 'ok   0x62 immediates and displacements accepted'
+
+set +e
+prefixed_output="$($guard "$tmpdir/prefixed-evex" 2>&1)"
+prefixed_status=$?
+set -e
+if [[ "$prefixed_status" -ne 1 ]] || ! grep -q '66 48 62' <<<"$prefixed_output"; then
+  echo "FAIL prefixed EVEX instruction: expected exit 1 naming it, got $prefixed_status" >&2
+  echo "$prefixed_output" >&2
+  exit 1
+fi
+echo 'ok   prefixed EVEX instruction rejected'
+
 set +e
 wrong_arch_output="$($guard "$tmpdir/baseline.S" 2>&1)"
 wrong_arch_status=$?
@@ -71,6 +109,29 @@ set -e
 if [[ "$wrong_arch_status" -ne 2 ]]; then
   echo "FAIL non-ELF input: expected exit 2, got $wrong_arch_status" >&2
   echo "$wrong_arch_output" >&2
+  exit 1
+fi
+# objdump reports a Windows PE32+ executable as i386:x86-64 too.
+python3 - "$tmpdir/pe.exe" <<'PY_PE'
+import struct
+import sys
+
+dos = b"MZ" + bytes(58) + struct.pack("<I", 64)
+coff = b"PE\0\0" + struct.pack("<HHIIIHH", 0x8664, 1, 0, 0, 0, 240, 0x22)
+optional = struct.pack("<HBBIIIII", 0x20B, 0, 0, 512, 0, 0, 0x1000, 0x1000)
+optional += struct.pack("<QIIHHHHHHIIIIHH", 0x140000000, 0x1000, 512, 6, 0, 0, 0, 6, 0, 0, 0x2000, 512, 0, 3, 0)
+optional += struct.pack("<QQQQII", 0x100000, 0x1000, 0x100000, 0x1000, 0, 16) + bytes(128)
+text = struct.pack("<8sIIIIIIHHI", b".text", 1, 0x1000, 512, 512, 0, 0, 0, 0, 0x60000020)
+with open(sys.argv[1], "wb") as pe:
+    pe.write((dos + coff + optional + text).ljust(512, b"\0") + b"\xc3".ljust(512, b"\0"))
+PY_PE
+set +e
+pe_output="$($guard "$tmpdir/pe.exe" 2>&1)"
+pe_status=$?
+set -e
+if [[ "$pe_status" -ne 2 ]]; then
+  echo "FAIL PE32+ input: expected exit 2, got $pe_status" >&2
+  echo "$pe_output" >&2
   exit 1
 fi
 echo 'ok   missing or wrong artifact fails closed'

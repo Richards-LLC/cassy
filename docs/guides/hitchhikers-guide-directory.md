@@ -49,7 +49,7 @@ and Cassy hands it that project's 1Password token:
 wl-paste | cas guide token set            # reads the token from standard input; pbpaste on macOS
 cas guide token status                    # present, missing or unsafe
 cas guide exec -- sync pull               # any hitchhiker arguments after --
-cas guide exec -- secrets vaults check
+cas guide exec -- secrets vaults check <slug> --json
 cas guide token clear
 ```
 

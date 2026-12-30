@@ -694,14 +694,29 @@ pub fn assigned_worker_checkout(cas_root: &Path, task: &cas_types::Task) -> Resu
         .context("assigned worker checkout is unavailable")
 }
 
-/// A cross-repo worker runs under the source factory, but spawn allocates
-/// its Cargo cache in the target store. Resolve that store only for the
-/// caller's exact registered checkout and live task binding.
-fn assigned_target_cache_store(cas_root: &Path, repo: &Path) -> Option<PathBuf> {
+/// The lease generation and recorded branch that authorize access to a
+/// target store. Renewal keeps this identity; releasing/reclaiming does not.
+#[derive(PartialEq, Eq)]
+struct CrossRepoBinding {
+    worker_id: String,
+    worker_name: String,
+    factory_session: Option<String>,
+    task_id: String,
+    lease_epoch: u64,
+    checkout: PathBuf,
+    branch_start: cas_types::FactoryBranchStart,
+    target_store: PathBuf,
+    common_dir: PathBuf,
+}
+
+/// A cross-repo worker uses the source factory's admission and the target
+/// store's Cargo cache only for its exact checkout and live task binding.
+fn cross_repo_binding(cas_root: &Path, repo: &Path) -> Option<CrossRepoBinding> {
     let session = std::env::var("CAS_SESSION_ID").ok()?;
     let agents = crate::store::open_agent_store(cas_root).ok()?;
     let worker = agents.get(&session).ok()?;
     if worker.role != cas_types::AgentRole::Worker
+        || !worker.is_alive()
         || worker.machine_id != Some(cas_types::Agent::get_or_generate_machine_id())
         || Path::new(worker.metadata.get("clone_path")?).canonicalize().ok()? != repo
     {
@@ -709,29 +724,37 @@ fn assigned_target_cache_store(cas_root: &Path, repo: &Path) -> Option<PathBuf> 
     }
     let tasks = crate::store::open_task_store_local(cas_root).ok()?;
     let branch = crate::factory_isolation::branch_at(repo)?;
-    for lease in agents.list_renewable_task_leases(&worker.id).ok()? {
+    let (_, common_dir) = cas_repo_facts::repo_context::git_layout(repo).ok()?;
+    let mut bindings = agents.list_renewable_task_leases(&worker.id).ok()?.into_iter().filter_map(|lease| {
         let task = tasks.get(&lease.task_id).ok()?;
-        let Some(start) = task.deliverables.factory_branch_start.as_ref().filter(|start| {
-            start.branch == branch
+        let start = task.deliverables.factory_branch_start.filter(|start| {
+            task.status == cas_types::TaskStatus::InProgress
+                && cas_types::task_assignee_matches(task.assignee.as_deref(), &worker.id, &worker.name)
+                && start.branch == branch
                 && task.deliverables.work_target.as_ref() == Some(&start.work_target)
                 && cas_types::task_assignee_matches(Some(&start.assignee), &worker.id, &worker.name)
-        }) else {
-            continue;
-        };
+        })?;
         let context = cas_repo_facts::repo_context::resolve_repo_context(cas_root, &start.work_target).ok()?;
         let target_store = context.repo_root.join(".cas").canonicalize().ok()?;
         let worktrees = crate::config::worktree_root_for_repo(&target_store, &context.repo_root)
             .canonicalize().ok()?;
-        let (_, common_dir) = cas_repo_facts::repo_context::git_layout(repo).ok()?;
-        if target_store != cas_root
+        (target_store != cas_root
             && repo != context.repo_root
             && repo.parent() == Some(worktrees.as_path())
-            && common_dir == context.git_common_dir
-        {
-            return Some(target_store);
-        }
-    }
-    None
+            && common_dir == context.git_common_dir).then(|| CrossRepoBinding {
+                worker_id: worker.id.clone(),
+                worker_name: worker.name.clone(),
+                factory_session: worker.factory_session.clone(),
+                task_id: task.id,
+                lease_epoch: lease.epoch,
+                checkout: repo.to_path_buf(),
+                branch_start: start,
+                target_store,
+                common_dir: common_dir.clone(),
+            })
+    });
+    let binding = bindings.next()?;
+    bindings.next().is_none().then_some(binding)
 }
 
 pub fn read_supervisor_test_request(path: &Path) -> Result<String> {
@@ -1615,6 +1638,8 @@ pub fn execute_at_with_scope_and_environment(cas_root: &Path, args: &[String], c
 struct LogicalCheck {
     lane: Option<LaneLock>,
     head: Option<String>,
+    cross_repo: Option<CrossRepoBinding>,
+    target_dir: Option<PathBuf>,
     withdrawn: Withdrawn,
     owned: Vec<stability::Identity>,
 }
@@ -1659,16 +1684,28 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
     let canonical_worktree_root = worktree_root
         .canonicalize()
         .unwrap_or_else(|_| worktree_root.clone());
-    let cache_store = if repo.starts_with(&canonical_worktree_root)
-        || crate::factory_review_scratch::is_managed_checkout(&cas_root, &repo)
-    {
-        cas_root.clone()
-    } else {
-        assigned_target_cache_store(&cas_root, &repo).with_context(|| format!(
-            "Worker check requires an isolated worktree under {}",
-            worktree_root.display()
-        ))?
+    let local_checkout = repo.starts_with(&canonical_worktree_root)
+        || crate::factory_review_scratch::is_managed_checkout(&cas_root, &repo);
+    if !local_checkout && logical.head.is_none() {
+        logical.cross_repo = cross_repo_binding(&cas_root, &repo);
+    }
+    let cross_repo = logical.cross_repo.as_ref();
+    if !local_checkout && cross_repo.is_none() {
+        bail!("Worker check requires an isolated worktree under {}", worktree_root.display());
+    }
+    let cache_store = cross_repo.map_or(cas_root.as_path(), |binding| binding.target_store.as_path());
+    let target_dir = logical.target_dir.get_or_insert_with(|| crate::factory_scratch::worker_target_dir(&repo));
+    let target_dir = target_dir.as_path();
+    let require_current_binding = || -> Result<()> {
+        if cross_repo.is_some() && cross_repo_binding(&cas_root, &repo).as_ref() != cross_repo {
+            bail!("Worker check refused: the cross-repository worker binding changed; submit a new check");
+        }
+        if crate::factory_scratch::worker_target_dir(&repo) != target_dir {
+            bail!("Worker check refused: the private Cargo target changed; submit a new check");
+        }
+        Ok(())
     };
+    require_current_binding()?;
     let head = clean_head(&repo)?;
     if logical.head.get_or_insert_with(|| head.clone()) != &head {
         bail!("Worker checkout moved before the owning crate could run; run the check again");
@@ -1682,9 +1719,16 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
     }
     let config = crate::config::Config::load(&cas_root)?.factory();
     let slots = cas_root.join(cas_types::factory_scratch::WORKER_CHECK_SLOTS_DIR);
+    let proof_base = |configured: Option<&str>| match cross_repo {
+        Some(binding) => diff_base(&repo, Some(&binding.branch_start.work_target.target_branch)),
+        None => proof_diff_base(&cas_root, &repo, configured),
+    };
     let base = if testing {
-        admit(&queue_command(&cas_root, original_args, isolated_test_env, test_env), || capacity_preflight(&cas_root, &repo, &config, &slots))?;
-        Some(proof_diff_base(&cas_root, &repo, config.epic_base_branch.as_deref())?)
+        admit(&queue_command(&cas_root, original_args, isolated_test_env, test_env), || {
+            require_current_binding()?;
+            capacity_preflight(&cas_root, &repo, &config, &slots, target_dir)
+        })?;
+        Some(proof_base(config.epic_base_branch.as_deref())?)
     } else { None };
     // One lane covers invalidation, the shared guard and every selected run.
     // An owning-crate retry keeps the lane its zero-test selection took.
@@ -1697,7 +1741,6 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
         }
         logical.lane = Some(lane);
     }
-    crate::factory_target_cache::parked::resume(&cas_root, &repo)?;
     let (check, tests) = match invocation {
         ParsedInvocation::Check(sel) => (Some(sel.with_workspace(workspace_id.map(Path::to_path_buf))), Vec::new()),
         ParsedInvocation::Tests(tests) => (
@@ -1858,7 +1901,8 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
     let (admission, slot, snapshot) = admit(&queue_command(&cas_root, original_args, isolated_test_env, test_env), || {
         let admission = lock_file(&slots.join(cas_types::factory_scratch::ADMISSION_LOCK_FILE))?;
         admission.lock_exclusive()?;
-        let snapshot = inspect_build(&cas_root, &config, &repo);
+        require_current_binding()?;
+        let snapshot = inspect_build(&cas_root, &config, &repo, Some(target_dir));
         let violations = snapshot.violations();
         if !violations.is_empty() {
             return Err(violation_refusal(&cas_root, &repo, &snapshot, &violations));
@@ -1892,24 +1936,24 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
             },
         }
     })?;
+    require_current_binding()?;
+    crate::factory_target_cache::parked::resume(&cas_root, &repo)?;
     report_disabled_admission(&cas_root, &snapshot);
     if let Err(error) = crate::factory_capacity_wait::admitted(&cas_root, &repo) {
         tracing::warn!(%error, "capacity wait clear failed; continuing admitted build");
     }
     // A parked target may contain proof logs but no debug artifacts. Seed only
     // missing children from the published immutable baseline under the lane lock.
-    if let Err(error) = Application.seed_worker_target_from_baseline(&cache_store, &repo) {
+    if let Err(error) = Application.seed_worker_target_from_baseline(cache_store, &repo) {
         tracing::warn!(%error, "worker target re-seed skipped; Cargo will rebuild privately");
     }
     if let Err(error) = crate::factory_review_scratch::seed_target_from_worker(&cas_root, &repo) {
         tracing::warn!(%error, "review worker seed skipped; Cargo will rebuild privately");
     }
     #[cfg(unix)]
-    let target_lease = crate::factory_target_cache::owner::acquire(&cache_store, &repo)?;
-    // cas-3f93: the private target, relocated when `[factory] scratch_root` is set.
-    let target_dir = crate::factory_scratch::worker_target_dir(&repo);
+    let target_lease = crate::factory_target_cache::owner::acquire(cache_store, &repo)?;
     #[cfg(unix)]
-    discard_shared_fingerprints(&target_dir)?;
+    discard_shared_fingerprints(target_dir)?;
     if let Some(reason) = &host_path_opt_out {
         println!("Worker test PATH: host opt-out: {reason}");
     }
@@ -2003,7 +2047,7 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
     }
     command
         .current_dir(&workspace)
-        .env("CARGO_TARGET_DIR", &target_dir)
+        .env("CARGO_TARGET_DIR", target_dir)
         .env("RUSTC_WRAPPER", "")
         .env("RUSTC_WORKSPACE_WRAPPER", "");
     // A separate short namespace leaves room for Unix socket fixture names.
@@ -2020,7 +2064,7 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
         });
         command.env_remove(SCCACHE_DIR_ENV);
         if (!sandboxed || private_cache.is_some())
-            && crate::factory_target_cache::owner::slot_key(&target_dir).is_some()
+            && crate::factory_target_cache::owner::slot_key(target_dir).is_some()
             && let Some(cache) = worker_sccache()
         {
             let wrapper_dir = if let Some(dir) = private_cache.as_deref() {
@@ -2077,6 +2121,7 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
     #[cfg(unix)]
     let worker_signals = WorkerWaitSignals::install()?;
     require_unchanged_head(&repo, &head)?;
+    require_current_binding()?;
     let started = std::time::Instant::now();
     let mut child = command
         .spawn()
@@ -2092,9 +2137,10 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
     drop(slot);
     crate::factory_target_cache::parked::hold_live_size(&repo);
     let inputs = require_unchanged_head(&repo, &head).and_then(|()| {
+        require_current_binding()?;
         if grouped {
             let current = crate::config::Config::load(&cas_root)?.factory();
-            if Some(proof_diff_base(&cas_root, &repo, current.epic_base_branch.as_deref())?) != base {
+            if Some(proof_base(current.epic_base_branch.as_deref())?) != base {
                 bail!("Worker proof base changed during grouped tests");
             }
         }

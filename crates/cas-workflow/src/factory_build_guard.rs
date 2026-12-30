@@ -233,13 +233,15 @@ impl BuildGuardSnapshot {
         mut self,
         cas_root: &Path,
         config: &FactoryConfig,
+        target_dir: Option<&Path>,
         probe: impl Fn(&Path, TargetCachePolicy) -> std::io::Result<FilesystemCapacity>,
     ) -> Self {
-        let existing = crate::factory_scratch::build_filesystem(cas_root, config);
-        self.disk_path = Some(existing.clone());
+        let source = crate::factory_scratch::build_filesystem(cas_root, config);
+        let existing = target_dir.and_then(crate::factory_scratch::existing_ancestor).unwrap_or(&source);
+        self.disk_path = Some(existing.to_path_buf());
         let policy = TargetCachePolicy::from(config);
         let measure = || {
-            probe(&existing, policy).map_err(|error| {
+            probe(existing, policy).map_err(|error| {
                 format!(
                     "disk capacity unavailable for {}: {error}",
                     existing.display()
@@ -256,6 +258,9 @@ impl BuildGuardSnapshot {
             }
             _ => None,
         };
+        // Source GC only helps if it can free bytes on the measured device.
+        let pressured = pressured.filter(|_| existing == source
+            || crate::factory_scratch::ensure_same_filesystem(&source, existing).is_ok());
         if let Some(disk) = &pressured
             && let Some(attempt) = admission_gc_cooling_down(cas_root, disk)
         {
@@ -273,7 +278,9 @@ impl BuildGuardSnapshot {
                 |path, policy| {
                     // GC reloads persisted configuration. A changed or absent
                     // scratch setting must not redirect this admission's probe.
-                    if path != existing {
+                    if path != source
+                        || (path != existing && crate::factory_scratch::ensure_same_filesystem(path, existing).is_err())
+                    {
                         return Err(std::io::Error::other(
                             "scratch filesystem changed during admission; cleanup deferred",
                         ));
@@ -630,24 +637,24 @@ pub fn inspect_for_task(
     requested_workers: usize,
     task: Option<&cas_types::Task>,
 ) -> BuildGuardSnapshot {
-    inspect_task(cas_root, config, requested_workers, task, true, true)
+    inspect_task(cas_root, config, requested_workers, task, true, true, None)
 }
 
 /// Observe the same single-task spawn policy without reclaiming scratch.
 pub(crate) fn observe_spawn(root: &Path, config: &FactoryConfig, task: &cas_types::Task) -> BuildGuardSnapshot {
-    inspect_task(root, config, 1, Some(task), false, true)
+    inspect_task(root, config, 1, Some(task), false, true, None)
 }
 
 /// Heartbeats observe admission without running destructive scratch reclaim.
 pub fn inspect_capacity(cas_root: &Path, config: &FactoryConfig) -> BuildGuardSnapshot {
-    inspect_task(cas_root, config, 1, None, false, true)
+    inspect_task(cas_root, config, 1, None, false, true, None)
 }
 
 /// One capped build's admission. A worker's build never takes the operator's
 /// CAS_FACTORY_BUILD_GUARD=off (cas-23114, cas-2965); spawns, routing and
 /// supervisor or operator builds keep it.
-pub fn inspect_build(cas_root: &Path, config: &FactoryConfig, worker: bool) -> BuildGuardSnapshot {
-    inspect_task(cas_root, config, 1, None, true, !worker)
+pub fn inspect_build(cas_root: &Path, config: &FactoryConfig, worker: bool, target_dir: Option<&Path>) -> BuildGuardSnapshot {
+    inspect_task(cas_root, config, 1, None, true, !worker, target_dir)
 }
 
 // gate-audit[build_guard_disabled_override]: bypass G-135 The operator disables soft capacity admission; successful spawn/build producer emits the tag after admission.
@@ -661,6 +668,7 @@ fn inspect_task(
     task: Option<&cas_types::Task>,
     reclaim: bool,
     honor_override: bool,
+    target_dir: Option<&Path>,
 ) -> BuildGuardSnapshot {
     let cpu_count = std::thread::available_parallelism()
         .map(|parallelism| parallelism.get())
@@ -695,7 +703,7 @@ fn inspect_task(
     )
     .with_host(proc_root, config);
     if reclaim {
-        snapshot.with_disk_probe(cas_root, config, crate::factory_target_cache::capacity_status)
+        snapshot.with_disk_probe(cas_root, config, target_dir, crate::factory_target_cache::capacity_status)
     } else {
         let filesystem = crate::factory_scratch::build_filesystem(cas_root, config);
         snapshot.disk_path = Some(filesystem.clone());
@@ -987,7 +995,7 @@ mod tests {
         let admit = || {
             let before = probes.get();
             let snapshot =
-                evaluate(32, Some(0.0), 0, 1, 1).with_disk_probe(&cas, &config, |path, policy| {
+                evaluate(32, Some(0.0), 0, 1, 1).with_disk_probe(&cas, &config, None, |path, policy| {
                     probes.set(probes.get() + 1);
                     crate::factory_target_cache::capacity_status_with(path, policy, |_| {
                         Ok(crate::fs_space::FsSpace {
@@ -1050,6 +1058,7 @@ mod tests {
             let snapshot = evaluate(32, Some(1.0), live, 1, 4).with_disk_probe(
                 Path::new("/wrong-repository-volume"),
                 &config,
+                None,
                 |path, policy| {
                     assert_eq!(path, root.path(), "probe the actual scratch volume");
                     crate::factory_target_cache::capacity_status_with(path, policy, |_| {

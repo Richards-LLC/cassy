@@ -478,15 +478,13 @@ publish_branch() {
 }
 
 dispatch_prebuild() {
-    local sha="$1" ref="${2:-$branch}" live platform=all
+    local sha="$1" ref="${2:-$branch}" live
     live="$(GITHUB_REPOSITORY="$repo_slug" "$script_dir/find-release-prebuild.sh" --dispatched "$sha" || true)"
     case "$live" in
-        linux) platform=macos ;;
-        macos) platform=linux ;;
-        linux$'\n'macos) say "both prebuilds already dispatched for ${sha:0:10}"; return ;;
+        *linux*) say "Linux prebuild already dispatched for ${sha:0:10}"; return ;;
     esac
-    if "$gh_bin" workflow run release-prebuild.yml -R "$repo_slug" --ref "$ref" -f platform="$platform" >/dev/null; then
-        say "dispatched the prebuild for ${sha:0:10} (platform=$platform)"
+    if "$gh_bin" workflow run release-prebuild.yml -R "$repo_slug" --ref "$ref" -f platform=linux >/dev/null; then
+        say "dispatched the prebuild for ${sha:0:10} (platform=linux)"
     else
         say "warning: prebuild dispatch failed; Release will build missing packages after the merge"
     fi

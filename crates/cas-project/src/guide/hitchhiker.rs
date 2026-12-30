@@ -49,7 +49,11 @@ fn entry(guide: &Guide, caller: &Caller, project: Option<&str>) -> Result<Projec
             .clone()
             .ok_or(GuideError::UntrustedRoot { reason: "this folder is not in a Cassy project; name one with --project" })?,
     };
-    Ok(guide.preview(&root)?.project)
+    let entry = guide.preview(&root)?;
+    if entry.revision.is_none() && guide.show(&entry.project.slug).is_ok() {
+        return Err(GuideError::Conflict { reason: "this project has no entry, and another project's entry already uses its slug" });
+    }
+    Ok(entry.project)
 }
 
 /// The 1Password service account of `project`, or of the caller's own project.

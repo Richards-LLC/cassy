@@ -286,6 +286,13 @@ fn hitchhiker_gets_only_its_own_projects_private_token() {
     assert_eq!(std::env::var("OP_SERVICE_ACCOUNT_TOKEN").unwrap(), "ambient");
     assert_eq!(run_refusal(Some("roambench")), RunRefusal::OtherProject);
 
+    let namesake = project("elsewhere-key", "Someone/roambench");
+    let stranger = Caller { project_root: Some(namesake.path().into()), ..Caller::default() };
+    let refused = hitchhiker(&guide, &store, &stranger, None, &["list".into()]).unwrap_err();
+    assert!(matches!(refused.downcast::<GuideError>().unwrap(), GuideError::Conflict { .. }));
+
+    chmod(&path, 0o000);
+    assert!(matches!(token_refusal("sync pull"), TokenError::Unsafe { .. }));
     chmod(&path, 0o644);
     assert!(matches!(token_refusal("sync pull"), TokenError::Unsafe { .. }));
     let real = path.with_extension("real");
@@ -294,6 +301,16 @@ fn hitchhiker_gets_only_its_own_projects_private_token() {
     symlink(&real, &path).unwrap();
     assert!(matches!(token_refusal("sync pull"), TokenError::Unsafe { .. }));
     assert!(store.clear("sa-ps-cassy-dev").unwrap() && real.exists());
+
+    let link = env.home().join("linked-tokens");
+    symlink(path.parent().unwrap(), &link).unwrap();
+    env.set("CAS_OP_TOKENS_DIR", &link);
+    let linked = TokenStore::configured().unwrap();
+    let account = "sa-ps-roambench-dev";
+    let refusals = [linked.set(account, "x".as_bytes()).err(), linked.load(account).err(), linked.clear(account).err()];
+    assert!(refusals.iter().all(|refusal| matches!(refusal, Some(TokenError::Unsafe { .. }))), "{refusals:?}");
+    env.set("CAS_OP_TOKENS_DIR", cassy.path().join("op-tokens"));
+    assert!(matches!(TokenStore::configured(), Err(TokenError::NoFolder(_))));
 
     chmod(&stub, 0o775);
     assert_eq!(run_refusal(None), RunRefusal::UnsafeProgram);

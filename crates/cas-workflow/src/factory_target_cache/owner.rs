@@ -835,6 +835,13 @@ if [[ -n "${CAS_WORKER_SANDBOX_SCCACHE_DIR:-}" ]]; then
 else
   export TMPDIR=/tmp
 fi
+compiler="$(type -P -- "$1")"
+while [[ -L "$compiler" ]]; do
+  link="$(readlink "$compiler")"
+  [[ "$link" == /* ]] || link="${compiler%/*}/$link"
+  compiler="$link"
+done
+if [[ -x "$compiler" && "${compiler##*/}" == "${1##*/}" ]]; then set -- "$compiler" "${@:2}"; fi
 set -- "$CAS_WORKER_SCCACHE" "$@"
 "#;
     write_executable(dir, "worker-sccache-wrapper.sh", &RELEASE_RUNNER.replacen("#!/bin/bash\n", &format!("#!/bin/bash\n{entry}"), 1))

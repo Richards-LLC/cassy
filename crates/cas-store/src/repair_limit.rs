@@ -103,15 +103,45 @@ fn cited_messages(text: &str) -> Vec<i64> {
     text.lines().filter_map(|line| {
         let line = line.trim().to_ascii_lowercase();
         let (_, id) = line.strip_prefix("approach:")?.rsplit_once("operator #")?;
-        id.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
+        message_id(id)
     }).collect()
+}
+
+fn message_id(text: &str) -> Option<i64> {
+    text.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
 }
 
 /// Whether message `id` is the operator's own, sent through Commander from a
 /// paired device after `since`, and says "one more round" about this task: it
 /// names the task, or answers a message that names this task and no other.
 fn operator_allows(conn: &Connection, id: i64, task_id: &str, since: Option<DateTime<Utc>>) -> Result<bool> {
-    if !conn.table_exists(None, "prompt_queue")? { return Ok(false); }
+    let Some((words, asked)) = operator_message(conn, id, since)? else { return Ok(false) };
+    let task_id = task_id.to_ascii_lowercase();
+    let only = |text: &str| { let named = named_tasks(text, &task_id); named.len() == 1 && named.contains(&task_id) };
+    let named = named_tasks(&words, &task_id);
+    Ok(says(&words, "one more round")
+        && (named.contains(&task_id) || named.is_empty() && asked.as_deref().is_some_and(only)))
+}
+
+pub fn accept_rejection_with_conn(conn: &Connection, dispatch_id: &str, summary: &str) -> Result<bool> {
+    let Some(verdict) = crate::get_verification_for_dispatch_with_conn(conn, dispatch_id)?.filter(|verdict| verdict.is_rejected()) else { return Ok(false) };
+    let task_id = verdict.task_id.to_ascii_lowercase();
+    for id in summary.lines().filter_map(|line| message_id(line.trim().strip_prefix("operator #")?)) {
+        let Some((words, _)) = operator_message(conn, id, Some(verdict.created_at))? else { continue };
+        let named = named_tasks(&words, &task_id);
+        if says(&words, "merge it") && (named.is_empty() || named.contains(&task_id)) {
+            return Ok(conn.execute(
+                "UPDATE verification_dispatches SET state='pending', resolved_at=NULL WHERE id=?1 AND state='resolved'
+                   AND id=(SELECT id FROM verification_dispatches WHERE task_id=?2 ORDER BY requested_at DESC, id DESC LIMIT 1)
+                   AND EXISTS(SELECT 1 FROM tasks WHERE id=?2 AND status='awaiting_merge')",
+                params![dispatch_id, verdict.task_id])? == 1);
+        }
+    }
+    Ok(false)
+}
+
+fn operator_message(conn: &Connection, id: i64, since: Option<DateTime<Utc>>) -> Result<Option<(String, Option<String>)>> {
+    if !conn.table_exists(None, "prompt_queue")? { return Ok(None); }
     let row: Option<(String, String, Option<String>)> = conn.query_row(
         "SELECT q.created_at, COALESCE(json_extract(q.reply, '$.reply_text'), q.prompt),
                 (SELECT asked.prompt FROM prompt_queue asked WHERE asked.id = json_extract(q.reply, '$.in_reply_to'))
@@ -120,21 +150,24 @@ fn operator_allows(conn: &Connection, id: i64, task_id: &str, since: Option<Date
            AND q.origin_kind = 'paired_device' AND q.operator_device_id <> '' AND q.origin_agent_id = q.operator_device_id",
         params![id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
     ).optional()?;
-    let Some((at, words, asked)) = row else { return Ok(false) };
-    let words = words.to_ascii_lowercase();
-    let allows = words.lines().any(|line| {
+    let Some((at, words, asked)) = row else { return Ok(None) };
+    Ok((Some(time(&at)?) > since).then(|| (words.to_ascii_lowercase(), asked)))
+}
+
+fn says(words: &str, phrase: &str) -> bool {
+    words.lines().any(|line| {
         let line = line.trim_start();
-        line.strip_prefix("yes").unwrap_or(line).trim_start_matches([' ', ',', '.', ':', '!']).strip_prefix("one more round")
-            .is_some_and(|rest| !rest.contains("n't") && !rest.split(|c: char| !c.is_ascii_alphanumeric()).any(|word| matches!(word, "no" | "not" | "never")))
-    });
-    let tasks = |text: &str| text.to_ascii_lowercase().split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
+        line.strip_prefix("yes").unwrap_or(line).trim_start_matches([' ', ',', '.', ':', '!']).strip_prefix(phrase)
+            .is_some_and(|rest| !rest.starts_with(|c: char| c.is_ascii_alphanumeric()) && !rest.contains("n't")
+                && !rest.split(|c: char| !c.is_ascii_alphanumeric()).any(|word| matches!(word, "no" | "not" | "never")))
+    })
+}
+
+fn named_tasks(text: &str, task_id: &str) -> std::collections::BTreeSet<String> {
+    text.to_ascii_lowercase().split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
         .filter(|word| word.eq_ignore_ascii_case(task_id) || word.strip_prefix("cas-").is_some_and(|id|
             id.chars().any(|c| c.is_ascii_digit()) && id.chars().all(|c| c.is_ascii_alphanumeric())))
-        .map(str::to_owned).collect::<std::collections::BTreeSet<_>>();
-    let only = |text: &str| { let named = tasks(text); named.len() == 1 && named.contains(&task_id.to_ascii_lowercase()) };
-    let named = tasks(&words);
-    Ok(Some(time(&at)?) > since && allows
-        && (named.contains(&task_id.to_ascii_lowercase()) || named.is_empty() && asked.as_deref().is_some_and(only)))
+        .map(str::to_owned).collect()
 }
 
 fn time(text: &str) -> Result<DateTime<Utc>> {

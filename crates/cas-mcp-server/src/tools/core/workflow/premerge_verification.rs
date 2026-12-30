@@ -408,7 +408,7 @@ pub mod automatic;
 pub use automatic::{DispatchTiming, run_harness_with_timing};
 #[cfg(unix)]
 pub use automatic::{LaunchError, Retry, retry_for_code};
-pub use cas_review_facts::verdict::direct_verdict;
+pub use cas_review_facts::verdict::{direct_verdict, operator_merge};
 pub mod review_scope;
 mod repair_artifacts;
 mod test_receipts;
@@ -2597,8 +2597,8 @@ impl CasCore {
                     return Err(error);
                 }
                 return Err(premerge_verification_refusal(format!(
-                    "task {}: merge held on verification dispatch {} ({:?}); finish this exact verdict before retrying the merge.{route}",
-                    task.id, dispatch.id, dispatch.state
+                    "task {}: merge held on verification dispatch {} ({:?}); finish this exact verdict before retrying the merge.{route} {}",
+                    task.id, dispatch.id, dispatch.state, operator_merge(&task.id, &dispatch.id)
                 )));
             }
             if receipt.transaction().is_some() {

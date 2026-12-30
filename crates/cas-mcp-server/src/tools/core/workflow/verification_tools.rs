@@ -914,6 +914,7 @@ impl CasCore {
         // child-handoff authority, but let a direct supervisor verdict follow
         // an unchanged proof boundary to the current pending dispatch.
         let mut answered_question = None;
+        let mut accepts_rejection = false;
 
         let mut cleared_metadata = caller.metadata.clone();
         match crate::tools::core::task::lifecycle::stale_close_guard::clear_missing_task_halt(
@@ -1218,16 +1219,11 @@ impl CasCore {
                 // A question is retained as history, not a final verdict. The
                 // supervisor answers it using this exact proof boundary.
                 if !matches!(existing.status, VerificationStatus::SupervisorCall | VerificationStatus::Error) {
-                    // gate[G-155 verification]: Conflicting terminal supervisor verification verdict
-                    return Err(McpError {
-                        code: ErrorCode::INVALID_PARAMS,
-                        message: Cow::from(crate::gates::tag("G-155", format!(
-                            "Supervisor-direct verification rejected: the exact dispatch was already resolved with a different verdict. To change the outcome, record your ruling with {prefix}task action=notes id={task} note_type=decision notes=\"<ruling>\", then {prefix}task action=request_changes id={task} reason=\"<repair>\"; the next review receives the ruling in supervisor_decisions.",
-                            prefix = crate::tools::core::guidance::caller_prefix(),
-                            task = req.task_id,
-                        ))),
-                        data: None,
-                    });
+                    accepts_rejection = existing.is_rejected() && status == VerificationStatus::Approved
+                        && reviewed_tip_unchanged(&self.cas_root, &proof_dispatch);
+                    if !accepts_rejection {
+                        return Err(verdict_conflict(&req.task_id, &requested_dispatch_id));
+                    }
                 }
                 if status == VerificationStatus::SupervisorCall
                     && existing.provenance == cas_types::VerificationProvenance::TaskVerifier
@@ -1292,6 +1288,12 @@ impl CasCore {
             let is_current_dispatch = cas_store::get_latest_verification_dispatch_with_conn(&tx, &req.task_id)
                 .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?
                 .is_some_and(|dispatch| dispatch.id == requested_dispatch_id);
+            if accepts_rejection
+                && !cas_store::accept_rejection_with_conn(&tx, &requested_dispatch_id, &verification.summary)
+                    .map_err(|e| Self::error(ErrorCode::INTERNAL_ERROR, e.to_string()))?
+            {
+                return Err(verdict_conflict(&req.task_id, &requested_dispatch_id));
+            }
             if supervisor_direct {
                 cas_store::recover_errored_verification_dispatch_with_conn(&tx, &requested_dispatch_id)
                     .map_err(|e| Self::error(ErrorCode::INVALID_PARAMS, e.to_string()))?;
@@ -1638,6 +1640,9 @@ impl CasCore {
             let _phase = crate::tools::service::mutation_receipt::phase(
                 "verification_continuation",
             );
+            if accepts_rejection {
+                super::premerge_verification::record_queued_merge(&self.cas_root, &requested_dispatch_id);
+            }
             self.continue_premerge_after_verdict(&proof_dispatch, verification.status).await.unwrap_or_else(|error| format!("\nVerdict recorded; merge continuation unavailable: {}. Retry this exact verdict or worktree_merge.", error.message))
         } else if verification.status == VerificationStatus::SupervisorCall {
             peer_guidance.clone().map(|guidance| format!("\n{guidance}")).unwrap_or_else(|| format!(
@@ -2151,6 +2156,21 @@ fn verification_status_emoji(status: VerificationStatus) -> &'static str {
         VerificationStatus::Error => "⚠️",
         VerificationStatus::Skipped => "⏭️",
     }
+}
+
+fn reviewed_tip_unchanged(root: &Path, dispatch: &VerificationDispatch) -> bool {
+    use super::premerge_verification::{candidate_for_dispatch, git};
+    candidate_for_dispatch(root, dispatch).ok().flatten().is_some_and(|candidate|
+        git(&candidate.repository, &["rev-parse", &candidate.source_branch]).is_ok_and(|tip| tip == candidate.source_sha))
+}
+
+fn verdict_conflict(task: &str, dispatch: &str) -> McpError {
+    // gate[G-155 verification]: Conflicting terminal supervisor verification verdict
+    CasCore::error(ErrorCode::INVALID_PARAMS, crate::gates::tag("G-155", format!(
+        "Supervisor-direct verification rejected: the exact dispatch was already resolved with a different verdict. {} To change the outcome any other way, record your ruling with {prefix}task action=notes id={task} note_type=decision notes=\"<ruling>\", then {prefix}task action=request_changes id={task} reason=\"<repair>\"; the next review receives the ruling in supervisor_decisions.",
+        super::premerge_verification::operator_merge(task, dispatch),
+        prefix = crate::tools::core::guidance::caller_prefix(),
+    )))
 }
 
 fn supervisor_verification_retry_matches(

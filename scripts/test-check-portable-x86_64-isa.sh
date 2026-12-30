@@ -134,6 +134,33 @@ if [[ "$pe_status" -ne 2 ]]; then
   echo "$pe_output" >&2
   exit 1
 fi
+"${compiler[@]}" -c "$tmpdir/baseline.S" -o "$tmpdir/baseline.o"
+python3 - "$tmpdir" <<'PY_ARCHIVES'
+import pathlib
+import struct
+import sys
+
+tmpdir = pathlib.Path(sys.argv[1])
+x86_64 = (tmpdir / "baseline.o").read_bytes()
+i386 = b"\x7fELF\x01\x01\x01" + bytes(9)
+i386 += struct.pack("<HHIIIIIHHHHHH", 2, 3, 1, 0, 0, 0, 0, 52, 0, 0, 40, 0, 0)
+for name, members in {"x86_64.a": [x86_64, x86_64], "mixed.a": [x86_64, i386]}.items():
+    archive = b"!<arch>\n"
+    for i, data in enumerate(members):
+        archive += f"{f'm{i}.o/':<16}{0:<12}{0:<6}{0:<6}{644:<8}{len(data):<10}`\n".encode()
+        archive += data + b"\n" * (len(data) % 2)
+    (tmpdir / name).write_bytes(archive)
+PY_ARCHIVES
+"$guard" "$tmpdir/x86_64.a" >/dev/null
+set +e
+mixed_output="$($guard "$tmpdir/mixed.a" 2>&1)"
+mixed_status=$?
+set -e
+if [[ "$mixed_status" -ne 2 ]]; then
+  echo "FAIL archive with an i386 member: expected exit 2, got $mixed_status" >&2
+  echo "$mixed_output" >&2
+  exit 1
+fi
 echo 'ok   missing or wrong artifact fails closed'
 
 cat >"$tmpdir/ring-tree.txt" <<'EOF'

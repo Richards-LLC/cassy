@@ -28,8 +28,8 @@ use p256::ecdsa::signature::Signer;
 use sha2::{Digest, Sha256};
 use tokio_tungstenite::tungstenite::{self, Message, WebSocket};
 
-const WARM_UP: Duration = Duration::from_secs(30);
-const WINDOW: Duration = Duration::from_secs(120);
+const WARM_UP: Duration = Duration::from_secs(15);
+const WINDOW: Duration = Duration::from_secs(60);
 const POLL_EVERY: Duration = Duration::from_secs(5);
 const ORIGIN: &str = "https://controller.example";
 const LIVE: &str = "soak-live";

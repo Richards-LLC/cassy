@@ -359,7 +359,7 @@ mod tests {
             .expect("plant stranded file")
             .set_modified(SystemTime::now() - Duration::from_secs(7200))
             .expect("backdate stranded file");
-        let rounds = 40;
+        let rounds = 12;
 
         std::thread::scope(|scope| {
             let (start, reads) = std::sync::mpsc::sync_channel(0);

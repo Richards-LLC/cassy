@@ -3277,7 +3277,9 @@ async fn approval_redispatches_only_when_target_hunks_touch_the_delivered_lines(
             let held = cas::worktree::target_lock::lock_delivery_target(
                 &fixture.cas_root, &repository, &format!("candidate:{}", directory.display()),
             ).unwrap();
+            cas_types::set_test_wait("candidate_preparation", Some(std::time::Duration::from_secs(1)));
             let pending = fixture.service.factory(Parameters(merge.clone())).await;
+            cas_types::set_test_wait("candidate_preparation", None);
             let retained = cas_store::get_latest_verification_dispatch(&fixture.cas_root, &task.id).unwrap().unwrap();
             drop(held);
             assert!(pending.is_err());

@@ -186,6 +186,7 @@ async fn review_before_integration_cas_1cd6() {
         if !mixed {
             // Dec 29, 2026: a GitHub timeout held the armed merge and also
             // ended its retry. It still holds the merge, and the retry stays.
+            cas_types::set_test_wait("gh_lookup", Some(std::time::Duration::from_secs(1)));
             let outage = root.join("queue-outage");
             fs::write(&outage, "").unwrap();
             crate::factory_ci_retry::retry_pending(&root, SESSION).await.unwrap();
@@ -199,6 +200,7 @@ async fn review_before_integration_cas_1cd6() {
             assert_eq!(held.data.as_ref().unwrap()["reason"], crate::factory_ci_retry::CI_PENDING_RETRY_ARMED, "{held}");
             assert_eq!(crate::gates::codes_in(&held.message), ["G-108"], "{held}");
             fs::remove_file(outage).unwrap();
+            cas_types::set_test_wait("gh_lookup", None);
             assert_eq!(run(repo, &["ls-remote", "origin", "refs/heads/main"]).split_whitespace().next(), Some(published.as_str()));
         }
         crate::factory_ci_retry::retry_pending(&root, SESSION).await.unwrap();

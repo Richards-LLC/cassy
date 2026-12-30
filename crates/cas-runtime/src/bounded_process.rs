@@ -94,6 +94,9 @@ pub fn run_command_at(
     if let Some(output) = gh.as_ref().and_then(crate::gh_budget::GhCall::refused_output) {
         return Ok(output);
     }
+    let per_command_cap = cas_types::test_wait("gh_lookup")
+        .filter(|_| command.get_program() == crate::github_repo::gh_binary().as_os_str())
+        .unwrap_or(per_command_cap);
     let result = run_bounded(command, deadline, per_command_cap, stdin, cancelled);
     match gh {
         Some(gh) => gh.finish(result),

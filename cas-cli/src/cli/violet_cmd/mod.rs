@@ -120,6 +120,9 @@ pub struct ThreadArgs {
     /// Top-level message text
     #[arg(long)]
     pub text: String,
+    /// Local file to attach to the top-level message (repeatable, up to 10); makes --reply optional
+    #[arg(long = "file", value_name = "PATH")]
+    pub files: Vec<PathBuf>,
     /// Reply text, posted in the order given (repeatable, up to 20)
     #[arg(long = "reply", value_name = "TEXT")]
     pub replies: Vec<String>,
@@ -339,6 +342,24 @@ fn gate_check(context: &RunContext<'_>, post: &Value) -> Result<(), VioletError>
     }
 }
 
+fn message_files(paths: &[PathBuf]) -> Result<Vec<LocalFile>, VioletError> {
+    if paths.len() > MAX_FILES_PER_MESSAGE {
+        return Err(VioletError::local(
+            "invalid_input",
+            format!(
+                "{} files given; one message carries at most {MAX_FILES_PER_MESSAGE}",
+                paths.len()
+            ),
+        ));
+    }
+    inspect_all(paths)
+}
+
+fn publication_epic(epic: Option<&String>, context: &RunContext<'_>, files: &[PathBuf]) -> Option<String> {
+    epic.cloned().or_else(|| {
+        crate::cli::release_report::publication_epic_for_reports(context.cas_root?, files)
+    })
+}
 
 fn run_post(
     args: &PostArgs,
@@ -348,22 +369,13 @@ fn run_post(
     let channel = required(&args.channel, "--channel")?;
     let text = optional(args.text.as_ref(), "--text")?;
     let reply_to = optional(args.reply_to.as_ref(), "--reply-to")?;
-    if args.files.len() > MAX_FILES_PER_MESSAGE {
-        return Err(VioletError::local(
-            "invalid_input",
-            format!(
-                "{} files given; one message carries at most {MAX_FILES_PER_MESSAGE}",
-                args.files.len()
-            ),
-        ));
-    }
     if text.is_none() && args.files.is_empty() {
         return Err(VioletError::local(
             "invalid_input",
             "nothing to post: give --text, --file, or both",
         ));
     }
-    let files = inspect_all(&args.files)?;
+    let files = message_files(&args.files)?;
     if let Some(text) = &text {
         draft_check::check(&[draft_check::DraftMessage {
             label: None,
@@ -383,11 +395,7 @@ fn run_post(
             "--request-id requires this session's current reply intent; check claim_status and register a reply intent",
         ));
     }
-    let epic = args.epic.clone().or_else(|| {
-        context.cas_root.and_then(|root| {
-            crate::cli::release_report::publication_epic_for_reports(root, &args.files)
-        })
-    });
+    let epic = publication_epic(args.epic.as_ref(), context, &args.files);
     let post = json!({
         "channel": channel,
         "kind": route_kind(route),
@@ -656,7 +664,7 @@ pub fn order_replies(
             }
             // Skip the values of the other options so that one equal to
             // "--reply" is never read as a flag.
-            "--channel" | "--text" | "--idempotency-key" => {
+            "--channel" | "--text" | "--file" | "--idempotency-key" => {
                 let _ = value();
             }
             _ => {}
@@ -691,7 +699,7 @@ fn run_thread(
         ));
     }
     let specs = order_replies(context.raw_args, &args.replies, &args.reply_files)?;
-    if specs.is_empty() || specs.len() > MAX_THREAD_REPLIES {
+    if (specs.is_empty() && args.files.is_empty()) || specs.len() > MAX_THREAD_REPLIES {
         return Err(VioletError::local(
             "invalid_input",
             format!(
@@ -700,6 +708,7 @@ fn run_thread(
             ),
         ));
     }
+    let files = message_files(&args.files)?;
     let mut replies = Vec::with_capacity(specs.len());
     for (index, spec) in specs.iter().enumerate() {
         let text = optional(spec.text.as_ref(), "--reply")?;
@@ -721,7 +730,7 @@ fn run_thread(
     let mut drafts = vec![(0, draft_check::DraftMessage {
         label: Some("top-level".to_string()),
         text: &text,
-        attached: Vec::new(),
+        attached: files.iter().map(|file| file.filename.clone()).collect(),
     })];
     for (index, reply) in replies.iter().enumerate() {
         if let Some(reply_text) = &reply.text {
@@ -744,8 +753,9 @@ fn run_thread(
             thread_readability_error(error, index)
         })?;
     }
-    let shares_files = replies.iter().any(|reply| !reply.files.is_empty());
-    let mut post = json!({"channel":channel,"kind":"thread","text":text,"release_notes":args.release_notes,"epic_id":args.epic});
+    let shares_files = !files.is_empty() || replies.iter().any(|reply| !reply.files.is_empty());
+    let epic = publication_epic(args.epic.as_ref(), context, &args.files);
+    let mut post = json!({"channel":channel,"kind":"thread","text":text,"release_notes":args.release_notes,"epic_id":epic});
     if shares_files {
         post["replies"] = json!([{"files":[]}]);
     }
@@ -753,7 +763,7 @@ fn run_thread(
         gate_check(context, &post)?;
     }
     let mut hub = (context.connect)()?;
-    let receipt = post_thread(hub.as_mut(), &channel, &text, &key, &replies)?;
+    let receipt = post_thread(hub.as_mut(), &channel, &text, &key, &files, &replies)?;
     if context.json {
         print_json(out, &receipt);
     } else {
@@ -771,15 +781,16 @@ pub struct ReplyPlan {
 
 /// Post a thread as one `kind: "thread"` call. Files go inline when the whole
 /// thread's files total at most 1 MiB, otherwise every file is uploaded first
-/// (begin and direct upload) and its reply carries the external metadata.
+/// (begin and direct upload) and its message carries the external metadata.
 pub fn post_thread(
     hub: &mut dyn Hub,
     channel: &str,
     text: &str,
     idempotency_key: &str,
+    root_files: &[LocalFile],
     replies: &[ReplyPlan],
 ) -> Result<Value, VioletError> {
-    let route = choose_route(replies.iter().flat_map(|reply| reply.files.iter()));
+    let route = choose_route(root_files.iter().chain(replies.iter().flat_map(|reply| &reply.files)));
     let mut begun: Vec<String> = Vec::new();
     let mut entries = Vec::with_capacity(replies.len());
     let with_begun = |mut error: VioletError, begun: &[String]| {
@@ -788,53 +799,48 @@ pub fn post_thread(
         error.file_ids = ids;
         error
     };
+    let mut file_entries = |files: &[LocalFile]| -> Result<Vec<Value>, VioletError> {
+        if route != Route::External {
+            return files.iter().map(LocalFile::inline_entry).collect();
+        }
+        let mut begin = json!({"channel": channel, "kind": "file_external", "step": "begin"});
+        set_external_files(&mut begin, files, None);
+        let slots = begin_uploads(hub, begin, files).map_err(|error| with_begun(error, &begun))?;
+        begun.extend(slots.iter().map(|(id, _)| id.clone()));
+        Ok(files
+            .iter()
+            .zip(slots)
+            .map(|(file, (id, _))| {
+                let mut metadata = file.external_metadata();
+                metadata["file_id"] = json!(id);
+                metadata
+            })
+            .collect())
+    };
+    let mut args = json!({
+        "channel": channel,
+        "kind": "thread",
+        "text": text,
+        "idempotency_key": idempotency_key,
+    });
+    if !root_files.is_empty() {
+        args["files"] = json!(file_entries(root_files)?);
+    }
     for reply in replies {
         let mut entry = json!({});
         if let Some(text) = &reply.text {
             entry["text"] = json!(text);
         }
         if !reply.files.is_empty() {
-            let files: Vec<Value> = match route {
-                Route::External => {
-                    let mut begin =
-                        json!({"channel": channel, "kind": "file_external", "step": "begin"});
-                    set_external_files(&mut begin, &reply.files, None);
-                    let slots = begin_uploads(hub, begin, &reply.files)
-                        .map_err(|error| with_begun(error, &begun))?;
-                    begun.extend(slots.iter().map(|(id, _)| id.clone()));
-                    reply
-                        .files
-                        .iter()
-                        .zip(&slots)
-                        .map(|(file, (id, _))| {
-                            let mut metadata = file.external_metadata();
-                            metadata["file_id"] = json!(id);
-                            metadata
-                        })
-                        .collect()
-                }
-                _ => reply
-                    .files
-                    .iter()
-                    .map(LocalFile::inline_entry)
-                    .collect::<Result<_, _>>()
-                    .map_err(|error| with_begun(error, &begun))?,
-            };
-            entry["files"] = json!(files);
+            entry["files"] = json!(file_entries(&reply.files)?);
         }
         entries.push(entry);
     }
-    let args = json!({
-        "channel": channel,
-        "kind": "thread",
-        "text": text,
-        "idempotency_key": idempotency_key,
-        "replies": entries,
-    });
+    args["replies"] = json!(entries);
     let receipt = hub.call("violet_post", args).map_err(|error| with_begun(error, &begun))?;
     let receipt = reconcile_thread(receipt, channel, replies.len() + 1)
         .map_err(|error| with_begun(error, &begun))?;
-    confirm_reply_files(receipt, channel, replies).map_err(|error| with_begun(error, &begun))
+    confirm_thread_files(receipt, channel, root_files, replies).map_err(|error| with_begun(error, &begun))
 }
 
 /// Reconcile only the returned receipts. Never retry a write to resolve a
@@ -875,7 +881,7 @@ fn reconcile_thread(mut receipt: Value, channel: &str, parts: usize) -> Result<V
 
 fn thread_readability_error(mut error: VioletError, index: usize) -> VioletError {
     if error.code != "format_unreadable" { return error; }
-    let part = if index == 0 { "top-level".to_string() } else { format!("reply {index}") };
+    let part = thread_part(index as u64);
     let mut receipt = error.to_json();
     let posted: Vec<u64> = receipt["posted"].as_array().into_iter().flatten()
         .filter(|part| part["message_id"].as_str().is_some_and(|id| !id.trim().is_empty()))
@@ -888,7 +894,16 @@ fn thread_readability_error(mut error: VioletError, index: usize) -> VioletError
     error
 }
 
-fn confirm_reply_files(receipt: Value, channel: &str, replies: &[ReplyPlan]) -> Result<Value, VioletError> {
+fn thread_part(index: u64) -> String {
+    if index == 0 { "top-level".to_string() } else { format!("reply {index}") }
+}
+
+fn confirm_thread_files(
+    receipt: Value,
+    channel: &str,
+    root_files: &[LocalFile],
+    replies: &[ReplyPlan],
+) -> Result<Value, VioletError> {
     let posted = |position: usize| {
         receipt["posted"]
             .as_array()
@@ -896,8 +911,9 @@ fn confirm_reply_files(receipt: Value, channel: &str, replies: &[ReplyPlan]) -> 
             .flatten()
             .find(|item| item["index"].as_u64() == Some(position as u64))
     };
-    for (index, reply) in replies.iter().enumerate().filter(|(_, reply)| !reply.files.is_empty()) {
-        let position = index + 1;
+    let parts = std::iter::once(root_files).chain(replies.iter().map(|reply| reply.files.as_slice()));
+    for (position, sent_files) in parts.enumerate().filter(|(_, files)| !files.is_empty()) {
+        let part = thread_part(position as u64);
         let item = posted(position);
         let files: Vec<&Value> = item
             .and_then(|item| item["files"].as_array())
@@ -914,27 +930,32 @@ fn confirm_reply_files(receipt: Value, channel: &str, replies: &[ReplyPlan]) -> 
                 .collect::<std::collections::BTreeSet<_>>()
                 .len()
         };
-        let (sent, attached, uploaded) = (reply.files.len(), in_state("attached"), in_state("uploaded"));
+        let (sent, attached, uploaded) = (sent_files.len(), in_state("attached"), in_state("uploaded"));
         if attached == sent {
             continue;
         }
+        let target = if position == 0 { "top-level message" } else { "reply" };
         let (code, what) = if uploaded > 0 && attached + uploaded >= sent {
-            ("uploaded_not_attached", format!("the hub uploaded {uploaded} of them without attaching them to the reply"))
+            ("uploaded_not_attached", format!("the hub uploaded {uploaded} of them without attaching them to the {target}"))
         } else {
             ("thread_files_unconfirmed", format!("the hub's receipt confirms {attached} attached"))
         };
         let root = posted(0).and_then(|item| item["message_id"].as_str()).unwrap_or("unknown");
-        let reply_id = item.and_then(|item| item["message_id"].as_str()).unwrap_or("unknown");
+        let mut posted_ids = format!("root {root}");
+        if position > 0 {
+            let reply_id = item.and_then(|item| item["message_id"].as_str()).unwrap_or("unknown");
+            posted_ids += &format!(", reply {reply_id}");
+        }
         let plural = if sent == 1 { "" } else { "s" };
         let full = format!(
-            "reply {position} was sent {sent} file{plural}, but {what}. The thread is posted (root {root}, reply \
-             {reply_id}): read it with `cas violet read --channel {channel} --thread {root}` before posting \
+            "{part} was sent {sent} file{plural}, but {what}. The thread is posted ({posted_ids}): \
+             read it with `cas violet read --channel {channel} --thread {root}` before posting \
              anything. Rerunning with the same --idempotency-key replays this receipt and never reposts; do not \
              repost under a new key."
         );
         let mut error = VioletError::local(
             code,
-            format!("reply {position}: {attached}/{sent} files attached; thread posted"),
+            format!("{part}: {attached}/{sent} files attached; thread posted"),
         );
         let mut envelope = receipt.clone();
         envelope["ok"] = json!(false);
@@ -1196,7 +1217,8 @@ fn render_partial_thread(out: &mut dyn Write, envelope: &Value) {
         Some("thread_files_unconfirmed" | "uploaded_not_attached")
     );
     if unconfirmed {
-        let _ = writeln!(out, "[FAILED] reply {failed} files not confirmed attached; the thread was posted");
+        let part = envelope["failed_index"].as_u64().map_or_else(|| "thread".to_string(), thread_part);
+        let _ = writeln!(out, "[FAILED] {part} files not confirmed attached; the thread was posted");
         posted_lines(out, envelope);
         // The channel id is bounded where a channel name is not, so the read
         // command stays within 80 columns on its own line.

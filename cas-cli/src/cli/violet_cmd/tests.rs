@@ -513,11 +513,56 @@ fn a_thread_is_one_ordered_call_with_inline_reply_files() {
     assert_eq!(args["replies"][0]["files"][0]["content_encoding"], "text");
     assert_eq!(args["replies"][1]["text"], "more");
     assert!(args["replies"][1].get("files").is_none());
+    assert!(args.get("files").is_none());
     assert!(
         out.starts_with("[OK] posted thread to #cas-internal (C1157) - 3 messages"),
         "{out}"
     );
     assert!(out.contains("file F7 notes.md"), "{out}");
+
+    let pdf_bytes = b"%PDF-1.4\n";
+    let pdf = write_file(&dir, "release.pdf", pdf_bytes);
+    let (pdf, notes) = (pdf.to_str().unwrap(), path.to_str().unwrap());
+    let pdf_entry = json!({"filename": "release.pdf", "content": "JVBERi0xLjQK", "content_encoding": "base64",
+        "size_bytes": pdf_bytes.len(), "sha256": sha(pdf_bytes)});
+    let notes_entry = json!({"filename": "notes.md", "content": "# hello\n", "content_encoding": "text",
+        "size_bytes": 8, "sha256": sha(b"# hello\n")});
+    let attached = |id: &str, name: &str| json!({"file_id": id, "name": name, "state": "attached"});
+    let root = |files: Value| json!({"index": 0, "message_id": "1.0", "thread_id": "1.0",
+        "permalink": "https://slack.test/0", "files": files});
+    let receipt = |posted: Value| json!({"ok": true, "schema_version": 1, "kind": "thread", "channel": channel(),
+        "idempotency_key": "k", "posted": posted, "failed_index": null, "resume_safe": true});
+    let base = ["thread", "--channel", "cas-internal", "--text", "See release.pdf", "--idempotency-key", "k",
+        "--file", pdf];
+    let root_files = json!([attached("F1", "release.pdf"), attached("F2", "notes.md")]);
+    let reply = json!({"index": 1, "message_id": "1.1", "thread_id": "1.0", "permalink": "https://slack.test/1",
+        "files": [attached("F3", "notes.md")]});
+    for (extra, files, replies, posted) in [
+        (vec!["--file", notes, "--reply", "Client draft", "--reply-file", notes],
+            json!([pdf_entry, notes_entry]), json!([{"text": "Client draft", "files": [notes_entry]}]),
+            json!([root(root_files), reply])),
+        (vec![], json!([pdf_entry]), json!([]), json!([root(json!([attached("F1", "release.pdf")]))])),
+    ] {
+        let hub = ScriptedHub::with(vec![receipt(posted.clone())]);
+        let gated = RefCell::new(0);
+        let gate = |post: &Value| {
+            assert!(post["replies"][0].get("files").is_some(), "the publication gate sees a file share: {post}");
+            *gated.borrow_mut() += 1;
+            None
+        };
+        let (out, result) = run_cli(&[&base[..], &extra[..]].concat(), &hub, true, &gate);
+        result.unwrap();
+        assert_eq!(*gated.borrow(), 1);
+        assert_eq!(hub.calls().len(), 1);
+        assert_eq!(hub.calls()[0].1, json!({"channel": "cas-internal", "kind": "thread", "text": "See release.pdf",
+            "idempotency_key": "k", "files": files, "replies": replies}));
+        assert_eq!(serde_json::from_str::<Value>(&out).unwrap()["posted"], posted);
+    }
+
+    let hub = ScriptedHub::with(vec![receipt(json!([root(json!([]))]))]);
+    let (out, result) = run_cli(&base, &hub, false, &no_gate);
+    assert_eq!(result.unwrap_err().code, "thread_files_unconfirmed");
+    assert!(out.starts_with("[FAILED] top-level files not confirmed attached"), "{out}");
 }
 
 #[test]
@@ -789,7 +834,7 @@ fn an_external_thread_uploads_first_and_sends_only_metadata() {
         ]}),
     ]);
     let mut live = hub.clone();
-    post_thread(&mut live, "cas-internal", "root", "k2", &replies).unwrap();
+    post_thread(&mut live, "cas-internal", "root", "k2", &[], &replies).unwrap();
     let calls = hub.calls();
     assert_eq!(calls[0].1["step"], "begin");
     let reply_file = &calls[1].1["replies"][0]["files"][0];
@@ -809,7 +854,7 @@ fn an_external_thread_uploads_first_and_sends_only_metadata() {
         ]}),
     ]);
     let mut live = hub.clone();
-    let error = post_thread(&mut live, "cas-internal", "root", "k2", &replies).unwrap_err();
+    let error = post_thread(&mut live, "cas-internal", "root", "k2", &[], &replies).unwrap_err();
     assert_eq!(error.code, "thread_files_unconfirmed");
     assert_eq!(error.file_ids, ["F8"], "the begun upload is kept");
     assert_eq!(error.to_json()["uploads_begun"], json!(["F8"]));

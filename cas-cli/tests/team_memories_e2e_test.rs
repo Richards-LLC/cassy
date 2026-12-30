@@ -25,17 +25,22 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::test_env_guard::TestEnvGuard;
+
 #[path = "common/mod.rs"]
 mod common;
 use common::{TEST_TEAM, make_cli_json, make_cloud_config};
 
-use cas::cli::cloud::execute_team_push;
+use cas::cli::cloud::{CloudCommands, CloudTeamMemoriesArgs, execute, execute_team_push};
 use cas::cli::memory::{ShareArgs, execute_share};
 use cas::cloud::{CloudSyncer, CloudSyncerConfig, SyncQueue};
-use cas::store::{open_rule_store, open_skill_store, open_store, open_task_store};
-use cas::types::{Entry, EntryType, Scope, ShareScope};
+use cas::store::{
+    open_rule_store, open_rule_store_local, open_skill_store, open_store, open_store_local,
+    open_task_store,
+};
+use cas::types::{Entry, EntryType, Rule, Scope, ShareScope};
 use tempfile::TempDir;
-use wiremock::matchers::{method, path};
+use wiremock::matchers::{method, path, query_param_is_missing};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 fn seed_team_cloud_config_on_disk(cas_dir: &Path, endpoint: String) {
@@ -429,4 +434,82 @@ async fn fresh_teammate_pull_applies_team_memories_to_local_store() {
         "raw_content should be absent from wire payload, not mapped from content",
     );
     // `wiremock`'s `.expect(1)` asserts the GET actually fired.
+}
+
+/// cas-b6dd93b7: the command had its own merge, which compared `last_accessed`.
+/// Neither edit below moves that clock, so a teammate's older copy replaced both.
+#[tokio::test]
+async fn team_memories_keeps_unsent_edits_and_a_dry_run_changes_nothing() {
+    let env = TestEnvGuard::temp_home();
+    let server = MockServer::start().await;
+    let tmp = TempDir::new().unwrap();
+    std::fs::write(tmp.path().join("config.toml"), "[project]\ncanonical_id = \"p\"\n").unwrap();
+    let cas_dir = tmp.path().to_path_buf();
+    seed_team_cloud_config_on_disk(&cas_dir, server.uri());
+
+    let created = chrono::Utc::now() - chrono::Duration::days(9);
+    let mut entry = Entry::new("entry".into(), "TEAMMATE".into());
+    let mut rule = Rule::new("rule".into(), "TEAMMATE".into());
+    (entry.created, rule.created) = (created, created);
+    (entry.origin_project, rule.origin_project) = (Some("p".into()), Some("p".into()));
+    open_store_local(&cas_dir).unwrap().add(&entry).unwrap();
+    open_rule_store_local(&cas_dir).unwrap().add(&rule).unwrap();
+
+    // The teammate read both an hour ago; the edits here come after that.
+    let read_at = serde_json::json!(chrono::Utc::now() - chrono::Duration::hours(1));
+    let wire = |mut row: serde_json::Value, id: &str| {
+        row["id"] = serde_json::json!(id);
+        row["project_id"] = serde_json::json!("p");
+        row["last_accessed"] = read_at.clone();
+        row["updated_at"] = read_at.clone();
+        row
+    };
+    let entry_row = serde_json::to_value(&entry).unwrap();
+    let rows = serde_json::json!({
+        "entries": [wire(entry_row.clone(), "entry"), wire(entry_row, "new-entry")],
+        "rules": [wire(serde_json::to_value(&rule).unwrap(), "rule")],
+        "tasks": [], "skills": [],
+        "pulled_at": "2026-12-30T00:00:00Z",
+    });
+    (entry.content, rule.content) = ("MINE".into(), "MINE".into());
+    open_store(&cas_dir).unwrap().update(&entry).unwrap();
+    open_rule_store(&cas_dir).unwrap().update(&rule).unwrap();
+
+    // `--full` asks for everything although an earlier pull left a position.
+    let queue = SyncQueue::open(&cas_dir).unwrap();
+    queue.init().unwrap();
+    let position = format!("last_team_pull_at_{TEST_TEAM}_p");
+    queue.set_metadata(&position, "2026-12-29T00:00:00Z").unwrap();
+    // The last two routes fed the old merge.
+    for (route, body) in [
+        ("sync/pull", rows.clone()),
+        ("projects", serde_json::json!({"projects": [{
+            "id": "uuid", "canonical_id": "p", "name": "p", "contributor_count": 1, "memory_count": 2,
+        }]})),
+        ("projects/uuid/memories", serde_json::json!({"memories": rows})),
+    ] {
+        Mock::given(method("GET"))
+            .and(path(format!("/api/teams/{TEST_TEAM}/{route}")))
+            .and(query_param_is_missing("since"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .mount(&server)
+            .await;
+    }
+
+    for dry_run in [true, false] {
+        let root = cas_dir.clone();
+        tokio::task::spawn_blocking(move || {
+            let command = CloudCommands::TeamMemories(CloudTeamMemoriesArgs { dry_run, full: true });
+            execute(&command, &make_cli_json(), &root).unwrap();
+        })
+        .await
+        .unwrap();
+        let entries = open_store_local(&cas_dir).unwrap();
+        assert_eq!(entries.get("new-entry").is_err(), dry_run);
+        assert_eq!(entries.get("entry").unwrap().content, "MINE");
+        assert_eq!(open_rule_store_local(&cas_dir).unwrap().get("rule").unwrap().content, "MINE");
+        let pulled = queue.get_metadata(&position).unwrap().unwrap();
+        assert_eq!(pulled == "2026-12-29T00:00:00Z", dry_run, "{pulled}");
+    }
+    drop(env);
 }

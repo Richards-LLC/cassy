@@ -87,6 +87,7 @@ pub mod integration;
 pub mod delivery_provenance;
 pub mod handlers;
 pub mod operation_lessons;
+mod personal_rules;
 pub mod scorer;
 pub mod transcript;
 pub mod session_start_fallback;

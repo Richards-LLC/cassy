@@ -7,6 +7,47 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [5.41.0] - 2026-12-30
+
+### Added — Skills
+
+- **Supervisors can keep their Hitchhiker's Guide entry current** — Was: no
+  built-in skill mentioned the Guide, and session start cut long personal rules
+  at 200 characters with no way to read the rest. Now: the `hitchhiker-guide`
+  skill has a page for each Guide tab, from owners and deploys to setup gaps,
+  infra and brand kit. Long Critical and High personal rules arrive whole, at
+  session start when they fit or with the next prompt that has room. Every cut
+  rule names the call that shows it all.
+
+### Fixed — Codex supervisors
+
+- **Each skill is listed once, with its description** — Was: Codex 0.176 and
+  later showed supervisors only skill names, with most Cassy skills repeated two
+  or three times. Now: Cassy starts Codex supervisors with descriptions on and
+  the repeated copies off.
+
+### Fixed — Hitchhiker's Guide
+
+- **Tokens are never typed on screen** — Was: `cas guide token set` accepted a
+  token pasted into the terminal, which showed it. Now: it refuses and asks you
+  to pipe the token in.
+- **A project cannot use another project's token** — Was: a project with no
+  Guide entry could match another project's slug and get its 1Password token.
+  Now: Cassy refuses the shared slug.
+- **Unsafe token folders are refused** — Was: `CAS_OP_TOKENS_DIR` could be a
+  symlink, another user's folder or inside a Git checkout, and a token file you
+  cannot open gave a plain read error. Now: Cassy refuses each one, and says how
+  to fix an unsafe folder or file.
+
+### Fixed — Releases
+
+- **Slack drafts stay out of Git** — Was: `scripts/release.sh --notes` committed
+  the Slack draft to the release PR. Now: it checks and fills the draft in place,
+  by default at `~/.cas/artifacts/release/v<version>-slack.md`, and commits none.
+- **A release PR waits for its checks** — Was: without a merge queue the release
+  PR merged before its own Fast Validation finished. Now: it merges only after
+  Fast Validation passes on that exact commit.
+
 ## [5.40.0] - 2026-12-30
 
 ### Removed — CI

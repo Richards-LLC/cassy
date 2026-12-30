@@ -1,4 +1,5 @@
 use super::*;
+use cas_review_facts::rejections::{grew_after_simplify, growth_warning};
 
 impl CasCore {
     pub async fn cas_task_close(
@@ -1826,10 +1827,10 @@ impl CasCore {
                     if !portable.is_empty() {
                         parking.deliverables.test_receipts = portable.clone();
                     }
-                    if task.status != TaskStatus::AwaitingMerge {
+                    let grew = if task.status != TaskStatus::AwaitingMerge {
                         #[cfg(any(test, feature = "test-support"))]
                         lifecycle_race_hook::fire_before_park(&task.id);
-                        if let Err(error) = self.park_task_awaiting_merge(
+                        match self.park_task_awaiting_merge(
                             task_store.as_ref(),
                             &parking,
                             &task,
@@ -1842,9 +1843,12 @@ impl CasCore {
                             req.reason.as_deref(),
                             ParkSource::Delivery,
                         ) {
-                            return Ok(Self::tool_error(format!("PARK REFUSED: {error}")));
+                            Ok(grew) => grew,
+                            Err(error) => return Ok(Self::tool_error(format!("PARK REFUSED: {error}"))),
                         }
                     } else {
+                        let grew = anchor.as_deref()
+                            .and_then(|head| grew_after_simplify(&self.cas_root, &task, head).ok().flatten());
                         let current = task_store.get(&task.id).ok()
                             .filter(|current| same_except_close_audit(&task, current));
                         if let Err(error) = self.advance_awaiting_merge_anchor(
@@ -1866,12 +1870,13 @@ impl CasCore {
                         {
                             crate::tools::service::mutation_receipt::task_disposition_committed(
                                 &task.id,
-                                &format!("task `{}` parked awaiting_merge on {} at {}", task.id,
+                                &format!("task `{}` parked awaiting_merge on {} at {}{}", task.id,
                                     parked.deliverables.parked_branch.as_deref().unwrap_or("recorded delivery branch"),
-                                    anchor.as_deref().expect("checked unchanged park anchor")),
+                                    anchor.as_deref().expect("checked unchanged park anchor"), growth_warning(&grew)),
                             );
                         }
-                    }
+                        grew
+                    };
 
                     if tip_is_pushed
                         && task.delivery_mode == cas_types::DeliveryMode::PushBranch
@@ -1917,13 +1922,7 @@ impl CasCore {
                         Some(warning) => format!("{msg}\n\n{warning}"),
                         None => msg,
                     };
-                    let grew = qa_anchor.as_deref().and_then(|head|
-                        cas_review_facts::rejections::grew_after_simplify(&self.cas_root, &task, head).ok().flatten());
-                    let msg = match &grew {
-                        Some((before, after)) => format!("{msg}\n\nWARNING: the ruling was `approach: simplify`, but this version adds more lines than the one it repairs: {} → {}.",
-                            before.added, after.added),
-                        None => msg,
-                    };
+                    let msg = msg + &growth_warning(&grew);
                     let artifacts_root = self.load_config().factory().artifacts_root;
                     let msg = gate_text::upkeep_receipt(&self.cas_root,
                         artifacts_root.as_deref(), &task.id, "park", msg, &registry_upkeep_notices);

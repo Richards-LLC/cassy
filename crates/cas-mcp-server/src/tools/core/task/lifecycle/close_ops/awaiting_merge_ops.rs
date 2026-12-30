@@ -1,5 +1,7 @@
 //! Parking at AwaitingMerge, anchor advances and direct-update close guards.
 use super::*;
+use cas_landing::repeat_review_refusal::VersionSize;
+use cas_review_facts::rejections::{grew_after_simplify, growth_warning};
 
 impl CasCore {
     // gate[G-87 close-after-merge integrity]: Task cancel supervisor authority (TASK CANCEL REJECTED)
@@ -193,7 +195,9 @@ impl CasCore {
         measured_branch: Option<String>,
         close_reason: Option<&str>,
         park_source: ParkSource,
-    ) -> cas_store::Result<()> {
+    ) -> cas_store::Result<Option<(VersionSize, VersionSize)>> {
+        let grew = factory_branch_anchor.as_deref()
+            .and_then(|head| grew_after_simplify(&self.cas_root, task, head).ok().flatten());
         let mut parked = task.clone();
         let now = chrono::Utc::now();
         parked.status = TaskStatus::AwaitingMerge;
@@ -260,9 +264,10 @@ impl CasCore {
             Ok(persisted_at) => {
                 crate::tools::service::mutation_receipt::task_disposition_committed(
                     &task.id,
-                    &format!("task `{}` parked awaiting_merge on {} at {}", task.id,
+                    &format!("task `{}` parked awaiting_merge on {} at {}{}", task.id,
                         parked.deliverables.parked_branch.as_deref().unwrap_or("recorded delivery branch"),
-                        parked.deliverables.factory_branch_anchor.as_deref().unwrap_or("recorded delivery tip")),
+                        parked.deliverables.factory_branch_anchor.as_deref().unwrap_or("recorded delivery tip"),
+                        growth_warning(&grew)),
                 );
                 #[cfg(any(test, feature = "test-support"))]
                 lifecycle_race_hook::fire_after_park(&task.id);
@@ -321,7 +326,7 @@ impl CasCore {
         crate::cloud::file_leases::release_for_task(&self.cas_root, &task.id);
 
         self.record_close_rejection_activity(&task.id, reason, message);
-        Ok(())
+        Ok(grew)
     }
 
     /// Refresh historical publication evidence at a delivery mutation, never from cached refs.

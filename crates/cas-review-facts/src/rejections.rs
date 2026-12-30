@@ -200,7 +200,6 @@ fn rules_on_approach(text: &str) -> bool {
     approach_ruling(text).is_some()
 }
 
-/// The last ruling in `text`: keep, simplify or drop.
 fn approach_ruling(text: &str) -> Option<String> {
     text.lines().rev().find_map(|line| {
         let line = line.trim().to_ascii_lowercase();
@@ -216,7 +215,6 @@ pub fn review_scope_path(root: &Path, dispatch: &str) -> PathBuf {
     root.join("verification-scopes").join(format!("{dispatch}.json"))
 }
 
-/// The commit of each recorded rejection, oldest first; `None` where its review names none.
 fn rejected_heads(root: &Path, task_id: &str) -> anyhow::Result<Vec<(chrono::DateTime<chrono::Utc>, Option<String>)>> {
     let head = |record: &serde_json::Value| record["head"].as_str().map(str::to_owned);
     let reviewed = |dispatch: String| head(&serde_json::from_slice(&std::fs::read(review_scope_path(root, &dispatch)).ok()?).ok()?);
@@ -235,11 +233,10 @@ fn version_size(root: &Path, task: &cas_types::Task, head: &str) -> Option<Versi
     Some(VersionSize { head: head.to_owned(), added, files })
 }
 
-/// The size of each rejected version, oldest first. `returning` also counts the
-/// version parked now. A size that can't be read is left out.
-fn rejected_sizes(root: &Path, task_id: &str, returning: bool) -> Vec<VersionSize> {
+/// A size that can't be read is left out.
+fn rejected_sizes(root: &Path, task_id: &str, include_parked: bool) -> Vec<VersionSize> {
     let Ok(task) = crate::store::open_task_store(root).and_then(|tasks| Ok(tasks.get(task_id)?)) else { return Vec::new() };
-    let parked = task.deliverables.factory_branch_anchor.clone().filter(|_| returning);
+    let parked = task.deliverables.factory_branch_anchor.clone().filter(|_| include_parked);
     let mut heads: Vec<_> = rejected_heads(root, task_id).unwrap_or_default().into_iter()
         .filter_map(|(_, head)| head).chain(parked).collect();
     // A refused return and the verdict on the same version are one rejection.
@@ -250,8 +247,10 @@ fn rejected_sizes(root: &Path, task_id: &str, returning: bool) -> Vec<VersionSiz
 /// The rejected version and `head`, when `head` repairs it after `approach:
 /// simplify` and adds more lines.
 pub fn grew_after_simplify(root: &Path, task: &cas_types::Task, head: &str) -> anyhow::Result<Option<(VersionSize, VersionSize)>> {
-    let Some((rejected_at, Some(rejected))) = rejected_heads(root, &task.id)?.pop() else { return Ok(None) };
-    let ruling = task_events(root, &task.id)?.into_iter().filter(|event| event.created_at >= rejected_at)
+    let mut heads = rejected_heads(root, &task.id)?;
+    let Some((_, Some(rejected))) = heads.pop() else { return Ok(None) };
+    let previous = heads.iter().rev().find(|(_, head)| head.as_ref() != Some(&rejected)).map(|(at, _)| *at);
+    let ruling = task_events(root, &task.id)?.into_iter().filter(|event| Some(event.created_at) > previous)
         .filter_map(|event| {
             let data = event.metadata?;
             let returned = &data["supervisor_return"];
@@ -261,6 +260,12 @@ pub fn grew_after_simplify(root: &Path, task: &cas_types::Task, head: &str) -> a
         }).max_by_key(|(at, _)| *at);
     if rejected == head || ruling.is_none_or(|(_, ruling)| ruling != "simplify") { return Ok(None); }
     Ok(version_size(root, task, &rejected).zip(version_size(root, task, head)).filter(|(before, after)| after.added > before.added))
+}
+
+pub fn growth_warning(grew: &Option<(VersionSize, VersionSize)>) -> String {
+    grew.as_ref().map(|(before, after)| format!(
+        "\n\nWARNING: the ruling was `approach: simplify`, but this version adds more lines than the one it repairs: {} → {}.",
+        before.added, after.added)).unwrap_or_default()
 }
 
 /// Returns that name CI, a conflict or a source grant go uncounted this often.

@@ -1828,7 +1828,11 @@ mod tests {
 
         /// Publish the check runs GitHub holds at `sha`.
         fn checks(&self, sha: &str, runs: &[(&str, Option<&str>)]) {
-            let body = serde_json::json!({"check_runs": check_runs(runs)}).to_string();
+            self.check_bodies(sha, &check_runs(runs));
+        }
+
+        fn check_bodies(&self, sha: &str, runs: &[serde_json::Value]) {
+            let body = serde_json::json!({"check_runs": runs}).to_string();
             std::fs::write(self.dir.path().join("checks").join(format!("{sha}.json")), body).unwrap();
         }
 
@@ -1994,6 +1998,15 @@ mod tests {
         let unread = slow_admission().unwrap_err();
         assert!(matches!(unread.refusal, Refusal::Ci(BranchCiState::UnvalidatedCode { .. })), "{unread:?}");
         std::fs::remove_file(fixture.dir.path().join("down")).unwrap();
+        // A green suite for the candidate's URL that names the delivery's commit.
+        let mut foreign = check_runs(&complete());
+        foreign[0]["head_sha"] = serde_json::json!(a.sha);
+        fixture.check_bodies(candidate.head(), &foreign);
+        let misnamed = slow_admission().map(|landing| landing.proven.receipt).unwrap_err();
+        assert!(matches!(misnamed.refusal, Refusal::Ci(BranchCiState::UnvalidatedCode { .. })), "{misnamed:?}");
+        assert!(fixture.admit(&a).is_err(), "a first answer is held to the same commit");
+        assert_eq!(fixture.tip(), fixture.base);
+        fixture.checks(candidate.head(), &complete());
         let landing = slow_admission().unwrap();
         assert_pr_held(&landing);
         let local = merge_attempt::protected_pr_route::<()>(false, true, None, false, || panic!("local merge probed GitHub"));

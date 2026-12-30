@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import { parseParts, partsCss } from "./theme-surface";
 import { parseSkin, spriteBytes } from "./theme-skin";
@@ -65,4 +66,6 @@ it("paints a skin only where colour is the theme's to set and moves it only wher
   expect([...css.matchAll(/url\(([^)]*)\)/g)].every(found => found[1].startsWith('"data:image/'))).toBe(true);
   expect(partsCss({ chip: { skin: parseSkin("chip", without("motion")) } })).not.toMatch(/@keyframes|--sk-/);
   expect(partsCss({ chip: { skin: parseSkin("chip", { motion: { hover: skin.motion.hover } }) } })).not.toContain("--sk-fade");
+  expect(partsCss({ "project-card": { skin: parseSkin("project-card", { sprites: { seal: dot } }) } })).toContain("--sk-project-card-seal: 28px;");
+  expect(readFileSync(new URL("./styles.css", import.meta.url), "utf8")).toMatch(/\.project-card-head \{[^}]*padding-right: var\(--sk-project-card-seal, 0px\)/);
 });

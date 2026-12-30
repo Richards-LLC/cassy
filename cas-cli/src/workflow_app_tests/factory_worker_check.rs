@@ -2211,20 +2211,23 @@ fn worker_check_honors_nondefault_worktrees_base_path() {
     for (path, branch) in [(&assigned, "factory/worker-a"), (&outside, "factory/unrelated")] {
         git(&target, &["worktree", "add", "-qb", branch, path.to_str().unwrap(), "main"]).unwrap();
     }
-    let scratch = temp.path().join("scratch");
-    std::fs::write(target_store.join("config.toml"),
+    let source_scratch = temp.path().join("source-scratch");
+    let target_scratch = temp.path().join("target-scratch");
+    let configure_target = |scratch: &Path| std::fs::write(target_store.join("config.toml"),
         format!("[project]\ncanonical_id = 'worker-check-target'\n[factory]\nscratch_root = {:?}\n", scratch.to_str().unwrap())).unwrap();
+    configure_target(&target_scratch);
     crate::store::known_repos::ensure_host_schema().unwrap();
     crate::store::known_repos::register_repo_strict(&target).unwrap();
 
-    std::fs::write(
+    let configure_source = |watermark| std::fs::write(
         cas_root.join("config.toml"),
         // The outer capped runner budgets for the Cassy build. This disposable
         // crate has no dependencies and needs only a few files of build output.
-        format!("[worktrees]\nbase_path = {:?}\n[factory]\nscratch_root = {:?}\ntarget_cache_high_watermark_percent = 95\n",
-            alt_root.to_str().unwrap(), scratch.to_str().unwrap()),
+        format!("[worktrees]\nbase_path = {:?}\n[factory]\nscratch_root = {:?}\nmax_concurrent_builders = 1\ntarget_cache_high_watermark_percent = {watermark}\n",
+            alt_root.to_str().unwrap(), source_scratch.to_str().unwrap()),
     )
     .unwrap();
+    configure_source(95);
 
     let cargo = temp.path().join("fake-cargo");
     fake_cargo(&cargo, "exit 0");
@@ -2294,9 +2297,56 @@ fn worker_check_honors_nondefault_worktrees_base_path() {
     agents.try_claim(&task.id, &worker.id, 3600, Some("working")).unwrap();
     let refused = execute_at(&cas_root, &check, &outside, real_cargo).unwrap_err().to_string();
     assert!(refused.contains("requires an isolated worktree"), "{refused}");
-    execute_at(&cas_root, &check, &assigned, real_cargo).unwrap();
     let packages = ["fixture".to_owned()];
     let receipt = |store| check_receipt_path(store, &assigned, &head, false, None, Some((&packages, "--lib")));
+
+    let started = temp.path().join("stale-started");
+    fake_cargo(&cargo, &format!("touch {:?}", started.to_str().unwrap()));
+    let log = temp.path().join("queued.log");
+    File::create(&log).unwrap();
+    let run = crate::factory_worker_runs::register(&cas_root, &assigned, &log, chrono::Utc::now()).unwrap().unwrap();
+    let slots = cas_root.join(cas_types::factory_scratch::WORKER_CHECK_SLOTS_DIR);
+    let stale = std::thread::scope(|scope| {
+        let slot = acquire_slot(&slots, 1).unwrap();
+        let queued = scope.spawn(|| {
+            let _queued = QueuedRun::enter(&cas_root, &run);
+            execute_at(&cas_root, &check, &assigned, &cargo)
+        });
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        while crate::factory_capacity_wait::view(&cas_root, &worker.id, chrono::Utc::now()).unwrap().is_none() {
+            assert!(!queued.is_finished() && std::time::Instant::now() < deadline, "second check must queue for the held slot");
+            std::thread::park_timeout(std::time::Duration::from_millis(10));
+        }
+        let admission = lock_file(&slots.join(cas_types::factory_scratch::ADMISSION_LOCK_FILE)).unwrap();
+        fs2::FileExt::lock_exclusive(&admission).unwrap();
+        let epoch = agents.get_lease(&task.id).unwrap().unwrap().epoch;
+        agents.release_lease(&task.id, &worker.id).unwrap();
+        agents.try_claim(&task.id, &worker.id, 3600, Some("reacquired")).unwrap();
+        assert_ne!(agents.get_lease(&task.id).unwrap().unwrap().epoch, epoch);
+        drop(slot);
+        drop(admission);
+        queued.join().unwrap()
+    });
+    let stale_receipt = receipt(&cas_root).exists();
+
+    // Force the source's watermark to refuse after a real filesystem probe.
+    // Cover the early test preflight and the authoritative locked check.
+    configure_source(1);
+    let test = ["nextest", "run", "-p", "fixture", "--lib", "-E", "test(fixture)"].map(str::to_owned);
+    let disk_refusals = [&check[..], &test[..]].map(|args| {
+        execute_at(&cas_root, args, &assigned, real_cargo).unwrap_err().to_string()
+    });
+    let disk_path = format!("filesystem of {}", cache.display());
+    assert!(
+        stale.is_err()
+            && !started.exists() && !stale_receipt
+            && disk_refusals.iter().all(|message| message.contains(&disk_path) && message.split_whitespace().any(|word| word == "1%")),
+        "stale={stale:?}, started={}, receipt={stale_receipt}, expected {disk_path}, refusals={disk_refusals:?}", started.exists()
+    );
+
+    configure_source(95);
+    agents.renew_lease(&task.id, &worker.id, 3601).unwrap();
+    execute_at(&cas_root, &check, &assigned, real_cargo).unwrap();
     assert!(receipt(&cas_root).is_file());
     assert!(!receipt(&target_store).exists());
     // Cargo 1.100 moved check artifacts out of debug/deps.
@@ -2305,6 +2355,8 @@ fn worker_check_honors_nondefault_worktrees_base_path() {
             && entry.file_name().to_str().is_some_and(|name| name.starts_with("libfixture-") && name.ends_with(".rmeta"))
     }), "expected compiled fixture metadata in {}", cache.display());
     let scratch_dir = crate::factory_scratch::prepare_test_tmp(&cas_root, &assigned).unwrap();
+    assert_ne!(crate::factory_scratch::test_tmp_dir(&target_store, &assigned), scratch_dir);
+    configure_target(&source_scratch);
     assert_eq!(crate::factory_scratch::test_tmp_dir(&target_store, &assigned), scratch_dir);
     assert!(crate::factory_scratch::prepare_test_tmp(&target_store, &assigned).is_err());
 

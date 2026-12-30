@@ -1007,6 +1007,7 @@ fn purge_queue_non_overlapping_changes_proceed_and_survive_delete() {
     let (_env, cas_root, mut conn) = purge_queue_fixture();
     // The incident shape: 362 unrelated task pushes plus two other kinds,
     // none in the concrete delete set. No live store or cloud is involved.
+    conn.execute_batch("BEGIN").unwrap();
     for index in 0..362 {
         conn.execute(
             "INSERT INTO sync_queue (entity_type, entity_id, operation) VALUES ('task', ?1, 'update')",
@@ -1016,7 +1017,8 @@ fn purge_queue_non_overlapping_changes_proceed_and_survive_delete() {
     conn.execute_batch(
         "INSERT INTO sync_queue (entity_type, entity_id, operation) VALUES
                 ('entry', 'local-learning', 'update'),
-                ('task_dependency', 'kept-task:kept-peer:blocks', 'upsert');",
+                ('task_dependency', 'kept-task:kept-peer:blocks', 'upsert');
+             COMMIT;",
     )
     .unwrap();
     let inspection = inspect_purge_state(&cas_root, "test-project", 3, 7, false, false).unwrap();

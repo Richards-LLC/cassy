@@ -654,16 +654,20 @@ fn the_fixture_seeds_none_of_the_unreplicated_production_inputs() {
 fn the_full_harness_run_is_bounded_deterministic_gated_and_explained() {
     let fixture = fixture();
     // The full harness has a named sixty-second budget.
-    let started = Instant::now();
-    let (metrics, _) = run(&fixture);
-    assert!(
-        started.elapsed() <= HARNESS_RUNTIME_BUDGET,
-        "full retrieval harness exceeded its 60s budget: {:?}",
-        started.elapsed()
-    );
+    let ((metrics, _), (again, _)) = std::thread::scope(|scope| {
+        let again = scope.spawn(|| run(&fixture));
+        let started = Instant::now();
+        let first = run(&fixture);
+        assert!(
+            started.elapsed() <= HARNESS_RUNTIME_BUDGET,
+            "full retrieval harness exceeded its 60s budget: {:?}",
+            started.elapsed()
+        );
+        (first, again.join().expect("second harness run"))
+    });
     // Two runs of the harness produce identical metrics. Without this, every
     // gate failure would be indistinguishable from noise.
-    assert_eq!(metrics, run(&fixture).0, "the harness must be deterministic");
+    assert_eq!(metrics, again, "the harness must be deterministic");
 
     harness_reports_precision_and_recall_and_holds_the_committed_baseline(&fixture, &metrics);
     the_production_selector_is_measured_and_gated_in_every_mode(&fixture, &metrics);

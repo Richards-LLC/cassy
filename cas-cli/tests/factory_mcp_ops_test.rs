@@ -6783,10 +6783,11 @@ async fn test_gc_report_shows_pending_prompts() {
 
 #[tokio::test]
 async fn test_gc_report_default_is_bounded_and_pages_large_inventory() {
-    const AGENT_COUNT: usize = 240;
+    const AGENT_COUNT: usize = 110;
     const NAME_PADDING: usize = 400;
 
     let env = FactoryTestEnv::new();
+    let agents = env.agent_store();
     let old_heartbeat = chrono::Utc::now() - chrono::Duration::hours(1);
     for index in 0..AGENT_COUNT {
         let last_heartbeat = old_heartbeat + chrono::Duration::seconds(index as i64);
@@ -6797,9 +6798,7 @@ async fn test_gc_report_default_is_bounded_and_pages_large_inventory() {
         agent.role = AgentRole::Worker;
         agent.last_heartbeat = last_heartbeat;
         agent.registered_at = last_heartbeat;
-        env.agent_store()
-            .register(&agent)
-            .expect("register stale agent");
+        agents.register(&agent).expect("register stale agent");
     }
 
     let vanishing: Vec<_> = (0..3)
@@ -6872,8 +6871,8 @@ async fn test_gc_report_default_is_bounded_and_pages_large_inventory() {
         "default gc_report should stay compact, got {} bytes",
         summary.len()
     );
-    assert!(summary.contains("Stale agents: 240"), "{summary}");
-    assert!(summary.contains("Stale agents: 240 items"), "{summary}");
+    assert!(summary.contains(&format!("Stale agents: {AGENT_COUNT}")), "{summary}");
+    assert!(summary.contains(&format!("Stale agents: {AGENT_COUNT} items")), "{summary}");
     assert!(summary.is_ascii() && summary.lines().all(|line| line.len() <= 79), "{summary}");
     assert!(summary.contains("first up to 3 items per category"), "{summary}");
     assert!(

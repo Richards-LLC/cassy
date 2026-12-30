@@ -2795,7 +2795,8 @@ impl CasCore {
         let notice_task = task.clone();
         let notice_source = source.to_string();
         let notice_key = key.clone();
-        match bounded_candidate_preparation(key, std::time::Duration::from_secs(20),
+        let wait = cas_types::test_wait("candidate_preparation").unwrap_or(std::time::Duration::from_secs(20));
+        match bounded_candidate_preparation(key, wait,
             move || worker.build_verification_candidate_sync(&build_task, &build_repo,
                 &build_source, &build_target, digest, inherited_supervisor_call),
             move |result| candidate_preparation_notice(&notice_core, &notice_task,

@@ -1,6 +1,6 @@
 # CI & Deploy
 
-Set `HITCHHIKER_HUB` and pull first, as in [SKILL.md](../SKILL.md). Then validate and push.
+Set `HITCHHIKER_HUB` and pull first, as `SKILL.md` describes. Then validate and push.
 
 ```bash
 hitchhiker registry set-ci <slug> "GitHub Actions" --workflow <file> --rollback "<steps>" --last-audited <YYYY-MM-DD>

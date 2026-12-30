@@ -1,6 +1,6 @@
 # Procedures & Docs
 
-Set `HITCHHIKER_HUB` and pull first, as in [SKILL.md](../SKILL.md). Then validate and push.
+Set `HITCHHIKER_HUB` and pull first, as `SKILL.md` describes. Then validate and push.
 
 ```bash
 hitchhiker registry set-doc <slug> "<title>" <url> --status verified

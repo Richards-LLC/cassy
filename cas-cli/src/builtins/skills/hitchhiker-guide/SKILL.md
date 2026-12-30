@@ -1,6 +1,6 @@
 ---
 name: hitchhiker-guide
-description: Use when updating a project's Hitchhiker's Guide entry (owner, docs, CI, deploys, procedures), clearing its setup and audit gaps, or maintaining its infra and brand kit records.
+description: Use when updating a Hitchhiker's Guide (HHG) entry, clearing its setup and audit gaps, or maintaining a project's Guide infra, brand kit or 1Password vault records.
 metadata:
   managed_by: cas
 ---
@@ -16,14 +16,14 @@ Each project keeps its own entry in `projects.yaml`, in one shared Git checkout.
 3. Run `hitchhiker sync pull`. If it refuses because of unsaved work, leave that work alone and tell its owner.
 4. Find your slug with `hitchhiker list`, then make the change with the page for its tab:
 
-   | Guide tab | Read |
+   | Guide tab | Open it to |
    | --- | --- |
-   | Overview & Strings | [overview-and-strings.md](references/overview-and-strings.md) |
-   | CI & Deploy | [ci-and-deploy.md](references/ci-and-deploy.md) |
-   | Setup & Audit | [setup-and-audit.md](references/setup-and-audit.md) |
-   | Procedures & Docs | [procedures-and-docs.md](references/procedures-and-docs.md) |
-   | Infra | [infra.md](references/infra.md) |
-   | Brand kit | [brand-kit.md](references/brand-kit.md) |
+   | [Overview & Strings](references/overview-and-strings.md) | change the summary, owners, scope, repo, Slack channel, strings or vault IDs |
+   | [CI & Deploy](references/ci-and-deploy.md) | record workflows, rollback steps or deploy targets |
+   | [Setup & Audit](references/setup-and-audit.md) | fix `.env.op`, README or vault gaps, run local setup, or log a rehearsal |
+   | [Procedures & Docs](references/procedures-and-docs.md) | add or remove doc links and step-by-step procedures |
+   | [Infra](references/infra.md) | save the vendor map, or raise the readiness score |
+   | [Brand kit](references/brand-kit.md) | record a new or changed brand guide |
 
    Use the commands rather than editing the YAML, because an invalid edit leaves the file unchanged. `hitchhiker registry <command> --help` gives every option. Mark something verified only after you checked it.
 5. Run `hitchhiker validate`. Done when it prints `valid`.

@@ -1,8 +1,8 @@
 # Brand kit
 
-Set `HITCHHIKER_HUB` and pull first, as in [SKILL.md](../SKILL.md). Then validate and push.
+Set `HITCHHIKER_HUB` and pull first, as `SKILL.md` describes. Then validate and push.
 
-This records the brand guide that lives in the project's repository. To make one, use [cas-brand-guide](../../cas-brand-guide/SKILL.md).
+This records the brand guide that lives in the project's repository. To make one, use the `cas-brand-guide` skill.
 
 ```bash
 hitchhiker brand-guide set <slug> --pdf <checkout>/brand-guide/brand-guide.pdf --title "<name>" --version <version> --source brand-guide/brand-guide.pdf

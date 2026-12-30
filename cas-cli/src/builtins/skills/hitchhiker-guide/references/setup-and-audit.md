@@ -1,6 +1,6 @@
 # Setup & Audit
 
-Set `HITCHHIKER_HUB` and pull first, as in [SKILL.md](../SKILL.md). `<checkout>` is the project's own checkout.
+Set `HITCHHIKER_HUB` and pull first, as `SKILL.md` describes. `<checkout>` is the project's own checkout.
 
 1. Run `hitchhiker audit <checkout> --slug <slug>`. It is read-only and needs no token. It lists a missing `.env.op`, unmapped keys and missing README headings.
 2. Add the README sections it names. It looks for eight: prerequisites, environment setup, startup, health check, tests, architecture, release and rollback, and communication rules. It finds headings only, so run each command you document.

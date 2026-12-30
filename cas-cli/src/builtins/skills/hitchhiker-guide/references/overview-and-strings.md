@@ -1,6 +1,6 @@
 # Overview & Strings
 
-Set `HITCHHIKER_HUB` and pull first, as in [SKILL.md](../SKILL.md). Then validate and push.
+Set `HITCHHIKER_HUB` and pull first, as `SKILL.md` describes. Then validate and push.
 
 ```bash
 hitchhiker registry set-overview <slug> "<what it is, in one or two sentences>"

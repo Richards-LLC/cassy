@@ -17,7 +17,7 @@ class ReleaseCacheKeyTest(unittest.TestCase):
         workflow = yaml.safe_load((Path(__file__).resolve().parent.parent /
                                    ".github/workflows/release-prebuild.yml").read_text())
         # The self-hosted target dir is its own cache, so that path never uploads
-        # target. Linux slots share one Zig directory and never save it either.
+        # target.
         saves = [(name, step, sh) for name, job in workflow["jobs"].items() for step in job.get("steps", [])
                  if step.get("uses", "").startswith("actions/cache/save@")
                  for sh in ("true", "false")]

@@ -2090,7 +2090,6 @@ done
         guard = next(s for s in job['steps'] if s.get('id') == 'linux-trust')
         script = 'scripts/check-cassy-actions-runner-isolation.sh'
         shutil.copy(policy.ROOT / script, self.root / script)
-        # The slot's cache root is absent on a test host: record the directory instead of creating it.
         commands = self.root / 'bin'; commands.mkdir(exist_ok=True)
         for name, body in (('mkdir', 'exit 0'), ('id', 'echo "${FAKE_UID:-1001}"')):
             (commands / name).write_text(f'#!/bin/bash\n{body}\n'); (commands / name).chmod(0o755)

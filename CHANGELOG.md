@@ -7,6 +7,62 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [5.39.0] - 2026-12-30
+
+### Added — Factory
+
+- **Repeated rejections show how much the delivery grew** — Was: whoever ruled on
+  a repeatedly rejected delivery could not see its size. Now: the decision
+  request and the three-round stop list the added lines and changed files of each
+  rejected version that can be measured, oldest first. A repair that adds more
+  lines after an `approach: simplify` ruling parks with a warning and both numbers.
+
+### Fixed — Memory
+
+- **An untitled memory with an accent, symbol or emoji saves** — Was: when such a
+  character crossed the 50-byte summary cut, saving an untitled memory crashed
+  and blocked the store for later calls. Now: it saves. Pattern summaries,
+  team suggestions and status line task titles are also cut between characters.
+
+### Fixed — Factory
+
+- **A retired OpenCode worker leaves no copy of your logins** — Was: OpenCode
+  copied your logins into each worker's database, and Cassy kept that database
+  after the worker was shut down and after its settings check. Now: shutdown
+  deletes it, the settings check keeps none, host cleanup removes the ones left
+  by workers that are gone, and only you can open the folder that holds them.
+- **"Merge it" lands a rejected delivery** — Was: after a review rejected a
+  delivery, the operator's "merge it" could not change that verdict. Now: the
+  supervisor records the operator's Commander message on the same review and the
+  merge continues, with the rejection kept in history. It is refused if the
+  message came before the rejection, says no or names another task, or if the
+  branch has moved since the review.
+- **The green-delivery notice states only what it knows** — Was: the notice said
+  "no merge was attempted" without checking, even after a merge attempt. Now: it
+  says the delivery hasn't landed and sends the supervisor to the task before the
+  merge command.
+
+### Fixed — Cloud
+
+- **`cas cloud team-memories` keeps your unsent edits** — Was: the command had its
+  own merge, which could replace an unsent memory or rule edit with a teammate's
+  older copy. Now: it uses the regular team pull, which keeps those edits and
+  also brings the team's tasks. `--dry-run` reports counts, which can be lower
+  than the real pull, and it can still change the local upload queue.
+
+### Added — Documentation
+
+- **The v5.38.0 release report is in the repository** — Was: the report was not
+  stored with the project. Now: its HTML, PDF, Markdown, brief and visual QA record
+  are in `docs/release-reports/`.
+
+### Added — Violet
+
+- **Attach files to a thread's first message** — Was: `cas violet thread` could
+  attach files only to replies. Now: `--file` attaches up to 10 files to the
+  top-level message and makes `--reply` optional. The command reports an error if
+  the hub does not confirm every file as attached.
+
 ## [5.38.0] - 2026-12-30
 
 ### Fixed — Tests

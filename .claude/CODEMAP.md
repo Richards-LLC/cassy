@@ -20,7 +20,7 @@
 
 - `cas-cli/` — executable `cas`, CLI command dispatch, host adapters (`ops/*_host.rs`), builtin skills/agents, bridge and app-level tests.
 - `crates/cas-types/` — shared task, agent, delivery, event and wire types (`tool_contract.rs`), and the rule for whether an assignee names an agent (`assignee.rs`).
-- `crates/cas-store/` — SQLite task, agent, verification, prompt, QA, delivery-cycle and knowledge stores (`agent_store/`, `sqlite/`), agent lookup by name or id (`agent_identity.rs`), and the three-round repeat-review limit (`repair_limit.rs`).
+- `crates/cas-store/` — SQLite task, agent, verification, prompt, QA, delivery-cycle and knowledge stores (`agent_store/`, `sqlite/`), agent lookup by name or id (`agent_identity.rs`), and the three-round repeat-review limit with the operator replies that lift it or merge a rejected delivery (`repair_limit.rs`).
 - `crates/cas-search/` — Tantivy BM25 indexes and their writer (`index_writer.rs`), LMDB vector store and grep. Hybrid scoring lives in `crates/cas-project/src/hybrid_search/`.
 - `crates/cas-core/` — core hooks framework, extraction, memory hygiene, temporal search and sync types.
 - `crates/cas-runtime/` — runtime foundation: config (`.cas/config.toml`), bounded processes, Git/GitHub primitives, process liveness (`server_signals.rs`, `process_liveness.rs`), reviewer wording per harness (`builtins/codex_reviewer.rs`), project stack & Fallow detection (`builtins/project_stack.rs`), tool result previews (`tool_preview.rs`), logging and telemetry.
@@ -32,7 +32,7 @@
 - `crates/cas-delivery/` — deliverable reports, themes, Fixy sync, fast lane, peer-ask/design-review gates, autostaff, candidate queue, standby, permission relay, context reset, QA traffic/upkeep, retrieval parity, Sentry and the factory socket protocol (`factory_wire/protocol.rs`).
 - `crates/cas-repo-facts/` — which repository, branch, project and evidence directory a task belongs to (`repo_context.rs`, `project_scope.rs`, `evidence_dir.rs`).
 - `crates/cas-landing/` — what landing reads: branch CI (`branch_ci.rs`), merge and close targets, commit ownership, review tier (`review_tier.rs`).
-- `crates/cas-review-facts/` — verdicts, repeated rejections, failing tests and assembly proof (`verdict.rs`, `rejections.rs`).
+- `crates/cas-review-facts/` — verdicts, repeated rejections and the size of each rejected version, failing tests and assembly proof (`verdict.rs`, `rejections.rs`).
 - `crates/cas-notices/` — messages, wakes, holds and close recovery wording shared by the daemon, MCP server, hub, hooks and CLI.
 - `crates/cas-observe/` — what each worker is doing: transcripts, turns, usage limits, liveness and orphan recovery.
 - `crates/cas-recovery/` — dead and retired workers: close and shutdown locks, retirement, death notices.
@@ -82,6 +82,7 @@
 - `crates/cas-workflow/src/start_advice.rs`, `crates/cas-workflow/src/worker_task_queue.rs` and `crates/cas-mcp-server/src/tools/service/factory_ops/lifecycle_ops.rs` — reasons a ready task waits, ordered worker queues and the `staff_ready` action.
 - `crates/cas-workflow/src/agent_id.rs` — harness process ownership for hooks and MCP, including Antigravity's executable names.
 - `crates/cas-workflow/src/factory_worker_check.rs` and `crates/cas-workflow/src/factory_build_guard.rs` — capped worker checks, the binding that admits a registered checkout in another repository, and disk admission for its build output.
+- `crates/cas-pty/src/opencode.rs` and `crates/cas-factory-ops/src/artifacts/retention/host.rs` — OpenCode launch checks, each worker's own database, and removal of its login copies at shutdown or during host cleanup.
 - `crates/cas-workflow/src/cloud/` — `presence.rs` (Cloud supervisor presence), `peer_claims.rs` (focus/source claim renewal), `crown.rs` (project crown), `epic_split.rs`, `shutdown.rs`, `peer_mailbox/`.
 - `crates/cas-factory-ops/build.rs` — generates the gate registry using `crates/cas-factory-ops/src/gates/declarations.rs`.
 - `crates/cas-factory-ops/src/gates/mod.rs` — exposes the registry and `cas-cli/gate_audit.rs` for `cas gates audit` and `cas-cli/src/gates/registry_tests.rs`.

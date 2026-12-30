@@ -25,11 +25,42 @@ on:
         type: boolean
         default: true
 
+permissions:
+  contents: read
+
 jobs:
+  # A public repository cannot call a private reusable workflow, and its logs
+  # are public. The private repository builds and posts the notes.
   release-notes:
-    uses: Richards-LLC/.github/.github/workflows/internal-release-notes.yml@main
-    with:
-      base_sha: ${{ inputs.base_sha || '' }}
-      head_sha: ${{ inputs.head_sha || '' }}
-      dry_run: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || false }}
-    secrets: inherit
+    if: github.repository == 'Richards-LLC/cassy'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Dispatch the private release notes workflow
+        env:
+          ORG_DISPATCH_TOKEN: ${{ secrets.ORG_DISPATCH_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_BEFORE: ${{ github.event.before }}
+          GITHUB_SHA_VAL: ${{ github.sha }}
+          INPUT_BASE_SHA: ${{ inputs.base_sha }}
+          INPUT_HEAD_SHA: ${{ inputs.head_sha }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          if [[ -z "$ORG_DISPATCH_TOKEN" ]]; then
+            echo "::error::ORG_DISPATCH_TOKEN secret is required to dispatch Richards-LLC/.github/dispatch-public-release-notes.yml"
+            exit 1
+          fi
+          payload="$(jq -n '{ref: "main", inputs: {
+            repo: "Richards-LLC/cassy",
+            base_sha: (if env.INPUT_BASE_SHA != "" then env.INPUT_BASE_SHA
+                       elif env.EVENT_NAME == "push" then env.EVENT_BEFORE else "" end),
+            head_sha: (if env.INPUT_HEAD_SHA != "" then env.INPUT_HEAD_SHA else env.GITHUB_SHA_VAL end),
+            event_name: env.EVENT_NAME,
+            dry_run: (env.EVENT_NAME == "workflow_dispatch" and env.INPUT_DRY_RUN == "true" | tostring)
+          }}')"
+          curl --fail-with-body -sS -X POST \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            -H "Authorization: Bearer ${ORG_DISPATCH_TOKEN}" \
+            --data "$payload" \
+            https://api.github.com/repos/Richards-LLC/.github/actions/workflows/dispatch-public-release-notes.yml/dispatches

@@ -26,7 +26,7 @@ class PolicyTests(unittest.TestCase):
         cls.files = {'.github/workflows/ci.yml', 'docs/branch-protection/main-ruleset.json'}
         # Workflow sources the behavioural cases below read beyond the registry.
         cls.files.update(['.github/actions/setup-rust-linux/action.yml', '.github/workflows/release.yml', '.github/workflows/lane.yml', '.github/workflows/candidate.yml', '.github/workflows/full-validation.yml', '.github/actions/run-script-suite-tests/action.yml'])
-        cls.files.update(['.github/actions/setup-linux-linker/action.yml', '.github/workflows/release-prebuild.yml'])
+        cls.files.update(['.github/actions/setup-linux-linker/action.yml', '.github/workflows/release-prebuild.yml', '.github/workflows/internal-release-notes.yml'])
         cls.files.update(['scripts/ci-retry.sh', 'scripts/heavy-suite-archive.sh'])
 
     def setUp(self):
@@ -384,6 +384,37 @@ class PolicyTests(unittest.TestCase):
             passed = policy.load(self.root / '.github/workflows' / source)['jobs'][job].get('secrets', {})
             forwarded = {name: re.findall(r'secrets\.(\w+)', value) for name, value in passed.items()}
             self.assertEqual(forwarded, {name: [name] for name in read}, source)
+
+    def test_internal_release_notes_dispatch_to_the_private_repository(self):
+        """A public repo calling a private reusable workflow fails with 0 jobs."""
+        job, = policy.load(self.root / '.github/workflows/internal-release-notes.yml')['jobs'].values()
+        self.assertNotIn('uses', job)
+        step, = job['steps']
+        self.assertEqual(step['env']['ORG_DISPATCH_TOKEN'], '${{ secrets.ORG_DISPATCH_TOKEN }}')
+        commands = self.root / 'bin'; commands.mkdir()
+        curl = commands / 'curl'
+        curl.write_text('#!/bin/bash\nprintf "%s\\0" "$@" > "$CALLS"\nexit "${CURL_EXIT:-0}"\n'); curl.chmod(0o755)
+        calls = self.root / 'calls'
+        push = dict(PATH=f'{commands}:{os.environ["PATH"]}', CALLS=str(calls), ORG_DISPATCH_TOKEN='fixture-token', EVENT_NAME='push',
+                    EVENT_BEFORE='old', GITHUB_SHA_VAL='new', INPUT_BASE_SHA='', INPUT_HEAD_SHA='', INPUT_DRY_RUN='')
+        manual = dict(push, EVENT_NAME='workflow_dispatch', EVENT_BEFORE='', INPUT_DRY_RUN='true')
+        for env, base, head, dry_run in [(push, 'old', 'new', 'false'), (manual, '', 'new', 'true'),
+                                         (dict(manual, INPUT_BASE_SHA='a"b', INPUT_HEAD_SHA='c', INPUT_DRY_RUN='false'), 'a"b', 'c', 'false')]:
+            with self.subTest(base=base, head=head, dry_run=dry_run):
+                result = self.run_body(step['run'], env)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertNotIn('fixture-token', result.stdout + result.stderr)
+                args = calls.read_text().split('\0')[:-1]
+                self.assertEqual(args[-1], 'https://api.github.com/repos/Richards-LLC/.github/actions/workflows/dispatch-public-release-notes.yml/dispatches')
+                self.assertIn('Authorization: Bearer fixture-token', args)
+                self.assertEqual(json.loads(args[args.index('--data') + 1]), {'ref': 'main', 'inputs': {
+                    'repo': 'Richards-LLC/cassy', 'base_sha': base, 'head_sha': head, 'event_name': env['EVENT_NAME'], 'dry_run': dry_run}})
+        self.assertNotEqual(self.run_body(step['run'], dict(push, CURL_EXIT='22')).returncode, 0)
+        calls.unlink()
+        refused = self.run_body(step['run'], dict(push, ORG_DISPATCH_TOKEN=''))
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn('ORG_DISPATCH_TOKEN', refused.stdout)
+        self.assertFalse(calls.exists())
 
     def test_dispatch_and_queue_call_one_full_graph(self):
         caller = policy.load(self.root/'.github/workflows/full-validation.yml')

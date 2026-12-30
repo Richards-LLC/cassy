@@ -424,11 +424,7 @@ fn format_working_mode(data: &StatusLineData, use_color: bool) -> String {
 
     if let Some(task) = data.agent_context.my_tasks.first() {
         // Truncate title to ~45 chars
-        let title = if task.title.len() > 45 {
-            format!("{}...", &task.title[..42])
-        } else {
-            task.title.clone()
-        };
+        let title = cas_core::truncate(&task.title, 45);
 
         let task_str = format!("{}: {}", task.id, title);
         let task_part = if use_color {

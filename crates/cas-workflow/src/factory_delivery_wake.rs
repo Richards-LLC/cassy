@@ -781,21 +781,23 @@ pub fn wake_green_unmerged(root: &Path, session: &str, runs: &[impl CiRunEvidenc
         { continue }
         use cas_factory::director::MergeActivity;
         let mut occurrence = format!("{}:{tip}", task.id);
-        let reason = match cas_factory::director::task_merge_activity(root, &task) {
+        let prefix = cas_factory_ops::tool_prefix::supervisor_prefix();
+        let (reason, next) = match cas_factory::director::task_merge_activity(root, &task) {
             MergeActivity::InFlight => continue,
             MergeActivity::StalledPreparation(receipt)
                 if task.deliverables.factory_branch_anchor.as_deref() == Some(tip.as_str()) =>
             {
                 occurrence.push_str(&format!(":{receipt}"));
-                format!("candidate preparation appears stalled (see merge-receipts/{receipt})")
+                (format!("candidate preparation appears stalled (see merge-receipts/{receipt})"), "Merge it".into())
             }
-            _ => "no merge was attempted".into(),
+            _ => ("it hasn't landed".into(), format!(
+                "Look at the task first: {prefix}task action=show id={}. If nothing is holding it, merge it", task.id,
+            )),
         };
-        let prefix = cas_factory_ops::tool_prefix::supervisor_prefix();
         crate::supervisor_notices::enqueue_once(
             root, &crate::supervisor_notices::Recipient::agent(&supervisor), "green_unmerged_delivery",
             &format!(
-                "Task {id}: lane CI has been green on {short} for {minutes} min and {reason}. Merge it: {prefix}factory action=worktree_merge id={branch} task_id={id}.",
+                "Task {id}: lane CI has been green on {short} for {minutes} min and {reason}. {next}: {prefix}factory action=worktree_merge id={branch} task_id={id}.",
                 id = task.id, short = &tip[..tip.len().min(12)], minutes = waited.num_minutes(),
             ),
             &occurrence,

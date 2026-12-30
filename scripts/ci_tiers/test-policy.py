@@ -2185,5 +2185,11 @@ done
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(output.read_text(), expected)
 
+    def test_public_workflows_use_no_private_repo_or_1password_token(self):
+        # A public repo cannot call Richards-LLC/.github: the run fails with zero jobs.
+        for workflow in sorted((policy.ROOT / '.github/workflows').glob('*.y*ml')):
+            with self.subTest(workflow=workflow.name):
+                self.assertNotRegex(workflow.read_text(), r'(?i)uses:\s*[\'"]?Richards-LLC/\.github[/@]|OP_SERVICE_ACCOUNT_TOKEN')
+
 
 if __name__ == '__main__': unittest.main(verbosity=2)

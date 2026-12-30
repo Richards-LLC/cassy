@@ -35,4 +35,4 @@ Keep secret values out of the entry. Record the vault name instead.
 
 `secrets`, `project`, `setup`, `env plan` and `env generate` can contact 1Password, so a supervisor runs them as `cas guide exec -- <args>`. That gives the project's saved token to that one process. `sync`, `registry`, `validate`, `audit`, `infra`, `rehearsal`, `brand-guide` and the other `env` commands need no token.
 
-`cas guide token status` says whether a token is saved. If it is `missing`, ask the operator to pipe it to `cas guide token set` in their own terminal. Never accept a token pasted into chat, and never run bare `op`: it opens prompts on the operator's screen.
+`cas guide token status` says whether a token is saved. If it is `missing`, finish every step that needs no token and report the vault steps as waiting. Do not ask the operator for a token, because access is set up once per person, not per project. Never accept a token pasted into chat, and never run bare `op`: it opens prompts on the operator's screen.

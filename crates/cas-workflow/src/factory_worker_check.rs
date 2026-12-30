@@ -1299,6 +1299,13 @@ const SECRET_ENV_NAMES: &str = concat!(
     "|^OP_SESSION_|^PGPASSWORD$",
 );
 
+/// Values that are credentials whatever the variable is called: a URL with
+/// `user:password@`, or a token prefix the log redactor also knows.
+const SECRET_ENV_VALUES: &str = concat!(
+    r"://[^\s/:@]*:[^\s/@]+@",
+    r"|^(?:sk-|gh[opsur]_|github_pat_|xox[a-z]-|napi_|ops_eyJ)[A-Za-z0-9_-]{16,}",
+);
+
 /// The Claude login the operator-only live headful run needs in its children.
 const HEADFUL_CREDENTIALS: [&str; 3] =
     ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"];
@@ -1308,10 +1315,14 @@ const HEADFUL_CREDENTIALS: [&str; 3] =
 fn strip_secret_env(command: &mut Command, keep: &[&str]) {
     static NAMES: std::sync::LazyLock<regex::Regex> =
         std::sync::LazyLock::new(|| regex::Regex::new(SECRET_ENV_NAMES).expect("valid secret name pattern"));
-    for (key, _) in std::env::vars_os() {
+    static VALUES: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(SECRET_ENV_VALUES).expect("valid secret value pattern"));
+    for (key, value) in std::env::vars_os() {
         let name = key.to_string_lossy().to_ascii_uppercase();
         // A *_FILE variable names a path, not the secret itself.
-        if NAMES.is_match(&name) && !name.ends_with("_FILE") && !keep.contains(&name.as_str()) {
+        let secret = NAMES.is_match(&name) && !name.ends_with("_FILE")
+            || VALUES.is_match(&value.to_string_lossy());
+        if secret && !keep.contains(&name.as_str()) {
             command.env_remove(key);
         }
     }

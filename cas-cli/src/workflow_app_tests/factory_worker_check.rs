@@ -1422,6 +1422,7 @@ fn failing_sccache_env_dump_reaches_no_log_or_pane() {
 [ "$1" = nextest ] || exit 101
 printf 'A_API_KEY="unstripped-1 x" ("B_SLACK_TOKEN_C", "unstripped-2") {"D_SECRET": "unstripped-3"}\n'
 printf 'E_VERCEL_BYPASS=unstri'; sleep 0.3; printf 'pped-4\npostgres://owner:unstripped-5@db/app\n'
+printf 'F_PASSWORD=pass unstripped-6,"unstripped-7" [unstripped-8]\n'
 exit 101"#);
     let path = std::env::join_paths(std::iter::once(bin)
         .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap()))).unwrap();
@@ -1434,6 +1435,9 @@ exit 101"#);
         "MECHA_SLACK_TOKEN_CASSY_PROXY", "VIOLET_VERCEL_BYPASS"] {
         command.env(key, "seeded-secret");
     }
+    // Neither name says secret; the values do.
+    command.env("DATABASE_URL", "postgres://owner:seeded-secret@db/app")
+        .env("DEPLOY_LOGIN", concat!("gh", "p_seeded-secret-0123456789"));
     let output = command.output().unwrap();
     let pane = format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
     assert!(output.status.success(), "{pane}");

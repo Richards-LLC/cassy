@@ -101,11 +101,12 @@ def emit(message):
     write((message + "\n").encode(errors="replace"))
 
 # The capped worker runner passes its secret-name pattern. An environment dump
-# reads NAME=value, "NAME": "value" or ("NAME", "value").
+# reads NAME=value, "NAME": "value" or ("NAME", "value"). An unquoted NAME=value
+# has no end marker, so the rest of its line goes.
 secret_name = re.compile(os.environ.get("CAS_WORKER_REDACT_NAMES", "(?!)"))
 assignment = re.compile(
     rb"""([A-Z][A-Z0-9_]{0,99})(=|\\*["']\s*[:,]\s*)"""
-    rb"""(\\*"(?:\\.|[^"\\])*"?|'[^']*'?|[^\s"',;)\]}]+)""")
+    rb"""(\\*"(?:\\.|[^"\\])*"?|'[^']*'?|(?<==)[^\n]+|[^\s"',;)\]}]+)""")
 secret_value = re.compile(
     rb"\b(?:sk-|gh[opsur]_|github_pat_|xox[a-z]-|napi_|ops_eyJ)[A-Za-z0-9_-]{16,}"
     rb"|(?<=://)[^\s/:@\"']*:[^\s/@\"']+(?=@)")

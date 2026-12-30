@@ -14,7 +14,7 @@ export interface Skin {
 }
 
 const SKIN = table.skin;
-const SLOTS = SKIN.sprites.slots as Readonly<Record<string, { position?: string; size?: string; repeat?: string; cursor?: boolean }>>;
+const SLOTS = SKIN.sprites.slots as Readonly<Record<string, { position?: string; size?: string; repeat?: string; clear?: string; cursor?: boolean }>>;
 const PROPS = SKIN.motion.props as Readonly<Record<string, { min: number; max: number; step?: number; unit?: string }>>;
 const MOMENTS = SKIN.motion.moments as Readonly<Record<string, { trigger?: string; loop?: boolean }>>;
 const COLOR_TOKENS = SKIN.colors as Readonly<Record<string, readonly string[]>>;
@@ -197,6 +197,7 @@ export function skinRules(part: string, skin: Skin): SkinRules {
     if (address === undefined) continue;
     if (SLOTS[slot].cursor) cursor = `cursor: url("${address}") 0 0, auto;`;
     else layers.push([`url("${address}")`, SLOTS[slot].position!, SLOTS[slot].size!, SLOTS[slot].repeat!]);
+    if (SLOTS[slot].clear) declarations.push(`--sk-${slug(part)}-${slot}: ${SLOTS[slot].clear};`);
   }
   const { pattern, gradient } = skin.fill ?? {};
   if (pattern) layers.push(...patternLayers(pattern.name, paint(pattern.color), pattern.size));

@@ -409,7 +409,7 @@ cut_head="$(git -C "$tmp/origin.git" rev-parse refs/heads/release/v9.99.8)"
 merge_ref=refs/heads/release-merge/v9.99.8
 check '[[ "$status" == 0 && "$moved_main" != "$cut_main" && "$(git -C "$tmp/origin.git" rev-parse "$merge_ref^1")" == "$moved_main" && "$(git -C "$tmp/origin.git" rev-parse "$merge_ref^2")" == "$cut_head" && "$(git -C "$tmp/origin.git" rev-parse "$merge_ref^{tree}")" == "$(git -C "$tmp/origin.git" merge-tree --write-tree "$moved_main" "$cut_head")" ]]' 'a main that moved after the cut gets a branch holding the tree the release PR will merge to'
 moved_log="$(grep -nE '^(workflow run|pr merge) ' "$FAKE_GH_LOG" | cut -d: -f2-)"
-check '[[ "$moved_log" == "$(printf "%s\n" "workflow run release-prebuild.yml -R example/repo --ref release/v9.99.8 -f platform=all" "workflow run release-prebuild.yml -R example/repo --ref release-merge/v9.99.8 -f platform=all" "pr merge 77 --admin --merge --match-head-commit $cut_head")" ]]' 'both platforms start on the cut and the changed merge tree before PR merge'
+check '[[ "$moved_log" == "$(printf "%s\n" "workflow run release-prebuild.yml -R example/repo --ref release/v9.99.8 -f platform=linux" "workflow run release-prebuild.yml -R example/repo --ref release-merge/v9.99.8 -f platform=linux" "pr merge 77 --admin --merge --match-head-commit $cut_head")" ]]' 'only Linux starts on the cut and the changed merge tree before PR merge; macOS waits for the push to main'
 git -C "$tmp/origin.git" update-ref refs/heads/main "$cut_main"
 git -C "$tmp/origin.git" update-ref -d refs/heads/release/v9.99.8
 git -C "$tmp/origin.git" update-ref -d "$merge_ref" 2>/dev/null || true
@@ -482,14 +482,10 @@ sed -i 's/{{VERSION}}/9.99.7/g' "$tmp/handoff-retry/$draft"
 status=0
 FAKE_MERGE_EXIT=1 run "$tmp/handoff-retry" --version 9.99.7 --notes "$draft" >"$tmp/handoff-retry.log" 2>&1 || status=$?
 check '[[ "$status" != 0 ]] && git -C "$tmp/handoff-retry" ls-remote --exit-code origin refs/heads/release/v9.99.7 >/dev/null && [[ -f "$tmp/handoff-retry/$draft" ]]' 'a failed PR handoff leaves the untracked notes draft in the checkout'
-# A retry while Linux is building should schedule only the failed macOS job.
-jq '(.jobs[] | select(.name == "Prebuild macOS ARM64")).conclusion = "failure"' \
-    "$FAKE_GH_STATE/jobs-901.json" >"$FAKE_GH_STATE/retry.json"
-mv "$FAKE_GH_STATE/retry.json" "$FAKE_GH_STATE/jobs-901.json"
 status=0
 run "$tmp/handoff-retry" --version 9.99.7 --notes "$draft" >"$tmp/handoff-retry2.log" 2>&1 || status=$?
 check '[[ "$status" == 0 && ! -e "$tmp/handoff-retry/$draft" ]]' 'rerunning the same --notes command after a failed handoff finishes and then settles the draft'
-check '[[ "$(grep "^workflow run " "$FAKE_GH_LOG" | cut -d= -f2)" == "$(printf "all\nmacos")" ]]' 'retry dispatches only the missing macOS job while Linux is running'
+check '[[ "$(grep "^workflow run " "$FAKE_GH_LOG" | cut -d= -f2)" == linux ]]' 'a retry while Linux is building dispatches nothing'
 
 git -C "$tmp/release" checkout --quiet main
 git -C "$tmp/release" merge --quiet --no-ff -m 'queue landing' release/v9.99.1

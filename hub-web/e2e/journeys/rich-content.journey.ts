@@ -1034,8 +1034,7 @@ for (const variant of variants) {
             }
             await expect(turn).not.toContainText("cas-message-quiet");
             const image = turn.getByRole("img", { name: layout === "short" ? "Preview [PNG]" : "Report preview", exact: true });
-            await image.scrollIntoViewIfNeeded();
-            await expect.poll(() => image.evaluate((node: HTMLImageElement) => node.naturalWidth)).toBe(640);
+            await expect.poll(() => image.evaluate((node: HTMLImageElement) => { node.scrollIntoView({ block: "center" }); return node.naturalWidth; })).toBe(640);
             await expect(turn.locator(".reply-file-card")).toHaveCount(2);
             await page.screenshot({ animations: "disabled", path: testInfo.outputPath(`report-${layout}-${state}.png`) });
             for (const file of [pdf, report]) {

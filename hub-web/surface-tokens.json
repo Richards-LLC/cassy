@@ -80,7 +80,7 @@
     "strokes": [1.5, 1.6, 1.7, 1.8, 1.9, 2, 2.2, 2.3]
   },
   "skin": {
-    "$description": "What a theme may put on one part beyond the knobs: `skin` in `parts.<part>` holds colours, a fill, sprites and motion. Every part in `parts` exposes all four. Colours name the same roles the theme's seeds solve, and each role rebinds the tokens listed here on that part alone. A fill is a gradient and/or a pattern drawn behind the part's content. A sprite is a still image the theme ships as a data: address, placed by a named slot. A moment is a named instant (enter, hover, ...) with keyframes the theme defines, limited to opacity and transform so the compositor does the work. Nothing here changes a part's layout or loads a file. Skins cost nothing under forced colours (they are not painted) and move only when reduced motion and the device's calm switch both allow it.",
+    "$description": "What a theme may put on one part beyond the knobs: `skin` in `parts.<part>` holds colours, a fill, sprites and motion. Every part in `parts` exposes all four. Colours name the same roles the theme's seeds solve, and each role rebinds the tokens listed here on that part alone. A fill is a gradient and/or a pattern drawn behind the part's content. A sprite is a still image the theme ships as a data: address, placed by a named slot. A moment is a named instant (enter, hover, ...) with keyframes the theme defines, limited to opacity and transform so the compositor does the work. Nothing here changes a part's layout or loads a file; a slot with a `clear` width only tells the part how much of that corner to keep free of its own content. Skins cost nothing under forced colours (they are not painted) and move only when reduced motion and the device's calm switch both allow it.",
     "colors": {
       "surface": ["--bg-panel", "--panel", "--sheet-bg", "--sup-bg", "--tray-chip-bg", "--pin-chip-bg"],
       "sunken": ["--bg-raised"],
@@ -109,7 +109,7 @@
       "address": "^data:image/(?:png|jpeg|webp|svg\\+xml)(?:;base64)?,[A-Za-z0-9+/=%._~!*@&$:;,-]+$",
       "slots": {
         "mascot": { "position": "right 10px bottom 6px", "size": "auto 56px", "repeat": "no-repeat", "about": "A character or figure standing in the bottom-right corner." },
-        "seal": { "position": "right 6px top 6px", "size": "auto 22px", "repeat": "no-repeat", "about": "A small badge or stamp in the top-right corner." },
+        "seal": { "position": "right 6px top 6px", "size": "auto 22px", "repeat": "no-repeat", "clear": "28px", "about": "A small badge or stamp in the top-right corner." },
         "corner-tl": { "position": "left 4px top 4px", "size": "auto 28px", "repeat": "no-repeat", "about": "An ornament in the top-left corner." },
         "corner-tr": { "position": "right 4px top 4px", "size": "auto 28px", "repeat": "no-repeat", "about": "An ornament in the top-right corner." },
         "corner-bl": { "position": "left 4px bottom 4px", "size": "auto 28px", "repeat": "no-repeat", "about": "An ornament in the bottom-left corner." },

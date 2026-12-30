@@ -7,7 +7,7 @@ import type { Scope } from "./types";
 
 const CONTROL: Scope[] = ["machine-read", "session-read", "pane-read", "pane-input", "message-send", "pane-interrupt"];
 const OZER: GuideProject = {
-  slug: "ozer", name: "Ozer", repo: "Richards-LLC/ozer-health", classification: "assigned", classification_reason: "Core project",
+  slug: "ozer", name: "Ozer", repo: "Richards-LLC/ozer-health", classification: "legacy", classification_reason: "Core project",
   scope: "client", cassy_project_id: "github.com/richards-llc/ozer-health", primary_owner: "Daniel V", backup_owner: "TBD", slack_channel: "ozer-internal",
   vaults: { dev: "ps-ozer-dev", prod: "ps-ozer-prod" }, service_account: "sa-ps-ozer-dev", env_files: [".env.op"], docs: [], rehearsal_status: "unverified",
   strings: [{ key: "staging_url", label: "Staging URL", value: "https://staging.ozer.example", kind: "url" }],
@@ -92,7 +92,7 @@ it("keeps the operator's edit and brings in the machine's when a save is stale",
   expect($<HTMLInputElement>('[name="slack_channel"]').value).toBe("ozer-ops");
   submit();
   await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(2));
-  expect(save.mock.calls[1]![1]).toMatchObject({ base_revision: "r2", project: { backup_owner: "Priya N", slack_channel: "ozer-ops" } });
+  expect(save.mock.calls[1]![1]).toMatchObject({ base_revision: "r2", project: { classification: "legacy", backup_owner: "Priya N", slack_channel: "ozer-ops" } });
 });
 
 it("holds a save until required fields and link addresses are filled in", async () => {

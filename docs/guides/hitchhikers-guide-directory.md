@@ -40,6 +40,29 @@ as MCP.
 Over MCP, the `guide` tool takes the same steps: `action=preview` or
 `action=show`, then `action=save` with the whole returned object as `entry`.
 
+## Run hitchhiker for your project
+
+Supervisors keep their own project's entry and secrets current with `hitchhiker`,
+and Cassy hands it that project's 1Password token:
+
+```bash
+wl-paste | cas guide token set            # reads the token from standard input; pbpaste on macOS
+cas guide token status                    # present, missing or unsafe
+cas guide exec -- sync pull               # any hitchhiker arguments after --
+cas guide exec -- secrets vaults check
+cas guide token clear
+```
+
+These use the current project, even before it has an entry. Add
+`--project <project-key-or-slug>` for another, or `--account <service-account>`
+on the `token` commands. Workers cannot run `exec`, and a supervisor can run it
+only for its own project.
+
+Tokens are private files in `~/.config/cas/op-tokens` (`CAS_OP_TOKENS_DIR`
+overrides it). Only the `hitchhiker` process receives the token, so keep
+`OP_SERVICE_ACCOUNT_TOKEN` out of your shell. Commands that do not use 1Password,
+such as `sync`, run without a saved token.
+
 ## Sync
 
 A save changes only that entry in `projects.yaml`. Cassy never commits, pulls or

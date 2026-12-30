@@ -1,0 +1,113 @@
+//! Runs `hitchhiker` with one project's 1Password token in that process only.
+
+use std::ffi::OsString;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+
+use super::{Guide, GuideError, Project, TokenError, TokenStore, registered_root};
+use crate::bounded_process::Command;
+
+const TOKEN: &str = "OP_SERVICE_ACCOUNT_TOKEN";
+
+/// Who is asking, and from which project.
+#[derive(Debug, Clone, Default)]
+pub struct Caller {
+    pub project_root: Option<PathBuf>,
+    pub agent: bool,
+    pub worker: bool,
+}
+
+impl Caller {
+    pub fn from_env(project_root: Option<PathBuf>) -> Self {
+        Self {
+            project_root,
+            agent: std::env::var_os("CAS_AGENT_ID").is_some_and(|id| !id.is_empty()),
+            worker: cas_runtime::harness_policy::is_worker_from_env(),
+        }
+    }
+}
+
+/// The Guide entry of `project`, a slug or key, or of the caller's own project. A project with no entry yet gets its draft.
+fn entry(guide: &Guide, caller: &Caller, project: Option<&str>) -> Result<Project, GuideError> {
+    let root = match project.map(|id| (id, guide.show(id))) {
+        Some((id, Err(GuideError::UnknownProject))) => registered_root(id)?,
+        Some((_, saved)) => return Ok(saved?.project),
+        None => caller
+            .project_root
+            .clone()
+            .ok_or(GuideError::UntrustedRoot { reason: "this folder is not in a Cassy project; name one with --project" })?,
+    };
+    Ok(guide.preview(&root)?.project)
+}
+
+/// The 1Password service account of `project`, or of the caller's own project.
+pub fn service_account(guide: &Guide, caller: &Caller, project: Option<&str>) -> Result<String, GuideError> {
+    Ok(entry(guide, caller, project)?.service_account)
+}
+
+/// `hitchhiker <args>` for one project, ready to start. Every refusal comes before anything runs.
+pub fn hitchhiker(guide: &Guide, store: &TokenStore, caller: &Caller, project: Option<&str>, args: &[OsString]) -> anyhow::Result<Command> {
+    anyhow::ensure!(!caller.worker, "only a supervisor or a person can run hitchhiker through Cassy; ask the supervisor to run this");
+    let wanted = entry(guide, caller, project)?;
+    anyhow::ensure!(
+        !caller.agent || project.is_none() || entry(guide, caller, None)?.slug == wanted.slug,
+        "a supervisor can only run hitchhiker for its own project"
+    );
+    let token = match store.load(&wanted.service_account) {
+        Err(TokenError::Missing { .. }) if !uses_1password(args) => None,
+        token => Some(token?),
+    };
+
+    let mut command = Command::new(trusted_program(guide, caller)?);
+    command.env("HITCHHIKER_HUB", guide.dir()).env("GIT_TERMINAL_PROMPT", "0");
+    for name in [TOKEN, "OP_CONNECT_HOST", "OP_CONNECT_TOKEN"] {
+        command.env_remove(name);
+    }
+    if let Some(token) = token {
+        command.env(TOKEN, token);
+    }
+    if !args.iter().take_while(|arg| *arg != "--").any(|arg| arg == "--non-interactive") {
+        command.arg("--non-interactive");
+    }
+    command.args(args);
+    Ok(command)
+}
+
+/// Whether the command needs a token. One missing here still cannot prompt: `--non-interactive` makes hitchhiker refuse it.
+fn uses_1password(args: &[OsString]) -> bool {
+    let mut words = Vec::new();
+    let mut args = args.iter().filter_map(|arg| arg.to_str());
+    while let Some(arg) = args.next() {
+        if arg == "--hub" || arg == "--registry" {
+            args.next();
+        } else if !arg.starts_with('-') {
+            words.push(arg);
+        }
+    }
+    matches!(words.as_slice(), ["secrets" | "project" | "setup", ..] | ["env", "plan" | "generate", ..])
+}
+
+/// `HITCHHIKER_BIN`, else the first safe install in the usual folders. `PATH` is never searched, because a
+/// checkout can add itself there.
+fn trusted_program(guide: &Guide, caller: &Caller) -> anyhow::Result<PathBuf> {
+    let project = caller.project_root.as_ref().and_then(|root| root.canonicalize().ok());
+    let trusted = |path: &Path| -> Option<PathBuf> {
+        let path = path.is_absolute().then(|| path.canonicalize().ok()).flatten()?;
+        let meta = path.metadata().ok()?;
+        let mode = meta.permissions().mode();
+        let outside = !path.starts_with(guide.dir()) && !project.as_ref().is_some_and(|root| path.starts_with(root));
+        (meta.is_file() && mode & 0o111 != 0 && mode & 0o022 == 0 && outside).then_some(path)
+    };
+    if let Some(path) = std::env::var_os("HITCHHIKER_BIN").filter(|path| !path.is_empty()) {
+        return trusted(Path::new(&path)).ok_or_else(|| {
+            anyhow::anyhow!(
+                "HITCHHIKER_BIN must be the absolute path of a program that only its owner can change, outside the project and the Guide checkout"
+            )
+        });
+    }
+    let home = dirs::home_dir().unwrap_or_default();
+    let folders = [home.join(".local/bin"), home.join(".cargo/bin"), "/opt/homebrew/bin".into(), "/usr/local/bin".into(), "/usr/bin".into()];
+    folders.iter().find_map(|folder| trusted(&folder.join("hitchhiker"))).ok_or_else(|| {
+        anyhow::anyhow!("no safe hitchhiker program is installed in ~/.local/bin, ~/.cargo/bin or the system folders; install it or set HITCHHIKER_BIN")
+    })
+}

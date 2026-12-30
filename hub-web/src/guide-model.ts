@@ -6,7 +6,7 @@ interface GuideCiDeploy { ci_provider?: string | null; workflows?: string[]; tar
 interface GuideProcedure { title: string; summary?: string; doc_url?: string | null; steps?: string[]; verified?: boolean }
 export interface GuideProject {
   slug: string; name: string; repo: string | null;
-  classification: "assigned" | "candidate" | "shared_dependency" | "out_of_scope"; classification_reason: string;
+  classification: "assigned" | "candidate" | "shared_dependency" | "out_of_scope" | "legacy"; classification_reason: string;
   scope?: GuideScope | null; cassy_project_id?: string | null;
   primary_owner: string; backup_owner: string; slack_channel: string | null;
   vaults: { dev: string; prod: string }; service_account: string; env_files: string[];

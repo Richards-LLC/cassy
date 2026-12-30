@@ -59,8 +59,8 @@ projects:
   - slug: roambench
     name: "RoamBench"
     repo: "Richards-LLC/roambench"
-    classification: candidate
-    classification_reason: "Candidate obligation from Dec 28 brief"
+    classification: legacy
+    classification_reason: "Retired"
     primary_owner: "TBD"
     backup_owner: "TBD"
     slack_channel: null
@@ -235,4 +235,65 @@ fn a_pasted_credential_is_refused_without_being_repeated_or_written() {
         assert!(!shown.contains("ghp_"), "{shown}");
     }
     assert_eq!(text(&guide), before);
+}
+
+#[test]
+fn hitchhiker_gets_only_its_own_projects_private_token() {
+    use crate::guide::{Caller, TokenError, TokenStore, hitchhiker};
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let chmod = |path: &Path, mode| std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    let bin = tempfile::tempdir().unwrap();
+    let stub = bin.path().join("hitchhiker");
+    let script = "#!/bin/sh\necho \"$*|$HITCHHIKER_HUB|$GIT_TERMINAL_PROMPT|$SSH_AUTH_SOCK|${OP_SERVICE_ACCOUNT_TOKEN-unset}|${OP_CONNECT_HOST-unset}|${OP_CONNECT_TOKEN-unset}\"\n";
+    std::fs::write(&stub, script).unwrap();
+    chmod(&stub, 0o755);
+    env.set("HITCHHIKER_BIN", &stub);
+    env.set("CAS_OP_TOKENS_DIR", env.home().join("op-tokens"));
+    env.set("SSH_AUTH_SOCK", "agent.sock");
+    for name in ["OP_SERVICE_ACCOUNT_TOKEN", "OP_CONNECT_HOST", "OP_CONNECT_TOKEN"] {
+        env.set(name, "ambient");
+    }
+
+    let (_dir, guide) = checkout();
+    let cassy = project("cas-src", "Richards-LLC/cassy");
+    let caller = Caller { project_root: Some(cassy.path().into()), agent: true, worker: false };
+    let store = TokenStore::configured().unwrap();
+    let start = |project: Option<&str>, line: &str| {
+        let args: Vec<OsString> = line.split(' ').map(Into::into).collect();
+        hitchhiker(&guide, &store, &caller, project, &args)
+    };
+    let ran = |project, line| String::from_utf8(start(project, line).unwrap().output().unwrap().stdout).unwrap();
+    let refusal = |project, line| start(project, line).unwrap_err().to_string();
+    let hub = guide.dir().display();
+
+    for line in ["secrets seed", "--hub elsewhere project plan cassy", "setup cassy", "env plan", "env generate"] {
+        assert!(refusal(None, line).contains("cas guide token set --account sa-ps-cassy-dev"), "{line}");
+    }
+    assert_eq!(ran(None, "sync pull"), format!("--non-interactive sync pull|{hub}|0|agent.sock|unset|unset|unset\n"));
+
+    let path = store.set("sa-ps-cassy-dev", "cassy-token\r\n".as_bytes()).unwrap();
+    store.set("sa-ps-roambench-dev", "roambench-token".as_bytes()).unwrap();
+    let bits = |path: &Path| path.metadata().unwrap().permissions().mode() & 0o777;
+    assert_eq!((bits(&path), bits(path.parent().unwrap())), (0o600, 0o700));
+    for bad in ["", "\n", "two\nlines"] {
+        assert_eq!(store.set("sa-ps-cassy-dev", bad.as_bytes()), Err(TokenError::InvalidToken));
+    }
+    assert_eq!(store.set("../escape", "x".as_bytes()), Err(TokenError::InvalidAccount));
+    assert_eq!(ran(Some("cassy"), "secrets seed"), format!("--non-interactive secrets seed|{hub}|0|agent.sock|cassy-token|unset|unset\n"));
+    assert_eq!(std::env::var("OP_SERVICE_ACCOUNT_TOKEN").unwrap(), "ambient");
+    assert!(refusal(Some("roambench"), "sync pull").contains("its own project"));
+
+    chmod(&path, 0o644);
+    assert!(refusal(None, "sync pull").contains("chmod 600"));
+    let real = path.with_extension("real");
+    std::fs::rename(&path, &real).unwrap();
+    chmod(&real, 0o600);
+    symlink(&real, &path).unwrap();
+    assert!(refusal(None, "sync pull").contains("symlink"));
+    assert!(store.clear("sa-ps-cassy-dev").unwrap() && real.exists());
+
+    chmod(&stub, 0o775);
+    assert!(refusal(None, "sync pull").contains("HITCHHIKER_BIN"));
 }

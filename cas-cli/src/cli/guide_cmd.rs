@@ -1,11 +1,12 @@
 //! `cas guide`: the Hitchhiker's Guide project directory from the terminal.
 
-use std::io::Read;
+use std::ffi::OsString;
+use std::io::{IsTerminal, Read};
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
-use cas_project::guide::{Guide, GuideError, registered_root};
-use clap::Subcommand;
+use cas_project::guide::{Caller, Guide, GuideError, TokenError, TokenStore, hitchhiker, registered_root, service_account};
+use clap::{Args, Subcommand};
 use serde_json::{Value, json};
 
 use super::JsonReportedFailure;
@@ -42,19 +43,105 @@ pub enum GuideCommands {
         #[arg(long)]
         project: Option<String>,
     },
+    /// Keep each project's 1Password service-account token in a private file on this machine
+    #[command(subcommand)]
+    Token(TokenCommands),
+    /// Run `hitchhiker` with one project's 1Password token, which only that process receives
+    Exec {
+        /// Cassy project key or Guide slug (default: the current project)
+        #[arg(long)]
+        project: Option<String>,
+        /// Arguments for hitchhiker, after --
+        #[arg(last = true, required = true)]
+        args: Vec<OsString>,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum TokenCommands {
+    /// Save the token read from standard input
+    Set(TokenAccount),
+    /// Say whether a usable token is saved: present, missing or unsafe
+    Status(TokenAccount),
+    /// Delete the saved token
+    Clear(TokenAccount),
+}
+
+#[derive(Args, Debug)]
+pub struct TokenAccount {
+    /// Cassy project key or Guide slug (default: the current project)
+    #[arg(long, conflicts_with = "account")]
+    project: Option<String>,
+    /// 1Password service account, such as sa-ps-cassy-dev
+    #[arg(long)]
+    account: Option<String>,
 }
 
 pub fn execute(cmd: &GuideCommands, json: bool) -> Result<()> {
-    let value = run(cmd).map_err(|error| match error.downcast::<GuideError>() {
+    let shown = |error: anyhow::Error| match error.downcast::<GuideError>() {
         Ok(refusal) => refused(&refusal, json),
         Err(error) => error,
-    })?;
+    };
+    if let GuideCommands::Exec { project, args } = cmd {
+        return exec(project.as_deref(), args).map_err(shown);
+    }
+    let value = run(cmd).map_err(shown)?;
     match cmd {
         GuideCommands::Setup { .. } if !json => println!("Guide: {}", value["guide"].as_str().unwrap_or("")),
         GuideCommands::List { .. } if !json => print_list(&value),
+        GuideCommands::Token(_) if !json => {
+            let text = |field: &str| value[field].as_str().unwrap_or("");
+            println!("{}: {} ({})", text("account"), text("status"), text("path"));
+            if value["fix"].is_string() {
+                println!("{}", text("fix"));
+            }
+        }
         _ => println!("{value:#}"),
     }
     Ok(())
+}
+
+/// Exits with hitchhiker's own status when it fails.
+fn exec(project: Option<&str>, args: &[OsString]) -> Result<()> {
+    let mut command = hitchhiker(&Guide::configured()?, &TokenStore::configured()?, &caller(), project, args)?;
+    let status = command.status().context("hitchhiker could not start")?;
+    if !status.success() {
+        use std::os::unix::process::ExitStatusExt;
+        std::process::exit(status.code().unwrap_or_else(|| 128 + status.signal().unwrap_or(0)));
+    }
+    Ok(())
+}
+
+fn caller() -> Caller {
+    Caller::from_env(crate::store::find_cas_root().ok().and_then(|root| Some(root.parent()?.to_path_buf())))
+}
+
+fn token(cmd: &TokenCommands) -> Result<Value> {
+    let store = TokenStore::configured()?;
+    let (TokenCommands::Set(of) | TokenCommands::Status(of) | TokenCommands::Clear(of)) = cmd;
+    let account = match &of.account {
+        Some(account) => account.clone(),
+        None => service_account(&Guide::configured()?, &caller(), of.project.as_deref())?,
+    };
+    let path = store.path(&account)?;
+    let (status, fix) = match cmd {
+        TokenCommands::Set(_) => {
+            let input = std::io::stdin();
+            if input.is_terminal() {
+                eprintln!("Paste the token, then press Enter and Ctrl-D. It will show on screen; pipe it in to avoid that.");
+            }
+            store.set(&account, input)?;
+            ("saved", None)
+        }
+        TokenCommands::Status(_) => match store.load(&account) {
+            Ok(_) => ("present", None),
+            Err(error @ TokenError::Missing { .. }) => ("missing", Some(error.to_string())),
+            Err(error @ TokenError::Unsafe { .. }) => ("unsafe", Some(error.to_string())),
+            Err(error) => return Err(error.into()),
+        },
+        TokenCommands::Clear(_) => (if store.clear(&account)? { "cleared" } else { "missing" }, None),
+    };
+    Ok(json!({"account": account, "status": status, "path": path, "fix": fix}))
 }
 
 /// With `--json` the refusal is the document MCP returns; otherwise it lists each problem.
@@ -95,6 +182,8 @@ fn run(cmd: &GuideCommands) -> Result<Value> {
             let entry = serde_json::from_str(&text).ok().context("the entry is not valid JSON")?;
             guide_ops::save(project.as_deref(), &entry)?
         }
+        GuideCommands::Token(cmd) => token(cmd)?,
+        GuideCommands::Exec { .. } => unreachable!("execute runs hitchhiker itself"),
     })
 }
 

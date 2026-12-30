@@ -65,9 +65,12 @@ Contents: 1 One file · 2 JavaScript · 3 Semantic HTML · 4 Theme and design la
   `evidence` is quiet on purpose; status uses `good`/`warning`/`danger` with a label or shape beside
   it. Series colors come from `color.series` in fixed order so the same series has the same color in
   every figure and every edition.
-- **Use the default theme in the project's `DESIGN.md`** for HTML and PDF, falling back to light
-  only when it names no default. Put the default in the base styles, independent of browser
-  preference. Keep a dark default's page background in print with `print-color-adjust: exact`
+- **Use the default theme in the target project's `brand-guide/` (when present)
+  or `DESIGN.md`** via `cas deliverable brand --root <target>` for HTML and PDF,
+  falling back to bundled Petrastella defaults only for `internal` deliverables
+  and to light only when the project names no default. Put the default in the
+  base styles, independent of browser preference. Keep a dark default's page
+  background in print with `print-color-adjust: exact`
   and enable backgrounds in the PDF export. Alternate screen themes may use `prefers-color-scheme`
   on screen only; both themes meet the contrast floor. Set background and
   foreground together using sanctioned text-on-surface pairs from the token file.

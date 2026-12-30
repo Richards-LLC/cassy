@@ -17,7 +17,8 @@ Use the project's release rubric as the contract. The procedure is:
 2. **Draft the messages from the rubric.** Follow its deploy-target label,
    audience labels, Was → Now format, thread count, reply count and Slack
    mrkdwn shape. Put one punch in each top-level message and the supporting
-   detail in its reply. Write in the target project's voice
+   detail in its reply. Write in the target project's voice from its
+   `brand-guide/README.md` (when present) and `DESIGN.md`
    ([DESIGN.md first](../design-spec/references/design-md-first.md)). Do not include internal ticket labels or
    implementation process. Lay each message out with the
    [slack-formatting](../slack-formatting/SKILL.md) skill and pass its

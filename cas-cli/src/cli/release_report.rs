@@ -66,10 +66,14 @@ pub struct ReleaseReportArgs {
     #[arg(long, value_name = "PATH")]
     pub latency_receipt: Option<PathBuf>,
 
-    /// Who reads the report: customer needs the project's DESIGN.md and
-    /// refuses internal vocabulary
+    /// Who reads the report: customer needs the project's `brand-guide/` or
+    /// `DESIGN.md` and refuses internal vocabulary
     #[arg(long, value_enum, default_value_t = Audience::Internal)]
     pub audience: Audience,
+
+    /// Explicit brand-guide directory (e.g. private artifact suite) used ahead of `<root>/brand-guide`
+    #[arg(long)]
+    pub brand_guide: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -94,6 +98,8 @@ struct ReportResult {
     green_to_published_seconds: Option<i64>,
     /// Which brand source `cas deliverable brand` resolved (design-md-css, …).
     brand_source: String,
+    /// `path@revision` of the target repo's `brand-guide/README.md`, if present.
+    guide: Option<String>,
     /// `path@revision` of the DESIGN.md the report wears.
     design: Option<String>,
 }
@@ -334,6 +340,7 @@ pub fn execute(args: &ReleaseReportArgs, cli: &Cli) -> anyhow::Result<()> {
         audience: args.audience,
         root: project_root.clone(),
         surface: None,
+        brand_guide: args.brand_guide.clone(),
         tokens: None,
         allow: Vec::new(),
         budget: Budget::for_audience(args.audience),
@@ -396,6 +403,7 @@ pub fn execute(args: &ReleaseReportArgs, cli: &Cli) -> anyhow::Result<()> {
             .or(acquired.release_evidence.tag_published_at.clone()),
         green_to_published_seconds: acquired.release_evidence.green_to_published_seconds,
         brand_source: finalized.brand_source.clone().unwrap_or_default(),
+        guide: finalized.guide.clone(),
         design: finalized.design.clone(),
     };
 

@@ -20,7 +20,7 @@ use crate::ui::theme::ActiveTheme;
 
 #[derive(Subcommand)]
 pub enum DeliverableCommands {
-    /// Resolve the project's brand (tokens, type, mark) from its DESIGN.md
+    /// Resolve the target project's document brand (`brand-guide/` first, then `DESIGN.md`)
     Brand(BrandArgs),
     /// Turn a draft HTML into the branded, single-file deliverable and its PDFs
     Finalize(FinalizeArgs),
@@ -74,7 +74,10 @@ pub struct BrandArgs {
     /// File or directory the deliverable shows; its nearest DESIGN.md wins
     #[arg(long)]
     pub surface: Option<PathBuf>,
-    /// Design-tokens JSON that overrides every DESIGN.md
+    /// Explicit brand-guide directory (e.g. private artifact suite) used ahead of `<root>/brand-guide`
+    #[arg(long)]
+    pub brand_guide: Option<PathBuf>,
+    /// Design-tokens JSON override (cannot override a customer brand-guide)
     #[arg(long)]
     pub tokens: Option<PathBuf>,
     /// Write the resolved CSS to this file
@@ -92,12 +95,15 @@ pub struct FinalizeArgs {
     /// Single-file HTML to write [default: <draft stem>-final.html]
     #[arg(long)]
     pub out: Option<PathBuf>,
-    /// Project root whose DESIGN.md brands the deliverable
+    /// Project root whose `brand-guide/` or `DESIGN.md` brands the deliverable
     #[arg(long, default_value = ".")]
     pub root: PathBuf,
     /// File or directory the deliverable shows; its nearest DESIGN.md wins
     #[arg(long)]
     pub surface: Option<PathBuf>,
+    /// Explicit brand-guide directory (e.g. private artifact suite) used ahead of `<root>/brand-guide`
+    #[arg(long)]
+    pub brand_guide: Option<PathBuf>,
     /// Paper formats to print and check, e.g. a4,letter
     #[arg(long, value_enum, value_delimiter = ',')]
     pub pdf: Vec<Paper>,
@@ -236,6 +242,7 @@ fn execute_finalize(args: &FinalizeArgs, cli: &Cli) -> anyhow::Result<()> {
         audience: args.audience,
         root,
         surface: args.surface.clone(),
+        brand_guide: args.brand_guide.clone(),
         tokens: None,
         allow: args.allow.clone(),
         budget,
@@ -263,6 +270,12 @@ fn execute_finalize(args: &FinalizeArgs, cli: &Cli) -> anyhow::Result<()> {
         if let Some(html) = &receipt.html {
             fmt.field("  HTML", html)?;
         }
+        if let Some(project) = &receipt.project {
+            fmt.field("  Project", project)?;
+        }
+        if let Some(guide) = &receipt.guide {
+            fmt.field("  Guide", guide)?;
+        }
         if let Some(design) = &receipt.design {
             fmt.field("  Design", design)?;
         }
@@ -288,6 +301,7 @@ fn execute_brand(args: &BrandArgs, cli: &Cli) -> anyhow::Result<()> {
         root,
         audience: args.audience,
         surface: args.surface.clone(),
+        brand_guide: args.brand_guide.clone(),
         tokens: args.tokens.clone(),
     })?;
     let mut receipt = resolved.receipt.clone();
@@ -314,6 +328,12 @@ fn execute_brand(args: &BrandArgs, cli: &Cli) -> anyhow::Result<()> {
             verdict.1,
             &format!("{source} · {}", receipt.audience.as_str()),
         )?;
+        if let Some(project) = &receipt.project {
+            fmt.field("  Project", project)?;
+        }
+        if let Some(guide) = receipt.guide_line() {
+            fmt.field("  Guide", &guide)?;
+        }
         if let Some(design) = receipt.design_line() {
             fmt.field("  Design", &design)?;
         }

@@ -44,10 +44,18 @@ Nothing reaches a client or a channel without the operator's explicit go.
    pair gets no Example view: never shoot, mock or reconstruct one here. A
    report with no pairs is valid. Done when every pair has been viewed and
    none shows a loading state, an error or personal data.
-4. **Write the markdown** `docs/features/<date>-<feature-slug>.md` in the
-   project the report is committed to, to the
-   [contract](references/report-contract.md). Done when every change appears
-   exactly once.
+4. **Write the markdown and finalize.** Write
+   `docs/features/<date>-<feature-slug>.md` in the project the report is
+   committed to, to the [contract](references/report-contract.md), then fill a
+   copy of [references/report-template.html](references/report-template.html)
+   keeping `/*cas:brand*/` and `<!--cas:brand-mark-->` and run
+   `cas deliverable finalize <draft.html> --root <target> --audience <audience> --out <report.html> --pdf a4,letter`
+   (adding `--brand-guide <dir>` for a central suite). The resolver loads the
+   target's `brand-guide/` first, then `DESIGN.md`, and refuses invalid or
+   unresolved branding for `customer`. Record
+   the receipt's `guide` (when present) and `design` revisions in the close
+   reason ([DESIGN.md first](../design-spec/references/design-md-first.md)).
+   Done when every change appears exactly once and finalize exits 0.
 5. **Critique and view every page.** Score the final HTML with the
    `cas-ui-craft` rubric and view every page PNG under `<artifacts_dir>/pdf`
    as `cas-release-report/references/pdf.md` describes. Done when visual QA

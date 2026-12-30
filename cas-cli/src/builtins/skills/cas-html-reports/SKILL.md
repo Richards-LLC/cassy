@@ -90,8 +90,10 @@ vocabulary. Explanatory types (product showcase, system explainer) lead with a c
 system flow, never a manufactured decision. The matrix is `references/report-types.md`.
 
 Every report obeys `references/technical-contract.md` and
-`references/presentation-rules.md`; its design language is the target project's
-`DESIGN.md`, resolved by [DESIGN.md first](../design-spec/references/design-md-first.md).
+`references/presentation-rules.md`; its design language comes from the target
+project's `brand-guide/` (or `--brand-guide <dir>`) and `DESIGN.md`, resolved
+through `cas deliverable brand --root <target>` and
+[DESIGN.md first](../design-spec/references/design-md-first.md).
 
 ## Sources
 

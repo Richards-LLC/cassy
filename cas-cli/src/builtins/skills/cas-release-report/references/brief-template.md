@@ -10,9 +10,10 @@ Markdown, HTML and PDF; append the actual review evidence after rendering.
 ## Emotional register
 
 Assured, humane, collected: the project's own surfaces, a regular serif verdict,
-sans reading text, mono folio, quiet rules. <Name the project design source
-(DESIGN.md sources and maps, or a token JSON) or record the bundled Petrastella
-fallback, and the surfaces it gives the hero.>
+sans reading text, mono folio, quiet rules. <Name the resolved target brand
+source (`brand-guide/README.md`, `brand-guide/DESIGN.md`, or `DESIGN.md` with
+revisions) or record the internal-only bundled Petrastella fallback, and the
+surfaces it gives the hero.>
 
 ## Deliberately omitted
 

@@ -29,8 +29,8 @@ Before scoring form, record `## Plan alignment` in the concept brief:
       A paragraph, a row of numbers, or a table of everything is not a hero.
 - [ ] The `cas-ui-craft` critique table is appended to the brief under `## Critique` with evidence per score.
 - [ ] Only the small `visual-qa.md` is ever committed beside the report.
-- [ ] The tokens in `:root` are the target project's `DESIGN.md`, by name; the task's `design:`
-      line names that file.
+- [ ] The tokens in `:root` come from the target project's `brand-guide/` (when present) or
+      `DESIGN.md`, by name; the task's `guide:` (when present) and `design:` lines record them.
 
 ## 2. Information architecture
 

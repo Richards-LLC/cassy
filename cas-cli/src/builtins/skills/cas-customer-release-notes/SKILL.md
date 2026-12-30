@@ -8,9 +8,10 @@ metadata:
 # Customer release notes
 
 Customer release notes tell one client's users what changed in their product,
-in their words, wearing their brand. The product's `DESIGN.md` decides how the
-notes look. This skill decides only what they must say, and
-`cas deliverable finalize --audience customer` makes the file safe to send.
+in their words, wearing their brand. The target repo's `brand-guide/` (when
+present) and `DESIGN.md` decide how the notes look. This skill decides only what
+they must say, and `cas deliverable finalize --root <target> --audience customer`
+makes the file safe to send.
 
 Use [cas-walkthrough-video](../cas-walkthrough-video/SKILL.md) for a narrated demo.
 General client findings belong to `cas-client-report`; shipped-feature walkthroughs to `cas-feature-report`.
@@ -36,19 +37,22 @@ client's channel, without the operator's explicit go.
    [references/notes-contract.md](references/notes-contract.md): one Was → Now
    item per change, written in the client's vocabulary, with its pair when one
    exists. Done when every kept change appears exactly once.
-4. **Shape the page from `DESIGN.md`.** Read its Overview, Layout, Components
-   and Do's & Don'ts, then compose the draft HTML from
-   [references/notes-skeleton.html](references/notes-skeleton.html). The
+4. **Shape and finalize the page from `brand-guide/` and `DESIGN.md`.** Read
+   `brand-guide/README.md` (when present) and the resolved `DESIGN.md`'s
+   Overview, Layout, Components and Do's & Don'ts, then compose the draft HTML
+   from [references/notes-skeleton.html](references/notes-skeleton.html). The
    skeleton fixes the content order and the brand markers only. Hierarchy,
-   density, imagery, component shapes and voice come from the client's file.
+   density, imagery, component shapes and voice come from the client's files.
    Another client's notes are never the layout. Write the `cas-ui-craft`
-   brief first; it names the design move this client's file argues for. Done
-   when the draft keeps the `/*cas:brand*/` marker and every section in the
-   contract.
+   brief first; it names the design move this client's file argues for. Finalize
+   with `cas deliverable finalize <draft.html> --root <target> --audience customer --out <notes.html>`
+   (adding `--brand-guide <dir>` for a central suite; invalid or unresolved
+   branding is refused). Done when the draft keeps `/*cas:brand*/` and every
+   contract section, and finalize exits 0.
 5. **Critique and view every page.** Run the strict visual QA from the
    `cas-ui-craft` critique rubric on `<notes.html>` and view every page PNG in
    `<artifacts_dir>/pdf`. This is a public surface: distinctiveness, fit and
    hierarchy each score at least 4. Done when visual QA prints PASS and you
    have viewed every page.
 
-Record `design: <path>@<revision>` from `cas deliverable brand` ([DESIGN.md first](../design-spec/references/design-md-first.md)) in the task's close reason.
+Record `guide: <path>@<revision>` (when present) and `design: <path>@<revision>` from `cas deliverable brand` ([DESIGN.md first](../design-spec/references/design-md-first.md)) in the task's close reason.

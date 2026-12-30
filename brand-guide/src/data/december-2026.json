@@ -1,0 +1,92 @@
+{
+ "weeks": {
+  "1–6 Dec": {
+   "versions": 17,
+   "Fixed": 284,
+   "entries": 373,
+   "Changed": 35,
+   "Added": 46,
+   "Other": 8
+  },
+  "7–13 Dec": {
+   "versions": 21,
+   "Fixed": 288,
+   "entries": 403,
+   "Changed": 47,
+   "Added": 62,
+   "Other": 6
+  },
+  "14–20 Dec": {
+   "versions": 23,
+   "Added": 19,
+   "entries": 227,
+   "Fixed": 163,
+   "Changed": 43,
+   "Other": 2
+  },
+  "21–27 Dec": {
+   "versions": 21,
+   "Fixed": 242,
+   "entries": 316,
+   "Added": 37,
+   "Changed": 35,
+   "Other": 2
+  },
+  "28–29 Dec": {
+   "versions": 5,
+   "Fixed": 16,
+   "entries": 37,
+   "Changed": 11,
+   "Added": 6,
+   "Other": 4
+  }
+ },
+ "total": {
+  "versions": 87,
+  "Fixed": 993,
+  "entries": 1356,
+  "Changed": 171,
+  "Added": 170,
+  "Other": 22
+ },
+ "areas": [
+  [
+   "Factory",
+   453
+  ],
+  [
+   "Commander",
+   222
+  ],
+  [
+   "CI",
+   48
+  ],
+  [
+   "OpenCode",
+   31
+  ],
+  [
+   "Cloud sync",
+   28
+  ],
+  [
+   "Releases",
+   21
+  ],
+  [
+   "Build",
+   18
+  ],
+  [
+   "Verification",
+   16
+  ]
+ ],
+ "majors": [
+  {
+   "version": "5.0.0",
+   "date": "2026-12-16"
+  }
+ ]
+}

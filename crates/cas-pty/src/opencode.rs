@@ -298,9 +298,17 @@ fn listed_models(config: &PtyConfig) -> Result<Vec<String>, String> {
 /// OpenCode answers a missing model by quietly running another one, possibly a
 /// hosted one, so this refuses a model OpenCode does not list and turns off
 /// every other model it does.
+///
+/// A refused launch leaves no database, which would hold the user's logins.
 pub fn settle_opencode_launch(config: &mut PtyConfig) -> Result<(), String> {
     let database = config.env.iter().rev().find(|(key, _)| key == DATABASE_ENV);
-    if let Some(folder) = database.and_then(|(_, path)| Path::new(path).parent()) {
+    let folder = database.and_then(|(_, path)| Path::new(path).parent()).map(Path::to_path_buf);
+    // Host retention retries a failed removal.
+    settle_in(config, folder.as_deref()).inspect_err(|_| drop(folder.as_deref().map(std::fs::remove_dir_all)))
+}
+
+fn settle_in(config: &mut PtyConfig, folder: Option<&Path>) -> Result<(), String> {
+    if let Some(folder) = folder {
         std::fs::create_dir_all(folder)
             .and_then(|()| folder.ancestors().take(2).try_for_each(close_agent_folders))
             .map_err(|error| format!("could not prepare {}: {error}", folder.display()))?;
@@ -479,7 +487,9 @@ exit $code
             "worker", "worker", root.path().to_path_buf(), None, None, None, model, Some("high"), None,
         );
         config.env.push(("PATH".to_string(), format!("{}:/usr/bin:/bin", root.path().display())));
-        settle_opencode_launch(&mut config)?;
+        let settled = settle_opencode_launch(&mut config);
+        assert_eq!(root.path().join(".cas/opencode/agents/worker").exists(), settled.is_ok(), "a refused launch keeps no database");
+        settled?;
         let inline = value(&config.env, "OPENCODE_CONFIG_CONTENT");
         Ok(serde_json::from_str(inline).unwrap())
     }

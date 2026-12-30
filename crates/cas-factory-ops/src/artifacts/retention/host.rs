@@ -484,8 +484,8 @@ fn validate_candidate(candidate: &Candidate, projects: &[Project]) -> Result<boo
 /// Folders OpenCode checks kept in the host's own `.cas` before they used
 /// temporary ones. The host may also run a factory, whose names stay.
 const OPENCODE_CHECKS: [&str; 4] = ["flag-check", "login-check", "model-list", "settings"];
-/// A launch checks its settings in the folder before its worker registers.
-const OPENCODE_LAUNCH: Duration = Duration::from_secs(600);
+/// An unregistered worker may still run, and macOS cannot find it by name.
+const OPENCODE_QUIET: Duration = Duration::from_secs(86400);
 
 /// Each OpenCode agent's database holds a copy of the user's logins. Shutdown
 /// deletes it; this deletes those of agents that ended any other way.
@@ -495,17 +495,20 @@ fn remove_opencode_databases(policy: &impl ArtifactPolicy, root: &Path, agents: 
     if apply && !found.is_empty() { cas_pty::opencode::close_agent_folders(&folder)?; }
     for path in found {
         let Some(name) = path.file_name().and_then(|name| name.to_str()) else { continue };
-        let metadata = fs::symlink_metadata(&path)?;
         let kept = match agents {
             Some(agents) => agents.iter().any(|agent| agent.name == name && policy.supervision_is_live(agent)),
             None => !OPENCODE_CHECKS.contains(&name),
         };
-        if kept || !metadata.is_dir()
-            || SystemTime::now().duration_since(metadata.modified()?).unwrap_or_default() < OPENCODE_LAUNCH
+        if kept || !fs::symlink_metadata(&path)?.is_dir()
             || cas_runtime::agent_liveness::find_worker_pid(&cas_runtime::agent_liveness::RealProcessTable, name).is_some()
         { continue; }
-        let bytes = walkdir::WalkDir::new(&path).into_iter().flatten()
-            .filter_map(|entry| entry.metadata().ok()).filter(|metadata| metadata.is_file()).map(|metadata| metadata.len()).sum();
+        let (mut bytes, mut newest) = (0, SystemTime::UNIX_EPOCH);
+        for entry in walkdir::WalkDir::new(&path) {
+            let metadata = entry?.metadata()?;
+            newest = newest.max(metadata.modified()?);
+            if metadata.is_file() { bytes += metadata.len(); }
+        }
+        if SystemTime::now().duration_since(newest).unwrap_or_default() < OPENCODE_QUIET { continue; }
         if apply { cas_pty::opencode::remove_agent_folder(root, name)?; }
         report.rows.push(Row { project: root.to_path_buf(), category: "opencode".into(), bytes,
             reclaimed_bytes: if apply { bytes } else { 0 },

@@ -2288,7 +2288,15 @@ pub mod communication_summary_tests {
         };
         let ending = register("agy-supervisor", &session);
         let elsewhere = register("other-factory-supervisor", "another-factory");
+        let [gone, unverified] = ["gone-worker", "unverified-worker"].map(|name| root.join("opencode/agents").join(name));
+        for folder in [&gone, &unverified] { std::fs::create_dir_all(folder).unwrap(); }
+        let mut child = std::os::unix::process::CommandExt::process_group(&mut std::process::Command::new("sleep"), 0)
+            .arg("300").spawn().unwrap();
+        crate::factory::process_groups::track(&root, "gone-worker", &session, child.id()).unwrap();
+        child.kill().and_then(|()| child.wait()).unwrap();
+        daemon.app.worker_names.push("unverified-worker".into());
         daemon.cleanup().await.unwrap();
+        assert!(!gone.exists() && unverified.exists(), "only a worker confirmed gone loses its database");
         assert!(agents.get(&ending.id).is_err(), "teardown unregisters the supervisor");
         assert!(crate::cloud::shutdown::is_ended(&root, &ending).unwrap(), "its Cloud shutdown is queued");
         assert!(agents.get(&elsewhere.id).is_ok(), "another factory's supervisor stays registered");

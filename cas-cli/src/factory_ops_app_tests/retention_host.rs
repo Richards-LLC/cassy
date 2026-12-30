@@ -237,18 +237,21 @@ fn host_retention_removes_the_opencode_databases_of_agents_that_are_gone() {
         agent.status = status;
         agents.register(&agent).unwrap();
     }
-    let old = SystemTime::now() - Duration::from_secs(3600);
-    let database = |root: &Path, name: &str, modified: SystemTime| {
+    let hours_ago = |hours: u64| SystemTime::now() - Duration::from_secs(hours * 3600);
+    let old = hours_ago(25);
+    let database = |root: &Path, name: &str, written: SystemTime| {
         let folder = root.join("opencode/agents").join(name);
         fs::create_dir_all(&folder).unwrap();
         fs::write(folder.join("opencode.db"), "fake login").unwrap();
-        File::open(&folder).unwrap().set_times(fs::FileTimes::new().set_modified(modified)).unwrap();
+        for (path, modified) in [(folder.join("opencode.db"), written), (folder.clone(), old)] {
+            File::open(path).unwrap().set_times(fs::FileTimes::new().set_modified(modified)).unwrap();
+        }
         folder
     };
     let host = env.home().join(".cas");
     let gone = [database(&root, "retired", old), database(&root, "unregistered", old), database(&host, "settings", old)];
-    // A launching worker is not registered yet, and the host may run a factory.
-    let kept = [database(&root, "live", old), database(&root, "launching", SystemTime::now()), database(&host, "home-worker", old)];
+    // A worker without a registration may still write, and the host may run a factory.
+    let kept = [database(&root, "live", old), database(&root, "writing", hours_ago(23)), database(&host, "home-worker", old)];
 
     sweep(&root, false).unwrap();
     assert!(gone.iter().chain(&kept).all(|folder| folder.exists()), "a preview deletes nothing");

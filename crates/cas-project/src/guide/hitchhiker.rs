@@ -50,7 +50,7 @@ fn entry(guide: &Guide, caller: &Caller, project: Option<&str>) -> Result<Projec
             .ok_or(GuideError::UntrustedRoot { reason: "this folder is not in a Cassy project; name one with --project" })?,
     };
     let entry = guide.preview(&root)?;
-    if entry.revision.is_none() && guide.show(&entry.project.slug).is_ok() {
+    if entry.revision.is_none() && guide.list(None)?.iter().any(|other| other.project.slug == entry.project.slug) {
         return Err(GuideError::Conflict { reason: "this project has no entry, and another project's entry already uses its slug" });
     }
     Ok(entry.project)

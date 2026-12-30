@@ -130,7 +130,7 @@ fn owned(meta: &std::fs::Metadata) -> bool {
 /// Resolves the part of `dir` that exists, so a symlink into a checkout counts.
 fn in_git_tree(dir: &Path) -> bool {
     let real = dir.ancestors().find_map(|dir| dir.canonicalize().ok()).unwrap_or_default();
-    real.ancestors().any(|dir| dir.join(".git").exists())
+    real.ancestors().any(|dir| dir.join(".git").try_exists().unwrap_or(true))
 }
 
 fn read(input: impl Read) -> Option<String> {

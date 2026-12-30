@@ -290,6 +290,11 @@ fn hitchhiker_gets_only_its_own_projects_private_token() {
     let stranger = Caller { project_root: Some(namesake.path().into()), ..Caller::default() };
     let refused = hitchhiker(&guide, &store, &stranger, None, &["list".into()]).unwrap_err();
     assert!(matches!(refused.downcast::<GuideError>().unwrap(), GuideError::Conflict { .. }));
+    let linked = text(&guide).replace("  - slug: roambench\n", "  - slug: roambench\n    cassy_project_id: \"elsewhere\"\n");
+    std::fs::write(guide.dir().join(FILE), linked).unwrap();
+    let unlinked = project("another-key", "Someone/elsewhere");
+    let newcomer = Caller { project_root: Some(unlinked.path().into()), ..Caller::default() };
+    assert!(hitchhiker(&guide, &store, &newcomer, None, &["list".into()]).is_ok());
 
     chmod(&path, 0o000);
     assert!(matches!(token_refusal("sync pull"), TokenError::Unsafe { .. }));
@@ -311,6 +316,13 @@ fn hitchhiker_gets_only_its_own_projects_private_token() {
     assert!(refusals.iter().all(|refusal| matches!(refusal, Some(TokenError::Unsafe { .. }))), "{refusals:?}");
     env.set("CAS_OP_TOKENS_DIR", cassy.path().join("op-tokens"));
     assert!(matches!(TokenStore::configured(), Err(TokenError::NoFolder(_))));
+    let locked = env.home().join("locked");
+    std::fs::create_dir(&locked).unwrap();
+    env.set("CAS_OP_TOKENS_DIR", locked.join("op-tokens"));
+    chmod(&locked, 0o000);
+    let unreadable = TokenStore::configured();
+    chmod(&locked, 0o700);
+    assert!(matches!(unreadable, Err(TokenError::NoFolder(_))));
 
     chmod(&stub, 0o775);
     assert_eq!(run_refusal(None), RunRefusal::UnsafeProgram);

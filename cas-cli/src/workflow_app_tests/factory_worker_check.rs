@@ -2284,6 +2284,9 @@ fn worker_check_honors_nondefault_worktrees_base_path() {
     // Use the target cache slot already allocated by spawn and make Cargo
     // produce real output in it.
     crate::factory_target_cache::owner::assign_slot(&target_store, &assigned, Some(&task.id)).unwrap();
+    let assigned = assigned.canonicalize().unwrap();
+    let cache = crate::factory_scratch::worker_target_dir(&assigned);
+    assert!(crate::factory_target_cache::owner::slot_key(&cache).is_some());
     let check = ["-p", "fixture", "--lib"].map(str::to_owned);
     let real_cargo = Path::new("cargo");
     let refused = execute_at(&cas_root, &check, &assigned, real_cargo).unwrap_err().to_string();
@@ -2292,13 +2295,15 @@ fn worker_check_honors_nondefault_worktrees_base_path() {
     let refused = execute_at(&cas_root, &check, &outside, real_cargo).unwrap_err().to_string();
     assert!(refused.contains("requires an isolated worktree"), "{refused}");
     execute_at(&cas_root, &check, &assigned, real_cargo).unwrap();
-    let assigned = assigned.canonicalize().unwrap();
     let packages = ["fixture".to_owned()];
     let receipt = |store| check_receipt_path(store, &assigned, &head, false, None, Some((&packages, "--lib")));
     assert!(receipt(&cas_root).is_file());
     assert!(!receipt(&target_store).exists());
-    let cache = crate::factory_scratch::worker_target_dir(&assigned);
-    assert!(cache.join("debug/deps").is_dir());
+    // Cargo 1.100 moved check artifacts out of debug/deps.
+    assert!(walkdir::WalkDir::new(&cache).into_iter().flatten().any(|entry| {
+        entry.file_type().is_file()
+            && entry.file_name().to_str().is_some_and(|name| name.starts_with("libfixture-") && name.ends_with(".rmeta"))
+    }), "expected compiled fixture metadata in {}", cache.display());
     let scratch_dir = crate::factory_scratch::prepare_test_tmp(&cas_root, &assigned).unwrap();
     assert_eq!(crate::factory_scratch::test_tmp_dir(&target_store, &assigned), scratch_dir);
     assert!(crate::factory_scratch::prepare_test_tmp(&target_store, &assigned).is_err());

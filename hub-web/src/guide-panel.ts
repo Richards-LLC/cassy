@@ -33,7 +33,7 @@ type Choices = readonly (readonly [string, string])[];
 
 export const GUIDE_SETUP_COMMAND = "cas guide setup /path/to/hitchhikers_ps";
 const SCOPES: Choices = [["internal", "Internal"], ["client", "Client"]];
-const CLASSIFICATIONS: Choices = [["assigned", "Assigned"], ["candidate", "Candidate"], ["shared_dependency", "Shared dependency"], ["out_of_scope", "Out of scope"]];
+const CLASSIFICATIONS: Choices = [["assigned", "Assigned"], ["candidate", "Candidate"], ["shared_dependency", "Shared dependency"], ["out_of_scope", "Out of scope"], ["legacy", "Legacy"]];
 const PLATFORMS: Choices = [["web", "Web"], ["api", "API"], ["mobile_ios", "iOS"], ["mobile_android", "Android"], ["desktop", "Desktop"], ["worker", "Worker"], ["infra", "Infrastructure"], ["other", "Other"]];
 const STRING_KINDS: Choices = [["url", "URL"], ["repo", "Repository"], ["identifier", "Identifier"], ["note", "Note"]];
 const LINK_STATUSES: Choices = [["unverified", "Unverified"], ["verified", "Verified"], ["broken", "Broken"]];

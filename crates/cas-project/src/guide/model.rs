@@ -135,6 +135,7 @@ pub enum Classification {
     Candidate,
     SharedDependency,
     OutOfScope,
+    Legacy,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

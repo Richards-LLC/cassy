@@ -109,6 +109,7 @@ impl Backend for Codex {
         );
         finish_supervisor_config(&mut config, self.name(), launch.worker_names);
         disable_shadow_cas_servers(&mut config);
+        list_each_skill_once(&mut config);
         config
     }
 
@@ -243,30 +244,91 @@ fn disabled_cas_server_override(key: &str) -> String {
 /// (pane `CODEX_HOME`, else inherited `CODEX_HOME`, else `$HOME/.codex`) and
 /// `.codex/config.toml` in the launch cwd and each of its ancestors.
 fn codex_config_layer_paths(config: &PtyConfig) -> Vec<std::path::PathBuf> {
-    let effective = |key: &str| {
-        config
-            .env
-            .iter()
-            .rev()
-            .find_map(|(name, value)| (name == key).then(|| std::path::PathBuf::from(value)))
-            .or_else(|| {
-                (!config.env_remove.iter().any(|name| name == key))
-                    .then(|| std::env::var_os(key).map(std::path::PathBuf::from))
-                    .flatten()
-            })
-            .filter(|path| !path.as_os_str().is_empty())
-    };
     let mut paths = Vec::new();
-    if let Some(home) = effective("CODEX_HOME")
-        .or_else(|| effective("HOME").map(|home| home.join(".codex")))
-        .or_else(cas_pty::codex_home)
-    {
+    if let Some(home) = pane_codex_home(config) {
         paths.push(home.join("config.toml"));
     }
     if let Some(cwd) = config.cwd.as_deref() {
         paths.extend(cwd.ancestors().map(|dir| dir.join(".codex/config.toml")));
     }
     paths
+}
+
+/// A path variable as the pane's Codex will see it.
+fn pane_env_path(config: &PtyConfig, key: &str) -> Option<std::path::PathBuf> {
+    config
+        .env
+        .iter()
+        .rev()
+        .find_map(|(name, value)| (name == key).then(|| std::path::PathBuf::from(value)))
+        .or_else(|| {
+            (!config.env_remove.iter().any(|name| name == key))
+                .then(|| std::env::var_os(key).map(std::path::PathBuf::from))
+                .flatten()
+        })
+        .filter(|path| !path.as_os_str().is_empty())
+}
+
+fn pane_codex_home(config: &PtyConfig) -> Option<std::path::PathBuf> {
+    pane_env_path(config, "CODEX_HOME")
+        .or_else(|| pane_env_path(config, "HOME").map(|home| home.join(".codex")))
+        .or_else(cas_pty::codex_home)
+}
+
+/// Codex 0.176 and later lists skills without descriptions unless told
+/// otherwise, and lists every installed copy of a skill. Turn descriptions on
+/// and disable the repeats, which would otherwise use up the listing budget
+/// and cut every description short.
+fn list_each_skill_once(config: &mut PtyConfig) {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut kept = std::collections::BTreeSet::new();
+    let mut repeats = Vec::new();
+    for root in codex_skill_roots(config) {
+        let mut names = super::skill_catalog::skill_names(&root);
+        names.sort();
+        for name in names {
+            let Ok(file) = root.join(&name).join("SKILL.md").canonicalize() else {
+                continue;
+            };
+            // Two roots can reach one file through a symlink; disabling it
+            // would remove the copy being kept.
+            if kept.contains(&file) {
+                continue;
+            }
+            if seen.insert(name) {
+                kept.insert(file);
+            } else if let Some(file) = file.to_str() {
+                let path = serde_json::to_string(file).expect("serializing a string cannot fail");
+                repeats.push(format!("{{path={path},enabled=false}}"));
+            }
+        }
+    }
+    config.args.extend([
+        "-c".to_string(),
+        "features.omit_skill_descriptions=false".to_string(),
+    ]);
+    if !repeats.is_empty() {
+        config.args.extend([
+            "-c".to_string(),
+            format!("skills.config=[{}]", repeats.join(",")),
+        ]);
+    }
+}
+
+/// Skill folders Codex loads for this pane, preferred copy first: `.codex`
+/// copies are written for Codex, project `.agents` copies for Antigravity.
+/// Project folders run from the cwd up to the repository root and no further,
+/// so a folder Codex never loads cannot displace one it does.
+fn codex_skill_roots(config: &PtyConfig) -> Vec<std::path::PathBuf> {
+    let project: Vec<&Path> = config.cwd.as_deref().map_or_else(Vec::new, |cwd| {
+        let depth = cwd.ancestors().position(|dir| dir.join(".git").exists());
+        cwd.ancestors().take(depth.unwrap_or(0) + 1).collect()
+    });
+    let mut roots: Vec<_> = project.iter().map(|dir| dir.join(".codex/skills")).collect();
+    roots.extend(pane_codex_home(config).map(|home| home.join("skills")));
+    roots.extend(pane_env_path(config, "HOME").map(|home| home.join(".agents/skills")));
+    roots.extend(project.iter().map(|dir| dir.join(".agents/skills")));
+    roots
 }
 
 /// Keys of enabled Cassy servers (`command` basename `cas`, first arg
@@ -437,6 +499,49 @@ mod tests {
             args.iter().any(|arg| arg == "mcp_servers.cs.command=\"cas\""),
             "the single canonical `cs` server stays injected: {args:?}"
         );
+        assert!(
+            !args.iter().any(|arg| arg.starts_with("skills.config=")
+                || arg.starts_with("features.omit_skill_descriptions=")),
+            "a worker gets no skill list: {args:?}"
+        );
+
+        // A supervisor keeps one copy of each skill, with its description.
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+        env.set("CODEX_HOME", &home);
+        let root = root.path().canonicalize().unwrap();
+        for skill in [
+            "project/.codex/skills/shared",
+            "codex-home/skills/shared",
+            "codex-home/skills/personal",
+            "project/.agents/skills/shared",
+            "project/.agents/skills/agents-only",
+        ] {
+            std::fs::create_dir_all(root.join(skill)).unwrap();
+            std::fs::write(root.join(skill).join("SKILL.md"), "x").unwrap();
+        }
+        let supervisor = CODEX.build_supervisor_config(super::SupervisorLaunchConfig {
+            name: "supervisor",
+            cwd: worktree.join("nested"),
+            cas_root: None,
+            worker_cli: crate::harness::SupervisorCli::Codex,
+            worker_names: &[],
+            model: None,
+            effort: None,
+            teams: None,
+        });
+        let off = |skill: &str| format!("{{path={:?},enabled=false}}", root.join(skill).join("SKILL.md"));
+        let repeats = format!(
+            "skills.config=[{},{}]",
+            off("codex-home/skills/shared"),
+            off("project/.agents/skills/shared")
+        );
+        for setting in ["features.omit_skill_descriptions=false", repeats.as_str()] {
+            assert!(
+                supervisor.args.windows(2).any(|pair| pair == ["-c", setting]),
+                "missing `{setting}`: {:?}",
+                supervisor.args
+            );
+        }
     }
 
     /// cas-8a20: a project with no `.codex/config.toml` and a user config

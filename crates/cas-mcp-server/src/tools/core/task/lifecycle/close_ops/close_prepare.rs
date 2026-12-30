@@ -1917,6 +1917,13 @@ impl CasCore {
                         Some(warning) => format!("{msg}\n\n{warning}"),
                         None => msg,
                     };
+                    let grew = qa_anchor.as_deref().and_then(|head|
+                        cas_review_facts::rejections::grew_after_simplify(&self.cas_root, &task, head).ok().flatten());
+                    let msg = match &grew {
+                        Some((before, after)) => format!("{msg}\n\nWARNING: the ruling was `approach: simplify`, but this version adds more lines than the one it repairs: {} → {}.",
+                            before.added, after.added),
+                        None => msg,
+                    };
                     let artifacts_root = self.load_config().factory().artifacts_root;
                     let msg = gate_text::upkeep_receipt(&self.cas_root,
                         artifacts_root.as_deref(), &task.id, "park", msg, &registry_upkeep_notices);
@@ -1927,7 +1934,7 @@ impl CasCore {
                     let mut reply = Self::tool_error(msg);
                     reply.structured_content = Some(serde_json::json!({
                         "code": "parked_awaiting_merge", "mutation_outcome": "COMMITTED",
-                        "task_id": task.id,
+                        "task_id": task.id, "grew_after_simplify": grew,
                     }));
                     return Ok(reply);
                 }

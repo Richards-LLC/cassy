@@ -2,10 +2,10 @@
 //! ruling they wait for, the whole-flow review that releases a repair, and the
 //! notice that holds the task.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use cas_landing::repair_hold::mismatch_brief;
-use cas_landing::repeat_review_refusal::{repair_limit_refusal, repeat_review_refusal};
+use cas_landing::repeat_review_refusal::{VersionSize, growth, repair_limit_refusal, repeat_review_refusal};
 use cas_store::{AgentStore, SqliteVerificationStore, VerificationStore, resolve_agent_identity};
 use cas_types::{Event, EventEntityType, EventType};
 use rmcp::ErrorData as McpError;
@@ -197,13 +197,70 @@ pub const APPROACH_ANSWERS: [&str; 3] = ["Approach stands: ", "Approach doesn't 
 /// A supervisor's ruling on the approach: a line `approach: keep <why>`,
 /// `approach: simplify` or `approach: drop`. Keeping it needs the reason.
 fn rules_on_approach(text: &str) -> bool {
-    text.lines().any(|line| {
+    approach_ruling(text).is_some()
+}
+
+/// The last ruling in `text`: keep, simplify or drop.
+fn approach_ruling(text: &str) -> Option<String> {
+    text.lines().rev().find_map(|line| {
         let line = line.trim().to_ascii_lowercase();
-        let Some(ruling) = line.strip_prefix("approach:") else { return false };
+        let ruling = line.strip_prefix("approach:")?;
         let ruling = ruling.trim_start();
         let (word, rest) = ruling.split_at(ruling.find(|c: char| !c.is_ascii_alphabetic()).unwrap_or(ruling.len()));
-        matches!(word, "simplify" | "drop") || word == "keep" && rest.chars().any(char::is_alphanumeric)
+        (matches!(word, "simplify" | "drop") || word == "keep" && rest.chars().any(char::is_alphanumeric)).then(|| word.to_owned())
     })
+}
+
+/// Where a review records the commit it covered.
+pub fn review_scope_path(root: &Path, dispatch: &str) -> PathBuf {
+    root.join("verification-scopes").join(format!("{dispatch}.json"))
+}
+
+/// The commit of each recorded rejection, oldest first; `None` where its review names none.
+fn rejected_heads(root: &Path, task_id: &str) -> anyhow::Result<Vec<(chrono::DateTime<chrono::Utc>, Option<String>)>> {
+    let head = |record: &serde_json::Value| record["head"].as_str().map(str::to_owned);
+    let reviewed = |dispatch: String| head(&serde_json::from_slice(&std::fs::read(review_scope_path(root, &dispatch)).ok()?).ok()?);
+    let mut heads: Vec<_> = rejected_verdicts(root, task_id)?.into_iter()
+        .map(|verdict| (verdict.created_at, verdict.dispatch_id.and_then(reviewed)))
+        .chain(supervisor_returns(root, task_id)?.into_iter().filter(|(_, returned)| returned["rejection"] == true)
+            .map(|(at, returned)| (at, head(&returned)))).collect();
+    heads.sort_by_key(|(at, _)| *at);
+    Ok(heads)
+}
+
+fn version_size(root: &Path, task: &cas_types::Task, head: &str) -> Option<VersionSize> {
+    let (repo, target) = cas_workflow::factory_delivery_wake::task_context(root, &task.id).ok()?;
+    let start = task.deliverables.factory_branch_start.as_ref().map(|start| start.base_sha.as_str());
+    let (added, files) = cas_workflow::delivery_identity::DeliveryIdentity::measure(&repo, head, &target, start)?.size()?;
+    Some(VersionSize { head: head.to_owned(), added, files })
+}
+
+/// The size of each rejected version, oldest first. `returning` also counts the
+/// version parked now. A size that can't be read is left out.
+fn rejected_sizes(root: &Path, task_id: &str, returning: bool) -> Vec<VersionSize> {
+    let Ok(task) = crate::store::open_task_store(root).and_then(|tasks| Ok(tasks.get(task_id)?)) else { return Vec::new() };
+    let parked = task.deliverables.factory_branch_anchor.clone().filter(|_| returning);
+    let mut heads: Vec<_> = rejected_heads(root, task_id).unwrap_or_default().into_iter()
+        .filter_map(|(_, head)| head).chain(parked).collect();
+    // A refused return and the verdict on the same version are one rejection.
+    heads.dedup();
+    heads.iter().filter_map(|head| version_size(root, &task, head)).collect()
+}
+
+/// The rejected version and `head`, when `head` repairs it after `approach:
+/// simplify` and adds more lines.
+pub fn grew_after_simplify(root: &Path, task: &cas_types::Task, head: &str) -> anyhow::Result<Option<(VersionSize, VersionSize)>> {
+    let Some((rejected_at, Some(rejected))) = rejected_heads(root, &task.id)?.pop() else { return Ok(None) };
+    let ruling = task_events(root, &task.id)?.into_iter().filter(|event| event.created_at >= rejected_at)
+        .filter_map(|event| {
+            let data = event.metadata?;
+            let returned = &data["supervisor_return"];
+            let reason = if returned["held"] == true { None } else { returned["reason"].as_str() };
+            let text = data["supervisor_decision"].as_str().or(data["owner_decision"].as_str()).or(reason)?;
+            Some((event.created_at, approach_ruling(text)?))
+        }).max_by_key(|(at, _)| *at);
+    if rejected == head || ruling.is_none_or(|(_, ruling)| ruling != "simplify") { return Ok(None); }
+    Ok(version_size(root, task, &rejected).zip(version_size(root, task, head)).filter(|(before, after)| after.added > before.added))
 }
 
 /// Returns that name CI, a conflict or a source grant go uncounted this often.
@@ -233,7 +290,7 @@ pub fn refuse_past_limit(root: &Path, task_id: &str) -> Result<(), McpError> {
         Ok(Some(limit)) if limit.operator.is_none() => {
             // The stop holds even when the operator can't be told yet.
             if let Err(error) = ask_operator(root, task_id) { tracing::warn!(%task_id, %error, "operator not told of the stop"); }
-            Err(repair_limit_refusal(task_id, limit.rejection_id.as_deref(), limit.count))
+            Err(repair_limit_refusal(task_id, limit.rejection_id.as_deref(), limit.count, &rejected_sizes(root, task_id, false)))
         }
         Ok(_) => Ok(()),
         Err(error) => Err(McpError::new(ErrorCode::INTERNAL_ERROR, format!("Could not read the failed rounds of {task_id}: {error}"), None)),
@@ -255,7 +312,7 @@ pub fn approach_ruling_owed(root: &Path, task_id: &str, returning: Option<&str>)
     if let Some(limit) = cas_store::repair_limit(root, task_id, another, returning.unwrap_or_default())? {
         if limit.operator.is_some() { return Ok(None); }
         ask_operator(root, task_id)?;
-        return Ok(Some(repair_limit_refusal(task_id, limit.rejection_id.as_deref(), limit.count)));
+        return Ok(Some(repair_limit_refusal(task_id, limit.rejection_id.as_deref(), limit.count, &rejected_sizes(root, task_id, another))));
     }
     // Before the limit, only a cited review makes this return owe a ruling.
     let another = another && returning.is_some_and(cites_review);
@@ -280,7 +337,7 @@ pub fn approach_ruling_owed(root: &Path, task_id: &str, returning: Option<&str>)
     if ruled { return Ok(None); }
     let verdict = rejected.iter().max_by_key(|verdict| verdict.created_at);
     let solo = solo_session(crate::store::open_agent_store(root)?.as_ref(), &task)?.is_ok();
-    Ok(Some(repeat_review_refusal(task_id, verdict.map(|verdict| verdict.id.as_str()), count as u64, solo)))
+    Ok(Some(repeat_review_refusal(task_id, verdict.map(|verdict| verdict.id.as_str()), count as u64, &rejected_sizes(root, task_id, another), solo)))
 }
 
 pub fn supervisor_returns(root: &Path, task_id: &str) -> anyhow::Result<Vec<(chrono::DateTime<chrono::Utc>, serde_json::Value)>> {
@@ -390,9 +447,9 @@ pub fn ask_operator(root: &Path, task_id: &str) -> anyhow::Result<()> {
         .chain(rejected_verdicts(root, task_id)?.into_iter().map(|verdict| (verdict.created_at, verdict.summary)))
         .max_by_key(|(at, _)| *at).map(|(_, text)| first(&text)).unwrap_or_default();
     let detail = format!(
-        "{task_id} stopped after {} failed review rounds.{} Last failure: {failed}\nLast decision: {decided}\n\
+        "{task_id} stopped after {} failed review rounds.{}{} Last failure: {failed}\nLast decision: {decided}\n\
          Reply \"one more round\" to allow one, or say to stop the task.",
-        limit.count, common_failure(root, task_id)?);
+        limit.count, growth(&rejected_sizes(root, task_id, false)), common_failure(root, task_id)?);
     crate::supervisor_notices::enqueue_once(
         root, &crate::supervisor_notices::Recipient::operator("supervisor-recovery"), "repair_limit", &detail,
         &format!("{task_id}:{}", limit.failed_at.to_rfc3339()), Some(serde_json::json!({"task_id":task_id})),

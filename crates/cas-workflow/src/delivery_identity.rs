@@ -96,6 +96,13 @@ impl DeliveryIdentity {
         crate::qa_pass::source_patch_id(&self.repo, &self.source, &self.base)
     }
 
+    /// Lines the delivery adds and files it changes; a binary file adds no lines.
+    pub fn size(&self) -> Option<(usize, usize)> {
+        let raw = git(&self.repo, &["diff", "--numstat", "--no-renames", "-z", &self.base, &self.source, "--"])?;
+        let added: i64 = cas_runtime::git_log::parse_numstat_z(&raw).iter().filter_map(|entry| entry.insertions).sum();
+        Some((usize::try_from(added).ok()?, self.paths.len()))
+    }
+
     /// One hash over every rendered-surface file in the tree that merging the
     /// source into the target produces. `None` when they do not merge cleanly.
     pub fn surface_fingerprint(&self, qa: &crate::config::QaConfig) -> Option<String> {

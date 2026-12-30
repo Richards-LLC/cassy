@@ -129,9 +129,7 @@ fn own_base(repository: &Path, head: &str, start: &cas_types::FactoryBranchStart
     .unwrap_or_else(|| start.base_sha.clone())
 }
 
-fn path(root: &Path, dispatch: &str) -> PathBuf {
-    root.join("verification-scopes").join(format!("{dispatch}.json"))
-}
+use cas_review_facts::rejections::review_scope_path as path;
 
 fn read_recorded(root: &Path, dispatch: &str) -> Result<Option<Scope>, String> {
     match std::fs::read(path(root, dispatch)) {

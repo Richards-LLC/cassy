@@ -392,11 +392,16 @@ async fn three_failed_rounds_stop_every_repair_until_the_operator_allows_one_cas
         let worker = service("nocode-worker-session");
         worker.coordination(Parameters(serde_json::from_value(serde_json::json!({"action":"inbox_poll"})).unwrap())).await.unwrap();
         call(&worker, serde_json::json!({"action":"start", "id":id})).await;
-        std::fs::write(checkout.join("feature.rs"), format!("pub fn feature() {{}} // {round}\n")).unwrap();
+        // Only the second repair grows: 4 added lines after a version with 1.
+        let lines = if round == 2 { 4 } else { 1 };
+        std::fs::write(checkout.join("feature.rs"), format!("pub fn feature() {{}} // {round}\n").repeat(lines)).unwrap();
         git(&checkout, &["commit", "-qam", &format!("fix({id}): repair {round}")]);
         git(&checkout, &["push", "-q", "origin", "HEAD"]);
-        let parked = call(&worker, serde_json::json!({"action":"close", "id":id, "reason":"Repair delivered"})).await;
-        assert_eq!(f.task(id).status, TaskStatus::AwaitingMerge, "{parked}");
+        let parked = worker.task(Parameters(serde_json::from_value(
+            serde_json::json!({"action":"close", "id":id, "reason":"Repair delivered"})).unwrap())).await.unwrap();
+        assert_eq!(f.task(id).status, TaskStatus::AwaitingMerge, "{parked:?}");
+        let grew = &parked.structured_content.as_ref().unwrap()["grew_after_simplify"];
+        assert_eq!((grew[0]["added"].as_u64(), grew[1]["added"].as_u64()), if round == 2 { (Some(1), Some(4)) } else { (None, None) }, "{parked:?}");
     };
 
     env.set("CAS_AGENT_ROLE", "supervisor");
@@ -420,6 +425,20 @@ async fn three_failed_rounds_stop_every_repair_until_the_operator_allows_one_cas
         }
     }
     assert_eq!(repairs, 2, "repairs admitted across 52 failed reviews");
+
+    // The hold names each rejected version's size. The first verdict recorded no
+    // commit, then one Git can't read, then a real one.
+    let first = CasCore::with_daemon(f.cas_dir(), None, None).open_verification_store().unwrap().get_for_task(id).unwrap().pop().unwrap().dispatch_id.unwrap();
+    let scope = cas_review_facts::rejections::review_scope_path(&f.cas_dir(), &first);
+    std::fs::create_dir_all(scope.parent().unwrap()).unwrap();
+    let start = git(&checkout, &["rev-list", "--reverse", "HEAD", "--grep", "implement transition"]);
+    for (head, sizes) in [(None, vec![(1, 1), (4, 1)]), (Some("0".repeat(40)), vec![(1, 1), (4, 1)]), (Some(start), vec![(1, 1), (1, 1), (4, 1)])] {
+        if let Some(head) = head { std::fs::write(&scope, serde_json::json!({"head":head}).to_string()).unwrap(); }
+        let held = cas_review_facts::rejections::approach_ruling_owed(&f.cas_dir(), id, None).unwrap().unwrap();
+        let listed: Vec<_> = held.data.unwrap()["versions"].as_array().unwrap().iter()
+            .map(|version| (version["added"].as_u64().unwrap(), version["files"].as_u64().unwrap())).collect();
+        assert_eq!(listed, sizes, "{}", held.message);
+    }
 
     // Nothing else starts the next round either, and no refusal leaves a trace.
     env.set("CAS_AGENT_ROLE", "supervisor");

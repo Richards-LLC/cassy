@@ -914,11 +914,7 @@ fn format_pattern_summary(pattern: &serde_json::Value) -> String {
         .and_then(|v| v.as_u64())
         .unwrap_or(2);
 
-    let truncated = if content.len() > 80 {
-        format!("{}...", &content[..77])
-    } else {
-        content.to_string()
-    };
+    let truncated = cas_core::truncate(content, 80);
 
     format!("[P{priority}] [{category}] {id} — {truncated}")
 }
@@ -979,11 +975,7 @@ fn format_suggestion_summary(s: &serde_json::Value) -> String {
         .and_then(|v| v.as_str())
         .unwrap_or("pending");
 
-    let truncated = if content.len() > 80 {
-        format!("{}...", &content[..77])
-    } else {
-        content.to_string()
-    };
+    let truncated = cas_core::truncate(content, 80);
 
     let rec = if recommended { " *" } else { "" };
 

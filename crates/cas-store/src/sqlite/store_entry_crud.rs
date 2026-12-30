@@ -114,14 +114,7 @@ impl SqliteStore {
             }
 
             // Record event for sidecar activity feed (within same transaction)
-            let summary = entry.title.as_deref().unwrap_or_else(|| {
-                // Truncate content for summary
-                if entry.content.len() > 50 {
-                    &entry.content[..50]
-                } else {
-                    &entry.content
-                }
-            });
+            let summary = entry.display_title(50);
             let event = Event::new(
                 EventType::MemoryStored,
                 EventEntityType::Entry,

@@ -355,6 +355,23 @@ fn cas_25eb1_two_markdown_checkouts_generate_distinct_memory_ids() {
 }
 
 #[test]
+fn untitled_memory_with_multibyte_char_at_summary_cut_saves_and_store_stays_usable() {
+    let temp = TempDir::new().unwrap();
+    let store = SqliteStore::open(temp.path()).unwrap();
+    store.init().unwrap();
+    // "→" is three bytes wide, so this one spans bytes 49..52.
+    let content = format!("{}→ synthetic tail", "a".repeat(49));
+    let entry = Entry::new("multibyte".into(), content.clone());
+
+    // Contain the panic, as the MCP server does, so the next read shows its damage.
+    let added = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| store.add(&entry)));
+    let read = store.get("multibyte").map(|saved| saved.content);
+
+    assert!(matches!(added, Ok(Ok(()))), "add: {added:?}; next read: {read:?}");
+    assert_eq!(read.unwrap(), content);
+}
+
+#[test]
 fn entry_and_rule_origins_are_stamped_on_add_and_preserved_on_update() {
     let temp = TempDir::new().unwrap();
     let entries =

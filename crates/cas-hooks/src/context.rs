@@ -1064,11 +1064,7 @@ fn fetch_personal_patterns_for_context(cas_root: &Path) -> Result<String, MemErr
         };
 
         // Truncate long content for context injection
-        let display_content = if content.len() > 200 {
-            format!("{}...", &content[..197])
-        } else {
-            content.to_string()
-        };
+        let display_content = truncate(content, 200);
 
         section.push_str(&format!(
             "- [{category}] [P{priority} {priority_label}] {display_content}\n"
@@ -1166,11 +1162,7 @@ fn fetch_team_suggestions_for_context(cas_root: &Path) -> Result<String, MemErro
 
         let rec = if recommended { " *RECOMMENDED*" } else { "" };
 
-        let display_content = if content.len() > 200 {
-            format!("{}...", &content[..197])
-        } else {
-            content.to_string()
-        };
+        let display_content = truncate(content, 200);
 
         section.push_str(&format!(
             "- [{category}] [P{priority} {priority_label}]{rec} {id} — {display_content}\n"

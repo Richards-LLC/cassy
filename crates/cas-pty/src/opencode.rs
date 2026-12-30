@@ -301,18 +301,18 @@ fn listed_models(config: &PtyConfig) -> Result<Vec<String>, String> {
 ///
 /// A refused launch leaves no database, which would hold the user's logins.
 pub fn settle_opencode_launch(config: &mut PtyConfig) -> Result<(), String> {
+    let (inline, settings) = with_fresh_database(config, |probe_config, _| settled_settings(probe_config))?;
     let database = config.env.iter().rev().find(|(key, _)| key == DATABASE_ENV);
-    let folder = database.and_then(|(_, path)| Path::new(path).parent()).map(Path::to_path_buf);
-    // Host retention retries a failed removal.
-    settle_in(config, folder.as_deref()).inspect_err(|_| drop(folder.as_deref().map(std::fs::remove_dir_all)))
-}
-
-fn settle_in(config: &mut PtyConfig, folder: Option<&Path>) -> Result<(), String> {
-    if let Some(folder) = folder {
+    if let Some(folder) = database.and_then(|(_, path)| Path::new(path).parent()) {
         std::fs::create_dir_all(folder)
             .and_then(|()| folder.ancestors().take(2).try_for_each(close_agent_folders))
             .map_err(|error| format!("could not prepare {}: {error}", folder.display()))?;
     }
+    config.env[inline].1 = settings;
+    Ok(())
+}
+
+fn settled_settings(config: &PtyConfig) -> Result<(usize, String), String> {
     check_opencode_flags(config)?;
 
     let inline = config
@@ -345,8 +345,7 @@ fn settle_in(config: &mut PtyConfig, folder: Option<&Path>) -> Result<(), String
         let (provider, id) = other.split_once('/').expect("listed models carry a provider");
         settings["providers"][provider]["models"][id]["disabled"] = true.into();
     }
-    config.env[inline].1 = settings.to_string();
-    Ok(())
+    Ok((inline, settings.to_string()))
 }
 
 /// Environment variable carrying the selected OpenCode account root.
@@ -464,13 +463,13 @@ mod tests {
         let root = TempRoot::new();
         let binary = root.path().join("opencode");
         let script = r#"#!/bin/sh
+echo login >> "$OPENCODE_DB"
 case "$1" in
   --version) echo 9.9.9; exit 0 ;;
   debug) echo '[{"info":{"providers":{"local":{"settings":{"baseURL":"http://127.0.0.1:1/v1"}}}}},ADDRESS]'; exit 0 ;;
   models)
     case "$OPENCODE_CONFIG_CONTENT" in *'"mcp"'*|*'"plugins"'*) echo "a listing started Cassy" >&2; exit 1 ;; esac
-    folder=$(dirname "$OPENCODE_DB")
-    [ "$(find "$folder" "$(dirname "$folder")" -prune -perm 700 | wc -l)" -eq 2 ] && printf 'local/qwen3.8\nlocal/other\nopencode/free\ndeepseek/deepseek-flash\n'; exit 0 ;;
+    [ -d "$(dirname "$OPENCODE_DB")" ] && printf 'local/qwen3.8\nlocal/other\nopencode/free\ndeepseek/deepseek-flash\n'; exit 0 ;;
   auth)
     [ "$OPENCODE_CONFIG_CONTENT" = '{}' ] && [ "$OPENCODE_DISABLE_PROJECT_CONFIG" = 1 ] || exit 1
     echo '[]'; exit 0 ;;
@@ -487,9 +486,19 @@ exit $code
             "worker", "worker", root.path().to_path_buf(), None, None, None, model, Some("high"), None,
         );
         config.env.push(("PATH".to_string(), format!("{}:/usr/bin:/bin", root.path().display())));
+        let folder = root.path().join(".cas/opencode/agents/worker");
+        let database = folder.join("opencode.db");
+        let settled = settle_opencode_launch(&mut config.clone());
+        assert_eq!(folder.exists(), settled.is_ok());
+        assert!(!database.exists(), "a check leaves no database");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(&database, "in use").unwrap();
         let settled = settle_opencode_launch(&mut config);
-        assert_eq!(root.path().join(".cas/opencode/agents/worker").exists(), settled.is_ok(), "a refused launch keeps no database");
+        assert_eq!(std::fs::read(&database).unwrap(), b"in use", "a check leaves an existing database alone");
         settled?;
+        for private in [folder.as_path(), folder.parent().unwrap()] {
+            assert_eq!(std::fs::metadata(private).unwrap().permissions().mode() & 0o777, 0o700);
+        }
         let inline = value(&config.env, "OPENCODE_CONFIG_CONTENT");
         Ok(serde_json::from_str(inline).unwrap())
     }

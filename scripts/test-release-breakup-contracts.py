@@ -294,6 +294,15 @@ class ReleaseBreakupContracts(unittest.TestCase):
         for step in (zig, build, package, upload):
             self.assertEqual(step.get("if"), COMPILE_NEEDED, "macOS prebuild steps must share the compile guard")
 
+    def check_linux_prebuild_lto(self, path):
+        job = policy.load(path)["jobs"]["build"]
+        self.assertEqual(job["env"].get("CARGO_PROFILE_RELEASE_FAST_LTO"), "off", "Linux release-fast must disable LTO")
+
+    def test_linux_prebuild_disables_lto(self):
+        self.check_copies(".github/workflows/release-prebuild.yml", self.check_linux_prebuild_lto,
+                          ("linux-route.outputs.mode == 'self-hosted' }}\n      CARGO_PROFILE_RELEASE_FAST_LTO: \"off\"\n",
+                           "linux-route.outputs.mode == 'self-hosted' }}\n", "must disable LTO"))
+
     def test_macos_prebuild_toolchain_and_archives(self):
         self.check_copies("scripts/bootstrap-zig.sh", self.check_zig_pin,
                           ('ZIG_VERSION="0.15.2"', 'ZIG_VERSION="0.0.0"', "needs Zig 0.15.2"))

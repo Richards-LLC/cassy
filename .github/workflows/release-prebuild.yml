@@ -3,8 +3,8 @@ name: Release Prebuild
 # Build the shipped release artifacts once, ahead of the merge (cas-f95b, cas-6682).
 #
 # scripts/release.sh commits the version bump into the release PR, pushes the
-# branch and dispatches both packages on the branch tip, alongside the PR's
-# checks. release.yml adopts each archive by exact commit or tree id
+# branch and dispatches Linux on the branch tip, alongside the PR's checks;
+# macOS builds on the release push to main. release.yml adopts each archive by exact commit or tree id
 # (scripts/find-release-prebuild.sh).
 # When main moved after the cut, the merge's tree is not the tip's: release.sh
 # then dispatches this workflow again on release-merge/v<version>, a commit of
@@ -14,8 +14,8 @@ name: Release Prebuild
 # never blocks a merge; release.yml then builds the same bytes itself by
 # calling this workflow (workflow_call), so the build steps exist once.
 #
-# Linux is GitHub-hosted; trusted macOS builds prefer the self-hosted Mac
-# release runner (macos-route). workflow_dispatch builds the dispatched ref
+# Trusted builds prefer self-hosted runners: Linux a soundwave heavy slot
+# (linux-route), macOS the Mac release runner (macos-route). workflow_dispatch builds the dispatched ref
 # by default; seed_only skips compilation on an exact cache hit without publishing.
 on:
   push:
@@ -37,9 +37,9 @@ on:
   workflow_dispatch:
     inputs:
       platform:
-        description: Platform to build (all, linux or macos; mac-runner-probe only probes)
+        description: Platform to build (all, linux or macos; the runner probes only probe)
         type: choice
-        options: [all, linux, macos, mac-runner-probe]
+        options: [all, linux, macos, linux-runner-probe, mac-runner-probe]
         default: all
       seed_only:
         description: Check dependency caches; skip compilation on an exact hit
@@ -67,28 +67,127 @@ env:
   RELEASE_DIR: release-fast
 
 jobs:
-  build:
-    name: Prebuild Linux x86_64
+  linux-route:
+    name: Route Linux prebuild
     if: inputs.platform == '' || inputs.platform == 'all' || inputs.platform == 'linux'
     runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      contents: read
+    outputs:
+      runner: ${{ steps.route.outputs.runner }}
+      mode: ${{ steps.route.outputs.mode }}
+    steps:
+      - id: route
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          FORK: ${{ github.event.repository.fork }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          REF_NAME: ${{ github.ref_name }}
+          PLATFORM: ${{ inputs.platform }}
+        run: |
+          route() {
+            printf 'runner=%s\nmode=%s\n' "$1" "$2" >> "$GITHUB_OUTPUT"
+            echo "Linux prebuild runner: $2" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+            exit 0
+          }
+          hosted='["ubuntu-latest"]'
+          case "$REPO:$FORK:$EVENT_NAME:$REF:$PLATFORM" in
+            Richards-LLC/cassy:false:push:refs/heads/main:* | \
+            Richards-LLC/cassy:false:workflow_dispatch:refs/heads/main:linux | Richards-LLC/cassy:false:workflow_dispatch:refs/heads/main:all | \
+            Richards-LLC/cassy:false:workflow_dispatch:refs/heads/release/v*:linux | Richards-LLC/cassy:false:workflow_dispatch:refs/heads/release/v*:all | \
+            Richards-LLC/cassy:false:workflow_dispatch:refs/heads/release-merge/v*:linux | Richards-LLC/cassy:false:workflow_dispatch:refs/heads/release-merge/v*:all) ;;
+            *) route "$hosted" hosted ;;
+          esac
+          if ! run_id="$(gh api -X POST "repos/$REPO/actions/workflows/release-prebuild.yml/dispatches" \
+              -f ref="$REF_NAME" -f 'inputs[platform]=linux-runner-probe' -F return_run_details=true \
+              --jq .workflow_run_id)" || [[ -z "$run_id" ]]; then
+            echo "::warning::Linux runner probe dispatch failed; building on hosted Linux"
+            route "$hosted" hosted
+          fi
+          deadline=$((SECONDS + ${PROBE_WAIT_SECONDS:-90}))
+          while (( SECONDS < deadline )); do
+            state="$(gh api "repos/$REPO/actions/runs/$run_id/jobs" \
+              --jq '.jobs[] | select(.name == "Linux release runner probe") | "\(.status):\(.conclusion)"' || true)"
+            case "$state" in
+              in_progress:* | completed:success)
+                route '["self-hosted","Linux","X64","cas-ci-32core"]' self-hosted ;;
+            esac
+            sleep "${PROBE_POLL_SECONDS:-5}"
+          done
+          gh api -X POST "repos/$REPO/actions/runs/$run_id/cancel" > /dev/null || true
+          echo "::warning::No Linux heavy slot started the probe; building on hosted Linux"
+          route "$hosted" hosted
+
+  linux-runner-probe:
+    name: Linux release runner probe
+    if: inputs.platform == 'linux-runner-probe'
+    runs-on: [self-hosted, Linux, X64, cas-ci-32core]
+    timeout-minutes: 1
+    steps:
+      - run: echo "Linux release runner is online"
+
+  build:
+    name: Prebuild Linux x86_64
+    needs: linux-route
+    if: >-
+      !cancelled()
+      && needs.linux-route.result == 'success'
+      && (inputs.platform == '' || inputs.platform == 'all' || inputs.platform == 'linux')
+    runs-on: ${{ fromJSON(needs.linux-route.outputs.runner) }}
     # Collapse overlapping main seeds; publication fallbacks and release-branch
     # dispatches keep their own run group so a seed never delays a release build.
     concurrency:
       group: release-deps-linux-${{ github.event_name == 'push' && inputs.platform == '' && 'seed-main' || github.run_id }}
       cancel-in-progress: false
+    env:
+      SELF_HOSTED: ${{ needs.linux-route.outputs.mode == 'self-hosted' }}
+      CARGO_PROFILE_RELEASE_FAST_LTO: "off"
     steps:
       - uses: actions/checkout@v5
         with:
           ref: ${{ github.sha }}
 
+      - name: Verify the self-hosted Linux trust boundary
+        id: linux-trust
+        if: env.SELF_HOSTED == 'true'
+        env:
+          FORK: ${{ github.event.repository.fork }}
+          REF: ${{ github.ref }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          case "$GITHUB_REPOSITORY:$FORK:$EVENT_NAME:$REF" in
+            Richards-LLC/cassy:false:push:refs/heads/main | Richards-LLC/cassy:false:workflow_dispatch:refs/heads/main | \
+            Richards-LLC/cassy:false:workflow_dispatch:refs/heads/release/v* | Richards-LLC/cassy:false:workflow_dispatch:refs/heads/release-merge/v*) ;;
+            *) echo "self-hosted Linux route received an untrusted run: $EVENT_NAME $REF" >&2; exit 1 ;;
+          esac
+          ./scripts/check-cassy-actions-runner-isolation.sh
+          release_target="$CARGO_TARGET_DIR/release-prebuild"
+          [[ "$release_target" != "$GITHUB_WORKSPACE"/* ]]
+          mkdir -p "$release_target"
+          printf 'CARGO_TARGET_DIR=%s\nRUSTC_WRAPPER=\n' "$release_target" >> "$GITHUB_ENV"
+
       - name: Identify release dependency cache
         id: cache-key
         run: python3 scripts/release-cache-key.py x86_64-unknown-linux-gnu | tee -a "$GITHUB_OUTPUT"
+
+      - name: Look up the self-hosted target dir
+        id: target-lookup
+        if: env.SELF_HOSTED == 'true'
+        env:
+          KEY: ${{ steps.cache-key.outputs.key }}
+        run: |
+          if [[ "$(cat "$CARGO_TARGET_DIR/.cas-release-key" 2>/dev/null)" == "$KEY" ]]; then
+            echo 'cache-hit=true' >> "$GITHUB_OUTPUT"
+          fi
 
       # Scope is the run ref, not the checked-out SHA. A main push seeds only
       # after an exact-key lookup misses. Branch dispatches can read main's cache.
       - name: Look up release dependency cache
         id: cache-lookup
+        if: env.SELF_HOSTED != 'true'
         uses: actions/cache/restore@v5
         with:
           path: |
@@ -104,7 +203,7 @@ jobs:
         id: compile
         env:
           SEED_ONLY: ${{ (github.event_name == 'push' && inputs.platform == '') || inputs.seed_only }}
-          CACHE_HIT: ${{ steps.cache-lookup.outputs.cache-hit }}
+          CACHE_HIT: ${{ steps.cache-lookup.outputs.cache-hit || steps.target-lookup.outputs.cache-hit }}
         run: |
           if [[ "$SEED_ONLY" == true && "$CACHE_HIT" == true ]]; then
             echo 'needed=false' >> "$GITHUB_OUTPUT"
@@ -116,7 +215,9 @@ jobs:
       # Dispatch probes also restore on a hit but never publish caches.
       # Ordinary main cache hits do not download or compile anything.
       - name: Restore release dependencies
-        if: steps.compile.outputs.needed == 'true' || github.event_name == 'workflow_dispatch'
+        if: >-
+          env.SELF_HOSTED != 'true'
+          && (steps.compile.outputs.needed == 'true' || github.event_name == 'workflow_dispatch')
         uses: actions/cache/restore@v5
         with:
           path: |
@@ -126,24 +227,32 @@ jobs:
           key: ${{ steps.cache-key.outputs.key }}
 
       - name: Install pinned Rust
-        if: steps.compile.outputs.needed == 'true'
+        if: steps.compile.outputs.needed == 'true' && env.SELF_HOSTED != 'true'
         uses: dtolnay/rust-toolchain@master
         with:
           toolchain: ${{ steps.cache-key.outputs.toolchain }}
           targets: x86_64-unknown-linux-gnu
+
+      - name: Install pinned Rust on the shared self-hosted toolchain
+        if: steps.compile.outputs.needed == 'true' && env.SELF_HOSTED == 'true'
+        env:
+          TOOLCHAIN: ${{ steps.cache-key.outputs.toolchain }}
+        run: |
+          flock "$RUSTUP_HOME/cassy-rustup.lock" rustup toolchain install "$TOOLCHAIN" --profile minimal --no-self-update
+          echo "RUSTUP_TOOLCHAIN=$TOOLCHAIN" >> "$GITHUB_ENV"
 
       - name: Install Linux linker
         if: steps.compile.outputs.needed == 'true'
         uses: ./.github/actions/setup-linux-linker
 
       - name: Setup sccache
-        if: steps.compile.outputs.needed == 'true'
+        if: steps.compile.outputs.needed == 'true' && env.SELF_HOSTED != 'true'
         id: setup-sccache
         continue-on-error: true
         uses: mozilla-actions/sccache-action@v0.0.11
 
       - name: Probe sccache backend
-        if: steps.compile.outputs.needed == 'true'
+        if: steps.compile.outputs.needed == 'true' && env.SELF_HOSTED != 'true'
         env:
           SCCACHE_OUTCOME: ${{ steps.setup-sccache.outcome }}
         shell: bash
@@ -157,7 +266,7 @@ jobs:
           fi
 
       - name: Restore pinned Zig
-        if: steps.compile.outputs.needed == 'true'
+        if: steps.compile.outputs.needed == 'true' && env.SELF_HOSTED != 'true'
         id: zig-cache
         uses: actions/cache/restore@v5
         with:
@@ -172,11 +281,13 @@ jobs:
         if: steps.compile.outputs.needed == 'true'
         env:
           ZIG: ${{ github.workspace }}/.context/zig/zig
+          KEY: ${{ steps.cache-key.outputs.key }}
         run: |
           # The build-input audit below must inspect this build, never a
           # stale BLAKE3 output restored from the target cache.
           cargo clean -p blake3 --profile "$RELEASE_PROFILE" --target x86_64-unknown-linux-gnu
           cargo build -p cas --profile "$RELEASE_PROFILE" --target x86_64-unknown-linux-gnu --locked
+          if [[ -n "${CARGO_TARGET_DIR:-}" ]]; then printf '%s' "$KEY" > "$CARGO_TARGET_DIR/.cas-release-key"; fi
 
       - name: Stage package
         if: steps.compile.outputs.needed == 'true'
@@ -215,7 +326,7 @@ jobs:
           retention-days: 14
 
       - name: Report sccache stats
-        if: always() && steps.compile.outputs.needed == 'true'
+        if: always() && steps.compile.outputs.needed == 'true' && env.SELF_HOSTED != 'true'
         run: |
           if [[ -x ./scripts/ci-sccache-summary.sh ]]; then
             ./scripts/ci-sccache-summary.sh "Prebuild Linux x86_64"
@@ -225,7 +336,8 @@ jobs:
 
       - name: Save release dependencies
         if: >-
-          steps.compile.outputs.needed == 'true'
+          env.SELF_HOSTED != 'true'
+          && steps.compile.outputs.needed == 'true'
           && steps.cache-lookup.outputs.cache-hit != 'true'
           && github.ref == 'refs/heads/main' && github.event_name != 'workflow_dispatch'
         uses: actions/cache/save@v5
@@ -238,7 +350,8 @@ jobs:
 
       - name: Save pinned Zig
         if: >-
-          steps.compile.outputs.needed == 'true'
+          env.SELF_HOSTED != 'true'
+          && steps.compile.outputs.needed == 'true'
           && steps.zig-cache.outputs.cache-hit != 'true'
           && github.ref == 'refs/heads/main' && github.event_name != 'workflow_dispatch'
         uses: actions/cache/save@v5
@@ -374,7 +487,7 @@ jobs:
       SELF_HOSTED: ${{ needs.macos-route.outputs.mode == 'self-hosted' }}
       # cas-d8ec: the macOS asset ships without LTO. Measured cold on macos-26
       # (run 38613693971): 1686 s thin vs 912 s off, +3% size, same startup.
-      # Job-level so the rust-cache key changes with it. Linux keeps thin LTO.
+      # Job-level so the rust-cache key changes with it.
       CARGO_PROFILE_RELEASE_FAST_LTO: "off"
 
     steps:

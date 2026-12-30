@@ -100,9 +100,33 @@ tests_started = False
 def emit(message):
     write((message + "\n").encode(errors="replace"))
 
-def write(data):
-    os.write(1, data)
-    os.write(3, data)
+# The capped worker runner passes its secret-name pattern. An environment dump
+# reads NAME=value, "NAME": "value" or ("NAME", "value"). An unquoted NAME=value
+# has no end marker, so the rest of its line goes.
+secret_name = re.compile(os.environ.get("CAS_WORKER_REDACT_NAMES", "(?!)"))
+assignment = re.compile(
+    rb"""([A-Z][A-Z0-9_]{0,99})(=|\\*["']\s*[:,]\s*)"""
+    rb"""(\\*"(?:\\.|[^"\\])*"?|'[^']*'?|(?<==)[^\n]+|[^\s"',;)\]}]+)""")
+secret_value = re.compile(
+    rb"\b(?:sk-|gh[opsur]_|github_pat_|xox[a-z]-|napi_|ops_eyJ)[A-Za-z0-9_-]{16,}"
+    rb"|(?<=://)[^\s/:@\"']*:[^\s/@\"']+(?=@)")
+pending = b""
+
+def redact(data):
+    data = assignment.sub(
+        lambda found: found[1] + found[2] + b"<redacted>"
+        if secret_name.search(found[1].decode()) else found[0], data)
+    return secret_value.sub(b"<redacted>", data)
+
+def write(data, flush=False):
+    # Hold a partial line back so a secret split across reads is still matched.
+    global pending
+    pending += data
+    end = len(pending) if flush else pending.rfind(b"\n") + 1
+    ready, pending = redact(pending[:end]), pending[end:]
+    if ready:
+        os.write(1, ready)
+        os.write(3, ready)
 
 def listing_child(root):
     try:
@@ -311,6 +335,7 @@ finally:
         stop_child(signal.SIGTERM)
     if exit_queue is not None:
         exit_queue.close()
+    write(b"", flush=True)
 sys.exit(status)
 PY
     ) 3>>"${log}" &

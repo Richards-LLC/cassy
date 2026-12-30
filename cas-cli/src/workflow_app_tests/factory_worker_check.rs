@@ -1395,6 +1395,65 @@ fi"#);
 
 #[cfg(target_os = "linux")]
 #[test]
+fn failing_sccache_env_dump_reaches_no_log_or_pane() {
+    const NAME: &str = "workflow_app_tests::factory_worker_check::failing_sccache_env_dump_reaches_no_log_or_pane";
+    const CHILD: &str = "CAS_WORKER_SECRET_DUMP_FIXTURE";
+    let test_args = ["nextest", "run", "-p", "cas", "--lib", "-E", "test(worker)"].map(str::to_owned);
+    if let Some(root) = std::env::var_os(CHILD).map(PathBuf::from) {
+        let repo = std::env::current_dir().unwrap();
+        for args in [&["-p", "cas", "--lib"].map(str::to_owned)[..], &test_args] {
+            execute_at(&root, args, &repo, &root.join("cargo")).unwrap_err();
+        }
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap().join(".cas");
+    let repo = root.join("worktrees/worker");
+    fixture_commit(&repo);
+    // Only a slotted target builds through sccache.
+    crate::factory_target_cache::owner::assign_slot(&root, &repo, None).unwrap();
+    let bin = root.join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    // The incident: sccache fails and prints the environment it was given.
+    fake_cargo(&bin.join("sccache"), "env >&2\nexit 2");
+    fake_cargo(&bin.join("rustc"), "exit 0");
+    // Stripping cannot reach a value the caller's environment never held, such
+    // as one a test reads from a file, so the captured log also redacts.
+    fake_cargo(&root.join("cargo"), r#""$RUSTC_WRAPPER" rustc
+[ "$1" = nextest ] || exit 101
+printf 'A_API_KEY="unstripped-1 x" ("B_SLACK_TOKEN_C", "unstripped-2") {"D_SECRET": "unstripped-3"}\n'
+printf 'E_VERCEL_BYPASS=unstri'; sleep 0.3; printf 'pped-4\npostgres://owner:unstripped-5@db/app\n'
+printf 'F_PASSWORD=pass unstripped-6,"unstripped-7" [unstripped-8]\n'
+exit 101"#);
+    let path = std::env::join_paths(std::iter::once(bin)
+        .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap()))).unwrap();
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command.args(["--exact", NAME, "--nocapture"]).current_dir(&repo)
+        .env(CHILD, &root).env("PATH", path).env("PLAIN_SETTING", "kept-setting")
+        .env("CAS_FACTORY_BUILD_GUARD", "off").env("CAS_FACTORY_DISABLE_TARGET_SEED", "1")
+        .env_remove("CAS_FACTORY_DISABLE_SCCACHE");
+    for key in ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "NEON_API_KEY", "VERCEL_AUTOMATION_BYPASS_SECRET", "SLACK_PROXY_TOKEN",
+        "MECHA_SLACK_TOKEN_CASSY_PROXY", "VIOLET_VERCEL_BYPASS"] {
+        command.env(key, "seeded-secret");
+    }
+    // Neither name says secret; the values do.
+    command.env("DATABASE_URL", "postgres://owner:seeded-secret@db/app")
+        .env("DEPLOY_LOGIN", concat!("gh", "p_seeded-secret-0123456789"));
+    let output = command.output().unwrap();
+    let pane = format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+    assert!(output.status.success(), "{pane}");
+    let log = pane.lines().find_map(|line| line.strip_prefix("Selected test log: ")).unwrap();
+    let log = std::fs::read_to_string(log).unwrap();
+    // The check and the test each reach the failing sccache.
+    assert_eq!(pane.matches("PLAIN_SETTING=kept-setting").count(), 2, "{pane}");
+    assert!(log.contains("PLAIN_SETTING=kept-setting") && log.contains("E_VERCEL_BYPASS=<redacted>"), "{log}");
+    for leak in ["seeded-secret", "unstripped-", "pped-4"] {
+        assert!(!pane.contains(leak) && !log.contains(leak), "{leak} leaked: {pane}");
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn leaked_test_child_does_not_lock_the_worktree_out_cas_4ad0() {
     let mut env = crate::test_env_guard::TestEnvGuard::new();
     env.set("CAS_FACTORY_DISABLE_TARGET_SEED", "1");

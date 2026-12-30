@@ -7,7 +7,7 @@ mod registered;
 mod registry;
 pub mod scan;
 
-pub use hitchhiker::{Caller, hitchhiker, service_account};
+pub use hitchhiker::{Caller, RunRefusal, hitchhiker, service_account};
 pub use model::*;
 pub use op_token::{TokenError, TokenStore};
 pub use registered::registered_root;

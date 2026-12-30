@@ -9,6 +9,18 @@ use crate::bounded_process::Command;
 
 const TOKEN: &str = "OP_SERVICE_ACCOUNT_TOKEN";
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum RunRefusal {
+    #[error("only a supervisor or a person can run hitchhiker through Cassy; ask the supervisor to run this")]
+    Worker,
+    #[error("a supervisor can only run hitchhiker for its own project")]
+    OtherProject,
+    #[error("HITCHHIKER_BIN must be the absolute path of a program that only its owner can change, outside the project and the Guide checkout")]
+    UnsafeProgram,
+    #[error("no safe hitchhiker program is installed in ~/.local/bin, ~/.cargo/bin or the system folders; install it or set HITCHHIKER_BIN")]
+    NoProgram,
+}
+
 /// Who is asking, and from which project.
 #[derive(Debug, Clone, Default)]
 pub struct Caller {
@@ -47,11 +59,11 @@ pub fn service_account(guide: &Guide, caller: &Caller, project: Option<&str>) ->
 
 /// `hitchhiker <args>` for one project, ready to start. Every refusal comes before anything runs.
 pub fn hitchhiker(guide: &Guide, store: &TokenStore, caller: &Caller, project: Option<&str>, args: &[OsString]) -> anyhow::Result<Command> {
-    anyhow::ensure!(!caller.worker, "only a supervisor or a person can run hitchhiker through Cassy; ask the supervisor to run this");
+    anyhow::ensure!(!caller.worker, RunRefusal::Worker);
     let wanted = entry(guide, caller, project)?;
     anyhow::ensure!(
         !caller.agent || project.is_none() || entry(guide, caller, None)?.slug == wanted.slug,
-        "a supervisor can only run hitchhiker for its own project"
+        RunRefusal::OtherProject
     );
     let token = match store.load(&wanted.service_account) {
         Err(TokenError::Missing { .. }) if !uses_1password(args) => None,
@@ -89,7 +101,7 @@ fn uses_1password(args: &[OsString]) -> bool {
 
 /// `HITCHHIKER_BIN`, else the first safe install in the usual folders. `PATH` is never searched, because a
 /// checkout can add itself there.
-fn trusted_program(guide: &Guide, caller: &Caller) -> anyhow::Result<PathBuf> {
+fn trusted_program(guide: &Guide, caller: &Caller) -> Result<PathBuf, RunRefusal> {
     let project = caller.project_root.as_ref().and_then(|root| root.canonicalize().ok());
     let trusted = |path: &Path| -> Option<PathBuf> {
         let path = path.is_absolute().then(|| path.canonicalize().ok()).flatten()?;
@@ -99,15 +111,9 @@ fn trusted_program(guide: &Guide, caller: &Caller) -> anyhow::Result<PathBuf> {
         (meta.is_file() && mode & 0o111 != 0 && mode & 0o022 == 0 && outside).then_some(path)
     };
     if let Some(path) = std::env::var_os("HITCHHIKER_BIN").filter(|path| !path.is_empty()) {
-        return trusted(Path::new(&path)).ok_or_else(|| {
-            anyhow::anyhow!(
-                "HITCHHIKER_BIN must be the absolute path of a program that only its owner can change, outside the project and the Guide checkout"
-            )
-        });
+        return trusted(Path::new(&path)).ok_or(RunRefusal::UnsafeProgram);
     }
     let home = dirs::home_dir().unwrap_or_default();
     let folders = [home.join(".local/bin"), home.join(".cargo/bin"), "/opt/homebrew/bin".into(), "/usr/local/bin".into(), "/usr/bin".into()];
-    folders.iter().find_map(|folder| trusted(&folder.join("hitchhiker"))).ok_or_else(|| {
-        anyhow::anyhow!("no safe hitchhiker program is installed in ~/.local/bin, ~/.cargo/bin or the system folders; install it or set HITCHHIKER_BIN")
-    })
+    folders.iter().find_map(|folder| trusted(&folder.join("hitchhiker"))).ok_or(RunRefusal::NoProgram)
 }

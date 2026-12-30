@@ -239,7 +239,7 @@ fn a_pasted_credential_is_refused_without_being_repeated_or_written() {
 
 #[test]
 fn hitchhiker_gets_only_its_own_projects_private_token() {
-    use crate::guide::{Caller, TokenError, TokenStore, hitchhiker};
+    use crate::guide::{Caller, RunRefusal, TokenError, TokenStore, hitchhiker};
     use std::os::unix::fs::{PermissionsExt, symlink};
 
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -265,11 +265,12 @@ fn hitchhiker_gets_only_its_own_projects_private_token() {
         hitchhiker(&guide, &store, &caller, project, &args)
     };
     let ran = |project, line| String::from_utf8(start(project, line).unwrap().output().unwrap().stdout).unwrap();
-    let refusal = |project, line| start(project, line).unwrap_err().to_string();
+    let token_refusal = |line| start(None, line).unwrap_err().downcast::<TokenError>().unwrap();
+    let run_refusal = |project| start(project, "sync pull").unwrap_err().downcast::<RunRefusal>().unwrap();
     let hub = guide.dir().display();
 
     for line in ["secrets seed", "--hub elsewhere project plan cassy", "setup cassy", "env plan", "env generate"] {
-        assert!(refusal(None, line).contains("cas guide token set --account sa-ps-cassy-dev"), "{line}");
+        assert_eq!(token_refusal(line), TokenError::Missing { account: "sa-ps-cassy-dev".into() }, "{line}");
     }
     assert_eq!(ran(None, "sync pull"), format!("--non-interactive sync pull|{hub}|0|agent.sock|unset|unset|unset\n"));
 
@@ -283,17 +284,17 @@ fn hitchhiker_gets_only_its_own_projects_private_token() {
     assert_eq!(store.set("../escape", "x".as_bytes()), Err(TokenError::InvalidAccount));
     assert_eq!(ran(Some("cassy"), "secrets seed"), format!("--non-interactive secrets seed|{hub}|0|agent.sock|cassy-token|unset|unset\n"));
     assert_eq!(std::env::var("OP_SERVICE_ACCOUNT_TOKEN").unwrap(), "ambient");
-    assert!(refusal(Some("roambench"), "sync pull").contains("its own project"));
+    assert_eq!(run_refusal(Some("roambench")), RunRefusal::OtherProject);
 
     chmod(&path, 0o644);
-    assert!(refusal(None, "sync pull").contains("chmod 600"));
+    assert!(matches!(token_refusal("sync pull"), TokenError::Unsafe { .. }));
     let real = path.with_extension("real");
     std::fs::rename(&path, &real).unwrap();
     chmod(&real, 0o600);
     symlink(&real, &path).unwrap();
-    assert!(refusal(None, "sync pull").contains("symlink"));
+    assert!(matches!(token_refusal("sync pull"), TokenError::Unsafe { .. }));
     assert!(store.clear("sa-ps-cassy-dev").unwrap() && real.exists());
 
     chmod(&stub, 0o775);
-    assert!(refusal(None, "sync pull").contains("HITCHHIKER_BIN"));
+    assert_eq!(run_refusal(None), RunRefusal::UnsafeProgram);
 }

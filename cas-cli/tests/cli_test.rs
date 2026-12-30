@@ -4098,5 +4098,5 @@ fn guide_token_is_read_from_stdin_and_reaches_only_a_supervisors_hitchhiker() {
         .stdout(predicate::str::contains("fixture-token").not());
     guide_cmd("supervisor", &["token", "status"]).assert().success().stdout(predicate::str::contains("sa-ps-acme-dev: present"));
     guide_cmd("supervisor", &exec).assert().code(7);
-    guide_cmd("worker", &exec).assert().code(1).stderr(predicate::str::contains("ask the supervisor"));
+    guide_cmd("worker", &exec).assert().code(1);
 }

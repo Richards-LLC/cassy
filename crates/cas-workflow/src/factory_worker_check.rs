@@ -562,7 +562,9 @@ fn cargo_workspace(repo: &Path, cwd: &Path, manifest: Option<&Path>, cargo: &Pat
     if !explicit && manifest == root_manifest {
         return Ok(repo.to_path_buf());
     }
-    let output = Command::new(cargo).current_dir(manifest.parent().context("Cargo manifest directory")?)
+    let mut command = Command::new(cargo);
+    strip_secret_env(&mut command, &[]);
+    let output = command.current_dir(manifest.parent().context("Cargo manifest directory")?)
         .args(["locate-project", "--workspace", "--message-format", "plain", "--manifest-path"])
         .arg(&manifest).output().context("locating the selected Cargo workspace")?;
     if !output.status.success() {
@@ -1139,6 +1141,7 @@ fn isolated_test_path(
         use crate::bounded_process::{Deadline, run_command};
         let budget = std::time::Duration::from_secs(2);
         let mut command = Command::new(rustup.as_ref().unwrap());
+        strip_secret_env(&mut command, &[]);
         command.args(["which", name]).current_dir(cwd);
         let output = run_command(&mut command, Deadline::after(budget), budget)
             .map_err(|_| anyhow::anyhow!("cannot resolve concrete {name} through rustup"))?;
@@ -1287,6 +1290,32 @@ pub const ISOLATED_TEST_CREDENTIALS: [&str; 4] = [
     "VERCEL_TOKEN",
     "VERCEL_API_TOKEN",
 ];
+
+/// Names of variables that hold secrets. The log redactor in
+/// `scripts/run-verified-tests.sh` receives this same pattern.
+const SECRET_ENV_NAMES: &str = concat!(
+    "(?:^|_)(?:TOKEN|SECRET|PASSWORD|PASSWD|PASSPHRASE|APIKEY|CREDENTIALS?|BYPASS|HEADERS",
+    "|(?:API|ACCESS|PRIVATE|SIGNING|ENCRYPTION|AUTH|SERVICE_ROLE)_KEY)(?:_|$)",
+    "|^OP_SESSION_|^PGPASSWORD$",
+);
+
+/// The Claude login the operator-only live headful run needs in its children.
+const HEADFUL_CREDENTIALS: [&str; 3] =
+    ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"];
+
+/// Cargo, rustc, sccache and the server sccache starts never need the
+/// caller's secrets, and a failing sccache prints its whole environment.
+fn strip_secret_env(command: &mut Command, keep: &[&str]) {
+    static NAMES: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(SECRET_ENV_NAMES).expect("valid secret name pattern"));
+    for (key, _) in std::env::vars_os() {
+        let name = key.to_string_lossy().to_ascii_uppercase();
+        // A *_FILE variable names a path, not the secret itself.
+        if NAMES.is_match(&name) && !name.ends_with("_FILE") && !keep.contains(&name.as_str()) {
+            command.env_remove(key);
+        }
+    }
+}
 
 /// Literal child-only test inputs; admission identity, tool selection and build
 /// limits cannot be changed through this metadata. A leading '-' unsets a key.
@@ -2008,6 +2037,7 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
             .env("VERIFIED_TEST_LOG", first.log.path())
             .env("CARGO", cargo);
         command.env("CAS_WORKER_NEXTEST_DISCOVERY_TIMEOUT_SECS", "120");
+        command.env("CAS_WORKER_REDACT_NAMES", SECRET_ENV_NAMES);
         command
     } else {
         let mut command = Command::new(cargo);
@@ -2018,6 +2048,7 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
         }
         command
     };
+    strip_secret_env(&mut command, if live_headful { &HEADFUL_CREDENTIALS } else { &[] });
     #[cfg(unix)]
     if testing
         && target_lease.is_none()
@@ -2086,10 +2117,9 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
             None => { command.env_remove(key); }
         }
     }
-    // Bootstrap/admission keep their inherited identity and credentials. Only
-    // the final Cargo/test child receives this fixed isolation profile.
+    // Bootstrap/admission keep their inherited identity. Only the final
+    // Cargo/test child receives this private configuration directory.
     if let Some(directory) = isolated_test_env {
-        for key in ISOLATED_TEST_CREDENTIALS { command.env_remove(key); }
         command.env("XDG_CONFIG_HOME", directory);
         println!("Worker test environment: provider credentials removed; private XDG_CONFIG_HOME");
     }

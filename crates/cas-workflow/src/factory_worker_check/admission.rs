@@ -169,10 +169,10 @@ pub fn acquire_slot(root: &Path, cap: usize) -> Result<BuilderSlot> {
 /// cas-23114 (cas-2965): host-pressure admission for a capped build in `repo`.
 /// A worker's build never takes CAS_FACTORY_BUILD_GUARD=off. The worker role
 /// it runs under, or a live worker owning the checkout, makes it a worker's.
-pub(super) fn inspect_build(root: &Path, config: &crate::config::FactoryConfig, repo: &Path) -> crate::factory_build_guard::BuildGuardSnapshot {
+pub(super) fn inspect_build(root: &Path, config: &crate::config::FactoryConfig, repo: &Path, target_dir: Option<&Path>) -> crate::factory_build_guard::BuildGuardSnapshot {
     let worker = crate::harness_policy::is_worker_from_env()
         || crate::factory_worker_runs::worker_owned(root, repo);
-    crate::factory_build_guard::inspect_build(root, config, worker)
+    crate::factory_build_guard::inspect_build(root, config, worker, target_dir)
 }
 
 /// A factory daemon's candidate build takes the same admission and builder slot
@@ -194,7 +194,7 @@ fn admit_build(cas_root: &Path, repo: Option<&Path>) -> std::result::Result<File
         let admission = lock_file(&slots.join(cas_types::factory_scratch::ADMISSION_LOCK_FILE))?;
         admission.lock_exclusive()?;
         let snapshot = match repo {
-            Some(repo) => inspect_build(cas_root, &config, repo),
+            Some(repo) => inspect_build(cas_root, &config, repo, None),
             None => crate::factory_build_guard::inspect(cas_root, &config, 1),
         };
         let violations = snapshot.violations();
@@ -238,8 +238,8 @@ pub(super) fn violation_refusal(root: &Path, repo: &Path, snapshot: &crate::fact
 /// (soft guard such as memory PSI, or every builder slot held) before
 /// classifying, without taking any lock or slot. The authoritative check still
 /// runs under the admission lock after classification.
-pub(super) fn capacity_preflight(root: &Path, repo: &Path, config: &crate::config::FactoryConfig, slots: &Path) -> Result<()> {
-    let snapshot = inspect_build(root, config, repo);
+pub(super) fn capacity_preflight(root: &Path, repo: &Path, config: &crate::config::FactoryConfig, slots: &Path, target_dir: &Path) -> Result<()> {
+    let snapshot = inspect_build(root, config, repo, Some(target_dir));
     let violations = snapshot.violations();
     if !violations.is_empty() {
         return Err(violation_refusal(root, repo, &snapshot, &violations));

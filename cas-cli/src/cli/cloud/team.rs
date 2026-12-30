@@ -9,7 +9,6 @@ use crate::cli::Cli;
 use crate::cloud::{
     CloudConfig, PersonalScopeNotice, SyncQueue, TeamInfo, user_level_cloud_json_path,
 };
-use crate::store::{open_rule_store_local, open_skill_store_local, open_store_local};
 use crate::ui::components::Formatter;
 use crate::ui::theme::ActiveTheme;
 
@@ -1262,302 +1261,55 @@ pub(super) fn execute_projects(args: &CloudProjectsArgs, cli: &Cli, cas_root: &P
     Ok(())
 }
 
+/// `cas cloud team-memories`: the regular team pull, for the current project.
 pub(super) fn execute_team_memories(
     args: &CloudTeamMemoriesArgs,
     cli: &Cli,
     cas_root: &Path,
 ) -> anyhow::Result<()> {
-    use crate::cloud::{TeamMemoriesResponse, TeamProjectsResponse};
-    use crate::ui::components::{Spinner, clear_inline, render_inline_view};
+    let config = CloudConfig::load_from_cas_dir_inheriting_user_credentials(cas_root)?;
+    let team_id = config.active_team_id().ok_or_else(|| {
+        anyhow::anyhow!("No team configured. Run `cas cloud team set <uuid>` first.")
+    })?;
+    if !args.dry_run {
+        let summary = super::execute_team_only_pull_with_output(args.full, cli, cas_root, true)?;
+        return super::require_complete_pull(&summary);
+    }
 
-    let mut config = CloudConfig::load_from_cas_dir_inheriting_user_credentials(cas_root)?;
-
-    let team_id = config
-        .team_id
-        .as_ref()
-        .ok_or_else(|| {
-            anyhow::anyhow!("No team configured. Run `cas cloud team set <uuid>` first.")
-        })?
-        .clone();
-
-    let canonical_id = crate::cloud::resolve_canonical_id_for_sync(cas_root)
-        .map_err(|error| anyhow::anyhow!(error.to_string()))?;
-
-    let token = config
-        .token
-        .as_ref()
-        .ok_or_else(|| anyhow::anyhow!("Not logged in. Run 'cas login' first."))?
-        .clone();
-
-    let theme = ActiveTheme::default();
-    let prev_lines = if !cli.json {
-        let spinner = Spinner::new("Pulling team memories...");
-        render_inline_view(&spinner, &theme)?
-    } else {
-        0u16
-    };
-
-    let projects_url = format!("{}/api/teams/{}/projects", config.endpoint, team_id);
-    let projects_resp = ureq::get(&projects_url)
-        .set("Authorization", &format!("Bearer {token}"))
-        .timeout(Duration::from_secs(30))
-        .call();
-
-    let projects_body: TeamProjectsResponse = match projects_resp {
-        Ok(resp) => resp.into_json()?,
-        Err(ureq::Error::Status(401, _)) => {
-            if prev_lines > 0 {
-                clear_inline(prev_lines)?;
-            }
-            anyhow::bail!("Session expired. Run `cas login` to re-authenticate.");
-        }
-        Err(ureq::Error::Status(403, _)) => {
-            if prev_lines > 0 {
-                clear_inline(prev_lines)?;
-            }
-            anyhow::bail!("You're not a member of this team.");
-        }
-        Err(e) => {
-            if prev_lines > 0 {
-                clear_inline(prev_lines)?;
-            }
-            anyhow::bail!("Failed to list team projects: {e}");
-        }
-    };
-
-    let project = projects_body
-        .projects
-        .iter()
-        .find(|p| project_ids_match(&p.canonical_id, &canonical_id));
-
-    let project_uuid = match project {
-        Some(p) => p.id.clone(),
-        None => {
-            if prev_lines > 0 {
-                clear_inline(prev_lines)?;
-            }
-            anyhow::bail!(
-                "Project '{canonical_id}' is not registered with team {team_id} on {}. \
-                 `cas cloud sync` registers it (and now fails loudly if the server refuses), \
-                 so if a sync just succeeded this project is most likely pinned to a different \
-                 bucket than the team's. Compare `cas cloud team show` with `cas cloud projects` \
-                 and pin the right one with `cas cloud project set <canonical-id>`.",
-                config.endpoint
-            );
-        }
-    };
-
-    let mut memories_url = format!(
-        "{}/api/teams/{}/projects/{}/memories",
-        config.endpoint, team_id, project_uuid
+    let project_id = crate::cloud::resolve_canonical_id_for_sync(cas_root)?;
+    let queue = SyncQueue::open(cas_root)?;
+    queue.init()?;
+    let syncer = crate::cloud::CloudSyncer::new_for_project(
+        std::sync::Arc::new(queue),
+        config,
+        crate::cloud::CloudSyncerConfig::default(),
+        project_id.clone(),
+        cas_root,
     );
-
-    if !args.full {
-        if let Some(since) = config.get_team_memory_sync(&canonical_id) {
-            memories_url = format!("{memories_url}?since={since}");
+    let count = |collection: &str| {
+        let team = Some(team_id.as_str());
+        if args.full {
+            syncer.fetch_collection_snapshot(team, &project_id, collection, None)
+        } else {
+            syncer.fetch_changes_since_last_pull(team, &project_id, collection)
         }
-    }
-
-    let memories_resp = ureq::get(&memories_url)
-        .set("Authorization", &format!("Bearer {token}"))
-        .timeout(Duration::from_secs(60))
-        .call();
-
-    let body: TeamMemoriesResponse = match memories_resp {
-        Ok(resp) => resp.into_json()?,
-        Err(ureq::Error::Status(401, _)) => {
-            if prev_lines > 0 {
-                clear_inline(prev_lines)?;
-            }
-            anyhow::bail!("Session expired. Run `cas login` to re-authenticate.");
-        }
-        Err(ureq::Error::Status(403, _)) => {
-            if prev_lines > 0 {
-                clear_inline(prev_lines)?;
-            }
-            anyhow::bail!("You're not a member of this team.");
-        }
-        Err(ureq::Error::Status(404, _)) => {
-            if prev_lines > 0 {
-                clear_inline(prev_lines)?;
-            }
-            anyhow::bail!(
-                "Project not found in this team (project_not_found). Run `cas cloud sync` to register this project."
-            );
-        }
-        Err(e) => {
-            if prev_lines > 0 {
-                clear_inline(prev_lines)?;
-            }
-            anyhow::bail!("Failed to fetch team memories: {e}");
-        }
+        .map(|rows| rows.len())
     };
-
-    let entry_count = body.memories.entries.len();
-    let rule_count = body.memories.rules.len();
-    let skill_count = body.memories.skills.len();
-    let contributor_count = body.contributors.len();
-
-    // Dry run: just show counts
-    if args.dry_run {
-        if prev_lines > 0 {
-            clear_inline(prev_lines)?;
-        }
-
-        if cli.json {
-            println!(
-                "{}",
-                serde_json::json!({
-                    "dry_run": true,
-                    "entries": entry_count,
-                    "rules": rule_count,
-                    "skills": skill_count,
-                    "contributors": contributor_count,
-                })
-            );
-        } else {
-            let mut out = io::stdout();
-            let mut fmt = Formatter::stdout(&mut out, theme);
-            fmt.write_accent("  \u{2192} ")?;
-            fmt.write_raw(&format!(
-                "Would pull: {} entries, {} rules, {} skills from {} contributors",
-                entry_count, rule_count, skill_count, contributor_count
-            ))?;
-            fmt.newline()?;
-        }
-        return Ok(());
-    }
-
-    if entry_count == 0 && rule_count == 0 && skill_count == 0 {
-        if prev_lines > 0 {
-            clear_inline(prev_lines)?;
-        }
-        if cli.json {
-            println!(r#"{{"status":"ok","message":"up_to_date"}}"#);
-        } else {
-            let mut out = io::stdout();
-            let mut fmt = Formatter::stdout(&mut out, theme);
-            let success_color = fmt.theme().palette.status_success;
-            fmt.write_colored("  \u{2713} ", success_color)?;
-            fmt.write_raw("Team memories are up to date.")?;
-            fmt.newline()?;
-        }
-        return Ok(());
-    }
-
-    let store = open_store_local(cas_root)?;
-    let rule_store = open_rule_store_local(cas_root)?;
-    let skill_store = open_skill_store_local(cas_root)?;
-
-    let mut entries_merged = 0usize;
-    let mut entries_skipped = 0usize;
-    let mut rules_merged = 0usize;
-    let mut rules_skipped = 0usize;
-    let mut skills_merged = 0usize;
-    let mut skills_skipped = 0usize;
-
-    // Merge entries (LWW by last_accessed or created)
-    for entry in body.memories.entries {
-        match store.get(&entry.id) {
-            Ok(local) => {
-                let local_time = local.last_accessed.unwrap_or(local.created);
-                let remote_time = entry.last_accessed.unwrap_or(entry.created);
-                if remote_time > local_time {
-                    store.update(&entry)?;
-                    entries_merged += 1;
-                } else {
-                    entries_skipped += 1;
-                }
-            }
-            Err(_) => {
-                store.add(&entry)?;
-                entries_merged += 1;
-            }
-        }
-    }
-
-    // Merge rules (LWW by last_accessed or created)
-    for rule in body.memories.rules {
-        match rule_store.get(&rule.id) {
-            Ok(local) => {
-                let local_time = local.last_accessed.unwrap_or(local.created);
-                let remote_time = rule.last_accessed.unwrap_or(rule.created);
-                if remote_time > local_time {
-                    rule_store.update(&rule)?;
-                    rules_merged += 1;
-                } else {
-                    rules_skipped += 1;
-                }
-            }
-            Err(_) => {
-                rule_store.add(&rule)?;
-                rules_merged += 1;
-            }
-        }
-    }
-
-    // Merge skills (LWW by updated_at)
-    for skill in body.memories.skills {
-        match skill_store.get(&skill.id) {
-            Ok(local) => {
-                if skill.updated_at > local.updated_at {
-                    skill_store.update(&skill)?;
-                    skills_merged += 1;
-                } else {
-                    skills_skipped += 1;
-                }
-            }
-            Err(_) => {
-                skill_store.add(&skill)?;
-                skills_merged += 1;
-            }
-        }
-    }
-
-    if let Some(pulled_at) = &body.pulled_at {
-        config.set_team_memory_sync(&canonical_id, pulled_at);
-        config.save_to_cas_dir(cas_root)?;
-    }
-
-    if prev_lines > 0 {
-        clear_inline(prev_lines)?;
-    }
-
+    let (entries, tasks) = (count("entries")?, count("tasks")?);
+    let (rules, skills) = (count("rules")?, count("skills")?);
     if cli.json {
         println!(
             "{}",
             serde_json::json!({
-                "status": "ok",
-                "entries": { "merged": entries_merged, "skipped": entries_skipped },
-                "rules": { "merged": rules_merged, "skipped": rules_skipped },
-                "skills": { "merged": skills_merged, "skipped": skills_skipped },
-                "contributors": contributor_count,
+                "dry_run": true,
+                "entries": entries,
+                "tasks": tasks,
+                "rules": rules,
+                "skills": skills,
             })
         );
     } else {
-        let mut out = io::stdout();
-        let mut fmt = Formatter::stdout(&mut out, theme);
-        fmt.success("Team memories synced")?;
-        if entries_merged > 0 {
-            fmt.write_raw(&format!("    {} entries merged", entries_merged))?;
-            fmt.newline()?;
-        }
-        if rules_merged > 0 {
-            fmt.write_raw(&format!("    {} rules merged", rules_merged))?;
-            fmt.newline()?;
-        }
-        if skills_merged > 0 {
-            fmt.write_raw(&format!("    {} skills merged", skills_merged))?;
-            fmt.newline()?;
-        }
-        if entries_skipped + rules_skipped + skills_skipped > 0 {
-            fmt.write_muted(&format!(
-                "    {} skipped (local newer)",
-                entries_skipped + rules_skipped + skills_skipped
-            ))?;
-            fmt.newline()?;
-        }
+        println!("  \u{2192} Would pull: {entries} entries, {tasks} tasks, {rules} rules, {skills} skills");
     }
-
     Ok(())
 }

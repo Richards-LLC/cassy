@@ -436,8 +436,6 @@ async fn fresh_teammate_pull_applies_team_memories_to_local_store() {
     // `wiremock`'s `.expect(1)` asserts the GET actually fired.
 }
 
-/// cas-b6dd93b7: the command had its own merge, which compared `last_accessed`.
-/// Neither edit below moves that clock, so a teammate's older copy replaced both.
 #[tokio::test]
 async fn team_memories_keeps_unsent_edits_and_a_dry_run_changes_nothing() {
     let env = TestEnvGuard::temp_home();
@@ -455,13 +453,12 @@ async fn team_memories_keeps_unsent_edits_and_a_dry_run_changes_nothing() {
     open_store_local(&cas_dir).unwrap().add(&entry).unwrap();
     open_rule_store_local(&cas_dir).unwrap().add(&rule).unwrap();
 
-    // The teammate read both an hour ago; the edits here come after that.
-    let read_at = serde_json::json!(chrono::Utc::now() - chrono::Duration::hours(1));
+    let teammate_read_at = serde_json::json!(chrono::Utc::now() - chrono::Duration::hours(1));
     let wire = |mut row: serde_json::Value, id: &str| {
         row["id"] = serde_json::json!(id);
         row["project_id"] = serde_json::json!("p");
-        row["last_accessed"] = read_at.clone();
-        row["updated_at"] = read_at.clone();
+        row["last_accessed"] = teammate_read_at.clone();
+        row["updated_at"] = teammate_read_at.clone();
         row
     };
     let entry_row = serde_json::to_value(&entry).unwrap();
@@ -475,12 +472,10 @@ async fn team_memories_keeps_unsent_edits_and_a_dry_run_changes_nothing() {
     open_store(&cas_dir).unwrap().update(&entry).unwrap();
     open_rule_store(&cas_dir).unwrap().update(&rule).unwrap();
 
-    // `--full` asks for everything although an earlier pull left a position.
     let queue = SyncQueue::open(&cas_dir).unwrap();
     queue.init().unwrap();
     let position = format!("last_team_pull_at_{TEST_TEAM}_p");
     queue.set_metadata(&position, "2026-12-29T00:00:00Z").unwrap();
-    // The last two routes fed the old merge.
     for (route, body) in [
         ("sync/pull", rows.clone()),
         ("projects", serde_json::json!({"projects": [{

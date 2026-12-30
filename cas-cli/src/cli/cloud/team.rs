@@ -1261,7 +1261,6 @@ pub(super) fn execute_projects(args: &CloudProjectsArgs, cli: &Cli, cas_root: &P
     Ok(())
 }
 
-/// `cas cloud team-memories`: the regular team pull, for the current project.
 pub(super) fn execute_team_memories(
     args: &CloudTeamMemoriesArgs,
     cli: &Cli,

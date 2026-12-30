@@ -125,7 +125,7 @@ Since v2.72.0 sync is also honest: it prints a summary of any task-status change
 - **In a team-linked project, new memories auto-share to the team.** When you (or your agents) store a learning/preference/context note, it is promoted to the team pool by default — teammates' sessions can recall it.
 - **Keeping something personal is a per-memory choice** (the `personal` flag when storing). Personal notes stay on your account only.
 - **Pre-team history can be backfilled:** `cas memory share` retroactively shares personal memories you created before joining the team; `cas memory unshare <id>` flips any shared memory back to private.
-- **Pulling the team pool:** happens automatically with sync; `cas cloud team-memories` forces an immediate incremental pull for the current project (`--full` re-pulls everything, `--dry-run` previews).
+- **Pulling the team pool:** happens automatically with sync; `cas cloud team-memories` forces an immediate incremental pull of the team's entries, tasks, rules and skills for the current project (`--full` re-pulls everything, `--dry-run` previews).
 - Memories are project-scoped by the project's canonical slug, which auto-derives from the git remote — so `cas init` in a shared repo is all it takes for your context to line up with the team's.
 
 ### Adding a new team member

@@ -1156,4 +1156,53 @@ esac
         assert_eq!(std::fs::read_dir(scratch.path()).unwrap().count(), 0, "a copy of the login stayed behind");
         assert!(!dirs::home_dir().unwrap().join(".cas/opencode").exists(), "a check kept its database");
     }
+
+    /// Prowl's `opencode` serves one local profile and refuses every other
+    /// provider, so doctor asked about Qwen4 and called its settings unreadable.
+    #[cfg(unix)]
+    #[test]
+    fn opencode_readiness_follows_the_models_its_own_settings_have_loaded() {
+        use crate::capability::{BinaryObservation, probe_harness};
+        use cas_factory::{CapabilityAvailability, CapabilitySnapshot};
+        use std::os::unix::fs::PermissionsExt;
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+        let bin = env.home().join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        env.set("PATH", format!("{}:/usr/bin:/bin", bin.display()));
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                respond(stream, r#"{"data":[{"id":"muse"}]}"#);
+            }
+        });
+        let opencode = bin.join("opencode");
+        let probe = |endpoint: &str| {
+            let script = r#"#!/bin/sh
+case "$OPENCODE_CONFIG_CONTENT" in *provider.use*) echo "this profile permits only its own provider" >&2; exit 1 ;; esac
+echo '[{"info":{"providers":{"local-glimmer":{"settings":{"baseURL":"ENDPOINT"},"models":{"muse":{}}}}}}]'
+"#;
+            std::fs::write(&opencode, script.replace("ENDPOINT", endpoint)).unwrap();
+            std::fs::set_permissions(&opencode, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let (_, evidence) = probe_harness(
+                cas_pty::Harness::OpenCode,
+                &cas_factory_ops::factory_preflight::harness_probe_model(cas_pty::Harness::OpenCode),
+                None,
+                &BinaryObservation::Observed("opencode v2.7.0".to_string()),
+                None,
+                CapabilitySnapshot::now_ms(),
+                crate::bounded_process::Deadline::after(Duration::from_secs(6)),
+            );
+            (evidence.availability, evidence.reason.unwrap_or_default())
+        };
+        for (endpoint, availability, said) in [
+            (format!("http://127.0.0.1:{port}/v1"), CapabilityAvailability::Available, "local-glimmer/muse"),
+            ("http://127.0.0.1:1/v1".to_string(), CapabilityAvailability::Unavailable, "did not answer"),
+            ("http://192.168.1.9:1/v1".to_string(), CapabilityAvailability::Unavailable, "192.168.1.9"),
+        ] {
+            let (found, reason) = probe(&endpoint);
+            assert_eq!(found, availability, "{reason}");
+            assert!(reason.contains(said), "{reason}");
+        }
+    }
 }

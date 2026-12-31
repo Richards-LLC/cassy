@@ -385,6 +385,8 @@ Show work and worker timelines keep published reasoning subordinate to replies: 
 
 A note the supervisor writes between tool calls (`kind: progress`, `.bub.progress`) is `--ink-mid` text at `--fs-meta` on the page, with no bubble fill, inset to the bubbles' text edge. Notes keep their own group and time, apart from the answer's bubble, and a screen reader hears "progress" after the supervisor's name. They are never counted as unread.
 
+Under a theme's own CSS, picture or scene the reading column is see-through and the backdrop keeps its own clock, so nothing may rely on it for contrast. There a progress note, a work summary, each work row, a time, a day or history line and the working line sit on their own opaque `--bg-panel` field, sized to the text with the landscape between them, and their focus ring draws inside the field. The plain page keeps them on the canvas.
+
 ### Reply tables
 
 A Markdown table in a reply (`renderBody`, `conversation-view.ts`) is a ruled ledger inside the bubble, never a filled or rounded sheet, so it never reads as a code frame. A `--line-strong` hairline closes the header and a `--line-subtle` hairline closes every row. Headers are `--ink-mid` at `--fs-xs`, medium weight; cells use the bubble's UI font at `--fs-meta`. Numeric and status columns right-align with tabular numerals in that same UI font, never mono. A blank corner header (`| | time |`) is an empty cell, not a nameless column header. Copy Markdown and Copy CSV are quiet `--ink-mid` text buttons right-aligned on the closing rule (28px tall, 44px on phone), with their status beneath. A wide table scrolls inside the bubble, never the page. A one-token identifier in the first column (`cas-239c`) never splits at its hyphen.

@@ -234,7 +234,7 @@ export function renderConversationFixture(app: HTMLElement, state: string): void
   // Fixture clock: 09:41 today, so day and group timestamps are deterministic.
   const today = new Date(); today.setHours(9, 41, 0, 0);
   const at = (hh: number, mm: number) => new Date(today.getFullYear(), today.getMonth(), today.getDate(), hh, mm).getTime();
-  const reply = (notification_id: number, reply_to: number | null, message: string, kind: 'answer' | 'status' | 'receipt' | 'ask' | 'blocker', when: number, attachments?: ArtifactRef[]) =>
+  const reply = (notification_id: number, reply_to: number | null, message: string, kind: 'answer' | 'status' | 'receipt' | 'ask' | 'blocker' | 'progress', when: number, attachments?: ArtifactRef[]) =>
     history.reply({ notification_id, reply_to, message, summary: '', device_id: 'fixture', operator_label: 'Daniel', kind, ...(attachments ? { attachments } : {}) }, when);
   let working = false;
   let echo: string | undefined;
@@ -450,14 +450,16 @@ export function renderConversationFixture(app: HTMLElement, state: string): void
     if (state === 'conversation-error') history.reject('fixture', 'The session no longer grants this device control.');
     else {
       history.acknowledge({ client_ref: 'fixture', notification_id: 41, target: supervisor, stamped: true });
-      reply(42, 41, 'The project badge stays visible in the list and conversation header.', 'answer', at(9, 43));
+      // cas-3e43d58e: a theme preview measures this view too, so its lines stay short enough for a phone to show them all.
+      if (state === 'conversation-show-work') reply(43, null, 'Checking the lane first.', 'progress', at(9, 41));
+      reply(42, 41, state === 'conversation-show-work' ? 'The badge stays.' : 'The project badge stays visible in the list and conversation header.', 'answer', at(9, 43));
     }
   }
   // cas-ff22: Show work on, the work between the send and its answer, one block open with a failed tool call's detail.
   const showWork = state === 'conversation-show-work' || state === 'conversation-worker-timeline';
   const workStream = new WorkEventStream();
   const workOpen = new Set<string>(state === 'conversation-show-work' ? ['work:t:sup:1:0', 'row:t:sup:2:0'] : []);
-  const workDetail = 'Bash\n\nInput:\ncargo nextest run -p cas -E \'test(work_events)\'\n\nResult (error):\n1 test failed: a_worker_timeline_reads_its_own_transcript';
+  const workDetail = 'Result (error):\n1 test failed';
   const stamp = (offset: number) => new Date(at(9, 41) + offset).toISOString();
   workStream.requested('fixture', 'newest');
   workStream.accept(workEventsPage({ request_id: 'fixture', has_earlier: false, events: [
@@ -465,7 +467,6 @@ export function renderConversationFixture(app: HTMLElement, state: string): void
     { id: 't:sup:2:0', kind: 'tool', session: 'fixture', agent: supervisor, at: stamp(30_000), label: 'Bash: Run the work-event tests', has_detail: true, error: true },
     { id: 't:sup:3:0', kind: 'tool', session: 'fixture', agent: supervisor, at: stamp(50_000), label: 'Read: cas-cli/src/ui/factory/daemon/runtime/work_events.rs', has_detail: true },
     { id: 'q:7', kind: 'task', session: 'fixture', agent: 'swift-lark-3', at: stamp(60_000), label: 'cas-42 parked for merge: Ship the stream', has_detail: true },
-    { id: 'q:8', kind: 'task', session: 'fixture', agent: 'swift-lark-3', at: stamp(70_000), label: 'cas-43 blocked: Wait for the hub relay', has_detail: true },
   ] })!);
   workStream.requested('detail', { detail: 't:sup:2:0' });
   workStream.acceptDetail({ request_id: 'detail', event_id: 't:sup:2:0', detail: workDetail, truncated: false });

@@ -3175,6 +3175,17 @@ dialog.context-sheet[data-section="progress"] .context-sheet-where { display: bl
 .scene-frame { position: fixed; inset: 0; z-index: -1; width: 100%; height: 100%; border: 0; pointer-events: none; color-scheme: normal; }
 @media (forced-colors: active) { .scene-frame { display: none; } }
 @media (forced-colors: none) { html[data-scene] body, html[data-scene] .conversation-shell { background: transparent; } }
+/* A theme's picture or scene shows through the reading column and turns with its own clock, so text on the page brings its own opaque field. */
+@media (forced-colors: none) {
+  :where(html:is([data-theme-css], [data-scene])) .thread :is(.bub.progress, .turn > time, .day, .session-divider, .history-end, .working, .phase-line, .coalesce-expand, .work-summary, .work-row, .work-turn-notices > .work-row-toggle) { background-color: var(--bg-panel); }
+  :where(html:is([data-theme-css], [data-scene])) .thread :is(.bub.progress, .turn > time, .day, .history-end, .working, .phase-line) { padding-block: var(--space-1); border-radius: var(--radius-control); }
+  :where(html:is([data-theme-css], [data-scene])) .thread :is(.day, .history-end, .working, .phase-line) { width: fit-content; padding-inline: var(--space-2); }
+  :where(html:is([data-theme-css], [data-scene])) .thread .work-rows { gap: var(--space-1); }
+  :where(html:is([data-theme-css], [data-scene])) .thread .work-row { width: fit-content; max-width: 100%; border-radius: var(--radius-control); }
+  :where(html:is([data-theme-css], [data-scene])) .thread :is(.work-summary, .work-turn-notices > .work-row-toggle):hover { background-color: var(--bg-hover); }
+  :where(html:is([data-theme-css], [data-scene])) .thread .work-row > .work-detail { margin-inline-end: var(--space-2); }
+  :where(html:is([data-theme-css], [data-scene])) .thread :is(.work-summary, .work-row-toggle):focus-visible { outline-offset: calc(-1 * var(--focus-ring-width)); }
+}
 #app { transition: opacity var(--motion-reveal) var(--motion-easing); }
 .tank-mode { z-index: 25; cursor: default; }
 :root .tank-mode .tank-exit { --btn-tone: var(--bg-panel); position: absolute; left: 50%; bottom: calc(var(--space-6) + env(safe-area-inset-bottom)); gap: var(--space-2); transform: translateX(-50%); box-shadow: var(--shadow-overlay); opacity: 0; transition: opacity var(--motion-reveal) var(--motion-easing); }

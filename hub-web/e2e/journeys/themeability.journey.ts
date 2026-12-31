@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import probeTheme from "../../fixtures/probe-theme.json" with { type: "json" };
 import { VIEW_NAMES } from "../../fixtures/fixture-names";
+import { FOREST } from "./theme-double";
 import { PARTS, describeOffences, exceptionName, exceptions, specimenLooks, stillExcused, transitional, unresponsive } from "./theme-probe";
 
 
@@ -37,6 +38,40 @@ test("HUB-J10 the probe names an element that keeps its own colour", async ({ pa
   const themed = await specimenLooks(page, specimenUrl("theme-specimen", "light", true), true, plant);
   const named = await describeOffences(page, unresponsive(base, themed, true));
   expect(named.filter(line => /conversation-unread.*background/.test(line))).not.toEqual([]);
+});
+
+test("HUB-J10 progress and work text brings its own field over a theme's backdrop, and the preview measures it (cas-3e43d58e)", async ({ page }) => {
+  // The backdrop is the far pole of the scheme, as daylight is behind a dark page.
+  const css = 'html .conversation-shell { background: #FFFFFF !important; } html[data-scheme="light"] .conversation-shell { background: #000000 !important; }';
+  await page.route("**/preview-theme.json", route => route.fulfill({ json: { ...FOREST, css } }));
+  // The two views every preview of a free-painting theme measures: a line that leaves the screen leaves the check.
+  const shown = Object.entries({
+    "theme-specimen": [".turn.you .bub p", ".turn:not(.you) .bub p", ".markdown-link", ".syntax-keyword", ".obj.t-a p", ".chip", ".turn > time"],
+    "conversation-show-work": [".turn.you .bub p", ".bub.progress p", ".work-summary > span", ".work-time", ".work-row-text", ".work-row-failed", ".work-record", ".turn > time"],
+  });
+  for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
+    await page.setViewportSize(viewport);
+    for (const scheme of SCHEMES) for (const [view, rows] of shown) {
+      await page.goto(`${specimenUrl(view, scheme, true)}&check=ink`);
+      await page.waitForFunction(() => document.documentElement.dataset.themeSpecimen === "ready");
+      const unsafe = await page.evaluate(selectors => {
+        const luminance = (color: string) => color.match(/[\d.]+/g)!.slice(0, 3).map(Number).map(part => part / 255)
+          .map(part => part <= 0.04045 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4)
+          .reduce((sum, part, index) => sum + part * [0.2126, 0.7152, 0.0722][index]!, 0);
+        const probes = document.documentElement.dataset.themeProbes!.split("|").slice(1).map(probe => probe.split(" ").map(Number));
+        return selectors.flatMap(selector => {
+          const line = document.querySelector<HTMLElement>(`.thread ${selector}`)!;
+          const measured = [...document.querySelectorAll(`.thread ${selector}`)].map(match => match.getBoundingClientRect()).some(box => probes.some(([left, top, width, height]) => left! + width! / 2 > box.left && left! + width! / 2 < box.right && top! + height! / 2 > box.top && top! + height! / 2 < box.bottom));
+          let field: Element = line;
+          while (getComputedStyle(field).backgroundColor === "rgba(0, 0, 0, 0)") field = field.parentElement!;
+          const [low, high] = [luminance(getComputedStyle(line).color), luminance(getComputedStyle(field).backgroundColor)].sort((a, b) => a - b);
+          const ratio = (high! + 0.05) / (low! + 0.05);
+          return measured && ratio >= 4.5 ? [] : [`${selector}: ${measured ? `${ratio.toFixed(2)}:1` : "not measured"}`];
+        });
+      }, rows);
+      expect(unsafe, `${view} ${viewport.width}px ${scheme}`).toEqual([]);
+    }
+  }
 });
 
 test("HUB-J10 a part's own knob reaches that part's elements and no others", async ({ page }) => {

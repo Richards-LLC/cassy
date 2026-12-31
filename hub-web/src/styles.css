@@ -3334,7 +3334,7 @@ dialog.context-sheet[data-section="progress"] .context-sheet-where { display: bl
 :root .btn-primary { --btn-bg: var(--you-bg); --btn-fg: var(--you-fg); font-weight: var(--weight-semibold); }
 :root .btn-secondary { --btn-bg: var(--btn-tone, var(--bg-raised)); }
 :root :is(.status-row, .pairing-card, .fleet-ops-confirm, .fleet-ops-preview, .fleet-ops-undo, .fleet-ops-result) { --btn-tone: var(--bg-panel); }
-:root .btn-destructive { --btn-bg: color-mix(in srgb, var(--state-crit) 6%, var(--tint-crit)); --btn-fg: var(--state-crit); font-weight: var(--weight-semibold); }
+:root .btn-destructive { --btn-bg: var(--tint-crit); --btn-fg: var(--state-crit); font-weight: var(--weight-semibold); }
 :root .btn-quiet.btn-destructive { --btn-bg: var(--color-transparent); --btn-edge: var(--color-transparent); }
 
 :root .btn-sm { --btn-h: var(--pill-action-height); }
@@ -3351,7 +3351,7 @@ dialog.context-sheet[data-section="progress"] .context-sheet-where { display: bl
 
 :root .btn:is(.btn-secondary, .btn-quiet):hover:not(:disabled):not([aria-disabled="true"]) { --btn-bg: var(--bg-hover); --btn-edge: var(--line-subtle); }
 :root .btn.btn-primary:hover:not(:disabled):not([aria-disabled="true"]) { --btn-bg: color-mix(in srgb, var(--you-bg) 92%, var(--you-fg)); }
-:root .btn.btn-destructive:hover:not(:disabled):not([aria-disabled="true"]) { --btn-bg: color-mix(in srgb, var(--state-crit) 10%, var(--tint-crit)); --btn-edge: var(--state-crit); }
+:root .btn.btn-destructive:hover:not(:disabled):not([aria-disabled="true"]) { --btn-bg: var(--tint-crit); --btn-edge: var(--state-crit); }
 :root .btn.btn-quiet.btn-destructive:hover:not(:active):not(:disabled):not([aria-disabled="true"]) { --btn-bg: var(--tint-crit); --btn-fg: var(--state-crit); --btn-edge: var(--color-transparent); }
 :root .btn:is(.btn-secondary, .btn-quiet):is(:active, [aria-pressed="true"], [aria-expanded="true"]):not(:disabled):not([aria-disabled="true"]) { --btn-bg: var(--bg-active); --btn-edge: var(--line-strong); }
 :root .btn:is(.btn-secondary, .btn-quiet)[aria-pressed="true"]:not(:disabled):not([aria-disabled="true"]) { --btn-edge: var(--color-action); }

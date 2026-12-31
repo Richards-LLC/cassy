@@ -424,6 +424,9 @@ pub struct OpenCodeModelAnswer {
     pub switched: bool,
     /// Why it did not switch.
     pub detail: String,
+    /// The model the plugin holds this session to, once a pick has moved it.
+    #[serde(default)]
+    pub active: Option<String>,
 }
 
 pub fn opencode_model_request_path(cas_root: &Path, cas_session_id: &str) -> PathBuf {

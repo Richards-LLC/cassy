@@ -455,6 +455,7 @@ impl FactoryDaemon {
             drop(store_free_input);
 
             self.advance_queued_command();
+            self.advance_opencode_model();
             self.advance_reload_menu().await;
             self.refresh_supervisor_cassy_badge();
             self.advance_auto_reload();

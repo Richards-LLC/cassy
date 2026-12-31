@@ -313,6 +313,8 @@ fn a_running_supervisor_moves_to_another_loaded_model_and_keeps_its_conversation
     assert!(!asked(&first, "marker-two", ""), "the earlier model was asked after the switch");
     assert!(factory.screen(LEAD).contains("model-b"), "{}", factory.screen(LEAD));
 
+    assert!(!pick(&mut factory, "again", "bench/org/model-b").switched, "the current model is no change");
+
     // The picker still showed `model-a`; its server has unloaded it since.
     first.loaded.lock().unwrap().clear();
     let stale = pick(&mut factory, "stale", "studio/model-a");

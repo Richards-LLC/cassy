@@ -1453,7 +1453,8 @@ pub async fn an_opencode_pick_goes_to_its_plugin_and_only_a_switch_changes_the_r
 
     for (client_ref, model, detail, phase, recorded) in [
         ("stale", "studio/model-c", "studio/model-c is no longer loaded", Phase::Rejected, ("studio/model-a", Some("high"))),
-        ("moved", "bench/org/model-b", "", Phase::Observed, ("bench/org/model-b", None)),
+        // The browser reloads here and never asks again.
+        ("moved", "bench/org/Model B", "", Phase::Observed, ("bench/org/Model B", None)),
     ] {
         quiet_for(&mut daemon, &name, COMMAND_SETTLE);
         daemon.dispatch_supervisor_command(pick(model), client_ref.into(), owner.clone()).await.unwrap();
@@ -1463,14 +1464,23 @@ pub async fn an_opencode_pick_goes_to_its_plugin_and_only_a_switch_changes_the_r
         // Until the plugin answers this request, an earlier answer proves nothing.
         let waiting = settle(daemon.dispatch_supervisor_command(Request::Status, client_ref.into(), owner.clone()).await.unwrap());
         assert_eq!(waiting.phase, Phase::Submitted);
-        let answer = cas_mux::OpenCodeModelAnswer { id: asked.id, model: model.into(), switched: detail.is_empty(), detail: detail.into() };
+        let answer = cas_mux::OpenCodeModelAnswer { id: asked.id, model: model.into(), switched: detail.is_empty(), detail: detail.into(), active: detail.is_empty().then(|| model.into()) };
         std::fs::write(cas_mux::opencode_model_answer_path(&cas, "single-sup"), serde_json::to_vec(&answer).unwrap()).unwrap();
+        if client_ref == "moved" {
+            tokio::time::timeout(Duration::from_secs(10), async {
+                while launch(&daemon).0.as_deref() != Some(model) {
+                    daemon.advance_opencode_model();
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            }).await.expect("the daemon reads the answer on its own");
+            assert_eq!(daemon.supervisor_commands.records[&("phone".to_owned(), client_ref.to_owned())].receipt.phase, phase);
+        }
         let receipt = settle(daemon.dispatch_supervisor_command(Request::Status, client_ref.into(), owner.clone()).await.unwrap());
         assert!(receipt.phase == phase && receipt.detail.contains(model), "{receipt:?}");
         assert_eq!(launch(&daemon), (Some(recorded.0.to_owned()), recorded.1.map(str::to_owned)));
     }
     let store = crate::store::open_agent_store(&cas).unwrap();
-    assert_eq!(store.get("single-sup").unwrap().metadata.get("supervisor_model").map(String::as_str), Some("bench/org/model-b"));
+    assert_eq!(store.get("single-sup").unwrap().metadata.get("supervisor_model").map(String::as_str), Some("bench/org/Model B"));
     assert!(std::fs::read(root.path().join("input")).unwrap().is_empty(), "nothing is typed into OpenCode");
     daemon.app.mux.remove_pane(&name);
 }

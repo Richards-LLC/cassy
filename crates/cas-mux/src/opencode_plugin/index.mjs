@@ -222,6 +222,13 @@ function modelSwitcher(ctx) {
     const found = await ctx.session.get({ sessionID: OWN_SESSION });
     return found.data ?? found;
   };
+  // A session that has not moved yet may leave its model to the launch, which turned on that one alone.
+  async function current() {
+    const held = modelName((await session()).model);
+    if (held) return held;
+    const { data } = await ctx.model.list();
+    return data.length === 1 ? modelName(data[0]) : undefined;
+  }
   const isBusy = () => readState()?.liveness === "busy";
 
   // Offer `model` beside the current one; `settle` then turns the others off.
@@ -273,11 +280,14 @@ function modelSwitcher(ctx) {
   async function pick({ model: name, expires_at }) {
     if (Date.now() > expires_at) throw new Error("the request arrived too late");
     if (isBusy()) throw new Error("a turn is running");
+    if (await current() === name) throw new Error(`this session already uses ${name}`);
     const model = parseModel(name);
     const offered = await offer(model);
     const before = chosen;
     try {
       await checkServed(offered.rule, name);
+      // `switchModel` takes any name; a turn runs only a chat model from this list.
+      if (!(await ctx.model.list()).data.some((other) => modelName(other) === name)) throw new Error(`${name} is not a chat model OpenCode can run`);
       if (isBusy()) throw new Error("a turn started first");
       chosen = model;
       await ctx.session.switchModel({ sessionID: OWN_SESSION, model });

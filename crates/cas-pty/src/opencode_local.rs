@@ -126,12 +126,17 @@ impl Settings {
             .collect()
     }
 
-    /// The providers whose own address is this machine's. OpenCode's policies
-    /// read `*` and `?` in a name as wildcards, so such a name is left out.
+    /// The providers that have an address on this machine, their own or one
+    /// model's. OpenCode's policies read `*` and `?` in a name as wildcards, so
+    /// such a name is left out.
     pub(crate) fn local_providers(&self) -> Vec<&String> {
         self.providers()
             .into_iter()
-            .filter(|provider| !provider.contains(['*', '?']) && self.target(&format!("{provider}/")).is_ok())
+            .filter(|provider| !provider.contains(['*', '?']))
+            .filter(|provider| {
+                let models = self.provider(provider).filter_map(|entry| entry["models"].as_object()).flat_map(|models| models.keys());
+                models.map(String::as_str).chain([""]).any(|id| self.target(&format!("{provider}/{id}")).is_ok())
+            })
             .collect()
     }
 

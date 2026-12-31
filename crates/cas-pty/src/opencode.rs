@@ -587,6 +587,7 @@ exit $code
             r#"{{"info":{{"providers":{{
                 "local":{{"settings":{{"baseURL":"http://127.0.0.1:{port}/v1"}}}},
                 "bench":{{"settings":{{"baseURL":"http://localhost:1/v1"}}}},
+                "single":{{"models":{{"one":{{"settings":{{"baseURL":"http://localhost:1/v1"}}}}}}}},
                 "*":{{"settings":{{"baseURL":"http://localhost:1/v1"}}}},
                 "hosted":{{"settings":{{"baseURL":"https://api.example.com/v1"}}}},
                 "deepseek":{{"settings":{{"baseURL":"http://localhost:1/v1"}}}}}}}}}}"#
@@ -599,7 +600,7 @@ exit $code
                 .map(|policy| policy["resource"].as_str().unwrap().to_string())
                 .collect::<std::collections::BTreeSet<_>>()
         };
-        assert_eq!(allowed("supervisor"), ["bench", "local"].map(String::from).into());
+        assert_eq!(allowed("supervisor"), ["bench", "local", "single"].map(String::from).into());
         assert_eq!(allowed("worker"), ["local"].map(String::from).into());
     }
 

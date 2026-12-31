@@ -53,12 +53,13 @@ async fn reply_files_download_unchanged_and_refused_paths_say_why() {
     let credential = auth.exchange_pairing(exchange, now).unwrap().credential;
     let events = MachineEventBus::new(4);
     let session = HubSession { project_dir: Some(project.display().to_string()), ..fixture_session("factory-a") };
-    let app = router(HubState::new(
+    let app = router(HubState::new_with_hooks(
         SessionCatalog::new(RecordingReadModel::with_sessions(vec![session])),
         Arc::new(PreAuthAuthorizer),
         MachineIdentity { id: "machine-test".into() },
         DaemonConnector::new(SessionMultiplexer::new(4), events.clone()),
         events,
+        super::broadcast::unused_hooks(),
     ).with_auth(auth).with_effective_origin(ORIGIN));
     let route = |path: &std::path::Path| {
         format!("/v1/sessions/factory-a/artifacts/file-{}", URL_SAFE_NO_PAD.encode(path.to_str().unwrap()))

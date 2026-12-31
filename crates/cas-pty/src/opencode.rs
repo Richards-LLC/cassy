@@ -139,9 +139,11 @@ impl OpenCodeAt {
     }
 
     /// Where a launch from here sends requests for a local `model`. Refuses one
-    /// whose requests could leave this machine.
+    /// whose requests could leave this machine. An `opencode` wrapper may first
+    /// start the server of the model named here, so a caller that can wait for
+    /// that passes a longer `budget`.
     pub fn local_target(&self, model: &str, budget: Option<Duration>) -> Result<LocalTarget, String> {
-        let budget = budget.unwrap_or(PROBE_BUDGET).min(PROBE_BUDGET);
+        let budget = budget.unwrap_or(PROBE_BUDGET);
         with_fresh_database(&self.config("settings", Some(model))?, |config, _| settings_in_force(config, budget)?.target(model, None))
     }
 
@@ -155,7 +157,7 @@ impl OpenCodeAt {
     /// This names no model to OpenCode: an `opencode` wrapper may refuse a
     /// provider it does not know, or start a server for one it does.
     pub fn local_selection(&self, budget: Option<Duration>) -> Result<LocalSelection, String> {
-        let budget = budget.unwrap_or(PROBE_BUDGET).min(PROBE_BUDGET);
+        let budget = budget.unwrap_or(PROBE_BUDGET);
         let settings = with_fresh_database(&self.config("settings", None)?, |config, _| settings_in_force(config, budget))?;
         Ok(LocalSelection { configured: settings.default_model(), models: settings.local_models() })
     }

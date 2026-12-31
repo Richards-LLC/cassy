@@ -214,6 +214,8 @@ function modelSwitcher(ctx) {
   let edits = [];
   let working = false;
   let checkAt = 0;
+  // What a server said of a model that OpenCode's settings leave out: without it OpenCode assumes 200,000 tokens.
+  const contexts = new Map();
 
   const drop = async (old) => { for (const edit of old) await edit.dispose(); };
   const session = async () => {
@@ -228,7 +230,12 @@ function modelSwitcher(ctx) {
     const edit = await ctx.model.transform((editor) => {
       rule.addresses = modelAddresses(editor, model);
       if (!rule.addresses.every(onThisMachine)) return;
-      editor.update(model.providerID, model.id, (info) => { info.enabled = true; rule.serverID = info.modelID ?? model.id; });
+      const context = !editor.get(model.providerID, model.id) && contexts.get(modelName(model));
+      editor.update(model.providerID, model.id, (info) => {
+        info.enabled = true;
+        rule.serverID = info.modelID ?? model.id;
+        if (context) info.limit = { ...info.limit, context };
+      });
       if (!rule.alone) return;
       for (const other of editor.list()) {
         if (other.enabled && modelName(other) !== modelName(model)) editor.update(other.providerID, other.id, (info) => { info.enabled = false; });
@@ -255,9 +262,11 @@ function modelSwitcher(ctx) {
       let served;
       try {
         const response = await fetch(`${address.replace(/\/+$/, "")}/models`, { redirect: "error", signal: AbortSignal.timeout(MODEL_SERVER_TIMEOUT_MS) });
-        served = (await response.json()).data.map((model) => model.id);
+        served = (await response.json()).data;
       } catch { throw new Error(`the server for ${name} did not list its models`); }
-      if (!served.includes(serverID)) throw new Error(`${name} is no longer loaded`);
+      const found = served.find((model) => model.id === serverID);
+      if (!found) throw new Error(`${name} is no longer loaded`);
+      contexts.set(name, found.max_model_len ?? found.meta?.n_ctx);
     }
   }
 

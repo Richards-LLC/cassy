@@ -29,6 +29,8 @@ export function modelLabel(harness: string | undefined, model?: string | null, e
   const known = isHarness(harness) ? harness : undefined;
   const id = model?.trim();
   if (!id) return known ? HARNESS_NAME[known] : undefined;
+  // A local server's own name for a model, which the picker lists as it is.
+  if (known === "opencode") return effort?.trim() ? `${id} · ${effort.trim()}` : id;
   const words = id.replace(/(\d+)[-_](?=\d)/g, "$1.").split(/[-_\s]+/).filter(Boolean).map(word => /^gpt$/i.test(word) ? "GPT" : word[0]!.toUpperCase() + word.slice(1));
   let name = words.join(" ").replace(/^GPT (\d)/, "GPT-$1");
   if (known === "claude" && !/^claude\b/i.test(name)) name = `Claude ${name}`;

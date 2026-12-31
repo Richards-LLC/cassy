@@ -118,15 +118,27 @@ impl Settings {
         Ok(LocalTarget { endpoint, served: served.to_string() })
     }
 
-    /// Every model of the local providers: those the settings define, and those
-    /// the servers answer for right now.
-    pub(crate) fn local_models(&self) -> Vec<LocalModel> {
-        let providers: BTreeSet<&String> = self
-            .0
+    fn providers(&self) -> BTreeSet<&String> {
+        self.0
             .iter()
             .filter_map(|source| source["info"]["providers"].as_object())
             .flat_map(|providers| providers.keys())
-            .collect();
+            .collect()
+    }
+
+    /// The providers whose own address is this machine's. OpenCode's policies
+    /// read `*` and `?` in a name as wildcards, so such a name is left out.
+    pub(crate) fn local_providers(&self) -> Vec<&String> {
+        self.providers()
+            .into_iter()
+            .filter(|provider| !provider.contains(['*', '?']) && self.target(&format!("{provider}/")).is_ok())
+            .collect()
+    }
+
+    /// Every model of the local providers: those the settings define, and those
+    /// the servers answer for right now.
+    pub(crate) fn local_models(&self) -> Vec<LocalModel> {
+        let providers = self.providers();
         let mut answers: HashMap<Url, Result<Vec<ServedModel>, String>> = HashMap::new();
         let mut ask = |endpoint: &Url| {
             answers.entry(endpoint.clone()).or_insert_with(|| served_models(endpoint, SERVER_TIMEOUT)).clone()

@@ -160,7 +160,7 @@ test("a model pick switches this session to a loaded local model, and a refused 
   const [request, answer] = ['request', 'answer'].map((kind) => join(sessions, `opencode-test.model-${kind}.json`));
   const loaded = ['stand-in', 'second', 'org/third'];
   const asked = [];
-  mock.method(globalThis, 'fetch', async (url) => { asked.push(url); return Response.json({ data: loaded.map((id) => ({ id })) }); });
+  mock.method(globalThis, 'fetch', async (url) => { asked.push(url); return Response.json({ data: loaded.map((id) => ({ id, max_model_len: 32768 })) }); });
   let picks = 0;
   const pick = async (model, expires_at = Date.now() + 5_000) => {
     const id = `pick-${picks += 1}`;
@@ -201,6 +201,7 @@ test("a model pick switches this session to a loaded local model, and a refused 
 
   assert.equal((await pick('local/org/third')).switched, true);
   assert.deepEqual(offeredModels(), ['local/org/third']);
+  assert.equal(catalog.models.find((model) => model.id === 'org/third').limit.context, 32768);
   mock.restoreAll();
 });
 test("the main checkout's guidance is dropped only beside the worktree's own", async () => {

@@ -266,6 +266,19 @@ pub fn settle_opencode_launch(config: &mut PtyConfig) -> Result<(), String> {
     Ok(())
 }
 
+/// Let a supervisor move to another model of this machine while it runs.
+///
+/// OpenCode drops a provider its policy denies, and no later edit brings it
+/// back. Each local provider's own models stay turned off until one is picked.
+/// Without the settings the launch still runs; it only has nothing to move to.
+fn allow_local_providers(config: &PtyConfig, settings: &mut serde_json::Value) {
+    let Ok(in_force) = settings_in_force(config, PROBE_BUDGET) else { return };
+    let Some(policies) = settings["policies"].as_array_mut() else { return };
+    policies.extend(in_force.local_providers().into_iter().map(|provider| {
+        serde_json::json!({"action": "provider.use", "resource": provider, "effect": "allow"})
+    }));
+}
+
 fn settled_settings(config: &PtyConfig) -> Result<(usize, String), String> {
     check_opencode_flags(config)?;
 
@@ -283,6 +296,10 @@ fn settled_settings(config: &PtyConfig) -> Result<(usize, String), String> {
         .to_string();
 
     let mut config = config.clone();
+    if config.env.iter().any(|(key, value)| key == "CAS_AGENT_ROLE" && value == "supervisor") {
+        allow_local_providers(&config, &mut settings);
+        config.env[inline].1 = settings.to_string();
+    }
     if model != DEEPSEEK_MODEL
         && let Some((provider, id)) = model.split_once('/')
     {
@@ -442,6 +459,11 @@ mod tests {
     /// that it does not know the flags in `unknown`.
     #[cfg(unix)]
     fn settle_at(address: &str, model: Option<&str>, unknown: &str) -> Result<serde_json::Value, String> {
+        settle_as("worker", address, model, unknown)
+    }
+
+    #[cfg(unix)]
+    fn settle_as(role: &str, address: &str, model: Option<&str>, unknown: &str) -> Result<serde_json::Value, String> {
         use std::os::unix::fs::PermissionsExt;
         let _env = crate::test_env_guard::TestEnvGuard::new();
         let root = TempRoot::new();
@@ -468,7 +490,7 @@ exit $code
         std::fs::write(&binary, script.replace("UNKNOWN", unknown).replace("ADDRESS", address)).unwrap();
         std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
         let mut config = PtyConfig::opencode(
-            "worker", "worker", root.path().to_path_buf(), None, None, None, model, Some("high"), None,
+            "worker", role, root.path().to_path_buf(), None, None, None, model, Some("high"), None,
         );
         config.env.push(("PATH".to_string(), format!("{}:/usr/bin:/bin", root.path().display())));
         let folder = root.path().join(".cas/opencode/agents/worker");
@@ -554,6 +576,31 @@ exit $code
 
         let missing_login = settle(Some(DEEPSEEK_MODEL), "").unwrap_err();
         assert!(missing_login.contains("auth.json"), "{missing_login}");
+    }
+
+    /// 2.6.7 removes a denied provider, so a running supervisor could not move to it.
+    #[cfg(unix)]
+    #[test]
+    fn a_supervisor_may_move_to_this_machines_providers_and_no_others() {
+        let port = model_server(r#"{"data":[{"id":"qwen3.8"}]}"#);
+        let settings = format!(
+            r#"{{"info":{{"providers":{{
+                "local":{{"settings":{{"baseURL":"http://127.0.0.1:{port}/v1"}}}},
+                "bench":{{"settings":{{"baseURL":"http://localhost:1/v1"}}}},
+                "*":{{"settings":{{"baseURL":"http://localhost:1/v1"}}}},
+                "hosted":{{"settings":{{"baseURL":"https://api.example.com/v1"}}}},
+                "deepseek":{{"settings":{{"baseURL":"http://localhost:1/v1"}}}}}}}}}}"#
+        ).replace('\n', "");
+        let allowed = |role: &str| {
+            let settled = settle_as(role, &settings, Some("local/qwen3.8"), "").unwrap();
+            assert_eq!(settled["policies"][0], serde_json::json!({"action": "provider.use", "resource": "*", "effect": "deny"}));
+            assert_eq!(settled["providers"]["local"]["models"]["other"]["disabled"], true);
+            settled["policies"].as_array().unwrap()[1..].iter()
+                .map(|policy| policy["resource"].as_str().unwrap().to_string())
+                .collect::<std::collections::BTreeSet<_>>()
+        };
+        assert_eq!(allowed("supervisor"), ["bench", "local"].map(String::from).into());
+        assert_eq!(allowed("worker"), ["local"].map(String::from).into());
     }
 
     #[cfg(unix)]

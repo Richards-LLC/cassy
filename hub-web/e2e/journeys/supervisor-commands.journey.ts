@@ -1073,7 +1073,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       await journey.stage("Read OpenCode's list, with Clear unavailable", async () => {
         await journey.open();
         await conversationRow(page).click();
-        await expect(page.locator(".conversation-model")).toContainText("OpenCode");
+        await expect(page.locator(".conversation-model")).toContainText("studio/qwen4-35b");
         await hub.waitFor(() => hub.attaches.includes(PELICAN));
         await openCommands(page);
         for (const id of ["model", "usage", "compact", "mcp", "rewind", "finish", "standby", "exit", "shell"]) await expect(commandButton(page, id)).not.toHaveAttribute("aria-disabled", "true");

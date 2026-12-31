@@ -24,8 +24,9 @@ it("sets three or more adjacent pictures in one contact sheet, and leaves a pair
   expect(grid.getAttribute("aria-label")).toBe("4 images");
   expect([...grid.childNodes].map(node => (node as HTMLElement).className)).toEqual(Array(4).fill("markdown-image"));
   expect(alts(grid, ".markdown-image")).toEqual(["Home", "Phone", "Tablet", "Watch"]);
-  expect([...grid.parentElement!.childNodes]).toEqual([grid]);
-  expect([...sheet.querySelectorAll("p")].map(paragraph => paragraph.textContent?.trim())).toEqual(["Every screen:", "", "Done."]);
+  const framed = grid.closest(".media-window")!;
+  expect([...framed.parentElement!.childNodes]).toEqual([framed]);
+  expect([...sheet.querySelectorAll("p")].map(paragraph => paragraph.textContent?.trim())).toEqual(["Every screen:", "ImagesHide", "Done."]);
 
   expect(reply("![Home](a.png)\n\n![Phone](b.png)").querySelector(".contact-sheet")).toBeNull();
   expect(reply("![Home](a.png)\n\nThen:\n\n![Phone](b.png)\n\n![Tablet](c.png)").querySelector(".contact-sheet")).toBeNull();

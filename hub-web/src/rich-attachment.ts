@@ -1,6 +1,7 @@
 import type { ArtifactViewResult } from "./artifact-open";
 import type { ArtifactRef } from "./types";
 import { setHtml, trustedHtml } from "./html";
+import { mediaBar } from "./media-window";
 import type { StageItem } from "./stage";
 
 type Preview = HTMLElement & {
@@ -126,9 +127,12 @@ export function inlineAttachment(sheet: HTMLElement, file: ArtifactRef, fetchVie
     } catch { chunkFailed(); }
   };
   if (image) {
+    // The picture fills its sheet, so the bar names it: a card's own name moves up there, a link's stays in the link.
+    let title: HTMLElement | undefined;
+    if (!card.matches("a")) { title = sheet.cloneNode(false) as HTMLElement; title.append(...sheet.childNodes); }
     sheet.classList.add("sheet-image"); sheet.querySelector(".plate")?.remove();
-    sheet.prepend(viewport); root.append(sheet);
-  } else root.append(sheet, viewport);
+    sheet.prepend(viewport); root.append(mediaBar(root, file.name, title), sheet);
+  } else root.append(mediaBar(root, file.name, sheet), viewport);
   return root;
 }
 

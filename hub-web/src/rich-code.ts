@@ -2,6 +2,7 @@ import "./rich-content.css";
 import type { ArtifactViewResult } from "./artifact-open";
 import { LIVE_PAGE, liveHtmlFrame } from "./attachment-sheet";
 import { setCodeFramePreview } from "./code-frame";
+import { collapseToggle } from "./media-window";
 import { registerReplyOpener, replyStage } from "./reply-images";
 import type { StageItem } from "./stage";
 
@@ -46,6 +47,8 @@ export async function enhanceCode(pre: HTMLPreElement, language: string, resolve
       live.append(liveHtmlFrame(document, `${name}, live HTML from the supervisor`, page.view.url, source));
       setCodeFramePreview(pre, live);
       openInStage(pre, name, { kind, source, file: file(LIVE_PAGE, "text/html"), fetchView: () => resolve!(LIVE_PAGE, true) });
+      const frame = pre.closest<HTMLElement>(".code-frame");
+      frame?.querySelector(".code-frame-actions")?.append(collapseToggle(frame, name));
     } else {
       const figure = await fenceFigure(document, kind as "diagram" | "chart" | "diff", source);
       if (!figure) return;

@@ -12,9 +12,10 @@ mod real_pty_serial;
 
 use cas_mux::{Effort, Mux, MuxConfig, SupervisorCli, WorkerSpec};
 use serde_json::{Value, json};
-use std::io::Write;
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const LEAD: &str = "opencode-live-lead";
@@ -42,6 +43,11 @@ impl Factory {
 
     fn launch() -> Self {
         let model = std::env::var("CAS_OPENCODE_LIVE_MODEL").expect("CAS_OPENCODE_LIVE_MODEL=provider/model");
+        Self::launch_on(model, Some(Effort::Low), None)
+    }
+
+    /// Launch on `model`, with `settings` as the project's own `opencode.json`.
+    fn launch_on(model: String, effort: Option<Effort>, settings: Option<Value>) -> Self {
         let root = tempfile::tempdir().unwrap();
         let project = root.path().join("project");
         let remote = root.path().join("remote.git");
@@ -58,6 +64,9 @@ impl Factory {
             .output()
             .unwrap();
         assert!(init.status.success(), "{}", String::from_utf8_lossy(&init.stderr));
+        if let Some(settings) = settings {
+            std::fs::write(project.join("opencode.json"), settings.to_string()).unwrap();
+        }
         git(&project, &["add", "-A"]);
         git(&project, &["commit", "-q", "--allow-empty", "-m", "chore: start"]);
         git(&project, &["remote", "add", "origin", remote.to_str().unwrap()]);
@@ -87,7 +96,7 @@ impl Factory {
             let spec = WorkerSpec {
                 cli: SupervisorCli::OpenCode,
                 model: Some(model.clone()),
-                effort: Some(Effort::Low),
+                effort,
                 ..WorkerSpec::builtin_default()
             };
             mux.add_worker(worker, cas_root.join("worktrees").join(worker), Some(&cas_root), LEAD, None, Some(spec))
@@ -147,7 +156,8 @@ impl Factory {
         ] {
             writeln!(stdin, "{message}").unwrap();
         }
-        let reply = std::io::BufRead::lines(std::io::BufReader::new(child.stdout.take().unwrap()))
+        let reply = BufReader::new(child.stdout.take().unwrap())
+            .lines()
             .map_while(Result::ok)
             .find_map(|line| serde_json::from_str::<Value>(&line).ok().filter(|reply| reply["id"] == 2))
             .expect("Cassy's answer");
@@ -174,6 +184,97 @@ impl Drop for Factory {
     fn drop(&mut self) {
         self.mux.kill_all();
     }
+}
+
+/// A model server on this machine: `loaded` is what it lists, `asked` every
+/// completion it was sent, as (model, whole request).
+struct ModelServer {
+    port: u16,
+    loaded: Arc<Mutex<Vec<&'static str>>>,
+    asked: Arc<Mutex<Vec<(String, String)>>>,
+}
+
+impl ModelServer {
+    fn start(models: &[&'static str]) -> Self {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let server = Self {
+            port: listener.local_addr().unwrap().port(),
+            loaded: Arc::new(Mutex::new(models.to_vec())),
+            asked: Arc::default(),
+        };
+        let (loaded, asked) = (server.loaded.clone(), server.asked.clone());
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let (loaded, asked) = (loaded.clone(), asked.clone());
+                std::thread::spawn(move || Self::answer(stream, &loaded, &asked));
+            }
+        });
+        server
+    }
+
+    fn answer(mut stream: std::net::TcpStream, loaded: &Mutex<Vec<&str>>, asked: &Mutex<Vec<(String, String)>>) -> Option<()> {
+        let mut reader = BufReader::new(stream.try_clone().ok()?);
+        let (mut head, mut length) = (String::new(), 0);
+        while reader.read_line(&mut head).ok()? > 2 {
+            let line = head.lines().last()?.to_ascii_lowercase();
+            length = line.strip_prefix("content-length:").map_or(length, |value| value.trim().parse().unwrap());
+        }
+        let mut body = vec![0; length];
+        reader.read_exact(&mut body).ok()?;
+        let (kind, reply) = if head.starts_with("GET") {
+            let data: Vec<Value> = loaded.lock().unwrap().iter().map(|id| json!({"id": id, "object": "model"})).collect();
+            ("application/json", json!({"object": "list", "data": data}).to_string())
+        } else {
+            let request: Value = serde_json::from_slice(&body).ok()?;
+            let model = request["model"].as_str()?.to_string();
+            let part = |delta: Value, finish: Value| {
+                let chunk = json!({"id": "c", "object": "chat.completion.chunk", "created": 1, "model": model,
+                    "choices": [{"index": 0, "delta": delta, "finish_reason": finish}],
+                    "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}});
+                format!("data: {chunk}\n\n")
+            };
+            let reply = part(json!({"role": "assistant", "content": "READY"}), Value::Null) + &part(json!({}), "stop".into()) + "data: [DONE]\n\n";
+            asked.lock().unwrap().push((model, request.to_string()));
+            ("text/event-stream", reply)
+        };
+        write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}", reply.len()).ok()
+    }
+}
+
+/// Needs no model of yours: the server is a stand-in, OpenCode is real.
+#[test]
+#[ignore = "runs a real opencode against a stand-in model server"]
+fn a_model_loaded_after_the_settings_were_written_runs_both_roles() {
+    let _serial = real_pty_serial::lock();
+    let server = ModelServer::start(&["first-model"]);
+    let settings = json!({"provider": {"lmstudio": {
+        "npm": "@ai-sdk/openai-compatible",
+        "options": {"baseURL": format!("http://127.0.0.1:{}/v1", server.port)},
+    }}});
+    let folder = tempfile::tempdir().unwrap();
+    git(folder.path(), &["init", "-q"]);
+    std::fs::write(folder.path().join("opencode.json"), settings.to_string()).unwrap();
+    let at = cas_mux::OpenCodeAt { folder: folder.path().to_path_buf(), path: None };
+    let offered = || at.local_models().unwrap().into_iter().filter(|model| model.local && model.problem.is_none())
+        .map(|model| model.selector).filter(|model| model.starts_with("lmstudio/")).collect::<Vec<_>>();
+    assert_eq!(offered(), ["lmstudio/first-model"]);
+    *server.loaded.lock().unwrap() = vec!["mlx-community/fresh:7b", "second-model"];
+    assert_eq!(offered(), ["lmstudio/mlx-community/fresh:7b", "lmstudio/second-model"]);
+
+    let mut factory = Factory::launch_on("lmstudio/mlx-community/fresh:7b".into(), None, Some(settings));
+    for (pane, marker) in [(LEAD, "marker-from-the-lead"), (WORKERS[0], "marker-from-the-worker")] {
+        factory.inject(pane, &format!("Answer READY to {marker}."));
+        factory.wait(pane, 60, |_| server.asked.lock().unwrap().iter().any(|(_, request)| request.contains(marker)));
+    }
+    let models: std::collections::BTreeSet<String> = server.asked.lock().unwrap().iter().map(|(model, _)| model.clone()).collect();
+    assert_eq!(models.into_iter().collect::<Vec<_>>(), ["mlx-community/fresh:7b"]);
+
+    let cas_root = factory.cas_root();
+    let unloaded = WorkerSpec {
+        cli: SupervisorCli::OpenCode, model: Some("lmstudio/first-model".into()), effort: None, ..WorkerSpec::builtin_default()
+    };
+    let error = factory.mux.add_worker("late", factory.worktree(WORKERS[1]), Some(&cas_root), LEAD, None, Some(unloaded)).unwrap_err();
+    assert!(error.to_string().contains("does not serve first-model"), "{error}");
 }
 
 fn run_shell(command: &str) -> String {

@@ -66,9 +66,11 @@ factory action=spawn_workers count=1 isolate=true cli=<cli> model=<model> effort
 
 ### OpenCode lane (route-specific conformance)
 
-`cli=opencode` without a model runs `deepseek/deepseek-flash` at `high`, the operator's recorded default. No lane routes to OpenCode, so it runs only when named. Cassy starts only the two models its receipts cover. The local one (`opencode-2.6.7-local-qwen4-2026-12-22`) is the provider `local-qwen4` in OpenCode's own settings, model `qwen4-35b`, served on this machine at `http://127.0.0.1:5003/v1`. A `local-` provider with any address off this machine is refused.
+`cli=opencode` without a model runs `deepseek/deepseek-flash` at `high`, the operator's recorded default. No lane routes to OpenCode, so it runs only when named. It starts any model loaded on this machine, and one hosted model.
 
-Cassy does not start that server. The operator runs `oc-qwen4` and keeps it open; it stops the image services that need the same graphics memory. The server answers one request at a time, so a second worker waits for the first. Omit `effort`, which leaves Qwen4 at its own default; naming one first needs `[factory.opencode] accepted_efforts` in `.cas/config.toml` (`low` and `xhigh` are proven).
+A local model is `<provider>/<model>`: a provider in OpenCode's own settings whose `baseURL` is this machine (`localhost`, `127.x` or `::1`), under any name, and a model its server lists at `<baseURL>/models` now. The model itself needs no entry in the settings, and its name may contain `/`. Cassy asks the server before it queues a worker and again at launch, and refuses a model that is not loaded or that any address, also a variant's, sends off this machine. It never runs another model instead.
+
+Cassy does not start a model server; the operator does and keeps it open. For the local Qwen4 that is `oc-qwen4`, which stops the image services that need the same graphics memory and answers one request at a time, so a second worker waits for the first. Only Qwen4 has been through the full worker check (`opencode-2.6.7-local-qwen4-2026-12-22`); try another model on a small task first. Omit `effort`, which leaves the model at its own default; naming one first needs `[factory.opencode] accepted_efforts` in `.cas/config.toml` (`low` and `xhigh` are proven for Qwen4).
 
 ```text
 factory action=spawn_workers count=1 isolate=true cli=opencode model=local-qwen4/qwen4-35b worker_names="oc-ada"

@@ -2786,24 +2786,23 @@ dialog.context-sheet[data-section="progress"] .context-sheet-where { display: bl
 .project-card.is-quiet .project-card-name { color: var(--ink-mid); }
 .project-card-rows { display: flex; flex-direction: column; min-width: 0; }
 .project-card-rows[hidden] { display: none; }
-.project-card .conversation-row { --project-row-footer: 3; --project-row-actions: 0px; --project-row-height: var(--btn-h); grid-template-columns: 42px minmax(0, 1fr) auto; grid-template-rows: auto auto minmax(var(--project-row-height), auto); column-gap: var(--space-2); min-height: 36px; padding: var(--space-1) var(--space-2); border-radius: var(--radius-control); border-top: var(--line-width) var(--line-style) var(--line-subtle); }
+.project-card .conversation-row { grid-template-columns: 42px minmax(0, 1fr) auto; grid-template-rows: auto auto auto; column-gap: var(--space-2); min-height: 36px; padding: var(--space-1) var(--space-2); border-radius: var(--radius-control); border-top: var(--line-width) var(--line-style) var(--line-subtle); }
 .project-card .conversation-row:first-child { border-top: 0; }
 .project-card .conversation-avatar { grid-column: 1; grid-row: 1 / 3; }
 .project-card .conversation-avatar .supervisor-state { width: 8px; height: 8px; border-width: var(--line-width); }
-.project-card .conversation-who { grid-column: 2 / -1; grid-row: 1; flex-wrap: wrap; gap: var(--space-1); min-width: 0; overflow: hidden; white-space: nowrap; font: var(--weight-regular) var(--fs-meta)/1.35 var(--font-ui); }
+.project-card .conversation-who { grid-column: 2 / -1; grid-row: 1; flex-wrap: nowrap; gap: var(--space-1); min-width: 0; overflow: hidden; white-space: nowrap; font: var(--weight-regular) var(--fs-meta)/1.35 var(--font-ui); }
 .conversation-role { flex: none; color: var(--ink); font-weight: var(--weight-medium); }
 .project-card .conversation-role { flex: 0 1 auto; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
-.project-card .conversation-session-slot[aria-hidden="true"] { flex: 0 10000000 auto; min-width: 0; overflow: hidden; }
 .conversation-word { flex: none; max-width: 100%; margin-inline-start: 0.3em; overflow: hidden; text-overflow: ellipsis; color: var(--ink-mid); font-size: var(--fs-xs); }
 .project-card .conversation-who:has(> .conversation-word) { flex-wrap: wrap; row-gap: 0; }
 .conversation-word.ask { color: var(--warn-text); }
 .project-card .conversation-row.machine-off .conversation-role { color: var(--ink-mid); font-weight: var(--weight-regular); }
 .project-card .conversation-supervisor-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink-soft); font: var(--weight-regular) var(--fs-xs)/1.35 var(--font-mono); }
-.project-card .conversation-when { grid-column: 1; grid-row: var(--project-row-footer); justify-self: start; font-family: var(--font-mono); }
-.project-card .conversation-marks { grid-column: 2; grid-row: var(--project-row-footer); justify-self: start; display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); min-width: 0; max-width: 100%; }
+.project-card .conversation-when { grid-column: 1; grid-row: -2; justify-self: start; font-family: var(--font-mono); }
+.project-card .conversation-marks { grid-column: 2; grid-row: -2; justify-self: start; display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); min-width: 0; max-width: 100%; }
 .project-card .conversation-account { grid-column: 2 / -1; grid-row: 2; white-space: normal; overflow-wrap: anywhere; }
 .project-card .conversation-preview { grid-column: 2 / -1; grid-row: 3; -webkit-line-clamp: 1; line-clamp: 1; max-height: 1.4em; font-size: var(--fs-xs); }
-.project-card .conversation-row:has(> .conversation-preview) { --project-row-footer: 4; grid-template-rows: auto auto auto minmax(var(--project-row-height), auto); }
+.project-card .conversation-row:has(> .conversation-preview) { grid-template-rows: auto auto auto auto; }
 .project-card .project-crown { top: 0; }
 .project-crown { position: relative; top: -3px; flex: none; width: 14px; height: 14px; color: var(--color-verdict); }
 .crown-countdown { flex: none; color: var(--ink-mid); font: var(--weight-regular) var(--fs-xs)/1.35 var(--font-ui); white-space: nowrap; }
@@ -2819,7 +2818,6 @@ dialog.context-sheet[data-section="progress"] .context-sheet-where { display: bl
 .team-head .team-crown { flex-basis: 100%; margin-top: var(--space-1); }
 .project-card .conversation-who:has(> .crown-countdown:not([data-crown-state="quiet"])) { flex-wrap: wrap; row-gap: 0; margin-left: calc(-7 * var(--space-unit)); clip-path: inset(0 0 0 5px); }
 .project-card .conversation-who:has(> .crown-countdown:not([data-crown-state="quiet"])) > .conversation-role { margin-left: calc(7 * var(--space-unit)); }
-.project-card .conversation-who:has(> .crown-countdown:not([data-crown-state="quiet"]), > .conversation-word) > .conversation-session-slot[aria-hidden="true"] { display: none; }
 .project-card .conversation-who > .crown-countdown { position: relative; margin-left: calc(7 * var(--space-unit)); }
 .project-card .conversation-who > .crown-countdown::before { position: absolute; right: 100%; width: 11px; text-align: center; content: "·"; }
 .conversation-bestow { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); margin: 0 var(--space-2) var(--space-2); color: var(--ink-mid); font-size: var(--fs-xs); }
@@ -2829,17 +2827,22 @@ dialog.context-sheet[data-section="progress"] .context-sheet-where { display: bl
 .conversation-bestow[data-state="idle"] { position: relative; height: 0; margin: 0; }
 .conversation-bestow[data-state="idle"] .conversation-bestow-ask { position: absolute; right: var(--space-2); bottom: var(--space-1); }
 .project-card-rows { --btn-h: var(--pill-action-height); }
-.project-card .conversation-row:is(.endable, .finishable) { --project-row-actions: var(--btn-h); }
-.project-card .conversation-row.endable.finishable { --project-row-actions: calc(2 * var(--btn-h) + var(--space-2)); }
-.project-card .conversation-row.bestowable { --project-row-actions: var(--space-16); --project-row-height: max(var(--btn-h), var(--rail-item-min)); }
-.project-card .conversation-row.bestowable:is(.endable, .finishable) { --project-row-actions: calc(var(--btn-h) + var(--space-16)); }
-.project-card .conversation-row.bestowable.endable.finishable { --project-row-actions: calc(2 * var(--btn-h) + var(--space-2) + var(--space-16)); }
-.project-card .conversation-row:is(.endable, .finishable, .bestowable)::before { content: ""; grid-column: 3; grid-row: var(--project-row-footer); width: var(--project-row-actions); }
-.conversation-sidebar:has(#conversation-search:focus) .project-card .conversation-row[data-enter-target]::after { grid-column: 2; grid-row: var(--project-row-footer); justify-self: start; }
-.project-card .conversation-row:not(.bestowable, [data-enter-target]):not(:has(> .conversation-account, > .conversation-preview)) { grid-template-rows: auto auto; padding-right: calc(var(--project-row-actions) + var(--space-3)); }
+.project-card .conversation-row:is(.endable, .finishable, .bestowable)::before { content: ""; grid-column: 3; grid-row: -2; width: var(--btn-h); min-height: var(--btn-h); }
+.project-card .conversation-row.endable.finishable::before { width: calc(2 * var(--btn-h) + var(--space-2)); }
+.project-card .conversation-row.bestowable::before { width: var(--space-16); min-height: max(var(--btn-h), var(--rail-item-min)); }
+.project-card .conversation-row.bestowable:is(.endable, .finishable)::before { width: calc(var(--btn-h) + var(--space-16)); }
+.project-card .conversation-row.bestowable.endable.finishable::before { width: calc(2 * var(--btn-h) + var(--space-2) + var(--space-16)); }
+.conversation-sidebar:has(#conversation-search:focus) .project-card .conversation-row[data-enter-target]::after { grid-column: 2; grid-row: -2; justify-self: start; }
+.project-card .conversation-row:not(.bestowable, [data-enter-target]):not(:has(> .conversation-account, > .conversation-preview)) { grid-template-rows: auto auto; }
+.project-card .conversation-row:not(.bestowable, [data-enter-target]):not(:has(> .conversation-account, > .conversation-preview)):is(.endable, .finishable) { padding-right: calc(var(--btn-h) + var(--space-3)); }
+.project-card .conversation-row:not(.bestowable, [data-enter-target]):not(:has(> .conversation-account, > .conversation-preview)).endable.finishable { padding-right: calc(2 * var(--btn-h) + var(--space-2) + var(--space-3)); }
 .project-card .conversation-row:not(.bestowable, [data-enter-target]):not(:has(> .conversation-account, > .conversation-preview))::before { content: none; }
-.project-card .conversation-row:not(.bestowable, [data-enter-target]):not(:has(> .conversation-account, > .conversation-preview)) > .conversation-when { grid-column: 2; grid-row: 2; }
-.project-card .conversation-row:not(.bestowable, [data-enter-target]):not(:has(> .conversation-account, > .conversation-preview)) > .conversation-marks { grid-column: 3; grid-row: 2; }
+.project-card .conversation-row:not(.bestowable, [data-enter-target]):not(:has(> .conversation-account, > .conversation-preview)) > .conversation-when { grid-column: 2; }
+.project-card .conversation-row:not(.bestowable, [data-enter-target]):not(:has(> .conversation-account, > .conversation-preview)) > .conversation-marks { grid-column: 3; }
+@media (max-width: 53rem), (pointer: coarse) {
+  .conversation-sidebar:has(#conversation-search:focus) .project-card .conversation-row.bestowable.endable.finishable[data-enter-target]::after,
+  .conversation-sidebar:has(#conversation-search:focus) .project-card .conversation-row.bestowable.endable.finishable[data-enter-target] > .conversation-marks { grid-column: 2 / -1; align-self: start; margin-bottom: calc(var(--btn-h) + var(--space-1)); }
+}
 .conversation-row:is(.endable, .finishable) + .conversation-bestow[data-state="idle"] .conversation-bestow-ask { right: calc(var(--btn-h) + var(--space-3)); }
 .conversation-row.endable.finishable + .conversation-bestow[data-state="idle"] .conversation-bestow-ask { right: calc(2 * var(--btn-h) + var(--space-3) + var(--space-2)); }
 .conversation-end[data-state="idle"] { position: relative; height: 0; margin: 0; justify-content: flex-end; }

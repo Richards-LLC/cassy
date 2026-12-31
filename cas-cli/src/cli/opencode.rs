@@ -71,12 +71,13 @@ fn choose(found: LocalSelection) -> Result<String, String> {
         return Ok(model);
     }
     let (ready, down): (Vec<_>, Vec<_>) =
-        found.models.into_iter().filter(|model| model.local).partition(|model| model.problem.is_none());
+        found.models.into_iter().partition(|model| model.local && model.problem.is_none());
     match ready.as_slice() {
         [only] => Ok(only.selector.clone()),
         [] => {
             let why: String = down.iter()
                 .filter_map(|model| Some(format!("\n  {}: {}", model.selector, model.problem.as_ref()?)))
+                .chain(found.server_problems.iter().map(|problem| format!("\n  {problem}")))
                 .collect();
             Err(format!(
                 "OpenCode's settings choose no model and none is loaded on this machine. Load one, or set `model` in OpenCode's settings{why}"
@@ -102,7 +103,7 @@ mod tests {
             problem: problem.map(String::from),
         };
         let pick = |configured: Option<&str>, models: &[LocalModel]| {
-            choose(LocalSelection { configured: configured.map(String::from), models: models.to_vec() })
+            choose(LocalSelection { configured: configured.map(String::from), models: models.to_vec(), server_problems: vec![] })
         };
         let (one, two) = (model("lab/one", None), model("lab/two", None));
         let cold = model("lab/cold", Some("connection refused"));
@@ -117,5 +118,15 @@ mod tests {
         assert!(["lab/one", "lab/two", "--model"].iter().all(|part| several.contains(part)), "{several}");
         let none = pick(None, &[cold]).unwrap_err();
         assert!(["lab/cold", "connection refused"].iter().all(|part| none.contains(part)), "{none}");
+        let remote = LocalModel { local: false, ..model("lab/away", Some("not on this machine")) };
+        let away = pick(None, &[remote]).unwrap_err();
+        assert!(away.contains("lab/away: not on this machine"), "{away}");
+        // Settings that give only a server's address list no model while it is down.
+        let offline = choose(LocalSelection {
+            configured: None,
+            models: vec![],
+            server_problems: vec!["no answer at 127.0.0.1:1".into()],
+        }).unwrap_err();
+        assert!(offline.contains("no answer at 127.0.0.1:1"), "{offline}");
     }
 }

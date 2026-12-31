@@ -99,7 +99,11 @@ pub(super) fn execute_daemon(
             user_config: None, // auto-resolve from home dir
             project_config: Some(cas_root.join("config.toml")),
         };
-        super::resolve_supervisor_launch(&sources)?
+        if worker_host.is_some() {
+            super::resolve_supervisor_launch(&sources)?
+        } else {
+            super::resolve_starting_supervisor(&sources, &project_root)?
+        }
     };
     if let Some(home) = dirs::home_dir() {
         crate::account_registry::resolve_worker_accounts(std::slice::from_mut(&mut resolved_supervisor_spec), &home)?;

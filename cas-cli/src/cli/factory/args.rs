@@ -150,7 +150,8 @@ impl FactoryArgs {
     }
 
     /// Whether the supervisor CLI was explicitly supplied via `--supervisor-cli`
-    /// or a provider shortcut (`cas claude`, `cas codex`, `cas grok`, `cas agy`).
+    /// or a provider shortcut (`cas claude`, `cas codex`, `cas grok`, `cas agy`,
+    /// `cas opencode`).
     pub(crate) fn supervisor_cli_is_explicit(&self) -> bool {
         self.supervisor_cli_explicit || self.supervisor_cli.is_some()
     }

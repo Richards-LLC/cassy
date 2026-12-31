@@ -122,6 +122,21 @@ fn test_agy_accepts_factory_flags() {
         .stdout(predicate::str::contains("--default"));
 }
 
+#[test]
+fn test_opencode_accepts_a_model_and_factory_flags() {
+    cas_cmd()
+        .args(["opencode", "--model", "lab/one", "--new", "--workers", "0", "--default", "--help"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("--supervisor-cli=opencode"))
+        .stdout(predicate::str::contains("--model <PROVIDER/MODEL>"));
+    cas_cmd()
+        .args(["opencode", "--model", "lab/one", "--supervisor-spec", "{}"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("cannot be used with"));
+}
+
 
 /// Helper: run `cas default <provider>` with HOME pointed at a TempDir
 /// (so we don't mutate the real `~/.cas/config.toml`).  Returns the path

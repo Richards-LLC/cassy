@@ -51,6 +51,7 @@ mod qa_polish;
 pub(crate) mod qa_post_release;
 pub(crate) mod qa_rapid_response;
 pub(crate) mod task_cmd;
+mod opencode;
 mod provider_default;
 pub(crate) mod release_report;
 mod release_precheck;
@@ -126,6 +127,7 @@ pub use limits::LimitsArgs;
 pub use list::ListArgs;
 pub use mcp_cmd::McpCommands;
 pub use open::OpenArgs;
+pub use opencode::OpenCodeArgs;
 pub use provider_default::DefaultArgs;
 pub use release_report::ReleaseReportArgs;
 pub use setup::SetupArgs;
@@ -308,11 +310,23 @@ pub enum Commands {
     /// Antigravity CLI (`agy`) to be installed.
     Agy(FactoryArgs),
 
+    /// Launch factory with OpenCode as the supervisor (shortcut for `cas factory --supervisor-cli=opencode`)
+    ///
+    /// Runs the model set in OpenCode's own settings when it is served on this
+    /// machine. If none is set, runs the only model loaded here. Use `--model`
+    /// to name another. A hosted model runs only when you name it.
+    ///
+    /// All `cas factory` flags pass through. Use `--default` to also persist
+    /// OpenCode as the default supervisor for future sessions. Requires the
+    /// OpenCode CLI (`opencode`) to be installed.
+    #[command(name = "opencode")]
+    OpenCode(OpenCodeArgs),
+
     /// Set the default supervisor provider without launching (persist only)
     ///
     /// `cas default codex` persists `[llm.supervisor] harness = "codex"` to
     /// `~/.cas/config.toml` and exits.  `cas default claude` is symmetric.
-    /// `cas default grok` is symmetric. To launch immediately AND persist,
+    /// `cas default grok`, `agy` and `opencode` are symmetric. To launch immediately AND persist,
     /// use `cas factory --supervisor-cli <provider> --default`.
     #[command(name = "default")]
     Default(DefaultArgs),
@@ -580,6 +594,7 @@ fn auth_requirement(command: &Option<Commands>) -> AuthRequirement {
         | Commands::Codex(_)
         | Commands::Grok(_)
         | Commands::Agy(_)
+        | Commands::OpenCode(_)
         | Commands::Default(_)
         | Commands::Attach(_)
         | Commands::List(_)
@@ -794,6 +809,7 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
             | Some(Commands::Codex(_))
             | Some(Commands::Grok(_))
             | Some(Commands::Agy(_))
+            | Some(Commands::OpenCode(_))
             | Some(Commands::Claude(_))
             | None
     ) {
@@ -927,6 +943,7 @@ fn get_command_name(cmd: &Option<Commands>) -> String {
         Commands::Codex(_) => "codex".to_string(),
         Commands::Grok(_) => "grok".to_string(),
         Commands::Agy(_) => "agy".to_string(),
+        Commands::OpenCode(_) => "opencode".to_string(),
         Commands::Default(_) => "default".to_string(),
         Commands::Bridge(_) => "bridge".to_string(),
         Commands::Hub(_) => "hub".to_string(),
@@ -1104,6 +1121,7 @@ fn run_command(cli: &Cli, cas_root: Option<&Path>) -> anyhow::Result<()> {
             a.supervisor_cli_explicit = true;
             factory::execute(&a, cli, cas_root)
         }
+        Commands::OpenCode(args) => factory::execute(&args.factory_args(), cli, cas_root),
         Commands::Default(args) => provider_default::execute(args),
         Commands::Bridge(args) => bridge::execute(args, cli),
         Commands::Hub(args) => hub::execute(args, cli),
@@ -1544,7 +1562,7 @@ mod tests {
         let mut live = serde_json::json!({ "commands": tree(&Cli::command()) });
         // The snapshot is the Linux surface. macOS must add exactly these commands and nothing else.
         if cfg!(target_os = "macos") {
-            for harness in ["agy", "factory", "grok"] {
+            for harness in ["agy", "factory", "grok", "opencode"] {
                 let mac_only = live
                     .pointer_mut(&format!("/commands/{harness}/subcommands/gc/subcommands"))
                     .and_then(Value::as_object_mut)

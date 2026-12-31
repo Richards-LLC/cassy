@@ -605,13 +605,32 @@ fn resolve_initial_worker_specs(
     Ok(specs)
 }
 
-/// The supervisor's launch spec, refused when its harness cannot run it.
+/// The supervisor's launch spec, refused when its harness cannot run it. An
+/// OpenCode one without a model still needs [`resolve_starting_supervisor`].
 fn resolve_supervisor_launch(sources: &ConfigSources) -> Result<cas_mux::WorkerSpec> {
     let spec = resolve_supervisor_spec(sources.clone())
         .map_err(|e| anyhow::anyhow!("Failed to resolve supervisor spec: {e}"))?;
+    if awaits_model(&spec) {
+        return Ok(spec);
+    }
     cas_factory::validate_for_role(&spec, SUPERVISOR_MODEL_SETTING)
         .map_err(|error| anyhow::anyhow!(error.to_string()))?;
     Ok(spec)
+}
+
+fn awaits_model(spec: &cas_mux::WorkerSpec) -> bool {
+    spec.cli == cas_mux::SupervisorCli::OpenCode && spec.model.is_none()
+}
+
+/// [`resolve_supervisor_launch`] for a supervisor about to start in `folder`,
+/// which asks OpenCode for the model nobody named.
+fn resolve_starting_supervisor(sources: &ConfigSources, folder: &std::path::Path) -> Result<cas_mux::WorkerSpec> {
+    let spec = resolve_supervisor_launch(sources)?;
+    if !awaits_model(&spec) {
+        return Ok(spec);
+    }
+    let model = crate::cli::opencode::supervisor_model(folder)?;
+    resolve_supervisor_launch(&ConfigSources { model_flag: Some(model), ..sources.clone() })
 }
 
 fn apply_config_cli_defaults(
@@ -1373,7 +1392,20 @@ fn plan_factory_launch(
         };
         let fallback_model = cas_factory::configured_factory_default_model(&sources)
             .map_err(|e| anyhow::anyhow!("Failed to resolve factory defaults: {e}"))?;
-        let mut spec = resolve_supervisor_launch(&sources)?;
+        // A worker host starts no supervisor, so it needs no model for one.
+        let mut spec = if worker_host.is_some() {
+            resolve_supervisor_launch(&sources)?
+        } else {
+            resolve_starting_supervisor(&sources, project_root)?
+        };
+        if worker_host.is_none()
+            && spec.cli == cas_mux::SupervisorCli::OpenCode
+            && let Some(model) = spec.model.as_deref()
+        {
+            let at = cas_mux::OpenCodeAt { folder: project_root.to_path_buf(), path: None };
+            crate::opencode_preflight::preflight_opencode_model(model, &at)
+                .map_err(|reason| anyhow::anyhow!("supervisor launch refused: {reason}"))?;
+        }
         if spec.config_dir.is_none() {
             spec.config_dir = args
                 .supervisor_config_dir

@@ -15,7 +15,7 @@ use crate::store::known_repos::host_cas_dir;
 /// Arguments for `cas default`
 #[derive(Args, Debug, Clone)]
 pub struct DefaultArgs {
-    /// Provider to persist as the default supervisor harness (`claude`, `codex`, `grok`, or `agy`)
+    /// Provider to persist as the default supervisor harness (`claude`, `codex`, `grok`, `agy`, or `opencode`)
     pub provider: String,
 }
 
@@ -28,7 +28,7 @@ pub fn execute(args: &DefaultArgs) -> anyhow::Result<()> {
     persist_supervisor_harness(provider)
 }
 
-/// Validate that `s` is "claude", "codex", "grok", or "agy"; return the normalised
+/// Validate that `s` is "claude", "codex", "grok", "agy", or "opencode"; return the normalised
 /// lowercase string on success, or a descriptive error on failure.
 pub(crate) fn validate_provider(s: &str) -> anyhow::Result<&str> {
     match s.trim() {
@@ -36,8 +36,9 @@ pub(crate) fn validate_provider(s: &str) -> anyhow::Result<&str> {
         "codex" => Ok("codex"),
         "grok" => Ok("grok"),
         "agy" => Ok("agy"),
+        "opencode" => Ok("opencode"),
         other => {
-            anyhow::bail!("Unknown provider '{other}'. Use 'claude', 'codex', 'grok', or 'agy'.")
+            anyhow::bail!("Unknown provider '{other}'. Use 'claude', 'codex', 'grok', 'agy', or 'opencode'.")
         }
     }
 }
@@ -109,13 +110,13 @@ mod tests {
         let host_dir = host_cas_dir();
         std::fs::create_dir_all(&host_dir).unwrap();
         let path = host_dir.join("config.toml");
-        // Codex runs the saved model; Claude does not, so only that key goes.
+        // Codex runs the saved model; OpenCode does not, so only that key goes.
         let settings = |harness: &str, model: &str| format!(
             "# mine\n[factory.defaults]\neffort = \"low\"\nmodel_note = 1\n\n[custom]\nkeep = 1\n\n[llm.supervisor]\nharness = \"{harness}\"\n{model}reasoning_effort = \"high\"\n"
         );
         let model = "model = \"gpt-6.3-astra\"\n";
         std::fs::write(&path, settings("claude", model)).unwrap();
-        for (provider, kept) in [("codex", model), ("claude", "")] {
+        for (provider, kept) in [("codex", model), ("opencode", "")] {
             execute(&DefaultArgs { provider: provider.to_string() }).unwrap();
             assert_eq!(std::fs::read_to_string(&path).unwrap(), settings(provider, kept));
         }

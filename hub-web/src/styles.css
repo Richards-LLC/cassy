@@ -2750,7 +2750,7 @@ dialog.context-sheet[data-section="progress"] .context-sheet-where { display: bl
 .project-card-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-1); min-width: 0; padding-right: var(--sk-project-card-seal, 0px); }
 .project-card-toggle { display: flex; flex: 1 0 auto; align-items: center; gap: var(--space-1); min-width: 0; max-width: 100%; min-height: 32px; padding: var(--space-1) var(--space-2); border: 0; border-radius: var(--radius-control); background: var(--color-transparent); color: var(--ink); text-align: left; }
 .project-card-toggle:hover { background: var(--bg-hover); color: var(--ink); }
-.project-card-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--weight-semibold) var(--fs-md)/var(--line-ui) var(--font-ui); }
+.project-card-name { min-width: 0; overflow-wrap: anywhere; font: var(--weight-semibold) var(--fs-md)/var(--line-ui) var(--font-ui); }
 .project-card-chevron { color: var(--ink-mid); font-size: var(--fs-xs); opacity: 0; }
 .project-card-toggle:is(:hover, :focus-visible) .project-card-chevron, .project-card-toggle[aria-expanded="false"] .project-card-chevron { opacity: 1; }
 .project-card-toggle[aria-expanded="false"] .project-card-chevron { rotate: -90deg; }
@@ -2769,7 +2769,7 @@ dialog.context-sheet[data-section="progress"] .context-sheet-where { display: bl
 .hub-restart:hover:not(:disabled) { background: var(--bg-hover); }
 .hub-restart:disabled { border-color: var(--color-transparent); color: var(--ink-mid); }
 .fleet-update { margin: 0 var(--space-2) var(--space-2); padding: 0 var(--space-2); color: var(--ink-mid); font: var(--weight-regular) var(--fs-xs)/var(--line-ui) var(--font-ui); overflow-wrap: anywhere; }
-.project-machine-chip { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); min-width: 0; max-width: 100%; min-height: 28px; padding: 0 var(--space-1); border: 0; border-radius: var(--radius-pill); background: var(--color-transparent); color: var(--ink-mid); font: var(--weight-regular) var(--fs-xs)/var(--line-ui) var(--font-ui); overflow-wrap: anywhere; }
+.project-machine-chip { display: inline-grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: var(--space-1); min-width: 0; max-width: 100%; min-height: 28px; padding: 0 var(--space-1); border: 0; border-radius: var(--radius-pill); background: var(--color-transparent); color: var(--ink-mid); font: var(--weight-regular) var(--fs-xs)/var(--line-ui) var(--font-ui); text-align: left; overflow-wrap: anywhere; }
 .project-machine-chip:hover { background: var(--bg-hover); color: var(--ink); }
 .machine-version { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-2); min-width: 0; max-width: 100%; color: var(--warn-text); font-size: var(--fs-xs); overflow-wrap: anywhere; }
 .machine-version-installed { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }

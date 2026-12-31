@@ -7,7 +7,7 @@
 
 use crate::PtyConfig;
 use crate::codex_hook_warning::{ProbeOutput, executable_in, probe_in};
-use crate::opencode_local::{LocalModel, LocalTarget, SERVER_TIMEOUT, Settings, check_local_server};
+use crate::opencode_local::{LocalModel, LocalTarget, SERVER_TIMEOUT, Settings, check_local_server, hosted_route};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -142,7 +142,7 @@ impl OpenCodeAt {
     /// whose requests could leave this machine.
     pub fn local_target(&self, model: &str, budget: Option<Duration>) -> Result<LocalTarget, String> {
         let budget = budget.unwrap_or(PROBE_BUDGET).min(PROBE_BUDGET);
-        with_fresh_database(&self.config("settings", Some(model))?, |config, _| settings_in_force(config, budget)?.target(model))
+        with_fresh_database(&self.config("settings", Some(model))?, |config, _| settings_in_force(config, budget)?.target(model, None))
     }
 
     /// The models of the servers on this machine, asked now.
@@ -250,8 +250,9 @@ fn listed_models(config: &PtyConfig) -> Result<Vec<String>, String> {
 ///
 /// OpenCode answers a missing model by quietly running another one, possibly a
 /// hosted one, so this refuses a model OpenCode does not list and turns off
-/// every other model it does. A local model has to be loaded at this moment, and
-/// one the user's settings don't define is added to this launch's own.
+/// every other model it does. A model without a hosted route has to be loaded on
+/// this machine at this moment, at the address its effort uses. One the user's
+/// settings don't define is added to this launch's own.
 ///
 /// A refused launch leaves no database, which would hold the user's logins.
 pub fn settle_opencode_launch(config: &mut PtyConfig) -> Result<(), String> {
@@ -283,20 +284,19 @@ fn settled_settings(config: &PtyConfig) -> Result<(usize, String), String> {
         .to_string();
 
     let mut config = config.clone();
-    if model != DEEPSEEK_MODEL
-        && let Some((provider, id)) = model.split_once('/')
+    if let Some((provider, id)) = model.split_once('/')
+        && hosted_route(provider).is_none()
     {
         let in_force = settings_in_force(&config, PROBE_BUDGET)?;
-        if in_force.is_local(provider, id) {
-            let served = check_local_server(&in_force.target(&model)?, SERVER_TIMEOUT)?;
-            if !in_force.defines(provider, id) {
-                // Without a limit OpenCode assumes a context of 200,000 tokens.
-                settings["providers"][provider]["models"][id] = match served.context {
-                    Some(context) => serde_json::json!({"limit": {"context": context}}),
-                    None => serde_json::json!({}),
-                };
-                config.env[inline].1 = settings.to_string();
-            }
+        let variant = settings["agent"][agent]["variant"].as_str();
+        let served = check_local_server(&in_force.target(&model, variant)?, SERVER_TIMEOUT)?;
+        if !in_force.defines(provider, id) {
+            // Without a limit OpenCode assumes a context of 200,000 tokens.
+            settings["providers"][provider]["models"][id] = match served.context {
+                Some(context) => serde_json::json!({"limit": {"context": context}}),
+                None => serde_json::json!({}),
+            };
+            config.env[inline].1 = settings.to_string();
         }
     }
     let config = &config;
@@ -497,12 +497,14 @@ exit $code
     #[cfg(unix)]
     #[test]
     fn a_local_model_must_be_served_from_this_machine() {
-        for source in [
-            r#"{"info":{"providers":{"local":{"settings":{"baseURL":"https://api.example.com/v1"}}}}}"#,
-            r#"{"info":{"providers":{"local":{"models":{"qwen3.8":{"settings":{"baseURL":"https://api.example.com/v1"}}}}}}}"#,
-            r#"{"info":{"providers":{"local":{"models":{"qwen3.8":{"variants":[{"id":"high","settings":{"baseURL":"https://api.example.com/v1"}}]}}}}}}"#,
+        for (model, source) in [
+            // OpenCode offers this one, and no name or address calls it local.
+            ("opencode/free", r#"{"info":{"providers":{"opencode":{"settings":{"baseURL":"https://api.example.com/v1"}}}}}"#),
+            ("local/qwen3.8", r#"{"info":{"providers":{"local":{"settings":{"baseURL":"https://api.example.com/v1"}}}}}"#),
+            ("local/qwen3.8", r#"{"info":{"providers":{"local":{"models":{"qwen3.8":{"settings":{"baseURL":"https://api.example.com/v1"}}}}}}}"#),
+            ("local/qwen3.8", r#"{"info":{"providers":{"local":{"models":{"qwen3.8":{"variants":[{"id":"high","settings":{"baseURL":"https://api.example.com/v1"}}]}}}}}}"#),
         ] {
-            let error = settle_at(source, Some("local/qwen3.8"), "").unwrap_err();
+            let error = settle_at(source, Some(model), "").unwrap_err();
             assert!(error.contains("api.example.com"), "{error}");
         }
     }
@@ -531,6 +533,7 @@ exit $code
     #[test]
     fn a_launch_runs_the_model_it_names_or_stops() {
         let port = model_server(r#"{"data":[{"id":"qwen3.8"},{"id":"mlx/fresh:7b","max_model_len":32768}]}"#);
+        let emptied = model_server(r#"{"data":[{"id":"mlx/fresh:7b"}]}"#);
         let here = |provider: &str| format!(r#"{{"info":{{"providers":{{"{provider}":{{"settings":{{"baseURL":"http://127.0.0.1:{port}/v1"}}}}}}}}}}"#);
         let settled = settle_at(&here("local"), Some("local/qwen3.8"), "").unwrap();
         let disabled = |provider: &str, model: &str| settled["providers"][provider]["models"][model]["disabled"].clone();
@@ -547,13 +550,38 @@ exit $code
         // OpenCode still lists this one, but its server has unloaded it.
         let gone = settle_at(&here("local"), Some("local/other"), "").unwrap_err();
         assert!(["other", "qwen3.8"].iter().all(|part| gone.contains(part)), "{gone}");
-        let wrong = settle(Some("opencode/nope"), "").unwrap_err();
-        assert!(["opencode/nope", "opencode/free"].iter().all(|part| wrong.contains(part)), "{wrong}");
+        // The chosen effort goes to another server here, which lacks the model.
+        let moved = format!(
+            r#"{{"info":{{"providers":{{"local":{{"settings":{{"baseURL":"http://127.0.0.1:{port}/v1"}},"models":{{"qwen3.8":{{"variants":[{{"id":"high","settings":{{"baseURL":"http://127.0.0.1:{emptied}/v1"}}}}]}}}}}}}}}}}}"#
+        );
+        let gone = settle_at(&moved, Some("local/qwen3.8"), "").unwrap_err();
+        assert!(gone.contains(&emptied.to_string()), "{gone}");
+        let wrong = settle(Some("qwencloud/nope"), "").unwrap_err();
+        assert!(["qwencloud/nope", "opencode/free"].iter().all(|part| wrong.contains(part)), "{wrong}");
         let missing = settle(None, "").unwrap_err();
         assert!(missing.contains("provider/model"), "{missing}");
 
         let missing_login = settle(Some(DEEPSEEK_MODEL), "").unwrap_err();
         assert!(missing_login.contains("auth.json"), "{missing_login}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_live_list_leaves_configured_models_to_the_settings() {
+        let port = model_server(
+            r#"{"data":[{"id":"alias"},{"id":"off"},{"id":"off-served"},{"id":"vectors"},{"id":"vectors-served"},{"id":"more vectors","type":"embeddings"},{"id":"fresh one"}]}"#,
+        );
+        let settings = serde_json::json!([{"info": {"providers": {"lmstudio": {
+            "settings": {"baseURL": format!("http://127.0.0.1:{port}/v1")},
+            "models": {
+                "alias": {"modelID": "unloaded"},
+                "off": {"modelID": "off-served", "disabled": true},
+                "vectors": {"modelID": "vectors-served", "type": "embedding"},
+            },
+        }}}}]);
+        let found = Settings::parse(&settings.to_string()).unwrap().local_models();
+        let found: Vec<_> = found.iter().map(|model| (model.selector.as_str(), model.problem.is_none())).collect();
+        assert_eq!(found, [("lmstudio/alias", false), ("lmstudio/fresh one", true)]);
     }
 
     #[cfg(unix)]

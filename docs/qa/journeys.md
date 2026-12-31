@@ -789,7 +789,7 @@ conversation shows the terminal canvas or sits on a bare panel for more than
 4. Expand a unified diff
 5. Decode an inline image without moving its file caption
 6. Play video and audio on demand; unavailable files keep Open
-7. A supervisor reply shows its screenshot inline and keeps refused images as text — machine and `https` images, each in its own shape
+7. A supervisor reply shows its screenshot inline and names the refused image — machine and `https` images, each in its own shape
 8. Read quotes, rules, struck text, tasks and a four-level list
 9. Drag the divider with mouse or touch, then use the keyboard
 10. Choose 2-up, onion skin and difference, tap an image, and close the Stage

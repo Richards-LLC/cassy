@@ -493,8 +493,8 @@ for (const variant of variants) {
     test(`HUB-J22 inline reply images · ${variant.name}`, journeyPart, async ({ page, journey }, testInfo) => {
       const hub = await journey.hub({ machines: [ATLAS], paired: ["atlas"] });
       const png = readFileSync(new URL("../media/evidence.png", import.meta.url));
-      const shown = "/repo/qa/desktop.png", relative = "cas-85bfb/after/desktop.png";
-      const admitted = [`file-${Buffer.from(shown).toString("base64url")}`, `local-${Buffer.from(relative).toString("base64url")}`];
+      const shown = "/repo/qa/desktop.png", relative = "cas-85bfb/after/desktop.png", spaced = "/repo/qa/Screenshot (1) phone.png";
+      const admitted = [`file-${Buffer.from(shown).toString("base64url")}`, `local-${Buffer.from(relative).toString("base64url")}`, `file-${Buffer.from(spaced).toString("base64url")}`];
       const tickets: string[] = [];
       await page.route(`**/v1/sessions/${PELICAN}/artifacts/*/ticket`, route => {
         const id = decodeURIComponent(new URL(route.request().url()).pathname.split("/")[5]!);
@@ -506,7 +506,7 @@ for (const variant of variants) {
       for (const id of admitted) await page.route(`**/v1/sessions/${PELICAN}/artifacts/${id}/content?*`, async route => { await bytesHeld; await route.fulfill({ contentType: "image/png", body: png, headers: { "cache-control": "private, no-store" } }); });
       await page.route("https://example.com/phone.svg", route => route.fulfill({ contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="390" height="844"><rect width="390" height="844" fill="steelblue"/><circle cx="195" cy="120" r="60" fill="white"/></svg>' }));
       const log = page.getByRole("log");
-      await journey.stage("A supervisor reply shows its screenshot inline and keeps refused images as text", async () => {
+      await journey.stage("A supervisor reply shows its screenshot inline and names the refused image", async () => {
         await journey.open();
         await conversationRow(page).click();
         await expect(connection(page)).toHaveAttribute("data-phase", "live"); await expect(connection(page)).toHaveAttribute("data-degraded", "false");
@@ -519,7 +519,8 @@ for (const variant of variants) {
         releaseBytes();
         await expect(log.getByRole("button", { name: "Epic progress at desktop width. Enlarge image" })).toHaveAttribute("data-state", "ready");
         expect(await image.evaluate(node => (node as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
-        await expect(log).toContainText("![Outside the write roots](/etc/shadow.png)");
+        await expect(log.getByText(/^\/etc\/shadow\.png · Preview unavailable/)).toBeVisible();
+        await expect(log).not.toContainText("![Outside the write roots]");
         await expect(log).toContainText("![Remote](http://example.com/x.png)");
         const phone = log.getByRole("button", { name: "Phone screen. Enlarge image" });
         await expect(phone).toHaveAttribute("data-state", "ready");
@@ -558,8 +559,18 @@ for (const variant of variants) {
         await expect(viewer).toBeHidden();
         await expect(opener).toBeFocused();
       });
-      await journey.stage("Read each refused contact-sheet source and open the remaining picture", async () => {
+      await journey.stage("See three pictures, then read each refused contact-sheet path and open the remaining picture", async () => {
+        hub.supervisorSays(PELICAN, `Three concepts\n\n![Concept A](file://${shown})\n![Concept B](<${spaced}>)\n![Concept C](/repo/qa/desktop.png)`);
+        const concepts = log.locator(".conversation-turn").filter({ hasText: "Three concepts" });
+        for (const name of ["Concept A", "Concept B", "Concept C"]) {
+          const concept = concepts.getByRole("button", { name: `${name}. Enlarge image` });
+          await concept.scrollIntoViewIfNeeded();
+          await expect(concept).toHaveAttribute("data-state", "ready");
+          expect((await concept.boundingBox())!.width).toBeGreaterThanOrEqual(120);
+        }
+        await concepts.screenshot({ path: testInfo.outputPath("contact-sheet-three.png") });
         const refused = ["![Gone one](/repo/a.png)", "![Gone two](/repo/b.png)", "![Gone three](/repo/c.png)"];
+        const unavailable = (line: string) => `${line.slice(line.indexOf("(") + 1, -1)} · Preview unavailable. Check file access or reload to try again.`;
         for (const mixed of [false, true]) {
           const title = mixed ? "One picture available" : "All pictures refused";
           const lines = mixed ? [refused[0]!, `![Remaining picture](${relative})`, refused[2]!] : refused;
@@ -567,7 +578,8 @@ for (const variant of variants) {
           const reply = log.locator(".conversation-turn").filter({ hasText: title });
           const remaining = reply.getByRole("button", { name: "Remaining picture. Enlarge image" });
           const refusedLines = lines.filter(line => refused.includes(line));
-          for (const line of refusedLines) await expect(reply).toContainText(line);
+          for (const line of refusedLines) await expect(reply).toContainText(unavailable(line));
+          await expect(reply).not.toContainText("![");
           await expect(reply.locator(".markdown-image")).toHaveCount(mixed ? 1 : 0);
           if (mixed) await expect(remaining).toHaveAttribute("data-state", "ready");
           await reply.screenshot({ path: testInfo.outputPath(`contact-sheet-${mixed ? "mixed" : "refused"}.png`) });
@@ -577,7 +589,7 @@ for (const variant of variants) {
 
           let bottom = -Infinity;
           for (const line of refusedLines) {
-            const source = reply.getByText(line, { exact: true });
+            const source = reply.getByText(unavailable(line), { exact: true });
             await expect(source).toBeVisible();
             const box = (await source.boundingBox())!;
             expect(box.y).toBeGreaterThanOrEqual(bottom);
@@ -847,24 +859,36 @@ const REPORT_FILES = {
 const REPORT_PAPER = { light: "rgb(247, 244, 238)", dark: "rgb(21, 23, 29)" } as const;
 const REPORT_INK = { light: "rgb(27, 29, 35)", dark: "rgb(242, 240, 234)" } as const;
 
+const replyFiles = async (page: Page, journey: Parameters<Parameters<typeof test>[2]>[0]["journey"], origin: string) => {
+  const files = [
+    { path: "/repo/.cas/worktrees/worker/QA screenshot.png", name: "QA screenshot.png", mime: "image/png", body: readFileSync(new URL("../media/evidence.png", import.meta.url)) },
+    { path: "/Downloads/Report.pdf", name: "Report.pdf", mime: "application/pdf", body: readFileSync(new URL("../media/evidence.pdf", import.meta.url)) },
+    { path: "/repo/docs/report.html", name: "report.html", mime: "text/html", body: Buffer.from(REPORT) },
+    { path: "/repo/docs/notes.md", name: "notes.md", mime: "text/markdown", body: Buffer.from("# Markdown report ready\n\n**Reviewed** on the owning machine.\n\n- [x] Checked\n\n![Evidence beside the notes](../evidence.png)") },
+  ].map(file => ({ ...file, id: `file-${Buffer.from(file.path).toString("base64url")}` }));
+  const report = files[2]!;
+  const hub = await journey.hub({ machines: [ATLAS], paired: ["atlas"], baseUrls: { atlas: origin }, visualPages: { [report.id]: { mime: "text/html; charset=utf-8", body: REPORT }, ...REPORT_FILES } });
+  const later = { ...files[0]!, path: "/repo/later.png", name: "Later screenshot.png", id: `file-${Buffer.from("/repo/later.png").toString("base64url")}` };
+  const named = { ...files[0]!, path: "/repo/evidence.png", name: "evidence.png", id: `file-${Buffer.from("/repo/evidence.png").toString("base64url")}` };
+  const previews = [...files, later, named];
+  const tickets: string[] = [];
+  await page.route(`**/v1/sessions/${PELICAN}/artifacts/*/ticket`, route => {
+    const id = decodeURIComponent(new URL(route.request().url()).pathname.split("/")[5]!);
+    tickets.push(id);
+    const file = previews.find(file => file.id === id);
+    return file ? route.fulfill({ json: { ticket: "file-card-ticket", expires_at: new Date(journeyNow() + 60_000).toISOString(), name: file.name, mime: file.mime } }) : route.fulfill({ status: 404, json: { error: "not_found" } });
+  });
+  for (const file of previews) await page.route(`**/v1/sessions/${PELICAN}/artifacts/${file.id}/content?*`, route => route.fulfill({ contentType: file.mime.startsWith("text/") ? "text/plain; charset=utf-8" : file.mime, body: file.body }));
+  return { hub, files, report, later, named, tickets };
+};
+
 for (const variant of variants) {
   test.describe(`reply file cards ${variant.name}`, () => {
     test.use({ viewport: { width: variant.width, height: variant.height }, colorScheme: variant.scheme });
     test(`HUB-J22 reply paths show file previews with Open and Copy path · ${variant.name}`, journeyPart, async ({ page, journey, baseURL }, testInfo) => {
       const origin = new URL(baseURL!).origin;
       await underHubPolicy(page, origin);
-      const files = [
-        { path: "/repo/.cas/worktrees/worker/QA screenshot.png", name: "QA screenshot.png", mime: "image/png", body: readFileSync(new URL("../media/evidence.png", import.meta.url)) },
-        { path: "/Downloads/Report.pdf", name: "Report.pdf", mime: "application/pdf", body: readFileSync(new URL("../media/evidence.pdf", import.meta.url)) },
-        { path: "/repo/docs/report.html", name: "report.html", mime: "text/html", body: Buffer.from(REPORT) },
-        { path: "/repo/docs/notes.md", name: "notes.md", mime: "text/markdown", body: Buffer.from("# Markdown report ready\n\n**Reviewed** on the owning machine.\n\n- [x] Checked\n\n![Evidence beside the notes](../evidence.png)") },
-      ].map(file => ({ ...file, id: `file-${Buffer.from(file.path).toString("base64url")}` }));
-      const report = files[2]!;
-      const hub = await journey.hub({ machines: [ATLAS], paired: ["atlas"], baseUrls: { atlas: origin }, visualPages: { [report.id]: { mime: "text/html; charset=utf-8", body: REPORT }, ...REPORT_FILES } });
-      const later = { ...files[0]!, path: "/repo/later.png", name: "Later screenshot.png", id: `file-${Buffer.from("/repo/later.png").toString("base64url")}` };
-      const named = { ...files[0]!, path: "/repo/evidence.png", name: "evidence.png", id: `file-${Buffer.from("/repo/evidence.png").toString("base64url")}` };
-      const previews = [...files, later, named];
-      const tickets: string[] = [];
+      const { hub, files, report, later, named, tickets } = await replyFiles(page, journey, origin);
       const readReport = async (frame: Locator, scheme: "light" | "dark" = variant.scheme) => {
         await expect(frame).toHaveAttribute("sandbox", PAGE_SANDBOX);
         await expect(frame).toHaveAttribute("allow", "");
@@ -891,13 +915,6 @@ for (const variant of variants) {
         expect(await inside.locator("canvas").evaluate((canvas: HTMLCanvasElement) => [...canvas.getContext("2d")!.getImageData(20, 20, 1, 1).data])).toEqual([47, 111, 222, 255]);
         expect(await body.evaluate(() => { try { return parent.document.body.textContent; } catch { return "blocked"; } })).toBe("blocked");
       };
-      await page.route(`**/v1/sessions/${PELICAN}/artifacts/*/ticket`, route => {
-        const id = decodeURIComponent(new URL(route.request().url()).pathname.split("/")[5]!);
-        tickets.push(id);
-        const file = previews.find(file => file.id === id);
-        return file ? route.fulfill({ json: { ticket: "file-card-ticket", expires_at: new Date(journeyNow() + 60_000).toISOString(), name: file.name, mime: file.mime } }) : route.fulfill({ status: 404, json: { error: "not_found" } });
-      });
-      for (const file of previews) await page.route(`**/v1/sessions/${PELICAN}/artifacts/${file.id}/content?*`, route => route.fulfill({ contentType: file.mime.startsWith("text/") ? "text/plain; charset=utf-8" : file.mime, body: file.body }));
       const log = page.getByRole("log");
       await journey.stage("Read four admitted path previews; refused paths remain text", async () => {
         await journey.open(); await conversationRow(page).click();
@@ -1010,6 +1027,15 @@ for (const variant of variants) {
           await page.keyboard.press("Escape"); await expect(viewer).toBeHidden(); await expect(opener).toBeFocused();
         }
       });
+    });
+    test(`HUB-J22 a quiet report opens both documents live, and after a reload that finds the machine down · ${variant.name}`, journeyPart, async ({ page, journey, baseURL }, testInfo) => {
+      const origin = new URL(baseURL!).origin;
+      await underHubPolicy(page, origin);
+      const { hub, files, report, named } = await replyFiles(page, journey, origin);
+      const log = page.getByRole("log");
+      await journey.open(); await conversationRow(page).click();
+      await expect(connection(page)).toHaveAttribute("data-phase", "live");
+      await hub.socketOpen(PELICAN);
       await journey.stage("Read a quiet report and open both documents live and after reload", async () => {
         const pdf = files[1]!;
         const media = `![Report preview](${named.path})\n${pdf.path}\n${report.path}`;
@@ -1025,8 +1051,16 @@ for (const variant of variants) {
           hub.supervisorSays(PELICAN, `<cas-message-quiet/>\n${body}`, { kind: "status" });
           const turn = log.getByTestId("conversation-turn").filter({ hasText: match });
           for (const state of ["live", "reloaded"]) {
-            if (state === "reloaded") await page.reload();
-            await expect(connection(page)).toHaveAttribute("data-phase", "live");
+            if (state === "reloaded" && layout === "short") await page.reload();
+            else if (state === "reloaded") {
+              await hub.down("atlas", { sockets: "close" });
+              await page.reload();
+              await expect(turn.getByText(/No connection to the machine right now/)).toHaveCount(3);
+              await expect(turn).not.toContainText("cas-message-quiet");
+              await page.screenshot({ animations: "disabled", path: testInfo.outputPath(`report-${layout}-before-live.png`) });
+              await hub.up("atlas");
+            }
+            await expect(connection(page)).toHaveAttribute("data-phase", "live", { timeout: 30_000 });
             await expect(log.getByTestId("coalesce")).toHaveText("Building the report");
             if (layout === "block") {
               await expect(turn.locator("strong")).toHaveText("Review bundle");

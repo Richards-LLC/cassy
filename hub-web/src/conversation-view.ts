@@ -1232,6 +1232,7 @@ export class ConversationView {
         if (previous) {
           if (previous.parentNode === node) previous.before(bubble);
           const fences = bubble.querySelectorAll<HTMLElement>(".code-frame");
+          const images = bubble.querySelectorAll<HTMLElement>(REPLY_IMAGES);
           const nested = [...previous.querySelectorAll<HTMLElement>("[data-attachment-signature]")];
           [...bubble.querySelectorAll<HTMLElement>("[data-attachment-signature]")].forEach((sheet, index) => {
             const kept = nested[index];
@@ -1241,6 +1242,11 @@ export class ConversationView {
           for (const holder of bubble.querySelectorAll<HTMLElement>(".reply-file-pending")) {
             const kept = cards.findIndex((card) => card.dataset.filePath === holder.dataset.filePath);
             if (kept >= 0) putInPlace(holder, cards.splice(kept, 1)[0]!);
+          }
+          const pictures = [...previous.querySelectorAll<HTMLElement>(REPLY_IMAGES)];
+          for (const image of images) {
+            const kept = pictures.findIndex((drawn) => imageIdentity(drawn) === imageIdentity(image));
+            if (kept >= 0) putInPlace(image, pictures.splice(kept, 1)[0]!);
           }
           const frames = [...previous.querySelectorAll<HTMLElement>(".code-frame:not(:has([data-rich-state='fallback']))")];
           for (const frame of fences) {
@@ -1659,6 +1665,13 @@ function paragraphs(document: Document, text: string): HTMLElement[] {
 function putInPlace(fresh: HTMLElement, drawn: HTMLElement): void {
   placeBefore(fresh.parentElement!, drawn, fresh);
   fresh.remove();
+}
+
+// A comparison moves whole: its divider and its shape come from the images it already loaded.
+const REPLY_IMAGES = ".image-compare, .markdown-image:not(.image-compare *)";
+function imageIdentity(node: HTMLElement): string {
+  const images = node.matches(".markdown-image") ? [node] : [...node.querySelectorAll<HTMLElement>(".markdown-image")];
+  return JSON.stringify(images.map((image) => image.dataset.imageSource));
 }
 
 function fenceIdentity(frame: HTMLElement): string {

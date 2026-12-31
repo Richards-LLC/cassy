@@ -1,6 +1,6 @@
 import "./rich-content.css";
 import { artifactOpenFailure, type ArtifactViewResult } from "./artifact-open";
-import { showNaturalAspect } from "./reply-images";
+import { NO_CONNECTION, showNaturalAspect } from "./reply-images";
 import type { ArtifactRef } from "./types";
 
 export function installMediaPreviews(document: Document): void {
@@ -57,7 +57,7 @@ export function installMediaPreviews(document: Document): void {
 }
 
 const PREVIEW_REASONS = {
-  noConnection: "No connection to the machine right now. This loads when it's back.",
+  noConnection: NO_CONNECTION,
   unreadable: "This file couldn't be loaded. It may be damaged or gone from the machine.",
   wrongFile: "The machine answered with a different file, so it wasn't shown.",
 } as const;

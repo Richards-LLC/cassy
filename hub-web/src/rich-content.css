@@ -20,7 +20,7 @@
 .rich-media > p { padding: var(--space-3); font: var(--fs-meta)/1.4 var(--font-ui); text-align: center; }
 .rich-attachment { min-width: 0; max-width: 100%; }
 .rich-attachment > .sheet { width: 100%; box-sizing: border-box; }
-.preview-note { display: block; color: var(--ink-mid); font: var(--weight-regular) var(--fs-xs)/1.4 var(--font-ui); }
+.preview-note { display: block; overflow-wrap: anywhere; color: var(--ink-mid); font: var(--weight-regular) var(--fs-xs)/1.4 var(--font-ui); }
 .bub > .rich-attachment + .sheet, .bub > .sheet + .rich-attachment, .bub > .rich-attachment + .rich-attachment { margin-top: var(--space-2); }
 .rich-live { overflow: hidden; border-radius: 0 0 var(--radius-container) var(--radius-container); background: var(--sheet-bg); }
 .rich-deck { margin: 0; padding: var(--space-3); color: var(--ink); background: var(--sheet-bg); }

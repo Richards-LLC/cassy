@@ -5,7 +5,7 @@ import { documentPreview } from "./reply-documents";
 
 afterEach(() => { document.body.replaceChildren(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
-it("resolves a Markdown file's images through the session, relative to the file, and keeps a refused one as its source", async () => {
+it("resolves a Markdown file's images through the session, relative to the file, and names a refused one", async () => {
   const viewport = document.createElement("div"); document.body.append(viewport);
   const source = "# Review\n\n![Published](artifact:art-1)\n\n![Sibling](./assets/../shots/phone.png)\n\n![Above](../top.svg)\n\n![Refused](/outside/shot.png)";
   const reference = (path: string) => `file-${btoa(path).replace(/=+$/, "")}`;
@@ -21,7 +21,7 @@ it("resolves a Markdown file's images through the session, relative to the file,
   const shown = ["art-1", reference("/repo/docs/shots/phone.png"), reference("/repo/top.svg")];
   await vi.waitFor(() => expect([...viewport.querySelectorAll("img")].map(image => image.getAttribute("src"))).toEqual(shown.map(id => `https://machine.test/${id}`)));
   expect(asked).toEqual([...shown, reference("/outside/shot.png")]);
-  expect(viewport.textContent).toContain("![Refused](/outside/shot.png)");
+  expect(viewport.textContent).toContain("/outside/shot.png · Preview unavailable");
   expect(fetch).toHaveBeenCalledOnce();
 });
 

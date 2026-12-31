@@ -2,7 +2,7 @@ import { appendEmojiText } from "./emoji-text";
 import { createCodeFrame } from "./code-frame";
 import {
   bareFilePathAt, filePlaceholder, fileReference, imagePlaceholder, imageReference,
-  isLocalFilePath, localFileUrlPath, pairReplyImages,
+  isLocalFilePath, localFileUrlPath, pairReplyImages, unwrapLinkTarget,
 } from "./reply-images";
 import { URL_PATTERN } from "./terminal-links";
 import { replyLinkElement } from "./reply-links";
@@ -112,8 +112,14 @@ function isSafeLinkUrl(url: string): boolean {
   return /^https:\/\//i.test(url) && !/[\s<>]/.test(url);
 }
 
-function unwrapLinkTarget(target: string): string {
-  return target.startsWith("<") && target.endsWith(">") ? target.slice(1, -1) : target;
+function imageAt(source: string, index: number): { alt: string; reference: string | undefined; end: number } | undefined {
+  if (!source.startsWith("![", index)) return undefined;
+  const labelEnd = source.indexOf("](", index + 2), target = labelEnd + 2;
+  if (labelEnd < 0) return undefined;
+  const bracketEnd = source[target] === "<" ? source.indexOf(">)", target) : -1;
+  const close = bracketEnd < 0 ? source.indexOf(")", target) : bracketEnd + 1;
+  if (close <= target) return undefined;
+  return { alt: source.slice(index + 2, labelEnd).trim(), reference: imageReference(source.slice(target, close)), end: close + 1 };
 }
 
 function linkedPath(target: string): string {
@@ -176,18 +182,14 @@ export function appendInline(document: Document, parent: HTMLElement, source: st
       }
     }
 
-    if (source[index] === "!" && source[index + 1] === "[") {
-      const labelEnd = source.indexOf("](", index + 2);
-      const urlEnd = labelEnd < 0 ? -1 : source.indexOf(")", labelEnd + 2);
-      if (labelEnd >= index + 2 && urlEnd > labelEnd + 2) {
-        const text = source.slice(index, urlEnd + 1);
-        const reference = imageReference(source.slice(labelEnd + 2, urlEnd));
-        flush(index);
-        parent.append(reference ? imagePlaceholder(document, source.slice(index + 2, labelEnd).trim(), reference, text) : document.createTextNode(text));
-        index = urlEnd + 1;
-        plainStart = index;
-        continue;
-      }
+    const image = imageAt(source, index);
+    if (image) {
+      const text = source.slice(index, image.end);
+      flush(index);
+      parent.append(image.reference ? imagePlaceholder(document, image.alt, image.reference, text) : document.createTextNode(text));
+      index = image.end;
+      plainStart = index;
+      continue;
     }
 
     if (source[index] === "[") {
@@ -297,13 +299,8 @@ function inlinePlainText(source: string): string {
       const close = source.indexOf("`", index + 1);
       if (close > index + 1) { output += source.slice(index + 1, close); index = close + 1; continue; }
     }
-    if (source[index] === "!" && source[index + 1] === "[") {
-      const labelEnd = source.indexOf("](", index + 2);
-      const urlEnd = labelEnd < 0 ? -1 : source.indexOf(")", labelEnd + 2);
-      if (labelEnd >= index + 2 && urlEnd > labelEnd + 2 && imageReference(source.slice(labelEnd + 2, urlEnd))) {
-        output += source.slice(index + 2, labelEnd).trim() || "Image"; index = urlEnd + 1; continue;
-      }
-    }
+    const image = imageAt(source, index);
+    if (image?.reference) { output += image.alt || "Image"; index = image.end; continue; }
     if (source[index] === "[") {
       const labelEnd = source.indexOf("](", index + 1);
       const urlEnd = labelEnd < 0 ? -1 : source.indexOf(")", labelEnd + 2);

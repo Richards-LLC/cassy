@@ -431,15 +431,15 @@ it("pairs only consecutive Before/After image alt text, including admitted file-
   }
 });
 
-it("renders artifact, artifacts-directory and https images, and falls back to the reply's text when one is refused or doesn't load (cas-85bfb)", async () => {
+it("renders artifact, artifacts-directory and https images, and names the file when one is refused or doesn't load (cas-85bfb)", async () => {
   const { hydrateReplyImages } = await import("./reply-images");
-  const lines = ["![After](artifact:art-1)", "![Phone](cas-1/after/phone.png)", "![Remote](http://example.com/x.png)", "![Data](data:image/png;base64,AA)", "![Script](javascript:alert(1))", "![Text](notes.txt)", "![Refused](/etc/shadow.png)", "![Web](https://example.com/x.png)", "![Checkout](/repo/shot.png)"];
+  const lines = ["![After](artifact:art-1)", "![Phone](cas-1/after/phone.png)", "![Remote](http://example.com/x.png)", "![Data](data:image/png;base64,AA)", "![Script](javascript:alert(1))", "![Text](notes.txt)", "![Refused](/etc/shadow.png)", "![Web](https://example.com/x.png)", "![Checkout](/repo/shot.png)", "![Url](file:///repo/shot.png)", "![Angle](</repo/shot (1).png>)", "![Spaces](/repo/my shot.png)", "![Scheme](//evil.test/x.png)"];
   const root = document.createElement("div");
   root.append(...renderMarkdown(document, lines.join("\n\n")));
   const refs = [...root.querySelectorAll<HTMLElement>(".markdown-image")].map(node => node.dataset.imageRef);
   const checkout = `file-${btoa("/repo/shot.png").replace(/=+$/, "")}`;
-  expect(refs).toEqual(["art-1", `local-${btoa("cas-1/after/phone.png").replace(/=+$/, "")}`, `file-${btoa("/etc/shadow.png").replace(/=+$/, "")}`, "https://example.com/x.png", checkout]);
-  for (const literal of lines.slice(2, 6)) expect(root.textContent).toContain(literal);
+  expect(refs).toEqual(["art-1", `local-${btoa("cas-1/after/phone.png").replace(/=+$/, "")}`, `file-${btoa("/etc/shadow.png").replace(/=+$/, "")}`, "https://example.com/x.png", checkout, checkout, `file-${btoa("/repo/shot (1).png").replace(/=+$/, "")}`, `file-${btoa("/repo/my shot.png").replace(/=+$/, "")}`]);
+  for (const literal of [...lines.slice(2, 6), lines.at(-1)!]) expect(root.textContent).toContain(literal);
   expect([...root.querySelectorAll("img[src]")].map(image => image.getAttribute("src"))).toEqual(["https://example.com/x.png"]);
   const resolve = vi.fn(async (reference: string) => reference === "art-1" || reference === checkout
     ? { ok: true as const, view: { artifact_id: reference, url: `https://machine.test/v1/sessions/s/artifacts/${reference}/content?t=x` } }
@@ -447,12 +447,13 @@ it("renders artifact, artifacts-directory and https images, and falls back to th
   hydrateReplyImages([root], resolve);
   expect(resolve).not.toHaveBeenCalledWith("https://example.com/x.png");
   root.querySelector('img[alt="Web"]')!.dispatchEvent(new Event("error"));
-  expect(root.textContent).toContain("![Web](https://example.com/x.png)");
+  expect(root.textContent).toContain("https://example.com/x.png · Preview unavailable");
+  expect(root.textContent).not.toContain("![Web]");
   await vi.waitFor(() => expect([...root.querySelectorAll(".markdown-image img")].map(image => image.getAttribute("src"))).toEqual(
-    ["art-1", checkout].map(reference => `https://machine.test/v1/sessions/s/artifacts/${reference}/content?t=x`)));
+    ["art-1", checkout, checkout].map(reference => `https://machine.test/v1/sessions/s/artifacts/${reference}/content?t=x`)));
   expect(root.querySelector("img")?.getAttribute("loading")).toBe("lazy");
-  expect(root.textContent).toContain("![Refused](/etc/shadow.png)");
-  expect(root.textContent).toContain("![Phone](cas-1/after/phone.png)");
+  expect(root.textContent).toContain("/etc/shadow.png · Preview unavailable");
+  expect(root.textContent).toContain("cas-1/after/phone.png · Preview unavailable");
   expect(plainTextMarkdown("Ready.\n\n![Desktop after](cas-1/after/desktop.png)")).toBe("Ready. Desktop after");
   const pair = document.createElement("div");
   pair.append(...renderMarkdown(document, "![Before](artifact:art-1)\n\n![After](cas-1/refused.png)"));
@@ -460,7 +461,8 @@ it("renders artifact, artifacts-directory and https images, and falls back to th
   hydrateReplyImages([pair], resolve);
   await vi.waitFor(() => expect(pair.querySelector(".image-compare")).toBeNull());
   expect(pair.querySelectorAll(".markdown-image")).toHaveLength(1);
-  expect(pair.textContent).toBe("![After](cas-1/refused.png)");
+  expect(pair.querySelector(".preview-note")?.textContent).toContain("cas-1/refused.png");
+  expect(pair.textContent).not.toContain("![");
 });
 
 it("upgrades admitted bare, code and file URL paths while preserving refused markup and fenced source", async () => {

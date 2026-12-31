@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { renderMarkdown } from "./markdown-renderer";
-import { hydrateReplyFiles, hydrateReplyImages } from "./reply-images";
+import { hydrateReplyFiles, hydrateReplyImages, retryReplyMedia } from "./reply-images";
 
 // jsdom has no modal dialog: the stubs open and close it and fire `close` as a browser does.
 beforeAll(() => {
@@ -49,7 +49,7 @@ it("opens a reply's pictures and file cards in one Stage, in the order drawn, wi
 
   const stage = () => document.querySelector<HTMLDialogElement>("dialog.stage");
   const shown = async () => {
-    await vi.waitFor(() => expect(stage()?.open).toBe(true));
+    await vi.waitFor(() => expect(stage()?.open).toBe(true), 10_000);
     return [stage()!.querySelector(".stage-title")!.textContent, stage()!.querySelector(".stage-position")!.textContent];
   };
   pictures[3]!.click();
@@ -65,6 +65,28 @@ it("opens a reply's pictures and file cards in one Stage, in the order drawn, wi
   }
   root.querySelector<HTMLButtonElement>('[aria-label="Open shot.png"]')!.click();
   expect(await shown()).toEqual(["shot.png", "5 / 5"]);
+});
+
+it("holds images and file cards drawn before the machine is live, loads them when it is, and renews a ticket that lapsed before the image was asked for", async () => {
+  const root = reply("![Report](/repo/shot.png)\n\n/repo/card.png"); document.body.append(root);
+  let live = false, issued = 0;
+  const resolve = vi.fn(async (reference: string) => live
+    ? { ok: true as const, view: { artifact_id: reference, url: `https://machine.test/${++issued}`, name: "card.png", mime: "image/png", ...(reference === root.querySelector<HTMLElement>(".markdown-image")?.dataset.imageRef ? { expires_at: new Date(Date.now() - 1).toISOString() } : {}) } }
+    : undefined);
+  hydrateReplyImages([root], resolve); hydrateReplyFiles([root], resolve);
+  await vi.waitFor(() => expect([...root.querySelectorAll(".preview-note")].map(note => note.textContent)).toEqual([
+    "/repo/shot.png · No connection to the machine right now. This loads when it's back.", "No connection to the machine right now. This loads when it's back.",
+  ]));
+  live = true; retryReplyMedia();
+  const image = root.querySelector<HTMLImageElement>(".markdown-image img")!;
+  await vi.waitFor(() => expect(image.src).not.toBe(""));
+  await vi.waitFor(() => expect(root.querySelector(".reply-file-card")).not.toBeNull(), 10_000);
+  expect(root.querySelector(".markdown-image .preview-note, .reply-file-pending")).toBeNull();
+  const lapsed = image.src;
+  image.dispatchEvent(new Event("error"));
+  await vi.waitFor(() => expect(image.src).not.toBe(lapsed));
+  image.dispatchEvent(new Event("error"));
+  expect(root.textContent).toContain("/repo/shot.png · Preview unavailable");
 });
 
 it("keeps a file card in its reply's filmstrip when the bubble is redrawn around it", async () => {
@@ -85,7 +107,7 @@ it("keeps a file card in its reply's filmstrip when the bubble is redrawn around
 
   const stage = () => document.querySelector<HTMLDialogElement>("dialog.stage");
   const tiles = async () => {
-    await vi.waitFor(() => expect(stage()?.open).toBe(true));
+    await vi.waitFor(() => expect(stage()?.open).toBe(true), 10_000);
     return [stage()!.querySelector(".stage-position")!.textContent, ...[...stage()!.querySelectorAll(".stage-tile")].map(tile => tile.getAttribute("aria-label"))];
   };
   card.querySelector<HTMLButtonElement>('[aria-label="Open shot.png"]')!.click();

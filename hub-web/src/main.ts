@@ -46,6 +46,7 @@ import { REFUSED_SEE_ABOVE, refusalSentence, refusal } from "./refusal";
 import { installAttentionObjects } from "./attention-objects";
 import { clearTransientAttachmentNotes, installAttachmentSheet, isVisualPage, restateAttachmentNotes, setAttachmentNote } from "./attachment-sheet";
 import { inlineAttachment, retryAttachmentPreviews, stageItems } from "./rich-attachment";
+import { retryReplyMedia } from "./reply-images";
 import { sentAttachments } from "./sent-attachments";
 import { artifactFailureFollowsConnection, artifactFailureIsAboutTheFile, artifactIdFromHref, artifactIsLocalOnly, artifactLinkFor, artifactOpenFailure, openArtifact, type ArtifactMachineReach } from "./artifact-open";
 import { focusConversationAction, applyActionAvailability, arrangeConversationShell, redrawAround, type ConversationShellModel, contextSheetWhere, ensureConversationStage, rawOutputDrawerMarkup, type ConversationRegions, bindKeyboardViewport, conversationAttentionBadge, loadedBadgeContent, keyboardViewportHeight, conversationListState, conversationNoMatchText, conversationSearchPlaceholder, conversationSkeletonMarkup, KEYBOARD_HINT_MEDIA_QUERY, fitConversationHost, applePlatform } from "./conversation-shell";
@@ -949,6 +950,7 @@ function createConnection(machine: StoredMachine): HubConnectionSupervisor {
       if (state.phase === "live" && !wasLive) {
         clearTransientAttachmentNotes(document, machine.id);
         retryAttachmentPreviews(document, machine.id);
+        retryReplyMedia();
       }
       else restateAttachmentNotes(document, machine.id);
       const connectedNotice = firstConnections.observe(machine.id, machine.label, state);
@@ -1010,6 +1012,7 @@ function createConnection(machine: StoredMachine): HubConnectionSupervisor {
         if (!attachWasLive) {
           clearTransientAttachmentNotes(document, machine.id);
           retryAttachmentPreviews(document, machine.id);
+          retryReplyMedia();
         }
         resolveAttention(`${machine.id}:${session}:session_transport`);
         const recovered = attention.filter((item) => !item.acknowledgedAt

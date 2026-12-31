@@ -248,19 +248,21 @@ describe("ConversationView (Pebble thread)", () => {
     expect(document.activeElement).toBe(link);
     expect(view.element.querySelector(".bub a")).toBe(link);
   });
-  it("keeps a ready file card in place when the device journal confirms the reply and the turn rebuilds", async () => {
+  it("keeps ready images and file cards in place when the device journal confirms the reply and the turn rebuilds", async () => {
     const unregister = registerReplyImageResolver(async (reference) => ({ ok: true, view: { artifact_id: reference, url: "https://machine.test/shot.png?t=1", name: "shot.png", mime: "image/png" } }));
     onTestFinished(unregister);
     const history = new ConversationHistory();
     const view = new ConversationView(document, history, "sup"); document.body.replaceChildren(view.element);
-    history.reply({ ...reply(1, "answer", "Shot ready.\n\n`/repo/shot.png`\n\n```html live Explorer\n<h1>Hi</h1>\n```"), device_persisted: false }, at(9, 44)); view.update();
+    history.reply({ ...reply(1, "answer", "Shot ready.\n\n![Home](/repo/home.png)\n\n![Before](/repo/a.png)\n![After](/repo/b.png)\n\n`/repo/shot.png`\n\n```html live Explorer\n<h1>Hi</h1>\n```"), device_persisted: false }, at(9, 44)); view.update();
     await vi.waitFor(() => expect(view.element.querySelector(".reply-file-card")).not.toBeNull());
     await vi.waitFor(() => expect(view.element.querySelector(".rich-live iframe")).not.toBeNull());
     const frame = view.element.querySelector(".rich-live iframe");
     const card = view.element.querySelector(".reply-file-card")!;
     const bubble = view.element.querySelector(".bub")!;
+    const images = [...view.element.querySelectorAll(".markdown-image, .image-compare")];
     history.markReplyPersisted(1); view.update();
     expect(view.element.querySelector(".bub")).not.toBe(bubble);
+    expect([...view.element.querySelectorAll(".markdown-image, .image-compare")].map((node, index) => node === images[index])).toEqual([true, true, true, true]);
     expect(view.element.querySelector(".bub")?.getAttribute("data-stored")).toBe("true");
     expect(view.element.querySelectorAll(".reply-file-card")).toHaveLength(1);
     expect(view.element.querySelector(".reply-file-card")).toBe(card);

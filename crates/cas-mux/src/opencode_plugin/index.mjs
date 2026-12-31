@@ -1,7 +1,7 @@
 // Cassy's OpenCode 2.x plugin: records what this worker's own session does and
 // asks Cassy's guards before its tools run. OpenCode runs it inside the worker's private server.
 import { spawn } from "node:child_process";
-import { appendFileSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 const CAS_SESSION_ID = process.env.CAS_SESSION_ID || "";
@@ -15,6 +15,11 @@ const TRANSCRIPT_PATH = join(STATE_DIR, `${CAS_SESSION_ID}.jsonl`);
 // Well inside Cassy's 30-second signal window, so a long turn or a quiet
 // worker stays a fresh signal for as long as this plugin is really running.
 const HEARTBEAT_MS = 10_000;
+// Commander's model pick arrives in the first file and is answered in the second.
+const MODEL_REQUEST_PATH = join(STATE_DIR, `${CAS_SESSION_ID}.model-request.json`);
+const MODEL_ANSWER_PATH = join(STATE_DIR, `${CAS_SESSION_ID}.model-answer.json`);
+const MODEL_POLL_MS = 500;
+const MODEL_SERVER_TIMEOUT_MS = 2_000;
 
 const ENDINGS = {
   "session.execution.succeeded": "idle",
@@ -23,16 +28,18 @@ const ENDINGS = {
   "session.deleted": "deleted",
 };
 
-function readState() {
-  try { return JSON.parse(readFileSync(STATE_PATH, "utf8")); } catch { return null; }
+function readJson(path) {
+  try { return JSON.parse(readFileSync(path, "utf8")); } catch { return null; }
 }
+const readState = () => readJson(STATE_PATH);
 
-// Synchronous, so two callbacks cannot interleave a read and a write.
-function writeState(state) {
-  const temp = `${STATE_PATH}.tmp-${process.pid}`;
-  writeFileSync(temp, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
-  renameSync(temp, STATE_PATH);
+function writeJson(path, value) {
+  const temp = `${path}.tmp-${process.pid}`;
+  writeFileSync(temp, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
+  renameSync(temp, path);
 }
+// Synchronous, so two callbacks cannot interleave a read and a write.
+const writeState = (state) => writeJson(STATE_PATH, state);
 
 // A missed write must never fail the worker's turn; Cassy sees the signal age.
 function record(change, activity = true) {
@@ -97,8 +104,9 @@ function transcribeEvent({ id, type, data }) {
   }
 }
 
-function onEvent(event) {
+function onEvent(event, models) {
   if (event.data?.sessionID !== OWN_SESSION) return;
+  if (event.type === "session.model.selected") models.onSelected(event.data.model).catch((error) => console.error("Cassy could not keep the chosen OpenCode model:", error));
   transcribeEvent(event);
   if (event.type === "session.execution.started") record(() => ({ liveness: "busy" }));
   else if (ENDINGS[event.type]) record(() => ({ liveness: ENDINGS[event.type], active_tool: null }));
@@ -179,6 +187,157 @@ async function askCassyGuard({ tool, input }) {
   }
 }
 
+const modelName = (model) => (model ? `${model.providerID}/${model.id}` : undefined);
+// A server's own model name may hold more slashes.
+function parseModel(name) {
+  const slash = name.indexOf("/");
+  return { providerID: name.slice(0, slash), id: name.slice(slash + 1) };
+}
+
+// Every address OpenCode could send this model's requests to.
+function modelAddresses(editor, { providerID, id }) {
+  const model = editor.get(providerID, id);
+  const base = model?.settings?.baseURL ?? editor.provider.get(providerID)?.provider.settings?.baseURL;
+  return [base, ...(model?.variants ?? []).map((variant) => variant.settings?.baseURL).filter(Boolean)];
+}
+
+function onThisMachine(address) {
+  try { return /^(localhost|127(\.\d+){3}|\[::1\])$/.test(new URL(address).hostname); } catch { return false; }
+}
+
+// The launch turns off every model but its own, because OpenCode answers a
+// missing model with another one, possibly a hosted one. A pick moves that one
+// open place. OpenCode applies edits in the order they were registered and its
+// own config last, so each edit is registered anew to come after the config.
+function modelSwitcher(ctx) {
+  let chosen = null;
+  let edits = [];
+  let working = false;
+  let checkAt = 0;
+  // What a server said of a model that OpenCode's settings leave out: without it OpenCode assumes 200,000 tokens.
+  const contexts = new Map();
+
+  const drop = async (old) => { for (const edit of old) await edit.dispose(); };
+  const session = async () => {
+    const found = await ctx.session.get({ sessionID: OWN_SESSION });
+    return found.data ?? found;
+  };
+  // A session that has not moved yet may leave its model to the launch, which turned on that one alone.
+  async function current() {
+    const held = modelName((await session()).model);
+    if (held) return held;
+    const { data } = await ctx.model.list();
+    return data.length === 1 ? modelName(data[0]) : undefined;
+  }
+  const isBusy = () => readState()?.liveness === "busy";
+
+  // Offer `model` beside the current one; `settle` then turns the others off.
+  async function offer(model) {
+    const rule = { alone: false, addresses: [], serverID: model.id };
+    const edit = await ctx.model.transform((editor) => {
+      rule.addresses = modelAddresses(editor, model);
+      if (!rule.addresses.every(onThisMachine)) return;
+      const context = !editor.get(model.providerID, model.id) && contexts.get(modelName(model));
+      editor.update(model.providerID, model.id, (info) => {
+        info.enabled = true;
+        rule.serverID = info.modelID ?? model.id;
+        if (context) info.limit = { ...info.limit, context };
+      });
+      if (!rule.alone) return;
+      for (const other of editor.list()) {
+        if (other.enabled && modelName(other) !== modelName(model)) editor.update(other.providerID, other.id, (info) => { info.enabled = false; });
+      }
+    });
+    return { rule, edit };
+  }
+
+  async function settle(model, { rule, edit }) {
+    // The title and role agents name the model the session started with.
+    const agents = await ctx.agent.transform((editor) => {
+      for (const { id, model: named } of editor.list()) {
+        if (named && modelName(named) !== modelName(model)) editor.update(id, (agent) => { agent.model = { ...model }; });
+      }
+    });
+    rule.alone = true;
+    await ctx.model.reload();
+    await drop(edits.splice(0, edits.length, edit, agents));
+  }
+
+  async function checkServed({ addresses, serverID }, name) {
+    if (!addresses.every(onThisMachine)) throw new Error(`${name} is not served from this machine`);
+    // A pick names no effort, so its requests go to the first address: the model's own, or its provider's.
+    let served;
+    try {
+      const response = await fetch(`${addresses[0].replace(/\/+$/, "")}/models`, { redirect: "error", signal: AbortSignal.timeout(MODEL_SERVER_TIMEOUT_MS) });
+      served = (await response.json()).data;
+    } catch { throw new Error(`the server for ${name} did not list its models`); }
+    const found = served.find((model) => model.id === serverID);
+    if (!found) throw new Error(`${name} is no longer loaded`);
+    if (found.type?.startsWith?.("embedding")) throw new Error(`${name} is not a chat model`);
+    contexts.set(name, found.max_model_len ?? found.meta?.n_ctx);
+  }
+
+  async function pick({ model: name, expires_at }) {
+    if (Date.now() > expires_at) throw new Error("the request arrived too late");
+    if (isBusy()) throw new Error("a turn is running");
+    if (await current() === name) throw new Error(`this session already uses ${name}`);
+    const model = parseModel(name);
+    const offered = await offer(model);
+    const before = chosen;
+    try {
+      await checkServed(offered.rule, name);
+      // `switchModel` takes any name; a turn runs only a chat model from this list.
+      if (!(await ctx.model.list()).data.some((other) => modelName(other) === name)) throw new Error(`${name} is not a chat model OpenCode can run`);
+      if (isBusy()) throw new Error("a turn started first");
+      chosen = model;
+      await ctx.session.switchModel({ sessionID: OWN_SESSION, model });
+      const now = modelName((await session()).model);
+      if (now !== name) throw new Error(`OpenCode stayed on ${now ?? "its earlier model"}`);
+    } catch (error) {
+      chosen = before;
+      await offered.edit.dispose();
+      throw error;
+    }
+    try { await settle(model, offered); }
+    catch (error) { console.error("Cassy could not turn off the earlier OpenCode model:", error); }
+  }
+
+  async function answer(request) {
+    let refused;
+    try { await pick(request); } catch (error) { refused = error.message; }
+    writeJson(MODEL_ANSWER_PATH, { id: request.id, model: request.model, switched: !refused, detail: refused ?? "", active: modelName(chosen) ?? null });
+  }
+
+  // A reload of OpenCode's config or of this plugin puts the launch's own model back.
+  async function keepChosen() {
+    checkAt = Date.now() + HEARTBEAT_MS;
+    const { data } = await ctx.model.list();
+    if (data.length === 1 && modelName(data[0]) === modelName(chosen)) return;
+    await settle(chosen, await offer(chosen));
+  }
+
+  const active = readJson(MODEL_ANSWER_PATH)?.active;
+  if (active) chosen = parseModel(active);
+  return {
+    async tick() {
+      if (working) return;
+      working = true;
+      try {
+        const request = readJson(MODEL_REQUEST_PATH);
+        if (request) {
+          rmSync(MODEL_REQUEST_PATH, { force: true });
+          await answer(request);
+        } else if (chosen && Date.now() >= checkAt) await keepChosen();
+      } catch (error) { console.error("Cassy could not set the OpenCode model:", error); }
+      finally { working = false; }
+    },
+    // The screen sends the model it last showed with a prompt, which can undo a switch made just before.
+    async onSelected(model) {
+      if (chosen && modelName(model) !== modelName(chosen)) await ctx.session.switchModel({ sessionID: OWN_SESSION, model: chosen });
+    },
+  };
+}
+
 export default {
   id: "cassy",
   async setup(ctx) {
@@ -209,12 +368,14 @@ async function start(ctx) {
 
   const stop = new AbortController();
   const heartbeat = setInterval(() => record(() => ({}), false), HEARTBEAT_MS);
+  const models = modelSwitcher(ctx);
+  const modelPoll = setInterval(() => void models.tick(), MODEL_POLL_MS);
   // Once the event stream is gone the recorded state can no longer be
   // trusted, so the heartbeat stops with it and Cassy sees the signal expire.
   void (async () => {
-    try { for await (const event of ctx.event.subscribe({ signal: stop.signal })) onEvent(event); }
+    try { for await (const event of ctx.event.subscribe({ signal: stop.signal })) onEvent(event, models); }
     catch (error) { if (!stop.signal.aborted) console.error("Cassy lost the OpenCode event stream:", error); }
-    finally { clearInterval(heartbeat); }
+    finally { clearInterval(heartbeat); clearInterval(modelPoll); }
   })();
-  return () => { clearInterval(heartbeat); stop.abort(); };
+  return () => { clearInterval(heartbeat); clearInterval(modelPoll); stop.abort(); };
 }

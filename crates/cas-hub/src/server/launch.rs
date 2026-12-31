@@ -21,11 +21,12 @@ fn opencode_at(
     cas_pty::OpenCodeAt { folder, path: path.map(|(_, path)| path.to_string_lossy().into_owned()) }
 }
 
-/// The machine's OpenCode models, read fresh: a local model starts and stops
-/// with its server. `None` when OpenCode is not installed.
-fn opencode_models(
+/// The machine's OpenCode, read fresh: a local model starts and stops with its
+/// server. `None` when OpenCode is not installed.
+pub(super) fn with_opencode<T>(
     project: Option<std::path::PathBuf>,
-) -> Option<Result<Vec<cas_delivery::opencode_preflight::OpenCodeLaunchModel>, String>> {
+    read: impl FnOnce(&cas_pty::OpenCodeAt) -> Result<T, String>,
+) -> Option<Result<T, String>> {
     use crate::hub::launch_env::{LaunchError, resolve_gateway_verifier};
     let environment = match resolve_gateway_verifier(cas_mux::SupervisorCli::OpenCode) {
         Ok(environment) => environment,
@@ -33,7 +34,7 @@ fn opencode_models(
         Err(error) => return Some(Err(error.to_string())),
     };
     let folder = project.or_else(dirs::home_dir)?;
-    Some(cas_delivery::opencode_preflight::opencode_launch_models(&opencode_at(&environment, folder)))
+    Some(read(&opencode_at(&environment, folder)))
 }
 
 fn opencode_envelope(
@@ -93,7 +94,7 @@ pub(super) async fn launch_profiles<R: SessionReadModel>(
     .flatten()
     .map(|cli| cli.backend().name());
     let project = project_cas_root.as_deref().and_then(std::path::Path::parent).map(std::path::Path::to_path_buf);
-    let opencode = tokio::task::spawn_blocking(move || opencode_models(project));
+    let opencode = tokio::task::spawn_blocking(move || with_opencode(project, cas_delivery::opencode_preflight::opencode_launch_models));
     let hooks = state.hooks;
     let gateway_root = project_cas_root.clone();
     let gateway = tokio::task::spawn_blocking(move || match gateway_root {

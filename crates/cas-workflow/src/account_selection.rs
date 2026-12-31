@@ -24,7 +24,7 @@ pub fn exhausted_until(folder: &Path) -> Option<DateTime<Utc>> {
 
 /// Whether a supervisor harness forgets a picked model when its session ends.
 pub fn pick_is_session_only(cli: cas_mux::SupervisorCli) -> bool {
-    cli == cas_mux::SupervisorCli::Codex
+    matches!(cli, cas_mux::SupervisorCli::Codex | cas_mux::SupervisorCli::OpenCode)
 }
 
 #[derive(Debug)]

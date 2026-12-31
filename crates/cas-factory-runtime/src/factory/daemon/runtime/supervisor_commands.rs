@@ -30,6 +30,11 @@ pub struct CommandState {
     /// Native turn evidence is read off-loop; footer repaint is not a turn.
     pub readiness: Option<tokio::task::JoinHandle<Option<bool>>>,
     pub readiness_polled: Option<Instant>,
+    /// The OpenCode plugin's latest model answer, read off-loop.
+    opencode_answer: Option<tokio::task::JoinHandle<Option<OpenCodeReading>>>,
+    opencode_answer_polled: Option<Instant>,
+    /// The answer an earlier daemon may have left has been read.
+    opencode_answer_read: bool,
     /// A deliberate restart between the kill and the replacement pane.
     pub restart: Option<PendingRestart>,
     /// The status bar's loaded-build badge, read off-loop (cas-8c4f).
@@ -72,6 +77,13 @@ pub const COMMAND_SETTLE: Duration = Duration::from_secs(2);
 /// A completed reply may still be inside the silence window when its operator
 /// sends a command. Give it time to settle, without waiting on a running turn.
 const COMMAND_SETTLE_WAIT: Duration = Duration::from_secs(3);
+/// OpenCode's plugin refuses a model request older than this, so a late one never changes a session
+/// whose operator was already told that nothing was confirmed.
+const OPENCODE_MODEL_REQUEST_TTL: Duration = Duration::from_secs(10);
+const OPENCODE_MODEL_DEADLINE: Duration = Duration::from_secs(20);
+/// A late answer still settles its receipt this long after the request.
+const OPENCODE_ANSWER_WATCH: Duration = Duration::from_secs(60);
+const OPENCODE_ANSWER_POLL: Duration = Duration::from_millis(500);
 const COMMAND_READINESS_POLL: Duration = Duration::from_millis(250);
 /// The supervisor's native turn is open: queue the command for its end (cas-4e11).
 #[derive(Debug)]
@@ -347,6 +359,7 @@ impl FactoryDaemon {
     /// replaces it. `Ok(false)`: no live pane to replace.
     fn begin_supervisor_restart(&mut self, requester: &str) -> Result<bool, String> {
         if self.supervisor_commands.restart.is_some() { return Ok(true); }
+        self.settle_opencode_model();
         self.app.sync_supervisor_launch_from_store();
         if let Err(error) = self.app.mux.preflight_supervisor_restart(self.app.worker_names()) {
             let detail = format!("Supervisor restart refused; this session keeps running: {error}");
@@ -391,6 +404,8 @@ impl FactoryDaemon {
         if let Err(error) = self.restore_supervisor_commands() { tracing::warn!(%error, "command restore deferred before supervisor restart"); return; }
         self.supervisor_commands.restart = None;
         if self.shutdown.load(std::sync::atomic::Ordering::Relaxed) { return; }
+        // The replacement starts on the model the old supervisor had moved to.
+        self.settle_opencode_model();
         let name = self.app.supervisor_name().to_string();
         let lead = uuid::Uuid::new_v4().to_string();
         if let Some(teams) = &self.teams && let Err(error) = teams.set_lead_session(&lead) {
@@ -701,6 +716,37 @@ fn model_line(cli: cas_mux::SupervisorCli, pick: &ModelPick, models: &[ModelOpti
     }
 }
 
+/// The `provider/model` an OpenCode pick asks its plugin for. The plugin alone can see the address
+/// this session would use, so it checks that the model is local and loaded.
+fn opencode_model(pick: &ModelPick) -> Result<String, String> {
+    if pick.effort.is_some() || pick.speed.is_some() { return Err("An OpenCode change is a model alone.".into()); }
+    // A server's own name for a model may hold spaces.
+    pick.id.as_deref().filter(|id| id.len() <= 1024 && id.trim() == *id && !id.chars().any(char::is_control)
+        && id.split_once('/').is_some_and(|(provider, model)| !provider.is_empty() && !model.is_empty()))
+        .map(str::to_owned).ok_or_else(|| "An OpenCode change needs a provider/model.".into())
+}
+
+/// What the plugin last answered, beside the model Cassy has on record for that session.
+struct OpenCodeReading { answer: Option<cas_mux::OpenCodeModelAnswer>, recorded: Option<String> }
+
+/// `None` until the supervisor's session is registered.
+fn read_opencode_answer(root: &std::path::Path, session: &str, supervisor: &str) -> Option<OpenCodeReading> {
+    let agent = registered_supervisor(root, session, supervisor)?;
+    let recorded = agent.metadata.get("supervisor_model").cloned();
+    Some(OpenCodeReading { answer: cas_mux::opencode_model_answer(root, &agent.cc_session_id.unwrap_or(agent.id)), recorded })
+}
+
+fn opencode_model_outcome(answer: Option<&cas_mux::OpenCodeModelAnswer>, id: &str, waited: Duration) -> Option<(Phase, String)> {
+    let clean = |text: &str| super::work_events::redact(text).chars().take(240).collect::<String>();
+    match answer.filter(|answer| answer.id == id) {
+        Some(answer) if answer.switched => Some((Phase::Observed, format!("OpenCode switched this session to {}.", clean(&answer.model)))),
+        Some(answer) => Some((Phase::Rejected, format!("OpenCode kept its model: {}.", clean(&answer.detail)))),
+        None if waited > OPENCODE_MODEL_DEADLINE => Some((Phase::Unconfirmed,
+            "OpenCode did not confirm the model change. Check the model it shows in Raw output before picking again.".into())),
+        None => None,
+    }
+}
+
 fn record_supervisor_model(root: &std::path::Path, session: &str, supervisor: &str, model: Option<&str>, effort: Option<&str>) {
     let Some(agent) = registered_supervisor(root, session, supervisor) else { return };
     crate::agent_model::record(root, &agent.id, model, effort);
@@ -793,6 +839,12 @@ fn registered_supervisor(cas_dir: &std::path::Path, session: &str, supervisor: &
         .max_by_key(|agent| (agent.status == cas_types::AgentStatus::Active, agent.registered_at))
 }
 
+/// The Cassy session whose files the OpenCode supervisor's plugin reads and writes.
+fn opencode_session(root: &std::path::Path, session: &str, supervisor: &str) -> Option<String> {
+    let agent = registered_supervisor(root, session, supervisor)?;
+    Some(agent.cc_session_id.unwrap_or(agent.id))
+}
+
 pub fn supervisor_transcript(cas_dir: &std::path::Path, session: &str, supervisor: &str, cli: cas_mux::SupervisorCli) -> Option<std::path::PathBuf> {
     let agent = registered_supervisor(cas_dir, session, supervisor)?;
     if cli == cas_mux::SupervisorCli::Codex {
@@ -877,10 +929,9 @@ pub(super) fn command_turn_idle(root: &std::path::Path, session: &str, superviso
     if cli == cas_mux::SupervisorCli::OpenCode {
         use cas_mux::{OpenCodeLiveness, OpenCodeLivenessVerdict};
 
-        let agent = registered_supervisor(root, session, supervisor)?;
-        let id = agent.cc_session_id.as_deref().unwrap_or(&agent.id);
+        let id = opencode_session(root, session, supervisor)?;
         let projection = cas_observe::opencode_liveness::observe(
-            root, id, Utc::now().timestamp_millis().max(0) as u64, true,
+            root, &id, Utc::now().timestamp_millis().max(0) as u64, true,
         )?;
         return match projection.verdict {
             OpenCodeLivenessVerdict::Signal(OpenCodeLiveness::Idle) => {
@@ -1069,6 +1120,56 @@ impl FactoryDaemon {
             Err(error) => tracing::warn!(%error, "automatic Reload Cassy could not be typed; retrying at the next quiet moment"),
         }
     }
+    /// Record what OpenCode's plugin did with a model pick, whether or not a browser is still asking.
+    pub fn advance_opencode_model(&mut self) {
+        if !self.app.mux.supervisor().is_some_and(|pane| pane.harness() == cas_mux::SupervisorCli::OpenCode) { return; }
+        if let Err(error) = self.restore_supervisor_commands() { tracing::warn!(%error, "command restore deferred"); return; }
+        if let Some(job) = self.supervisor_commands.opencode_answer.take_if(|job| job.is_finished()) {
+            if let Some(Ok(Some(reading))) = futures_util::FutureExt::now_or_never(job) { self.apply_opencode_reading(reading); }
+            return;
+        }
+        let state = &self.supervisor_commands;
+        let waiting = state.records.values().any(|record| record.receipt.command == Command::Model
+            && matches!(record.receipt.phase, Phase::Submitted | Phase::Unconfirmed) && record.started.elapsed() < OPENCODE_ANSWER_WATCH);
+        if state.opencode_answer.is_some() || !waiting && state.opencode_answer_read
+            || state.opencode_answer_polled.is_some_and(|at| at.elapsed() < OPENCODE_ANSWER_POLL) { return; }
+        self.supervisor_commands.opencode_answer_polled = Some(Instant::now());
+        let (root, session, supervisor) = (self.app.cas_dir().to_path_buf(), self.session_name.clone(), self.app.supervisor_name().to_owned());
+        self.supervisor_commands.opencode_answer = Some(tokio::task::spawn_blocking(move || read_opencode_answer(&root, &session, &supervisor)));
+    }
+
+    /// The same, at once.
+    fn settle_opencode_model(&mut self) {
+        if !self.app.mux.supervisor().is_some_and(|pane| pane.harness() == cas_mux::SupervisorCli::OpenCode) { return; }
+        // A read already under way may be older than this one.
+        self.supervisor_commands.opencode_answer = None;
+        if let Some(reading) = read_opencode_answer(self.app.cas_dir(), &self.session_name, self.app.supervisor_name()) { self.apply_opencode_reading(reading); }
+    }
+
+    fn apply_opencode_reading(&mut self, OpenCodeReading { answer, recorded }: OpenCodeReading) {
+        self.supervisor_commands.opencode_answer_read = true;
+        // The plugin names the model it holds the session to, whatever became of the latest pick.
+        if let Some(active) = answer.as_ref().and_then(|answer| answer.active.as_deref()) {
+            if recorded.as_deref() != Some(active) {
+                record_supervisor_model(self.app.cas_dir(), &self.session_name, self.app.supervisor_name(), Some(active), None);
+            }
+            if self.app.mux.supervisor_launch().is_some_and(|launch| launch.model.as_deref() != Some(active)) {
+                self.app.mux.set_supervisor_model(Some(active), None);
+            }
+        }
+        let mut settled = false;
+        for record in self.supervisor_commands.records.values_mut().filter(|record| record.receipt.command == Command::Model) {
+            let id = format!("{}/{}", record.receipt.device_id, record.receipt.client_ref);
+            let Some((phase, detail)) = opencode_model_outcome(answer.as_ref(), &id, record.started.elapsed()) else { continue };
+            // A receipt that says nothing was confirmed changes only for the plugin's own answer.
+            if record.receipt.phase != Phase::Submitted && (record.receipt.phase != Phase::Unconfirmed || phase == Phase::Unconfirmed) { continue; }
+            record.receipt.phase = phase;
+            record.receipt.detail = detail;
+            settled = true;
+        }
+        if settled && let Err(error) = self.persist_supervisor_commands() { tracing::warn!(%error, "could not persist the model change receipt"); }
+    }
+
     /// Keep an authenticated queued command until the current native turn ends.
     /// This runs independently of browser polling and never waits on the daemon loop.
     pub fn advance_queued_command(&mut self) {
@@ -1514,11 +1615,13 @@ impl FactoryDaemon {
             anyhow::ensure!((*command == Command::Shell) == shell_input.is_some(), "A ! command needs its text.");
             let pick = match &request { Request::Model { pick } => Some(pick.clone()), _ => None };
             anyhow::ensure!((*command == Command::Model) == pick.is_some(), "A model change needs a model or an effort.");
-            let model_text = match pick.as_ref() {
+            let harness = self.app.mux.supervisor().ok_or_else(|| anyhow::anyhow!("The supervisor has not started."))?.harness();
+            let opencode_pick = pick.as_ref().filter(|_| harness == cas_mux::SupervisorCli::OpenCode)
+                .map(opencode_model).transpose().map_err(|reason| anyhow::anyhow!(reason))?;
+            let model_text = match pick.as_ref().filter(|_| opencode_pick.is_none()) {
                 Some(pick) => Some(self.checked_model_line(pick.clone()).await?),
                 None => None,
             };
-            let harness = self.app.mux.supervisor().ok_or_else(|| anyhow::anyhow!("The supervisor has not started."))?.harness();
             if let Some(reason) = command.unavailable(harness) { anyhow::bail!(reason); }
             if matches!(*command, Command::Finish | Command::Standby) {
                 anyhow::ensure!(self.app.mux.supervisor().is_some_and(|pane| !pane.has_exited()), "The supervisor has ended.");
@@ -1533,7 +1636,7 @@ impl FactoryDaemon {
             let queue = *command != Command::ReloadCassy && match tokio::time::timeout(COMMAND_SETTLE_WAIT, self.wait_for_command_prompt()).await
                 .map_err(|_| anyhow::anyhow!("The supervisor is busy: its output did not settle within 3 seconds. Wait until its turn ends."))? {
                 // A queued `!` line or model pick would sit in the store; the operator resends it instead.
-                Err(error) if error.is::<TurnOpen>() && shell_input.is_none() && model_text.is_none() => true,
+                Err(error) if error.is::<TurnOpen>() && shell_input.is_none() && pick.is_none() => true,
                 ready => { ready?; false }
             };
             // Only an admitted Exit whose own receipt is reserved replaces it; a refused one,
@@ -1542,7 +1645,7 @@ impl FactoryDaemon {
             let pane = self.app.mux.supervisor().ok_or_else(|| anyhow::anyhow!("The supervisor has not started."))?;
             let text = match model_text {
                 Some(line) => line,
-                None if shell_input.is_some() => String::new(),
+                None if shell_input.is_some() || opencode_pick.is_some() => String::new(),
                 None => command.mapping(pane.harness()).ok_or_else(|| anyhow::anyhow!("This harness does not support that command."))?.to_owned(),
             };
             let before = screen(pane);
@@ -1551,13 +1654,20 @@ impl FactoryDaemon {
                 detail: "Command submitted; harness execution is not confirmed yet.".into(), output: String::new(), interactive: false };
             let saved = serde_json::to_value(SavedRecord { receipt: receipt.clone(), at: Utc::now(), before: before.clone(), before_command: before.clone(), reload_before: reload_before.first().copied(), birth: current_birth(), panel: false })?;
             anyhow::ensure!(durable::write(self.app.cas_dir(), &self.session_name, self.app.supervisor_name(), &saved, durable::Write::Reserve)?, "Command reference is already recorded; read its receipt before retrying.");
-            let write = match &shell_input {
-                Some(input) => pane.inject_shell_tracked(input.as_str())?,
-                None => pane.inject_prompt_tracked(&text)?,
+            let write = match (&opencode_pick, &shell_input) {
+                (Some(model), _) => {
+                    let root = self.app.cas_dir();
+                    let agent = opencode_session(root, &self.session_name, self.app.supervisor_name()).ok_or_else(|| anyhow::anyhow!("The supervisor's OpenCode session is not registered yet."))?;
+                    let expires_at = (Utc::now() + OPENCODE_MODEL_REQUEST_TTL).timestamp_millis().max(0) as u64;
+                    cas_mux::request_opencode_model(root, &agent, &cas_mux::OpenCodeModelRequest { id: format!("{device}/{client_ref}"), model: model.clone(), expires_at })?;
+                    None
+                }
+                (None, Some(input)) => Some(pane.inject_shell_tracked(input.as_str())?),
+                (None, None) => Some(pane.inject_prompt_tracked(&text)?),
             };
-            let sent = (*command == Command::ReloadCassy).then(|| Sent::Key(write.clone()));
+            let sent = write.clone().filter(|_| *command == Command::ReloadCassy).map(Sent::Key);
             if let Some(replaced) = &replaced { self.cancel_held(replaced, &format!(" by {}", slash(*command))); }
-            self.supervisor_commands.records.insert(owner, Record { receipt: receipt.clone(), started: Instant::now(), at: Utc::now(), before_command: before.clone(), before, write: Some(write), hook: None, last_key: None, output_from, reload_before, sent, birth: current_birth(), shell: shell_input, model_pick: pick, menu: None, reload_restart: false, turn_running: false });
+            self.supervisor_commands.records.insert(owner, Record { receipt: receipt.clone(), started: Instant::now(), at: Utc::now(), before_command: before.clone(), before, write, hook: None, last_key: None, output_from, reload_before, sent, birth: current_birth(), shell: shell_input, model_pick: pick, menu: None, reload_restart: false, turn_running: false });
             return Ok(DaemonMessage::SupervisorCommandReceipt { receipt });
         }
         anyhow::ensure!(self.supervisor_commands.records.contains_key(&owner), "The original command receipt is unavailable. Do not resend an uncertain command.");
@@ -1570,6 +1680,7 @@ impl FactoryDaemon {
             return Ok(DaemonMessage::SupervisorCommandReceipt { receipt: self.supervisor_commands.records[&owner].receipt.clone() });
         }
         self.advance_queued_command();
+        if self.supervisor_commands.records[&owner].receipt.command == Command::Model { self.settle_opencode_model(); }
         let record = self.supervisor_commands.records.get_mut(&owner).expect("command owner checked");
         if record.receipt.phase == Phase::Queued {
             anyhow::ensure!(matches!(request, Request::Status), "No native command chooser is open.");
@@ -1625,7 +1736,9 @@ impl FactoryDaemon {
             } else if record.receipt.command == Command::Model {
                 // The pane's own reply to the typed line: its confirmation or its error.
                 let output = self.pane_buffers.get(pane.id()).and_then(|buffer| buffer.plain_text_since(record.output_from)).unwrap_or_default();
-                if let Some((phase, detail)) = model_outcome(pane.harness(), &record.before, &current, &output) {
+                // `apply_opencode_reading` settles OpenCode's.
+                let outcome = if pane.harness() == cas_mux::SupervisorCli::OpenCode { None } else { model_outcome(pane.harness(), &record.before, &current, &output) };
+                if let Some((phase, detail)) = outcome {
                     if phase == Phase::Observed {
                         let pick_selection = || {
                             record.model_pick.as_ref().map(|pick| {

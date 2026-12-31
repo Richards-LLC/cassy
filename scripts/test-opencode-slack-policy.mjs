@@ -2,7 +2,7 @@
 // Exercise the shipped OpenCode plugin source with a fixture hook executable.
 import assert from 'node:assert/strict';
 import { after, mock, test } from 'node:test';
-import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -38,10 +38,43 @@ const { default: plugin } = await import('../crates/cas-mux/src/opencode_plugin/
 const hooks = {};
 let deliver;
 let handled;
+// OpenCode rebuilds its models by running every registered edit in order, its
+// own config's after the plugins', and answers with the enabled ones.
+const catalog = { edits: [], models: [], agents: [], session: { providerID: 'local', id: 'stand-in' }, switched: [] };
+const offeredModels = () => catalog.models.filter((model) => model.enabled).map((model) => `${model.providerID}/${model.id}`);
+function rebuild() {
+  const settings = { local: { baseURL: 'http://127.0.0.1:9/v1' }, hosted: { baseURL: 'https://models.example/v1' } };
+  catalog.models = [['local', 'stand-in'], ['local', 'second'], ['local', 'embed'], ['hosted', 'big']].map(([providerID, id]) => ({ providerID, id, type: id === 'embed' ? 'embedding' : 'chat', enabled: id === 'stand-in', variants: [], limit: { context: 100000, output: 8000 } }));
+  catalog.agents = [{ id: 'title', model: { providerID: 'local', id: 'stand-in', variant: 'high' } }, { id: 'plan' }];
+  const find = (providerID, id) => catalog.models.find((model) => model.providerID === providerID && model.id === id);
+  const editors = {
+    model: {
+      list: () => catalog.models, get: find, provider: { get: (id) => settings[id] && { provider: { settings: settings[id] } } },
+      update(providerID, id, change) {
+        if (!find(providerID, id)) catalog.models.push({ providerID, id, type: 'chat', enabled: true, variants: [] });
+        change(find(providerID, id));
+      },
+    },
+    agent: { list: () => catalog.agents, update: (id, change) => change(catalog.agents.find((agent) => agent.id === id)) },
+  };
+  for (const { domain, change } of catalog.edits) change(editors[domain]);
+}
+const transform = (domain) => async (change) => {
+  const edit = { domain, change };
+  catalog.edits.push(edit);
+  rebuild();
+  return { dispose: async () => { catalog.edits = catalog.edits.filter((other) => other !== edit); rebuild(); } };
+};
+rebuild();
 const stop = await plugin.setup({
   tool: { hook: async (name, callback) => { hooks[name] = callback; } },
-  session: { hook: async (name, callback) => { hooks[name] = callback; } },
-  model: { list: async () => ({ data: [{ providerID: 'local', id: 'stand-in', limit: { context: 100000, output: 8000 } }] }) },
+  session: {
+    hook: async (name, callback) => { hooks[name] = callback; },
+    get: async () => ({ model: catalog.session }),
+    switchModel: async ({ sessionID, model }) => { catalog.session = model; catalog.switched.push(`${sessionID} ${model.providerID}/${model.id}`); },
+  },
+  model: { list: async () => ({ data: catalog.models.filter((model) => model.enabled && model.type === 'chat') }), transform: transform('model'), reload: async () => rebuild() },
+  agent: { transform: transform('agent') },
   event: { async *subscribe() {
     for (;;) {
       const event = await new Promise((resolve) => { deliver = resolve; handled?.(); });
@@ -121,6 +154,60 @@ test('transcribes prompts, usage, notes, tools and turn ends of its own session'
     { type: 'turn_ended', outcome: 'failed', text: 'no credit' },
     { type: 'shell', command: 'echo hi', output: 'hi\n' },
   ]);
+});
+test("a model pick switches this session to a loaded local model, and a refused one leaves it alone", async () => {
+  const sessions = join(root, '.cas/opencode/sessions');
+  const [request, answer] = ['request', 'answer'].map((kind) => join(sessions, `opencode-test.model-${kind}.json`));
+  const loaded = ['stand-in', 'second', 'embed', 'org/Third Model'];
+  const asked = [];
+  mock.method(globalThis, 'fetch', async (url) => { asked.push(url); return Response.json({ data: loaded.map((id) => ({ id, max_model_len: 32768 })) }); });
+  let picks = 0;
+  const pick = async (model, expires_at = Date.now() + 5_000) => {
+    const id = `pick-${picks += 1}`;
+    await writeFile(`${request}.new`, JSON.stringify({ id, model, expires_at }));
+    await rename(`${request}.new`, request);
+    for (;;) {
+      const seen = await readFile(answer, 'utf8').then(JSON.parse, () => null);
+      if (seen?.id === id) return seen;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+  };
+  const refused = async (model, why, expires_at) => {
+    const [before, open] = [catalog.session, offeredModels()];
+    const seen = await pick(model, expires_at);
+    assert.equal(seen.switched, false);
+    assert.match(seen.detail, why);
+    assert.deepEqual([catalog.session, offeredModels()], [before, open]);
+  };
+
+  await refused('local/stand-in', /already uses/);
+  assert.deepEqual(catalog.switched, []);
+  assert.deepEqual(await pick('local/second'), { id: 'pick-2', model: 'local/second', switched: true, detail: '', active: 'local/second' });
+  assert.deepEqual(asked, ['http://127.0.0.1:9/v1/models']);
+  assert.deepEqual(catalog.switched, ['ses_own local/second']);
+  assert.deepEqual(offeredModels(), ['local/second']);
+  assert.deepEqual(catalog.agents, [{ id: 'title', model: { providerID: 'local', id: 'second' } }, { id: 'plan' }]);
+
+  await refused('local/second', /already uses/);
+  await refused('local/embed', /not a chat model/);
+  assert.equal(catalog.switched.length, 1);
+  loaded.splice(0, 1);
+  await refused('local/stand-in', /no longer loaded/);
+  await refused('hosted/big', /not served from this machine/);
+  await refused('local/org/Third Model', /too late/, Date.now() - 1);
+  await send('session.execution.started', 'ses_own');
+  await refused('local/org/Third Model', /a turn is running/);
+  await send('session.execution.succeeded', 'ses_own');
+
+  // The screen can send its earlier model back with the next prompt.
+  catalog.session = { providerID: 'local', id: 'stand-in' };
+  await send('session.model.selected', 'ses_own', { model: catalog.session });
+  assert.equal(catalog.session.id, 'second');
+
+  assert.equal((await pick('local/org/Third Model')).switched, true);
+  assert.deepEqual(offeredModels(), ['local/org/Third Model']);
+  assert.equal(catalog.models.find((model) => model.id === 'org/Third Model').limit.context, 32768);
+  mock.restoreAll();
 });
 test("the main checkout's guidance is dropped only beside the worktree's own", async () => {
   const real = await realpath(root);

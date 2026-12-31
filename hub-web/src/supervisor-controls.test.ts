@@ -61,6 +61,24 @@ describe("the model panel", () => {
   });
 });
 
+describe("OpenCode's loaded models", () => {
+  it("names a current model that is not listed, says why none can be picked, and reads the list again on Refresh", async () => {
+    document.body.innerHTML = '<button id="conversation-model-pill">Model</button>';
+    const empty: SessionModels = { ...catalog("opencode", { model: "deepseek/deepseek-flash" }, [], "session"), reason: "studio/qwen4: the server did not answer." };
+    const models = vi.fn().mockResolvedValueOnce(empty).mockResolvedValue(catalog("opencode", { model: "studio/qwen4" }, [option("studio/qwen4"), option("bench/gemma")], "session"));
+    const picked = vi.fn();
+    const panel = new ControlsPanel({ harness: () => "opencode", models, usage: () => undefined, unavailable: () => undefined, sheet: () => false, pick: picked, readFromHarness: () => undefined, refreshUsage: () => {} });
+    panel.show("model");
+    await vi.waitFor(() => expect(panel.panel.textContent).toContain("the server did not answer"));
+    expect(panel.panel.textContent).toContain("Current model: deepseek/deepseek-flash");
+    [...panel.panel.querySelectorAll("button")].find(button => button.textContent === "Refresh")!.click();
+    await vi.waitFor(() => expect(panel.panel.querySelector("[aria-current='true']")?.getAttribute("data-value")).toBe("studio/qwen4"));
+    expect(panel.panel.textContent).not.toContain("Current model:");
+    panel.panel.querySelector<HTMLElement>('[data-value="bench/gemma"]')!.click();
+    expect(picked).toHaveBeenCalledExactlyOnceWith({ id: "bench/gemma" });
+  });
+});
+
 describe("the usage card", () => {
   it("says so in a sentence, never a coloured meter, when no window has a reading", () => {
     document.body.innerHTML = '<button id="conversation-usage-pill">Usage</button>';

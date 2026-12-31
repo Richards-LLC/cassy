@@ -387,11 +387,15 @@ pub fn persist_opencode_session_state(
     path: &Path,
     state: &OpenCodeSessionState,
 ) -> std::io::Result<()> {
+    write_json(path, state)
+}
+
+fn write_json(path: &Path, value: &impl Serialize) -> std::io::Result<()> {
     let parent = path.parent().ok_or_else(|| {
         std::io::Error::new(std::io::ErrorKind::InvalidInput, "state path has no parent")
     })?;
     fs::create_dir_all(parent)?;
-    let bytes = serde_json::to_vec_pretty(state)
+    let bytes = serde_json::to_vec_pretty(value)
         .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
     let suffix = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -400,6 +404,46 @@ pub fn persist_opencode_session_state(
     let temp = path.with_extension(format!("json.tmp-{}-{suffix}", std::process::id()));
     fs::write(&temp, [&bytes[..], b"\n"].concat())?;
     fs::rename(temp, path)
+}
+
+/// A model Commander asks the session's plugin to switch to. The plugin checks
+/// it, switches, and answers with [`OpenCodeModelAnswer`]; nothing is typed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OpenCodeModelRequest {
+    pub id: String,
+    /// `provider/model`; the model's own name may hold more slashes.
+    pub model: String,
+    /// Unix milliseconds after which the plugin refuses it.
+    pub expires_at: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OpenCodeModelAnswer {
+    pub id: String,
+    pub model: String,
+    pub switched: bool,
+    /// Why it did not switch.
+    pub detail: String,
+    /// The model the plugin holds this session to, once a pick has moved it.
+    #[serde(default)]
+    pub active: Option<String>,
+}
+
+pub fn opencode_model_request_path(cas_root: &Path, cas_session_id: &str) -> PathBuf {
+    opencode_session_state_path(cas_root, cas_session_id).with_extension("model-request.json")
+}
+
+pub fn opencode_model_answer_path(cas_root: &Path, cas_session_id: &str) -> PathBuf {
+    opencode_session_state_path(cas_root, cas_session_id).with_extension("model-answer.json")
+}
+
+pub fn request_opencode_model(cas_root: &Path, cas_session_id: &str, request: &OpenCodeModelRequest) -> std::io::Result<()> {
+    write_json(&opencode_model_request_path(cas_root, cas_session_id), request)
+}
+
+/// The plugin's latest answer; compare its `id` with the request's.
+pub fn opencode_model_answer(cas_root: &Path, cas_session_id: &str) -> Option<OpenCodeModelAnswer> {
+    serde_json::from_slice(&fs::read(opencode_model_answer_path(cas_root, cas_session_id)).ok()?).ok()
 }
 
 /// Install the plugin folder a launch config points at. OpenCode reloads a

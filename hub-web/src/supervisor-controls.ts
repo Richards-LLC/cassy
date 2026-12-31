@@ -39,6 +39,7 @@ export function speedPick(models: SessionModels, speed: string): ModelPick {
 }
 
 export function scopeSentence(models: SessionModels): string | undefined {
+  if (models.harness === "opencode") return "This session only. The conversation stays, and the next turn uses the model you pick.";
   const name = isHarness(models.harness) ? HARNESS_NAME[models.harness] : "this harness";
   return models.pick_scope === "session" ? `This session only. Clear returns ${name} to its default model.`
     : models.pick_scope === "default" ? `Also becomes the default for new ${name} sessions on this account.` : undefined;
@@ -195,6 +196,8 @@ export class ControlsPanel {
     const models = loaded.models;
     const current = currentOption(models);
     if (reason) this.notice(reason);
+    const local = models.harness === "opencode";
+    if (local && !current && models.current.model) this.notice(`Current model: ${models.current.model}`);
     for (const group of models.groups) {
       if (group.label) this.panel.append(node("p", "controls-heading", group.label));
       const list = node("div", "controls-list");
@@ -218,13 +221,21 @@ export class ControlsPanel {
       }
       this.panel.append(list);
     }
-    if (!listedAny(models)) this.notice("This harness lists no models to pick from.");
+    if (!listedAny(models)) this.notice(models.reason ?? "This harness lists no models to pick from.");
     this.segments("Reasoning", "effort", effortChoices(models).map(id => ({ id, label: id })), models.current.effort, id => effortPick(models, id), Boolean(reason));
     this.segments("Speed", "speed", current?.speeds ?? [], undefined, id => speedPick(models, id), Boolean(reason));
     const scope = scopeSentence(models);
     const read = models.read_at && models.source ? `List read ${accountTime(models.read_at)} from ${models.source}.${models.stale ? " It may be out of date." : ""}` : models.stale ? "This list may be out of date." : undefined;
     const lines = [scope, read].filter((line): line is string => Boolean(line));
     if (lines.length) this.panel.append(node("p", "controls-scope", lines.join(" ")));
+    if (!local) return;
+    const foot = node("div", "controls-foot");
+    const refresh = node("button", "controls-action secondary", "Refresh");
+    refresh.type = "button";
+    // The list stays while it is read again: with no button left to hold focus, the menu would close.
+    refresh.onclick = () => { refresh.textContent = "Refreshing…"; void this.loadModels(); };
+    foot.append(refresh);
+    this.panel.append(foot);
   }
   private segments(title: string, kind: string, choices: { id: string; label: string }[], currentId: string | undefined, pick: (id: string) => ModelPick, disabled: boolean): void {
     if (!choices.length) return;

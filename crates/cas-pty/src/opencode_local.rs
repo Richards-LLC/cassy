@@ -135,20 +135,45 @@ impl Settings {
         Ok(LocalTarget { endpoint, served: self.served(provider, id).to_string() })
     }
 
+    /// Whether the settings turn this model off.
+    fn is_off(&self, provider: &str, id: &str) -> bool {
+        self.model(provider, id).find_map(|model| model["disabled"].as_bool()) == Some(true)
+    }
+
     /// The server's name for a model.
     fn served<'a>(&'a self, provider: &str, id: &'a str) -> &'a str {
         self.model(provider, id).find_map(|model| model["modelID"].as_str()).unwrap_or(id)
     }
 
-    /// Every model of the local providers: those the settings define, and those
-    /// the servers answer for right now.
-    pub(crate) fn local_models(&self) -> Vec<LocalModel> {
-        let providers: BTreeSet<&String> = self
-            .0
+    fn providers(&self) -> BTreeSet<&String> {
+        self.0
             .iter()
             .filter_map(|source| source["info"]["providers"].as_object())
             .flat_map(|providers| providers.keys())
-            .collect();
+            .collect()
+    }
+
+    /// The providers that have an address on this machine, their own or one
+    /// model's. OpenCode's policies read `*` and `?` in a name as wildcards, so
+    /// such a name is left out.
+    pub(crate) fn local_providers(&self) -> Vec<&String> {
+        self.providers()
+            .into_iter()
+            .filter(|provider| !provider.contains(['*', '?']))
+            .filter(|provider| {
+                let models = self.provider(provider).filter_map(|entry| entry["models"].as_object()).flat_map(|models| models.keys());
+                models
+                    .map(String::as_str)
+                    .chain([""])
+                    .any(|id| !self.is_off(provider, id) && self.target(&format!("{provider}/{id}"), None).is_ok())
+            })
+            .collect()
+    }
+
+    /// Every model of the local providers: those the settings define, and those
+    /// the servers answer for right now.
+    pub(crate) fn local_models(&self) -> Vec<LocalModel> {
+        let providers = self.providers();
         let mut answers: HashMap<Url, Result<Vec<ServedModel>, String>> = HashMap::new();
         let mut ask = |endpoint: &Url| {
             answers.entry(endpoint.clone()).or_insert_with(|| served_models(endpoint, SERVER_TIMEOUT)).clone()
@@ -165,8 +190,7 @@ impl Settings {
             let mut covered: BTreeSet<String> =
                 defined.iter().flat_map(|id| [id.as_str(), self.served(provider, id)]).map(str::to_string).collect();
             for id in defined.into_iter().filter(|id| self.is_local(provider, id)) {
-                let off = self.model(provider, id).find_map(|model| model["disabled"].as_bool()) == Some(true);
-                if off || self.other_type(provider, id).is_some() {
+                if self.is_off(provider, id) || self.other_type(provider, id).is_some() {
                     continue;
                 }
                 let selector = format!("{provider}/{id}");

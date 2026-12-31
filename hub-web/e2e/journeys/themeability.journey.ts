@@ -44,11 +44,15 @@ test("HUB-J10 progress and work text brings its own field over a theme's backdro
   // The backdrop is the far pole of the scheme, as daylight is behind a dark page.
   const css = 'html .conversation-shell { background: #FFFFFF !important; } html[data-scheme="light"] .conversation-shell { background: #000000 !important; }';
   await page.route("**/preview-theme.json", route => route.fulfill({ json: { ...FOREST, css } }));
-  const rows = [".bub.progress p", ".work-summary > span", ".work-time", ".work-row-text", ".work-row-failed", ".work-record"];
+  // The two views every preview of a free-painting theme measures: a line that leaves the screen leaves the check.
+  const shown = Object.entries({
+    "theme-specimen": [".turn.you .bub p", ".turn:not(.you) .bub p", ".markdown-link", ".syntax-keyword", ".obj.t-a p", ".chip", ".turn > time"],
+    "conversation-show-work": [".turn.you .bub p", ".bub.progress p", ".work-summary > span", ".work-time", ".work-row-text", ".work-row-failed", ".work-record", ".turn > time"],
+  });
   for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
     await page.setViewportSize(viewport);
-    for (const scheme of SCHEMES) {
-      await page.goto(`${specimenUrl("theme-specimen", scheme, true)}&check=ink`);
+    for (const scheme of SCHEMES) for (const [view, rows] of shown) {
+      await page.goto(`${specimenUrl(view, scheme, true)}&check=ink`);
       await page.waitForFunction(() => document.documentElement.dataset.themeSpecimen === "ready");
       const unsafe = await page.evaluate(selectors => {
         const luminance = (color: string) => color.match(/[\d.]+/g)!.slice(0, 3).map(Number).map(part => part / 255)
@@ -56,8 +60,8 @@ test("HUB-J10 progress and work text brings its own field over a theme's backdro
           .reduce((sum, part, index) => sum + part * [0.2126, 0.7152, 0.0722][index]!, 0);
         const probes = document.documentElement.dataset.themeProbes!.split("|").slice(1).map(probe => probe.split(" ").map(Number));
         return selectors.flatMap(selector => {
-          const line = document.querySelector<HTMLElement>(`.thread ${selector}`)!, box = line.getBoundingClientRect();
-          const measured = probes.some(([left, top, width, height]) => left! + width! / 2 > box.left && left! + width! / 2 < box.right && top! + height! / 2 > box.top && top! + height! / 2 < box.bottom);
+          const line = document.querySelector<HTMLElement>(`.thread ${selector}`)!;
+          const measured = [...document.querySelectorAll(`.thread ${selector}`)].map(match => match.getBoundingClientRect()).some(box => probes.some(([left, top, width, height]) => left! + width! / 2 > box.left && left! + width! / 2 < box.right && top! + height! / 2 > box.top && top! + height! / 2 < box.bottom));
           let field: Element = line;
           while (getComputedStyle(field).backgroundColor === "rgba(0, 0, 0, 0)") field = field.parentElement!;
           const [low, high] = [luminance(getComputedStyle(line).color), luminance(getComputedStyle(field).backgroundColor)].sort((a, b) => a - b);
@@ -65,7 +69,7 @@ test("HUB-J10 progress and work text brings its own field over a theme's backdro
           return measured && ratio >= 4.5 ? [] : [`${selector}: ${measured ? `${ratio.toFixed(2)}:1` : "not measured"}`];
         });
       }, rows);
-      expect(unsafe, `${viewport.width}px ${scheme}`).toEqual([]);
+      expect(unsafe, `${view} ${viewport.width}px ${scheme}`).toEqual([]);
     }
   }
 });

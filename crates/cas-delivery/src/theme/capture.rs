@@ -31,6 +31,8 @@ use super::store::ThemeChoice;
 use super::{PairCheck, PairKind, PerScheme, Scheme, skin};
 use crate::host::Application;
 
+/// Shows progress notes and work rows, which have no room on the specimen's one screen, so every theme that paints freely has it measured too.
+const WORK_VIEW: &str = "conversation-show-work";
 /// Preview folders kept under `previews/`, newest first.
 pub const KEEP_PREVIEWS: usize = 20;
 
@@ -197,10 +199,13 @@ fn run_for(browser: &Path, assets: Assets, previews_dir: &Path, choice: &ThemeCh
         .collect();
     let checked = viewports == Viewport::ALL && matches!(choice, ThemeChoice::Custom(theme) if theme.paints_freely());
     let scene = matches!(choice, ThemeChoice::Custom(theme) if theme.scene.is_some());
-    let views = match choice {
+    let mut views = match choice {
         ThemeChoice::Custom(theme) => skin::sprite_views(&theme.parts),
         ThemeChoice::Colourway(_) => Vec::new(),
     };
+    if checked && !views.iter().any(|view| view == WORK_VIEW) {
+        views.push(WORK_VIEW.into());
+    }
     let verdict = dir.join(UNREADABLE);
     if planned.iter().all(|capture| std::fs::metadata(&capture.path).is_ok_and(|meta| meta.len() > 0)) {
         if !checked {
@@ -796,17 +801,19 @@ mod tests {
         let kept = tempfile::tempdir().unwrap();
         let shots = run(&checking_browser(kept.path(), [0; 3]), stub_assets, &kept.path().join("previews"), &custom("Kept")).unwrap();
         assert_eq!((shots.captures.len(), shots.unreadable.len()), (4, 0), "{:?}", shots.unreadable);
-        assert_eq!(runs(kept.path()), 20, "four captures, then an ink and a ground shot of each, themed and plain");
+        assert_eq!(runs(kept.path()), 36, "four captures, then an ink and a ground shot of the specimen and the work view, themed and plain");
+        let urls = std::fs::read_to_string(kept.path().join("runs.log")).unwrap();
+        assert_eq!(urls.lines().filter(|url| url.contains("&view=conversation-show-work&")).count(), 16);
 
         let faded = tempfile::tempdir().unwrap();
         let (browser, previews, choice) = (checking_browser(faded.path(), [200; 3]), faded.path().join("previews"), custom("Faded"));
         let shots = run(&browser, stub_assets, &previews, &choice).unwrap();
-        assert_eq!(shots.unreadable.len(), 4, "{:?}", shots.unreadable);
+        assert_eq!(shots.unreadable.len(), 8, "both views in every capture: {:?}", shots.unreadable);
         for pair in &shots.unreadable {
             assert!(!pair.pass && pair.ratio < 2.0 && pair.floor == 4.5 && pair.fg == "p Gate run failed", "{pair:?}");
         }
         assert_eq!(run(&browser, stub_assets, &previews, &choice).unwrap(), shots);
-        assert_eq!(runs(faded.path()), 20);
+        assert_eq!(runs(faded.path()), 36);
 
         let gallery = tempfile::tempdir().unwrap();
         let shots = run_for(&checking_browser(gallery.path(), [200; 3]), stub_assets, &gallery.path().join("thumbnails"), &custom("Faded"), &[Viewport::Desktop]).unwrap();
@@ -845,12 +852,12 @@ mod tests {
             let runs = std::fs::read_to_string(dir.path().join("runs.log")).unwrap();
             assert_eq!(
                 (runs.lines().count(), runs.lines().filter(|url| url.contains(&format!("&view={view}&"))).count()),
-                (36, 16),
-                "the specimen's 20 runs and the view's ink and ground shots, themed and plain"
+                (52, 16),
+                "the 36 runs every such theme has and the view's ink and ground shots, themed and plain"
             );
             assert!(earlier.join(format!("{view}-desktop-light.png")).is_file(), "the themed view is kept beside the captures");
             assert_eq!(run(&checking_browser_for(dir.path(), [200; 3], &format!("view={view}")), stub_assets, &previews, &choice).unwrap(), shots, "the new verdict is reused");
-            assert_eq!(std::fs::read_to_string(dir.path().join("runs.log")).unwrap().lines().count(), 36);
+            assert_eq!(std::fs::read_to_string(dir.path().join("runs.log")).unwrap().lines().count(), 52);
         }
     }
 
@@ -867,7 +874,7 @@ mod tests {
         assert_eq!((shots.captures.len(), shots.unreadable.len()), (4, 0), "{:?}", shots.unreadable);
         assert!(shots.captures.iter().all(|shot| shot.graphics == Graphics::default()), "no canvas, no inferred backend");
         let runs = std::fs::read_to_string(dir.path().join("runs.log")).unwrap();
-        assert_eq!(runs.lines().count(), 20, "four captures, then an ink and a ground shot of each, with the scene and without");
+        assert_eq!(runs.lines().count(), 36, "four captures, then an ink and a ground shot of each view, with the scene and without");
         let flags = dir.path().join("flags.log");
         for args in std::fs::read_to_string(&flags).unwrap().lines() {
             assert!(args.contains("--use-angle=swiftshader") && args.contains("--disable-gpu-rasterization") && !args.contains("--no-sandbox"), "{args}");

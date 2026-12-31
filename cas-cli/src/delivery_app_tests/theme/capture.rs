@@ -135,6 +135,6 @@ addEventListener("message", event => {
     let refusal = themes.preview(spec, chrono::Utc::now()).unwrap_err();
     let mut lines: Vec<_> = refusal.pairs.iter().map(|pair| (pair.fg.as_str(), pair.bg.as_str(), pair.floor)).collect();
     lines.sort_by_key(|line| (line.1, line.0));
-    let expected = ["dark", "light"].map(|scheme| format!("the page (desktop, {scheme})"));
+    let expected = ["conversation-show-work view", "page"].map(|shown| ["dark", "light"].map(|scheme| format!("the {shown} (desktop, {scheme})"))).concat();
     assert_eq!(lines, expected.iter().flat_map(|page| [("button Conversation", page.as_str(), 4.5), ("button Team", page.as_str(), 4.5)]).collect::<Vec<_>>());
 }

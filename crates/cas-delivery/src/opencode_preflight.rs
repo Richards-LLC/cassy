@@ -1109,6 +1109,8 @@ mkdir -p "${OPENCODE_DB%/*}" "$XDG_STATE_HOME"
 case "$*" in
   *--cassy-flag-check*) echo "  Unrecognized flag: --cassy-flag-check in command opencode" >&2; exit 1 ;;
   debug*)
+    # Prowl's wrapper serves one profile and says so for any other provider.
+    case "$OPENCODE_CONFIG_CONTENT" in *'"resource":"other"'*) echo "refused with apiKey sk-private" >&2; exit 1 ;; esac
     if [ -f opencode.json ]; then
       cat opencode.json
     else
@@ -1136,6 +1138,8 @@ esac
         assert!(models[2].reason.as_deref().is_some_and(|reason| reason.contains("127.0.0.1:1/")), "{models:?}");
         assert!(models[3].reason.as_deref().is_some_and(|reason| reason.contains("auth.json")), "{models:?}");
         preflight_opencode_model("lmstudio/fresh:7b", &at).unwrap();
+        let refused = at.local_target("other/model", None).unwrap_err();
+        assert!(refused.contains("before it listed its settings") && !refused.contains("sk-private"), "{refused}");
         *loaded.lock().unwrap() = r#"{"data":[{"id":"newer:3b"}]}"#;
         assert!(preflight_opencode_model("lmstudio/fresh:7b", &at).unwrap_err().contains("newer:3b"));
         assert!(preflight_opencode_model(cas_pty::DEEPSEEK_MODEL, &at).unwrap_err().contains("auth.json"));

@@ -1091,6 +1091,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
         const again = page.waitForRequest(request => request.method() === "GET" && request.url().endsWith("/models"));
         await region.getByRole("button", { name: "Refresh", exact: true }).click();
         await again;
+        await expect(region.getByRole("button", { name: "Refresh", exact: true })).toBeVisible();
         await expect(row("studio/qwen4-35b")).toHaveAttribute("aria-current", "true");
         await captureReload(page, "controls-opencode-model", viewport.width);
         await row(UNLOADED_MODEL).click();

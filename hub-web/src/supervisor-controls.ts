@@ -232,7 +232,8 @@ export class ControlsPanel {
     const foot = node("div", "controls-foot");
     const refresh = node("button", "controls-action secondary", "Refresh");
     refresh.type = "button";
-    refresh.onclick = () => { this.loaded = undefined; this.render(); this.focusIn(); void this.loadModels(); };
+    // The list stays while it is read again: with no button left to hold focus, the menu would close.
+    refresh.onclick = () => { refresh.textContent = "Refreshing…"; void this.loadModels(); };
     foot.append(refresh);
     this.panel.append(foot);
   }

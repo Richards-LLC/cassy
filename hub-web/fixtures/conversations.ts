@@ -234,7 +234,7 @@ export function renderConversationFixture(app: HTMLElement, state: string): void
   // Fixture clock: 09:41 today, so day and group timestamps are deterministic.
   const today = new Date(); today.setHours(9, 41, 0, 0);
   const at = (hh: number, mm: number) => new Date(today.getFullYear(), today.getMonth(), today.getDate(), hh, mm).getTime();
-  const reply = (notification_id: number, reply_to: number | null, message: string, kind: 'answer' | 'status' | 'receipt' | 'ask' | 'blocker', when: number, attachments?: ArtifactRef[]) =>
+  const reply = (notification_id: number, reply_to: number | null, message: string, kind: 'answer' | 'status' | 'receipt' | 'ask' | 'blocker' | 'progress', when: number, attachments?: ArtifactRef[]) =>
     history.reply({ notification_id, reply_to, message, summary: '', device_id: 'fixture', operator_label: 'Daniel', kind, ...(attachments ? { attachments } : {}) }, when);
   let working = false;
   let echo: string | undefined;
@@ -301,6 +301,8 @@ export function renderConversationFixture(app: HTMLElement, state: string): void
     history.submit('directive', supervisor, 'Merge the two green lanes, then cut 3.26.0 once the gate is green.', at(9, 41));
     history.acknowledge({ client_ref: 'directive', notification_id: 41, target: supervisor, stamped: true });
     reply(42, 41, 'On it. Both lanes are green on their own CI. Read the [receipt](https://example.com/reports/pass-two), then the one change that matters:\n\n```ts src/gate.ts\nconst floor = 4.5; // text on any field\n```', 'answer', at(9, 44));
+    // cas-3e43d58e: a progress note and the work after it sit on the page itself, last so a phone shows them too.
+    reply(43, null, 'Both merges are in. Watching the gate now.', 'progress', at(9, 46));
   } else if (state === 'conversation-blocker') {
     // A blocker alone: nothing answers it, so the row waits and the composer stays plain.
     history.submit('directive', supervisor, 'Cut 3.26.0 once the gate is green.', at(9, 41));
@@ -454,11 +456,13 @@ export function renderConversationFixture(app: HTMLElement, state: string): void
     }
   }
   // cas-ff22: Show work on, the work between the send and its answer, one block open with a failed tool call's detail.
-  const showWork = state === 'conversation-show-work' || state === 'conversation-worker-timeline';
+  // The specimen takes the two tool rows alone: the preview measures only what a phone's one screen shows.
+  const specimen = state === 'theme-specimen';
+  const showWork = specimen || state === 'conversation-show-work' || state === 'conversation-worker-timeline';
   const workStream = new WorkEventStream();
-  const workOpen = new Set<string>(state === 'conversation-show-work' ? ['work:t:sup:1:0', 'row:t:sup:2:0'] : []);
-  const workDetail = 'Bash\n\nInput:\ncargo nextest run -p cas -E \'test(work_events)\'\n\nResult (error):\n1 test failed: a_worker_timeline_reads_its_own_transcript';
-  const stamp = (offset: number) => new Date(at(9, 41) + offset).toISOString();
+  const workOpen = new Set<string>(state === 'conversation-show-work' ? ['work:t:sup:1:0', 'row:t:sup:2:0'] : specimen ? ['work:t:sup:2:0', 'row:t:sup:2:0'] : []);
+  const workDetail = specimen ? 'Bash\n\nResult (error):\n1 test failed' : 'Bash\n\nInput:\ncargo nextest run -p cas -E \'test(work_events)\'\n\nResult (error):\n1 test failed: a_worker_timeline_reads_its_own_transcript';
+  const stamp = (offset: number) => new Date(at(9, specimen ? 47 : 41) + offset).toISOString();
   workStream.requested('fixture', 'newest');
   workStream.accept(workEventsPage({ request_id: 'fixture', has_earlier: false, events: [
     { id: 't:sup:1:0', kind: 'thinking', session: 'fixture', agent: supervisor, at: stamp(20_000), label: 'Checking the lane before the merge', has_detail: true },
@@ -466,7 +470,7 @@ export function renderConversationFixture(app: HTMLElement, state: string): void
     { id: 't:sup:3:0', kind: 'tool', session: 'fixture', agent: supervisor, at: stamp(50_000), label: 'Read: cas-cli/src/ui/factory/daemon/runtime/work_events.rs', has_detail: true },
     { id: 'q:7', kind: 'task', session: 'fixture', agent: 'swift-lark-3', at: stamp(60_000), label: 'cas-42 parked for merge: Ship the stream', has_detail: true },
     { id: 'q:8', kind: 'task', session: 'fixture', agent: 'swift-lark-3', at: stamp(70_000), label: 'cas-43 blocked: Wait for the hub relay', has_detail: true },
-  ] })!);
+  ].filter(({ kind }) => !specimen || kind === 'tool') })!);
   workStream.requested('detail', { detail: 't:sup:2:0' });
   workStream.acceptDetail({ request_id: 'detail', event_id: 't:sup:2:0', detail: workDetail, truncated: false });
   const workRows: WorkRowsContext = {

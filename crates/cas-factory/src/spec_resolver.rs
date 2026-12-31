@@ -592,6 +592,9 @@ pub fn resolve_workers(
 
 /// Resolve the supervisor's launch spec, stock model and effort included.
 ///
+/// An OpenCode supervisor has no stock model: the workers' one is hosted, and
+/// what this machine serves is the caller's to ask. It resolves to `None`.
+///
 /// # Errors
 ///
 /// Same error kinds as [`resolve_specs`].
@@ -611,7 +614,11 @@ pub fn resolve_supervisor_spec(sources: ConfigSources) -> Result<WorkerSpec, Spe
     }
     let home = found.harness();
     let ResolvedSpec { mut spec, model, effort, .. } = settle(request, found, stock)?;
-    if model == Source::Stock {
+    if spec.cli == SupervisorCli::OpenCode {
+        if effort == Source::Stock {
+            spec.effort = stock_effort(spec.cli, spec.model.as_deref());
+        }
+    } else if model == Source::Stock {
         if spec.cli == stock_cli {
             spec.model = stock_model;
         } else {

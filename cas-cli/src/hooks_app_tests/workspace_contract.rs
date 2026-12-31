@@ -593,6 +593,14 @@ fn sandbox_shadow_logs_stage_a_denials_for_bash_only_cas_3751a() {
 
 #[test]
 fn cas_3147_agent_shell_cannot_run_operator_policy_commands() {
+    // In debug builds clap's command builder, one frame per `Cli` subcommand,
+    // outgrows the 2 MB test-thread stack.
+    std::thread::Builder::new().stack_size(64 << 20)
+        .spawn(agent_shell_cannot_run_operator_policy_commands_body)
+        .unwrap().join().unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+}
+
+fn agent_shell_cannot_run_operator_policy_commands_body() {
     let mut env = TestEnvGuard::temp_home();
     env.set("CAS_AGENT_ROLE", "supervisor");
     env.set("CAS_FACTORY_MODE", "1");

@@ -71,10 +71,11 @@ fn cli_and_commander_initial_workers_use_the_stock_model_under_every_supervisor(
             cli_flag: Some(cli),
             ..Default::default()
         };
-        let stock = default_spec_for_harness(cli, true).unwrap();
         let supervisor = resolve_supervisor_launch(&sources).unwrap();
         assert_eq!(supervisor.cli, cli);
-        assert_eq!((supervisor.model, supervisor.effort), (stock.model, stock.effort));
+        // OpenCode's stock model is hosted, so a supervisor never takes it.
+        let stock = (cli != OpenCode).then(|| default_spec_for_harness(cli, true).unwrap());
+        assert_eq!((supervisor.model, supervisor.effort), stock.map_or((None, None), |stock| (stock.model, stock.effort)));
 
         sources.cli_flag = worker_cli.as_deref().map(parse_supervisor_cli).transpose().unwrap();
         let workers = resolve_initial_worker_specs(2, &sources).unwrap();
@@ -340,4 +341,57 @@ fn a_refused_replacement_keeps_the_running_session_cas_73f74() {
     let plan = launch().unwrap();
     assert_eq!(plan.resolved_worker_specs[0].model.as_deref(), Some("claude-opus-5"));
     assert!(!reaper.join().unwrap().success());
+}
+
+/// Bare `cas opencode` ran the hosted DeepSeek default on a machine whose
+/// OpenCode is set to a local model.
+#[cfg(unix)]
+#[test]
+fn an_opencode_supervisor_runs_the_model_opencode_is_set_to_cas_11b61be9() {
+    use clap::Parser;
+    use std::os::unix::fs::PermissionsExt;
+
+    let _home = crate::test_env_guard::TestEnvGuard::temp_home();
+    let bin = tempfile::tempdir().unwrap();
+    let opencode = bin.path().join("opencode");
+    // Nothing listens on port 1: a cold server does not change the choice.
+    std::fs::write(&opencode, r#"#!/bin/sh
+echo '[{"info":{"model":"lab/one","providers":{"lab":{"settings":{"baseURL":"http://127.0.0.1:1/v1"},"models":{"one":{},"two":{}}}}}}]'
+"#).unwrap();
+    std::fs::set_permissions(&opencode, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let at = cas_mux::OpenCodeAt {
+        folder: project.path().to_path_buf(),
+        path: Some(format!("{}:/usr/bin:/bin", bin.path().display())),
+    };
+    let config = project.path().join("config.toml");
+
+    let codex = "[llm.supervisor]\nharness = \"codex\"\nmodel = \"gpt-6.3-astra\"\nreasoning_effort = \"high\"\n";
+    let saved = "[llm.supervisor]\nharness = \"opencode\"\n";
+    for (settings, flags, model) in [
+        (codex, &["cas", "opencode"][..], "lab/one"),
+        (codex, &["cas", "opencode", "--model", "lab/two"], "lab/two"),
+        (saved, &["cas", "factory"], "lab/one"),
+    ] {
+        std::fs::write(&config, settings).unwrap();
+        let args = match crate::cli::Cli::try_parse_from(flags).unwrap().command.unwrap() {
+            crate::cli::Commands::OpenCode(args) => args.factory_args(),
+            crate::cli::Commands::Factory(args) => args,
+            _ => panic!("expected a launch"),
+        };
+        let sources = ConfigSources {
+            cli_flag: args.supervisor_cli.as_deref().map(parse_supervisor_cli).transpose().unwrap(),
+            supervisor_spec_json: args.supervisor_spec.clone(),
+            project_config: Some(config.clone()),
+            ..Default::default()
+        };
+        let spec = resolve_starting_supervisor(&sources, &at).unwrap();
+        assert_eq!(
+            (spec.cli, spec.model.as_deref(), spec.effort),
+            (cas_mux::SupervisorCli::OpenCode, Some(model), None),
+            "{flags:?}"
+        );
+        let worker = resolve_initial_worker_specs(1, &ConfigSources { cli_flag: None, supervisor_spec_json: None, ..sources }).unwrap();
+        assert_eq!(worker[0].cli, cas_mux::SupervisorCli::Claude, "{flags:?}");
+    }
 }

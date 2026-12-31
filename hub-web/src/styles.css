@@ -2818,6 +2818,7 @@ dialog.context-sheet[data-section="progress"] .context-sheet-where { display: bl
 .team-head .team-crown { flex-basis: 100%; margin-top: var(--space-1); }
 .project-card .conversation-who:has(> .crown-countdown:not([data-crown-state="quiet"])) { flex-wrap: wrap; row-gap: 0; margin-left: calc(-7 * var(--space-unit)); clip-path: inset(0 0 0 5px); }
 .project-card .conversation-who:has(> .crown-countdown:not([data-crown-state="quiet"])) > .conversation-role { margin-left: calc(7 * var(--space-unit)); }
+.project-card .conversation-who:has(> .crown-countdown:not([data-crown-state="quiet"]), > .conversation-word) > .conversation-session-slot[aria-hidden="true"] { display: none; }
 .project-card .conversation-who > .crown-countdown { position: relative; margin-left: calc(7 * var(--space-unit)); }
 .project-card .conversation-who > .crown-countdown::before { position: absolute; right: 100%; width: 11px; text-align: center; content: "·"; }
 .conversation-bestow { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); margin: 0 var(--space-2) var(--space-2); color: var(--ink-mid); font-size: var(--fs-xs); }
@@ -2833,12 +2834,11 @@ dialog.context-sheet[data-section="progress"] .context-sheet-where { display: bl
 .project-card .conversation-row.bestowable:is(.endable, .finishable)::before { width: calc(var(--btn-h) + var(--space-16)); }
 .project-card .conversation-row.bestowable.endable.finishable::before { width: calc(2 * var(--btn-h) + var(--space-2) + var(--space-16)); }
 .conversation-sidebar:has(#conversation-search:focus) .project-card .conversation-row[data-enter-target]::after { grid-column: 2; grid-row: -2; justify-self: start; }
-.project-card .conversation-row:not(.bestowable, [data-enter-target]):not(:has(> .conversation-account, > .conversation-preview)) { grid-template-rows: auto auto; }
-.project-card .conversation-row:not(.bestowable, [data-enter-target]):not(:has(> .conversation-account, > .conversation-preview)):is(.endable, .finishable) { padding-right: calc(var(--btn-h) + var(--space-3)); }
-.project-card .conversation-row:not(.bestowable, [data-enter-target]):not(:has(> .conversation-account, > .conversation-preview)).endable.finishable { padding-right: calc(2 * var(--btn-h) + var(--space-2) + var(--space-3)); }
-.project-card .conversation-row:not(.bestowable, [data-enter-target]):not(:has(> .conversation-account, > .conversation-preview))::before { content: none; }
-.project-card .conversation-row:not(.bestowable, [data-enter-target]):not(:has(> .conversation-account, > .conversation-preview)) > .conversation-when { grid-column: 2; }
-.project-card .conversation-row:not(.bestowable, [data-enter-target]):not(:has(> .conversation-account, > .conversation-preview)) > .conversation-marks { grid-column: 3; }
+.project-card .conversation-row:not(.bestowable, .endable.finishable, [data-enter-target]):not(:has(> .conversation-account, > .conversation-preview)) { grid-template-rows: auto auto; }
+.project-card .conversation-row:not(.bestowable, .endable.finishable, [data-enter-target]):not(:has(> .conversation-account, > .conversation-preview)):is(.endable, .finishable) { padding-right: calc(var(--btn-h) + var(--space-3)); }
+.project-card .conversation-row:not(.bestowable, .endable.finishable, [data-enter-target]):not(:has(> .conversation-account, > .conversation-preview))::before { content: none; }
+.project-card .conversation-row:not(.bestowable, .endable.finishable, [data-enter-target]):not(:has(> .conversation-account, > .conversation-preview)) > .conversation-when { grid-column: 2; }
+.project-card .conversation-row:not(.bestowable, .endable.finishable, [data-enter-target]):not(:has(> .conversation-account, > .conversation-preview)) > .conversation-marks { grid-column: 3; }
 @media (max-width: 53rem), (pointer: coarse) {
   .conversation-sidebar:has(#conversation-search:focus) .project-card .conversation-row.bestowable.endable.finishable[data-enter-target]::after,
   .conversation-sidebar:has(#conversation-search:focus) .project-card .conversation-row.bestowable.endable.finishable[data-enter-target] > .conversation-marks { grid-column: 2 / -1; align-self: start; margin-bottom: calc(var(--btn-h) + var(--space-1)); }

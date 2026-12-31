@@ -7,6 +7,7 @@
 
 use crate::PtyConfig;
 use crate::codex_hook_warning::{ProbeOutput, executable_in, probe_in};
+use crate::opencode_local::{LocalModel, LocalTarget, SERVER_TIMEOUT, Settings, check_local_server};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -137,10 +138,17 @@ impl OpenCodeAt {
         with_fresh_database(&self.config("flag-check", None)?, |config, _| check_opencode_flags(config))
     }
 
-    /// Where a launch from here sends requests for a local `model`.
-    pub fn local_endpoint(&self, model: &str, budget: Option<Duration>) -> Result<url::Url, String> {
+    /// Where a launch from here sends requests for a local `model`. Refuses one
+    /// whose requests could leave this machine.
+    pub fn local_target(&self, model: &str, budget: Option<Duration>) -> Result<LocalTarget, String> {
         let budget = budget.unwrap_or(PROBE_BUDGET).min(PROBE_BUDGET);
-        with_fresh_database(&self.config("settings", Some(model))?, |config, _| local_endpoint(config, model, budget))
+        with_fresh_database(&self.config("settings", Some(model))?, |config, _| settings_in_force(config, budget)?.target(model))
+    }
+
+    /// The models of the servers on this machine, asked now.
+    pub fn local_models(&self) -> Result<Vec<LocalModel>, String> {
+        let settings = with_fresh_database(&self.config("settings", None)?, |config, _| settings_in_force(config, PROBE_BUDGET))?;
+        Ok(settings.local_models())
     }
 
     /// Every model a new launch from here could name, as `provider/model`.
@@ -213,63 +221,8 @@ fn check_deepseek_login(config: &PtyConfig) -> Result<(), String> {
     })
 }
 
-/// `local` or `local-<name>`: a provider that claims a server on this machine.
-pub fn is_local_provider(provider: &str) -> bool {
-    provider == "local" || provider.starts_with("local-")
-}
-
-/// Where the settings in force for `config` send requests for `model`.
-/// Refuses any address off this machine: a provider's name is only a claim.
-fn local_endpoint(config: &PtyConfig, model: &str, budget: Duration) -> Result<url::Url, String> {
-    let output = probe(config, Some(&["debug", "config", "--standalone"]), budget)?;
-    let sources: Vec<serde_json::Value> = serde_json::from_str(&output.stdout)
-        .map_err(|_| "OpenCode did not list its settings as JSON".to_string())?;
-    let (provider, id) = model.split_once('/').unwrap_or((model, ""));
-    // Later sources win, and a model's own address wins over its provider's.
-    let address = |of_model: bool| {
-        sources.iter().rev().find_map(|source| {
-            let provider = &source["info"]["providers"][provider];
-            let entry = if of_model { &provider["models"][id] } else { provider };
-            entry["settings"]["baseURL"].as_str()
-        })
-    };
-    let raw = address(true)
-        .or_else(|| address(false))
-        .ok_or_else(|| format!("OpenCode's settings give no address (baseURL) for {model}"))?;
-    let url = require_loopback(raw, model)?;
-
-    // OpenCode merges the chosen variant's settings over the model's. Check
-    // the effective address of every variant before calling the model local.
-    let mut checked = std::collections::HashSet::new();
-    for source in sources.iter().rev() {
-        let variants = &source["info"]["providers"][provider]["models"][id]["variants"];
-        for variant in variants.as_array().into_iter().flatten() {
-            if let Some(raw) = variant["settings"]["baseURL"].as_str()
-                && variant["id"].as_str().is_none_or(|id| checked.insert(id))
-            {
-                require_loopback(raw, model)?;
-            }
-        }
-    }
-    Ok(url)
-}
-
-fn require_loopback(raw: &str, model: &str) -> Result<url::Url, String> {
-    let url = url::Url::parse(raw)
-        .map_err(|error| format!("OpenCode's address for {model} is not a URL: {error}"))?;
-    let here = match url.host() {
-        Some(url::Host::Domain(name)) => name == "localhost",
-        Some(url::Host::Ipv4(address)) => address.is_loopback(),
-        Some(url::Host::Ipv6(address)) => address.is_loopback(),
-        None => false,
-    };
-    if here {
-        return Ok(url);
-    }
-    Err(format!(
-        "{model} is named as a local model, but OpenCode's settings send it to {}, which is not this machine",
-        url.host_str().unwrap_or("an address without a host")
-    ))
+fn settings_in_force(config: &PtyConfig, budget: Duration) -> Result<Settings, String> {
+    Settings::parse(&probe(config, Some(&["debug", "config", "--standalone"]), budget)?.stdout)
 }
 
 /// The models OpenCode offers `config`.
@@ -297,7 +250,8 @@ fn listed_models(config: &PtyConfig) -> Result<Vec<String>, String> {
 ///
 /// OpenCode answers a missing model by quietly running another one, possibly a
 /// hosted one, so this refuses a model OpenCode does not list and turns off
-/// every other model it does.
+/// every other model it does. A local model has to be loaded at this moment, and
+/// one the user's settings don't define is added to this launch's own.
 ///
 /// A refused launch leaves no database, which would hold the user's logins.
 pub fn settle_opencode_launch(config: &mut PtyConfig) -> Result<(), String> {
@@ -328,9 +282,24 @@ fn settled_settings(config: &PtyConfig) -> Result<(usize, String), String> {
         .ok_or("no model was named, and OpenCode would pick one itself. Name one as provider/model")?
         .to_string();
 
-    if model.split_once('/').is_some_and(|(provider, _)| is_local_provider(provider)) {
-        local_endpoint(config, &model, PROBE_BUDGET)?;
+    let mut config = config.clone();
+    if model != DEEPSEEK_MODEL
+        && let Some((provider, id)) = model.split_once('/')
+    {
+        let in_force = settings_in_force(&config, PROBE_BUDGET)?;
+        if in_force.is_local(provider, id) {
+            let served = check_local_server(&in_force.target(&model)?, SERVER_TIMEOUT)?;
+            if !in_force.defines(provider, id) {
+                // Without a limit OpenCode assumes a context of 200,000 tokens.
+                settings["providers"][provider]["models"][id] = match served.context {
+                    Some(context) => serde_json::json!({"limit": {"context": context}}),
+                    None => serde_json::json!({}),
+                };
+                config.env[inline].1 = settings.to_string();
+            }
+        }
     }
+    let config = &config;
     if model == DEEPSEEK_MODEL {
         check_deepseek_login(config)?;
     }
@@ -454,6 +423,21 @@ mod tests {
             .unwrap_or_else(|| panic!("missing {key}"))
     }
 
+    /// A model server on this machine that has the models in `loaded`.
+    #[cfg(unix)]
+    fn model_server(loaded: &'static str) -> u16 {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let _ = stream.read(&mut [0; 4096]);
+                let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{loaded}", loaded.len());
+            }
+        });
+        port
+    }
+
     /// Launch `model` on a stand-in that answers like OpenCode 2.6.7, except
     /// that it does not know the flags in `unknown`.
     #[cfg(unix)]
@@ -469,7 +453,8 @@ case "$1" in
   debug) echo '[{"info":{"providers":{"local":{"settings":{"baseURL":"http://127.0.0.1:1/v1"}}}}},ADDRESS]'; exit 0 ;;
   models)
     case "$OPENCODE_CONFIG_CONTENT" in *'"mcp"'*|*'"plugins"'*) echo "a listing started Cassy" >&2; exit 1 ;; esac
-    [ -d "$(dirname "$OPENCODE_DB")" ] && printf 'local/qwen3.8\nlocal/other\nopencode/free\ndeepseek/deepseek-flash\n'; exit 0 ;;
+    [ -d "$(dirname "$OPENCODE_DB")" ] && printf 'local/qwen3.8\nlocal/other\nopencode/free\ndeepseek/deepseek-flash\n'
+    case "$OPENCODE_CONFIG_CONTENT" in *'"mlx/fresh:7b":{"limit":{"context":32768}}'*) echo lmstudio/mlx/fresh:7b ;; esac; exit 0 ;;
   auth)
     [ "$OPENCODE_CONFIG_CONTENT" = '{}' ] && [ "$OPENCODE_DISABLE_PROJECT_CONFIG" = 1 ] || exit 1
     echo '[]'; exit 0 ;;
@@ -512,9 +497,6 @@ exit $code
     #[cfg(unix)]
     #[test]
     fn a_local_model_must_be_served_from_this_machine() {
-        for here in ["http://localhost:5/v1", "http://[::1]:5/v1", "http://127.9.0.1:5/v1"] {
-            settle_at(&format!(r#"{{"info":{{"providers":{{"local":{{"settings":{{"baseURL":"{here}"}}}}}}}}}}"#), Some("local/qwen3.8"), "").unwrap();
-        }
         for source in [
             r#"{"info":{"providers":{"local":{"settings":{"baseURL":"https://api.example.com/v1"}}}}}"#,
             r#"{"info":{"providers":{"local":{"models":{"qwen3.8":{"settings":{"baseURL":"https://api.example.com/v1"}}}}}}}"#,
@@ -548,14 +530,25 @@ exit $code
     #[cfg(unix)]
     #[test]
     fn a_launch_runs_the_model_it_names_or_stops() {
-        let settled = settle(Some("local/qwen3.8"), "").unwrap();
+        let port = model_server(r#"{"data":[{"id":"qwen3.8"},{"id":"mlx/fresh:7b","max_model_len":32768}]}"#);
+        let here = |provider: &str| format!(r#"{{"info":{{"providers":{{"{provider}":{{"settings":{{"baseURL":"http://127.0.0.1:{port}/v1"}}}}}}}}}}"#);
+        let settled = settle_at(&here("local"), Some("local/qwen3.8"), "").unwrap();
         let disabled = |provider: &str, model: &str| settled["providers"][provider]["models"][model]["disabled"].clone();
         assert_eq!(disabled("local", "other"), true);
         assert_eq!(disabled("opencode", "free"), true);
         assert!(disabled("local", "qwen3.8").is_null());
 
-        let wrong = settle(Some("local/qwen3.9"), "").unwrap_err();
-        assert!(["local/qwen3.9", "local/other"].iter().all(|part| wrong.contains(part)), "{wrong}");
+        // Loaded after the user wrote the settings, under a provider of any name.
+        let fresh = settle_at(&here("lmstudio"), Some("lmstudio/mlx/fresh:7b"), "").unwrap();
+        assert_eq!(fresh["agent"]["cassy-worker"]["model"], "lmstudio/mlx/fresh:7b");
+        assert!(fresh["providers"]["lmstudio"]["models"]["mlx/fresh:7b"]["disabled"].is_null());
+        assert_eq!(fresh["providers"]["opencode"]["models"]["free"]["disabled"], true);
+
+        // OpenCode still lists this one, but its server has unloaded it.
+        let gone = settle_at(&here("local"), Some("local/other"), "").unwrap_err();
+        assert!(["does not serve other", "qwen3.8"].iter().all(|part| gone.contains(part)), "{gone}");
+        let wrong = settle(Some("opencode/nope"), "").unwrap_err();
+        assert!(["opencode/nope", "opencode/free"].iter().all(|part| wrong.contains(part)), "{wrong}");
         let missing = settle(None, "").unwrap_err();
         assert!(missing.contains("provider/model"), "{missing}");
 

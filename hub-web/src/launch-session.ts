@@ -55,7 +55,7 @@ export interface GatewayRouteOption { available: boolean; reason?: string; prese
 
 export interface LaunchProfile { name: string; logged_in: boolean; is_default: boolean; recommendation?: string; exclusion?: string; usage?: string; windows?: AccountWindow[]; usage_observed_at?: string | null; usage_source?: UsageSource; usage_last_read_at?: string }
 
-export interface LaunchModel { id: string; checked: boolean; reason?: string }
+export interface LaunchModel { id: string; checked: boolean; local?: boolean; reason?: string }
 
 export interface CliProfiles { installed: boolean; profiles: LaunchProfile[]; error?: string; detail?: string; models?: LaunchModel[] }
 
@@ -617,8 +617,8 @@ export class LaunchSheet {
     const unchecked = entry.models.filter((model) => !model.checked);
     const rows = entry.models.filter((model) => model.checked).map((model) => model.reason
       ? `<div class="launch-opt launch-opt-out"><span class="launch-opt-t"><span class="launch-opt-n">${escapeHtml(model.id)}</span><span class="launch-opt-m">${proseMarkup(model.reason)}</span></span>${again}</div>`
-      : optionMarkup(`name="launch-model" value="${escapeHtml(model.id)}"`, escapeHtml(model.id), "Checked with Cassy", model.id === chosen)).join("");
-    return `${head}<div class="launch-list" role="radiogroup" aria-labelledby="launch-model-k" aria-required="true">${rows || `<p class="launch-empty">OpenCode on ${machine} lists no model Cassy has checked.</p>`}${unchecked.length
+      : optionMarkup(`name="launch-model" value="${escapeHtml(model.id)}"`, escapeHtml(model.id), model.local ? `Loaded on ${machine}` : "Checked with Cassy", model.id === chosen)).join("");
+    return `${head}<div class="launch-list" role="radiogroup" aria-labelledby="launch-model-k" aria-required="true">${rows || `<p class="launch-empty">OpenCode on ${machine} lists no model Cassy can start.</p>`}${unchecked.length
       ? `<details class="launch-detail"><summary>${unchecked.length} unavailable: not checked with Cassy yet</summary><pre>${unchecked.map((model) => escapeHtml(model.id)).join("\n")}</pre></details>` : ""}</div>`;
   }
 

@@ -608,17 +608,18 @@ describe("accounts (cas-9666)", () => {
     submit(dialog());
     await flush();
     expect(q(dialog(), '[data-launch-note="2"]').textContent).toContain("No OpenCode model can start on Atlas");
-    models = [{ id: "local-qwen4/qwen4-35b", checked: true }];
+    models = [{ id: "lmstudio/mlx/fresh:7b", checked: true, local: true }];
     step().querySelector<HTMLButtonElement>('[data-launch-action="retry-accounts"]')!.click();
     await flush();
     submit(dialog());
     await flush();
     expect(q(dialog(), '[data-launch-note="2"]').textContent).toContain("Choose a model");
     expect((document.activeElement as HTMLInputElement).name).toBe("launch-model");
+    expect(step().textContent).toContain("Loaded on Atlas");
     expect(calls.launches).toEqual([]);
     pick(dialog(), 'input[name="launch-model"]');
     submit(dialog());
-    await vi.waitFor(() => expect(calls.launches[0]?.request).toEqual({ target: CAS_SRC, supervisor_cli: "opencode", model: "local-qwen4/qwen4-35b" }));
+    await vi.waitFor(() => expect(calls.launches[0]?.request).toEqual({ target: CAS_SRC, supervisor_cli: "opencode", model: "lmstudio/mlx/fresh:7b" }));
   });
 
   it("moves a supervisor the next machine doesn't have to one it does, says so, and gives the choice back where it can run", async () => {

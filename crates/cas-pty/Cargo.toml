@@ -38,6 +38,7 @@ dirs = "6"
 uuid = { version = "1", features = ["v4"] }
 
 # Whether an OpenCode model server's address is this machine
+ureq = { version = "2.12", features = ["json", "tls"] }
 url = "2.5"
 
 # JSON parsing for RPC mode

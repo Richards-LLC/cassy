@@ -493,8 +493,8 @@ for (const variant of variants) {
     test(`HUB-J22 inline reply images · ${variant.name}`, journeyPart, async ({ page, journey }, testInfo) => {
       const hub = await journey.hub({ machines: [ATLAS], paired: ["atlas"] });
       const png = readFileSync(new URL("../media/evidence.png", import.meta.url));
-      const shown = "/repo/qa/desktop.png", relative = "cas-85bfb/after/desktop.png";
-      const admitted = [`file-${Buffer.from(shown).toString("base64url")}`, `local-${Buffer.from(relative).toString("base64url")}`];
+      const shown = "/repo/qa/desktop.png", relative = "cas-85bfb/after/desktop.png", spaced = "/repo/qa/Screenshot (1) phone.png";
+      const admitted = [`file-${Buffer.from(shown).toString("base64url")}`, `local-${Buffer.from(relative).toString("base64url")}`, `file-${Buffer.from(spaced).toString("base64url")}`];
       const tickets: string[] = [];
       await page.route(`**/v1/sessions/${PELICAN}/artifacts/*/ticket`, route => {
         const id = decodeURIComponent(new URL(route.request().url()).pathname.split("/")[5]!);
@@ -506,7 +506,7 @@ for (const variant of variants) {
       for (const id of admitted) await page.route(`**/v1/sessions/${PELICAN}/artifacts/${id}/content?*`, async route => { await bytesHeld; await route.fulfill({ contentType: "image/png", body: png, headers: { "cache-control": "private, no-store" } }); });
       await page.route("https://example.com/phone.svg", route => route.fulfill({ contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="390" height="844"><rect width="390" height="844" fill="steelblue"/><circle cx="195" cy="120" r="60" fill="white"/></svg>' }));
       const log = page.getByRole("log");
-      await journey.stage("A supervisor reply shows its screenshot inline and keeps refused images as text", async () => {
+      await journey.stage("A supervisor reply shows its screenshot inline and names the refused image", async () => {
         await journey.open();
         await conversationRow(page).click();
         await expect(connection(page)).toHaveAttribute("data-phase", "live"); await expect(connection(page)).toHaveAttribute("data-degraded", "false");
@@ -519,7 +519,8 @@ for (const variant of variants) {
         releaseBytes();
         await expect(log.getByRole("button", { name: "Epic progress at desktop width. Enlarge image" })).toHaveAttribute("data-state", "ready");
         expect(await image.evaluate(node => (node as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
-        await expect(log).toContainText("![Outside the write roots](/etc/shadow.png)");
+        await expect(log.getByText(/^\/etc\/shadow\.png · Preview unavailable/)).toBeVisible();
+        await expect(log).not.toContainText("![Outside the write roots]");
         await expect(log).toContainText("![Remote](http://example.com/x.png)");
         const phone = log.getByRole("button", { name: "Phone screen. Enlarge image" });
         await expect(phone).toHaveAttribute("data-state", "ready");
@@ -558,8 +559,18 @@ for (const variant of variants) {
         await expect(viewer).toBeHidden();
         await expect(opener).toBeFocused();
       });
-      await journey.stage("Read each refused contact-sheet source and open the remaining picture", async () => {
+      await journey.stage("See three pictures, then read each refused contact-sheet path and open the remaining picture", async () => {
+        hub.supervisorSays(PELICAN, `Three concepts\n\n![Concept A](file://${shown})\n![Concept B](<${spaced}>)\n![Concept C](/repo/qa/desktop.png)`);
+        const concepts = log.locator(".conversation-turn").filter({ hasText: "Three concepts" });
+        for (const name of ["Concept A", "Concept B", "Concept C"]) {
+          const concept = concepts.getByRole("button", { name: `${name}. Enlarge image` });
+          await concept.scrollIntoViewIfNeeded();
+          await expect(concept).toHaveAttribute("data-state", "ready");
+          expect((await concept.boundingBox())!.width).toBeGreaterThanOrEqual(120);
+        }
+        await concepts.screenshot({ path: testInfo.outputPath("contact-sheet-three.png") });
         const refused = ["![Gone one](/repo/a.png)", "![Gone two](/repo/b.png)", "![Gone three](/repo/c.png)"];
+        const unavailable = (line: string) => `${line.slice(line.indexOf("(") + 1, -1)} · Preview unavailable. Check file access or reload to try again.`;
         for (const mixed of [false, true]) {
           const title = mixed ? "One picture available" : "All pictures refused";
           const lines = mixed ? [refused[0]!, `![Remaining picture](${relative})`, refused[2]!] : refused;
@@ -567,7 +578,8 @@ for (const variant of variants) {
           const reply = log.locator(".conversation-turn").filter({ hasText: title });
           const remaining = reply.getByRole("button", { name: "Remaining picture. Enlarge image" });
           const refusedLines = lines.filter(line => refused.includes(line));
-          for (const line of refusedLines) await expect(reply).toContainText(line);
+          for (const line of refusedLines) await expect(reply).toContainText(unavailable(line));
+          await expect(reply).not.toContainText("![");
           await expect(reply.locator(".markdown-image")).toHaveCount(mixed ? 1 : 0);
           if (mixed) await expect(remaining).toHaveAttribute("data-state", "ready");
           await reply.screenshot({ path: testInfo.outputPath(`contact-sheet-${mixed ? "mixed" : "refused"}.png`) });
@@ -577,7 +589,7 @@ for (const variant of variants) {
 
           let bottom = -Infinity;
           for (const line of refusedLines) {
-            const source = reply.getByText(line, { exact: true });
+            const source = reply.getByText(unavailable(line), { exact: true });
             await expect(source).toBeVisible();
             const box = (await source.boundingBox())!;
             expect(box.y).toBeGreaterThanOrEqual(bottom);
@@ -1025,8 +1037,15 @@ for (const variant of variants) {
           hub.supervisorSays(PELICAN, `<cas-message-quiet/>\n${body}`, { kind: "status" });
           const turn = log.getByTestId("conversation-turn").filter({ hasText: match });
           for (const state of ["live", "reloaded"]) {
-            if (state === "reloaded") await page.reload();
-            await expect(connection(page)).toHaveAttribute("data-phase", "live");
+            if (state === "reloaded") {
+              await hub.down("atlas", { sockets: "close" });
+              await page.reload();
+              await expect(turn.getByText(/No connection to the machine right now/)).toHaveCount(3);
+              await expect(turn).not.toContainText("cas-message-quiet");
+              await page.screenshot({ animations: "disabled", path: testInfo.outputPath(`report-${layout}-before-live.png`) });
+              await hub.up("atlas");
+            }
+            await expect(connection(page)).toHaveAttribute("data-phase", "live", { timeout: 30_000 });
             await expect(log.getByTestId("coalesce")).toHaveText("Building the report");
             if (layout === "block") {
               await expect(turn.locator("strong")).toHaveText("Review bundle");

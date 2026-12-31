@@ -46,6 +46,6 @@ export async function documentPreview(viewport: HTMLElement, file: ArtifactRef, 
   viewport.replaceChildren(body);
   hydrateReplyImages([body], async reference => {
     const result = await fetchView(reference);
-    return result?.ok && result.view.artifact_id !== reference ? undefined : result;
+    return result?.ok && result.view.artifact_id !== reference ? { ok: false, status: 404 } : result;
   });
 }

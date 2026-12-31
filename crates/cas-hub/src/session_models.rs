@@ -3,7 +3,8 @@
 //! Reading only; sending the pick stays behind `pane:input` and the input lease.
 use super::*;
 use crate::hub::factory_hooks::factory_host;
-use crate::hub::factory_wire::ModelOption;
+use crate::hub::factory_wire::{ModelList, ModelOption};
+use cas_delivery::opencode_preflight::OpenCodeLaunchModel;
 
 #[derive(Serialize)]
 struct Current {
@@ -39,6 +40,28 @@ struct Models {
     #[serde(skip_serializing_if = "Option::is_none")]
     read_at: Option<chrono::DateTime<chrono::Utc>>,
     stale: bool,
+    /// Why there is nothing to pick from.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reason: Option<String>,
+}
+
+/// The models loaded on this machine now. A running session never moves to a
+/// hosted one, so those are not offered.
+fn opencode_list(read: Option<Result<Vec<OpenCodeLaunchModel>, String>>) -> (Option<ModelList>, Option<String>) {
+    let models = match read {
+        Some(Ok(models)) => models,
+        Some(Err(reason)) => return (None, Some(reason)),
+        None => return (None, Some("OpenCode was not found on this machine.".to_owned())),
+    };
+    let (ready, unready): (Vec<_>, Vec<_>) = models.into_iter().filter(|model| model.local).partition(|model| model.reason.is_none());
+    let reason = ready.is_empty().then(|| {
+        let why: Vec<_> = unready.into_iter().filter_map(|model| Some(format!("{}: {}.", model.id, model.reason?.trim_end_matches('.')))).collect();
+        if why.is_empty() { "No local model is loaded. Load one, then refresh.".to_owned() } else { why.join(" ") }
+    });
+    let models = ready.into_iter().map(|model| ModelOption {
+        label: model.id.clone(), id: model.id, group: String::new(), efforts: Vec::new(), speeds: Vec::new(),
+    }).collect();
+    (Some(ModelList { models, source: "the local model servers OpenCode uses", read_at: chrono::Utc::now(), stale: false }), reason)
 }
 
 fn groups(models: Vec<ModelOption>) -> Vec<Group> {
@@ -61,7 +84,11 @@ fn read(row: HubSession) -> Option<Models> {
             crate::store::project_cas_root(std::path::Path::new(project)),
         _ => None,
     };
-    let list = factory_host().model_list(cli, dir.as_deref(), gateway_root.as_deref());
+    let (list, reason) = if cli == cas_mux::SupervisorCli::OpenCode {
+        opencode_list(launch::opencode_models(row.project_dir.as_deref().map(std::path::PathBuf::from)))
+    } else {
+        (factory_host().model_list(cli, dir.as_deref(), gateway_root.as_deref()), None)
+    };
     Some(Models {
         session: row.name,
         harness: cli.backend().name().to_owned(),
@@ -70,6 +97,7 @@ fn read(row: HubSession) -> Option<Models> {
         source: list.as_ref().map(|list| list.source),
         read_at: list.as_ref().map(|list| list.read_at),
         stale: list.as_ref().is_some_and(|list| list.stale),
+        reason,
         groups: list.map(|list| groups(list.models)).unwrap_or_default(),
     })
 }
@@ -95,5 +123,24 @@ pub(super) async fn models<R: SessionReadModel>(
         Ok(Some(models)) => with_cors(Json(models).into_response(), &headers),
         Ok(None) => with_cors(generic_not_found(), &headers),
         Err(error) => with_cors(internal_error(error.into()), &headers),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_opencode_session_is_offered_only_the_local_models_loaded_now() {
+        let model = |id: &str, local, reason: Option<&str>| OpenCodeLaunchModel { id: id.into(), checked: true, local, reason: reason.map(str::to_owned) };
+        let ids = |read| {
+            let (list, reason) = opencode_list(read);
+            (list.map(|list| list.models.into_iter().map(|model| model.id).collect::<Vec<_>>()), reason)
+        };
+        let unloaded = model("local-b/two", true, Some("the server did not answer."));
+        assert_eq!(ids(Some(Ok(vec![model("local-a/org/one", true, None), model("deepseek/deepseek-flash", false, None), unloaded.clone()]))),
+            (Some(vec!["local-a/org/one".to_owned()]), None));
+        assert_eq!(ids(Some(Ok(vec![unloaded]))), (Some(vec![]), Some("local-b/two: the server did not answer.".to_owned())));
+        assert_eq!(ids(Some(Err("no answer".into()))), (None, Some("no answer".to_owned())));
     }
 }

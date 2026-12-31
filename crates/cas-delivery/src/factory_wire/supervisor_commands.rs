@@ -141,8 +141,7 @@ impl SupervisorCommand {
             // Usage is Commander's own card, shown under the header pill for every measured harness;
             // only Grok also has a `/usage` to type (`mapping`).
             Self::Usage | Self::Shell => true,
-            // OpenCode's is ruled out in docs/notes/opencode-changelog-diary.md, "Commander's commands".
-            Self::Model => matches!(harness, Claude | Codex | Grok | Agy),
+            Self::Model => matches!(harness, Claude | Codex | Grok | Agy | OpenCode),
             Self::ReloadCassy => true,
             _ => self.mapping(harness).is_some(),
         }
@@ -151,7 +150,6 @@ impl SupervisorCommand {
     pub fn unavailable(self, harness: cas_mux::SupervisorCli) -> Option<String> {
         let name = harness.display_name();
         (!self.supported(harness)).then(|| match (self, harness) {
-            (Self::Model, cas_mux::SupervisorCli::OpenCode) => format!("{name} keeps the model it started with. Pick another in New session."),
             _ => format!("{} is not available for {name}.", self.label()),
         })
     }
@@ -314,7 +312,7 @@ mod tests {
         assert!(missing(Agy).is_empty());
         // The header's usage pill is offered on all five, so the Usage row never reads Unavailable beside it.
         assert!([Claude, Codex, Grok, Agy, OpenCode].into_iter().all(|cli| offered(cli).contains(&SupervisorCommand::Usage)));
-        assert_eq!(missing(OpenCode), [SupervisorCommand::Model, SupervisorCommand::Clear]);
+        assert_eq!(missing(OpenCode), [SupervisorCommand::Clear]);
         let entry = |cli, id| entries(cli).into_iter().find(|entry| entry.id == id).unwrap();
         for cli in [Codex, Grok, Agy, OpenCode] {
             assert!(entry(cli, SupervisorCommand::ReloadCassy).destructive, "{cli:?} may restart its supervisor to reload");

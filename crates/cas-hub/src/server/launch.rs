@@ -23,7 +23,7 @@ fn opencode_at(
 
 /// The machine's OpenCode models, read fresh: a local model starts and stops
 /// with its server. `None` when OpenCode is not installed.
-fn opencode_models(
+pub(super) fn opencode_models(
     project: Option<std::path::PathBuf>,
 ) -> Option<Result<Vec<cas_delivery::opencode_preflight::OpenCodeLaunchModel>, String>> {
     use crate::hub::launch_env::{LaunchError, resolve_gateway_verifier};

@@ -12,6 +12,7 @@ export interface SessionModels {
   source?: string;
   read_at?: string;
   stale?: boolean;
+  reason?: string;
 }
 export interface CommandEntry { id: string; label: string; destructive: boolean; available: boolean; reason?: string; confirm?: string }
 

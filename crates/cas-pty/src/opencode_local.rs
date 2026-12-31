@@ -49,6 +49,14 @@ pub struct LocalModel {
     pub problem: Option<String>,
 }
 
+/// What a launch that names no model can choose from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalSelection {
+    /// The settings' own default as `provider/model`, a hosted one included.
+    pub configured: Option<String>,
+    pub models: Vec<LocalModel>,
+}
+
 /// One model a local server answers for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServedModel {
@@ -66,6 +74,15 @@ impl Settings {
         serde_json::from_str(listing)
             .map(Self)
             .map_err(|_| "OpenCode did not list its settings as JSON".to_string())
+    }
+
+    pub(crate) fn default_model(&self) -> Option<String> {
+        self.0.iter().rev().find_map(|source| {
+            let model = &source["info"]["model"];
+            // 2.7.0 lists the settings file's `provider/model` as an object.
+            let named = || Some(format!("{}/{}", model["providerID"].as_str()?, model["model"].as_str()?));
+            model.as_str().map(str::to_string).or_else(named)
+        })
     }
 
     /// What each document says of `provider`, the winning one first.
@@ -273,7 +290,7 @@ fn served_models(endpoint: &Url, timeout: Duration) -> Result<Vec<ServedModel>, 
                 ureq::Error::Transport(_) => "connection failed or timed out".to_string(),
             };
             format!(
-                "the local model server at {shown} did not answer: {problem}. Cassy does not start it. Start it in a terminal of your own, load the model and keep it open, then retry. For the local Qwen4 that is `oc-qwen4`"
+                "the local model server at {shown} did not answer: {problem}. Cassy does not start it. Start it in a terminal of your own, load the model and keep it open, then retry"
             )
         })?
         .into_json()

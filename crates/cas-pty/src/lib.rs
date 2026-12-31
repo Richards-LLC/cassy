@@ -101,7 +101,7 @@ pub use conformance::{
 };
 pub use claude_binary::CLAUDE_AUTOCOMPACT_WINDOW;
 pub use opencode::{DEEPSEEK_ENDPOINT, DEEPSEEK_MODEL, OpenCodeAt, settle_opencode_launch};
-pub use opencode_local::{LocalModel, LocalTarget, ServedModel, check_local_server, hosted_route};
+pub use opencode_local::{LocalModel, LocalSelection, LocalTarget, ServedModel, check_local_server, hosted_route};
 pub use display::is_unsafe_terminal_character;
 pub use error::{Error, Result};
 pub use input_queue::{PTY_INPUT_BUFFER_CAP, PtyInput};

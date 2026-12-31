@@ -82,57 +82,62 @@ pub fn probe_harness(
 }
 
 fn probe_opencode(model: &str, now_ms: u64, deadline: Deadline) -> CapabilityEvidence {
-    use crate::opencode_preflight::{preflight_local_endpoint, preflight_opencode_model, require_supported_selector};
+    use crate::opencode_preflight::{preflight_opencode_model, require_supported_selector};
 
-    if model.is_empty() {
-        return unavailable(
-            now_ms,
-            "No receipted local OpenCode route",
-            "Rerun conformance for the local route.",
-        );
+    if model == cas_factory_ops::factory_preflight::OPENCODE_LOCAL_ROUTE {
+        return probe_opencode_local(now_ms, deadline);
     }
     let claim = match cas_pty::OpenCodeAt::here()
         .and_then(|at| require_supported_selector(model, &at, Some(deadline.remaining())))
     {
         Ok(claim) => claim,
         Err(reason) => {
-            return unavailable(
-                now_ms,
-                format!("{model}: {reason}"),
-                "Check the OpenCode provider settings.",
-            );
+            return unavailable(now_ms, format!("{model}: {reason}"), "Check the OpenCode provider settings.");
         }
     };
     if claim.route == cas_pty::ServingRoute::HostedLogin {
         return match cas_pty::OpenCodeAt::here().and_then(|at| preflight_opencode_model(model, &at)) {
             Ok(()) => available(now_ms, format!("{model} is checked and OpenCode has a login for it")),
-            Err(reason) => unavailable(now_ms, reason, "Add the login, then rerun doctor."),
+            Err(reason) => unavailable(
+                now_ms,
+                reason,
+                format!("Only {model} needs this login; local models run without it. Add the login, then rerun doctor."),
+            ),
         };
     }
-    if claim.route != cas_pty::ServingRoute::Local {
-        return unknown(
-            now_ms,
-            format!("{model}: hosted route was not probed"),
-            "Run doctor to check the local route.",
-        );
+    unknown(
+        now_ms,
+        format!("{model}: this route was not probed"),
+        "Run doctor to check the local route.",
+    )
+}
+
+/// Ready when any model server in OpenCode's settings on this machine has a
+/// model loaded now. Never names a model, so nothing is started or selected.
+fn probe_opencode_local(now_ms: u64, deadline: Deadline) -> CapabilityEvidence {
+    let found = cas_pty::OpenCodeAt::here().and_then(|at| at.local_selection(Some(deadline.remaining())));
+    let models = match found {
+        Ok(selection) => selection.models,
+        Err(reason) => return unavailable(now_ms, reason, "Check the OpenCode settings, then rerun doctor."),
+    };
+    let ready: Vec<_> = models
+        .iter()
+        .filter(|model| model.local && model.problem.is_none())
+        .map(|model| model.selector.as_str())
+        .collect();
+    if !ready.is_empty() {
+        return available(now_ms, format!("loaded on this machine: {}", ready.join(", ")));
     }
-    let identity = claim.serving_identity;
-    let timeout = deadline.remaining().min(AUTH_PROBE_TIMEOUT);
-    if timeout.is_zero() {
-        return unknown(
-            now_ms,
-            format!("{model}: local model probe timed out"),
-            "Rerun doctor.",
-        );
-    }
-    match preflight_local_endpoint(&identity.endpoint, &identity.model, timeout) {
-        Ok(()) => available(now_ms, format!("{model} is served at {}", identity.endpoint)),
-        Err(reason) => unavailable(
-            now_ms,
-            format!("{model}: {reason}"),
-            "Rerun doctor when the local server is ready.",
-        ),
-    }
+    let problems: Vec<_> = models
+        .iter()
+        .filter_map(|model| Some(format!("{}: {}", model.selector, model.problem.as_deref()?)))
+        .collect();
+    let reason = if problems.is_empty() {
+        "OpenCode's settings lead to no model loaded on this machine".to_string()
+    } else {
+        problems.join("; ")
+    };
+    unavailable(now_ms, reason, "Load a local model, then rerun doctor.")
 }
 
 /// Account-only probe for one harness, with no binary-version or model

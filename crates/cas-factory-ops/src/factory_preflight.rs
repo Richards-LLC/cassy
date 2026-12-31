@@ -429,24 +429,25 @@ pub fn route_identity(
     )
 }
 
-fn opencode_serving_identities() -> &'static [(cas_pty::ServingRoute, cas_pty::ServingIdentity)] {
-    static RECEIPTED: std::sync::OnceLock<Vec<(cas_pty::ServingRoute, cas_pty::ServingIdentity)>> = std::sync::OnceLock::new();
+fn opencode_serving_identities() -> &'static [cas_pty::ServingIdentity] {
+    static RECEIPTED: std::sync::OnceLock<Vec<cas_pty::ServingIdentity>> = std::sync::OnceLock::new();
     RECEIPTED.get_or_init(|| {
         harness_conformance_receipts().unwrap_or_default().into_iter()
             .filter(|receipt| receipt.harness == Harness::OpenCode && receipt.validates_pin())
-            .filter_map(|receipt| receipt.route.zip(receipt.serving_identity))
+            .filter_map(|receipt| receipt.serving_identity)
             .collect()
     })
 }
 
-/// The representative route for readiness checks. OpenCode's is its receipted
-/// local model; doctor checks its default, the hosted one, in a row of its own.
+/// The readiness route for every model OpenCode finds loaded on this machine.
+/// Which those are changes while Cassy runs, so the route names none.
+pub const OPENCODE_LOCAL_ROUTE: &str = "local";
+
+/// The representative route for readiness checks. OpenCode's is this machine;
+/// doctor checks its default, the hosted one, in a row of its own.
 pub fn harness_probe_model(harness: Harness) -> String {
     if harness == Harness::OpenCode {
-        return opencode_serving_identities().iter()
-            .find(|(route, _)| *route == cas_pty::ServingRoute::Local)
-            .map(|(_, identity)| format!("{}/{}", identity.provider, identity.model))
-            .unwrap_or_default();
+        return OPENCODE_LOCAL_ROUTE.to_owned();
     }
     cas_factory::default_worker_model_for_cli(supervisor_harness(harness)).to_owned()
 }
@@ -460,8 +461,11 @@ pub fn harness_route_identity(
     model: &str,
     account_profile: &str,
 ) -> cas_factory::RouteIdentity {
+    if harness == Harness::OpenCode && model == OPENCODE_LOCAL_ROUTE {
+        return route_identity(harness, OPENCODE_LOCAL_ROUTE, "this machine", model, account_profile);
+    }
     if harness == Harness::OpenCode
-        && let Some((_, identity)) = opencode_serving_identities().iter().find(|(_, identity)| {
+        && let Some(identity) = opencode_serving_identities().iter().find(|identity| {
             model.split_once('/') == Some((identity.provider.as_str(), identity.model.as_str()))
         })
     {

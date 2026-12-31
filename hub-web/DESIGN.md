@@ -304,24 +304,24 @@ One system (`.btn`, `styles.css`; `src/button-system.brief.md`), ranked by fill 
 | Secondary | `.btn-secondary` | One tone step from its ground: `--bg-raised` on a panel, `--bg-panel` (`--btn-tone`) inside a raised card | Raw output, Commands, Show work, attach, mic, emoji, Add worker…, Focus epic…, Write access…, Cancel, Undo |
 | Quiet | `.btn-quiet` | No fill, `--ink` label, weight 500 | Row ⋯ triggers, menu rows (`.btn-row`), close and dismiss, the look control |
 | Icon | `.btn-icon` | A disc of the button's height; pairs with secondary or quiet | Commands, attach, mic, emoji, ⋯, Revert |
-| Destructive | `.btn-destructive` | `--tint-crit` wash, `--state-crit` label and edge; with `.btn-quiet` only the label | Interrupt, Stop / Restart / Revoke confirmations and menu rows |
+| Destructive | `.btn-destructive` | `--tint-crit` wash, `--state-crit` label; with `.btn-quiet` only the label | Interrupt, Stop / Restart / Revoke confirmations and menu rows |
 
 | Size | Class | Height | Padding |
 | --- | --- | --- | --- |
-| Small | `.btn-sm` | `--pill-action-height` 32px | `--space-3` |
-| Default | none | 36px | `--space-3` |
+| Small | `.btn-sm` | `--pill-action-height` 32px | `--space-3` + half `--space-1` |
+| Default | none | 36px | `--space-3` + half `--space-1` |
 | Large | `.btn-lg` | `--rail-item-min` 44px; 46px in the composer, level with its field | 20px, `--fs-base` label |
 | Touch | (max-width 53rem or a coarse pointer) | every size is `--rail-item-min` 44px | `--space-4` |
 
 | State | Treatment |
 | --- | --- |
-| Hover | Secondary and quiet: `--bg-hover` with a `--line-strong` edge. Primary: its fill mixed 8% toward its label, never brightened. Destructive: `--crit-bg` fill with `--crit-fg`; a quiet destructive row takes the `--tint-crit` wash |
-| Pressed, expanded | `--bg-active` with a `--line-strong` edge; `aria-pressed="true"` takes the `--color-action` edge |
+| Hover | Secondary and quiet: `--bg-hover` with a `--line-subtle` edge. Primary: its fill mixed 8% toward its label, never brightened. Destructive: `--tint-crit` wash with a danger edge; quiet destructive rows omit the edge |
+| Pressed, expanded | Secondary and quiet: `--bg-active` with a `--line-strong` edge; `aria-pressed="true"` takes the `--color-action` edge. Destructive press: `--crit-bg` fill and `--crit-fg` label |
 | Focus | `--focus-ring-width` solid `--color-focus`, 2px offset |
 | Unavailable | No fill, `--ink-mid` label, dashed `--line-strong` ring, never faded |
 | More contrast | Secondary and quiet carry a `--line-strong` edge at rest |
 
-- Label: `--fs-meta` 600, one line. Shape: `--radius-pill`; a `.btn-row` is `--radius-control` and wraps. No press motion.
+- Label: `--fs-meta` 500, primary and destructive 600, one line at 1.25 line-height with block padding. Shape: `--radius-pill`; a `.btn-row` is `--radius-control` and wraps. Collapsed header actions are square with 16px icons. No press motion; reduced motion removes colour transitions.
 - A surface rule places a button (grid area, stretch, fold to icon); it never sets its fill, edge, radius, height or type.
 - One exception: on a phone the header's ⋯ menu lays the header buttons out as rows, so its rule gives each the row shape (`--radius-control`, full width, `--fs-meta` 500, 16px icon), whatever the button's header dress.
 - ❌ Never an outlined pill at rest for a secondary action; never a second `.btn-primary` in one cluster; never a destructive button drawn by colour alone without its label or icon.

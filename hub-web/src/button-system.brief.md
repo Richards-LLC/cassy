@@ -1,47 +1,49 @@
-# Brief: Button system and scrollbars
+# Brief: Commander shared buttons
 
 ## Single idea
 
-Every control in the conversation screen is cut from the same cloth as Send: a filled pill whose fill, not an outline, says how much it matters.
+Send leads; tools sit one tone behind it; danger announces itself through its label and a restrained wash until pressed.
 
 ## Hero form
 
-A ranked strip. Each action cluster (header, composer, rail header) reads left to right as a rank: quiet, tonal, then the one filled action last. The rank is carried by fill alone, so the eye lands on Send or on the rail's primary without reading a label, and Interrupt is the only shape in the header with a coloured edge.
+A compact action strip: Raw output and Interrupt share the same optical centre, height and icon scale. When labels collapse, each becomes a true disc rather than a short, wide pill. The composer repeats that geometry at its larger size.
 
 ## Emotional register
 
-Solid and settled. No hairline outlines at rest: a secondary is a `--bg-raised` tone step with a semibold label, the same weight Send uses. Hover adds the `--line-strong` edge instead of brightening, so nothing flashes under the pointer. Scrollbars are a thin `--line-strong` thumb on no track that firms to `--ink-mid` only while the pointer or focus is in the scroller; `--line-subtle` is under 3:1 against the ground, so it is not used for the thumb.
+Precise and calm. Medium-weight secondary labels, a smaller icon-to-label gap and a quiet edge on hover keep the controls readable without making every action look urgent. Primary labels retain their semibold emphasis.
 
 ## Distinctive move
 
-The theme control is a swatch, not a sentence. One group on the list: a disc of the look's own action colour, the look's name over "who · why" in two wrapping lines, and a round undo arrow. It shows the look instead of printing "Theme: … · … · …" into a pill that truncates.
+Interrupt loses the permanent red ring. Its red label and pale danger wash stay recognisable next to Raw output; a deliberate press supplies the solid danger fill. Expanded tools retain a neutral edge, while a latched toggle uses the action edge.
 
 ## Deliberately omitted
 
-No outlined secondary: the outline was what made eight controls read as debug chips beside one real button. No second accent for "important secondary" actions: one `.btn-primary` per cluster. No press animation, because Strata adds no motion. No scrollbar that appears only while scrolling: that needs script, and a thumb that is always present but quiet keeps the scroller findable by pointer and unchanged for keyboard and assistive technology.
+No added shadow, lift, scale or theme-specific paint. Strata's radius, density, typography and surface customisation remain authoritative. Project cards, Raw output behaviour and live theme settings belong to separate work.
 
 ## System
 
-| Variant | Class | Rest | Use |
-| --- | --- | --- | --- |
-| Primary | `.btn-primary` | `--you-bg` fill, `--you-fg` label | Send, the rail's Add / Review grant / Send |
-| Secondary | `.btn-secondary` | one tone step from its ground (`--bg-raised` on a panel, `--bg-panel` on the list or in a card), `--ink` | Raw output, Commands, Show work, attach, mic, emoji, Add worker…, Focus epic…, Write access…, Cancel, Undo |
-| Quiet | `.btn-quiet` | no fill, `--ink` | the ⋯ row trigger, menu items, the theme control's two parts |
-| Icon | `.btn-icon` | a disc of the size; pairs with secondary or quiet | Commands, attach, mic, emoji, ⋯, Revert |
-| Destructive | `.btn-destructive` | `--tint-crit` wash, `--state-crit` label and edge; hover fills `--crit-bg` | Interrupt, Stop / Restart / Revoke confirmations |
+The shared `.btn` owns spacing, foreground, fill, edge and state precedence. Default/small/large sizes remain 36/32/44px, composer controls 46px, and touch controls at least 44px. Secondary and quiet controls use medium weight; primary and destructive use semibold. Text can grow vertically: height is a minimum, with block padding instead of clipping.
 
-Sizes: `.btn-sm` 32px, default 36px, `.btn-lg` 44px (46px in the composer, level with its field); every size is 44px under `(max-width: 53rem), (pointer: coarse)`. States are shared: hover `--bg-hover` with a `--line-strong` edge (primary mixes its fill 8% toward its label instead), pressed or expanded `--bg-active` with a `--line-strong` edge, `aria-pressed="true"` alone takes the `--color-action` edge, focus `--focus-ring-width` in `--color-focus` at a 2px offset, unavailable a dashed `--line-strong` ring in `--ink-mid`.
+| Variant | Rest | Hover | Pressed / expanded |
+| --- | --- | --- | --- |
+| Primary | Action fill and paired foreground | Small mix toward foreground | Stronger mix toward foreground |
+| Secondary | Raised tone and ink | Hover tone and subtle edge | Active tone and strong edge |
+| Quiet | Transparent and ink | Hover tone and subtle edge | Active tone and strong edge |
+| Destructive | Danger tint and danger text | Danger tint and danger edge | Solid danger fill and paired foreground |
+| Icon | Centred disc at its control size | Inherits semantic variant | Inherits semantic variant |
+
+Disabled controls keep their legible dashed outline and cannot inherit interactive paint. Keyboard focus keeps a separate offset ring. Reduced motion removes shared-button transitions; forced colours use system button, disabled and focus colours.
 
 ## Critique
 
-Strict visual QA passes on the committed tree: 79 fixtures, 4 specimen colourways and 1 solved theme, each in 2 schemes at 3 viewports. Before and after captures cover the default colourway and the rose theme, light and dark, at 1280 and 390 (task artifacts). Three repairs came out of the first captures: default padding dropped from 16px to `--space-3`, because the header identity truncated at 1280; an open ⋯ trigger lost its `--color-action` edge, because on rose it read as an error ring; and the thumb moved up from `--line-subtle`, which fell under 3:1.
-
 | Dimension | Score | Evidence |
 | --- | --- | --- |
-| Distinctiveness | 4 | Rank is carried by fill: the header reads tonal, destructive, tonal, tonal and the composer ends on the one filled pill. The look control shows the look's own colour as a disc. |
-| Fit | 5 | Strata tokens only; `.btn` paints five custom properties and a surface rule only places a button. The rose theme and the four colourways are solved with no per-theme rule. |
-| Hierarchy | 5 | One `.btn-primary` per cluster. Interrupt is the only header control with a coloured edge and label, in every scheme. |
-| Accessibility | 5 | Every size is 44px on touch; one focus ring on every variant; unavailable is a dashed ring, never a fade; the thumb is always present and keyboard scrolling is untouched. |
-| Restraint | 4 | No outline at rest, no press motion, no scripted scrollbar. Dialogs, cards, the list header icons and the amber count pill keep their own dress until they move to `.btn`. |
+| Distinctiveness | 4 | The adjacent Raw output / Interrupt pair separates neutral tools from danger through tone, with a solid danger fill reserved for the press. |
+| Fit | 4 | Existing Strata tokens drive every colour, radius, size and font; plain and Ember Vale captures retain their own appearance. |
+| Hierarchy | 4 | Send keeps the primary fill and semibold label; secondary labels fall to medium weight and Interrupt loses its permanent ring. |
+| Craft | 4 | Header glyphs share a 16px scale; collapsed controls are square, with intact labels in the wide header and phone menu. |
+| Accessibility | 4 | The rendered state probe measured minimum plain-theme text contrast 4.64:1, visible 2px keyboard rings, unchanged disabled hover paint and zero clipped controls. Compact density with enlarged type retained 44px phone controls. |
 
-PASS.
+Evidence lives in the task artifact directory: 24 same-view before/after pairs across desktop/phone, light/dark and plain/Ember Vale, plus wide labelled header pairs and hover/press/focus captures. The production Commands journey exercises phone and desktop menu keyboard navigation and focus return. The static safe-area fixture lacks the menu click handler in both baseline and treatment; that fixture failure is recorded separately, not counted as a pass. Expanded-state paint is probed through the ARIA attribute; this styling pass does not change application state handlers.
+
+The initial extra danger-colour mixing reduced dark label contrast below 4.5:1. It was removed: the existing tested tint supplies rest and hover, while the edge supplies hover feedback. Commander is an interactive application; this pass adds no printable or JavaScript-independent surface.

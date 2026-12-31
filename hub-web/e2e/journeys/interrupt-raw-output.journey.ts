@@ -276,6 +276,39 @@ for (const [width, colorScheme] of [[390, "light"], [1280, "dark"]] as const) {
       const transcript = drawer.getByRole("log", { name: "Raw output" });
       const openDrawer = async () => { await raw.focus(); await page.keyboard.press("Enter"); await expect(drawer).toBeVisible(); };
 
+      await journey.stage(`Click Raw output again to close it at ${width} in ${colorScheme}`, async () => {
+        // The modal drawer covers the page, so the pointer goes where the button is seen.
+        const centre = async (target: Locator) => { const box = (await target.boundingBox())!; return [box.x + box.width / 2, box.y + box.height / 2] as const; };
+        // At 1280 the drawer covers the button; a wider desktop leaves it in view.
+        const viewport = page.viewportSize()!;
+        if (!phone) await page.setViewportSize({ width: 1920, height: 1080 });
+        const button = await centre(raw);
+        const interrupted = interrupts(hub).length;
+        for (const round of ["first", "second"]) {
+          await page.mouse.click(...button);
+          await expect(drawer, `${round} open`).toBeVisible();
+          await expect(raw).toHaveAttribute("aria-expanded", "true");
+          await expect(transcript).toContainText("The supervisor is ready.");
+          await page.mouse.click(...await centre(transcript));
+          await page.mouse.click(...await centre(interrupt));
+          await page.mouse.move(...await centre(transcript));
+          await page.mouse.down();
+          await page.mouse.move(...button);
+          await page.mouse.up();
+          await expect(drawer, "reading, Interrupt's place and a drag out of the text leave it open").toBeVisible();
+          await page.mouse.click(...button);
+          await expect(drawer, `${round} close`).toBeHidden();
+          await expect(raw).toHaveAttribute("aria-expanded", "false");
+          await expect(raw).toBeFocused();
+        }
+        expect(interrupts(hub), "nothing behind the drawer was pressed").toHaveLength(interrupted);
+        await page.mouse.click(...button);
+        await drawer.getByRole("button", { name: "Close raw output" }).click();
+        await expect(drawer).toBeHidden();
+        await expect(raw).toBeFocused();
+        await page.setViewportSize(viewport);
+      });
+
       await journey.stage(`A page that never comes back is said to be unanswered at ${width} in ${colorScheme}`, async () => {
         pane.silent = true;
         await openDrawer();

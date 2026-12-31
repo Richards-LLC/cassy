@@ -1036,7 +1036,7 @@ pub fn validate_explicit(
 
 fn is_haiku_model(model: &str) -> bool {
     let model = model.trim().to_ascii_lowercase();
-    model.starts_with("haiku") || model.starts_with("claude-haiku")
+    !is_provider_selector(&model) && (model.starts_with("haiku") || model.starts_with("claude-haiku"))
 }
 
 /// Return whether a model uses a Claude Code-recognized model shape.
@@ -1220,10 +1220,14 @@ pub fn reviewer_recipe_for_cli(cli: SupervisorCli) -> Result<&'static RouteRecip
 /// This intentionally classifies only obvious provider families. Unknown
 /// slugs remain accepted so a newly released model is not rejected before the
 /// registry learns about it; known cross-harness slugs fail closed.
+/// A complete `provider/model` is OpenCode's, whatever its provider is called.
 pub fn model_harness(model: &str) -> Option<SupervisorCli> {
     let model = model.trim().to_ascii_lowercase();
     if model.is_empty() {
         return None;
+    }
+    if is_provider_selector(&model) {
+        return Some(SupervisorCli::OpenCode);
     }
     if model.starts_with("grok") {
         return Some(SupervisorCli::Grok);
@@ -1242,10 +1246,12 @@ pub fn model_harness(model: &str) -> Option<SupervisorCli> {
     if model.starts_with("gemini-") || model == "gemini" {
         return Some(SupervisorCli::Agy);
     }
-    if model.contains('/') {
-        return Some(SupervisorCli::OpenCode);
-    }
     None
+}
+
+/// Whether this is OpenCode's `provider/model`, with both halves named.
+fn is_provider_selector(model: &str) -> bool {
+    model.split_once('/').is_some_and(|(provider, id)| !provider.trim().is_empty() && !id.trim().is_empty())
 }
 
 /// Reject a recognizable model slug that belongs to another harness.
@@ -1646,6 +1652,18 @@ candidates = ["codex_luna"]
         let error = validate_explicit(&invalid, &CapabilitySnapshot::default())
             .expect_err("undeclared OpenCode effort must fail registry policy")
             .to_string();
+    }
+
+    #[test]
+    fn a_provider_named_like_another_harness_family_is_still_opencodes() {
+        for provider in ["gpt4all", "codex-box", "claude-local", "grokking", "gemini-lan", "haiku-host"] {
+            let spec = |cli| WorkerSpec { cli, model: Some(format!("{provider}/org/id")), effort: None, ..Default::default() };
+            validate_explicit(&spec(SupervisorCli::OpenCode), &CapabilitySnapshot::default()).unwrap();
+            assert!(validate_explicit(&spec(SupervisorCli::Codex), &CapabilitySnapshot::default()).is_err());
+        }
+        for (bare, cli) in [("gpt-6.1-sol", SupervisorCli::Codex), ("claude-opus-5-5", SupervisorCli::Claude), ("gpt4all/", SupervisorCli::Codex)] {
+            assert_eq!(model_harness(bare), Some(cli));
+        }
     }
 
     #[test]

@@ -1392,6 +1392,7 @@ dependencies = [
  "toml",
  "toml_edit",
  "tracing",
+ "ureq",
  "url",
  "uuid",
 ]

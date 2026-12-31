@@ -71,6 +71,7 @@ pub mod input_queue;
 mod native_session;
 pub use native_session::{codex_thread_in, record_codex_thread_in};
 pub mod opencode;
+mod opencode_local;
 pub mod parity;
 mod process;
 mod pty;
@@ -99,7 +100,8 @@ pub use conformance::{
     grok_02114_conformance_receipt, harness_conformance_receipts,
 };
 pub use claude_binary::CLAUDE_AUTOCOMPACT_WINDOW;
-pub use opencode::{DEEPSEEK_ENDPOINT, DEEPSEEK_MODEL, OpenCodeAt, is_local_provider, settle_opencode_launch};
+pub use opencode::{DEEPSEEK_ENDPOINT, DEEPSEEK_MODEL, OpenCodeAt, settle_opencode_launch};
+pub use opencode_local::{LocalModel, LocalTarget, ServedModel, check_local_server, hosted_route};
 pub use display::is_unsafe_terminal_character;
 pub use error::{Error, Result};
 pub use input_queue::{PTY_INPUT_BUFFER_CAP, PtyInput};

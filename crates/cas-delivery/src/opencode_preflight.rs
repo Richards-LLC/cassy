@@ -1,7 +1,8 @@
 //! Bounded preflight for OpenCode's local and hosted OpenAI-compatible routes.
 //!
 //! A local route is identified by the address the user's own OpenCode settings
-//! give its provider, and probed by listing the server's models. The
+//! give its provider, and probed by listing the server's models: whatever the
+//! user has loaded can run, without a receipt. The
 //! pay-as-you-go probe also sends a one-token chat completion. The Token Plan probe is intentionally smaller: the completion
 //! itself is the remote auth/answerability check, and no model-list request is
 //! made. In particular, the Token Plan Anthropic endpoint has no model-list
@@ -144,8 +145,8 @@ pub struct OpenCodeSupportClaim {
     pub status: SupportClaimStatus,
 }
 
-/// Resolve the route-stamped typed receipt that is allowed to back a factory
-/// support claim. A live auth probe proves only that the endpoint answered;
+/// Resolve the route-stamped typed receipt that is allowed to back a hosted
+/// support claim. A local one needs an address on this machine instead. A live auth probe proves only that the endpoint answered;
 /// it cannot substitute for the full PTY/session/lifecycle matrix.
 fn support_claim_for_selector(
     selector: &str,
@@ -158,15 +159,19 @@ fn support_claim_for_selector(
             hosted_serving_identity(selector)?
         }
         ServingRoute::Local => {
-            let (provider, model) = selector.split_once('/').ok_or_else(|| {
-                format!("local OpenCode selector {selector:?} must be provider/model")
-            })?;
-            let endpoint = at.local_endpoint(selector, settings_budget)?;
-            ServingIdentity {
-                provider: provider.to_string(),
-                model: model.to_string(),
-                endpoint: safe_endpoint_display(&endpoint),
-            }
+            // The user chose and loaded this model, so its address is the whole
+            // check here. Whether its server answers is the preflight's.
+            let target = at.local_target(selector, settings_budget)?;
+            let (provider, _) = selector.split_once('/').unwrap_or((selector, ""));
+            return Ok(OpenCodeSupportClaim {
+                route,
+                serving_identity: ServingIdentity {
+                    provider: provider.to_string(),
+                    model: target.served,
+                    endpoint: safe_endpoint_display(&target.endpoint),
+                },
+                status: SupportClaimStatus::Supported,
+            });
         }
         ServingRoute::HostedLogin => {
             let (provider, model) = selector.split_once('/').unwrap_or((selector, ""));
@@ -203,8 +208,8 @@ fn support_claim_for_selector(
     })
 }
 
-/// Fail closed before queue insertion when the selected route does not have a
-/// matching passing typed receipt. This gate is deliberately independent of
+/// Fail closed before queue insertion when a local model would leave this
+/// machine, or a hosted one does not have a matching passing typed receipt. This gate is deliberately independent of
 /// credentials: a valid key and successful tiny completion are necessary but
 /// do not prove the factory lifecycle.
 pub fn require_supported_selector(
@@ -229,8 +234,8 @@ pub fn require_supported_selector(
     ))
 }
 
-/// Whether a launch from `at` can run `selector` now: its receipt, then its
-/// server, its hosted key or its login.
+/// Whether a launch from `at` can run `selector` now: a local model's address
+/// and server, or a hosted one's receipt and its key or login.
 pub fn preflight_opencode_model(selector: &str, at: &OpenCodeAt) -> Result<(), String> {
     preflight_model(selector, at, || Ok(at.models()?.iter().any(|model| model == selector)))
 }
@@ -260,34 +265,44 @@ fn preflight_model(
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct OpenCodeLaunchModel {
     pub id: String,
-    /// Cassy holds a passing check of this model.
+    /// Cassy may start this model: this machine serves it, or Cassy holds a
+    /// passing check of it.
     pub checked: bool,
+    /// Every address its requests could use is this machine's.
+    pub local: bool,
     /// Why it can't start now.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
 }
 
-/// Every model OpenCode lists for a launch from `at`, the startable ones first.
+/// Every model a launch from `at` could name, the startable ones first: what the
+/// local servers answer for now, then what else OpenCode lists.
 /// DeepSeek's checked model is there without a login too, with what is missing.
 pub fn opencode_launch_models(at: &OpenCodeAt) -> Result<Vec<OpenCodeLaunchModel>, String> {
     at.check_install()?;
     let receipts = cas_pty::harness_conformance_receipts().map_err(|error| error.to_string())?;
     let checked = |id: &str| {
         receipts.iter().filter(|receipt| receipt.harness == cas_pty::Harness::OpenCode && receipt.validates_pin())
+            .filter(|receipt| receipt.route != Some(ServingRoute::Local))
             .filter_map(|receipt| receipt.serving_identity.as_ref())
             .any(|identity| id.split_once('/') == Some((identity.provider.as_str(), identity.model.as_str())))
     };
+    let mut models: Vec<OpenCodeLaunchModel> = at.local_models()?.into_iter()
+        .map(|model| OpenCodeLaunchModel { id: model.selector, checked: true, local: model.local, reason: model.problem })
+        .collect();
     let offered = at.models()?;
     let missing = (!offered.iter().any(|id| id == cas_pty::DEEPSEEK_MODEL)).then(|| cas_pty::DEEPSEEK_MODEL.to_string());
-    let mut models: Vec<OpenCodeLaunchModel> = offered.iter().cloned().chain(missing).map(|id| {
+    let others: Vec<String> = offered.iter().cloned().chain(missing)
+        .filter(|id| !models.iter().any(|model| model.id == *id)).collect();
+    models.extend(others.into_iter().map(|id| {
         let checked = checked(&id);
         let reason = if checked {
             preflight_model(&id, at, || Ok(offered.contains(&id))).err()
         } else {
             Some("Not checked with Cassy yet".to_string())
         };
-        OpenCodeLaunchModel { id, checked, reason }
-    }).collect();
+        OpenCodeLaunchModel { id, checked, local: false, reason }
+    }));
     models.sort_by_key(|model| (model.reason.is_some(), !model.checked));
     Ok(models)
 }
@@ -306,32 +321,21 @@ pub struct HostedEndpointPreflight {
 /// Classify a complete OpenCode provider/model selector into one explicit
 /// serving route. Requiring the provider prefix is important: a hosted
 /// failure must never silently fall back to a local endpoint (or vice versa).
+/// A provider without a hosted route can only be local. Its name proves
+/// nothing, so [`require_supported_selector`] checks its address.
 pub fn opencode_route_for_selector(selector: &str) -> Result<ServingRoute, String> {
     let selector = selector.trim();
     let Some((provider, model)) = selector.split_once('/') else {
         return Err(format!(
-            "OpenCode model selector {selector:?} must explicitly name a route as provider/model; use local-<name>/<model> or alibaba/qwen3.8-max"
+            "OpenCode model selector {selector:?} must explicitly name a route as provider/model; use the provider of a model server on this machine, or deepseek/deepseek-flash"
         ));
     };
-    let provider = provider.trim().to_ascii_lowercase();
-    if provider.is_empty() || model.trim().is_empty() || model.contains('/') {
+    if provider.trim().is_empty() || model.trim().is_empty() {
         return Err(format!(
-            "OpenCode model selector {selector:?} must contain exactly one non-empty provider/model route"
+            "OpenCode model selector {selector:?} must contain a non-empty provider and model"
         ));
     }
-    match provider.as_str() {
-        name if cas_pty::is_local_provider(name) => Ok(ServingRoute::Local),
-        QWENCLOUD_TOKEN_PLAN_PROVIDER | HOSTED_TOKEN_PLAN_PROVIDER => {
-            Ok(ServingRoute::HostedTokenPlan)
-        }
-        HOSTED_PAYG_PROVIDER | HOSTED_QWEN_CN_PROVIDER | HOSTED_PAYG_SELECTOR_PROVIDER => {
-            Ok(ServingRoute::HostedPayg)
-        }
-        "deepseek" => Ok(ServingRoute::HostedLogin),
-        _ => Err(format!(
-            "OpenCode provider {provider:?} is not a supported route; choose explicit local-<name>/<model>, deepseek/deepseek-flash, qwencloud/qwen3.8-max, or alibaba/qwen3.8-max"
-        )),
-    }
+    Ok(cas_pty::hosted_route(provider).unwrap_or(ServingRoute::Local))
 }
 
 /// Return the explicit hosted billing lane selected by a provider/model
@@ -641,29 +645,8 @@ pub fn preflight_hosted_from_env(
 /// This only lists the models: a server with one slot answers that while
 /// another worker keeps it busy, and a completion would wait its turn.
 pub fn preflight_local_endpoint(endpoint: &str, model: &str, timeout: Duration) -> Result<(), String> {
-    let endpoint_url = parse_endpoint(endpoint)?;
-    let display_endpoint = safe_endpoint_display(&endpoint_url);
-    let payload: Value = ureq::AgentBuilder::new()
-        .timeout(timeout)
-        .build()
-        .get(&endpoint_path(&endpoint_url, "models"))
-        .call()
-        .map_err(|error| {
-            format!(
-                "OpenCode's local model server at {display_endpoint} did not answer: {}. Cassy does not start it. Run `oc-qwen4` in a terminal of your own and keep it open, then retry. It loads the model, stops the image services that need the same graphics memory, and unloads the model when you quit it",
-                transport_error_class(&error)
-            )
-        })?
-        .into_json()
-        .map_err(|error| format!("{display_endpoint} did not list its models as JSON: {error}"))?;
-    let loaded = model_ids(&payload);
-    if loaded.iter().any(|id| id == model) {
-        return Ok(());
-    }
-    Err(format!(
-        "the local model server at {display_endpoint} does not serve {model}. It serves: {}",
-        if loaded.is_empty() { "nothing".to_string() } else { loaded.join(", ") }
-    ))
+    let target = cas_pty::LocalTarget { endpoint: parse_endpoint(endpoint)?, served: model.to_string() };
+    cas_pty::check_local_server(&target, timeout).map(drop)
 }
 
 /// Check a future cloud provider's environment-key path without ever exposing
@@ -759,18 +742,6 @@ fn model_ids(payload: &Value) -> Vec<String> {
         .filter_map(|entry| entry.get("id").and_then(Value::as_str))
         .map(ToOwned::to_owned)
         .collect()
-}
-
-fn transport_error_class(error: &ureq::Error) -> &'static str {
-    match error {
-        ureq::Error::Status(code, _) => match *code {
-            401 | 403 => "provider rejected the request",
-            404 => "provider endpoint returned not found",
-            500..=599 => "provider returned a server error",
-            _ => "provider returned an HTTP error",
-        },
-        ureq::Error::Transport(_) => "connection failed or timed out",
-    }
 }
 
 fn hosted_transport_error_class(error: &ureq::Error) -> &'static str {
@@ -900,7 +871,7 @@ mod tests {
         );
         let error = opencode_route_for_selector("qwen3.8-max").unwrap_err();
         assert!(error.contains("provider/model"), "{error}");
-        let error = opencode_route_for_selector("cloud/qwen3.8-max").unwrap_err();
+        assert_eq!(opencode_route_for_selector("lmstudio/mlx-community/fresh:7b"), Ok(ServingRoute::Local));
     }
 
     #[test]
@@ -1068,7 +1039,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn support_claim_gate_accepts_only_the_receipted_models() {
+    fn support_claim_gate_accepts_any_model_of_this_machine_and_receipted_hosted_ones() {
         use std::os::unix::fs::PermissionsExt;
         let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let bin = tempfile::tempdir().unwrap();
@@ -1077,7 +1048,7 @@ mod tests {
         // OpenCode's settings listing: the user's file, then the launch's own.
         let settings_point_at = |endpoint: &str| {
             let listing = serde_json::json!([
-                {"info": {"providers": {"local-qwen4": {"settings": {"baseURL": endpoint}}}}},
+                {"info": {"providers": {"lmstudio": {"settings": {"baseURL": endpoint}}}}},
                 {"type": "document"}
             ]);
             let opencode = bin.path().join("opencode");
@@ -1085,15 +1056,16 @@ mod tests {
             std::fs::set_permissions(&opencode, std::fs::Permissions::from_mode(0o700)).unwrap();
         };
         settings_point_at("http://127.0.0.1:5003/v1");
-        assert_eq!(require_supported_selector("local-qwen4/qwen4-35b", &at, None).unwrap().route, ServingRoute::Local);
+        let local = require_supported_selector("lmstudio/mlx/fresh", &at, None).unwrap();
+        assert_eq!((local.route, local.serving_identity.model.as_str()), (ServingRoute::Local, "mlx/fresh"));
         // The 1.18.23 Token Plan receipt is history.
-        for refused in ["local-qwen4/other", "deepseek/deepseek-v4-pro", "qwencloud/qwen3.8-max", "alibaba/qwen3.8-max"] {
+        for refused in ["deepseek/deepseek-v4-pro", "qwencloud/qwen3.8-max", "alibaba/qwen3.8-max"] {
             let error = require_supported_selector(refused, &at, None).unwrap_err();
             assert!(error.contains("pending-conformance"), "{error}");
         }
-        settings_point_at("http://127.0.0.1:5004/v1");
-        let moved = require_supported_selector("local-qwen4/qwen4-35b", &at, None).unwrap_err();
-        assert!(moved.contains("127.0.0.1:5004"), "{moved}");
+        settings_point_at("http://192.168.1.9:5003/v1");
+        let away = require_supported_selector("lmstudio/mlx/fresh", &at, None).unwrap_err();
+        assert!(away.contains("192.168.1.9"), "{away}");
         assert_eq!(require_supported_selector("deepseek/deepseek-flash", &at, None).unwrap().route, ServingRoute::HostedLogin);
         for refused in ["google/gemini-4-neon", "opencode/free", "openai/gpt-6.3-astra"] {
             assert!(require_supported_selector(refused, &at, None).is_err());
@@ -1118,6 +1090,16 @@ mod tests {
         git(&["init", "-q"]);
         let scratch = tempfile::tempdir().unwrap();
         env.set("TMPDIR", scratch.path());
+        let loaded = std::sync::Arc::new(std::sync::Mutex::new(r#"{"data":[{"id":"mlx/gemma-9"},{"id":"fresh:7b"}]}"#));
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let answer = loaded.clone();
+        thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let body = *answer.lock().unwrap();
+                respond(stream, body);
+            }
+        });
         // A configured provider lists its models even without credentials.
         // Like 2.6.7, only a database it creates gets the user's logins.
         let script = r#"#!/bin/sh
@@ -1130,7 +1112,7 @@ case "$*" in
     if [ -f opencode.json ]; then
       cat opencode.json
     else
-      echo '[{"info":{"providers":{"local-qwen4":{"settings":{"baseURL":"http://127.0.0.1:5004/v1"}}}}}]'
+      echo '[{"info":{"providers":{"local-qwen4":{"settings":{"baseURL":"http://127.0.0.1:1/v1"},"models":{"qwen4-35b":{}}},"lmstudio":{"settings":{"baseURL":"http://127.0.0.1:PORT/v1"}}}}}]'
     fi ;;
   models*)
     printf 'local-qwen4/qwen4-35b\ndeepseek/deepseek-flash\ndeepseek/flash\n' ;;
@@ -1144,26 +1126,29 @@ case "$*" in
 esac
 "#;
         let opencode = bin.path().join("opencode");
-        std::fs::write(&opencode, script).unwrap();
+        std::fs::write(&opencode, script.replace("PORT", &port.to_string())).unwrap();
         std::fs::set_permissions(&opencode, std::fs::Permissions::from_mode(0o700)).unwrap();
         let at = OpenCodeAt { folder: repo.path().into(), path: Some(format!("{}:/usr/bin:/bin", bin.path().display())) };
         let models = opencode_launch_models(&at).unwrap();
-        assert_eq!(models.iter().map(|model| (model.id.as_str(), model.checked)).collect::<Vec<_>>(),
-            [("local-qwen4/qwen4-35b", true), ("deepseek/deepseek-flash", true), ("deepseek/flash", false)]);
-        assert!(models[2].reason.is_some());
-        assert!(models[1].reason.as_deref().is_some_and(|reason| reason.contains("auth.json")), "{models:?}");
+        assert_eq!(models.iter().map(|model| (model.id.as_str(), model.checked, model.local, model.reason.is_none())).collect::<Vec<_>>(), [
+            ("lmstudio/mlx/gemma-9", true, true, true), ("lmstudio/fresh:7b", true, true, true),
+            ("local-qwen4/qwen4-35b", true, true, false), ("deepseek/deepseek-flash", true, false, false), ("deepseek/flash", false, false, false)]);
+        assert!(models[2].reason.as_deref().is_some_and(|reason| reason.contains("127.0.0.1:1/")), "{models:?}");
+        assert!(models[3].reason.as_deref().is_some_and(|reason| reason.contains("auth.json")), "{models:?}");
+        preflight_opencode_model("lmstudio/fresh:7b", &at).unwrap();
+        *loaded.lock().unwrap() = r#"{"data":[{"id":"newer:3b"}]}"#;
+        assert!(preflight_opencode_model("lmstudio/fresh:7b", &at).unwrap_err().contains("newer:3b"));
         assert!(preflight_opencode_model(cas_pty::DEEPSEEK_MODEL, &at).unwrap_err().contains("auth.json"));
         std::fs::write(dirs::home_dir().unwrap().join("login"), "key").unwrap();
-        let ready = &opencode_launch_models(&at).unwrap()[0];
-        assert_eq!((ready.id.as_str(), &ready.reason), ("deepseek/deepseek-flash", &None));
+        let ready: Vec<_> = opencode_launch_models(&at).unwrap().into_iter().filter(|model| model.reason.is_none()).map(|model| model.id).collect();
+        assert_eq!(ready, ["lmstudio/newer:3b", "deepseek/deepseek-flash"]);
         assert_eq!(std::fs::read_dir(scratch.path()).unwrap().count(), 0, "a copy of the login stayed behind");
-        assert!(models[0].reason.as_deref().is_some_and(|reason| reason.contains("127.0.0.1:5004")), "{models:?}");
         assert!(!repo.path().join(".cas").exists());
         assert!(git(&["status", "--porcelain", "--untracked-files=all"]).is_empty());
 
         let project_settings = serde_json::json!({"providers": {"local-qwen4": {"settings": {"baseURL": "http://127.0.0.1:5005/v1"}}}});
         std::fs::write(repo.path().join("opencode.json"), serde_json::json!([{"info": project_settings}]).to_string()).unwrap();
-        assert_eq!(at.local_endpoint("local-qwen4/qwen4-35b", None).unwrap().port(), Some(5005));
+        assert_eq!(at.local_target("local-qwen4/qwen4-35b", None).unwrap().endpoint.port(), Some(5005));
         assert_eq!(std::fs::read_dir(scratch.path()).unwrap().count(), 0, "a copy of the login stayed behind");
         assert!(!dirs::home_dir().unwrap().join(".cas/opencode").exists(), "a check kept its database");
     }

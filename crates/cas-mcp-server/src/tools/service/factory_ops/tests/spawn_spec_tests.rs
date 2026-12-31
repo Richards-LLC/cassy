@@ -619,7 +619,7 @@ fn opencode_registered_recipe_runs_registry_policy_before_route_preflight() {
 }
 
 #[test]
-fn opencode_support_claim_gate_refuses_unreceipted_routes_before_queueing() {
+fn opencode_routes_that_cannot_run_are_refused_before_queueing() {
     let mut env = TestEnvGuard::temp_home();
     env.remove(OPENCODE_ACCEPTED_EFFORTS_ENV);
     env.remove(crate::opencode_preflight::DASHSCOPE_API_KEY_ENV);
@@ -633,10 +633,11 @@ fn opencode_support_claim_gate_refuses_unreceipted_routes_before_queueing() {
         std::fs::write(&opencode, format!("#!/bin/sh\n[ \"$1\" = --version ] && echo 9.9.9 && exit 0\n[ \"$1\" = debug ] && echo '{settings}' && exit 0\n{answer}exit 1\n")).unwrap();
         std::fs::set_permissions(&opencode, std::fs::Permissions::from_mode(0o700)).unwrap();
     };
-    // A broken upgrade is named as one, ahead of the missing receipt.
-    for (refused, reason) in [("--cassy-flag-check", "pending-conformance"), ("--standalone --cassy-flag-check", "--standalone,")] {
-        install(refused);
-        for selector in ["local/qwen3.8", "alibaba/qwen3.8-max"] {
+    // A broken upgrade is named as one, ahead of the missing receipt or server.
+    for broken in [false, true] {
+        install(if broken { "--standalone --cassy-flag-check" } else { "--cassy-flag-check" });
+        for (selector, reason) in [("local/qwen3.8", "127.0.0.1:1"), ("alibaba/qwen3.8-max", "pending-conformance"), ("cloud/qwen3.8-max", "no address")] {
+            let reason = if broken { "--standalone," } else { reason };
             let json = build_spawn_spec_json(Some("opencode"), Some(selector), None)
                 .expect("selector remains syntactically valid");
             let spec = decoded_spawn_spec(&json);
@@ -662,7 +663,7 @@ fn opencode_hosted_route_rejects_openai_effort_remaps() {
 fn opencode_hosted_route_requires_supported_explicit_provider() {
     let mut env = TestEnvGuard::temp_home();
     env.remove(OPENCODE_ACCEPTED_EFFORTS_ENV);
-    for selector in ["qwen3.8-max", "cloud/qwen3.8-max", "alibaba/other-model"] {
+    for selector in ["qwen3.8-max", "alibaba/other-model"] {
         let error = build_spawn_spec_json(Some("opencode"), Some(selector), None)
             .expect_err("unsupported OpenCode route must fail before spawn");
     }

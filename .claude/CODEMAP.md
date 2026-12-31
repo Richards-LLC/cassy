@@ -84,6 +84,7 @@
 - `crates/cas-workflow/src/agent_id.rs` — harness process ownership for hooks and MCP, including Antigravity's executable names.
 - `crates/cas-workflow/src/factory_worker_check.rs` and `crates/cas-workflow/src/factory_build_guard.rs` — capped worker checks, the binding that admits a registered checkout in another repository, and disk admission for its build output.
 - `crates/cas-pty/src/opencode.rs` and `crates/cas-factory-ops/src/artifacts/retention/host.rs` — OpenCode launch checks, each worker's own database, and removal of its login copies at shutdown or during host cleanup.
+- `crates/cas-pty/src/opencode_local.rs` and `crates/cas-mux/src/opencode_plugin/index.mjs` — loaded local OpenCode models and in-session model switches.
 - `crates/cas-workflow/src/cloud/` — `presence.rs` (Cloud supervisor presence), `peer_claims.rs` (focus/source claim renewal), `crown.rs` (project crown), `epic_split.rs`, `shutdown.rs`, `peer_mailbox/`.
 - `crates/cas-factory-ops/build.rs` — generates the gate registry using `crates/cas-factory-ops/src/gates/declarations.rs`.
 - `crates/cas-factory-ops/src/gates/mod.rs` — exposes the registry and `cas-cli/gate_audit.rs` for `cas gates audit` and `cas-cli/src/gates/registry_tests.rs`.

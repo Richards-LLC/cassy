@@ -7,7 +7,7 @@
 use crate::ServingRoute;
 use serde_json::Value;
 use std::collections::{BTreeSet, HashMap};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use url::Url;
 
 /// A local server lists its models at once, even while it answers a worker.
@@ -49,6 +49,18 @@ pub struct LocalModel {
     pub problem: Option<String>,
 }
 
+/// What a launch that names no model can choose from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalSelection {
+    /// The settings' own default as `provider/model`, a hosted one included.
+    pub configured: Option<String>,
+    pub models: Vec<LocalModel>,
+    /// Why a local provider's own server offers no model, where no entry in
+    /// `models` says so. With both lists empty, the settings name no server on
+    /// this machine.
+    pub server_problems: Vec<String>,
+}
+
 /// One model a local server answers for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServedModel {
@@ -66,6 +78,15 @@ impl Settings {
         serde_json::from_str(listing)
             .map(Self)
             .map_err(|_| "OpenCode did not list its settings as JSON".to_string())
+    }
+
+    pub(crate) fn default_model(&self) -> Option<String> {
+        self.0.iter().rev().find_map(|source| {
+            let model = &source["info"]["model"];
+            // 2.7.0 lists the settings file's `provider/model` as an object.
+            let named = || Some(format!("{}/{}", model["providerID"].as_str()?, model["model"].as_str()?));
+            model.as_str().map(str::to_string).or_else(named)
+        })
     }
 
     /// What each document says of `provider`, the winning one first.
@@ -171,15 +192,23 @@ impl Settings {
     }
 
     /// Every model of the local providers: those the settings define, and those
-    /// the servers answer for right now.
-    pub(crate) fn local_models(&self) -> Vec<LocalModel> {
+    /// the servers answer for right now. No server is waited for past `deadline`.
+    pub(crate) fn local_selection(&self, deadline: Option<Instant>) -> LocalSelection {
         let providers = self.providers();
         let mut answers: HashMap<Url, Result<Vec<ServedModel>, String>> = HashMap::new();
         let mut ask = |endpoint: &Url| {
-            answers.entry(endpoint.clone()).or_insert_with(|| served_models(endpoint, SERVER_TIMEOUT)).clone()
+            answers.entry(endpoint.clone()).or_insert_with(|| {
+                let left = deadline.map_or(SERVER_TIMEOUT, |deadline| deadline.saturating_duration_since(Instant::now()));
+                if left.is_zero() {
+                    return Err(format!("no time was left to ask the local model server at {}", without_secrets(endpoint)));
+                }
+                served_models(endpoint, left.min(SERVER_TIMEOUT))
+            }).clone()
         };
-        let mut found = Vec::new();
+        let mut found: Vec<LocalModel> = Vec::new();
+        let mut server_problems = Vec::new();
         for provider in providers {
+            let earlier = found.len();
             let defined: BTreeSet<&String> = self
                 .provider(provider)
                 .filter_map(|entry| entry["models"].as_object())
@@ -201,17 +230,44 @@ impl Settings {
                     problem: target.and_then(|target| require_served(&target, ask(&target.endpoint)?)).err(),
                 });
             }
-            // An empty model name leaves only the provider's own address.
-            let here = self.is_local(provider, "").then(|| self.target(&format!("{provider}/"), None).ok()).flatten();
-            for model in here.and_then(|target| ask(&target.endpoint).ok()).into_iter().flatten() {
+            if !self.is_local(provider, "") {
+                continue;
+            }
+            // Without a model name this is the provider's own address.
+            let endpoint = match self.target(provider, None) {
+                Ok(target) => target.endpoint,
+                Err(problem) => {
+                    // Its models may each have an address of their own.
+                    if found.len() == earlier {
+                        server_problems.push(problem);
+                    }
+                    continue;
+                }
+            };
+            let served = match ask(&endpoint) {
+                Ok(served) => served,
+                Err(problem) => {
+                    if !found[earlier..].iter().any(|model| model.problem.as_ref() == Some(&problem)) {
+                        server_problems.push(problem);
+                    }
+                    continue;
+                }
+            };
+            for model in served {
                 if covered.insert(model.id.clone()) {
                     let selector = format!("{provider}/{}", model.id);
                     let problem = self.target(&selector, None).err();
                     found.push(LocalModel { selector, local: problem.is_none(), problem });
                 }
             }
+            if found.len() == earlier {
+                server_problems.push(format!(
+                    "the local model server at {} has no model loaded that an agent can run",
+                    without_secrets(&endpoint)
+                ));
+            }
         }
-        found
+        LocalSelection { configured: self.default_model(), models: found, server_problems }
     }
 }
 
@@ -273,7 +329,7 @@ fn served_models(endpoint: &Url, timeout: Duration) -> Result<Vec<ServedModel>, 
                 ureq::Error::Transport(_) => "connection failed or timed out".to_string(),
             };
             format!(
-                "the local model server at {shown} did not answer: {problem}. Cassy does not start it. Start it in a terminal of your own, load the model and keep it open, then retry. For the local Qwen4 that is `oc-qwen4`"
+                "the local model server at {shown} did not answer: {problem}. Cassy does not start it. Start it in a terminal of your own, load the model and keep it open, then retry"
             )
         })?
         .into_json()

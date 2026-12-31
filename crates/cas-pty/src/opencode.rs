@@ -7,9 +7,9 @@
 
 use crate::PtyConfig;
 use crate::codex_hook_warning::{ProbeOutput, executable_in, probe_in};
-use crate::opencode_local::{LocalModel, LocalTarget, SERVER_TIMEOUT, Settings, check_local_server, hosted_route};
+use crate::opencode_local::{LocalModel, LocalSelection, LocalTarget, SERVER_TIMEOUT, Settings, check_local_server, hosted_route};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Environment variable naming an agent's own OpenCode database file.
 pub(crate) const DATABASE_ENV: &str = "OPENCODE_DB";
@@ -139,16 +139,28 @@ impl OpenCodeAt {
     }
 
     /// Where a launch from here sends requests for a local `model`. Refuses one
-    /// whose requests could leave this machine.
+    /// whose requests could leave this machine. An `opencode` wrapper may first
+    /// start the server of the model named here, so a caller that can wait for
+    /// that passes a longer `budget`.
     pub fn local_target(&self, model: &str, budget: Option<Duration>) -> Result<LocalTarget, String> {
-        let budget = budget.unwrap_or(PROBE_BUDGET).min(PROBE_BUDGET);
+        let budget = budget.unwrap_or(PROBE_BUDGET);
         with_fresh_database(&self.config("settings", Some(model))?, |config, _| settings_in_force(config, budget)?.target(model, None))
     }
 
     /// The models of the servers on this machine, asked now.
     pub fn local_models(&self) -> Result<Vec<LocalModel>, String> {
-        let settings = with_fresh_database(&self.config("settings", None)?, |config, _| settings_in_force(config, PROBE_BUDGET))?;
-        Ok(settings.local_models())
+        Ok(self.local_selection(None)?.models)
+    }
+
+    /// The same models beside the user's own default, from one settings listing.
+    ///
+    /// This names no model to OpenCode: an `opencode` wrapper may refuse a
+    /// provider it does not know, or start a server for one it does.
+    pub fn local_selection(&self, budget: Option<Duration>) -> Result<LocalSelection, String> {
+        let deadline = budget.map(|budget| Instant::now() + budget);
+        let budget = budget.unwrap_or(PROBE_BUDGET);
+        let settings = with_fresh_database(&self.config("settings", None)?, |config, _| settings_in_force(config, budget))?;
+        Ok(settings.local_selection(deadline))
     }
 
     /// Every model a new launch from here could name, as `provider/model`.
@@ -222,7 +234,12 @@ fn check_deepseek_login(config: &PtyConfig) -> Result<(), String> {
 }
 
 fn settings_in_force(config: &PtyConfig, budget: Duration) -> Result<Settings, String> {
-    Settings::parse(&probe(config, Some(&["debug", "config", "--standalone"]), budget)?.stdout)
+    let output = probe(config, Some(&["debug", "config", "--standalone"]), budget)?;
+    if !output.success {
+        // Never relay the output: a settings error can quote a private value.
+        return Err("OpenCode stopped with an error before it listed its settings. Check its settings file; an `opencode` wrapper may also refuse this model's provider".to_string());
+    }
+    Settings::parse(&output.stdout)
 }
 
 /// The models OpenCode offers `config`.
@@ -621,7 +638,7 @@ exit $code
         let port = model_server(
             r#"{"data":[{"id":"alias"},{"id":"off"},{"id":"off-served"},{"id":"vectors"},{"id":"vectors-served"},{"id":"more vectors","type":"embeddings"},{"id":"fresh one"}]}"#,
         );
-        let settings = serde_json::json!([{"info": {"providers": {"lmstudio": {
+        let settings = serde_json::json!([{"info": {"model": {"providerID": "lmstudio", "model": "alias"}, "providers": {"lmstudio": {
             "settings": {"baseURL": format!("http://127.0.0.1:{port}/v1")},
             "models": {
                 "alias": {"modelID": "unloaded"},
@@ -629,9 +646,13 @@ exit $code
                 "vectors": {"modelID": "vectors-served", "type": "embedding"},
             },
         }}}}]);
-        let found = Settings::parse(&settings.to_string()).unwrap().local_models();
-        let found: Vec<_> = found.iter().map(|model| (model.selector.as_str(), model.problem.is_none())).collect();
+        let settings = Settings::parse(&settings.to_string()).unwrap();
+        let selection = settings.local_selection(None);
+        assert_eq!(selection.configured.as_deref(), Some("lmstudio/alias"));
+        let found: Vec<_> = selection.models.iter().map(|model| (model.selector.as_str(), model.problem.is_none())).collect();
         assert_eq!(found, [("lmstudio/alias", false), ("lmstudio/fresh one", true)]);
+        let late = settings.local_selection(Some(Instant::now()));
+        assert!(late.models[0].problem.as_ref().unwrap().contains("no time was left"), "{late:?}");
     }
 
     #[cfg(unix)]

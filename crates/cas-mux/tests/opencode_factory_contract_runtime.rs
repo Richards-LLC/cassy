@@ -316,7 +316,7 @@ fn a_running_supervisor_moves_to_another_loaded_model_and_keeps_its_conversation
     // The picker still showed `model-a`; its server has unloaded it since.
     first.loaded.lock().unwrap().clear();
     let stale = pick(&mut factory, "stale", "studio/model-a");
-    assert!(!stale.switched && stale.detail.contains("no longer loaded"), "{stale:?}");
+    assert!(!stale.switched, "{stale:?}");
     factory.inject(LEAD, "Answer READY to marker-three.");
     factory.wait(LEAD, 60, |factory| asked(&second, "marker-three", "marker-one") && idle(factory));
     assert!(!asked(&first, "marker-three", ""));

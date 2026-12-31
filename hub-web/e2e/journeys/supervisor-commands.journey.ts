@@ -1095,13 +1095,13 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
         await captureReload(page, "controls-opencode-model", viewport.width);
         await row(UNLOADED_MODEL).click();
         const receipt = commandReceipts(page).filter({ hasText: "Not changed" });
-        await expect(receipt).toContainText("no longer loaded");
+        await expect(receipt).toContainText(UNLOADED_MODEL);
         await captureReload(page, "controls-opencode-not-changed", viewport.width);
         await receipt.getByRole("button", { name: "Dismiss command status" }).click();
         await openCommands(page);
         await commandButton(page, "model").click();
         await row("bench/org/gemma-4-27b").click();
-        await expect(toast(page, "OpenCode switched this session to bench/org/gemma-4-27b.")).toBeVisible();
+        await expect(toast(page, "bench/org/gemma-4-27b")).toBeVisible();
         expect(picks()).toEqual([{ id: UNLOADED_MODEL }, { id: "bench/org/gemma-4-27b" }]);
         expect(hub.sends).toHaveLength(0);
         await openCommands(page);

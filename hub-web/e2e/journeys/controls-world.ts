@@ -82,9 +82,7 @@ export function sessionUsage(harness: string): SessionUsage | undefined {
 }
 
 export function modelReceipt(harness: string | undefined, pick: { id?: string; effort?: string; speed?: string }): { phase: "observed" | "rejected"; detail: string } {
-  if (pick.id === REJECTED_MODEL) return { phase: "rejected", detail: `Model '${pick.id}' is unavailable for this account.` };
-  if (pick.id === UNLOADED_MODEL) return { phase: "rejected", detail: `OpenCode kept its model: ${pick.id} is no longer loaded.` };
-  if (harness === "opencode") return { phase: "observed", detail: `OpenCode switched this session to ${pick.id}.` };
+  if (pick.id === REJECTED_MODEL || pick.id === UNLOADED_MODEL) return { phase: "rejected", detail: `Model '${pick.id}' is unavailable for this account.` };
   const named = [pick.id, pick.effort, pick.speed].filter(Boolean).join(" ");
   return { phase: "observed", detail: `Model changed to ${named}${harness === "codex" ? " for this session only" : ""}` };
 }

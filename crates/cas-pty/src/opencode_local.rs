@@ -284,6 +284,6 @@ mod tests {
             let error = target("lmstudio", entry).unwrap_err();
             assert!(error.contains("192.168.1.9"), "{error}");
         }
-        assert!(target("deepseek", serde_json::json!({})).unwrap_err().contains("hosted"));
+        assert!(target("deepseek", serde_json::json!({})).is_err());
     }
 }

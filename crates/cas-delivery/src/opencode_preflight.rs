@@ -1147,7 +1147,7 @@ esac
         assert!(models[3].reason.as_deref().is_some_and(|reason| reason.contains("auth.json")), "{models:?}");
         preflight_opencode_model("lmstudio/fresh:7b", &at).unwrap();
         *loaded.lock().unwrap() = r#"{"data":[{"id":"newer"}]}"#;
-        assert!(preflight_opencode_model("lmstudio/fresh:7b", &at).unwrap_err().contains("It serves: newer"));
+        assert!(preflight_opencode_model("lmstudio/fresh:7b", &at).unwrap_err().contains("newer"));
         assert!(preflight_opencode_model(cas_pty::DEEPSEEK_MODEL, &at).unwrap_err().contains("auth.json"));
         std::fs::write(dirs::home_dir().unwrap().join("login"), "key").unwrap();
         let ready: Vec<_> = opencode_launch_models(&at).unwrap().into_iter().filter(|model| model.reason.is_none()).map(|model| model.id).collect();

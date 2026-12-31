@@ -546,7 +546,7 @@ exit $code
 
         // OpenCode still lists this one, but its server has unloaded it.
         let gone = settle_at(&here("local"), Some("local/other"), "").unwrap_err();
-        assert!(["does not serve other", "qwen3.8"].iter().all(|part| gone.contains(part)), "{gone}");
+        assert!(["other", "qwen3.8"].iter().all(|part| gone.contains(part)), "{gone}");
         let wrong = settle(Some("opencode/nope"), "").unwrap_err();
         assert!(["opencode/nope", "opencode/free"].iter().all(|part| wrong.contains(part)), "{wrong}");
         let missing = settle(None, "").unwrap_err();

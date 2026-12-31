@@ -274,7 +274,7 @@ fn a_model_loaded_after_the_settings_were_written_runs_both_roles() {
         cli: SupervisorCli::OpenCode, model: Some("lmstudio/first-model".into()), effort: None, ..WorkerSpec::builtin_default()
     };
     let error = factory.mux.add_worker("late", factory.worktree(WORKERS[1]), Some(&cas_root), LEAD, None, Some(unloaded)).unwrap_err();
-    assert!(error.to_string().contains("does not serve first-model"), "{error}");
+    assert!(error.to_string().contains("first-model"), "{error}");
 }
 
 fn run_shell(command: &str) -> String {

@@ -688,6 +688,7 @@ conversation shows the terminal canvas or sits on a bare panel for more than
 
 - Another device holds control and this pairing cannot force a take: "Studio iPad is in control of this session. Interrupt works once it releases control.", and nothing is interrupted.
 - On a phone Raw output is a bottom sheet across the width; on a desktop a drawer on the right edge.
+- Clicking the visible Raw output button again closes the drawer and returns focus to the button; a click elsewhere outside it, or a drag out of the text, leaves it open.
 - On the read-only phone, Send's plain explanation is visible before typing and is its accessible description through aria-describedby (cas-5ca4).
 - While the conversation is down both say why and wait (HUB-J11, HUB-J12, HUB-J14).
 

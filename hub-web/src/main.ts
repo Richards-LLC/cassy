@@ -2527,6 +2527,13 @@ const RAW_OUTPUT_REFRESH_MS = 400;
 let rawOutputRetryTimer: number | undefined;
 const RAW_OUTPUT_RETRY_MS = 1_000;
 
+function onRawOutputToggle(dialog: HTMLDialogElement, event: MouseEvent): boolean {
+  const toggle = document.querySelector<HTMLButtonElement>("#conversation-raw-output");
+  if (!toggle || event.target !== dialog) return false;
+  const within = (box: DOMRect) => event.clientX >= box.left && event.clientX < box.right && event.clientY >= box.top && event.clientY < box.bottom;
+  return within(toggle.getBoundingClientRect()) && !within(dialog.getBoundingClientRect());
+}
+
 function rawOutputDialog(): HTMLDialogElement {
   let dialog = document.querySelector<HTMLDialogElement>("#raw-output");
   if (dialog) return dialog;
@@ -2539,6 +2546,15 @@ function rawOutputDialog(): HTMLDialogElement {
   document.body.append(dialog);
   const opened = dialog;
   opened.querySelector<HTMLButtonElement>(".raw-output-close")!.onclick = () => { dismissModal(opened); };
+  // The modal makes the header inert, so a press on the visible Raw output button
+  // lands on the backdrop, whose events target the dialog. Both ends of the press
+  // must be on the button: a drag out of the transcript also clicks the dialog.
+  let pressedToggle = false;
+  opened.addEventListener("pointerdown", (event) => { pressedToggle = onRawOutputToggle(opened, event); });
+  opened.addEventListener("click", (event) => {
+    if (pressedToggle && onRawOutputToggle(opened, event)) dismissModal(opened);
+    pressedToggle = false;
+  });
   opened.addEventListener("close", () => {
     if (selectedMachineId && selectedSession && rawOutputThread === sessionKey(selectedMachineId, selectedSession)) {
       releasePaneControl(selectedMachineId, selectedSession);

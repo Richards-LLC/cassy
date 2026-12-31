@@ -859,24 +859,36 @@ const REPORT_FILES = {
 const REPORT_PAPER = { light: "rgb(247, 244, 238)", dark: "rgb(21, 23, 29)" } as const;
 const REPORT_INK = { light: "rgb(27, 29, 35)", dark: "rgb(242, 240, 234)" } as const;
 
+const replyFiles = async (page: Page, journey: Parameters<Parameters<typeof test>[2]>[0]["journey"], origin: string) => {
+  const files = [
+    { path: "/repo/.cas/worktrees/worker/QA screenshot.png", name: "QA screenshot.png", mime: "image/png", body: readFileSync(new URL("../media/evidence.png", import.meta.url)) },
+    { path: "/Downloads/Report.pdf", name: "Report.pdf", mime: "application/pdf", body: readFileSync(new URL("../media/evidence.pdf", import.meta.url)) },
+    { path: "/repo/docs/report.html", name: "report.html", mime: "text/html", body: Buffer.from(REPORT) },
+    { path: "/repo/docs/notes.md", name: "notes.md", mime: "text/markdown", body: Buffer.from("# Markdown report ready\n\n**Reviewed** on the owning machine.\n\n- [x] Checked\n\n![Evidence beside the notes](../evidence.png)") },
+  ].map(file => ({ ...file, id: `file-${Buffer.from(file.path).toString("base64url")}` }));
+  const report = files[2]!;
+  const hub = await journey.hub({ machines: [ATLAS], paired: ["atlas"], baseUrls: { atlas: origin }, visualPages: { [report.id]: { mime: "text/html; charset=utf-8", body: REPORT }, ...REPORT_FILES } });
+  const later = { ...files[0]!, path: "/repo/later.png", name: "Later screenshot.png", id: `file-${Buffer.from("/repo/later.png").toString("base64url")}` };
+  const named = { ...files[0]!, path: "/repo/evidence.png", name: "evidence.png", id: `file-${Buffer.from("/repo/evidence.png").toString("base64url")}` };
+  const previews = [...files, later, named];
+  const tickets: string[] = [];
+  await page.route(`**/v1/sessions/${PELICAN}/artifacts/*/ticket`, route => {
+    const id = decodeURIComponent(new URL(route.request().url()).pathname.split("/")[5]!);
+    tickets.push(id);
+    const file = previews.find(file => file.id === id);
+    return file ? route.fulfill({ json: { ticket: "file-card-ticket", expires_at: new Date(journeyNow() + 60_000).toISOString(), name: file.name, mime: file.mime } }) : route.fulfill({ status: 404, json: { error: "not_found" } });
+  });
+  for (const file of previews) await page.route(`**/v1/sessions/${PELICAN}/artifacts/${file.id}/content?*`, route => route.fulfill({ contentType: file.mime.startsWith("text/") ? "text/plain; charset=utf-8" : file.mime, body: file.body }));
+  return { hub, files, report, later, named, tickets };
+};
+
 for (const variant of variants) {
   test.describe(`reply file cards ${variant.name}`, () => {
     test.use({ viewport: { width: variant.width, height: variant.height }, colorScheme: variant.scheme });
     test(`HUB-J22 reply paths show file previews with Open and Copy path · ${variant.name}`, journeyPart, async ({ page, journey, baseURL }, testInfo) => {
       const origin = new URL(baseURL!).origin;
       await underHubPolicy(page, origin);
-      const files = [
-        { path: "/repo/.cas/worktrees/worker/QA screenshot.png", name: "QA screenshot.png", mime: "image/png", body: readFileSync(new URL("../media/evidence.png", import.meta.url)) },
-        { path: "/Downloads/Report.pdf", name: "Report.pdf", mime: "application/pdf", body: readFileSync(new URL("../media/evidence.pdf", import.meta.url)) },
-        { path: "/repo/docs/report.html", name: "report.html", mime: "text/html", body: Buffer.from(REPORT) },
-        { path: "/repo/docs/notes.md", name: "notes.md", mime: "text/markdown", body: Buffer.from("# Markdown report ready\n\n**Reviewed** on the owning machine.\n\n- [x] Checked\n\n![Evidence beside the notes](../evidence.png)") },
-      ].map(file => ({ ...file, id: `file-${Buffer.from(file.path).toString("base64url")}` }));
-      const report = files[2]!;
-      const hub = await journey.hub({ machines: [ATLAS], paired: ["atlas"], baseUrls: { atlas: origin }, visualPages: { [report.id]: { mime: "text/html; charset=utf-8", body: REPORT }, ...REPORT_FILES } });
-      const later = { ...files[0]!, path: "/repo/later.png", name: "Later screenshot.png", id: `file-${Buffer.from("/repo/later.png").toString("base64url")}` };
-      const named = { ...files[0]!, path: "/repo/evidence.png", name: "evidence.png", id: `file-${Buffer.from("/repo/evidence.png").toString("base64url")}` };
-      const previews = [...files, later, named];
-      const tickets: string[] = [];
+      const { hub, files, report, later, named, tickets } = await replyFiles(page, journey, origin);
       const readReport = async (frame: Locator, scheme: "light" | "dark" = variant.scheme) => {
         await expect(frame).toHaveAttribute("sandbox", PAGE_SANDBOX);
         await expect(frame).toHaveAttribute("allow", "");
@@ -903,13 +915,6 @@ for (const variant of variants) {
         expect(await inside.locator("canvas").evaluate((canvas: HTMLCanvasElement) => [...canvas.getContext("2d")!.getImageData(20, 20, 1, 1).data])).toEqual([47, 111, 222, 255]);
         expect(await body.evaluate(() => { try { return parent.document.body.textContent; } catch { return "blocked"; } })).toBe("blocked");
       };
-      await page.route(`**/v1/sessions/${PELICAN}/artifacts/*/ticket`, route => {
-        const id = decodeURIComponent(new URL(route.request().url()).pathname.split("/")[5]!);
-        tickets.push(id);
-        const file = previews.find(file => file.id === id);
-        return file ? route.fulfill({ json: { ticket: "file-card-ticket", expires_at: new Date(journeyNow() + 60_000).toISOString(), name: file.name, mime: file.mime } }) : route.fulfill({ status: 404, json: { error: "not_found" } });
-      });
-      for (const file of previews) await page.route(`**/v1/sessions/${PELICAN}/artifacts/${file.id}/content?*`, route => route.fulfill({ contentType: file.mime.startsWith("text/") ? "text/plain; charset=utf-8" : file.mime, body: file.body }));
       const log = page.getByRole("log");
       await journey.stage("Read four admitted path previews; refused paths remain text", async () => {
         await journey.open(); await conversationRow(page).click();
@@ -1022,6 +1027,15 @@ for (const variant of variants) {
           await page.keyboard.press("Escape"); await expect(viewer).toBeHidden(); await expect(opener).toBeFocused();
         }
       });
+    });
+    test(`HUB-J22 a quiet report opens both documents live, and after a reload that finds the machine down · ${variant.name}`, journeyPart, async ({ page, journey, baseURL }, testInfo) => {
+      const origin = new URL(baseURL!).origin;
+      await underHubPolicy(page, origin);
+      const { hub, files, report, named } = await replyFiles(page, journey, origin);
+      const log = page.getByRole("log");
+      await journey.open(); await conversationRow(page).click();
+      await expect(connection(page)).toHaveAttribute("data-phase", "live");
+      await hub.socketOpen(PELICAN);
       await journey.stage("Read a quiet report and open both documents live and after reload", async () => {
         const pdf = files[1]!;
         const media = `![Report preview](${named.path})\n${pdf.path}\n${report.path}`;
@@ -1037,7 +1051,8 @@ for (const variant of variants) {
           hub.supervisorSays(PELICAN, `<cas-message-quiet/>\n${body}`, { kind: "status" });
           const turn = log.getByTestId("conversation-turn").filter({ hasText: match });
           for (const state of ["live", "reloaded"]) {
-            if (state === "reloaded") {
+            if (state === "reloaded" && layout === "short") await page.reload();
+            else if (state === "reloaded") {
               await hub.down("atlas", { sockets: "close" });
               await page.reload();
               await expect(turn.getByText(/No connection to the machine right now/)).toHaveCount(3);

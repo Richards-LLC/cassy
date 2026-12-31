@@ -151,12 +151,17 @@ scripted stand-in model and a stand-in `cas` MCP server, isolated XDG folders an
 
 What a running OpenCode supervisor cannot offer, and the 2.6.7 behaviour behind it:
 
-- **Model.** `/models` opens a picker and takes no argument (`tui/src/app.tsx`,
-  `tui/src/component/dialog-model.tsx`). In a Cassy session it lists one row, seen live: the launch
-  turns every other model off, because OpenCode answers a missing model with another one. Pick the
-  model on the launch sheet.
 - **Clear.** `/clear` opens another session, which Cassy does not follow. Reload Cassy gives a fresh
   context.
+
+**Model** picks among the local models loaded now, for this session only, and keeps the conversation.
+`/models` opens a picker and takes no argument (`tui/src/app.tsx`,
+`tui/src/component/dialog-model.tsx`), so nothing is typed: Cassy's plugin asks the model's own server
+whether it is still loaded, calls `ctx.session.switchModel`, and reads the session back before it
+answers. The launch turns every other model off, because OpenCode answers a missing model with another
+one; a pick moves that one open place. OpenCode applies its config's model edits after the edits a
+plugin registers at start, so the plugin registers its own at pick time and checks it every 10 seconds.
+Read from the 2.6.7 source.
 
 Usage shows how much of the model's context is left. OpenCode's own `/usage` covers its Console plan
 only (`tui/src/component/usage.tsx`, `tui/src/util/usage-limits.ts`); live it showed "Sign in to

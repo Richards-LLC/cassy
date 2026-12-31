@@ -136,22 +136,17 @@ impl SupervisorCommand {
     }
 
     fn supported(self, harness: cas_mux::SupervisorCli) -> bool {
-        use cas_mux::SupervisorCli::{Agy, Claude, Codex, Grok};
         match self {
             // Usage is Commander's own card, shown under the header pill for every measured harness;
             // only Grok also has a `/usage` to type (`mapping`).
-            Self::Usage | Self::Shell => true,
-            Self::Model => matches!(harness, Claude | Codex | Grok | Agy | OpenCode),
-            Self::ReloadCassy => true,
+            Self::Usage | Self::Shell | Self::Model | Self::ReloadCassy => true,
             _ => self.mapping(harness).is_some(),
         }
     }
 
     pub fn unavailable(self, harness: cas_mux::SupervisorCli) -> Option<String> {
         let name = harness.display_name();
-        (!self.supported(harness)).then(|| match (self, harness) {
-            _ => format!("{} is not available for {name}.", self.label()),
-        })
+        (!self.supported(harness)).then(|| format!("{} is not available for {name}.", self.label()))
     }
 
     pub fn restarts_on_reload(harness: cas_mux::SupervisorCli) -> bool {

@@ -1146,12 +1146,12 @@ esac
         assert!(models[2].reason.as_deref().is_some_and(|reason| reason.contains("127.0.0.1:1/")), "{models:?}");
         assert!(models[3].reason.as_deref().is_some_and(|reason| reason.contains("auth.json")), "{models:?}");
         preflight_opencode_model("lmstudio/fresh:7b", &at).unwrap();
-        *loaded.lock().unwrap() = r#"{"data":[{"id":"newer"}]}"#;
-        assert!(preflight_opencode_model("lmstudio/fresh:7b", &at).unwrap_err().contains("newer"));
+        *loaded.lock().unwrap() = r#"{"data":[{"id":"newer:3b"}]}"#;
+        assert!(preflight_opencode_model("lmstudio/fresh:7b", &at).unwrap_err().contains("newer:3b"));
         assert!(preflight_opencode_model(cas_pty::DEEPSEEK_MODEL, &at).unwrap_err().contains("auth.json"));
         std::fs::write(dirs::home_dir().unwrap().join("login"), "key").unwrap();
         let ready: Vec<_> = opencode_launch_models(&at).unwrap().into_iter().filter(|model| model.reason.is_none()).map(|model| model.id).collect();
-        assert_eq!(ready, ["lmstudio/newer", "deepseek/deepseek-flash"]);
+        assert_eq!(ready, ["lmstudio/newer:3b", "deepseek/deepseek-flash"]);
         assert_eq!(std::fs::read_dir(scratch.path()).unwrap().count(), 0, "a copy of the login stayed behind");
         assert!(!repo.path().join(".cas").exists());
         assert!(git(&["status", "--porcelain", "--untracked-files=all"]).is_empty());

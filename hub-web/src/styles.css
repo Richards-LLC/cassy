@@ -2829,6 +2829,13 @@ dialog.context-sheet[data-section="progress"] .context-sheet-where { display: bl
 .conversation-bestow[data-state="idle"] { position: relative; height: 0; margin: 0; }
 .conversation-bestow[data-state="idle"] .conversation-bestow-ask { position: absolute; right: var(--space-2); bottom: var(--space-1); }
 .project-card-rows { --btn-h: var(--pill-action-height); }
+.project-card .conversation-row:not(:has(> .conversation-account, > .conversation-preview)) { grid-template-rows: auto auto; }
+.project-card .conversation-row:not(:has(> .conversation-account, > .conversation-preview)) > .conversation-when { grid-column: 2; grid-row: 2; }
+.project-card .conversation-row:not(:has(> .conversation-account, > .conversation-preview)) > .conversation-marks { grid-column: 3; grid-row: 2; }
+.project-card .conversation-row:not(:has(> .conversation-account, > .conversation-preview)):is(.endable, .finishable) { padding-right: calc(var(--btn-h) + var(--space-3)); }
+.project-card .conversation-row:not(:has(> .conversation-account, > .conversation-preview)).endable.finishable { padding-right: calc(2 * var(--btn-h) + var(--space-3) + var(--space-2)); }
+.project-card .conversation-row:not(:has(> .conversation-account, > .conversation-preview)).bestowable:is(.endable, .finishable) { padding-right: calc(var(--btn-h) + var(--space-3) + var(--space-16)); }
+.project-card .conversation-row:not(:has(> .conversation-account, > .conversation-preview)).bestowable.endable.finishable { padding-right: calc(2 * var(--btn-h) + var(--space-3) + var(--space-2) + var(--space-16)); }
 .conversation-row:is(.endable, .finishable) + .conversation-bestow[data-state="idle"] .conversation-bestow-ask { right: calc(var(--btn-h) + var(--space-3)); }
 .conversation-row.endable.finishable + .conversation-bestow[data-state="idle"] .conversation-bestow-ask { right: calc(2 * var(--btn-h) + var(--space-3) + var(--space-2)); }
 .conversation-end[data-state="idle"] { position: relative; height: 0; margin: 0; justify-content: flex-end; }

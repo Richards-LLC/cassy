@@ -1745,7 +1745,6 @@ dialog form:not(.fleet-ops-panel, .operator-inbox-composer, [method="dialog"]) >
 #conversation-back { display: none; }
 
 .conversation-topline .cloud-brand { display: none; }
-.conversation-topline button { font-size: var(--fs-meta); color: var(--ink); background: var(--color-transparent); }
 .conversation-header-actions { display: inline-flex; align-items: center; gap: var(--space-2); margin-inline-start: auto; }
 .conversation-more-menu { display: contents; overflow: visible; }
 .conversation-topline .conversation-action.conversation-more-toggle { display: none; }
@@ -1757,10 +1756,12 @@ dialog form:not(.fleet-ops-panel, .operator-inbox-composer, [method="dialog"]) >
 .conversation-state[data-phase="live"][data-degraded="true"] { color: var(--state-warn); }
 @container conversation-thread-heading (max-width: 40rem) {
   .conversation-header-actions .conversation-action .action-label { display: none; }
+  :root .conversation-header-actions .conversation-action { width: var(--btn-h); --btn-pad: 0px; }
 }
 .conversation-header-actions.labels-aside .conversation-action .action-label { display: none; }
+:root .conversation-header-actions.labels-aside .conversation-action { width: var(--btn-h); --btn-pad: 0px; }
 
-.conversation-action .action-icon { width: 16px; height: 16px; flex: none; }
+:root .conversation-action.btn > .action-icon { width: 16px; height: 16px; flex: none; }
 .conversation-identity { display: flex; flex: 1; align-items: center; gap: var(--space-3); min-width: 0; }
 .conversation-identity .conversation-avatar { flex: none; }
 .conversation-identity .id { min-width: 0; }
@@ -3306,21 +3307,21 @@ dialog.context-sheet[data-section="progress"] .context-sheet-where { display: bl
   --btn-bg: var(--color-transparent);
   --btn-fg: var(--ink);
   --btn-edge: var(--color-transparent);
-  --btn-pad: var(--space-3);
+  --btn-pad: calc(var(--space-3) + var(--space-1) / 2);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: var(--space-2);
+  gap: calc(var(--space-1) * 1.5);
   box-sizing: border-box;
   width: auto;
-  min-width: 0;
+  min-width: var(--btn-h);
   min-height: var(--btn-h);
-  padding: 0 var(--btn-pad);
+  padding: var(--space-1) var(--btn-pad);
   border: var(--line-width) var(--line-style) var(--btn-edge);
   border-radius: var(--radius-pill);
   background: var(--btn-bg);
   color: var(--btn-fg);
-  font: var(--weight-semibold) var(--fs-meta)/1.2 var(--font-ui);
+  font: var(--weight-medium) var(--fs-meta)/1.25 var(--font-ui);
   white-space: nowrap;
   opacity: 1;
   filter: none;
@@ -3328,13 +3329,12 @@ dialog.context-sheet[data-section="progress"] .context-sheet-where { display: bl
   transition: background-color var(--motion-chrome) var(--motion-easing), border-color var(--motion-chrome) var(--motion-easing), color var(--motion-chrome) var(--motion-easing);
 }
 :root .btn[hidden] { display: none; }
-:root .btn > svg { flex: none; }
+:root .btn > svg { display: block; flex: none; }
 
-:root .btn-primary { --btn-bg: var(--you-bg); --btn-fg: var(--you-fg); }
+:root .btn-primary { --btn-bg: var(--you-bg); --btn-fg: var(--you-fg); font-weight: var(--weight-semibold); }
 :root .btn-secondary { --btn-bg: var(--btn-tone, var(--bg-raised)); }
 :root :is(.status-row, .pairing-card, .fleet-ops-confirm, .fleet-ops-preview, .fleet-ops-undo, .fleet-ops-result) { --btn-tone: var(--bg-panel); }
-:root .btn-quiet { font-weight: var(--weight-medium); }
-:root .btn-destructive { --btn-bg: var(--tint-crit); --btn-fg: var(--state-crit); --btn-edge: var(--state-crit); }
+:root .btn-destructive { --btn-bg: var(--tint-crit); --btn-fg: var(--state-crit); font-weight: var(--weight-semibold); }
 :root .btn-quiet.btn-destructive { --btn-bg: var(--color-transparent); --btn-edge: var(--color-transparent); }
 
 :root .btn-sm { --btn-h: var(--pill-action-height); }
@@ -3349,20 +3349,26 @@ dialog.context-sheet[data-section="progress"] .context-sheet-where { display: bl
   :root .btn-secondary, :root .btn-quiet { --btn-edge: var(--line-strong); }
 }
 
-:root .btn:is(.btn-secondary, .btn-quiet):hover:not(:disabled):not([aria-disabled="true"]) { --btn-bg: var(--bg-hover); --btn-edge: var(--line-strong); }
+:root .btn:is(.btn-secondary, .btn-quiet):hover:not(:disabled):not([aria-disabled="true"]) { --btn-bg: var(--bg-hover); --btn-edge: var(--line-subtle); }
 :root .btn.btn-primary:hover:not(:disabled):not([aria-disabled="true"]) { --btn-bg: color-mix(in srgb, var(--you-bg) 92%, var(--you-fg)); }
-:root .btn.btn-destructive:hover:not(:disabled):not([aria-disabled="true"]) { --btn-bg: var(--crit-bg); --btn-fg: var(--crit-fg); --btn-edge: var(--crit-bg); }
-:root .btn.btn-quiet.btn-destructive:hover:not(:disabled):not([aria-disabled="true"]) { --btn-bg: var(--tint-crit); --btn-fg: var(--state-crit); --btn-edge: var(--color-transparent); }
+:root .btn.btn-destructive:hover:not(:disabled):not([aria-disabled="true"]) { --btn-bg: var(--tint-crit); --btn-edge: var(--state-crit); }
+:root .btn.btn-quiet.btn-destructive:hover:not(:active):not(:disabled):not([aria-disabled="true"]) { --btn-bg: var(--tint-crit); --btn-fg: var(--state-crit); --btn-edge: var(--color-transparent); }
 :root .btn:is(.btn-secondary, .btn-quiet):is(:active, [aria-pressed="true"], [aria-expanded="true"]):not(:disabled):not([aria-disabled="true"]) { --btn-bg: var(--bg-active); --btn-edge: var(--line-strong); }
 :root .btn:is(.btn-secondary, .btn-quiet)[aria-pressed="true"]:not(:disabled):not([aria-disabled="true"]) { --btn-edge: var(--color-action); }
 :root .btn.btn-primary:active:not(:disabled):not([aria-disabled="true"]) { --btn-bg: color-mix(in srgb, var(--you-bg) 84%, var(--you-fg)); }
+:root .btn.btn-destructive:active:not(:disabled):not([aria-disabled="true"]) { --btn-bg: var(--crit-bg); --btn-fg: var(--crit-fg); --btn-edge: var(--crit-bg); }
 @media (forced-colors: none) {
   :root .btn:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--btn-bg); color: var(--btn-fg); filter: none; }
 }
 :root .btn:is(:disabled, [aria-disabled="true"]) { --btn-bg: var(--color-transparent); --btn-fg: var(--ink-mid); --btn-edge: var(--line-strong); border-style: dashed; cursor: not-allowed; }
 :root .btn:focus-visible { outline: var(--focus-ring-width) solid var(--color-focus); outline-offset: 2px; }
 @media (forced-colors: active) {
+  :root .btn { border-color: ButtonText; }
+  :root .btn:is(:disabled, [aria-disabled="true"]) { color: GrayText; border-color: GrayText; }
   :root .btn:focus-visible { outline-color: Highlight; }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root .btn { transition: none; }
 }
 
 @media (max-width: 53rem), (pointer: coarse) {

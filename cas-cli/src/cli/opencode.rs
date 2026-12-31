@@ -1,10 +1,13 @@
 //! `cas opencode` — launch the Cassy factory with an OpenCode supervisor, and
 //! the model such a supervisor runs when none is named.
 
-use cas_pty::{LocalSelection, OpenCodeAt};
+use std::time::Duration;
+
+use cas_pty::{LocalSelection, OpenCodeAt, ServingRoute};
 use clap::Args;
 
 use super::factory::FactoryArgs;
+use crate::opencode_preflight::{opencode_route_for_selector, preflight_opencode_model};
 
 /// Arguments for `cas opencode [factory-args...]`.
 #[derive(Args, Clone, Debug)]
@@ -29,13 +32,28 @@ impl OpenCodeArgs {
     }
 }
 
-/// The model an OpenCode supervisor started from `folder` runs when neither the
+/// The model an OpenCode supervisor started from `at` runs when neither the
 /// launch nor Cassy's settings name one.
-pub(crate) fn supervisor_model(folder: &std::path::Path) -> anyhow::Result<String> {
-    OpenCodeAt { folder: folder.to_path_buf(), path: None }
-        .local_selection(None)
+pub(crate) fn supervisor_model(at: &OpenCodeAt) -> anyhow::Result<String> {
+    at.local_selection(None)
         .and_then(choose)
         .map_err(|reason| anyhow::anyhow!("Cannot choose a model for the OpenCode supervisor: {reason}"))
+}
+
+/// An `opencode` wrapper may start the model's server when a launch names it,
+/// and hold its answer until the model is loaded. Prowl's waits up to 180 s.
+const COLD_START: Duration = Duration::from_secs(190);
+
+/// Refuse a supervisor whose model cannot run now, before any session changes.
+pub(crate) fn check_supervisor_model(model: &str, at: &OpenCodeAt) -> anyhow::Result<()> {
+    let check = || {
+        if opencode_route_for_selector(model)? == ServingRoute::Local {
+            println!("Checking {model}. If its server is starting, this can take up to 3 minutes.");
+            at.local_target(model, Some(COLD_START))?;
+        }
+        preflight_opencode_model(model, at)
+    };
+    check().map_err(|reason: String| anyhow::anyhow!("supervisor launch refused: {reason}"))
 }
 
 /// OpenCode's own choice when it stays on this machine, else the only model

@@ -351,7 +351,7 @@ fn an_opencode_supervisor_runs_the_model_opencode_is_set_to_cas_11b61be9() {
     use clap::Parser;
     use std::os::unix::fs::PermissionsExt;
 
-    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let _home = crate::test_env_guard::TestEnvGuard::temp_home();
     let bin = tempfile::tempdir().unwrap();
     let opencode = bin.path().join("opencode");
     // Nothing listens on port 1: a cold server does not change the choice.
@@ -359,8 +359,11 @@ fn an_opencode_supervisor_runs_the_model_opencode_is_set_to_cas_11b61be9() {
 echo '[{"info":{"model":"lab/one","providers":{"lab":{"settings":{"baseURL":"http://127.0.0.1:1/v1"},"models":{"one":{},"two":{}}}}}}]'
 "#).unwrap();
     std::fs::set_permissions(&opencode, std::fs::Permissions::from_mode(0o700)).unwrap();
-    env.set("PATH", format!("{}:/usr/bin:/bin", bin.path().display()));
     let project = tempfile::tempdir().unwrap();
+    let at = cas_mux::OpenCodeAt {
+        folder: project.path().to_path_buf(),
+        path: Some(format!("{}:/usr/bin:/bin", bin.path().display())),
+    };
     let config = project.path().join("config.toml");
 
     let codex = "[llm.supervisor]\nharness = \"codex\"\nmodel = \"gpt-6.3-astra\"\nreasoning_effort = \"high\"\n";
@@ -382,7 +385,7 @@ echo '[{"info":{"model":"lab/one","providers":{"lab":{"settings":{"baseURL":"htt
             project_config: Some(config.clone()),
             ..Default::default()
         };
-        let spec = resolve_starting_supervisor(&sources, project.path()).unwrap();
+        let spec = resolve_starting_supervisor(&sources, &at).unwrap();
         assert_eq!(
             (spec.cli, spec.model.as_deref(), spec.effort),
             (cas_mux::SupervisorCli::OpenCode, Some(model), None),

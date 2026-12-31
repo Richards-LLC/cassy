@@ -116,11 +116,12 @@ fn probe_opencode(model: &str, now_ms: u64, deadline: Deadline) -> CapabilityEvi
 /// model loaded now. Never names a model, so nothing is started or selected.
 fn probe_opencode_local(now_ms: u64, deadline: Deadline) -> CapabilityEvidence {
     let found = cas_pty::OpenCodeAt::here().and_then(|at| at.local_selection(Some(deadline.remaining())));
-    let models = match found {
-        Ok(selection) => selection.models,
+    let found = match found {
+        Ok(found) => found,
         Err(reason) => return unavailable(now_ms, reason, "Check the OpenCode settings, then rerun doctor."),
     };
-    let ready: Vec<_> = models
+    let ready: Vec<_> = found
+        .models
         .iter()
         .filter(|model| model.local && model.problem.is_none())
         .map(|model| model.selector.as_str())
@@ -128,16 +129,22 @@ fn probe_opencode_local(now_ms: u64, deadline: Deadline) -> CapabilityEvidence {
     if !ready.is_empty() {
         return available(now_ms, format!("loaded on this machine: {}", ready.join(", ")));
     }
-    let problems: Vec<_> = models
+    let problems: Vec<_> = found
+        .models
         .iter()
         .filter_map(|model| Some(format!("{}: {}", model.selector, model.problem.as_deref()?)))
+        .chain(found.server_problems)
         .collect();
-    let reason = if problems.is_empty() {
-        "OpenCode's settings lead to no model loaded on this machine".to_string()
-    } else {
-        problems.join("; ")
-    };
-    unavailable(now_ms, reason, "Load a local model, then rerun doctor.")
+    if problems.is_empty() {
+        // OpenCode 2.7.0 lists its settings without a file it can't read, and
+        // reports success.
+        return unavailable(
+            now_ms,
+            "the settings OpenCode could read name no model server on this machine",
+            "Check that OpenCode's settings file is valid JSON and gives a local provider's baseURL, then rerun doctor.",
+        );
+    }
+    unavailable(now_ms, problems.join("; "), "Start the server and load a model, or correct its address in OpenCode's settings, then rerun doctor.")
 }
 
 /// Account-only probe for one harness, with no binary-version or model

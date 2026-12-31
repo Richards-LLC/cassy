@@ -9,7 +9,7 @@ use crate::PtyConfig;
 use crate::codex_hook_warning::{ProbeOutput, executable_in, probe_in};
 use crate::opencode_local::{LocalModel, LocalSelection, LocalTarget, SERVER_TIMEOUT, Settings, check_local_server, hosted_route};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Environment variable naming an agent's own OpenCode database file.
 pub(crate) const DATABASE_ENV: &str = "OPENCODE_DB";
@@ -157,9 +157,10 @@ impl OpenCodeAt {
     /// This names no model to OpenCode: an `opencode` wrapper may refuse a
     /// provider it does not know, or start a server for one it does.
     pub fn local_selection(&self, budget: Option<Duration>) -> Result<LocalSelection, String> {
+        let deadline = budget.map(|budget| Instant::now() + budget);
         let budget = budget.unwrap_or(PROBE_BUDGET);
         let settings = with_fresh_database(&self.config("settings", None)?, |config, _| settings_in_force(config, budget))?;
-        Ok(LocalSelection { configured: settings.default_model(), models: settings.local_models() })
+        Ok(settings.local_selection(deadline))
     }
 
     /// Every model a new launch from here could name, as `provider/model`.
@@ -646,10 +647,12 @@ exit $code
             },
         }}}}]);
         let settings = Settings::parse(&settings.to_string()).unwrap();
-        assert_eq!(settings.default_model().as_deref(), Some("lmstudio/alias"));
-        let found = settings.local_models();
-        let found: Vec<_> = found.iter().map(|model| (model.selector.as_str(), model.problem.is_none())).collect();
+        let selection = settings.local_selection(None);
+        assert_eq!(selection.configured.as_deref(), Some("lmstudio/alias"));
+        let found: Vec<_> = selection.models.iter().map(|model| (model.selector.as_str(), model.problem.is_none())).collect();
         assert_eq!(found, [("lmstudio/alias", false), ("lmstudio/fresh one", true)]);
+        let late = settings.local_selection(Some(Instant::now()));
+        assert!(late.models[0].problem.as_ref().unwrap().contains("no time was left"), "{late:?}");
     }
 
     #[cfg(unix)]

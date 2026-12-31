@@ -1177,12 +1177,12 @@ esac
             }
         });
         let opencode = bin.join("opencode");
-        let probe = |endpoint: &str| {
+        let probe = |settings: serde_json::Value| {
             let script = r#"#!/bin/sh
 case "$OPENCODE_CONFIG_CONTENT" in *provider.use*) echo "this profile permits only its own provider" >&2; exit 1 ;; esac
-echo '[{"info":{"providers":{"local-glimmer":{"settings":{"baseURL":"ENDPOINT"},"models":{"muse":{}}}}}}]'
+echo 'SETTINGS'
 "#;
-            std::fs::write(&opencode, script.replace("ENDPOINT", endpoint)).unwrap();
+            std::fs::write(&opencode, script.replace("SETTINGS", &settings.to_string())).unwrap();
             std::fs::set_permissions(&opencode, std::fs::Permissions::from_mode(0o755)).unwrap();
             let (_, evidence) = probe_harness(
                 cas_pty::Harness::OpenCode,
@@ -1195,12 +1195,23 @@ echo '[{"info":{"providers":{"local-glimmer":{"settings":{"baseURL":"ENDPOINT"},
             );
             (evidence.availability, evidence.reason.unwrap_or_default())
         };
-        for (endpoint, availability, said) in [
-            (format!("http://127.0.0.1:{port}/v1"), CapabilityAvailability::Available, "local-glimmer/muse"),
-            ("http://127.0.0.1:1/v1".to_string(), CapabilityAvailability::Unavailable, "did not answer"),
-            ("http://192.168.1.9:1/v1".to_string(), CapabilityAvailability::Unavailable, "192.168.1.9"),
+        let settings = |address: &str, models: serde_json::Value| {
+            serde_json::json!([{"info": {"providers": {"local-glimmer": {"settings": {"baseURL": address}, "models": models}}}}])
+        };
+        let muse = || serde_json::json!({"muse": {}});
+        let (up, down, away) = (format!("http://127.0.0.1:{port}/v1"), "http://127.0.0.1:1/v1", "http://192.168.1.9:1/v1");
+        let (ready, not_ready) = (CapabilityAvailability::Available, CapabilityAvailability::Unavailable);
+        for (settings, availability, said) in [
+            (settings(&up, muse()), ready, "local-glimmer/muse"),
+            (settings(down, muse()), not_ready, "did not answer"),
+            (settings(away, muse()), not_ready, "192.168.1.9"),
+            // The settings need not name a model.
+            (settings(down, serde_json::Value::Null), not_ready, "did not answer"),
+            (settings(away, serde_json::Value::Null), not_ready, "192.168.1.9"),
+            // What 2.7.0 lists when it can't read its settings file.
+            (serde_json::json!([]), not_ready, "settings OpenCode could read"),
         ] {
-            let (found, reason) = probe(&endpoint);
+            let (found, reason) = probe(settings);
             assert_eq!(found, availability, "{reason}");
             assert!(reason.contains(said), "{reason}");
         }

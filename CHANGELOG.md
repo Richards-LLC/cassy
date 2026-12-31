@@ -7,6 +7,64 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [5.43.0] - 2026-12-31
+
+### Added — Factory
+
+- **`cas opencode` starts an OpenCode supervisor** — Was: only
+  `cas factory --supervisor-cli=opencode` did, and without a named model it ran
+  hosted DeepSeek. Now: `cas opencode` runs the model set in OpenCode's own
+  settings on this machine, or the only one loaded if none is set, and
+  `--model provider/model` names another. A hosted model runs only when you
+  name it.
+- **OpenCode can be the default supervisor** — Was: `cas default opencode` was
+  refused. Now: it saves OpenCode as the default without launching, like the
+  other providers.
+
+### Fixed — Commander themes
+
+- **Progress notes and tool activity stay readable over picture themes** — Was:
+  over a theme's image or live scene, progress notes, tool summaries and their
+  rows had nothing behind them and washed out when the scene and the light or
+  dark setting disagreed. Now: each sits on its own solid field with the
+  landscape still visible between them, in saved themes too, and the theme
+  preview checks these lines on desktop and phone.
+
+### Changed — Commander
+
+- **Buttons show which action matters most** — Was: every button label had
+  nearly the same weight, and Interrupt and other destructive buttons wore a red
+  outline all the time. Now: main and destructive actions have the heavier
+  labels, and the rest are lighter. Destructive buttons keep a soft red fill,
+  gain an outline on hover and turn solid red only while pressed. Header buttons
+  that fold down to an icon are evenly sized, and buttons no longer fade between
+  colors when your device asks for reduced motion.
+
+### Fixed — Commander
+
+- **Raw output closes from its own button** — Was: with Raw output open, a
+  second click on the button did nothing, even though the button was still in
+  view. Now: the second click closes it and puts focus back on the button.
+  Clicking elsewhere outside it, or dragging out of the text, still leaves it
+  open.
+- **Project cards stay readable in a narrow list** — Was: long project names
+  were cut off, and a supervisor's name shared one line with its time, status
+  marks and buttons. Now: long project names wrap in full. The supervisor gets
+  its own line, with the time, marks and buttons below it when the row has more
+  to show. Short rows stay compact.
+
+### Fixed — OpenCode
+
+- **Doctor checks the local models you have loaded** — Was: `cas factory doctor`
+  asked OpenCode about one Qwen4 model whatever your settings said, and an
+  `opencode` that serves another local model was reported as not listing its
+  settings as JSON. Now: the OpenCode row reads your own settings, names each
+  model loaded on this machine, and tells a model server that is offline apart
+  from settings that can't be read.
+- **DeepSeek's login is optional for local models** — Was: doctor asked for the
+  DeepSeek login without saying what it was for. Now: it says only
+  `deepseek/deepseek-flash` needs it.
+
 ## [5.42.0] - 2026-12-31
 
 ### Added — Commander

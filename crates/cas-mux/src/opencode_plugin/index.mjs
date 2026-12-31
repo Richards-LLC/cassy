@@ -265,16 +265,16 @@ function modelSwitcher(ctx) {
 
   async function checkServed({ addresses, serverID }, name) {
     if (!addresses.every(onThisMachine)) throw new Error(`${name} is not served from this machine`);
-    for (const address of new Set(addresses)) {
-      let served;
-      try {
-        const response = await fetch(`${address.replace(/\/+$/, "")}/models`, { redirect: "error", signal: AbortSignal.timeout(MODEL_SERVER_TIMEOUT_MS) });
-        served = (await response.json()).data;
-      } catch { throw new Error(`the server for ${name} did not list its models`); }
-      const found = served.find((model) => model.id === serverID);
-      if (!found) throw new Error(`${name} is no longer loaded`);
-      contexts.set(name, found.max_model_len ?? found.meta?.n_ctx);
-    }
+    // A pick names no effort, so its requests go to the first address: the model's own, or its provider's.
+    let served;
+    try {
+      const response = await fetch(`${addresses[0].replace(/\/+$/, "")}/models`, { redirect: "error", signal: AbortSignal.timeout(MODEL_SERVER_TIMEOUT_MS) });
+      served = (await response.json()).data;
+    } catch { throw new Error(`the server for ${name} did not list its models`); }
+    const found = served.find((model) => model.id === serverID);
+    if (!found) throw new Error(`${name} is no longer loaded`);
+    if (found.type?.startsWith?.("embedding")) throw new Error(`${name} is not a chat model`);
+    contexts.set(name, found.max_model_len ?? found.meta?.n_ctx);
   }
 
   async function pick({ model: name, expires_at }) {

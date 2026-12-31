@@ -330,22 +330,12 @@ pub fn opencode_route_for_selector(selector: &str) -> Result<ServingRoute, Strin
             "OpenCode model selector {selector:?} must explicitly name a route as provider/model; use the provider of a model server on this machine, or deepseek/deepseek-flash"
         ));
     };
-    let provider = provider.trim().to_ascii_lowercase();
-    if provider.is_empty() || model.trim().is_empty() {
+    if provider.trim().is_empty() || model.trim().is_empty() {
         return Err(format!(
             "OpenCode model selector {selector:?} must contain a non-empty provider and model"
         ));
     }
-    match provider.as_str() {
-        QWENCLOUD_TOKEN_PLAN_PROVIDER | HOSTED_TOKEN_PLAN_PROVIDER => {
-            Ok(ServingRoute::HostedTokenPlan)
-        }
-        HOSTED_PAYG_PROVIDER | HOSTED_QWEN_CN_PROVIDER | HOSTED_PAYG_SELECTOR_PROVIDER => {
-            Ok(ServingRoute::HostedPayg)
-        }
-        "deepseek" => Ok(ServingRoute::HostedLogin),
-        _ => Ok(ServingRoute::Local),
-    }
+    Ok(cas_pty::hosted_route(provider).unwrap_or(ServingRoute::Local))
 }
 
 /// Return the explicit hosted billing lane selected by a provider/model

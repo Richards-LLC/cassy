@@ -718,7 +718,7 @@ fn opencode_model_outcome(answer: Option<cas_mux::OpenCodeModelAnswer>, id: &str
     let clean = |text: &str| super::work_events::redact(text).chars().take(240).collect::<String>();
     match answer.filter(|answer| answer.id == id) {
         Some(answer) if answer.switched => Some((Phase::Observed, format!("OpenCode switched this session to {}.", clean(&answer.model)))),
-        Some(answer) => Some((Phase::Rejected, format!("Model not changed: {}.", clean(&answer.detail)))),
+        Some(answer) => Some((Phase::Rejected, format!("OpenCode kept its model: {}.", clean(&answer.detail)))),
         None if waited > OPENCODE_MODEL_DEADLINE => Some((Phase::Unconfirmed,
             "OpenCode did not confirm the model change. Check the model it shows in Raw output before picking again.".into())),
         None => None,

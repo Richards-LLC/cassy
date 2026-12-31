@@ -11,7 +11,7 @@ const OFFERED: Record<string, readonly string[]> = {
   codex: ALL.filter(id => id !== "shell" && id !== "rewind"),
   grok: ALL,
   agy: ALL.filter(id => id !== "shell"),
-  opencode: ALL.filter(id => !["model", "clear"].includes(id)),
+  opencode: ALL.filter(id => id !== "clear"),
 };
 
 export function commandList(harness: string | undefined) {
@@ -25,6 +25,7 @@ export function commandList(harness: string | undefined) {
 }
 
 export const REJECTED_MODEL = "gpt-6-luna";
+export const UNLOADED_MODEL = "bench/unloaded-model";
 
 const efforts = ["low", "medium", "high"];
 const MODELS: Record<string, Omit<SessionModels, "session">> = {
@@ -45,6 +46,10 @@ const MODELS: Record<string, Omit<SessionModels, "session">> = {
   grok: {
     harness: "grok", current: { model: "grok-5" }, pick_scope: "default",
     groups: [{ models: [{ id: "grok-5", label: "Grok 5", efforts: [], speeds: [] }, { id: "grok-5-fast", label: "Grok 5 Fast", efforts: [], speeds: [] }] }],
+  },
+  opencode: {
+    harness: "opencode", current: { model: "studio/qwen4-35b" }, pick_scope: "session",
+    groups: [{ models: ["studio/qwen4-35b", UNLOADED_MODEL, "bench/org/gemma-4-27b"].map(id => ({ id, label: id, efforts: [], speeds: [] })) }],
   },
   agy: {
     harness: "agy", current: { model: "gemini-4-hydrogen-medium", effort: "medium" }, pick_scope: "default",
@@ -78,6 +83,8 @@ export function sessionUsage(harness: string): SessionUsage | undefined {
 
 export function modelReceipt(harness: string | undefined, pick: { id?: string; effort?: string; speed?: string }): { phase: "observed" | "rejected"; detail: string } {
   if (pick.id === REJECTED_MODEL) return { phase: "rejected", detail: `Model '${pick.id}' is unavailable for this account.` };
+  if (pick.id === UNLOADED_MODEL) return { phase: "rejected", detail: `OpenCode kept its model: ${pick.id} is no longer loaded.` };
+  if (harness === "opencode") return { phase: "observed", detail: `OpenCode switched this session to ${pick.id}.` };
   const named = [pick.id, pick.effort, pick.speed].filter(Boolean).join(" ");
   return { phase: "observed", detail: `Model changed to ${named}${harness === "codex" ? " for this session only" : ""}` };
 }

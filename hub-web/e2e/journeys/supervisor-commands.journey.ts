@@ -1,6 +1,6 @@
 import { test, expect, journeyPart } from "./journey";
 import { ATLAS, PELICAN } from "./world";
-import { commandList, currentModel, modelReceipt, sessionUsage } from "./controls-world";
+import { commandList, currentModel, modelReceipt, sessionUsage, UNLOADED_MODEL } from "./controls-world";
 import { SCOPES, type Machine } from "./hub-double";
 import { journeyStamp } from "./clock";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -1068,21 +1068,43 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       });
     }
     test("HUB-J27 OpenCode offers its own commands and names what it lacks", journeyPart, async ({ page, journey }) => {
-      const machine = { ...ATLAS, sessions: ATLAS.sessions.map(session => ({ ...session, harness: "opencode" as const, usage: { source: "OpenCode's session record", windows: [{ name: "Context", used_percent: 20, resets_at: null }] } })) };
+      const machine = { ...ATLAS, sessions: ATLAS.sessions.map(session => ({ ...session, harness: "opencode" as const, ...currentModel("opencode"), usage: { source: "OpenCode's session record", windows: [{ name: "Context", used_percent: 20, resets_at: null }] } })) };
       const hub = await journey.hub({ machines: [machine], paired: ["atlas"], commands: [PELICAN] });
-      await journey.stage("Read OpenCode's list, with no model control", async () => {
+      await journey.stage("Read OpenCode's list, with Clear unavailable", async () => {
         await journey.open();
         await conversationRow(page).click();
         await expect(page.locator(".conversation-model")).toContainText("OpenCode");
         await hub.waitFor(() => hub.attaches.includes(PELICAN));
         await openCommands(page);
-        for (const id of ["usage", "compact", "mcp", "rewind", "finish", "standby", "exit", "shell"]) await expect(commandButton(page, id)).not.toHaveAttribute("aria-disabled", "true");
-        for (const id of ["model", "clear"]) {
-          await expect(commandButton(page, id)).toHaveAttribute("aria-disabled", "true");
-          await expect(commandButton(page, id)).toContainText("Unavailable");
-        }
-        await expect(page.locator("#conversation-model-pill, #conversation-model-row")).toHaveCount(0);
+        for (const id of ["model", "usage", "compact", "mcp", "rewind", "finish", "standby", "exit", "shell"]) await expect(commandButton(page, id)).not.toHaveAttribute("aria-disabled", "true");
+        await expect(commandButton(page, "clear")).toHaveAttribute("aria-disabled", "true");
+        await expect(commandButton(page, "clear")).toContainText("Unavailable");
         await captureReload(page, "controls-opencode", viewport.width);
+      });
+      await journey.stage("Refresh the loaded local models, keep the model on a stale pick, then switch", async () => {
+        const region = page.getByRole("region", { name: "Model", exact: true });
+        const row = (id: string) => region.locator(`[data-pick="model"][data-value="${id}"]`);
+        const picks = () => hub.frames.filter(frame => frame.kind === "SupervisorCommand").map(frame => (frame.body as { model: unknown }).model);
+        await commandButton(page, "model").click();
+        await expect(row("studio/qwen4-35b")).toHaveAttribute("aria-current", "true");
+        await expect(region.locator(".controls-scope")).toContainText("The conversation stays");
+        const again = page.waitForRequest(request => request.method() === "GET" && request.url().endsWith("/models"));
+        await region.getByRole("button", { name: "Refresh", exact: true }).click();
+        await again;
+        await expect(row("studio/qwen4-35b")).toHaveAttribute("aria-current", "true");
+        await captureReload(page, "controls-opencode-model", viewport.width);
+        await row(UNLOADED_MODEL).click();
+        const receipt = commandReceipts(page).filter({ hasText: "Not changed" });
+        await expect(receipt).toContainText("no longer loaded");
+        await captureReload(page, "controls-opencode-not-changed", viewport.width);
+        await receipt.getByRole("button", { name: "Dismiss command status" }).click();
+        await openCommands(page);
+        await commandButton(page, "model").click();
+        await row("bench/org/gemma-4-27b").click();
+        await expect(toast(page, "OpenCode switched this session to bench/org/gemma-4-27b.")).toBeVisible();
+        expect(picks()).toEqual([{ id: UNLOADED_MODEL }, { id: "bench/org/gemma-4-27b" }]);
+        expect(hub.sends).toHaveLength(0);
+        await openCommands(page);
       });
       await journey.stage("Usage reads how much of the session's context is left", async () => {
         await commandButton(page, "usage").click();

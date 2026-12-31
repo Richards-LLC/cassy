@@ -1424,6 +1424,57 @@ pub async fn supervisor_model_switches_persist_across_restart_for_all_harnesses_
     daemon.app.mux.remove_pane(&name);
 }
 
+/// The plugin's side is `scripts/test-opencode-slack-policy.mjs`; this answers as it does.
+#[tokio::test(flavor = "current_thread")]
+pub async fn an_opencode_pick_goes_to_its_plugin_and_only_a_switch_changes_the_recorded_model() {
+    use super::super::supervisor_single_turn_tests::{fixture_child, fixture_for};
+    if !fixture_child("factory::daemon::runtime::supervisor_commands::tests::an_opencode_pick_goes_to_its_plugin_and_only_a_switch_changes_the_recorded_model") { return; }
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let cli = cas_mux::SupervisorCli::OpenCode;
+    let (root, mut daemon) = fixture_for(cli).await;
+    let (name, cas) = (daemon.app.supervisor_name().to_owned(), daemon.app.cas_dir().to_path_buf());
+    daemon.app.mux.set_supervisor_launch(cas_mux::SupervisorLaunch {
+        name: name.clone(), cwd: root.path().to_path_buf(), cas_root: Some(cas.clone()), cli, worker_cli: cli,
+        model: Some("studio/model-a".into()), effort: Some("high".into()), teams: None, gateway_routed: false,
+    });
+    daemon.app.mux.get_mut(&name).unwrap().feed("\x1bc  ┃\r\n  ┃\r\n  ┃  Cassy-Supervisor auto · studio model-a\r\n  ╹▀▀▀▀▀▀▀▀▀▀▀▀\r\n  shift+tab agents".as_bytes()).unwrap();
+    let owner = MessageAttribution { operator_verified: true, device_id: Some("phone".into()), ..Default::default() };
+    let pick = |id: &str| Request::Model { pick: ModelPick { id: Some(id.into()), effort: None, speed: None } };
+    let request = cas_mux::opencode_model_request_path(&cas, "single-sup");
+    let launch = |daemon: &FactoryDaemon| daemon.app.mux.supervisor_launch().map(|launch| (launch.model.clone(), launch.effort.clone())).unwrap();
+
+    let transcript = cas_mux::opencode_session_transcript_path(&cas, "single-sup");
+    std::fs::create_dir_all(transcript.parent().unwrap()).unwrap();
+    let row = |kind: &str| serde_json::json!({"timestamp": Utc::now().to_rfc3339(), "type": kind, "outcome": "succeeded"}).to_string() + "\n";
+    std::fs::write(&transcript, row("turn_started")).unwrap();
+    daemon.dispatch_supervisor_command(pick("bench/org/model-b"), "busy".into(), owner.clone()).await.unwrap_err();
+    assert!(!request.exists(), "a busy turn is not asked to switch");
+    std::fs::write(&transcript, row("turn_started") + &row("turn_ended")).unwrap();
+
+    for (client_ref, model, detail, phase, recorded) in [
+        ("stale", "studio/model-c", "studio/model-c is no longer loaded", Phase::Rejected, ("studio/model-a", Some("high"))),
+        ("moved", "bench/org/model-b", "", Phase::Observed, ("bench/org/model-b", None)),
+    ] {
+        quiet_for(&mut daemon, &name, COMMAND_SETTLE);
+        daemon.dispatch_supervisor_command(pick(model), client_ref.into(), owner.clone()).await.unwrap();
+        let asked: cas_mux::OpenCodeModelRequest = serde_json::from_slice(&std::fs::read(&request).unwrap()).unwrap();
+        assert_eq!((asked.id.as_str(), asked.model.as_str()), (format!("phone/{client_ref}").as_str(), model));
+        let settle = |answered: DaemonMessage| match answered { DaemonMessage::SupervisorCommandReceipt { receipt } => receipt, other => panic!("{other:?}") };
+        // Until the plugin answers this request, an earlier answer proves nothing.
+        let waiting = settle(daemon.dispatch_supervisor_command(Request::Status, client_ref.into(), owner.clone()).await.unwrap());
+        assert_eq!(waiting.phase, Phase::Submitted);
+        let answer = cas_mux::OpenCodeModelAnswer { id: asked.id, model: model.into(), switched: detail.is_empty(), detail: detail.into() };
+        std::fs::write(cas_mux::opencode_model_answer_path(&cas, "single-sup"), serde_json::to_vec(&answer).unwrap()).unwrap();
+        let receipt = settle(daemon.dispatch_supervisor_command(Request::Status, client_ref.into(), owner.clone()).await.unwrap());
+        assert!(receipt.phase == phase && receipt.detail.contains(model), "{receipt:?}");
+        assert_eq!(launch(&daemon), (Some(recorded.0.to_owned()), recorded.1.map(str::to_owned)));
+    }
+    let store = crate::store::open_agent_store(&cas).unwrap();
+    assert_eq!(store.get("single-sup").unwrap().metadata.get("supervisor_model").map(String::as_str), Some("bench/org/model-b"));
+    assert!(std::fs::read(root.path().join("input")).unwrap().is_empty(), "nothing is typed into OpenCode");
+    daemon.app.mux.remove_pane(&name);
+}
+
 /// OpenCode has no SessionStart hook. Its killed predecessor kept the name, so
 /// the restarted supervisor's Cassy server was refused and never registered.
 #[tokio::test(flavor = "current_thread")]

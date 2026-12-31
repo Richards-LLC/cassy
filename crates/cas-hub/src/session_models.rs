@@ -4,7 +4,7 @@
 use super::*;
 use crate::hub::factory_hooks::factory_host;
 use crate::hub::factory_wire::{ModelList, ModelOption};
-use cas_delivery::opencode_preflight::OpenCodeLaunchModel;
+use cas_pty::LocalModel;
 
 #[derive(Serialize)]
 struct Current {
@@ -47,19 +47,19 @@ struct Models {
 
 /// The models loaded on this machine now. A running session never moves to a
 /// hosted one, so those are not offered.
-fn opencode_list(read: Option<Result<Vec<OpenCodeLaunchModel>, String>>) -> (Option<ModelList>, Option<String>) {
+fn opencode_list(read: Option<Result<Vec<LocalModel>, String>>) -> (Option<ModelList>, Option<String>) {
     let models = match read {
         Some(Ok(models)) => models,
         Some(Err(reason)) => return (None, Some(reason)),
         None => return (None, Some("OpenCode was not found on this machine.".to_owned())),
     };
-    let (ready, unready): (Vec<_>, Vec<_>) = models.into_iter().filter(|model| model.local).partition(|model| model.reason.is_none());
+    let (ready, unready): (Vec<_>, Vec<_>) = models.into_iter().filter(|model| model.local).partition(|model| model.problem.is_none());
     let reason = ready.is_empty().then(|| {
-        let why: Vec<_> = unready.into_iter().filter_map(|model| Some(format!("{}: {}.", model.id, model.reason?.trim_end_matches('.')))).collect();
+        let why: Vec<_> = unready.into_iter().filter_map(|model| Some(format!("{}: {}.", model.selector, model.problem?.trim_end_matches('.')))).collect();
         if why.is_empty() { "No local model is loaded. Load one, then refresh.".to_owned() } else { why.join(" ") }
     });
     let models = ready.into_iter().map(|model| ModelOption {
-        label: model.id.clone(), id: model.id, group: String::new(), efforts: Vec::new(), speeds: Vec::new(),
+        label: model.selector.clone(), id: model.selector, group: String::new(), efforts: Vec::new(), speeds: Vec::new(),
     }).collect();
     (Some(ModelList { models, source: "the local model servers OpenCode uses", read_at: chrono::Utc::now(), stale: false }), reason)
 }
@@ -85,7 +85,7 @@ fn read(row: HubSession) -> Option<Models> {
         _ => None,
     };
     let (list, reason) = if cli == cas_mux::SupervisorCli::OpenCode {
-        opencode_list(launch::opencode_models(row.project_dir.as_deref().map(std::path::PathBuf::from)))
+        opencode_list(launch::with_opencode(row.project_dir.as_deref().map(std::path::PathBuf::from), cas_pty::OpenCodeAt::local_models))
     } else {
         (factory_host().model_list(cli, dir.as_deref(), gateway_root.as_deref()), None)
     };
@@ -132,13 +132,13 @@ mod tests {
 
     #[test]
     fn an_opencode_session_is_offered_only_the_local_models_loaded_now() {
-        let model = |id: &str, local, reason: Option<&str>| OpenCodeLaunchModel { id: id.into(), checked: true, local, reason: reason.map(str::to_owned) };
+        let model = |id: &str, local, reason: Option<&str>| LocalModel { selector: id.into(), local, problem: reason.map(str::to_owned) };
         let ids = |read| {
             let (list, reason) = opencode_list(read);
             (list.map(|list| list.models.into_iter().map(|model| model.id).collect::<Vec<_>>()), reason)
         };
         let unloaded = model("local-b/two", true, Some("the server did not answer."));
-        assert_eq!(ids(Some(Ok(vec![model("local-a/org/one", true, None), model("deepseek/deepseek-flash", false, None), unloaded.clone()]))),
+        assert_eq!(ids(Some(Ok(vec![model("local-a/org/one", true, None), model("local-c/elsewhere", false, None), unloaded.clone()]))),
             (Some(vec!["local-a/org/one".to_owned()]), None));
         assert_eq!(ids(Some(Ok(vec![unloaded]))), (Some(vec![]), Some("local-b/two: the server did not answer.".to_owned())));
         assert_eq!(ids(Some(Err("no answer".into()))), (None, Some("no answer".to_owned())));

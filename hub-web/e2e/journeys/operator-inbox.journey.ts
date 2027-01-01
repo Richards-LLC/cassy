@@ -859,6 +859,7 @@ test("HUB-J19 two projects sharing a session name keep their own replies", journ
     await expect.poll(keptReplies).toEqual(["902 Cassy live reply.", "902 Storefront live reply.", "902 Warehouse live reply.", "904 Storefront late reply."]);
   });
   const large = "界".repeat(69_997) + "end";
+  const earlier = page.getByRole("region", { name: "Earlier sessions" }).getByRole("group");
   await journey.stage("A long reply is acknowledged before the feed detaches and a new session reuses its number", async () => {
     hub.supervisorSays(SESSION, large, { notification_id: 905 });
     const acknowledgments = () => hub.persistedReplies.filter(row => row.notification_id === 905).length;
@@ -890,7 +891,6 @@ test("HUB-J19 two projects sharing a session name keep their own replies", journ
     await page.reload();
     await showConversationList(page);
     await page.getByRole("navigation", { name: "Choose a supervisor" }).getByRole("button", { name: /^storefront on / }).and(page.locator(".conversation-row")).click();
-    const earlier = page.getByRole("region", { name: "Earlier sessions" }).getByRole("group");
     await earlier.locator("summary").click();
     await expect(earlier).toContainText("Cassy live reply.");
     await expect(earlier).toContainText(large);
@@ -905,6 +905,7 @@ test("HUB-J19 two projects sharing a session name keep their own replies", journ
     await hub.waitFor(() => hub.hasSocket(SESSION));
     await expect(log.getByText("New local answer.", { exact: true })).toHaveCount(1);
     await expect(log).not.toContainText("Warehouse answer.");
-    await expect(page.getByRole("region", { name: "Earlier sessions" })).toContainText(large);
+    await earlier.locator("summary").click();
+    await expect(earlier).toContainText(large);
   });
 });

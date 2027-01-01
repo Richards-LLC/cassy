@@ -590,18 +590,19 @@ mod tests {
         let task = Task::new("cas-fresh".into(), "fresh assignment".into());
         store.add(&task).unwrap();
         let conn = cas_store::shared_db::shared_connection(&root.join("cas.db")).unwrap();
-        let held = conn.lock().unwrap();
+        let _held = conn.lock().unwrap();
         let _spent = cas_store::wait_budget::bound_waits_for(Duration::ZERO);
         assert!(matches!(store.get(&task.id), Err(cas_store::StoreError::Database(e))
             if cas_store::shared_db::is_busy_error(&e)));
-        let adopt = |id| adopt_delivery_at_spawn(&root, id, "worker", temp.path(), "supervisor");
-        assert!(matches!(adopt(&task.id), Ok(None)));
-        assert!(matches!(adopt("cas-missing"), Err(SpawnAdoptionError::Refused(_))));
+        let adopt = |root, id| adopt_delivery_at_spawn(root, id, "worker", temp.path(), "supervisor");
+        assert!(matches!(adopt(&root, &task.id), Ok(None)));
+        assert!(matches!(adopt(&root, "cas-missing"), Err(SpawnAdoptionError::Refused(_))));
 
-        // Block the private reader too. An unread task cannot authorize a fresh start.
-        held.execute_batch("PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE").unwrap();
-        assert!(matches!(adopt(&task.id), Err(SpawnAdoptionError::Deferred(_))));
-        held.execute_batch("ROLLBACK").unwrap();
+        // Take the exclusive lock before any pooled connection opens this database.
+        let locked = tempfile::tempdir().unwrap();
+        let writer = cas_store::shared_db::open_writable(&locked.path().join("cas.db")).unwrap();
+        writer.execute_batch("BEGIN EXCLUSIVE").unwrap();
+        assert!(matches!(adopt(locked.path(), &task.id), Err(SpawnAdoptionError::Deferred(_))));
     }
 
     #[test]

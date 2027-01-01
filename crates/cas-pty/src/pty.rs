@@ -1631,6 +1631,11 @@ impl PtyConfig {
                 format!("{},-machines", std::env::var("OPENCODE_FLAGS").unwrap_or_default()),
             ),
         ];
+        // The chosen profile, for this process only: the daemon also starts
+        // other harnesses.
+        if let Some(root) = crate::opencode_profile::selected_root() {
+            env.extend(crate::opencode::root_env(&root));
+        }
         // Its own database, and its own state folder: that one holds the
         // operator's last effort pick, which would outrank this launch's.
         let state = cas_root

@@ -610,10 +610,10 @@ fn scan_transcripts(
             .is_some_and(|handoffs| !handoffs.is_empty());
         let tail_start = state.codex_heads.get(&agent.id).map_or(0, CodexTurnHead::retained_rows);
         let mut dispatch_note = |note: transcript::ProgressNote| {
-            let question = (cli == cas_mux::SupervisorCli::Codex)
-                .then(|| transcript::codex_commentary_question(&values[tail_start..note.row]))
-                .flatten();
-            mirror_note(root, session, agent, &publisher_ids, note, question, &mut state.published_notes)
+            let questions = (cli == cas_mux::SupervisorCli::Codex)
+                .then(|| transcript::codex_commentary_questions(&values[tail_start..note.row]))
+                .unwrap_or_default();
+            mirror_note(root, session, agent, &publisher_ids, note, questions, &mut state.published_notes)
         };
         let mut notes = progress_notes(&values, cli).into_iter()
             .filter(|note| note.at >= notes_since).peekable();
@@ -892,7 +892,7 @@ fn mirror_note(
     agent: &cas_types::Agent,
     publisher_ids: &[&str],
     note: transcript::ProgressNote,
-    question: Option<i64>,
+    questions: Vec<i64>,
     published: &mut HashSet<String>,
 ) -> bool {
     let key = format!("commander-mirror:{session}:{}:note:{}", agent.id, note.key);
@@ -900,7 +900,7 @@ fn mirror_note(
         return true;
     }
     let text = crate::ai_enrichment::redact_secrets(note.text).0;
-    if !text.is_empty() && (question.is_some() || !no_action_reply(&text)) {
+    if !text.is_empty() && (!questions.is_empty() || !no_action_reply(&text)) {
         let attachments = match resolve_mirrored_inline_attachments(
             root,
             session,
@@ -916,16 +916,25 @@ fn mirror_note(
         let (session, key, supervisor) = (session.to_owned(), key.clone(), agent.name.clone());
         if let Err(error) = write_queue(root, move |queue| {
             let mut destination = None;
-            if let Some(id) = question
-                && let Some(row) = queue.queued_prompt(id)?
-                && row.factory_session.as_deref() == Some(&session)
-                && (row.target == "supervisor" || row.target == supervisor)
-                && row.source.starts_with("commander:")
-                && let Some(device) = row.origin.as_ref().and_then(cas_store::QueueOrigin::verified_device_id)
-                && !queue.supervisor_answered(&session, id)?
-            {
-                destination = Some((id, device.to_owned()));
+            let mut answered_ids = Vec::new();
+            for id in questions.into_iter().rev() {
+                let Some(row) = queue.queued_prompt(id)? else { continue };
+                let Some(device) = row.origin.as_ref().and_then(cas_store::QueueOrigin::verified_device_id)
+                    else { continue };
+                if row.factory_session.as_deref() != Some(&session)
+                    || (row.target != "supervisor" && row.target != supervisor)
+                    || !row.source.starts_with("commander:")
+                    || queue.supervisor_answered(&session, id)?
+                {
+                    continue;
+                }
+                match &destination {
+                    None => destination = Some((id, device.to_owned())),
+                    Some((_, primary_device)) if primary_device == device => answered_ids.push(id),
+                    _ => {}
+                }
             }
+            answered_ids.reverse();
             let (kind, reply_to, device) = match destination.as_ref() {
                 Some((id, device)) => (crate::factory::OperatorTurnKind::Answer, Some(*id), device.as_str()),
                 None if no_action_reply(&text) => return Ok(None),
@@ -934,7 +943,7 @@ fn mirror_note(
             let summary: String = text.lines().next().unwrap_or("").chars().take(120).collect();
             let payload = serde_json::json!({
                 "schema_version": 2, "reply_to": reply_to, "message": text, "summary": summary,
-                "device_id": device, "kind": kind, "attachments": [],
+                "device_id": device, "kind": kind, "answered_ids": answered_ids, "attachments": [],
             });
             queue.mirror_supervisor_turn(&session, &key, note.at, note.at, &payload.to_string(),
                 &summary, device, kind.as_str(), &attachments)

@@ -1420,6 +1420,7 @@ fn create_verification_dispatch_bound_in_transaction(
     ).optional()? {
         let deliverables: TaskDeliverables = serde_json::from_str(&json)?;
         if let Some(repair) = &deliverables.premerge_repair
+            && !crate::repair_limit::advisory_only(conn)?
             && repair.repair_cycle == crate::delivery_cycle::row_counter(&deliverables)
         {
             let source = if let Some((receipt_id, transaction_id)) = boundary.receipt().map_err(StoreError::Parse)?.transaction() {

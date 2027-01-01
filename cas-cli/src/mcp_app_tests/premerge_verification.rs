@@ -751,6 +751,30 @@ async fn repeat_approval_of_one_candidate_wakes_once_cas_7a05() {
 }
 
 #[tokio::test]
+async fn advisory_verification_rejection_notifies_and_allows_merge() {
+    let target = "epic/train";
+    let ApprovedTrainDelivery { _env, dir, root, task, source, dispatch, .. } = train_delivery(target, None, None);
+    std::fs::write(root.join("config.toml"), "[worktrees]\nenabled=true\n").unwrap();
+    let core = CasCore::with_daemon(root.clone(), None, None);
+    core.set_agent_id_for_testing(dispatch.owner_agent_id.clone());
+    assert!(record_queued_merge(&root, &dispatch.id));
+    assert!(core.prepare_premerge_verification(&task, dir.path(), "factory/worker", target).unwrap().is_none());
+    let verdict = serde_json::json!({
+        "task_id": task.id, "dispatch_id": dispatch.id, "status": "rejected",
+        "summary": "Collapsed bar lacks a capture", "coverage": r#"{"task goal":"findings"}"#,
+        "issues": r#"[{"file":"README.md","line":1,"category":"missing_validation","severity":"warning","problem":"Missing capture"}]"#,
+    });
+    core.cas_verification_add(rmcp::handler::server::wrapper::Parameters(serde_json::from_value(verdict).unwrap())).await.unwrap();
+    assert_eq!(core.open_task_store().unwrap().get(&task.id).unwrap().status, task.status);
+    assert!(queued_merge_marker(&root, &dispatch.id).exists());
+    let notices = crate::store::open_supervisor_queue_store(&root).unwrap()
+        .list_pending_prompt_outbox(&dispatch.owner_agent_id, "supervisor_notice", 20).unwrap();
+    assert!(notices.iter().any(|n| n.payload.contains("Collapsed bar lacks a capture") && n.payload.contains("Missing capture")), "{notices:?}");
+    let merged = core.worktree_merge("factory/worker", false, Some(&task.id), true, Some(false), false, None).await.unwrap();
+    assert!(landed(dir.path(), &source, target), "{merged:?}");
+}
+
+#[tokio::test]
 async fn supervisor_accepts_a_rejection_only_when_no_finding_blocks() {
     for blocking in [false, true] {
         let ApprovedTrainDelivery { _env, dir, root, core, task, source, dispatch, .. } = train_delivery("epic/train", None, None);

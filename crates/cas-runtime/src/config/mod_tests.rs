@@ -73,6 +73,22 @@ fn qa_capture_rejects_invalid_values_without_mutation_cas_db23() {
 }
 
 #[test]
+fn advisory_verification_config_round_trips() {
+    let temp = TempDir::new().unwrap();
+    let key = "verification.advisory_only";
+    std::fs::write(temp.path().join("config.toml"), "[verification]\nenabled=true\n").unwrap();
+    let mut config = Config::load(temp.path()).unwrap();
+    assert!(config.verification_advisory_only());
+    assert_eq!(config.get(key).as_deref(), Some(meta::registry().get(key).unwrap().default));
+    config.set(key, "false").unwrap();
+    config.save(temp.path()).unwrap();
+    let loaded = Config::load(temp.path()).unwrap();
+    assert!(!loaded.verification_advisory_only());
+    assert_eq!(loaded.get(key).as_deref(), Some("false"));
+    assert!(loaded.list().contains(&(key.into(), "false".into())));
+}
+
+#[test]
 fn test_config_defaults() {
     let config = Config::default();
     assert!(config.sync.enabled);

@@ -2121,11 +2121,15 @@ impl CasCore {
         &self, task: &Task, requester: &str,
     ) -> Result<VerificationDispatch, McpError> {
         let owner = self.verification_dispatch_owner(requester)?;
-        let (repo, target) = crate::qa_batch::task_context(&self.cas_root, task).map_err(fail)?;
-        let proof = crate::tools::core::task::lifecycle::repository_proof::capture_parked_delivery_proof(
-            &repo, task, Some(&target)).map_err(fail)?;
-        let boundary = cas_types::VerificationProofBoundary::task_at(proof);
-        cas_store::create_verification_dispatch_bound(&self.cas_root, &task.id, requester, &owner,
+        let boundary = if task.deliverables.factory_branch_anchor.is_some() {
+            let (repo, target) = crate::qa_batch::task_context(&self.cas_root, task).map_err(fail)?;
+            let proof = crate::tools::core::task::lifecycle::repository_proof::capture_parked_delivery_proof(
+                &repo, task, Some(&target)).map_err(fail)?;
+            cas_types::VerificationProofBoundary::task_at(proof)
+        } else {
+            cas_types::VerificationProofBoundary::task()
+        };
+        cas_store::create_verification_dispatch_bound(&self.cas_root, &task.id, &owner, &owner,
             &boundary, chrono::Utc::now() + chrono::Duration::minutes(10), false).map_err(fail)
     }
 

@@ -468,9 +468,10 @@ impl CasCore {
             .and_then(|()| std::fs::write(&path, &prompt))
             .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?;
         if task.task_type != cas_types::TaskType::Epic && self.load_config().verification_advisory_only() {
+            let dispatch = self.advisory_dispatch(&task, &self.get_agent_id()?)?;
             return Ok(Self::success(format!(
-                "Independent advisory review for {id}: {}. A supervisor records the findings with verification action=add task_id={id} on the reviewed dispatch.",
-                path.display())));
+                "Independent advisory review for {id}: {}. Record findings with verification action=add task_id={id} dispatch_id={}.",
+                path.display(), dispatch.id)));
         }
         let record = super::premerge_verification::automatic::independent_review_id(&self.cas_root, &task).map_err(refuse)?
             .map(|review| format!(" Name this exact delivery with dispatch_id={review}; that prepares and publishes no merge."))

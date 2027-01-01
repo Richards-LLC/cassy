@@ -15,6 +15,30 @@ pub(super) use crate::mcp::test_fixtures::no_code_close::*;
 pub(super) use crate::mcp::test_fixtures::no_code_close::fixture;
 
 #[tokio::test]
+async fn advisory_verification_pending_review_allows_close() {
+    let mut env = TestEnvGuard::temp_home();
+    let f = fixture(&mut env, "main");
+    let path = f.cas_dir().join("config.toml");
+    let config = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(path, config.replace("advisory_only=false\nenabled=false", "enabled=true")).unwrap();
+    env.set("CAS_AGENT_ROLE", "supervisor");
+    let mut task = assigned("cas-advisory", TaskType::Bug, "main");
+    task.priority = cas_types::Priority(0);
+    task.execution_note = Some("no-code".into());
+    task.external_ref = Some(PROOF.into());
+    f.put(&task);
+    let core = CasCore::with_daemon(f.cas_dir(), None, None);
+    core.set_agent_id_for_testing("nocode-supervisor-session".into());
+    let prompt = core.verification_review_prompt(Some(&task.id)).unwrap();
+    let dispatch = cas_store::get_latest_verification_dispatch(&f.cas_dir(), &task.id).unwrap().unwrap();
+    assert!(format!("{prompt:?}").contains(&dispatch.id));
+    let response = call(&CasService::new(core, None), serde_json::json!({
+        "action":"close", "id":task.id, "reason":"External repair measured",
+    })).await;
+    assert_eq!(f.task(&task.id).status, TaskStatus::Closed, "{response}");
+}
+
+#[tokio::test]
 async fn retired_assignee_keeps_required_verification_cas_8826() {
     use cas_store::VerificationStore;
     use cas_types::{Verification, VerificationProvenance, VerificationStatus};

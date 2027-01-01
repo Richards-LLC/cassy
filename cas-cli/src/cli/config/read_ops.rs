@@ -659,10 +659,26 @@ fn execute_set_internal(
     )?;
 
     // Measurement is best effort after the successful save, outside its config lock.
-    let warnings: Vec<_> = enforcement_warning(config, key, &old_value, value, cas_root)
-        .into_iter()
-        .collect();
+    let drift = enforcement_warning(config, key, &old_value, value, cas_root);
+    let reviewer_warning = if key == "llm.reviewer.harness"
+        && let Ok(harness) = value.parse()
+        && cas_factory::reviewer_recipe_for_cli(harness).is_err()
+    {
+        Some(format!(
+            "{} cannot run automatic review. Choose claude, codex or agy.",
+            harness.display_name()
+        ))
+    } else {
+        None
+    };
     if cli.json {
+        let mut warnings = Vec::new();
+        if let Some(warning) = drift {
+            warnings.push(serde_json::to_value(warning)?);
+        }
+        if let Some(message) = reviewer_warning {
+            warnings.push(serde_json::json!({ "message": message }));
+        }
         let json = serde_json::json!({
             "key": key,
             "old_value": old_value,
@@ -700,7 +716,10 @@ fn execute_set_internal(
                 fmt.newline()?;
             }
         }
-        for warning in &warnings {
+        if let Some(message) = reviewer_warning {
+            fmt.warning(&message)?;
+        }
+        if let Some(warning) = drift {
             fmt.write_raw(&format!(
                 "WARNING: {} drift: {} {}",
                 warning.artifact, warning.drift_count, warning.unit

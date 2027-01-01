@@ -71,6 +71,7 @@ fn transient_prompt_refusal(reason: &str) -> bool {
 
 enum Call {
     Prompt(Prompt),
+    Steer(Prompt),
     Model(String),
     NewSession,
     /// The chosen model, set on a new session.
@@ -178,6 +179,7 @@ struct Host {
     typed_at: Instant,
     events: Sender<Event>,
     client: Option<Client>,
+    supports_steering: bool,
     generation: u32,
     restarts: u32,
     session: Conversation,
@@ -214,6 +216,7 @@ impl Host {
             typed_at: Instant::now(),
             events,
             client: None,
+            supports_steering: false,
             generation: 0,
             restarts: 0,
             session: Conversation::default(),
@@ -245,11 +248,12 @@ impl Host {
         self.generation += 1;
         let (generation, events) = (self.generation, self.events.clone());
         let mut client = Client::start(&self.command, move |wire| events.send(Event::Wire(generation, wire)).is_ok())?;
-        client.ask("initialize", json!({
+        let initialized = client.ask("initialize", json!({
             "protocolVersion": 1,
             "clientCapabilities": {"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false},
             "clientInfo": {"name": "cassy", "version": cas_types::CAS_VERSION},
         }), OPEN_TIMEOUT).context("the ACP server did not start")?;
+        self.supports_steering = initialized["_meta"]["steering"]["supported"] == true;
         let mut params = json!({"cwd": self.cwd, "mcpServers": []});
         match resume {
             Some(session) => {
@@ -340,6 +344,10 @@ impl Host {
         self.calls.values().any(|call| matches!(call, Call::Prompt(_)))
     }
 
+    fn steering(&self) -> bool {
+        self.calls.values().any(|call| matches!(call, Call::Steer(_)))
+    }
+
     /// Whether the model is working, as opposed to waiting for a background task.
     fn busy(&self) -> bool {
         self.opening.is_some() || match self.last_update {
@@ -400,7 +408,7 @@ impl Host {
         }
         match name {
             "/clear" | "/new" => {
-                if !self.session.has_pending() {
+                if !self.session.has_pending() && !self.steering() {
                     return self.clear();
                 }
                 self.clearing = true;
@@ -428,7 +436,17 @@ impl Host {
     }
 
     fn next_prompt(&mut self) -> anyhow::Result<()> {
-        while self.session.has_pending() && self.opening.is_none() && self.session.retry_at.is_none() && (self.adapter.prompts_during_turn() || !self.prompting()) {
+        // Wait for a steering acknowledgement before later input can overtake a refusal.
+        if self.steering() {
+            return Ok(());
+        }
+        while self.session.has_pending() && self.opening.is_none() && self.session.retry_at.is_none() {
+            let steer = !self.adapter.prompts_during_turn() && self.prompting();
+            // Refused messages and executable slash commands need an ordinary prompt.
+            if steer && (!self.supports_steering || !self.session.refused.is_empty()
+                || self.session.queued.front().is_some_and(|text| text.starts_with('/'))) {
+                break;
+            }
             let prompt = if let Some((_, refused)) = self.session.refused.pop_first() {
                 refused
             } else {
@@ -445,9 +463,15 @@ impl Host {
                 self.session.sent += 1;
                 Prompt { text, order: self.session.sent, retries: 0 }
             };
-            self.last_update = None;
             let params = json!({"sessionId": self.session.id, "prompt": [{"type": "text", "text": prompt.text}]});
+            if steer {
+                return self.call("_session/steering", params, Call::Steer(prompt));
+            }
+            self.last_update = None;
             self.call("session/prompt", params, Call::Prompt(prompt))?;
+            if !self.adapter.prompts_during_turn() {
+                break;
+            }
         }
         if self.clearing && !self.session.has_pending() && !self.prompting() {
             self.clear()?;
@@ -540,6 +564,15 @@ impl Host {
     fn finished(&mut self, call: Call, message: &Value) -> anyhow::Result<()> {
         let error = message["error"]["message"].as_str();
         match call {
+            Call::Steer(prompt) => {
+                if message.get("error").is_some() || message["result"]["outcome"] != "injected" {
+                    let reason = message["error"]["data"]["message"].as_str().or(error)
+                        .or(message["result"]["reason"].as_str()).unwrap_or("no injection confirmed");
+                    self.screen.line(&format!("ACP steering deferred ({reason}). Queued for the next turn."));
+                    self.session.refused.insert(prompt.order, prompt);
+                }
+                self.next_prompt()
+            }
             Call::Prompt(mut prompt) => {
                 if let Some(failure) = message.get("error") {
                     let detail = failure["data"]["message"].as_str().or(failure["data"].as_str());
@@ -666,7 +699,11 @@ impl Host {
         // A `/clear` that was under way still gets its new conversation.
         let fresh = self.opening.is_some();
         let interrupted = self.prompting() && !fresh;
-        self.calls.clear();
+        for (_, call) in self.calls.drain() {
+            if let Call::Steer(prompt) = call {
+                self.session.refused.insert(prompt.order, prompt);
+            }
+        }
         self.refusals.clear();
         self.last_update = None;
         self.screen.line(if fresh { "The ACP server stopped. Opening a new conversation." } else { "The ACP server stopped. Resuming the conversation." });

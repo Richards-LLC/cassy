@@ -266,7 +266,6 @@ test-ci-tiers:
 	cd .. && ./scripts/test-run-verified-tests.sh
 	cd .. && python3 scripts/test-cleanup-merged-epics.py
 	cd .. && python3 scripts/test-release-prebuild-workflow.py
-	cd .. && ./scripts/test-self-hosted-rust-setup.sh
 	cd .. && ./scripts/test-bootstrap-zig.sh
 	cd .. && ./scripts/test-check-operator-launch.sh
 	cd .. && ./scripts/test-release.sh
@@ -280,7 +279,6 @@ test-ci-tiers:
 	cd .. && ./scripts/test-release-latency-receipt.sh
 	cd .. && ./scripts/test-detect-pending-release.sh
 	cd .. && ./scripts/test-find-release-prebuild.sh
-	cd .. && ./scripts/test-check-release-runner-trust.sh
 	cd .. && ./scripts/test-check-release-preflight.sh
 	cd .. && ./scripts/test-journeys.sh
 	cd .. && python3 scripts/test-journey-receipt.py

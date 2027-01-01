@@ -457,17 +457,6 @@ esac
         }
     }
 
-    // A shipped deep delivery with an outstanding advisory review can close.
-    std::fs::write(root.join("config.toml"), "[project]\ncanonical_id='exempt'\n").unwrap();
-    let advisory_scope = ReleaseScope { included_task_ids: vec!["cas-required-0".into()], ..scope.clone() };
-    let advisory_inventory = resolve_release_inventory(&root, &repo, &advisory_scope).unwrap();
-    let preview = cas_workflow::release_reconcile::preview_release(&root, &repo, &advisory_inventory).unwrap();
-    assert!(matches!(preview.get("cas-required-0"), Some(CassyMergeClose::Closed { .. })), "{preview:?}");
-    let applied: BTreeMap<String, CassyMergeClose> =
-        reconcile_members(&root, &repo, &advisory_inventory, true, &mut |_, _| Ok(())).unwrap();
-    assert!(matches!(applied.get("cas-required-0"), Some(CassyMergeClose::Closed { .. })), "{applied:?}");
-    assert_eq!(tasks.get("cas-required-0").unwrap().status, TaskStatus::Closed);
-
     // Replay the pending-at-merge incident through release preview and apply,
     // without reopening the shipped docs task or producing a no-op merge.
     tasks.record_merge_admission(&late_id, &published, MergeCiAdmission::Advisory).unwrap();
@@ -506,6 +495,17 @@ esac
     assert_eq!(closed.deliverables.green_merge_commit, before.deliverables.green_merge_commit);
     let replay = cas_workflow::release_reconcile::preview_release(&root, &repo, &inventory).unwrap();
     assert!(matches!(replay.get(&late_id), Some(CassyMergeClose::AlreadyClosed)));
+
+    // A shipped deep delivery with an outstanding advisory review can close.
+    std::fs::write(root.join("config.toml"), "[project]\ncanonical_id='exempt'\n").unwrap();
+    let advisory_scope = ReleaseScope { included_task_ids: vec!["cas-required-0".into()], ..scope.clone() };
+    let advisory_inventory = resolve_release_inventory(&root, &repo, &advisory_scope).unwrap();
+    let preview = cas_workflow::release_reconcile::preview_release(&root, &repo, &advisory_inventory).unwrap();
+    assert!(matches!(preview.get("cas-required-0"), Some(CassyMergeClose::Closed { .. })), "{preview:?}");
+    let applied: BTreeMap<String, CassyMergeClose> =
+        reconcile_members(&root, &repo, &advisory_inventory, true, &mut |_, _| Ok(())).unwrap();
+    assert!(matches!(applied.get("cas-required-0"), Some(CassyMergeClose::Closed { .. })), "{applied:?}");
+    assert_eq!(tasks.get("cas-required-0").unwrap().status, TaskStatus::Closed);
 }
 
 #[test]

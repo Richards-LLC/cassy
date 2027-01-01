@@ -40,6 +40,7 @@ pub mod close_recovery;
 pub mod director_prompt;
 pub mod holds;
 pub mod provenance;
+pub mod refusal_streak;
 pub mod reminders;
 pub mod spawn_brief;
 pub mod supervisors;

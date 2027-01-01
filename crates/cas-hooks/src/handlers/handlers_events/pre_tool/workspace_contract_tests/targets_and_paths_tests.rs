@@ -1144,7 +1144,7 @@ fn workspace_rejection_log_contains_path_rule_and_payload_size() {
         matched_rule: "none",
     };
 
-    log_factory_workspace_rejection(cas_root.path(), &input, &violation);
+    log_factory_workspace_rejection(cas_root.path(), &input, &violation, true);
     let log_path = cas_root.path().join(format!(
         "logs/factory-session-{}.log",
         chrono::Utc::now().format("%Y-%m-%d")

@@ -559,6 +559,14 @@ fn sandbox_shadow_logs_stage_a_denials_for_bash_only_cas_3751a() {
     let project = tempfile::tempdir().unwrap();
     env.set("CAS_CLONE_PATH", project.path());
     let root = crate::store::init_cas_dir(project.path()).unwrap();
+    env.set("CAS_FACTORY_SESSION", "shadow-session");
+    env.set("CAS_AGENT_NAME", "shadow-worker");
+    let mut supervisor = cas_types::Agent::new("supervisor-id".into(), "owner".into());
+    supervisor.role = cas_types::AgentRole::Supervisor;
+    supervisor.factory_session = Some("shadow-session".into());
+    crate::store::open_agent_store(&root).unwrap().register(&supervisor).unwrap();
+    let streak_notices = || crate::store::open_prompt_queue_store(&root).unwrap().peek_all(20).unwrap()
+        .into_iter().filter(|row| row.prompt.contains("worker_refusal_streak")).count();
     let outside = tempfile::tempdir().unwrap();
     let target = outside.path().join("p");
     let bash = bash_input(&format!("touch {}", target.display()), project.path());
@@ -589,6 +597,12 @@ fn sandbox_shadow_logs_stage_a_denials_for_bash_only_cas_3751a() {
     let store = crate::store::open_event_store(&root).unwrap();
     let counts = crate::gates::facts::summarize(store.as_ref(), chrono::Utc::now() - chrono::Duration::hours(1)).unwrap();
     assert_eq!(counts.get("H-29").map(|count| count.shadowed), Some(1));
+
+    assert_eq!(streak_notices(), 0, "a shadowed call was not refused");
+    for _ in 0..2 {
+        assert_eq!(decide(&write), Some(vec!["H-29"]));
+        assert_eq!(streak_notices(), 1, "one notice for the whole streak");
+    }
 }
 
 #[test]

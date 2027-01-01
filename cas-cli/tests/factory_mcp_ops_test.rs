@@ -13659,7 +13659,18 @@ async fn test_epic_status_and_close_use_declared_target_branch_cas_50fe() {
     let mut child = store.get(&child_id).expect("child");
     child.status = TaskStatus::Closed;
     child.assignee = Some("alpha".to_string());
+    child.deliverables.factory_branch_anchor = Some(delivered_sha.clone());
     store.update(&child).expect("set child branch evidence");
+    // The release holds the epic branch's tip but not the child's landing.
+    git(&["tag", "v1.0.0", "epic/main-only"]);
+    let mut release = cas_store::NewQualityEvent::new(
+        "release|v1.0.0",
+        cas_store::QualityPayload::Release {
+            commit_to_main_minutes: None, main_to_published_minutes: None, ejections: 0, rescues: 0,
+        },
+    );
+    release.release_version = Some("v1.0.0".into());
+    cas_store::record_quality_event(&env.cas_root, &release).unwrap();
 
     let mut status_req = factory_req("epic_status");
     status_req.id = Some(epic.id.clone());
@@ -13669,6 +13680,7 @@ async fn test_epic_status_and_close_use_declared_target_branch_cas_50fe() {
             .await
             .expect("epic_status"),
     );
+    assert!(status.contains("epic_release: published=no (newest published release v1.0.0)"), "{status}");
     assert!(
         status.contains("Parent branch: main")
             && status.contains("✓ All child factory branches are merged"),

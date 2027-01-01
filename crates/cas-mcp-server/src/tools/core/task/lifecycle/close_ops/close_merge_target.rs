@@ -358,24 +358,22 @@ impl EpicShipping {
     }
 
     /// For a landed epic, whether a published release and the installed `cas`
-    /// hold its commits. Landing proves neither. Empty until it has landed.
-    pub(crate) fn release_token(&self, repo_path: &std::path::Path, task: &Task) -> String {
-        use super::super::epic_lane::{newest_published_release, release_tag_commit};
-        let Self::Shipped { squash_receipt, .. } = self else {
+    /// hold its delivered work. Landing proves neither. Empty until it landed.
+    pub(crate) fn release_token(&self, cas_root: &std::path::Path, repo_path: &std::path::Path, epic: &Task, children: &[Task]) -> String {
+        use super::super::epic_lane::newest_published_release;
+        if !matches!(self, Self::Shipped { .. }) {
             return String::new();
-        };
-        let tips = match (squash_receipt, task.branch.as_deref()) {
-            (Some(receipt), _) => vec![receipt.clone()],
-            (None, Some(branch)) if is_safe_git_refname(branch) => branch_copies(repo_path, branch),
-            _ => Vec::new(),
-        };
-        let held_by = |commit: &str| -> &'static str {
-            let ahead: Option<Vec<usize>> =
-                tips.iter().map(|tip| commits_ahead(repo_path, tip, commit)).collect();
-            match ahead {
-                Some(ahead) if !ahead.is_empty() => if ahead.iter().all(|count| *count == 0) { "yes" } else { "no" },
-                _ => "unknown",
-            }
+        }
+        // The installed build is often the published commit: read each once, and
+        // leave a large epic unknown rather than hold up the board.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let mut read = std::collections::HashMap::new();
+        let mut held_by = |commit: &str| match *read.entry(commit.to_string())
+            .or_insert_with(|| self.delivered_in(cas_root, repo_path, epic, children, commit, deadline))
+        {
+            Some(true) => "yes",
+            Some(false) => "no",
+            None => "unknown",
         };
         let mut token = match newest_published_release(repo_path) {
             Some((tag, commit)) => format!("epic_release: published={} (newest published release {tag})", held_by(&commit)),
@@ -385,17 +383,65 @@ impl EpicShipping {
         if crate::store::find_cas_root_ignoring_env(repo_path)
             .is_ok_and(|root| crate::quality_ledger::is_cassy_source(&root))
         {
+            // Builds share a version, so only the build's own commit identifies it.
             token.push_str(&match crate::factory_binary_skew::installed_identity() {
-                Some((version, build)) => {
-                    let commit = build
-                        .and_then(|build| resolve_branch_sha(repo_path, &build))
-                        .or_else(|| release_tag_commit(repo_path, &version).map(|(_, commit)| commit));
-                    format!("; installed={} (cas {version})", commit.map_or("unknown", |commit| held_by(&commit)))
+                Some((version, Some(build))) => {
+                    let commit = (build.len() >= 7 && build.bytes().all(|byte| byte.is_ascii_hexdigit()))
+                        .then(|| crate::qa_batch::commit(repo_path, &build))
+                        .flatten();
+                    format!("; installed={} (cas {version} {build})", commit.map_or("unknown", |commit| held_by(&commit)))
                 }
+                Some((version, None)) => format!("; installed=unknown (cas {version}, build not reported)"),
                 None => "; installed=unknown (no cas on PATH)".to_string(),
             });
         }
         token
+    }
+
+    /// Whether `commit` holds the epic's branch and every child's delivery,
+    /// which may have landed on the target without touching that branch.
+    /// `None` when a delivery's landing or content cannot be established.
+    fn delivered_in(&self, cas_root: &std::path::Path, repo_path: &std::path::Path, epic: &Task, children: &[Task], commit: &str, deadline: std::time::Instant) -> Option<bool> {
+        use crate::qa_batch::{ancestor, integration_state, release_tag_ships_delivery, resolved_delivery_anchor};
+        let Self::Shipped { default_branch, squash_receipt } = self else {
+            return None;
+        };
+        let branch = epic.branch.as_deref().filter(|branch| is_safe_git_refname(branch))
+            .map(|branch| branch_copies(repo_path, branch)).unwrap_or_default();
+        let landed = squash_receipt.as_ref().map_or_else(|| branch.clone(), |receipt| vec![receipt.clone()]);
+        for tip in &landed {
+            if commits_ahead(repo_path, tip, commit)? > 0 {
+                return Some(false);
+            }
+        }
+        let mut proven = squash_receipt.is_some();
+        let mut unknown = false;
+        for child in children.iter().filter(|child| {
+            child.status != TaskStatus::Cancelled && !crate::qa_pass::is_no_code(child)
+                && child.deliverables.evidence_only.is_none()
+        }) {
+            if std::time::Instant::now() >= deadline {
+                return None;
+            }
+            let anchor = child.is_terminal().then(|| resolved_delivery_anchor(repo_path, child, default_branch)).flatten();
+            let Some(anchor) = anchor else {
+                unknown = true;
+                continue;
+            };
+            // The squash receipt already covers what the epic branch carried.
+            let squashed = squash_receipt.is_some()
+                && branch.iter().any(|tip| ancestor(repo_path, &anchor, tip) == Some(true));
+            if squashed || release_tag_ships_delivery(cas_root, repo_path, child, &anchor, commit) {
+                proven = true;
+            } else if integration_state(repo_path, &anchor, default_branch) == Some(true)
+                && ancestor(repo_path, &anchor, commit) == Some(false)
+            {
+                return Some(false);
+            } else {
+                unknown = true;
+            }
+        }
+        (proven && !unknown).then_some(true)
     }
 }
 

@@ -291,7 +291,7 @@ pub use verification_store::{
     current_verification, get_latest_verification_dispatch, get_latest_verification_dispatch_with_conn,
     get_verification_dispatch, get_verification_dispatch_with_conn, get_verification_for_dispatch,
     get_verification_for_dispatch_with_conn,
-    has_active_verification_dispatch, import_peer_premerge_verification, is_already_reopened_delivery,
+    has_active_verification_dispatch, live_review_started_at, import_peer_premerge_verification, is_already_reopened_delivery,
     latest_verification_dispatch_states, premerge_repair_amended_with_conn,
     premerge_repair_criteria_amended, premerge_repair_named_artifacts,
     record_changes_for_reopened_task,

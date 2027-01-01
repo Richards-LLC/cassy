@@ -7251,10 +7251,33 @@ async fn test_epic_close_refuses_an_epic_branch_that_never_reached_the_default_b
     std::fs::write(repo.join("cas-cli/Cargo.toml"), "name = \"cas\"\n").unwrap();
     proof_boundary_git(repo, &["tag", "v1.0.0", "main"]);
     proof_boundary_git(repo, &["tag", "v1.1.0", "epic/cas-9452"]);
-    for (published, installed, expected) in [
-        ("v1.0.0", "1.0.0", "published=no (newest published release v1.0.0); installed=no (cas 1.0.0)"),
-        ("v1.1.0", "1.0.0", "published=yes (newest published release v1.1.0); installed=no (cas 1.0.0)"),
-        ("v1.1.0", "1.1.0", "published=yes (newest published release v1.1.0); installed=yes (cas 1.1.0)"),
+    let sha = |rev: &str| {
+        let output = Command::new("git").args(["rev-parse", rev]).current_dir(repo).output().unwrap();
+        String::from_utf8(output.stdout).unwrap().trim().to_string()
+    };
+    let (seed, delivered) = (sha("main"), sha("epic/cas-9452"));
+    let mut child = cas::types::Task::new("cas-9452-child".into(), "delivered child".into());
+    child.status = TaskStatus::Closed;
+    child.deliverables.factory_branch_anchor = Some(delivered.clone());
+    child.deliverables.factory_branch_start = Some(cas::types::FactoryBranchStart {
+        work_target: declared.deliverables.work_target.clone().unwrap(),
+        assignee: "worker".into(),
+        branch: "factory/worker".into(),
+        base_sha: seed.clone(),
+    });
+    task_store.add(&child).unwrap();
+    task_store
+        .add_dependency(&cas::types::Dependency::new(
+            child.id.clone(), epic.id.clone(), cas::types::DependencyType::ParentChild,
+        ))
+        .unwrap();
+    // The last build shares v1.1.0's version but not its commit.
+    let dirty = format!("{}-dirty", &delivered[..7]);
+    for (published, build, expected) in [
+        ("v1.0.0", &seed[..7], "published=no (newest published release v1.0.0); installed=no"),
+        ("v1.1.0", &seed[..7], "published=yes (newest published release v1.1.0); installed=no"),
+        ("v1.1.0", &delivered[..7], "published=yes (newest published release v1.1.0); installed=yes"),
+        ("v1.1.0", dirty.as_str(), "published=yes (newest published release v1.1.0); installed=unknown"),
     ] {
         let mut release = cas_store::NewQualityEvent::new(
             format!("release|{published}"),
@@ -7264,11 +7287,13 @@ async fn test_epic_close_refuses_an_epic_branch_that_never_reached_the_default_b
         );
         release.release_version = Some(published.into());
         cas_store::record_quality_event(&cas_dir, &release).unwrap();
-        *cas_workflow::factory_binary_skew::INSTALLED_VERSION_FOR_TEST.lock().unwrap() = Some(installed.into());
+        *cas_workflow::factory_binary_skew::INSTALLED_VERSION_FOR_TEST.lock().unwrap() = Some("1.1.0".into());
+        *cas_workflow::factory_binary_skew::INSTALLED_BUILD_FOR_TEST.lock().unwrap() = Some(build.into());
         let board = epic_status().await;
         assert!(board.contains(&format!("epic_shipping: landed default=main\nepic_release: {expected}")), "{board}");
     }
     *cas_workflow::factory_binary_skew::INSTALLED_VERSION_FOR_TEST.lock().unwrap() = None;
+    *cas_workflow::factory_binary_skew::INSTALLED_BUILD_FOR_TEST.lock().unwrap() = None;
 }
 
 #[tokio::test]

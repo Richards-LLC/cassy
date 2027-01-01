@@ -1075,6 +1075,32 @@ pub fn has_active_verification_dispatch(cas_dir: &Path, task_id: &str) -> Result
     .map_err(StoreError::Database)
 }
 
+/// When the verifier now holding this task's latest dispatch claimed it, the
+/// same start its recorded duration uses. `None` when no claim is live: the
+/// dispatch is queued, released, expired or answered.
+pub fn live_review_started_at(
+    cas_dir: &Path,
+    task_id: &str,
+    now: DateTime<Utc>,
+) -> Result<Option<DateTime<Utc>>> {
+    let Some(dispatch) = get_latest_verification_dispatch(cas_dir, task_id)? else {
+        return Ok(None);
+    };
+    let Some(capability_id) = dispatch.capability_id.as_deref() else {
+        return Ok(None);
+    };
+    if dispatch.state != VerificationDispatchState::Claimed || !dispatch.is_live_at(now) {
+        return Ok(None);
+    }
+    let store = SqliteVerificationStore::open(cas_dir)?;
+    let conn = crate::shared_db::lock_connection(&store.conn)?;
+    let capability = load_capability_with_conn(&conn, capability_id)?;
+    let held = capability.consumed_at.is_none()
+        && capability.verifier_agent_id.is_some()
+        && capability.verifier_agent_id == dispatch.verifier_agent_id;
+    Ok(capability.bound_at.filter(|_| held))
+}
+
 /// Latest verification dispatch, bound verdict (if any), and boundary timestamp
 /// (`resolved_at` or `requested_at`) per task id.
 ///

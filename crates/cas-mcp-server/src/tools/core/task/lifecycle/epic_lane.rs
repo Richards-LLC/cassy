@@ -425,10 +425,6 @@ pub(crate) fn newest_published_release(repo: &Path) -> Option<(String, String)> 
     let release_root = crate::store::find_cas_root_ignoring_env(repo).ok()?;
     let version = cas_store::quality_release_events(&release_root).ok()?
         .into_iter().find_map(|event| event.release_version)?;
-    release_tag_commit(repo, &version)
-}
-
-pub(crate) fn release_tag_commit(repo: &Path, version: &str) -> Option<(String, String)> {
     let version = version.trim();
     [version.to_string(), format!("v{}", version.trim_start_matches('v'))].into_iter().find_map(|tag| {
         let commit = git_stdout(repo, &["rev-parse", "--verify", "--quiet", &format!("refs/tags/{tag}^{{commit}}")])?;

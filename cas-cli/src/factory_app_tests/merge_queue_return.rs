@@ -62,6 +62,7 @@ fn merge_queue_ejection_after_repeat_rejection_returns_worker_cas_09b9() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     env.set("CAS_FACTORY_SESSION", "repeat-review-ejection");
     let root = crate::store::init_cas_dir(env.home()).unwrap();
+    std::fs::write(root.join("config.toml"), "[verification]\nadvisory_only=false\n").unwrap();
     register_supervisor(&root, "repeat-review-ejection");
     let tasks = crate::store::open_task_store_cached(&root).unwrap();
     let head_sha = "1111aaaa1111aaaa1111aaaa1111aaaa1111aaaa";

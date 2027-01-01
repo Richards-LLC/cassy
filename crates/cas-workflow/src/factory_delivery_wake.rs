@@ -396,13 +396,13 @@ pub async fn reconcile_contained(root: &Path, session: &str) -> Result<()> {
     let project_id = crate::cloud::resolve_canonical_id(root);
     let holds_crown = crate::cloud::crown::snapshot(root)
         .is_some_and(|snapshot| snapshot.holder.agent_id == supervisor.id && snapshot.holder.expires_at > chrono::Utc::now());
-    let active = |id: &str| cas_store::get_latest_verification_dispatch(root, id).ok().flatten().is_some_and(|dispatch|
+    let advisory = crate::config::Config::load(root)?.verification_advisory_only();
+    let active = |id: &str| !advisory && cas_store::get_latest_verification_dispatch(root, id).ok().flatten().is_some_and(|dispatch|
         matches!(dispatch.state, VerificationDispatchState::Pending | VerificationDispatchState::Claimed)
             && dispatch.deadline_at > chrono::Utc::now());
     let tasks = crate::store::open_task_store_local(root)?;
     let parked = tasks.list(Some(TaskStatus::AwaitingMerge))?;
     let mut in_flight = parked.iter().filter(|task| active(&task.id)).count();
-    let verifications = crate::store::open_verification_store(root)?;
     let mut core = None;
     let mut recoveries: std::collections::BTreeMap<
         (String, &'static str),
@@ -482,13 +482,14 @@ pub async fn reconcile_contained(root: &Path, session: &str) -> Result<()> {
             crate::factory_ci_retry::clean_landed_candidate_ci(&project, branch, anchor);
         }
         crate::deterministic_red::release_fix(root, anchor);
-        let approved = cas_landing::verification_cycle::close_cycle_verdict(
-            root,
-            cas_store::get_latest_verification_dispatch(root, &task.id)?.as_ref(),
-            verifications.get_latest_for_task(&task.id)?.as_ref(),
-        )?
-        .is_some_and(|verdict| verdict.status == cas_types::VerificationStatus::Approved);
-        if !approved && in_flight >= RECONCILE_IN_FLIGHT { continue }
+        if in_flight >= RECONCILE_IN_FLIGHT {
+            let verdict = cas_landing::verification_cycle::close_cycle_verdict(
+                root,
+                cas_store::get_latest_verification_dispatch(root, &task.id)?.as_ref(),
+                crate::store::open_verification_store(root)?.get_latest_for_task(&task.id)?.as_ref(),
+            )?;
+            if verdict.is_none_or(|verdict| verdict.status != cas_types::VerificationStatus::Approved) { continue }
+        }
         let core = match &core {
             Some(core) => core,
             None => core.insert(Application.reconciler(root, &supervisor)?),

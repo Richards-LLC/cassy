@@ -640,7 +640,7 @@ fn integration_state_with(repo: &Path, head: &str, target: &str) -> Option<bool>
 
 /// An integrated active delivery, or its recorded batch-pending recovery.
 /// A restarted/reused branch is never delivery identity. Genuine new work and
-/// explicit review rejection still hold dependents.
+/// blocking review rejection still hold dependents.
 pub fn shipped_anchor(root: &Path, task: &Task) -> Option<String> {
     let (repo, target) = task_context(root, task).ok()?;
     let anchor = if task.status == cas_types::TaskStatus::AwaitingMerge {
@@ -659,7 +659,8 @@ pub fn shipped_anchor(root: &Path, task: &Task) -> Option<String> {
         {
             return None;
         }
-        if let Some(dispatch) = cas_store::get_latest_verification_dispatch(root, &task.id).ok()?
+        if (task.task_type == cas_types::TaskType::Epic || !crate::config::Config::load(root).ok()?.verification_advisory_only())
+            && let Some(dispatch) = cas_store::get_latest_verification_dispatch(root, &task.id).ok()?
             && let Some(verdict) = cas_store::get_verification_for_dispatch(root, &dispatch.id).ok()?
             && verdict.status == cas_types::VerificationStatus::Rejected
         {

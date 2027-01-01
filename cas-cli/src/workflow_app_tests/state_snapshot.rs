@@ -981,6 +981,7 @@ fn re_parked_and_approved_delivery_drops_stale_changes_requested_and_ci_red_run(
     let temp = tempfile::tempdir().unwrap();
     let _env = env(temp.path());
     let root = crate::store::init_cas_dir(temp.path()).unwrap();
+    fs::write(root.join("config.toml"), "[verification]\nadvisory_only=false\n").unwrap();
     let queue = crate::store::open_prompt_queue_store(&root).unwrap();
     let tasks = crate::store::open_task_store_local(&root).unwrap();
     let events = crate::store::open_event_store(&root).unwrap();

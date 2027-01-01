@@ -381,10 +381,13 @@ repos/example/exempt/commits/{release}/check-runs) cat <<'JSON'
 {}
 JSON
 ;;
-repos/example/exempt/commits/{code}/check-runs) printf '%s\n' '{{"check_runs":[]}}' ;;
+repos/example/exempt/commits/{code}/check-runs) cat <<'JSON'
+{}
+JSON
+;;
 *) exit 97 ;;
 esac
-"#, checks(Some("success"))));
+"#, checks(Some("success")), checks(Some("failure"))));
     env.set(crate::github_issue_attach::GH_BIN_ENV, &gh);
     let tasks = crate::store::open_task_store(&root).unwrap();
     let mut train = Task::new("cas-exempt-train".into(), "train".into());
@@ -498,9 +501,17 @@ esac
 
     // A shipped deep delivery with an outstanding advisory review can close.
     std::fs::write(root.join("config.toml"), "[project]\ncanonical_id='exempt'\n").unwrap();
-    let advisory_scope = ReleaseScope { included_task_ids: vec!["cas-required-0".into()], ..scope.clone() };
+    let missing = "cas-mechanical-1";
+    let failed = "cas-light-1";
+    for id in [missing, failed] {
+        cas_store::create_verification_dispatch(&root, id, "worker", "supervisor", now + chrono::Duration::hours(1)).unwrap();
+    }
+    let advisory_scope = ReleaseScope { included_task_ids: vec!["cas-required-0".into(), missing.into(), failed.into()], ..scope.clone() };
     let advisory_inventory = resolve_release_inventory(&root, &repo, &advisory_scope).unwrap();
     let preview = cas_workflow::release_reconcile::preview_release(&root, &repo, &advisory_inventory).unwrap();
+    for id in [missing, failed] {
+        assert!(matches!(preview.get(id), Some(CassyMergeClose::Held(reason)) if reason == "LANE_CI_MISSING"), "{preview:?}");
+    }
     assert!(matches!(preview.get("cas-required-0"), Some(CassyMergeClose::Closed { .. })), "{preview:?}");
     let applied: BTreeMap<String, CassyMergeClose> =
         reconcile_members(&root, &repo, &advisory_inventory, true, &mut |_, _| Ok(())).unwrap();

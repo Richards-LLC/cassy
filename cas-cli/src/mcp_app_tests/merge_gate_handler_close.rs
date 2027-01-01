@@ -929,7 +929,7 @@ async fn shipped_override_close_passes_batch_pending_blocker_and_named_timeout_c
     std::fs::create_dir_all(&cas_dir).unwrap();
     std::fs::write(
         cas_dir.join("config.toml"),
-        "[project]\ncanonical_id = \"cas-4b22-fixture\"\n\n[verification]\nenabled = false\n",
+        "[project]\ncanonical_id = \"cas-4b22-fixture\"\n\n[verification]\nenabled = false\nadvisory_only = false\n",
     )
     .unwrap();
     let worktrees = tempfile::tempdir().unwrap();
@@ -957,7 +957,7 @@ async fn shipped_override_close_passes_batch_pending_blocker_and_named_timeout_c
         .unwrap();
     let agents = open_agent_store(&cas_dir).unwrap();
     agents.init().unwrap();
-    let actor = "cas-4b22-supervisor";
+    let actor = "supervisor-id";
     agents
         .register(&Agent::new_with_role(actor.into(), "supervisor".into(), AgentRole::Supervisor))
         .unwrap();
@@ -1057,6 +1057,15 @@ async fn shipped_override_close_passes_batch_pending_blocker_and_named_timeout_c
     assert_eq!(closed.status, TaskStatus::Closed, "{text}");
     assert!(closed.notes.contains("Blocker cas-4b22-blocker already shipped"), "{}", closed.notes);
     assert!(closed.notes.contains(&format!("passed timed-out verification dispatch {}", dispatch.id)), "{}", closed.notes);
+
+    crate::ui::factory::daemon::runtime::lifecycle::worker_attention_tests::record_bound_rejection(
+        &cas_dir, &blocker.id, "ver-rejected-dependency",
+    );
+    assert_eq!(crate::qa_batch::shipped_anchor(&cas_dir, &blocker), None);
+    let mut config = crate::config::Config::load(&cas_dir).unwrap();
+    config.set("verification.advisory_only", "true").unwrap();
+    config.save(&cas_dir).unwrap();
+    assert_eq!(crate::qa_batch::shipped_anchor(&cas_dir, &blocker), Some(accepted));
 }
 
 async fn probe_deleted_parent_and_single_pending_cycle(

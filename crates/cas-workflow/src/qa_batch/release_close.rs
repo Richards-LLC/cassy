@@ -822,7 +822,7 @@ fn reconcile_members_with<E: DeliveryEvidence + ReviewEvidence + ?Sized, O: From
                 }
                 return Err("REVIEW_MISSING".into());
             }
-            let exempt = !report.covered() && delivery.membership != ReleaseMembership::ExplicitNoCode && no_review
+            let exempt = !report.covered() && delivery.membership != ReleaseMembership::ExplicitNoCode && (advisory || no_review)
                 && !task.labels.iter().any(|label| label == cas_landing::review_tier::FORCE_VERIFIER_LABEL)
                 && (tier_zero || task.depth == cas_types::TaskDepth::Light
                     || crate::rapid_response::verification_was_exempted(root, repo, &task));

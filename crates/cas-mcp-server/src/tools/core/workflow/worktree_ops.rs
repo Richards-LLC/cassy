@@ -1101,16 +1101,15 @@ fn contained_after_reconcile(
 }
 
 impl CasCore {
-    /// A parked delivery that is already in its target and has an approved review has nothing
-    /// left to merge, but its merge outcome is still owed. Record the target tip as the merge
-    /// and let Cassy close it under its approval, as it does after a merge it made. Without an
-    /// approved review nothing is recorded and no review is created.
+    /// Record the landing of a parked delivery already on its target. Under
+    /// blocking verification the delivery must already have an approved review.
     async fn close_contained_parked_delivery(
         &self,
         task: &cas_types::Task,
         branch: &str,
         target: &str,
         target_tip: &str,
+        config: &crate::config::Config,
     ) -> Option<crate::tools::core::task::lifecycle::merge_close::CassyMergeClose> {
         use crate::tools::core::task::lifecycle::close_ops;
         let approved = || -> Option<bool> {
@@ -1119,10 +1118,11 @@ impl CasCore {
             let verdict = close_ops::close_cycle_verdict(&self.cas_root, dispatch.as_ref(), legacy.as_ref()).ok()??;
             Some(verdict.status == cas_types::VerificationStatus::Approved)
         };
+        let advisory = task.task_type != cas_types::TaskType::Epic && config.verification_advisory_only();
         if task.status != cas_types::TaskStatus::AwaitingMerge
             || task.deliverables.parked_branch.as_deref() != Some(branch)
             || task.deliverables.work_target.as_ref().is_none_or(|work| work.target_branch.as_str() != target)
-            || !approved().unwrap_or(false)
+            || (!advisory && !approved().unwrap_or(false))
         {
             return None;
         }

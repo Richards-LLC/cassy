@@ -522,6 +522,30 @@ pub fn enqueue_pr_lane_failure_relay(
     )
 }
 
+fn merged_delivery_review_satisfied(cas_dir: &std::path::Path, task: &cas_types::Task) -> Result<bool, String> {
+    if task.task_type != cas_types::TaskType::Epic
+        && crate::config::Config::load(cas_dir).map_err(|error| error.to_string())?.verification_advisory_only()
+    {
+        return Ok(true);
+    }
+    let dispatch = cas_store::get_latest_verification_dispatch(cas_dir, &task.id)
+        .map_err(|error| format!("could not read merged delivery proof cycle: {error}"))?;
+    let verifications = crate::store::open_verification_store(cas_dir)
+        .map_err(|error| format!("could not open verification store: {error}"))?;
+    let legacy = if task.task_type == cas_types::TaskType::Epic {
+        verifications.get_latest_for_task_by_type(&task.id, cas_types::VerificationType::Epic)
+    } else {
+        verifications.get_latest_for_task(&task.id)
+    }.map_err(|error| format!("could not read merged delivery verdict: {error}"))?;
+    let verdict = cas_landing::verification_cycle::close_cycle_verdict(cas_dir, dispatch.as_ref(), legacy.as_ref())
+        .map_err(|error| format!("could not resolve merged delivery verdict: {error}"))?;
+    Ok(verdict.is_some_and(|verdict| {
+        verdict.verification_type == cas_review_facts::verdict::required_verification_type(task.task_type)
+            && matches!(verdict.status,
+                cas_types::VerificationStatus::Approved | cas_types::VerificationStatus::Skipped)
+    }))
+}
+
 /// Wake the delivering worker after GitHub confirms that its main-targeted PR
 /// merged. The source and dedupe key contain the immutable PR/merge receipt so
 /// repeated polls and daemon restarts cannot duplicate the lifecycle wake.
@@ -556,23 +580,7 @@ pub fn enqueue_delivery_pr_merged_wake(
             .map_err(|error| format!("could not open merged task store: {error}"))?
             .get(task_id)
             .map_err(|error| format!("could not read merged task: {error}"))?;
-        let dispatch = cas_store::get_latest_verification_dispatch(cas_dir, task_id)
-            .map_err(|error| format!("could not read merged delivery proof cycle: {error}"))?;
-        let verifications = crate::store::open_verification_store(cas_dir)
-            .map_err(|error| format!("could not open verification store: {error}"))?;
-        let legacy = if task.task_type == cas_types::TaskType::Epic {
-            verifications.get_latest_for_task_by_type(task_id, cas_types::VerificationType::Epic)
-        } else {
-            verifications.get_latest_for_task(task_id)
-        }.map_err(|error| format!("could not read merged delivery verdict: {error}"))?;
-        let verdict = cas_landing::verification_cycle::close_cycle_verdict(cas_dir, dispatch.as_ref(), legacy.as_ref())
-            .map_err(|error| format!("could not resolve merged delivery verdict: {error}"))?;
-        let approved = verdict.is_some_and(|verdict| {
-            verdict.verification_type == cas_review_facts::verdict::required_verification_type(task.task_type)
-                && matches!(verdict.status,
-                    cas_types::VerificationStatus::Approved | cas_types::VerificationStatus::Skipped)
-        });
-        if !approved {
+        if !merged_delivery_review_satisfied(cas_dir, &task)? {
             let branch = task.deliverables.parked_branch.as_deref()
                 .or_else(|| task.deliverables.factory_branch_start.as_ref().map(|start| start.branch.as_str()))
                 .unwrap_or(worker);

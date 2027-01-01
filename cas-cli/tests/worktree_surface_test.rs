@@ -8010,11 +8010,18 @@ async fn contained_delivery(case: merge_outcome::Landing) {
     request.cleanup = Some(false);
     service.factory(Parameters(request.clone())).await.expect_err("the review precedes the merge");
     let dispatch = cas_store::get_latest_verification_dispatch(&cas_root, task_id).unwrap().unwrap();
-    let approved = service.verification(Parameters(verification_req(serde_json::json!({
-        "action": "add", "task_id": task_id, "dispatch_id": dispatch.id,
-        "status": "approved", "summary": "Candidate approved before the landing",
-    })))).await.unwrap();
-    assert!(!approved.is_error.unwrap_or(false), "{}", get_text(&approved));
+    if case == merge_outcome::Landing::WorkerOnly {
+        // A pending review still belongs to this PR when its project makes reviews advisory.
+        let mut config = cas::config::Config::load(&cas_root).unwrap();
+        config.set("verification.advisory_only", "true").unwrap();
+        config.save(&cas_root).unwrap();
+    } else {
+        let approved = service.verification(Parameters(verification_req(serde_json::json!({
+            "action": "add", "task_id": task_id, "dispatch_id": dispatch.id,
+            "status": "approved", "summary": "Candidate approved before the landing",
+        })))).await.unwrap();
+        assert!(!approved.is_error.unwrap_or(false), "{}", get_text(&approved));
+    }
 
     run_git(&["switch", "epic/outcome"], &repo.root);
     run_git(&["merge", "--no-ff", "factory/alice", "-m", "land the approved tip"], &repo.root);
@@ -8028,7 +8035,7 @@ async fn contained_delivery(case: merge_outcome::Landing) {
     );
     assert_eq!(
         cas_store::get_latest_verification_dispatch(&cas_root, task_id).unwrap().map(|latest| latest.id),
-        Some(dispatch.id), "close reuses the approval; it opens no second review",
+        Some(dispatch.id), "close must not start a second review",
     );
 }
 

@@ -31,9 +31,28 @@ def run_plan(ids=('HUB-J7',), scope='affected'):
 
 class Folding(unittest.TestCase):
     def test_native_supplemental_parts_fold_by_actual_title(self):
-        out, status = receipt.fold(run_plan(), native(('HUB-J7 main', ['passed']), ('HUB-J7 supplemental part', ['passed'])), 0, '1.63')
+        report = native(('HUB-J7 main', ['passed']), ('HUB-J7 supplemental part', ['passed']))
+        out, status = receipt.fold(run_plan(), report, 0, '1.63')
         self.assertEqual(status, 0)
         self.assertEqual(out['results'], [{'id': 'HUB-J7', 'status': 'PASS', 'passed': 2, 'failed': 0, 'skipped': 0}])
+
+        scene = {'file': 'scene-sandbox.spec.ts', 'title': 'the scene policy is the pinned string',
+                 'tests': [{'projectName': 'journeys', 'status': 'expected', 'expectedStatus': 'passed',
+                            'results': [{'status': 'passed'}]}]}
+        report['suites'].append({'specs': [scene]})
+        full = run_plan(scope='full')
+        mixed, status = receipt.fold(full, report, 0, '1.63')
+        self.assertEqual((status, mixed['errors'], mixed['results']), (0, [], out['results']))
+        self.assertEqual(receipt.fold(run_plan(), report, 0, '1.63')[1], 1)
+        self.assertEqual(receipt.fold(run_plan(('HUB-J7', 'HUB-J8'), 'full'), report, 0, '1.63')[1], 1)
+
+        scene['file'] = 'journeys/main.journey.ts'
+        self.assertEqual(receipt.fold(full, report, 0, '1.63')[1], 1)
+        scene['file'] = 'scene-sandbox.spec.ts'
+        scene['tests'][0]['results'].insert(0, {'status': 'failed'})
+        failed, status = receipt.fold(full, report, 0, '1.63')
+        self.assertEqual(status, 1)
+        self.assertIn(scene['title'], failed['errors'][0])
 
     def test_failure_skip_and_retry_never_become_green(self):
         for states in [['failed'], ['skipped'], ['timedOut'], ['failed', 'passed']]:

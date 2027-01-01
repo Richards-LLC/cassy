@@ -264,7 +264,7 @@ pub async fn run_epic_close_fixture_cas_7e91e(
         "id": epic.id,
         "supervisor_override": !owner_verification && ci.is_none_or(|(_, override_requested)| override_requested),
         "reason": "inspected every terminal child delivery against main",
-        "stranded_branch_override": "inspected every child lane: each factory branch and anchor is deleted locally and on origin after its delivery shipped",
+        "stranded_branch_override": (children > 0).then_some("inspected every child lane: each factory branch and anchor is deleted locally and on origin after its delivery shipped"),
     }))
     .unwrap();
     let mut response = service.task(Parameters(request.clone())).await.unwrap();

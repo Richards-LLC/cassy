@@ -773,18 +773,31 @@ test("HUB-J13 real hub starts a supervisor and carries a conversation", {
     await page.getByRole("button", { name: "Send to the project supervisor", exact: true }).click();
     await expect(page.getByRole("log").getByText("Launch supervisor answered", { exact: true })).toBeVisible({ timeout: 30_000 });
     await page.screenshot({ path: join(directory, "J03-answer.png") });
+    await page.getByRole("button", { name: "Raw output", exact: true }).click();
+    const drawer = page.getByRole("dialog", { name: "Raw output" });
+    await expect(drawer.getByRole("log", { name: "Raw output" }))
+      .toContainText(/Launch supervisor answered\s*─+\s*❯\s*\n\s*─+/, { useInnerText: true });
+    await page.screenshot({ path: join(directory, "J03-idle.png") });
+    await drawer.getByRole("button", { name: "Close raw output" }).click();
     const composer = page.getByRole("textbox", { name: "Your message", exact: true });
     await composer.fill("/exit");
     await composer.press("Enter");
     const confirmation = page.getByRole("alertdialog").filter({ has: page.locator('[data-command-confirm="exit"]') });
     await expect(confirmation).toBeVisible();
     await confirmation.getByRole("button", { name: "Exit", exact: true }).click();
-    const exitReceipt = page.locator(".supervisor-command-receipt");
-    await expect(exitReceipt).toContainText("/exit");
     await expect(page.getByRole("navigation", { name: "Choose a supervisor" }).locator(".conversation-row"))
       .toHaveCount(0, { timeout: 15_000 });
     await expect(page.locator("#conversation-empty"))
       .toBeVisible();
+    // A local /exit card also appears when the daemon refuses the command.
+    const audit: { action: string; outcome: string; detail: string }[] = (await command("evidence")).audit;
+    const exits = audit.filter(row => row.action === "supervisor_command_exit");
+    expect(exits).toMatchObject([{ outcome: "requested" }]);
+    const receipts = audit.filter(row => row.action === "supervisor_command_receipt");
+    expect(receipts.map(row => JSON.parse(row.detail))).toContainEqual({
+      command: "exit", phase: "submitted", client_ref: JSON.parse(exits[0].detail).client_ref,
+    });
+    expect(await readFile(join(dirname(fixture.project), "provider-exit"), "utf8")).toBe("/exit");
     await page.screenshot({ path: join(directory, "J04-exit-ended.png") });
     passed = true;
   } finally {

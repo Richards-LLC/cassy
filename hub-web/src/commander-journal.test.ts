@@ -1,10 +1,10 @@
 import { IDBFactory, IDBDatabase } from "fake-indexeddb";
 import { describe, expect, it, vi } from "vitest";
-import { CommanderJournal, deliveryScope, DELIVERY_DB, scopeKey, type CredentialFence, type DeliveryScope, type StoredReply } from "./commander-journal";
+import { CommanderJournal, deliveryScope, DELIVERY_DB, type CredentialFence, type DeliveryScope, type StoredReply } from "./commander-journal";
 import type { PendingSend } from "./conversation-store";
 import { ConversationHistory, RECEIPT_TIMEOUT_MS } from "./conversation-history";
 
-const scope: DeliveryScope = { hub: "hub-a", baseUrl: "https://hub.example", device: "phone", session: "session-a" };
+const scope: DeliveryScope = { hub: "hub-a", database_id: "db-a", baseUrl: "https://hub.example", device: "phone", session: "session-a" };
 const fence: CredentialFence = { credentialId: "credential-a", generation: 1 };
 const send = (id: string): PendingSend => ({ id, target: "supervisor", text: `message ${id}`, state: "held", at: 1_000, heldAt: 1_000 });
 const reply = { notification_id: 42, reply_to: null, message: "Reply", summary: "", device_id: "phone" };
@@ -16,6 +16,26 @@ function journals(now = () => 1_000) {
 }
 
 describe("atomic Commander journal", () => {
+  it("drops the v1 cache and fences replay by machine notification ID across re-pairing", async () => {
+    const { db, a, b } = journals();
+    await new Promise<void>((resolve, reject) => {
+      const open = db.open("cas-commander-delivery-v1");
+      open.onsuccess = () => { open.result.close(); resolve(); };
+      open.onerror = () => reject(open.error);
+    });
+    const other = { ...scope, database_id: "db-b" };
+    expect(await a.persistReply(scope, reply, fence)).toBe(true);
+    expect(await a.persistReply(other, reply, fence)).toBe(true);
+    expect((await db.databases()).map(db => db.name)).toEqual([DELIVERY_DB]);
+    expect((await a.read(scope)).replies[0].key).toEqual(["hub-a", "db-a", 42]);
+    await a.purge(scope.hub, fence, { "db-a": 51 });
+    expect(await b.readmit(scope, fence)).toBe(true);
+    expect(await b.removedThrough(scope.hub)).toEqual({ "db-a": 51, "db-b": 42 });
+    expect(await b.persistReply(scope, { ...reply, notification_id: 51 }, fence)).toBe(false);
+    expect(await b.persistReply(other, { ...reply, notification_id: 43 }, fence)).toBe(true);
+    expect((await a.read(scope)).replies).toEqual([]);
+  });
+
   it.each(["existing", "restored"])("does not offer Retry in a %s peer history while a real journal claim is in flight (cas-fb48)", async (mode) => {
     const db = new IDBFactory(), history = new ConversationHistory();
     let now = 1_000, checks = 0;
@@ -469,7 +489,7 @@ describe("atomic Commander journal", () => {
     const transact = IDBDatabase.prototype.transaction;
     vi.spyOn(IDBDatabase.prototype, "transaction").mockImplementation(function(this: IDBDatabase, names, mode, options) {
       const tx = transact.call(this, names, mode, options);
-      if (Array.isArray(names) && names.includes("blocks")) queued();
+      if (Array.isArray(names) && names.includes("removals")) queued();
       return tx;
     });
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
@@ -491,7 +511,7 @@ describe("atomic Commander journal", () => {
       vi.useRealTimers(); vi.restoreAllMocks();
     }
   });
-  it("storage failure and oversized content authorize neither send nor application ACK", async () => {
+  it("storage failure withholds ACK while large replies survive reload", async () => {
     const a = new CommanderJournal(undefined, async () => fence, () => 1_000, false);
     expect(await a.reconcile(scope, [], [send("a")], fence)).toBe("not-saved");
     expect(a.storageFailure).toBeTruthy();
@@ -499,7 +519,9 @@ describe("atomic Commander journal", () => {
     expect(await a.persistReply(scope, reply, fence)).toBe(false);
     const { b } = journals();
     expect(await b.reconcile(scope, [], [{ ...send("a"), text: "x".repeat(65_000) }], fence)).toBe("too-long");
-    expect(await b.persistReply(scope, { ...reply, message: "x".repeat(65_000) }, fence)).toBe(false);
+    const message = "世界🌍".repeat(20_000);
+    expect(await b.persistReply(scope, { ...reply, message }, fence)).toBe(true);
+    expect((await b.read(scope)).replies[0].reply.message).toBe(message);
   });
   it("legacy import is commit-once, converting on-wire state to unconfirmed", async () => {
     const { a, b } = journals();
@@ -557,7 +579,7 @@ describe("journal privacy and immutable replay", () => {
     await a.persistReply(scope, reply, fence);
     const oldRows = [false, true].map((resolved, i) => {
       const notification_id = 100 + i;
-      return { key: JSON.stringify([JSON.stringify([scope.hub, scope.baseUrl, scope.device, scope.session]), notification_id]), scope,
+      return { key: [scope.hub, scope.database_id, notification_id], scope,
         reply: { ...reply, notification_id, message: "Never reached it", kind: "blocker", notice: { source: "relay-watchdog", subject: 7, resolved } }, persistedAt: 1_000 };
     });
     await seedRows(db, { replies: oldRows });
@@ -565,7 +587,7 @@ describe("journal privacy and immutable replay", () => {
     expect((await reload.read(scope)).replies.map(row => row.reply.message)).toEqual(["Reply"]);
     expect((await a.read(scope)).replies).toHaveLength(1);
     await seedRows(db, { replies: oldRows.map(row => ({ ...row, scope: { ...scope, session: "notice-only" },
-      key: JSON.stringify([JSON.stringify([scope.hub, scope.baseUrl, scope.device, "notice-only"]), row.reply.notification_id]) })) });
+      key: [scope.hub, "notice-only", row.reply.notification_id] })) });
     expect(await reload.scopes({ id: scope.hub, baseUrl: scope.baseUrl, deviceId: scope.device } as never)).toEqual([scope]);
     const request = db.open(DELIVERY_DB, 1);
     const records = await new Promise<unknown[]>(resolve => { request.onsuccess = () => {
@@ -574,12 +596,12 @@ describe("journal privacy and immutable replay", () => {
     }; });
     expect(JSON.stringify(records)).not.toContain("Never reached it");
   });
-  it("the newly committed reply remains durable at the cap even when all timestamps tie", async () => {
+  it("all replies remain durable beyond one write batch even when all timestamps tie", async () => {
     const { a, db, make } = journals();
     await a.read(scope);
     await seedRows(db, { replies: Array.from({ length: 400 }, (_, index) => {
       const notification_id = 101 + index;
-      return { key: JSON.stringify([scopeKey(scope), notification_id]), scope,
+      return { key: [scope.hub, scope.database_id, notification_id], scope,
         reply: { ...reply, notification_id }, persistedAt: 1_000 } satisfies StoredReply;
     }) });
     const existing = (await a.read(scope)).replies;
@@ -588,17 +610,20 @@ describe("journal privacy and immutable replay", () => {
     expect(await a.persistReply(scope, { ...reply, notification_id: 9 }, fence)).toBe(true);
     const reload = make();
     const rows = (await reload.read(scope)).replies;
-    expect(rows).toHaveLength(400);
+    expect(rows).toHaveLength(401);
     expect(rows.find(row => row.reply.notification_id === 9)).toMatchObject({ persistedAt: 1_000 });
     a.close(); reload.close();
   });
-  it("future account enrollment fails closed until the enrolled journal contract exists", async () => {
-    const { a } = journals();
-    const machine = { id: scope.hub, baseUrl: scope.baseUrl, deviceId: scope.device, accountEnrollment: { state: "enrolled", account_id: "next-account" } };
-    const future = deliveryScope(machine as never, scope.session);
-    expect(await a.reconcile(future, [], [send("future")], fence)).toBe("not-saved");
-    expect(await a.persistReply(future, reply, fence)).toBe(false);
-    expect(await a.dispatch(future, "future", fence, () => { throw Error("must not send"); })).toBe("stale");
-    expect(await a.read(future)).toEqual({ sends: [], replies: [], receipts: [] });
+  it("keeps paired progress and sends across account enrollment", async () => {
+    const { a, b } = journals();
+    const machine = { id: scope.hub, baseUrl: scope.baseUrl, deviceId: scope.device, accountEnrollment: {
+      state: "enrolled", account_id: "operator", relay_device_id: "relay", grant_generation: "1",
+      feed_generation: "2", epoch: "3", verified_at: "2026-12-23T02:34:01Z",
+    } } as import("./types").StoredMachine;
+    const enrolled = deliveryScope(machine, scope.session, scope.database_id);
+    expect(await a.reconcile(scope, [], [send("pending")], fence)).toBe("kept");
+    expect(await a.persistReply(enrolled, { ...reply, kind: "progress" }, fence)).toBe(true);
+    expect(await b.scopes(machine)).toEqual([scope]);
+    expect(await b.read(scope)).toMatchObject({ replies: [{ reply: { kind: "progress" } }], sends: [{ id: "pending" }] });
   });
 });

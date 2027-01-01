@@ -575,6 +575,13 @@ pub struct WorkerHostOwner {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[cfg_attr(test, derive(schemars::JsonSchema), schemars(deny_unknown_fields))]
 pub struct HubSession {
+    /// The queue owns notification IDs independently of feed enrollment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub database_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notification_head: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub feed_project_id: Option<String>,
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worker_host: Option<WorkerHostOwner>,
@@ -886,6 +893,14 @@ impl LocalSessionReadModel {
                 let cas_root = session_cas_root(session);
                 projected.standby = cas_root.as_deref()
                     .is_some_and(|root| crate::factory_standby::active(root, &session.name));
+                if let Some(queue) = cas_root.as_deref()
+                    .and_then(|root| cas_store::SqlitePromptQueueStore::open(root).ok())
+                    && let Ok((id, head)) = queue.commander_database()
+                {
+                    projected.database_id = Some(id);
+                    projected.notification_head = Some(head);
+                    projected.feed_project_id = queue.operator_feed_binding().ok().flatten().map(|feed| feed.project_id);
+                }
                 projected.cloud_project_id = cas_root.as_deref().and_then(cloud_project_id);
                 projected.project = projected.cloud_project_id.clone().or_else(|| {
                     cas_root
@@ -993,6 +1008,9 @@ impl LocalSessionReadModel {
                 last_activity_at: Some(receipt.ended.at.clone()),
                 last_activity: Some("Session ended".into()),
                 started_at: Some(receipt.metadata.created_at),
+                database_id: None,
+                notification_head: None,
+                feed_project_id: None,
                 cloud_project_id: None,
                 daemon_identity: None,
                 ended: Some(receipt.ended),
@@ -1185,6 +1203,9 @@ pub fn project_session(session: &SessionInfo, hooks: &HubRuntimeHooks) -> HubSes
         last_activity_at: None,
         last_activity: None,
         started_at: Some(session.metadata.created_at.clone()).filter(|at| !at.trim().is_empty()),
+        database_id: None,
+        notification_head: None,
+        feed_project_id: None,
         cloud_project_id: None,
         daemon_identity: session
             .metadata
@@ -1515,6 +1536,9 @@ pub fn fixture_session(name: &str) -> HubSession {
         last_activity_at: None,
         last_activity: None,
         started_at: None,
+        database_id: None,
+        notification_head: None,
+        feed_project_id: None,
         cloud_project_id: None,
         daemon_identity: None,
     }

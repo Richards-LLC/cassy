@@ -19,9 +19,9 @@ const rawOutput = (page: Page) => heading(page).getByRole("button", { name: "Raw
 const interruptButton = (page: Page) => heading(page).getByRole("button", { name: "Interrupt the gabber-studio supervisor", exact: true });
 const emptyCard = (page: Page) => page.getByTestId("conversation-thread").getByTestId("empty");
 
-for (const identity of ["resume", "replacement", "unknown"] as const) {
+for (const identity of ["resume", "replacement", "database replacement", "unknown"] as const) {
   test(`HUB-J14 held messages and drafts respect ${identity} session identity`, journeyPart, async ({ page, journey }) => {
-    const machine: Machine = { id: "atlas", label: "Atlas", sessions: [{ name: "birth-test", project_dir: "/projects/cas-src", supervisor: "supervisor", workers: [], liveness: "live", started_at: journeyStamp(-60000) }] };
+    const machine: Machine = { id: "atlas", label: "Atlas", sessions: [{ name: "birth-test", database_id: "original", project_dir: "/projects/cas-src", supervisor: "supervisor", workers: [], liveness: "live", started_at: journeyStamp(-60000) }] };
     const hub = await journey.hub({ machines: [machine], paired: [machine.id], multiplex: true });
     if (identity === "unknown") delete machine.sessions[0]!.started_at;
     await journey.open(); await showConversationList(page);
@@ -38,11 +38,12 @@ for (const identity of ["resume", "replacement", "unknown"] as const) {
     await page.getByRole("button", { name: /^Send to the .+ supervisor$/ }).click();
     await expect(heldLine(page)).toHaveCount(1);
     await composer(page).fill("Draft for the original session");
+    if (identity === "database replacement") machine.sessions[0]!.database_id = "replacement";
     if (identity === "replacement") machine.sessions[0]!.started_at = journeyStamp();
     await hub.up(machine.id);
     await expect(connection(page)).toHaveAttribute("data-phase", "live"); await expect(connection(page)).toHaveAttribute("data-degraded", "false");
     await journey.stage("Only the same session birth can keep its words", async () => {
-      if (identity === "replacement") {
+      if (identity === "replacement" || identity === "database replacement") {
         await expect(composer(page)).toHaveValue("");
         expect(hub.sends).toHaveLength(0);
         await showConversationList(page);
@@ -66,7 +67,7 @@ for (const identity of ["resume", "replacement", "unknown"] as const) {
 
 for (const [evidence, order] of [["stopped", "catalog-first"], ["stopped", "journal-first"], ["worker host", "catalog-first"]] as const) {
 test(`HUB-J14 a ${evidence} catalog ${order === "catalog-first" ? "before" : "after"} journal restoration still exposes the saved message`, journeyPart, async ({ page, journey }) => {
-  const machine: Machine = { id: "atlas", label: "Atlas", sessions: [{ name: "restore-test", project_dir: "/projects/cas-src", supervisor: "supervisor", workers: [], liveness: "live", started_at: journeyStamp(-60000) }] };
+  const machine: Machine = { id: "atlas", label: "Atlas", sessions: [{ name: "restore-test", database_id: "original", project_dir: "/projects/cas-src", supervisor: "supervisor", workers: [], liveness: "live", started_at: journeyStamp(-60000) }] };
   const hub = await journey.hub({ machines: [machine], paired: [machine.id], multiplex: true });
   await journey.open(); await showConversationList(page); await projectRows(page, "cas-src").click();
   await expect(connection(page)).toHaveAttribute("data-phase", "live"); await expect(connection(page)).toHaveAttribute("data-degraded", "false");
@@ -78,9 +79,12 @@ test(`HUB-J14 a ${evidence} catalog ${order === "catalog-first" ? "before" : "af
   if (evidence === "worker host") {
     await composer(page).fill("Draft for the former supervisor");
     machine.sessions[0]!.worker_host = { machine: "boreal", session: "restore-test", name: "supervisor" };
-  } else machine.sessions[0]!.liveness = "stale_metadata";
+  } else {
+    machine.sessions[0]!.liveness = "stale_metadata";
+    if (order === "catalog-first") machine.sessions[0]!.database_id = "replacement";
+  }
   await page.addInitScript((order) => {
-    if (order === "catalog-first") localStorage.removeItem("cas-commander-conversation:catalog:v1");
+    localStorage.removeItem("cas-commander-conversation:catalog:v1");
     const fetch = window.fetch;
     let releaseCatalog!: () => void;
     const catalogReady = new Promise<void>(resolve => { releaseCatalog = resolve; });
@@ -90,13 +94,16 @@ test(`HUB-J14 a ${evidence} catalog ${order === "catalog-first" ? "before" : "af
       if (url.pathname === "/v1/sessions") await catalogReady;
       return fetch(...args);
     };
+    // Load the removal fence before holding back the journal restore.
+    let loadingRemovals = true;
     const original = IDBFactory.prototype.open;
     const pending: (() => void)[] = [];
     let released = false;
     (window as unknown as { releaseDelivery: () => void }).releaseDelivery = () => { released = true; pending.splice(0).forEach(run => run()); };
     IDBFactory.prototype.open = function(...args: Parameters<IDBFactory["open"]>) {
       const request = original.apply(this, args);
-      if (args[0] === "cas-commander-delivery-v1") {
+      if (args[0] === "cas-commander-delivery-v2") {
+        if (loadingRemovals) { loadingRemovals = false; return request; }
         const setter = Object.getOwnPropertyDescriptor(IDBRequest.prototype, "onsuccess")!.set!;
         Object.defineProperty(request, "onsuccess", { set(callback) {
           setter.call(request, (event: Event) => { const run = () => callback.call(request, event); if (released) run(); else pending.push(run); });

@@ -1,5 +1,4 @@
 import type { ConversationEvent, ConversationSend } from "./conversation-history";
-import { hasBlockMarkdown, hasReplyMedia } from "./markdown-renderer";
 import type { PairingCard } from "./operator-pairing";
 import type { OperatorReply, OperatorTurnKind } from "./types";
 import type { WorkEvent } from "./work-events";
@@ -24,17 +23,6 @@ export interface ThreadGroup {
   clockAhead?: boolean;
 }
 
-export interface ThreadCoalesce {
-  type: "coalesce";
-  key: string;
-  count: number;
-  latest: string;
-  replies: OperatorReply[];
-  time: string | undefined;
-  clockAhead?: boolean;
-  session?: string;
-}
-
 export interface ThreadDay { type: "day"; key: string; label: string }
 export interface ThreadSession { type: "session"; key: string; label: string }
 export interface ThreadHistoryEnd { type: "history-end"; key: string; label: string }
@@ -46,7 +34,7 @@ export function workTurnKey(event: WorkEvent): string {
   return JSON.stringify([event.session, event.agent ?? "", event.turn]);
 }
 
-export type ThreadItem = ThreadDay | ThreadSession | ThreadGroup | ThreadCoalesce | ThreadHistoryEnd | ThreadWorking | ThreadPairing | ThreadWork;
+export type ThreadItem = ThreadDay | ThreadSession | ThreadGroup | ThreadHistoryEnd | ThreadWorking | ThreadPairing | ThreadWork;
 
 export interface ThreadModelOptions {
   groupSize?: number;
@@ -120,20 +108,6 @@ function turnOf(event: ConversationEvent): ThreadTurn {
   return { key: eventKey(event), side: "supervisor", kind: event.value.kind ?? "answer", event, first: false, last: false };
 }
 
-export const STATUS_FOLD_LIMIT = 140;
-
-const STATUS_ASK = /\bwaiting on (?:you|your)\b|\b(?:need|needs|needed) (?:you|your)\b|\byour (?:call|decision|answer|approval|input|go-ahead|sign-off)\b|\bover to you\b|\?(?:\s|$)/i;
-
-export function statusAsks(message: string): boolean {
-  return STATUS_ASK.test(message);
-}
-
-export function foldsAsStatus(message: string): boolean {
-  return message.trim().length <= STATUS_FOLD_LIMIT && !statusAsks(message) && !hasBlockMarkdown(message) && !hasReplyMedia(message)
-    && !/\[[^\]\n]+\]\((?:reply|task|time):/i.test(message)
-    && !messageBlocks(message).some(block => block.type === "table");
-}
-
 export const GROUP_SPLIT_MS = 5 * 60_000;
 
 export function threadModel(events: readonly ConversationEvent[], options: ThreadModelOptions = {}): ThreadItem[] {
@@ -142,7 +116,6 @@ export function threadModel(events: readonly ConversationEvent[], options: Threa
   let lastDay: string | undefined;
   let lastSession: string | undefined;
   let group: ThreadGroup | undefined;
-  let coalesce: ThreadCoalesce | undefined;
 
   let groupLastAt: number | undefined;
   const closeGroup = (): void => {
@@ -160,7 +133,7 @@ export function threadModel(events: readonly ConversationEvent[], options: Threa
     const start = nextWork;
     while (nextWork < work.length && (until === undefined || work[nextWork]!.at < until)) nextWork += 1;
     if (nextWork === start) return;
-    closeGroup(); coalesce = undefined;
+    closeGroup();
     const run = work.slice(start, nextWork);
     if (lastDay === undefined) {
       lastDay = dayKey(run[0]!.at);
@@ -179,7 +152,7 @@ export function threadModel(events: readonly ConversationEvent[], options: Threa
     if (at !== undefined) {
       const day = dayKey(at);
       if (day !== lastDay) {
-        closeGroup(); coalesce = undefined;
+        closeGroup();
         lastDay = day;
         const dayKeyed = items.some((item) => item.key === `day:${day}`) ? `day:${day}:${items.length}` : `day:${day}`;
         items.push({ type: "day", key: dayKeyed, label: dayLabel(at, now) });
@@ -192,7 +165,7 @@ export function threadModel(events: readonly ConversationEvent[], options: Threa
     const session = event.session ?? options.session;
     if (session && index === 0 && session === options.session) lastSession = session;
     if (session && session !== lastSession) {
-      closeGroup(); coalesce = undefined;
+      closeGroup();
       lastSession = session;
       items.push({
         type: "session",
@@ -201,24 +174,10 @@ export function threadModel(events: readonly ConversationEvent[], options: Threa
       });
     }
 
-    if (event.kind === "reply" && event.value.kind === "status" && !event.value.attachments?.length && foldsAsStatus(event.value.message)) {
-      closeGroup();
-      if (!coalesce) {
-        coalesce = { type: "coalesce", key: `coalesce:${event.value.notification_id}`, count: 0, latest: "", replies: [], time: undefined, ...(event.session ? { session: event.session } : {}) };
-        items.push(coalesce);
-      }
-      coalesce.count += 1;
-      coalesce.latest = event.value.message;
-      coalesce.replies.push(event.value);
-      coalesce.time = stampLabel(at, now) ?? coalesce.time;
-      if (at !== undefined) coalesce.clockAhead = clockAhead;
-      return;
-    }
-    coalesce = undefined;
-
     const turn = turnOf(event);
     const apart = group !== undefined && at !== undefined && groupLastAt !== undefined && at - groupLastAt >= GROUP_SPLIT_MS;
-    const mixed = group !== undefined && (group.turns[0]!.kind === "progress") !== (turn.kind === "progress");
+    const mixed = group !== undefined && group.turns[0]!.kind !== turn.kind
+      && [group.turns[0]!.kind, turn.kind].some(kind => kind === "progress" || kind === "status");
     if (!group || group.side !== turn.side || apart || mixed || group.turns.length >= (options.groupSize ?? Infinity)) {
       closeGroup();
       group = { type: "group", key: `group:${turn.key}`, side: turn.side, turns: [], time: undefined };
@@ -250,10 +209,6 @@ export function threadModel(events: readonly ConversationEvent[], options: Threa
   }
   if (options.pairing) items.push({ type: "pairing", key: "pairing", card: options.pairing });
   return items;
-}
-
-export function coalesceText(item: ThreadCoalesce): string {
-  return item.count > 1 ? `${item.count - 1} more update${item.count === 2 ? "" : "s"} · ${item.latest}` : item.latest;
 }
 
 export function sendOf(turn: ThreadTurn): ConversationSend | undefined {

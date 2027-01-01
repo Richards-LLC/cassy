@@ -344,7 +344,7 @@ pub use prompt_queue_store::{
     DeliveryClass, delivery_class, is_state_kind, state_kind_name, AdmissionOutcome, RecipientDelivery, BudgetedSurface, ClaimToken, ConfirmationSource, DeliveryRetryState, DeliveryStage,
     EnqueueIdempotentResult, EnqueueOutcome, HOOK_SURFACE_BUDGET_CHARS,
     CommanderReceipt, HOOK_SURFACE_ROW_OVERHEAD_CHARS, HookDrain, InboxHandoffState, MessageDeliveryReport,
-    MessageStatus, NOTICE_DIGEST_KIND, OPERATOR_CLOUD_SCHEMA_STATEMENTS,
+    MessageStatus, NOTICE_DIGEST_KIND, COMMANDER_DELIVERY_SCHEMA, OPERATOR_CLOUD_SCHEMA_STATEMENTS,
     PANE_DELIVERY_DETAIL_PREFIX, COMMANDER_TURN_SCHEMA_STATEMENTS, OPERATOR_DELIVERY_SCHEMA_STATEMENTS, OPERATOR_REPLY_RECEIPTS_SCHEMA_STATEMENTS,
     ObservationStatus, OperatorCloudBacklog, OperatorCloudClaim, OperatorCloudSettlement,
     OperatorCommandAdmission, OperatorDeliveryClaim, OperatorDeliveryEvent,

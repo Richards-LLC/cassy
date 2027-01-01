@@ -128,15 +128,17 @@ export type Draft = {
   text: string;
   caret: number;
   id?: string;
+  databaseId?: string;
   sessionStartedAt?: string;
 };
 
 export function validDraft(raw: unknown): Draft | undefined {
   if (!raw || typeof raw !== "object") return undefined;
-  const { text, caret, id, sessionStartedAt } = raw as { text?: unknown; caret?: unknown; id?: unknown; sessionStartedAt?: unknown };
+  const { text, caret, id, databaseId, sessionStartedAt } = raw as Record<string, unknown>;
   if (typeof text !== "string" || !text.trim()) return undefined;
   const at = typeof caret === "number" && Number.isFinite(caret) ? Math.max(0, Math.min(Math.trunc(caret), text.length)) : text.length;
   return { text, caret: at, ...(typeof id === "string" && id.length > 0 && id.length <= 128 ? { id } : {}),
+    ...(typeof databaseId === "string" && databaseId.length > 0 && databaseId.length <= 2000 ? { databaseId } : {}),
     ...(typeof sessionStartedAt === "string" && sessionStartedAt.length > 0 && sessionStartedAt.length <= 128 ? { sessionStartedAt } : {}) };
 }
 
@@ -283,10 +285,11 @@ export function validCachedSession(raw: unknown): HubSession | undefined {
   if (!name || supervisor === undefined || !liveness || !LIVENESS.has(liveness)) return undefined;
   if (!Array.isArray(row.workers) || !row.workers.every((worker) => typeof worker === "string")) return undefined;
   const session: HubSession = { name, supervisor, workers: [...(row.workers as string[])], liveness: liveness as HubSession["liveness"] };
-  for (const key of ["project_dir", "epic_id", "last_activity_at", "last_activity", "started_at", "cloud_project_id", "mcp_version", "mcp_loaded_at", "installed_version", "installed_at"] as const) {
+  for (const key of ["project_dir", "epic_id", "last_activity_at", "last_activity", "started_at", "cloud_project_id", "database_id", "feed_project_id", "mcp_version", "mcp_loaded_at", "installed_version", "installed_at"] as const) {
     const value = text(key);
     if (value !== undefined) session[key] = value;
   }
+  if (typeof row.notification_head === "number" && Number.isSafeInteger(row.notification_head)) session.notification_head = row.notification_head;
   if (typeof row.ws_port === "number" && Number.isInteger(row.ws_port)) session.ws_port = row.ws_port;
   if (row.dormant === true) session.dormant = true;
   if (row.standby === true) session.standby = true;

@@ -269,14 +269,14 @@ impl SqlitePromptQueueStore {
         };
         // Each part gets its own durable seal, lease and receipt. Leave room
         // for the encrypted envelope, session and JSON/base64 framing.
-        const PART_BYTES: usize = 21 * 1024;
+        const PART_BYTES: usize = 16 * 1024;
         let routing = session_routing_id(session);
         let insert = |id: &str| conn.execute(
             "INSERT INTO operator_cloud_outbox (event_id, account_id, machine_id, hub_id, project_id, session_id, created_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![id, account, machine, hub, project, routing, created_at],
         );
-        if snapshot.len() + session.len() <= 31 * 1024 {
+        if snapshot.len() + session.len() <= 23 * 1024 {
             insert(event_id)?;
         } else {
             let chunks = snapshot.as_bytes().chunks(PART_BYTES);

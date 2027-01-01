@@ -9,7 +9,6 @@ import { appendInline, plainTextMarkdown, renderMarkdown } from "./markdown-rend
 import { hydrateReplyFences, hydrateReplyFiles, hydrateReplyImages } from "./reply-images";
 import { hydrateReplyLinks, parseReplyLink, replyLinksAnswer } from "./reply-links";
 import type { ProgressTask } from "./progress-model";
-import { syncReplyFold } from "./reply-fold";
 import type { ArtifactViewResult } from "./artifact-open";
 import { refusal } from "./refusal";
 import { shouldFollowTail } from "./transcript";
@@ -28,13 +27,11 @@ import { renderPairingCard, type PairingCardHandlers } from "./operator-pairing-
 import { scrollRegion, type ScrollRegion } from "./scroll-region";
 import {
   cellTone,
-  coalesceText,
   dayLabel,
   stampLabel,
   messageBlocks,
   tableCsv,
   threadModel,
-  type ThreadCoalesce,
   type ThreadGroup,
   type ThreadItem,
   type ThreadTurn,
@@ -117,6 +114,7 @@ export interface ConversationViewOptions {
   loadingEarlier?: () => boolean;
   loadingHistory?: () => boolean;
   historyError?: () => { detail: string; before?: number } | undefined;
+  retryStorage?: (reply: OperatorReply) => void;
   retryHistory?: () => void;
   openingSince?: () => number | undefined;
   historyEnd?: () => boolean;
@@ -309,9 +307,7 @@ export class ConversationView {
   private windowFrame?: number;
   private windowUp = false;
   private model?: readonly ThreadItem[];
-  private foldReplies = new Map<string, { key: string; eligible: boolean }>();
   private earlierIntent = false;
-  private expanded = new Set<string>();
   private readonly reviewedRuns = new Set<string>();
   private readonly pendingReplyLinks = new Set<number>();
   private unconfirmedByKey = new Map<string, UnconfirmedRun>();
@@ -500,8 +496,6 @@ export class ConversationView {
     });
     if (typeof ResizeObserver !== "undefined") {
       this.resize = new ResizeObserver(() => {
-        for (const node of this.msgs.querySelectorAll<HTMLElement>(".coalesce-turn")) syncClampPill(node);
-        this.syncReplyFolds();
         this.lastViewportHeight = this.element.clientHeight;
         this.fitEmptyMeta();
         this.noticeReset();
@@ -559,17 +553,6 @@ export class ConversationView {
     const work = this.options.work?.();
     if (!reuseModel || !this.model) {
       const events = this.history.visibleEvents();
-      const replies = events.filter(event => event.kind === "reply");
-      const newest = replies.filter(event => event.value.kind !== "progress").at(-1);
-      this.foldReplies = new Map(replies.map(event => {
-        const reply = event.value;
-        const kind = reply.kind ?? "answer";
-        const pending = /\]\(reply:/i.test(reply.message) && replyLinksAnswer(this.history.events, reply.notification_id) === undefined;
-        return [`reply:${reply.notification_id}`, {
-          key: `commander.reply-expanded:${JSON.stringify([reply.device_id, event.session ?? this.history.currentSession, reply.notification_id])}`,
-          eligible: event !== newest && (kind === "answer" || kind === "status") && !pending && !/^\s*>\s*\[!(?:WARNING|CAUTION)\]/im.test(reply.message),
-        }];
-      }));
       const pairing = this.options.pairing?.();
       const modelOptions = { working, historyEnd: this.options.historyEnd?.() === true, session: this.history.currentSession, ...(work ? { work } : {}), ...(pairing ? { pairing } : {}) };
       this.unconfirmedByKey = new Map();
@@ -636,7 +619,6 @@ export class ConversationView {
       this.contentChanges?.takeRecords();
       return;
     }
-    this.syncReplyFolds();
     const held = anchor && this.anchorNode(anchor);
     if (anchor && held) {
       const drift = held.getBoundingClientRect().top - anchor.top;
@@ -1121,7 +1103,6 @@ export class ConversationView {
       case "history-end": node.className = "history-end"; node.dataset.testid = "history-end"; node.textContent = item.label; return;
       case "working": this.renderWorking(node); return;
       case "pairing": if (this.options.pairingHandlers) renderPairingCard(node, item.card, this.options.pairingHandlers); return;
-      case "coalesce": this.renderCoalesce(node, item); return;
       case "group": this.renderGroup(node, item); return;
       case "work": if (rows) renderWork(node, item, rows, this.speakerOf(this.history.currentSession), (before) => this.holdWorkBlock(node, before)); return;
     }
@@ -1171,38 +1152,6 @@ export class ConversationView {
       time.dateTime = phase.lastActivityAt;
       time.textContent = new Date(phase.lastActivityAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" });
     }
-  }
-
-  private renderCoalesce(node: HTMLElement, item: ThreadCoalesce): void {
-    const document = node.ownerDocument;
-    const expanded = this.expanded.has(item.key);
-    node.className = "turn coalesce-turn";
-    const spokenStatus = this.spokenSpeakerOf(item.session);
-    speaker(node, `${spokenStatus.name}, status`, item.time, item.clockAhead, spokenStatus.description);
-    const line = document.createElement("div"); line.className = "coalesce";
-    line.dataset.testid = "coalesce";
-    line.id = `coalesce-${item.key.replace(/[^\w-]/g, "-")}`;
-    line.dataset.count = String(item.count);
-    line.dataset.expanded = String(expanded);
-    if (expanded) {
-      line.append(...item.replies.map((reply) => { const p = document.createElement("p"); appendInline(document, p, reply.message); return p; }));
-    } else {
-      appendInline(document, line, coalesceText(item));
-      line.title = item.replies.map((reply) => plainTextMarkdown(reply.message)).join("\n");
-    }
-    const more = document.createElement("button"); more.type = "button"; more.className = "coalesce-expand";
-    more.textContent = expanded ? "Show less" : "Show full update";
-    more.setAttribute("aria-expanded", String(expanded));
-    more.setAttribute("aria-controls", line.id);
-    more.hidden = !expanded && item.count < 2;
-    more.onclick = () => {
-      if (this.expanded.has(item.key)) this.expanded.delete(item.key); else this.expanded.add(item.key);
-      this.renderCoalesce(node, item);
-      node.querySelector<HTMLButtonElement>(".coalesce-expand")?.focus();
-    };
-    node.replaceChildren(line, more);
-    if (item.time) node.append(timeElement(document, item.time, item.clockAhead));
-    if (more.hidden && typeof requestAnimationFrame !== "undefined") requestAnimationFrame(() => syncClampPill(node));
   }
 
   private renderGroup(node: HTMLElement, group: ThreadGroup): void {
@@ -1542,33 +1491,19 @@ export class ConversationView {
         const receipt = document.createElement("small");
         receipt.className = "reply-storage-receipt"; receipt.dataset.testid = "reply-storage-receipt";
         receipt.textContent = "Not kept on this device yet";
+        if (this.options.retryStorage) {
+          const retry = document.createElement("button");
+          retry.type = "button";
+          retry.textContent = "Retry saving";
+          retry.onclick = () => this.options.retryStorage?.(reply);
+          receipt.append(" ", retry);
+        }
         bubble.append(receipt);
       }
     }
     bubble.dataset.replyTo = reply.reply_to === null ? "" : String(reply.reply_to);
     if (reply.reply_to_session) bubble.prepend(earlierReplyQuote(document, reply.reply_to_session, this.earlierQuestion(reply)));
     return { bubble, sheets };
-  }
-
-  private syncReplyFolds(): void {
-    for (const bubble of this.msgs.querySelectorAll<HTMLElement>(".bub.conversation-turn[data-key]")) {
-      const rule = this.foldReplies.get(bubble.dataset.key!);
-      if (!rule) continue;
-      const body = bubble.querySelector(":scope > .reply-fold-content") ?? bubble;
-      const keepVisible = [...body.children].some(node => markdownKeepsVisible.has(node)) || showsHtmlFile(bubble);
-      syncReplyFold(bubble, rule.key, rule.eligible && !keepVisible, () => {
-        this.following = false;
-        this.placePending = false;
-        const top = this.element.scrollTop;
-        return () => {
-          this.element.scrollTop = top;
-          this.lastKnownScrollTop = this.element.scrollTop;
-          this.lastScrollHeight = this.element.scrollHeight;
-          this.jump.hidden = false;
-          this.notePlace();
-        };
-      });
-    }
   }
 
   followTail(): void {
@@ -1612,13 +1547,6 @@ export class ConversationView {
   dispose(): void { this.disposed = true; clearInterval(this.phaseClock); this.threadScroll.dispose(); this.resize?.disconnect(); this.contentChanges?.disconnect(); this.element.remove(); this.pinned.remove(); this.unsent.remove(); this.jump.remove(); }
 }
 
-function syncClampPill(node: HTMLElement): void {
-  const line = node.querySelector<HTMLElement>(":scope > .coalesce");
-  const more = node.querySelector<HTMLButtonElement>(":scope > .coalesce-expand");
-  if (!line || !more || !line.isConnected || line.dataset.expanded === "true" || Number(line.dataset.count) > 1) return;
-  more.hidden = !(line.scrollHeight > line.clientHeight + 1);
-}
-
 function documentActiveKey(root: HTMLElement): string | undefined {
   const active = root.ownerDocument.activeElement;
   return active instanceof HTMLElement && root.contains(active) ? active.closest<HTMLElement>("[data-key]")?.dataset.key : undefined;
@@ -1631,7 +1559,6 @@ function signatureOf(item: ThreadItem, turnSignature: (turn: ThreadTurn) => stri
     case "history-end": return "history-end";
     case "working": return "working";
     case "pairing": return `pairing:${item.card.url}:${item.card.expired}`;
-    case "coalesce": return JSON.stringify([item.count, item.latest, item.time, item.clockAhead === true, item.replies.map((reply) => reply.notification_id)]);
     case "work": return `work:${item.events.length}`;
     case "group": return JSON.stringify([item.side, item.time, item.clockAhead === true, item.turns.map((turn) => [turn.key, turn.first, turn.last, turnSignature(turn)])]);
   }
@@ -1688,12 +1615,6 @@ function hydrateLinks(nodes: readonly HTMLElement[], reply: OperatorReply, conte
     openTask: context?.openTask,
   });
 }
-
-function showsHtmlFile(bubble: HTMLElement): boolean {
-  return [...bubble.querySelectorAll<HTMLElement>("[data-file-path]")].some(node => /\.html?$/i.test(node.dataset.filePath!) && !node.closest(".reply-markdown-document"));
-}
-
-const markdownKeepsVisible = new WeakSet<Element>();
 
 export function renderBody(document: Document, reply: OperatorReply, context?: TurnRenderContext, options: { attachments?: "inline" | "none" } = {}): HTMLElement[] {
   const nodes: HTMLElement[] = [];
@@ -1755,10 +1676,6 @@ export function renderBody(document: Document, reply: OperatorReply, context?: T
     }
     table.append(scroll, actions, status);
     nodes.push(table);
-  }
-  for (const node of nodes) {
-    const selector = '.markdown-callout[data-kind="warning"], .markdown-callout[data-kind="caution"], .code-frame, .evi';
-    if (node.matches(selector) || node.querySelector(selector)) markdownKeepsVisible.add(node);
   }
   hydrateLinks(nodes, reply, context);
   if (options.attachments === "none") return withReplyImages(nodes, context);

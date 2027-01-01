@@ -1821,6 +1821,13 @@ pub fn execute_at_with_scope_and_environment(cas_root: &Path, args: &[String], c
                 Err(error) => return Err(error.into()),
             }
         }
+        for (path, record) in stability::records(&cas_root, &repo, &head)? {
+            if record.head != head && [&ran, &requested].into_iter().any(|selection|
+                path == selection_receipt_path(&cas_root, &repo, &record.head, selection))
+            {
+                std::fs::remove_file(path)?;
+            }
+        }
         if withdraw_crate_scope {
             withdrawn.extend(widened::invalidate(&cas_root, &repo, &head, &scope)?);
         }

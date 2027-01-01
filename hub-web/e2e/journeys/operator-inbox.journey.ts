@@ -887,7 +887,7 @@ test("HUB-J19 two projects sharing a session name keep their own replies", journ
     await page.context().unroute(`${OPERATOR_CLOUD}/api/operator/**`);
     await page.reload();
     await showConversationList(page);
-    await page.getByRole("navigation", { name: "Choose a supervisor" }).getByRole("button", { name: /^storefront on / }).first().click();
+    await page.getByRole("navigation", { name: "Choose a supervisor" }).getByRole("button", { name: /^storefront on / }).and(page.locator(".conversation-row")).click();
     const earlier = page.getByRole("region", { name: "Earlier sessions" }).getByRole("group");
     await earlier.locator("summary").click();
     await expect(earlier).toContainText("Cassy live reply.");
@@ -895,9 +895,14 @@ test("HUB-J19 two projects sharing a session name keep their own replies", journ
     await expect(log).toContainText("New local answer.");
     await expect(log).not.toContainText("Cassy");
     await expect(log).not.toContainText("Warehouse answer.");
+  });
+  await journey.stage("Reconnecting keeps the new reply separate from the detached history", async () => {
     await hub.up(HUB);
     await page.reload();
     await openConversation(page, "storefront");
+    await hub.waitFor(() => hub.hasSocket(SESSION));
     await expect(log.getByText("New local answer.", { exact: true })).toHaveCount(1);
+    await expect(log).not.toContainText("Warehouse answer.");
+    await expect(page.getByRole("region", { name: "Earlier sessions" })).toContainText(large);
   });
 });

@@ -137,12 +137,13 @@ describe("inbox projection", () => {
   it("groups one machine's turns by project and session in feed order and drops duplicates", () => {
     const long = "another project's 9 ".repeat(4_000);
     const reply = { ...hubTurn({ prompt_id: 9, target: "operator", prompt: "r", factory_session: "a" }), checkout_id: "first" };
+    const other = { ...reply, checkout_id: "second", event_id: "other", snapshot: { ...reply.snapshot, prompt: "other checkout" } };
     const events = [
       event(hubTurn({ prompt_id: 7, target: "operator", prompt: "first", factory_session: "a" })),
       event(hubTurn({ prompt_id: 8, target: "operator", prompt: "other", factory_session: "b" }), { sessionId: "s_b" }),
       event(reply),
       event(reply),
-      event({ ...reply, checkout_id: "second", event_id: "other", snapshot: { ...reply.snapshot, prompt: "other checkout" } }),
+      event(other),
       event(hubTurn({ prompt_id: 10, target: "operator", prompt: "elsewhere", factory_session: "a" }), { hubId: "hub-2" }),
       ...partsOf(hubTurn({ prompt_id: 9, target: "operator", prompt: long, factory_session: "a" }), { projectId: "p2" }),
       event(hubTurn({ prompt_id: 12, source: "terminal", target: "terminal-history", prompt: "asked", factory_session: "a" })),
@@ -154,7 +155,7 @@ describe("inbox projection", () => {
       ["p1", "b", [8]],
       ["p2", "a", [9, 12]],
     ]);
-    expect(threads[0]!.turns[2]).toMatchObject({ checkoutId: "second", message: "other checkout" });
+    expect(threads[0]!.turns[2]).toMatchObject({ checkoutId: other.checkout_id, message: other.snapshot.prompt });
     expect(threads[2]!.turns[0]).toMatchObject({ projectId: "p2", message: long });
   });
 });

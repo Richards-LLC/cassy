@@ -1683,10 +1683,11 @@ impl CloudSyncer {
             pull_url = format!("{pull_url}?{}", params.join("&"));
         }
 
-        let response = ureq::get(&pull_url)
-            .timeout(self.config.timeout)
-            .set("Authorization", &format!("Bearer {token}"))
-            .call();
+        // Retry only the refused GET, before applying rows or moving the cursor.
+        let request = ureq::get(&pull_url).set("Authorization", &format!("Bearer {token}"));
+        let response = crate::rate_limit::call_with_budget(self.config.timeout, |left| {
+            request.clone().timeout(left).call()
+        });
 
         let body: TeamPullResponse = match response {
             Ok(resp) => resp

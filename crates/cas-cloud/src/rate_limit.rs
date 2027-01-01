@@ -1,4 +1,4 @@
-//! Bounded retries for idempotent cleanup requests. Call only off-loop.
+//! Bounded retries for idempotent requests. Call only off-loop.
 use std::time::{Duration, Instant};
 
 pub const CLEANUP_BUDGET: Duration = Duration::from_secs(5);
@@ -21,13 +21,21 @@ pub fn retry_after(response: &ureq::Response) -> Option<Duration> {
     )
 }
 
+/// Cleanup and peer mail must also fit within the short cleanup budget.
+pub fn call(
+    budget: Duration,
+    request: impl FnMut(Duration) -> Result<ureq::Response, ureq::Error>,
+) -> Result<ureq::Response, ureq::Error> {
+    call_with_budget(budget.min(CLEANUP_BUDGET), request)
+}
+
 /// A single budget covers requests and sleeps. A server delay outside that
 /// budget is returned without an early retry; durable callers schedule it later.
-pub fn call(
+pub(crate) fn call_with_budget(
     budget: Duration,
     mut request: impl FnMut(Duration) -> Result<ureq::Response, ureq::Error>,
 ) -> Result<ureq::Response, ureq::Error> {
-    let deadline = Instant::now() + budget.min(CLEANUP_BUDGET);
+    let deadline = Instant::now() + budget;
     for attempt in 0..ATTEMPTS {
         let response = request(
             deadline

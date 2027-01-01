@@ -169,9 +169,9 @@ fn test_opencode_profile_reaches_opencode_or_is_refused() {
         (&["--bare", "work", "--continue"][..], "--continue --standalone"),
         (&["--bare", "work", "."], ". --standalone"),
         (&["--bare", "work", "models"], "models --standalone"),
-        (&["--bare", "work", "run", "--", "hi"], "run --standalone -- hi"),
+        (&["--bare", "work", "run", "--json", "--", "hi"], "run --json --standalone -- hi"),
         (&["--bare", "work", "debug", "paths"], "debug paths"),
-        (&["login", "work", "deepseek"], "auth login deepseek --standalone"),
+        (&["login", "work", "deepseek", "--verbose"], "auth login deepseek --verbose --standalone"),
     ] {
         opencode(args).success().stdout(predicate::str::contains(format!("{0}/config/opencode {0}/data {sent}\n", root.display())));
     }
@@ -189,9 +189,14 @@ fn test_opencode_profile_reaches_opencode_or_is_refused() {
             .stderr(predicate::str::contains("Profiles here: main, work").and(predicate::str::contains("cas opencode login wrok")));
     }
     // Factory commands stay commands, with or without a profile before them.
-    for command in [&["doctor", "--help"][..], &["work", "doctor", "--help"], &["--workers", "1", "sessions", "--help"]] {
+    for command in [&["doctor", "--help"][..], &["work", "doctor", "--full", "-v", "--help"], &["--workers", "1", "sessions", "--help"]] {
         opencode(command).success().stdout(predicate::str::contains("Usage: cas opencode"));
     }
+    // Doctor still reports JSON when required backends are missing in this home.
+    let report = opencode_from(work, &["main", "doctor", "--json"])
+        .stderr(predicate::str::contains("Using OpenCode profile: main"));
+    let json: serde_json::Value = serde_json::from_slice(&report.get_output().stdout).unwrap();
+    assert!(json["rows"].as_array().unwrap().iter().any(|row| row["name"] == "OpenCode"));
     opencode(&["sessions"]).success();
     let refused = || {
         opencode(&["login", "doctor"]).failure()

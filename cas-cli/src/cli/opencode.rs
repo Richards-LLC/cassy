@@ -13,7 +13,7 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use cas_pty::opencode::{ACCOUNT_ROOT_ENV, account_root_env};
 use cas_pty::{LocalSelection, OpenCodeAt, OpenCodeProfile, PROFILE_OVERRIDES, ServingRoute, opencode_profiles, resolve_opencode_profile};
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand};
 
 use super::Cli;
 use super::factory::{FactoryArgs, FactoryCommands};
@@ -45,6 +45,9 @@ pub struct OpenCodeArgs {
     // beside a positional of its own.
     #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
     pub args: Vec<OsString>,
+
+    #[arg(skip)]
+    launch: Option<Box<LaunchArgs>>,
 }
 
 #[derive(Subcommand, Clone, Debug)]
@@ -91,7 +94,7 @@ fn refuse_command_name(name: &str) -> Result<()> {
 static SELECTED_PROFILE: std::sync::OnceLock<OpenCodeProfile> = std::sync::OnceLock::new();
 
 /// Launch factory with OpenCode as the supervisor (shortcut for `cas factory --supervisor-cli=opencode`)
-#[derive(Parser)]
+#[derive(Parser, Clone, Debug)]
 #[command(name = "cas opencode")]
 struct LaunchArgs {
     /// Model the supervisor runs, as OpenCode names it.
@@ -112,11 +115,27 @@ impl OpenCodeArgs {
         &self.args[usize::from(self.profile().is_some())..]
     }
 
-    /// The factory launch these arguments ask for. Exits on `--help` or a bad flag.
-    pub(crate) fn factory_args(&self) -> FactoryArgs {
+    /// The trailing positional captures even global flags after a profile.
+    /// Let clap parse them with the factory options before logging starts.
+    pub(super) fn parse_launch(&mut self, root: &clap::Command) -> Result<Option<clap::ArgMatches>, clap::Error> {
+        if self.bare || self.list_profiles || self.command.is_some() {
+            return Ok(None);
+        }
+        let globals = root.get_arguments().filter(|arg| arg.is_global_set()).cloned();
         let name = OsString::from("cas opencode");
-        let LaunchArgs { model, factory: mut args } =
-            LaunchArgs::parse_from(std::iter::once(&name).chain(self.passthrough_args()));
+        let mut matches = LaunchArgs::command()
+            .args(globals)
+            .try_get_matches_from(std::iter::once(&name).chain(self.passthrough_args()))?;
+        self.launch = Some(Box::new(LaunchArgs::from_arg_matches_mut(&mut matches)?));
+        Ok(Some(matches))
+    }
+
+    /// The factory launch these arguments ask for.
+    pub(crate) fn factory_args(&self) -> FactoryArgs {
+        let LaunchArgs { model, factory: mut args } = self.launch.as_deref().cloned().unwrap_or_else(|| {
+            let name = OsString::from("cas opencode");
+            LaunchArgs::parse_from(std::iter::once(&name).chain(self.passthrough_args()))
+        });
         if let Some(OpenCodeCommand::Factory(command)) = &self.command {
             args.command = Some(command.clone());
         }

@@ -182,10 +182,17 @@ where
     I: IntoIterator<Item = T>,
     T: Into<std::ffi::OsString> + Clone,
 {
-    let matches = Cli::command()
-        .before_help(help_wordmark())
-        .try_get_matches_from(args)?;
-    Cli::from_arg_matches(&matches)
+    let mut command = Cli::command().before_help(help_wordmark());
+    let matches = command.try_get_matches_from_mut(args)?;
+    let mut cli = Cli::from_arg_matches(&matches)?;
+    if let Some(Commands::OpenCode(args)) = &mut cli.command
+        && let Some(flags) = args.parse_launch(&command)?
+    {
+        cli.json |= flags.get_flag("json");
+        cli.full |= flags.get_flag("full");
+        cli.verbose |= flags.get_flag("verbose");
+    }
+    Ok(cli)
 }
 
 /// Where `cas hub serve` writes its tracing log (cas-093a).

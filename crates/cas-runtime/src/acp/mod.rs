@@ -669,6 +669,7 @@ impl Host {
     /// The new conversation can take prompts: send what waited for it.
     fn opened(&mut self) -> anyhow::Result<()> {
         self.opening = None;
+        self.screen.line("● New conversation");
         self.next_prompt()?;
         let held = std::mem::take(&mut self.held);
         self.keys(held)

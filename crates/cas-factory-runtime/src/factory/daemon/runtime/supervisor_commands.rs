@@ -633,6 +633,8 @@ fn native_observation(command: Command, before: &str, current: &str, output: &st
                 Some(("Codex returned to its fresh native welcome prompt after Clear.".into(), false)),
         Command::Clear if (fresh("use /dashboard to switch between sessions") || fresh("antigravity cli")) && idle_prompt(current) =>
             Some(("The harness started a fresh conversation after Clear.".into(), false)),
+        Command::Clear if (fresh("ask anything… \"") || fresh("● new conversation")) && (idle_prompt(current) || opencode_prompt(current, false)) =>
+            Some(("The harness started a fresh conversation after Clear.".into(), false)),
         Command::Rewind if current != before && picker_open(command, before, current) =>
             Some(("The harness opened its rewind picker. Choose a message in the pane, or close the picker here.".into(), true)),
         _ => None,

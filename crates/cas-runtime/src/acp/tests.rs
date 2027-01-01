@@ -120,6 +120,7 @@ fn the_pane_host_carries_refusals_background_replies_queued_prompts_and_cancel()
         key(b"still\r");
         shown.wait_for("GOT still @ses_1");
         key(b"/clear\r");
+        shown.wait_for("● New conversation");
         shown.wait_for("GOT after @ses_3");
         key(b"/exit\r");
         assert!(running.join().unwrap() < Duration::from_secs(3));

@@ -48,6 +48,11 @@ pub fn opencode_takes_a_command_only_at_its_empty_composer() {
         assert!(native_observation(Command::Rewind, &chat("", ""), &open, "").is_some_and(|(_, open)| open), "{title}");
     }
     assert!(native_observation(Command::Rewind, "", &chat("", ""), "").is_none());
+    // `/clear` returns it to the start page; over ACP the pane host says so.
+    let over_acp = chat("", "").replace("MOCKOK hello there", "● New conversation");
+    for (now, cleared) in [(&start, true), (&over_acp, true), (&chat("", "").replace("MOCKOK hello there", "✗ No new conversation: no room"), false)] {
+        assert_eq!(native_observation(Command::Clear, &chat("", ""), now, "").is_some(), cleared, "{now}");
+    }
 }
 
 #[test]
@@ -934,10 +939,9 @@ pub fn command_echo_is_not_execution_and_codex_model_selection_reads_only_its_ow
     for cli in [cas_mux::SupervisorCli::Codex, cas_mux::SupervisorCli::OpenCode] {
         assert_eq!(reload.mapping(cli), None);
     }
-    for cli in [cas_mux::SupervisorCli::Claude, cas_mux::SupervisorCli::Codex, cas_mux::SupervisorCli::Grok, cas_mux::SupervisorCli::Agy] {
+    for cli in [cas_mux::SupervisorCli::Claude, cas_mux::SupervisorCli::Codex, cas_mux::SupervisorCli::Grok, cas_mux::SupervisorCli::Agy, cas_mux::SupervisorCli::OpenCode] {
         assert_eq!(Command::Clear.mapping(cli), Some("/clear"));
     }
-    assert_eq!(Command::Clear.mapping(cas_mux::SupervisorCli::OpenCode), None);
     assert!(native_observation(reload, "❯", "❯ /mcp reconnect cas\nSuccessfully reconnected to cas\n❯", "").is_none(), "only registry process/version evidence may confirm reload");
     assert!(native_observation(Command::Rewind, "❯", "Rewind\nRestore conversation\nNever mind", "").is_some_and(|(_, open)| open));
     assert!(native_observation(Command::Rewind, "│ ❯ │", "│ ❯ │\nSelect a message to rewind to", "").is_some_and(|(_, open)| open), "Grok keeps its prompt drawn under an overlay");

@@ -1067,18 +1067,16 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
         });
       });
     }
-    test("HUB-J27 OpenCode offers its own commands and names what it lacks", journeyPart, async ({ page, journey }) => {
+    test("HUB-J27 OpenCode offers its own commands", journeyPart, async ({ page, journey }) => {
       const machine = { ...ATLAS, sessions: ATLAS.sessions.map(session => ({ ...session, harness: "opencode" as const, ...currentModel("opencode"), usage: { source: "OpenCode's session record", windows: [{ name: "Context", used_percent: 20, resets_at: null }] } })) };
       const hub = await journey.hub({ machines: [machine], paired: ["atlas"], commands: [PELICAN] });
-      await journey.stage("Read OpenCode's list, with Clear unavailable", async () => {
+      await journey.stage("Read OpenCode's list, with every command offered", async () => {
         await journey.open();
         await conversationRow(page).click();
         await expect(page.locator(".conversation-model")).toContainText("studio/qwen4-35b");
         await hub.waitFor(() => hub.attaches.includes(PELICAN));
         await openCommands(page);
-        for (const id of ["model", "usage", "compact", "mcp", "rewind", "finish", "standby", "exit", "shell"]) await expect(commandButton(page, id)).not.toHaveAttribute("aria-disabled", "true");
-        await expect(commandButton(page, "clear")).toHaveAttribute("aria-disabled", "true");
-        await expect(commandButton(page, "clear")).toContainText("Unavailable");
+        for (const id of ["model", "usage", "compact", "mcp", "clear", "rewind", "finish", "standby", "exit", "shell"]) await expect(commandButton(page, id)).not.toHaveAttribute("aria-disabled", "true");
         await captureReload(page, "controls-opencode", viewport.width);
       });
       await journey.stage("Refresh the loaded local models, keep the model on a stale pick, then switch", async () => {

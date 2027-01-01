@@ -195,8 +195,7 @@ impl SupervisorCommand {
         use cas_mux::SupervisorCli::{Agy, Claude, Codex, Grok, OpenCode};
         match (harness, self) {
             (_, Self::Compact) => Some("/compact"),
-            // OpenCode's `/clear` opens another session, which Cassy does not follow.
-            (Claude | Codex | Grok | Agy, Self::Clear) => Some("/clear"),
+            (_, Self::Clear) => Some("/clear"),
             (_, Self::Exit) => Some("/exit"),
             (Claude | Grok | Agy, Self::Rewind) => Some("/rewind"),
             (OpenCode, Self::Rewind) => Some("/timeline"),
@@ -313,10 +312,10 @@ mod tests {
         assert!(missing(Agy).is_empty());
         // The header's usage pill is offered on all five, so the Usage row never reads Unavailable beside it.
         assert!([Claude, Codex, Grok, Agy, OpenCode].into_iter().all(|cli| offered(cli).contains(&SupervisorCommand::Usage)));
-        assert_eq!(missing(OpenCode), [SupervisorCommand::Clear]);
-        for (cli, lacks) in [(Agy, vec![SupervisorCommand::Rewind]), (OpenCode, vec![SupervisorCommand::Clear, SupervisorCommand::Rewind])] {
+        assert!(missing(OpenCode).is_empty());
+        for cli in [Agy, OpenCode] {
             let over_acp = SupervisorCommand::entries(cli, TransportKind::Acp);
-            assert_eq!(over_acp.iter().filter(|entry| !entry.available).map(|entry| entry.id).collect::<Vec<_>>(), lacks);
+            assert_eq!(over_acp.iter().filter(|entry| !entry.available).map(|entry| entry.id).collect::<Vec<_>>(), [SupervisorCommand::Rewind]);
         }
         let entry = |cli, id| entries(cli).into_iter().find(|entry| entry.id == id).unwrap();
         for cli in [Codex, Grok, Agy, OpenCode] {

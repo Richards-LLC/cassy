@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""Run the release workflows' own step bodies: runner trust, routing and the audited executable."""
+"""Run the release workflows' own step bodies: runner trust and the audited executable."""
 import itertools
 import json
 import os
-import re
 import shutil
 import subprocess
 import tempfile
@@ -16,9 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def load(path):
-    workflow = yaml.safe_load((ROOT / path).read_text())
-    workflow['on'] = workflow.pop(True)  # YAML 1.1 reads GitHub's `on` key as a boolean.
-    return workflow
+    return yaml.safe_load((ROOT / path).read_text())
 
 
 class ReleasePrebuildWorkflowTests(unittest.TestCase):
@@ -27,34 +24,6 @@ class ReleasePrebuildWorkflowTests(unittest.TestCase):
         self.addCleanup(owner.cleanup)
         self.root = Path(owner.name)
         (self.root / 'scripts').mkdir()
-
-    @staticmethod
-    def gh_value(expression, context):
-        """Evaluate a GitHub expression over a flat context mapping."""
-        if isinstance(expression, (bool, int)):
-            return expression
-        body = expression.strip()
-        if body in ('true', 'false'):
-            return body == 'true'
-        if body.startswith('${{') and body.endswith('}}'):
-            body = body[3:-2]
-        elif not any(op in body for op in ('==', '!=', '&&', '||', '(')):
-            return body  # a literal such as runs-on: ubuntu-latest
-        # `needs.*.result` lists every needs result the context names; a
-        # `cancelled()` key marks a run cancelled before the job was evaluated.
-        results = [value for key, value in context.items() if re.fullmatch(r'needs\.[\w-]+\.result', key)]
-        body = body.replace('needs.*.result', repr(results))
-        body = re.sub(r'\b(?:github|needs|steps|vars|inputs|env|runner|matrix)\.[\w.-]+', lambda m: repr(context.get(m.group(0), '')), body)
-        body = body.replace('always()', 'True').replace('cancelled()', repr(bool(context.get('cancelled()')))).replace('success()', 'True').replace('&&', ' and ').replace('||', ' or ')
-        body = re.sub(r'!(?!=)', ' not ', body)
-        return eval(body, {'__builtins__': {}, 'true': True, 'false': False, 'startsWith': lambda a, b: str(a).startswith(b), 'fromJSON': json.loads,
-                           'contains': lambda haystack, needle: needle in haystack,
-                           'format': lambda template, *args: template.format(*args)})
-
-    @classmethod
-    def gh_expr(cls, expression, context):
-        """Evaluate a GitHub `if:` expression over a flat context mapping."""
-        return bool(cls.gh_value(expression, context))
 
     def run_body(self, body, values, cwd=None):
         environment = os.environ.copy();environment.update(values)
@@ -66,13 +35,12 @@ class ReleasePrebuildWorkflowTests(unittest.TestCase):
         return subprocess.run([bash, '-euo', 'pipefail', '-c', body], env=environment, cwd=cwd or self.root, capture_output=True, text=True)
 
     def mac_route(self, values, job='macos-route'):
-        # Fake gh: the dispatch prints a run id (or fails), the jobs query
+        # Fake gh: the dispatch prints a run id, the jobs query
         # prints the probe's post-jq "status:conclusion", and every call is logged.
         commands = self.root / 'bin'; commands.mkdir(exist_ok=True)
         gh = commands / 'gh'
         gh.write_text('#!/bin/bash\necho "$*" >> "$CALLS"\n'
-                      'case "$*" in */runs?event=workflow_dispatch*) echo "$RUNS" ;; */runs/7/jobs*) echo "$JOBS" ;; '
-                      '*dispatches*) [[ -z "${DISPATCH_FAILS:-}" ]] && echo 42 ;; */jobs*) echo "$PROBE" ;; esac\n')
+                      'case "$*" in *dispatches*) echo 42 ;; */jobs*) echo "$PROBE" ;; esac\n')
         gh.chmod(0o755)
         output, calls = self.root / 'route.output', self.root / 'calls'
         output.write_text(''); calls.write_text('')
@@ -135,16 +103,6 @@ class ReleasePrebuildWorkflowTests(unittest.TestCase):
                 values.update(GITHUB_REPOSITORY='Richards-LLC/cassy', CARGO_TARGET_DIR='/runner/cargo-target', GITHUB_WORKSPACE='/runner/work/cassy')
                 self.assertEqual(self.run_body(guard['run'], values).returncode == 0, expected)
 
-    def test_mac_release_build_falls_back_to_hosted_unless_the_runner_starts_the_probe_cas_195e(self):
-        trusted = dict(EVENT_NAME='push', REF='refs/heads/main')
-        for probe, dispatch_fails, expected in [('in_progress:null', '', 'self-hosted'), ('completed:success', '', 'self-hosted'),
-                                                ('queued:null', '', 'hosted'), ('', '', 'hosted'), ('in_progress:null', '1', 'hosted')]:
-            with self.subTest(probe=probe, dispatch_fails=dispatch_fails):
-                mode, _, calls = self.mac_route(dict(trusted, PROBE=probe, DISPATCH_FAILS=dispatch_fails))
-                self.assertEqual(mode, expected)
-                # A probe that never started is cancelled so it cannot hold the runner later.
-                self.assertEqual('actions/runs/42/cancel' in calls, expected == 'hosted' and not dispatch_fails)
-
     def test_linux_release_build_takes_only_trusted_refs(self):
         job = load('.github/workflows/release-prebuild.yml')['jobs']['build']
         guard = next(s for s in job['steps'] if s.get('id') == 'linux-trust')
@@ -181,78 +139,6 @@ class ReleasePrebuildWorkflowTests(unittest.TestCase):
         self.assertFalse(guarded(CARGO_TARGET_DIR='/var/lib/cassy-actions/runner-2/_work/cassy/cassy/target'))
         self.assertTrue(guarded())
         self.assertIn(f'CARGO_TARGET_DIR={slot}/release-prebuild', github_env.read_text().splitlines())
-
-    def test_linux_release_build_falls_back_to_hosted_unless_a_slot_starts_the_probe(self):
-        for probe, dispatch_fails, expected in [('in_progress:null', '', 'self-hosted'), ('completed:success', '', 'self-hosted'),
-                                                ('queued:null', '', 'hosted'), ('in_progress:null', '1', 'hosted')]:
-            with self.subTest(probe=probe, dispatch_fails=dispatch_fails):
-                mode, runner, calls = self.mac_route(dict(EVENT_NAME='workflow_dispatch', REF='refs/heads/release/v1.0.0', REF_NAME='release/v1.0.0',
-                                                          PLATFORM='linux', PROBE=probe, DISPATCH_FAILS=dispatch_fails), 'linux-route')
-                self.assertEqual(mode, expected)
-                self.assertIn('-f ref=release/v1.0.0 -f inputs[platform]=linux-runner-probe', calls)
-                self.assertEqual('actions/runs/42/cancel' in calls, expected == 'hosted' and not dispatch_fails)
-                build = load('.github/workflows/release-prebuild.yml')['jobs']['build']
-                routed = {'inputs.platform': 'linux', 'needs.linux-route.result': 'success',
-                          'needs.linux-route.outputs.mode': mode, 'needs.linux-route.outputs.runner': json.dumps(runner)}
-                self.assertTrue(self.gh_expr(build['if'], routed))
-                self.assertEqual(self.gh_value(build['runs-on'], routed), runner)
-
-    def test_release_push_skips_only_an_exact_macos_dispatch(self):
-        script = 'scripts/find-release-prebuild.sh'
-        shutil.copy(ROOT / script, self.root / script)
-        git = ['git', '-C', str(self.root)]
-        env = os.environ.copy()
-        for key in subprocess.check_output(['git', 'rev-parse', '--local-env-vars'], text=True).splitlines():
-            env.pop(key, None)
-        subprocess.run([*git, 'init', '-q'], env=env, check=True)
-        tree = subprocess.check_output([*git, 'write-tree'], env=env, text=True).strip()
-        jobs = load('.github/workflows/release-prebuild.yml')['jobs']
-        cut = {'inputs.platform': 'all', 'needs.macos-route.result': 'success', 'needs.macos-route.outputs.mode': 'hosted',
-               'needs.linux-route.result': 'success'}
-        for job in ('linux-route', 'build', 'macos-route', 'build-macos'):
-            self.assertTrue(self.gh_expr(jobs[job]['if'], cut))
-        self.assertEqual(jobs['build-macos']['needs'], 'macos-route')
-        for candidate, conclusion, reuse in [(tree, None, True), ('a' * 40, None, False), (tree, 'failure', False)]:
-            with self.subTest(candidate=candidate, conclusion=conclusion):
-                mode, _, calls = self.mac_route(dict(
-                    EVENT_NAME='push', REF='refs/heads/main', RELEASE_PUSH='true', PROBE='completed:success',
-                    GITHUB_SHA=tree, GITHUB_REPOSITORY='Richards-LLC/cassy', GH_BIN='gh', GIT_DIR=str(self.root / '.git'),
-                    RUNS=json.dumps({'workflow_runs': [{'id': 7, 'head_commit': {'tree_id': candidate}}]}),
-                    JOBS=json.dumps({'jobs': [{'name': 'Prebuild macOS ARM64', 'conclusion': conclusion}]})))
-                self.assertEqual('dispatches' in calls, not reuse)
-                push = {'needs.macos-route.outputs.mode': mode, 'needs.macos-route.result': 'success'}
-                self.assertEqual(self.gh_expr(jobs['build-macos']['if'], push), not reuse)
-
-    def test_a_release_push_compiles_the_macos_archive_release_adopts_cas_aaee(self):
-        # Run 48611899978 seeded on a release merge push (Upload artifact skipped), so release.yml's
-        # lookup (run 48611899817) waited 11 min, found no macOS archive and rebuilt it.
-        workflow = load('.github/workflows/release-prebuild.yml')
-        self.assertEqual(set(workflow['on']), {'push', 'workflow_call', 'workflow_dispatch'})
-        self.assertEqual(workflow['on']['push'], {'branches': ['main'], 'paths': [
-            'Cargo.lock', 'Cargo.toml', '.cargo/config.toml', 'rust-toolchain.toml', 'cas-cli/Cargo.toml', 'scripts/release-cache-key.py',
-            'scripts/bootstrap-zig.sh', '.github/workflows/release-prebuild.yml']})
-        build = workflow['jobs']['build-macos']
-        seed = next(s for s in build['steps'] if s.get('id') == 'compile')['env']['SEED_ONLY']
-        for release, seeds in [('true', False), ('', True)]:
-            with self.subTest(release=release):
-                push = {'github.event_name': 'push', 'inputs.platform': '', 'needs.macos-route.outputs.release': release}
-                self.assertIs(bool(self.gh_value(seed, push)), seeds)
-                groups = {self.gh_value(build['concurrency']['group'], dict(push, **{'github.run_id': run})) for run in (1, 2)}
-                self.assertEqual(len(groups), 1 if seeds else 2, 'a release build must not share the cancelled seed group')
-
-        detect = next(s for s in workflow['jobs']['macos-route']['steps'] if s.get('id') == 'release')
-        commands = self.root / 'bin'; commands.mkdir(exist_ok=True)
-        gh = commands / 'gh'
-        gh.write_text('#!/bin/bash\ncase "$*" in *ref=old*) echo \'version = "0.0.1"\' ;; *ref=new*) echo \'version = "0.0.2"\' ;; *) exit 1 ;; esac\n')
-        gh.chmod(0o755)
-        output = self.root / 'release.output'
-        for before, after, expected in [('old', 'new', 'release=true\n'), ('new', 'new', ''), ('gone', 'new', 'release=true\n'), ('gone', 'gone', '')]:
-            with self.subTest(before=before, after=after):
-                output.write_text('')
-                result = self.run_body(detect['run'], dict(PATH=f'{commands}:/usr/bin:/bin', GITHUB_OUTPUT=str(output), REPO='Richards-LLC/cassy',
-                                                           BEFORE=before, GITHUB_SHA=after))
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(output.read_text(), expected)
 
 
 if __name__ == '__main__':

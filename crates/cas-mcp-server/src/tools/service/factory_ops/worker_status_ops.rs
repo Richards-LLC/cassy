@@ -80,7 +80,7 @@ impl CasService {
                     && !registered.contains(name.as_str()))
                 .collect::<std::collections::HashSet<_>>().len().to_string())
             .unwrap_or_else(|_| "unknown".into());
-        binary_versions.push_str(&format!("\nRegistered active workers: {} | Queued or starting launches: {queued}", registered.len()));
+        let counts = format!("Registered active workers: {} | Queued or starting launches: {queued}", registered.len());
         // Admission also reserves slots for launches that have not registered yet.
         binary_versions.push_str(&match crate::factory_build_routing::live_workers(&self.inner.cas_root) {
             Ok(live) => format!("\nWorker capacity: {}", live.render(&config).replacen(" live on this machine", " slots occupied on this machine", 1)),
@@ -137,7 +137,7 @@ impl CasService {
             for agent in &scoped_workers {
                 if let Some(line) = refusal_line(agent) { summary.push_str(&format!("\n{}: {line}", agent.name)); }
             }
-            summary.push_str(&format!("\n{attention}{binary_versions}"));
+            summary.push_str(&format!("\n{counts}\n{attention}{binary_versions}"));
             let capacity = crate::factory_capacity_wait::render(&self.inner.cas_root,
                 factory_session.as_deref(), chrono::Utc::now());
             if !capacity.is_empty() { summary.push_str(&format!("\n{capacity}")); }
@@ -453,7 +453,7 @@ impl CasService {
 
         if agents.is_empty() {
             let mut msg = format!(
-                "{}\n{idle_peer_hint}No active agents registered in this scope.\n\nNote: Factory TUI must be running for agents to be registered.",
+                "{}\n{counts}\n{idle_peer_hint}No active agents registered in this scope.\n\nNote: Factory TUI must be running for agents to be registered.",
                 render_worker_status_scope(
                     factory_session.as_deref(),
                     scoped_worker_count,
@@ -494,7 +494,7 @@ impl CasService {
 
         let owned = supervisor_owned_workers();
         let mut output = format!(
-            "Worker Status\n=============\n{}\n\n",
+            "Worker Status\n=============\n{}\n{counts}\n\n",
             render_worker_status_scope(
                 factory_session.as_deref(),
                 scoped_worker_count,

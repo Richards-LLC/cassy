@@ -25,6 +25,8 @@ pub struct Estimate {
     pub typical_minutes: Option<f64>,
     pub bad_day_minutes: Option<f64>,
     pub evidence_count: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub evidence_source: Option<String>,
     pub references: Vec<EstimateReference>,
     pub calibration: String,
     pub estimate_id: Option<String>,
@@ -79,10 +81,8 @@ impl Estimate {
                 self.subject, self.evidence_count
             ),
         };
-        if matches!(self.subject_kind.as_str(), "pipeline" | "release") {
-            let check = if self.subject_kind == "release" { "release_total" }
-                else { self.subject.split(':').next().unwrap_or_default() };
-            output.push_str(&format!("\n  Local quality ledger, {check}, {} distinct samples", self.evidence_count));
+        if let Some(source) = &self.evidence_source {
+            output.push_str(&format!("\n  {source}"));
         }
         if let Some(active) = &self.active {
             if let Some(start) = &active.start {
@@ -214,6 +214,7 @@ pub fn estimate(
     let limit = limit.clamp(1, 200);
     let mut details = Vec::new();
     let mut walk_start = None;
+    let mut ledger_check = None;
     let mut samples: Vec<EstimateReference> = if matches!(kind, "task" | "epic" | "walk") {
         let store = crate::store::open_task_store(root)?;
         let target_task = store.get(subject)?;
@@ -293,6 +294,7 @@ pub fn estimate(
         if kind == "pipeline" && !PIPELINES.contains(&stage) {
             bail!("pipeline must be one of {}", PIPELINES.join(", "));
         }
+        ledger_check = Some(stage);
         let now = Utc::now();
         cas_store::quality_check_samples(root, stage, limit)?
             .into_iter()
@@ -331,6 +333,9 @@ pub fn estimate(
         typical_minutes: typical,
         bad_day_minutes: bad_day,
         evidence_count: count,
+        evidence_source: ledger_check.map(|check| format!(
+            "Local quality ledger, {check}, {count} distinct sample{}", if count == 1 { "" } else { "s" }
+        )),
         references: samples,
         calibration: if count < MIN_REFERENCES {
             format!("uncalibrated: {count} references")
@@ -788,7 +793,9 @@ mod tests {
             record_pipeline_completion(&root, stage, id + 10, None, start - TimeDelta::minutes(duration), start, None);
             let result = estimate(&root, "pipeline", stage, Some(&sha), "operator", 20, false).unwrap();
             assert_eq!(result.evidence_count, 1);
-            assert!(result.render().contains(&format!("Local quality ledger, {stage}, 1 distinct samples")));
+            let source = format!("Local quality ledger, {stage}, 1 distinct sample");
+            assert!(result.render().contains(&source));
+            assert_eq!(serde_json::to_value(&result).unwrap()["evidence_source"], source);
             let active = result.active.unwrap();
             assert_eq!(active.start.as_ref().unwrap().run_id, Some(id));
             assert_eq!(active.start.unwrap().started_at, start);

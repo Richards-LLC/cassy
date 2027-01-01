@@ -4108,6 +4108,9 @@ async fn test_worker_status_default_view_lists_every_live_worker_before_dead_row
     request.full = Some(true);
     let full = get_text(&env.service.factory_request(Parameters(request)).await.expect("full"));
     assert!(full.contains("Workers (8):"), "{full}");
+    for view in [&text, &summary, &full] {
+        assert!(view.contains("Registered active workers: 8 | Queued or starting launches: 0"), "{view}");
+    }
     for name in (0..8).map(|n| format!("live-worker-{n}")) {
         assert!(summary.contains(&name), "{name}: {summary}");
         assert!(worker_status_block(&full, &name).is_some(), "{name}: {full}");

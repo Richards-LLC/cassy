@@ -55,13 +55,7 @@ impl CasService {
                         let receipt = server_handler::first_tool_text(&reply).unwrap_or_default();
                         rows.push(format!("{id} {receipt} — {note}"));
                     }
-                    Err(error) => {
-                        if let Some(session) = ctx.factory_session.as_deref() {
-                            cas_workflow::state_snapshot::record_spawn_refusal(root, session, &id)
-                                .map_err(|e| Self::error(ErrorCode::INTERNAL_ERROR, e.to_string()))?;
-                        }
-                        rows.push(format!("{id} refused — {}", error.message));
-                    }
+                    Err(error) => rows.push(format!("{id} refused — {}", error.message)),
                 }
             }
             // A refusal or peer route can leave a slot free. Reconsider only
@@ -106,6 +100,17 @@ impl CasService {
             None => req.task_id.clone(),
         };
         let mut result = self.factory_spawn_task_worker(ctx, req).await;
+        if let (Some(session), Some(task)) = (ctx.factory_session.as_deref(), task.as_deref()) {
+            use cas_workflow::state_snapshot::{clear_spawn_refusal, record_spawn_refusal};
+            let root = &self.inner.cas_root;
+            let recorded = match &result {
+                Ok(_) => clear_spawn_refusal(root, session, task),
+                Err(error) => record_spawn_refusal(root, session, task, &error.message),
+            };
+            if let Err(error) = recorded {
+                tracing::warn!(%task, %error, "start outcome not recorded");
+            }
+        }
         // A routed task that cannot be staffed here goes back to its requester.
         if let (Err(error), Some(task)) = (&mut result, task) {
             match crate::cloud::peer_mailbox::build_routes::refuse_failed_spawn(&self.inner.cas_root, &task, &error.message) {

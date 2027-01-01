@@ -137,3 +137,118 @@ async fn worker_status_does_not_call_a_quiet_xhigh_or_ci_waiting_worker_stalled(
         );
     }
 }
+
+/// 2027-01-01: one accepted cross-project task, hidden by a failed decode,
+/// aborted a whole `staff_ready` batch, and a refused start then left no trace.
+/// The status must tell a start that did not happen from a worker that is busy
+/// in the background, and keep an unanswered blocker and idle capacity in view.
+#[tokio::test]
+async fn status_separates_rejected_starts_from_a_busy_background_worker() {
+    const TEST: &str = "quiet_worker_status::status_separates_rejected_starts_from_a_busy_background_worker";
+    if run_authenticated_recycle_child(TEST) { return; }
+    let env = factory_env_in_isolated_codex_child(TEST);
+    let _session = EnvGuard::set_optional(&[("CAS_FACTORY_SESSION", Some("fixture"))]);
+    let root = &env.cas_root;
+    std::fs::write(
+        root.join("config.toml"),
+        "[project]\ncanonical_id = \"staffing\"\n[factory]\nmax_workers = 4\n",
+    )
+    .unwrap();
+    let mut supervisor = Agent::new("test-agent-id".into(), "supervisor".into());
+    supervisor.role = AgentRole::Supervisor;
+    supervisor.factory_session = Some("fixture".into());
+    env.agent_store().register(&supervisor).unwrap();
+
+    let tasks = env.task_store();
+    let add = |id: &str, origin: Option<&str>| {
+        let mut task = Task::new(id.into(), format!("Work of {id}"));
+        task.origin_project = origin.map(str::to_owned);
+        tasks.add(&task).unwrap();
+    };
+    add("cas-local", None);
+    add("cas-idle", None);
+    add("cas-hidden", None);
+    add("cas-foreign", Some("elsewhere"));
+    add("cas-accepted", Some("elsewhere"));
+    cas_store::record_accepted_proposal_target(root, "cas-accepted", "proposal", "staffing").unwrap();
+    let ledger = cas::cloud::SyncQueue::open(root).unwrap();
+    ledger.init().unwrap();
+    for (id, reason) in [
+        ("cas-hidden", "unattributed cloud row"),
+        ("cas-accepted", "task deserialize error (id=cas-accepted): invalid type: null, expected string or map"),
+    ] {
+        ledger.quarantine_row(cas::cloud::QUARANTINE_TASK, id, reason).unwrap();
+    }
+
+    // A background command outlives the turn that launched it.
+    let account = tempfile::tempdir().unwrap();
+    let project = account.path().join("projects/-fixture");
+    std::fs::create_dir_all(&project).unwrap();
+    let busy = env.register_worker_in_session("busy", "fixture");
+    let mut agent = env.agent_store().get(&busy).unwrap();
+    agent.metadata.insert("worker_cli".into(), "claude".into());
+    agent.metadata.insert("worker_account_dir".into(), account.path().display().to_string());
+    env.agent_store().update(&agent).unwrap();
+    let now = chrono::Utc::now();
+    let records = [
+        serde_json::json!({"timestamp": now, "type": "assistant", "message": {"stop_reason": "tool_use", "content": [
+            {"type": "tool_use", "id": "shell", "name": "Bash", "input": {"command": "tests", "run_in_background": true}}]}}),
+        serde_json::json!({"timestamp": now, "type": "user", "message": {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": "shell", "content": "Command running in background with ID: job-42."}]}}),
+        serde_json::json!({"timestamp": now, "type": "assistant", "message": {"stop_reason": "end_turn"}}),
+    ];
+    std::fs::write(project.join(format!("{busy}.jsonl")), records.map(|record| format!("{record}\n")).concat()).unwrap();
+
+    let mut req = coord_req("staff_ready");
+    req.task_ids = Some(["cas-local", "cas-foreign", "cas-hidden", "cas-accepted"].map(String::from).to_vec());
+    req.lane = Some("missing-fixture-lane".into());
+    let rows = get_text(&env.service.factory(Parameters(req)).await.unwrap());
+    for expected in [
+        "cas-local refused — ",
+        "cas-accepted refused — ",
+        "cas-foreign held — project: belongs to another project",
+        "cas-hidden held — status: task is open but hidden from the task board",
+    ] {
+        assert!(rows.contains(expected), "missing {expected} in {rows}");
+    }
+    assert!(env.spawn_queue().peek(10).unwrap().is_empty());
+    cas::state_snapshot::record_approved(root, "fixture", &["cas-idle".into()]).unwrap();
+    let blocker = cas::store::open_prompt_queue_store(root)
+        .unwrap()
+        .enqueue_with_session(
+            "busy",
+            "supervisor",
+            &cas::prompt_revalidation::attach_blocker_envelope("Need the key", "busy", None),
+            "fixture",
+        )
+        .unwrap();
+
+    for summary in [None, Some(true)] {
+        let mut req = factory_req("worker_status");
+        req.summary = summary;
+        let text = get_text(&env.service.factory_request(Parameters(req)).await.unwrap());
+        let line = |label: &str| text.lines().find(|line| line.starts_with(label)).unwrap_or_else(|| panic!("no {label} in {text}"));
+        assert!(line("asks: 1").contains(&format!("msg {blocker}")), "{text}");
+        assert!(text.contains("1 approved ready with capacity · oldest cas-idle"), "{text}");
+        let starts = line("not started: 4");
+        assert!(starts.contains("cas-accepted refused: ") && starts.contains("cas-local refused: "), "{starts}");
+        let workers: Vec<_> = text.lines().filter(|line| line.contains("executing")).collect();
+        assert!(workers.iter().any(|line| line.contains("busy")), "{text}");
+        assert!(!workers.iter().any(|line| line.contains("cas-local")), "{text}");
+    }
+
+    // Seven minutes on, nothing changed: no second alert. An answer is a change.
+    let at = |minutes| {
+        cas::state_snapshot::host::render_at(root, "fixture", "supervisor", now + chrono::Duration::minutes(minutes)).unwrap()
+    };
+    let (first, later) = (at(1), at(8));
+    assert_ne!(first.text, later.text);
+    assert_eq!(first.hash, later.hash, "{}\n{}", first.text, later.text);
+    let mut started = tasks.get("cas-local").unwrap();
+    started.status = TaskStatus::InProgress;
+    started.assignee = Some("busy".into());
+    tasks.update(&started).unwrap();
+    let after = at(8);
+    assert_ne!(after.hash, later.hash);
+    assert!(!after.attention.contains("cas-local"), "{}", after.attention);
+}

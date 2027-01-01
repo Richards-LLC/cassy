@@ -127,15 +127,19 @@ impl SyncQueue {
     /// identity is stale (cas-3d8b, GH #1000): honoring it hid that task's peer
     /// updates from every pull and deleted its queued pushes. Such entries stay
     /// in the ledger but are not reported as quarantined.
+    ///
+    /// Nor is a row this client once failed to decode, when the task was
+    /// accepted into this project and is stored here: the acceptance settles
+    /// whose it is, and hiding it kept it from every board and staffing plan.
     pub fn quarantined_ids(&self, entity_type: &str) -> Result<BTreeSet<String>, CasError> {
-        type Row = (String, Option<String>, Option<String>, String);
+        type Row = (String, Option<String>, Option<String>, String, String);
         let rows: Vec<Row> = {
             let conn = self.conn.lock().unwrap();
             let is_task = entity_type == QUARANTINE_TASK;
-            let plain = "SELECT entity_id, NULL, NULL, quarantined_at
+            let plain = "SELECT entity_id, NULL, NULL, quarantined_at, reason
                          FROM quarantined_rows WHERE entity_type = ?1";
             // The tasks table lives beside the queue; without it nothing is owned.
-            let owned = "SELECT q.entity_id, t.origin_project, t.created_at, q.quarantined_at
+            let owned = "SELECT q.entity_id, t.origin_project, t.created_at, q.quarantined_at, q.reason
                          FROM quarantined_rows q LEFT JOIN tasks t ON t.id = q.entity_id
                          WHERE q.entity_type = ?1";
             let mut stmt = match conn.prepare(if is_task { owned } else { plain }) {
@@ -144,19 +148,33 @@ impl SyncQueue {
                 Err(error) => return Err(error.into()),
             };
             stmt.query_map(params![entity_type], |row| {
-                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?))
             })?
             .collect::<Result<_, _>>()?
         };
         let local = rows
             .iter()
-            .any(|(_, origin, _, _)| origin.is_some())
+            .any(|(_, origin, ..)| origin.is_some())
             .then(|| crate::cloud::resolve_canonical_id(&self.cas_dir))
             .flatten();
+        let undecoded = |reason: &str| reason.starts_with("task deserialize error");
+        let accepted: BTreeSet<String> = match &local {
+            Some(local) if rows.iter().any(|(.., reason)| undecoded(reason)) => {
+                cas_store::accepted_proposal_targets(&self.cas_dir)?
+                    .into_iter()
+                    .filter(|(_, target)| crate::cloud::project_ids_match(target, local))
+                    .map(|(id, _)| id)
+                    .collect()
+            }
+            _ => BTreeSet::new(),
+        };
         let at = |raw: &str| chrono::DateTime::parse_from_rfc3339(raw).ok();
         Ok(rows
             .into_iter()
-            .filter(|(_, origin, created, quarantined)| {
+            .filter(|(id, origin, created, quarantined, reason)| {
+                if created.is_some() && undecoded(reason) && accepted.contains(id) {
+                    return false;
+                }
                 let newer = created
                     .as_deref()
                     .and_then(at)

@@ -17,7 +17,25 @@ pub use host::{enabled, for_pane, render, reset, shown_whole, surface};
 
 pub struct Snapshot {
     pub text: String,
+    /// Identifies the state, not its age: an unchanged question, refusal or
+    /// wait is not shown again just because a minute passed.
     pub hash: String,
+    /// The lines that need the supervisor: unanswered asks and blockers,
+    /// startable work beside free capacity, and starts that did not happen.
+    pub attention: String,
+}
+
+/// Blank the `12m` ages in a rendered state.
+fn without_ages(text: &str) -> String {
+    text.split_inclusive(|c: char| !(c.is_alphanumeric() || c == '-'))
+        .map(|token| {
+            let word = token.trim_end_matches(|c: char| !(c.is_alphanumeric() || c == '-'));
+            match word.strip_suffix('m') {
+                Some(age) if !age.is_empty() && age.bytes().all(|byte| byte.is_ascii_digit()) => &token[age.len()..],
+                _ => token,
+            }
+        })
+        .collect()
 }
 
 impl Snapshot {
@@ -396,12 +414,13 @@ fn approved_path(root: &Path, session: &str) -> anyhow::Result<PathBuf> {
 
 // A fresh staff_ready call can arrive while a snapshot is being rendered.
 // Serialize the read/modify/write and only replace the file on transitions.
-fn update_approved<T>(
+fn update_map<V: serde::Serialize + serde::de::DeserializeOwned, T>(
     path: &Path,
-    update: impl FnOnce(&mut BTreeMap<String, Option<DateTime<Utc>>>) -> T,
+    update: impl FnOnce(&mut BTreeMap<String, V>) -> T,
 ) -> anyhow::Result<T> {
+    fs::create_dir_all(path.parent().unwrap())?;
     let lock = OpenOptions::new().create(true).truncate(false).write(true)
-        .open(path.with_extension("approved.lock"))?;
+        .open(path.with_added_extension("lock"))?;
     lock.lock_exclusive()?;
     let previous = match fs::read_to_string(path) {
         Ok(text) => text,
@@ -421,8 +440,7 @@ fn update_approved<T>(
 /// interrupts its wait, even if the next snapshot sees free capacity again.
 pub fn record_approved(root: &Path, session: &str, task_ids: &[String]) -> anyhow::Result<()> {
     let path = approved_path(root, session)?;
-    fs::create_dir_all(path.parent().unwrap())?;
-    update_approved(&path, |approved| {
+    update_map(&path, |approved: &mut BTreeMap<String, Option<DateTime<Utc>>>| {
         for id in task_ids {
             approved.insert(id.clone(), None);
         }
@@ -442,10 +460,65 @@ pub fn record_approved(root: &Path, session: &str, task_ids: &[String]) -> anyho
 
 /// A lane or account can still fail after planning. A snapshot cannot retry
 /// the requested recipe, so only a new staffing request can reopen its wait.
-pub fn record_spawn_refusal(root: &Path, session: &str, id: &str) -> anyhow::Result<()> {
-    update_approved(&approved_path(root, session)?, |approved| {
+/// The refusal stays in the supervisor's state until the task starts.
+pub fn record_spawn_refusal(root: &Path, session: &str, id: &str, reason: &str) -> anyhow::Result<()> {
+    let path = approved_path(root, session)?;
+    update_map(&path, |approved: &mut BTreeMap<String, Option<DateTime<Utc>>>| {
         approved.remove(id);
+    })?;
+    update_map(&path.with_extension("refused"), |refused| {
+        refused.insert(id.to_owned(), short(reason, 160));
     })
+}
+
+/// A start request that was accepted replaces an earlier refusal.
+pub fn clear_spawn_refusal(root: &Path, session: &str, id: &str) -> anyhow::Result<()> {
+    let path = approved_path(root, session)?.with_extension("refused");
+    if !path.exists() {
+        return Ok(());
+    }
+    update_map(&path, |refused: &mut BTreeMap<String, String>| {
+        refused.remove(id);
+    })
+}
+
+/// Requested starts that produced no worker: refused when asked for, or
+/// queued and then failed. A task that has an owner or ended is not one.
+fn failed_starts(root: &Path, session: &str, tasks: &[Task]) -> anyhow::Result<Vec<(String, String)>> {
+    let waiting = |id: &str| {
+        tasks.iter().any(|task| {
+            task.id == id && task.assignee.is_none() && matches!(task.status, TaskStatus::Open | TaskStatus::Blocked)
+        })
+    };
+    let path = approved_path(root, session)?.with_extension("refused");
+    let mut refused: BTreeMap<String, String> = match fs::read_to_string(&path) {
+        Ok(text) => serde_json::from_str(&text)?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
+        Err(error) => return Err(error.into()),
+    };
+    refused.values_mut().for_each(|reason| *reason = format!("refused: {reason}"));
+    // Newest first: only a task's latest request says how its start went.
+    let mut latest = std::collections::BTreeSet::new();
+    for row in store::open_spawn_queue_store(root)?.recent_spawn_lifecycle(session, 50)? {
+        let Some(id) = row.task_id else { continue };
+        if !latest.insert(id.clone()) {
+            continue;
+        }
+        match row.state {
+            cas_store::SpawnLifecycleState::Failed => {
+                let detail = row.detail.unwrap_or_else(|| "no reason recorded".into());
+                refused.entry(id).or_insert_with(|| format!("failed: {detail}"));
+            }
+            cas_store::SpawnLifecycleState::Registered => {}
+            // A start is under way; a refused duplicate says nothing of it.
+            _ => drop(refused.remove(&id)),
+        }
+    }
+    Ok(refused
+        .into_iter()
+        .filter(|(id, _)| waiting(id))
+        .map(|(id, why)| (format!("{id} {why}"), id))
+        .collect())
 }
 
 /// Count only uninterrupted observations of a free slot and the same
@@ -457,12 +530,12 @@ fn approved_wait(
     tasks: &[Task],
     registered: Option<DateTime<Utc>>,
     now: DateTime<Utc>,
-) -> anyhow::Result<Option<String>> {
+) -> anyhow::Result<Option<(String, Vec<(String, String)>)>> {
     let path = approved_path(root, session)?;
     if !path.exists() {
         return Ok(None);
     }
-    update_approved(&path, |approved| {
+    update_map(&path, |approved: &mut BTreeMap<String, Option<DateTime<Utc>>>| {
         let mut ids = Vec::new();
         for task in tasks {
             if task.is_terminal() {
@@ -481,6 +554,10 @@ fn approved_wait(
                 tracing::debug!(%error, "approved staffing plan unavailable");
                 Default::default()
             });
+        let held = plan.waits.into_iter()
+            .filter(|(_, on, _)| !matches!(on.as_str(), "assignment" | "capacity"))
+            .map(|(id, on, why)| (format!("{id} held: {on}: {why}"), id))
+            .collect();
         let count = plan.start.len();
         let oldest = plan.start.into_iter().map(|(id, _)| {
             let since = previous[&id]
@@ -491,10 +568,10 @@ fn approved_wait(
         }).min();
         // An active approved set supersedes the general backlog, including
         // when no approved task can start and cached advice still names one.
-        Some(oldest.map_or_else(String::new, |(since, id)| {
+        Some((oldest.map_or_else(String::new, |(since, id)| {
             let minutes = (now - since).num_minutes();
             format!("{count} approved ready with capacity · oldest {id} {minutes}m · run staff_ready")
-        }))
+        }), held))
     })
 }
 
@@ -770,10 +847,18 @@ fn render_snapshot(
             idle += 1;
         }
     }
+    let mut not_started = failed_starts(root, session, &all_tasks).unwrap_or_else(|error| {
+        tracing::debug!(%error, "failed starts unavailable");
+        Vec::new()
+    });
     let start = approved_wait(root, session, tasks.as_ref(), &all_tasks, own.map(|a| a.registered_at), now)
         .unwrap_or_else(|error| {
             tracing::debug!(%error, "approved wait unavailable");
             None
+        })
+        .map(|(ready, held)| {
+            not_started.extend(held);
+            ready
         })
         .or_else(|| {
             let names = crate::start_advice::for_turn(root, session, tasks.as_ref(), &all_tasks);
@@ -782,6 +867,11 @@ fn render_snapshot(
         .filter(|line| !line.is_empty())
         .map(|line| format!("\n{}", short(&line, 260)))
         .unwrap_or_default();
+    let not_started = if not_started.is_empty() {
+        String::new()
+    } else {
+        format!("\n{}", line("not started", &not_started, 240))
+    };
     let train: Vec<(String, String)> = Vec::new();
     let reminders = crate::store::open_reminder_store(root)?.list_all_pending()?;
     let mut reminders: Vec<_> = reminders
@@ -840,9 +930,11 @@ fn render_snapshot(
     let watchdog = oldest
         .map(|oldest| format!("\nwatchdog: {unread} unread, unchanged · oldest msg {oldest}"))
         .unwrap_or_default();
+    let asks = line("asks", &asks, 240);
+    let attention = format!("{asks}{start}{not_started}");
     let text = format!(
-        "<cas-state>\n{}\n{}\n{}\nworkers: {executing} executing · {idle} idle · {blocked} blocked · {stalled} stalled{start}\n{}\n{}{quota}{watchdog}\n</cas-state>",
-        line("asks", &asks, 240),
+        "<cas-state>\n{}\n{}\n{}\nworkers: {executing} executing · {idle} idle · {blocked} blocked · {stalled} stalled{start}{not_started}\n{}\n{}{quota}{watchdog}\n</cas-state>",
+        asks,
         merge_error
             .map(|error| format!("merge: unavailable ({error})"))
             .unwrap_or_else(|| line("merge", &merge, 150)),
@@ -850,8 +942,8 @@ fn render_snapshot(
         line("train", &train, 95),
         line("next", &next, 125)
     );
-    let hash = format!("{:x}", Sha256::digest(text.as_bytes()));
-    Ok(Snapshot { text, hash })
+    let hash = format!("{:x}", Sha256::digest(without_ages(&text).as_bytes()));
+    Ok(Snapshot { text, hash, attention })
 }
 
 pub fn receipt_path(root: &Path, session: &str, recipient: &str) -> PathBuf {

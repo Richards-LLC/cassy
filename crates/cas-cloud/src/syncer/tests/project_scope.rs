@@ -106,7 +106,11 @@ async fn team_pull_materializes_an_accepted_proposal_from_target_scope() {
         "client_asserted": {}
     });
 
-    let (_temp, result, task_store, _queue) =
+    // 2027-01-01: the proposer's client sent null for a field that is not
+    // optional. The row was quarantined and no board or staffing plan saw it.
+    task["delivery_mode"] = serde_json::Value::Null;
+
+    let (_temp, result, task_store, queue) =
         pull_team_task_fixtures("target-project", vec![task], None).await;
 
     assert!(
@@ -115,6 +119,7 @@ async fn team_pull_materializes_an_accepted_proposal_from_target_scope() {
         result.errors
     );
     assert_eq!(result.pulled_tasks, 1);
+    assert_eq!(queue.quarantined_count(crate::QUARANTINE_TASK).unwrap(), 0);
     let task = task_store
         .get("cas-0123456789abcdef")
         .expect("accepted target task must be locally visible after team pull");

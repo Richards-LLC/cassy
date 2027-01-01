@@ -10,34 +10,35 @@ pub fn deserialize_pulled_entity<T: DeserializeOwned>(
     mut raw: serde_json::Value,
     entity_type: &str,
 ) -> Result<T, String> {
-    if entity_type == "task" {
-        normalize_legacy_task_nulls(&mut raw);
+    let error = match T::deserialize(&raw) {
+        Ok(entity) => return Ok(entity),
+        Err(error) => error,
+    };
+    if entity_type == "task" && drop_unreadable_task_nulls(&mut raw) {
+        return deserialize_pulled_entity(raw, entity_type);
     }
-    let id = pull_wire_id(&raw).into_owned();
-    serde_json::from_value(raw)
-        .map_err(|error| format!("{entity_type} deserialize error (id={id}): {error}"))
+    Err(format!("{entity_type} deserialize error (id={}): {error}", pull_wire_id(&raw)))
 }
 
-/// Legacy task rows used nullable JSON columns for fields that are now typed.
-/// An explicit JSON `null` does not trigger serde's `#[serde(default)]`, so
-/// normalize those old values at the wire boundary before deserialization.
-/// `metadata` is retained as an empty object for newer task models that may
-/// expose it; the current task model ignores this compatibility field.
-fn normalize_legacy_task_nulls(raw: &mut serde_json::Value) {
+/// Older clients send null for task fields that are not optional, and Cloud
+/// stores and echoes them. Serde's defaults cover an absent field, not a null
+/// one, so drop each null `Task` cannot read. Reports whether any was dropped.
+pub fn drop_unreadable_task_nulls(raw: &mut serde_json::Value) -> bool {
     let Some(object) = raw.as_object_mut() else {
-        return;
+        return false;
     };
-    if object
-        .get("metadata")
-        .is_some_and(serde_json::Value::is_null)
-    {
-        object.insert("metadata".to_string(), serde_json::json!({}));
-    }
-    for field in ["depth", "deliverables"] {
-        if object.get(field).is_some_and(serde_json::Value::is_null) {
-            object.remove(field);
+    let Ok(defaults) = serde_json::to_value(cas_types::Task::new("cas-probe".into(), "probe".into())) else {
+        return false;
+    };
+    let before = object.len();
+    object.retain(|key, value| {
+        !value.is_null() || {
+            let mut probe = defaults.clone();
+            probe[key.as_str()] = serde_json::Value::Null;
+            serde_json::from_value::<cas_types::Task>(probe).is_ok()
         }
-    }
+    });
+    object.len() < before
 }
 
 pub fn pull_wire_id(raw: &serde_json::Value) -> Cow<'_, str> {

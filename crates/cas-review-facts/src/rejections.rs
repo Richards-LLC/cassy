@@ -409,7 +409,11 @@ pub fn settle(root: &Path, task_id: &str) -> anyhow::Result<Option<RepeatHold>> 
     let owner = verdict.dispatch_id.as_deref()
         .map(|dispatch| cas_store::get_verification_dispatch(root, dispatch)).transpose()?
         .map(|dispatch| dispatch.owner_agent_id);
-    let detail = enqueue_hold(root, task_id, &rejection, &owed.message, owner.as_deref())?;
+    let mut owed = owed.message.to_string();
+    if let Some(dispatch) = verdict.dispatch_id.as_deref().filter(|_| verdict.rejects_on_warnings_only()) {
+        owed = format!("{owed}\n{}", crate::verdict::accept_rejection(Some(&verdict), task_id, dispatch));
+    }
+    let detail = enqueue_hold(root, task_id, &rejection, &owed, owner.as_deref())?;
     Ok(Some(RepeatHold { detail: format!("\n{detail}") }))
 }
 
@@ -471,15 +475,11 @@ fn enqueue_hold(
         owner,
         None,
     );
-    let rejection = SqliteVerificationStore::open(root)?.get(verdict)?;
-    let accept = rejection.dispatch_id.as_deref().filter(|_| rejection.rejects_on_warnings_only())
-        .map(|dispatch| format!("\n{}", crate::verdict::accept_rejection(Some(&rejection), task_id, dispatch)))
-        .unwrap_or_default();
-    let answers: String = rejection.summary.lines()
+    let answers: String = SqliteVerificationStore::open(root)?.get(verdict)?.summary.lines()
         .filter(|line| APPROACH_ANSWERS.iter().any(|answer| line.starts_with(answer)))
         .map(|line| format!("\n{line}")).collect();
     let detail = format!(
-        "{task_id} held after repeated verifier rejections.{}{answers}\n{owed}{accept}",
+        "{task_id} held after repeated verifier rejections.{}{answers}\n{owed}",
         common_failure(root, task_id)?,
     );
     crate::supervisor_notices::enqueue_keyed(

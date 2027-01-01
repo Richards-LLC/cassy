@@ -140,20 +140,20 @@ fn preserve_body(row: &QueuedPrompt) -> bool {
 // the actual render, where they identify the sender and how to reply.
 fn agent_mail_body(row: &QueuedPrompt) -> Option<&str> {
     let prompt = row.prompt.trim();
-    match row.origin {
-        Some(cas_store::QueueOrigin::RegisteredAgent { .. }) => Some(
-            prompt.strip_suffix("\n<cas-message-kind kind=\"ask\"/>")
-                .or_else(|| prompt.strip_suffix("\n<cas-message-kind kind=\"answer\"/>"))
-                .unwrap_or(prompt),
-        ),
+    let body = match row.origin {
+        Some(cas_store::QueueOrigin::RegisteredAgent { .. }) => prompt
+            .strip_suffix("\n<cas-message-kind kind=\"ask\"/>")
+            .or_else(|| prompt.strip_suffix("\n<cas-message-kind kind=\"answer\"/>"))
+            .unwrap_or(prompt),
         Some(cas_store::QueueOrigin::Daemon)
             if crate::cloud::peer_mailbox::parse_envelope(prompt).is_some() =>
         {
             // peer_mailbox::render_prompt separates its header with a blank line.
-            Some(prompt.split_once("\n\n").map_or(prompt, |(_, body)| body))
+            prompt.split_once("\n\n").map_or(prompt, |(_, body)| body)
         }
-        _ => None,
-    }
+        _ => return None,
+    };
+    Some(cas_store::strip_cas_reply_prefix(body))
 }
 
 fn needs_mail_preview(row: &QueuedPrompt) -> bool {
@@ -1375,9 +1375,12 @@ mod tests {
         let mut row = first[0].clone();
         row.origin = Some(cas_store::QueueOrigin::RegisteredAgent { agent_id: "peer".into() });
         row.kind = Some("agent_msg:ask".into());
-        row.prompt = cas_workflow::supervisor_message_wakes::attach_waking_kind(&body, "ask");
-        let compact = render_block(None, &[], std::slice::from_ref(&row), &[], None, true, &[]).unwrap();
-        assert!(compact.contains(&body));
+        for route in ["explicitly acknowledges", "in thread with"] {
+            let reply = format!("[CAS reply: {route} notification_id=42]\n<cas-message-quiet/>\n{body}");
+            row.prompt = cas_workflow::supervisor_message_wakes::attach_waking_kind(&reply, "ask");
+            let compact = render_block(None, &[], std::slice::from_ref(&row), &[], None, true, &[]).unwrap();
+            assert!(compact.contains(&row.prompt));
+        }
 
         let peer = serde_json::from_value(serde_json::json!({
             "id": "pm-1", "project_id": "repo", "recipient_agent_id": "worker-1",

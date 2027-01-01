@@ -345,6 +345,58 @@ fn snapshot(
     Ok(Some((handoff, role, machine)))
 }
 
+// Match whole IDs so cas-1234 never claims work for cas-12345.
+fn names_task(text: &str, id: &str) -> bool {
+    text.split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
+        .any(|token| token.eq_ignore_ascii_case(id))
+}
+
+// Read the persisted wire formats for display only. A worker's tag follows
+// its message, while Cloud puts the envelope and reply route before the body.
+fn blocker_step(row: &Value, linked_task: Option<&str>) -> Option<String> {
+    fn attribute<'a>(tag: &'a str, key: &str) -> Option<&'a str> {
+        let (_, rest) = tag.split_once(&format!(" {key}=\""))?;
+        rest.split_once('"').map(|(value, _)| value)
+    }
+
+    let prompt = row["prompt"].as_str().unwrap_or_default().trim();
+    let kind = row["kind"].as_str().or_else(|| row["event_type"].as_str()).unwrap_or_default();
+    let typed = matches!(kind.rsplit(':').next(), Some("blocker" | "blocked" | "task_blocked"));
+    let payload = row["payload"].as_str().and_then(|raw| serde_json::from_str::<Value>(raw).ok());
+    let data = payload.as_ref().unwrap_or(row);
+    let (sender, message, task_id) = if let Some((body, tag)) = prompt.strip_suffix("</cas-blocker>")
+        .and_then(|body| body.rsplit_once("<cas-blocker"))
+        && let Some((attrs, inner)) = tag.split_once('>')
+        && (attrs.is_empty() || attrs.starts_with(' '))
+    {
+        let body = body.trim_end();
+        let body = body.rsplit_once("\n\n[CAS current assignment: ")
+            .filter(|(_, tail)| tail.ends_with("the worker is not unassigned.]"))
+            .map_or(body, |(text, _)| text);
+        let message = if body.is_empty() { inner } else { body };
+        (attribute(attrs, "worker"), message, attribute(attrs, "task_id"))
+    } else if let Some((line, rest)) = prompt.split_once('\n')
+        && line.starts_with("<cas-peer-message ") && line.ends_with("/>")
+        && (typed || attribute(line, "kind") == Some("blocker"))
+    {
+        let body = prompt.split_once("\n\n").map_or(rest, |(_, body)| body);
+        (attribute(line, "from"), body, None)
+    } else if typed {
+        (None, data["message"].as_str().unwrap_or(prompt), data["task_id"].as_str())
+    } else {
+        return None;
+    };
+    let message = strip_cas_reply_prefix(message);
+    if let Some(id) = linked_task
+        && !task_id.map_or_else(|| names_task(message, id), |task| task == id)
+    {
+        return None;
+    }
+    let owner = sender.or_else(|| ["source", "actor", "worker_name", "agent_name"].iter()
+        .find_map(|key| data[*key].as_str())).unwrap_or("supervisor");
+    Some(format!("Resolve blocker #{} from {owner}: {}", row["id"], excerpt_ask(message)))
+}
+
 /// Reply receipts still suppress repeat replies. Only the snapshot needs to
 /// distinguish an answer from completion of the work it describes.
 fn preserve_active_objective(snapshot: &mut SessionEnd, inherited: &InheritedAskContext) {
@@ -357,7 +409,9 @@ fn preserve_active_objective(snapshot: &mut SessionEnd, inherited: &InheritedAsk
     {
         asks.insert(0, previous.clone());
     }
-    // Recompute next steps from this snapshot, even when the lane went idle.
+    // Keep the continuing direction ahead of unrelated answered questions,
+    // but recompute its next step from live evidence on every hop.
+    let continuing = asks.iter().rposition(|ask| ask["status"] == "in_progress");
     for previous in asks.iter_mut().filter(|ask| ask["status"] == "in_progress") {
         let (status, next) = status_and_next_step(true, None, None);
         previous["status"] = status.into();
@@ -372,30 +426,21 @@ fn preserve_active_objective(snapshot: &mut SessionEnd, inherited: &InheritedAsk
             return false;
         }
         let text = ask_key_from_value(ask);
-        active.clone().any(|task| task["id"].as_str().is_some_and(|id| text.contains(id)))
+        active.clone().any(|task| task["id"].as_str().is_some_and(|id| names_task(&text, id)))
     });
-    let Some(index) = linked.or_else(|| asks.iter().rposition(answered)) else {
+    let Some(index) = linked.or(continuing).or_else(|| asks.iter().rposition(answered)) else {
         return;
     };
     let ask = &mut asks[index];
     let text = ask_key_from_value(ask);
     let task = active.min_by_key(|task| (
-        !task["id"].as_str().is_some_and(|id| text.contains(id)),
+        !task["id"].as_str().is_some_and(|id| names_task(&text, id)),
         task["status"] != "blocked",
         task["status"] != "awaiting_merge",
     ));
-    let blocker = snapshot.pending.iter().find(|row| {
-        let kind = row["kind"].as_str().or_else(|| row["event_type"].as_str()).unwrap_or_default();
-        matches!(kind.rsplit(':').next(), Some("blocker" | "blocked" | "task_blocked"))
-            || row["prompt"].as_str().is_some_and(|body| body.trim_start().starts_with("<cas-blocker"))
-    });
-    let next = if let Some(row) = blocker {
-        let payload = row["payload"].as_str().and_then(|raw| serde_json::from_str::<Value>(raw).ok());
-        let data = payload.as_ref().unwrap_or(row);
-        let owner = ["source", "actor", "worker_name", "agent_name"].iter()
-            .find_map(|key| data[*key].as_str()).unwrap_or("supervisor");
-        let message = data["message"].as_str().or_else(|| row["prompt"].as_str()).unwrap_or_default();
-        format!("Resolve blocker #{} from {owner}: {}", row["id"], excerpt_ask(message))
+    let linked_task = linked.and(task).and_then(|task| task["id"].as_str());
+    let next = if let Some(step) = snapshot.pending.iter().find_map(|row| blocker_step(row, linked_task)) {
+        step
     } else if let Some(task) = task {
         let id = task["id"].as_str().unwrap_or_default();
         let owner = task["assignee"].as_str().unwrap_or("supervisor");
@@ -2570,14 +2615,37 @@ fn continuity_blocker_keeps_replied_direction_active_until_idle() {
     assert_eq!(snapshot.operator_asks[0]["next_step"], "Resolve blocker #15 from fox: Build failed");
     assert_eq!(snapshot.operator_asks[0]["status"], "in_progress");
 
+    snapshot.pending = vec![json!({"id": 16, "source": "worker-id", "kind": null,
+        "prompt": "Need approval\n\n[CAS current assignment: cas-1234 is InProgress for fox; the worker is not unassigned.]\n\n<cas-blocker worker=\"fox\" task_id=\"cas-1234\">BLOCKED — fox is waiting on the supervisor.</cas-blocker>"})];
+    preserve_active_objective(&mut snapshot, &inherited);
+    assert_eq!(snapshot.operator_asks[0]["next_step"], "Resolve blocker #16 from fox: Need approval");
+
+    let peer = |task: &str| json!({"id": 17, "source": "peer:otter@box", "kind": null,
+        "prompt": format!("<cas-peer-message v=\"1\" id=\"pm-17\" from=\"otter\" from_agent=\"sup\" machine=\"box\" repo=\"repo\" kind=\"blocker\"/>\n\
+            Peer supervisor otter@box on repo, via Cassy Cloud.\nReply with coordination action=message target=otter@box\n\nRetry {task}")});
+    snapshot.pending = vec![peer("cas-1234")];
+    preserve_active_objective(&mut snapshot, &inherited);
+    assert_eq!(snapshot.operator_asks[0]["next_step"], "Resolve blocker #17 from otter: Retry cas-1234");
+
     record_predecessor_asks(&mut inherited, std::mem::take(&mut snapshot.operator_asks), &None);
-    snapshot.pending.clear();
     snapshot.operator_asks.push(json!({"id": 8, "ask": "What time is it?", "status": "answered",
                                        "answered_at": "2026-12-15T00:03:00Z"}));
     snapshot.tasks.push(json!({"id": "cas-1234", "status": "awaiting_merge", "assignee": "fox"}));
+    snapshot.pending = vec![peer("cas-12345"), peer("cas-1234")];
+    preserve_active_objective(&mut snapshot, &inherited);
+    assert_eq!(snapshot.operator_asks[0]["next_step"], "Resolve blocker #17 from otter: Retry cas-1234");
+    snapshot.pending.pop();
     preserve_active_objective(&mut snapshot, &inherited);
     assert_eq!(snapshot.operator_asks[1]["status"], "answered");
     assert_eq!(snapshot.operator_asks[0]["next_step"], "Review fox's parked delivery for cas-1234 before merging");
+
+    snapshot.pending.clear();
+    snapshot.operator_asks[0]["ask"] = "Ship the build".into();
+    record_predecessor_asks(&mut inherited, snapshot.operator_asks.drain(..1).collect(), &None);
+    preserve_active_objective(&mut snapshot, &inherited);
+    assert_eq!(snapshot.operator_asks[0]["ask"], "Ship the build");
+    assert_eq!(snapshot.operator_asks[0]["next_step"], "Review fox's parked delivery for cas-1234 before merging");
+    assert_eq!(snapshot.operator_asks[1]["status"], "answered");
     snapshot.tasks.clear();
     preserve_active_objective(&mut snapshot, &inherited);
     assert_eq!(snapshot.operator_asks[0]["status"], "answered");

@@ -83,6 +83,34 @@ pub(super) fn runs_at_turn_start(event: &str, raw: &str) -> bool {
             == Some(0)
 }
 
+/// Whether the model already answered `lastUserInput`, so a finished background
+/// task, not a prompt, started this turn: agy reports `invocationNum` 0 and
+/// repeats the old prompt for both. Says so only when the transcript holds the
+/// newest step agy counted, since a prompt may not be written yet.
+fn woken_by_background_task(fields: &Map<String, Value>) -> bool {
+    let (Some(path), Some(steps)) = (
+        fields.get("transcriptPath").and_then(Value::as_str),
+        fields.get("initialNumSteps").and_then(Value::as_u64),
+    ) else {
+        return false;
+    };
+    let transcript = std::fs::read_to_string(path).unwrap_or_default();
+    let mut newest = transcript
+        .lines()
+        .rev()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .skip_while(|step| step["step_index"].as_u64() >= Some(steps))
+        .peekable();
+    newest
+        .peek()
+        .is_some_and(|step| step["step_index"].as_u64().map(|index| index + 1) == Some(steps))
+        && newest.find_map(|step| match step["type"].as_str() {
+            Some("USER_INPUT") => Some(false),
+            Some("PLANNER_RESPONSE") => Some(true),
+            _ => None,
+        }) == Some(true)
+}
+
 /// An agy hook payload as the Claude-shaped JSON `HookInput` deserializes.
 /// `toolCall.{name,args,id}` become `tool_name`/`tool_input`/`tool_use_id`
 /// (`tool_alias` maps agy's `run_command`/`write_file` and their `CommandLine`/
@@ -106,7 +134,9 @@ pub(super) fn to_claude_input(text: &str) -> anyhow::Result<String> {
             "hookEventName".to_string(),
             Value::String("UserPromptSubmit".to_string()),
         );
-        lift(&mut fields, "lastUserInput", "prompt");
+        if !woken_by_background_task(&fields) {
+            lift(&mut fields, "lastUserInput", "prompt");
+        }
     }
     if let Some(Value::Object(mut call)) = fields.remove("toolCall") {
         if call.get("name").and_then(Value::as_str) == Some("call_mcp_tool")
@@ -383,6 +413,26 @@ mod tests {
             input.submitted_prompt(),
             Some("Message from supervisor: hi")
         );
+
+        // Measured on agy 1.6.7: a background wake repeats the answered prompt.
+        let log = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(
+            log.path(),
+            r#"{"step_index":10,"type":"USER_INPUT"}
+{"step_index":11,"type":"PLANNER_RESPONSE"}
+{"step_index":12,"type":"SYSTEM_MESSAGE"}
+"#,
+        )
+        .unwrap();
+        for (steps, prompt) in [(11, Some("2+2?")), (12, None), (14, Some("2+2?"))] {
+            let wake = json!({"hookEventName": "PreInvocation", "invocationNum": 0,
+                "conversationId": "c-1", "lastUserInput": "2+2?", "initialNumSteps": steps,
+                "transcriptPath": log.path()})
+            .to_string();
+            assert!(runs_at_turn_start("UserPromptSubmit", &wake));
+            let input: HookInput = serde_json::from_str(&to_claude_input(&wake).unwrap()).unwrap();
+            assert_eq!(input.submitted_prompt(), prompt, "{steps} steps");
+        }
 
         let mail = HookOutput::with_user_prompt_context("[incoming messages]\nping".into());
         assert_eq!(

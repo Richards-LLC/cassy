@@ -16,6 +16,9 @@ pub struct PaneHandoff {
     pub id: String,
     pub kind: PaneKind,
     pub harness: SupervisorCli,
+    /// An older daemon hands off terminal panes only.
+    #[serde(default)]
+    pub transport: TransportKind,
     pub title: String,
     pub color: Option<String>,
     pub focused: bool,
@@ -93,6 +96,7 @@ impl Pane {
             id: self.id.clone(),
             kind: self.kind.clone(),
             harness: self.harness,
+            transport: self.transport.kind(),
             title: self.title.clone(),
             color: self.color.clone(),
             focused: self.focused,
@@ -155,6 +159,7 @@ impl Pane {
             state.cols,
             state.harness,
         )?;
+        pane.set_transport(crate::transport::of_kind(state.transport));
         pane.terminal
             .feed(&state.terminal)
             .map_err(|e| Error::terminal(e.to_string()))?;

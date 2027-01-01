@@ -334,6 +334,13 @@ fn agy_user_input(value: &Value) -> Option<(String, String)> {
     Some((format!("{}@{}", value.get("step_index")?, value.get("created_at")?.as_str()?), prompt.to_owned()))
 }
 
+/// A finished background task wakes agy with a system message after the turn
+/// that started it was answered. Its reply is a turn of its own.
+fn agy_wake(value: &Value) -> Option<String> {
+    (value.get("type").and_then(Value::as_str) == Some("SYSTEM_MESSAGE")).then_some(())?;
+    Some(format!("{}@{}", value.get("step_index")?, value.get("created_at")?.as_str()?))
+}
+
 /// agy's final answer: a finished model reply with text and no tool calls.
 /// A reply that lists tool calls is progress, and the turn goes on.
 fn agy_answer(value: &Value) -> Option<&str> {
@@ -731,6 +738,8 @@ pub(super) fn completed_turns(values: &[Value], cli: cas_mux::SupervisorCli) -> 
                 if let Some((key, prompt)) = agy_user_input(value) {
                     started = Some((key, at, None));
                     started_prompt = Some(prompt);
+                } else if started.is_none() && let Some(key) = agy_wake(value) {
+                    started = Some((key, at, None));
                 } else if let Some(text) = agy_answer(value)
                     && let Some((key, begun, _)) = started.take() {
                     let ids = started_prompt.as_deref().map(commander_markers).unwrap_or_default();
@@ -743,7 +752,12 @@ pub(super) fn completed_turns(values: &[Value], cli: cas_mux::SupervisorCli) -> 
             }
             cas_mux::SupervisorCli::OpenCode => {
                 match cas_observe::harness_observation::opencode_kind(value) {
-                    Some("turn_started") => claude_inputs.clear(),
+                    Some("turn_started") => {
+                        claude_inputs.clear();
+                        // A finished background command starts a turn that no prompt opened.
+                        claude_status = value["id"].as_str().map(|id| ClaudeInput {
+                            key: id.to_owned(), at, commander_id: None, prompt: String::new() });
+                    },
                     Some("prompt") => if let Some((key, prompt)) = opencode_text(value, "prompt") {
                         // One delivery can carry several Commander sends.
                         let ids = commander_markers(&prompt);

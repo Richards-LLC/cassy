@@ -150,6 +150,10 @@ fn descends_from_harness(registered: u32, harness: u32) -> bool {
 
 pub fn is_harness_command(raw: &[u8]) -> bool {
     let command = String::from_utf8_lossy(raw);
+    // The ACP pane host is the harness process of its pane.
+    if command.split('\0').skip(1).take(2).eq(["factory", "acp-host"]) {
+        return true;
+    }
     command.split('\0').take(2).any(|arg| {
         let name = Path::new(arg)
             .file_name()

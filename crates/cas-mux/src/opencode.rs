@@ -287,6 +287,11 @@ pub fn opencode_plugin_path(cas_root: &Path) -> PathBuf {
     cas_root.join(OPENCODE_PLUGIN_DIRECTORY)
 }
 
+/// Names the session an ACP server opened, for the lifecycle plugin.
+pub(crate) fn opencode_acp_session_path(cas_root: &Path, cas_session_id: &str) -> PathBuf {
+    opencode_session_state_path(cas_root, cas_session_id).with_extension("acp-session")
+}
+
 /// A stable filesystem location for one Cassy/OpenCode session's state.
 pub fn opencode_session_state_path(cas_root: &Path, cas_session_id: &str) -> PathBuf {
     cas_root

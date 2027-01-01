@@ -72,10 +72,10 @@ impl WorkerCleanupJob {
 const WORKER_CLEANUP_QUEUE_SETTLE_AGE: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Delete a retired OpenCode worker's database, which holds a copy of the user's
-/// logins. The turn ledger reads the plugin's transcript, which stays. An intent
+/// logins, or an agy worker's private settings folder. The turn ledger reads the plugin's transcript, which stays. An intent
 /// replayed after the name was reused must leave the new worker's database.
 fn remove_opencode_database(root: &std::path::Path, name: &str) -> anyhow::Result<()> {
-    if !root.join(cas_pty::opencode::AGENTS_DIRECTORY).join(name).exists()
+    if !cas_pty::opencode::AGENT_FOLDERS.iter().any(|agents| root.join(agents).join(name).exists())
         || cas_runtime::agent_liveness::has_live_agent_named(&open_agent_store(root)?.list(None)?, name)
     {
         return Ok(());

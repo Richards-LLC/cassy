@@ -221,6 +221,10 @@ impl Config {
             "factory.target_cache_low_watermark_percent" => Some(factory.target_cache_low_watermark_percent.to_string()),
             "factory.target_cache_min_idle_secs" => Some(factory.target_cache_min_idle_secs.to_string()),
             "factory.target_cache_retention_count" => Some(factory.target_cache_retention_count.to_string()),
+            "harness.agy.transport" | "harness.antigravity.transport" | "harness.opencode.transport" => {
+                let harness = key.split('.').nth(1).unwrap_or_default();
+                Some(self.harness.clone().unwrap_or_default().transport(harness).unwrap_or_default().as_str().into())
+            }
             "factory.claude.worker_mcp" => Some(factory.claude.worker_mcp.as_str().into()),
             "factory.claude.worker_sandbox" => Some(factory.claude.worker_sandbox.as_str().into()),
             "factory.claude.remote_control" => Some(factory.claude.remote_control.to_string()),

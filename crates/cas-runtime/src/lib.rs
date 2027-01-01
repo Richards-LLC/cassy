@@ -14,6 +14,7 @@
 
 pub use cas_types as types;
 
+pub mod acp;
 pub mod agent_liveness;
 pub mod bounded_process;
 pub mod builtins;

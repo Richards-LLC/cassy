@@ -34,6 +34,9 @@ use crate::native_session::{record_in, recorded_in, safe_name};
 const HOOK_GROUP: &str = "cas";
 const MCP_SERVER: &str = "cas";
 
+/// Under a project's `.cas`: one private `--gemini-dir` per agent that runs over ACP.
+pub const AGY_AGENTS_DIRECTORY: &str = "agy/agents";
+
 /// `~/.gemini/config`, where agy reads `hooks.json` and `mcp_config.json`.
 pub fn agy_config_dir() -> Option<PathBuf> {
     std::env::var_os("HOME")

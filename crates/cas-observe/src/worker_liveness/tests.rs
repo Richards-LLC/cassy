@@ -22,6 +22,7 @@ fn sidecars_cannot_stand_in_for_the_interactive_harness() {
         b"/home/test/.local/bin/claude\0--agent-name\0wolf\0"
     ));
     assert!(!is_harness_command(b"/vendor/bin/codex-code-mode-host\0"));
+    assert!(is_harness_command(b"cas\0factory\0acp-host\0--harness\0opencode\0--\0opencode\0acp\0"));
     assert!(!is_harness_command(b"cas\0serve\0"));
     assert!(!is_harness_command(b"cargo\0test\0codex\0"));
 }

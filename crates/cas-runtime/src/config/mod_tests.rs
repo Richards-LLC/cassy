@@ -1068,6 +1068,8 @@ fn every_settable_factory_key_round_trips_through_get_and_list_cas_1a05() {
         ("factory.worker_build_jobs", "6", "6"),
         ("factory.cargo_build_jobs", "5", "5"),
         ("factory.nice_cargo", "false", "false"),
+        ("harness.agy.transport", "acp", "acp"),
+        ("harness.opencode.transport", "acp", "acp"),
         ("factory.claude.worker_mcp", "inherit", "inherit"),
         ("factory.claude.worker_sandbox", "off", "off"),
         ("factory.claude.remote_control", "true", "true"),
@@ -1615,6 +1617,7 @@ fn factory_claude_and_scratch_root_refuse_invalid_values_cas_569f_940c_3f93() {
     for (key, good, bad) in [
         ("factory.claude.fallback_model", "sonnet", "sonnet\nhaiku"),
         ("factory.claude.remote_control", "true", "invalid"),
+        ("harness.agy.transport", "acp", "http"),
         ("factory.claude.worker_mcp", "inherit", "all"),
         ("factory.scratch_root", "/mnt/rewind/cas", "rewind/cas"),
     ] {

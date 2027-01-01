@@ -1905,7 +1905,7 @@ impl FactoryDaemon {
         match self
             .app
             .mux
-            .begin_interrupt_and_inject(&pane_target, command, settle, true)
+            .begin_interrupt_and_command(&pane_target, command, settle)
             .await
         {
             Ok(cas_mux::InjectStart::Started(ticket)) => ContextResetDelivery::Started(ticket),

@@ -264,8 +264,9 @@ pub fn reload_observation(root: &std::path::Path, session: &str, supervisor: &st
 impl FactoryDaemon {
     /// The command list every Welcome frame carries for this session's supervisor.
     pub(super) fn supervisor_command_entries(&self) -> Vec<SupervisorCommandEntry> {
-        let harness = self.app.mux.supervisor().map_or_else(|| self.app.harness_for(self.app.supervisor_name()), |pane| pane.harness());
-        Command::entries(harness)
+        let (harness, transport) = self.app.mux.supervisor().map_or_else(
+            || (self.app.harness_for(self.app.supervisor_name()), Default::default()), |pane| (pane.harness(), pane.transport_kind()));
+        Command::entries(harness, transport)
     }
 
     pub fn restore_supervisor_commands(&mut self) -> anyhow::Result<()> {
@@ -539,7 +540,7 @@ fn prompt_shown(text: &str, native_idle: bool, glyphs: &[char], codex: impl Fn(&
     let lower = text.to_lowercase();
     // Grok leaves "Compacting conversation…" in its history; its completion line follows it.
     let compacting = lower.rfind("compacting conversation").is_some_and(|at| lower.rfind("compaction completed in").is_none_or(|done| done < at));
-    let lines: Vec<&str> = text.lines().collect();
+    let lines: Vec<&str> = text.trim_end().lines().collect();
     // Grok draws its prompt inside a box, a `│` at each end. A `│` that is only typed text,
     // as in a recalled `› │`, is the draft's own.
     let unboxed = |line: &str| {
@@ -631,6 +632,8 @@ fn native_observation(command: Command, before: &str, current: &str, output: &st
             && (fresh("tip: use the desktop app") || fresh("to get started, describe a task")) =>
                 Some(("Codex returned to its fresh native welcome prompt after Clear.".into(), false)),
         Command::Clear if (fresh("use /dashboard to switch between sessions") || fresh("antigravity cli")) && idle_prompt(current) =>
+            Some(("The harness started a fresh conversation after Clear.".into(), false)),
+        Command::Clear if (fresh("ask anything… \"") || fresh("● new conversation")) && (idle_prompt(current) || opencode_prompt(current, false)) =>
             Some(("The harness started a fresh conversation after Clear.".into(), false)),
         Command::Rewind if current != before && picker_open(command, before, current) =>
             Some(("The harness opened its rewind picker. Choose a message in the pane, or close the picker here.".into(), true)),
@@ -1111,7 +1114,7 @@ impl FactoryDaemon {
         // Unlike a queued command, no operator is waiting: a busy marker on the screen vetoes the reconnect.
         if idle != Some(true) || pane.has_exited() || !pane.ready_for_injection()
             || pane.is_composer_dirty() || self.app.mux.pane_inject_busy(pane.id()) || !pane_prompt(pane, false) { return; }
-        match pane.inject_prompt_tracked(text) {
+        match pane.inject_command_tracked(text) {
             Ok(_) => {
                 tracing::info!(%installed, "installed build is newer than the supervisor's Cassy MCP; reconnecting it at the turn boundary");
                 auto.attempted = Some(installed);
@@ -1198,7 +1201,9 @@ impl FactoryDaemon {
         let command = self.supervisor_commands.records[&owner].receipt.command;
         let rerun = self.supervisor_commands.records[&owner].reload_restart;
         let reload = command == Command::ReloadCassy;
-        let restart = reload && (matches!(pane.harness(), cas_mux::SupervisorCli::Codex | cas_mux::SupervisorCli::OpenCode) || rerun);
+        // An ACP pane has no panel to walk.
+        let restart = reload && (matches!(pane.harness(), cas_mux::SupervisorCli::Codex | cas_mux::SupervisorCli::OpenCode)
+            || pane.transport_kind() == cas_mux::transport::TransportKind::Acp || rerun);
         let walks = reload && !restart && matches!(pane.harness(), cas_mux::SupervisorCli::Grok | cas_mux::SupervisorCli::Agy);
         let text = command.mapping(pane.harness());
         if text.is_none() && !restart { return; }
@@ -1241,7 +1246,7 @@ impl FactoryDaemon {
             return;
         }
         let Some(text) = text else { return };
-        let write = pane.inject_prompt_tracked(text);
+        let write = pane.inject_command_tracked(text);
         let record = self.supervisor_commands.records.get_mut(&owner).expect("queued command remains owned");
         match write {
             Ok(write) => {
@@ -1494,8 +1499,9 @@ impl FactoryDaemon {
     /// `incompatibility`), which nearly every release does.
     async fn admit_reload(&mut self, owner: Owner, confirmed: bool) -> anyhow::Result<ReloadAdmission> {
         use cas_mux::SupervisorCli::Claude;
-        let cli = self.app.mux.supervisor().ok_or_else(|| anyhow::anyhow!("The supervisor has not started."))?.harness();
-        anyhow::ensure!(cli == Claude || confirmed, "{} Confirm to continue.", Command::ReloadCassy.consequence(cli).unwrap_or_else(|| "This restarts the supervisor.".into()));
+        let (cli, transport) = self.app.mux.supervisor().map(|pane| (pane.harness(), pane.transport_kind()))
+            .ok_or_else(|| anyhow::anyhow!("The supervisor has not started."))?;
+        anyhow::ensure!(cli == Claude || confirmed, "{} Confirm to continue.", Command::ReloadCassy.consequence(cli, transport).unwrap_or_else(|| "This restarts the supervisor.".into()));
         let (root, session, supervisor) = (self.app.cas_dir().to_path_buf(), self.session_name.clone(), self.app.supervisor_name().to_owned());
         let (servers, installed) = tokio::task::spawn_blocking(move || {
             if cli == Claude { verify_claude_reload_version(&root, &session, &supervisor)?; }
@@ -1615,14 +1621,15 @@ impl FactoryDaemon {
             anyhow::ensure!((*command == Command::Shell) == shell_input.is_some(), "A ! command needs its text.");
             let pick = match &request { Request::Model { pick } => Some(pick.clone()), _ => None };
             anyhow::ensure!((*command == Command::Model) == pick.is_some(), "A model change needs a model or an effort.");
-            let harness = self.app.mux.supervisor().ok_or_else(|| anyhow::anyhow!("The supervisor has not started."))?.harness();
+            let (harness, transport) = self.app.mux.supervisor().map(|pane| (pane.harness(), pane.transport_kind()))
+                .ok_or_else(|| anyhow::anyhow!("The supervisor has not started."))?;
             let opencode_pick = pick.as_ref().filter(|_| harness == cas_mux::SupervisorCli::OpenCode)
                 .map(opencode_model).transpose().map_err(|reason| anyhow::anyhow!(reason))?;
             let model_text = match pick.as_ref().filter(|_| opencode_pick.is_none()) {
                 Some(pick) => Some(self.checked_model_line(pick.clone()).await?),
                 None => None,
             };
-            if let Some(reason) = command.unavailable(harness) { anyhow::bail!(reason); }
+            if let Some(reason) = command.unavailable(harness, transport) { anyhow::bail!(reason); }
             if matches!(*command, Command::Finish | Command::Standby) {
                 anyhow::ensure!(self.app.mux.supervisor().is_some_and(|pane| !pane.has_exited()), "The supervisor has ended.");
                 return self.queue_command(owner, *command, Vec::new(), None);
@@ -1663,7 +1670,7 @@ impl FactoryDaemon {
                     None
                 }
                 (None, Some(input)) => Some(pane.inject_shell_tracked(input.as_str())?),
-                (None, None) => Some(pane.inject_prompt_tracked(&text)?),
+                (None, None) => Some(pane.inject_command_tracked(&text)?),
             };
             let sent = write.clone().filter(|_| *command == Command::ReloadCassy).map(Sent::Key);
             if let Some(replaced) = &replaced { self.cancel_held(replaced, &format!(" by {}", slash(*command))); }

@@ -329,6 +329,22 @@ pub enum FactoryCommands {
         #[arg(last = true, required = true, value_name = "RUNNER_ARGS")]
         cargo_args: Vec<String>,
     },
+    /// Internal: the process in an ACP pane. It runs the harness's ACP server
+    /// and passes prompts, cancels and permission requests between it and Cassy.
+    #[command(hide = true)]
+    AcpHost {
+        #[arg(long)]
+        harness: String,
+        #[arg(long)]
+        model: Option<String>,
+        #[arg(long)]
+        effort: Option<String>,
+        /// First prompt, sent once the session is open.
+        #[arg(long, allow_hyphen_values = true)]
+        prompt: Option<String>,
+        #[arg(last = true, required = true)]
+        command: Vec<String>,
+    },
     /// Internal: record a proof script's run in a worker checkout so a task
     /// start waits for it; prints the run id, or nothing outside a worker checkout.
     #[command(hide = true)]

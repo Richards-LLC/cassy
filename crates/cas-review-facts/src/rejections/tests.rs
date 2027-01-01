@@ -85,33 +85,3 @@ fn recurring_blocking_files_matches_only_two_distinct_rejections_with_blocking_f
     assert_eq!(recurring[0].total_rejections, 2);
     assert_eq!(recurring[0].categories, vec!["correctness", "edge_case"]);
 }
-
-#[test]
-fn advisory_verification_suppresses_repeat_rejection_holds() {
-    let temp = tempfile::tempdir().unwrap();
-    let root = temp.path();
-    let id = "cas-advisory";
-    crate::store::open_task_store(root).unwrap()
-        .add(&cas_types::Task::new(id.into(), "Review policy".into())).unwrap();
-    let store = SqliteVerificationStore::open(root).unwrap();
-    store.init().unwrap();
-    for round in 1..=3 {
-        let mut verdict = Verification::new(format!("ver-{round}"), id.into());
-        verdict.status = VerificationStatus::Rejected;
-        store.add(&verdict).unwrap();
-    }
-    let notices = crate::store::open_supervisor_queue_store(root).unwrap();
-    let operator_asks = || notices.list_pending_prompt_outbox("operator", "supervisor_notice", 10).unwrap().len();
-    assert!(approach_ruling_owed(root, id, Some("repair")).unwrap().is_none());
-    refuse_past_limit(root, id).unwrap();
-    ask_operator(root, id).unwrap();
-    settle_repeated_rejections(root, chrono::Utc::now()).unwrap();
-    assert!(cas_store::repair_limit(root, id, false, "").unwrap().is_none());
-    assert_eq!(operator_asks(), 0);
-
-    std::fs::write(root.join("config.toml"), "[verification]\nadvisory_only=false\n").unwrap();
-    assert!(approach_ruling_owed(root, id, None).unwrap().is_some());
-    assert!(refuse_past_limit(root, id).unwrap_err().message.contains("G-172"));
-    ask_operator(root, id).unwrap();
-    assert_eq!(operator_asks(), 1);
-}

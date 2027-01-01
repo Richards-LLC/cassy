@@ -768,7 +768,7 @@ async fn advisory_verification_rejection_notifies_and_allows_merge() {
     assert_eq!(core.open_task_store().unwrap().get(&task.id).unwrap().status, task.status);
     assert!(queued_merge_marker(&root, &dispatch.id).exists());
     let notices = crate::store::open_supervisor_queue_store(&root).unwrap()
-        .list_pending_prompt_outbox(&dispatch.owner_agent_id, "supervisor_notice", 20).unwrap();
+        .poll(&dispatch.owner_agent_id, 20).unwrap();
     assert!(notices.iter().any(|n| n.payload.contains("Collapsed bar lacks a capture") && n.payload.contains("Missing capture")), "{notices:?}");
     let merged = core.worktree_merge("factory/worker", false, Some(&task.id), true, Some(false), false, None).await.unwrap();
     assert!(landed(dir.path(), &source, target), "{merged:?}");

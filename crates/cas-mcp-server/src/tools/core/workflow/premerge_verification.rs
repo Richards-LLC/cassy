@@ -2101,14 +2101,19 @@ impl CasCore {
                 }
             };
         }
+        if self.load_config().verification_advisory_only() && task.task_type != cas_types::TaskType::Epic {
+            let agents = self.open_agent_store()?.list(None).map_err(fail)?;
+            let recipient = crate::supervisor_notices::resolve(&agents, Some(&dispatch.owner_agent_id), None);
+            crate::supervisor_notices::enqueue_once(&self.cas_root, &recipient, "advisory_review_requested",
+                &format!("Advisory review available for {}. Get the independent review instructions with verification action=review_prompt task_id={}. Dispatch {}.", task.id, task.id, dispatch.id),
+                &dispatch.id, Some(serde_json::json!({"task_id":task.id,"dispatch_id":dispatch.id}))).map_err(fail)?;
+            return Ok(None);
+        }
         let queue = crate::store::open_prompt_queue_store(&self.cas_root).map_err(fail)?;
-        let location = if self.load_config().verification_advisory_only() && task.task_type != cas_types::TaskType::Epic {
-            Some(format!("Review the parked delivery at {}. Record advisory findings for the supervisor.",
-                dispatch.repository.as_ref().map_or("the recorded head", |proof| proof.head_commit.as_str())))
-        } else { dispatch.repository.as_ref().map(|proof| format!(
+        let location = dispatch.repository.as_ref().map(|proof| format!(
             "Review the disposable candidate at {} (head {}). PASS continues this merge; no worker close retry or second verifier is needed.",
             proof.worktree_root, proof.head_commit,
-        )) };
+        ));
         crate::tools::core::task::lifecycle::supervisor_push::emit_candidate_verification_handoff(
             &self.cas_root, queue.as_ref(), dispatch, task.assignee.as_deref().unwrap_or("worker"),
             location.as_deref().unwrap_or("Review the exact candidate bound to this dispatch."),
@@ -2121,10 +2126,10 @@ impl CasCore {
         &self, task: &Task, requester: &str,
     ) -> Result<VerificationDispatch, McpError> {
         let owner = self.verification_dispatch_owner(requester)?;
-        let boundary = if task.deliverables.factory_branch_anchor.is_some() {
-            let (repo, target) = crate::qa_batch::task_context(&self.cas_root, task).map_err(fail)?;
-            let proof = crate::tools::core::task::lifecycle::repository_proof::capture_parked_delivery_proof(
-                &repo, task, Some(&target)).map_err(fail)?;
+        let boundary = if let Some(anchor) = &task.deliverables.factory_branch_anchor {
+            let (repo, _) = crate::qa_batch::task_context(&self.cas_root, task).map_err(fail)?;
+            let proof = crate::tools::core::task::lifecycle::repository_proof::capture_repository_proof_at_target(
+                &repo, anchor, vec![anchor.clone()]).map_err(fail)?;
             cas_types::VerificationProofBoundary::task_at(proof)
         } else {
             cas_types::VerificationProofBoundary::task()

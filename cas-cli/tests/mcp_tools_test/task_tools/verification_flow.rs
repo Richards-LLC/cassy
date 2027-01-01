@@ -178,7 +178,7 @@ async fn legacy_repository_proof_rejects_drift(test_env: &mut TestEnvGuard, isol
     let cas_dir = temp.path().join(".cas");
     std::fs::write(
         cas_dir.join("config.toml"),
-        "[verification]\nenabled = true\n[code_review]\nowner = \"worker\"\n",
+        "[verification]\nenabled = true\nadvisory_only=false\n[code_review]\nowner = \"worker\"\n",
     )
     .expect("legacy verification config");
 
@@ -396,7 +396,7 @@ async fn delivered_worktree_fixture(
     let cas_dir = temp.path().join(".cas");
     std::fs::write(
         cas_dir.join("config.toml"),
-        "[verification]\nenabled = true\n[code_review]\nowner = \"worker\"\n",
+        "[verification]\nenabled = true\nadvisory_only=false\n[code_review]\nowner = \"worker\"\n",
     )
     .expect("verification config");
 
@@ -1135,7 +1135,7 @@ async fn sibling_merge_into_the_epic_keeps_the_merged_delivery_verdict_cas_a32c(
     let repo = temp.path();
     std::fs::write(
         cas_dir.join("config.toml"),
-        "[project]\ncanonical_id = 'a32c-fixture'\n[verification]\nenabled = true\n[code_review]\nowner = \"worker\"\n[qa]\nmode = \"per_task\"\nevidence_gate = false\n",
+        "[project]\ncanonical_id = 'a32c-fixture'\n[verification]\nenabled = true\nadvisory_only=false\n[code_review]\nowner = \"worker\"\n[qa]\nmode = \"per_task\"\nevidence_gate = false\n",
     )
     .unwrap();
     let commit_on = |path: &std::path::Path, file: &str, message: &str| {
@@ -1242,7 +1242,7 @@ async fn close_delivery_of(path: &str, branch: &str) -> (String, String, bool) {
         delivered_worktree_fixture(&mut test_env, branch).await;
     std::fs::write(
         cas_dir.join("config.toml"),
-        "[verification]\nenabled = true\n[code_review]\nowner = \"worker\"\n[qa]\nmode = \"per_task\"\n",
+        "[verification]\nenabled = true\nadvisory_only=false\n[code_review]\nowner = \"worker\"\n[qa]\nmode = \"per_task\"\n",
     )
     .unwrap();
     // The fixture's earlier lane commit has landed, so this merge lands `path` alone.
@@ -1282,7 +1282,7 @@ async fn retired_tier_two_close_needs_supervisor_dispatch_unless_overridden_cas_
             let (temp, _worker, cas_dir, id, lane) = delivered_worktree_fixture(&mut env, branch).await;
             let artifacts = TempDir::new().unwrap();
             std::fs::write(cas_dir.join("config.toml"), format!(
-                "[verification]\nenabled=true\n[code_review]\nowner='worker'\n[qa]\nmode='batch'\n[factory]\nartifacts_root={:?}\n",
+                "[verification]\nenabled=true\nadvisory_only=false\n[code_review]\nowner='worker'\n[qa]\nmode='batch'\n[factory]\nartifacts_root={:?}\n",
                 artifacts.path().display().to_string(),
             )).unwrap();
             let tip = merge_delivery_of(temp.path(), lane.path(), &cas_dir, &id,
@@ -1687,7 +1687,7 @@ async fn test_rejected_verdict_mints_fresh_dispatch_for_no_code_close_retry_cas_
     let cas_dir = temp.path().join(".cas");
     std::fs::write(
         cas_dir.join("config.toml"),
-        "[verification]\nenabled = true\n[worktrees]\nenabled = false\n",
+        "[verification]\nenabled = true\nadvisory_only=false\n[worktrees]\nenabled = false\n",
     )
     .expect("verification config");
     let service = CasService::new(core, None);
@@ -2040,7 +2040,7 @@ async fn test_declared_work_target_dispatch_binds_target_branch_not_primary_head
     let cas_dir = temp.path().join(".cas");
     std::fs::write(
         cas_dir.join("config.toml"),
-        "[verification]\nenabled = true\n[code_review]\nowner = \"worker\"\n",
+        "[verification]\nenabled = true\nadvisory_only=false\n[code_review]\nowner = \"worker\"\n",
     )
     .expect("verification config");
 
@@ -3114,7 +3114,7 @@ async fn test_update_to_closed_is_exact_task_gated_but_other_task_update_remains
     let cas_dir = temp.path().join(".cas");
     std::fs::write(
         cas_dir.join("config.toml"),
-        "[verification]\nenabled = true\n",
+        "[verification]\nenabled = true\nadvisory_only=false\n",
     )
     .expect("enable verification");
 
@@ -3181,7 +3181,7 @@ async fn test_update_to_closed_rejects_stale_task_row_behind_current_dispatch() 
     let cas_dir = temp.path().join(".cas");
     std::fs::write(
         cas_dir.join("config.toml"),
-        "[verification]\nenabled = true\n",
+        "[verification]\nenabled = true\nadvisory_only=false\n",
     )
     .expect("enable verification");
     let created = service
@@ -3505,7 +3505,7 @@ async fn test_task_start_not_blocked_by_merge_gated_sibling_cas_6a99() {
     // Verification ENABLED so check_pending_verification actually runs.
     std::fs::write(
         cas_dir.join("config.toml"),
-        "[verification]\nenabled = true\n",
+        "[verification]\nenabled = true\nadvisory_only=false\n",
     )
     .expect("should write config");
 
@@ -3861,7 +3861,7 @@ async fn test_merge_required_close_parks_awaiting_merge_and_releases_gate_cas_8d
 
     std::fs::write(
         cas_dir.join("config.toml"),
-        "[verification]\nenabled = true\n",
+        "[verification]\nenabled = true\nadvisory_only=false\n",
     )
     .expect("write config");
 
@@ -4387,7 +4387,7 @@ async fn test_repeated_merge_required_close_does_not_duplicate_park_audit_cas_62
 
     std::fs::write(
         cas_dir.join("config.toml"),
-        "[verification]\nenabled = true\n",
+        "[verification]\nenabled = true\nadvisory_only=false\n",
     )
     .expect("write config");
 
@@ -4584,7 +4584,7 @@ async fn test_merge_before_first_close_uses_commit_hook_anchor_cas_3d37() {
 
     std::fs::write(
         cas_dir.join("config.toml"),
-        "[verification]\nenabled = true\n",
+        "[verification]\nenabled = true\nadvisory_only=false\n",
     )
     .expect("write config");
 
@@ -4783,7 +4783,7 @@ async fn test_stale_local_epic_ref_falls_back_to_origin_cas_38e2() {
 
     std::fs::write(
         cas_dir.join("config.toml"),
-        "[verification]\nenabled = true\n",
+        "[verification]\nenabled = true\nadvisory_only=false\n",
     )
     .expect("write config");
 
@@ -4967,7 +4967,7 @@ async fn test_reopened_task_does_not_reuse_stale_anchor_cas_cf64() {
 
     std::fs::write(
         cas_dir.join("config.toml"),
-        "[verification]\nenabled = true\n",
+        "[verification]\nenabled = true\nadvisory_only=false\n",
     )
     .expect("write config");
 
@@ -6480,7 +6480,7 @@ async fn test_a699_halted_approved_delivery_recloses() {
 
     std::fs::write(
         cas_dir.join("config.toml"),
-        "[verification]\nenabled = true\n",
+        "[verification]\nenabled = true\nadvisory_only=false\n",
     )
     .expect("enable verification");
 
@@ -6607,7 +6607,7 @@ async fn test_0447_halted_inprogress_with_merged_receipt_closes_without_restart(
     }
     std::fs::write(
         cas_dir.join("config.toml"),
-        "[verification]\nenabled = true\n",
+        "[verification]\nenabled = true\nadvisory_only=false\n",
     )
     .expect("enable verification");
     let task_store = open_task_store(&cas_dir).expect("task store");
@@ -8062,7 +8062,7 @@ async fn inline_no_code_intent_survives_dispatch_and_approved_proof_cas_099d() {
     let cas_dir = temp.path().join(".cas");
     std::fs::write(
         cas_dir.join("config.toml"),
-        "[verification]\nenabled = true\n[worktrees]\nenabled = false\n",
+        "[verification]\nenabled = true\nadvisory_only=false\n[worktrees]\nenabled = false\n",
     )
     .expect("write config");
 
@@ -10633,7 +10633,7 @@ async fn test_60393_owned_awaiting_merge_recloses_despite_preexisting_halt() {
 
     std::fs::write(
         cas_dir.join("config.toml"),
-        "[verification]\nenabled = true\n",
+        "[verification]\nenabled = true\nadvisory_only=false\n",
     )
     .expect("write config");
 
@@ -10830,7 +10830,7 @@ async fn test_60393_unmerged_awaiting_merge_still_bounces_merge_required_under_h
 
     std::fs::write(
         cas_dir.join("config.toml"),
-        "[verification]\nenabled = true\n",
+        "[verification]\nenabled = true\nadvisory_only=false\n",
     )
     .expect("write config");
 
@@ -11093,7 +11093,7 @@ async fn test_verifier_embedded_paths_and_obfuscated_secrets_never_persist_or_pr
     let cas_dir = temp.path().join(".cas");
     std::fs::write(
         cas_dir.join("config.toml"),
-        "[verification]\nenabled = true\n",
+        "[verification]\nenabled = true\nadvisory_only=false\n",
     )
     .expect("enable verification");
 
@@ -11508,7 +11508,7 @@ async fn verification_wait_close_fixture(no_delivery: bool, wait: &str) {
     let cas_dir = repo.join(".cas");
     std::fs::write(
         cas_dir.join("config.toml"),
-        "[project]\ncanonical_id = 'cas-7fc3-fixture'\n[verification]\nenabled = true\n[worktrees]\nenabled = false\n[qa]\nevidence_gate = false\n",
+        "[project]\ncanonical_id = 'cas-7fc3-fixture'\n[verification]\nenabled = true\nadvisory_only=false\n[worktrees]\nenabled = false\n[qa]\nevidence_gate = false\n",
     )
     .unwrap();
     proof_boundary_git(repo, &["init", "-q", "-b", "main"]);
@@ -11648,7 +11648,7 @@ async fn malformed_ledger_refuses_close_before_verification_dispatch() {
     let cas_dir = temp.path().join(".cas");
     let artifacts = temp.path().join("artifacts");
     std::fs::write(cas_dir.join("config.toml"), format!(
-        "[verification]\nenabled=true\n[factory]\nartifacts_root={:?}\n", artifacts.display().to_string()
+        "[verification]\nenabled=true\nadvisory_only=false\n[factory]\nartifacts_root={:?}\n", artifacts.display().to_string()
     )).unwrap();
     let created = service.cas_task_create(Parameters(simple_task_req("Review external evidence"))).await.unwrap();
     let id = extract_task_id(&extract_text(created)).unwrap().to_owned();

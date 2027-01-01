@@ -2702,7 +2702,7 @@ async fn cas_e051_required_verification_precedes_publication_without_blocking_ex
         let fixture = rebound_merge_fixture(&mut env).await;
         std::fs::write(
             fixture.cas_root.join("config.toml"),
-            "[verification]\nenabled=true\n[project]\ncanonical_id='rebound'\n[worktrees]\nenabled=false\n[qa]\nmode='batch'\n",
+            "[verification]\nenabled=true\nadvisory_only=false\n[project]\ncanonical_id='rebound'\n[worktrees]\nenabled=false\n[qa]\nmode='batch'\n",
         )
         .unwrap();
         if verdict == "approved" && !local_merge {
@@ -2923,7 +2923,7 @@ async fn cas_4af9_approval_survives_target_moves_that_keep_the_candidate_tree() 
     ] {
         let fixture = rebound_merge_fixture(&mut env).await;
         std::fs::write(fixture.cas_root.join("config.toml"),
-            "[verification]\nenabled=true\n[project]\ncanonical_id='rebound'\n[worktrees]\nenabled=false\n[qa]\nmode='batch'\n").unwrap();
+            "[verification]\nenabled=true\nadvisory_only=false\n[project]\ncanonical_id='rebound'\n[worktrees]\nenabled=false\n[qa]\nmode='batch'\n").unwrap();
         // The source carries two target commits (A1, A2) below its own delivery.
         run_git(&["reset", "--hard", "epic/rebound"], &fixture.worker);
         let mut shared = Vec::new();
@@ -3056,7 +3056,7 @@ async fn cas_015e_approval_uses_published_target_across_local_merge_rollback() {
     ] {
         let fixture = rebound_merge_fixture(&mut env).await;
         std::fs::write(fixture.cas_root.join("config.toml"),
-            "[verification]\nenabled=true\n[project]\ncanonical_id='rebound'\n[worktrees]\nenabled=false\n[qa]\nmode='batch'\n").unwrap();
+            "[verification]\nenabled=true\nadvisory_only=false\n[project]\ncanonical_id='rebound'\n[worktrees]\nenabled=false\n[qa]\nmode='batch'\n").unwrap();
         let tasks = open_task_store(&fixture.cas_root).unwrap();
         let mut task = tasks.get("cas-e429").unwrap();
         task.depth = TaskDepth::Deep;
@@ -3204,7 +3204,7 @@ async fn approval_redispatches_only_when_target_hunks_touch_the_delivered_lines(
         };
         let fixture = rebound_merge_fixture(&mut env).await;
         std::fs::write(fixture.cas_root.join("config.toml"),
-            "[verification]\nenabled=true\n[project]\ncanonical_id='rebound'\n[worktrees]\nenabled=false\n[qa]\nmode='batch'\n").unwrap();
+            "[verification]\nenabled=true\nadvisory_only=false\n[project]\ncanonical_id='rebound'\n[worktrees]\nenabled=false\n[qa]\nmode='batch'\n").unwrap();
         let sync_target = || {
             run_git(&["fetch", "origin", "epic/rebound"], &fixture.repo.root);
             run_git(&["update-ref", "refs/heads/epic/rebound", "refs/remotes/origin/epic/rebound"], &fixture.repo.root);
@@ -3322,7 +3322,7 @@ async fn cas_e051_changed_candidate_inputs_cannot_reuse_an_approval() {
         if change.starts_with("unpublished") && !cfg!(unix) { continue; }
         let fixture = rebound_merge_fixture(&mut env).await;
         std::fs::write(fixture.cas_root.join("config.toml"),
-            "[verification]\nenabled=true\n[project]\ncanonical_id='rebound'\n[worktrees]\nenabled=false\n[qa]\nmode='batch'\n").unwrap();
+            "[verification]\nenabled=true\nadvisory_only=false\n[project]\ncanonical_id='rebound'\n[worktrees]\nenabled=false\n[qa]\nmode='batch'\n").unwrap();
         let tasks = open_task_store(&fixture.cas_root).unwrap();
         let mut task = tasks.get("cas-e429").unwrap();
         (task.depth, task.status, task.labels) = (TaskDepth::Deep, TaskStatus::AwaitingMerge, vec!["force-verifier".into()]);
@@ -4200,7 +4200,7 @@ async fn check_observation_recovery(conclusion: &str) {
     disable_system_a(&cas_root);
     std::fs::write(
         cas_root.join("config.toml"),
-        "[verification]\nenabled = true\n[project]\ncanonical_id = \"delivery-observation\"\n",
+        "[verification]\nenabled = true\nadvisory_only=false\n[project]\ncanonical_id = \"delivery-observation\"\n",
     )
     .unwrap();
     cas::store::known_repos::register_repo_strict(&repo.root).unwrap();
@@ -4629,7 +4629,7 @@ async fn cas_4221_contained_tip_is_not_a_merge_and_recorded_rework_is_resolved()
     run_git(&["config", &format!("url.{}.insteadOf", remote.path().display()), origin], &repo.root);
     let root = init_cas_dir(&repo.root, &mut env).unwrap();
     std::fs::write(root.join("config.toml"),
-        "[verification]\nenabled = true\n[project]\ncanonical_id = \"github.com/org/merge-noop\"\n").unwrap();
+        "[verification]\nenabled = true\nadvisory_only=false\n[project]\ncanonical_id = \"github.com/org/merge-noop\"\n").unwrap();
     cas::store::known_repos::register_repo_strict(&repo.root).unwrap();
     register_delivery_agent(&root, "supervisor-noop", "supervisor", AgentRole::Supervisor, "noop-session");
     register_delivery_agent(&root, "worker-noop", "alice", AgentRole::Worker, "noop-session");
@@ -6823,7 +6823,7 @@ async fn resolved_task_proof_freezes_scope_until_supervisor_starts_a_fresh_cycle
     let cas_root = init_cas_dir(&repo.root, &mut env).expect("init CAS");
     std::fs::write(
         cas_root.join("config.toml"),
-        "[worktrees]\nenabled = false\n[verification]\nenabled = true\n[code_review]\nowner = \"worker\"\n",
+        "[worktrees]\nenabled = false\n[verification]\nenabled = true\nadvisory_only=false\n[code_review]\nowner = \"worker\"\n",
     )
     .unwrap();
 
@@ -7975,7 +7975,7 @@ async fn contained_delivery(case: merge_outcome::Landing) {
     disable_system_a(&cas_root);
     std::fs::write(
         cas_root.join("config.toml"),
-        "[verification]\nenabled = true\n[project]\ncanonical_id = \"contained-outcome\"\n",
+        "[verification]\nenabled = true\nadvisory_only=false\n[project]\ncanonical_id = \"contained-outcome\"\n",
     ).unwrap();
     cas::store::known_repos::register_repo_strict(&repo.root).unwrap();
     register_delivery_agent(&cas_root, "outcome-supervisor", "supervisor", AgentRole::Supervisor, "outcome-session");

@@ -1487,10 +1487,10 @@ mod tests {
         let transport = |root: &Path| Config::load(root).unwrap().get("harness.agy.transport").unwrap();
         for (set, reset) in [("harness.antigravity.transport", "harness.agy.transport"), ("harness.agy.transport", "harness.antigravity.transport")] {
             let mut config = Config::load(&root).unwrap();
-            set_config_value(&mut config, set, "acp", &root, InvocationContext::from_process).unwrap();
-            assert_eq!(transport(&root), "acp", "{set}");
+            set_config_value(&mut config, set, "pty", &root, InvocationContext::from_process).unwrap();
+            assert_eq!(transport(&root), "pty", "{set}");
             reset_config_value(reset, &root).unwrap();
-            assert_eq!(transport(&root), "pty", "{reset}");
+            assert_eq!(transport(&root), "acp", "{reset}");
         }
     }
 

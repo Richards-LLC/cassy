@@ -1084,8 +1084,8 @@ fn every_settable_factory_key_round_trips_through_get_and_list_cas_1a05() {
         ("factory.worker_build_jobs", "6", "6"),
         ("factory.cargo_build_jobs", "5", "5"),
         ("factory.nice_cargo", "false", "false"),
-        ("harness.agy.transport", "acp", "acp"),
-        ("harness.opencode.transport", "acp", "acp"),
+        ("harness.agy.transport", "pty", "pty"),
+        ("harness.opencode.transport", "pty", "pty"),
         ("factory.claude.worker_mcp", "inherit", "inherit"),
         ("factory.claude.worker_sandbox", "off", "off"),
         ("factory.claude.remote_control", "true", "true"),
@@ -1148,7 +1148,7 @@ fn every_settable_factory_key_round_trips_through_get_and_list_cas_1a05() {
     let mut config = Config::default();
     // Unset, every registered key reads as its registry default, so
     // `config list --modified` stays empty on a fresh config.
-    for key in registry.all_keys().into_iter().filter(|key| key.starts_with("factory.")) {
+    for key in registry.all_keys().into_iter().filter(|key| key.starts_with("factory.") || key.starts_with("harness.")) {
         assert_eq!(
             config.get(key).as_deref(),
             Some(registry.get(key).unwrap().default),

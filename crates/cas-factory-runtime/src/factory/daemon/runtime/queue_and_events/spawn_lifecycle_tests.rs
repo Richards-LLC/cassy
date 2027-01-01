@@ -371,12 +371,13 @@ pub fn spawn_audit_persists_queryable_lifecycle_state() {
         Some("brave-otter-9"),
         "launch",
         "started",
-        "Worker PTY process started; awaiting Cassy registration.",
+        &super::spawn_queue::worker_launch_detail(Some(cas_mux::transport::TransportKind::Acp)),
     );
 
     let rows = queue.recent_spawn_lifecycle("session-a", 10).unwrap();
     let row = rows.iter().find(|r| r.id == request_id).unwrap();
     assert_eq!(row.state, SpawnLifecycleState::Launched);
+    assert!(row.detail.as_deref().unwrap().contains("transport=acp"));
     assert_eq!(row.worker_name.as_deref(), Some("brave-otter-9"));
 
     append_spawn_audit(

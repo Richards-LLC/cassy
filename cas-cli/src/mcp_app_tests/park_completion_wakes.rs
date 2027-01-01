@@ -54,6 +54,8 @@ fn parked_anchor_advance_replaces_completion_wakes_cas_f16b() {
         ReminderTriggerType::Event, None, Some("ci_completed"),
         Some(&serde_json::json!({"sha": first, "workflow":"Release"})), 0,
         Some("relay-fixture-session"), None, true, Some(&task.id)).unwrap();
+    // Local main already contains the first commit, but the published target does not.
+    git(repo, &["update-ref", "refs/heads/main", &first]);
     let next = commit_local(repo, "correction.rs", &format!("fix({}): review correction", task.id));
     core.advance_awaiting_merge_anchor(&tasks, &parked, repo, "main", Some(&next)).unwrap();
     assert_eq!(tasks.get(&task.id).unwrap().deliverables.factory_branch_anchor.as_deref(), Some(first.as_str()));
@@ -91,6 +93,7 @@ fn parked_anchor_advance_replaces_completion_wakes_cas_f16b() {
     core.advance_awaiting_merge_anchor(&tasks, &local, repo, "main", Some(&local_tip)).unwrap();
     let local = tasks.get(&task.id).unwrap();
     assert_eq!(local.deliverables.factory_branch_anchor.as_deref(), Some(local_tip.as_str()));
+    assert_eq!(local.deliverables.files_changed, ["correction.rs", "local.rs", "unknown.rs"]);
     assert!(local.deliverables.published_delivery.is_none());
 }
 #[test]

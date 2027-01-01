@@ -1465,6 +1465,7 @@ async fn reconcile_closes_landed_open_start_only_delivery() {
     let parked = tasks.get(TASK).unwrap();
     assert_eq!(parked.deliverables.factory_branch_anchor.as_deref(), Some(f.final_tip.as_str()));
     assert_eq!(parked.deliverables.parked_branch.as_deref(), Some(BRANCH));
+    assert_eq!(parked.deliverables.files_changed, ["service.py"]);
     approve_dispatched(&supervisor, tasks.as_ref(), &git(repo, &["rev-parse", "main"])).await;
 }
 

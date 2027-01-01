@@ -3,15 +3,30 @@ use super::*;
 use cas_landing::repeat_review_refusal::VersionSize;
 use cas_review_facts::rejections::{grew_after_simplify, growth_warning};
 
-fn parked_paths(repo: &std::path::Path, target: &str, tip: &str) -> cas_store::Result<Vec<String>> {
-    let base = freshest_target_ref(repo, target);
-    crate::tools::core::workflow::premerge_verification::review_paths(repo, tip, &base)
-        .ok_or_else(|| cas_store::StoreError::Other(format!(
-            "could not measure delivery paths for {tip} against {base}"
-        )))
+fn parked_paths(repo: &std::path::Path, task: &Task, target: &str, tip: &str) -> cas_store::Result<Vec<String>> {
+    let base = crate::tools::core::workflow::premerge_verification::review_target_for_mode(
+        repo, target, task.delivery_mode,
+    ).map_err(cas_store::StoreError::Other)?;
+    CasCore::delivery_paths_at_target(repo, task, &base, tip).map_err(cas_store::StoreError::Other)
 }
 
 impl CasCore {
+    pub(crate) fn delivery_paths_at_target(
+        repo: &std::path::Path, task: &Task, target: &str, tip: &str,
+    ) -> Result<Vec<String>, String> {
+        let start = task.deliverables.factory_branch_start.as_ref().map(|start| start.base_sha.as_str());
+        if start == Some(tip) {
+            return Ok(Vec::new());
+        }
+        // A worker host or a merge observer can park after the target already
+        // contains the tip. Measure the integration range in that case.
+        let mut paths = crate::qa_evidence::delivery_range(repo, tip, target, start)
+            .and_then(|(base, head)| crate::delivery_identity::changed_paths(repo, &base, &head))
+            .ok_or_else(|| format!("could not measure delivery paths for {tip} against {target}"))?;
+        paths.sort_unstable();
+        Ok(paths)
+    }
+
     // gate[G-87 close-after-merge integrity]: Task cancel supervisor authority (TASK CANCEL REJECTED)
     pub(super) fn cancellation_supervisor(&self) -> Result<cas_types::Agent, String> {
         self.resolve_live_supervisor_authority()
@@ -238,7 +253,7 @@ impl CasCore {
         let repo = match park_source {
             ParkSource::Branch { repo, target } => {
                 if let Some(tip) = factory_branch_anchor.as_deref() {
-                    parked.deliverables.files_changed = parked_paths(repo, target, tip)?;
+                    parked.deliverables.files_changed = parked_paths(repo, task, target, tip)?;
                 }
                 Some(repo)
             }
@@ -593,7 +608,7 @@ impl CasCore {
         else {
             return Ok(());
         };
-        advanced.deliverables.files_changed = parked_paths(repo_path, parent_branch, factory_branch_anchor)?;
+        advanced.deliverables.files_changed = parked_paths(repo_path, task, parent_branch, factory_branch_anchor)?;
         self.refresh_delivery_publication(task_store, &mut advanced, Some(repo_path));
         match task_store.update_if_current(&advanced, task) {
             Err(error) => {

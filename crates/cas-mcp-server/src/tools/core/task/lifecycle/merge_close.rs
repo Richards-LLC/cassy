@@ -415,13 +415,14 @@ impl CasCore {
         {
             return Ok(());
         }
-        self.park_observed_delivery(store, &task, merge_commit, lane.branch, lane.tip)
+        self.park_observed_delivery(store, &task, lane.repo, merge_commit, lane.branch, lane.tip)
     }
 
-    pub(crate) fn park_observed_delivery(
+    fn park_observed_delivery(
         &self,
         store: &dyn cas_store::TaskStore,
         task: &Task,
+        repo: &std::path::Path,
         merge_commit: &str,
         branch: &str,
         tip: &str,
@@ -429,6 +430,7 @@ impl CasCore {
         let task_id = &task.id;
         let mut parked = task.clone();
         parked.status = TaskStatus::AwaitingMerge;
+        parked.deliverables.files_changed = Self::delivery_paths_at_target(repo, task, merge_commit, tip)?;
         if parked.deliverables.factory_branch_anchor.as_deref() != Some(tip) {
             parked.deliverables.retain_factory_branch_anchor_as_history();
             parked.deliverables.mint_or_append(tip);
@@ -1229,7 +1231,8 @@ impl crate::factory_delivery_wake::DeliveryReconciler for crate::CasCore {
         branch: &str,
         tip: &str,
     ) -> Result<(), String> {
-        crate::CasCore::park_observed_delivery(self, writer, task, landed, branch, tip)
+        let repo = self.cas_root.parent().unwrap_or(&self.cas_root);
+        self.park_observed_delivery(writer, task, repo, landed, branch, tip)
     }
 
     fn close_contained(

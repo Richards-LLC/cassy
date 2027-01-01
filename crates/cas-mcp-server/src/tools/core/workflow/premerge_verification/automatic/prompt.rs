@@ -228,6 +228,10 @@ fn compose(core: &CasCore, task: &Task, dispatch: &VerificationDispatch, indepen
             "close_reason":task.close_reason, "deliverables":task.deliverables});
         parent_input = serde_json::Value::Null;
     }
+    // A local launch can hold the task snapshot from before candidate preparation.
+    if let Some(candidate) = &candidate {
+        task_input["deliverables"]["files_changed"] = serde_json::json!(candidate.changed_paths()?);
+    }
     let verification_tier = match &candidate {
         Some(candidate) => review_paths(&candidate.repository, &candidate.source_sha, &candidate.target_sha)
             .and_then(|paths| review_tier::tier_for_tip(task, &candidate.source_sha, &paths)),

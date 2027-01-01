@@ -1394,6 +1394,14 @@ fn bound_candidate(root: &Path, dispatch: &VerificationDispatch) -> Result<Optio
 }
 
 impl Candidate {
+    fn changed_paths(&self) -> Result<Vec<String>, String> {
+        let mut files = crate::delivery_identity::changed_paths(
+            &self.repository, &self.target_sha, &self.proof.head_commit,
+        ).ok_or_else(|| "could not measure the bound verification candidate diff".to_string())?;
+        files.sort_unstable();
+        Ok(files)
+    }
+
     pub fn directory(&self) -> Result<PathBuf, String> {
         let key = candidate_manifest_key(self)?;
         Ok(self.cas_root.join("verification-candidates").join(key))
@@ -2979,10 +2987,7 @@ impl CasCore {
 
     fn record_candidate(&self, task: &Task, candidate: Candidate) -> Result<Candidate, McpError> {
         // The merge result can differ from the parked source when the target moves.
-        let mut files = crate::delivery_identity::changed_paths(
-            &candidate.repository, &candidate.target_sha, &candidate.proof.head_commit,
-        ).ok_or_else(|| fail("could not measure the bound verification candidate diff"))?;
-        files.sort_unstable();
+        let files = candidate.changed_paths().map_err(fail)?;
         let store = self.open_task_store()?;
         let mut current = store.get(&task.id).map_err(fail)?;
         if current.is_terminal() || current.status != task.status

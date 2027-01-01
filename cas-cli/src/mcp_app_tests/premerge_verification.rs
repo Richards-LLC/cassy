@@ -2044,6 +2044,7 @@ fn verifier_leaves_visual_evidence_to_the_production_walk_its_gate_demands_cas_a
         let context = input.lines()
             .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
             .find(|value| value.get("qa").is_some()).unwrap();
+        assert_eq!(context["task"]["deliverables"]["files_changed"], serde_json::json!(["index.html", "work.txt"]));
         assert_eq!(context["qa"]["rendered_surface"], owned.map_or(serde_json::Value::Null, |_| true.into()), "{name}");
         assert_eq!(context["qa"]["visual_evidence_present"], false, "{name}");
         assert_eq!(context["qa"]["production_walk_owns_visual_evidence"], owned.unwrap_or(false), "{name}");

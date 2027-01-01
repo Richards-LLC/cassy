@@ -1606,6 +1606,7 @@ impl CasCore {
         if (no_code_without_own_commits || evidence_without_own_commits)
             && close_disposition != TaskCloseDisposition::NegativeResult
         {
+            task.deliverables.files_changed.clear();
             let retired: Vec<String> = task
                 .deliverables
                 .factory_branch_anchor

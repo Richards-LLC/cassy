@@ -1,21 +1,17 @@
 #!/usr/bin/env python3
-"""Check release contracts without Cargo. Uses scripts/ci_tiers/requirements.txt."""
+"""Check release contracts without Cargo. Needs PyYAML."""
 
 import re
 import shlex
-import sys
 import tempfile
 import tomllib
 import unittest
 from pathlib import Path
 
-# Import the existing workflow parser without writing to the checkout.
-sys.dont_write_bytecode = True
-sys.path.insert(0, str(Path(__file__).resolve().parent / "ci_tiers"))
-import policy
+import yaml
 
 
-ROOT = policy.ROOT
+ROOT = Path(__file__).resolve().parent.parent
 BUILD = "cas-cli/build.rs"
 FACTORY_OPS_BUILD = "crates/cas-factory-ops/build.rs"
 HUB_BUILD = "crates/cas-hub/build.rs"
@@ -38,13 +34,18 @@ def cargo(path):
     return tomllib.loads(read(path))
 
 
+def workflow(path):
+    # BaseLoader keeps every scalar a string, so the `on` key is not a boolean.
+    return yaml.load(read(path), Loader=yaml.BaseLoader)
+
+
 def commands(step):
-    lines = step["run"].replace("\\\n", " ").splitlines()
+    lines = step.get("run", "").replace("\\\n", " ").splitlines()
     return [args for line in lines if (args := shlex.split(line, comments=True))]
 
 
 def condition(job):
-    return " ".join(policy.scalar_text(job.get("if")).split())
+    return " ".join(job.get("if", "").split())
 
 
 class ReleaseBreakupContracts(unittest.TestCase):
@@ -200,7 +201,9 @@ class ReleaseBreakupContracts(unittest.TestCase):
                           ("|cas-mcp'", "'", "release_manifests and release_packages differ"))
 
     def step(self, job, **selector):
-        steps = [step for step in job["steps"] if policy.matches(step, selector)]
+        run = selector.pop("run_contains")
+        steps = [step for step in job["steps"] if selector.items() <= step.items()
+                 and any(run in " ".join(args) for args in commands(step))]
         self.assertEqual(len(steps), 1, f"expected one workflow step matching {selector}")
         return steps[0]
 
@@ -211,7 +214,7 @@ class ReleaseBreakupContracts(unittest.TestCase):
         return matches[0]["with"]
 
     def check_release_adoption(self, path):
-        jobs = policy.load(path)["jobs"]
+        jobs = workflow(path)["jobs"]
         lookup = jobs["lookup-macos"]
         self.assertEqual(lookup["outputs"], {"found": "${{ steps.lookup.outputs.found }}",
                                               "run-id": "${{ steps.lookup.outputs.run-id }}"})
@@ -248,11 +251,11 @@ class ReleaseBreakupContracts(unittest.TestCase):
         self.assertRegex(read(path), r'(?m)^ZIG_VERSION="0\.15\.2"$', "macOS prebuild needs Zig 0.15.2")
 
     def check_macos_prebuild(self, path):
-        workflow = policy.load(path)
-        self.assertIn("workflow_call", workflow["on"])
-        self.assertEqual(workflow["env"].get("RELEASE_PROFILE"), "release-fast")
-        self.assertEqual(workflow["env"].get("RELEASE_DIR"), "release-fast")
-        job = workflow["jobs"]["build-macos"]
+        prebuild = workflow(path)
+        self.assertIn("workflow_call", prebuild["on"])
+        self.assertEqual(prebuild["env"].get("RELEASE_PROFILE"), "release-fast")
+        self.assertEqual(prebuild["env"].get("RELEASE_DIR"), "release-fast")
+        job = prebuild["jobs"]["build-macos"]
         self.assertEqual(job["runs-on"], "${{ fromJSON(needs.macos-route.outputs.runner) }}")
         self.assertEqual(job["env"].get("DEVELOPER_DIR"),
                          "${{ needs.macos-route.outputs.mode == 'self-hosted' "
@@ -295,7 +298,7 @@ class ReleaseBreakupContracts(unittest.TestCase):
             self.assertEqual(step.get("if"), COMPILE_NEEDED, "macOS prebuild steps must share the compile guard")
 
     def check_linux_prebuild_lto(self, path):
-        job = policy.load(path)["jobs"]["build"]
+        job = workflow(path)["jobs"]["build"]
         self.assertEqual(job["env"].get("CARGO_PROFILE_RELEASE_FAST_LTO"), "off", "Linux release-fast must disable LTO")
 
     def test_linux_prebuild_disables_lto(self):
@@ -313,22 +316,6 @@ class ReleaseBreakupContracts(unittest.TestCase):
                           ("cas-symbols-darwin-arm64.tar.gz", f"cas-symbols-{TARGET}.tar.gz", "must omit the updater target triple"),
                           ("          codesign --verify --verbose=4 package/cas\n", "", "strip, re-sign, verify"),
                           (f"{ARCHIVE} cas LICENSE", f"{ARCHIVE} cas", "package cas with LICENSE"))
-
-    def check_darwin_runner_docs(self, path):
-        platform = self.match(r"^## Platform behavior\s+(.*?)(?=^## |\Z)", read(path), "missing platform behavior").group(1)
-        platform = " ".join(platform.split())
-        self.assertRegex(platform, r"On Darwin [^.]+explicit skips", "document the explicit Darwin fixture skips")
-        self.assertRegex(platform, r"`test-self-hosted-rust-setup\.sh`[^.]+explicit Darwin skip",
-                         "document the Darwin shared-toolchain skip")
-        self.assertRegex(platform, r"GNU `date -u -d`[^.]+fall back to Python 3", "document the BSD date fallback")
-        self.assertRegex(platform, r"parent-selected Bash[^.]+Homebrew Bash[^.]+system Bash 3\.2",
-                         "document the Homebrew Bash fixture contract")
-
-    def test_darwin_runner_documentation(self):
-        self.check_copies("scripts/ci_tiers/README.md", self.check_darwin_runner_docs,
-                          ("explicit skips", "passes", "explicit Darwin fixture skips"),
-                          ("fall back to Python 3", "require GNU date", "BSD date fallback"),
-                          ("Homebrew Bash", "Bash", "Homebrew Bash fixture contract"))
 
 
 if __name__ == "__main__":

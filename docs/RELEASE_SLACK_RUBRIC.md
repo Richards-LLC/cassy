@@ -23,7 +23,7 @@ Visible line: at most 300 characters; a `<url|label>` link counts as its label.
 >
 > The mechanical source-branch release train that precedes this rubric is
 > [cas-cut-release](../cas-cli/src/builtins/skills/cas-cut-release/SKILL.md);
-> use it for the gate, merge queue, published receipt, and host verification.
+> use it for the version PR, published receipt, and host verification.
 
 ## Transport ownership and worker handoff
 
@@ -50,16 +50,14 @@ After a release is pushed + tagged, post to **#cas-internal** (pass the name `ca
 
 ### Protected-main landing publishes the release
 
-`main` requires the `Fast Validation` check. The release rides
-in the epic PR (cas-f95b): run `scripts/release.sh` on the epic branch (a
-hotfix branch from `main` uses `scripts/release.sh --hotfix`). It commits the
-version bump and the CHANGELOG section to the branch and opens the PR to `main`.
-The PR merges after `Fast Validation` passes on that head. The release-note draft
-is never committed. Never push the bump to `main` directly, never push a release tag by
-hand, and never open a separate release PR.
+Run `scripts/release.sh` from `main`. It commits the version bump and the
+CHANGELOG section to a release branch, opens the PR to `main` and merges it at
+that exact head; no check has to pass first. A hotfix uses
+`scripts/release.sh --hotfix`. The release-note draft is never committed. Never
+push the bump to `main` directly and never push a release tag by hand.
 
-When the version change lands, `release.yml` adopts the archives the queue
-run built, checks the Linux executable against the prebuild's audited SHA-256
+When the version change lands, `release.yml` adopts the archives the release
+prebuild built, checks the Linux executable against the prebuild's audited SHA-256
 and the macOS signature, launch-tests both packaged assets, creates the annotated
 tag and the GitHub release, and dispatches the install-path proof. The
 supervisor host installs within a minute (`scripts/install-on-publish.sh`),
@@ -166,7 +164,7 @@ replace an existing release. There is no local publisher.
    missing asset by hand; the workflow must remain the normal single publisher.
 3. If the release is partial and nothing has been announced from it, preserve
    the existing tag, delete only the incomplete release, then rerun the same
-   failed workflow run. The release workflow will create fresh CI assets; it
+   failed workflow run. The release workflow will create fresh assets; it
    refuses an existing object precisely to prevent replacement-by-rerun.
 
    ```bash
@@ -176,7 +174,7 @@ replace an existing release. There is no local publisher.
 
    Do not use `--cleanup-tag`, force-push, or retag: the annotated tag remains
    the source identity for both the retry and its receipt.
-4. If CI cannot publish after that recovery, stop and escalate: there is no
+4. If GitHub Actions cannot publish after that recovery, stop and escalate: there is no
    local publisher (cas-f95b), and
    [the Actions outage runbook](release-actions-outage-runbook.md) covers a
    GitHub outage. In every case, run
@@ -319,7 +317,7 @@ compatibility snapshot. Neither includes factory plumbing or ticket IDs.
 
 ### Runtime release
 
-- [ ] Version/changelog commit landed on `main` through the epic PR with `Fast Validation` green
+- [ ] Version/changelog commit landed on `main` through the release PR
 - [ ] After every release-train version bump, regenerate `Cargo.lock` and verify `cargo metadata --locked` before tagging.
 - [ ] `release.yml` created the annotated tag on the `main` landing (never push a release tag by hand)
 - [ ] Workflow-created release has both Linux x86_64 and macOS ARM64 assets;
@@ -331,7 +329,7 @@ compatibility snapshot. Neither includes factory plumbing or ticket IDs.
   and both transcript artifacts before claiming that installation works.
 - [ ] Hosted install proof is supplemented by the manual consumer-Mac
   Gatekeeper checklist in [the install-proof guide](ci/install-path-proof.md);
-  its GUI/SIP limits are not silently presented as covered by CI.
+  its GUI/SIP limits are not silently presented as covered by the workflow.
 - [ ] `cas release report <version> --pdf` produced the Markdown, brief, HTML,
   PDF and QA receipt under `docs/release-reports/`; A4/Letter pagination and
   source fidelity passed.

@@ -6,9 +6,6 @@ pub mod rust;
 
 pub const REQUIRED_PASSES: u32 = 1;
 
-/// The OS lane CI's Rust jobs run on (`.github/workflows/lane.yml` runners).
-pub const LANE_CI_OS: &str = "linux";
-
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Identity {
     pub path: String,

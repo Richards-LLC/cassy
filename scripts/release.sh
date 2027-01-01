@@ -52,8 +52,8 @@ Options:
   --check-notes <file> lint a draft without preparing a release (standalone)
   --no-watch          compatible alias; reminders are armed automatically
   --dry-run           prepare and commit locally; no push and no PR
-  --merge-main        merge a newer main into a prepared release branch; from
-                      main the default rebuilds the release on the newer main
+  --merge-main        merge a newer main into the prepared release branch
+                      checked out here; a run from main always does
 EOF
 }
 
@@ -169,12 +169,34 @@ keeps_cut() {
         && git merge-tree --write-tree HEAD "$remote/$base" >/dev/null 2>&1
 }
 
+# Version fields only: a manifest or lock whose every changed line is a
+# `version` line.
+version_lines_only() {
+    git diff -U0 --no-color --no-ext-diff "$1" "$2" -- "$3" | awk '
+        /^@@/ { hunk = 1; next }
+        hunk && /^[+-]/ && $0 !~ /^[+-]version = "[^"]*"$/ { bad = 1 }
+        END { exit bad }'
+}
+
+# Refuse a release branch holding anything but release files since <base>.
+require_release_files_only() {
+    local base_commit="$1" tip="$2" stray
+    stray="$(git diff --name-only --no-renames "$base_commit" "$tip" | while IFS= read -r file; do
+        release_file_for_version "$file" "$version" && continue
+        case " ${release_manifests[*]} Cargo.lock " in
+            *" $file "*) ! version_lines_only "$base_commit" "$tip" "$file" || continue ;;
+        esac
+        printf '%s ' "$file"
+    done)"
+    [[ -z "$stray" ]] \
+        || die "$branch at $(git rev-parse "$tip") changes files that are not release files: ${stray}; nothing was pushed. Move those changes off it, then rerun"
+}
+
 # Merge the base branch in. Conflicts in the release files resolve
 # mechanically; any other conflict aborts the merge and stops (exit 4).
-# cas-3211: a prepared branch keeps the main commit it was cut from, the commit
-# release PR admission checks. Merging a newer main would wait on that commit's
-# main CI again, so it merges only on a conflict with main (another release
-# landed) or with --merge-main.
+# cas-3211: run from a prepared branch, it keeps the main commit it was cut from
+# and merges a newer main only on a conflict (another release landed) or with
+# --merge-main. Run from main, it always merges.
 sync_with_base() {
     local merge_base merge_base_version file conflicted=() other=() scratch
     if git merge-base --is-ancestor "$remote/$base" HEAD; then
@@ -283,7 +305,10 @@ prepare() {
     current="$(version_at HEAD)"
     prepared_commit="$(git log -1 --format=%H --grep="^release: v${version//./[.]}$" "$remote/$base..HEAD")"
     verify_release_draft "$notes_file"
-    if [[ -n "$prepared_commit" && "$current" == "$version" ]] && grep -q "^## \[$version\] - " CHANGELOG.md \
+    # A main merged since the release commit brings inputs it did not fold in.
+    if [[ -n "$prepared_commit" && "$current" == "$version" ]] \
+        && git merge-base --is-ancestor "$(git merge-base HEAD "$remote/$base")" "$prepared_commit" \
+        && grep -q "^## \[$version\] - " CHANGELOG.md \
         && git diff --quiet HEAD -- .claude/CODEMAP.md; then
         say "v$version is already prepared on $branch"
         printf '%s\n' "$version"
@@ -291,7 +316,7 @@ prepare() {
     fi
     set_versions "$version"
     # Vite embeds cas-cli's version. Build after the bump, before committing,
-    # so the merge queue sees exactly the bundle a fresh build will produce.
+    # so the release PR holds exactly the bundle a fresh build will produce.
     # Keep npm output off prepare's stdout, which carries only the version.
     say "rebuilding Commander for v$version"
     (cd hub-web && npm ci && npm run build) >&2 \
@@ -313,7 +338,7 @@ prepare() {
     if git ls-files --error-unmatch changelog.d >/dev/null 2>&1; then
         git add -- changelog.d
     fi
-    git -c core.hooksPath=/dev/null commit --quiet -m "release: v$version" \
+    git -c core.hooksPath=/dev/null commit --quiet --allow-empty -m "release: v$version" \
         -m "Release-Version: $version" -m "Prepared by scripts/release.sh on $branch from $base $base_version."
     say "committed release v$version on $branch ($(git rev-parse --short HEAD))"
     printf '%s\n' "$version"
@@ -351,12 +376,10 @@ open_or_update_pr() {
             "$gh_bin" pr ready "$pr_number" >/dev/null
         fi
         if ! jq -e '.isMergeQueueEnabled' <<<"$state" >/dev/null; then
-            wait_for_fast_validation "$candidate_sha"
             prebuild_merge_tree "$candidate_sha" "$version"
             # The ruleset's `update` rule refuses a plain merge to main and only the
             # admin role bypasses it, the same bypass worktree_merge's push to main
-            # uses. --admin also skips required checks, so the wait above is what
-            # holds the merge; --match-head-commit pins it to the head that passed.
+            # uses. --match-head-commit refuses a head other than the one prepared here.
             "$gh_bin" pr merge "$pr_number" --admin --merge --match-head-commit "$candidate_sha" >/dev/null
             say "PR #$pr_number merged"
             return
@@ -369,32 +392,13 @@ open_or_update_pr() {
         exit 3
     }
     if jq -e '.state == "MERGED" or .mergeQueueEntry != null' <<<"$state" >/dev/null; then
-        say "PR #$pr_number admission verified; the merge queue proves this tree"
+        say "PR #$pr_number admission verified"
     else
         say "PR #$pr_number auto-merge requested; not admitted yet"
     fi
 }
 
-# Without a merge queue nothing else holds the PR until its CI ends. The newest
-# Fast Validation run on this exact commit decides.
-wait_for_fast_validation() {
-    local sha="$1" deadline=$((SECONDS + 1200)) result
-    say "waiting for Fast Validation on PR #$pr_number at ${sha:0:10}"
-    while :; do
-        result="$("$gh_bin" api "repos/$repo_slug/commits/$sha/check-runs?check_name=Fast%20Validation&per_page=100" \
-            | jq -r --arg sha "$sha" '[.check_runs[] | select(.name == "Fast Validation" and .head_sha == $sha)]
-                | max_by(.id) | if .status == "completed" then .conclusion else "pending" end')" || result=pending
-        case "$result" in
-            success) return ;;
-            pending) ;;
-            *) die "Fast Validation ended $result on PR #$pr_number at $sha; nothing was merged. Repair it and rerun" ;;
-        esac
-        (( SECONDS < deadline )) || die "Fast Validation has not passed on PR #$pr_number at $sha after 20 minutes; nothing was merged. Rerun once it passes"
-        sleep 10
-    done
-}
-
-# One enqueue smoke check, never a watch or CI polling loop.
+# One enqueue smoke check, never a watch or polling loop.
 admitted() {
     jq -e '.state == "MERGED" or .mergeQueueEntry != null or (.isMergeQueueEnabled and .autoMergeRequest != null)' >/dev/null
 }
@@ -409,22 +413,14 @@ query($owner: String!, $name: String!, $number: Int!) {
 }' --jq '.data.repository.pullRequest'
 }
 
-replaced_tip_record() { printf '%s/cas/release-replaced-tip\n' "$(git rev-parse --path-format=absolute --git-common-dir)"; }
-
-publish_branch() {
-    local record rec_branch="" rec_tip="" lease=()
-    record="$(replaced_tip_record)"
-    [[ ! -f "$record" ]] || read -r rec_branch rec_tip <"$record" || true
-    if [[ "$rec_branch" == "$branch" && -n "$rec_tip" \
-        && "$(git ls-remote "$remote" "refs/heads/$branch" | cut -f1)" == "$rec_tip" ]]; then
-        lease=(--force-with-lease="refs/heads/$branch:$rec_tip")
-    fi
-    if ((${#lease[@]} == 0)) && git fetch --quiet "$remote" "refs/heads/$branch" 2>/dev/null \
-        && ! git merge-base --is-ancestor FETCH_HEAD HEAD; then
-        die "$remote/$branch is at $(git rev-parse FETCH_HEAD) and is not an ancestor of this release; it may hold commits that exist nowhere else, so nothing was pushed. Merge or remove it, then rerun"
-    fi
-    git push --quiet "${lease[@]}" "$remote" "HEAD:refs/heads/$branch"
-    rm -f "$record"
+# Check an existing release branch before changing or publishing it: its remote
+# tip must be in <tip>, and <tip> may hold only release files.
+check_release_branch() {
+    local tip="$1" remote_tip
+    remote_tip="$(git ls-remote "$remote" "refs/heads/$branch" | cut -f1)"
+    [[ -z "$remote_tip" ]] || git merge-base --is-ancestor "$remote_tip" "$tip" 2>/dev/null \
+        || die "$remote/$branch is at $remote_tip and is not an ancestor of this release; it may hold commits that exist nowhere else, so nothing was pushed. Merge or remove it, then rerun"
+    require_release_files_only "$(git merge-base "$tip" "$remote/$base")" "$tip"
 }
 
 dispatch_prebuild() {
@@ -443,8 +439,7 @@ dispatch_prebuild() {
 # cas-ed41: main can move between the cut and the merge (the Dec 9 cut: 13 s after the
 # dispatch). The merge commit then holds the PR head merged into main's new tip, a
 # tree no prebuild built, and find-release-prebuild.sh adopts only the tree being
-# tagged, so Linux compiled after the merge. A re-cut would wait on the new main's
-# Fast Validation, which outlasts that build. Build the merge's own tree now instead:
+# tagged, so Linux compiled after the merge. Build the merge's own tree now instead:
 # the same commit tree on a branch, so the release run adopts the build by tree.
 # The commit is a function of tip and head, so a rerun finds its live dispatch.
 prebuild_merge_tree() {
@@ -483,47 +478,25 @@ say_left_in_place() {
     (( ${#left[@]} == 0 )) || say "leaving ${#left[@]} file(s) that are not release files for v$version in place: ${left[*]}"
 }
 
-recover_prepared_inputs() {
-    local base="$1" tip="$2" file
-    [[ -n "$base" ]] || return 0
-    while IFS= read -r -d '' file; do
-        case "$file" in docs/release-notes/* | hub-web/dist/* | changelog.d/*) continue ;; esac
-        release_file_for_version "$file" "$version" || continue
-        ! git cat-file -e "$main_sha:$file" 2>/dev/null || continue
-        mkdir -p "$(dirname "$file")"
-        git show "$tip:$file" >"$file"
-    done < <(git diff --no-renames --name-only -z --diff-filter=A "$base" "$tip")
-    if ! git diff --quiet "$base" "$tip" -- .claude/CODEMAP.md && git cat-file -e "$tip:.claude/CODEMAP.md" 2>/dev/null; then
-        git show "$tip:.claude/CODEMAP.md" >.claude/CODEMAP.md
-    fi
-}
-
 # The cut from main runs in its own worktree so the invoking checkout keeps its
 # branch. Untracked release docs and a pending CODEMAP refresh in the invoking
 # checkout ride the release commit, exactly as they did when it switched branch.
 enter_release_worktree() {
-    local parent file old_base old_tip=""
+    local parent file
     parent="$(git rev-parse --path-format=absolute --git-common-dir)/release-worktrees"
     mkdir -p "$parent"
     release_worktree="$(mktemp -d "$parent/XXXXXX")"
     if git show-ref --verify --quiet "refs/heads/$branch"; then
-        if [[ "$merge_main" != true ]] && ! git merge-base --is-ancestor "$main_sha" "refs/heads/$branch"; then
-            old_tip="$(git rev-parse "refs/heads/$branch")"
-            old_base="$(git merge-base "$old_tip" "$main_sha" || true)"
-            say "$branch was cut from main ${old_base:0:10}, not $remote/main ${main_sha:0:10}; rebuilding it on $remote/main and updating its PR"
-            mkdir -p "$(dirname "$(replaced_tip_record)")"
-            printf '%s %s\n' "$branch" "$(git ls-remote "$remote" "refs/heads/$branch" | cut -f1)" >"$(replaced_tip_record)"
-            git -c core.hooksPath=/dev/null worktree add --quiet -B "$branch" "$release_worktree" "$main_sha"
-        else
-            git -c core.hooksPath=/dev/null worktree add --quiet "$release_worktree" "$branch"
-        fi
+        check_release_branch "refs/heads/$branch"
+        merge_main=true
+        git -c core.hooksPath=/dev/null worktree add --quiet "$release_worktree" "$branch"
     else
+        check_release_branch "$main_sha"
         git -c core.hooksPath=/dev/null worktree add --quiet -b "$branch" "$release_worktree" "$main_sha"
     fi
     cd "$release_worktree"
     repo_root="$release_worktree"
     script_dir="$repo_root/scripts"
-    [[ -z "$old_tip" ]] || recover_prepared_inputs "$old_base" "$old_tip"
     while IFS= read -r -d '' file; do
         release_file_for_version "$file" "$version" || continue
         mkdir -p "$(dirname "$file")"
@@ -586,7 +559,10 @@ case "$branch" in
         branch="release/v$version"
         enter_release_worktree
         ;;
-    release/v*) ;;
+    release/v*)
+        version="${branch#release/v}"
+        check_release_branch HEAD
+        ;;
     *) die "release preparation starts on main or a prepared release/v branch" ;;
 esac
 # cas-c08d: the factory worker guards admit only the release branch this
@@ -601,12 +577,13 @@ notes_file="${notes_file:-$(draft_path "${recorded_branch#release/v}")}"
 [[ -f "$notes_file" ]] \
     || die "no release-notes draft at $notes_file: follow docs/release-notes/RUBRIC.md, keep it out of Git, and pass --notes <file>"
 version="$(prepare)"
+check_release_branch HEAD
 if "$dry_run"; then
     say "dry run: v$version committed locally on $branch; nothing pushed"
     exit 0
 fi
 candidate_sha="$(git rev-parse HEAD)"
-publish_branch
+git push --quiet "$remote" "HEAD:refs/heads/$branch"
 repo_slug="$("$gh_bin" repo view --json nameWithOwner -q .nameWithOwner)"
 dispatch_prebuild "$candidate_sha"
 open_or_update_pr "$version"

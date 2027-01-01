@@ -33,7 +33,7 @@ cat >"$fixture_root/systemctl" <<'EOF'
 case "$*" in
     *cassy-actions-runner-8.service*)
         if [[ -n "${TEST_EMPTY_SLOT_STATE:-}" ]]; then
-            printf 'LoadState=loaded\nActiveState=%s\nControlGroup=\n' "$TEST_EMPTY_SLOT_STATE"
+            printf 'LoadState=%s\nActiveState=%s\nControlGroup=\n' "${TEST_SLOT_LOAD_STATE:-loaded}" "$TEST_EMPTY_SLOT_STATE"
         else
             printf 'ControlGroup=/slot8\n'
         fi ;;
@@ -181,6 +181,9 @@ if TEST_EMPTY_SLOT_STATE=active run_pruner --check-idle >/dev/null 2>&1; then
     exit 1
 fi
 printf 'ok   only an inactive slot with an empty cgroup can be skipped\n'
+# A retired slot whose unit file is gone must not stop the timer's prune.
+TEST_SLOT_LOAD_STATE=not-found TEST_EMPTY_SLOT_STATE=inactive run_pruner --check-idle >/dev/null
+printf 'ok   a slot without an installed unit counts as idle\n'
 
 mkdir -p "$proc_root/103"
 printf '103\n' >>"$cgroup_root/slot1/cgroup.procs"

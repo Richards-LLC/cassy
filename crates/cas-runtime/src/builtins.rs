@@ -3871,7 +3871,7 @@ pub fn skipped_owned_references(cas_root: &Path) -> BTreeMap<String, Vec<String>
 
 /// Sync all built-in files to the target directory
 /// Line markers fencing builtin text that only applies in the Cassy source
-/// repository (Cargo, CONTRIBUTING, journey-eval.sh, assembly-proof.py, the
+/// repository (Cargo, CONTRIBUTING, journey-eval.sh, the
 /// merge queue, hub-web). Everything between `begin` and `else` is cas-src
 /// text; the optional `else` branch is its project-neutral replacement.
 pub const CAS_SRC_BEGIN: &str = "<!-- cas-src:begin -->";
@@ -8567,7 +8567,7 @@ This is the body content."#;
                     .filter(|line| line.starts_with("- "))
                     .count()
                     >= 22,
-                "{label} failure log must seed every known release failure (the log only grows via release-gate.sh --learn)"
+                "{label} failure log must seed every known release failure"
             );
         }
     }

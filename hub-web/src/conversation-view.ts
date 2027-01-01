@@ -1158,7 +1158,8 @@ export class ConversationView {
     const document = node.ownerDocument;
     node.className = `turn ${group.side === "you" ? "you" : "sup"}`;
     const spoken = group.side === "you" ? { name: "You" } : this.spokenSpeakerOf(group.turns[0]?.event.session);
-    speaker(node, group.turns[0]?.kind === "progress" ? `${spoken.name}, progress` : spoken.name, group.time, group.clockAhead, "description" in spoken ? spoken.description : undefined);
+    const kind = group.turns[0]?.kind;
+    speaker(node, kind === "progress" || kind === "status" ? `${spoken.name}, ${kind}` : spoken.name, group.time, group.clockAhead, "description" in spoken ? spoken.description : undefined);
     const existing = new Map<string, HTMLElement>();
     for (const child of node.querySelectorAll<HTMLElement>(":scope > [data-key]")) existing.set(child.dataset.key!, child);
     const children: HTMLElement[] = [];

@@ -36,7 +36,7 @@ import { HistoryPageState, ConversationHistory, supervisorWorking, waitingQuesti
 import { gridPlaceholder, threadBeforePanes } from "./early-thread";
 import { arrivalStore, catalogCacheStore, readMarkStore, draftStore, pendingSendStore, purgeConversations, type Arrivals, type Draft, type PendingSend } from "./conversation-store";
 import { drainHeld, HeldSendFlushes } from "./held-send-flush";
-import { CommanderJournal, REPLY_WRITE_BATCH, credentialFence, deliveryScope, scopeKey, type CredentialFence, type DeliveryScope } from "./commander-journal";
+import { CommanderJournal, REPLY_WRITE_BATCH, credentialFence, deliveryScope as makeDeliveryScope, scopeKey, type CredentialFence, type DeliveryScope } from "./commander-journal";
 import { loadDismissedAsks, saveDismissedAsks, type DismissedAsksStorage } from "./dismissed-asks";
 import { ConversationView, emptyActivityText, registerReplyImageResolver, type TurnRenderContext } from "./conversation-view";
 import type { ArtifactViewResult } from "./artifact-open";
@@ -613,6 +613,10 @@ function mountConversation(key: string, mount: HTMLElement): void {
     );
     conversation = new ConversationView(document, history, {
       supervisor: target,
+      retryStorage: reply => {
+        const machine = machines.get(threadMachineId);
+        if (machine) void persistDeviceReply(machine, threadSession, reply);
+      },
       machine: machines.get(selectedMachineId!)?.label,
       project: hubSession?.project_name?.trim() || projectTitle(hubSession?.project_dir),
       harness: () => sessions.get(threadMachineId)?.find((item) => item.name === threadSession)?.harness,
@@ -847,6 +851,7 @@ async function boot(): Promise<void> {
       if (accepted && current && (accepted.credentialGeneration ?? 0) >= (current.credentialGeneration ?? 0)) Object.assign(current, accepted);
     }).catch(() => {  });
   });
+  await Promise.all([...machines.keys()].map(loadRemovals));
   machineCatalogLoaded = true;
   void restoreOperatorInbox();
   if (stored.pendingCleanup > 0 || remotePending > 0) {
@@ -1067,8 +1072,14 @@ function createConnection(machine: StoredMachine): HubConnectionSupervisor {
         if (sessionStopped(item)) supervisorCommands.get(sessionKey(machine.id, item.name))?.ended(item.ended?.reason ?? "daemon_stopped");
       }
       retireEndedSessionNotices(machine.id, items);
-      settleSendsForStoppedSessions(machine, items);
       sessions.set(machine.id, items);
+      for (const item of items) {
+        const before = previous.get(item.name);
+        if (!before || !item.database_id || before.database_id === item.database_id) continue;
+        clearConversation(sessionKey(machine.id, item.name));
+        connections.get(machine.id)?.requestConversationHistory(item.name);
+      }
+      settleSendsForStoppedSessions(machine, items);
       refreshCardStatuses(machine.id, items);
       const project = epicSessions().filter(entry => entry.machineId === machine.id).map(entry => entry.session.name);
       for (const item of items) {
@@ -1174,6 +1185,7 @@ function createConnection(machine: StoredMachine): HubConnectionSupervisor {
       if ((requested === "mcp" || requested === "standby") && receipt.command === requested && receipt.phase === "observed") void connections.get(machine.id)?.refreshSessions();
     },
     onOperatorReply: (session, reply, frameFence) => {
+      if (reply.notification_id <= removalFloor(machine, session)) return;
       if (isOperatorNotice(reply)) { void applyOperatorNotice(machine, session, reply, frameFence); return; }
       void persistDeviceReply(machine, session, reply, frameFence);
       conversationHistory(sessionKey(machine.id, session), session).receive({ ...reply, device_persisted: false }, Date.now(), session);
@@ -1204,12 +1216,14 @@ function createConnection(machine: StoredMachine): HubConnectionSupervisor {
       const cursor = conversationHistoryPage(key);
       if (cursor.receive(page)) countUsage("history.older");
       const history = conversationHistory(key, session);
+      const throughRemoval = removalFloor(machine, session);
       if (page.open_attention !== undefined) {
         const through = Math.max(0, ...page.messages.map(row => row.notification_id), ...page.replies.map(row => row.notification_id), ...page.open_attention.map(row => row.notification_id));
-        history.setOpenAttention(page.open_attention.map(reply => ({ ...reply, device_persisted: false })), through);
+        history.setOpenAttention(page.open_attention.filter(row => row.notification_id > throughRemoval).map(reply => ({ ...reply, device_persisted: false })), through);
       }
-      for (const message of [...page.messages, ...(page.earlier_messages ?? [])]) history.hydrateSend(message);
+      for (const message of [...page.messages, ...(page.earlier_messages ?? [])]) if (message.notification_id > throughRemoval) history.hydrateSend(message);
       for (const reply of [...page.replies, ...(page.open_attention ?? []), ...(page.earlier_replies ?? [])]) {
+        if (reply.notification_id <= throughRemoval) continue;
         if (isOperatorNotice(reply)) {
           if (reply.session === undefined || reply.session === session) void applyOperatorNotice(machine, session, reply, frameFence);
           continue;
@@ -1710,6 +1724,7 @@ async function pairMachine(form: HTMLFormElement): Promise<StoredMachine | false
   pendingPairing = null;
   stopPairingTimers();
   pairingDraft = createPairingDraft(location.origin);
+  await loadRemovals(machine.id);
   const previousScopes = machines.get(machine.id)?.scopes;
   machines.set(machine.id, machine);
   countUsage(invitation.relay ? "pair.code" : "pair.link");
@@ -1883,6 +1898,7 @@ async function retryPairingCleanup(): Promise<void> {
     const restored = await catalog.snapshot();
     for (const machine of restored.machines) {
       if (!machines.has(machine.id)) {
+        await loadRemovals(machine.id);
         machines.set(machine.id, machine);
         ensureConnection(machine);
       }
@@ -2991,10 +3007,21 @@ function rememberDraft(key: string, draft: Draft | undefined): void {
   paintDraftNote();
 }
 
+function clearConversation(key: string): void {
+  for (const pane of [...conversationViews.keys()]) if (pane.startsWith(key + ":")) releaseThread(pane);
+  conversationHistories.delete(key);
+  conversationHistoryPages.delete(key);
+  pendingThreadScopes.delete(key);
+  persistedSends.delete(key);
+  storedArrivals.delete(key);
+  for (const held of heldSends.get(key) ?? []) clearTimeout(held.expiry);
+  heldSends.delete(key);
+}
+
 function purgeMachineConversations(machineId: string, options: { forgetInMemory: boolean }): void {
   conversationPersistenceBlocked.add(machineId);
   const machine = machines.get(machineId);
-  if (machine) void sendJournal.purge(machineId, credentialFence(machine)).catch(() => { showComposerStatus("Browser storage refused to remove this machine's saved conversation. Retry removal before using it again.", "error"); });
+  if (machine) void sendJournal.purge(machineId, credentialFence(machine), notificationHeads(machineId)).catch(() => { showComposerStatus("Browser storage refused to remove this machine's saved conversation. Retry removal before using it again.", "error"); });
   purgeConversations(conversationStorage, machineId);
   for (const item of attention.filter(item => item.machineId === machineId && item.kind === "stopped_message")) {
     item.payload = undefined;
@@ -3006,6 +3033,8 @@ function purgeMachineConversations(machineId: string, options: { forgetInMemory:
   for (const key of [...storedSends.keys()]) if (key.startsWith(`${machineId}:`)) storedSends.delete(key);
   for (const key of [...storedArrivals.keys()]) if (key.startsWith(`${machineId}:`)) storedArrivals.delete(key);
   if (options.forgetInMemory) {
+    restoredMachines.delete(machineId);
+    for (const key of [...conversationHistories.keys()]) if (key.startsWith(machineId + ":")) clearConversation(key);
     for (const key of [...conversationDrafts.keys()]) if (key.startsWith(`${machineId}:`)) conversationDrafts.delete(key);
     for (const key of [...draftsNotKept.keys()]) if (key.startsWith(`${machineId}:`)) draftsNotKept.delete(key);
   }
@@ -3502,6 +3531,26 @@ const persistedSends = new Map<string, PendingSend[]>();
 const pendingThreadScopes = new Map<string, string>();
 const restoredMachines = new Map<string, Promise<void>>();
 let journalWrites = Promise.resolve();
+const removals = new Map<string, Record<string, number>>();
+async function loadRemovals(hub: string): Promise<void> {
+  try { removals.set(hub, await sendJournal.removedThrough(hub)); }
+  catch { showComposerStatus("Could not read saved conversation settings. Retry by reloading.", "error"); }
+}
+function deliveryScope(machine: StoredMachine, session: string): DeliveryScope {
+  const binding = sessions.get(machine.id)?.find(item => item.name === session);
+  return makeDeliveryScope(machine, session, binding?.database_id);
+}
+function removalFloor(machine: StoredMachine, session: string, databaseId = deliveryScope(machine, session).database_id): number {
+  return removals.get(machine.id)?.[databaseId] ?? 0;
+}
+function notificationHeads(id: string): Record<string, number> {
+  const heads: Record<string, number> = {};
+  for (const item of sessions.get(id) ?? []) {
+    const database = item.database_id ?? item.name;
+    heads[database] = Math.max(heads[database] ?? 0, item.notification_head ?? 0);
+  }
+  return heads;
+}
 const sendJournal = new CommanderJournal(window.indexedDB, async (scope: DeliveryScope) => {
   if (conversationPersistenceBlocked.has(scope.hub)) return undefined;
   const snapshot = await catalog.snapshot();
@@ -3518,6 +3567,7 @@ sendJournal.onChange = () => {
       for (const scope of await sendJournal.scopes(machine)) {
         const key = sessionKey(machine.id, scope.session);
         const snapshot = await sendJournal.read(scope);
+        if (scopeKey(scope) !== scopeKey(deliveryScope(machine, scope.session)) || conversationPersistenceBlocked.has(machine.id)) continue;
         pendingThreadScopes.set(key, scopeKey(scope));
         persistedSends.set(key, snapshot.sends);
         const history = conversationHistory(key, scope.session);
@@ -3603,6 +3653,7 @@ function restoreStoredSends(machine: StoredMachine): void {
     for (const scope of await sendJournal.scopes(machine)) {
       if (conversationPersistenceBlocked.has(machine.id)) return;
       const snapshot = await sendJournal.read(scope);
+      if (scopeKey(scope) !== scopeKey(deliveryScope(machine, scope.session)) || conversationPersistenceBlocked.has(machine.id)) continue;
       const key = sessionKey(machine.id, scope.session);
       pendingThreadScopes.set(key, scopeKey(scope));
       persistedSends.set(key, snapshot.sends);
@@ -3629,14 +3680,14 @@ function restoreStoredSends(machine: StoredMachine): void {
   });
 }
 
-type DeviceReplyWrite = { machine: StoredMachine; session: string; reply: OperatorReply; fence: CredentialFence; done: () => void };
+type DeviceReplyWrite = { scope: DeliveryScope; machine: StoredMachine; session: string; reply: OperatorReply; fence: CredentialFence; done: () => void };
 const deviceReplyWrites: DeviceReplyWrite[] = [];
 let writingDeviceReplies = false;
 
 async function persistDeviceReply(machine: StoredMachine, session: string, reply: OperatorReply, frameFence?: CredentialFence): Promise<void> {
   if (isOperatorNotice(reply)) return;
   return new Promise(resolve => {
-    deviceReplyWrites.push({ machine, session, reply, fence: frameFence ?? credentialFence(machine), done: resolve });
+    deviceReplyWrites.push({ scope: deliveryScope(machine, session), machine, session, reply, fence: frameFence ?? credentialFence(machine), done: resolve });
     if (!writingDeviceReplies) {
       writingDeviceReplies = true;
       queueMicrotask(() => { void flushDeviceReplyWrites(); });
@@ -3648,11 +3699,12 @@ async function flushDeviceReplyWrites(): Promise<void> {
   try {
     while (deviceReplyWrites.length) {
       const writes = deviceReplyWrites.splice(0, REPLY_WRITE_BATCH);
-      const saved = await Promise.all(writes.map(({ machine, session, reply, fence }) =>
-        sendJournal.persistReply(deliveryScope(machine, session), reply, fence).catch(() => false)));
+      const saved = await Promise.all(writes.map(({ scope, reply, fence }) =>
+        sendJournal.persistReply(scope, reply, fence).catch(() => false)));
       const snapshot = saved.some(Boolean) ? await catalog.snapshot().catch(() => undefined) : undefined;
-      writes.forEach(({ machine, session, reply, fence, done }, index) => {
+      writes.forEach(({ scope, machine, session, reply, fence, done }, index) => {
         try {
+          if (conversationPersistenceBlocked.has(machine.id) || scopeKey(scope) !== scopeKey(deliveryScope(machine, session))) return;
           if (!saved[index]) { markReplyNotKept(machine, session, reply); return; }
           const current = snapshot?.machines.find(item => item.id === machine.id && item.deviceId === machine.deviceId && item.baseUrl === machine.baseUrl);
           if (!current || current.credentialId !== fence.credentialId || credentialFence(current).generation !== fence.generation || conversationPersistenceBlocked.has(machine.id)) return;
@@ -6077,7 +6129,11 @@ async function forgetPairedMachine(id: string): Promise<void> {
   if (error) error.hidden = true;
   try {
     const machine = machines.get(id);
-    if (machine) await sendJournal.purge(id, credentialFence(machine));
+    if (machine) {
+      const fence = credentialFence(machine);
+      await sendJournal.purge(id, fence, notificationHeads(id));
+      readmittedCredentials.delete(JSON.stringify([id, fence.credentialId, fence.generation]));
+    }
     await catalog.remove(id);
   }
   catch { if (error) { error.hidden = false; error.textContent = 'Could not remove this pairing. Try again.'; } else toast('Could not remove this pairing. Try again.', { failure: true }); return; }
@@ -6105,7 +6161,10 @@ function hydrateInboxThreads(events: Parameters<typeof inboxThreads>[0]): void {
   for (const machine of machines.values()) {
     for (const [session, turns] of inboxThreads(events, machine.id)) {
       const history = conversationHistory(sessionKey(machine.id, session), session);
+      const binding = sessions.get(machine.id)?.find(item => item.name === session);
       for (const turn of turns) {
+        if (turn.databaseId && binding?.database_id && turn.databaseId !== binding.database_id) continue;
+        if (turn.kind !== "command" && turn.notificationId <= removalFloor(machine, session, turn.databaseId)) continue;
         if (turn.kind === "reply") {
           history.hydrateReply({
             notification_id: turn.notificationId,

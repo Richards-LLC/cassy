@@ -515,7 +515,7 @@ export class InboxView {
       if (!body) { feedback.show("Write a reply first."); return; }
       void this.act(async () => {
         await this.controller.queueMessage(
-          { machineId: machine.machineId, hubId: thread.hubId, projectId: thread.projectId, sessionId: thread.sessionId, sessionName: thread.session },
+          { machineId: machine.machineId, hubId: thread.hubId, projectId: thread.projectId, sessionId: thread.sessionId, sessionName: thread.session, databaseId: thread.turns.at(-1)?.databaseId },
           body,
         );
         this.replyDrafts.delete(draftKey);

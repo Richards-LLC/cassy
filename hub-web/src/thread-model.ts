@@ -176,7 +176,8 @@ export function threadModel(events: readonly ConversationEvent[], options: Threa
 
     const turn = turnOf(event);
     const apart = group !== undefined && at !== undefined && groupLastAt !== undefined && at - groupLastAt >= GROUP_SPLIT_MS;
-    const mixed = group !== undefined && (group.turns[0]!.kind === "progress") !== (turn.kind === "progress");
+    const mixed = group !== undefined && group.turns[0]!.kind !== turn.kind
+      && [group.turns[0]!.kind, turn.kind].some(kind => kind === "progress" || kind === "status");
     if (!group || group.side !== turn.side || apart || mixed || group.turns.length >= (options.groupSize ?? Infinity)) {
       closeGroup();
       group = { type: "group", key: `group:${turn.key}`, side: turn.side, turns: [], time: undefined };

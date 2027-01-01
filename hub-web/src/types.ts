@@ -64,6 +64,9 @@ export interface HubSession {
   last_activity_at?: string;
   last_activity?: string;
   started_at?: string;
+  database_id?: string;
+  notification_head?: number;
+  feed_project_id?: string;
   cloud_project_id?: string;
   /** Additive session-read metadata; omitted by older hubs. */
   harness?: "claude" | "codex" | "grok" | "agy" | "opencode";

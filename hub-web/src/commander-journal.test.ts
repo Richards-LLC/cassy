@@ -1,10 +1,10 @@
 import { IDBFactory, IDBDatabase } from "fake-indexeddb";
 import { describe, expect, it, vi } from "vitest";
-import { CommanderJournal, deliveryScope, DELIVERY_DB, scopeKey, type CredentialFence, type DeliveryScope, type StoredReply } from "./commander-journal";
+import { CommanderJournal, deliveryScope, DELIVERY_DB, type CredentialFence, type DeliveryScope, type StoredReply } from "./commander-journal";
 import type { PendingSend } from "./conversation-store";
 import { ConversationHistory, RECEIPT_TIMEOUT_MS } from "./conversation-history";
 
-const scope: DeliveryScope = { hub: "hub-a", baseUrl: "https://hub.example", device: "phone", session: "session-a" };
+const scope: DeliveryScope = { hub: "hub-a", database_id: "db-a", baseUrl: "https://hub.example", device: "phone", session: "session-a" };
 const fence: CredentialFence = { credentialId: "credential-a", generation: 1 };
 const send = (id: string): PendingSend => ({ id, target: "supervisor", text: `message ${id}`, state: "held", at: 1_000, heldAt: 1_000 });
 const reply = { notification_id: 42, reply_to: null, message: "Reply", summary: "", device_id: "phone" };
@@ -16,6 +16,26 @@ function journals(now = () => 1_000) {
 }
 
 describe("atomic Commander journal", () => {
+  it("drops the v1 cache and fences replay by machine notification ID across re-pairing", async () => {
+    const { db, a, b } = journals();
+    await new Promise<void>((resolve, reject) => {
+      const open = db.open("cas-commander-delivery-v1");
+      open.onsuccess = () => { open.result.close(); resolve(); };
+      open.onerror = () => reject(open.error);
+    });
+    const other = { ...scope, database_id: "db-b" };
+    expect(await a.persistReply(scope, reply, fence)).toBe(true);
+    expect(await a.persistReply(other, reply, fence)).toBe(true);
+    expect((await db.databases()).map(db => db.name)).toEqual([DELIVERY_DB]);
+    expect((await a.read(scope)).replies[0].key).toEqual(["hub-a", "db-a", 42]);
+    await a.purge(scope.hub, fence, { "db-a": 51 });
+    expect(await b.readmit(scope, fence)).toBe(true);
+    expect(await b.removedThrough(scope.hub)).toEqual({ "db-a": 51, "db-b": 42 });
+    expect(await b.persistReply(scope, { ...reply, notification_id: 51 }, fence)).toBe(false);
+    expect(await b.persistReply(other, { ...reply, notification_id: 43 }, fence)).toBe(true);
+    expect((await a.read(scope)).replies).toEqual([]);
+  });
+
   it.each(["existing", "restored"])("does not offer Retry in a %s peer history while a real journal claim is in flight (cas-fb48)", async (mode) => {
     const db = new IDBFactory(), history = new ConversationHistory();
     let now = 1_000, checks = 0;
@@ -469,7 +489,7 @@ describe("atomic Commander journal", () => {
     const transact = IDBDatabase.prototype.transaction;
     vi.spyOn(IDBDatabase.prototype, "transaction").mockImplementation(function(this: IDBDatabase, names, mode, options) {
       const tx = transact.call(this, names, mode, options);
-      if (Array.isArray(names) && names.includes("blocks")) queued();
+      if (Array.isArray(names) && names.includes("removals")) queued();
       return tx;
     });
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
@@ -559,7 +579,7 @@ describe("journal privacy and immutable replay", () => {
     await a.persistReply(scope, reply, fence);
     const oldRows = [false, true].map((resolved, i) => {
       const notification_id = 100 + i;
-      return { key: JSON.stringify([JSON.stringify([scope.hub, scope.baseUrl, scope.device, scope.session]), notification_id]), scope,
+      return { key: [scope.hub, scope.database_id, notification_id], scope,
         reply: { ...reply, notification_id, message: "Never reached it", kind: "blocker", notice: { source: "relay-watchdog", subject: 7, resolved } }, persistedAt: 1_000 };
     });
     await seedRows(db, { replies: oldRows });
@@ -567,7 +587,7 @@ describe("journal privacy and immutable replay", () => {
     expect((await reload.read(scope)).replies.map(row => row.reply.message)).toEqual(["Reply"]);
     expect((await a.read(scope)).replies).toHaveLength(1);
     await seedRows(db, { replies: oldRows.map(row => ({ ...row, scope: { ...scope, session: "notice-only" },
-      key: JSON.stringify([JSON.stringify([scope.hub, scope.baseUrl, scope.device, "notice-only"]), row.reply.notification_id]) })) });
+      key: [scope.hub, "notice-only", row.reply.notification_id] })) });
     expect(await reload.scopes({ id: scope.hub, baseUrl: scope.baseUrl, deviceId: scope.device } as never)).toEqual([scope]);
     const request = db.open(DELIVERY_DB, 1);
     const records = await new Promise<unknown[]>(resolve => { request.onsuccess = () => {
@@ -576,12 +596,12 @@ describe("journal privacy and immutable replay", () => {
     }; });
     expect(JSON.stringify(records)).not.toContain("Never reached it");
   });
-  it("the newly committed reply remains durable at the cap even when all timestamps tie", async () => {
+  it("all replies remain durable beyond one write batch even when all timestamps tie", async () => {
     const { a, db, make } = journals();
     await a.read(scope);
     await seedRows(db, { replies: Array.from({ length: 400 }, (_, index) => {
       const notification_id = 101 + index;
-      return { key: JSON.stringify([scopeKey(scope), notification_id]), scope,
+      return { key: [scope.hub, scope.database_id, notification_id], scope,
         reply: { ...reply, notification_id }, persistedAt: 1_000 } satisfies StoredReply;
     }) });
     const existing = (await a.read(scope)).replies;
@@ -590,7 +610,7 @@ describe("journal privacy and immutable replay", () => {
     expect(await a.persistReply(scope, { ...reply, notification_id: 9 }, fence)).toBe(true);
     const reload = make();
     const rows = (await reload.read(scope)).replies;
-    expect(rows).toHaveLength(400);
+    expect(rows).toHaveLength(401);
     expect(rows.find(row => row.reply.notification_id === 9)).toMatchObject({ persistedAt: 1_000 });
     a.close(); reload.close();
   });

@@ -96,7 +96,7 @@ test(`HUB-J14 a ${evidence} catalog ${order === "catalog-first" ? "before" : "af
     (window as unknown as { releaseDelivery: () => void }).releaseDelivery = () => { released = true; pending.splice(0).forEach(run => run()); };
     IDBFactory.prototype.open = function(...args: Parameters<IDBFactory["open"]>) {
       const request = original.apply(this, args);
-      if (args[0] === "cas-commander-delivery-v1") {
+      if (args[0] === "cas-commander-delivery-v2") {
         const setter = Object.getOwnPropertyDescriptor(IDBRequest.prototype, "onsuccess")!.set!;
         Object.defineProperty(request, "onsuccess", { set(callback) {
           setter.call(request, (event: Event) => { const run = () => callback.call(request, event); if (released) run(); else pending.push(run); });

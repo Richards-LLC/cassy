@@ -221,8 +221,8 @@ async fn arm_delivery_with_selector(
     if candidate_ci {
         std::fs::create_dir_all(repo.root.join(".github/workflows")).unwrap();
         for (workflow, text) in [
-            (".github/workflows/lane.yml", include_str!("../../.github/workflows/lane.yml")),
-            (".github/workflows/candidate.yml", include_str!("../../.github/workflows/candidate.yml")),
+            (".github/workflows/lane.yml", "name: CI\non:\n  push:\n    branches: ['factory/**', '!factory/candidate/**']\n"),
+            (".github/workflows/candidate.yml", "name: CI\non:\n  push:\n    branches: ['factory/candidate/**']\n"),
         ] {
             std::fs::write(repo.root.join(workflow), text).unwrap();
             run_git(&["add", workflow], &repo.root);

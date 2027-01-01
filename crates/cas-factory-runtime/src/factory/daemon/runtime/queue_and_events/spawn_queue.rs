@@ -19,6 +19,11 @@ use crate::factory::daemon::{FactoryDaemon, PendingSpawn, SpawnVerification};
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
+pub(super) fn worker_launch_detail(transport: Option<cas_mux::transport::TransportKind>) -> String {
+    let kind = transport.map_or("unknown", |kind| kind.as_str());
+    format!("Worker started (transport={kind}). Awaiting Cassy registration.")
+}
+
 /// Hard ceiling on background worktree provisioning. Generous enough for a cold `git worktree add`
 /// on a large repo, short enough that a hung git process cannot wedge the spawn queue for a whole
 /// session.
@@ -846,7 +851,7 @@ impl FactoryDaemon {
                                 Some(&name),
                                 "launch",
                                 "started",
-                                "Worker PTY process started; awaiting Cassy registration.",
+                                &worker_launch_detail(self.app.mux.get(&name).map(|pane| pane.transport_kind())),
                             );
                             self.spawn_verifications.insert(
                                 name.clone(),

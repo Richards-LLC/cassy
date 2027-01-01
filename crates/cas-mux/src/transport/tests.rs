@@ -12,12 +12,18 @@ fn worker(cli: SupervisorCli, root: &PathBuf, model: &str) -> PtyConfig {
 /// A terminal launch becomes the pane host in front of the harness's own ACP
 /// server, and everything that asks which harness runs still gets its name.
 #[test]
-fn an_opted_in_harness_launches_its_acp_server_behind_the_pane_host() {
+fn supported_harnesses_launch_their_acp_servers_by_default() {
     let env = TestEnvGuard::temp_home();
     let project = tempfile::tempdir().unwrap();
     let root = project.path().join(".cas");
     std::fs::create_dir_all(&root).unwrap();
-    std::fs::write(root.join("config.toml"), "[harness.antigravity]\ntransport = \"acp\"\n[harness.opencode]\ntransport = \"acp\"\n[harness.claude]\ntransport = \"acp\"\n").unwrap();
+    for cli in [SupervisorCli::Agy, SupervisorCli::OpenCode, SupervisorCli::Claude, SupervisorCli::Codex, SupervisorCli::Grok] {
+        let expected = if adapter(cli).is_some() { TransportKind::Acp } else { TransportKind::Pty };
+        for location in [None, Some(root.as_path())] {
+            assert_eq!(configured(location, cli).unwrap().kind(), expected, "{cli:?}");
+        }
+    }
+    std::fs::write(root.join("config.toml"), "[factory]\n").unwrap();
 
     let agy = configured(Some(&root), SupervisorCli::Agy).unwrap();
     // The user's own Antigravity settings are neither read nor written.
@@ -71,6 +77,17 @@ fn an_opted_in_harness_launches_its_acp_server_behind_the_pane_host() {
     let inline: serde_json::Value = serde_json::from_str(super::env(&config, "OPENCODE_CONFIG_CONTENT").unwrap()).unwrap();
     assert_eq!(inline["agent"]["cassy-worker"]["permission"]["edit"], "ask");
 
+    std::fs::write(root.join("config.toml"), r#"
+[harness.antigravity]
+transport = "pty"
+[harness.opencode]
+transport = "pty"
+[harness.claude]
+transport = "acp"
+"#).unwrap();
+    for cli in [SupervisorCli::Agy, SupervisorCli::OpenCode] {
+        assert_eq!(configured(Some(&root), cli).unwrap().kind(), TransportKind::Pty);
+    }
     let refused = configured(Some(&root), SupervisorCli::Claude).err().unwrap().to_string();
     assert!(refused.contains("harness.claude.transport"), "{refused}");
     assert_eq!(configured(Some(&root), SupervisorCli::Codex).unwrap().kind(), TransportKind::Pty);

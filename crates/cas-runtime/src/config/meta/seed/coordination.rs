@@ -141,17 +141,18 @@ pub(super) fn register_coordination_lease_telemetry_and_missing(registry: &mut C
         keywords: &["factory", "operator", "commander", "mirror", "privacy"],
         use_cases: &["See supervisor replies without first sending a message", "Opt out of automatic supervisor reply capture"],
     });
-    for (key, name) in [
-        ("harness.agy.transport", "Antigravity Transport"),
-        ("harness.opencode.transport", "OpenCode Transport"),
+    for (key, harness, name) in [
+        ("harness.agy.transport", "agy", "Antigravity Transport"),
+        ("harness.opencode.transport", "opencode", "OpenCode Transport"),
     ] {
         registry.register(ConfigMeta {
             key, section: "harness", name,
             description: "How Cassy drives this harness: pty reads and types into its terminal screen, acp speaks the Agent Client Protocol to the installed CLI. Applies to agents started after the change.",
-            value_type: ConfigType::String, default: "pty",
+            value_type: ConfigType::String,
+            default: cas_types::harness_transport::TransportKind::default_for(harness).as_str(),
             constraint: Constraint::OneOf(vec!["pty".into(), "acp".into()]), advanced: true, requires_feature: None,
             keywords: &["harness", "transport", "acp", "antigravity", "opencode"],
-            use_cases: &["Move one harness off terminal screen reading"],
+            use_cases: &["Run this harness in its terminal instead of using ACP"],
         });
     }
     for (key, name, description, value_type, default) in [

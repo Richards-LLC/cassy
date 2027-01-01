@@ -164,15 +164,17 @@ pub fn configured(cas_root: Option<&Path>, cli: SupervisorCli) -> Result<&'stati
         #[serde(default)]
         harness: HarnessConfig,
     }
-    let Some(root) = cas_root else { return Ok(&PtyTransport) };
+    let harness = cli.backend().name();
+    let default = of_kind(TransportKind::default_for(harness));
+    let Some(root) = cas_root else { return Ok(default) };
     let contents = match std::fs::read_to_string(root.join("config.toml")) {
         Ok(contents) => contents,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(&PtyTransport),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(default),
         Err(error) => return Err(error.into()),
     };
     let document: Document = toml::from_str(&contents)
         .map_err(|_| Error::pty("invalid [harness.<name>] configuration; transport is pty or acp"))?;
-    document.harness.transport(cli.backend().name()).map(of_kind).map_err(Error::pty)
+    document.harness.transport(harness).map(of_kind).map_err(Error::pty)
 }
 
 /// What an ACP server is started with.

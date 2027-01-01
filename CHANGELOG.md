@@ -7,6 +7,31 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [5.44.0] - 2027-01-01
+
+### Fixed — Commander
+
+- **Reply images and report cards load reliably** — Was: images named by a
+  `file:///` link, angle brackets or a path with spaces showed as raw Markdown,
+  and so did a failed image in a group. A reply restored before its machine
+  connected never loaded its images or file cards. An image scrolled to after
+  its access ticket expired showed as unavailable. Now: those images load, a
+  failed one names its path, and images and cards load when the machine
+  connects (#2996, #3011).
+- **Picture replies name the folder Commander can read** — Was: the reply
+  instructions said to copy images into the "artifacts directory", so some went
+  to the repo's private `.cas/artifacts/` and never showed. Now: they give the
+  project's full artifacts path and a single-image example, and warn against
+  the private folder.
+
+### Added — Commander
+
+- **Reply files download from the hub** — Was: the hub served reply files only
+  for viewing, and refused spreadsheets, documents, slides and archives. Now: it
+  sends any reply file or published artifact as a byte-for-byte download under
+  its own name, reports its size, and says when a path is private or outside the
+  project's write roots.
+
 ## [5.43.0] - 2026-12-31
 
 ### Added — Factory

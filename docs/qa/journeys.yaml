@@ -4057,6 +4057,12 @@ bug_families:
     tasks: [cas-2280c5b6]
     invariants: [HUB-J27-OBSERVED-OUTCOME]
     journeys: [HUB-J27]
+  reply-media-before-live:
+    title: A reply restored before its machine connected never loaded its images or file cards, and unreadable images showed raw Markdown
+    statement: Reload a reply holding an image, a PDF and an HTML path while the machine is down. Each says it is waiting, then loads and opens once the machine answers, without a reload. Images named by a file URL, angle brackets or a path with spaces load, three in a row are all visible, and a refused image names its path.
+    tasks: [cas-6b04d20c]
+    invariants: [HUB-J22-REPLY-IMAGES, HUB-J22-REPLY-FILES]
+    journeys: [HUB-J22]
 ignore:
 - hub-web/dist/**
 - hub-web/src/**/*.test.ts

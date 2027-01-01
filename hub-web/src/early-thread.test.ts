@@ -19,7 +19,7 @@ describe("the thread before the session attaches (cas-fc2c)", () => {
   it("shows a conversation whose only kept replies have no session recorded", () => {
     const history = new ConversationHistory();
     history.currentSession = "s";
-    history.hydrateReply({ notification_id: 42, reply_to: null, message: "Kept", summary: "", device_id: "phone", session: "" }, at(9, 0), true);
+    history.hydrateReply({ notification_id: 42, reply_to: null, message: "Kept", summary: "", device_id: "phone", session: "", at: new Date(at(9, 0)).toISOString() }, at(9, 0), true);
     expect(history.visibleEvents()).toEqual([]);
     expect(threadBeforePanes({ placeholder: "connecting", history })).toBe(true);
   });

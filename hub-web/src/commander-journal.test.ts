@@ -455,7 +455,7 @@ describe("atomic Commander journal", () => {
     expect(await kept(scope)).toEqual({ "before filing": "unfiled" });
     const history = new ConversationHistory();
     history.currentSession = scope.session;
-    for (const row of (await b.read(one)).replies) if (row.unfiled) history.hydrateReply({ ...row.reply, session: "" }, 1_000, true);
+    for (const row of (await b.read(one)).replies) if (row.unfiled) history.hydrateReply({ ...row.reply, session: "", at: new Date(1_000).toISOString() }, 1_000, true);
     history.reply({ ...reply, message: "a new reply 42" }, 2_000);
     expect(history.visibleEvents().map(event => event.kind === "reply" && event.value.message)).toEqual(["a new reply 42"]);
     expect(history.earlierSessions()[0]!.events).toHaveLength(2);

@@ -540,7 +540,7 @@ fn prompt_shown(text: &str, native_idle: bool, glyphs: &[char], codex: impl Fn(&
     let lower = text.to_lowercase();
     // Grok leaves "Compacting conversation…" in its history; its completion line follows it.
     let compacting = lower.rfind("compacting conversation").is_some_and(|at| lower.rfind("compaction completed in").is_none_or(|done| done < at));
-    let lines: Vec<&str> = text.lines().collect();
+    let lines: Vec<&str> = text.trim_end().lines().collect();
     // Grok draws its prompt inside a box, a `│` at each end. A `│` that is only typed text,
     // as in a recalled `› │`, is the draft's own.
     let unboxed = |line: &str| {

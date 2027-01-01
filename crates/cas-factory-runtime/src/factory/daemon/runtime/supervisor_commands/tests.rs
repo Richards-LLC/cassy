@@ -53,6 +53,8 @@ pub fn opencode_takes_a_command_only_at_its_empty_composer() {
     for (now, cleared) in [(&start, true), (&over_acp, true), (&chat("", "").replace("MOCKOK hello there", "✗ No new conversation: no room"), false)] {
         assert_eq!(native_observation(Command::Clear, &chat("", ""), now, "").is_some(), cleared, "{now}");
     }
+    let agy_over_acp = format!("● New conversation\n────\n>\n────\nAntigravity over ACP{}", "\n".repeat(40));
+    assert!(native_observation(Command::Clear, "MANGO\n>", &agy_over_acp, "").is_some(), "a cleared pane draws its prompt at the top");
 }
 
 #[test]

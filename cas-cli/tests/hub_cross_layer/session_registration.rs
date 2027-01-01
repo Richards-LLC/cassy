@@ -37,7 +37,6 @@ async fn conversation_catalog_uses_recorded_accounts_and_session_read_scope_cas_
         ("default-codex", "codex", Some(home.join(".codex")), None),
         ("grok", "grok", None, None),
         ("opencode", "opencode", None, None),
-        // Its folder is already gone, as after a rename under a live session.
         ("opencode-work", "opencode", Some(home.join(".opencode-work")), None),
         ("legacy", "claude", None, None),
         ("unknown", "new-harness", None, None),

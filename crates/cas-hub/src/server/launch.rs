@@ -482,7 +482,7 @@ mod launch_profile_tests {
             seconds
         });
         assert_eq!(found, [Some(0), None, Some(0)]);
-        assert!(asked.elapsed() < Duration::from_secs(30), "the slow read held up the answer");
+        assert!(asked.elapsed() < Duration::from_secs(30));
     }
 
     #[test]

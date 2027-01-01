@@ -125,7 +125,7 @@ async fn session_models_route_serves_pane_read_and_keeps_the_last_list_cas_3786(
     assert_eq!(get("/v1/sessions/nope/models", &reader.credential).await.0, StatusCode::NOT_FOUND);
 
     let (_, renamed) = get("/v1/sessions/renamed/models", &reader.credential).await;
-    assert_eq!(renamed["groups"], serde_json::json!([]), "never another profile's models");
+    assert_eq!(renamed["groups"], serde_json::json!([]));
     assert!(renamed["reason"].as_str().unwrap().contains("\"work\""), "{renamed}");
 }
 
@@ -1061,8 +1061,6 @@ async fn launch_profiles_and_sessions_enforce_gateway_skip_local_probes_and_bala
     assert_eq!(direct_status, StatusCode::UNPROCESSABLE_ENTITY, "{direct_body}");
     assert_eq!(direct_body["error"], "gateway_unavailable", "{direct_body}");
 
-    // OpenCode's supervisor takes no gateway route, so its profiles stay on
-    // offer, each with the models of its own settings.
     let (work, torn) = (home.join(".opencode-work"), home.join(".opencode-torn"));
     for (folder, provider) in [(home.join(".config/opencode"), "local-home"), (work.join("config/opencode"), "local-work"), (torn.join("config/opencode"), "local-torn")] {
         std::fs::create_dir_all(&folder).unwrap();
@@ -1072,19 +1070,20 @@ async fn launch_profiles_and_sessions_enforce_gateway_skip_local_probes_and_bala
     crate::test_paths::warm_stub(&bin.join("opencode"), r#"#!/bin/sh
 case "$*" in
   *--cassy-flag-check*) echo "  Unrecognized flag: --cassy-flag-check in command opencode" >&2; exit 1 ;;
-  models*) case "$OPENCODE_CONFIG_DIR" in *torn*) echo "GET https://me:synthetic-key@models.example failed" >&2; exit 1 ;; esac ;;
+  models*) case "$OPENCODE_CONFIG_DIR" in *torn*) echo "GET https://me:synthetic-key@models.example failed" >&2; exit 1 ;; esac
+    printf '%s\n' 'loaded plugins/synthetic-key' 'https://synthetic-key@models.example/v1' '/synthetic-key/plugin' 'plugin//synthetic-key' openrouter/~vendor/nested:7b ;;
   debug*) cat "${OPENCODE_CONFIG_DIR:-$HOME/.config/opencode}/opencode.json" ;;
   auth*) echo '[]' ;;
 esac
 "#);
     let (_, offered) = fixture.call("GET", &format!("/v1/launch/profiles?{query}"), None).await;
-    // One profile's failure keeps the others, and none of what it printed.
     let (failed, listed): (Vec<_>, Vec<_>) = offered["opencode"]["profiles"].as_array().unwrap().iter().partition(|profile| profile["error"].is_string());
     assert_eq!(failed.iter().map(|profile| profile["name"].as_str().unwrap()).collect::<Vec<_>>(), ["torn"], "{offered}");
     assert!(failed[0]["detail"].as_str().unwrap().contains("listed its models"), "{offered}");
     assert!(!offered.to_string().contains("synthetic-key") && !offered["opencode"].to_string().contains(home.to_str().unwrap()), "{offered}");
     let local: Vec<_> = listed.into_iter().map(|profile| {
         let models = profile["models"].as_array().unwrap_or_else(|| panic!("{profile}"));
+        assert!(models.iter().any(|model| model["id"] == "openrouter/~vendor/nested:7b"), "{profile}");
         let first = models.iter().find(|model| model["local"] == true).unwrap();
         (profile["name"].as_str().unwrap(), profile["is_default"].as_bool().unwrap(), first["id"].as_str().unwrap().split('/').next().unwrap())
     }).collect();

@@ -53,7 +53,7 @@ export interface LaunchRequest { target: LaunchTarget; supervisor_cli: Superviso
 
 export interface GatewayRouteOption { available: boolean; reason?: string; preselected: WorkerRoute; clients: string[]; supervisor_clients?: string[] }
 
-export interface LaunchProfile { name: string; logged_in: boolean; is_default: boolean; recommendation?: string; exclusion?: string; usage?: string; windows?: AccountWindow[]; usage_observed_at?: string | null; usage_source?: UsageSource; usage_last_read_at?: string }
+export interface LaunchProfile { models?: LaunchModel[]; name: string; logged_in: boolean; is_default: boolean; recommendation?: string; exclusion?: string; usage?: string; windows?: AccountWindow[]; usage_observed_at?: string | null; usage_source?: UsageSource; usage_last_read_at?: string }
 
 export interface LaunchModel { id: string; checked: boolean; local?: boolean; reason?: string }
 
@@ -144,6 +144,7 @@ export function launchRefusal(result: { status: number; code?: string }, context
     case "not_logged_in":
       return { seat: 2, text: `${profile ?? `${name}'s default account`} is signed out on ${machine}. Sign it in, or use another account.`, actions: ["sign-in", "use-account"] };
     case "invalid_profile":
+      if (context.cli === "opencode") return { seat: 2, text: `Choose an available OpenCode profile and model on ${machine}.`, actions: ["use-supervisor"] };
       return { seat: 2, text: `That ${name} account isn't on ${machine} any more. Use another account.`, actions: ["use-account", "accounts"] };
     case "cli_missing":
       return { seat: 2, text: `${name} isn't installed where ${machine} can find it.`, actions: ["use-supervisor"] };
@@ -459,7 +460,13 @@ export class LaunchSheet {
     dialog.addEventListener("change", (event) => {
       const target = event.target as HTMLInputElement;
       if (target.name === "launch-cli") { this.setCli(target.value as SupervisorCli); return; }
-      if (target.name === "launch-account") { this.accounts[this.cli] = target.value; this.clearRefusal(2); this.renderStep2(); return; }
+      if (target.name === "launch-account") {
+        if (this.cli === "opencode") this.model = undefined;
+        this.accounts[this.cli] = target.value;
+        this.clearRefusal(2);
+        this.renderStep2();
+        return;
+      }
       if (target.name === "launch-model") { this.model = target.value; this.clearRefusal(2); this.renderStep2(); return; }
       if (target.name === "launch-route") { this.setRoute(target.value as WorkerRoute); return; }
       if (target.name === "launch-project" || target.name === "launch-folder") this.choose(target);
@@ -548,6 +555,7 @@ export class LaunchSheet {
     const signal = this.loads.signal;
     const selection = this.selection;
     if (!afterRefusal) this.signedOut.clear();
+    this.model = undefined;
     this.profiles = { status: "loading" };
     this.renderStep2();
     let recommended = selection?.recommended;
@@ -588,7 +596,15 @@ export class LaunchSheet {
     return state.entry.profiles.filter((profile) => !profile.exclusion?.startsWith("duplicate of ") && (carried || (profile.logged_in && !this.signedOut.has(`${this.cli}:${profile.name}`))));
   }
 
+  private openCodeProfiles(): LaunchProfile[] {
+    return this.profiles.status === "ready" ? this.profiles.data.opencode?.profiles ?? [] : [];
+  }
+
   private chosenAccount(): string | undefined {
+    if (this.cli === "opencode") {
+      const profiles = this.openCodeProfiles();
+      return (profiles.find((p) => p.name === this.accounts.opencode) ?? profiles.find((p) => p.is_default) ?? profiles[0])?.name;
+    }
     const offered = this.offered();
     const explicit = this.accounts[this.cli];
     if (offered.some((profile) => profile.name === explicit)) return explicit;
@@ -599,11 +615,22 @@ export class LaunchSheet {
   }
 
   private chosenModel(): string | undefined {
-    return this.models().find((model) => model.id === this.model && !model.reason)?.id;
+    return this.models().find((model) => model.id === this.model && model.checked && !model.reason)?.id;
   }
 
   private models(): LaunchModel[] {
-    return (this.cli === "opencode" && this.profiles.status === "ready" && this.profiles.data.opencode?.models) || [];
+    if (this.cli !== "opencode" || this.profiles.status !== "ready") return [];
+    const profiles = this.openCodeProfiles();
+    const chosen = this.chosenAccount();
+    return (profiles.length ? profiles.find((p) => p.name === chosen)?.models : this.profiles.data.opencode?.models) ?? [];
+  }
+
+  private profileMarkup(): string {
+    const profiles = this.openCodeProfiles();
+    if (!profiles.length) return "";
+    const chosen = this.chosenAccount();
+    const rows = profiles.map((p) => optionMarkup(`name="launch-account" value="${escapeHtml(p.name)}"`, escapeHtml(p.name), p.is_default ? "Default" : "", p.name === chosen)).join("");
+    return `<p class="launch-k" id="launch-profile-k">Profile</p><div class="launch-list" role="radiogroup" aria-labelledby="launch-profile-k">${rows}</div>`;
   }
 
   private modelsMarkup(): string {
@@ -611,8 +638,9 @@ export class LaunchSheet {
     const head = '<p class="launch-k" id="launch-model-k">Model</p>';
     if (this.profiles.status === "loading" || this.profiles.status === "idle") return `${head}<p class="launch-aside"><span>Finding OpenCode's models on ${machine}…</span></p>`;
     const again = quiet("retry-accounts", "Try again");
-    const entry = this.profiles.status === "ready" ? this.profiles.data.opencode : undefined;
-    if (!entry?.models) return `${head}<div class="launch-note"><p>${machine} couldn't list OpenCode's models.</p>${entry?.detail ? `<p>${proseMarkup(entry.detail)}</p>` : ""}<p class="launch-acts">${again}</p></div>`;
+    const profiles = this.openCodeProfiles();
+    const entry = profiles.length ? profiles.find((p) => p.name === this.chosenAccount()) : this.profiles.status === "ready" ? this.profiles.data.opencode : undefined;
+    if (!entry?.models) return `${head}<div class="launch-note"><p>${machine} couldn't list OpenCode's models.</p> Check the profile settings and try again.<p class="launch-acts">${again}</p></div>`;
     const chosen = this.chosenModel();
     const unchecked = entry.models.filter((model) => !model.checked);
     const rows = entry.models.filter((model) => model.checked).map((model) => model.reason
@@ -917,7 +945,7 @@ export class LaunchSheet {
     const machine = escapeHtml(this.label());
     const name = escapeHtml(supervisorCliLabel(this.cli));
     body.dataset.state = state.kind;
-    if (this.cli === "opencode" && this.usable()) { body.dataset.state = "models"; this.fill(body, this.modelsMarkup()); }
+    if (this.cli === "opencode" && this.usable()) { body.dataset.state = "models"; this.fill(body, this.profileMarkup() + this.modelsMarkup()); }
     else if (state.kind === "hidden") this.fill(body, "");
     else if (state.kind === "loading") this.fill(body, `<div class="launch-list" aria-hidden="true">${'<div class="launch-skeleton"><i></i><i></i></div>'.repeat(3)}</div><p class="launch-aside"><span>Finding accounts on ${machine}. Starting now uses its default account.</span></p>`);
     else if (state.kind === "unavailable") this.fill(body, `<div class="launch-note"><p>${escapeHtml(state.message)}</p><p class="launch-acts">${quiet("retry-accounts", "Try again")}${state.signIn ? quiet("sign-in", "Sign in") : ""}</p></div>`);
@@ -1043,7 +1071,7 @@ export class LaunchSheet {
       (models ?? this.dialog!.querySelector<HTMLElement>(`${seat} .launch-acts button`) ?? this.$("#launch-title")).focus();
     };
     if (selection.routed === undefined) { refuse({ status: 0, code: ROUTE_UNKNOWN }); return; }
-    if (cli === "opencode" && !model) { refuse({ status: 0, code: this.models().some((entry) => !entry.reason) ? MODEL_MISSING : NO_MODEL }); return; }
+    if (cli === "opencode" && !model) { refuse({ status: 0, code: this.models().some((entry) => entry.checked && !entry.reason) ? MODEL_MISSING : NO_MODEL }); return; }
     this.refusal = undefined;
     this.showStarting(selection.name, machine.label, `${supervisorCliLabel(cli)}${profile ?? model ? ` · ${profile ?? model}` : ""}${this.carried() ? ", through the home gateway" : ""}`, routing);
     let result: LaunchResult;

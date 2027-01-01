@@ -620,6 +620,33 @@ describe("accounts (cas-9666)", () => {
     pick(dialog(), 'input[name="launch-model"]');
     submit(dialog());
     await vi.waitFor(() => expect(calls.launches[0]?.request).toEqual({ target: CAS_SRC, supervisor_cli: "opencode", model: "lmstudio/mlx/fresh:7b" }));
+
+    document.body.innerHTML = "";
+    const routed = sheet({ machines: [ATLAS], catalog: CATALOG, profiles: {
+      ...ACCOUNTS,
+      gateway: { available: true, preselected: "gateway", clients: ["codex"], supervisor_clients: ["codex"] },
+      opencode: { installed: true, profiles: [
+        { name: "main", is_default: true, logged_in: false, models: [...models, { id: "local/home", checked: true, local: true }] },
+        { name: "work", is_default: false, logged_in: false, models },
+      ] },
+    } });
+    routed.sheet.open();
+    await flush();
+    pick(routed.dialog(), 'input[name="launch-project"]');
+    await flush();
+    pick(routed.dialog(), 'input[name="launch-cli"][value="opencode"]');
+    pick(routed.dialog(), 'input[name="launch-model"]');
+    pick(routed.dialog(), 'input[name="launch-account"][value="work"]');
+    expect(routed.dialog().textContent).not.toContain("local/home");
+    expect(routed.dialog().querySelector("input[name=launch-model]:checked")).toBeNull();
+    submit(routed.dialog());
+    await flush();
+    expect(routed.calls.launches).toEqual([]);
+    pick(routed.dialog(), 'input[name="launch-model"]');
+    submit(routed.dialog());
+    await vi.waitFor(() => expect(routed.calls.launches[0]?.request).toEqual({
+      target: CAS_SRC, supervisor_cli: "opencode", profile: "work", model: "lmstudio/mlx/fresh:7b", routing: "gateway",
+    }));
   });
 
   it("moves a supervisor the next machine doesn't have to one it does, says so, and gives the choice back where it can run", async () => {

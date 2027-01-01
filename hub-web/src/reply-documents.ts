@@ -1,4 +1,5 @@
 import type { ArtifactViewResult } from "./artifact-open";
+import { rememberDocumentMedia } from "./media-window";
 import { sandboxedPageFrame } from "./attachment-sheet";
 import { fileReference, hydrateReplyImages, referencePath } from "./reply-images";
 import type { ArtifactRef } from "./types";
@@ -44,6 +45,7 @@ export async function documentPreview(viewport: HTMLElement, file: ArtifactRef, 
   const path = referencePath(file.artifact_id);
   for (const image of body.querySelectorAll<HTMLElement>(".markdown-image")) image.dataset.imageRef = documentImageReference(path, image.dataset.imageRef!);
   viewport.replaceChildren(body);
+  rememberDocumentMedia(body);
   hydrateReplyImages([body], async reference => {
     const result = await fetchView(reference);
     return result?.ok && result.view.artifact_id !== reference ? { ok: false, status: 404 } : result;

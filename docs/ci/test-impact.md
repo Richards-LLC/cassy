@@ -1,7 +1,9 @@
 # Tests that cover a change
 
 `python3 scripts/ci-test-impact.py lane --base-sha origin/main` prints the commands
-a worker runs once, on the final commit, through the capped runner:
+a factory worker runs once, on the final commit, through the capped runner. They need
+`CAS_ROOT`; outside a factory use `scripts/run-verified-tests.sh nextest run -p <crate> -E '<filter>'`.
+The set is:
 
 - the unit suite of every crate the delivery changed directly, or whose embedded
   sources it changed;

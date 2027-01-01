@@ -262,8 +262,9 @@ and no merge waits for one. The GitHub workflows that remain package, publish an
 prove releases.
 
 - **Before park**, run the tests that cover the code you touched, once, on the
-  final commit. `python3 scripts/ci-test-impact.py lane --base-sha origin/main`
-  [prints the set](../../docs/ci/test-impact.md). Factory workers use the capped runner:
+  final commit. Factory workers run what
+  `python3 scripts/ci-test-impact.py lane --base-sha origin/main`
+  [prints](../../docs/ci/test-impact.md), through the capped runner:
   `cas factory worker-check --cas-root "$CAS_ROOT" -- nextest run -p <crate> -E 'test(<module::name>)'`.
   Outside a factory, use `scripts/run-verified-tests.sh nextest run -p <crate> -E '<filter>'`,
   which fails when a filter matches no tests.

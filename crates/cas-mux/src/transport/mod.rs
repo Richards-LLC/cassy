@@ -175,6 +175,11 @@ pub(crate) fn configured(cas_root: Option<&Path>, cli: SupervisorCli) -> Result<
     document.harness.transport(cli.backend().name()).map(of_kind).map_err(Error::pty)
 }
 
+/// [`HarnessTransport::prepare_workdir`] of the transport a launch in `cas_root` will use.
+pub fn prepare_workdir(cas_root: Option<&Path>, cli: SupervisorCli, cwd: &Path, config_dir: Option<&str>) -> Result<()> {
+    configured(cas_root, cli)?.prepare_workdir(cli, cwd, config_dir)
+}
+
 /// What an ACP server is started with.
 pub struct AcpLaunch {
     /// Arguments after the harness command.

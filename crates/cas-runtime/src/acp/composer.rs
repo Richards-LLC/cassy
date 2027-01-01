@@ -18,8 +18,8 @@ pub(super) struct Composer {
     /// Input that may still be the start of a longer sequence.
     pending: Vec<u8>,
     pasting: bool,
-    /// The draft's first visible character was typed, not pasted.
-    typed: bool,
+    /// The draft opened with a typed `!` or `/`, which is still there.
+    command: bool,
 }
 
 impl Composer {
@@ -27,20 +27,20 @@ impl Composer {
         String::from_utf8_lossy(&self.draft).into_owned()
     }
 
-    fn push(&mut self, byte: u8) {
-        if self.draft.trim_ascii().is_empty() {
-            self.typed = !self.pasting;
-        }
-        self.draft.push(byte);
+    fn clear(&mut self) {
+        self.draft.clear();
+        self.command = false;
     }
 
     fn submit(&mut self) -> Key {
-        let text = String::from_utf8_lossy(&std::mem::take(&mut self.draft)).trim().to_owned();
-        if self.typed && text.starts_with(['!', '/']) { Key::Command(text) } else { Key::Text(text) }
+        let text = self.draft().trim().to_owned();
+        let key = if self.command { Key::Command(text) } else { Key::Text(text) };
+        self.clear();
+        key
     }
 
     fn cancel(&mut self) -> Key {
-        self.draft.clear();
+        self.clear();
         Key::Cancel
     }
 
@@ -58,7 +58,7 @@ impl Composer {
                 } else if PASTE_END.starts_with(rest) {
                     break;
                 } else {
-                    self.push(byte);
+                    self.draft.push(byte);
                     at += 1;
                 }
                 continue;
@@ -76,11 +76,15 @@ impl Composer {
                 b'\r' => keys.push(self.submit()),
                 0x03 => keys.push(self.cancel()),
                 // Ctrl+U
-                0x15 => self.draft.clear(),
+                0x15 => self.clear(),
                 0x7f | 0x08 => {
                     while self.draft.pop().is_some_and(|byte| byte & 0xc0 == 0x80) {}
+                    self.command &= !self.draft.is_empty();
                 }
-                b'\n' | b'\t' | 0x20.. => self.push(byte),
+                b'\n' | b'\t' | 0x20.. => {
+                    self.command |= self.draft.is_empty() && matches!(byte, b'!' | b'/');
+                    self.draft.push(byte);
+                }
                 _ => {}
             }
             at += 1;

@@ -1173,8 +1173,7 @@ impl Mux {
                 launch.cwd.display()
             )));
         }
-        crate::transport::configured(launch.cas_root.as_deref(), launch.cli)?
-            .prepare_workdir(launch.cli, &launch.cwd, None)?;
+        crate::transport::prepare_workdir(launch.cas_root.as_deref(), launch.cli, &launch.cwd, None)?;
         let mut config = Pane::build_supervisor_config_with_gateway_requirement(
             &launch.name,
             launch.cwd.clone(),

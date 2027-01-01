@@ -11,7 +11,8 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 
@@ -19,8 +20,8 @@ use anyhow::{Context, bail};
 use cas_mux::transport::AcpAdapter;
 use serde_json::{Value, json};
 
-use crate::bounded_process::{Command, Deadline, configure_process_group, run_command_cancellable};
-use client::{Client, Wire, group_has_others};
+use crate::bounded_process::Command;
+use client::{Client, Wire, run_in_pane};
 use composer::{Composer, Key};
 use screen::Screen;
 
@@ -49,7 +50,7 @@ enum Event {
     Wire(u32, Wire),
     /// The guard's ruling on a permission request.
     Ruled { generation: u32, session: Value, request: Value, options: Value, refusal: Option<String> },
-    Shell { group: u32, others: bool, command: String, output: String },
+    Shell { command: String, output: String },
 }
 
 enum Call {
@@ -59,43 +60,6 @@ enum Call {
     /// The chosen model, set on a new session.
     Opened,
     Other,
-}
-
-/// A `!` line. Its leader is reaped only once the group is empty, so the group
-/// number cannot name anything else while this is held.
-struct Shell {
-    child: std::process::Child,
-    running: bool,
-}
-
-impl Shell {
-    fn kill(&self) {
-        // SAFETY: the unreaped leader keeps this group number ours.
-        unsafe { libc::kill(-(self.child.id() as libc::pid_t), libc::SIGKILL) };
-    }
-}
-
-/// Wait for a shell to exit, without reaping it, and kill its group at the
-/// deadline. Returns whether it exited on its own.
-fn shell_exit(leader: u32, deadline: Instant) -> bool {
-    loop {
-        // SAFETY: the host reaps this child only after this returns.
-        let (waited, exit) = unsafe {
-            let mut exit = std::mem::zeroed::<libc::siginfo_t>();
-            (libc::waitid(libc::P_PID, leader, &mut exit, libc::WEXITED | libc::WNOHANG | libc::WNOWAIT), exit)
-        };
-        if waited != 0 {
-            return false;
-        }
-        // SAFETY: a successful waitid filled it, or left it zero.
-        if unsafe { exit.si_pid() } != 0 {
-            return exit.si_code == libc::CLD_EXITED;
-        }
-        if Instant::now() >= deadline {
-            unsafe { libc::kill(-(leader as libc::pid_t), libc::SIGKILL) };
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
 }
 
 static STOP: AtomicBool = AtomicBool::new(false);
@@ -161,8 +125,6 @@ pub fn run(options: HostOptions) -> anyhow::Result<()> {
         }
         host.serve(&inbox)
     });
-    // Ends a guard that is still deciding.
-    STOP.store(true, Ordering::Release);
     host.shut_down();
     if let Err(error) = &result {
         host.screen.line(&format!("✗ {error:#}"));
@@ -194,8 +156,8 @@ struct Host {
     held: Vec<Key>,
     /// The slash commands the server offers.
     offered: HashSet<String>,
-    /// By process group.
-    shells: HashMap<u32, Shell>,
+    /// How often a cancel came. Each `!` line stops at the first one after its start.
+    cancels: Arc<AtomicU32>,
     exiting: bool,
     calls: HashMap<u64, Call>,
     /// Prompts held until the running one ends.
@@ -229,7 +191,7 @@ impl Host {
             opening: None,
             held: Vec::new(),
             offered: HashSet::new(),
-            shells: HashMap::new(),
+            cancels: Arc::default(),
             exiting: false,
             calls: HashMap::new(),
             queued: VecDeque::new(),
@@ -311,12 +273,7 @@ impl Host {
                     self.rule(&session, request, &options, refusal)?;
                 }
                 Event::Ruled { .. } => {}
-                Event::Shell { group, others, command, output } => {
-                    if others {
-                        self.shells.get_mut(&group).into_iter().for_each(|shell| shell.running = false);
-                    } else if let Some(mut shell) = self.shells.remove(&group) {
-                        let _ = shell.child.wait();
-                    }
+                Event::Shell { command, output } => {
                     let at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
                     self.adapter.shell_finished(&at, &command, &output)?;
                     self.screen.line(&format!("● ! {command}"));
@@ -361,12 +318,19 @@ impl Host {
     fn keys(&mut self, keys: Vec<Key>) -> anyhow::Result<()> {
         for key in keys {
             match key {
-                Key::Text(text) => self.prompt(text)?,
+                Key::Text(text) => self.prompt(self.quoted(text))?,
                 Key::Command(line) => self.command(line)?,
                 Key::Cancel => self.cancel()?,
             }
         }
         Ok(())
+    }
+
+    /// A server runs any prompt that opens with one of its commands, so text that
+    /// only quotes one gets a line in front.
+    fn quoted(&self, text: String) -> String {
+        let name = text.split_whitespace().next().and_then(|word| word.strip_prefix('/'));
+        if name.is_some_and(|name| self.offered.contains(name)) { format!("Message:\n{text}") } else { text }
     }
 
     fn prompt(&mut self, text: String) -> anyhow::Result<()> {
@@ -450,33 +414,24 @@ impl Host {
     fn cancel(&mut self) -> anyhow::Result<()> {
         let session = self.session.clone();
         self.refusals.clear();
-        self.shells.values().filter(|shell| shell.running).for_each(Shell::kill);
+        self.cancels.fetch_add(1, Ordering::Relaxed);
         self.client()?.notify("session/cancel", json!({"sessionId": session}))
     }
 
-    /// Run a `!` line in a process group of its own, which a cancel and the pane's end both stop.
     fn shell(&mut self, command: String) -> anyhow::Result<()> {
         if command.is_empty() {
             return Ok(());
         }
-        let mut output = tempfile::tempfile()?;
         let mut shell = Command::new("sh");
-        shell.args(["-c", "exec 2>&1; eval \"$1\"", "sh", &command]).current_dir(&self.cwd)
-            .stdin(Stdio::null()).stdout(output.try_clone()?).stderr(Stdio::null());
-        configure_process_group(&mut shell);
-        let child = shell.spawn().context("could not start sh")?;
-        let group = child.id();
-        self.shells.insert(group, Shell { child, running: true });
-        let events = self.events.clone();
+        shell.args(["-c", "exec 2>&1; eval \"$1\"", "sh", &command]).current_dir(&self.cwd).stdin(Stdio::null());
+        let (events, cancels, before) = (self.events.clone(), self.cancels.clone(), self.cancels.load(Ordering::Relaxed));
         std::thread::spawn(move || {
-            let finished = shell_exit(group, Instant::now() + SHELL_TIMEOUT);
-            let mut written = Vec::new();
-            let _ = output.rewind().and_then(|()| output.read_to_end(&mut written));
-            let mut output = String::from_utf8_lossy(&written).into_owned();
-            if !finished {
-                output.push_str("\nThe command was stopped before it finished.");
-            }
-            let _ = events.send(Event::Shell { group, others: group_has_others(group), command, output });
+            let output = match run_in_pane(&mut shell, SHELL_TIMEOUT, || cancels.load(Ordering::Relaxed) != before) {
+                Ok((Some(_), output)) => output,
+                Ok((None, output)) => output + "\nThe command was stopped before it finished.",
+                Err(error) => format!("The command did not run: {error}"),
+            };
+            let _ = events.send(Event::Shell { command, output });
         });
         Ok(())
     }
@@ -675,12 +630,8 @@ impl Host {
         self.keys(held)
     }
 
-    /// End the server and every process a `!` line left.
+    /// End the server. What else runs here belongs to the pane, and ends with it.
     fn shut_down(&mut self) {
-        for (_, mut shell) in self.shells.drain() {
-            shell.kill();
-            let _ = shell.child.wait();
-        }
         if let Some(client) = self.client.take() {
             client.shut_down(&self.session);
         }
@@ -692,13 +643,13 @@ fn ask_guard(adapter: &dyn AcpAdapter, session: &str, cwd: &Path, call: &Value) 
     input.write_all(adapter.guard_input(session, cwd, call).to_string().as_bytes())?;
     input.rewind()?;
     let mut guard = Command::new("cas");
-    guard.args(["hook", "PreToolUse"]).current_dir(cwd).env("CAS_HOOK_HARNESS", adapter.cli().backend().name());
-    let output = run_command_cancellable(&mut guard, Deadline::after(GUARD_TIMEOUT), GUARD_TIMEOUT, Stdio::from(input), Some(&STOP))
-        .map_err(|error| anyhow::anyhow!("did not answer ({error:?})"))?;
-    if !output.status.success() {
-        bail!("failed with {}", output.status);
+    guard.args(["hook", "PreToolUse"]).current_dir(cwd).env("CAS_HOOK_HARNESS", adapter.cli().backend().name()).stdin(input);
+    let (status, answer) = run_in_pane(&mut guard, GUARD_TIMEOUT, || false)?;
+    let status = status.context("did not answer in time")?;
+    if !status.success() {
+        bail!("failed with {status}");
     }
-    let answer = serde_json::from_slice(&output.stdout).context("gave an unreadable answer")?;
+    let answer = serde_json::from_str(&answer).context("gave an unreadable answer")?;
     adapter.guard_refusal(&answer).map_err(anyhow::Error::msg)
 }
 

@@ -1,6 +1,6 @@
 //! Newline-delimited JSON-RPC with one ACP server process.
-use std::io::{BufRead, BufReader, Write};
-use std::process::{Child, ChildStdin, Stdio};
+use std::io::{BufRead, BufReader, Read, Seek, Write};
+use std::process::{Child, ChildStdin, ExitStatus, Stdio};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
@@ -88,14 +88,7 @@ impl Client {
 
     /// Note the processes the server runs, while their parents still name them.
     pub fn track_helpers(&mut self) {
-        let table = processes("ppid");
-        let mut found = vec![self.child.id()];
-        let mut at = 0;
-        while let Some(&parent) = found.get(at) {
-            found.extend(table.iter().filter(|(_, ppid, _)| *ppid == parent).map(|(pid, _, _)| *pid));
-            at += 1;
-        }
-        self.helpers = found.split_off(1);
+        self.helpers = descendants(self.child.id());
     }
 
     /// Close the session and end the server and what it started, in bounded time.
@@ -113,7 +106,7 @@ impl Client {
         }
         // The number may name another process by now, so its command has to match too.
         let own = std::path::Path::new(&self.name).file_name().unwrap_or_default().to_string_lossy().into_owned();
-        for (pid, _, command) in processes("ppid") {
+        for (pid, _, command) in processes() {
             if self.helpers.contains(&pid) && command.split_whitespace().next().is_some_and(|program| program.ends_with(&own)) {
                 // SAFETY: signals one process this client's server started.
                 unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
@@ -129,21 +122,69 @@ impl Client {
 /// Requests made with [`Client::ask`] stay below this id.
 const ASKED: u64 = 1000;
 
-/// Whether anything but its leader is left in a process group. Yes when unreadable.
-pub(super) fn group_has_others(leader: u32) -> bool {
-    let table = processes("pgid");
-    table.is_empty() || table.iter().any(|(pid, group, _)| *group == leader && *pid != leader)
+/// Run a command in this process's own group, which is the pane's, so that a
+/// forced end of the pane takes it and everything it starts. At `limit`, or once
+/// `cancelled`, only its own process tree is killed, and the status is `None`.
+pub(super) fn run_in_pane(command: &mut Command, limit: Duration, cancelled: impl Fn() -> bool) -> std::io::Result<(Option<ExitStatus>, String)> {
+    let mut output = tempfile::tempfile()?;
+    let mut child = command.stdout(output.try_clone()?).stderr(Stdio::null()).spawn()?;
+    let deadline = Instant::now() + limit;
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break Some(status);
+        }
+        if cancelled() || Instant::now() >= deadline {
+            kill_tree(&mut child);
+            break None;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let mut written = Vec::new();
+    output.rewind()?;
+    output.read_to_end(&mut written)?;
+    Ok((status, String::from_utf8_lossy(&written).into_owned()))
 }
 
-/// Every process as (pid, its `relation` column, command line).
-fn processes(relation: &str) -> Vec<(u32, u32, String)> {
+/// A stopped parent neither starts nor reaps a child, so the tree holds still
+/// and its numbers stay its own until all of it is killed.
+fn kill_tree(child: &mut Child) {
+    // SAFETY: an unreaped child, and children of stopped parents.
+    let signal = |pid: u32, signal| unsafe { libc::kill(pid as libc::pid_t, signal) };
+    let mut tree = vec![child.id()];
+    signal(child.id(), libc::SIGSTOP);
+    loop {
+        let found = descendants(child.id());
+        let fresh: Vec<u32> = found.into_iter().filter(|pid| !tree.contains(pid)).collect();
+        if fresh.is_empty() {
+            break;
+        }
+        fresh.iter().for_each(|pid| { signal(*pid, libc::SIGSTOP); });
+        tree.extend(fresh);
+    }
+    tree.iter().for_each(|pid| { signal(*pid, libc::SIGKILL); });
+    let _ = child.wait();
+}
+
+fn descendants(root: u32) -> Vec<u32> {
+    let table = processes();
+    let mut found = vec![root];
+    let mut at = 0;
+    while let Some(&parent) = found.get(at) {
+        found.extend(table.iter().filter(|(_, ppid, _)| *ppid == parent).map(|(pid, _, _)| *pid));
+        at += 1;
+    }
+    found.split_off(1)
+}
+
+/// Every process as (pid, parent, command line).
+fn processes() -> Vec<(u32, u32, String)> {
     let limit = Duration::from_millis(500);
     let mut ps = Command::new("ps");
-    ps.args(["-A", "-o", &format!("pid=,{relation}=,args=")]);
+    ps.args(["-A", "-o", "pid=,ppid=,args="]);
     let Ok(output) = run_command(&mut ps, Deadline::after(limit), limit) else { return Vec::new() };
     String::from_utf8_lossy(&output.stdout).lines().filter_map(|line| {
         let (pid, rest) = line.trim_start().split_once(' ')?;
-        let (related, command) = rest.trim_start().split_once(' ')?;
-        Some((pid.parse().ok()?, related.parse().ok()?, command.trim().to_owned()))
+        let (parent, command) = rest.trim_start().split_once(' ')?;
+        Some((pid.parse().ok()?, parent.parse().ok()?, command.trim().to_owned()))
     }).collect()
 }

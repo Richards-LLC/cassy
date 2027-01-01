@@ -991,7 +991,7 @@ impl FactoryApp {
             .config_dir
             .as_deref()
             .or(spec.requester_config_dir.as_deref());
-        spec.cli.backend().prepare_workdir(&cwd, config_dir)?;
+        cas_mux::transport::prepare_workdir(Some(&self.cas_dir), spec.cli, &cwd, config_dir)?;
         let source = if spec.config_dir.is_some() {
             Some("explicit")
         } else if spec.requester_config_dir.is_some() || spec.requester_secure_storage_dir.is_some()

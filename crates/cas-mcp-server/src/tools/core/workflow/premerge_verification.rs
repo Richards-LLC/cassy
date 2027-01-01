@@ -2094,8 +2094,7 @@ impl CasCore {
             return match automatic::launch(self, task, dispatch) {
                 Ok(handle) => Ok(handle),
                 Err(error) => {
-                    automatic::attention(self, dispatch, &format!("Automatic verifier could not start: {error}. {}", automatic::recovery(&self.cas_root, dispatch)))
-                        .map_err(fail)?;
+                    automatic::launch_failed(self, dispatch, &error).map_err(fail)?;
                     Ok(None)
                 }
             };

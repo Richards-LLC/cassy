@@ -71,7 +71,9 @@ pub fn launch_with(
     dispatch_id: &str,
     start: impl FnOnce(&CasCore, &Task, &VerificationDispatch) -> Result<Option<std::thread::JoinHandle<()>>, String>,
 ) -> Result<Option<std::thread::JoinHandle<()>>, String> {
-    let dispatch = super::automatic::launch_dispatch(root, dispatch_id, Some(session))?;
+    let Some(dispatch) = super::automatic::launch_dispatch(root, dispatch_id, Some(session))? else {
+        return Ok(None);
+    };
     let owner = crate::store::open_agent_store(root)
         .map_err(|e| e.to_string())?
         .get(&dispatch.owner_agent_id)

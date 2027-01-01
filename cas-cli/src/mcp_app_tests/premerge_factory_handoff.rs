@@ -3,7 +3,9 @@
 
 use cas_types::Task;
 
-use crate::mcp::tools::core::workflow::premerge_verification::factory_launch::launch;
+use crate::mcp::tools::core::workflow::premerge_verification::{
+    LaunchError, Retry, automatic, factory_launch::{launch, launch_with},
+};
 
 #[test]
 fn retired_supervisor_dispatch_launches_for_claimed_successor_cas_32c2() {
@@ -171,7 +173,19 @@ fn restarted_supervisor_takes_over_errored_questioned_and_running_dispatches_cas
     agents.register(&supervisor("supervisor-again")).unwrap();
     let successor = agents.get("supervisor-again").unwrap();
     crate::mcp::daemon::registration::recover_supervisor_verification_dispatches(&root, &agents, &successor);
+    // The daemon's refusal can arrive after the running verifier has answered.
+    let task = verifier.open_task_store().unwrap().get(&judged.task_id).unwrap();
+    let (sent, request) = std::sync::mpsc::channel();
+    let (release, response) = std::sync::mpsc::channel();
+    let late = automatic::launch_with_factory(&verifier, &task, &judged, move |_, _| {
+        sent.send(()).unwrap();
+        response.recv().unwrap();
+        Err(LaunchError { retry: Retry::Never, message: "late daemon response".into() })
+    }).unwrap().unwrap();
+    request.recv().unwrap();
     submit().expect("the adopted successor vouches for the preserved claim");
+    release.send(()).unwrap();
+    late.join().unwrap();
     let verdict = cas_store::get_verification_for_dispatch(&root, &judged.id).unwrap().unwrap();
     assert_eq!(verdict.status, cas_types::VerificationStatus::Rejected);
     assert_eq!(verdict.agent_id.as_deref(), Some(judge.as_str()));
@@ -194,4 +208,41 @@ fn restarted_supervisor_takes_over_errored_questioned_and_running_dispatches_cas
     let live = agents.list(None).unwrap().into_iter()
         .filter(|agent| agent.name == "agile-hawk" && agent.is_alive()).count();
     assert_eq!(live, 1, "one live supervisor must remain");
+
+    agents.graceful_shutdown(&successor.id).unwrap();
+    let replay = || {
+        assert!(launch_with(&root, "steady-factory", &judged.id, |_, _, _| panic!("started twice")).unwrap().is_none());
+        assert!(automatic::launch(&verifier, &task, &judged).unwrap().is_none());
+        let recorded = cas_store::get_verification_for_dispatch(&root, &judged.id).unwrap().unwrap();
+        assert_eq!(serde_json::to_value(recorded).unwrap(), serde_json::to_value(&verdict).unwrap());
+    };
+    replay();
+    cas_store::invalidate_verification_dispatch_for_new_cycle(&root, &task.id).unwrap();
+    assert_eq!(current(&judged.id).state, cas_types::VerificationDispatchState::Invalidated);
+    replay();
+    let notices = |id: &str| -> i64 {
+        rusqlite::Connection::open(root.join("cas.db")).unwrap().query_row(
+            "SELECT COUNT(*) FROM supervisor_queue WHERE instr(payload, ?1) > 0 AND instr(payload, 'Automatic verifier could not start') > 0",
+            [id], |row| row.get(0),
+        ).unwrap()
+    };
+    assert_eq!(notices(&judged.id), 0);
+
+    let next = supervisor("supervisor-next");
+    agents.register(&next).unwrap();
+    let pending = cas_store::create_verification_dispatch_bound(
+        &root, &task.id, &next.id, &next.id,
+        &cas_types::VerificationProofBoundary::task(),
+        chrono::Utc::now() + chrono::Duration::minutes(10), false,
+    ).unwrap();
+    assert!(launch(&root, "other-factory", &pending.id).unwrap_err().starts_with("verifier_factory_scope:"));
+    agents.graceful_shutdown(&next.id).unwrap();
+    let daemon_root = root.clone();
+    automatic::launch_with_factory(&verifier, &task, &pending, move |session, id| {
+        let message = launch(&daemon_root, session, id).unwrap_err();
+        assert!(message.starts_with("verifier_factory_owner:"), "{message}");
+        Err(LaunchError { retry: Retry::Never, message })
+    }).unwrap().unwrap().join().unwrap();
+    assert_eq!(notices(&pending.id), 1);
+    assert_eq!(current(&pending.id).state, cas_types::VerificationDispatchState::Pending);
 }

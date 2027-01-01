@@ -2177,8 +2177,7 @@ impl CasCore {
         let class_gap = rejection.and_then(|_|
             crate::tools::core::task::repair_class::class_audit_gap(&self.cas_root, &task.id));
         let action = match (rejection, class_gap) {
-            (Some(_), _) if verdict.as_ref().is_some_and(Verification::rejects_on_warnings_only) => format!(
-                "Queued merge dropped, not landed. {} Unrelated deliveries may continue.",
+            (Some(_), _) if verdict.as_ref().is_some_and(Verification::rejects_on_warnings_only) => format!("Queued merge dropped, not landed. {} Unrelated deliveries may continue.",
                 accept_rejection(verdict.as_ref(), &task.id, &dispatch.id)),
             (Some(_), Some(gap)) => format!("Queued merge dropped, not landed. Hold this unpublished delivery for the supervisor. Automatic repair is unavailable: {gap} Unrelated deliveries may continue."),
             (Some(_), None) => "Queued merge dropped, not landed. Hold this unpublished delivery for the supervisor. Automatic repair is unavailable: the rejection has no blocking finding, the worker cannot be reached, or the repair round is exhausted. Unrelated deliveries may continue.".into(),

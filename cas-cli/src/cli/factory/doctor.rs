@@ -418,6 +418,9 @@ fn harness_row(
     {
         row.detail = format!("{} · {reason}", row.detail);
     }
+    if harness == SupervisorCli::OpenCode && account_profile != "default" {
+        row.detail = format!("profile {account_profile} · {}", row.detail);
+    }
     if harness == SupervisorCli::Claude
         && let CliProbe::Ok { version, .. } = probe
         && let Some(receipt) = harness_conformance_receipts().ok().and_then(|receipts| {
@@ -494,7 +497,8 @@ fn account_dir_for_harness(harness: Harness) -> Option<String> {
         Harness::ClaudeCode => "CLAUDE_CONFIG_DIR",
         Harness::CodexCli => "CODEX_HOME",
         Harness::GrokBuild => "GROK_HOME",
-        Harness::OpenCode | Harness::AntigravityCli => return None,
+        Harness::OpenCode => cas_pty::opencode::ACCOUNT_ROOT_ENV,
+        Harness::AntigravityCli => return None,
     };
     std::env::var(variable)
         .ok()

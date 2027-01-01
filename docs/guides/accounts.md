@@ -130,6 +130,13 @@ usage that the official `agy usage --json` reports, one row per model group and
 window. A missing `agy`, a signed-out or API-key login, or a read that takes
 longer than three seconds shows its state and reason instead of rows.
 
+An OpenCode group (and `opencode.profiles` in `--json`) lists the profiles
+`cas opencode` can start, from the files on disk. `configured` means the profile
+has a settings file. `agent_login_saved` means its `auth.json` holds a login;
+Cassy does not try that login. `opencode auth login` can save elsewhere, so
+`false` does not mean logged out, and models served on this machine need none.
+OpenCode reports no usage, so none is shown.
+
 `duplicate_of` identifies a second folder holding the same provider account
 and organization/workspace ID. Different subscriptions sharing an email stay
 separate; email is the fallback identity only when no provider ID is available.

@@ -65,3 +65,49 @@ printf '%s' '{"messages":[{"type":"user","text":"one\ntwo"},{"type":"assistant",
     assert_eq!(debug("2"), "four\nfive\n");
     assert_eq!(debug("20"), "[user] one\ntwo\n[assistant] three\nfour\nfive\n");
 }
+
+#[test]
+fn accounts_list_shows_each_opencode_profile_and_only_what_its_files_prove() {
+    let home = TempDir::new().unwrap();
+    let write = |path: &str, text: &str| {
+        let path = home.path().join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write(".opencode-work/config/opencode/opencode.json", r#"{"model":"local/one"}"#);
+    write(".opencode-work/data/opencode/auth.json", r#"{"deepseek":{"type":"api","key":"sk-fixture-secret"}}"#);
+    std::fs::create_dir_all(home.path().join(".opencode-empty")).unwrap();
+    // OpenCode's install folder is not a profile.
+    std::fs::create_dir_all(home.path().join(".opencode/bin")).unwrap();
+    let list = |extra: &[&str]| {
+        stdout(
+            cas_cmd(home.path())
+                .current_dir(home.path())
+                .env("XDG_DATA_HOME", home.path().join(".local/share"))
+                .env_remove("CAS_OPENCODE_ACCOUNT_DIR")
+                .args(["accounts", "list"])
+                .args(extra),
+        )
+    };
+
+    let json = list(&["--json"]);
+    let doc: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let rows: Vec<_> = doc["opencode"]["profiles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| (row["name"].as_str().unwrap(), row["configured"] == true, row["agent_login_saved"] == true))
+        .collect();
+    assert_eq!(rows, [("main", false, false), ("empty", false, false), ("work", true, true)]);
+    assert_eq!(doc["accounts"], serde_json::json!([]), "profiles are not subscriptions");
+
+    let text = list(&[]);
+    let section = text.split_once("\nOpenCode\n").expect("OpenCode group").1;
+    let row = |name: &str| {
+        let line = section.lines().find(|line| line.trim_start().starts_with(name)).unwrap();
+        line.split_whitespace().skip(1).collect::<Vec<_>>().join(" ")
+    };
+    assert_eq!(row("work"), "configured saved, not checked");
+    assert_eq!(row("empty"), "none none for agents");
+    assert!(!(json + &text).contains("sk-fixture-secret"));
+}

@@ -365,7 +365,6 @@ async fn an_oversized_multibyte_reply_uploads_whole_in_parts_beside_later_replie
     let long = "é界🙂\"\n".repeat(7_000);
     assert!(long.len() > 64 * 1024);
     record(&rig.store, &long);
-    // Together these exceed one 1 MiB append.
     let later = "y".repeat(40_000);
     for _ in 0..24 {
         record(&rig.store, &later);
@@ -375,7 +374,10 @@ async fn an_oversized_multibyte_reply_uploads_whole_in_parts_beside_later_replie
     let database = rusqlite::Connection::open(rig._dir.path().join("cas.db")).unwrap();
     for _ in 0..3 {
         database
-            .execute("UPDATE operator_cloud_outbox SET retry_at_ms = 0 WHERE receipt_kind IS NULL", [])
+            .execute(
+                "UPDATE operator_cloud_outbox SET retry_at_ms = 0 WHERE receipt_kind IS NULL",
+                [],
+            )
             .unwrap();
         rig.drain().await.unwrap();
     }
@@ -388,12 +390,20 @@ async fn an_oversized_multibyte_reply_uploads_whole_in_parts_beside_later_replie
         .map(|(_, _, _, plain)| plain)
         .partition(|plain| plain["type"] == "cas.operator.turn.part");
     assert_eq!(whole.len(), 24);
-    assert!(whole.iter().all(|plain| plain["snapshot"]["prompt"] == later));
+    assert!(
+        whole
+            .iter()
+            .all(|plain| plain["snapshot"]["prompt"] == later)
+    );
     parts.sort_by_key(|plain| plain["part"].as_u64());
     assert!(parts.len() > 1 && parts.iter().all(|plain| plain["parts"] == parts.len()));
     let joined: Vec<u8> = parts
         .iter()
-        .flat_map(|plain| URL_SAFE_NO_PAD.decode(plain["data"].as_str().unwrap()).unwrap())
+        .flat_map(|plain| {
+            URL_SAFE_NO_PAD
+                .decode(plain["data"].as_str().unwrap())
+                .unwrap()
+        })
         .collect();
     let turn: Value = serde_json::from_slice(&joined).unwrap();
     assert_eq!(turn["type"], "cas.operator.turn");
@@ -423,10 +433,15 @@ async fn a_lost_append_response_retries_the_same_bytes_without_duplicating() {
     // Backoff is covered by the store's controlled-time regression. Make
     // this fixture eligible now; the real drainer still claims and retries it.
     let database = rusqlite::Connection::open(rig._dir.path().join("cas.db")).unwrap();
-    assert_eq!(database.execute(
-        "UPDATE operator_cloud_outbox SET retry_at_ms = 0 WHERE receipt_kind IS NULL",
-        [],
-    ).unwrap(), 1);
+    assert_eq!(
+        database
+            .execute(
+                "UPDATE operator_cloud_outbox SET retry_at_ms = 0 WHERE receipt_kind IS NULL",
+                [],
+            )
+            .unwrap(),
+        1
+    );
     let report = rig.drain().await.unwrap();
     assert_eq!(
         (report.sealed, report.stored),

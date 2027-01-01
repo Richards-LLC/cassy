@@ -326,7 +326,6 @@ describe("ConversationView (Pebble thread)", () => {
     const history = new ConversationHistory();
     let working = false;
     const view = new ConversationView(document, history, { supervisor: "sup", working: () => working }); document.body.replaceChildren(view.element);
-    // jsdom has no layout: model content far taller than any phone viewport.
     vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(50_000);
     onTestFinished(() => { vi.restoreAllMocks(); });
     const long = Array.from({ length: 200 }, (_, i) => `Evidence ${i + 1}: review the recorded result.`);

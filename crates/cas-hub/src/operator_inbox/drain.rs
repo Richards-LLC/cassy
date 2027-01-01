@@ -246,7 +246,12 @@ fn seal_claim(
     Ok(OperatorSealedBytes {
         feed_generation: policy.feed_generation.clone(),
         key_epoch: policy.epoch.clone(),
-        ciphertext: join(sealed.iter().map(|part| URL_SAFE_NO_PAD.encode(&part.bytes)).collect()),
+        ciphertext: join(
+            sealed
+                .iter()
+                .map(|part| URL_SAFE_NO_PAD.encode(&part.bytes))
+                .collect(),
+        ),
         digest: join(sealed.into_iter().map(|part| part.digest).collect()),
     })
 }
@@ -397,7 +402,10 @@ pub async fn drain_project(
         .ok()
         .and_then(|value| Position::new(value).ok())
         .ok_or(DrainError::Policy("feed generation"))?;
-    let events: Vec<SealedEvent> = batch.iter().flat_map(|(_, events)| events.clone()).collect();
+    let events: Vec<SealedEvent> = batch
+        .iter()
+        .flat_map(|(_, events)| events.clone())
+        .collect();
     let receipt = match relay.append(generation, &events).await {
         Ok(receipt) => receipt,
         Err(failure) => {

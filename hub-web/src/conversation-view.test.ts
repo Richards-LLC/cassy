@@ -8,6 +8,8 @@ import { livePhase } from "./live-phase";
 import type { CommandReceipt } from "./supervisor-commands";
 import { clockLabel } from "./thread-model";
 import { referencePath } from "./reply-images";
+import { installAttachmentSheet } from "./attachment-sheet";
+import { inlineAttachment } from "./rich-attachment";
 
 const at = (hh: number, mm: number) => new Date(2026, 8, 21, hh, mm).getTime();
 function reply(id: number, kind: OperatorTurnKind, message = `m${id}`, reply_to: number | null = null): OperatorReply {
@@ -337,22 +339,28 @@ describe("ConversationView (Pebble thread)", () => {
     expect(removed.filter((node) => node.contains(frame))).toEqual([]);
     expect(frame.isConnected).toBe(true);
   });
-  it("keeps a hidden picture independent of its twin after the turn leaves the cache", () => {
+  it("keeps a hidden picture independent of its twin and restores hidden sent media after cache eviction", () => {
+    onTestFinished(installAttachmentSheet((sheet, file) => inlineAttachment(sheet, file, async () => undefined)));
     const history = new ConversationHistory();
     const view = new ConversationView(document, history, "sup");
     document.body.replaceChildren(view.element);
     onTestFinished(() => view.dispose());
     const picture = "![Home](/repo/home.png)";
     for (let id = 1; id <= 160; id++) history.reply(reply(id, "answer", id === 160 ? picture + "\n\n" + picture : "Older"), at(9, 0) + id * 360_000);
+    history.submit("sent", "sup", "Attached file: /repo/art-one/sent.png", at(9, 0) + 161 * 360_000);
+    history.acknowledge({ client_ref: "sent", notification_id: 161, target: "sup", stamped: true });
     view.update();
     const toggles = () => [...view.element.querySelectorAll<HTMLButtonElement>(".media-window-toggle")];
     const second = toggles()[1]!;
     second.click();
+    const sent = toggles()[2]!;
+    sent.click();
     for (const notificationId of [1, 41, 81, 121, 160]) {
       view.element.dispatchEvent(new CustomEvent("conversation-reveal-turn", { detail: { history, notificationId } }));
     }
     expect(toggles()[1]).not.toBe(second);
-    expect(toggles().map(button => button.textContent)).toEqual(["Hide", "Show"]);
+    expect(toggles()[2]).not.toBe(sent);
+    expect(toggles().map(button => button.textContent)).toEqual(["Hide", "Show", "Show"]);
   });
   it("opens a bounded tail and exposes cached older turns before fetching another page", () => {
     const history = new ConversationHistory();

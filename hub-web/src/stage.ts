@@ -169,6 +169,11 @@ export function openStage(opener: HTMLElement, items: readonly StageItem[], sele
     const next = Math.max(0, Math.min(items.length - 1, index + by));
     if (next !== index) { index = next; void show(); }
   };
+  const downloadableSides = (item: StageItem) => {
+    if (item.source !== undefined) return [];
+    return (item.before ? [item.before, item] : [item]).filter(({ file }) =>
+      !/^https:\/\//i.test(file.artifact_id) || localDownload(document, file.artifact_id));
+  };
   const show = async () => {
     const turn = ++generation;
     const item = items[index]!;
@@ -181,10 +186,7 @@ export function openStage(opener: HTMLElement, items: readonly StageItem[], sele
     position.textContent = `${index + 1} / ${items.length}`;
     caption.textContent = item.caption ?? "";
     original.hidden = item.source !== undefined;
-    download.hidden = original.hidden || [item, item.before].some(side => {
-      const id = side?.file.artifact_id;
-      return !!id && /^https:\/\//i.test(id) && !localDownload(document, id);
-    });
+    download.hidden = downloadableSides(item).length === 0;
     tiles.forEach((tile, at) => {
       if (at === index) tile.setAttribute("aria-current", "true"); else tile.removeAttribute("aria-current");
       tile.toggleAttribute("data-shown", at < index);
@@ -232,10 +234,9 @@ export function openStage(opener: HTMLElement, items: readonly StageItem[], sele
   close.onclick = () => { dismissModal(dialog); };
   retry.onclick = () => { close.focus({ preventScroll: true }); void show(); };
   download.onclick = async () => {
-    const item = items[index]!;
     note.textContent = "";
-    for (const side of item.before ? [item.before, item] : [item]) {
-      if (side === item && item.before) await betweenDownloads();
+    for (const [at, side] of downloadableSides(items[index]!).entries()) {
+      if (at > 0) await betweenDownloads();
       const saved = await downloadArtifact(document, side.fetchDownload ?? side.fetchView, side.file.name);
       if (!closed && !saved.ok) note.textContent = downloadFailure(saved);
     }

@@ -3,6 +3,25 @@ import { expect, it } from "vitest";
 import { renderAttachmentSheet, renderVisualPage } from "./attachment-sheet";
 import { renderMarkdown } from "./markdown-renderer";
 import { inlineAttachment } from "./rich-attachment";
+import { collapseToggle, rememberMedia } from "./media-window";
+
+it("keeps offline live HTML source visible until the restored preview has a Show button", () => {
+  const reply = document.createElement("div"), hidden = new Set<string>();
+  const render = () => {
+    const frame = document.createElement("div"); frame.className = "code-frame";
+    reply.replaceChildren(frame);
+    rememberMedia(reply, hidden, "reply:1");
+    return frame;
+  };
+  const first = render();
+  collapseToggle(first, "Live HTML").click();
+  const restored = render();
+  expect(restored.hasAttribute("data-collapsed")).toBe(false);
+  const toggle = collapseToggle(restored, "Live HTML");
+  expect([restored.hasAttribute("data-collapsed"), toggle.textContent]).toEqual([true, "Show"]);
+  toggle.click();
+  expect(restored.hasAttribute("data-collapsed")).toBe(false);
+});
 
 const file = (name: string, mime: string) => ({ artifact_id: `art-${name}`, name, mime, size_bytes: 1024, sha256: "" });
 const never = () => new Promise<undefined>(() => {});

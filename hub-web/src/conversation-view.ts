@@ -1255,10 +1255,8 @@ export class ConversationView {
           sheet.dataset.attachmentSignature = payload;
           return sheet;
         });
-        if (turn.event.kind === "reply") {
-          for (const part of [bubble, ...sheets]) rememberMedia(part, this.hiddenMedia, part.dataset.key!);
-          offerDownloadAll(bubble, sheets);
-        }
+        for (const part of [bubble, ...sheets]) rememberMedia(part, this.hiddenMedia, part.dataset.key!);
+        if (turn.event.kind === "reply") offerDownloadAll(bubble, sheets);
         if (focusedClass !== undefined) refocus = { bubble, className: focusedClass };
       }
       bubble.dataset.links = links;

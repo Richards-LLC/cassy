@@ -137,8 +137,12 @@ export function downloadUrl(url: string): string | undefined {
 }
 
 export function localDownload(document: Document, url: string): boolean {
-  const target = new URL(url, document.baseURI);
-  return /^(https?:|blob:)$/.test(target.protocol) && target.origin === document.location.origin;
+  try {
+    const target = new URL(url, document.baseURI);
+    return /^(https?:|blob:)$/.test(target.protocol) && target.origin === document.location.origin;
+  } catch {
+    return false;
+  }
 }
 
 /**

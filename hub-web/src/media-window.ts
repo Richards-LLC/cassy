@@ -2,6 +2,8 @@ import "./media-window.css";
 
 const choices = new WeakMap<HTMLElement, { hidden: Set<string>; key: string }>();
 const redraw = new WeakMap<HTMLElement, () => void>();
+// Waiting file cards and offline source fences must stay readable until Show is available.
+const deferred = new WeakSet<HTMLElement>();
 
 /**
  * The Hide/Show button of a media window. `root` carries the state and CSS takes
@@ -26,6 +28,7 @@ export function collapseToggle(root: HTMLElement, name: string): HTMLButtonEleme
     }
     draw();
   });
+  if (deferred.delete(root)) root.setAttribute("data-collapsed", "");
   redraw.set(root, draw); draw();
   return toggle;
 }
@@ -73,10 +76,12 @@ export function rememberDocumentMedia(body: HTMLElement): void {
 export function copyCollapsed(previous: HTMLElement, fresh: HTMLElement): void {
   const choice = choices.get(previous);
   if (choice) choices.set(fresh, choice);
-  setCollapsed(fresh, previous.hasAttribute("data-collapsed"));
+  setCollapsed(fresh, deferred.has(previous) || previous.hasAttribute("data-collapsed"));
 }
 
 function setCollapsed(fresh: HTMLElement, collapsed: boolean): void {
+  if (collapsed && !redraw.has(fresh)) { deferred.add(fresh); return; }
+  deferred.delete(fresh);
   if (collapsed === fresh.hasAttribute("data-collapsed")) return;
   fresh.toggleAttribute("data-collapsed", collapsed);
   redraw.get(fresh)?.();

@@ -1,12 +1,16 @@
 // @vitest-environment jsdom
 import { webcrypto } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { artifactFailureFollowsConnection, artifactFailureIsAboutTheFile, artifactIdFromHref, artifactIsLocalOnly, artifactLinkFor, artifactOpenFailure, downloadArtifact, downloadFailure, openArtifact, type ArtifactViewResult } from "./artifact-open";
+import { artifactFailureFollowsConnection, artifactFailureIsAboutTheFile, artifactIdFromHref, artifactIsLocalOnly, artifactLinkFor, artifactOpenFailure, downloadArtifact, downloadFailure, localDownload, openArtifact, type ArtifactViewResult } from "./artifact-open";
 import { HubConnectionSupervisor, type HubCallbacks } from "./connection";
 import { createDeviceKey } from "./dpop";
 import type { StoredMachine } from "./types";
 
 Object.defineProperty(globalThis, "crypto", { value: webcrypto, configurable: true });
+
+it("declines a malformed HTTPS download without interrupting the viewer", () => {
+  expect(localDownload(document, "https://[")).toBe(false);
+});
 
 afterEach(() => {
   vi.unstubAllGlobals();

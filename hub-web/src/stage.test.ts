@@ -212,6 +212,19 @@ it("plays a deck in order: each item's own title and caption, a progress rail, a
   expect(text(".stage-title")).toBe("The old header");
 });
 
+it.each(["before", "after"])("downloads only the paired machine's %s side of a mixed comparison", async side => {
+  const machine = item("art-one", { fetchDownload: vi.fn(async () => undefined) });
+  const remote = item("https://pictures.example/shot.png", { fetchDownload: vi.fn(async () => undefined) });
+  const comparison = side === "before" ? { ...remote, before: machine } : { ...machine, before: remote };
+  openStage(page().opener, [comparison], 0);
+  await ready();
+  const download = [...stage().querySelectorAll("button")].find(button => button.textContent === "Download")!;
+  expect(download.hidden).toBe(false);
+  download.click();
+  expect(machine.fetchDownload).toHaveBeenCalledOnce();
+  expect(remote.fetchDownload).not.toHaveBeenCalled();
+});
+
 it("is the only full-size viewer: the image dialog and the file dialog it replaced are gone", () => {
   for (const legacy of ["image-viewer.ts", "image-viewer.css", "reply-file-viewer.ts"]) expect(existsSync(new URL(legacy, import.meta.url)), legacy).toBe(false);
 });

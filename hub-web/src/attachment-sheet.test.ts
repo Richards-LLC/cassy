@@ -100,6 +100,31 @@ describe("sheets in the thread", () => {
   });
 });
 
+it("offers Download beside a published sheet, never inside its link, and says why a download did not start (#3022)", async () => {
+  const refusal = "Refused: this file is outside the project's allowed write roots.";
+  const download = vi.fn(async (_file: ArtifactRef) => refusal);
+  const uninstall = installAttachmentSheet(undefined, undefined, download);
+  try {
+    const history = new ConversationHistory();
+    const view = new ConversationView(document, history, "sup"); document.body.replaceChildren(view.element);
+    history.reply(reply(81, "", [brief, card], "answer"), at(9, 52)); view.update();
+    const row = view.element.querySelector<HTMLElement>(".msgs > .turn > .sheet-file")!;
+    const button = row.querySelector<HTMLButtonElement>(":scope > button")!;
+    expect(button.getAttribute("aria-label")).toBe(`Download ${brief.name}`);
+    expect(row.querySelector("a.sheet")!.getAttribute("href")).toBe(artifactHref(brief));
+    expect(row.querySelector("a.sheet button")).toBeNull();
+    button.click();
+    await vi.waitFor(() => expect(row.querySelector("[role=status]")!.textContent).toBe(refusal));
+    expect(download).toHaveBeenCalledWith(brief, expect.objectContaining({ attachment: brief }));
+    history.markReplyPersisted(81); view.update();
+    expect(view.element.querySelector(".sheet-file")).toBe(row);
+    const all = view.element.querySelector<HTMLButtonElement>(".conversation-turn:not(.bub-empty) .reply-file-all button")!;
+    expect(all.textContent).toBe("Download all (2)");
+    all.click();
+    await vi.waitFor(() => expect(download.mock.calls.map(([file]) => file)).toEqual([brief, brief, card]));
+  } finally { uninstall(); }
+});
+
 describe("a page attachment shows inline in a sandboxed frame (cas-3aff)", () => {
   it("frames only the machine's page URL in an opaque sandbox, takes its height from that frame alone, and keeps the frame across updates", async () => {
     const asked: string[] = [];

@@ -4947,6 +4947,9 @@ invariants:
   FACTORY-NO-CI-ADMISSION:
     statement: Cassy's own GitHub repository runs no CI, so its deliveries merge and close without CI evidence. Publication, containment, review and local proof still apply, and every other repository keeps its CI requirement.
     check: Run epic_close_owes_no_ci_only_in_cassy, deliberate_review_exemptions_require_green_lane_ci_cas_5a22 and caught_up_approval_owes_no_ci_only_in_cassy through the close, release and merge handlers.
+  HUB-J22-MEDIA-WINDOWS:
+    statement: A reply's picture, comparison and contact sheet, a file preview card, an attached preview or page and a live HTML frame each carry one Hide button, 44px at every width. Hide takes the media out of view and leaves a bar with the item's name and Show; Show brings back the same media with nothing loaded again. The pressed button stays where it was, a redrawn reply keeps what was hidden, and nothing overflows at 390px or 1280px.
+    check: Run the HUB-J22 every media window hides behind its bar and shows again cases of rich-content.journey.ts at 1280x800 and 390x844 in light and dark, then media-window.test.ts and the stored-reply redraw case of conversation-view.test.ts. The journey writes shown and hidden screenshots to its output directory.
 # Add bug cases in bug-families/<slug>.yaml; see journey-registry.md.
 journeys:
 - id: FACTORY-SOURCE-REACTIONS
@@ -7072,6 +7075,7 @@ journeys:
   - Play a five-item deck from its card to its last item by arrow key or a swipe on its bar
   - Run a live HTML fence in the reply, read its source and open it in the Stage
   - Open a diagram, a chart and a diff in the Stage and walk between them
+  - Hide each media window behind its bar and show it again
   owner_groups: [commander_runtime, commander_dependencies]
   owners:
   - hub-web/src/markdown-renderer.ts
@@ -7095,6 +7099,8 @@ journeys:
   - hub-web/src/reply-images.ts
   - hub-web/src/image-compare.ts
   - hub-web/src/image-compare.css
+  - hub-web/src/media-window.ts
+  - hub-web/src/media-window.css
   - hub-web/src/reply-documents.ts
   - crates/cas-hub/src/local_image.rs
   - hub-web/src/rich-content.css
@@ -7102,7 +7108,7 @@ journeys:
   - hub-web/e2e/journeys/rich-content.journey.ts
   - hub-web/playwright.rich-content-hub.config.ts
   - hub-web/scripts/rich-content-visual-qa.mjs
-  invariants: [HUB-J22-GOAL, HUB-J22-CACHED-PREVIEW-RECOVERY, HUB-J22-SYNTAX-SOURCE, HUB-J22-REPLY-IMAGES, HUB-J22-CHART-FENCES, HUB-J22-REPLY-FILES, HUB-J22-REPLY-COMPARE, HUB-J22-DECK-LIVE-STAGE]
+  invariants: [HUB-J22-GOAL, HUB-J22-CACHED-PREVIEW-RECOVERY, HUB-J22-SYNTAX-SOURCE, HUB-J22-REPLY-IMAGES, HUB-J22-CHART-FENCES, HUB-J22-REPLY-FILES, HUB-J22-REPLY-COMPARE, HUB-J22-DECK-LIVE-STAGE, HUB-J22-MEDIA-WINDOWS]
   traffic:
     share_pct: null
     basis: New evidence-reading journey; no per-journey usage instrumentation.

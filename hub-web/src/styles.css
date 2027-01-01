@@ -3419,6 +3419,17 @@ dialog.context-sheet[data-section="progress"] .context-sheet-where { display: bl
 .reply-file-name { display: block; overflow-wrap: anywhere; font: var(--weight-semibold) var(--fs-md)/var(--line-ui) var(--font-ui); }
 .reply-file-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-2); }
 .reply-file-actions button { min-height: var(--rail-item-min); }
+.reply-file-card > .preview-note { margin-top: var(--space-2); }
+:is(.reply-file-card, .reply-file-all, .sheet-file) > .preview-note:empty, .reply-file-sub:empty { display: none; }
+.reply-file-deliverable { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: var(--space-3); max-width: 40rem; }
+.reply-file-deliverable > :is(.reply-file-actions, .preview-note) { grid-column: 1 / -1; }
+.reply-file-mark { min-width: calc(38 * var(--space-unit)); padding: var(--space-1) var(--space-2); box-sizing: border-box; border: var(--line-width) var(--line-style) var(--line-subtle); border-radius: var(--radius-tag); color: var(--ink-mid); font: var(--weight-semibold) var(--fs-xs)/var(--line-ui) var(--font-mono); text-align: center; }
+.reply-file-text { display: block; min-width: 0; }
+.reply-file-sub { display: block; color: var(--ink-mid); font: var(--weight-regular) var(--fs-meta)/var(--line-ui) var(--font-ui); overflow-wrap: anywhere; }
+.reply-file-all { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-block: var(--space-3); }
+/* `:root .btn` sets the height, so a touch target is asked for at the same weight. */
+:root .reply-file-actions .btn, :root .reply-file-all > .btn, :root .sheet-file > .btn { --btn-h: var(--rail-item-min); }
+.sheet-file { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-2); min-width: 0; max-width: 100%; }
 .reply-file-card .rich-media:not(.rich-document, .rich-inline-image) { max-height: min(24rem, 60vh); }
 .reply-file-card .page-frame { background: var(--bg-panel); }
 .reply-markdown-document { padding: var(--space-3); overflow: auto; max-height: 100%; box-sizing: border-box; }

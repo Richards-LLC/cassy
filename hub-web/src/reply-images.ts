@@ -1,6 +1,8 @@
-import type { ArtifactViewResult } from "./artifact-open";
+import { artifactRefusal, betweenDownloads, downloadArtifact, downloadFailure, type ArtifactViewResult } from "./artifact-open";
+import { attachmentSize, attachmentTypeMark, downloads } from "./attachment-sheet";
 import type { ArtifactRef } from "./types";
 import { contactSheet, imageCompare } from "./image-compare";
+import { copyCollapsed, mediaWindow } from "./media-window";
 import { pairClips } from "./rich-attachment";
 import type { StageItem, StageSource } from "./stage";
 
@@ -10,6 +12,11 @@ const drawnBy = new WeakMap<HTMLElement, Openers>();
 const pairs = new WeakMap<Element, StageItem>();
 const REPLY = ".reply-markdown-document, .conversation-turn";
 const OPENER = ".markdown-image, .reply-file-card, .code-frame";
+
+/** An embedded Markdown document owns its own media, even after its card moves to a new turn. */
+export function withinReply(reply: Element, selector: string): HTMLElement[] {
+  return [...reply.querySelectorAll<HTMLElement>(selector)].filter(node => node.closest(REPLY) === reply);
+}
 
 function openersOf(nodes: readonly HTMLElement[]): Openers {
   let openers = replyOpeners.get(nodes);
@@ -28,7 +35,7 @@ export function registerReplyOpener(node: HTMLElement, item: () => StageItem | u
 export function replyStage(pressed: HTMLElement): { items: StageItem[]; index: number } {
   const reply = pressed.closest(REPLY);
   const drawn = reply
-    ? [...reply.querySelectorAll<HTMLElement>(OPENER)].filter(node => drawnBy.has(node) && node.closest(REPLY) === reply)
+    ? withinReply(reply, OPENER).filter(node => drawnBy.has(node))
     : [...drawnBy.get(pressed)?.keys() ?? []].filter(node => node.isConnected)
       .sort((a, b) => a.compareDocumentPosition(b) & 4  ? -1 : 1);
   const items: StageItem[] = []; let index = 0;
@@ -82,10 +89,10 @@ export function showNaturalAspect(box: HTMLElement, image: HTMLImageElement, vec
   if (!vector) box.style.setProperty("--media-width", `${width}px`);
 }
 
-function unavailable(document: Document, ...label: (Node | string)[]): HTMLElement {
+function unavailable(document: Document, label: readonly (Node | string)[], reason = "Preview unavailable. Check file access or reload to try again."): HTMLElement {
   const note = document.createElement("span");
   note.className = "preview-note";
-  note.append(...label, " · Preview unavailable. Check file access or reload to try again.");
+  note.append(...label, ` · ${reason}`);
   return note;
 }
 
@@ -128,7 +135,7 @@ function imageLabel(button: HTMLElement): string {
 }
 
 function showAsText(button: HTMLElement): void {
-  const note = unavailable(button.ownerDocument, imageLabel(button));
+  const note = unavailable(button.ownerDocument, [imageLabel(button)]);
   const sheet = button.parentElement;
   if (sheet?.matches(".contact-sheet")) {
     note.classList.add("contact-sheet-source");
@@ -190,16 +197,20 @@ export function pairReplyImages(nodes: HTMLElement[]): HTMLElement[] {
     marker.replaceWith(arrange());
     for (const parent of parents) if (parent.tagName === "P" && !parent.children.length && !parent.textContent?.trim()) parent.remove();
   };
+  const inWindow = (media: HTMLElement, name: string, shown: readonly HTMLElement[]) => mediaWindow(media, name, JSON.stringify(shown.map(image => image.dataset.imageSource)));
   const loose: HTMLElement[][] = [];
   for (let index = 0; index < images.length; index++) {
     const before = images[index]!, after = images[index + 1];
     if (after && /^before/i.test(before.querySelector("img")!.alt) && /^after/i.test(after.querySelector("img")!.alt) && adjacent(before, after)) {
-      gather([before, after], () => imageCompare(before, after));
+      gather([before, after], () => inWindow(imageCompare(before, after), "Before / After", [before, after]));
       loose.push([]); index++;
     } else if (loose.at(-1)?.length && adjacent(loose.at(-1)!.at(-1)!, before)) loose.at(-1)!.push(before);
     else loose.push([before]);
   }
-  for (const run of loose) if (run.length >= 3) gather(run, () => contactSheet(run));
+  for (const run of loose) {
+    if (run.length >= 3) gather(run, () => inWindow(contactSheet(run), "Images", run));
+    else for (const image of run) inWindow(image, image.querySelector("img")!.alt || "Image", [image]);
+  }
   return [...fragment.children] as HTMLElement[];
 }
 
@@ -276,9 +287,11 @@ export function localFileUrlPath(target: string): string | undefined {
   }
 }
 
+export const hasPreview = (path: string): boolean => /\.(png|jpe?g|webp|gif|avif|svg|mp4|m4v|webm|mp3|wav|m4a|ogg|opus|pdf|html?|md|markdown)$/i.test(path);
+
 export function fileReference(path: string): string | undefined {
   return isLocalFilePath(path) && path.length <= 2_048
-    && !/[<>]/.test(path) && /\.(png|jpe?g|webp|gif|avif|svg|mp4|m4v|webm|mp3|wav|m4a|ogg|opus|pdf|html?|md|markdown)$/i.test(path)
+    && !/[<>]/.test(path) && (hasPreview(path) || /\.(xlsx|csv|docx|pptx|zip|txt|json)$/i.test(path))
     ? `file-${base64Url(path)}` : undefined;
 }
 
@@ -288,69 +301,139 @@ export function bareFilePathAt(source: string, index: number): string | undefine
   return path && fileReference(path) ? path : undefined;
 }
 
-export function filePlaceholder(document: Document, path: string, fallback: Node): HTMLElement | undefined {
+export function filePlaceholder(document: Document, path: string, fallback: Node, label?: string): HTMLElement | undefined {
   const reference = fileReference(path);
   if (!reference) return undefined;
   const holder = document.createElement("span"); holder.className = "reply-file-pending";
   holder.dataset.fileRef = reference; holder.dataset.filePath = path;
+  if (label) holder.dataset.fileLabel = label;
   holder.append(fallback);
   return holder;
+}
+
+const PREVIEWED = /^(image\/(png|jpeg|webp|gif|avif|svg\+xml)|video\/(mp4|webm)|audio\/(mpeg|mp4|ogg|opus|wav|webm)|application\/pdf|text\/(html|markdown))$/;
+const published = new WeakMap<HTMLElement, readonly HTMLElement[]>();
+
+export function offerDownloadAll(reply: HTMLElement | null, sheets?: readonly HTMLElement[]): void {
+  if (!reply) return;
+  // Ordinary turns render sheets beside the bubble. Questions render them inside it.
+  if (sheets?.length) published.set(reply, sheets);
+  const cards = () => withinReply(reply, ".reply-file-card, .sheet-file").concat(published.get(reply) ?? []).filter(card => downloads.has(card));
+  const drawn = withinReply(reply, ".reply-file-all")[0], count = cards().length;
+  if (count < 2) { drawn?.remove(); return; }
+  const document = reply.ownerDocument;
+  const row = drawn ?? document.createElement("div"); row.className = "reply-file-all";
+  const all = row.querySelector("button") ?? document.createElement("button"); all.type = "button"; all.className = "btn btn-secondary";
+  const status = row.querySelector("span") ?? document.createElement("span"); status.className = "preview-note"; status.setAttribute("role", "status");
+  all.textContent = `Download all (${count})`;
+  all.onclick = async () => {
+    // The saves are taken now: a card that leaves the reply while this runs still gets its turn.
+    const saves = cards().map(card => downloads.get(card)!); let failed = 0;
+    all.disabled = true;
+    for (const [at, save] of saves.entries()) {
+      if (at) await betweenDownloads();
+      status.textContent = `Downloading ${at + 1} of ${saves.length}…`;
+      if (!await save().catch(() => false)) failed += 1;
+    }
+    status.textContent = failed ? `${failed} of ${saves.length} didn't download. Each card says why.` : `${saves.length} downloads started.`;
+    all.disabled = false;
+  };
+  row.append(all, status);
+  reply.classList.remove("bub-empty");
+  if (!drawn) (reply.querySelector(":scope > .reply-fold-content") ?? reply).append(row);
 }
 
 export function hydrateReplyFiles(nodes: readonly HTMLElement[], resolve: (reference: string, page?: boolean) => Promise<ArtifactViewResult | undefined>): void {
   const holders = nodes.flatMap(node => [...(node.matches(".reply-file-pending") ? [node] : []), ...node.querySelectorAll<HTMLElement>(".reply-file-pending")]);
   const openers = openersOf(nodes);
   for (const holder of holders) {
-    const reference = holder.dataset.fileRef!;
-    const fallback = () => holder.replaceWith(unavailable(holder.ownerDocument, ...holder.childNodes));
+    const reference = holder.dataset.fileRef!, path = holder.dataset.filePath!;
+    const document = holder.ownerDocument;
+    // A file with nothing to preview that the machine cannot hand over reads as it was written, unless the machine says why.
+    const fallback = (reason?: string) => reason || hasPreview(path) ? holder.replaceWith(unavailable(document, [...holder.childNodes], reason)) : holder.replaceWith(...holder.childNodes);
     const load = () => {
       const since = reconnects;
       const wait = (reason: string) => { showWaiting(holder, reason); loadOnReconnect(load, since); };
       clearWaiting(holder);
       void resolve(reference).catch(() => undefined).then(async result => {
         if (unanswered(result)) { wait(NO_CONNECTION); return; }
-        if (!result?.ok || result.view.artifact_id !== reference || !result.view.name || !result.view.mime) { fallback(); return; }
+        if (!result?.ok || result.view.artifact_id !== reference || !result.view.name || !result.view.mime) { fallback(result?.ok ? undefined : artifactRefusal(result?.code)); return; }
         const file: ArtifactRef = { artifact_id: reference, name: result.view.name, mime: result.view.mime, size_bytes: 0, sha256: "" };
-        if (!/^(image\/(png|jpeg|webp|gif|avif|svg\+xml)|video\/(mp4|webm)|audio\/(mpeg|mp4|ogg|opus|wav|webm)|application\/pdf|text\/(html|markdown))$/.test(file.mime)) { fallback(); return; }
-        const { inlineAttachment } = await import("./rich-attachment");
-        const document = holder.ownerDocument;
         const name = document.createElement("span"); name.className = "reply-file-name"; name.textContent = file.name;
-        const page = file.mime === "text/html";
-        const view = (image?: string) => image ? resolve(image) : resolve(reference, page);
-        let initial: ArtifactViewResult | undefined = page ? undefined : result;
-        const fetchView = (image?: string) => {
-          if (image) return view(image);
-          const current = initial; initial = undefined;
-          return current?.ok && (!current.view.expires_at || Date.parse(current.view.expires_at) > Date.now())
-            ? Promise.resolve(current) : view();
-        };
-        const preview = inlineAttachment(name, file, fetchView, { gallery: () => replyStage(preview).items });
-        preview.classList.add("reply-file-card");
-        register(openers, preview, () => ({ file, fetchView: view, thumb: preview.querySelector<HTMLImageElement>("commander-media-preview img")?.src }));
-        preview.dataset.filePath = holder.dataset.filePath!;
-        const viewport = preview.querySelector<HTMLElement & { previewStateChanged?: (state: string) => void }>("commander-media-preview");
-        if (viewport) {
-          const update = viewport.previewStateChanged;
-          viewport.previewStateChanged = state => {
-            if (state === "waiting") { preview.replaceWith(holder); wait(viewport.dataset.previewReason || NO_CONNECTION); }
-            else if (state === "failed") preview.replaceWith(unavailable(document, file.name));
-            else update?.(state);
-          };
-        }
+        const label = holder.dataset.fileLabel, size = typeof result.view.size_bytes === "number" ? attachmentSize(result.view.size_bytes) : "";
+        const sub = document.createElement("span"); sub.className = "reply-file-sub"; sub.textContent = [label && label !== file.name && label !== path ? label : "", size].filter(Boolean).join(" · ");
         const actions = document.createElement("span"); actions.className = "reply-file-actions";
-        const open = document.createElement("button"); open.type = "button"; open.className = "btn"; open.textContent = "Open"; open.setAttribute("aria-label", `Open ${file.name}`);
-        const copy = document.createElement("button"); copy.type = "button"; copy.className = "btn"; copy.textContent = "Copy path"; copy.setAttribute("aria-label", `Copy path for ${file.name}`);
-        open.onclick = () => {
-          const { items, index } = replyStage(preview);
-          void import("./stage").then(({ openStage }) => openStage(open, items, index)).catch(() => { open.textContent = "Try Open again"; });
+        const action = (label: string, spoken: string) => {
+          const button = document.createElement("button"); button.type = "button"; button.className = "btn"; button.textContent = label; button.setAttribute("aria-label", spoken);
+          return button;
         };
+        const note = () => { const said = document.createElement("span"); said.className = "preview-note"; said.setAttribute("role", "status"); return said; };
+        const unseen = note(), failure = note();
+        const save = async () => {
+          const saved = await downloadArtifact(document, () => resolve(reference), file.name);
+          failure.textContent = saved.ok ? "" : downloadFailure(saved);
+          return saved.ok;
+        };
+        const download = action("Download", `Download ${file.name}`), copy = action("Copy path", `Copy path for ${file.name}`);
+        download.onclick = () => { void save(); };
         copy.onclick = () => {
           const clipboard = document.defaultView?.navigator.clipboard;
-          void (clipboard ? clipboard.writeText(holder.dataset.filePath!) : Promise.reject()).then(() => { copy.textContent = "Copied"; }, () => { copy.textContent = "Copy failed · retry"; });
+          void (clipboard ? clipboard.writeText(path) : Promise.reject()).then(() => { copy.textContent = "Copied"; }, () => { copy.textContent = "Copy failed · retry"; });
         };
-        actions.append(open, copy); preview.append(actions);
-        holder.replaceWith(preview);
-      }).catch(fallback);
+        let card: HTMLElement, open: HTMLButtonElement | undefined;
+        if (PREVIEWED.test(file.mime)) {
+          const { inlineAttachment } = await import("./rich-attachment");
+          const page = file.mime === "text/html";
+          const view = (image?: string) => image ? resolve(image) : resolve(reference, page);
+          let initial: ArtifactViewResult | undefined = page ? undefined : result;
+          const fetchView = (image?: string) => {
+            if (image) return view(image);
+            const current = initial; initial = undefined;
+            return current?.ok && (!current.view.expires_at || Date.parse(current.view.expires_at) > Date.now())
+              ? Promise.resolve(current) : view();
+          };
+          const preview: HTMLElement = card = inlineAttachment(name, file, fetchView, { gallery: () => replyStage(preview).items });
+          copyCollapsed(holder, preview);
+          const opens = open = action("Open", `Open ${file.name}`);
+          opens.onclick = () => {
+            const { items, index } = replyStage(preview);
+            void import("./stage").then(({ openStage }) => openStage(opens, items, index)).catch(() => { opens.textContent = "Try Open again"; });
+          };
+          register(openers, preview, () => opens.hidden ? undefined : { file, fetchView: view, fetchDownload: () => resolve(reference), thumb: preview.querySelector<HTMLImageElement>("commander-media-preview img")?.src });
+          const viewport = preview.querySelector<HTMLElement & { previewStateChanged?: (state: string) => void }>("commander-media-preview");
+          if (viewport) {
+            const update = viewport.previewStateChanged;
+            viewport.previewStateChanged = state => {
+              update?.(state);
+              // The machine can still hand over a file the viewer cannot draw: the card stays, says so, and saves it.
+              const failed = state === "failed";
+              opens.hidden = failed; download.classList.toggle("btn-primary", failed);
+              unseen.textContent = failed && !preview.querySelector('[aria-label="Preview status"]') ? viewport.dataset.previewReason || "Preview unavailable." : "";
+              if (state !== "waiting") return;
+              // No machine to ask: the card leaves the reply until it is back, and Download all counts what is left.
+              downloads.delete(preview);
+              copyCollapsed(preview, holder);
+              preview.replaceWith(holder);
+              offerDownloadAll(holder.closest(REPLY));
+              wait(viewport.dataset.previewReason || NO_CONNECTION);
+            };
+          }
+          const toggle = preview.querySelector(".media-window-toggle");
+          if (toggle) toggle.before(sub); else card.append(sub);
+        } else {
+          card = document.createElement("div"); card.classList.add("reply-file-deliverable");
+          const mark = document.createElement("span"); mark.className = "reply-file-mark"; mark.textContent = attachmentTypeMark(file.mime, file.name); mark.setAttribute("aria-hidden", "true");
+          const text = document.createElement("span"); text.className = "reply-file-text"; text.append(name, sub);
+          card.append(mark, text);
+          download.classList.add("btn-primary");
+        }
+        card.classList.add("reply-file-card"); card.dataset.filePath = path;
+        actions.append(...(open ? [open] : []), download, copy);
+        card.append(unseen, actions, failure);
+        downloads.set(card, save);
+        holder.replaceWith(card);
+        offerDownloadAll(card.closest(REPLY));
+      }).catch(() => fallback());
     };
     load();
   }

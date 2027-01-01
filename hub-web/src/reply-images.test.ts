@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
+import { artifactRefusal } from "./artifact-open";
 import { renderMarkdown } from "./markdown-renderer";
 import { hydrateReplyFiles, hydrateReplyImages, retryReplyMedia } from "./reply-images";
 
@@ -115,4 +116,43 @@ it("keeps a file card in its reply's filmstrip when the bubble is redrawn around
   stage()!.close();
   picture.click();
   expect(await tiles()).toEqual(["1 / 2", "Home, 1 of 2", "shot.png, 2 of 2"]);
+});
+
+it("gives every file a Download, a file with no viewer a card of its own, a reply with several Download all, and a refused path its reason (#3022)", async () => {
+  const saved: Array<{ href: string; name: string; target: string }> = [];
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) { saved.push({ href: this.href, name: this.download, target: this.target }); });
+  const bubble = reply("Both are ready.\n\n[Check list](/repo/out/check-list.xlsx)\n\n/repo/shot.png\n\n`/etc/secrets.json`"); bubble.className = "conversation-turn";
+  document.body.append(bubble);
+  const files: Record<string, { name: string; mime: string; size_bytes: number }> = {
+    "check-list.xlsx": { name: "check-list.xlsx", mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", size_bytes: 88_064 },
+    "shot.png": { name: "shot.png", mime: "image/png", size_bytes: 2_048 },
+  };
+  const resolve = vi.fn(async (reference: string) => {
+    const file = files[atob(reference.slice(5).replace(/-/g, "+").replace(/_/g, "/")).split("/").pop()!];
+    return file
+      ? { ok: true as const, view: { artifact_id: reference, url: `https://machine.test/v1/sessions/s/artifacts/${reference}/content?t=ticket`, ...file } }
+      : { ok: false as const, status: 403, code: "outside_write_roots" };
+  });
+  hydrateReplyFiles([...bubble.children] as HTMLElement[], resolve);
+  await vi.waitFor(() => expect(bubble.querySelectorAll(".reply-file-card")).toHaveLength(2));
+
+  const sheet = bubble.querySelector<HTMLElement>(".reply-file-deliverable")!;
+  expect([".reply-file-mark", ".reply-file-name", ".reply-file-sub"].map(part => sheet.querySelector(part)!.textContent)).toEqual(["XLSX", "check-list.xlsx", "Check list · 86 KB"]);
+  expect([...sheet.querySelectorAll("button")].map(button => [button.textContent, button.className])).toEqual([["Download", "btn btn-primary"], ["Copy path", "btn"]]);
+  expect(sheet.querySelector("commander-media-preview")).toBeNull();
+  const picture = bubble.querySelector<HTMLElement>(".reply-file-card:not(.reply-file-deliverable)")!;
+  expect([...picture.querySelectorAll("button")].map(button => button.getAttribute("aria-label"))).toEqual(["Open shot.png", "Download shot.png", "Copy path for shot.png"]);
+  expect(bubble.querySelector("p > .preview-note")!.textContent).toBe(`/etc/secrets.json · ${artifactRefusal("outside_write_roots")}`);
+
+  sheet.querySelector<HTMLButtonElement>('[aria-label="Download check-list.xlsx"]')!.click();
+  await vi.waitFor(() => expect(saved).toHaveLength(1));
+  expect(saved[0]).toEqual({ href: expect.stringMatching(/\/content\?t=ticket&download=1$/), name: "check-list.xlsx", target: "" });
+
+  const all = bubble.querySelector<HTMLButtonElement>(".reply-file-all button")!;
+  expect(all.textContent).toBe("Download all (2)");
+  all.click();
+  await vi.waitFor(() => expect(bubble.querySelector(".reply-file-all [role=status]")!.textContent).toBe("2 downloads started."));
+  expect(saved.slice(1).map(file => file.name)).toEqual(["check-list.xlsx", "shot.png"]);
+  expect(all.disabled).toBe(false);
+  vi.restoreAllMocks();
 });

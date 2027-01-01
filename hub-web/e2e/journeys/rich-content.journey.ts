@@ -1,5 +1,8 @@
+import { once } from "node:events";
 import { mkdirSync, readFileSync } from "node:fs";
-import type { Locator, Page } from "@playwright/test";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import type { Download, Locator, Page } from "@playwright/test";
 import { PAGE_SANDBOX } from "./hub-double";
 import { test, expect, journeyPart } from "./journey";
 import { ATLAS, PELICAN } from "./world";
@@ -856,6 +859,7 @@ const REPORT_FILES = {
     });` },
   "data.json": { mime: "application/json", body: '{"colour":"rgb(47, 111, 222)","start":41}' },
 };
+type ServedFile = { path: string; name: string; mime: string; body: Buffer; id: string };
 const REPORT_PAPER = { light: "rgb(247, 244, 238)", dark: "rgb(21, 23, 29)" } as const;
 const REPORT_INK = { light: "rgb(27, 29, 35)", dark: "rgb(242, 240, 234)" } as const;
 
@@ -1082,6 +1086,84 @@ for (const variant of variants) {
           }
         }
       });
+    });
+    // Its own test: the preview journey above already fills most of a test's time.
+    test(`HUB-J22 reply files download byte for byte, and a file with no viewer gets a card · ${variant.name}`, journeyPart, async ({ page, journey, baseURL }, testInfo) => {
+      const origin = new URL(baseURL!).origin;
+      await underHubPolicy(page, origin);
+      const [pdf, workbook] = [
+        { path: "/Downloads/Report.pdf", name: "Report.pdf", mime: "application/pdf", body: readFileSync(new URL("../media/evidence.pdf", import.meta.url)) },
+        { path: "/repo/out/check-list.xlsx", name: "check-list.xlsx", mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", body: Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x00, 0xff, 0xfe, 0x0d, 0x0a, 0x80]) },
+      ].map(file => ({ ...file, id: `file-${Buffer.from(file.path).toString("base64url")}` })) as [ServedFile, ServedFile];
+      const published: ServedFile = { path: "", name: "Task list.csv", mime: "text/csv", body: Buffer.from("task,state\ncas-1,done\n"), id: "art-task-list" };
+      const outside = `file-${Buffer.from("/outside/plan.xlsx").toString("base64url")}`;
+      const served = [pdf, workbook, published];
+      // Chromium only saves a file that a real answer marks as an attachment, so the machine's download answer comes from a real listener.
+      const machine = createServer((request, response) => {
+        const asked = new URL(request.url!, "http://machine");
+        const file = served.find(file => decodeURIComponent(asked.pathname) === `/v1/sessions/${PELICAN}/artifacts/${file.id}/content`);
+        if (!file || asked.searchParams.get("t") !== "file-card-ticket") { response.writeHead(404).end(); return; }
+        response.writeHead(200, { "content-type": file.mime, ...(asked.searchParams.get("download") === "1" ? { "content-disposition": `attachment; filename="${file.name}"` } : {}) }).end(file.body);
+      });
+      machine.listen(0, "127.0.0.1"); await once(machine, "listening");
+      try {
+        const hub = await journey.hub({ machines: [ATLAS], paired: ["atlas"], baseUrls: { atlas: `http://127.0.0.1:${(machine.address() as AddressInfo).port}` } });
+        await page.route(`**/v1/sessions/${PELICAN}/artifacts/*/ticket`, route => {
+          const id = decodeURIComponent(new URL(route.request().url()).pathname.split("/")[5]!);
+          const file = served.find(file => file.id === id);
+          if (id === outside) return route.fulfill({ status: 403, json: { error: "outside_write_roots" } });
+          return file ? route.fulfill({ json: { ticket: "file-card-ticket", expires_at: new Date(journeyNow() + 60_000).toISOString(), name: file.name, mime: file.mime, size_bytes: file.body.length } }) : route.fulfill({ status: 404, json: { error: "not_found" } });
+        });
+        // Previews are answered here. A download is a navigation to the machine, so it goes on to the listener.
+        for (const file of served) await page.route(`**/v1/sessions/${PELICAN}/artifacts/${file.id}/content?*`, route => new URL(route.request().url()).searchParams.get("download") === "1"
+          ? route.continue()
+          : route.fulfill({ contentType: file.mime.startsWith("text/") ? "text/plain; charset=utf-8" : file.mime, body: file.body }));
+        const saves = async (press: Locator, count = 1) => {
+          const landed: Download[] = [];
+          const collect = (download: Download) => { landed.push(download); };
+          page.on("download", collect);
+          await press.click();
+          await expect.poll(() => landed.length, { message: `${count} file(s) reach the device` }).toBe(count);
+          page.off("download", collect);
+          return Promise.all(landed.map(async download => `${download.suggestedFilename()} ${readFileSync(await download.path()).toString("hex")}`));
+        };
+        const original = (file: ServedFile) => `${file.name} ${file.body.toString("hex")}`;
+        const log = page.getByRole("log");
+        await journey.stage("Download a PDF and a workbook byte for byte: one by one, all at once, from the Stage and from a published sheet", async () => {
+          await journey.open(); await conversationRow(page).click();
+          await expect(connection(page)).toHaveAttribute("data-phase", "live");
+          await hub.socketOpen(PELICAN);
+          hub.supervisorSays(PELICAN, `Deliverables to send on.\n\n${pdf.path}\n\n[Check list](${workbook.path})\n\n\`/outside/plan.xlsx\``, { attachments: [{ artifact_id: published.id, name: published.name, mime: published.mime, size_bytes: published.body.length, sha256: "9f".repeat(32) }] });
+          const turn = log.getByTestId("conversation-turn").filter({ hasText: "Deliverables to send on." });
+          const card = turn.locator(".reply-file-deliverable");
+          await card.evaluate(node => node.scrollIntoView({ block: "center" }));
+          await expect(card).toContainText("check-list.xlsx");
+          await expect(card).toContainText("Check list · 10 B");
+          await expect(card.getByRole("button")).toHaveText(["Download", "Copy path"]);
+          await expect(turn.locator(".preview-note").filter({ hasText: "/outside/plan.xlsx" })).toContainText("Refused: ");
+          for (const button of await turn.getByRole("button", { name: /^(Download|Copy path)/ }).all()) expect((await button.boundingBox())!.height, "every file action is a 44px target").toBeGreaterThanOrEqual(44);
+
+          expect(await saves(turn.getByRole("button", { name: "Download Report.pdf", exact: true }))).toEqual([original(pdf)]);
+          expect(await saves(card.getByRole("button", { name: "Download check-list.xlsx", exact: true }))).toEqual([original(workbook)]);
+          const all = turn.getByRole("button", { name: "Download all (2)", exact: true });
+          expect(await saves(all, 2)).toEqual([original(pdf), original(workbook)]);
+          await expect(turn.getByText("2 downloads started.")).toBeVisible();
+          expect(await saves(log.getByRole("button", { name: "Download Task list.csv", exact: true }))).toEqual([original(published)]);
+          await all.evaluate(node => node.scrollIntoView({ block: "center" }));
+          expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "the cards fit the screen").toBe(true);
+          await page.screenshot({ animations: "disabled", path: testInfo.outputPath(`file-download-${variant.name}.png`) });
+          if (process.env.REPLY_FILE_QA) await page.screenshot({ animations: "disabled", path: `${process.env.REPLY_FILE_QA}/file-download-${variant.name}.png` });
+
+          await turn.getByRole("button", { name: "Open Report.pdf", exact: true }).click();
+          const viewer = page.getByRole("dialog", { name: "Report.pdf", exact: true });
+          await expect(viewer.getByRole("img", { name: /Report.pdf · Page 1 of/ })).toBeVisible();
+          expect(await saves(viewer.getByRole("button", { name: "Download", exact: true }))).toEqual([original(pdf)]);
+          expect(await viewer.evaluate(node => node.scrollWidth <= node.clientWidth), "the Stage head fits its three actions").toBe(true);
+          await page.screenshot({ animations: "disabled", path: testInfo.outputPath(`file-download-${variant.name}-stage.png`) });
+          if (process.env.REPLY_FILE_QA) await page.screenshot({ animations: "disabled", path: `${process.env.REPLY_FILE_QA}/file-download-${variant.name}-stage.png` });
+          await page.keyboard.press("Escape"); await expect(viewer).toBeHidden();
+        });
+      } finally { machine.closeAllConnections(); machine.close(); }
     });
   });
 }

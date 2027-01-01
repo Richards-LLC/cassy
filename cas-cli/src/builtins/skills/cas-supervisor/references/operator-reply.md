@@ -5,7 +5,7 @@ Routing (pane reply versus `target=operator`): [verified Commander messages](ref
 - Give each kind of content its form from the table below; bullets (at most 5, one line each) only when no form fits.
 - Bold the decision word or the thing waiting on the operator.
 - Keep prose within the `cas-supervisor` pane budget unless asked for detail. Diagrams, code blocks and tables do not count; use at most one of each, and keep a diagram to about 10 nodes for a 390 px phone.
-- Paste the absolute path of a screenshot, PDF or report; Commander shows it. No ticket IDs unless asked, and no process narration.
+- Paste the absolute path of a screenshot, PDF, report, spreadsheet or other file the operator needs; Commander shows it as a card with **Download**. No ticket IDs unless asked, and no process narration.
 - Success rows say what passed, for example `✅ 6 passed`. Use an explicit status token or emoji for tone; zero counts and negated failures do not mean failure. Put an actual failure in its own row with its positive count.
 
 | Content | Form | Write | Terminal pane shows |
@@ -16,7 +16,7 @@ Routing (pane reply versus `target=operator`): [verified Commander messages](ref
 | A command, config or code | Code block | a fence with a language tag; `bash`, `ts`, `js`, `json`, `python` and `rust` are colored, `diff` opens a change view | a code block |
 | A comparison of options, workers, gates or before/after numbers | Table | a pipe table with a header and dash rule row; start and end every row with a pipe | the table |
 | A screenshot, photo or other picture; [before and after pictures](#showing-a-ui-delivery) as a consecutive pair | Image | `![alt](artifact:<id>)` for a published artifact, or `![alt](<path>)` for a PNG, JPEG, WebP or GIF: an absolute path under a project write root, or a path relative to `[factory] artifacts_root/<project-key>/`; the operator taps it to enlarge | the Markdown as text |
-| An image, PDF, HTML or Markdown report | File | paste the absolute path of the file under a project write root; Commander shows a preview with Open and Copy path | the path |
+| An image, PDF, HTML or Markdown report, or a file to hand on: `.xlsx`, `.csv`, `.docx`, `.pptx`, `.zip`, `.txt` or `.json` | File | paste the absolute path of the file under a project write root, or link it as `[Label](/absolute/path.ext)`; Commander shows a card with Download and Copy path, and a preview with Open for a report | the path |
 | A walkthrough of several pictures, pages, clips or fences in order | Deck | a `deck` fence with a JSON array of items, each with a `title` and `caption`; [format below](#decks) | the JSON source as a code block |
 | Something the operator should try: a control, a canvas, a sortable table | Live HTML | an `html live` fence holding one self-contained page; [rules below](#live-html) | the HTML source as a code block |
 | A short choice | Reply chips | `[Ship it](reply:Ship%20it) [Hold](reply:Hold)`; make the label match the exact answer, percent-encoded after `reply:` | the same answer text and Markdown targets; the operator types their choice |
@@ -141,7 +141,9 @@ Use an `html live` fence when the operator should operate the thing, not read ab
 
 Paste the absolute paths of the task's QA screenshots, PDFs or reports into the reply; Commander shows them as file cards. Use one screenshot per size or scheme the operator must judge, naming what it shows. Pair before and after when the delivery changes an existing screen. Image Markdown from the table above stays valid.
 
-File cards accept images (PNG, JPEG, WebP, GIF), PDF, HTML and Markdown under the project's write roots: the repo and its worktrees, the factory artifacts root, Downloads and configured `factory.write_roots`. Paste the existing path directly. A refused path or unsupported file type stays text. The terminal pane shows the path.
+File cards accept images (PNG, JPEG, WebP, GIF), PDF, HTML and Markdown, which show a preview with **Open**, and `.xlsx`, `.csv`, `.docx`, `.pptx`, `.zip`, `.txt` and `.json`, which show the name and size. Every card has **Download**, which saves the original file under its own name, and a reply with two or more files adds **Download all**. Use a card whenever the operator needs the file itself, for example to attach it to a message; do not copy it somewhere for them.
+
+The file must be under the project's write roots: the repo and its worktrees, the factory artifacts root, Downloads and configured `factory.write_roots`. Paste the existing path directly, or write `[Label](/absolute/path.ext)` to name it. A path outside the write roots is refused and Commander says why; an unsupported file type stays text. The terminal pane shows the path.
 
 For a before/after comparison, use image Markdown and put the two images consecutively, with alt text starting with `Before` then `After` (case-insensitive). Commander shows one swipe comparison with a draggable, keyboard-operable divider and a **Side by side** toggle. Tap either image to enlarge it in the image viewer. Different sizes fit without stretching. Separate pairs by viewport or scheme with a short caption:
 

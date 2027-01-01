@@ -1,4 +1,5 @@
-import type { ArtifactViewResult } from "./artifact-open";
+import { artifactRefusal, betweenDownloads, downloadArtifact, downloadFailure, type ArtifactViewResult } from "./artifact-open";
+import { attachmentSize, attachmentTypeMark } from "./attachment-sheet";
 import type { ArtifactRef } from "./types";
 import { contactSheet, imageCompare } from "./image-compare";
 import { pairClips } from "./rich-attachment";
@@ -82,10 +83,10 @@ export function showNaturalAspect(box: HTMLElement, image: HTMLImageElement, vec
   if (!vector) box.style.setProperty("--media-width", `${width}px`);
 }
 
-function unavailable(document: Document, ...label: (Node | string)[]): HTMLElement {
+function unavailable(document: Document, label: readonly (Node | string)[], reason = "Preview unavailable. Check file access or reload to try again."): HTMLElement {
   const note = document.createElement("span");
   note.className = "preview-note";
-  note.append(...label, " · Preview unavailable. Check file access or reload to try again.");
+  note.append(...label, ` · ${reason}`);
   return note;
 }
 
@@ -128,7 +129,7 @@ function imageLabel(button: HTMLElement): string {
 }
 
 function showAsText(button: HTMLElement): void {
-  const note = unavailable(button.ownerDocument, imageLabel(button));
+  const note = unavailable(button.ownerDocument, [imageLabel(button)]);
   const sheet = button.parentElement;
   if (sheet?.matches(".contact-sheet")) {
     note.classList.add("contact-sheet-source");
@@ -276,9 +277,12 @@ export function localFileUrlPath(target: string): string | undefined {
   }
 }
 
+/** A file Commander can show; the other file types a card accepts are only saved. */
+export const hasPreview = (path: string): boolean => /\.(png|jpe?g|webp|gif|avif|svg|mp4|m4v|webm|mp3|wav|m4a|ogg|opus|pdf|html?|md|markdown)$/i.test(path);
+
 export function fileReference(path: string): string | undefined {
   return isLocalFilePath(path) && path.length <= 2_048
-    && !/[<>]/.test(path) && /\.(png|jpe?g|webp|gif|avif|svg|mp4|m4v|webm|mp3|wav|m4a|ogg|opus|pdf|html?|md|markdown)$/i.test(path)
+    && !/[<>]/.test(path) && (hasPreview(path) || /\.(xlsx|csv|docx|pptx|zip|txt|json)$/i.test(path))
     ? `file-${base64Url(path)}` : undefined;
 }
 
@@ -288,69 +292,130 @@ export function bareFilePathAt(source: string, index: number): string | undefine
   return path && fileReference(path) ? path : undefined;
 }
 
-export function filePlaceholder(document: Document, path: string, fallback: Node): HTMLElement | undefined {
+export function filePlaceholder(document: Document, path: string, fallback: Node, label?: string): HTMLElement | undefined {
   const reference = fileReference(path);
   if (!reference) return undefined;
   const holder = document.createElement("span"); holder.className = "reply-file-pending";
   holder.dataset.fileRef = reference; holder.dataset.filePath = path;
+  if (label) holder.dataset.fileLabel = label;
   holder.append(fallback);
   return holder;
+}
+
+const PREVIEWED = /^(image\/(png|jpeg|webp|gif|avif|svg\+xml)|video\/(mp4|webm)|audio\/(mpeg|mp4|ogg|opus|wav|webm)|application\/pdf|text\/(html|markdown))$/;
+const downloads = new WeakMap<HTMLElement, () => Promise<ArtifactViewResult>>();
+
+/** One button for a reply's files, once it shows two or more that download. */
+function offerDownloadAll(reply: HTMLElement | null | undefined): void {
+  if (!reply) return;
+  const within = (selector: string) => [...reply.querySelectorAll<HTMLElement>(selector)].filter(node => node.closest(REPLY) === reply);
+  const cards = () => within(".reply-file-card").filter(card => downloads.has(card));
+  const drawn = within(".reply-file-all")[0], count = cards().length;
+  if (count < 2) { drawn?.remove(); return; }
+  const document = reply.ownerDocument;
+  const row = drawn ?? document.createElement("div"); row.className = "reply-file-all";
+  const all = row.querySelector("button") ?? document.createElement("button"); all.type = "button"; all.className = "btn btn-secondary";
+  const status = row.querySelector("span") ?? document.createElement("span"); status.className = "preview-note"; status.setAttribute("role", "status");
+  all.textContent = `Download all (${count})`;
+  all.onclick = async () => {
+    const files = cards(); let failed = 0;
+    all.disabled = true;
+    for (const [at, card] of files.entries()) {
+      if (at) await betweenDownloads();
+      status.textContent = `Downloading ${at + 1} of ${files.length}…`;
+      if (!(await downloads.get(card)!()).ok) failed += 1;
+    }
+    status.textContent = failed ? `${failed} of ${files.length} didn't download. Each card says why.` : `${files.length} downloads started.`;
+    all.disabled = false;
+  };
+  row.append(all, status);
+  if (cards().at(-1)!.nextSibling !== row) cards().at(-1)!.after(row);
 }
 
 export function hydrateReplyFiles(nodes: readonly HTMLElement[], resolve: (reference: string, page?: boolean) => Promise<ArtifactViewResult | undefined>): void {
   const holders = nodes.flatMap(node => [...(node.matches(".reply-file-pending") ? [node] : []), ...node.querySelectorAll<HTMLElement>(".reply-file-pending")]);
   const openers = openersOf(nodes);
   for (const holder of holders) {
-    const reference = holder.dataset.fileRef!;
-    const fallback = () => holder.replaceWith(unavailable(holder.ownerDocument, ...holder.childNodes));
+    const reference = holder.dataset.fileRef!, path = holder.dataset.filePath!;
+    const document = holder.ownerDocument;
+    // A file with nothing to preview that the machine cannot hand over reads as it was written, unless the machine says why.
+    const fallback = (reason?: string) => reason || hasPreview(path) ? holder.replaceWith(unavailable(document, [...holder.childNodes], reason)) : holder.replaceWith(...holder.childNodes);
     const load = () => {
       const since = reconnects;
       const wait = (reason: string) => { showWaiting(holder, reason); loadOnReconnect(load, since); };
       clearWaiting(holder);
       void resolve(reference).catch(() => undefined).then(async result => {
         if (unanswered(result)) { wait(NO_CONNECTION); return; }
-        if (!result?.ok || result.view.artifact_id !== reference || !result.view.name || !result.view.mime) { fallback(); return; }
+        if (!result?.ok || result.view.artifact_id !== reference || !result.view.name || !result.view.mime) { fallback(result?.ok ? undefined : artifactRefusal(result?.code)); return; }
         const file: ArtifactRef = { artifact_id: reference, name: result.view.name, mime: result.view.mime, size_bytes: 0, sha256: "" };
-        if (!/^(image\/(png|jpeg|webp|gif|avif|svg\+xml)|video\/(mp4|webm)|audio\/(mpeg|mp4|ogg|opus|wav|webm)|application\/pdf|text\/(html|markdown))$/.test(file.mime)) { fallback(); return; }
-        const { inlineAttachment } = await import("./rich-attachment");
-        const document = holder.ownerDocument;
         const name = document.createElement("span"); name.className = "reply-file-name"; name.textContent = file.name;
-        const page = file.mime === "text/html";
-        const view = (image?: string) => image ? resolve(image) : resolve(reference, page);
-        let initial: ArtifactViewResult | undefined = page ? undefined : result;
-        const fetchView = (image?: string) => {
-          if (image) return view(image);
-          const current = initial; initial = undefined;
-          return current?.ok && (!current.view.expires_at || Date.parse(current.view.expires_at) > Date.now())
-            ? Promise.resolve(current) : view();
-        };
-        const preview = inlineAttachment(name, file, fetchView, { gallery: () => replyStage(preview).items });
-        preview.classList.add("reply-file-card");
-        register(openers, preview, () => ({ file, fetchView: view, thumb: preview.querySelector<HTMLImageElement>("commander-media-preview img")?.src }));
-        preview.dataset.filePath = holder.dataset.filePath!;
-        const viewport = preview.querySelector<HTMLElement & { previewStateChanged?: (state: string) => void }>("commander-media-preview");
-        if (viewport) {
-          const update = viewport.previewStateChanged;
-          viewport.previewStateChanged = state => {
-            if (state === "waiting") { preview.replaceWith(holder); wait(viewport.dataset.previewReason || NO_CONNECTION); }
-            else if (state === "failed") preview.replaceWith(unavailable(document, file.name));
-            else update?.(state);
-          };
-        }
         const actions = document.createElement("span"); actions.className = "reply-file-actions";
-        const open = document.createElement("button"); open.type = "button"; open.className = "btn"; open.textContent = "Open"; open.setAttribute("aria-label", `Open ${file.name}`);
-        const copy = document.createElement("button"); copy.type = "button"; copy.className = "btn"; copy.textContent = "Copy path"; copy.setAttribute("aria-label", `Copy path for ${file.name}`);
-        open.onclick = () => {
-          const { items, index } = replyStage(preview);
-          void import("./stage").then(({ openStage }) => openStage(open, items, index)).catch(() => { open.textContent = "Try Open again"; });
+        const action = (label: string, spoken: string, primary = false) => {
+          const button = document.createElement("button"); button.type = "button"; button.className = primary ? "btn btn-primary" : "btn"; button.textContent = label; button.setAttribute("aria-label", spoken);
+          actions.append(button);
+          return button;
         };
+        const failure = document.createElement("span"); failure.className = "preview-note"; failure.setAttribute("role", "status");
+        const save = async () => {
+          const saved = await downloadArtifact(document, () => resolve(reference), file.name);
+          failure.textContent = saved.ok ? "" : downloadFailure(saved);
+          return saved;
+        };
+        let card: HTMLElement, open: HTMLButtonElement | undefined;
+        // A redrawn bubble keeps the card it already shows, so this one may never be placed.
+        const reply = () => (card.isConnected ? card : nodes.find(node => node.isConnected))?.closest<HTMLElement>(REPLY);
+        if (PREVIEWED.test(file.mime)) {
+          const { inlineAttachment } = await import("./rich-attachment");
+          const page = file.mime === "text/html";
+          const view = (image?: string) => image ? resolve(image) : resolve(reference, page);
+          let initial: ArtifactViewResult | undefined = page ? undefined : result;
+          const fetchView = (image?: string) => {
+            if (image) return view(image);
+            const current = initial; initial = undefined;
+            return current?.ok && (!current.view.expires_at || Date.parse(current.view.expires_at) > Date.now())
+              ? Promise.resolve(current) : view();
+          };
+          const preview: HTMLElement = card = inlineAttachment(name, file, fetchView, { gallery: () => replyStage(preview).items });
+          register(openers, preview, () => ({ file, fetchView: view, fetchDownload: () => resolve(reference), thumb: preview.querySelector<HTMLImageElement>("commander-media-preview img")?.src }));
+          const viewport = preview.querySelector<HTMLElement & { previewStateChanged?: (state: string) => void }>("commander-media-preview");
+          if (viewport) {
+            const update = viewport.previewStateChanged;
+            viewport.previewStateChanged = state => {
+              if (state !== "waiting" && state !== "failed") { update?.(state); return; }
+              // The card leaves the reply, and Download all counts what is left.
+              downloads.delete(preview);
+              preview.replaceWith(state === "waiting" ? holder : unavailable(document, [file.name]));
+              offerDownloadAll(reply());
+              if (state === "waiting") wait(viewport.dataset.previewReason || NO_CONNECTION);
+            };
+          }
+          open = action("Open", `Open ${file.name}`);
+          open.onclick = () => {
+            const { items, index } = replyStage(preview);
+            void import("./stage").then(({ openStage }) => openStage(open!, items, index)).catch(() => { open!.textContent = "Try Open again"; });
+          };
+        } else {
+          // A deliverable with no viewer: its name, its size and the way to save it.
+          card = document.createElement("div"); card.classList.add("reply-file-deliverable");
+          const mark = document.createElement("span"); mark.className = "reply-file-mark"; mark.textContent = attachmentTypeMark(file.mime, file.name); mark.setAttribute("aria-hidden", "true");
+          const label = holder.dataset.fileLabel, size = typeof result.view.size_bytes === "number" ? attachmentSize(result.view.size_bytes) : "";
+          const sub = document.createElement("span"); sub.className = "reply-file-sub"; sub.textContent = [label && label !== file.name && label !== path ? label : "", size].filter(Boolean).join(" · ");
+          const text = document.createElement("span"); text.className = "reply-file-text"; text.append(name, sub);
+          card.append(mark, text);
+        }
+        card.classList.add("reply-file-card"); card.dataset.filePath = path;
+        const download = action("Download", `Download ${file.name}`, !open);
+        const copy = action("Copy path", `Copy path for ${file.name}`);
+        download.onclick = () => { void save(); };
         copy.onclick = () => {
           const clipboard = document.defaultView?.navigator.clipboard;
-          void (clipboard ? clipboard.writeText(holder.dataset.filePath!) : Promise.reject()).then(() => { copy.textContent = "Copied"; }, () => { copy.textContent = "Copy failed · retry"; });
+          void (clipboard ? clipboard.writeText(path) : Promise.reject()).then(() => { copy.textContent = "Copied"; }, () => { copy.textContent = "Copy failed · retry"; });
         };
-        actions.append(open, copy); preview.append(actions);
-        holder.replaceWith(preview);
-      }).catch(fallback);
+        card.append(actions, failure);
+        downloads.set(card, save);
+        holder.replaceWith(card);
+        offerDownloadAll(reply());
+      }).catch(() => fallback());
     };
     load();
   }

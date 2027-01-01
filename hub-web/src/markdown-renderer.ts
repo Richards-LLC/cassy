@@ -1,7 +1,7 @@
 import { appendEmojiText } from "./emoji-text";
 import { createCodeFrame } from "./code-frame";
 import {
-  bareFilePathAt, filePlaceholder, fileReference, imagePlaceholder, imageReference,
+  bareFilePathAt, filePlaceholder, fileReference, hasPreview, imagePlaceholder, imageReference,
   isLocalFilePath, localFileUrlPath, pairReplyImages, unwrapLinkTarget,
 } from "./reply-images";
 import { URL_PATTERN } from "./terminal-links";
@@ -213,8 +213,8 @@ export function appendInline(document: Document, parent: HTMLElement, source: st
           if (isLocalFilePath(path)) {
             const code = inlineCode(document, label);
             code.title = path;
-            const fallback = target === path ? literal : code;
-            parent.append(filePlaceholder(document, path, fallback) ?? code);
+            const fallback = target === path && hasPreview(path) ? literal : code;
+            parent.append(filePlaceholder(document, path, fallback, label) ?? code);
           } else {
             parent.append(literal);
           }

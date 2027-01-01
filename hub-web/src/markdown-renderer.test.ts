@@ -268,7 +268,11 @@ describe("supervisor markdown subset", () => {
       ["config.json", "/repo/config.json"],
       ["Draft config", "/repo/config#draft.json"],
     ]);
-    expect(root.querySelector("a, .reply-file-pending")).toBeNull();
+    expect(root.querySelector("a")).toBeNull();
+    // #3022: a .json link waits for its file card and reads as its label until the machine answers.
+    expect([...root.querySelectorAll<HTMLElement>(".reply-file-pending")].map(holder => [holder.dataset.fileLabel, holder.dataset.filePath])).toEqual([
+      ["state.json", "/home/user/.cas/footprint/state.json"], ["config.json", "/repo/config.json"], ["Draft config", "/repo/config#draft.json"],
+    ]);
     expect(root.textContent).toBe(`state.json main.rs other.rs config.json Draft config ${literal.join(" ")}`);
     expect(plainTextMarkdown(literal.join(" "))).toBe(literal.join(" "));
   });
@@ -543,4 +547,6 @@ it("draws every chart and deck example the supervisor's reply reference teaches"
     expect(drawn.querySelector(kind === "chart" ? "svg" : "li"), source).not.toBeNull();
   }
   expect(deckCard(document, examples[3]![1], "Deck", async () => undefined).querySelectorAll("li")).toHaveLength(5);
+  // #3022: a path the Stage has no viewer for is refused as a deck item, so the fence keeps its source.
+  expect(() => deckCard(document, '[{"src":"/repo/out/plan.xlsx"}]', "Deck", async () => undefined)).toThrow();
 });

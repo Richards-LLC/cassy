@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { webcrypto } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { artifactFailureFollowsConnection, artifactFailureIsAboutTheFile, artifactIdFromHref, artifactIsLocalOnly, artifactLinkFor, artifactOpenFailure, openArtifact, type ArtifactViewResult } from "./artifact-open";
+import { artifactFailureFollowsConnection, artifactFailureIsAboutTheFile, artifactIdFromHref, artifactIsLocalOnly, artifactLinkFor, artifactOpenFailure, downloadArtifact, downloadFailure, openArtifact, type ArtifactViewResult } from "./artifact-open";
 import { HubConnectionSupervisor, type HubCallbacks } from "./connection";
 import { createDeviceKey } from "./dpop";
 import type { StoredMachine } from "./types";
@@ -133,6 +133,8 @@ describe("opening an artifact from Commander (cassy#910)", () => {
       const url = String(input);
       seen.push({ url, method: init?.method, dpop: (init?.headers as Record<string, string> | undefined)?.DPoP });
       if (url.includes("art-preview")) return new Response(JSON.stringify({ ticket: "opaque-ticket", expires_at: "2030-01-01T00:00:00Z", url: "https://tracker.test/ignored" }), { status: 200 });
+      if (url.includes("file-sheet")) return new Response(JSON.stringify({ ticket: "sheet-ticket", expires_at: "2030-01-01T00:00:00Z", name: "check-list.xlsx", mime: "application/vnd.ms-excel", size_bytes: 88_064 }), { status: 200 });
+      if (url.includes("file-outside")) return new Response(JSON.stringify({ error: "outside_write_roots" }), { status: 403 });
       if (url.includes("art-ok")) {
         return new Response(JSON.stringify({ artifact_id: "art-ok", url: "https://store.example/v?sig=1", expires_at: "2026-09-24T21:10:00Z" }), { status: 200 });
       }
@@ -152,5 +154,24 @@ describe("opening an artifact from Commander (cassy#910)", () => {
     expect(seen.at(-1)?.url).toBe("https://atlas.test/v1/sessions/patient%20pelican/artifacts/art-preview/ticket");
     expect(seen.at(-1)?.method).toBe("POST");
     expect(seen.at(-1)?.dpop).toBeTruthy();
+
+    // #3022: the ticket names the file and its size, and its content URL downloads with download=1.
+    const saved: string[] = [];
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) { saved.push(`${this.download} ${this.target} ${this.href}`); });
+    const sheet = await downloadArtifact(document, () => connection.artifactPreview("patient pelican", "file-sheet"), "fallback");
+    expect(sheet).toMatchObject({ ok: true, view: { name: "check-list.xlsx", size_bytes: 88_064 } });
+    expect(saved).toEqual(["check-list.xlsx  https://atlas.test/v1/sessions/patient%20pelican/artifacts/file-sheet/content?t=sheet-ticket&download=1"]);
+    const outside = await downloadArtifact(document, () => connection.artifactPreview("patient pelican", "file-outside"), "fallback");
+    expect(outside).toEqual({ ok: false, status: 403, code: "outside_write_roots" });
+    // Each refusal the machine names has its own reason, apart from a download that simply failed; opening says the same.
+    const reasons = ["outside_write_roots", "private_path", "unknown"].map(code => downloadFailure({ ok: false, status: 403, code }));
+    expect(reasons.map(reason => reason.startsWith("Refused: "))).toEqual([true, true, false]);
+    expect(new Set(reasons).size).toBe(3);
+    expect([downloadFailure(outside), artifactOpenFailure({ ok: false, status: 403, code: "private_path" }, "Atlas")]).toEqual(reasons.slice(0, 2));
+    // A URL that is not the machine's content opens beside Commander instead of replacing it.
+    await downloadArtifact(document, async () => ({ ok: true, view: { artifact_id: "remote", url: "https://pictures.example/shot.png" } }), "shot.png");
+    expect(saved).toHaveLength(2);
+    expect(saved[1]).toBe("shot.png _blank https://pictures.example/shot.png");
+    vi.restoreAllMocks();
   });
 });

@@ -26,9 +26,9 @@ const previewed = (file: ArtifactRef) => INLINE_MIME.test(mimeOf(file)) || local
 
 type FetchFile = (file: ArtifactRef) => Promise<ArtifactViewResult | undefined>;
 
-export function stageItems(files: readonly ArtifactRef[], fetchView: FetchFile, fetchOriginal?: FetchFile): StageItem[] {
+export function stageItems(files: readonly ArtifactRef[], fetchView: FetchFile, fetchOriginal?: FetchFile, fetchDownload?: FetchFile): StageItem[] {
   return pairClips(files.filter(file => previewed(file) || mimeOf(file) === "text/html")
-    .map(file => ({ file, fetchView: () => fetchView(file), ...(fetchOriginal ? { fetchOriginal: () => fetchOriginal(file) } : {}) })));
+    .map(file => ({ file, fetchView: () => fetchView(file), ...(fetchOriginal ? { fetchOriginal: () => fetchOriginal(file) } : {}), ...(fetchDownload ? { fetchDownload: () => fetchDownload(file) } : {}) })));
 }
 
 export function pairClips(items: readonly StageItem[]): StageItem[] {

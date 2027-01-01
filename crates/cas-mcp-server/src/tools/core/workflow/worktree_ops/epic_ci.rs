@@ -82,6 +82,14 @@ fn required_checks(output: GhApiOutput) -> Result<Vec<RequiredCheck>, String> {
     Ok(checks)
 }
 
+/// Rulesets require checks without branch protection, so the read above cannot
+/// see them. An unreadable answer counts as a requirement.
+fn no_rule_requires_checks(canonical: &str, default: &str, cwd: &Path, binary: &Path) -> bool {
+    let output = gh_api_get(&format!("repos/{canonical}/rules/branches/{}", urlencoding::encode(default)), cwd, binary);
+    output.success && serde_json::from_slice::<Vec<Value>>(&output.stdout).is_ok_and(|rules| rules.iter().all(|rule|
+        rule.get("type").and_then(Value::as_str).is_some_and(|kind| !matches!(kind, "required_status_checks" | "workflows"))))
+}
+
 enum SkipPolicy {
     RejectSkipped,
     AcceptIntentionalSkips,
@@ -156,6 +164,7 @@ fn require_coverage(runs: &[Value], required: &[RequiredCheck]) -> Result<(), St
 /// CI, else the first candidate's refusal.
 pub(crate) fn epic_tip_ci_proof(
     candidates: &[String],
+    branch: &str,
     default: &str,
     cwd: &Path,
 ) -> Result<String, String> {
@@ -179,6 +188,14 @@ pub(crate) fn epic_tip_ci_proof(
             .collect::<Vec<_>>()
             .join(", ")
     };
+    if required.is_empty()
+        && let Some(landing) = candidates.first()
+        && cas_landing::ci_triggers::only_publishes(cwd, landing, branch, default, true)
+        && no_rule_requires_checks(&repo.canonical, default, cwd, &binary)
+        && cas_landing::branch_ci::lists_no_checks(landing, cwd)
+    {
+        return Ok(format!("the repository runs no CI on {landing} and requires no check, so containment is the proof"));
+    }
     let mut refusal = None;
     for sha in candidates {
         match exact_sha_ci_proof(sha, &required, &authority, &repo.canonical, &binary, cwd) {
@@ -186,13 +203,6 @@ pub(crate) fn epic_tip_ci_proof(
             Err(reason) if refusal.is_none() => refusal = Some(reason),
             Err(_) => {}
         }
-    }
-    // Only where GitHub requires nothing: a required check is never waived.
-    if required.is_empty()
-        && let Some(landing) = candidates.first()
-        && cas_landing::no_ci::runs_no_ci(cwd, landing, default, true)
-    {
-        return Ok(format!("the repository runs no CI on {landing} and requires no check, so containment is the proof"));
     }
     Err(refusal.unwrap_or_else(|| "no default-branch commit to read CI on".to_string()))
 }

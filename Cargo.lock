@@ -1153,6 +1153,7 @@ dependencies = [
  "cas-store",
  "cas-types",
  "chrono",
+ "regex",
  "rmcp",
  "rusqlite",
  "serde",

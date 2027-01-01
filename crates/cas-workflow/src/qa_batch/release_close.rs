@@ -352,6 +352,16 @@ fn same_repo(repo: &Path, expected: &Path) -> bool {
     matches!((key(repo), key(expected)), (Some(a), Some(b)) if a == b)
 }
 
+/// The delivery never gets CI: its repository only publishes, and GitHub lists
+/// no check on it.
+fn runs_no_ci(repo: &Path, task: &Task, anchor: &str) -> bool {
+    let branch = task.deliverables.parked_branch.as_deref()
+        .or(task.deliverables.factory_branch_start.as_ref().map(|start| start.branch.as_str()));
+    let Ok(default) = cas_landing::task_target::resolve_default_branch(repo) else { return false };
+    branch.is_some_and(|branch| cas_landing::ci_triggers::only_publishes(repo, anchor, branch, &default, false))
+        && cas_landing::branch_ci::lists_no_checks(anchor, repo)
+}
+
 pub fn delivery_base(repo: &Path, anchor: &str, target: &str) -> Option<String> {
     CURRENT
         .try_with(|context| {
@@ -834,9 +844,8 @@ fn reconcile_members_with<E: DeliveryEvidence + ReviewEvidence + ?Sized, O: From
                         // without rewriting history during a cut preview.
                         && (task.deliverables.effective_merge_ci_admission() == cas_types::MergeCiAdmission::Green
                             || (task.deliverables.effective_merge_ci_admission() == cas_types::MergeCiAdmission::Advisory
-                                && (cas_landing::branch_ci::delivery_tip_ci_conclusion(anchor, repo) == "success"
-                                    || cas_landing::task_target::resolve_default_branch(repo).is_ok_and(|default|
-                                        cas_landing::no_ci::runs_no_ci(repo, anchor, &default, false)))))
+                                && (runs_no_ci(repo, &task, anchor)
+                                    || cas_landing::branch_ci::delivery_tip_ci_conclusion(anchor, repo) == "success")))
                 }) {
                     return Err("LANE_CI_MISSING".into());
                 }

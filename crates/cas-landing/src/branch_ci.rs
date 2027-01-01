@@ -158,7 +158,7 @@ pub fn delivery_tip_ci_runs(sha: &str, cwd: &Path) -> Result<(&'static str, Vec<
 }
 
 /// GitHub answered for `sha` and lists no check on it.
-pub(crate) fn lists_no_checks(sha: &str, cwd: &Path) -> bool {
+pub fn lists_no_checks(sha: &str, cwd: &Path) -> bool {
     let binary = crate::github_repo::gh_binary();
     let Ok(repo) = crate::github_repo::resolve_origin(cwd, &binary, BRANCH_CI_LOOKUP_TIMEOUT) else { return false };
     let output = fetch_branch_ci(sha, cwd, &repo.canonical, &binary);

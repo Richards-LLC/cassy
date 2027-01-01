@@ -570,10 +570,10 @@ async fn merged_close_without_scoped_receipt_warns_once_and_counts_g79_cas_d8b0(
 #[cfg(unix)]
 #[tokio::test]
 async fn merged_close_keeps_content_and_platform_gates_cas_4386() {
-    for (case, refusal) in [("dropped", "DELIVERY CONTENT DROPPED"), ("platform", "platform_proof")] {
+    for (case, code) in [("dropped", "G-56"), ("platform", "G-78")] {
         let (task, text) = merged_close(case).await;
         assert_ne!(task.status, TaskStatus::Closed, "{case}: {text}");
-        assert!(text.contains(refusal), "{case}: {text}");
+        assert!(crate::gates::codes_in(&text).contains(&code), "{case}: {text}");
     }
 }
 

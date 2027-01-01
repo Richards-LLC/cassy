@@ -542,6 +542,7 @@ async fn landed_epic_close_gh2825(
     proof: Option<bool>,
     workflow: Option<&str>,
 ) -> (EpicCloseRun, String) {
+    let rules = if protection.contains("ruleset") { r#"[{"type":"required_status_checks"}]"# } else { r#"[{"type":"deletion"}]"# };
     let gh = format!(
         r#"#!/bin/sh
 printf '%s\n' "$*" >> gh-requests.log
@@ -552,6 +553,7 @@ case "$1 $2" in
   case "$4" in
   repos/acme/epic/branches/main/protection/required_status_checks)
     {protection} ;;
+  repos/acme/epic/rules/branches/main) printf '%s\n' '{rules}' ;;
   repos/acme/epic/commits/$(git rev-parse origin/main)/check-runs)
     printf '%s\n' '{checks}' ;;
   *) exit 97 ;;
@@ -670,6 +672,7 @@ async fn epic_close_needs_no_ci_where_the_repository_runs_none() {
     for (case, workflow, protection, checks, closes) in [
         ("publishing only", publishing, none_required, none, true),
         ("required check", publishing, required, none, false),
+        ("check required by a ruleset", publishing, &format!(": ruleset; {none_required}"), none, false),
         ("failed publication", publishing, none_required, red, false),
         ("publication owed", owed.as_str(), none_required, none, false),
         ("CI on every push", "on: [push]\njobs: {}\n", none_required, none, false),

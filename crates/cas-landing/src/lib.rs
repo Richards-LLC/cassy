@@ -36,6 +36,7 @@ mod unit_test_process {
 }
 
 pub mod branch_ci;
+pub mod ci_triggers;
 pub mod close_refusal;
 pub mod close_target;
 pub mod commit_identity;
@@ -44,7 +45,6 @@ pub mod delivery_git;
 pub mod generated_output;
 pub mod landed_commit;
 pub mod merge_target;
-pub mod no_ci;
 pub mod other_task;
 pub mod project_ownership;
 pub mod repair_hold;

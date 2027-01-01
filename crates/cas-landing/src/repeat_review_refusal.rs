@@ -39,11 +39,12 @@ pub fn repeat_review_refusal(task_id: &str, rejection_id: Option<&str>, count: u
              the worker's transcript (`{prefix}coordination action=peer_transcript peer=<worker> message=<regex>`) and what {version} delivered. \
              Before writing repair directions, re-derive the design from the source yourself; do not only forward the findings. \
              To allow one repair, put these five lines in the request_changes reason or in a decision note. Cassy checks each citation:\n\
-             approach: <keep|simplify> <why this repair will work>\n\
-             brief \"<words from the description or design>\": <what you found>\n\
-             transcript <timestamp of one of the worker's records, or timestamp_us for Grok>: <what you found, in your own words; never paste the transcript>\n\
-             diff {citation}: <what you found>\n\
-             task \"<words from the acceptance criteria>\": <what you found>\n\
+             approach: <keep|simplify> \"<what the newest rejection found>\" <the delivered path to correct>: <the correction and why it will work>\n\
+             brief \"<words from the description or design>\": <your finding, quoting a \"further detail\" of the brief>\n\
+             transcript <timestamp of one of the worker's records>: <what the worker did, quoting a \"path or words\" that record shares with the delivery or the task; never paste its private words>\n\
+             diff {citation}: <your finding, quoting a \"further detail\" of that change>\n\
+             task \"<words from the acceptance criteria>\": <your finding, quoting a \"further detail\" of the criteria>\n\
+             The approach quotes the newest rejection's summary or findings; if that round isn't recorded yet, describe it on a line of its own and quote that. If nothing changed in Git, quote task words instead of a path. \
              `simplify` builds the simplest safe version. If you keep the approach, fix every finding in one repair. \
              To scrap it: `{prefix}task action=cancel id={task_id} reason=\"<why>\"`. \
              No review named a simplest version? Run verification action=review_prompt task_id={task_id}.")

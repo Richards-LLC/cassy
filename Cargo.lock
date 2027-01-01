@@ -1454,6 +1454,7 @@ dependencies = [
  "anyhow",
  "cas-factory-ops",
  "cas-landing",
+ "cas-observe",
  "cas-project",
  "cas-runtime",
  "cas-store",

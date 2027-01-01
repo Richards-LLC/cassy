@@ -759,20 +759,13 @@ fn skill_name(command: Command) -> Option<&'static str> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SkillTurn { Unseen, Running, Completed }
 
-fn row_time(row: &serde_json::Value) -> Option<DateTime<Utc>> {
-    row["timestamp_us"].as_i64().and_then(DateTime::from_timestamp_micros)
-        .or_else(|| row["timestamp"].as_i64().and_then(|secs| DateTime::from_timestamp(secs, 0)))
-        .or_else(|| cas_observe::harness_observation::json_timestamp(row))
-        .or_else(|| cas_observe::harness_observation::agy_step_time(row))
-}
-
 fn row_since(row: &serde_json::Value, cli: cas_mux::SupervisorCli, after: DateTime<Utc>) -> bool {
     let whole = match cli {
         cas_mux::SupervisorCli::Agy => true,
         cas_mux::SupervisorCli::Grok => row["timestamp_us"].is_null() && row["timestamp"].is_i64(),
         _ => false,
     };
-    row_time(row).is_some_and(|at| if whole { at.timestamp() >= after.timestamp() } else { at >= after })
+    cas_observe::harness_observation::row_time(row).is_some_and(|at| if whole { at.timestamp() >= after.timestamp() } else { at >= after })
 }
 
 /// A recorded request alone is still only submission. Observe its own native
@@ -963,7 +956,7 @@ fn rows_since(path: &std::path::Path, cli: cas_mux::SupervisorCli, after: DateTi
     loop {
         let (start, tail) = cas_observe::worker_liveness::read_jsonl_tail(path, window)?;
         let rows: Vec<serde_json::Value> = tail.lines().filter_map(|line| serde_json::from_str(line).ok()).collect();
-        let reached = rows.iter().find(|row| row_time(row).is_some()).is_some_and(|row| !row_since(row, cli, after));
+        let reached = rows.iter().find(|row| cas_observe::harness_observation::row_time(row).is_some()).is_some_and(|row| !row_since(row, cli, after));
         if start == 0 || reached || window >= MAX_WINDOW { return Some(rows); }
         window *= 2;
     }

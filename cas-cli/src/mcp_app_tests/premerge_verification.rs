@@ -570,15 +570,16 @@ async fn replay_premerge_rejection(transactional: bool) {
                 let before = (chrono::Utc::now() - chrono::Duration::hours(1)).to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
                 let account = root.join("worker-account");
                 std::fs::create_dir_all(account.join("projects/lane")).unwrap();
-                std::fs::write(account.join("projects/lane/worker.jsonl"), format!("{{\"type\":\"assistant\",\"timestamp\":\"{before}\"}}\n{{\"type\":\"assistant\",\"timestamp\":\"{at}\"}}\n")).unwrap();
+                std::fs::write(account.join("projects/lane/worker.jsonl"), format!("{{\"type\":\"assistant\",\"timestamp\":\"{before}\",\"path\":\"work.txt\"}}\n{{\"type\":\"assistant\",\"timestamp\":\"{at}\",\"path\":\"work.txt\"}}\n")).unwrap();
                 let agents = core.open_agent_store().unwrap();
                 let mut reviewed_worker = agents.get(&worker.id).unwrap();
                 reviewed_worker.cc_session_id = Some("worker".into());
                 reviewed_worker.metadata.insert("worker_account_dir".into(), account.display().to_string());
                 agents.update(&reviewed_worker).unwrap();
-                let ruling = |at: &str| format!("approach: simplify — replace SQL artifact with code fix in work.txt\n\
+                let failed = "\"UPDATE omits tenant filter\"";
+                let ruling = |at: &str| format!("approach: simplify {failed} work.txt: replace SQL artifact with code fix\n\
                     brief \"Review\": asked for one repair\ntask \"Review\": the repair left SQL unguarded\n\
-                    transcript {at}: the worker published SQL instead\ndiff {source} work.txt \"delivery\": the code never changed");
+                    transcript {at}: the worker left \"work.txt\" alone and published SQL\ndiff {source} work.txt \"delivery\": the code never changed");
                 // Both rounds reviewed this commit; a record from before the first is stale.
                 let stale = decide(&ruling(&before)).await.unwrap_err();
                 assert!(stale.message.contains("older than the previous rejection"), "{stale}");

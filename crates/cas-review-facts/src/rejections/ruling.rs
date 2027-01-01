@@ -4,9 +4,11 @@
 
 use std::path::Path;
 
+use cas_observe::harness_observation::row_time;
 use cas_types::Task;
 use chrono::{DateTime, Utc};
 use rmcp::ErrorData as McpError;
+use serde_json::Value;
 
 use crate::cloud::peer_mailbox::{MailboxHooks, transcript};
 
@@ -58,61 +60,121 @@ pub(super) fn with_missing(mut owed: McpError, missing: &[String]) -> McpError {
 /// four citations hold for the current candidate.
 pub(super) fn unsupported(root: &Path, task: &Task, ruling: &str) -> anyhow::Result<Vec<String>> {
     let cited = |source: &str| ruling.lines().find_map(|line| line.trim().strip_prefix(source)?.strip_prefix(' ')).unwrap_or_default();
+    let delivered = match candidate(root, task)? {
+        Some(Candidate::Commit(head)) => delivery(root, task, &head),
+        _ => None,
+    };
+    let asked = format!("{}\n{}\n{}\n{}", task.title, task.description, task.design, task.acceptance_criteria);
+    let failed = rejection(root, task, ruling)?;
     let mut missing = Vec::new();
     let mut findings = Vec::new();
-    let mut check = |source: &str, finding: &str, problem: Option<String>| {
-        let finding = words(finding).to_lowercase();
-        if let Some(problem) = problem {
-            missing.push(format!("{source}: {problem}"));
-        } else if !specific(&finding) || findings.contains(&finding) {
-            missing.push(format!("{source}: say specifically what you found, not that you read it"));
-        }
-        findings.push(finding);
-    };
 
     let why = ruling.lines().rev().find_map(|line| {
         let line = line.trim();
         line.get(..9).filter(|start| start.eq_ignore_ascii_case("approach:"))?;
         line[9..].trim_start().split_once(' ').map(|(_, why)| why)
     }).unwrap_or_default();
-    check("approach", why, None);
+    match naming(why, |quote| cites(quote, &failed)) {
+        None => missing.push("approach: quote what the newest rejection found, then say what corrects it".into()),
+        Some(correction) => {
+            let names_change = match &delivered {
+                Some(delivery) => correction.split_whitespace().any(|word| delivery.paths.iter()
+                    .any(|path| path == word.trim_matches(['(', ')', ',', ';', ':', '`', '"']).trim_end_matches('.'))),
+                None => quotes(&correction).any(|quote| cites(quote, &asked)),
+            };
+            if !names_change { missing.push(format!("approach: name the {} the correction changes", if delivered.is_some() { "delivered path" } else { "task words, in quotes," })); }
+        }
+    }
+
+    let mut check = |source: &str, cited: Result<(&str, &str), String>, details: &dyn Fn(&str) -> bool, more: bool| {
+        let (citation, finding) = match cited { Ok(cited) => cited, Err(problem) => { missing.push(format!("{source}: {problem}")); return; } };
+        let found = if more { naming(finding, |quote| details(quote) && !overlaps(quote, citation)) } else { Some(words(finding)).filter(|text| !text.is_empty()) };
+        match found {
+            Some(found) if !findings.contains(&found) => findings.push(found),
+            _ => missing.push(format!("{source}: in the finding, quote a further detail of this source and say what it shows")),
+        }
+    };
 
     let written = |text: String| if text.trim().is_empty() { task.title.clone() } else { text };
     for (source, text) in [
         ("brief", written(format!("{}\n{}", task.description, task.design))),
         ("task", written(task.acceptance_criteria.clone())),
     ] {
-        let finding = quoting(cited(source), |quote| cites(quote, &text));
-        check(source, finding.unwrap_or_default(), finding.is_none().then(|| "quote its own words".into()));
+        let cited = quoting(cited(source), |quote| cites(quote, &text)).ok_or_else(|| "quote its own words".to_owned());
+        let more = cited.as_ref().is_ok_and(|(citation, _)| has_more(&text, citation));
+        check(source, cited, &|quote| cites(quote, &text), more);
     }
 
     let line = cited("diff");
     let (version, path) = line.split('"').next().unwrap_or_default().trim().split_once(' ')
         .unwrap_or((line.split(' ').next().unwrap_or_default(), ""));
-    let mut finding = None;
-    let problem = match candidate(root, task)? {
-        None => Some("this task has no recorded candidate".into()),
-        Some(Candidate::Commit(head)) if version.len() < 7 || !head.starts_with(version) => Some(format!("cite the rejected candidate {head}")),
-        Some(Candidate::Commit(head)) => match delivery(root, task, &head) {
-            None => Some(format!("Git can't read the delivery at {head}")),
+    let mut changed = String::new();
+    // A whole changed line is enough, however short it is.
+    let in_change = |quote: &str, changed: &str| cites(quote, changed) || changed.lines().any(|line| !quote.trim().is_empty() && words(line) == words(quote));
+    let cited_diff = match candidate(root, task)? {
+        None => Err("this task has no recorded candidate".into()),
+        Some(Candidate::Commit(head)) if version.len() < 7 || !head.starts_with(version) => Err(format!("cite the rejected candidate {head}")),
+        Some(Candidate::Commit(head)) => match &delivered {
+            None => Err(format!("Git can't read the delivery at {head}")),
             Some(delivery) => {
-                // A whole changed line is enough, however short it is.
-                finding = delivery.changed_lines(path.trim()).and_then(|lines| quoting(line, |quote|
-                    cites(quote, &lines) || lines.lines().any(|line| !quote.trim().is_empty() && words(line) == words(quote))));
-                finding.is_none().then(|| "quote a line this candidate changes, with its path".into())
+                changed = delivery.changed_lines(path.trim()).unwrap_or_default();
+                quoting(line, |quote| in_change(quote, &changed)).ok_or_else(|| "quote a line this candidate changes, with its path".into())
             }
         },
-        Some(Candidate::Record { id, .. }) if version != id => Some(format!("nothing changed in Git; cite the rejected record {id}")),
+        Some(Candidate::Record { id, .. }) if version != id => Err(format!("nothing changed in Git; cite the rejected record {id}")),
         Some(Candidate::Record { text, .. }) => {
-            finding = quoting(line, |quote| cites(quote, &text));
-            finding.is_none().then(|| "quote that record's own words".into())
+            changed = text;
+            quoting(line, |quote| cites(quote, &changed)).ok_or_else(|| "quote that record's own words".into())
         }
     };
-    check("diff", finding.unwrap_or_default(), problem);
+    let more = cited_diff.as_ref().is_ok_and(|(citation, _)| has_more(&changed, citation));
+    check("diff", cited_diff, &|quote| in_change(quote, &changed), more);
 
     let (at, finding) = cited("transcript").split_once(": ").unwrap_or_default();
-    check("transcript", finding, transcript_problem(root, task, at.trim())?);
+    let records = worker_records(root, task, at.trim())?;
+    let public = format!("{asked}\n{changed}");
+    let paths = delivered.as_ref().map(|delivery| delivery.paths.as_slice()).unwrap_or_default();
+    let shared = |quote: &str| (paths.iter().any(|path| path == quote) || cites(quote, &public))
+        && records.as_ref().is_ok_and(|records| records.iter().any(|record| holds(record, &words(quote))));
+    match &records {
+        Ok(_) if naming(finding, shared).is_none() => missing.push("transcript: in the finding, quote a path or words this record shares with the delivery or the task, and say what the worker did; keep its other words private".into()),
+        _ => check("transcript", records.as_ref().map(|_| ("", finding)).map_err(Clone::clone), &shared, true),
+    }
     Ok(missing)
+}
+
+/// What the newest failed round found. A round nobody recorded yet is described
+/// by the ruling itself, in the lines that cite nothing.
+fn rejection(root: &Path, task: &Task, ruling: &str) -> anyhow::Result<String> {
+    let described = |text: &str| text.lines().filter(|line| {
+        let line = line.trim();
+        !line.get(..9).is_some_and(|start| start.eq_ignore_ascii_case("approach:"))
+            && !["brief ", "task ", "diff ", "transcript "].iter().any(|source| line.starts_with(source))
+    }).collect::<Vec<_>>().join("\n");
+    if super::unrecorded_failure(root, task, "review")? { return Ok(described(ruling)); }
+    let verdicts = super::rejected_verdicts(root, &task.id)?.into_iter().map(|verdict| (verdict.created_at,
+        std::iter::once(verdict.summary).chain(verdict.issues.into_iter().map(|issue| issue.problem)).collect::<Vec<_>>().join("\n")));
+    let returns = super::supervisor_returns(root, &task.id)?.into_iter().filter(|(_, returned)| returned["rejection"] == true)
+        .map(|(at, returned)| (at, described(returned["reason"].as_str().unwrap_or_default())));
+    Ok(verdicts.chain(returns).max_by_key(|(at, _)| *at).map(|(_, text)| text).unwrap_or_default())
+}
+
+/// What `text` says beside a quote that holds in its source.
+fn naming(text: &str, holds: impl Fn(&str) -> bool) -> Option<String> {
+    let quote = quotes(text).find(|quote| holds(quote))?;
+    let rest = words(&text.replacen(&format!("\"{quote}\""), " ", 1));
+    rest.contains(char::is_alphanumeric).then_some(rest)
+}
+
+fn overlaps(quote: &str, citation: &str) -> bool {
+    let (quote, citation) = (words(quote), words(citation));
+    !citation.is_empty() && (citation.contains(&quote) || quote.contains(&citation))
+}
+
+/// Whether a source says anything beyond what was cited from it.
+fn has_more(source: &str, citation: &str) -> bool {
+    let (source, citation) = (words(source), words(citation));
+    source.split(citation.as_str()).any(|rest| rest.trim().chars().count() >= MIN_QUOTE)
 }
 
 pub(super) fn delivery(root: &Path, task: &Task, head: &str) -> Option<cas_workflow::delivery_identity::DeliveryIdentity> {
@@ -121,25 +183,38 @@ pub(super) fn delivery(root: &Path, task: &Task, head: &str) -> Option<cas_workf
     cas_workflow::delivery_identity::DeliveryIdentity::measure(&repo, head, &target, start)
 }
 
-/// A record is named by its time alone, which keeps the transcript's words out
-/// of the task. It belongs to the task's worker and to the rejected version.
-fn transcript_problem(root: &Path, task: &Task, cited: &str) -> anyhow::Result<Option<String>> {
-    let Some(at) = record_time(cited) else { return Ok(Some("cite the timestamp of one of the worker's records".into())) };
-    if Some(at) <= previous_round(root, task)? { return Ok(Some("that record is older than the previous rejection".into())); }
-    let Some(assignee) = task.assignee.as_deref() else { return Ok(Some("this task names no worker".into())) };
-    let query = transcript::Query {
-        session: "current".into(), context: 0,
-        pattern: format!("\"(timestamp|timestamp_us|created_at)\":\"?{}[\",}}]", cited.replace('.', "\\.").replace('+', "\\+")),
-    };
+/// The worker's own records stamped `cited`, read in place, or why there are
+/// none that cover the rejected version.
+fn worker_records(root: &Path, task: &Task, cited: &str) -> anyhow::Result<Result<Vec<Value>, String>> {
+    if cited.is_empty() { return Ok(Err("cite the timestamp of one of the worker's records".into())); }
+    let Some(assignee) = task.assignee.as_deref() else { return Ok(Err("this task names no worker".into())) };
+    let previous = previous_round(root, task)?;
+    let literal: String = cited.chars().flat_map(|c| (!c.is_alphanumeric()).then_some('\\').into_iter().chain([c])).collect();
+    let query = transcript::Query { session: "current".into(), context: 0, pattern: format!("\"({})\":\"?{literal}[\",}}]", STAMPS.join("|")) };
     let mut problem = format!("{assignee}'s transcript is unavailable");
     for worker in crate::store::open_agent_store(root)?.list(None)?.iter().filter(|agent| agent.id == assignee || agent.name == assignee) {
-        match transcript::excerpt(&MailboxHooks::APPLICATION, root, worker, &query) {
-            Ok((_, records, _)) if records.lines().any(|record| stamped(record, cited)) => return Ok(None),
-            Ok(_) => problem = format!("{assignee}'s recent transcript has no record at that time"),
-            Err(_) => {}
-        }
+        let Ok((_, text, _)) = transcript::excerpt(&MailboxHooks::APPLICATION, root, worker, &query) else { continue };
+        let dated: Vec<_> = text.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .filter(|record| STAMPS.iter().any(|field| record[field].as_str() == Some(cited) || record[field].is_i64() && record[field].to_string() == cited))
+            .filter_map(|record| Some((row_time(&record)?, record))).collect();
+        if dated.is_empty() { problem = format!("{assignee}'s recent transcript has no record at that time"); continue; }
+        let current: Vec<_> = dated.into_iter().filter(|(at, _)| Some(*at) > previous).map(|(_, record)| record).collect();
+        if !current.is_empty() { return Ok(Ok(current)); }
+        problem = "that record is older than the previous rejection".into();
     }
-    Ok(Some(problem))
+    Ok(Err(problem))
+}
+
+/// Where a harness stamps a record with its own time.
+const STAMPS: [&str; 4] = ["timestamp", "timestamp_us", "created_at", "ts"];
+
+fn holds(record: &Value, quote: &str) -> bool {
+    match record {
+        Value::String(text) => words(text).contains(quote),
+        Value::Array(items) => items.iter().any(|item| holds(item, quote)),
+        Value::Object(fields) => fields.values().any(|field| holds(field, quote)),
+        _ => false,
+    }
 }
 
 /// When the round before the one being ruled on failed. Rounds are counted, not
@@ -160,41 +235,16 @@ fn previous_round(root: &Path, task: &Task) -> anyhow::Result<Option<DateTime<Ut
     Ok(failed.into_iter().rev().find(|(at, held)| !held || moved.iter().any(|moved| moved > at && *moved < newest)).map(|(at, _)| at))
 }
 
-/// Whether `cited` is the record's own time, not one its content mentions.
-fn stamped(record: &str, cited: &str) -> bool {
-    serde_json::from_str::<serde_json::Value>(record).is_ok_and(|record| ["timestamp", "timestamp_us", "created_at"].iter()
-        .any(|field| record[field].as_str() == Some(cited) || record[field].is_u64() && record[field].to_string() == cited))
+/// Every stretch of `text` between two quotation marks; a quote may hold more.
+fn quotes(text: &str) -> impl Iterator<Item = &str> {
+    text.match_indices('"').flat_map(move |(start, _)| text[start + 1..].match_indices('"').map(move |(end, _)| &text[start + 1..][..end]))
 }
 
-/// Harnesses stamp records in RFC 3339; Grok also in Unix microseconds.
-fn record_time(text: &str) -> Option<DateTime<Utc>> {
-    if let Ok(at) = DateTime::parse_from_rfc3339(text) { return Some(at.with_timezone(&Utc)); }
-    (text.len() == 16).then(|| DateTime::from_timestamp_micros(text.parse().ok()?)).flatten()
-}
-
-/// Words that only say a source was read or judged.
-const ATTESTATION: &[&str] = &[
-    "a", "about", "above", "acceptance", "all", "already", "am", "an", "and", "any", "are", "as", "at", "be", "been", "brief", "by",
-    "careful", "carefully", "checked", "complete", "completely", "confirmed", "correct", "criteria", "delivery", "diff", "done", "each",
-    "entire", "every", "everything", "examined", "fine", "for", "four", "from", "full", "fully", "good", "had", "has", "have", "i", "in",
-    "inspected", "is", "issue", "issues", "it", "its", "looked", "looks", "me", "my", "no", "not", "nothing", "of", "ok", "okay", "on",
-    "original", "our", "problem", "problems", "read", "reread", "review", "reviewed", "right", "saw", "seen", "so", "something", "source",
-    "sources", "studied", "supervisor", "task", "that", "the", "their", "them", "there", "these", "they", "this", "thoroughly", "through",
-    "to", "transcript", "understand", "understood", "verified", "was", "we", "well", "went", "were", "whole", "will", "with", "work",
-    "worker", "works", "wrong",
-];
-
-/// At least three different words beyond saying that something was read.
-fn specific(finding: &str) -> bool {
-    finding.split(|c: char| !c.is_alphanumeric() && c != '_').filter(|word| !word.is_empty() && !ATTESTATION.contains(word))
-        .collect::<std::collections::BTreeSet<_>>().len() >= 3
-}
-
-/// The finding after the quote in `"<quote>": <finding>`. The quote may itself
+/// The quote and the finding in `"<quote>": <finding>`. The quote may itself
 /// hold `":`, as JSON does, so it ends wherever it holds in its source.
-fn quoting(line: &str, holds: impl Fn(&str) -> bool) -> Option<&str> {
+fn quoting(line: &str, holds: impl Fn(&str) -> bool) -> Option<(&str, &str)> {
     let (_, rest) = line.split_once('"')?;
-    rest.match_indices("\":").find(|(end, _)| holds(&rest[..*end])).map(|(end, _)| &rest[end + 2..])
+    rest.match_indices("\":").find(|(end, _)| holds(&rest[..*end])).map(|(end, _)| (&rest[..end], &rest[end + 2..]))
 }
 
 fn words(text: &str) -> String {

@@ -153,19 +153,34 @@ fn reviewed_ruling(f: &Fixture, id: &str, ruling: &str) -> String {
     let at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
     std::fs::create_dir_all(account.join("projects/lane")).unwrap();
     std::fs::write(account.join("projects/lane/nocode-worker-session.jsonl"), format!("{}\n",
-        serde_json::json!({"type":"assistant", "timestamp":at, "message":{"role":"assistant", "content":PRIVATE, "created_at":MENTIONED}}))).unwrap();
+        serde_json::json!({"type":"assistant", "timestamp":at, "message":{"role":"assistant", "created_at":MENTIONED, "content":[
+            {"type":"text", "text":PRIVATE}, {"type":"tool_use", "input":{"file_path":"feature.rs", "content":"Report counts every message twice"}}]}}))).unwrap();
     let mut task = f.task(id);
-    task.description = "Keep every row a pull leaves behind".into();
-    task.acceptance_criteria = "No newer row is ever overwritten".into();
+    task.description = "Keep every row a pull leaves behind and retry only failures".into();
+    task.acceptance_criteria = "No newer row is ever overwritten and two pulls converge".into();
     f.put(&task);
-    let delivered = match (task.deliverables.factory_branch_anchor, task.deliverables.no_delivery_close_intent) {
-        (Some(head), _) => format!("{} feature.rs \"pub fn feature() {{}}\"", &head[..12]),
-        (None, intent) => { let intent = intent.unwrap(); format!("{} \"{}\"", intent.dispatch_id, intent.reason) }
+    let record;
+    let (shared, delivered, shows) = match (task.deliverables.factory_branch_anchor, task.deliverables.no_delivery_close_intent) {
+        (Some(head), _) => {
+            let line = git(&f.cas_dir().join("worktrees").join(WORKER), &["show", &format!("{head}:feature.rs")]);
+            let shows = line.split_once("//").map_or("no ordering check".into(), |(_, note)| format!("\"//{note}\" adds no ordering check"));
+            ("feature.rs", format!("{} feature.rs \"pub fn feature() {{}}\"", &head[..12]), shows)
+        }
+        (None, intent) => {
+            record = intent.unwrap();
+            (record.reason.as_str(), format!("{} \"{}\"", record.dispatch_id, record.reason), "the total is doubled".into())
+        }
     };
-    format!("{ruling}\nbrief \"every row a pull leaves\": asked for rows, not a queue\n\
-        transcript {at}: the worker never tried two pulls\n\
-        diff {delivered}: the change has no ordering check\n\
-        task \"newer row is ever overwritten\": this criterion still fails")
+    let failed = CasCore::with_daemon(f.cas_dir(), None, None).open_verification_store().unwrap().get_for_task(id).unwrap()
+        .into_iter().filter(|verdict| verdict.is_rejected()).max_by_key(|verdict| verdict.created_at).unwrap().summary;
+    let failed = failed.lines().last().unwrap();
+    let (decision, correction) = ruling.strip_prefix("approach: ").unwrap().split_once(' ').unwrap();
+    let place = if shared == "feature.rs" { shared } else { "\"newer row is ever overwritten\"" };
+    format!("approach: {decision} \"{failed}\" {place}: {correction}\n\
+        brief \"every row a pull leaves\": asked to \"retry only failures\", not to queue rows\n\
+        transcript {at}: the worker edited \"{shared}\" and never tried two pulls\n\
+        diff {delivered}: {shows}\n\
+        task \"newer row is ever overwritten\": nothing proves \"two pulls converge\"")
 }
 
 #[tokio::test]
@@ -370,6 +385,11 @@ async fn a_second_outside_rejection_waits_for_a_ruling_on_the_approach_cas_1182(
         serde_json::json!({"action":"request_changes", "id":id, "reason":complete})).unwrap())).await;
     assert!(posing.is_err() && waits(), "the role a worker's environment claims is not its own");
     let without = |source: &str| complete.lines().filter(|line| !line.starts_with(source)).collect::<Vec<_>>().join("\n");
+    let reword = |source: &str, change: &dyn Fn(&str) -> String| complete.lines()
+        .map(|line| if line.starts_with(source) { change(line) } else { line.into() }).collect::<Vec<_>>().join("\n");
+    let attested = complete.lines().zip(["assessment completed successfully", "scope evaluated comprehensively", "history analyzed diligently",
+        "implementation assessed rigorously", "requirements validated conclusively"])
+        .map(|(line, claim)| if line.starts_with("approach") { format!("approach: simplify {claim}") } else { format!("{}: {claim}", line.split_once(": ").unwrap().0) }).collect::<Vec<_>>().join("\n");
     let parked = &f.task(id).deliverables.factory_branch_anchor.unwrap()[..12];
     let first_version = git(&checkout, &["log", "--format=%H", "--grep", "implement transition"]);
     for (source, text) in [
@@ -377,11 +397,13 @@ async fn a_second_outside_rejection_waits_for_a_ruling_on_the_approach_cas_1182(
         ("diff", complete.replace(parked, &first_version[..12])),
         ("diff", complete.replace("pub fn feature() {}", "pub fn elsewhere() {}")),
         ("transcript", complete.replace("transcript 2", "transcript 1")),
-        ("task", complete.replace("this criterion still fails", "ok")),
-        ("transcript", complete.lines().map(|line| if line.starts_with("transcript") { format!("transcript {MENTIONED}: the worker never tried two pulls") } else { line.into() }).collect::<Vec<_>>().join("\n")),
-        ("approach", complete.replace(" retry only the failed rows", "")),
-        ("approach", complete.replace("retry only the failed rows", "I reviewed everything")),
-        ("brief", complete.replace("asked for rows, not a queue", "I read the brief")),
+        ("transcript", reword("transcript", &|line| format!("transcript {MENTIONED}: {}", line.split_once(": ").unwrap().1))),
+        ("transcript", complete.replace("\"feature.rs\"", &format!("\"{PRIVATE}\""))),
+        ("transcript", complete.replace("\"feature.rs\"", "\"every row a pull leaves\"")),
+        ("approach", reword("approach", &|_| "approach: simplify retry only the failed rows".into())),
+        ("approach", complete.replace("feature.rs: retry", "elsewhere.rs: retry")),
+        ("approach", complete.replace("The kept row overwrites a newer one", "found the held position replays rows")),
+        ("approach", attested.clone()), ("brief", attested.clone()), ("transcript", attested.clone()), ("diff", attested.clone()), ("task", attested),
         ("brief", "approach: keep I read the brief, transcript, diff and task".into()),
     ] {
         let refused = note(&supervisor, text.clone()).await.unwrap_err();
@@ -533,8 +555,24 @@ async fn three_failed_rounds_stop_every_repair_until_the_operator_allows_one_cas
         };
         if round == 2 {
             // One short changed line is quoted whole.
-            let note = reviewed_ruling(&f, id, "approach: simplify to one retry list").replace("pub fn feature() {}\": the", "x\": the");
+            let note = reviewed_ruling(&f, id, "approach: simplify to one retry list").replace("pub fn feature() {}\": ", "x\": ");
+            // Nobody recorded this round yet, so the ruling says what failed.
+            let note = format!("{reason}\n{}", note.replace("The kept row overwrites a newer one", &reason));
+            // A Grok worker stamps whole seconds.
+            env.set("GROK_HOME", f.dir.path().join("worker-account"));
+            let mut worker = agents.get("nocode-worker-session").unwrap();
+            let claude = worker.metadata.insert("worker_cli".into(), "grok".into());
+            agents.update(&worker).unwrap();
+            let seconds = chrono::Utc::now().timestamp() + 1;
+            let transcript = f.dir.path().join("worker-account/sessions/lane/nocode-worker-session/updates.jsonl");
+            std::fs::create_dir_all(transcript.parent().unwrap()).unwrap();
+            std::fs::write(transcript, format!("{}\n", serde_json::json!({"timestamp":seconds, "params":{"path":"feature.rs"}}))).unwrap();
+            let stamp = note.lines().find_map(|line| line.strip_prefix("transcript ")).unwrap().split(": ").next().unwrap();
+            let note = note.replace(stamp, &seconds.to_string());
             request(serde_json::json!({"action":"notes", "id":id, "note_type":"decision", "notes":note})).await.unwrap();
+            worker.metadata.remove("worker_cli");
+            worker.metadata.extend(claude.map(|cli| ("worker_cli".into(), cli)));
+            agents.update(&worker).unwrap();
         }
         match send_back(&reason).await {
             Ok(_) => {

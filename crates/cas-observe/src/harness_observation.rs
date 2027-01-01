@@ -462,6 +462,14 @@ pub fn for_each_jsonl(path: &Path, mut visit: impl FnMut(&Value)) {
     }
 }
 
+/// When any harness wrote this record. Grok stamps Unix seconds, and microseconds where it has them.
+pub fn row_time(row: &Value) -> Option<DateTime<Utc>> {
+    row["timestamp_us"].as_i64().and_then(DateTime::from_timestamp_micros)
+        .or_else(|| row["timestamp"].as_i64().and_then(|secs| DateTime::from_timestamp(secs, 0)))
+        .or_else(|| json_timestamp(row))
+        .or_else(|| agy_step_time(row))
+}
+
 pub fn json_timestamp(value: &Value) -> Option<DateTime<Utc>> {
     value
         .get("timestamp")

@@ -21,7 +21,7 @@ for line in sys.stdin:
     elif method == "session/prompt":
         text = m["params"]["prompt"][0]["text"]
         if running: send(id=id, error={"message": "Session already has an active ACP prompt: ses_1"}); say("REFUSED SECOND PROMPT", "x")
-        elif text == "write": 
+        elif text == "write":
             running = id
             send(id=0, method="session/request_permission", params={"sessionId": "ses_1", "toolCall": {"name": "write", "rawInput": {"path": "/outside"}},
                 "options": [{"optionId": "once", "kind": "allow_once"}, {"optionId": "no", "kind": "reject_once"}]})

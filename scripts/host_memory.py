@@ -1,4 +1,4 @@
-"""Host/user admission shared by assembly and worker browser/build suites.
+"""Host/user admission shared by proof and worker browser/build suites.
 
 Workers hold weighted counting slots and shared intent leases. Proofs hold
 exclusive intent; a priority lock prevents new workers joining while they drain.
@@ -19,6 +19,7 @@ import json
 import os
 import re
 from pathlib import Path
+import platform
 import secrets
 import shutil
 import select
@@ -175,6 +176,52 @@ def default_report(event):
 def emit(role, reason, started, report, memory=None):
     report({'phase': 'host-memory-admission', 'role': role, 'reason': reason,
             'elapsed_s': round(time.monotonic() - started, 3), **(memory or {})})
+
+
+def positive_knob(env, name):
+    configured = env.get(name)
+    if configured is not None:
+        if not re.fullmatch(r"[1-9][0-9]*", configured):
+            raise ValueError(name + " must be a positive integer")
+        return int(configured)
+    return None
+
+
+def memory_snapshot():
+    if platform.system() == "Darwin":
+        total = int(subprocess.check_output(["sysctl", "-n", "hw.memsize"]))
+        vm = subprocess.check_output(["vm_stat"], text=True)
+        page_size = int(re.search(r"page size of ([0-9]+) bytes", vm)[1])
+        pages = {name: int(value) for name, value in
+                 re.findall(r"^([^:]+):\s*([0-9]+)\.", vm, re.M)}
+        # Do not count compressed or purgeable pages separately: they overlap
+        # resident categories. This is a conservative vm_stat approximation.
+        available = sum(pages[name] for name in
+                        ("Pages free", "Pages inactive", "Pages speculative")) * page_size
+        source = "sysctl hw.memsize + vm_stat free/inactive/speculative"
+    else:
+        fields = {name: int(value) * 1024 for name, value in
+                  re.findall(r"^([^:]+):\s*([0-9]+) kB", Path("/proc/meminfo").read_text(), re.M)}
+        total, available = fields["MemTotal"], fields["MemAvailable"]
+        source = "/proc/meminfo MemTotal/MemAvailable"
+    if not 0 < total or not 0 <= available <= total:
+        raise ValueError("invalid physical memory snapshot")
+    return {"total_bytes": total, "available_bytes": available, "source": source}
+
+
+def memory_budget(env):
+    try:
+        snapshot = memory_snapshot()
+    except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError) as exc:
+        raise ValueError("cannot safely admit a suite without a memory snapshot: " + str(exc)) from exc
+    configured = positive_knob(env, "CAS_RELEASE_GATE_ASSEMBLY_RESERVE_GIB")
+    reserve = configured * GIB if configured is not None else max(8 * GIB, snapshot["total_bytes"] // 4)
+    # cas-833e: a running taste-lane run counts at its full estimate, even
+    # though MemAvailable already shows what it has used so far, so no phase
+    # plans into memory the lane may still grow into.
+    taste = taste_lane_bytes()
+    return dict(snapshot, reserve_bytes=reserve, taste_lane_bytes=taste,
+                budget_bytes=max(0, snapshot["available_bytes"] - reserve - taste))
 
 
 def taste_lane_bytes(directory=None):

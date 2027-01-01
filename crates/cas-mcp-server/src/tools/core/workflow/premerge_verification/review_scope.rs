@@ -514,9 +514,7 @@ pub fn repair_may_block(core: &CasCore, task: &Task, dispatch: &VerificationDisp
     }
     Ok(issues.iter().map(|issue| {
         let file = normalized(&issue.file);
-        let restates = |earlier: &&VerificationIssue| normalized(&earlier.file) == file
-            && earlier.category == issue.category
-            && earlier.problem.split_whitespace().eq(issue.problem.split_whitespace())
+        let restates = |earlier: &&VerificationIssue| issue.restates(earlier)
             && match (earlier.line, issue.line) {
                 (None, None) => true,
                 (Some(was), Some(now)) => match move_line(moved.get(file).map_or(&[][..], Vec::as_slice), was as usize) {

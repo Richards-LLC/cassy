@@ -192,7 +192,7 @@ pub fn parked_rejection(root: &Path, task_id: &str) -> anyhow::Result<Option<Str
     Ok(cas_store::get_verification_for_dispatch(root, &dispatch.id)?.filter(|verdict| verdict.is_rejected()).map(|verdict| verdict.id))
 }
 
-pub const APPROACH_ANSWERS: [&str; 3] = [cas_store::APPROACH_STANDS, cas_store::APPROACH_FAILED, "Simplest safe version: "];
+pub const APPROACH_ANSWERS: [&str; 3] = ["Approach stands: ", "Approach doesn't stand: ", "Simplest safe version: "];
 
 /// A supervisor's ruling on the approach: a line `approach: keep <why>`,
 /// `approach: simplify` or `approach: drop`. Keeping it needs the reason.
@@ -295,7 +295,7 @@ pub fn refuse_past_limit(root: &Path, task_id: &str) -> Result<(), McpError> {
         Ok(Some(limit)) if limit.operator.is_none() => {
             // The stop holds even when the operator can't be told yet.
             if let Err(error) = ask_operator(root, task_id) { tracing::warn!(%task_id, %error, "operator not told of the stop"); }
-            Err(repair_limit_refusal(task_id, limit.rejection_id.as_deref(), limit.count, &rejected_sizes(root, task_id, false), &failure_history(root, task_id).unwrap_or_default()))
+            Err(repair_limit_refusal(task_id, limit.rejection_id.as_deref(), limit.count, &rejected_sizes(root, task_id, false), &failure_history(root, task_id, None).unwrap_or_default()))
         }
         Ok(_) => Ok(()),
         Err(error) => Err(McpError::new(ErrorCode::INTERNAL_ERROR, format!("Could not read the failed rounds of {task_id}: {error}"), None)),
@@ -314,10 +314,11 @@ pub fn approach_ruling_owed(root: &Path, task_id: &str, returning: Option<&str>)
         Some(reason) => unrecorded_failure(root, &task, reason)?,
         None => false,
     };
+    let pending = returning.filter(|_| another);
     if let Some(limit) = cas_store::repair_limit(root, task_id, another, returning.unwrap_or_default())? {
         if limit.operator.is_some() { return Ok(None); }
         ask_operator(root, task_id)?;
-        return Ok(Some(repair_limit_refusal(task_id, limit.rejection_id.as_deref(), limit.count, &rejected_sizes(root, task_id, another), &failure_history(root, task_id)?)));
+        return Ok(Some(repair_limit_refusal(task_id, limit.rejection_id.as_deref(), limit.count, &rejected_sizes(root, task_id, another), &failure_history(root, task_id, pending)?)));
     }
     // Before the limit, only a cited review makes this return owe a ruling.
     let another = another && returning.is_some_and(cites_review);
@@ -336,7 +337,8 @@ pub fn approach_ruling_owed(root: &Path, task_id: &str, returning: Option<&str>)
     let settled = !another && returned.max(approved) >= newest;
     let since = if another { newest.max(returned) } else { newest };
     let verdict = rejected.iter().max_by_key(|verdict| verdict.created_at);
-    let failed = !another && verdict.is_some_and(|verdict| Some(verdict.created_at) >= newest && cas_store::approach_failed(&verdict.summary));
+    let recent: Vec<_> = rejected.iter().filter(|verdict| Some(verdict.created_at) > approved).map(|verdict| (*verdict).clone()).collect();
+    let failed = !another && recent.iter().any(|verdict| Some(verdict.created_at) >= newest) && cas_store::approach_failed(&recent);
     let rules = |text: &str| approach_ruling(text).is_some_and(|ruling| !failed || ruling != "keep");
     let ruled = settled || returning.is_some_and(rules)
         || task_events(root, task_id)?.iter().any(|event| Some(event.created_at) > since
@@ -344,30 +346,35 @@ pub fn approach_ruling_owed(root: &Path, task_id: &str, returning: Option<&str>)
                 || event.metadata.as_ref().and_then(|data| data["owner_decision"].as_str()).is_some_and(rules)));
     if ruled { return Ok(None); }
     let solo = solo_session(crate::store::open_agent_store(root)?.as_ref(), &task)?.is_ok();
-    Ok(Some(repeat_review_refusal(task_id, verdict.map(|verdict| verdict.id.as_str()), count as u64, &rejected_sizes(root, task_id, another), &failure_history(root, task_id)?, failed, solo)))
+    Ok(Some(repeat_review_refusal(task_id, verdict.map(|verdict| verdict.id.as_str()), count as u64, &rejected_sizes(root, task_id, another), &failure_history(root, task_id, pending)?, failed, solo)))
 }
 
-/// Empty before the second failure since the last approval.
-pub fn failure_history(root: &Path, task_id: &str) -> anyhow::Result<String> {
+/// `pending` is a failed review being returned now, not recorded yet. Empty for a
+/// first failure whose review judged no approach.
+pub fn failure_history(root: &Path, task_id: &str, pending: Option<&str>) -> anyhow::Result<String> {
     let verdicts = SqliteVerificationStore::open(root)?.get_for_task(task_id)?;
     let approved = verdicts.iter().filter(|verdict| verdict.status == cas_types::VerificationStatus::Approved)
         .map(|verdict| verdict.created_at).max();
     let mut failures = failed_rounds(root, task_id)?;
     failures.retain(|(at, _)| Some(*at) > approved);
-    if failures.len() < 2 { return Ok(String::new()); }
+    failures.extend(pending.map(|reason| (chrono::Utc::now(), without_ruling(reason))));
     let listed = failures.iter().skip(failures.len().saturating_sub(5))
         .map(|(_, text)| text.chars().take(200).collect()).collect::<Vec<String>>().join(" | ");
     let answers: String = verdicts.iter().filter(|verdict| verdict.is_rejected() && Some(verdict.created_at) > approved)
         .max_by_key(|verdict| verdict.created_at).into_iter().flat_map(|verdict| verdict.summary.lines())
         .filter(|line| APPROACH_ANSWERS.iter().any(|answer| line.starts_with(answer)))
         .map(|line| format!("\n{line}")).collect();
+    if failures.len() < 2 && answers.is_empty() { return Ok(String::new()); }
     Ok(format!("\nFailures so far, oldest first: {listed}{answers}\n"))
+}
+
+fn without_ruling(reason: &str) -> String {
+    reason.lines().filter(|line| !rules_on_approach(line)).collect::<Vec<_>>().join(" ")
 }
 
 fn failed_rounds(root: &Path, task_id: &str) -> anyhow::Result<Vec<(chrono::DateTime<chrono::Utc>, String)>> {
     let mut rounds: Vec<_> = supervisor_returns(root, task_id)?.iter().filter(|(_, returned)| returned["rejection"] == true)
-        .filter_map(|(at, returned)| Some((*at, returned["reason"].as_str()?.lines()
-            .filter(|line| !rules_on_approach(line)).collect::<Vec<_>>().join(" "))))
+        .filter_map(|(at, returned)| Some((*at, without_ruling(returned["reason"].as_str()?))))
         .chain(rejected_verdicts(root, task_id)?.into_iter().map(|verdict| {
             let found: Vec<_> = verdict.issues.iter().filter(|issue| verdict.is_blocking_issue(issue))
                 .map(|issue| format!("{}: {}", issue.location(), issue.problem.trim())).collect();
@@ -482,7 +489,7 @@ pub fn ask_operator(root: &Path, task_id: &str) -> anyhow::Result<()> {
             .filter_map(|(at, returned)| Some((*at, returned["reason"].as_str()?))))
         .max_by_key(|(at, _)| *at).map_or_else(|| "none".into(), |(_, text)| first(text));
     let failed = failed_rounds(root, task_id)?.pop().map(|(_, text)| first(&text)).unwrap_or_default();
-    let history = failure_history(root, task_id)?.lines().filter(|line| !line.is_empty())
+    let history = failure_history(root, task_id, None)?.lines().filter(|line| !line.is_empty())
         .map(|line| format!("{}\n", clean(line))).collect::<String>();
     let detail = format!(
         "{task_id} stopped after {} failed review rounds.{}{} Last failure: {failed}\nLast decision: {decided}\n{history}\

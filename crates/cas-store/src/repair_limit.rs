@@ -6,19 +6,19 @@
 use std::path::Path;
 
 use chrono::{DateTime, Utc};
+use cas_types::Verification;
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::{Result, StoreError};
 
 const MAX_FAILED_ROUNDS: usize = 3;
 
-/// The reviewer's `stands` answer, as the line Cassy writes ahead of its summary.
-pub const APPROACH_STANDS: &str = "Approach stands: ";
-pub const APPROACH_FAILED: &str = "Approach doesn't stand: ";
-
-pub fn approach_failed(summary: &str) -> bool {
-    summary.lines().find(|line| line.starts_with(APPROACH_STANDS) || line.starts_with(APPROACH_FAILED))
-        .is_some_and(|line| line.starts_with(APPROACH_FAILED))
+/// Whether the newest of these rejections rules out keeping the approach: its
+/// reviewer answered so, or one of its blockers was already rejected before.
+pub fn approach_failed(rejected: &[Verification]) -> bool {
+    let Some(newest) = rejected.iter().max_by_key(|verdict| verdict.created_at) else { return false };
+    newest.approach_stands == Some(false) || rejected.iter().filter(|verdict| verdict.id != newest.id)
+        .flat_map(Verification::blocking_issues).any(|earlier| newest.blocking_issues().any(|issue| issue.restates(earlier)))
 }
 
 /// A task at the limit. `operator` is the message that allows its next round.
@@ -97,12 +97,13 @@ fn repair_limit_with_conn(conn: &Connection, task_id: &str, failing: bool, reaso
             .find_map(|(_, event)| event["supervisor_return"]["operator"].as_i64());
         let decisions = events.iter().filter(|(at, _)| Some(*at) > newest)
             .flat_map(|(_, event)| [&event["supervisor_decision"], &event["owner_decision"]]).filter_map(|note| note.as_str());
-        let keep_refused = match rejected().max_by_key(|(_, _, at, _)| *at).filter(|(_, _, at, _)| Some(*at) >= newest) {
-            Some((id, ..)) => approach_failed(&conn.query_row("SELECT summary FROM verifications WHERE id = ?1", [id], |row| row.get::<_, String>(0))?),
-            None => false,
+        let keep_refused = || -> Result<bool> {
+            let judged = rejected().filter_map(|(id, ..)| crate::verification_store::get_verification_with_conn(conn, id).transpose())
+                .collect::<Result<Vec<_>>>()?;
+            Ok(judged.iter().any(|verdict| Some(verdict.created_at) >= newest) && approach_failed(&judged))
         };
         for (id, changes) in decisions.chain([reason]).flat_map(cited_messages) {
-            if operator.is_none() && (changes || !keep_refused) && operator_allows(conn, id, task_id, newest)? { operator = Some(id); }
+            if operator.is_none() && (changes || !keep_refused()?) && operator_allows(conn, id, task_id, newest)? { operator = Some(id); }
         }
     }
     Ok(Some(RepairLimit {

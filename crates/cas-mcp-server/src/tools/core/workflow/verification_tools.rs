@@ -375,12 +375,12 @@ fn review_coverage(task: &Task, coverage: Option<&str>) -> Result<String, String
 pub const VERDICT_APPROACH_REQUIRED: &str = "VERDICT_APPROACH_REQUIRED";
 
 /// Both answers a review owes from the second rejection on (cas-1182).
-fn review_approach(approach: Option<&str>) -> Result<String, String> {
+fn review_approach(approach: Option<&str>) -> Result<(Option<bool>, String), String> {
     let given: serde_json::Value = serde_json::from_str(approach.unwrap_or("{}")).unwrap_or_default();
     let text = |key: &str| given[key].as_str().map(str::trim).filter(|text| !text.is_empty());
     let (stands, why, simplest) = (given["stands"].as_bool(), text("why"), text("simplest"));
     if let (Some(stands), Some(why), Some(simplest)) = (stands, why, simplest) {
-        return Ok(crate::tools::core::task::repeat_review::approach_answers(stands, why, simplest));
+        return Ok((Some(stands), crate::tools::core::task::repeat_review::approach_answers(stands, why, simplest)));
     }
     let missing: Vec<_> = [("stands (true or false: does the approach stand?)", stands.is_none()), ("why", why.is_none()),
         ("simplest (the simplest version that meets the goal without the rejected risk)", simplest.is_none())]
@@ -431,12 +431,13 @@ pub fn review_content(core: &CasCore, req: &VerificationAddRequest, dispatch: Op
         let checked = if core.coverage_unasked { Ok("not asked".into()) } else { review_coverage(&task, req.coverage.as_deref()) };
         let rejected_before = crate::tools::core::task::repeat_review::rejected_before(&core.cas_root, &task.id, &dispatch.id)
             .map_err(|error| error.to_string())?;
-        let approach = if rejected_before { review_approach(req.approach.as_deref()) } else { Ok(String::new()) };
+        let approach = if rejected_before { review_approach(req.approach.as_deref()) } else { Ok((None, String::new())) };
         // A verifier gets one correction round, so one refusal names everything missing.
-        let (checked, approach) = match (checked, approach) {
+        let (checked, (stands, approach)) = match (checked, approach) {
             (Ok(checked), Ok(approach)) => (checked, approach),
             (checked, approach) => return Err([checked.err(), approach.err()].into_iter().flatten().collect::<Vec<_>>().join("\n")),
         };
+        authored_content.approach_stands = stands;
         authored_content.summary = format!("Checked: {checked}\n{approach}{}", authored_content.summary);
     }
     if review_status != submitted {
@@ -1117,6 +1118,7 @@ impl CasCore {
             Some(note) => format!("{}\n\n{note}", authored_content.summary),
             None => authored_content.summary,
         };
+        verification.approach_stands = authored_content.approach_stands;
         verification.issues = authored_content.issues;
         verification.files_reviewed = authored_content.files_reviewed;
         if let Some(confidence) = req.confidence {

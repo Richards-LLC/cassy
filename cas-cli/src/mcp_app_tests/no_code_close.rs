@@ -123,17 +123,20 @@ async fn park_for_repeat_review_gh2373(f: &Fixture, id: &str, target: &str) {
 }
 
 async fn reject_repeat_review_gh2373(f: &Fixture, id: &str, finding: &str) -> serde_json::Value {
-    reject_judging_approach(f, id, finding, r#"{"stands":true,"why":"One slip","simplest":"Delete the queue"}"#).await
+    reject_judging_approach(f, id, finding, r#"{"stands":true,"why":"One slip","simplest":"Delete the queue"}"#, None).await
 }
 
-async fn reject_judging_approach(f: &Fixture, id: &str, finding: &str, approach: &str) -> serde_json::Value {
+async fn reject_judging_approach(f: &Fixture, id: &str, finding: &str, approach: &str, blocker: Option<(&str, u32)>) -> serde_json::Value {
     let owner = "nocode-supervisor-session";
     let dispatch = cas_store::create_verification_dispatch_bound(
         &f.cas_dir(), id, owner, owner, &cas_types::VerificationProofBoundary::task(),
         chrono::Utc::now() + chrono::Duration::minutes(10), false,
     ).unwrap();
+    let issues = serde_json::json!(blocker.into_iter().map(|(problem, line)| serde_json::json!({
+        "file":"feature.rs", "line":line, "category":"correctness", "severity":"blocking", "impact":"correctness", "problem":problem,
+        "triage":{"reach":"main", "repro":"pull twice"}})).collect::<Vec<_>>()).to_string();
     let request = serde_json::json!({
-        "action":"add", "task_id":id, "dispatch_id":dispatch.id, "coverage":r#"{"task goal":"findings"}"#, "approach":approach, "status":"rejected", "summary":finding,
+        "action":"add", "task_id":id, "dispatch_id":dispatch.id, "issues":issues, "coverage":r#"{"task goal":"findings"}"#, "approach":approach, "status":"rejected", "summary":finding,
     });
     let response = f.supervisor.verification(Parameters(serde_json::from_value(request.clone()).unwrap())).await.unwrap();
     assert_ne!(response.is_error, Some(true), "{response:?}");
@@ -280,6 +283,7 @@ async fn a_second_outside_rejection_waits_for_a_ruling_on_the_approach_cas_1182(
     }
     env.set("CAS_AGENT_ROLE", "supervisor");
     let held = request(second.into()).await.unwrap_err();
+    for finding in [first, second] { assert!(held.message.contains(&finding[..100]), "{held}"); }
     assert_eq!(crate::gates::codes_in(&held.message), ["G-172"], "{held}");
     assert_eq!(f.task(id).status, TaskStatus::AwaitingMerge);
 
@@ -371,7 +375,7 @@ async fn a_second_outside_rejection_waits_for_a_ruling_on_the_approach_cas_1182(
 
     let idea = r#"{"stands":false,"why":"A kept row can't know it is stale","simplest":"Delete the kept rows"}"#;
     let owed = || cas_review_facts::rejections::approach_ruling_owed(&f.cas_dir(), id, None).unwrap().map(|owed| owed.message.into_owned());
-    reject_judging_approach(&f, id, "The index still serves a stale row", idea).await;
+    reject_judging_approach(&f, id, "The index still serves a stale row", idea, None).await;
     rule("approach: keep one more guard fixes it").await;
     let shown = owed().expect("keep doesn't answer a failed idea");
     for part in ["The approved version misses an index", "The index still serves a stale row",
@@ -380,7 +384,10 @@ async fn a_second_outside_rejection_waits_for_a_ruling_on_the_approach_cas_1182(
     }
     rule("approach: simplify").await;
     assert_eq!(owed(), None);
-    reject_judging_approach(&f, id, "A stale row is served again", idea).await;
+    let redacted = r#"{"stands":false,"why":"It trusts password=hunter2","simplest":"Delete the kept rows"}"#;
+    reject_judging_approach(&f, id, "Same idea", redacted, Some(("A stale row is served again", 1))).await;
+    let verdict = CasCore::with_daemon(f.cas_dir(), None, None).open_verification_store().unwrap().get_latest_for_task(id).unwrap().unwrap();
+    assert!(!verdict.summary.contains("Same idea") && !verdict.summary.contains("hunter2"), "{}", verdict.summary);
     let extra = reply();
     rule(&keep(extra)).await;
     assert!(owed().is_some_and(|shown| shown.contains("A stale row is served again")));
@@ -388,14 +395,21 @@ async fn a_second_outside_rejection_waits_for_a_ruling_on_the_approach_cas_1182(
         chrono::Utc::now() + chrono::Duration::minutes(10), false);
     assert!(matches!(owner_review(), Err(cas_store::StoreError::RepeatReviewRequired { .. })));
     let asked = crate::store::open_supervisor_queue_store(&f.cas_dir()).unwrap().list_pending_prompt_outbox("operator", "supervisor_notice", 10).unwrap();
-    assert_eq!(asked.iter().filter(|notice| notice.payload.contains("A kept row can't know it is stale")).count(), 1, "{asked:?}");
+    assert_eq!(asked.iter().filter(|notice| notice.payload.contains("A stale row is served again")).count(), 1, "{asked:?}");
     rule(&format!("approach: drop the kept rows operator #{extra}")).await;
     assert_eq!(owed(), None);
-    reject_repeat_review_gh2373(&f, id, "The delete misses one caller").await;
+    let slip = r#"{"stands":true,"why":"One slip","simplest":"Delete the queue"}"#;
+    reject_judging_approach(&f, id, "One caller left", slip, Some(("The delete misses one caller", 1))).await;
     rule("approach: keep it is one caller").await;
     assert!(held(), "the limit still needs the operator");
     rule(&keep(reply())).await;
     assert!(!held(), "keep answers a new finding");
+    reject_judging_approach(&f, id, "Still one caller", slip, Some(("The delete misses one caller", 4))).await;
+    let again = reply();
+    rule(&keep(again)).await;
+    assert!(held(), "the same blocker came back, whatever its review says of the approach");
+    rule(&format!("approach: simplify operator #{again}")).await;
+    assert!(!held());
     approved.id = "ver-0473-recovered".into();
     approved.created_at = chrono::Utc::now();
     CasCore::with_daemon(f.cas_dir(), None, None).open_verification_store().unwrap().add(&approved).unwrap();

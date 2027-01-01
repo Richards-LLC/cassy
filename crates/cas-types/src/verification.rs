@@ -17,6 +17,8 @@ const VERIFIER_ISSUE_CATEGORY_MAX_BYTES: usize = 128;
 const VERIFIER_ISSUE_TEXT_MAX_BYTES: usize = 4_096;
 const VERIFIER_FILES_REVIEWED_MAX: usize = 256;
 const VERIFIER_ISSUES_MAX: usize = 128;
+const APPROACH_STANDS_DETAIL: &str = "approach_stands";
+const APPROACH_FAILED_DETAIL: &str = "approach_failed";
 const REDACTED_VERIFIER_SECRET: &str = "[REDACTED_SECRET]";
 const REDACTED_VERIFIER_PATH: &str = "[REDACTED_PATH]";
 const REDACTED_VERIFIER_CONTROL: &str = "[REDACTED_CONTROL]";
@@ -1098,6 +1100,13 @@ impl VerificationIssue {
         }
     }
 
+    /// The same file, category and problem text. Lines move between versions.
+    pub fn restates(&self, earlier: &Self) -> bool {
+        let file = |issue: &Self| issue.file.trim().trim_start_matches("./").to_owned();
+        file(self) == file(earlier) && self.category == earlier.category
+            && self.problem.split_whitespace().eq(earlier.problem.split_whitespace())
+    }
+
     /// Create a new verification issue
     pub fn new(file: String, category: String, problem: String) -> Self {
         Self {
@@ -1238,6 +1247,11 @@ pub struct Verification {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duration_source: Option<String>,
 
+    /// The reviewer's answer on a repeat rejection, kept apart from the
+    /// summary because redaction can replace the whole summary.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approach_stands: Option<bool>,
+
     /// When the verification was created
     pub created_at: DateTime<Utc>,
 }
@@ -1261,6 +1275,7 @@ impl Verification {
             files_reviewed: Vec::new(),
             duration_ms: None,
             duration_source: None,
+            approach_stands: None,
             created_at: Utc::now(),
         }
     }
@@ -1283,6 +1298,7 @@ impl Verification {
             files_reviewed: Vec::new(),
             duration_ms: None,
             duration_source: None,
+            approach_stands: None,
             created_at: Utc::now(),
         }
     }
@@ -1310,6 +1326,7 @@ impl Verification {
             files_reviewed: Vec::new(),
             duration_ms: None,
             duration_source: None,
+            approach_stands: None,
             created_at: Utc::now(),
         }
     }
@@ -1332,6 +1349,7 @@ impl Verification {
             files_reviewed: Vec::new(),
             duration_ms: None,
             duration_source: None,
+            approach_stands: None,
             created_at: Utc::now(),
         }
     }
@@ -1354,6 +1372,7 @@ impl Verification {
             files_reviewed: Vec::new(),
             duration_ms: None,
             duration_source: None,
+            approach_stands: None,
             created_at: Utc::now(),
         }
     }
@@ -1374,6 +1393,27 @@ impl Verification {
             review_issue_blocks_today(issue)
         } else {
             issue.is_blocking()
+        }
+    }
+
+    pub fn blocking_issues(&self) -> impl Iterator<Item = &VerificationIssue> {
+        self.issues.iter().filter(|issue| self.is_blocking_issue(issue))
+    }
+
+    /// `status_detail` as stored: a repeat rejection keeps the reviewer's answer there.
+    pub fn storage_detail(&self) -> Option<&'static str> {
+        match self.approach_stands.filter(|_| self.is_rejected()) {
+            Some(true) => Some(APPROACH_STANDS_DETAIL),
+            Some(false) => Some(APPROACH_FAILED_DETAIL),
+            None => self.status.storage_detail(),
+        }
+    }
+
+    pub fn approach_from_storage(status: VerificationStatus, detail: Option<&str>) -> Option<bool> {
+        match detail.filter(|_| status == VerificationStatus::Rejected) {
+            Some(APPROACH_STANDS_DETAIL) => Some(true),
+            Some(APPROACH_FAILED_DETAIL) => Some(false),
+            _ => None,
         }
     }
 
@@ -1467,6 +1507,7 @@ impl Default for Verification {
             files_reviewed: Vec::new(),
             duration_ms: None,
             duration_source: None,
+            approach_stands: None,
             created_at: Utc::now(),
         }
     }

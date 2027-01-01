@@ -126,7 +126,7 @@ pub(crate) fn supervisor_transition<T>(
     }
     let operator = cas_store::repair_limit(root, &task.id, rejection, reason)
         .map_err(|error| unreadable(error.into()))?.and_then(|limit| limit.operator);
-    let returned = admitted_transition(root, &task.id, reason, transition)?;
+    let returned = admitted_transition(root, &task.id, reason, rejection, transition)?;
     record_return(root, task, supervisor_id, reason.trim(), rejection, false, operator).map_err(unreadable)?;
     Ok(returned)
 }
@@ -139,15 +139,15 @@ pub(crate) fn repair_transition<T>(
     if let Some(owed) = approach_ruling_owed(root, task_id, None)
         .map_err(|error| McpError::new(ErrorCode::INTERNAL_ERROR, format!("Could not read the rejections of {task_id}: {error}"), None))?
     { return Err(owed); }
-    admitted_transition(root, task_id, reason, transition)
+    admitted_transition(root, task_id, reason, false, transition)
 }
 
 fn admitted_transition<T>(
-    root: &Path, task_id: &str, reason: &str,
+    root: &Path, task_id: &str, reason: &str, unrecorded: bool,
     transition: impl FnOnce(&str, Option<&str>) -> Result<T, McpError>,
 ) -> Result<(T, String), McpError> {
     let admission = admit_repair(root, task_id)?;
-    let history = failure_history(root, task_id)
+    let history = failure_history(root, task_id, unrecorded.then_some(reason))
         .map_err(|error| McpError::new(ErrorCode::INTERNAL_ERROR, format!("Could not read the failures of {task_id}: {error}"), None))?;
     let brief = format!("{}{}{}", reason.trim(), admission.brief(), history.trim_end());
     let outcome = transition(&brief, admission.reviewed())?;

@@ -1640,6 +1640,49 @@ pub fn codex_boot_mirror_waits_for_its_own_rollout_in_a_reused_project() {
     assert_eq!(state.transcript_reads, reads, "owned unchanged rollout remains cached");
 }
 
+#[test]
+fn codex_answers_the_verified_question_before_the_turn_ends() {
+    let (temp, root, queue) = terminal_session(vec![]);
+    let agents = SqliteAgentStore::open(&root).unwrap().list(None).unwrap();
+    let id = queue.enqueue_operator_message(
+        "commander:Alice@phone", "supervisor", "How many passed?", Some("factory-1"),
+        None, None, false, None,
+        &OperatorStamp { operator: "Alice".into(), device_id: "phone".into(), device_label: "phone".into(),
+            scopes: vec!["message:send".into()], verified: true },
+    ).unwrap().id();
+    let row = queue.queued_prompt(id).unwrap().unwrap();
+    let envelope = cas_notices::provenance::first_message_provenance(&row);
+    let operator = super::super::delivery::attribute_for_pty(&row.source, &envelope);
+    let at = Utc::now();
+    let input = |text: &str| codex_turn_at("work", text, "", at).remove(1);
+    let note = |id: &str, text: &str| serde_json::json!({"timestamp":at,"type":"response_item",
+        "payload":{"type":"message","id":id,"role":"assistant","phase":"commentary",
+            "content":[{"type":"output_text","text":text}]}});
+    let path = temp.path().join("account/sessions/2026/10/10/rollout-2026-10-10T12-00-00-terminal.jsonl");
+    let mut file = std::fs::OpenOptions::new().append(true).open(path).unwrap();
+    for entry in [
+        codex_turn_at("work", "", "", at).remove(0),
+        input(&format!("Message from worker: Build finished. Earlier question:\n{envelope}")),
+        note("worker-note", "Reviewing the worker result."),
+        input(&operator), note("operator-answer", "Three passed."),
+        input("Message from CI: build finished"), note("ci-note", "No action needed."),
+    ] { writeln!(file, "{entry}").unwrap(); }
+
+    for _ in 0..2 {
+        scan_supervisor_replies(&root, temp.path(), "factory-1", &queue, &agents, &mut MirrorScanState::default());
+    }
+    let rows = queue.conversation_history("factory-1", "phone", None, 50).unwrap();
+    let replies: Vec<_> = rows.iter().filter(|r| r.target == "operator").collect();
+    assert_eq!(replies.len(), 2, "CI acknowledgement is silent and replay is idempotent");
+    let answer: crate::factory::OperatorReplyPayload = serde_json::from_str(&replies[0].prompt).unwrap();
+    assert_eq!((answer.message.as_str(), answer.reply_to), ("Three passed.", Some(id)));
+    assert_eq!(replies[0].recipient_device_id.as_deref(), Some("phone"));
+    assert!(queue.supervisor_answered("factory-1", id).unwrap());
+    assert!(queue.operator_delivery_event(replies[0].id).unwrap().is_some());
+    assert_eq!(replies[1].kind.as_deref(), Some("progress"));
+    assert!(queue.operator_delivery_event(replies[1].id).unwrap().is_none());
+}
+
 /// cas-594373e1: one Codex turn outgrew the 4 MiB tail, so its start was
 /// gone by the time it finished and its answer reached nobody. The answer
 /// also has to settle every question its device asked during the turn.

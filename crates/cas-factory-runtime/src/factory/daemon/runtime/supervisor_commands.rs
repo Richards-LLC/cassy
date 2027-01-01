@@ -80,7 +80,7 @@ pub const COMMAND_SETTLE: Duration = Duration::from_secs(2);
 const COMMAND_SETTLE_WAIT: Duration = Duration::from_secs(3);
 /// OpenCode's plugin refuses a model request older than this, so a late one never changes a session
 /// whose operator was already told that nothing was confirmed.
-const OPENCODE_MODEL_REQUEST_TTL: Duration = Duration::from_secs(10);
+const OPENCODE_REQUEST_TTL: Duration = Duration::from_secs(10);
 const OPENCODE_MODEL_DEADLINE: Duration = Duration::from_secs(20);
 /// A late answer still settles its receipt this long after the request.
 const OPENCODE_ANSWER_WATCH: Duration = Duration::from_secs(60);
@@ -601,7 +601,7 @@ fn codex_live_placeholder(pane: &cas_mux::Pane, row: usize) -> bool {
 
 /// Why a queued command still waits, in its receipt's words, or `None` once it can be typed.
 /// Without it a held command read "queued" forever with no cause (cas-47995).
-fn queued_hold(idle: Option<bool>, pane: &cas_mux::Pane, injecting: bool) -> Option<&'static str> {
+fn queued_hold(idle: Option<bool>, pane: &cas_mux::Pane, injecting: bool, native_idle: bool) -> Option<&'static str> {
     Some(match idle {
         Some(false) => "the supervisor's turn has not ended",
         None => "the supervisor's turn state cannot be read",
@@ -609,7 +609,7 @@ fn queued_hold(idle: Option<bool>, pane: &cas_mux::Pane, injecting: bool) -> Opt
         Some(true) if !pane.ready_for_injection() => "the supervisor is not ready for input",
         Some(true) if pane.is_composer_dirty() => "an unsent draft is in the supervisor's prompt",
         Some(true) if injecting => "a message is being typed into the supervisor",
-        Some(true) if !pane_prompt(pane, true) => "the supervisor's empty prompt is not on screen",
+        Some(true) if !pane_prompt(pane, native_idle) => "the supervisor's empty prompt is not on screen",
         Some(true) => return None,
     })
 }
@@ -845,7 +845,7 @@ fn registered_supervisor(cas_dir: &std::path::Path, session: &str, supervisor: &
 
 fn request_opencode_reconnect(root: &std::path::Path, pane: &cas_mux::Pane) -> anyhow::Result<()> {
     let own = pane.harness_session_id().ok_or_else(|| anyhow::anyhow!("OpenCode has no launch session ID"))?;
-    cas_mux::request_opencode_reload(root, &own, (Utc::now() + OPENCODE_MODEL_REQUEST_TTL).timestamp_millis())?;
+    cas_mux::request_opencode_reload(root, &own, (Utc::now() + OPENCODE_REQUEST_TTL).timestamp_millis())?;
     Ok(())
 }
 
@@ -1085,7 +1085,7 @@ impl FactoryDaemon {
         self.supervisor_commands.badge = Some(tokio::task::spawn_blocking(move ||
             registered_cassy_server(&root, &session, &supervisor).as_ref().and_then(loaded_badge)));
     }
-    /// Reconnect a Claude supervisor still on an older Cassy MCP at its next quiet
+    /// Reconnect a Claude or OpenCode supervisor still on an older Cassy MCP at its next quiet
     /// moment (cas-cc14): the same idle gates as a queued command, no receipt, and it
     /// yields to any operator command or restart in flight.
     pub fn advance_auto_reload(&mut self) {
@@ -1117,13 +1117,10 @@ impl FactoryDaemon {
         }
         let idle = auto.idle.take().and_then(|job| futures_util::FutureExt::now_or_never(job)).and_then(Result::ok).flatten();
         let Some(pane) = self.app.mux.supervisor() else { return };
-        if cli == OpenCode {
-            auto.waiting = queued_hold(idle, pane, self.app.mux.pane_inject_busy(pane.id()));
-            if auto.waiting.is_some() { return; }
-        }
-        // Unlike a queued command, no operator is waiting: a busy marker on the screen vetoes the reconnect.
-        if idle != Some(true) || pane.has_exited() || !pane.ready_for_injection()
-            || pane.is_composer_dirty() || self.app.mux.pane_inject_busy(pane.id()) || !pane_prompt(pane, false) { return; }
+        // Automatic reload also waits for a clear screen when the native turn has ended.
+        let hold = queued_hold(idle, pane, self.app.mux.pane_inject_busy(pane.id()), false);
+        if cli == OpenCode { auto.waiting = hold; }
+        if hold.is_some() { return; }
         let reconnect = if cli == OpenCode {
             request_opencode_reconnect(self.app.cas_dir(), pane)
         } else {
@@ -1227,7 +1224,7 @@ impl FactoryDaemon {
         let walks = reload && !restart && matches!(pane.harness(), cas_mux::SupervisorCli::Grok | cas_mux::SupervisorCli::Agy);
         let text = command.mapping(pane.harness());
         if text.is_none() && !restart && !plugin { return; }
-        if !(plugin && reload_now) && let Some(hold) = queued_hold(idle, pane, self.app.mux.pane_inject_busy(pane.id())) {
+        if !(plugin && reload_now) && let Some(hold) = queued_hold(idle, pane, self.app.mux.pane_inject_busy(pane.id()), true) {
             let record = self.supervisor_commands.records.get_mut(&owner).expect("queued command remains owned");
             // A queued restart keeps its own account: its reload was typed before. Codex reloads
             // by restarting, so a queued reload is named, not given a slash command it never types.
@@ -1721,7 +1718,7 @@ impl FactoryDaemon {
                 (Some(model), _) => {
                     let root = self.app.cas_dir();
                     let agent = opencode_session(root, &self.session_name, self.app.supervisor_name()).ok_or_else(|| anyhow::anyhow!("The supervisor's OpenCode session is not registered yet."))?;
-                    let expires_at = (Utc::now() + OPENCODE_MODEL_REQUEST_TTL).timestamp_millis().max(0) as u64;
+                    let expires_at = (Utc::now() + OPENCODE_REQUEST_TTL).timestamp_millis().max(0) as u64;
                     cas_mux::request_opencode_model(root, &agent, &cas_mux::OpenCodeModelRequest { id: format!("{device}/{client_ref}"), model: model.clone(), expires_at })?;
                     None
                 }

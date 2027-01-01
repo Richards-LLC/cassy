@@ -140,7 +140,7 @@ const pairingOperations = new PairingOperationCoordinator();
 const pairingCancellations = new PairingCancellationTracker();
 const app = document.querySelector<HTMLDivElement>("#app")!;
 const supervisorCommands = new Map<string, SupervisorCommandSession>();
-let pendingCardCommand: { machineId: string; session: string; birth?: string; command: "mcp" | "finish"; reloadNow?: boolean; asked: boolean } | undefined;
+let pendingCardCommand: { machineId: string; session: string; birth?: string; command: "mcp" | "finish"; reloadNow?: boolean; queuedReloadRef?: string; asked: boolean } | undefined;
 let slashCommands: { input: HTMLTextAreaElement; thread: string; palette: SlashCommands } | undefined;
 function supervisorCommandSession(machineId: string, session: string): SupervisorCommandSession {
   const key = sessionKey(machineId, session);
@@ -194,12 +194,12 @@ function supervisorCommandUnavailable(machineId: string, session: string): strin
 async function requestCardCommand(row: ConversationRow, command: "mcp" | "finish"): Promise<void> {
   const item = sessions.get(row.machineId)?.find(item => item.name === row.session);
   if (!item || !sessionRunning(item)) return;
-  if (command === "mcp" && row.reloadReceipt && canReloadNow(row.reloadReceipt)) {
-    try { await supervisorCommandSession(row.machineId, row.session).step(row.reloadReceipt.client_ref, "reload_now"); }
-    catch (error) { toast(String(error), { failure: true }); }
-    return;
-  }
-  pendingCardCommand = { machineId: row.machineId, session: row.session, birth: item.started_at, command, reloadNow: Boolean(row.queuedReloadReason), asked: command === "mcp" && row.reloadCommand !== undefined };
+  pendingCardCommand = {
+    machineId: row.machineId, session: row.session, birth: item.started_at, command,
+    reloadNow: Boolean(row.queuedReloadReason),
+    queuedReloadRef: command === "mcp" && canReloadNow(row.reloadReceipt) ? row.reloadReceipt?.client_ref : undefined,
+    asked: command === "mcp" && row.reloadCommand !== undefined,
+  };
   renderConversationList();
   try {
     if (selectedMachineId !== row.machineId || selectedSession !== row.session || conversationConnection(row.machineId, row.session)?.phase !== "live") await openSession(row.machineId, row.session);
@@ -231,6 +231,11 @@ function runPendingCardCommand(machineId: string, session: string): void {
   if (conversationConnection(machineId, session)?.phase !== "live") return;
   pendingCardCommand = undefined;
   const commands = supervisorCommandSession(machineId, session);
+  if (intent.queuedReloadRef) {
+    void commands.step(intent.queuedReloadRef, "reload_now")
+      .catch(error => { toast(String(error), { failure: true }); renderConversationList(); });
+    return;
+  }
   const entry = commands.entries.find(item => item.id === intent.command);
   if (intent.command === "finish") {
     const reason = supervisorCommandUnavailable(machineId, session);

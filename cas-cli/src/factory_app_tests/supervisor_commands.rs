@@ -69,6 +69,19 @@ async fn reload_cassy_requires_a_replacement_live_registry_pid_and_version() {
             }).await.expect("OpenCode detects the installed build during the active turn");
             assert!(daemon.supervisor_commands.auto_reload.waiting.unwrap().contains("turn"));
             assert!(!request.exists());
+            daemon.app.mux.get_mut(&name).unwrap().feed("\x1bc┃\r\n┃ Cassy-Supervisor · OpenCode over ACP\r\n╹▀▀".as_bytes()).unwrap();
+            state.liveness = cas_mux::OpenCodeLiveness::Idle;
+            cas_mux::persist_opencode_session_state(&state_path, &state).unwrap();
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while !request.exists() {
+                    daemon.advance_auto_reload();
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            }).await.expect("the first quiet turn requests a plugin reconnect");
+            assert!(daemon.supervisor_commands.auto_reload.waiting.is_none());
+            std::fs::remove_file(&request).unwrap();
+            state.liveness = cas_mux::OpenCodeLiveness::Busy;
+            cas_mux::persist_opencode_session_state(&state_path, &state).unwrap();
             let receipt = daemon.dispatch_supervisor_command(run, "reload".into(), owner.clone()).await.unwrap();
             assert!(matches!(receipt, DaemonMessage::SupervisorCommandReceipt { receipt } if receipt.phase == Phase::Queued && receipt.can_reload_now));
             let step = Request::Step { key: crate::ui::factory::supervisor_commands::SupervisorCommandKey::ReloadNow };

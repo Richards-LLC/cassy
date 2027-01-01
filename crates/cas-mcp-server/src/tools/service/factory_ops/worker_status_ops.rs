@@ -69,18 +69,17 @@ impl CasService {
             .map(|snapshot| crate::factory_binary_skew::render(&snapshot, factory_session.as_deref()))
             .unwrap_or_else(|reason| format!("Factory MCP versions: unavailable ({reason})"));
         if !qa_progress.is_empty() { binary_versions.push_str(&format!("\n{qa_progress}")); }
-        let registered: std::collections::HashSet<_> = scoped_workers.iter()
-            .filter(|agent| cas_runtime::agent_liveness::is_live_factory_worker(agent))
-            .map(|agent| agent.name.as_str()).collect();
-        let since = now - chrono::Duration::minutes(crate::factory_build_routing::SPAWN_IN_FLIGHT_MINUTES);
-        let queued = crate::store::open_spawn_queue_store(&self.inner.cas_root)
-            .and_then(|queue| Ok(queue.starting_workers(since)?))
-            .map(|rows| rows.into_iter()
-                .filter(|(session, name)| factory_session.as_ref().is_none_or(|id| session.as_ref() == Some(id))
-                    && !registered.contains(name.as_str()))
-                .collect::<std::collections::HashSet<_>>().len().to_string())
-            .unwrap_or_else(|_| "unknown".into());
-        let counts = format!("Registered active workers: {} | Queued or starting launches: {queued}", registered.len());
+        let launch_counts = |registered: &std::collections::HashSet<String>| {
+            let since = now - chrono::Duration::minutes(crate::factory_build_routing::SPAWN_IN_FLIGHT_MINUTES);
+            let queued = crate::store::open_spawn_queue_store(&self.inner.cas_root)
+                .and_then(|queue| Ok(queue.starting_workers(since)?))
+                .map(|rows| rows.into_iter()
+                    .filter(|(session, name)| factory_session.as_ref().is_none_or(|id| session.as_ref() == Some(id))
+                        && !registered.contains(name.as_str()))
+                    .collect::<std::collections::HashSet<_>>().len().to_string())
+                .unwrap_or_else(|_| "unknown".into());
+            format!("Registered active workers: {} | Queued or starting launches: {queued}", registered.len())
+        };
         // Admission also reserves slots for launches that have not registered yet.
         binary_versions.push_str(&match crate::factory_build_routing::live_workers(&self.inner.cas_root) {
             Ok(live) => format!("\nWorker capacity: {}", live.render(&config).replacen(" live on this machine", " slots occupied on this machine", 1)),
@@ -127,6 +126,15 @@ impl CasService {
         let scoped_worker_count = scoped_workers.len();
         let compact = req.full != Some(true) && req.detail != Some(true) && req.summary != Some(true);
         if req.summary == Some(true) && req.full != Some(true) {
+            let registered = scoped_workers.iter()
+                .filter(|agent| agent.status == AgentStatus::Active)
+                .filter(|agent| match agent.pid {
+                    Some(_) => agent_process_is_alive(agent),
+                    None => cas_runtime::agent_liveness::is_live_factory_worker(agent),
+                })
+                .map(|agent| agent.name.clone())
+                .collect();
+            let counts = launch_counts(&registered);
             let mut summary = render_worker_liveness_summary_scoped(
                 &liveness_rows,
                 &scoped_workers,
@@ -395,6 +403,7 @@ impl CasService {
             .filter(|agent| agent.role == AgentRole::Worker)
             .map(|agent| agent.name.clone())
             .collect();
+        let counts = launch_counts(&live_worker_names);
         let died_section = super::super::orphan_recovery::format_recently_died_while_leased(
             &self.inner.cas_root,
             store.as_ref(),

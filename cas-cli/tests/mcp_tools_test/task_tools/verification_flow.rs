@@ -7161,7 +7161,7 @@ async fn test_epic_close_refuses_an_epic_branch_that_never_reached_the_default_b
         repo,
         &["remote", "add", "origin", "git@github.com:org/cas-9452.git"],
     );
-    std::fs::write(repo.join("seed.txt"), "seed\n").unwrap();
+    std::fs::write(repo.join("seed.txt"), "seed\nobsolete\n").unwrap();
     proof_boundary_git(repo, &["add", "seed.txt"]);
     proof_boundary_git(repo, &["commit", "-q", "-m", "seed"]);
     proof_boundary_git(repo, &["checkout", "-q", "-b", "epic/cas-9452"]);
@@ -7258,7 +7258,8 @@ async fn test_epic_close_refuses_an_epic_branch_that_never_reached_the_default_b
     let removed = head_of(repo);
     git(&["revert", "--no-edit", "HEAD"]);
     std::fs::write(repo.join("extra.txt"), "other epic work").unwrap();
-    git(&["add", "extra.txt"]);
+    std::fs::write(repo.join("seed.txt"), "seed\n").unwrap();
+    git(&["add", "extra.txt", "seed.txt"]);
     git(&["commit", "-qm", "other epic work"]);
     let source = head_of(repo);
     git(&["checkout", "-q", "main"]);
@@ -7318,7 +7319,14 @@ esac
     let board = epic_status_of(declared.id.clone()).await;
     assert!(board.contains(&format!("Published: confirmed v1.1.0 {landing}")), "{board}");
     assert!(board.contains(&format!("Installed: confirmed 1.1.0 {landing}")), "{board}");
-    // A build can retain the child while dropping the rest of the landing.
+    std::fs::write(repo.join("seed.txt"), "seed\nobsolete\nunrelated\n").unwrap();
+    git(&["commit", "-qam", "restore deleted line alongside unrelated work"]);
+    publish("v1.1.1", "HEAD");
+    let board = epic_status_of(declared.id.clone()).await;
+    assert!(board.contains("Published: unknown"), "{board}");
+    assert!(board.contains(&format!("Installed: confirmed 1.1.0 {landing}")), "{board}");
+
+    git(&["restore", "--source", &landing, "--staged", "--worktree", "seed.txt"]);
     git(&["rm", "extra.txt"]);
     git(&["commit", "-qm", "drop other epic work"]);
     publish("v1.2.0", "HEAD");

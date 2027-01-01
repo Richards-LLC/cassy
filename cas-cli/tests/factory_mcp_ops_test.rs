@@ -4997,6 +4997,15 @@ async fn test_worker_status_and_agent_list_agree_on_live_workers() {
 
     // Truly dead stale (no pid) — must not appear as live.
     env.register_stale_worker_with_clone_path("dead-stale", "/tmp/cas-wt-dead", 40);
+    let mut exited = Agent::new(Agent::generate_fallback_id(), "fresh-but-exited".into());
+    exited.role = AgentRole::Worker;
+    exited.pid = Some(i32::MAX as u32);
+    store.register(&exited).unwrap();
+
+    let mut request = factory_req("worker_status");
+    request.summary = Some(true);
+    let summary = get_text(&env.service.factory_request(Parameters(request)).await.unwrap());
+    assert!(summary.contains("Registered active workers: 2 |"), "{summary}");
 
     let status_text = get_text(
         &env.service
@@ -5017,7 +5026,7 @@ async fn test_worker_status_and_agent_list_agree_on_live_workers() {
 
     // Live identities from worker_status (named bullets) — AC2 count + identity.
     assert!(
-        status_text.contains("Workers (2)"),
+        status_text.contains("Workers (2)") && status_text.contains("Registered active workers: 2 |"),
         "worker_status operational count must be 2. Got:\n{status_text}"
     );
     for name in ["live-fresh", "live-stale-hb"] {
@@ -13710,13 +13719,27 @@ async fn test_epic_status_and_close_use_declared_target_branch_cas_50fe() {
 
     // A release on the earlier seed lacks the child, even with main ahead.
     git(&["tag", "v1.2.4", "epic/main-only"]);
-    let mut older = cas_store::NewQualityEvent::new("release|1.2.4", release.payload);
-    older.release_version = Some("v1.2.4".into());
-    cas_store::record_quality_event(&env.cas_root, &older).unwrap();
     let mut req = factory_req("epic_status");
     req.id = Some(epic.id.clone());
-    let older = get_text(&env.service.factory_request(Parameters(req)).await.unwrap());
+    let mut older = cas_store::NewQualityEvent::new("release|1.2.4", release.payload.clone());
+    older.release_version = Some("v1.2.4".into());
+    cas_store::record_quality_event(&env.cas_root, &older).unwrap();
+    let older = get_text(&env.service.factory_request(Parameters(req.clone())).await.unwrap());
     assert!(older.contains("Published: unknown"), "{older}");
+
+    git(&["checkout", "-q", "epic/main-only"]);
+    git(&["merge", "-q", "--ff-only", "main"]);
+    std::fs::write(project.join("extra.rs"), "// epic work after child\n").unwrap();
+    git(&["add", "extra.rs"]);
+    git(&["commit", "-qm", "finish epic"]);
+    git(&["checkout", "-q", "main"]);
+    git(&["merge", "-q", "--ff-only", "epic/main-only"]);
+    git(&["tag", "v1.2.5", &delivered_sha]);
+    let mut partial = cas_store::NewQualityEvent::new("release|1.2.5", release.payload);
+    partial.release_version = Some("v1.2.5".into());
+    cas_store::record_quality_event(&env.cas_root, &partial).unwrap();
+    let partial = get_text(&env.service.factory_request(Parameters(req)).await.unwrap());
+    assert!(partial.contains("epic_shipping: shipped") && partial.contains("Published: unknown"), "{partial}");
 
     std::fs::write(
         env.cas_root.join("config.toml"),

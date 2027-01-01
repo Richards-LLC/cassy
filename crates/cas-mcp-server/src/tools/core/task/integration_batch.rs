@@ -241,14 +241,26 @@ fn effect_survives(repo: &Path, base: Option<&str>, head: &str, build: &str) -> 
         }
     };
     let Some(delta) = final_delta(repo, base, head) else { return false; };
+    build_retains_delta(repo, base, head, build, &delta)
+}
+
+fn build_retains_delta(
+    repo: &Path, base: &str, head: &str, build: &str,
+    delta: &BTreeMap<Vec<u8>, (String, String)>,
+) -> bool {
     if head == build { return true; }
-    if ancestor(repo, head, build) {
-        return squash_content_survives_on_commit(repo, base, head, build, &delta);
+    let Some(changes) = tree_delta(repo, head, build) else { return false; };
+    let mut evolved = Vec::new();
+    for path in delta.keys().filter(|path| changes.contains_key(*path)) {
+        let Ok(path) = std::str::from_utf8(path) else { return false; };
+        // Line ownership alone has no added lines to follow for a deletion.
+        if !crate::delivery_identity::effect_stands(repo, base, head, build, path).unwrap_or(false) {
+            return false;
+        }
+        evolved.push(path.to_owned());
     }
-    // Across a squash there is no line history from the child to follow.
-    // Require exact blobs and modes on its changed paths, including deletions.
-    tree_delta(repo, head, build).is_some_and(|changes|
-        delta.keys().all(|path| !changes.contains_key(path)))
+    evolved.is_empty() || (ancestor(repo, head, build)
+        && squash_text_paths_survive(repo, base, head, build, &evolved))
 }
 
 /// The installed Cassy binary can only attest to its own source repository.
@@ -280,9 +292,22 @@ pub(crate) fn build_contains_epic(
             return false;
         }
     }
-    let source = epic.branch.as_deref().filter(|branch| *branch != destination)
-        .and_then(|branch| revision(repo, &freshest_target_ref(repo, branch)));
+    let branch = epic.branch.as_deref().filter(|branch| *branch != destination);
+    let source = branch.and_then(|branch| revision(repo, &freshest_target_ref(repo, branch)));
     let has_landing = landings.iter().any(Option::is_some);
+    if !has_landing {
+        if branch.is_some() && source.is_none() { return false; }
+        for tip in [d.factory_branch_anchor.as_deref(), source.as_deref()].into_iter().flatten() {
+            if !full_sha(tip) || !ancestor(repo, tip, &target) || !ancestor(repo, tip, build) {
+                return false;
+            }
+            let base = d.factory_branch_start.as_ref().map(|start| start.base_sha.as_str());
+            if (base.is_some() || revision(repo, &format!("{tip}^1")).is_some())
+                && !effect_survives(repo, base, tip, build) {
+                return false;
+            }
+        }
+    }
     let mut proven = has_landing;
     for child in children {
         let delivery = &child.deliverables;
@@ -362,7 +387,7 @@ fn tag_contains_batch_squash(repo: &Path, batch: &IntegrationBatchEvidence, tag_
     String::from_utf8_lossy(&history).lines().any(|line| {
         let Some((candidate, parent)) = line.split_once(' ') else { return false };
         final_delta(repo, parent, candidate).as_ref() == Some(&expected)
-            && squash_content_survives_on_commit(repo, parent, candidate, tag_sha, &expected)
+            && build_retains_delta(repo, parent, candidate, tag_sha, &expected)
     })
 }
 

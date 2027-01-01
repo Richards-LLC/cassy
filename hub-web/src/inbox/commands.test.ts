@@ -32,7 +32,7 @@ async function setup() {
   const machineKeys = await generateKeyPair();
   const machine = await cloud.enrollMachine("hub-soundwave", ["proj-cas"], await exportPublicKey(machineKeys.publicKey));
   const sessionId = await sessionRoutingId(SESSION_NAME);
-  const target = { machineId: machine.id, hubId: "hub-soundwave", projectId: "proj-cas", sessionId, sessionName: SESSION_NAME };
+  const target = { machineId: machine.id, hubId: "hub-soundwave", projectId: "proj-cas", sessionId, sessionName: SESSION_NAME, databaseId: "db-soundwave" };
   const scope = [{ hub_id: "hub-soundwave", project_id: "proj-cas", session_id: null, operations: ["operator_message"] }];
   return { cloud, machine, machineKeys, target, scope };
 }
@@ -80,14 +80,14 @@ describe("offline operator messages (§10)", () => {
       operation: "operator_message",
       machineKeyId: machine.commandKeyId,
     });
-    expect(JSON.parse(new TextDecoder().decode(plain))).toMatchObject({ body: "Ship it once soundwave is back", session_name: SESSION_NAME });
+    expect(JSON.parse(new TextDecoder().decode(plain))).toMatchObject({ body: "Ship it once soundwave is back", session_name: SESSION_NAME, database_id: target.databaseId });
 
     const desktop = await device(cloud, "desktop", []);
     const machines = async () => ({ has: () => true });
     await replayRound({ client: desktop.client, store: desktop.store, issuer: desktop.issuer, identity: desktop.identity, machines, refreshKeys: desktop.refreshKeys });
     const [history] = await desktop.store.events(cloud.accountId, "1");
     expect(history.eventId).toBe(queued.historyEventId);
-    expect(history.plaintext).toMatchObject({ type: "cas.operator.turn", snapshot: { prompt: "Ship it once soundwave is back", command_id: queued.commandId } });
+    expect(history.plaintext).toMatchObject({ type: "cas.operator.turn", snapshot: { prompt: "Ship it once soundwave is back", command_id: queued.commandId, database_id: target.databaseId } });
 
     cloud.acceptCommand(queued.commandId);
     const [synced] = await syncCommands(phone.context);

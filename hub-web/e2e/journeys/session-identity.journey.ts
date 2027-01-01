@@ -90,6 +90,8 @@ test(`HUB-J14 a ${evidence} catalog ${order === "catalog-first" ? "before" : "af
       if (url.pathname === "/v1/sessions") await catalogReady;
       return fetch(...args);
     };
+    // Load the removal fence before holding back the journal restore.
+    let loadingRemovals = true;
     const original = IDBFactory.prototype.open;
     const pending: (() => void)[] = [];
     let released = false;
@@ -97,6 +99,7 @@ test(`HUB-J14 a ${evidence} catalog ${order === "catalog-first" ? "before" : "af
     IDBFactory.prototype.open = function(...args: Parameters<IDBFactory["open"]>) {
       const request = original.apply(this, args);
       if (args[0] === "cas-commander-delivery-v2") {
+        if (loadingRemovals) { loadingRemovals = false; return request; }
         const setter = Object.getOwnPropertyDescriptor(IDBRequest.prototype, "onsuccess")!.set!;
         Object.defineProperty(request, "onsuccess", { set(callback) {
           setter.call(request, (event: Event) => { const run = () => callback.call(request, event); if (released) run(); else pending.push(run); });

@@ -265,8 +265,10 @@ All entries reviewed 2026-12-22. Dates are release dates.
 Full results, limits and sources: [the harness communication spike](../spikes/2027-01-01-harness-communication.md). Labels: **[M]** measured, **[D]** documented or read in source, **[I]** inferred. Releases after 2.6.7 are not
 triaged here.
 
-- **A message joins at the next step and never interrupts a tool or a generation.** **[D, M]** On a local model the wait
-  is mostly generation: 8,740 s against 642 s in tools. **[M]** → 🔧 #3059.
+- **A message joins at the next step and never interrupts a tool or a generation.** **[D, M]** → ✅
+- **On a local model, re-reading prompts costs more than writing:** 7,353 s against 5,210 s over 477 requests. Four slots
+  share one 131,072-token cache with `--cache-ram 0`, so parallel sessions push each other out. **[M]** → 🔧 fix the
+  server's cache settings first (not tested yet), then measure again, #3059.
 - **Over ACP a second `session/prompt` is refused, but `_session/steering` is accepted.** **[M]** It is also in 2.6.4 and
   2.6.7 **[D]**. → 🔧 #3057, before ACP becomes the default.
 - **A shell call moves to the background after 120 s, or the model's own timeout of up to 600 s.** **[D]** A plugin can

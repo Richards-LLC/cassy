@@ -7,7 +7,7 @@ January 1, 2027. Covers Claude Code 2.1.358, Codex CLI 0.179.0, Antigravity CLI 
 - **Codex** has the message in about a second, but Cassy's own prompt tells it to hold the answer until the turn ends. **[M, D]**
 - **Antigravity** held the message until the turn ended, because of a default setting. **[M, D]**
 - **Claude Code** posts a first line quickly, then works for minutes before the final answer. **[M]**
-- **OpenCode on a local model** is slow because the model itself generates slowly. **[M]**
+- **OpenCode on a local model** spends more time re-reading long conversations than writing, because parallel sessions push each other out of the server's prompt cache. **[M]**
 
 The target is a real answer within 30 seconds typically, and within 60 seconds nine times in ten, while work is running.
 
@@ -21,14 +21,15 @@ The order is a judgement across harnesses, by expected effect on waiting time **
 | --- | --- | --- | --- | --- |
 | 1 | Answer an operator message in commentary before the next tool call, and stay silent on worker and CI notices. Role line in `crates/cas-pty/src/pty.rs`, message text in `crates/cas-notices/src/provenance.rs` | Codex | First answer fell from 137–138 s to 2.4–2.8 s, and every job still finished correctly **[M]** | In progress, no issue of its own |
 | 2 | Deliver messages during a turn and show the answer that sits beside a tool call | Antigravity | 144 of 145 traced waits of a minute or more were held to the end of the turn **[M]** | On `main` after v5.48.2 ([#3065](https://github.com/Richards-LLC/cassy/pull/3065)), part of [#3050](https://github.com/Richards-LLC/cassy/issues/3050) |
-| 3 | Front desk: Cassy answers from facts it already holds while the model is still writing | OpenCode, local models | 17 of 24 messages arrived during generation, which nothing else here can shorten **[M]** | Design proof in progress, [#3059](https://github.com/Richards-LLC/cassy/issues/3059) |
-| 4 | Move a supervisor's foreground command to the background after 15 s, and tell the model about background work | OpenCode | Real status answer in 6–9 s, where there was none before the job ended **[M]** | Open, [#3058](https://github.com/Richards-LLC/cassy/issues/3058) |
-| 5 | Send mid-turn messages through `_session/steering` over ACP | OpenCode | Without it, switching to ACP makes OpenCode slower to reach than the terminal **[M, D]** | In progress, [#3057](https://github.com/Richards-LLC/cassy/issues/3057) |
-| 6 | Use ACP by default where the harness has it. Needs rank 5 for OpenCode, and no lost messages or killed background work for Antigravity | Antigravity, OpenCode | ACP takes messages mid-turn on both **[M]** | In progress, [#3050](https://github.com/Richards-LLC/cassy/issues/3050). The lost-message fix is on `main` ([#3061](https://github.com/Richards-LLC/cassy/pull/3061)) |
-| 7 | Hand long questions to a background agent (Claude), wake on a finished job (Codex), reply before working (Antigravity), and use Claude's send-now key while a tool runs | Claude, Codex, Antigravity | See [each harness](#each-harness) | In progress, [#3060](https://github.com/Richards-LLC/cassy/issues/3060) |
-| 8 | Link progress notes to the question they answer. `mirror_note` in `commander_mirror.rs` always sends `reply_to: null` | Claude, Codex | Early replies reach Commander, but the question stays open **[M, D]** | No issue found |
-| 9 | Keep the conversation and the Cassy tools across a reload | OpenCode | A restart loses the conversation every time **[M]** | In progress, [#3056](https://github.com/Richards-LLC/cassy/issues/3056) |
-| 10 | Offer thinking levels for a running OpenCode supervisor | OpenCode | Cassy's choice, not an OpenCode limit **[D]**. Control, not speed | In progress, [#3054](https://github.com/Richards-LLC/cassy/issues/3054) |
+| 3 | Fix the model server's prompt-cache settings, so parallel sessions stop pushing each other out. This is a server setting, not Cassy code | OpenCode, local models | Reading prompts took 7,353 s, against 5,210 s of writing **[M]** | **Not tested yet**, [#3059](https://github.com/Richards-LLC/cassy/issues/3059) |
+| 4 | Front desk: Cassy answers from facts it already holds while the model is busy | OpenCode, local models | 17 of 24 messages arrived during a model step, reading or writing **[M]**. Measure again after rank 3, which may remove most of the need **[I]** | Design proof in progress, [#3059](https://github.com/Richards-LLC/cassy/issues/3059) |
+| 5 | Move a supervisor's foreground command to the background after 15 s, and tell the model about background work | OpenCode | Real status answer in 6–9 s, where there was none before the job ended **[M]** | Open, [#3058](https://github.com/Richards-LLC/cassy/issues/3058) |
+| 6 | Send mid-turn messages through `_session/steering` over ACP | OpenCode | Without it, switching to ACP makes OpenCode slower to reach than the terminal **[M, D]** | In progress, [#3057](https://github.com/Richards-LLC/cassy/issues/3057) |
+| 7 | Use ACP by default where the harness has it. Needs rank 6 for OpenCode, and no lost messages or killed background work for Antigravity | Antigravity, OpenCode | ACP takes messages mid-turn on both **[M]** | In progress, [#3050](https://github.com/Richards-LLC/cassy/issues/3050). The lost-message fix is on `main` ([#3061](https://github.com/Richards-LLC/cassy/pull/3061)) |
+| 8 | Hand long questions to a background agent (Claude), wake on a finished job (Codex), reply before working (Antigravity), and use Claude's send-now key while a tool runs | Claude, Codex, Antigravity | See [each harness](#each-harness) | In progress, [#3060](https://github.com/Richards-LLC/cassy/issues/3060) |
+| 9 | Link progress notes to the question they answer. `mirror_note` in `commander_mirror.rs` always sends `reply_to: null` | Claude, Codex | Early replies reach Commander, but the question stays open **[M, D]** | No issue found |
+| 10 | Keep the conversation and the Cassy tools across a reload | OpenCode | A restart loses the conversation every time **[M]** | In progress, [#3056](https://github.com/Richards-LLC/cassy/issues/3056) |
+| 11 | Offer thinking levels for a running OpenCode supervisor | OpenCode | Cassy's choice, not an OpenCode limit **[D]**. Control, not speed | In progress, [#3054](https://github.com/Richards-LLC/cassy/issues/3054) |
 
 Claude Code and Codex should stay on the terminal. Neither has ACP of its own, and an adapter would not answer sooner.
 
@@ -128,8 +129,13 @@ Cassy paths were read at `23cb62899c`, and the reload paths at `8ce2e47d5b`.
 
 ### OpenCode
 
-- **Cause.** Two supervisors on a local model spent 8,740 s generating and 642 s in tools. No message arrived during a tool call longer than 1 s. **[M]**
-- **The front desk is not proven.** Three standalone requests to the same model server finished in 2.6, 3.6 and 12.1 s, all correct **[M]**. It has not been tested inside Cassy, needs a free server slot, and its answers must be marked as Cassy's **[I]**.
+- **Cause.** Long conversations are read again from the start. One local server's log covers 477 requests in one afternoon **[M]**:
+  - Reading prompts took 7,353 s and writing took 5,210 s. Writing ran at 62 tokens per second at the median, 119 at best.
+  - 32 requests re-read 40,000 tokens or more. Together they took 5,114 s, the worst 523 s.
+  - Four slots share one 131,072-token cache, and the RAM prompt cache is off (`--cache-ram 0`). The log shows 45 slot purges and 28 forced full re-reads.
+- **Fix the cache settings first, then measure again.** No other setting has been tried yet.
+- **Tools are not the cause.** In two local-model supervisors, model steps took 8,740 s, including prompt reading, against 642 s in tools. No message arrived during a tool call longer than 1 s. **[M]**
+- **The front desk is not proven.** Three standalone requests to the same model server finished in 2.6, 3.6 and 12.1 s, all correct **[M]**. It has not been tested inside Cassy, and its answers must be marked as Cassy's. It also takes a slot and cache space, so it could cause the re-read it is meant to hide **[I]**.
 - **The 15 s limit is small and proven,** but removes a rare wait: 7 of 79 real shell calls passed 15 s **[M]**. Left alone, the model chose a 240 or 300 s foreground timeout in all six runs without the limit **[M]**.
 - **Lower effort gave no useful speed gain** in the live test **[M]**. Both slow supervisors ran at extra-high effort by accident, fixed in v5.43.0 **[D]**. On the model tested, changing effort mid-session makes the server read the whole conversation again **[M]**.
 - **Cassy does not mention background work.** Its 910-token supervisor contract says nothing about background commands or subagents **[M]**. The foreground guard names `run_in_background`, but OpenCode's parameter is `background`, and the plugin drops the warning anyway **[D]**.
@@ -175,6 +181,7 @@ Work on Grok stopped early. No real Grok model answered: the saved login returne
 All of these happened during the work **[M]**.
 
 - **Counting only final answers.** The baseline script ignored `progress` rows. Any rerun should count them.
+- **Blaming slow writing for OpenCode's waits.** An earlier version of this research put the local model at 7 to 8 tokens per second. That divided output by the whole model step, which includes reading the prompt and waiting for a slot. The server log shows 62 tokens per second at the median.
 - **Matching Codex messages by `notification_id`.** Codex logs carry `[cas #id …]` instead. Take the earliest match; a later copy in a successor session looked like a 350 s delivery delay.
 - **Running Codex in the workspace sandbox inside another sandbox.** Every command failed, so that round was discarded and rerun with full access.
 - **Steering Codex with a subagent's turn ID.** It was refused. Filter `turn/started` by thread.

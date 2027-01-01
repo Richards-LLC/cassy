@@ -17,6 +17,16 @@ const NAMED_PREFIX: &str = ".opencode-";
 /// settings folder rather than adding to it.
 pub(crate) const CONFIG_DIR_ENV: &str = "OPENCODE_CONFIG_DIR";
 
+/// Variables OpenCode puts ahead of a profile's own folders. One left in the
+/// user's shell would run another profile's settings or open its logins.
+pub const PROFILE_OVERRIDES: [&str; 5] = [
+    "OPENCODE_DB",
+    "OPENCODE_CONFIG",
+    "OPENCODE_CONFIG_CONTENT",
+    "OPENCODE_CLI_CONFIG_CONTENT",
+    "OPENCODE_TEST_HOME",
+];
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpenCodeProfile {
     pub name: String,
@@ -104,16 +114,19 @@ impl OpenCodeProfile {
 
     /// Variables to unset in a process that is to run `main`.
     pub fn main_env_remove() -> Vec<String> {
-        let mut remove = vec![ACCOUNT_ROOT_ENV.to_string(), CONFIG_DIR_ENV.to_string()];
-        if let Some(root) = selected_root() {
-            remove.extend(
-                ["XDG_DATA_HOME", "XDG_STATE_HOME"]
-                    .into_iter()
-                    .filter(|key| std::env::var_os(key).is_some_and(|value| Path::new(&value).starts_with(&root)))
-                    .map(String::from),
-            );
-        }
-        remove
+        let root = selected_root();
+        // Cassy's own value for a named profile or for one agent, not the user's.
+        let cassys = |key: &&str| {
+            std::env::var_os(key).map(PathBuf::from).is_some_and(|path| {
+                root.as_ref().is_some_and(|root| path.starts_with(root))
+                    || path.to_string_lossy().contains(&format!("/{}/", crate::opencode::AGENTS_DIRECTORY))
+            })
+        };
+        [ACCOUNT_ROOT_ENV, CONFIG_DIR_ENV].into_iter()
+            .chain(PROFILE_OVERRIDES)
+            .chain(["XDG_DATA_HOME", "XDG_STATE_HOME"].into_iter().filter(cassys))
+            .map(String::from)
+            .collect()
     }
 
     /// Make `config` run this profile whatever this process has selected.
@@ -122,11 +135,36 @@ impl OpenCodeProfile {
             let ours = root_env(&selected);
             config.env.retain(|entry| !ours.contains(entry));
         }
-        match &self.root {
-            Some(root) => config.env.extend(root_env(root)),
-            None => config.env_remove.extend(Self::main_env_remove()),
+        let remove = match &self.root {
+            Some(root) => {
+                config.env.extend(root_env(root));
+                PROFILE_OVERRIDES.map(String::from).to_vec()
+            }
+            None => Self::main_env_remove(),
+        };
+        remove_ambient(config, remove);
+    }
+}
+
+/// Unset `keys` for `config`, except those the launch sets itself: removal wins
+/// over a value.
+pub(crate) fn remove_ambient(config: &mut PtyConfig, keys: impl IntoIterator<Item = String>) {
+    for key in keys {
+        if !config.env.iter().any(|(set, _)| *set == key) {
+            config.env_remove.push(key);
         }
     }
+}
+
+/// Where an agent on the profile in `root` keeps its database and state, under
+/// its own folder. The same agent name on another profile must not open them:
+/// the database holds the logins it was created with. One directly in the
+/// agent's folder is from before profiles and could be anyone's, so none opens it.
+pub(crate) fn agent_subfolder(root: Option<&Path>) -> String {
+    use sha2::{Digest, Sha256};
+    let Some(root) = root else { return MAIN_PROFILE.to_string() };
+    let digest = Sha256::digest(root.as_os_str().as_encoded_bytes());
+    format!("profile-{}", digest[..8].iter().map(|byte| format!("{byte:02x}")).collect::<String>())
 }
 
 /// The named profile this process runs under.
@@ -161,6 +199,7 @@ mod tests {
     fn the_chosen_profile_reaches_every_opencode_agent_and_no_other_harness() {
         let mut env = crate::test_env_guard::TestEnvGuard::new();
         env.set(ACCOUNT_ROOT_ENV, "/home/u/.opencode-work");
+        env.set("OPENCODE_CONFIG", "/home/u/other.json");
         let value = |config: &PtyConfig, key: &str| config.env.iter().rev().find(|(name, _)| name == key).map(|(_, value)| value.clone());
         let launch = |name: &str, role: &str| PtyConfig::opencode(name, role, "/tmp".into(), None, None, None, None, None, None);
         for (name, role) in [("lead", "supervisor"), ("one", "worker")] {
@@ -170,6 +209,8 @@ mod tests {
             for own in ["OPENCODE_DB", "XDG_STATE_HOME"] {
                 assert!(value(&config, own).unwrap().contains(&format!("agents/{name}/")), "{role} {own}");
             }
+            assert!(config.env_remove.iter().any(|key| key == "OPENCODE_CONFIG"));
+            assert!(!config.env_remove.iter().any(|key| key == "OPENCODE_DB" || key == "OPENCODE_CONFIG_CONTENT"));
         }
         let claude = PtyConfig::claude("two", "worker", "/tmp".into(), None, None, None, None, None, None);
         let codex = PtyConfig::codex("three", "worker", "/tmp".into(), None, None, None, None, None, None);
@@ -182,5 +223,27 @@ mod tests {
         OpenCodeProfile { name: MAIN_PROFILE.into(), root: None }.select(&mut main);
         assert_eq!(value(&main, CONFIG_DIR_ENV), None);
         assert!(main.env_remove.iter().any(|key| key == ACCOUNT_ROOT_ENV));
+        assert!(!main.env_remove.iter().any(|key| key == "XDG_STATE_HOME" || key == "OPENCODE_DB"));
+    }
+
+    #[test]
+    fn one_agent_name_on_two_profiles_never_shares_a_database_or_state() {
+        let mut env = crate::test_env_guard::TestEnvGuard::new();
+        let mut seen = std::collections::BTreeSet::new();
+        for root in [None, Some("/home/u/.opencode-work"), Some("/home/u/.opencode-play"), Some("/home/u/.opencode-work")] {
+            match root {
+                Some(root) => env.set(ACCOUNT_ROOT_ENV, root),
+                None => env.remove(ACCOUNT_ROOT_ENV),
+            }
+            let config = PtyConfig::opencode("gru", "supervisor", "/tmp/p".into(), None, None, None, None, None, None);
+            for key in ["OPENCODE_DB", "XDG_STATE_HOME"] {
+                let (_, path) = config.env.iter().rev().find(|(name, _)| name == key).unwrap();
+                // Retiring an agent removes this one folder.
+                assert!(path.starts_with("/tmp/p/.cas/opencode/agents/gru/"), "{path}");
+                assert_ne!(path, "/tmp/p/.cas/opencode/agents/gru/opencode.db");
+                seen.insert(path.clone());
+            }
+        }
+        assert_eq!(seen.len(), 6, "main, work and play, and work again on its own: {seen:?}");
     }
 }

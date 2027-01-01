@@ -297,7 +297,8 @@ pub fn settle_opencode_launch(config: &mut PtyConfig) -> Result<(), String> {
     let database = config.env.iter().rev().find(|(key, _)| key == DATABASE_ENV);
     if let Some(folder) = database.and_then(|(_, path)| Path::new(path).parent()) {
         std::fs::create_dir_all(folder)
-            .and_then(|()| folder.ancestors().take(2).try_for_each(close_agent_folders))
+            // Its profile's folder, its own and the one of all agents.
+            .and_then(|()| folder.ancestors().take(3).try_for_each(close_agent_folders))
             .map_err(|error| format!("could not prepare {}: {error}", folder.display()))?;
     }
     config.env[inline].1 = settings;
@@ -532,7 +533,7 @@ exit $code
             "worker", role, root.path().to_path_buf(), None, None, None, model, Some("high"), None,
         );
         config.env.push(("PATH".to_string(), format!("{}:/usr/bin:/bin", root.path().display())));
-        let folder = root.path().join(".cas/opencode/agents/worker");
+        let folder = root.path().join(".cas/opencode/agents/worker/main");
         let database = folder.join("opencode.db");
         let settled = settle_opencode_launch(&mut config.clone());
         assert_eq!(folder.exists(), settled.is_ok());

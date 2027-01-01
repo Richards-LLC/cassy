@@ -148,7 +148,7 @@ fn test_opencode_profile_reaches_opencode_or_is_refused() {
     let bin = TempDir::new().unwrap();
     std::fs::create_dir(home.path().join(".opencode-work")).unwrap();
     let stub = bin.path().join("opencode");
-    std::fs::write(&stub, "#!/bin/sh\necho \"${OPENCODE_CONFIG_DIR:-unset} ${XDG_DATA_HOME:-unset} $*\"\n").unwrap();
+    std::fs::write(&stub, "#!/bin/sh\necho \"${OPENCODE_CONFIG_DIR:-unset} ${XDG_DATA_HOME:-unset} ${OPENCODE_DB-}${OPENCODE_CONFIG-}$*\"\n").unwrap();
     std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
     let opencode = |args: &[&str]| {
         let mut command = cas_cmd();
@@ -156,15 +156,26 @@ fn test_opencode_profile_reaches_opencode_or_is_refused() {
             .env("PATH", format!("{}:/usr/bin:/bin", bin.path().display()))
             .env_remove("CAS_OPENCODE_ACCOUNT_DIR").env_remove("OPENCODE_CONFIG_DIR")
             .env_remove("XDG_DATA_HOME").env_remove("XDG_CONFIG_HOME")
+            // Left over from another profile's shell.
+            .env("OPENCODE_DB", "/play/opencode.db").env("OPENCODE_CONFIG", "/play/opencode.json")
             .arg("opencode").args(args);
         command.assert()
     };
 
     let root = home.path().join(".opencode-work");
-    opencode(&["--bare", "work", "--continue"]).success().stdout(predicate::str::contains(format!(
-        "{0}/config/opencode {0}/data --continue --standalone", root.display()
-    )));
-    opencode(&["--bare", "main"]).success().stdout(predicate::str::contains("unset unset"));
+    // OpenCode's shared server answers for the profile that started it.
+    for (args, sent) in [
+        (&["--bare", "work", "--continue"][..], "--continue --standalone"),
+        (&["--bare", "work", "."], ". --standalone"),
+        (&["--bare", "work", "models"], "models --standalone"),
+        (&["--bare", "work", "run", "--", "hi"], "run --standalone -- hi"),
+        (&["--bare", "work", "debug", "paths"], "debug paths"),
+        (&["login", "work", "deepseek"], "auth login deepseek --standalone"),
+    ] {
+        opencode(args).success().stdout(predicate::str::contains(format!("{0}/config/opencode {0}/data {sent}\n", root.display())));
+    }
+    opencode(&["--bare", "main", "models"]).success().stdout(predicate::str::contains("unset unset models\n"));
+    opencode(&["login", "main"]).success().stdout(predicate::str::contains("unset unset auth login\n"));
     // Several profiles and no terminal: the user's own setup, without asking.
     opencode(&["--bare"]).success().stdout(predicate::str::contains("unset unset"));
     opencode(&["--list-profiles"]).success()
@@ -173,6 +184,13 @@ fn test_opencode_profile_reaches_opencode_or_is_refused() {
         opencode(launch).failure()
             .stderr(predicate::str::contains("Profiles here: main, work").and(predicate::str::contains("cas opencode login wrok")));
     }
+    // Factory commands stay commands, with or without a profile before them.
+    for command in [&["doctor", "--help"][..], &["work", "doctor", "--help"], &["--workers", "1", "sessions", "--help"]] {
+        opencode(command).success().stdout(predicate::str::contains("Usage: cas opencode"));
+    }
+    opencode(&["sessions"]).success();
+    opencode(&["login", "doctor"]).failure().stderr(predicate::str::contains("is a command"));
+    assert!(!home.path().join(".opencode-doctor").exists());
 }
 
 /// Helper: run `cas default <provider>` with HOME pointed at a TempDir

@@ -1633,8 +1633,9 @@ impl PtyConfig {
         ];
         // The chosen profile, for this process only: the daemon also starts
         // other harnesses.
-        if let Some(root) = crate::opencode_profile::selected_root() {
-            env.extend(crate::opencode::root_env(&root));
+        let profile = crate::opencode_profile::selected_root();
+        if let Some(root) = &profile {
+            env.extend(crate::opencode::root_env(root));
         }
         // Its own database, and its own state folder: that one holds the
         // operator's last effort pick, which would outrank this launch's.
@@ -1642,7 +1643,8 @@ impl PtyConfig {
             .cloned()
             .unwrap_or_else(|| cwd.join(".cas"))
             .join(crate::opencode::AGENTS_DIRECTORY)
-            .join(name);
+            .join(name)
+            .join(crate::opencode_profile::agent_subfolder(profile.as_deref()));
         env.push((
             crate::opencode::DATABASE_ENV.to_string(),
             state.join("opencode.db").to_string_lossy().to_string(),
@@ -1736,7 +1738,7 @@ impl PtyConfig {
         ];
 
         let (command, args) = maybe_wrap_with_nice("opencode", args, role);
-        Self {
+        let mut config = Self {
             command,
             args,
             cwd: Some(cwd),
@@ -1744,7 +1746,11 @@ impl PtyConfig {
             env_remove: vec![],
             rows: 24,
             cols: 80,
+        };
+        if profile.is_some() {
+            crate::opencode_profile::remove_ambient(&mut config, crate::PROFILE_OVERRIDES.map(String::from));
         }
+        config
     }
 
     /// Create config for a Grok Build CLI instance (EPIC cas-8888, cas-6569
@@ -6911,7 +6917,7 @@ esac
         assert_eq!(config.args[1..], ["--standalone", "--auto", "--session", session]);
         assert_eq!(env_value("OPENCODE_DISABLE_FREE_MODELS"), Some("1"));
         assert!(env_value("OPENCODE_FLAGS").is_some_and(|flags| flags.ends_with(",-machines")));
-        let state = cwd.join(".cas/opencode/agents/open-worker");
+        let state = cwd.join(".cas/opencode/agents/open-worker/main");
         assert_eq!(env_value("OPENCODE_DB"), state.join("opencode.db").to_str());
         assert_eq!(env_value("XDG_STATE_HOME"), state.join("state").to_str());
 

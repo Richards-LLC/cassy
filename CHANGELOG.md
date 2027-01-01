@@ -7,6 +7,69 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [5.47.0] - 2027-01-01
+
+### Added — Factory
+
+- **Run a factory on a chosen OpenCode profile** — Was: `cas opencode` always
+  used your main OpenCode setup, and a profile name was an error. Now:
+  `cas opencode work` runs the supervisor and its OpenCode workers on the
+  settings in `~/.opencode-work`. `cas opencode login work` creates
+  and signs in a profile, `--list-profiles` lists them and `--bare` opens plain
+  OpenCode on one. A terminal asks when there are several. An unknown name
+  stops the launch. Claude and Codex agents in the same factory keep their own
+  accounts. Factory agents take a profile's logins from its `auth.json`, not
+  from `cas opencode login`, which signs in plain OpenCode.
+- **Workers stuck on refused tool calls are visible** — Was: a worker could have
+  tool call after tool call refused by the workspace rules while `worker_status`
+  showed it as healthy. Now: three refusals within five minutes add a line under
+  that worker with the count, rule and last path, and its supervisor gets one
+  notice per streak.
+- **Antigravity and OpenCode can run over the Agent Client Protocol** — Was:
+  Cassy drove both only by typing into and reading their terminal screens.
+  Now: `cas config set harness.antigravity.transport acp` or
+  `harness.opencode.transport acp` starts new agents on the harness's own ACP
+  server, with prompts, cancels, permission requests and shutdown as protocol
+  messages. File and shell calls are judged by the same workspace guard. The
+  default stays `pty`; Claude, Codex and Grok are unchanged. Rewind is not
+  offered over ACP, because neither server has one.
+
+### Added — Commander
+
+- **Clear works for OpenCode** — Was: Commander listed Clear as unavailable for
+  an OpenCode supervisor. Now: it opens a fresh conversation, on either
+  transport, and later replies come from it. Workers keep running.
+
+### Fixed — Commander
+
+- **Replies to finished background tasks arrive** — Was: when a background
+  command finished after a turn, the answer Antigravity or OpenCode then wrote
+  never reached Commander. Now: it is mirrored as its own reply, on either
+  transport.
+- **OpenCode answers no longer go missing** — Was: a finished answer was lost
+  when another message joined the same turn and that turn was interrupted, and
+  nothing reached Commander after `/clear` in the OpenCode pane. Now: the answer
+  is mirrored, and replies follow the new conversation.
+- **Antigravity questions appear once** — Was: a finished background command
+  listed the earlier question a second time. Now: it appears once.
+
+### Fixed — Factory
+
+- **A restarted supervisor is recognized on its first call** — Was: after an
+  automatic handoff, the new supervisor's first Cassy calls could fail with
+  "Registration changed" until it registered by hand. Now: the factory
+  registers the new supervisor when it starts the pane. Workers keep their
+  tasks and panes, and the previous supervisor stays refused.
+
+### Fixed — Tasks
+
+- **A slow close no longer fails at its last check** — Was: when earlier checks
+  used most of a close's response time, the merge check got only what was left
+  and refused a valid delivery, so the worker had to close again. Now: the merge
+  check keeps its own time limit, and a close that outlasts the response finishes
+  in the background and records its outcome. A merge check that exceeds its own
+  limit still refuses, and says how long it took and what to do (#3030).
+
 ## [5.46.0] - 2027-01-01
 
 ### Changed — Factory

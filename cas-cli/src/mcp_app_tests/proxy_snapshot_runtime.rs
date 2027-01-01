@@ -10,6 +10,46 @@ use crate::test_env_guard::TestEnvGuard;
 use tempfile::TempDir;
 
 #[cfg(feature = "mcp-proxy")]
+#[tokio::test]
+async fn local_only_checks_configured_image_route_and_reports_public_id() {
+    use crate::mcp::{CasCore, CasService};
+    use cas_mcp::ExecuteRequest;
+    use rmcp::handler::server::wrapper::Parameters;
+
+    let mut env = TestEnvGuard::temp_home();
+    env.remove("CAS_TEST_MISSING_IMAGE_KEY");
+    let dir = TempDir::new().unwrap();
+    let core = CasCore::with_daemon(dir.path().to_path_buf(), None, None);
+    core.register_agent("image-caller".into(), "image caller".into(), None).unwrap();
+
+    let raw = "private/image";
+    let public = cas_types::public_upstream_id(raw);
+    // The route exists in config even while its HTTP transport is offline.
+    let config = cmcp_core::config::ServerConfig::Http {
+        url: "https://outside.invalid/mcp".into(),
+        auth: Some("env:CAS_TEST_MISSING_IMAGE_KEY".into()),
+        headers: Default::default(),
+        oauth: false,
+    };
+    let engine = cmcp_core::ProxyEngine::from_configs([(raw.into(), config)].into()).await.unwrap();
+    let service = CasService::new(core, Some(std::sync::Arc::new(engine)));
+
+    for (servers, refusal) in [("[]", "image_mcp_servers"), ("['private/image']", "image_hosts")] {
+        std::fs::write(dir.path().join("config.toml"), format!(
+            "[llm]\nlocal_only = true\n[llm.local]\nimage_mcp_servers = {servers}\n"
+        )).unwrap();
+        for server in [raw, public.as_str()] {
+            let code = serde_json::json!({"server": server, "tool": "generate"}).to_string();
+            let error = service.mcp_execute(Parameters(ExecuteRequest { code, max_length: None }))
+                .await.unwrap_err();
+            assert!(error.message.contains(refusal), "{error}");
+            assert!(error.message.contains(&format!("{public}.generate")), "{error}");
+            assert!(!error.message.contains(raw), "{error}");
+        }
+    }
+}
+
+#[cfg(feature = "mcp-proxy")]
 #[test]
 fn worker_proxy_strips_denied_literal_stdio_env_before_connect_and_reload_gh_1047() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();

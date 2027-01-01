@@ -43,7 +43,7 @@ pub fn check_native(root: &Path, name: &str, input: Option<&Value>) -> Result<()
         return Ok(());
     }
     if let Some(local) = LocalConfig::load(root).map_err(|e| e.to_string())? {
-        check(&local, server, tool, input.and_then(Value::as_object), None)?;
+        check(&local, server, server, tool, input.and_then(Value::as_object), None)?;
     }
     Ok(())
 }
@@ -51,6 +51,7 @@ pub fn check_native(root: &Path, name: &str, input: Option<&Value>) -> Result<()
 pub fn check(
     local: &LocalConfig,
     server: &str,
+    public_server: &str,
     tool: &str,
     args: Option<&Map<String, Value>>,
     endpoint: Option<&str>,
@@ -58,7 +59,7 @@ pub fn check(
     let name = compact(tool);
     if !local.external_web_ok && web_tool(&name) {
         return Err(format!(
-            "llm.local.external_web_ok=false refused {server}.{tool}"
+            "llm.local.external_web_ok=false refused {public_server}.{tool}"
         ));
     }
     let listed = !server.is_empty() && local.image_mcp_servers.iter().any(|s| s == server);
@@ -72,7 +73,7 @@ pub fn check(
     }
     if !listed {
         return Err(format!(
-            "llm.local_only=true refused image tool {server}.{tool}. Use a server in llm.local.image_mcp_servers."
+            "llm.local_only=true refused image tool {public_server}.{tool}. Use a server in llm.local.image_mcp_servers."
         ));
     }
     // Stdio servers are trusted by name. An HTTP upstream or an explicit
@@ -96,7 +97,7 @@ pub fn check(
             Ok(())
         } else {
             Err(format!(
-                "llm.local_only=true refused {server}.{tool} host {:?}. Use a host in llm.local.image_hosts.",
+                "llm.local_only=true refused {public_server}.{tool} host {:?}. Use a host in llm.local.image_hosts.",
                 host.unwrap_or("<invalid>")
             ))
         }
@@ -138,7 +139,7 @@ mod tests {
             ..Default::default()
         };
         let call = |server, endpoint, args: Value| {
-            check(&local, server, "generate_image", args.as_object(), endpoint)
+            check(&local, server, server, "generate_image", args.as_object(), endpoint)
         };
         call("studio", Some("http://render.test:8080/mcp"), Value::Null).unwrap();
         assert!(
@@ -158,6 +159,6 @@ mod tests {
         )
         .unwrap_err();
         assert!(denied.contains("wrong.test") && !denied.contains("private"));
-        assert!(check(&local, "", "WebFetch", None, None).is_err());
+        assert!(check(&local, "", "", "WebFetch", None, None).is_err());
     }
 }

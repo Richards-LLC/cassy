@@ -1250,8 +1250,8 @@ impl CasService {
             if let Some(local) = cas_factory::spec_resolver::LocalConfig::load(&self.inner.cas_root)
                 .map_err(|e| Self::error(ErrorCode::INVALID_PARAMS, e.to_string()))?
             {
-                proxy.check_routes(&req.code, |server, tool, args, endpoint| {
-                    crate::config::local_tools::check(&local, server, tool, args, endpoint)
+                proxy.check_routes(&req.code, |server, public_server, tool, args, endpoint| {
+                    crate::config::local_tools::check(&local, server, public_server, tool, args, endpoint)
                 }).await.map_err(|e| Self::error(ErrorCode::INVALID_REQUEST, e.to_string()))?;
             }
             let health_epoch = proxy.health_epoch();

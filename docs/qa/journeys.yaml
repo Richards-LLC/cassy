@@ -4920,9 +4920,9 @@ invariants:
     statement: Accounting report entries use saved ledger identities, numeric debit and credit rows, balanced totals, source-or-hypothetical amounts and visible revision changes; internal QBO IDs are never chart account numbers.
     check: Run scripts/test-accounting-journals.py through the shipped CLI with saved chart/source fixtures, including disabled or blank AcctNum, imbalance, invalid accounts, missing or mismatched sources and revised amounts. Open the generated simple and compound before-after page in light/dark desktop/phone, print and JS-disabled modes; inspect indentation, totals and memo placement.
     bug: {task: cas-b1f3}
-  CI-LIGHT-RUNNER-CAPACITY:
-    statement: Soundwave slots 3-8 are light-only listeners; one operator elevation provisions 5-8 without token output or sudo-argument exposure, reports six online, and the cache idle guard counts all eight listeners.
-    check: Run test-cassy-actions-runner-registration.sh through the real installer/operator scripts with fake privilege/network/host boundaries; cover slots1-8 and rejected out-of-range slots, repo labels/units, one elevation, tracing privacy and six online rows. Run test-prune-cassy-actions-cache.sh with a busy slot8 and the job-lock integration fixture. Operator platform proof must activate real units and capture GitHub online/busy status after install.
+  RELEASE-RUNNER-CAPACITY:
+    statement: Soundwave's release runner slots are 1 through HEAVY_SLOTS, organization-registered, each with its own Cargo target, sccache server and port; the installer never prints its token, and the cache idle guard counts every installed listener.
+    check: Run test-cassy-actions-runner-registration.sh through the real installer with fake privilege/network/host boundaries; cover accepted and out-of-range slots, the org group, retirement of a light lane directory and refusal of a repository registration. Run test-prune-cassy-actions-cache.sh with a busy slot8 and the job-lock integration fixture.
     bug: {task: cas-91b0}
   CLI-RELEASE-EPIC-PROMOTION:
     statement: A supervisor can retry an open epic's freeze with the returned promotion payload; train label, integration target and freeze persist together, making the epic visible to auto-cut. Divergent open train lanes refuse before mutation with their epic ids.
@@ -7418,14 +7418,14 @@ journeys:
   spec: scripts/test-accounting-journals.py
   traffic: {share_pct: null, basis: New report-authoring capability; no per-journey usage instrumentation.}
 
-- id: OPS-LIGHT-RUNNERS
-  name: Provision six soundwave light runner lanes
+- id: OPS-RELEASE-RUNNERS
+  name: Provision a soundwave release runner slot
   status: live
   kind: cli
-  entry: {url: 'cli:ops/install-light-lanes-5-8.sh', trigger: Operator adds light runner capacity}
-  steps: [Authenticate operator once, Register and start slots 5-8 with repository tokens, Refresh all-slot prune idle guard, Report slots 3-8 online and busy]
-  owners: [ops/install-light-lanes-5-8.sh, 'ops/systemd/cassy-actions-runner*.service', ops/systemd/cassy-actions-cache-prune.service, scripts/install-cassy-actions-runner.sh, scripts/prune-cassy-actions-cache.sh, scripts/test-cassy-actions-runner-registration.sh, scripts/test-prune-cassy-actions-cache.sh, scripts/test-cassy-actions-cache-job-lock.sh]
-  invariants: [CI-LIGHT-RUNNER-CAPACITY]
+  entry: {url: 'cli:scripts/install-cassy-actions-runner.sh', trigger: Operator adds or re-renders a release runner slot}
+  steps: [Pass an organization registration token, Register and start the slot, Refresh the prune idle guard]
+  owners: [ops/systemd/cassy-actions-runner-heavy.service.in, ops/systemd/cassy-actions-cache-prune.service, scripts/install-cassy-actions-runner.sh, scripts/prune-cassy-actions-cache.sh, scripts/test-cassy-actions-runner-registration.sh, scripts/test-prune-cassy-actions-cache.sh, scripts/test-cassy-actions-cache-job-lock.sh]
+  invariants: [RELEASE-RUNNER-CAPACITY]
   spec: scripts/test-cassy-actions-runner-registration.sh
   traffic: {share_pct: null, basis: Operator-only provisioning; no invocation telemetry.}
 - id: HUB-J29

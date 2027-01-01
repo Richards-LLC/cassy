@@ -265,7 +265,11 @@ impl SqlitePromptQueueStore {
                 || (turn.source == "terminal" && turn.target == "terminal-history")
                 || operator.is_some_and(|stamp| stamp.verified))
         {
+            let database_id: String = conn.query_row(
+                "SELECT database_id FROM commander_database WHERE singleton = 1", [], |row| row.get(0),
+            )?;
             let snapshot = serde_json::to_string(&serde_json::json!({
+                "database_id": database_id,
                 "schema_version": 1, "event_id": event_id, "prompt_id": id,
                 "source": turn.source, "target": turn.target, "prompt": turn.prompt,
                 "created_at": created_at, "factory_session": turn.factory_session,
@@ -279,7 +283,7 @@ impl SqlitePromptQueueStore {
                 "INSERT INTO operator_delivery_outbox (event_id,prompt_id,factory_session,payload_snapshot,created_at)
                  VALUES (?1,?2,?3,?4,?5)", params![event_id, id, turn.factory_session, snapshot, created_at],
             )?;
-            Self::insert_cloud_outbox_row(conn, event_id, turn.factory_session, &created_at)?;
+            Self::insert_cloud_outbox_row(conn, event_id, &snapshot, turn.factory_session, &created_at)?;
         }
         if let Some(ack_id) = metadata.acknowledge_prompt_id {
             Self::ack_in_tx(conn, ack_id, &created_at)?;

@@ -1703,8 +1703,9 @@ pub fn a_codex_turn_longer_than_the_tail_answers_its_devices_questions_once_cas_
     append(vec![start("long"), input("developer", &[foreign, other_device, early]), stray_completion,
         tool(), input("user", &[waiting, late]), unframed]);
     assert_eq!(replies(false), [], "an unfinished turn answers nobody");
-    append(end("long", "All green."));
-    let answered = ("phone".to_owned(), "All green.".to_owned(), Some(late), vec![early, waiting]);
+    let full = format!("All green.\n{}\nLast line.", "世界🌍".repeat(20_000));
+    append(end("long", &full));
+    let answered = ("phone".to_owned(), full, Some(late), vec![early, waiting]);
     assert_eq!(replies(false), [answered.clone()],
         "one reply, to the last question, settling only its own device's earlier ones");
     for id in [early, waiting, late] { assert!(queue.supervisor_answered("factory-1", id).unwrap()); }

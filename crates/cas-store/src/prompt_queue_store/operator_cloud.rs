@@ -8,7 +8,7 @@
 //!   project database: one row, written by `cas hub operator bind` after the
 //!   hub's machine enrollment verified its cloud binding. It names the
 //!   account, machine, hub and canonical project routing IDs.
-//! - `operator_cloud_outbox` gets one row per turn recorded **while a binding
+//! - `operator_cloud_outbox` gets one row per transport part recorded **while a binding
 //!   is active**, inside the same IMMEDIATE transaction as the prompt and its
 //!   m263 snapshot. Turns recorded before the binding never get a row: there
 //!   is no implicit backfill of pre-consent history.
@@ -22,6 +22,23 @@
 //! terminal refusal parks it with a closed reason for `doctor`.
 
 use super::*;
+
+pub const COMMANDER_DELIVERY_SCHEMA: &[&str] = &[
+    "CREATE TABLE IF NOT EXISTS commander_database (
+        singleton INTEGER PRIMARY KEY CHECK (singleton = 1), database_id TEXT NOT NULL
+    )",
+    "INSERT OR IGNORE INTO commander_database VALUES (1, lower(hex(randomblob(16))))",
+    "CREATE TABLE IF NOT EXISTS operator_cloud_parts (
+        event_id TEXT PRIMARY KEY, turn_id TEXT NOT NULL, snapshot TEXT NOT NULL
+    )",
+    "CREATE INDEX IF NOT EXISTS idx_operator_cloud_parts_turn ON operator_cloud_parts(turn_id)",
+    "CREATE TRIGGER IF NOT EXISTS operator_parts_follow_local_purge
+        AFTER DELETE ON operator_delivery_outbox BEGIN
+            DELETE FROM operator_cloud_outbox WHERE event_id IN
+                (SELECT event_id FROM operator_cloud_parts WHERE turn_id = OLD.event_id);
+            DELETE FROM operator_cloud_parts WHERE turn_id = OLD.event_id;
+        END",
+];
 
 pub const OPERATOR_CLOUD_SCHEMA_STATEMENTS: &[&str] = &[
     "CREATE TABLE IF NOT EXISTS operator_feed_binding (
@@ -220,11 +237,21 @@ pub fn is_routing_id(value: &str) -> bool {
 }
 
 impl SqlitePromptQueueStore {
+    pub fn commander_database(&self) -> Result<(String, i64)> {
+        let conn = crate::shared_db::lock_connection(&self.conn)?;
+        Ok(conn.query_row(
+            "SELECT database_id, COALESCE((SELECT MAX(id) FROM prompt_queue), 0)
+             FROM commander_database WHERE singleton = 1",
+            [], |row| Ok((row.get(0)?, row.get(1)?)),
+        )?)
+    }
+
     /// Insert the enrolled cloud row for a just-recorded turn, in the caller's
     /// transaction, when (and only when) a binding is active.
     pub(super) fn insert_cloud_outbox_row(
         conn: &Connection,
         event_id: &str,
+        snapshot: &str,
         factory_session: Option<&str>,
         created_at: &str,
     ) -> Result<()> {
@@ -240,11 +267,32 @@ impl SqlitePromptQueueStore {
         else {
             return Ok(());
         };
-        conn.execute(
+        // Each part gets its own durable seal, lease and receipt. Leave room
+        // for the encrypted envelope, session and JSON/base64 framing.
+        const PART_BYTES: usize = 21 * 1024;
+        let routing = session_routing_id(session);
+        let insert = |id: &str| conn.execute(
             "INSERT INTO operator_cloud_outbox (event_id, account_id, machine_id, hub_id, project_id, session_id, created_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            params![event_id, account, machine, hub, project, session_routing_id(session), created_at],
-        )?;
+            params![id, account, machine, hub, project, routing, created_at],
+        );
+        if snapshot.len() + session.len() <= 31 * 1024 {
+            insert(event_id)?;
+        } else {
+            let chunks = snapshot.as_bytes().chunks(PART_BYTES);
+            let count = chunks.len();
+            for (index, chunk) in chunks.enumerate() {
+                let id = super::operator_delivery::new_event_identity();
+                let part = serde_json::json!({
+                    "turn_id": event_id, "part": index, "parts": count, "data": base64url(chunk),
+                });
+                insert(&id)?;
+                conn.execute(
+                    "INSERT INTO operator_cloud_parts (event_id, turn_id, snapshot) VALUES (?, ?, ?)",
+                    params![id, event_id, part.to_string()],
+                )?;
+            }
+        }
         Ok(())
     }
 
@@ -371,13 +419,14 @@ impl SqlitePromptQueueStore {
             let rows = {
                 let mut stmt = tx.prepare(
                     "SELECT c.event_id, c.account_id, c.hub_id, c.project_id, c.session_id,
-                            o.payload_snapshot, o.factory_session,
+                            COALESCE(p.snapshot, o.payload_snapshot), o.factory_session,
                             c.feed_generation, c.key_epoch, c.ciphertext, c.digest, c.attempts
                      FROM operator_cloud_outbox c
-                     JOIN operator_delivery_outbox o ON o.event_id = c.event_id
+                     LEFT JOIN operator_cloud_parts p ON p.event_id = c.event_id
+                     JOIN operator_delivery_outbox o ON o.event_id = COALESCE(p.turn_id, c.event_id)
                      WHERE c.machine_id = ?1 AND c.receipt_kind IS NULL AND c.parked_reason IS NULL
                        AND c.retry_at_ms <= ?2 AND (c.lease_until_ms IS NULL OR c.lease_until_ms <= ?2)
-                     ORDER BY c.created_at, c.event_id LIMIT ?3",
+                     ORDER BY c.created_at, c.rowid LIMIT ?3",
                 )?;
                 stmt.query_map(
                     params![machine_id, now.timestamp_millis(), max_events as i64],

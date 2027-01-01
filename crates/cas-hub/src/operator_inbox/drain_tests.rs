@@ -123,6 +123,7 @@ impl Cloud {
                     let bytes = URL_SAFE_NO_PAD
                         .decode(event["ciphertext"].as_str().unwrap())
                         .unwrap();
+                    assert!(bytes.len() <= 32 * 1024);
                     let plain = cas_operator_crypto::open_event(
                         &state.epochs[epoch - 1].secret,
                         &bytes,
@@ -445,4 +446,30 @@ async fn the_plaintext_carries_names_and_routing_ids_stay_opaque() {
     assert!(cas_store::is_routing_id(&cas_store::session_routing_id(
         "cas-src-quiet hawk ✦"
     )));
+}
+
+
+#[tokio::test]
+async fn operator_cloud_parts_reassemble_one_database_turn() {
+    let rig = rig();
+    let prompt = "世界🌍".repeat(20_000);
+    record(&rig.store, &prompt);
+    let database = rig.store.commander_database().unwrap();
+    let report = rig.drain().await.unwrap();
+    assert!(report.stored > 1);
+    assert_eq!(rig.drain().await.unwrap().claimed, 0);
+    let state = rig.cloud.state.lock().unwrap();
+    let mut events: Vec<_> = state.events.values().collect();
+    events.sort_by_key(|event| event.1);
+    let mut bytes = Vec::new();
+    for (index, event) in events.iter().enumerate() {
+        let part = &event.3["snapshot"];
+        assert_eq!(part["part"], index);
+        assert_eq!(part["parts"], events.len());
+        bytes.extend(URL_SAFE_NO_PAD.decode(part["data"].as_str().unwrap()).unwrap());
+    }
+    let snapshot: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(snapshot["database_id"], database.0);
+    assert_eq!(snapshot["prompt_id"], database.1);
+    assert_eq!(snapshot["prompt"], prompt);
 }

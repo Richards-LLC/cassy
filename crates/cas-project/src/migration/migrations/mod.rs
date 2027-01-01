@@ -292,6 +292,7 @@ mod m315_verification_dispatch_owner_binding;
 mod m316_commander_turn_receipts;
 mod m317_skill_invocations;
 mod m318_artifact_session_publications;
+mod m319_commander_delivery;
 pub(super) use m303_entries_purge_session_noise::purge_queue as purge_session_noise_queue;
 pub use m262_tasks_normalize_proof_targets::normalize_legacy_proof_targets;
 
@@ -631,6 +632,7 @@ pub const MIGRATIONS: &[Migration] = &[
     m316_commander_turn_receipts::MIGRATION,
     m317_skill_invocations::MIGRATION,
     m318_artifact_session_publications::MIGRATION,
+    m319_commander_delivery::MIGRATION,
 ];
 
 #[cfg(test)]

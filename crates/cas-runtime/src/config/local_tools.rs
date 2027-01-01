@@ -23,6 +23,8 @@ fn image_tool(name: &str) -> bool {
         "txt2img",
         "img2img",
         "genimage",
+        "renderimage",
+        "imagecreate",
     ]
     .iter()
     .any(|alias| name.contains(alias))
@@ -37,7 +39,7 @@ pub fn check_native(root: &Path, name: &str, input: Option<&Value>) -> Result<()
         .strip_prefix("mcp__")
         .and_then(|s| s.split_once("__"))
         .unwrap_or(("", name));
-    if !image_tool(&compact(tool)) && !image_tool(&compact(server)) && !web_tool(&compact(tool)) {
+    if server.is_empty() && !image_tool(&compact(tool)) && !web_tool(&compact(tool)) {
         return Ok(());
     }
     if let Some(local) = LocalConfig::load(root).map_err(|e| e.to_string())? {
@@ -60,7 +62,12 @@ pub fn check(
         ));
     }
     let listed = !server.is_empty() && local.image_mcp_servers.iter().any(|s| s == server);
-    if !listed && !image_tool(&name) && !image_tool(&compact(server)) {
+    let source = compact(server);
+    let image_route = image_tool(&name)
+        || image_tool(&source)
+        || (matches!(name.as_str(), "generate" | "edit" | "create")
+            && (source.contains("image") || source.contains("comfyui")));
+    if !listed && !image_route {
         return Ok(());
     }
     if !listed {
@@ -109,6 +116,9 @@ pub fn check(
                 | "serverurl"
                 | "server"
                 | "apibase"
+                | "imagehost"
+                | "apihost"
+                | "apiendpoint"
         ) {
             check_host(value.as_str().unwrap_or_default())?;
         }

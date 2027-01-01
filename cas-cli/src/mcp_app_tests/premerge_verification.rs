@@ -2592,10 +2592,10 @@ esac
 "#.replace("ADDRESS", &address)).unwrap();
     std::fs::set_permissions(&opencode, std::fs::Permissions::from_mode(0o755)).unwrap();
     env.set("PATH", std::env::join_paths([bin.clone(), "/usr/bin".into(), "/bin".into()]).unwrap());
-    let allowed = local_review("cas-local-review", "harness = \\"opencode\\"\\nmodel = \\"local/review\\"");
+    let allowed = local_review("cas-local-review", "harness = \"opencode\"\nmodel = \"local/review\"");
     assert_eq!(allowed.summary, "Local verdict", "{allowed:?}");
     assert_eq!(allowed.status, VerificationStatus::Approved);
-    assert_eq!(std::fs::read_to_string(&log).unwrap(), "opencode\\n");
+    assert_eq!(std::fs::read_to_string(&log).unwrap(), "opencode\n");
     models.join().unwrap();
     std::fs::write(&config, original).unwrap();
 

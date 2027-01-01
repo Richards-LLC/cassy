@@ -660,7 +660,7 @@ fn execute_set_internal(
 
     // Measurement is best effort after the successful save, outside its config lock.
     let drift = enforcement_warning(config, key, &old_value, value, cas_root);
-    let reviewer_warning = if key == "llm.reviewer.harness"
+    let reviewer_warning = if !config.llm().local_only && key == "llm.reviewer.harness"
         && let Ok(harness) = value.parse()
         && cas_factory::reviewer_recipe_for_cli(harness).is_err()
     {

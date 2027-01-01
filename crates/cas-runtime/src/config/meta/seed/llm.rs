@@ -23,7 +23,7 @@ pub(super) fn register_llm(registry: &mut ConfigRegistry) {
     let registered = cas_factory::registered_harnesses().expect("embedded lane registry must be valid");
     let name = |cli: &cas_mux::SupervisorCli| cli.backend().name().to_owned();
     let harnesses = Constraint::OneOf(registered.iter().map(name).collect());
-    // OpenCode is a storable preference even before it has an automatic reviewer.
+    // OpenCode reviews use the project’s local policy instead of a stock recipe.
     let reviewers = Constraint::OneOf(
         registered
             .iter()

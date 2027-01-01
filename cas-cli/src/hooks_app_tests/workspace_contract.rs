@@ -559,6 +559,14 @@ fn sandbox_shadow_logs_stage_a_denials_for_bash_only_cas_3751a() {
     let project = tempfile::tempdir().unwrap();
     env.set("CAS_CLONE_PATH", project.path());
     let root = crate::store::init_cas_dir(project.path()).unwrap();
+    env.set("CAS_FACTORY_SESSION", "shadow-session");
+    env.set("CAS_AGENT_NAME", "shadow-worker");
+    let mut supervisor = cas_types::Agent::new("supervisor-id".into(), "owner".into());
+    supervisor.role = cas_types::AgentRole::Supervisor;
+    supervisor.factory_session = Some("shadow-session".into());
+    crate::store::open_agent_store(&root).unwrap().register(&supervisor).unwrap();
+    let streak_notices = || crate::store::open_prompt_queue_store(&root).unwrap().peek_all(20).unwrap()
+        .into_iter().filter(|row| row.prompt.contains("worker_refusal_streak")).count();
     let outside = tempfile::tempdir().unwrap();
     let target = outside.path().join("p");
     let bash = bash_input(&format!("touch {}", target.display()), project.path());
@@ -589,6 +597,12 @@ fn sandbox_shadow_logs_stage_a_denials_for_bash_only_cas_3751a() {
     let store = crate::store::open_event_store(&root).unwrap();
     let counts = crate::gates::facts::summarize(store.as_ref(), chrono::Utc::now() - chrono::Duration::hours(1)).unwrap();
     assert_eq!(counts.get("H-29").map(|count| count.shadowed), Some(1));
+
+    assert_eq!(streak_notices(), 0, "a shadowed call was not refused");
+    for _ in 0..2 {
+        assert_eq!(decide(&write), Some(vec!["H-29"]));
+        assert_eq!(streak_notices(), 1, "one notice for the whole streak");
+    }
 }
 
 #[test]
@@ -1839,11 +1853,29 @@ fn gh_2478_glob_lookup_has_a_literal_artifact_retry() {
     env.set("CAS_CLONE_PATH", &worktree);
     env.set("CAS_ROOT", &cas_root);
 
+    let transcript = home.join(format!(".claude/projects/-started-here/{}.jsonl", worker.id));
     let decide = |command: &str| {
-        let input = bash_input(command, &worktree);
+        let input = HookInput {
+            session_id: worker.id.clone(),
+            transcript_path: Some(transcript.display().to_string()),
+            ..bash_input(command, &worktree)
+        };
         serde_json::to_value(handle_pre_tool_use(&input, Some(&cas_root)).unwrap()).unwrap()
             ["hookSpecificOutput"].clone()
     };
+    // An unresolved variable or executable names this session's real scratch, which is admitted,
+    // and never an environment value.
+    env.remove("TMPDIR");
+    env.set("H29_SECRET", "48151623");
+    // SAFETY: geteuid has no preconditions.
+    let scratch = format!("/tmp/claude-{}/-started-here/{}/scratchpad", unsafe { libc::geteuid() }, worker.id);
+    for command in ["$TMPDIR/script.py", "echo x > $TMPDIR/script.py", "echo x > $H29_SECRET/script.py"] {
+        let refused = decide(command);
+        assert_eq!(refused["permissionDecision"], "deny", "{command}");
+        let reason = refused["permissionDecisionReason"].as_str().unwrap();
+        assert!(reason.split('`').any(|part| part == scratch) && !reason.contains("48151623"), "{command}: {reason}");
+    }
+    assert_ne!(decide(&format!("echo x > {scratch}/script.py"))["permissionDecision"], "deny");
     let glob = shell_quote_path(&artifacts.join("*").join(task_id));
     let unresolved = decide(&format!("A=$(compgen -G {glob} | head -1); mkdir -p \"$A/regional\""));
     assert_eq!(unresolved["permissionDecision"], "deny");
@@ -1870,6 +1902,81 @@ fn gh_2478_glob_lookup_has_a_literal_artifact_retry() {
     let refused = decide(&format!("{assignment}; mkdir -p \"$ARTIFACT_DIR/outside/regional\""));
     assert_eq!(refused["permissionDecision"], "deny");
     assert_eq!(crate::gates::codes_in(refused["permissionDecisionReason"].as_str().unwrap()), ["H-29"]);
+
+    // A refused deletion, by `rm` or by patch, counts the create/edit roots apart from the
+    // delete roots. Root 39 gains delete from the task grant, which also covers the root
+    // nested in it, so the other 38 stay create/edit only.
+    use crate::config::operator_policy::{
+        OperatorWriteGrant, OperatorWriteMode, OperatorWritePolicy, OperatorWriteRoot, save_operator_policy,
+    };
+    let grant = |task: &str, mode| OperatorWriteGrant {
+        task: task.into(),
+        path: roots[39].clone(),
+        modes: [mode].into(),
+        reason: "cleanup".into(),
+        granted_at: "2027-01-01T00:00:00Z".into(),
+        granted_by: None,
+    };
+    let create_edit = |path: &std::path::PathBuf| OperatorWriteRoot {
+        path: path.clone(),
+        modes: [OperatorWriteMode::Create, OperatorWriteMode::Edit].into(),
+    };
+    let nested = roots[39].join("nested");
+    std::fs::create_dir(&nested).unwrap();
+    std::fs::write(cas_root.join("config.toml"), format!("[factory]\nwrite_roots = [{:?}]\n", roots[0])).unwrap();
+    save_operator_policy(&cas_root, &OperatorWritePolicy {
+        roots: roots[1..].iter().chain([&nested]).map(create_edit).collect(),
+        grants: vec![grant(task_id, OperatorWriteMode::Delete)],
+    }).unwrap();
+    let kept = roots[1].join("kept");
+    std::fs::write(&kept, "x").unwrap();
+    assert_ne!(decide(&format!("echo y > {}", kept.display()))["permissionDecision"], "deny");
+    assert_ne!(decide(&format!("rm {}", nested.join("x").display()))["permissionDecision"], "deny");
+    let patch_delete = |path: &Path| {
+        let patch = tool_input("apply_patch", serde_json::json!({
+            "command": format!("*** Begin Patch\n*** Delete File: {}\n*** End Patch\n", path.display()),
+        }), &worktree);
+        serde_json::to_value(handle_pre_tool_use(&patch, Some(&cas_root)).unwrap()).unwrap()
+            ["hookSpecificOutput"].clone()
+    };
+    for refused in [decide(&format!("rm {}", kept.display())), patch_delete(&kept)] {
+        assert_eq!(refused["permissionDecision"], "deny");
+        let reason = refused["permissionDecisionReason"].as_str().unwrap();
+        assert!(
+            reason.contains(roots[0].to_str().unwrap())
+                && reason.contains("+38 ") && !reason.contains(roots[2].to_str().unwrap()),
+            "{reason}"
+        );
+    }
+
+    // A supervisor's `rm` may clear /tmp but its patch may not, so only the patch refusal counts
+    // a create/edit root there. Delete pooled from several grants is credited to none of them.
+    let second = "cas-b2fe";
+    crate::store::open_task_store(&cas_root).unwrap()
+        .add(&cas_types::Task::new(second.into(), "Second grant".into())).unwrap();
+    let tmp = tempfile::tempdir_in("/tmp").unwrap();
+    std::fs::write(cas_root.join("config.toml"), "").unwrap();
+    save_operator_policy(&cas_root, &OperatorWritePolicy {
+        roots: vec![create_edit(&tmp.path().to_path_buf())],
+        grants: vec![
+            grant(task_id, OperatorWriteMode::Create),
+            grant(second, OperatorWriteMode::Delete),
+            grant(task_id, OperatorWriteMode::Edit),
+        ],
+    }).unwrap();
+    env.set("CAS_AGENT_ROLE", "supervisor");
+    let outside = Path::new("/etc/cas-h29-absent");
+    for (refused, counted) in [(decide(&format!("rm {}", outside.display())), false), (patch_delete(outside), true)] {
+        assert_eq!(refused["permissionDecision"], "deny");
+        let reason = refused["permissionDecisionReason"].as_str().unwrap();
+        assert_eq!(crate::gates::codes_in(reason), ["H-29"]);
+        assert_eq!(reason.contains("+1 "), counted, "{reason}");
+        assert!(
+            reason.contains(roots[39].to_str().unwrap())
+                && !reason.contains(task_id) && !reason.contains(second),
+            "{reason}"
+        );
+    }
 }
 
 #[test]

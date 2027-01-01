@@ -1971,6 +1971,7 @@ fn effective_command_parses_nice_layouts_cas_046c() {
         ("nice", vec!["-nbad", "codex"], "nice"),
         ("nice", vec!["-n", "2147483648", "codex"], "nice"),
         ("nice", vec!["--unknown", "codex"], "nice"),
+        ("nice", vec!["-n", "10", "cas", "factory", "acp-host", "--harness", "agy", "--", "agy", "acp"], "agy"),
     ] {
         let config = crate::pty::PtyConfig {
             command: command.into(), args: args.into_iter().map(str::to_string).collect(),

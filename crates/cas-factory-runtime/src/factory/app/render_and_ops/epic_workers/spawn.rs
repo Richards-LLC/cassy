@@ -991,7 +991,8 @@ impl FactoryApp {
             .config_dir
             .as_deref()
             .or(spec.requester_config_dir.as_deref());
-        spec.cli.backend().prepare_workdir(&cwd, config_dir)?;
+        let transport = cas_mux::transport::configured(Some(&self.cas_dir), spec.cli)?;
+        transport.prepare_workdir(spec.cli, &cwd, config_dir)?;
         let source = if spec.config_dir.is_some() {
             Some("explicit")
         } else if spec.requester_config_dir.is_some() || spec.requester_secure_storage_dir.is_some()
@@ -1011,7 +1012,7 @@ impl FactoryApp {
         let effort = spec
             .effort
             .map(|effort| spec.cli.backend().effort_arg(effort).to_string());
-        let config = cas_mux::Pane::build_worker_config(
+        let mut config = cas_mux::Pane::build_worker_config(
             name,
             cwd.clone(),
             Some(&self.cas_dir),
@@ -1033,6 +1034,7 @@ impl FactoryApp {
         {
             anyhow::bail!("{reason}");
         }
+        transport.prepare(spec.cli, &mut config)?;
         Ok(cwd)
     }
 

@@ -55,6 +55,8 @@ mod mcp_protocol_test;
 mod mcp_proxy_test;
 #[path = "../openclaw_bridge_test.rs"]
 mod openclaw_bridge_test;
+#[path = "../opencode_diagnostics_test.rs"]
+mod opencode_diagnostics_test;
 #[path = "../provider_shortcuts_test.rs"]
 mod provider_shortcuts_test;
 #[path = "../qa_android_test.rs"]

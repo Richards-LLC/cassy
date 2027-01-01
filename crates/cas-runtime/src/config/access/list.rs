@@ -178,6 +178,8 @@ impl Config {
             // Factory section (cas-1a05): the keys `get` and `set` accept.
             ("factory.focus_mode".into(), factory.focus_mode.clone().unwrap_or_default()),
             ("factory.slot_id".into(), factory.slot_id.clone().unwrap_or_default()),
+            ("harness.agy.transport".into(), self.get("harness.agy.transport").unwrap_or_default()),
+            ("harness.opencode.transport".into(), self.get("harness.opencode.transport").unwrap_or_default()),
             ("factory.claude.worker_mcp".into(), factory.claude.worker_mcp.as_str().into()),
             ("factory.claude.worker_sandbox".into(), factory.claude.worker_sandbox.as_str().into()),
             ("factory.claude.remote_control".into(), factory.claude.remote_control.to_string()),

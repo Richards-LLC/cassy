@@ -11,7 +11,7 @@ const OFFERED: Record<string, readonly string[]> = {
   codex: ALL.filter(id => id !== "shell" && id !== "rewind"),
   grok: ALL,
   agy: ALL.filter(id => id !== "shell"),
-  opencode: ALL.filter(id => id !== "clear"),
+  opencode: ALL,
 };
 
 export function commandList(harness: string | undefined) {

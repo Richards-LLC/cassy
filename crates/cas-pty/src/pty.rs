@@ -843,10 +843,23 @@ impl PtyConfig {
             .unwrap_or_default()
     }
 
+    /// The harness this launch runs, behind the optional `nice` wrapper and ACP pane host.
+    pub fn effective_command(&self) -> &str {
+        let program = self.program();
+        if program != "cas" {
+            return program;
+        }
+        let mut args = self.args.iter().map(String::as_str).skip_while(|arg| *arg != "acp-host");
+        if args.next().is_none() {
+            return program;
+        }
+        args.skip_while(|arg| *arg != "--").nth(1).unwrap_or(program)
+    }
+
     /// Executable behind the optional `nice` wrapper, without inspecting harness
     /// arguments such as `--model`. Accept short/long adjustment options and `--`;
     /// an incomplete or unknown wrapper option leaves the command as `nice`.
-    pub fn effective_command(&self) -> &str {
+    fn program(&self) -> &str {
         if self.command != "nice" {
             return &self.command;
         }
@@ -1631,13 +1644,20 @@ impl PtyConfig {
                 format!("{},-machines", std::env::var("OPENCODE_FLAGS").unwrap_or_default()),
             ),
         ];
+        // The chosen profile, for this process only: the daemon also starts
+        // other harnesses.
+        let profile = crate::opencode_profile::selected_root();
+        if let Some(root) = &profile {
+            env.extend(crate::opencode::root_env(root));
+        }
         // Its own database, and its own state folder: that one holds the
         // operator's last effort pick, which would outrank this launch's.
         let state = cas_root
             .cloned()
             .unwrap_or_else(|| cwd.join(".cas"))
             .join(crate::opencode::AGENTS_DIRECTORY)
-            .join(name);
+            .join(name)
+            .join(crate::opencode_profile::agent_subfolder(profile.as_deref()));
         env.push((
             crate::opencode::DATABASE_ENV.to_string(),
             state.join("opencode.db").to_string_lossy().to_string(),
@@ -1731,7 +1751,7 @@ impl PtyConfig {
         ];
 
         let (command, args) = maybe_wrap_with_nice("opencode", args, role);
-        Self {
+        let mut config = Self {
             command,
             args,
             cwd: Some(cwd),
@@ -1739,7 +1759,11 @@ impl PtyConfig {
             env_remove: vec![],
             rows: 24,
             cols: 80,
+        };
+        if profile.is_some() {
+            crate::opencode_profile::remove_ambient(&mut config, crate::PROFILE_OVERRIDES.map(String::from));
         }
+        config
     }
 
     /// Create config for a Grok Build CLI instance (EPIC cas-8888, cas-6569
@@ -2454,6 +2478,8 @@ pub struct Pty {
     reader_wake: Option<std::os::unix::net::UnixStream>,
     reader_activation: Option<std::sync::mpsc::Sender<()>>,
     process_group: Option<u32>,
+    /// See [`Self::end_group_with_child`].
+    ends_group: bool,
     /// Child process handle
     child: Box<dyn portable_pty::Child + Send + Sync>,
     /// Master PTY (keep alive)
@@ -2821,7 +2847,7 @@ impl Pty {
             id, writer, input, event_rx, peeked_event: None, _reader_handle: None,
             #[cfg(unix)]
             reader_wake: None,
-            reader_activation: None, process_group, child, master, is_codex, exit_signal: None,
+            reader_activation: None, process_group, ends_group: false, child, master, is_codex, exit_signal: None,
             exit_status_pending: false,
             _worker_startup_prompt_file: worker_startup_prompt_file,
             _grok_auth_dir: None,
@@ -3091,7 +3117,7 @@ impl Pty {
         if !self.exit_status_pending {
             return None;
         }
-        match self.child.try_wait() {
+        match self.wait_status() {
             Ok(Some(status)) => Some(self.exit_event_from_status(status)),
             Ok(None) => None,
             Err(error) => {
@@ -3106,6 +3132,28 @@ impl Pty {
         }
     }
 
+    /// When the child exits, also end what is left of its process group.
+    pub fn end_group_with_child(&mut self) {
+        self.ends_group = true;
+    }
+
+    fn wait_status(&mut self) -> std::io::Result<Option<portable_pty::ExitStatus>> {
+        #[cfg(unix)]
+        if self.ends_group && let (Some(child), Some(group)) = (self.child.process_id(), self.process_group) {
+            // SAFETY: looks at this process's own child without reaping it, so
+            // neither number can name anything else when the group is signalled.
+            unsafe {
+                let mut info = std::mem::zeroed::<libc::siginfo_t>();
+                if libc::waitid(libc::P_PID, child as libc::id_t, &mut info, libc::WEXITED | libc::WNOHANG | libc::WNOWAIT) == 0 {
+                    // Still running. Never reap it here: it may exit right now.
+                    if info.si_pid() == 0 { return Ok(None); }
+                    libc::killpg(group as libc::pid_t, libc::SIGKILL);
+                }
+            }
+        }
+        self.child.try_wait()
+    }
+
     fn exit_event_from_status(&mut self, status: portable_pty::ExitStatus) -> PtyEvent {
         self.exit_status_pending = false;
         self.exit_signal = status.signal().map(str::to_owned);
@@ -3116,7 +3164,7 @@ impl Pty {
         let PtyEvent::Exited(None) = event else {
             return Some(event);
         };
-        match self.child.try_wait() {
+        match self.wait_status() {
             Ok(Some(status)) => Some(self.exit_event_from_status(status)),
             Ok(None) => {
                 self.exit_status_pending = true;
@@ -6906,7 +6954,7 @@ esac
         assert_eq!(config.args[1..], ["--standalone", "--auto", "--session", session]);
         assert_eq!(env_value("OPENCODE_DISABLE_FREE_MODELS"), Some("1"));
         assert!(env_value("OPENCODE_FLAGS").is_some_and(|flags| flags.ends_with(",-machines")));
-        let state = cwd.join(".cas/opencode/agents/open-worker");
+        let state = cwd.join(".cas/opencode/agents/open-worker/main");
         assert_eq!(env_value("OPENCODE_DB"), state.join("opencode.db").to_str());
         assert_eq!(env_value("XDG_STATE_HOME"), state.join("state").to_str());
 

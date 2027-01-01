@@ -719,14 +719,33 @@ pub fn opencode_mirrors_prompts_notes_answers_and_failures_but_no_interrupted_tu
         rows(2, &[started.clone(), prompt("msg_2", "stopped"), ended("interrupted", "")]),
         rows(3, &[started.clone(), prompt("msg_3", "typed"), ended("failed", "no credit")]),
         rows(4, &[started, serde_json::json!({"type":"compacted"}), ended("succeeded", "")]),
+        // A finished background command wakes the model with no prompt.
+        rows(5, &[serde_json::json!({"type":"turn_started","id":"evt_5"}), ended("succeeded", "The output was BGDONE.")]),
     ].concat();
     let cli = cas_mux::SupervisorCli::OpenCode;
     let turns = completed_turns(&values, cli);
     assert_eq!(turns.iter().map(|turn| (turn.key.as_str(), turn.text.as_str(), turn.commander_ids.clone())).collect::<Vec<_>>(),
-        [("msg_1", "Done.", vec![42, 43]), ("msg_3", "no credit", vec![])]);
+        [("msg_1", "Done.", vec![42, 43]), ("msg_3", "no credit", vec![]), ("evt_5", "The output was BGDONE.", vec![])]);
     assert_eq!(progress_notes(&values, cli).into_iter().map(|note| (note.key, note.text)).collect::<Vec<_>>(),
         [("msg_a".to_owned(), "Checking.".to_owned())]);
     assert_eq!(terminal_inputs(&values, cli).into_iter().map(|input| input.key).collect::<Vec<_>>(), ["msg_2", "msg_3"]);
+}
+
+/// Rows agy 1.6.7 wrote: the reply to a background task's wake used to be dropped.
+#[test]
+pub fn agy_mirrors_the_reply_to_a_background_wake() {
+    let row = |step: u32, kind: &str, source: &str, content: &str| serde_json::json!({"step_index":step,"source":source,"type":kind,
+        "status":"DONE","created_at":format!("2027-01-01T04:52:{step:02}Z"),"content":content});
+    let values = [
+        row(10, "USER_INPUT", "USER_EXPLICIT", "<USER_REQUEST>\nRun it in the background.\n</USER_REQUEST>"),
+        row(11, "SYSTEM_MESSAGE", "SYSTEM", "hook context"),
+        row(12, "PLANNER_RESPONSE", "MODEL", "STARTED"),
+        row(13, "SYSTEM_MESSAGE", "SYSTEM", "[Message] sender=task-8 content=Task finished"),
+        row(14, "PLANNER_RESPONSE", "MODEL", "The output was BGDONE."),
+    ];
+    let turns = completed_turns(&values, cas_mux::SupervisorCli::Agy);
+    assert_eq!(turns.iter().map(|turn| (turn.key.as_str(), turn.text.as_str(), turn.prompt.is_some())).collect::<Vec<_>>(),
+        [("10@2027-01-01T04:52:10Z", "STARTED", true), ("13@2027-01-01T04:52:13Z", "The output was BGDONE.", false)]);
 }
 
 #[test]

@@ -864,6 +864,7 @@
     "memory-migrate": {},
     "open": {},
     "opencode": {
+      "args": true,
       "subcommands": {
         "activity": {},
         "agents": {},
@@ -914,6 +915,9 @@
           "args": true
         },
         "kill": {
+          "args": true
+        },
+        "login": {
           "args": true
         },
         "message": {},

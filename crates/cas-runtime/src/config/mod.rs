@@ -185,6 +185,10 @@ pub struct Config {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub factory: Option<FactoryConfig>,
 
+    /// Transport per harness (`harness.<name>.transport`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub harness: Option<cas_types::harness_transport::HarnessConfig>,
+
     /// `factory.max_workers` from `~/.cas/config.toml`, applied by `factory()`
     /// only when the project leaves it unset; never serialized.
     #[serde(skip)]

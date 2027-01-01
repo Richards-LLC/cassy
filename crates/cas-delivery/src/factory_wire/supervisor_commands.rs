@@ -1,5 +1,6 @@
 //! Commander exposes semantic supervisor commands, never caller-supplied PTY text.
 //! The one exception is `Shell`: the operator's own `!` line (cas-4039).
+use cas_mux::transport::TransportKind;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -135,8 +136,10 @@ impl SupervisorCommand {
         }
     }
 
-    fn supported(self, harness: cas_mux::SupervisorCli) -> bool {
+    fn supported(self, harness: cas_mux::SupervisorCli, transport: TransportKind) -> bool {
         match self {
+            // No ACP server offers a rewind.
+            Self::Rewind if transport == TransportKind::Acp => false,
             // Usage is Commander's own card, shown under the header pill for every measured harness;
             // only Grok also has a `/usage` to type (`mapping`).
             Self::Usage | Self::Shell | Self::Model | Self::ReloadCassy => true,
@@ -144,9 +147,10 @@ impl SupervisorCommand {
         }
     }
 
-    pub fn unavailable(self, harness: cas_mux::SupervisorCli) -> Option<String> {
+    pub fn unavailable(self, harness: cas_mux::SupervisorCli, transport: TransportKind) -> Option<String> {
         let name = harness.display_name();
-        (!self.supported(harness)).then(|| format!("{} is not available for {name}.", self.label()))
+        let over = if transport == TransportKind::Acp { " over ACP" } else { "" };
+        (!self.supported(harness, transport)).then(|| format!("{} is not available for {name}{over}.", self.label()))
     }
 
     pub fn restarts_on_reload(harness: cas_mux::SupervisorCli) -> bool {
@@ -154,11 +158,13 @@ impl SupervisorCommand {
     }
 
     /// What the operator is told before confirming, where it differs by harness.
-    pub fn consequence(self, harness: cas_mux::SupervisorCli) -> Option<String> {
+    pub fn consequence(self, harness: cas_mux::SupervisorCli, transport: TransportKind) -> Option<String> {
         use cas_mux::SupervisorCli::{Agy, Claude, Codex, Grok, OpenCode};
         let name = harness.display_name();
+        let acp = transport == TransportKind::Acp;
         Some(match (self, harness) {
-            (Self::ReloadCassy, Codex | OpenCode) => format!("{name} reloads Cassy by restarting its supervisor on the installed build, with a fresh context; workers keep running."),
+            (Self::Rewind, _) if acp => return None,
+            (Self::ReloadCassy, cli) if acp || matches!(cli, Codex | OpenCode) => format!("{name} reloads Cassy by restarting its supervisor on the installed build, with a fresh context; workers keep running."),
             (Self::ReloadCassy, Grok) => format!("{name} reloads Cassy by refreshing its MCP servers. If that starts no new Cassy process, its supervisor restarts on the installed build with a fresh context; workers keep running."),
             (Self::ReloadCassy, Agy) => format!("{name} reloads Cassy by restarting its Cassy server from the MCP panel. If that row cannot be selected, its supervisor restarts on the installed build with a fresh context; workers keep running."),
             (Self::Rewind, Claude) => format!("Rewind opens {name}'s rewind menu. Its options choose whether the conversation, the code or both go back to the message you pick."),
@@ -170,15 +176,15 @@ impl SupervisorCommand {
     }
 
     /// The command list for a supervisor on `harness`: a command it lacks stays listed, with its reason.
-    pub fn entries(harness: cas_mux::SupervisorCli) -> Vec<SupervisorCommandEntry> {
+    pub fn entries(harness: cas_mux::SupervisorCli, transport: TransportKind) -> Vec<SupervisorCommandEntry> {
         Self::ALL.into_iter().map(|id| {
-            let reason = id.unavailable(harness);
+            let reason = id.unavailable(harness, transport);
             SupervisorCommandEntry {
                 id,
                 label: id.label().to_owned(),
                 destructive: id.needs_confirmation() || (id == Self::ReloadCassy && Self::restarts_on_reload(harness)),
                 available: reason.is_none(),
-                confirm: id.consequence(harness),
+                confirm: id.consequence(harness, transport),
                 reason,
             }
         }).collect()
@@ -189,8 +195,7 @@ impl SupervisorCommand {
         use cas_mux::SupervisorCli::{Agy, Claude, Codex, Grok, OpenCode};
         match (harness, self) {
             (_, Self::Compact) => Some("/compact"),
-            // OpenCode's `/clear` opens another session, which Cassy does not follow.
-            (Claude | Codex | Grok | Agy, Self::Clear) => Some("/clear"),
+            (_, Self::Clear) => Some("/clear"),
             (_, Self::Exit) => Some("/exit"),
             (Claude | Grok | Agy, Self::Rewind) => Some("/rewind"),
             (OpenCode, Self::Rewind) => Some("/timeline"),
@@ -294,7 +299,7 @@ mod tests {
 
     #[test]
     fn a_session_lists_every_command_and_names_why_its_harness_lacks_one() {
-        let entries = |cli| SupervisorCommand::entries(cli);
+        let entries = |cli| SupervisorCommand::entries(cli, TransportKind::Pty);
         let offered = |cli| entries(cli).into_iter().filter(|entry| entry.available).map(|entry| entry.id).collect::<Vec<_>>();
         for cli in [Claude, Codex, Grok, Agy, OpenCode] {
             assert_eq!(entries(cli).len(), SupervisorCommand::ALL.len(), "{cli:?}");
@@ -307,7 +312,11 @@ mod tests {
         assert!(missing(Agy).is_empty());
         // The header's usage pill is offered on all five, so the Usage row never reads Unavailable beside it.
         assert!([Claude, Codex, Grok, Agy, OpenCode].into_iter().all(|cli| offered(cli).contains(&SupervisorCommand::Usage)));
-        assert_eq!(missing(OpenCode), [SupervisorCommand::Clear]);
+        assert!(missing(OpenCode).is_empty());
+        for cli in [Agy, OpenCode] {
+            let over_acp = SupervisorCommand::entries(cli, TransportKind::Acp);
+            assert_eq!(over_acp.iter().filter(|entry| !entry.available).map(|entry| entry.id).collect::<Vec<_>>(), [SupervisorCommand::Rewind]);
+        }
         let entry = |cli, id| entries(cli).into_iter().find(|entry| entry.id == id).unwrap();
         for cli in [Codex, Grok, Agy, OpenCode] {
             assert!(entry(cli, SupervisorCommand::ReloadCassy).destructive, "{cli:?} may restart its supervisor to reload");
@@ -323,7 +332,7 @@ mod tests {
         for (cli, name) in [(Claude, "Claude Code"), (Codex, "Codex"), (Grok, "Grok"), (Agy, "Antigravity"), (OpenCode, "OpenCode")] {
             assert_eq!(cli.display_name(), name);
             let id = cli.backend().name();
-            for entry in SupervisorCommand::entries(cli) {
+            for entry in SupervisorCommand::entries(cli, TransportKind::Pty) {
                 for text in [&entry.reason, &entry.confirm].into_iter().flatten() {
                     assert!(text.contains(name) && !text.contains(id), "{cli:?} {:?}: {text}", entry.id);
                 }

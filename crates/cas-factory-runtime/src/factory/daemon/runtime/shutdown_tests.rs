@@ -864,6 +864,29 @@ pub async fn recycle_with_a_refused_recipe_keeps_the_worker_running_cas_033a() {
     );
 }
 
+/// The check before a recycle settles what the worker's own transport reads, so
+/// over ACP the operator's global Antigravity settings are neither read nor written.
+#[test]
+pub fn a_recycle_over_acp_leaves_global_antigravity_settings_alone() {
+    let env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let dir = tempfile::tempdir().unwrap();
+    let cas_dir = crate::store::init_cas_dir(dir.path()).unwrap();
+    let mut daemon = daemon(&cas_dir);
+    let config = env.home().join(".gemini/config");
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::write(config.join("hooks.json"), "not json").unwrap();
+    let spec = cas_mux::WorkerSpec { cli: cas_mux::SupervisorCli::Agy, model: None, effort: None, ..cas_mux::WorkerSpec::builtin_default() };
+    assert!(daemon.app.preflight_worker_recycle("idle-agy", None, &spec).is_err(), "a terminal worker needs them");
+    std::fs::write(cas_dir.join("config.toml"), "[harness.antigravity]\ntransport = \"acp\"\n").unwrap();
+    daemon.app.preflight_worker_recycle("idle-agy", None, &spec).unwrap();
+    let private = cas_dir.join("agy/agents/idle-agy/config/hooks.json");
+    std::fs::write(private, "broken").unwrap();
+    let error = daemon.app.preflight_worker_recycle("idle-agy", None, &spec).unwrap_err().to_string();
+    assert!(error.contains("hooks.json"), "{error}");
+    assert_eq!(std::fs::read_dir(&config).unwrap().count(), 1);
+    assert_eq!(std::fs::read_to_string(config.join("hooks.json")).unwrap(), "not json");
+}
+
 /// The real ingress polls the queue on its own lane: wait for `rows` pending spawns.
 async fn ingest_spawn_rows(daemon: &mut FactoryDaemon, rows: usize) {
     let deadline = Instant::now() + Duration::from_secs(10);

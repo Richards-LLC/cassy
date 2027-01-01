@@ -53,7 +53,7 @@ cas_types::mark_unit_test_process!();
 mod adopt;
 mod agy_config;
 pub use agy_config::{
-    PRE_TOOL_SEAL_ENV, agy_config_dir, agy_state_dir, agy_transcript_in, ensure_agy_cas_config_in,
+    AGY_AGENTS_DIRECTORY, PRE_TOOL_SEAL_ENV, agy_config_dir, agy_state_dir, agy_transcript_in, ensure_agy_cas_config_in,
     ensure_agy_workspace_ready_in, record_agy_conversation_in, seal_pre_tool_reply,
 };
 mod claude_binary;
@@ -72,6 +72,7 @@ mod native_session;
 pub use native_session::{codex_thread_in, record_codex_thread_in};
 pub mod opencode;
 mod opencode_local;
+mod opencode_profile;
 pub mod parity;
 mod process;
 mod pty;
@@ -101,6 +102,7 @@ pub use conformance::{
 };
 pub use claude_binary::CLAUDE_AUTOCOMPACT_WINDOW;
 pub use opencode::{DEEPSEEK_ENDPOINT, DEEPSEEK_MODEL, OpenCodeAt, settle_opencode_launch};
+pub use opencode_profile::{MAIN_PROFILE, OpenCodeProfile, PROFILE_OVERRIDES, is_profile_name, opencode_profiles, resolve_opencode_profile};
 pub use opencode_local::{LocalModel, LocalSelection, LocalTarget, ServedModel, check_local_server, hosted_route};
 pub use display::is_unsafe_terminal_character;
 pub use error::{Error, Result};

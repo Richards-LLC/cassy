@@ -8,10 +8,11 @@ mod cases {
     async fn pane_handoff_keeps_scrollback_draft_and_live_pty() {
         let pty = crate::Pty::spawn("handoff-pane", crate::PtyConfig {
             command: "sh".into(),
-            args: vec!["-c".into(), "read line; printf 'after:%s\\n' \"$line\"; read end".into()],
+            args: vec!["-c".into(), "nohup sleep 300 >/dev/null 2>&1 & read line; printf 'after:%s\\n' \"$line\"; read end".into()],
             rows: 4, cols: 30, ..Default::default()
         }).unwrap();
         let mut pane = Pane::with_pty("handoff-pane", PaneKind::Worker, pty, 4, 30, SupervisorCli::Codex).unwrap();
+        pane.set_transport(&crate::transport::AcpTransport);
         for row in 0..12 { pane.feed(format!("line-{row}\r\n").as_bytes()).unwrap(); }
         pane.feed(b"\x1b[31mred\x1b[0m").unwrap();
         pane.deliver_user_input(b"draft", crate::UserInputKind::KeyStream).await.unwrap();
@@ -38,7 +39,16 @@ mod cases {
                 tokio::task::yield_now().await;
             }
         }).await.expect("input must still reach the same child after handoff");
-        restored.kill_tree_force();
+        // An ACP pane that exits on its own takes its background children, adopted or not.
+        restored.write(b"\r").await.unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            // SAFETY: signal 0 only asks whether the group exists.
+            while !restored.has_exited() || unsafe { libc::killpg(pid.unwrap() as libc::pid_t, 0) } == 0 {
+                restored.drain_output();
+                tokio::task::yield_now().await;
+            }
+        }).await.expect("the background child must end with its pane");
+        assert_eq!(restored.exit_code(), Some(0));
     }
 
     #[test]

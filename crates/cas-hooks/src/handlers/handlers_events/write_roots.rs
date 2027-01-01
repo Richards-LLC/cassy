@@ -91,6 +91,17 @@ fn missing_root(path: &Path) -> Option<PathBuf> {
     }
 }
 
+impl WriteRoot {
+    /// The directory this root covers, or `None` while it admits nothing
+    /// (missing, dangling symlink).
+    fn resolved(&self) -> Option<PathBuf> {
+        self.path
+            .canonicalize()
+            .ok()
+            .or_else(|| self.creatable.then(|| missing_root(&self.path)).flatten())
+    }
+}
+
 impl WritePolicy {
     pub(crate) fn is_empty(&self) -> bool {
         self.roots.is_empty() && self.protected.is_empty()
@@ -117,10 +128,7 @@ impl WritePolicy {
                 // Directory sinks may create children at the root. Editing,
                 // deleting or renaming the root itself remains separate.
                 && root
-                    .path
-                    .canonicalize()
-                    .ok()
-                    .or_else(|| root.creatable.then(|| missing_root(&root.path)).flatten())
+                    .resolved()
                     .is_some_and(|canonical| resolved.starts_with(&canonical)
                         && (resolved != canonical || mode == WriteMode::Create && resolved.is_dir()))
         })
@@ -139,20 +147,34 @@ impl WritePolicy {
         })
     }
 
-    /// Human-readable list for denial messages: `path (create, edit)`.
-    pub(crate) fn describe(&self, task_ids: &HashSet<String>) -> impl Iterator<Item = String> {
-        self.in_effect(task_ids)
-            .map(|root| {
-                let modes = root
-                    .modes
-                    .iter()
-                    .map(|mode| mode.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                match &root.task_id {
-                    Some(task) => format!("{} ({modes}; grant for {task})", root.path.display()),
-                    None => format!("{} ({modes})", root.path.display()),
+    /// The roots in effect with one entry per directory: entries for the same
+    /// directory pool their modes, and roots that admit nothing are left out.
+    /// Modes pooled from different sources name no task.
+    pub(crate) fn effective_roots(&self, task_ids: &HashSet<String>) -> Vec<WriteRoot> {
+        let mut roots: Vec<WriteRoot> = Vec::new();
+        for root in self.in_effect(task_ids) {
+            let Some(path) = root.resolved() else { continue };
+            match roots.iter_mut().find(|seen| seen.path == path) {
+                Some(seen) => {
+                    seen.modes.extend(&root.modes);
+                    if seen.task_id != root.task_id {
+                        seen.task_id = None;
+                    }
                 }
-            })
+                None => roots.push(WriteRoot { path, ..root.clone() }),
+            }
+        }
+        roots
+    }
+}
+
+/// For denial messages: `path (create, edit)`.
+impl std::fmt::Display for WriteRoot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let modes = self.modes.iter().map(|mode| mode.as_str()).collect::<Vec<_>>().join(", ");
+        match &self.task_id {
+            Some(task) => write!(f, "{} ({modes}; grant for {task})", self.path.display()),
+            None => write!(f, "{} ({modes})", self.path.display()),
+        }
     }
 }

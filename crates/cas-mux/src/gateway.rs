@@ -220,7 +220,7 @@ fn agy_catalogue(args: &[String], listed: &[String]) -> String {
     catalogue.join(",")
 }
 
-fn agy_base_model(model: &str) -> &str {
+pub(crate) fn agy_base_model(model: &str) -> &str {
     ["low", "medium", "high", "xhigh"].iter().find_map(|tier| model.strip_suffix(&format!("-{tier}"))).unwrap_or(model)
 }
 

@@ -136,7 +136,11 @@ test('transcribes prompts, usage, notes, tools and turn ends of its own session'
   await own('step.started');
   await own('text.ended', { text: 'Done.' });
   await own('step.ended', { assistantMessageID: 'msg_b', finish: 'stop' });
-  await own('execution.succeeded');
+  // This prompt joins the turn just answered, and is then interrupted.
+  await enqueue('msg_3', 'and this');
+  await own('inbox.delivered', { inboxID: 'msg_3' });
+  await own('step.started');
+  await own('execution.interrupted');
   await own('execution.started');
   await own('execution.failed', { error: { type: 'provider', message: 'no credit' } });
   await own('shell.ended', { shell: { command: 'echo hi' }, output: { output: 'hi\n', cursor: 3, size: 3, truncated: false } });
@@ -151,9 +155,62 @@ test('transcribes prompts, usage, notes, tools and turn ends of its own session'
     { type: 'note', id: 'msg_a', text: 'Checking.' },
     { type: 'turn_ended', outcome: 'succeeded', text: 'Done.' },
     { type: 'turn_started' },
+    { type: 'prompt', id: 'msg_3', text: 'and this' },
+    { type: 'turn_ended', outcome: 'interrupted', text: '' },
+    { type: 'turn_started' },
     { type: 'turn_ended', outcome: 'failed', text: 'no credit' },
     { type: 'shell', command: 'echo hi', output: 'hi\n' },
   ]);
+});
+test('follows a new conversation opened on the pane, not one a subagent or a tool opens', async () => {
+  const own = async () => (await state()).opencode_session_id;
+  const prompt = (session, text) => send('session.inbox.enqueued', session, { inboxID: text, item: { type: 'user', payload: { text } } });
+  const transcript = async () => (await readFile(join(root, '.cas/opencode/sessions/opencode-test.jsonl'), 'utf8')).trim().split('\n').map(JSON.parse);
+  await send('session.created', 'ses_sub', { parentID: 'ses_own' });
+  await prompt('ses_sub', 'child');
+  await before('shell', {}, 'ses_own', 'call_3');
+  await send('session.created', 'ses_tool');
+  await send('session.execution.started', 'ses_tool');
+  assert.equal(await own(), 'ses_own');
+  await send('session.created', 'ses_new');
+  await prompt('ses_new', 'typed');
+  assert.equal(await own(), 'ses_new');
+  assert.equal((await state()).active_tool, null);
+  for (const text of ['typed', 'relayed']) {
+    if (text === 'relayed') await prompt('ses_new', text);
+    await send('session.execution.started', 'ses_new');
+    if (text === 'typed') {
+      hooks['execute.after']({ tool: 'shell', sessionID: 'ses_own', id: 'call_3', status: 'completed' });
+      await send('session.execution.succeeded', 'ses_own');
+    }
+    assert.equal((await state()).liveness, 'busy');
+    await send('session.inbox.delivered', 'ses_new', { inboxID: text });
+    await send('session.text.ended', 'ses_new', { text: text + ' reply' });
+    await send('session.execution.succeeded', 'ses_new');
+    assert.deepEqual((await transcript()).slice(-2).map(row => [row.type, row.text]), [['prompt', text], ['turn_ended', text + ' reply']]);
+  }
+  await send('session.created', 'ses_own');
+  await prompt('ses_own', 'back');
+});
+test('over ACP the recorded session is the one the server opened, never the launch id', async () => {
+  const sessions = join(root, '.cas/opencode/sessions');
+  Object.assign(process.env, { CAS_SESSION_ID: 'opencode-acp', CAS_OPENCODE_TRANSPORT: 'acp' });
+  const { default: overAcp } = await import('../crates/cas-mux/src/opencode_plugin/index.mjs?acp');
+  process.env.CAS_SESSION_ID = 'opencode-test';
+  delete process.env.CAS_OPENCODE_TRANSPORT;
+  const idle = async () => {};
+  const end = await overAcp.setup({
+    tool: { hook: idle }, session: { hook: idle }, model: { list: async () => ({ data: [] }) },
+    event: { subscribe: async function* () { await new Promise(() => {}); } },
+  });
+  const recorded = async () => JSON.parse(await readFile(join(sessions, 'opencode-acp.json'), 'utf8')).opencode_session_id;
+  assert.equal(await recorded(), null);
+  for (const opened of ['ses_first', 'ses_after_clear']) {
+    await writeFile(join(sessions, 'opencode-acp.acp-session'), opened);
+    for (let wait = 0; wait < 100 && await recorded() !== opened; wait++) await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(await recorded(), opened);
+  }
+  end();
 });
 test("a model pick switches this session to a loaded local model, and a refused one leaves it alone", async () => {
   const sessions = join(root, '.cas/opencode/sessions');

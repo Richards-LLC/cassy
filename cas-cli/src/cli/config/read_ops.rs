@@ -417,6 +417,9 @@ fn config_document_paths<'a>(
         "staging.staging_dir" | "staging.large_artifact_dir" => {
             ("staging.staging_dir", Some("staging.large_artifact_dir"))
         }
+        "harness.agy.transport" | "harness.antigravity.transport" => {
+            ("harness.agy.transport", Some("harness.antigravity.transport"))
+        }
         _ => (key, None),
     };
     let stored_path = if config_document_item(document.as_item(), serialized_path).is_some() {
@@ -1455,6 +1458,16 @@ mod tests {
         let saved = std::fs::read_to_string(root.join("config.toml")).unwrap();
         let document: toml::Value = toml::from_str(&saved).unwrap();
         assert!(document["factory"].get("cargo_build_jobs").is_none(), "{saved}");
+
+        // Each name sets, reads and resets what the other one wrote.
+        let transport = |root: &Path| Config::load(root).unwrap().get("harness.agy.transport").unwrap();
+        for (set, reset) in [("harness.antigravity.transport", "harness.agy.transport"), ("harness.agy.transport", "harness.antigravity.transport")] {
+            let mut config = Config::load(&root).unwrap();
+            set_config_value(&mut config, set, "acp", &root, InvocationContext::from_process).unwrap();
+            assert_eq!(transport(&root), "acp", "{set}");
+            reset_config_value(reset, &root).unwrap();
+            assert_eq!(transport(&root), "pty", "{reset}");
+        }
     }
 
     #[test]

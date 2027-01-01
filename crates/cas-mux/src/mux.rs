@@ -106,6 +106,8 @@ struct PendingInject {
     ticket: InjectTicket,
     pane_id: String,
     prompt: String,
+    /// `prompt` is one of the harness's own slash commands.
+    command: bool,
     floor: std::time::Duration,
     preserve_composer: bool,
     /// Textbox-submit harnesses (Claude, Grok) wait the floor alone.
@@ -1148,12 +1150,7 @@ impl Mux {
             if launch.cli == SupervisorCli::Agy
                 && let Some(current) = launch.model.as_deref()
             {
-                for tier in ["-low", "-medium", "-high", "-xhigh"] {
-                    if let Some(base) = current.strip_suffix(tier) {
-                        launch.model = Some(base.to_owned());
-                        break;
-                    }
-                }
+                launch.model = Some(crate::gateway::agy_base_model(current).to_owned());
             }
             launch.effort = Some(effort.to_owned());
         }
@@ -1171,7 +1168,8 @@ impl Mux {
                 launch.cwd.display()
             )));
         }
-        launch.cli.backend().prepare_workdir(&launch.cwd, None)?;
+        let transport = crate::transport::configured(launch.cas_root.as_deref(), launch.cli)?;
+        transport.prepare_workdir(launch.cli, &launch.cwd, None)?;
         let mut config = Pane::build_supervisor_config_with_gateway_requirement(
             &launch.name,
             launch.cwd.clone(),
@@ -1186,6 +1184,7 @@ impl Mux {
         );
         crate::gateway::ensure_served(&config, launch.cli.backend().name())?;
         launch.cli.backend().settle_launch(&mut config)?;
+        transport.prepare(launch.cli, &mut config)?;
         let command = config.effective_command();
         if !command_resolves(command) {
             return Err(Error::pty(format!(
@@ -1465,6 +1464,7 @@ impl Mux {
             ticket,
             pane_id: pane_id.to_string(),
             prompt: String::new(),
+            command: false,
             floor: std::time::Duration::ZERO,
             preserve_composer: true,
             floor_only: true,
@@ -1561,6 +1561,27 @@ impl Mux {
         floor: std::time::Duration,
         preserve_composer: bool,
     ) -> Result<InjectStart> {
+        self.begin_interrupt_and(pane_id, prompt, false, floor, preserve_composer).await
+    }
+
+    /// [`Self::begin_interrupt_and_inject`] for one of the harness's own slash commands.
+    pub async fn begin_interrupt_and_command(
+        &mut self,
+        pane_id: &str,
+        line: &str,
+        floor: std::time::Duration,
+    ) -> Result<InjectStart> {
+        self.begin_interrupt_and(pane_id, line, true, floor, true).await
+    }
+
+    async fn begin_interrupt_and(
+        &mut self,
+        pane_id: &str,
+        prompt: &str,
+        command: bool,
+        floor: std::time::Duration,
+        preserve_composer: bool,
+    ) -> Result<InjectStart> {
         let pane = self
             .panes
             .get(pane_id)
@@ -1602,6 +1623,7 @@ impl Mux {
             ticket,
             pane_id: pane_id.to_string(),
             prompt: prompt.to_string(),
+            command,
             floor,
             preserve_composer,
             floor_only,
@@ -1680,7 +1702,7 @@ impl Mux {
                     );
                     Some(Ok(InjectOutcome::DeferredComposerDirty))
                 }
-                None => match pane.inject_prompt_tracked(&inject.prompt) {
+                None => match if inject.command { pane.inject_command_tracked(&inject.prompt) } else { pane.inject_prompt_tracked(&inject.prompt) } {
                     Ok(receipt) => {
                         let finished = receipt.result();
                         inject.written = Some((receipt, now));

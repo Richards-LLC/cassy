@@ -501,6 +501,11 @@ fn failed_boot_record(cas_root: &Path, worker: &str) -> Result<Option<cas_store:
         .filter(|record| record.state == cas_store::SpawnLifecycleState::Failed))
 }
 
+fn last_lines(text: &str, tail: usize) -> Vec<&str> {
+    let mut lines: Vec<_> = text.lines().collect();
+    lines.split_off(lines.len().saturating_sub(tail))
+}
+
 fn print_boot_record(record: &cas_store::SpawnLifecycle, json: bool, tail: usize) {
     if json {
         println!("{}", serde_json::json!({
@@ -520,8 +525,7 @@ fn print_boot_record(record: &cas_store::SpawnLifecycle, json: bool, tail: usize
         if let Some(task_id) = record.task_id.as_deref() {
             println!("Task: {task_id}");
         }
-        let lines: Vec<_> = record.detail.as_deref().unwrap_or("Boot output unavailable").lines().collect();
-        for line in &lines[lines.len().saturating_sub(tail)..] {
+        for line in last_lines(record.detail.as_deref().unwrap_or("Boot output unavailable"), tail) {
             println!("{line}");
         }
     }
@@ -682,8 +686,11 @@ pub(crate) fn execute_debug(cas_root: Option<&Path>, worker: &str, tail: usize) 
             "# liveness: {}",
             opencode_liveness::verdict_label(observation.verdict)
         );
-        println!("# tail: bounded transcript ({} bytes)\n", export.len());
-        print!("{export}");
+        let lines = last_lines(&export, tail);
+        println!("# tail: {} lines\n", lines.len());
+        for line in lines {
+            println!("{line}");
+        }
         return Ok(());
     }
     let Some(path) = w.transcript_path.as_deref() else {

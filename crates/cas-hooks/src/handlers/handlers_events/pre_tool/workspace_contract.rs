@@ -220,9 +220,9 @@ fn write_targets(command: &str, expand: bool) -> Vec<String> {
     targets
 }
 
-/// Shared by scratchpad admission and its refusal guidance. The UID and project
-/// components are placeholders; the session component is always literal.
-pub(super) fn harness_session_scratchpad_pattern(session_id: &str) -> [&str; 5] {
+/// The UID and project components are placeholders; the session component is
+/// always literal.
+fn harness_session_scratchpad_pattern(session_id: &str) -> [&str; 5] {
     ["tmp", "claude-<uid>", "<project-slug>", session_id, "scratchpad"]
 }
 
@@ -288,6 +288,25 @@ fn session_scratch(input: &HookInput) -> SessionScratch {
     native.map_or(SessionScratch::Unavailable, SessionScratch::Native)
 }
 
+/// The literal scratch directory [`session_scratch`] admits for this call. Claude names its project
+/// component after the transcript's project folder; admission accepts any.
+fn literal_session_scratch(input: &HookInput, worktree: &std::path::Path) -> Option<std::path::PathBuf> {
+    match session_scratch(input) {
+        SessionScratch::Native(root) => Some(root),
+        SessionScratch::Unavailable => None,
+        SessionScratch::ClaudePattern => {
+            let slug = input.transcript_path.as_deref().map(std::path::Path::new)
+                .filter(|path| path.file_stem().is_some_and(|stem| stem == input.session_id.as_str()))
+                .and_then(|path| path.parent()?.file_name()?.to_str().map(str::to_owned))
+                .unwrap_or_else(|| crate::factory_context_reset::claude_project_slug(&worktree.to_string_lossy()));
+            // SAFETY: geteuid has no preconditions.
+            let uid = unsafe { libc::geteuid() };
+            let root = std::path::PathBuf::from(format!("/tmp/claude-{uid}/{slug}/{}/scratchpad", input.session_id));
+            is_harness_session_scratchpad(&root, &input.session_id).then_some(root)
+        }
+    }
+}
+
 /// `path` is a real directory (never followed through a link) owned by this user, whose permission
 /// bits pass `mode_ok`.
 fn owned_directory(path: &std::path::Path, mode_ok: fn(u32) -> bool) -> bool {
@@ -313,9 +332,14 @@ fn single_component(path: &std::path::Path) -> Option<&std::ffi::OsStr> {
 /// directory with owner read, write and search.
 fn agy_session_scratch(input: &HookInput) -> Option<std::path::PathBuf> {
     let brain = cas_pty::agy_state_dir()?.join("brain");
-    let relative = std::path::Path::new(input.transcript_path.as_deref()?).strip_prefix(&brain).ok()?;
-    let conversation = single_component(std::path::Path::new(relative.iter().next()?))?;
     let mut root = brain.canonicalize().ok()?;
+    let transcript = std::path::Path::new(input.transcript_path.as_deref()?);
+    // Over ACP agy reaches the same brain through a link in its private folder.
+    let relative = transcript.strip_prefix(&brain).ok().or_else(|| {
+        transcript.ancestors().find(|path| path.canonicalize().is_ok_and(|path| path == root))
+            .and_then(|linked| transcript.strip_prefix(linked).ok())
+    })?;
+    let conversation = single_component(std::path::Path::new(relative.iter().next()?))?;
     for level in [conversation, std::ffi::OsStr::new("scratch")] {
         root.push(level);
         if !owned_directory(&root, |mode| mode & 0o700 == 0o700) {
@@ -1124,6 +1148,11 @@ pub(super) fn factory_write_decision(
             }),
         }
     };
+    // Every refused deletion, by `rm` or by patch, carries a `deletion` rule.
+    let unresolvable_deletion = |violation: FactoryWriteViolation| FactoryWriteViolation {
+        matched_rule: "deletion outside sanctioned roots (unresolvable path)",
+        ..violation
+    };
     let directory_sinks: std::collections::HashSet<_> = shell_effects.directory_sinks.iter()
         .filter_map(|raw| absolute(raw, &cwd).and_then(|path| resolve_through_links(&path, &aliases)))
         .filter_map(|path| canonicalize_for_containment(&path)).collect();
@@ -1142,7 +1171,7 @@ pub(super) fn factory_write_decision(
         for (raw_path, _recursive) in &shell_effects.deletes {
             let raw_path = match physical(&raw_path) {
                 Ok(path) => path,
-                Err(violation) => return FactoryWriteDecision::Denied(violation),
+                Err(violation) => return FactoryWriteDecision::Denied(unresolvable_deletion(violation)),
             };
             if let Some(violation) = protected_violation(&raw_path, true) {
                 return FactoryWriteDecision::Denied(violation);
@@ -1224,6 +1253,9 @@ pub(super) fn factory_write_decision(
     for (raw_path, mode, relative_redirection) in targets {
         match physical(&raw_path) {
             Ok(path) => resolved_targets.push((path, mode, relative_redirection)),
+            Err(violation) if mode == Some(WriteMode::Delete) => {
+                return FactoryWriteDecision::Denied(unresolvable_deletion(violation));
+            }
             Err(violation) => return FactoryWriteDecision::Denied(violation),
         }
     }
@@ -1249,7 +1281,11 @@ pub(super) fn factory_write_decision(
             return FactoryWriteDecision::Denied(FactoryWriteViolation {
                 evaluated_path: raw_path.clone(),
                 resolved_path: std::path::PathBuf::from(&raw_path),
-                matched_rule: "unresolved shell variable",
+                matched_rule: if mode == Some(WriteMode::Delete) {
+                    "deletion with an unresolved shell variable"
+                } else {
+                    "unresolved shell variable"
+                },
             });
         }
         let Some(resolved) = unsanctioned_factory_path_with_worktree(
@@ -1277,6 +1313,7 @@ pub(super) fn factory_write_decision(
             // has an uncertain destination when Codex omitted its workdir.
             let (evaluated_path, matched_rule) = match relative_redirection {
                 Some(path) => (path, "Codex hook input omits workdir"),
+                None if mode == WriteMode::Delete => (raw_path, "deletion outside sanctioned roots"),
                 None => (raw_path, "none"),
             };
             return FactoryWriteDecision::Denied(FactoryWriteViolation {
@@ -1549,6 +1586,7 @@ pub(super) fn factory_workspace_contract_denial_with_roots(
     policy: &super::super::write_roots::WritePolicy,
     task_ids: &std::collections::HashSet<String>,
 ) -> String {
+    use super::super::write_roots::WriteMode;
     let worktree = worktree_root
         .map(std::path::Path::to_path_buf)
         .unwrap_or_else(|| std::path::PathBuf::from(&input.cwd));
@@ -1596,7 +1634,15 @@ pub(super) fn factory_workspace_contract_denial_with_roots(
         refused.truncate(refused.floor_char_boundary(317));
         refused.push('…');
     }
-    let mut reason = format!("{WORKSPACE_CONTRACT_DENIAL}: refused {refused}.\n");
+    let mut reason = format!("{WORKSPACE_CONTRACT_DENIAL}: refused {refused}.");
+    let unresolved = rule.contains("unresolved");
+    let mut scratch = literal_session_scratch(input, &worktree)
+        .map(|root| root.display().to_string())
+        .filter(|root| !root.contains(['\n', '\r']));
+    if unresolved && let Some(root) = scratch.take() {
+        reason.push_str(&format!(" Use literal scratch path: `{root}`."));
+    }
+    reason.push('\n');
     let artifacts = crate::config::resolved_factory_artifacts_root(configured_artifacts_root);
     let mut roots = vec![
         format!("worktree `{}`", worktree.display()),
@@ -1607,33 +1653,58 @@ pub(super) fn factory_workspace_contract_denial_with_roots(
             .filter(|root| !root.trim().is_empty())
             .map(|root| format!("scratch `{root}/`")),
     );
-    match session_scratch(input) {
-        SessionScratch::Native(root) => roots.push(format!("session scratch `{}/`", root.display())),
-        SessionScratch::ClaudePattern => roots.push(format!(
-            "session scratchpad `/{}`",
-            harness_session_scratchpad_pattern(&input.session_id).join("/")
-        )),
-        SessionScratch::Unavailable => {}
-    }
+    roots.extend(scratch.map(|root| format!("session scratch `{root}/`")));
     const DETAILS: &str = "Run `cas config get factory.write_roots`. Task grants are in `.cas/operator/write-policy.toml`.";
-    let operators = policy.describe(task_ids).map(|root| format!("operator root {root}"));
+    // A deletion refusal lists only roots that permit deletion and counts the
+    // rest, leaving out any whose contents the refusing tool may delete anyway.
+    let deletion = rule.starts_with("deletion");
     let base_count = roots.len();
-    for (index, root) in roots.into_iter().chain(operators).enumerate() {
-        let prefix = if index == 0 { "Allowed write roots: " } else { ", " };
-        if (index == base_count && rule.contains("unresolved"))
+    let (listable, others): (Vec<_>, Vec<_>) = policy.effective_roots(task_ids).into_iter()
+        .partition(|root| !deletion || root.modes.contains(&WriteMode::Delete));
+    roots.extend(listable.iter().map(|root| format!("operator root {root}")));
+    let artifacts_root = configured_artifacts_root.map(str::to_owned);
+    let without_delete = others.iter().filter(|root| {
+        let child = root.path.join(".cas-delete-probe");
+        let command = if input.tool_name.as_deref() == Some("Bash") {
+            format!("rm {}", super::shell_quote_path(&child))
+        } else {
+            format!("*** Begin Patch\n*** Delete File: {}\n*** End Patch", child.display())
+        };
+        let probe = HookInput { tool_input: Some(serde_json::json!({ "command": command })), ..input.clone() };
+        matches!(
+            factory_write_decision(&probe, &artifacts_root, configured_scratch_root,
+                crate::harness_policy::is_supervisor(input), worktree_root, policy, task_ids),
+            FactoryWriteDecision::Denied(_)
+        )
+    }).count();
+    let heading = if deletion { "Allowed delete roots: " } else { "Allowed write roots: " };
+    let mut listed = 0;
+    for root in &roots {
+        let prefix = if listed == 0 { heading } else { ", " };
+        if (listed == base_count && unresolved)
             || reason.len() + prefix.len() + root.len() + 2 + DETAILS.len() > 700
             || root.contains(['\n', '\r'])
         {
-            if index != 0 {
-                reason.push_str(". ");
-            }
-            reason.push_str(DETAILS);
-            return reason;
+            break;
         }
         reason.push_str(prefix);
-        reason.push_str(&root);
+        reason.push_str(root);
+        listed += 1;
     }
-    reason.push('.');
+    if listed > 0 {
+        reason.push_str(". ");
+    }
+    let omitted = roots.len() - listed;
+    if deletion && omitted > 0 {
+        reason.push_str(&format!("+{omitted} additional delete roots. "));
+    }
+    if without_delete > 0 {
+        reason.push_str(&format!("+{without_delete} additional create/edit roots (no delete). "));
+    }
+    if omitted > 0 || without_delete > 0 {
+        reason.push_str(DETAILS);
+    }
+    reason.truncate(reason.trim_end().len());
     reason
 }
 
@@ -1812,6 +1883,7 @@ pub(super) fn log_factory_workspace_rejection(
     cas_root: &Path,
     input: &HookInput,
     violation: &FactoryWriteViolation,
+    enforced: bool,
 ) {
     let tool = input.tool_name.as_deref().unwrap_or("unknown");
     let payload_bytes = input
@@ -1821,8 +1893,9 @@ pub(super) fn log_factory_workspace_rejection(
         .map(|payload| payload.len().to_string())
         .unwrap_or_else(|| "0".to_string());
     let resolved_path = violation.resolved_path.display().to_string();
-    let _ = crate::handlers::session_hygiene::append_factory_session_event(
+    record_rejection(
         cas_root,
+        input,
         "workspace_contract_rejection",
         &[
             ("tool", tool),
@@ -1830,7 +1903,28 @@ pub(super) fn log_factory_workspace_rejection(
             ("resolved_path", resolved_path.as_str()),
             ("matched_rule", violation.matched_rule),
             ("payload_bytes", payload_bytes.as_str()),
+            ("enforced", if enforced { "true" } else { "false" }),
         ],
+    );
+}
+
+/// A supervisor restart moves surviving workers to its new session, so the
+/// registry, not the inherited environment, names the worker's session.
+fn record_rejection(cas_root: &Path, input: &HookInput, event: &str, fields: &[(&str, &str)]) {
+    let agent_id = current_agent_id(input);
+    let agent = crate::store::open_agent_store(cas_root).ok().and_then(|store| store.get(&agent_id).ok());
+    let env = |key: &str| std::env::var(key).ok().filter(|value| !value.trim().is_empty());
+    let Some(session) = agent.as_ref().and_then(|agent| agent.factory_session.clone()).or_else(|| env("CAS_FACTORY_SESSION")) else {
+        return;
+    };
+    let name = agent.map(|agent| agent.name).or_else(|| env("CAS_AGENT_NAME"));
+    let role = crate::harness_policy::role_name_from_env();
+    let fields = [fields, &[("agent_id", agent_id.as_str())]].concat();
+    let _ = crate::config::operator_policy::append_factory_session_event_with_context(
+        cas_root, event, &session, name.as_deref(), role.as_deref(), &fields,
+    );
+    cas_notices::refusal_streak::notify(
+        cas_root, &session, &agent_id, name.as_deref().unwrap_or(&agent_id), chrono::Utc::now(),
     );
 }
 
@@ -1852,15 +1946,16 @@ pub(super) fn factory_workspace_contract_denial(
     )
 }
 
-/// Persist a refusal for a history-changing Git command that targeted a
-/// path outside the worker's assigned worktree. Keep the command itself out
+/// Persist the Git guard's refusal under the rule that refused it. Keep the command itself out
 /// of the event: Bash payloads may contain credentials or other secrets, but
 /// the operation and evaluated path are enough to audit the refusal.
 pub(super) fn log_factory_git_scope_rejection(
     cas_root: &Path,
     input: &HookInput,
     target: &GitCommandTarget,
+    rule: &str,
     command: &str,
+    enforced: bool,
 ) {
     let tool = input.tool_name.as_deref().unwrap_or("unknown");
     let payload_bytes = input
@@ -1902,15 +1997,17 @@ pub(super) fn log_factory_git_scope_rejection(
         })
         .unwrap_or("unknown");
     let evaluated_path = target.path_for_scope().display().to_string();
-    let _ = crate::handlers::session_hygiene::append_factory_session_event(
+    record_rejection(
         cas_root,
+        input,
         "workspace_contract_git_rejection",
         &[
             ("tool", tool),
             ("evaluated_path", evaluated_path.as_str()),
-            ("matched_rule", "history-changing git outside worker worktree"),
+            ("matched_rule", rule),
             ("git_operation", operation),
             ("payload_bytes", payload_bytes.as_str()),
+            ("enforced", if enforced { "true" } else { "false" }),
         ],
     );
 }

@@ -774,6 +774,10 @@ pub fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&std::path::Path>
                     None => execute(),
                 }
             },
+            FactoryCommands::AcpHost { harness, model, effort, prompt, command } => cas_runtime::acp::run(cas_runtime::acp::HostOptions {
+                harness: harness.parse().map_err(anyhow::Error::msg)?,
+                model: model.clone(), effort: effort.clone(), prompt: prompt.clone(), command: command.clone(),
+            }),
             FactoryCommands::WorkerRunBegin { cas_root, repo, pid } => {
                 if let Some(id) = crate::factory_worker_runs::attend(cas_root, repo, None, *pid, chrono::Utc::now())? {
                     println!("{id}");
@@ -1392,7 +1396,7 @@ fn plan_factory_launch(
         };
         let fallback_model = cas_factory::configured_factory_default_model(&sources)
             .map_err(|e| anyhow::anyhow!("Failed to resolve factory defaults: {e}"))?;
-        let opencode = cas_mux::OpenCodeAt { folder: project_root.to_path_buf(), path: None };
+        let opencode = cas_mux::OpenCodeAt { folder: project_root.to_path_buf(), path: None, profile: None };
         // A worker host starts no supervisor, so it needs no model for one.
         let mut spec = if worker_host.is_some() {
             resolve_supervisor_launch(&sources)?

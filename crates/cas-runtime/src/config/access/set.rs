@@ -316,6 +316,10 @@ impl Config {
                     MemError::Parse(format!("Invalid integer value for factory.target_cache_retention_count: {value}"))
                 })?;
             }
+            "harness.agy.transport" | "harness.antigravity.transport" | "harness.opencode.transport" => {
+                let harness = key.split('.').nth(1).unwrap_or_default();
+                self.harness.get_or_insert_default().set_transport(harness, value).map_err(MemError::Parse)?;
+            }
             "factory.claude.worker_mcp" => {
                 let mode = value.parse().map_err(MemError::Parse)?;
                 self.factory.get_or_insert_with(FactoryConfig::default).claude.worker_mcp = mode;

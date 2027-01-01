@@ -935,14 +935,14 @@ pub(super) fn get_branch_at_rebase_git_target(target: &GitCommandTarget) -> Opti
 
 #[cfg(test)]
 pub(super) fn check_worker_git_commit_scope_for_command(cwd: &str, command: &str) -> Option<String> {
-    worker_git_scope_violation_for_command(cwd, command).map(|(_, message)| message)
+    worker_git_scope_violation_for_command(cwd, command).map(|(_, _, message)| message)
 }
 
 #[cfg(test)]
 pub(super) fn worker_git_scope_violation_for_command(
     cwd: &str,
     command: &str,
-) -> Option<(GitCommandTarget, String)> {
+) -> Option<(GitCommandTarget, &'static str, String)> {
     worker_git_scope_violation_for_command_with_worktree(cwd, command, None)
 }
 
@@ -950,12 +950,12 @@ pub(super) fn worker_git_scope_violation_for_command_with_worktree(
     cwd: &str,
     command: &str,
     registered_worktree_root: Option<&std::path::Path>,
-) -> Option<(GitCommandTarget, String)> {
+) -> Option<(GitCommandTarget, &'static str, String)> {
     git_write_targets(cwd, command)
         .into_iter()
         .find_map(|target| {
             check_worker_git_commit_scope_at_target(&target, registered_worktree_root)
-                .map(|message| (target, message))
+                .map(|(rule, message)| (target, rule, message))
         })
 }
 
@@ -988,7 +988,7 @@ pub(super) fn git_target_is_head_navigation(target: &GitCommandTarget) -> bool {
 /// Check whether a factory worker's history-changing Git operation
 /// should be denied.
 ///
-/// Returns `Some(denial_message)` when:
+/// Returns `Some((rule, denial_message))` when:
 /// - HEAD at `cwd` is a protected branch (`main`, `master`, `staging`) or detached.
 /// - the registered worker worktree (or `CAS_CLONE_PATH`) exists AND `cwd` is
 ///   outside that worktree.
@@ -1003,21 +1003,21 @@ pub(super) fn git_target_is_head_navigation(target: &GitCommandTarget) -> bool {
 /// Switching to a non-protected branch is the only way to unblock.
 #[cfg(test)]
 pub(crate) fn check_worker_git_commit_scope(cwd: &str) -> Option<String> {
-    check_worker_git_commit_scope_at_target(&GitCommandTarget::from_cwd(cwd), None)
+    check_worker_git_commit_scope_at_target(&GitCommandTarget::from_cwd(cwd), None).map(|(_, message)| message)
 }
 
 pub(super) fn check_worker_git_commit_scope_at_target(
     target: &GitCommandTarget,
     registered_worktree_root: Option<&std::path::Path>,
-) -> Option<String> {
+) -> Option<(&'static str, String)> {
     if target.uncertain_scope {
-        return Some("WORKER COMMIT GUARD: Cannot determine nested shell command scope. Use the plain -c '<cmd>' form inside your assigned worktree; split deeply nested commands into explicit operations.".to_string());
+        return Some(("undetermined nested shell scope", "WORKER COMMIT GUARD: Cannot determine nested shell command scope. Use the plain -c '<cmd>' form inside your assigned worktree; split deeply nested commands into explicit operations.".to_string()));
     }
     let unresolved = || format!(
         "WORKER_GIT_TARGET_UNRESOLVED: Cannot determine Git identity for the commit directory ({}). Branch state is unknown. Use a literal directory or a previously bound literal path, then retry.",
         crate::worktree::GitOperations::visible_git_label(&target.cwd.to_string_lossy()),
     );
-    if target.unresolved_directory { return Some(unresolved()); }
+    if target.unresolved_directory { return Some(("unresolved git identity", unresolved())); }
     let cwd = target.path_for_scope().display().to_string();
     let clone_path = registered_worktree_root
         .map(|path| path.to_string_lossy().into_owned())
@@ -1047,17 +1047,17 @@ pub(super) fn check_worker_git_commit_scope_at_target(
                     .chain(checkout_args.iter().map(String::as_str)).collect();
                 let [checkout] = match crate::worktree::GitOperations::shell_remedies([("git", &args[..])]) {
                     Ok(commands) => commands,
-                    Err(refusal) => return Some(refusal),
+                    Err(refusal) => return Some(("checkout outside worker worktree", refusal)),
                 };
                 let cwd = crate::worktree::GitOperations::visible_git_label(&cwd);
                 let clone_path = crate::worktree::GitOperations::visible_git_label(clone_path);
-                return Some(format!(
+                return Some(("checkout outside worker worktree", format!(
                     "WORKER_CHECKOUT_OUTSIDE_WORKTREE: 🚫 a worker runs checkouts only in \
                     its assigned worktree ({clone_path}); {cwd} is outside it.\n\n\
                     Run the checkout there:\n  {checkout}\n\n\
                     To read another revision without moving your checkout, use \
                     `git show <rev>:<path>`."
-                ));
+                )));
             }
             let worker_name =
                 std::env::var("CAS_AGENT_NAME").unwrap_or_else(|_| "<worker-name>".to_string());
@@ -1067,11 +1067,11 @@ pub(super) fn check_worker_git_commit_scope_at_target(
                 ("git", &["switch", &lane]),
             ]) {
                 Ok(commands) => commands,
-                Err(refusal) => return Some(refusal),
+                Err(refusal) => return Some(("history-changing git outside worker worktree", refusal)),
             };
             let cwd = crate::worktree::GitOperations::visible_git_label(&cwd);
             let clone_path = crate::worktree::GitOperations::visible_git_label(clone_path);
-            return Some(format!(
+            return Some(("history-changing git outside worker worktree", format!(
                 "🚫 WORKER COMMIT GUARD: Your current directory ({cwd}) is outside \
                 your assigned worktree ({clone_path}).\n\n\
                 Switch first:\n  \
@@ -1079,7 +1079,7 @@ pub(super) fn check_worker_git_commit_scope_at_target(
                 Then retry your commit from there.\n\n\
                 Note: --no-verify does NOT bypass this guard (it only skips git hooks,\n\
                 not the Claude Code PreToolUse harness)."
-            ));
+            )));
         }
     }
 
@@ -1126,22 +1126,22 @@ pub(super) fn check_worker_git_commit_scope_at_target(
             if !git_command_at_target(target).args(["rev-parse", "--verify", "HEAD"])
                 .output().is_ok_and(|output| output.status.success())
             {
-                return Some(unresolved());
+                return Some(("unresolved git identity", unresolved()));
             }
             let lane = format!("factory/{worker_name}");
             let [switch] = match crate::worktree::GitOperations::git_remedies([&["switch", &lane]])
             {
                 Ok(commands) => commands,
-                Err(refusal) => return Some(refusal),
+                Err(refusal) => return Some(("detached HEAD", refusal)),
             };
-            return Some(format!(
+            return Some(("detached HEAD", format!(
                 "🚫 WORKER COMMIT GUARD: HEAD is detached — cannot determine branch.\n\n\
                 Switch to your work branch first:\n  \
                 {switch}   # or your feature/fix branch\n\n\
                 Your staged changes are preserved — only the branch matters.\n\n\
                 Note: --no-verify does NOT bypass this guard (it only skips git hooks,\n\
                 not the Claude Code PreToolUse harness)."
-            ));
+            )));
         }
         Some(branch) if !is_worker_commit_allowed_branch(&branch) => {
             let lane = format!("factory/{worker_name}");
@@ -1168,7 +1168,7 @@ pub(super) fn check_worker_git_commit_scope_at_target(
                 ("git", &["merge", "--ff-only"]),
             ]) {
                 Ok(commands) => commands,
-                Err(refusal) => return Some(refusal),
+                Err(refusal) => return Some(("protected branch", refusal)),
             };
             let branch = crate::worktree::GitOperations::visible_git_label(&branch);
             let remedy = if is_isolated {
@@ -1194,7 +1194,7 @@ pub(super) fn check_worker_git_commit_scope_at_target(
                     misfire (GH #120)\n"
                 )
             };
-            return Some(format!(
+            return Some(("protected branch", format!(
                 "🚫 WORKER COMMIT GUARD: Direct commits to '{branch}' are blocked.\n\n\
                 Workers must NOT commit directly to protected branches \
                 (main, master, staging).\n\
@@ -1202,7 +1202,7 @@ pub(super) fn check_worker_git_commit_scope_at_target(
                 Your staged changes are preserved — only the branch matters.\n\n\
                 Note: --no-verify does NOT bypass this guard (it only skips git hooks,\n\
                 not the Claude Code PreToolUse harness)."
-            ));
+            )));
         }
         Some(branch) => branch,
     };
@@ -1226,24 +1226,24 @@ pub(super) fn check_worker_git_commit_scope_at_target(
                 if is_isolated && matches!(target.head_action, GitHeadAction::RestorePaths) => {}
             crate::factory_isolation::WorkerBinding::Sibling { owner } => {
                 let recovery = is_isolated.then(|| takeover_patch(&cwd, &registered_name));
-                return Some(crate::factory_isolation::sibling_misbinding_message(
+                return Some(("another worker's branch", crate::factory_isolation::sibling_misbinding_message(
                     &registered_name,
                     &owner,
                     &branch,
                     &cwd,
                     recovery.as_ref(),
-                ));
+                )));
             }
             crate::factory_isolation::WorkerBinding::Unowned => {
-                return Some(crate::factory_isolation::branch_not_owned_message(
+                return Some(("branch not owned by this worker", crate::factory_isolation::branch_not_owned_message(
                     &registered_name,
                     &branch,
                     &takeover_patch(&cwd, &registered_name),
-                ));
+                )));
             }
             crate::factory_isolation::WorkerBinding::Other if !is_isolated => {
                 let expected = crate::factory_isolation::expected_worker_branch(&registered_name);
-                return Some(format!(
+                return Some(("not the worker's own branch", format!(
                     "🚫 WORKER BRANCH MISMATCH: you are '{registered_name}', but {cwd} is \
                      checked out on '{branch}'.\n\nCommits, merges, and pushes are permitted only \
                      from your own '{expected}' branch. A shared checkout can change HEAD between \
@@ -1252,7 +1252,7 @@ pub(super) fn check_worker_git_commit_scope_at_target(
                      '{expected}', verify `git rev-parse --abbrev-ref HEAD` prints that exact \
                      branch, then retry. If this is a non-isolated worker in the shared checkout, \
                      stop and ask the supervisor to respawn it with isolate=true."
-                ));
+                )));
             }
             crate::factory_isolation::WorkerBinding::SharedTrunk => {
                 unreachable!("protected trunk branches return before identity classification")

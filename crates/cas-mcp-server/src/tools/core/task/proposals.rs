@@ -554,9 +554,10 @@ pub fn materialize_accepted_proposal(
             "Cloud accepted response target project did not match the local project.".to_string(),
         );
     }
-    let raw_task = proposal.task.clone().ok_or_else(|| {
+    let mut raw_task = proposal.task.clone().ok_or_else(|| {
         "Cloud accepted response did not include the materialized task.".to_string()
     })?;
+    crate::cloud::sync_queue::wire::drop_unreadable_task_nulls(&mut raw_task);
     let object = raw_task
         .as_object()
         .ok_or_else(|| "Cloud accepted response task was not a JSON object.".to_string())?;
@@ -571,16 +572,10 @@ pub fn materialize_accepted_proposal(
         title.to_string(),
     ))
     .map_err(|error| format!("Could not initialize accepted task: {error}"))?;
-    let defaults = encoded.clone();
     let encoded_object = encoded
         .as_object_mut()
         .expect("Task serializes as a JSON object");
     for (key, value) in object {
-        // Older clients send explicit nulls, which Cloud stores and echoes.
-        // Treat null for a defaulted non-optional field as absent.
-        if value.is_null() && !task_field_accepts_null(&defaults, key) {
-            continue;
-        }
         encoded_object.insert(key.clone(), value.clone());
     }
     if let Some(raw_id) = encoded_object.get("id").and_then(serde_json::Value::as_str)
@@ -627,17 +622,6 @@ pub fn materialize_accepted_proposal(
     serde_json::from_value(encoded)
         .map(|task| (task, rendered_from_provenance))
         .map_err(|error| format!("Cloud accepted response task was invalid: {error}"))
-}
-
-/// Whether `Task` decodes with `key` set to null, probed against a valid
-/// default task (cas-2b9f). True for `Option` fields and keys `Task` ignores;
-/// false for a non-optional field, where a null would fail the whole decode.
-fn task_field_accepts_null(defaults: &serde_json::Value, key: &str) -> bool {
-    let mut probe = defaults.clone();
-    if let Some(object) = probe.as_object_mut() {
-        object.insert(key.to_string(), serde_json::Value::Null);
-    }
-    serde_json::from_value::<cas_types::Task>(probe).is_ok()
 }
 
 fn validate_proposal_attempt_id(value: Option<&str>) -> Result<String, McpError> {

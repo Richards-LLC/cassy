@@ -1,12 +1,12 @@
 //! OpenCode launch check and account-root layout helpers.
 //!
-//! OpenCode's `OPENCODE_CONFIG_DIR` only relocates the project configuration.
-//! An isolated Cassy worker therefore scopes all four XDG roots under one
-//! account root.  These helpers only resolve and render environment entries;
-//! they deliberately do not create directories or copy credentials.
+//! A named profile keeps its settings, logins and state under one account root.
+//! These helpers only resolve and render environment entries; they do not
+//! create directories or copy credentials.
 
 use crate::PtyConfig;
 use crate::codex_hook_warning::{ProbeOutput, executable_in, probe_in};
+use crate::opencode_profile::OpenCodeProfile;
 use crate::opencode_local::{LocalModel, LocalSelection, LocalTarget, SERVER_TIMEOUT, Settings, check_local_server, hosted_route};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -17,6 +17,9 @@ pub(crate) const DATABASE_ENV: &str = "OPENCODE_DB";
 /// Under a project's `.cas`: one folder per agent, holding its database. OpenCode
 /// copies the user's logins into every database it creates.
 pub const AGENTS_DIRECTORY: &str = "opencode/agents";
+
+/// Every parent of one-folder-per-agent state that ends with its agent.
+pub const AGENT_FOLDERS: [&str; 2] = [AGENTS_DIRECTORY, crate::AGY_AGENTS_DIRECTORY];
 
 /// Let only the user into the folders that hold agents' databases.
 pub fn close_agent_folders(agents: &Path) -> std::io::Result<()> {
@@ -33,10 +36,13 @@ pub fn remove_agent_folder(cas_root: &Path, name: &str) -> std::io::Result<()> {
     if Path::new(name).file_name() != Some(name.as_ref()) {
         return Err(std::io::Error::other("invalid OpenCode agent name"));
     }
-    match std::fs::remove_dir_all(cas_root.join(AGENTS_DIRECTORY).join(name)) {
-        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
-        _ => Ok(()),
+    for agents in AGENT_FOLDERS {
+        match std::fs::remove_dir_all(cas_root.join(agents).join(name)) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
+            _ => {}
+        }
     }
+    Ok(())
 }
 
 /// The one hosted model a worker reaches through OpenCode's own login.
@@ -68,6 +74,10 @@ const PROBE_BUDGET: Duration = Duration::from_secs(15);
 
 /// Run the launch's own OpenCode, with `args` in place of the launch arguments.
 fn probe(config: &PtyConfig, args: Option<&[&str]>, budget: Duration) -> Result<ProbeOutput, String> {
+    // OpenCode would create a missing folder and run on empty settings.
+    if let Some(root) = profile_root(config).filter(|root| !Path::new(root).is_dir()) {
+        return Err(format!("the chosen OpenCode profile's folder {root} does not exist. `cas opencode --list-profiles` lists the ones that do"));
+    }
     let command = config.effective_command();
     // A worker may run under `nice`; keep that wrapper.
     let wrapper = config.args.iter().position(|arg| config.command != command && arg == command);
@@ -84,6 +94,11 @@ fn probe(config: &PtyConfig, args: Option<&[&str]>, budget: Duration) -> Result<
             probe_in(&executable, config, &full, budget)
                 .ok_or_else(|| format!("`opencode` did not answer within {} ms", budget.as_millis()))
         })
+}
+
+/// The folder of the named profile `config` runs on.
+fn profile_root(config: &PtyConfig) -> Option<&str> {
+    config.env.iter().rev().find_map(|(key, value)| (key == ACCOUNT_ROOT_ENV).then_some(value.as_str()))
 }
 
 /// Check that the installed OpenCode accepts every flag this launch passes.
@@ -113,16 +128,19 @@ fn check_opencode_flags(config: &PtyConfig) -> Result<(), String> {
 }
 
 /// Where a caller with nothing to launch yet asks OpenCode from: the folder of
-/// the launch it has in mind, and that launch's `PATH` when it isn't its own.
+/// the launch it has in mind, and that launch's `PATH` and profile when they
+/// aren't its own.
 pub struct OpenCodeAt {
     pub folder: PathBuf,
     pub path: Option<String>,
+    /// `None` is the profile this process runs under.
+    pub profile: Option<OpenCodeProfile>,
 }
 
 impl OpenCodeAt {
     pub fn here() -> Result<Self, String> {
         let folder = std::env::current_dir().map_err(|error| error.to_string())?;
-        Ok(Self { folder, path: None })
+        Ok(Self { folder, path: None, profile: None })
     }
 
     // Every probe runs `with_fresh_database`, so nothing is kept at these paths.
@@ -130,6 +148,9 @@ impl OpenCodeAt {
         let home = dirs::home_dir().ok_or("home directory is unavailable")?;
         let mut config = PtyConfig::opencode(name, "worker", self.folder.clone(), Some(&home.join(".cas")), None, None, model, None, None);
         config.env.extend(self.path.clone().map(|path| ("PATH".to_string(), path)));
+        if let Some(profile) = &self.profile {
+            profile.select(&mut config);
+        }
         Ok(config)
     }
 
@@ -227,6 +248,11 @@ fn check_deepseek_login(config: &PtyConfig) -> Result<(), String> {
         if logged_in {
             return Ok(());
         }
+        if let Some(root) = profile_root(config) {
+            return Err(format!(
+                "the OpenCode profile in {root} has no DeepSeek API login that a new worker can use for {DEEPSEEK_MODEL}. Add the key as an API login in its data/opencode/auth.json, then retry. `opencode auth login` saves to another database, which new workers don't read"
+            ));
+        }
         Err(format!(
             "OpenCode has no DeepSeek API login that a new worker can use for {DEEPSEEK_MODEL}. Add the DeepSeek key as an API login in OpenCode's auth.json (under XDG_DATA_HOME/opencode, or ~/.local/share/opencode by default), then retry. On OpenCode 2.6.7, `opencode auth login` saves to the current database and new workers use their own databases"
         ))
@@ -277,7 +303,8 @@ pub fn settle_opencode_launch(config: &mut PtyConfig) -> Result<(), String> {
     let database = config.env.iter().rev().find(|(key, _)| key == DATABASE_ENV);
     if let Some(folder) = database.and_then(|(_, path)| Path::new(path).parent()) {
         std::fs::create_dir_all(folder)
-            .and_then(|()| folder.ancestors().take(2).try_for_each(close_agent_folders))
+            // Its profile's folder, its own and the one of all agents.
+            .and_then(|()| folder.ancestors().take(3).try_for_each(close_agent_folders))
             .map_err(|error| format!("could not prepare {}: {error}", folder.display()))?;
     }
     config.env[inline].1 = settings;
@@ -355,14 +382,6 @@ fn settled_settings(config: &PtyConfig) -> Result<(usize, String), String> {
 /// Environment variable carrying the selected OpenCode account root.
 pub const ACCOUNT_ROOT_ENV: &str = "CAS_OPENCODE_ACCOUNT_DIR";
 
-/// XDG roots OpenCode uses for config, account data, state, and cache.
-pub const XDG_ROOTS: [(&str, &str); 4] = [
-    ("XDG_CONFIG_HOME", "config"),
-    ("XDG_DATA_HOME", "data"),
-    ("XDG_STATE_HOME", "state"),
-    ("XDG_CACHE_HOME", "cache"),
-];
-
 /// Marker used by the PTY layer to distinguish an explicit account selection
 /// from ordinary environment inheritance.
 pub const ACCOUNT_ROOT_SOURCE_ENV: &str = "CAS_FACTORY_OPENCODE_ACCOUNT_DIR_SOURCE";
@@ -404,24 +423,33 @@ pub fn resolve_account_root_from(raw: &str, home: Option<&Path>) -> Result<PathB
     Ok(path)
 }
 
-/// Render the environment for one isolated OpenCode worker account.
+/// Render the environment that runs OpenCode on one account root.
 ///
-/// The function is side-effect free.  In particular, it does not create the
-/// four directories and never reads or writes account credentials.
+/// The settings folder goes by OpenCode's own variable, not `XDG_CONFIG_HOME`:
+/// OpenCode passes its environment to git, gh and cas, which read that one.
+/// The cache holds nothing of an account and stays shared.
 pub fn account_root_env(
     raw: &str,
     source: Option<&str>,
     home: Option<&Path>,
 ) -> Result<Vec<(String, String)>, String> {
-    let root = resolve_account_root_from(raw, home)?;
-    let mut env = vec![(ACCOUNT_ROOT_ENV.to_string(), root.display().to_string())];
-    for (variable, child) in XDG_ROOTS {
-        env.push((variable.to_string(), root.join(child).display().to_string()));
-    }
+    let mut env = root_env(&resolve_account_root_from(raw, home)?);
     if let Some(source) = source.filter(|source| !source.trim().is_empty()) {
         env.push((ACCOUNT_ROOT_SOURCE_ENV.to_string(), source.to_string()));
     }
     Ok(env)
+}
+
+pub(crate) fn root_env(root: &Path) -> Vec<(String, String)> {
+    let mut env = vec![(ACCOUNT_ROOT_ENV.to_string(), root.display().to_string())];
+    for (variable, child) in [
+        (crate::opencode_profile::CONFIG_DIR_ENV, "config/opencode"),
+        ("XDG_DATA_HOME", "data"),
+        ("XDG_STATE_HOME", "state"),
+    ] {
+        env.push((variable.to_string(), root.join(child).display().to_string()));
+    }
+    env
 }
 
 #[cfg(test)]
@@ -511,7 +539,7 @@ exit $code
             "worker", role, root.path().to_path_buf(), None, None, None, model, Some("high"), None,
         );
         config.env.push(("PATH".to_string(), format!("{}:/usr/bin:/bin", root.path().display())));
-        let folder = root.path().join(".cas/opencode/agents/worker");
+        let folder = root.path().join(".cas/opencode/agents/worker/main");
         let database = folder.join("opencode.db");
         let settled = settle_opencode_launch(&mut config.clone());
         assert_eq!(folder.exists(), settled.is_ok());
@@ -670,8 +698,8 @@ exit $code
 
         assert_eq!(value(&env, ACCOUNT_ROOT_ENV), root.to_string_lossy());
         assert_eq!(
-            value(&env, "XDG_CONFIG_HOME"),
-            root.join("config").to_string_lossy()
+            value(&env, "OPENCODE_CONFIG_DIR"),
+            root.join("config/opencode").to_string_lossy()
         );
         assert_eq!(
             value(&env, "XDG_DATA_HOME"),
@@ -681,10 +709,8 @@ exit $code
             value(&env, "XDG_STATE_HOME"),
             root.join("state").to_string_lossy()
         );
-        assert_eq!(
-            value(&env, "XDG_CACHE_HOME"),
-            root.join("cache").to_string_lossy()
-        );
+        // OpenCode's shells run git, gh and cas on the user's own settings.
+        assert!(!env.iter().any(|(key, _)| key == "XDG_CONFIG_HOME"));
         assert_eq!(value(&env, ACCOUNT_ROOT_SOURCE_ENV), "test");
         assert!(
             !root.exists(),
@@ -700,10 +726,9 @@ exit $code
 
         for variable in [
             ACCOUNT_ROOT_ENV,
-            "XDG_CONFIG_HOME",
+            "OPENCODE_CONFIG_DIR",
             "XDG_DATA_HOME",
             "XDG_STATE_HOME",
-            "XDG_CACHE_HOME",
         ] {
             assert_ne!(
                 value(&first, variable),

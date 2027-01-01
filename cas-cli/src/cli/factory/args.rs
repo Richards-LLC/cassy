@@ -329,6 +329,22 @@ pub enum FactoryCommands {
         #[arg(last = true, required = true, value_name = "RUNNER_ARGS")]
         cargo_args: Vec<String>,
     },
+    /// Internal: the process in an ACP pane. It runs the harness's ACP server
+    /// and passes prompts, cancels and permission requests between it and Cassy.
+    #[command(hide = true)]
+    AcpHost {
+        #[arg(long)]
+        harness: String,
+        #[arg(long)]
+        model: Option<String>,
+        #[arg(long)]
+        effort: Option<String>,
+        /// First prompt, sent once the session is open.
+        #[arg(long, allow_hyphen_values = true)]
+        prompt: Option<String>,
+        #[arg(last = true, required = true)]
+        command: Vec<String>,
+    },
     /// Internal: record a proof script's run in a worker checkout so a task
     /// start waits for it; prints the run id, or nothing outside a worker checkout.
     #[command(hide = true)]
@@ -383,7 +399,14 @@ pub enum FactoryCommands {
         #[arg(last = true, required = true)]
         cargo_args: Vec<String>,
     },
-    /// Report local Claude/Codex/CAS-MCP readiness without spawning workers.
+    /// Report Claude, Codex, Grok, OpenCode and Antigravity readiness without spawning workers
+    ///
+    /// Claude, Codex, Grok and Antigravity: installed version and login, or the
+    /// Home Gateway when it serves them. OpenCode: the flags Cassy starts it
+    /// with, a model loaded on this machine, and the optional DeepSeek login.
+    ///
+    /// Cassy's MCP registration is checked for Codex only. Harnesses this launch
+    /// would not use are listed but cannot fail the report.
     Doctor {
         /// Also retire an `extensions.worktreeConfig` an older Cassy build
         /// enabled, when every checkout keeps its hooks path without it.
@@ -756,12 +779,16 @@ pub enum FactoryCommands {
         cas_root: Option<std::path::PathBuf>,
     },
 
-    /// Print the tail of a worker's Claude Code transcript (cas-4513).
+    /// Print the tail of a worker's transcript
+    ///
+    /// Claude, Codex, Grok and Antigravity workers: the transcript file's own
+    /// lines. OpenCode workers: the end of the conversation, exported as text. A
+    /// worker that failed to boot: its boot output.
     Debug {
         /// Worker name
         worker: String,
 
-        /// Number of trailing JSONL lines to print
+        /// Number of trailing lines to print
         #[arg(long, default_value = "20")]
         tail: usize,
 

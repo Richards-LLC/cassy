@@ -1044,7 +1044,7 @@ mod tests {
         let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let bin = tempfile::tempdir().unwrap();
         env.set("PATH", format!("{}:/usr/bin:/bin", bin.path().display()));
-        let at = OpenCodeAt { folder: bin.path().to_path_buf(), path: None };
+        let at = OpenCodeAt { folder: bin.path().to_path_buf(), path: None, profile: None };
         // OpenCode's settings listing: the user's file, then the launch's own.
         let settings_point_at = |endpoint: &str| {
             let listing = serde_json::json!([
@@ -1130,7 +1130,7 @@ esac
         let opencode = bin.path().join("opencode");
         std::fs::write(&opencode, script.replace("PORT", &port.to_string())).unwrap();
         std::fs::set_permissions(&opencode, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let at = OpenCodeAt { folder: repo.path().into(), path: Some(format!("{}:/usr/bin:/bin", bin.path().display())) };
+        let at = OpenCodeAt { folder: repo.path().into(), path: Some(format!("{}:/usr/bin:/bin", bin.path().display())), profile: None };
         let models = opencode_launch_models(&at).unwrap();
         assert_eq!(models.iter().map(|model| (model.id.as_str(), model.checked, model.local, model.reason.is_none())).collect::<Vec<_>>(), [
             ("lmstudio/mlx/gemma-9", true, true, true), ("lmstudio/fresh:7b", true, true, true),

@@ -254,7 +254,7 @@ fn a_model_loaded_after_the_settings_were_written_runs_both_roles() {
     let folder = tempfile::tempdir().unwrap();
     git(folder.path(), &["init", "-q"]);
     std::fs::write(folder.path().join("opencode.json"), settings.to_string()).unwrap();
-    let at = cas_mux::OpenCodeAt { folder: folder.path().to_path_buf(), path: None };
+    let at = cas_mux::OpenCodeAt { folder: folder.path().to_path_buf(), path: None, profile: None };
     let offered = || at.local_models().unwrap().into_iter().filter(|model| model.local && model.problem.is_none())
         .map(|model| model.selector).filter(|model| model.starts_with("lmstudio/")).collect::<Vec<_>>();
     assert_eq!(offered(), ["lmstudio/first-model"]);

@@ -228,10 +228,10 @@ pub fn resolve_for_launch(
     if cli == SupervisorCli::OpenCode {
         // Only the profile's root: Cassy expands it for OpenCode alone, so git,
         // gh and the other harnesses' workers keep the machine's own folders.
-        remove.push("OPENCODE_CONFIG_DIR".into());
-        match opencode_profile(profile)?.root {
-            Some(root) => set.push((cas_pty::opencode::ACCOUNT_ROOT_ENV.into(), root.into_os_string())),
-            None => remove.push(cas_pty::opencode::ACCOUNT_ROOT_ENV.into()),
+        remove.extend(cas_pty::OpenCodeProfile::main_env_remove().into_iter().map(OsString::from));
+        if let Some(root) = opencode_profile(profile)?.root {
+            remove.retain(|key| key != cas_pty::opencode::ACCOUNT_ROOT_ENV);
+            set.push((cas_pty::opencode::ACCOUNT_ROOT_ENV.into(), root.into_os_string()));
         }
     }
     if matches!(cli, SupervisorCli::Claude | SupervisorCli::Codex) {
@@ -526,7 +526,7 @@ pub fn opencode_profiles() -> Result<Vec<cas_pty::OpenCodeProfile>, LaunchError>
 /// The named OpenCode profile, or `main` when none is named. An unknown name is
 /// an error, never another profile.
 pub fn opencode_profile(name: Option<&str>) -> Result<cas_pty::OpenCodeProfile, LaunchError> {
-    opencode_home().and_then(|home| cas_pty::resolve_opencode_profile(&home, name.unwrap_or("main")).map_err(opencode_failed))
+    opencode_home().and_then(|home| cas_pty::resolve_opencode_profile(&home, name.unwrap_or(cas_pty::MAIN_PROFILE)).map_err(opencode_failed))
 }
 
 fn opencode_home() -> Result<PathBuf, LaunchError> {

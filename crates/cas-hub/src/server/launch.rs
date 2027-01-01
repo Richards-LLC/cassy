@@ -68,7 +68,7 @@ fn opencode_envelope(project: Option<std::path::PathBuf>) -> serde_json::Value {
             Ok(models) => serde_json::json!({"models": models}),
             Err(detail) => serde_json::json!({"error": "cli_probe_failed", "detail": detail}),
         };
-        let is_default = name == "main";
+        let is_default = name == cas_pty::MAIN_PROFILE;
         let mut row = serde_json::json!({"name": name, "is_default": is_default});
         for (key, value) in fields.as_object().into_iter().flatten() {
             row[key] = value.clone();

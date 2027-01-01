@@ -85,11 +85,10 @@ implemented each task.
 
 Code review happens before each delivery merges, including Tier 1 in batch
 mode. The release cut computes its verdict from those existing approvals
-(local or peer) and the green frozen-train full-set receipt. A missing
+(local or peer). A missing
 approval is reported by task ID before push or enqueue. No release review
 ledger or recorder identity participates in code acceptance; a QA receipt
-cannot replace a missing merge approval. The merge queue still proves the
-final release tree before `main`.
+cannot replace a missing merge approval.
 
 Historical release ledgers remain readable. New release-review ledgers are
 refused before recorder identity is resolved; deliveries use their existing
@@ -256,4 +255,4 @@ Close rechecks these gates; appearing in recovery never approves or closes a del
 Unreadable verification metadata skips and reports that row while preserving
 the other recovery actions and the inherited supervisor handoff.
 
-Deliberate depth=light, rapid-response sampling and Tier 0 exemptions use green lane CI plus the green frozen-train run. Pending or rejected reviews retain their authority. Missing lane CI is named separately from a missing required review.
+Deliberate depth=light, rapid-response sampling and Tier 0 exemptions need no separate approval. Pending or rejected reviews retain their authority.

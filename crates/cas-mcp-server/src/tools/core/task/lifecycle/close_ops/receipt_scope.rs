@@ -254,7 +254,7 @@ fn listed_park_refusals(
                 }
             }).collect::<String>();
             refusals.push(crate::gates::tag("G-61", format!(
-                "CHANGED_TEST_STABILITY_REQUIRED: task {} needs a named passing test at {short} for: {}.{voided} Fix or delete a failing test; never retry-wrap it. Run only these changed tests through the capped runner: {}. The landing run is the first full suite; park continues.",
+                "CHANGED_TEST_STABILITY_REQUIRED: task {} needs a named passing test at {short} for: {}.{voided} Fix or delete a failing test; never retry-wrap it. Run only these changed tests through the capped runner: {}. Park continues.",
                 task.id, missing.iter().map(|test| format!("{}::{}", test.path, test.name)).collect::<Vec<_>>().join(", "),
                 stability::rerun_commands(cas_root, proof_repo, head, &missing).join("; "),
             )));
@@ -327,7 +327,7 @@ fn listed_park_refusals(
     if !untested.is_empty() {
         let next = match crate::tools::core::workflow::premerge_verification::lane_command(proof_repo, head, target) {
             Some(lane) => format!("run `{lane}`, then every command it prints, once and unchanged. The merge is held until all of them have passed at the delivered commit; park continues."),
-            None => format!("run a named test for the changed behaviour in each crate through the capped runner (`cas factory worker-check --cas-root {} -- nextest run -p <crate> --lib -E 'test(<name>)'`, or `--test <harness>`). The landing run is the first full suite; park continues.", cas_root.display()),
+            None => format!("run a named test for the changed behaviour in each crate through the capped runner (`cas factory worker-check --cas-root {} -- nextest run -p <crate> --lib -E 'test(<name>)'`, or `--test <harness>`). Park continues.", cas_root.display()),
         };
         refusals.push(crate::gates::tag("G-61", format!(
             "⚠️ FOCUSED PROOF REQUIRED (cas-eac2): task {id} changes Rust in crates that have no passing worker test receipt at {short}: {crates}.\n\nNext: at {short}, {next}",

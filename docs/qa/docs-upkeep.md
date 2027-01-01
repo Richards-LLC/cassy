@@ -21,30 +21,22 @@ writing.
 - **Worker task queue** - one sentence on what changed for users.
 ```
 
-## Lane lint
+## Checks to run by hand
 
-The `journey-catalog` fast row runs three checks:
+Nothing runs these on a push or merge. Run the ones your change touches:
 
-- `python3 scripts/journeys-for-diff.py --check` when a lane changes
+- `python3 scripts/journeys-for-diff.py --check` after changing
   `docs/qa/journeys.md`, `hub-web/e2e` or that script: the catalog steps match
   the spec step titles.
-- `python3 scripts/doc-fragments.py check` when a lane changes the registry, a
-  bug family, an overview fragment or the overview. It refuses a registry that
-  does not parse, repeated journey IDs, duplicate or malformed bug families,
-  family references that do not resolve, and overview fragments that name a
-  missing section.
-- Cassy's registry validator on every lane diff that touches the registry, a
-  bug family or a registry `surfaces` path (any path when the registry
-  declares no surfaces): `cas qa journeys --check` plus G1 (registry problems
-  the diff caused), which fails the row, and G2 (new surface files no journey
-  owns; strict also lists modified files), which is printed and never fails
-  it, through `cas qa journeys --check --base <lane base>` or, on a release before that
-  flag, the new-file facts from `cas qa impact <lane base> --json` under
-  non-strict policy. Strict policy fails closed when the validator lacks
-  `--base`, since legacy impact omits modified-file ownership. The row uses
-  `CAS_BIN`, else installs the latest release with `scripts/cas-install.sh`
-  (SHA-256 checked) into a temporary directory, so lane CI needs no workflow
-  step. With no validator available the row fails.
+- `python3 scripts/doc-fragments.py check` after changing the registry, a bug
+  family, an overview fragment or the overview. It refuses a registry that does
+  not parse, repeated journey IDs, duplicate or malformed bug families, family
+  references that do not resolve, and overview fragments that name a missing
+  section.
+- `cas qa journeys --check --base <base>` after changing the registry, a bug
+  family or a registry `surfaces` path. It reports registry problems the diff
+  caused (G1) and new surface files no journey owns (G2; strict policy also
+  lists modified files).
 
 Each problem prints its code and a `FIX:` line.
 

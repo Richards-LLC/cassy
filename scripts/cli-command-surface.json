@@ -1068,9 +1068,6 @@
         "backfill": {},
         "installed": {},
         "inventory": {},
-        "precheck": {
-          "args": true
-        },
         "preview": {},
         "promoted": {},
         "published": {},

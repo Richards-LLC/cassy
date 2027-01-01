@@ -19,7 +19,7 @@ Release notes: when a merge reaches `staging` or `main` and docs/release-notes/R
 
 `CLAUDE.md` imports this canonical file. Rust 1.88+, edition 2024.
 
-- Build/check/test work: read [CONTRIBUTING](cas-cli/docs/CONTRIBUTING.md#build-assembly-and-ci-policy). Park reads evidence and runs no checks. Use `ASSEMBLY_PROOF` only when close accepts that fallback.
+- Build/check/test work: read [CONTRIBUTING](cas-cli/docs/CONTRIBUTING.md#build-and-test-policy). This repository has no CI: no test or check runs on a push, pull request or merge, so run the tests that cover your change. Park reads evidence and runs no checks.
 - Module/store/hook work: [ARCHITECTURE](cas-cli/docs/ARCHITECTURE.md); navigation: [.claude/CODEMAP.md](.claude/CODEMAP.md).
 - CLI/MCP/migration/skill changes: [CONTRIBUTING](cas-cli/docs/CONTRIBUTING.md).
 - Bug diagnosis: trace the real handler or data and cite the confirming line or reproduced behavior before fixing; use `cas-diagnosing-bugs` for the loop.

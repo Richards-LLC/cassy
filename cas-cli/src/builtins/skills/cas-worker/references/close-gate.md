@@ -64,10 +64,8 @@ Named tests run once on the final commit, before hand-in, are the proof. Park
 runs nothing; missing local receipts and upkeep warn.
 
 <!-- cas-src:begin -->
-On the final commit, `python3 scripts/ci-test-impact.py lane --base-sha origin/main`
-prints the set: the unit suites of the crates you changed, the suites you edited,
-and the text and snapshot tests. Run each printed command once. Cassy has no CI and
-no landing run, so nobody else runs them.
+Choose named tests for the changed behavior. A reviewer sees the recorded passes
+and missing evidence. The supervisor can choose a wider run when needed.
 <!-- cas-src:else -->
 The landing run is the first full suite.
 <!-- cas-src:end -->

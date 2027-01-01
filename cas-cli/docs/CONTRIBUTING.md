@@ -262,14 +262,14 @@ and no merge waits for one. The GitHub workflows that remain package, publish an
 prove releases.
 
 - **Before park**, run the tests that cover the code you touched, once, on the
-  final commit. Factory workers run what
-  `python3 scripts/ci-test-impact.py lane --base-sha origin/main`
-  [prints](../../docs/ci/test-impact.md), through the capped runner:
-  `cas factory worker-check --cas-root "$CAS_ROOT" -- nextest run -p <crate> -E 'test(<module::name>)'`.
+  final commit. Factory workers choose named tests and use the capped runner:
+  `cas factory worker-check --cas-root "$CAS_ROOT" -- nextest run -p <crate> --lib -E 'test(<module::name>)'`.
+  Use `--test <harness>` for an integration test.
   Outside a factory, use `scripts/run-verified-tests.sh nextest run -p <crate> -E '<filter>'`,
   which fails when a filter matches no tests.
 - **At review**, the reviewer reads those receipts. Receipts retain the tested
-  commit and identities. Park reads them as advice; missing coverage never refuses.
+  commit and identities. Park reads them as advice. Review proceeds with the
+  available evidence and reports when there are no recorded passes.
 - **For a change that crosses crates**, the supervisor chooses any wider run by hand.
   `make -C cas-cli test-full` runs the full `cas` suite.
 

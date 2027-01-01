@@ -282,6 +282,32 @@ git -C "$tmp/origin.git" update-ref "refs/heads/$rebuilt" "$remote_only"
 status=0
 run "$tmp/release" --hotfix --notes "$tmp/notes.md" >"$tmp/remote-only.log" 2>&1 || status=$?
 check '[[ "$status" != 0 && "$(git -C "$tmp/origin.git" rev-parse refs/heads/$rebuilt)" == "$remote_only" ]] && grep -q "^error: origin/$rebuilt is at $remote_only " "$tmp/remote-only.log"' 'a push with no rebuild refuses a divergent remote release branch, names its tip and keeps its commit'
+local_tip="$(git -C "$tmp/release" rev-parse $rebuilt)"
+git -C "$tmp/release" push --quiet origin "$(git -C "$tmp/release" commit-tree 'main^{tree}' -p main -m 'main moves a fourth time'):refs/heads/main"
+git -C "$tmp/release" pull --quiet --ff-only origin main
+status=0
+run "$tmp/release" --hotfix --notes "$tmp/notes.md" >"$tmp/remote-only-rebuild.log" 2>&1 || status=$?
+check '[[ "$status" != 0 && "$(git -C "$tmp/origin.git" rev-parse refs/heads/$rebuilt)" == "$remote_only" && "$(git -C "$tmp/release" rev-parse $rebuilt)" == "$local_tip" ]]' 'a rebuild after main moves refuses the same divergent remote tip and resets neither branch'
+
+fixture "$tmp/stray"
+git init --quiet --bare -b main "$tmp/stray-origin.git"
+git -C "$tmp/stray" push --quiet "$tmp/stray-origin.git" main
+git -C "$tmp/stray" remote set-url origin "$tmp/stray-origin.git"
+run "$tmp/stray" --hotfix --dry-run --notes "$tmp/notes.md" >"$tmp/stray-dry.log" 2>&1 || { cat "$tmp/stray-dry.log"; exit 1; }
+git -C "$tmp/stray" checkout --quiet release/v9.99.1
+printf 'not a release change\n' >"$tmp/stray/app.txt"
+git -C "$tmp/stray" commit --quiet -am 'stray source change'
+stray_tip="$(git -C "$tmp/stray" rev-parse HEAD)"
+git -C "$tmp/stray" checkout --quiet main
+for main_state in unchanged moved; do
+    if [[ "$main_state" == moved ]]; then
+        git -C "$tmp/stray" commit --quiet --allow-empty -m 'main moves'
+        git -C "$tmp/stray" push --quiet origin main
+    fi
+    status=0
+    FAKE_QUEUE_ENABLED=false run "$tmp/stray" --hotfix --notes "$tmp/notes.md" >"$tmp/stray-$main_state.log" 2>&1 || status=$?
+    check '[[ "$status" != 0 && ! -f "$FAKE_GH_STATE/pr" && -z "$(git -C "$tmp/stray" ls-remote origin refs/heads/release/v9.99.1)" && "$(git -C "$tmp/stray" rev-parse release/v9.99.1)" == "$stray_tip" ]]' "$main_state main: a source commit added to a prepared release neither ships nor is dropped"
+done
 
 for surface in backend commander; do
     fixture "$tmp/$surface"

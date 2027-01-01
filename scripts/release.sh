@@ -169,6 +169,30 @@ keeps_cut() {
         && git merge-tree --write-tree HEAD "$remote/$base" >/dev/null 2>&1
 }
 
+# Version fields only: a manifest or lock whose every changed line is a
+# `version` line.
+version_lines_only() {
+    git diff -U0 --no-color --no-ext-diff "$1" "$2" -- "$3" | awk '
+        /^@@/ { hunk = 1; next }
+        hunk && /^[+-]/ && $0 !~ /^[+-]version = "[^"]*"$/ { bad = 1 }
+        END { exit bad }'
+}
+
+# Refuse a release branch holding anything but release files since <base>: a
+# commit added to it after preparation must neither ship nor be dropped.
+require_release_files_only() {
+    local base_commit="$1" tip="$2" stray
+    stray="$(git diff --name-only --no-renames "$base_commit" "$tip" | while IFS= read -r file; do
+        release_file_for_version "$file" "$version" && continue
+        case " ${release_manifests[*]} Cargo.lock " in
+            *" $file "*) ! version_lines_only "$base_commit" "$tip" "$file" || continue ;;
+        esac
+        printf '%s ' "$file"
+    done)"
+    [[ -z "$stray" ]] \
+        || die "$branch at $(git rev-parse "$tip") changes files that are not release files: ${stray}; nothing was pushed. Move those changes off it, then rerun"
+}
+
 # Merge the base branch in. Conflicts in the release files resolve
 # mechanically; any other conflict aborts the merge and stops (exit 4).
 # cas-3211: a prepared branch keeps the main commit it was cut from. It merges a
@@ -389,6 +413,10 @@ query($owner: String!, $name: String!, $number: Int!) {
 
 replaced_tip_record() { printf '%s/cas/release-replaced-tip\n' "$(git rev-parse --path-format=absolute --git-common-dir)"; }
 
+refuse_divergent_remote() {
+    die "$remote/$branch is at $1 and is not an ancestor of this release; it may hold commits that exist nowhere else, so nothing was pushed. Merge or remove it, then rerun"
+}
+
 publish_branch() {
     local record rec_branch="" rec_tip="" lease=()
     record="$(replaced_tip_record)"
@@ -399,7 +427,7 @@ publish_branch() {
     fi
     if ((${#lease[@]} == 0)) && git fetch --quiet "$remote" "refs/heads/$branch" 2>/dev/null \
         && ! git merge-base --is-ancestor FETCH_HEAD HEAD; then
-        die "$remote/$branch is at $(git rev-parse FETCH_HEAD) and is not an ancestor of this release; it may hold commits that exist nowhere else, so nothing was pushed. Merge or remove it, then rerun"
+        refuse_divergent_remote "$(git rev-parse FETCH_HEAD)"
     fi
     git push --quiet "${lease[@]}" "$remote" "HEAD:refs/heads/$branch"
     rm -f "$record"
@@ -462,7 +490,6 @@ say_left_in_place() {
 
 recover_prepared_inputs() {
     local base="$1" tip="$2" file
-    [[ -n "$base" ]] || return 0
     while IFS= read -r -d '' file; do
         case "$file" in docs/release-notes/* | hub-web/dist/* | changelog.d/*) continue ;; esac
         release_file_for_version "$file" "$version" || continue
@@ -479,17 +506,26 @@ recover_prepared_inputs() {
 # branch. Untracked release docs and a pending CODEMAP refresh in the invoking
 # checkout ride the release commit, exactly as they did when it switched branch.
 enter_release_worktree() {
-    local parent file old_base old_tip=""
+    local parent file old_base old_tip="" remote_tip rec_branch="" rec_tip=""
     parent="$(git rev-parse --path-format=absolute --git-common-dir)/release-worktrees"
     mkdir -p "$parent"
     release_worktree="$(mktemp -d "$parent/XXXXXX")"
     if git show-ref --verify --quiet "refs/heads/$branch"; then
         if [[ "$merge_main" != true ]] && ! git merge-base --is-ancestor "$main_sha" "refs/heads/$branch"; then
             old_tip="$(git rev-parse "refs/heads/$branch")"
-            old_base="$(git merge-base "$old_tip" "$main_sha" || true)"
+            old_base="$(git merge-base "$old_tip" "$main_sha")"
+            # Replace only what this script prepared: release files locally, and a
+            # remote tip that the old branch or an unpublished rebuild accounts for.
+            require_release_files_only "$old_base" "$old_tip"
+            remote_tip="$(git ls-remote "$remote" "refs/heads/$branch" | cut -f1)"
+            [[ ! -f "$(replaced_tip_record)" ]] || read -r rec_branch rec_tip <"$(replaced_tip_record)" || true
+            if [[ -n "$remote_tip" && "$rec_branch $rec_tip" != "$branch $remote_tip" ]] \
+                && ! git merge-base --is-ancestor "$remote_tip" "$old_tip" 2>/dev/null; then
+                refuse_divergent_remote "$remote_tip"
+            fi
             say "$branch was cut from main ${old_base:0:10}, not $remote/main ${main_sha:0:10}; rebuilding it on $remote/main and updating its PR"
             mkdir -p "$(dirname "$(replaced_tip_record)")"
-            printf '%s %s\n' "$branch" "$(git ls-remote "$remote" "refs/heads/$branch" | cut -f1)" >"$(replaced_tip_record)"
+            printf '%s %s\n' "$branch" "$remote_tip" >"$(replaced_tip_record)"
             git -c core.hooksPath=/dev/null worktree add --quiet -B "$branch" "$release_worktree" "$main_sha"
         else
             git -c core.hooksPath=/dev/null worktree add --quiet "$release_worktree" "$branch"
@@ -578,6 +614,7 @@ notes_file="${notes_file:-$(draft_path "${recorded_branch#release/v}")}"
 [[ -f "$notes_file" ]] \
     || die "no release-notes draft at $notes_file: follow docs/release-notes/RUBRIC.md, keep it out of Git, and pass --notes <file>"
 version="$(prepare)"
+require_release_files_only "$(git merge-base HEAD "$remote/$base")" HEAD
 if "$dry_run"; then
     say "dry run: v$version committed locally on $branch; nothing pushed"
     exit 0

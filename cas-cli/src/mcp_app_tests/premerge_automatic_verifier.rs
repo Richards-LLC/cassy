@@ -403,13 +403,14 @@ fn a_progressing_daemon_review_outlives_its_launch_deadline_until_the_ceiling_ca
     core.open_agent_store().unwrap().register(&owner).unwrap();
     let verdict = r#"echo '{"status":"error","summary":"late review"}'"#;
     // (task, seconds until the launch deadline, request already at the ceiling, harness)
+    // A harness that must be stopped runs long, so a loaded host cannot let it finish first.
     let cases = [
         ("cas-aeda-progressing", 3, false, format!("echo reviewing >&2; sleep 5; {verdict}")),
-        ("cas-aeda-stalled", 2, false, format!("sleep 5; {verdict}")),
+        ("cas-aeda-stalled", 2, false, format!("sleep 60; {verdict}")),
         ("cas-aeda-ceiling", 2, true,
-            format!("i=0; while [ $i -lt 25 ]; do echo reviewing >&2; sleep 0.2; i=$((i+1)); done; {verdict}")),
-        ("cas-aeda-replaced", 3, false, format!("echo reviewing >&2; sleep 5; {verdict}")),
-        ("cas-aeda-invalidated", 10, false, format!("echo reviewing >&2; sleep 4; {verdict}")),
+            format!("i=0; while [ $i -lt 300 ]; do echo reviewing >&2; sleep 0.2; i=$((i+1)); done; {verdict}")),
+        ("cas-aeda-replaced", 3, false, format!("echo reviewing >&2; sleep 60; {verdict}")),
+        ("cas-aeda-invalidated", 10, false, format!("echo reviewing >&2; sleep 60; {verdict}")),
     ];
     let launched = cases.map(|(id, seconds, at_ceiling, script)| {
         let task = Task::new(id.into(), id.into());

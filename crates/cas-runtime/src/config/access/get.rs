@@ -578,6 +578,16 @@ impl Config {
                     .unwrap_or_else(|| "not set".to_string()),
             ),
             // LLM section
+            "llm.local_only" => Some(self.llm().local_only.to_string()),
+            "llm.local.harnesses" => Some(self.llm().local.harnesses.join(",")),
+            "llm.local.models" => Some(self.llm().local.models.join(",")),
+            "llm.local.external_web_ok" => Some(self.llm().local.external_web_ok.to_string()),
+            "llm.local.verifier_fallback" => Some(match self.llm().local.verifier_fallback {
+                cas_factory::spec_resolver::VerifierFallback::SupervisorDirect => "supervisor_direct",
+                cas_factory::spec_resolver::VerifierFallback::Refuse => "refuse",
+            }.into()),
+            "llm.local.image_hosts" => Some(self.llm().local.image_hosts.join(",")),
+            "llm.local.image_mcp_servers" => Some(self.llm().local.image_mcp_servers.join(",")),
             "llm.harness" => Some(
                 self.llm()
                     .harness

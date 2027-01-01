@@ -36,6 +36,9 @@ use crate::routing::{
 /// Errors produced by the cascade resolver.
 #[derive(Error, Debug)]
 pub enum SpecResolverError {
+    #[error("{0}")]
+    LocalOnly(String),
+
     /// A config file could not be read from disk.
     #[error("failed to read config file {path}: {source}")]
     ReadConfig {
@@ -133,6 +136,60 @@ struct FactoryToml {
     supervisor: Option<FactorySupervisorToml>,
 }
 
+/// Project allowlists are empty until explicitly populated. OpenCode also
+/// checks the serving address at launch.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, Deserialize)]
+#[serde(default)]
+pub struct LocalConfig {
+    pub harnesses: Vec<String>,
+    pub models: Vec<String>,
+    pub external_web_ok: bool,
+    pub verifier_fallback: VerifierFallback,
+    pub image_hosts: Vec<String>,
+    pub image_mcp_servers: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, serde::Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VerifierFallback {
+    #[default]
+    SupervisorDirect,
+    Refuse,
+}
+
+impl LocalConfig {
+    /// Read only the project policy, including for already queued launches.
+    pub fn load(root: &std::path::Path) -> Result<Option<Self>, SpecResolverError> {
+        Ok(read_config_file(&root.join("config.toml"))?
+            .and_then(|config| config.llm)
+            .filter(|llm| llm.local_only)
+            .map(|llm| llm.local))
+    }
+
+    pub fn check(&self, role: &str, harness: &str, model: Option<&str>) -> Result<(), String> {
+        if harness != "opencode" || !self.harnesses.iter().any(|h| h == harness) {
+            return Err(format!(
+                "llm.local_only=true refused llm.{role}.harness={harness:?}. Select a local OpenCode harness listed in llm.local.harnesses."
+            ));
+        }
+        let model = model.unwrap_or_default();
+        if !self.models.iter().any(|m| m == model)
+            || !model.split_once('/').is_some_and(|(provider, id)| {
+                !provider.is_empty() && !id.is_empty() && cas_mux::hosted_route(provider).is_none()
+            })
+        {
+            return Err(format!(
+                "llm.local_only=true refused llm.{role}.model={model:?}. Select a local provider/model listed in llm.local.models."
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn check_spec(&self, role: &str, spec: &WorkerSpec) -> Result<(), String> {
+        self.check(role, spec.cli.backend().name(), spec.model.as_deref())
+    }
+}
+
 /// Minimal wrapper for factory recipes and LLM role fallbacks.
 #[derive(Debug, Default, Deserialize)]
 struct ConfigFileToml {
@@ -142,6 +199,10 @@ struct ConfigFileToml {
 
 #[derive(Debug, Default, Deserialize)]
 struct LlmToml {
+    #[serde(default)]
+    local_only: bool,
+    #[serde(default)]
+    local: LocalConfig,
     harness: Option<String>,
     model: Option<String>,
     reasoning_effort: Option<String>,
@@ -211,6 +272,7 @@ struct Setting<T> {
 
 #[derive(Default)]
 struct Configured {
+    local: Option<LocalConfig>,
     name: Option<String>,
     cli: Option<Setting<SupervisorCli>>,
     model: Option<Setting<String>>,
@@ -290,6 +352,9 @@ fn configured(role: Role, sources: &ConfigSources) -> Result<Configured, SpecRes
         let Some(path) = path else { continue };
         let Some(config) = read_config_file(&path)? else { continue };
         let llm = config.llm.unwrap_or_default();
+        if file == PROJECT_FILE && llm.local_only {
+            found.local = Some(llm.local);
+        }
         if role != Role::Reviewer {
             found.set(file, &path, "llm", Source::Llm, [llm.harness, llm.model, llm.reasoning_effort])?;
         }
@@ -423,6 +488,35 @@ fn settle(
         model: model_source,
         effort: effort_source,
     })
+}
+
+/// Render configured bindings through the same cascade as dispatch. Include
+/// refused bindings so an operator can see what needs changing.
+pub fn local_summary(root: &std::path::Path, enabled: bool, local: &LocalConfig) -> String {
+    let sources = ConfigSources { project_config: Some(root.join("config.toml")), ..Default::default() };
+    let describe = |role: Role| {
+        let settings = match configured(role, &sources) {
+            Ok(settings) => settings,
+            Err(error) => return format!("invalid ({error})"),
+        };
+        let cli = settings.harness().map(|cli| cli.backend().name());
+        let model = settings.model.as_ref().map(|m| m.value.as_str());
+        let harness = cli.unwrap_or(match role {
+            Role::Reviewer => "automatic",
+            Role::Supervisor => "claude",
+            Role::Worker(_) => WorkerSpec::builtin_default().cli.backend().name(),
+        });
+        let allowed = local.check("role", harness, model).is_ok();
+        let kind = if allowed { "local" } else { "external or unlisted" };
+        let fallback = if enabled && !allowed && role == Role::Reviewer
+            && local.verifier_fallback == VerifierFallback::SupervisorDirect {
+            " -> supervisor_direct"
+        } else { "" };
+        format!("{harness}/{} ({kind}){fallback}", model.unwrap_or("default"))
+    };
+    format!("LOCAL ONLY: {} | supervisor {} | worker/QA {} | reviewer {}",
+        if enabled { "on" } else { "off" },
+        describe(Role::Supervisor), describe(Role::Worker(0)), describe(Role::Reviewer))
 }
 
 /// The harness, model and effort `[llm.reviewer]` sets.
@@ -586,7 +680,14 @@ pub fn resolve_workers(
 
     slots
         .into_iter()
-        .map(|(request, found)| settle(request, found, WorkerSpec::builtin_default()))
+        .map(|(request, mut found)| {
+            let local = found.local.take();
+            let worker = settle(request, found, WorkerSpec::builtin_default())?;
+            if let Some(local) = local {
+                local.check_spec("worker", &worker.spec).map_err(SpecResolverError::LocalOnly)?;
+            }
+            Ok(worker)
+        })
         .collect()
 }
 
@@ -613,6 +714,7 @@ pub fn resolve_supervisor_spec(sources: ConfigSources) -> Result<WorkerSpec, Spe
         found.config_dir = parsed.config_dir.or(found.config_dir);
     }
     let home = found.harness();
+    let local = found.local.take();
     let ResolvedSpec { mut spec, model, effort, .. } = settle(request, found, stock)?;
     if spec.cli == SupervisorCli::OpenCode {
         if effort == Source::Stock {
@@ -628,6 +730,9 @@ pub fn resolve_supervisor_spec(sources: ConfigSources) -> Result<WorkerSpec, Spe
                 spec.effort = defaults.map(|defaults| defaults.effort);
             }
         }
+    }
+    if let Some(local) = local {
+        local.check_spec("supervisor", &spec).map_err(SpecResolverError::LocalOnly)?;
     }
     // An inherited effort the model rejects falls back to the model's own.
     let pinned = effort == Source::Explicit

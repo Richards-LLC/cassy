@@ -40,6 +40,47 @@ pub(super) fn reviewer_settings(root: &Path) -> Result<LlmRoleConfig, String> {
     })
 }
 
+/// Keep the headless review on the same checked, pinned OpenCode launch as
+/// a worker, with no worker identity or worker startup instructions.
+pub(super) fn local_command(
+    local: &cas_factory::spec_resolver::LocalConfig,
+    reviewer: &LlmRoleConfig,
+    worktree: &Path,
+    output: &Path,
+) -> Result<Command, String> {
+    let model = reviewer.model.as_deref();
+    let harness = reviewer.harness.as_deref()
+        .or_else(|| model.and_then(cas_factory::model_harness).map(|cli| cli.backend().name()))
+        .unwrap_or("automatic");
+    local.check("reviewer", harness, model)?;
+    let model = model.ok_or("llm.reviewer.model is required")?;
+    let state = output.parent().ok_or("missing review directory")?.to_path_buf();
+    let mut config = cas_pty::PtyConfig::opencode(
+        "reviewer", "reviewer", worktree.to_owned(), Some(&state),
+        None, None, Some(model), reviewer.reasoning_effort.as_deref(), None,
+    );
+    let inline = config.env.iter_mut().find(|(key, _)| key == "OPENCODE_CONFIG_CONTENT")
+        .ok_or("missing OpenCode settings")?;
+    let mut settings: serde_json::Value = serde_json::from_str(&inline.1).map_err(|e| e.to_string())?;
+    let mut agent = settings["agent"]["cassy-worker"].take();
+    agent["prompt"] = "Review the delivery read-only and print the requested verdict JSON.".into();
+    settings["agent"] = serde_json::json!({"reviewer": agent, "title": {"model": model}});
+    settings["default_agent"] = "reviewer".into();
+    settings["mcp"] = serde_json::json!({});
+    inline.1 = settings.to_string();
+    cas_pty::settle_opencode_launch(&mut config)
+        .map_err(|e| format!("llm.reviewer.model={model:?}: {e}"))?;
+    config.env.retain(|(key, _)| !key.starts_with("CAS_"));
+    let environment = LaunchEnvironment {
+        executable: "opencode".into(),
+        set: config.env.into_iter().map(|(k, v)| (k.into(), v.into())).collect(),
+        remove: config.env_remove.into_iter().map(Into::into).collect(),
+    };
+    let mut command = verifier_process(&environment, worktree);
+    command.args(["run", "--standalone", "--agent", "reviewer", "--model", model]);
+    Ok(command)
+}
+
 /// The harness `[llm.reviewer]` names, directly or through its model.
 pub(super) fn reviewer_cli(reviewer: &LlmRoleConfig) -> Result<Option<cas_mux::SupervisorCli>, String> {
     let cli = match (reviewer.harness.as_deref(), reviewer.model.as_deref()) {

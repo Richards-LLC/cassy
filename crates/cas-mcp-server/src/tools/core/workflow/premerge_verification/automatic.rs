@@ -1232,6 +1232,7 @@ fn resolved(core: &CasCore, dispatch: &VerificationDispatch) -> bool {
 }
 
 pub enum HarnessRun {
+    SupervisorDirect(String),
     Exited(std::process::Output),
     AccountsExhausted(String),
 }
@@ -1256,6 +1257,24 @@ fn run_with_failover(
     prompt: &mut ReviewPrompt,
     output: &mut PathBuf,
 ) -> Result<(HarnessRun, Option<String>), String> {
+    // Never resolve an external gateway, quota or account for a local review.
+    if let Some(local) = cas_factory::spec_resolver::LocalConfig::load(root).map_err(|e| e.to_string())? {
+        let launch = reviewer_settings(root)
+            .and_then(|settings| reviewer::local_command(&local, &settings, worktree, output));
+        let result = launch.and_then(|mut command| {
+            let input = prompt.write_for(cas_mux::SupervisorCli::OpenCode, output)?;
+            let result = run_harness(root, dispatch, &mut command, &input, output, None)?;
+            if !result.status.success() {
+                return Err(format!("local OpenCode reviewer exited {}", result.status));
+            }
+            Ok(HarnessRun::Exited(result))
+        });
+        return match (result, local.verifier_fallback) {
+            (Err(reason), cas_factory::spec_resolver::VerifierFallback::SupervisorDirect) =>
+                Ok((HarnessRun::SupervisorDirect(reason), None)),
+            (result, _) => result.map(|run| (run, None)),
+        };
+    }
     let reviewer = reviewer_settings(root)?;
     let strict = if let Some(cli) = reviewer_cli(&reviewer)? {
         verifier_recipe(&reviewer, cli)?;
@@ -1336,6 +1355,9 @@ fn run_with_failover(
                 .join(crate::factory_context_reset::claude_project_slug(&cwd.to_string_lossy()))
                 .join(format!("{session}.jsonl"))
         });
+        // Keep the route with the attempt so daemon recovery labels it too.
+        std::fs::write(output.with_file_name("external-reviewer"), cli.backend().name())
+            .map_err(|e| e.to_string())?;
         let result = run_harness(root, dispatch, &mut command, input, output, transcript.as_deref())?;
         match target {
             LaunchTarget::Account(account) => {
@@ -1753,6 +1775,15 @@ fn review(
     let stderr_log = output.with_file_name("harness.log");
     let stdout_log = output.with_file_name("harness.stdout");
     let (bytes, stderr, refused) = match run {
+        HarnessRun::SupervisorDirect(detail) => {
+            let detail = crate::tools::service::agent_search_system::system::redact_known_credentials(&detail);
+            (serde_json::json!({
+                "status": "supervisor_call", "summary": format!(
+                    "LOCAL ONLY: supervisor_direct. {detail}. No external reviewer dispatched. {}",
+                    direct_verdict(dispatch),
+                ),
+            }).to_string().into_bytes(), Vec::new(), false)
+        }
         HarnessRun::AccountsExhausted(detail) => {
             let detail = crate::tools::service::agent_search_system::system::redact_known_credentials(&detail);
             (serde_json::json!({
@@ -1807,6 +1838,11 @@ fn review(
         )
     })?;
     std::fs::write(output, &verdict_bytes).map_err(|e| e.to_string())?;
+    if let Ok(harness) = std::fs::read_to_string(output.with_file_name("external-reviewer"))
+        && let Some(serde_json::Value::String(summary)) = arguments.get_mut("summary")
+    {
+        summary.push_str(&format!(" [EXTERNAL REVIEWER: {harness}]"));
+    }
     arguments.insert("task_id".into(), serde_json::json!(dispatch.task_id));
     arguments.insert("dispatch_id".into(), serde_json::json!(dispatch.id));
     arguments.insert("verifier_capability".into(), serde_json::Value::Null);

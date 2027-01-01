@@ -1419,6 +1419,23 @@ impl ProxyEngine {
         Ok(())
     }
 
+    /// Check all calls against the live upstream configuration before any
+    /// member of a batch starts. Never pass credentials to the check.
+    pub async fn check_routes(
+        &self, code: &str,
+        check: impl Fn(&str, &str, Option<&serde_json::Map<String, Value>>, Option<&str>) -> Result<(), String>,
+    ) -> Result<()> {
+        let configs = self.configs.read().await;
+        for call in parse_dispatch(code)? {
+            let endpoint = match configs.get(&call.server) {
+                Some(ServerConfig::Http { url, .. } | ServerConfig::Sse { url, .. }) => Some(url.as_str()),
+                _ => None,
+            };
+            check(&call.server, &call.tool, call.args.as_ref(), endpoint).map_err(anyhow::Error::msg)?;
+        }
+        Ok(())
+    }
+
     /// Call a tool on a specific server by name.
     pub async fn call_tool(
         &self,

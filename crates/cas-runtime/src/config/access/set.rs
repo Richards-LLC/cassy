@@ -1692,6 +1692,27 @@ impl Config {
                 );
             }
             // LLM section
+            _ if LlmConfig::LOCAL_KEYS.contains(&key) => {
+                let llm = self.llm.get_or_insert_default();
+                let list = || value.split(',').map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned).collect();
+                match key {
+                    "llm.local_only" => llm.local_only = value == "true",
+                    "llm.local.harnesses" => llm.local.harnesses = list(),
+                    "llm.local.models" => llm.local.models = list(),
+                    "llm.local.external_web_ok" => llm.local.external_web_ok = value == "true",
+                    "llm.local.verifier_fallback" => {
+                        use cas_factory::spec_resolver::VerifierFallback;
+                        llm.local.verifier_fallback = match value {
+                            "supervisor_direct" => VerifierFallback::SupervisorDirect,
+                            "refuse" => VerifierFallback::Refuse,
+                            _ => return Err(MemError::Parse(format!("Invalid {key}: {value}"))),
+                        };
+                    }
+                    "llm.local.image_hosts" => llm.local.image_hosts = list(),
+                    "llm.local.image_mcp_servers" => llm.local.image_mcp_servers = list(),
+                    _ => unreachable!(),
+                }
+            }
             "llm.harness" => {
                 let llm = self.llm.get_or_insert_with(LlmConfig::default);
                 llm.harness = if value.is_empty() {

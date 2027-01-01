@@ -1308,6 +1308,11 @@ fn plan_factory_launch(
             (specs, fallback_model, None)
         }
     };
+    if let Some(local) = cas_factory::spec_resolver::LocalConfig::load(&preflight.cas_root)? {
+        for spec in &resolved_worker_specs {
+            local.check_spec("worker", spec).map_err(anyhow::Error::msg)?;
+        }
+    }
     refuse_overlapping_worker_names(&mut names, &worker_names)?;
 
     if args.lane.is_none()

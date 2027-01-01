@@ -802,6 +802,11 @@ pub(crate) fn execute_list(
         let mut out = std::io::stdout();
         let mut fmt = Formatter::stdout(&mut out, theme);
 
+        if args.section.as_deref().is_none_or(|section| "llm".starts_with(section)) {
+            let llm = config.llm();
+            fmt.write_raw(&cas_factory::spec_resolver::local_summary(cas_root, llm.local_only, &llm.local))?;
+            fmt.newline()?;
+        }
         fmt.subheading("Configuration:")?;
         fmt.newline()?;
 

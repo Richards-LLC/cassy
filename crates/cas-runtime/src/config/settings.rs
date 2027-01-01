@@ -2034,6 +2034,12 @@ pub const STOCK_WORKER_HARNESS: &str = "claude";
 /// for supervisor vs worker agents.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LlmConfig {
+    /// Project policy never inherits from the user file.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub local_only: bool,
+    #[serde(default, skip_serializing_if = "local_defaults")]
+    pub local: cas_factory::spec_resolver::LocalConfig,
+
     /// Which CLI harness to use: "claude" or "codex".
     ///
     /// `None` = use the backend's own default via [`LlmConfig::harness_for_role`]:
@@ -2086,9 +2092,15 @@ pub struct LlmRoleConfig {
     pub reasoning_effort: Option<String>,
 }
 
+fn local_defaults(local: &cas_factory::spec_resolver::LocalConfig) -> bool {
+    *local == Default::default()
+}
+
 impl Default for LlmConfig {
     fn default() -> Self {
         Self {
+            local_only: false,
+            local: Default::default(),
             harness: None,
             model: None,
             reasoning_effort: None,
@@ -2100,6 +2112,16 @@ impl Default for LlmConfig {
 }
 
 impl LlmConfig {
+    pub(crate) const LOCAL_KEYS: [&str; 7] = [
+        "llm.local_only",
+        "llm.local.harnesses",
+        "llm.local.models",
+        "llm.local.external_web_ok",
+        "llm.local.verifier_fallback",
+        "llm.local.image_hosts",
+        "llm.local.image_mcp_servers",
+    ];
+
     /// Every per-role key, for get, set and list alike.
     pub(crate) const ROLE_KEYS: [&str; 9] = [
         "llm.supervisor.harness",

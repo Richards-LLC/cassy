@@ -2,6 +2,7 @@ import { artifactRefusal, betweenDownloads, downloadArtifact, downloadFailure, t
 import { attachmentSize, attachmentTypeMark } from "./attachment-sheet";
 import type { ArtifactRef } from "./types";
 import { contactSheet, imageCompare } from "./image-compare";
+import { mediaWindow } from "./media-window";
 import { pairClips } from "./rich-attachment";
 import type { StageItem, StageSource } from "./stage";
 
@@ -191,16 +192,20 @@ export function pairReplyImages(nodes: HTMLElement[]): HTMLElement[] {
     marker.replaceWith(arrange());
     for (const parent of parents) if (parent.tagName === "P" && !parent.children.length && !parent.textContent?.trim()) parent.remove();
   };
+  const inWindow = (media: HTMLElement, name: string, shown: readonly HTMLElement[]) => mediaWindow(media, name, JSON.stringify(shown.map(image => image.dataset.imageSource)));
   const loose: HTMLElement[][] = [];
   for (let index = 0; index < images.length; index++) {
     const before = images[index]!, after = images[index + 1];
     if (after && /^before/i.test(before.querySelector("img")!.alt) && /^after/i.test(after.querySelector("img")!.alt) && adjacent(before, after)) {
-      gather([before, after], () => imageCompare(before, after));
+      gather([before, after], () => inWindow(imageCompare(before, after), "Before / After", [before, after]));
       loose.push([]); index++;
     } else if (loose.at(-1)?.length && adjacent(loose.at(-1)!.at(-1)!, before)) loose.at(-1)!.push(before);
     else loose.push([before]);
   }
-  for (const run of loose) if (run.length >= 3) gather(run, () => contactSheet(run));
+  for (const run of loose) {
+    if (run.length >= 3) gather(run, () => inWindow(contactSheet(run), "Images", run));
+    else for (const image of run) inWindow(image, image.querySelector("img")!.alt || "Image", [image]);
+  }
   return [...fragment.children] as HTMLElement[];
 }
 

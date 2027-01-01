@@ -4975,6 +4975,9 @@ invariants:
   HUB-J22-DECK-LIVE-STAGE:
     statement: A deck fence plays its items in order in the Stage with each item's title, caption and a progress rail, by arrow key and by a swipe on its bar, and stops at its ends. A live HTML fence runs in the reply in the machine's opaque page frame with nothing uploaded or stored, sized by the bridge up to 80dvh and following Commander's scheme after the HTML runs; it cannot read Commander's storage or document. A diagram, chart, diff and live page open in the Stage from their frame and walk with the reply's other items. A malformed deck, and live HTML on a machine with no live page, stay source.
     check: Run the HUB-J22 decks, live HTML and fences cases of rich-content.journey.ts at 1280x800 and 390x844, the deck case of stage.test.ts, the fence fallback and reply reference cases of markdown-renderer.test.ts, and visual_reply_page_is_ticketed_runs_in_an_opaque_sandbox_and_serves_its_thread. Set REPLY_STAGE_QA to the task artifacts directory for card and Stage screenshots.
+  HUB-J22-MEDIA-WINDOWS:
+    statement: A reply's picture, comparison and contact sheet, a file preview card, an attached preview or page and a live HTML frame each carry one Hide button, 44px at every width. Hide takes the media out of view and leaves a bar with the item's name and Show; Show brings back the same media with nothing loaded again. The pressed button stays where it was, a redrawn reply keeps what was hidden, and nothing overflows at 390px or 1280px.
+    check: Run the HUB-J22 every media window hides behind its bar and shows again cases of rich-content.journey.ts at 1280x800 and 390x844 in light and dark, then media-window.test.ts and the stored-reply redraw case of conversation-view.test.ts. The journey writes shown and hidden screenshots to its output directory.
 # Add bug cases in bug-families/<slug>.yaml; see journey-registry.md.
 journeys:
 - id: FACTORY-SOURCE-REACTIONS
@@ -7104,6 +7107,7 @@ journeys:
   - Play a five-item deck from its card to its last item by arrow key or a swipe on its bar
   - Run a live HTML fence in the reply, read its source and open it in the Stage
   - Open a diagram, a chart and a diff in the Stage and walk between them
+  - Hide each media window behind its bar and show it again
   owner_groups: [commander_runtime, commander_dependencies]
   owners:
   - hub-web/src/markdown-renderer.ts
@@ -7127,6 +7131,8 @@ journeys:
   - hub-web/src/reply-images.ts
   - hub-web/src/image-compare.ts
   - hub-web/src/image-compare.css
+  - hub-web/src/media-window.ts
+  - hub-web/src/media-window.css
   - hub-web/src/reply-documents.ts
   - crates/cas-hub/src/local_image.rs
   - hub-web/src/rich-content.css
@@ -7134,7 +7140,7 @@ journeys:
   - hub-web/e2e/journeys/rich-content.journey.ts
   - hub-web/playwright.rich-content-hub.config.ts
   - hub-web/scripts/rich-content-visual-qa.mjs
-  invariants: [HUB-J22-GOAL, HUB-J22-CACHED-PREVIEW-RECOVERY, HUB-J22-SYNTAX-SOURCE, HUB-J22-REPLY-IMAGES, HUB-J22-CHART-FENCES, HUB-J22-REPLY-FILES, HUB-J22-REPLY-COMPARE, HUB-J22-DECK-LIVE-STAGE]
+  invariants: [HUB-J22-GOAL, HUB-J22-CACHED-PREVIEW-RECOVERY, HUB-J22-SYNTAX-SOURCE, HUB-J22-REPLY-IMAGES, HUB-J22-CHART-FENCES, HUB-J22-REPLY-FILES, HUB-J22-REPLY-COMPARE, HUB-J22-DECK-LIVE-STAGE, HUB-J22-MEDIA-WINDOWS]
   traffic:
     share_pct: null
     basis: New evidence-reading journey; no per-journey usage instrumentation.

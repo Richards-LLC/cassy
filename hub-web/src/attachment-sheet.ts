@@ -1,4 +1,5 @@
 import { registerTurnRenderer, type TurnRenderContext } from "./conversation-view";
+import { mediaBar } from "./media-window";
 import { joinSpoken } from "./spoken-names";
 import type { ArtifactRef, OperatorReply } from "./types";
 
@@ -234,7 +235,7 @@ export function renderVisualPage(document: Document, attachment: ArtifactRef, sh
   status.className = "visual-status";
   status.textContent = "Loading the page…";
   frame.append(status);
-  figure.append(sheet, frame);
+  figure.append(mediaBar(figure, attachment.name, sheet), frame);
   let started = false;
   const load = () => {
     if (started) return;

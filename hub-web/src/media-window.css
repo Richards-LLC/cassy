@@ -1,0 +1,18 @@
+.media-window[data-media-key] { display: block; width: min(100%, 40rem); margin-block-start: var(--space-2); }
+.media-window-bar { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.media-window-bar > :first-child { flex: 1 1 auto; min-width: 0; }
+.media-window-label { overflow: hidden; font: var(--weight-medium) var(--fs-meta)/var(--line-ui) var(--font-ui); text-overflow: ellipsis; white-space: nowrap; }
+:root .btn.media-window-toggle { --btn-h: var(--rail-item-min); --btn-fg: currentColor; --btn-edge: color-mix(in srgb, currentColor 30%, transparent); flex: none; }
+:root .btn.media-window-toggle:hover { --btn-bg: color-mix(in srgb, currentColor 11%, transparent); }
+.code-frame-actions .media-window-toggle { min-width: var(--rail-item-min); min-height: var(--rail-item-min); }
+/* The bar already names the comparison. */
+.media-window .image-compare-toolbar > :not(.image-compare-modes) { display: none; }
+
+/* Hidden media stays in the document; only its box goes. A file card keeps its actions and notes. */
+.media-window[data-collapsed]:is(:not([data-media-key]), :has(.markdown-image)) > :not(.media-window-bar, .reply-file-actions, .preview-note) { display: none !important; }
+.code-frame[data-collapsed] > .code-frame-content { display: none; }
+/* A code frame's view controls keep their room, so the row wraps the same way hidden or shown and the button does not move. */
+.code-frame[data-collapsed] :is([data-action="wrap"], [data-action="source"], [data-action="expand"]) { visibility: hidden; }
+/* Nothing is left to hide once a picture turns into its note, or while a preview has not loaded. */
+.media-window[data-media-key]:not(:has(.markdown-image)) > .media-window-bar { display: none; }
+.media-window:has(> commander-media-preview:is([data-preview-state="failed"], [data-preview-state="waiting"])) > .media-window-bar > .media-window-toggle { visibility: hidden; }

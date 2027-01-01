@@ -7,6 +7,7 @@ import { machineMonogram } from "./machine-accent";
 import { providerAvatarMarkup } from "./provider-mark";
 import { appendInline, plainTextMarkdown, renderMarkdown } from "./markdown-renderer";
 import { hydrateReplyFences, hydrateReplyFiles, hydrateReplyImages } from "./reply-images";
+import { keepCollapsed } from "./media-window";
 import { hydrateReplyLinks, parseReplyLink, replyLinksAnswer } from "./reply-links";
 import type { ProgressTask } from "./progress-model";
 import { syncReplyFold } from "./reply-fold";
@@ -478,6 +479,12 @@ export class ConversationView {
       this.notePlace();
       this.scrollWindow(scrollingUp);
     }, { passive: true });
+    // Hide and Show keep the pressed button where it was: capture runs before the media folds, bubble after.
+    let settle: (() => void) | undefined;
+    this.element.addEventListener("click", event => {
+      settle = event.target instanceof Element && event.target.closest(".media-window-toggle") ? this.holdPlace() : undefined;
+    }, true);
+    this.element.addEventListener("click", () => settle?.());
     this.element.addEventListener("focusin", (event) => {
       const target = event.target;
       if (!(target instanceof HTMLElement) || target === this.element) return;
@@ -1253,6 +1260,7 @@ export class ConversationView {
             const kept = frames.findIndex((drawn) => fenceIdentity(drawn) === fenceIdentity(frame));
             if (kept >= 0) putInPlace(frame, frames.splice(kept, 1)[0]!);
           }
+          keepCollapsed(previous, bubble);
         }
         bubble.classList.add("conversation-turn");
         bubble.dataset.testid = "conversation-turn";
@@ -1556,19 +1564,22 @@ export class ConversationView {
       if (!rule) continue;
       const body = bubble.querySelector(":scope > .reply-fold-content") ?? bubble;
       const keepVisible = [...body.children].some(node => markdownKeepsVisible.has(node)) || showsHtmlFile(bubble);
-      syncReplyFold(bubble, rule.key, rule.eligible && !keepVisible, () => {
-        this.following = false;
-        this.placePending = false;
-        const top = this.element.scrollTop;
-        return () => {
-          this.element.scrollTop = top;
-          this.lastKnownScrollTop = this.element.scrollTop;
-          this.lastScrollHeight = this.element.scrollHeight;
-          this.jump.hidden = false;
-          this.notePlace();
-        };
-      });
+      syncReplyFold(bubble, rule.key, rule.eligible && !keepVisible, () => this.holdPlace());
     }
+  }
+
+  /** For a control that resizes the thread under the reader's hand: call before the change, and the result after it. */
+  private holdPlace(): () => void {
+    this.following = false;
+    this.placePending = false;
+    const top = this.element.scrollTop;
+    return () => {
+      this.element.scrollTop = top;
+      this.lastKnownScrollTop = this.element.scrollTop;
+      this.lastScrollHeight = this.element.scrollHeight;
+      this.jump.hidden = false;
+      this.notePlace();
+    };
   }
 
   followTail(): void {

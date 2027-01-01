@@ -248,7 +248,7 @@ describe("ConversationView (Pebble thread)", () => {
     expect(document.activeElement).toBe(link);
     expect(view.element.querySelector(".bub a")).toBe(link);
   });
-  it("keeps ready images and file cards in place when the device journal confirms the reply and the turn rebuilds", async () => {
+  it("keeps ready images and file cards in place, and every hidden media window hidden, when the device journal confirms the reply and the turn rebuilds", async () => {
     const unregister = registerReplyImageResolver(async (reference) => ({ ok: true, view: { artifact_id: reference, url: "https://machine.test/shot.png?t=1", name: "shot.png", mime: "image/png" } }));
     onTestFinished(unregister);
     const history = new ConversationHistory();
@@ -260,7 +260,11 @@ describe("ConversationView (Pebble thread)", () => {
     const card = view.element.querySelector(".reply-file-card")!;
     const bubble = view.element.querySelector(".bub")!;
     const images = [...view.element.querySelectorAll(".markdown-image, .image-compare")];
+    const hides = () => [...view.element.querySelectorAll<HTMLButtonElement>(".media-window-toggle")].map(toggle => toggle.getAttribute("aria-label"));
+    expect(hides()).toEqual(["Hide Home", "Hide Before / After", "Hide shot.png", "Hide Explorer"]);
+    for (const toggle of view.element.querySelectorAll<HTMLButtonElement>(".media-window-toggle")) toggle.click();
     history.markReplyPersisted(1); view.update();
+    expect(hides(), "a rebuilt turn keeps what its reader hid").toEqual(["Show Home", "Show Before / After", "Show shot.png", "Show Explorer"]);
     expect(view.element.querySelector(".bub")).not.toBe(bubble);
     expect([...view.element.querySelectorAll(".markdown-image, .image-compare")].map((node, index) => node === images[index])).toEqual([true, true, true, true]);
     expect(view.element.querySelector(".bub")?.getAttribute("data-stored")).toBe("true");

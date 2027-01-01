@@ -398,24 +398,19 @@ impl EpicShipping {
         token
     }
 
-    /// Whether `commit` holds the epic's branch and every child's delivery,
-    /// which may have landed on the target without touching that branch.
-    /// `None` when a delivery's landing or content cannot be established.
+    /// Whether the content of every child's recorded delivery is in `commit`.
+    /// Branch tips move after a build, so none is compared with it. `None` when
+    /// the content can be proven neither present nor absent.
     fn delivered_in(&self, cas_root: &std::path::Path, repo_path: &std::path::Path, epic: &Task, children: &[Task], commit: &str, deadline: std::time::Instant) -> Option<bool> {
-        use crate::qa_batch::{ancestor, integration_state, release_tag_ships_delivery, resolved_delivery_anchor};
+        use crate::qa_batch::{ancestor, release_tag_ships_delivery, resolved_delivery_anchor};
+        use crate::tools::core::task::integration_batch::{commit_lacks_delivery, tag_ships_delivery};
         let Self::Shipped { default_branch, squash_receipt } = self else {
             return None;
         };
-        let branch = epic.branch.as_deref().filter(|branch| is_safe_git_refname(branch))
-            .map(|branch| branch_copies(repo_path, branch)).unwrap_or_default();
-        let landed = squash_receipt.as_ref().map_or_else(|| branch.clone(), |receipt| vec![receipt.clone()]);
-        for tip in &landed {
-            if commits_ahead(repo_path, tip, commit)? > 0 {
-                return Some(false);
-            }
-        }
-        let mut proven = squash_receipt.is_some();
-        let mut unknown = false;
+        // The receipt's pull request merged this exact tip of the epic branch.
+        let squash = squash_receipt.as_deref().zip(epic.branch.as_deref());
+        let mut squash_held = None;
+        let mut held = None;
         for child in children.iter().filter(|child| {
             child.status != TaskStatus::Cancelled && !crate::qa_pass::is_no_code(child)
                 && child.deliverables.evidence_only.is_none()
@@ -423,25 +418,41 @@ impl EpicShipping {
             if std::time::Instant::now() >= deadline {
                 return None;
             }
-            let anchor = child.is_terminal().then(|| resolved_delivery_anchor(repo_path, child, default_branch)).flatten();
-            let Some(anchor) = anchor else {
-                unknown = true;
-                continue;
-            };
-            // The squash receipt already covers what the epic branch carried.
-            let squashed = squash_receipt.is_some()
-                && branch.iter().any(|tip| ancestor(repo_path, &anchor, tip) == Some(true));
-            if squashed || release_tag_ships_delivery(cas_root, repo_path, child, &anchor, commit) {
-                proven = true;
-            } else if integration_state(repo_path, &anchor, default_branch) == Some(true)
-                && ancestor(repo_path, &anchor, commit) == Some(false)
-            {
-                return Some(false);
+            let shipped = if !child.is_terminal() {
+                None
+            } else if tag_ships_delivery(repo_path, child, commit) {
+                Some(true)
             } else {
-                unknown = true;
+                // A retired anchor names rejected work, not the delivery.
+                let d = &child.deliverables;
+                let anchor = (d.factory_branch_anchor.is_some() || d.historical_factory_branch_anchors.is_empty())
+                    .then(|| resolved_delivery_anchor(repo_path, child, default_branch))
+                    .flatten();
+                let landing = anchor.as_deref().and_then(|anchor| squash.filter(|(_, branch)| {
+                    branch_copies(repo_path, branch).iter().any(|tip| ancestor(repo_path, anchor, tip) == Some(true))
+                })).map(|(landing, _)| landing);
+                match (landing, anchor) {
+                    (Some(landing), _) => *squash_held.get_or_insert_with(|| {
+                        if release_tag_ships_delivery(cas_root, repo_path, epic, landing, commit) {
+                            Some(true)
+                        } else {
+                            commit_lacks_delivery(repo_path, Some(&format!("{landing}^1")), landing, commit).then_some(false)
+                        }
+                    }),
+                    (None, Some(anchor)) => {
+                        let start = d.factory_branch_start.as_ref().map(|start| start.base_sha.as_str());
+                        commit_lacks_delivery(repo_path, start, &anchor, commit).then_some(false)
+                    }
+                    (None, None) => None,
+                }
+            };
+            match shipped {
+                Some(false) => return Some(false),
+                Some(true) => held = held.or(Some(true)),
+                None => held = Some(false),
             }
         }
-        (proven && !unknown).then_some(true)
+        held.filter(|held| *held)
     }
 }
 

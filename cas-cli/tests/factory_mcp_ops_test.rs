@@ -13661,16 +13661,19 @@ async fn test_epic_status_and_close_use_declared_target_branch_cas_50fe() {
     child.assignee = Some("alpha".to_string());
     child.deliverables.factory_branch_anchor = Some(delivered_sha.clone());
     store.update(&child).expect("set child branch evidence");
+    let publish = |version: &str, commit: &str| {
+        git(&["tag", version, commit]);
+        let mut release = cas_store::NewQualityEvent::new(
+            format!("release|{version}"),
+            cas_store::QualityPayload::Release {
+                commit_to_main_minutes: None, main_to_published_minutes: None, ejections: 0, rescues: 0,
+            },
+        );
+        release.release_version = Some(version.into());
+        cas_store::record_quality_event(&env.cas_root, &release).unwrap();
+    };
     // The release holds the epic branch's tip but not the child's landing.
-    git(&["tag", "v1.0.0", "epic/main-only"]);
-    let mut release = cas_store::NewQualityEvent::new(
-        "release|v1.0.0",
-        cas_store::QualityPayload::Release {
-            commit_to_main_minutes: None, main_to_published_minutes: None, ejections: 0, rescues: 0,
-        },
-    );
-    release.release_version = Some("v1.0.0".into());
-    cas_store::record_quality_event(&env.cas_root, &release).unwrap();
+    publish("v1.0.0", "epic/main-only");
 
     let mut status_req = factory_req("epic_status");
     status_req.id = Some(epic.id.clone());
@@ -13686,6 +13689,20 @@ async fn test_epic_status_and_close_use_declared_target_branch_cas_50fe() {
             && status.contains("✓ All child factory branches are merged"),
         "status must evaluate the configured integration target, not the cosmetic epic branch: {status}"
     );
+
+    // A later push to the shared destination does not undo a published delivery.
+    publish("v1.1.0", &delivered_sha);
+    std::fs::write(project.join("unrelated.rs"), "// unrelated\n").unwrap();
+    git(&["add", "unrelated.rs"]);
+    git(&["commit", "-q", "-m", "unrelated push"]);
+    let mut direct = epic.clone();
+    direct.branch = Some("main".to_string());
+    store.update(&direct).expect("deliver straight to the destination");
+    let mut status_req = factory_req("epic_status");
+    status_req.id = Some(epic.id.clone());
+    let status = get_text(&env.service.factory_request(Parameters(status_req)).await.expect("epic_status"));
+    assert!(status.contains("epic_release: published=yes (newest published release v1.1.0)"), "{status}");
+    store.update(&epic).expect("restore the epic branch");
 
     let mut summary_req = factory_req("epic_status");
     summary_req.id = Some(epic.id.clone());

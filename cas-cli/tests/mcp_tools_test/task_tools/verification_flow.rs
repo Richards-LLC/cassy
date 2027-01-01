@@ -7273,12 +7273,7 @@ async fn test_epic_close_refuses_an_epic_branch_that_never_reached_the_default_b
         .unwrap();
     // The last build shares v1.1.0's version but not its commit.
     let dirty = format!("{}-dirty", &delivered[..7]);
-    for (published, build, expected) in [
-        ("v1.0.0", &seed[..7], "published=no (newest published release v1.0.0); installed=no"),
-        ("v1.1.0", &seed[..7], "published=yes (newest published release v1.1.0); installed=no"),
-        ("v1.1.0", &delivered[..7], "published=yes (newest published release v1.1.0); installed=yes"),
-        ("v1.1.0", dirty.as_str(), "published=yes (newest published release v1.1.0); installed=unknown"),
-    ] {
+    let publish = |published: &str, build: &str| {
         let mut release = cas_store::NewQualityEvent::new(
             format!("release|{published}"),
             cas_store::QualityPayload::Release {
@@ -7289,8 +7284,46 @@ async fn test_epic_close_refuses_an_epic_branch_that_never_reached_the_default_b
         cas_store::record_quality_event(&cas_dir, &release).unwrap();
         *cas_workflow::factory_binary_skew::INSTALLED_VERSION_FOR_TEST.lock().unwrap() = Some("1.1.0".into());
         *cas_workflow::factory_binary_skew::INSTALLED_BUILD_FOR_TEST.lock().unwrap() = Some(build.into());
+    };
+    for (published, build, expected) in [
+        ("v1.0.0", &seed[..7], "published=no (newest published release v1.0.0); installed=no"),
+        ("v1.1.0", &seed[..7], "published=yes (newest published release v1.1.0); installed=no"),
+        ("v1.1.0", &delivered[..7], "published=yes (newest published release v1.1.0); installed=yes"),
+        ("v1.1.0", dirty.as_str(), "published=yes (newest published release v1.1.0); installed=unknown"),
+    ] {
+        publish(published, build);
         let board = epic_status().await;
         assert!(board.contains(&format!("epic_shipping: landed default=main\nepic_release: {expected}")), "{board}");
+    }
+
+    // A squash landing keeps its commit in history after a revert.
+    proof_boundary_git(repo, &["checkout", "-q", "epic/cas-9452"]);
+    std::fs::write(repo.join("second.rs"), "pub fn second() {}\n").unwrap();
+    proof_boundary_git(repo, &["add", "second.rs"]);
+    proof_boundary_git(repo, &["commit", "-q", "-m", "feat: second delivery"]);
+    proof_boundary_git(repo, &["checkout", "-q", "main"]);
+    proof_boundary_git(repo, &["merge", "-q", "--squash", "epic/cas-9452"]);
+    proof_boundary_git(repo, &["commit", "-q", "-m", "squash epic"]);
+    let landing = sha("HEAD");
+    proof_boundary_git(repo, &["tag", "v1.2.0"]);
+    proof_boundary_git(repo, &["revert", "--no-edit", "HEAD"]);
+    let reverted = sha("HEAD");
+    proof_boundary_git(repo, &["tag", "v1.3.0"]);
+    let origin = tempfile::tempdir().unwrap();
+    proof_boundary_git(origin.path(), &["init", "-q", "--bare"]);
+    let url = "https://github.com/org/cas-9452";
+    proof_boundary_git(repo, &["config", &format!("url.{}.insteadOf", origin.path().display()), url]);
+    proof_boundary_git(repo, &["config", "remote.origin.url", url]);
+    proof_boundary_git(repo, &["push", "-q", "--force", "origin", "main", "epic/cas-9452"]);
+    let pulls = serde_json::json!([{
+        "state": "MERGED", "baseRefName": "main", "headRefName": "epic/cas-9452",
+        "headRefOid": sha("epic/cas-9452"), "isCrossRepository": false, "mergeCommit": {"oid": landing},
+    }]);
+    std::fs::write(&gh, format!("#!/bin/sh\ncase \"$1 $2\" in 'pr list') echo '{pulls}' ;; *) exit 97 ;; esac\n")).unwrap();
+    for (published, build, held) in [("v1.2.0", &landing, "yes"), ("v1.3.0", &reverted, "no")] {
+        publish(published, &build[..7]);
+        let board = epic_status().await;
+        assert!(board.contains(&format!("epic_release: published={held} (newest published release {published}); installed={held}")), "{board}");
     }
     *cas_workflow::factory_binary_skew::INSTALLED_VERSION_FOR_TEST.lock().unwrap() = None;
     *cas_workflow::factory_binary_skew::INSTALLED_BUILD_FOR_TEST.lock().unwrap() = None;

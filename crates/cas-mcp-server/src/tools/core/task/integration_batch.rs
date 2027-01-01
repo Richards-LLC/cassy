@@ -256,6 +256,37 @@ pub fn tag_ships_delivery(repo: &Path, task: &Task, tag_sha: &str) -> bool {
     release_tag_ships_delivery(&repo.join(".cas"), repo, task, &anchor, tag_sha)
 }
 
+/// Whether `commit` still has, on a path `anchor` changed after `start`, exactly
+/// what was there before the delivery: it never arrived or was reverted.
+/// `false` is not proof of presence. Release assembly removes changelog
+/// fragments and rewrites generated output, so neither counts.
+pub(crate) fn commit_lacks_delivery(repo: &Path, start: Option<&str>, anchor: &str, commit: &str) -> bool {
+    let lacks = || {
+        let anchor = revision(repo, anchor)?;
+        let start = start.and_then(|start| revision(repo, start))
+            .filter(|start| *start != anchor && ancestor(repo, start, &anchor));
+        let before = if ancestor(repo, &anchor, commit) {
+            start.clone()?
+        } else {
+            String::from_utf8(git(repo, &["merge-base", &anchor, commit])?).ok()?.trim().to_string()
+        };
+        let mut log = vec![
+            "log", "--first-parent", "--no-merges", "--no-renames", "--name-only", "--format=", "-z",
+            anchor.as_str(), "--not", before.as_str(),
+        ];
+        log.extend(start.as_deref());
+        log.push("--");
+        let own = git(repo, &log)?;
+        let delivered = tree_delta(repo, &before, &anchor)?;
+        let current = tree_delta(repo, &before, commit)?;
+        Some(own.split(|byte| *byte == 0).any(|path| {
+            delivered.contains_key(path) && !current.contains_key(path) && !path.starts_with(b"changelog.d/")
+                && std::str::from_utf8(path).is_ok_and(|path| !cas_landing::generated_output::release_generated_output(repo, path))
+        }))
+    };
+    lacks().unwrap_or(false)
+}
+
 /// A squash accepted on the epic branch can be on a second parent of
 /// the release. Search only non-merge commits reachable from the watched
 /// commit since the batch base. Never consult a moving branch here.

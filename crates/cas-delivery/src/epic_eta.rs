@@ -59,7 +59,7 @@ struct Check {
 
 enum Standing {
     Checking(Vec<Check>),
-    /// Parked with no CI round or review open: the delivery reason it waits on.
+    /// Parked on a recorded reason that does not say which check, if any, is open.
     Waiting(String),
     /// Not parked and nothing open: its remaining work has no measured step.
     Working,
@@ -124,7 +124,7 @@ impl Median {
 fn review_check(since: Option<DateTime<Utc>>, median: &Median, now: DateTime<Utc>) -> Check {
     let measured = median.text();
     let Some(since) = since else {
-        return Check { finish: None, evidence: format!("review open, no verifier running; {measured}") };
+        return Check { finish: None, evidence: format!("review pending, no live verifier claim; {measured}") };
     };
     let seen = format!("review running since {}", at(since, now));
     let finish = median
@@ -171,7 +171,7 @@ pub fn render_epic_eta(
             Standing::Waiting(reason) => {
                 waiting += 1;
                 lines.push(format!(
-                    "- {}: no CI round or review open; waiting on {reason}\n",
+                    "- {}: unknown (waiting on {reason}; no running check observed)\n",
                     task.id
                 ));
             }
@@ -206,7 +206,7 @@ pub fn render_epic_eta(
     }
     let unmeasured: Vec<String> = [
         (working, "not in a measured check"),
-        (waiting, "waiting with no open check"),
+        (waiting, "waiting with no running check observed"),
         (unknown, "with an unknown check finish"),
     ]
     .into_iter()
@@ -316,15 +316,15 @@ mod tests {
         for expected in [
             format!("- {line}\n"),
             "- cas-ci: unknown (CI pending, start not observed; lane_ci median needs 5 samples in the last 7 days, have 0)\n".into(),
-            "- cas-gate: no CI round or review open; waiting on held:G-178\n".into(),
-            "Epic: unknown (1 not in a measured check, 1 waiting with no open check, 1 with an unknown check finish)\n".into(),
+            "- cas-gate: unknown (waiting on held:G-178; no running check observed)\n".into(),
+            "Epic: unknown (1 not in a measured check, 1 waiting with no running check observed, 1 with an unknown check finish)\n".into(),
         ] {
             assert!(mixed.contains(&expected), "{expected}{mixed}");
         }
 
         assert!(cas_store::release_failed_verifier_dispatch(&root, &dispatch, "verifier-cas-slow", "exit 1").unwrap());
         let released = eta(&[slow], now, 10);
-        assert!(released.contains("- cas-slow: unknown (review open, no verifier running;"), "{released}");
+        assert!(released.contains("- cas-slow: unknown (review pending, no live verifier claim;"), "{released}");
     }
 
     #[test]

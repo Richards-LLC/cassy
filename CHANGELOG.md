@@ -7,6 +7,47 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [5.48.3] - 2027-01-01
+
+### Fixed — Commander
+
+- **Antigravity replies appear mid-turn** — Commander now shows replies as soon as Antigravity answers over ACP or PTY and marks the steered message seen. PTY sends messages immediately by default and respects your existing `queuedMessages` setting.
+- **Image previews after an update** — Open tabs can keep loading recent viewer files on hub.petrastella.io and local hubs. If a viewer file has expired, Commander offers Reload and preserves your unsent message.
+- **Mid-turn answers** — Was: questions could wait until a Codex supervisor finished its work. Now: the supervisor can answer in Commander on its next step and keep working. The answer stays with the question in conversation history.
+
+### Changed — Factory
+
+- **Antigravity and OpenCode now use ACP by default** — New agents use the Agent Client Protocol. The worker launch line shows `transport=acp` or `transport=pty`. To opt out, set `transport = "pty"` under `[harness.antigravity]` or `[harness.opencode]`. ACP offers no rewind. OpenCode delivers mid-turn prompts via `_session/steering` when advertised and queues them for the next turn when unsupported.
+
+### Fixed — Local-only projects
+
+- **Image tool routing** — Was: a generic image tool could skip the local-only check when its server used a public alias. Now: Cassy checks the configured server and destination and uses the public ID in refusals.
+- **Factory attach** — Was: a refused default supervisor recipe blocked attachment to a running session. Now: attaching reuses the session, and fresh launches still enforce the recipe policy.
+
+### Fixed — Factory messaging
+
+- **Urgent messages preserve background commands** — Was: an urgent message cancelled the active Antigravity ACP turn and could kill its background commands. Now: direct and broadcast urgent messages steer the active turn when the ACP harness supports it.
+
+### Fixed — ACP panes
+
+- **Messages sent during permission requests** — Was: a busy agent could refuse a message and the pane would drop it. Now: the pane retries temporarily refused messages in order and shows the message and reason if delivery fails.
+
+### Fixed — OpenCode ACP
+
+- **Messages sent during a turn** — OpenCode ACP panes now use `_session/steering` when the server advertises it, so the agent can read a new message at its next step. Refused messages stay queued in order for the next turn.
+
+### Fixed — Factory
+
+- **OpenCode MCP reconnects** — Cassy now recognizes the running OpenCode harness when it restarts its MCP server, preventing a false “belongs to another live harness” refusal.
+
+### Fixed — Factory and verification
+
+- **Advisory verification edge cases** — Was: contained PR merges under `advisory_only` could emit false delivery stalls, release-close could drop independent CI obligations, and `qa_batch` could apply blocking vetoes. Now: `advisory_only` is honored consistently across merge recovery, release close, and QA batch paths.
+- **Delta scope for repeat repair reviews** — Was: a follow-up review after a rejection could inspect the entire branch history instead of the repair delta. Now: `review_prompt` scopes repeat rounds from the last rejected delivery.
+- **Accurate activity counts, release membership, and ETAs** — Was: worker counts, release membership proofs, and ETA estimates could drift from observed builds. Now: status and build membership derive directly from live worker state and observed build commits.
+- **Claimed wake bodies and active handoff context** — Was: claimed or previewed wake bodies could disappear on recipient polls, inline previews truncated early, and handoffs could drop active operator objectives. Now: claimed wakes remain retrievable up to 1600 characters and active handoffs retain replied objectives.
+- **Contended spawn queue binding** — Was: concurrent spawns could fail during provisioning when a shared SQLite connection was held by another thread. Now: spawn queue binding retries contended writes on a private SQLite connection.
+
 ## [5.48.2] - 2027-01-01
 
 ### Added — Factory & Configuration

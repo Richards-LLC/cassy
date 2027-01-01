@@ -7,6 +7,12 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [5.46.0] - 2027-01-01
+
+### Changed — Factory
+
+- **Focused Rust evidence at review** — Workers choose named tests for the changed behavior. Review lists recorded passes and flags missing evidence while proceeding to independent verification.
+
 ## [5.45.0] - 2027-01-01
 
 ### Removed — Continuous integration

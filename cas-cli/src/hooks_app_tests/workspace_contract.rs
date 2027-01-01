@@ -1889,27 +1889,47 @@ fn gh_2478_glob_lookup_has_a_literal_artifact_retry() {
     assert_eq!(refused["permissionDecision"], "deny");
     assert_eq!(crate::gates::codes_in(refused["permissionDecisionReason"].as_str().unwrap()), ["H-29"]);
 
-    // A refused deletion counts the create/edit roots apart from the delete roots.
-    use crate::config::operator_policy::{OperatorWriteMode, OperatorWritePolicy, OperatorWriteRoot, save_operator_policy};
+    // A refused deletion, by `rm` or by patch, counts the create/edit roots apart from the
+    // delete roots. Root 39 gains delete from the task grant, which also covers the root
+    // nested in it, so the other 38 stay create/edit only.
+    use crate::config::operator_policy::{
+        OperatorWriteGrant, OperatorWriteMode, OperatorWritePolicy, OperatorWriteRoot, save_operator_policy,
+    };
+    let nested = roots[39].join("nested");
+    std::fs::create_dir(&nested).unwrap();
     std::fs::write(cas_root.join("config.toml"), format!("[factory]\nwrite_roots = [{:?}]\n", roots[0])).unwrap();
     save_operator_policy(&cas_root, &OperatorWritePolicy {
-        roots: roots[1..].iter().map(|path| OperatorWriteRoot {
+        roots: roots[1..].iter().chain([&nested]).map(|path| OperatorWriteRoot {
             path: path.clone(),
             modes: [OperatorWriteMode::Create, OperatorWriteMode::Edit].into(),
         }).collect(),
-        ..Default::default()
+        grants: vec![OperatorWriteGrant {
+            task: task_id.into(),
+            path: roots[39].clone(),
+            modes: [OperatorWriteMode::Delete].into(),
+            reason: "cleanup".into(),
+            granted_at: "2027-01-01T00:00:00Z".into(),
+            granted_by: None,
+        }],
     }).unwrap();
     let kept = roots[1].join("kept");
     std::fs::write(&kept, "x").unwrap();
     assert_ne!(decide(&format!("echo y > {}", kept.display()))["permissionDecision"], "deny");
-    let refused = decide(&format!("rm {}", kept.display()));
-    assert_eq!(refused["permissionDecision"], "deny");
-    let reason = refused["permissionDecisionReason"].as_str().unwrap();
-    assert!(
-        reason.contains(roots[0].to_str().unwrap())
-            && reason.contains("+39 ") && !reason.contains(roots[2].to_str().unwrap()),
-        "{reason}"
-    );
+    assert_ne!(decide(&format!("rm {}", nested.join("x").display()))["permissionDecision"], "deny");
+    let patch = tool_input("apply_patch", serde_json::json!({
+        "command": format!("*** Begin Patch\n*** Delete File: {}\n*** End Patch\n", kept.display()),
+    }), &worktree);
+    let patched = serde_json::to_value(handle_pre_tool_use(&patch, Some(&cas_root)).unwrap()).unwrap()
+        ["hookSpecificOutput"].clone();
+    for refused in [decide(&format!("rm {}", kept.display())), patched] {
+        assert_eq!(refused["permissionDecision"], "deny");
+        let reason = refused["permissionDecisionReason"].as_str().unwrap();
+        assert!(
+            reason.contains(roots[0].to_str().unwrap())
+                && reason.contains("+38 ") && !reason.contains(roots[2].to_str().unwrap()),
+            "{reason}"
+        );
+    }
 }
 
 #[test]

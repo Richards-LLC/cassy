@@ -97,13 +97,24 @@ fn agy_hooks_and_mcp_own_their_identity_while_another_agy_stays_nested_cas_92f3(
     report["harness_starttime"] = serde_json::json!(read_pid_starttime(harness).unwrap());
     assert_eq!(serving(&report).unwrap().harness_pid, harness);
 
-    for name in ["claude", "codex", "grok"] {
+    for name in ["claude", "codex", "grok", "opencode"] {
         let program = bin.join(name);
-        std::os::unix::fs::symlink("/bin/sh", &program).unwrap();
+        std::fs::copy("/bin/sh", &program).unwrap();
         let direct = Live(Command::new(program).args(["-c", "read x"])
             .stdin(Stdio::piped()).spawn().unwrap());
-        assert_eq!(agy_harness_above_wrappers(direct.0.id()), None);
-        assert_eq!(mcp_front_harness(direct.0.id()), direct.0.id());
+        let parent = direct.0.id();
+        assert_eq!(agy_harness_above_wrappers(parent), None);
+        assert_eq!(mcp_front_harness(parent), parent);
+
+        // A restarted MCP child must still match the live, stamped parent.
+        let (mut row, _) = register_session_start_agent(&root, agents.as_ref(), name,
+            Some(name), Some("supervisor"), parent, None).unwrap();
+        row.pid = Some(i32::MAX as u32);
+        row.ppid = Some(parent);
+        stamp_harness_parent_fingerprint(&mut row, parent);
+        agents.register(&row).unwrap();
+        ensure_factory_process_owner(agents.as_ref(), &row.id, Some(std::process::id()), Some(parent))
+            .expect("replacement MCP server belongs to the same harness");
     }
     let output = Command::new(bin.join("agy"))
         .env("CAS_ROOT", &root).env("CAS_AGENT_NAME", "wrapped")

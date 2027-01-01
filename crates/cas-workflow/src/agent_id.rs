@@ -272,14 +272,14 @@ pub fn get_harness_pid_for_cli() -> u32 {
     std::process::id()
 }
 
-/// Get the interactive harness PID from hook context (Claude / Codex / Grok / agy).
+/// Get the interactive harness PID from hook context.
 ///
 /// Hooks can run in two modes:
 /// 1. Direct: harness → cas hook (PPID = harness)
 /// 2. Via shell: harness → shell → cas hook (grandparent = harness)
 ///
 /// We detect which mode by checking whether the parent is a known harness
-/// process (`claude`, `codex`, `grok` or `agy`). Pre-cas-3e56 this only matched
+/// process. Pre-cas-3e56 this only matched
 /// `"claude"`, so Grok SessionStart hooks walked up to the *grandparent*
 /// (often a short-lived factory wrapper) and stored the wrong PID. The
 /// daemon liveness gate then declared the agent dead while the real Grok
@@ -351,9 +351,7 @@ pub fn is_cas_serve(raw: &[u8]) -> bool {
 
 /// Whether `pid` looks like a supported interactive harness process.
 ///
-/// Matches command names containing `claude`, `codex`, or `grok`
-/// (case-insensitive), or naming agy's executable. Public for tests and for callers that
-/// need the same recognition as SessionStart PID stamping (cas-3e56).
+/// Uses the same name matcher as SessionStart PID stamping (cas-3e56).
 #[cfg(target_os = "macos")]
 pub fn is_harness_process(pid: u32) -> bool {
     use crate::bounded_process::Command;
@@ -413,6 +411,7 @@ pub fn comm_looks_like_harness(comm: &str) -> bool {
     c.contains("claude")
         || c.contains("codex")
         || c.contains("grok")
+        || c.rsplit('/').next().is_some_and(|name| name.contains("opencode"))
         || is_agy_executable(comm)
 }
 
@@ -451,6 +450,11 @@ mod tests {
         assert!(comm_looks_like_harness("codex-cli"));
         assert!(comm_looks_like_harness("grok"));
         assert!(comm_looks_like_harness("Grok"));
+        assert!(comm_looks_like_harness("opencode"));
+        assert!(comm_looks_like_harness("OpenCode"));
+        assert!(comm_looks_like_harness("opencode-cli"));
+        assert!(comm_looks_like_harness("/usr/local/bin/opencode"));
+        assert!(!comm_looks_like_harness("/opt/opencode/bin/node"));
         assert!(comm_looks_like_harness("agy"));
         assert!(comm_looks_like_harness("/home/u/.local/bin/agy"));
         assert!(comm_looks_like_harness("/opt/homebrew/Caskroom/antigravity-cli/1.6.4/antigravity"));

@@ -139,7 +139,7 @@ fn compose(core: &CasCore, task: &Task, dispatch: &VerificationDispatch, indepen
         }));
     }
     let candidate = if independent { None } else { candidate_for_dispatch(&core.cas_root, dispatch)? };
-    let mut review = if independent { super::super::review_scope::independent(core, task)? }
+    let mut review = if independent { super::super::review_scope::independent(core, task, parent.as_ref())? }
         else { super::super::review_scope::inputs(core, task, parent.as_ref(), dispatch)? };
     let bound_repair_artifacts = if independent {
         None
@@ -290,7 +290,7 @@ fn compose(core: &CasCore, task: &Task, dispatch: &VerificationDispatch, indepen
         (verifier.to_owned(), gate.to_owned(), ", coverage (JSON-encoded object giving each review_areas name clean or findings)")
     };
     let (invocation, transport) = if independent {
-        ("Independent review of one delivery. Read it at review.head in review.repository, whose checkout may be elsewhere, and diff from review.base. It is a whole-delivery review, not a repair review: report every blocker, and confirm each finding in review.earlier_reviews is resolved.",
+        ("Independent review of one delivery. Read it at review.head in review.repository, whose checkout may be elsewhere, and follow review.mode. For a full review, diff from review.base and confirm each earlier finding is resolved. For a delta review, use the supplied repair diff.",
          "You are the independent reviewer, so skip the MCP identity check and recording steps above; the supervisor records your verdict.")
     } else {
         ("Daemon-owned task-verifier invocation.",

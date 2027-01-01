@@ -7,6 +7,43 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [5.48.0] - 2027-01-01
+
+### Fixed — Commander
+
+- **Files still download after a hub restarts** — Was: Commander kept using
+  a reply file's old access ticket after that machine's hub restarted, so the
+  file was refused until the page was reloaded. Now: it asks for a new ticket
+  when the machine reconnects.
+
+### Fixed — Factory
+
+- **Commander deliveries can close when the merge restores the bundle.** If the
+  handoff reset only the generated files, Cassy now checks that the merge
+  restored the exact Commander source and bundle from before the reset.
+  Missing source or a different bundle still blocks closure.
+
+### Added — Commander
+
+- **Hide and Show on every media window** — Was: a picture, comparison,
+  contact sheet, file preview, attached preview or live HTML frame in a
+  conversation always took its full height. Now: each has a Hide button that
+  folds it down to a bar with its name, and Show brings the same media back
+  without loading it again. What you hid stays hidden when the reply redraws.
+- **Download a file from a reply** — Was: a file card offered only Open and
+  Copy path, so the operator could not save a PDF a supervisor delivered.
+  Now: every file card, the full-size viewer and each published attachment
+  has Download, which saves the original file under its own name (#3022).
+- **File cards for spreadsheets and other deliverables** — Was: a path to an
+  `.xlsx`, `.csv`, `.docx`, `.pptx`, `.zip`, `.txt` or `.json` file stayed
+  plain text. Now: it shows a card with the name, size, Download and Copy
+  path, also when the reply links it as `[Label](/absolute/path.xlsx)`.
+- **Download all** — A reply with two or more file cards has one button that
+  downloads each of them in turn.
+- **A refused file says why** — Was: a path outside the project's write roots
+  read "Preview unavailable". Now: it says the file is outside the allowed
+  write roots, or inside a private `.cas` or `.git` directory.
+
 ## [5.47.0] - 2027-01-01
 
 ### Added — Factory

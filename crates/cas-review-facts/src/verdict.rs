@@ -36,8 +36,6 @@ pub fn operator_merge(task_id: &str, dispatch_id: &str) -> String {
     )
 }
 
-/// How a standing rejection can still merge. Only one without a blocking
-/// finding is the supervisor's own to accept.
 pub fn accept_rejection(verdict: Option<&Verification>, task_id: &str, dispatch_id: &str) -> String {
     let operator = operator_merge(task_id, dispatch_id);
     if !verdict.is_some_and(Verification::rejects_on_warnings_only) {

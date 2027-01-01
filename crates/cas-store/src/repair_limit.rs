@@ -123,12 +123,8 @@ fn operator_allows(conn: &Connection, id: i64, task_id: &str, since: Option<Date
         && (named.contains(&task_id) || named.is_empty() && asked.as_deref().is_some_and(only)))
 }
 
-/// Opens the summary line with which a supervisor accepts a rejection that has
-/// no blocking finding; the reason follows it.
 pub const ACCEPT_WARNINGS: &str = "accept warnings:";
 
-/// Reopen a rejected dispatch for an approval: on the operator's "merge it",
-/// or on the supervisor's stated reason when no finding blocks.
 pub fn accept_rejection_with_conn(conn: &Connection, dispatch_id: &str, summary: &str) -> Result<bool> {
     let Some(verdict) = crate::get_verification_for_dispatch_with_conn(conn, dispatch_id)?.filter(|verdict| verdict.is_rejected()) else { return Ok(false) };
     let task_id = verdict.task_id.to_ascii_lowercase();

@@ -750,8 +750,6 @@ async fn repeat_approval_of_one_candidate_wakes_once_cas_7a05() {
     }
 }
 
-/// vdispatch-7711353976: three warnings and a NOT VERIFIED criterion dropped the
-/// queued merge, and no call could accept them.
 #[tokio::test]
 async fn supervisor_accepts_a_rejection_only_when_no_finding_blocks() {
     for blocking in [false, true] {

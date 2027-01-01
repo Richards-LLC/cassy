@@ -1382,8 +1382,6 @@ impl Verification {
         self.issues.iter().filter(|issue| self.is_blocking_issue(issue)).count()
     }
 
-    /// A rejection whose findings are all advice: no repair clears it, so the
-    /// supervisor may accept it.
     pub fn rejects_on_warnings_only(&self) -> bool {
         self.is_rejected() && !self.issues.is_empty() && !self.issues.iter().any(VerificationIssue::is_blocking)
     }

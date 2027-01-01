@@ -736,16 +736,31 @@ pub fn opencode_mirrors_prompts_notes_answers_and_failures_but_no_interrupted_tu
 pub fn agy_mirrors_the_reply_to_a_background_wake() {
     let row = |step: u32, kind: &str, source: &str, content: &str| serde_json::json!({"step_index":step,"source":source,"type":kind,
         "status":"DONE","created_at":format!("2027-01-01T04:52:{step:02}Z"),"content":content});
+    let progress = |step, content: &str, status: &str| {
+        let mut reply = row(step, "PLANNER_RESPONSE", "MODEL", content);
+        reply["tool_calls"] = serde_json::json!([{"name":"run_command"}]);
+        reply["status"] = status.into();
+        reply
+    };
     let values = [
-        row(10, "USER_INPUT", "USER_EXPLICIT", "<USER_REQUEST>\nRun it in the background.\n</USER_REQUEST>"),
-        row(11, "SYSTEM_MESSAGE", "SYSTEM", "hook context"),
+        row(7, "USER_INPUT", "USER_EXPLICIT", "<USER_REQUEST>\nRun it in the background.\n</USER_REQUEST>"),
+        row(8, "SYSTEM_MESSAGE", "SYSTEM", "hook context"),
+        progress(9, "Still running.", "DONE"),
+        progress(10, "  ", "DONE"),
+        progress(11, "Partial", "RUNNING"),
         row(12, "PLANNER_RESPONSE", "MODEL", "STARTED"),
         row(13, "SYSTEM_MESSAGE", "SYSTEM", "[Message] sender=task-8 content=Task finished"),
         row(14, "PLANNER_RESPONSE", "MODEL", "The output was BGDONE."),
     ];
-    let turns = completed_turns(&values, cas_mux::SupervisorCli::Agy);
+    let cli = cas_mux::SupervisorCli::Agy;
+    assert!(completed_turns(&values[..5], cli).is_empty());
+    for rows in [&values[..5], &values[..]] {
+        assert_eq!(progress_notes(rows, cli).into_iter().map(|note| (note.key, note.text)).collect::<Vec<_>>(),
+            [("9@2027-01-01T04:52:09Z".to_owned(), "Still running.".to_owned())]);
+    }
+    let turns = completed_turns(&values, cli);
     assert_eq!(turns.iter().map(|turn| (turn.key.as_str(), turn.text.as_str(), turn.prompt.is_some())).collect::<Vec<_>>(),
-        [("10@2027-01-01T04:52:10Z", "STARTED", true), ("13@2027-01-01T04:52:13Z", "The output was BGDONE.", false)]);
+        [("7@2027-01-01T04:52:07Z", "STARTED", true), ("13@2027-01-01T04:52:13Z", "The output was BGDONE.", false)]);
 }
 
 #[test]

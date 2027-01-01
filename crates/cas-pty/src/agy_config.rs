@@ -123,9 +123,9 @@ fn matched(mut handler: Value) -> Value {
 const PRE_INVOCATION_TIMEOUT_SECS: u64 = 30;
 
 /// The PreInvocation hook: agy's equivalent of UserPromptSubmit. It fires before
-/// every model call; `cas` acts only on the first call of a turn (see
-/// `agy_adapter::runs_at_turn_start`), because agy shows a system message
-/// injected after a tool result to the model as data and it ignores it.
+/// every model call. Only the first call drains mail because agy ignores
+/// system messages injected after a tool result. Later calls can confirm
+/// messages already delivered through `lastUserInput`.
 fn pre_invocation() -> Value {
     let mut handler = command("UserPromptSubmit");
     handler["timeout"] = PRE_INVOCATION_TIMEOUT_SECS.into();
@@ -256,8 +256,9 @@ fn workspace_spellings(workspace: &Path) -> Vec<String> {
 }
 
 /// Mark first-run onboarding done and `workspace` trusted under `state_dir`
-/// (agy's `antigravity-cli` directory), keeping every other key. Concurrent
-/// launches serialize on a lock file, so two workers spawned together both keep
+/// (agy's `antigravity-cli` directory). Default to immediate message delivery
+/// while preserving the user's preferences. Concurrent launches serialize
+/// on a lock file, so two workers spawned together both keep
 /// their trust entry. Returns whether any file was rewritten.
 pub fn ensure_agy_workspace_ready_in(state_dir: &Path, workspace: &Path) -> io::Result<bool> {
     use fs2::FileExt;
@@ -272,8 +273,12 @@ pub fn ensure_agy_workspace_ready_in(state_dir: &Path, workspace: &Path) -> io::
 
     let settings_path = state_dir.join("settings.json");
     let mut settings = read_object(&settings_path)?;
-    let mut trust_changed = false;
+    let mut settings_changed = false;
     if let Some(object) = settings.as_object_mut() {
+        if !object.contains_key("queuedMessages") {
+            object.insert("queuedMessages".into(), json!("send-immediately"));
+            settings_changed = true;
+        }
         let list = object
             .entry("trustedWorkspaces")
             .or_insert_with(|| Value::Array(Vec::new()));
@@ -289,11 +294,11 @@ pub fn ensure_agy_workspace_ready_in(state_dir: &Path, workspace: &Path) -> io::
                 .any(|entry| entry.as_str() == Some(spelling.as_str()))
             {
                 list.push(Value::String(spelling));
-                trust_changed = true;
+                settings_changed = true;
             }
         }
     }
-    if trust_changed {
+    if settings_changed {
         write_atomic(&settings_path, &settings)?;
     }
 
@@ -306,7 +311,7 @@ pub fn ensure_agy_workspace_ready_in(state_dir: &Path, workspace: &Path) -> io::
     if onboarding_changed {
         write_atomic(&onboarding_path, &onboarding)?;
     }
-    Ok(trust_changed || onboarding_changed)
+    Ok(settings_changed || onboarding_changed)
 }
 
 const CONVERSATIONS: &str = "cas-conversations";
@@ -459,11 +464,21 @@ mod tests {
             serde_json::from_str(&std::fs::read_to_string(state.path().join(file)).unwrap())
                 .unwrap()
         };
-        let settings = read("settings.json");
+        let mut settings = read("settings.json");
+        assert_eq!(settings["queuedMessages"], "send-immediately");
         assert_eq!(settings["theme"], "dark");
         let trusted = settings["trustedWorkspaces"].as_array().unwrap();
         assert_eq!(trusted[0], "/already/trusted");
         assert!(trusted.contains(&json!(workspace.path().to_string_lossy())));
+        let path = state.path().join("settings.json");
+        settings.as_object_mut().unwrap().remove("queuedMessages");
+        std::fs::write(&path, settings.to_string()).unwrap();
+        assert!(ensure_agy_workspace_ready_in(state.path(), workspace.path()).unwrap());
+        assert_eq!(read("settings.json")["queuedMessages"], "send-immediately");
+        settings["queuedMessages"] = json!("queue");
+        std::fs::write(&path, settings.to_string()).unwrap();
+        assert!(!ensure_agy_workspace_ready_in(state.path(), workspace.path()).unwrap());
+        assert_eq!(read("settings.json"), settings);
         let onboarding = read("cache/onboarding.json");
         for flag in ONBOARDING_FLAGS {
             assert_eq!(onboarding[flag], true, "{flag}");

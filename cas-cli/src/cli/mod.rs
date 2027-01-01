@@ -309,7 +309,12 @@ pub enum Commands {
     /// Antigravity CLI (`agy`) to be installed.
     Agy(FactoryArgs),
 
-    /// Launch factory with OpenCode as the supervisor (shortcut for `cas factory --supervisor-cli=opencode`)
+    /// Launch factory with OpenCode as the supervisor on a chosen profile
+    ///
+    /// `cas opencode work` runs Cassy on the OpenCode profile in
+    /// ~/.opencode-work: its settings, its logins, and the same for every
+    /// OpenCode worker it starts. `main` is your usual OpenCode setup. Use
+    /// `--list-profiles` to see them, or `--bare` to open plain OpenCode.
     ///
     /// Runs the model set in OpenCode's own settings when it is served on this
     /// machine. If none is set, runs the only model loaded here. Use `--model`
@@ -829,6 +834,9 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
     if let Some(Commands::Codex(codex_args)) = &cli.command {
         codex::apply_profile_env(codex_args, early_cas_root.as_deref())?;
     }
+    if let Some(Commands::OpenCode(opencode_args)) = &cli.command {
+        opencode::apply_profile_env(opencode_args)?;
+    }
 
     initialize_telemetry();
 
@@ -1118,7 +1126,7 @@ fn run_command(cli: &Cli, cas_root: Option<&Path>) -> anyhow::Result<()> {
             a.supervisor_cli_explicit = true;
             factory::execute(&a, cli, cas_root)
         }
-        Commands::OpenCode(args) => factory::execute(&args.factory_args(), cli, cas_root),
+        Commands::OpenCode(args) => opencode::execute(args, cli, cas_root),
         Commands::Default(args) => provider_default::execute(args),
         Commands::Bridge(args) => bridge::execute(args, cli),
         Commands::Hub(args) => hub::execute(args, cli),

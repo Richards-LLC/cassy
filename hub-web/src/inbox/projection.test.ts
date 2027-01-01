@@ -144,6 +144,6 @@ describe("inbox projection", () => {
     const threads = inboxThreads(events, "hub-1");
     expect([...threads.keys()]).toEqual(["a", "b", "c"]);
     expect(threads.get("a")!.map((turn) => (turn.kind === "command" ? 0 : turn.notificationId))).toEqual([7, 9, 12]);
-    expect(threads.get("c")).toMatchObject([{ kind: "reply", message: "another project's 9" }, { kind: "message", text: "asked elsewhere" }]);
+    expect(threads.get("c")).toMatchObject([{ kind: "reply", projectId: "p2", notificationId: 9 }, { kind: "message", projectId: "p2", notificationId: 12 }]);
   });
 });

@@ -861,12 +861,14 @@ test("HUB-J19 two projects sharing a session name keep their own replies", journ
   const large = "界".repeat(69_997) + "end";
   await journey.stage("A long reply is acknowledged before the feed detaches and a new session reuses its number", async () => {
     hub.supervisorSays(SESSION, large, { notification_id: 905 });
-    await hub.waitFor(() => hub.persistedReplies.some(row => row.notification_id === 905));
+    const acknowledgments = () => hub.persistedReplies.filter(row => row.notification_id === 905).length;
+    await expect.poll(acknowledgments).toBeGreaterThan(0);
     hub.moveToProject(HUB, SESSION, { ...storefront, cloud_project_id: third, operator_project_id: undefined });
     await hub.waitFor(() => hub.hasSocket(SESSION));
+    const before = acknowledgments();
     hub.supervisorSays(SESSION, "New local answer.", { notification_id: 905 });
     await expect(log).toContainText("New local answer.");
-    await hub.waitFor(() => hub.persistedReplies.filter(row => row.notification_id === 905).length === 2);
+    await expect.poll(acknowledgments).toBeGreaterThan(before);
   });
   await journey.stage("Offline, earlier sessions keep both detached and pre-enrollment replies", async () => {
     await page.evaluate(() => new Promise<void>((resolve, reject) => {

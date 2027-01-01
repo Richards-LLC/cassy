@@ -622,6 +622,33 @@ describe("accounts (cas-9666)", () => {
     await vi.waitFor(() => expect(calls.launches[0]?.request).toEqual({ target: CAS_SRC, supervisor_cli: "opencode", model: "lmstudio/mlx/fresh:7b" }));
   });
 
+  it("starts OpenCode on the profile picked here and only on a model picked for that profile, workers on the gateway included", async () => {
+    const shared: LaunchModel = { id: "local/shared", checked: true, local: true };
+    const opencode: LaunchProfiles["opencode"] = { installed: true, models: [shared], profiles: [
+      { name: "main", is_default: true, models: [shared] },
+      { name: "work", is_default: false, models: [shared, { id: "local/work-only", checked: true, local: true }] },
+    ] };
+    const { sheet: s, calls, dialog } = sheet({ machines: [ATLAS], catalog: CATALOG, profiles: () => Promise.resolve({ ...ACCOUNTS, opencode, gateway: { available: true, preselected: "gateway", clients: ["codex"], supervisor_clients: ["codex"] } }) });
+    s.open();
+    await flush();
+    pick(dialog(), 'input[name="launch-project"]');
+    await flush();
+    pick(dialog(), 'input[name="launch-cli"][value="opencode"]');
+    const models = () => [...dialog().querySelectorAll<HTMLInputElement>('input[name="launch-model"]')].map((input) => input.value);
+    expect(q<HTMLInputElement>(dialog(), 'input[name="launch-account"]:checked').value).toBe("main");
+    expect(models()).toEqual(["local/shared"]);
+    pick(dialog(), 'input[name="launch-model"]');
+    pick(dialog(), 'input[name="launch-account"][value="work"]');
+    expect(models()).toEqual(["local/shared", "local/work-only"]);
+    submit(dialog());
+    await flush();
+    expect(q(dialog(), '[data-launch-note="2"]').textContent).toContain("Choose a model");
+    expect(calls.launches).toEqual([]);
+    pick(dialog(), 'input[name="launch-model"][value="local/work-only"]');
+    submit(dialog());
+    await vi.waitFor(() => expect(calls.launches[0]?.request).toEqual({ target: CAS_SRC, supervisor_cli: "opencode", profile: "work", model: "local/work-only", routing: "gateway" }));
+  });
+
   it("moves a supervisor the next machine doesn't have to one it does, says so, and gives the choice back where it can run", async () => {
     let answer!: (profiles: LaunchProfiles) => void;
     const { sheet: s, calls, dialog } = sheet({

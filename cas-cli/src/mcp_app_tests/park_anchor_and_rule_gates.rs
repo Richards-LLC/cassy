@@ -100,6 +100,28 @@ async fn same_tip_repark_wait_answers_committed_cas_b780() {
     assert!(!parked.notes.contains("code=continuation_lost"));
 }
 
+/// GH #3030: earlier gates spent the response budget, so the merge check of an
+/// unchanged pushed delivery was refused and the worker had to close again.
+#[tokio::test]
+async fn slow_earlier_gates_do_not_refuse_a_valid_park_cas_847d102b() {
+    let fixture = unpushed_anchor_fixture(TaskStatus::InProgress, AnchorChoice::Pushed);
+    git(fixture.dir.path(), &["push", "-q", "origin", &fixture.branch]);
+    let arguments = serde_json::json!({"action":"close", "id":fixture.task_id, "reason":"Delivered"});
+    let request = serde_json::from_value(arguments.clone()).unwrap();
+    let sender = fixture.service.clone();
+    let budget = std::time::Duration::from_millis(20);
+    let answer = fixture.service.call_with_deadline("task", arguments.as_object(), budget, async move {
+        tokio::time::sleep(budget * 5).await;
+        sender.task(Parameters(request)).await
+    }).await.unwrap();
+    assert_eq!(answer.structured_content.unwrap()["mutation_outcome"], "IN_PROGRESS");
+    fixture.service.tool_work.wait_idle().await;
+
+    let parked = fixture.store.get(&fixture.task_id).unwrap();
+    assert_eq!(parked.status, TaskStatus::AwaitingMerge, "{}", parked.notes);
+    assert_eq!(parked.deliverables.factory_branch_anchor.as_deref(), Some(fixture.local.as_str()));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn routed_park_evidence_reaches_the_peer_reviewer_cas_e571() {
     use wiremock::matchers::{body_partial_json, method, path};

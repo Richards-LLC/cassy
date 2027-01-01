@@ -36,6 +36,18 @@ pub fn operator_merge(task_id: &str, dispatch_id: &str) -> String {
     )
 }
 
+pub fn accept_rejection(verdict: Option<&Verification>, task_id: &str, dispatch_id: &str) -> String {
+    let operator = operator_merge(task_id, dispatch_id);
+    if !verdict.is_some_and(Verification::rejects_on_warnings_only) {
+        return operator;
+    }
+    format!(
+        "This rejection has no blocking finding. Accept its warnings on the same dispatch and the merge continues: {prefix}verification action=add task_id={task_id} dispatch_id={dispatch_id} status=approved summary=\"{} <why they do not block>\". Or return it: {prefix}task action=request_changes id={task_id} reason=\"<repair>\". {operator}",
+        cas_store::ACCEPT_WARNINGS,
+        prefix = tool_prefix::supervisor_prefix(),
+    )
+}
+
 pub const ACCOUNTS_EXHAUSTED_CODE: &str = "verifier_accounts_exhausted";
 
 pub fn waiting_on_exhausted_accounts(verdict: &Verification) -> bool {

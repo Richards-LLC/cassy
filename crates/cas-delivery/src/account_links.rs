@@ -384,6 +384,16 @@ pub mod test_support {
 
     use crate::accounts::{self, Provider};
 
+    /// The launch check with the answer to its repair offer supplied.
+    pub fn prelaunch_with(
+        provider: Provider,
+        home: &Path,
+        folder: &Path,
+        confirm: Option<&mut dyn FnMut(&str) -> bool>,
+    ) -> PathBuf {
+        super::prelaunch_with(provider, home, folder, confirm)
+    }
+
     pub fn write(path: &Path, text: &str) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, text).unwrap();
@@ -433,7 +443,3 @@ pub mod test_support {
         (home, account)
     }
 }
-
-#[cfg(test)]
-#[path = "account_links_tests.rs"]
-mod tests;

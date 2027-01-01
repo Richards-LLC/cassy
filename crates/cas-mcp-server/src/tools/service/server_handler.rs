@@ -680,10 +680,6 @@ impl CasService {
         let handler_close_guard = close_guard.clone();
         let tool_work = self.tool_work.permit();
         let start = std::time::Instant::now();
-        if tool_name == "task" && action == "close" {
-            let reserve = std::time::Duration::from_secs(2).min(budget / 10);
-            let _ = receipt.close_gate_deadline.set(crate::bounded_process::Deadline::after(budget - reserve));
-        }
         let mut handle = tokio::spawn(super::mutation_receipt::scope(receipt.clone(), async move {
             let _tool_work = tool_work;
             let _close_guard = handler_close_guard;
@@ -862,15 +858,6 @@ impl CasService {
                     && receipt.action() == "close"
                     && receipt.task_id().is_some();
                 if task_close {
-                    if receipt.terminal.get().is_none()
-                        && let Some(gate) = receipt.refuse_running_delivery_gate()
-                    {
-                        let refusal = crate::gates::tag(gate, format!(
-                            "CLOSE GATE TIMED OUT: {}. No close or park was authorized. Retry close.",
-                            crate::gates::find(gate).expect("registered delivery gate").title,
-                        ));
-                        return Ok(rmcp::model::CallToolResult::error(vec![rmcp::model::ContentBlock::text(refusal)]));
-                    }
                     return self.close_continuation_answer(handle, receipt, start, budget);
                 }
                 if let Some(id) = &continuation_id {

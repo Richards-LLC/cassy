@@ -20,8 +20,8 @@ const SKIPPED = new Set(['tokens.css', 'fonts.css']);
 export const EXCEPTIONS = [
   { file: 'launch-session.css', rule: 'type-size', count: 1, reason: 'the 16px floor stops iOS zooming into the launch input' },
   { file: 'styles.css', rule: 'type-size', count: 3, reason: 'sizes with a floor or ceiling the scale must not cross: the 16px floor that stops iOS zooming into an input, and the pairing code, which sizes itself from its box' },
-  { file: 'styles.css', rule: 'border-width', count: 2, reason: 'a CSS triangle drawn with a border, and a colour swatch whose ring is part of the swatch; neither is a line' },
-  { file: 'styles.css', rule: 'border-style', count: 2, reason: 'the same triangle and swatch' },
+  { file: 'styles.css', rule: 'border-width', count: 1, reason: 'the 5px ring is part of the colour swatch' },
+  { file: 'styles.css', rule: 'border-style', count: 1, reason: 'the colour swatch has a solid ring' },
   { file: 'styles.css', rule: 'animation-time', count: 7, reason: 'decorative loops (pulse, shimmer, spin): the period is the rhythm, and reduced motion stops them' },
   { file: 'styles.css', rule: 'animation-time', count: 2, reason: 'one-shot arrival flourishes with their own timing (a state arriving, the crown settling)' },
   { file: 'styles.css', rule: 'font-family', count: 2, reason: 'the emoji in text and the composer\'s emoji fallback name colour-emoji faces, which no theme face replaces' },

@@ -158,6 +158,23 @@ async fn adopter_delivers_to_original_claude_inbox_gh1362() {
 }
 
 #[tokio::test]
+async fn local_only_rejects_external_spawn_and_lane_before_queueing() {
+    use cas_store::SpawnQueueStore;
+    let (_env, service, _) = adopted_fleet_gh1362("adopter");
+    let root = &service.inner.cas_root;
+    std::fs::write(root.join("config.toml"), "[llm]\nlocal_only = true\n").unwrap();
+    for request in [
+        serde_json::json!({"action":"spawn_workers", "count":1, "cli":"codex"}),
+        serde_json::json!({"action":"spawn_workers", "count":1, "lane":"standard"}),
+    ] {
+        let req = serde_json::from_value(request).unwrap();
+        let err = service.factory_spawn_workers_in(&FleetContext::operator("adopter-session"), req).await.unwrap_err();
+        assert!(err.message.contains("llm.worker.harness"), "{err:?}");
+    }
+    assert!(crate::store::open_spawn_queue_store(root).unwrap().peek(1).unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn unprobeable_provisioner_identity_skips_build_check_and_queues_spawn() {
     let (receipt, queue) =
         spawn_build_check_case("unprobeable-1174", Some("known-daemon"), None, None).await;

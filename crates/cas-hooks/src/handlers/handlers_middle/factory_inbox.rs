@@ -107,7 +107,8 @@ fn director_merge_alert_is_withdrawn(task_store: &dyn crate::store::TaskStore, r
 /// turn. Anything beyond this stays unread and surfaces at the next turn — it
 /// is not dropped.
 const SURFACE_LIMIT: usize = 10;
-const ORDINARY_MAIL_CHARS: usize = 800 - "[incoming messages]\n".len();
+const ORDINARY_MAIL_CHARS: usize = 1_600;
+const MAIL_PREVIEW_CHARS: usize = 800 - "[incoming messages]\n".len();
 
 fn first_body_required(row: &QueuedPrompt) -> bool {
     let prompt = row.prompt.trim();
@@ -135,7 +136,16 @@ fn preserve_body(row: &QueuedPrompt) -> bool {
 }
 
 fn needs_mail_preview(row: &QueuedPrompt) -> bool {
-    !row.attachments.is_empty() || cas_store::hook_surface_cost(&row.prompt) > ORDINARY_MAIL_CHARS
+    !row.attachments.is_empty() || row.prompt.trim().chars().count() > ORDINARY_MAIL_CHARS
+}
+
+fn compact_wake(row: &QueuedPrompt) -> Option<String> {
+    if matches!(row.origin, Some(cas_store::QueueOrigin::RegisteredAgent { .. }))
+        && !needs_mail_preview(row)
+    {
+        return None;
+    }
+    crate::state_snapshot::wake(row)
 }
 
 fn compact_mail_body(row: &QueuedPrompt, budget: usize) -> String {
@@ -683,6 +693,7 @@ fn surface_factory_inbox_with_transport_delivery(
                 }
                 if turn_prompt.is_some_and(|prompt| prompt.contains(&crate::state_snapshot::wake_line(&row)))
                     && !first_body_required(&row)
+                    && !matches!(row.origin, Some(cas_store::QueueOrigin::RegisteredAgent { .. }))
                     && !needs_mail_preview(&row)
                     && crate::cloud::peer_mailbox::parse_envelope(&row.prompt).is_none()
                     && !crate::state_snapshot::fired_reminder(&row)
@@ -803,7 +814,7 @@ fn surface_factory_inbox_with_transport_delivery(
     for row in carried.iter().chain(rows.iter().filter(|row| {
         !preserve_body(row) && (
             needs_mail_preview(row)
-            || (compact && !polled_unacked.contains(&row.id) && crate::state_snapshot::wake(row).is_some())
+            || (compact && !polled_unacked.contains(&row.id) && compact_wake(row).is_some())
         )
     })) {
         for alias in &aliases {
@@ -1158,12 +1169,12 @@ fn render_rows(
         let preserve = preserve_body(row);
         let preview = needs_mail_preview(row);
         if compact && !preserve && !polled_unacked.contains(&row.id)
-            && let Some(wake) = crate::state_snapshot::wake(row)
+            && let Some(wake) = compact_wake(row)
         {
             out.push_str(&wake);
             out.push('\n');
             if preview {
-                let budget = ORDINARY_MAIL_CHARS - wake.chars().count() - 2;
+                let budget = MAIL_PREVIEW_CHARS - wake.chars().count() - 2;
                 out.push_str(&compact_mail_body(row, budget));
                 out.push('\n');
             }
@@ -1191,7 +1202,7 @@ fn render_rows(
             frame = format!("\n--- {label}message {} ---\n", row.id);
         }
         if !preserve && preview {
-            let budget = ORDINARY_MAIL_CHARS - frame.chars().count() - 1;
+            let budget = MAIL_PREVIEW_CHARS - frame.chars().count() - 1;
             out.push_str(&frame);
             out.push_str(&compact_mail_body(row, budget));
         } else {
@@ -1342,14 +1353,26 @@ mod tests {
         env.set("CAS_ROOT", temp.path());
         let store = SqlitePromptQueueStore::open(temp.path()).unwrap();
         store.init().unwrap();
+        let body = "測".repeat(1_600);
         store
-            .enqueue_with_session("supervisor", "worker-1", "do the thing", "session")
+            .enqueue_with_session("supervisor", "worker-1", &body, "session")
             .unwrap();
 
         let first = store
             .surface_unseen_for_recipient("worker-1", Some("session"), 10)
             .unwrap();
         assert_eq!(first.len(), 1, "the message must reach the first turn");
+
+        assert!(render_surfaced(&first).contains(&body));
+        let mut row = first[0].clone();
+        row.origin = Some(cas_store::QueueOrigin::RegisteredAgent { agent_id: "peer".into() });
+        row.kind = Some("peer_message:status".into());
+        let compact = render_block(None, &[], std::slice::from_ref(&row), &[], None, true, &[]).unwrap();
+        assert!(compact.contains(&body));
+        row.prompt.push('!');
+        let preview = render_surfaced(&[row]);
+        assert!(preview.chars().count() <= 800);
+        assert!(preview.contains(&format!("inbox_poll notification_id={}", first[0].id)));
 
         let second = store
             .surface_unseen_for_recipient("worker-1", Some("session"), 10)

@@ -8719,10 +8719,8 @@ async fn inbox_poll_claims_a_transport_delivered_row_after_a_declined_wake() {
     );
 }
 
-/// cas-ad92: the hook-free path. A Claude teams handoff keeps the daemon's
-/// `transport_claimed` receipt, so a plain poll after the pointer wake comes
-/// back empty while Claude Code holds the teams copy back. The wake names the
-/// id; `inbox_poll notification_id=<id>` from the recipient returns the body.
+/// A pointer wake leaves the first body available to either poll, even
+/// when transport processed a message too large for the hook.
 #[tokio::test]
 async fn inbox_poll_named_by_a_wake_returns_a_transport_claimed_row() {
     let _guard = EnvGuard::set_optional(&[
@@ -8733,8 +8731,9 @@ async fn inbox_poll_named_by_a_wake_returns_a_transport_claimed_row() {
     let env = FactoryTestEnv::with_agent_id("registered-worker-id");
     env.register_worker_with_id("registered-worker-id", "registered-worker", None);
     let queue = env.prompt_queue();
+    let body = "claimed body for the woken worker".repeat(160);
     let id = queue
-        .enqueue("supervisor", "registered-worker", "claimed body for the woken worker")
+        .enqueue("supervisor", "registered-worker", &body)
         .expect("enqueue");
     let theirs = queue
         .enqueue("supervisor", "other-worker", "another worker's body")
@@ -8752,18 +8751,22 @@ async fn inbox_poll_named_by_a_wake_returns_a_transport_claimed_row() {
         .coordination(Parameters(coord_req("inbox_poll")))
         .await
         .expect("plain poll");
-    assert_eq!(get_text(&plain), "No unread messages for registered-worker");
+    assert!(get_text(&plain).contains(&body), "{}", get_text(&plain));
+    assert!(!get_text(&plain).contains("another worker's body"));
 
     let mut foreign = coord_req("inbox_poll");
     foreign.notification_id = Some(theirs);
     let foreign = env.service.coordination(Parameters(foreign)).await.expect("foreign poll");
     assert!(!get_text(&foreign).contains("another worker's body"), "{}", get_text(&foreign));
 
+    let id = queue.enqueue("peer", "registered-worker", &body).expect("enqueue");
+    assert!(queue.claim_recipient_transport(id, "registered-worker").expect("claim"));
+    queue.mark_transport_delivered(id).expect("delivered");
     let mut named = coord_req("inbox_poll");
     named.notification_id = Some(id);
     let named = env.service.coordination(Parameters(named)).await.expect("named poll");
     assert!(
-        get_text(&named).contains("claimed body for the woken worker"),
+        get_text(&named).contains(&body),
         "the poll the wake names must hand over the body: {}",
         get_text(&named)
     );

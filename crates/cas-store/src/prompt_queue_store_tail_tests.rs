@@ -461,7 +461,6 @@ mod cas_ad92_wake_named_tests {
         store.mark_transport_delivered(id).unwrap();
 
         assert!(store.surface_unseen_for_recipient("worker", Some("s"), 10).unwrap().is_empty());
-        assert!(store.poll_unseen_for_recipient("worker", Some("s"), 10).unwrap().is_empty());
         assert!(store.surface_wake_named_for_recipient("worker", Some("s"), &[]).unwrap().is_empty());
         assert!(store.surface_wake_named_for_recipient("worker", Some("s"), &[other]).unwrap().is_empty());
 
@@ -472,6 +471,7 @@ mod cas_ad92_wake_named_tests {
         assert_eq!(report.wake, ObservationStatus::Observed);
         assert!(store.surface_wake_named_for_recipient("worker", Some("s"), &[id]).unwrap().is_empty());
 
+        assert!(store.poll_unseen_for_recipient("worker", Some("s"), 10).unwrap().is_empty());
         let polled_id = store.enqueue_with_session("supervisor", "worker", "polled body", "s").unwrap();
         assert!(store.claim_recipient_transport(polled_id, "worker").unwrap());
         assert!(store.poll_named_for_recipient("peer", Some("s"), &[polled_id]).unwrap().is_empty());

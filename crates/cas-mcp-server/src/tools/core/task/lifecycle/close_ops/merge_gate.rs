@@ -70,10 +70,11 @@ pub(super) fn run_factory_branch_merge_gate_for_delivery(
     use crate::tools::service::mutation_receipt;
     let phase = mutation_receipt::phase("G-55");
     let receipt = mutation_receipt::current();
-    let request_deadline = receipt.as_ref()
-        .and_then(|receipt| receipt.close_gate_deadline.get().copied());
-    let budget = epic_measurement::deadline().into_iter().chain(request_deadline)
-        .map(|deadline| deadline.remaining()).fold(DELIVERY_GATE_BUDGET, std::time::Duration::min);
+    // Time spent by earlier gates never shrinks this budget: past the response
+    // deadline, the close continues under its journaled continuation.
+    let started = std::time::Instant::now();
+    let budget = epic_measurement::deadline()
+        .map_or(DELIVERY_GATE_BUDGET, |deadline| deadline.remaining().min(DELIVERY_GATE_BUDGET));
     let _scope = epic_measurement::Scope::new(budget);
     let outcome = (!epic_measurement::expired()).then(|| {
         run_factory_branch_merge_gate_inner(task, parent_branch, repo_path, attribution, validated_recovery_branch)
@@ -91,8 +92,9 @@ pub(super) fn run_factory_branch_merge_gate_for_delivery(
     }
     let gate = receipt.as_ref().and_then(|receipt| receipt.close_gate_timeout.get().copied()).unwrap_or("G-55");
     delivery_gate_timeout(gate, format!(
-        "CLOSE GATE TIMED OUT: {} for task {} on {parent_branch} exhausted the remaining delivery proof budget. No close or park was authorized. Retry close.",
+        "CLOSE GATE TIMED OUT: {} for task {} on {parent_branch} exhausted its {} ms delivery proof budget ({} ms in this check). No close or park was authorized. Time spent in earlier gates does not count here, so Git itself was too slow: let running builds finish, then close once. If it repeats on a quiet host, send this line to the supervisor.",
         crate::gates::find(gate).expect("registered delivery gate").title, task.id,
+        budget.as_millis(), started.elapsed().as_millis(),
     ))
 }
 

@@ -666,10 +666,10 @@ exit $code
         let port = model_server(
             r#"{"data":[{"id":"alias"},{"id":"off"},{"id":"off-served"},{"id":"vectors"},{"id":"vectors-served"},{"id":"more vectors","type":"embeddings"},{"id":"fresh one"}]}"#,
         );
-        let settings = serde_json::json!([{"info": {"model": {"providerID": "lmstudio", "model": "alias"}, "providers": {"lmstudio": {
+        let settings = serde_json::json!([{"info": {"model": {"providerID": "lmstudio", "model": "alias", "variant": "medium"}, "providers": {"lmstudio": {
             "settings": {"baseURL": format!("http://127.0.0.1:{port}/v1")},
             "models": {
-                "alias": {"modelID": "unloaded"},
+                "alias": {"modelID": "unloaded", "variants": [{"id": "low"}, {"id": "medium"}]},
                 "off": {"modelID": "off-served", "disabled": true},
                 "vectors": {"modelID": "vectors-served", "type": "embedding"},
             },
@@ -677,6 +677,9 @@ exit $code
         let settings = Settings::parse(&settings.to_string()).unwrap();
         let selection = settings.local_selection(None);
         assert_eq!(selection.configured.as_deref(), Some("lmstudio/alias"));
+        assert_eq!(selection.models[0].variants, ["low", "medium"]);
+        assert_eq!(selection.models[0].default_variant.as_deref(), Some("medium"));
+        assert!(selection.models[1].variants.is_empty());
         let found: Vec<_> = selection.models.iter().map(|model| (model.selector.as_str(), model.problem.is_none())).collect();
         assert_eq!(found, [("lmstudio/alias", false), ("lmstudio/fresh one", true)]);
         let late = settings.local_selection(Some(Instant::now()));

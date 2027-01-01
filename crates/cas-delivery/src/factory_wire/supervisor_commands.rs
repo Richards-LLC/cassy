@@ -66,6 +66,9 @@ pub struct ModelPick {
     pub id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<ModelEffort>,
+    /// OpenCode's configured variant ID. Only its structured plugin transport accepts it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub variant: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub speed: Option<ModelSpeed>,
 }

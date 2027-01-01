@@ -23,12 +23,16 @@ function effortChoices(models: SessionModels): string[] {
 }
 
 export function modelPick(models: SessionModels, option: ModelOption): ModelPick {
+  if (models.harness === "opencode" && option.default_effort && option.efforts.includes(option.default_effort) && models.current.model !== option.id) {
+    return { id: option.id, variant: option.default_effort };
+  }
   if (models.harness !== "agy" || !option.efforts.length) return { id: option.id };
   const kept = models.current.effort;
   return { id: option.id, effort: kept && option.efforts.includes(kept) ? kept : option.efforts.includes("medium") ? "medium" : option.efforts[0] };
 }
 
 export function effortPick(models: SessionModels, effort: string): ModelPick {
+  if (models.harness === "opencode") return { id: currentOption(models)?.id, variant: effort };
   return models.harness === "claude" ? { effort } : { id: currentOption(models)?.id, effort };
 }
 
@@ -39,7 +43,10 @@ export function speedPick(models: SessionModels, speed: string): ModelPick {
 }
 
 export function scopeSentence(models: SessionModels): string | undefined {
-  if (models.harness === "opencode") return "This session only. The conversation stays, and the next turn uses the model you pick.";
+  if (models.harness === "opencode") {
+    const scope = "This session only. The conversation stays, and the next turn uses the model you pick.";
+    return effortChoices(models).length ? `${scope} If the chat template puts the level before the messages, changing it makes the server reread the conversation. The next answer is slower once.` : scope;
+  }
   const name = isHarness(models.harness) ? HARNESS_NAME[models.harness] : "this harness";
   return models.pick_scope === "session" ? `This session only. Clear returns ${name} to its default model.`
     : models.pick_scope === "default" ? `Also becomes the default for new ${name} sessions on this account.` : undefined;
@@ -222,7 +229,14 @@ export class ControlsPanel {
       this.panel.append(list);
     }
     if (!listedAny(models)) this.notice(models.reason ?? "This harness lists no models to pick from.");
-    this.segments("Reasoning", "effort", effortChoices(models).map(id => ({ id, label: id })), models.current.effort, id => effortPick(models, id), Boolean(reason));
+    const efforts = effortChoices(models);
+    const levels = efforts.map(id => ({ id, label: id === current?.default_effort ? `${id} (default)` : id }));
+    if (local && levels.length && !efforts.includes("default")) {
+      const configured = current?.default_effort;
+      const label = configured && !efforts.includes(configured) ? `Default (${configured})` : configured ? "Model settings" : "Default";
+      levels.push({ id: "default", label });
+    }
+    this.segments("Reasoning", "effort", levels, models.current.effort ?? (local ? "default" : undefined), id => effortPick(models, id), Boolean(reason));
     this.segments("Speed", "speed", current?.speeds ?? [], undefined, id => speedPick(models, id), Boolean(reason));
     const scope = scopeSentence(models);
     const read = models.read_at && models.source ? `List read ${accountTime(models.read_at)} from ${models.source}.${models.stale ? " It may be out of date." : ""}` : models.stale ? "This list may be out of date." : undefined;

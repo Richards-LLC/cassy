@@ -59,7 +59,7 @@ fn opencode_list(read: Option<Result<Vec<LocalModel>, String>>) -> (Option<Model
         if why.is_empty() { "No local model is loaded. Load one, then refresh.".to_owned() } else { why.join(" ") }
     });
     let models = ready.into_iter().map(|model| ModelOption {
-        label: model.selector.clone(), id: model.selector, group: String::new(), efforts: Vec::new(), speeds: Vec::new(),
+        label: model.selector.clone(), id: model.selector, group: String::new(), efforts: model.variants, default_effort: model.default_variant, speeds: Vec::new(),
     }).collect();
     (Some(ModelList { models, source: "the local model servers OpenCode uses", read_at: chrono::Utc::now(), stale: false }), reason)
 }
@@ -132,11 +132,17 @@ mod tests {
 
     #[test]
     fn an_opencode_session_is_offered_only_the_local_models_loaded_now() {
-        let model = |id: &str, local, reason: Option<&str>| LocalModel { selector: id.into(), local, problem: reason.map(str::to_owned) };
+        let model = |id: &str, local, reason: Option<&str>| LocalModel { selector: id.into(), local, problem: reason.map(str::to_owned), variants: vec![], default_variant: None };
         let ids = |read| {
             let (list, reason) = opencode_list(read);
             (list.map(|list| list.models.into_iter().map(|model| model.id).collect::<Vec<_>>()), reason)
         };
+        let variants = LocalModel { variants: vec!["low".into(), "medium".into()], default_variant: Some("medium".into()), ..model("local/one", true, None) };
+        let (list, _) = opencode_list(Some(Ok(vec![variants, model("local/two", true, None)])));
+        let models = list.unwrap().models;
+        assert_eq!(models[0].efforts, ["low", "medium"]);
+        assert_eq!(models[0].default_effort.as_deref(), Some("medium"));
+        assert!(models[1].efforts.is_empty() && models[1].default_effort.is_none());
         let unloaded = model("local-b/two", true, Some("the server did not answer."));
         assert_eq!(ids(Some(Ok(vec![model("local-a/org/one", true, None), model("local-c/elsewhere", false, None), unloaded.clone()]))),
             (Some(vec!["local-a/org/one".to_owned()]), None));

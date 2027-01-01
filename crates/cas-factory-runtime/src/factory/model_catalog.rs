@@ -47,7 +47,7 @@ pub fn session_model_list(
             if !list.models.iter().any(|model| model.id == id) {
                 list.models.push(ModelOption {
                     label: claude_label(&id), id, group: String::new(),
-                    efforts: efforts.clone(), speeds: Vec::new(),
+                    efforts: efforts.clone(), default_effort: None, speeds: Vec::new(),
                 });
             }
         }
@@ -129,6 +129,7 @@ fn baseline(cli: SupervisorCli) -> Option<ModelList> {
             id,
             group: String::new(),
             efforts: ordered(efforts),
+            default_effort: None,
             speeds: Vec::new(),
         }).collect()
     };
@@ -173,7 +174,7 @@ fn claude_models(home: &Path, dir: &Path) -> Option<Vec<ModelOption>> {
         if id.to_lowercase().contains("haiku") || models.iter().any(|model| model.id == id) {
             continue;
         }
-        models.push(ModelOption { id, label, group: String::new(), efforts: ordered(efforts.clone()), speeds: Vec::new() });
+        models.push(ModelOption { id, label, group: String::new(), efforts: ordered(efforts.clone()), default_effort: None, speeds: Vec::new() });
     }
     Some(models)
 }
@@ -189,6 +190,7 @@ fn codex_models(json: &Value) -> Vec<ModelOption> {
             id,
             group: String::new(),
             efforts: ordered(model["supported_reasoning_levels"].as_array().into_iter().flatten().filter_map(|level| text(level, "/effort"))),
+            default_effort: None,
             speeds: if speeds.is_empty() { speeds } else { [ModelSpeed { id: "standard".into(), label: "Standard".into() }].into_iter().chain(speeds).collect() },
         })
     }).collect()
@@ -206,6 +208,7 @@ fn grok_models(json: &Value) -> Vec<ModelOption> {
             id,
             group: String::new(),
             efforts: ordered(info["reasoning_efforts"].as_array().into_iter().flatten().filter_map(|effort| text(effort, "/id"))),
+            default_effort: None,
             speeds: Vec::new(),
         })
     }).collect()
@@ -238,6 +241,7 @@ fn agy_rows(rows: impl Iterator<Item = (String, String)>) -> Vec<ModelOption> {
                 id: base,
                 label,
                 efforts: effort.into_iter().collect(),
+                default_effort: None,
                 speeds: Vec::new(),
             }),
         }

@@ -245,10 +245,12 @@ function parseModel(name) {
 }
 
 // Every address OpenCode could send this model's requests to.
-function modelAddresses(editor, { providerID, id }) {
+function modelAddresses(editor, { providerID, id, variant }) {
   const model = editor.get(providerID, id);
   const base = model?.settings?.baseURL ?? editor.provider.get(providerID)?.provider.settings?.baseURL;
-  return [base, ...(model?.variants ?? []).map((variant) => variant.settings?.baseURL).filter(Boolean)];
+  const variants = model?.variants ?? [];
+  const selected = variants.find((entry) => entry.id === variant);
+  return [selected?.settings?.baseURL ?? base, base, ...variants.map((entry) => entry.settings?.baseURL).filter(Boolean)];
 }
 
 function onThisMachine(address) {
@@ -274,10 +276,10 @@ function modelSwitcher(ctx) {
   };
   // A session that has not moved yet may leave its model to the launch, which turned on that one alone.
   async function current() {
-    const held = modelName((await session()).model);
+    const held = (await session()).model;
     if (held) return held;
     const { data } = await ctx.model.list();
-    return data.length === 1 ? modelName(data[0]) : undefined;
+    return data.length === 1 ? data[0] : undefined;
   }
   const isBusy = () => readState()?.liveness === "busy";
 
@@ -305,7 +307,7 @@ function modelSwitcher(ctx) {
     // The title and role agents name the model the session started with.
     const agents = await ctx.agent.transform((editor) => {
       for (const { id, model: named } of editor.list()) {
-        if (named && modelName(named) !== modelName(model)) editor.update(id, (agent) => { agent.model = { ...model }; });
+        if (named && (modelName(named) !== modelName(model) || named.variant !== model.variant)) editor.update(id, (agent) => { agent.model = { ...model }; });
       }
     });
     rule.alone = true;
@@ -315,7 +317,7 @@ function modelSwitcher(ctx) {
 
   async function checkServed({ addresses, serverID }, name) {
     if (!addresses.every(onThisMachine)) throw new Error(`${name} is not served from this machine`);
-    // A pick names no effort, so its requests go to the first address: the model's own, or its provider's.
+    // Probe the selected variant's effective address after checking every route.
     let served;
     try {
       const response = await fetch(`${addresses[0].replace(/\/+$/, "")}/models`, { redirect: "error", signal: AbortSignal.timeout(MODEL_SERVER_TIMEOUT_MS) });
@@ -327,22 +329,33 @@ function modelSwitcher(ctx) {
     contexts.set(name, found.max_model_len ?? found.meta?.n_ctx);
   }
 
-  async function pick({ model: name, expires_at }) {
+  async function pick({ model: name, variant, expires_at }) {
     if (Date.now() > expires_at) throw new Error("the request arrived too late");
     if (isBusy()) throw new Error("a turn is running");
-    if (await current() === name) throw new Error(`this session already uses ${name}`);
+    const previous = await current();
+    if (modelName(previous) === name && (!variant || (previous.variant ?? "default") === variant)) {
+      throw new Error(`this session already uses ${name}${variant ? ` · ${variant}` : ""}`);
+    }
     const model = parseModel(name);
+    if (variant) model.variant = variant;
     const offered = await offer(model);
     const before = chosen;
     try {
       await checkServed(offered.rule, name);
       // `switchModel` takes any name; a turn runs only a chat model from this list.
-      if (!(await ctx.model.list()).data.some((other) => modelName(other) === name)) throw new Error(`${name} is not a chat model OpenCode can run`);
+      const listed = (await ctx.model.list()).data.find((other) => modelName(other) === name);
+      if (!listed) throw new Error(`${name} is not a chat model OpenCode can run`);
+      if (variant && !(listed.variants?.length && (variant === "default" || listed.variants.some((entry) => entry.id === variant)))) {
+        throw new Error(`${name} does not offer the ${variant} variant`);
+      }
       if (isBusy()) throw new Error("a turn started first");
       chosen = model;
       await ctx.session.switchModel({ sessionID: ownSession(), model });
-      const now = modelName((await session()).model);
-      if (now !== name) throw new Error(`OpenCode stayed on ${now ?? "its earlier model"}`);
+      const now = (await session()).model;
+      if (modelName(now) !== name || (variant && (now.variant ?? "default") !== variant)) {
+        throw new Error(`OpenCode did not confirm ${name}${variant ? ` · ${variant}` : ""}`);
+      }
+      chosen = { ...model, variant: now.variant ?? variant };
     } catch (error) {
       chosen = before;
       await offered.edit.dispose();
@@ -355,7 +368,7 @@ function modelSwitcher(ctx) {
   async function answer(request) {
     let refused;
     try { await pick(request); } catch (error) { refused = error.message; }
-    writeJson(MODEL_ANSWER_PATH, { id: request.id, model: request.model, switched: !refused, detail: refused ?? "", active: modelName(chosen) ?? null });
+    writeJson(MODEL_ANSWER_PATH, { id: request.id, model: request.model, switched: !refused, detail: refused ?? "", active: modelName(chosen) ?? null, active_variant: chosen?.variant });
   }
 
   // A reload of OpenCode's config or of this plugin puts the launch's own model back.
@@ -366,8 +379,8 @@ function modelSwitcher(ctx) {
     await settle(chosen, await offer(chosen));
   }
 
-  const active = readJson(MODEL_ANSWER_PATH)?.active;
-  if (active) chosen = parseModel(active);
+  const saved = readJson(MODEL_ANSWER_PATH);
+  if (saved?.active) chosen = { ...parseModel(saved.active), variant: saved.active_variant };
   return {
     async tick() {
       if (working) return;
@@ -383,7 +396,7 @@ function modelSwitcher(ctx) {
     },
     // The screen sends the model it last showed with a prompt, which can undo a switch made just before.
     async onSelected(model) {
-      if (chosen && modelName(model) !== modelName(chosen)) await ctx.session.switchModel({ sessionID: ownSession(), model: chosen });
+      if (chosen && (modelName(model) !== modelName(chosen) || (chosen.variant && model.variant !== chosen.variant))) await ctx.session.switchModel({ sessionID: ownSession(), model: chosen });
     },
   };
 }

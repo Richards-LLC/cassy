@@ -1,4 +1,7 @@
-use super::{Family, REGISTRY, codes_in, gate_audit};
+use cas_store::{EventStore, SqliteEventStore};
+use chrono::Utc;
+
+use super::{Family, REGISTRY, codes_in, facts, gate_audit};
 
 #[test]
 fn approval_stamp_applies_registry_policy_and_survives_carry_cas_278a() {
@@ -328,6 +331,31 @@ fn probe(supervisor_override: bool) {{ if !supervisor_override {{ tag("G-01", "d
         std::fs::File::create_new(path).unwrap()
             .write_all(root.canonicalize().unwrap().as_os_str().as_encoded_bytes()).unwrap();
     }
+}
+
+/// cas-722b: the pre-push check's facts were stored under C-07 and H-38 together.
+/// The report counts each once, under H-38, and a lone C-07 row folds into it.
+#[test]
+fn a_retired_alias_counts_once_under_its_successor_cas_722b() {
+    use cas_types::{Event, EventEntityType, EventType};
+
+    let dir = tempfile::tempdir().unwrap();
+    let store = SqliteEventStore::open(dir.path()).unwrap();
+    store.init().unwrap();
+    let before = Utc::now() - chrono::Duration::seconds(1);
+    let record = |kind: EventType, code: &str, codes: serde_json::Value| {
+        store.record(&Event::new(kind, EventEntityType::Gate, code, "fixture")
+            .with_metadata(serde_json::json!({ "codes": codes }))).unwrap();
+    };
+    for code in ["C-07", "H-38"] {
+        record(EventType::GateRefused, code, serde_json::json!(["C-07", "H-38"]));
+        record(EventType::GateOverridden, code, serde_json::json!(["C-07", "H-38"]));
+    }
+    record(EventType::GateRefused, "C-07", serde_json::json!(["C-07"]));
+
+    let counts = facts::summarize(&store, before).unwrap();
+    assert!(!counts.contains_key("C-07"));
+    assert_eq!(counts["H-38"], facts::Counts { refused: 2, overridden: 1, false_positive: 0, shadowed: 0 });
 }
 
 /// Selection probe for capped worker checks (scripts/worker-proof-guards.py):

@@ -1,4 +1,5 @@
 import { registerTurnRenderer, type TurnRenderContext } from "./conversation-view";
+import { mediaBar } from "./media-window";
 import { joinSpoken } from "./spoken-names";
 import type { ArtifactRef, OperatorReply } from "./types";
 
@@ -234,7 +235,7 @@ export function renderVisualPage(document: Document, attachment: ArtifactRef, sh
   status.className = "visual-status";
   status.textContent = "Loading the page…";
   frame.append(status);
-  figure.append(sheet, frame);
+  figure.append(mediaBar(figure, attachment.name, sheet), frame);
   let started = false;
   const load = () => {
     if (started) return;
@@ -265,11 +266,19 @@ export const attachmentSheetRenderer = (_reply: OperatorReply, context: TurnRend
   return pages && isVisualPage(attachment) ? renderVisualPage(context.document, attachment, sheet, () => pages(attachment.artifact_id, context)) : sheet;
 };
 
-export function installAttachmentSheet(preview?: (sheet: HTMLElement, file: ArtifactRef, context: TurnRenderContext) => HTMLElement, pages?: VisualPageSource): () => void {
+export function installAttachmentSheet(preview?: (sheet: HTMLElement, file: ArtifactRef, context: TurnRenderContext) => HTMLElement, pages?: VisualPageSource, download?: (file: ArtifactRef, context: TurnRenderContext) => Promise<string | undefined>): () => void {
   visualPageSource = pages;
   const unregister = registerTurnRenderer("attachment", (reply, context) => {
     const sheet = attachmentSheetRenderer(reply, context);
-    const node = preview ? preview(sheet, context.attachment!, context) : sheet;
+    let node = preview ? preview(sheet, context.attachment!, context) : sheet;
+    if (download && context.turn.event.kind !== "send") {
+      // Beside the sheet, never inside it: the sheet is one link, and it opens the file.
+      const file = context.attachment!, document = context.document, shown = node;
+      const save = document.createElement("button"); save.type = "button"; save.className = "btn btn-secondary"; save.textContent = "Download"; save.setAttribute("aria-label", `Download ${file.name}`);
+      const failure = document.createElement("span"); failure.className = "preview-note"; failure.setAttribute("role", "status");
+      save.onclick = () => { void download(file, context).then(reason => { failure.textContent = reason ?? ""; }); };
+      node = document.createElement("div"); node.className = "sheet-file"; node.append(shown, save, failure);
+    }
     node.dataset.attachmentSignature = JSON.stringify(context.attachment);
     return node;
   });

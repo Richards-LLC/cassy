@@ -6,7 +6,8 @@ import { joinSpoken, spokenSupervisor, supervisorDescription } from "./spoken-na
 import { machineMonogram } from "./machine-accent";
 import { providerAvatarMarkup } from "./provider-mark";
 import { appendInline, plainTextMarkdown, renderMarkdown } from "./markdown-renderer";
-import { hydrateReplyFences, hydrateReplyFiles, hydrateReplyImages } from "./reply-images";
+import { hydrateReplyFences, hydrateReplyFiles, hydrateReplyImages, withinReply } from "./reply-images";
+import { copyCollapsed } from "./media-window";
 import { hydrateReplyLinks, parseReplyLink, replyLinksAnswer } from "./reply-links";
 import type { ProgressTask } from "./progress-model";
 import { syncReplyFold } from "./reply-fold";
@@ -478,6 +479,12 @@ export class ConversationView {
       this.notePlace();
       this.scrollWindow(scrollingUp);
     }, { passive: true });
+    // Hide and Show keep the pressed button where it was: capture runs before the media folds, bubble after.
+    let settle: (() => void) | undefined;
+    this.element.addEventListener("click", event => {
+      settle = event.target instanceof Element && event.target.closest(".media-window-toggle") ? this.holdPlace() : undefined;
+    }, true);
+    this.element.addEventListener("click", () => settle?.());
     this.element.addEventListener("focusin", (event) => {
       const target = event.target;
       if (!(target instanceof HTMLElement) || target === this.element) return;
@@ -1229,32 +1236,11 @@ export class ConversationView {
         const focusedClass = previous && active instanceof HTMLElement && previous.contains(active) ? active.className : undefined;
         if (turn.event.kind === "send") bubble = this.renderSend(document, turn, turn.event.value, run);
         else ({ bubble, sheets } = this.renderReply(document, turn, turn.event.value));
+        bubble.classList.add("conversation-turn");
         if (previous) {
           if (previous.parentNode === node) previous.before(bubble);
-          const fences = bubble.querySelectorAll<HTMLElement>(".code-frame");
-          const images = bubble.querySelectorAll<HTMLElement>(REPLY_IMAGES);
-          const nested = [...previous.querySelectorAll<HTMLElement>("[data-attachment-signature]")];
-          [...bubble.querySelectorAll<HTMLElement>("[data-attachment-signature]")].forEach((sheet, index) => {
-            const kept = nested[index];
-            if (kept && kept.dataset.attachmentSignature === sheet.dataset.attachmentSignature) putInPlace(sheet, kept);
-          });
-          const cards = [...previous.querySelectorAll<HTMLElement>(".reply-file-card")];
-          for (const holder of bubble.querySelectorAll<HTMLElement>(".reply-file-pending")) {
-            const kept = cards.findIndex((card) => card.dataset.filePath === holder.dataset.filePath);
-            if (kept >= 0) putInPlace(holder, cards.splice(kept, 1)[0]!);
-          }
-          const pictures = [...previous.querySelectorAll<HTMLElement>(REPLY_IMAGES)];
-          for (const image of images) {
-            const kept = pictures.findIndex((drawn) => imageIdentity(drawn) === imageIdentity(image));
-            if (kept >= 0) putInPlace(image, pictures.splice(kept, 1)[0]!);
-          }
-          const frames = [...previous.querySelectorAll<HTMLElement>(".code-frame:not(:has([data-rich-state='fallback']))")];
-          for (const frame of fences) {
-            const kept = frames.findIndex((drawn) => fenceIdentity(drawn) === fenceIdentity(frame));
-            if (kept >= 0) putInPlace(frame, frames.splice(kept, 1)[0]!);
-          }
+          restoreReplyMedia(previous, bubble);
         }
-        bubble.classList.add("conversation-turn");
         bubble.dataset.testid = "conversation-turn";
         bubble.dataset.key = turn.key;
         bubble.dataset.signature = signature;
@@ -1556,19 +1542,22 @@ export class ConversationView {
       if (!rule) continue;
       const body = bubble.querySelector(":scope > .reply-fold-content") ?? bubble;
       const keepVisible = [...body.children].some(node => markdownKeepsVisible.has(node)) || showsHtmlFile(bubble);
-      syncReplyFold(bubble, rule.key, rule.eligible && !keepVisible, () => {
-        this.following = false;
-        this.placePending = false;
-        const top = this.element.scrollTop;
-        return () => {
-          this.element.scrollTop = top;
-          this.lastKnownScrollTop = this.element.scrollTop;
-          this.lastScrollHeight = this.element.scrollHeight;
-          this.jump.hidden = false;
-          this.notePlace();
-        };
-      });
+      syncReplyFold(bubble, rule.key, rule.eligible && !keepVisible, () => this.holdPlace());
     }
+  }
+
+  /** For a control that resizes the thread under the reader's hand: call before the change, and the result after it. */
+  private holdPlace(): () => void {
+    this.following = false;
+    this.placePending = false;
+    const top = this.element.scrollTop;
+    return () => {
+      this.element.scrollTop = top;
+      this.lastKnownScrollTop = this.element.scrollTop;
+      this.lastScrollHeight = this.element.scrollHeight;
+      this.jump.hidden = false;
+      this.notePlace();
+    };
   }
 
   followTail(): void {
@@ -1662,6 +1651,31 @@ function paragraphs(document: Document, text: string): HTMLElement[] {
   });
 }
 
+function restoreReplyMedia(previous: HTMLElement, bubble: HTMLElement): void {
+  const nested = withinReply(previous, "[data-attachment-signature]");
+  withinReply(bubble, "[data-attachment-signature]").forEach((sheet, index) => {
+    const kept = nested[index];
+    if (kept && kept.dataset.attachmentSignature === sheet.dataset.attachmentSignature) putInPlace(sheet, kept);
+  });
+
+  // Match every occurrence in order, including visible copies of the same picture.
+  const match = (selector: string, key: (node: HTMLElement) => string, restore = putInPlace, oldSelector = selector) => {
+    const drawn = withinReply(previous, oldSelector);
+    for (const fresh of withinReply(bubble, selector)) {
+      const identity = key(fresh);
+      const at = drawn.findIndex(node => key(node) === identity);
+      if (at >= 0) restore(fresh, drawn.splice(at, 1)[0]!);
+    }
+  };
+  match(".reply-file-pending", node => node.dataset.filePath!, (holder, card) => {
+    if (card.matches(".reply-file-pending")) copyCollapsed(card, holder);
+    else putInPlace(holder, card);
+  }, ".reply-file-card, .reply-file-pending");
+  match(REPLY_IMAGES, imageIdentity);
+  match(".code-frame", fenceIdentity, putInPlace, ".code-frame:not(:has([data-rich-state='fallback']))");
+  match(".media-window[data-media-key]", node => node.dataset.mediaKey!, (fresh, old) => copyCollapsed(old, fresh));
+}
+
 function putInPlace(fresh: HTMLElement, drawn: HTMLElement): void {
   placeBefore(fresh.parentElement!, drawn, fresh);
   fresh.remove();
@@ -1734,6 +1748,8 @@ export function renderBody(document: Document, reply: OperatorReply, context?: T
     }
     for (const cells of block.table.rows) body.append(row(cells, false));
     native.append(body); scroll.append(native);
+    // Capture formatted cell text before file cards replace paths and labels with controls.
+    const csv = tableCsv([...native.rows].map(row => [...row.cells].map(cell => cell.textContent ?? "")));
     for (const format of ["Markdown", "CSV"] as const) {
       const copy = document.createElement("button"); copy.type = "button"; copy.textContent = `Copy ${format}`;
       copy.addEventListener("click", () => {
@@ -1743,8 +1759,7 @@ export function renderBody(document: Document, reply: OperatorReply, context?: T
           try {
             const clipboard = document.defaultView?.navigator.clipboard;
             if (!clipboard?.writeText) throw new Error("Clipboard unavailable");
-            const text = format === "Markdown" ? block.source : tableCsv([...native.rows].map(row => [...row.cells].map(cell => cell.textContent ?? "")));
-            await clipboard.writeText(text);
+            await clipboard.writeText(format === "Markdown" ? block.source : csv);
             status.textContent = `${format} copied`;
             copyStatusTimer = setTimeout(() => { status.textContent = ""; }, 2000);
           } catch { status.textContent = "Copy failed. Select the table and copy manually, or try again."; }

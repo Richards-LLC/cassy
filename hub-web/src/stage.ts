@@ -1,5 +1,5 @@
 import "./stage.css";
-import { openArtifact, type ArtifactViewResult } from "./artifact-open";
+import { betweenDownloads, downloadArtifact, downloadFailure, openArtifact, type ArtifactViewResult } from "./artifact-open";
 import { attachmentTypeMark, liveHtmlFrame } from "./attachment-sheet";
 import { bindModal, closeModal, dismissModal, openModal } from "./modal";
 import { compareViewer, imageViewer, SWIPE } from "./stage-image";
@@ -8,6 +8,8 @@ import type { ArtifactRef } from "./types";
 export interface StageSource {
   file: ArtifactRef;
   fetchView: () => Promise<ArtifactViewResult | undefined>;
+  /** The file itself, when `fetchView` answers with a page drawn from it. */
+  fetchDownload?: () => Promise<ArtifactViewResult | undefined>;
   thumb?: string;
 }
 
@@ -124,9 +126,10 @@ export function openStage(opener: HTMLElement, items: readonly StageItem[], sele
   const title = element("h2", "stage-title"); title.id = "stage-title";
   const position = element("p", "stage-position"); position.setAttribute("aria-live", "polite");
   const names = element("div", "stage-names"); names.append(title, position);
+  const download = button("btn btn-quiet", "Download");
   const original = button("btn btn-quiet", "Open original");
   const close = button("btn btn-secondary", "Close");
-  const head = element("header", "stage-head"); head.append(names, original, close);
+  const head = element("header", "stage-head"); head.append(names, download, original, close);
   let viewport = element("div", "stage-viewport");
   const status = element("p", "stage-status"); status.setAttribute("role", "status");
   const retry = button("btn btn-secondary stage-retry", "Try again"); retry.hidden = true;
@@ -177,7 +180,7 @@ export function openStage(opener: HTMLElement, items: readonly StageItem[], sele
     title.textContent = nameOf(item);
     position.textContent = `${index + 1} / ${items.length}`;
     caption.textContent = item.caption ?? "";
-    original.hidden = item.source !== undefined;
+    download.hidden = original.hidden = item.source !== undefined;
     tiles.forEach((tile, at) => {
       if (at === index) tile.setAttribute("aria-current", "true"); else tile.removeAttribute("aria-current");
       tile.toggleAttribute("data-shown", at < index);
@@ -224,6 +227,15 @@ export function openStage(opener: HTMLElement, items: readonly StageItem[], sele
   dialog.addEventListener("close", teardown);
   close.onclick = () => { dismissModal(dialog); };
   retry.onclick = () => { close.focus({ preventScroll: true }); void show(); };
+  download.onclick = async () => {
+    const item = items[index]!;
+    note.textContent = "";
+    for (const side of item.before ? [item.before, item] : [item]) {
+      if (side === item && item.before) await betweenDownloads();
+      const saved = await downloadArtifact(document, side.fetchDownload ?? side.fetchView, side.file.name);
+      if (!closed && !saved.ok) note.textContent = downloadFailure(saved);
+    }
+  };
   original.onclick = () => {
     const item = items[index]!;
     note.textContent = "";

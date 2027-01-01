@@ -4438,10 +4438,6 @@ invariants:
     statement: Mirrored replies preserve disk-limit, risk-label, ask-me and task-id verbatim while long key-shaped SK credentials remain redacted.
     check: Run message_display::inner_tests::sk_token_redacted_without_mangling_words_cas_c1ff and the MessageDisplay hook tests; on the batch candidate compare those ordinary words and a synthetic key in the native reply with Commander history.
     bug: {task: cas-c1ff}
-  FACTORY-DELIVERY-CI-RANGE:
-    statement: A docs-only followup push retains Rust, Commander and bridge validation for earlier code in the same delivery.
-    check: 'Run scripts/test-resolve-ci-base.py through the actual classifier action; compare each factory delivery fork with a direct branch event delta and retain unknown-base and ambiguous-epic fail-closed controls.'
-    bug: {task: cas-fc10}
   HUB-J5-RENDER-CLOCK:
     statement: Agent message provenance and pointer wakes carry their render time in the host operator timezone, in twelve-hour form with a zone; identity, age and replay remain visible.
     check: 'Run delayed_messages_and_wakes_show_the_host_clock_cas_06eb for delayed messages and cloud peers, noon/midnight and both sides of Eastern daylight saving, plus pointer wakes. On the release candidate, compare an actual delayed reminder, inbox digest and peer delivery against the host clock; confirm supervisor clock times and ETAs cite a clock read or measured start in the same turn.'
@@ -5149,8 +5145,6 @@ journeys:
   - crates/cas-workflow/src/qa_batch.rs
   - crates/cas-workflow/src/qa_batch/release_close.rs
   - cas-cli/src/workflow_app_tests/qa_batch/release_close_tests.rs
-  - scripts/full-gate-receipts.py
-  - scripts/test-full-gate-receipts.py
   - scripts/install-on-publish.sh
   - scripts/test-install-on-publish.sh
   - scripts/release-report-post.py

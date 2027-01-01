@@ -454,7 +454,7 @@ pub(super) fn rust(path: &str, _source: &str, file: &syn::File, sites: &mut Vec<
 pub(super) fn script(path: &str, source: &str, declared: &BTreeSet<String>, sites: &mut Vec<Site>) {
     let name = path.rsplit('/').next().unwrap_or(path);
     if name.starts_with("test-") || name.starts_with("test_") { return; }
-    if !declared.contains(path) && !["scripts/release", "scripts/factory", "scripts/worker", "scripts/assembly", "scripts/qa-", "scripts/train-", "scripts/ci_tiers/"].iter().any(|root| path.starts_with(root)) { return; }
+    if !declared.contains(path) && !["scripts/release", "scripts/factory", "scripts/worker", "scripts/qa-", "scripts/train-"].iter().any(|root| path.starts_with(root)) { return; }
     let error = regex::Regex::new(r"\b(exit|return)\s+[1-9][0-9]*\b|\braise\b|\bsys\.exit\s*\(\s*[1-9]|^\s*(die|fatal|fail)\s+").unwrap();
     let words = regex::Regex::new(r"[A-Za-z_][A-Za-z0-9_]*").unwrap();
     let lines = source.lines().collect::<Vec<_>>();

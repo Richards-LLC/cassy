@@ -136,7 +136,11 @@ test('transcribes prompts, usage, notes, tools and turn ends of its own session'
   await own('step.started');
   await own('text.ended', { text: 'Done.' });
   await own('step.ended', { assistantMessageID: 'msg_b', finish: 'stop' });
-  await own('execution.succeeded');
+  // This prompt joins the turn just answered, and is then interrupted.
+  await enqueue('msg_3', 'and this');
+  await own('inbox.delivered', { inboxID: 'msg_3' });
+  await own('step.started');
+  await own('execution.interrupted');
   await own('execution.started');
   await own('execution.failed', { error: { type: 'provider', message: 'no credit' } });
   await own('shell.ended', { shell: { command: 'echo hi' }, output: { output: 'hi\n', cursor: 3, size: 3, truncated: false } });
@@ -150,6 +154,9 @@ test('transcribes prompts, usage, notes, tools and turn ends of its own session'
     { type: 'step_usage', id: 'msg_a', model, tokens, window: 100000 },
     { type: 'note', id: 'msg_a', text: 'Checking.' },
     { type: 'turn_ended', outcome: 'succeeded', text: 'Done.' },
+    { type: 'turn_started' },
+    { type: 'prompt', id: 'msg_3', text: 'and this' },
+    { type: 'turn_ended', outcome: 'interrupted', text: '' },
     { type: 'turn_started' },
     { type: 'turn_ended', outcome: 'failed', text: 'no credit' },
     { type: 'shell', command: 'echo hi', output: 'hi\n' },

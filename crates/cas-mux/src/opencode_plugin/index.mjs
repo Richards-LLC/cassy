@@ -70,6 +70,9 @@ function transcribe(type, fields = {}) {
 // Prompts wait in OpenCode's inbox until the model takes them.
 const waiting = new Map();
 let written = [];
+// An answer OpenCode has finished but not ended the turn for: a prompt that
+// arrives in time joins that turn and is answered next.
+let answer = null;
 let stepModel = null;
 // Each model's context limit, by provider and ID.
 const windows = new Map();
@@ -86,14 +89,22 @@ function transcribeEvent({ id, type, data }) {
   if (type === "session.inbox.enqueued" && data.item.type === "user") waiting.set(data.inboxID, data.item.payload.text);
   else if (type === "session.inbox.cancelled") waiting.delete(data.inboxID);
   else if (type === "session.inbox.delivered" && waiting.has(data.inboxID)) {
+    if (answer !== null) {
+      transcribe("turn_ended", { outcome: "succeeded", text: answer });
+      transcribe("turn_started", { id });
+      answer = null;
+      written = [];
+    }
     transcribe("prompt", { id: data.inboxID, text: waiting.get(data.inboxID) });
     waiting.delete(data.inboxID);
   } else if (type === "session.execution.started") {
     written = [];
+    answer = null;
     stepModel = null;
     transcribe("turn_started", { id });
   } else if (type === "session.step.started") {
     written = [];
+    answer = null;
     stepModel = data.model;
     if (stepModel && !windows.has(`${stepModel.providerID}/${stepModel.id}`)) learnWindows();
   } else if (type === "session.text.ended") written.push(data.text);
@@ -102,11 +113,11 @@ function transcribeEvent({ id, type, data }) {
     if (data.finish === "tool-calls") {
       if (written.length) transcribe("note", { id: data.assistantMessageID, text: written.join("\n") });
       written = [];
-    }
+    } else if (data.finish === "stop" && written.length) answer = written.join("\n");
   } else if (type === "session.compaction.ended") transcribe("compacted");
   else if (type === "session.shell.ended") transcribe("shell", { command: data.shell.command, output: data.output.output.slice(0, 32768) });
   else if (ENDINGS[type]) {
-    const outcome = type.slice(type.lastIndexOf(".") + 1);
+    const outcome = answer === null ? type.slice(type.lastIndexOf(".") + 1) : "succeeded";
     transcribe("turn_ended", { outcome, text: outcome === "failed" ? data.error?.message : written.join("\n") });
     written = [];
   }

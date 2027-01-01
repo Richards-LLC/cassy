@@ -318,7 +318,9 @@ impl Host {
 
     fn next_prompt(&mut self) -> anyhow::Result<()> {
         while !self.queued.is_empty() && self.retry_at.is_none() && (self.adapter.prompts_during_turn() || !self.prompting()) {
-            let text = self.queued.pop_front().expect("checked above");
+            // What arrived during a turn is answered together, not one turn each.
+            let held = if self.adapter.prompts_during_turn() { 1 } else { self.queued.len() };
+            let text = self.queued.drain(..held).collect::<Vec<_>>().join("\n\n");
             self.screen.line("");
             for line in text.lines() {
                 self.screen.line(&format!("│ {line}"));

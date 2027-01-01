@@ -95,9 +95,10 @@ fn the_pane_host_carries_refusals_background_replies_queued_prompts_and_cancel()
         shown.wait_for("WOKE");
         key(b"long\r");
         key(b"next\r");
+        key(b"last\r");
         shown.wait_for("esc interrupt");
         key(b"\x1b");
-        shown.wait_for("GOT next");
+        shown.wait_for("GOT next\n\nlast");
         events.send(Event::InputClosed).unwrap();
         assert!(running.join().unwrap() < Duration::from_secs(3));
     });

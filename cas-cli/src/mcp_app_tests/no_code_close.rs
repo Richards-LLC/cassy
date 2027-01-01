@@ -36,6 +36,14 @@ async fn advisory_verification_pending_review_allows_close() {
         "action":"close", "id":task.id, "reason":"External repair measured",
     })).await;
     assert_eq!(f.task(&task.id).status, TaskStatus::Closed, "{response}");
+    let late = f.supervisor.verification(Parameters(serde_json::from_value(serde_json::json!({
+        "action":"add", "task_id":task.id, "dispatch_id":dispatch.id, "status":"rejected",
+        "summary":"AC1: NOT VERIFIED — review completed after close",
+        "coverage":r#"{"task goal":"findings"}"#,
+    })).unwrap())).await.unwrap();
+    assert_ne!(late.is_error, Some(true), "{late:?}");
+    assert!(cas_store::get_verification_for_dispatch(&f.cas_dir(), &dispatch.id).unwrap().unwrap().is_rejected());
+    assert_eq!(f.task(&task.id).status, TaskStatus::Closed);
 }
 
 #[tokio::test]

@@ -761,10 +761,11 @@ async fn advisory_verification_rejection_notifies_and_allows_merge() {
     assert!(core.prepare_premerge_verification(&task, dir.path(), "factory/worker", target).unwrap().is_none());
     let verdict = serde_json::json!({
         "task_id": task.id, "dispatch_id": dispatch.id, "status": "rejected",
-        "summary": "Collapsed bar lacks a capture", "coverage": r#"{"task goal":"findings"}"#,
+        "summary": "AC1: NOT VERIFIED — Collapsed bar lacks a capture", "coverage": r#"{"task goal":"findings"}"#,
         "issues": r#"[{"file":"README.md","line":1,"category":"missing_validation","severity":"warning","problem":"Missing capture"}]"#,
     });
     core.cas_verification_add(rmcp::handler::server::wrapper::Parameters(serde_json::from_value(verdict).unwrap())).await.unwrap();
+    assert!(cas_store::get_verification_for_dispatch(&root, &dispatch.id).unwrap().unwrap().is_rejected());
     assert_eq!(core.open_task_store().unwrap().get(&task.id).unwrap().status, task.status);
     assert!(queued_merge_marker(&root, &dispatch.id).exists());
     let notices = crate::store::open_supervisor_queue_store(&root).unwrap()

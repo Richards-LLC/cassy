@@ -43,7 +43,7 @@ pub(crate) fn admit_round_with_conn(conn: &Connection, task_id: &str, reason: &s
 pub(crate) fn advisory_only(conn: &Connection) -> Result<bool> {
     let Some(root) = conn.path().and_then(|path| Path::new(path).parent()) else { return Ok(true) };
     #[derive(Default, serde::Deserialize)]
-    struct Project { #[serde(default)] verification: Review }
+    struct Project { verification: Option<Review> }
     #[derive(Default, serde::Deserialize)]
     struct Review { advisory_only: Option<bool> }
 
@@ -58,7 +58,7 @@ pub(crate) fn advisory_only(conn: &Connection) -> Result<bool> {
         } else {
             serde_yaml::from_str(&source).map_err(|e| StoreError::Parse(e.to_string()))?
         };
-        if let Some(value) = config.verification.advisory_only { return Ok(value); }
+        if let Some(review) = config.verification { return Ok(review.advisory_only.unwrap_or(true)); }
     }
     Ok(true)
 }

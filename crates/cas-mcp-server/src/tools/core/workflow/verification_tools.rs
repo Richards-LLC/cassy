@@ -1027,6 +1027,9 @@ impl CasCore {
                 repository,
             ) {
                 Ok(status) => repository_drift_note = status.drift_note(),
+                Err(error) if advisory => {
+                    repository_drift_note = Some(format!("Advisory findings refer to the recorded head {}. Current repository proof could not be confirmed: {error}", repository.head_commit));
+                }
                 Err(error) => {
                     let superseded = cas_store::get_latest_verification_dispatch(
                         &self.cas_root,

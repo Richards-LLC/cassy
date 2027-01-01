@@ -85,7 +85,12 @@ fn read(row: HubSession) -> Option<Models> {
         _ => None,
     };
     let (list, reason) = if cli == cas_mux::SupervisorCli::OpenCode {
-        opencode_list(launch::with_opencode(row.project_dir.as_deref().map(std::path::PathBuf::from), cas_pty::OpenCodeAt::local_models))
+        // The models of the profile this session runs on, not the machine's default.
+        let profile = row.account.as_deref().and_then(|key| key.strip_prefix("opencode:"));
+        opencode_list(match crate::hub::launch_env::opencode_profile(profile) {
+            Ok(profile) => launch::with_opencode(row.project_dir.as_deref().map(std::path::PathBuf::from), profile, cas_pty::OpenCodeAt::local_models),
+            Err(error) => Some(Err(error.to_string())),
+        })
     } else {
         (factory_host().model_list(cli, dir.as_deref(), gateway_root.as_deref()), None)
     };

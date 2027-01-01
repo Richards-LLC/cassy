@@ -225,6 +225,15 @@ pub fn resolve_for_launch(
             _ => {}
         }
     }
+    if cli == SupervisorCli::OpenCode {
+        // Only the profile's root: Cassy expands it for OpenCode alone, so git,
+        // gh and the other harnesses' workers keep the machine's own folders.
+        remove.push("OPENCODE_CONFIG_DIR".into());
+        match opencode_profile(profile)?.root {
+            Some(root) => set.push((cas_pty::opencode::ACCOUNT_ROOT_ENV.into(), root.into_os_string())),
+            None => remove.push(cas_pty::opencode::ACCOUNT_ROOT_ENV.into()),
+        }
+    }
     if matches!(cli, SupervisorCli::Claude | SupervisorCli::Codex) {
         if !probe_login(cli, &executable, &set, &remove)? {
             return Err(LaunchError::NotLoggedIn {
@@ -507,6 +516,25 @@ pub fn captured_profile(
     existing
         .map(str::to_owned)
         .or_else(|| profile_name_from_dir(cli, home, dir))
+}
+
+/// The profiles `cas opencode` offers, `main` first.
+pub fn opencode_profiles() -> Result<Vec<cas_pty::OpenCodeProfile>, LaunchError> {
+    opencode_home().and_then(|home| cas_pty::opencode_profiles(&home).map_err(opencode_failed))
+}
+
+/// The named OpenCode profile, or `main` when none is named. An unknown name is
+/// an error, never another profile.
+pub fn opencode_profile(name: Option<&str>) -> Result<cas_pty::OpenCodeProfile, LaunchError> {
+    opencode_home().and_then(|home| cas_pty::resolve_opencode_profile(&home, name.unwrap_or("main")).map_err(opencode_failed))
+}
+
+fn opencode_home() -> Result<PathBuf, LaunchError> {
+    dirs::home_dir().ok_or_else(|| opencode_failed("home directory is unavailable".into()))
+}
+
+fn opencode_failed(detail: String) -> LaunchError {
+    LaunchError::ProbeFailed { cli: "opencode", detail }
 }
 
 fn valid_profile_name(name: &str) -> bool {

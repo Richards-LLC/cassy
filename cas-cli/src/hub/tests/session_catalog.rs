@@ -1053,4 +1053,37 @@ async fn launch_profiles_and_sessions_enforce_gateway_skip_local_probes_and_bala
         .await;
     assert_eq!(direct_status, StatusCode::UNPROCESSABLE_ENTITY, "{direct_body}");
     assert_eq!(direct_body["error"], "gateway_unavailable", "{direct_body}");
+
+    // OpenCode's supervisor takes no gateway route, so its profiles stay on
+    // offer, each with the models of its own settings.
+    let work = home.join(".opencode-work");
+    for (folder, provider) in [(home.join(".config/opencode"), "local-home"), (work.join("config/opencode"), "local-work")] {
+        std::fs::create_dir_all(&folder).unwrap();
+        let settings = serde_json::json!([{"info": {"providers": {provider: {"settings": {"baseURL": format!("{endpoint}/v1")}}}}}]);
+        std::fs::write(folder.join("opencode.json"), settings.to_string()).unwrap();
+    }
+    crate::test_paths::warm_stub(&bin.join("opencode"), r#"#!/bin/sh
+case "$*" in
+  *--cassy-flag-check*) echo "  Unrecognized flag: --cassy-flag-check in command opencode" >&2; exit 1 ;;
+  debug*) cat "${OPENCODE_CONFIG_DIR:-$HOME/.config/opencode}/opencode.json" ;;
+  auth*) echo '[]' ;;
+esac
+"#);
+    let (_, offered) = fixture.call("GET", &format!("/v1/launch/profiles?{query}"), None).await;
+    let local: Vec<_> = offered["opencode"]["profiles"].as_array().unwrap().iter().map(|profile| {
+        let models = profile["models"].as_array().unwrap_or_else(|| panic!("{profile}"));
+        let first = models.iter().find(|model| model["local"] == true).unwrap();
+        (profile["name"].as_str().unwrap(), profile["is_default"].as_bool().unwrap(), first["id"].as_str().unwrap().split('/').next().unwrap())
+    }).collect();
+    assert_eq!(local, [("main", true, "local-home"), ("work", false, "local-work")]);
+    for (profile, code) in [("gone", "invalid_profile"), ("main", "model_unavailable")] {
+        let request = serde_json::json!({"target": target, "supervisor_cli": "opencode", "profile": profile, "model": "local-work/gpt-6.3-astra"});
+        let (_, refused) = fixture.call("POST", "/v1/sessions", Some(request)).await;
+        assert_eq!(refused["error"], code, "{refused}");
+    }
+    let account = |profile| {
+        let launch = crate::hub::launch_env::resolve(cas_mux::SupervisorCli::OpenCode, profile).unwrap();
+        launch.set.into_iter().find(|(key, _)| key == "CAS_OPENCODE_ACCOUNT_DIR").map(|(_, root)| std::path::PathBuf::from(root))
+    };
+    assert_eq!((account(Some("work")), account(None)), (Some(work), None));
 }

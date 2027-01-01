@@ -43,13 +43,16 @@ pub(super) fn provider(cli: SupervisorCli) -> Option<Provider> {
     }
 }
 
-/// `claude:main`, `codex:work`, `grok:default`, `antigravity:default`.
+/// `claude:main`, `codex:work`, `opencode:work`, `grok:default`, `antigravity:default`.
 pub(super) fn key(cli: SupervisorCli, home: &Path, dir: Option<&Path>) -> Option<String> {
     match (provider(cli), cli) {
         (Some(provider), _) => {
             let name = super::launch_env::profile_name_from_dir(cli, home, dir?)?;
             Some(format!("{}:{name}", provider.name()))
         }
+        (None, SupervisorCli::OpenCode) => cas_pty::opencode_profiles(home).ok()?.into_iter()
+            .find(|profile| profile.root.as_deref() == dir)
+            .map(|profile| format!("opencode:{}", profile.name)),
         (None, SupervisorCli::Grok) => Some("grok:default".into()),
         (None, SupervisorCli::Agy) => Some("antigravity:default".into()),
         _ => None,

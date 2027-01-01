@@ -353,6 +353,7 @@ pub(super) fn ensure_schema(conn: &Connection) -> Result<()> {
     migrate_prompt_queue_dedupe(conn)?;
     conn.execute_batch(PROMPT_QUEUE_SESSION_HISTORY_INDEX)?;
     conn.execute_batch(PROMPT_QUEUE_MAINTENANCE_INDEXES)?;
+    conn.execute_batch("CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL)")?;
     for statement in OPERATOR_DELIVERY_SCHEMA_STATEMENTS {
         conn.execute_batch(statement)?;
     }

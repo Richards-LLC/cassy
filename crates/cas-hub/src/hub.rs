@@ -892,8 +892,9 @@ impl LocalSessionReadModel {
                     .is_some_and(|root| crate::factory_standby::active(root, &session.name));
                 if let Some(root) = cas_root.as_deref()
                     && root.join("cas.db").is_file()
-                    && let Ok(queue) = cas_store::SqlitePromptQueueStore::open(root)
+                    && let Ok(conn) = cas_store::shared_db::dedicated_connection(&root.join("cas.db"))
                 {
+                    let queue = cas_store::SqlitePromptQueueStore::with_connection(conn);
                     projected.database_id = queue.commander_database_id().ok();
                     projected.operator_feed_id = queue.operator_feed_binding().ok().flatten().map(|b| b.project_id);
                 }

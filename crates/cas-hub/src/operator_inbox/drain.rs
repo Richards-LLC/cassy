@@ -6,9 +6,9 @@
 //!    manifest: issuer `typ`, account, feed generation, epoch, suite, and a
 //!    policy version never lower than the last one accepted (§6.2, §6.4).
 //!    `upload_state = frozen` holds the lane; local recording continues.
-//! 2. Claim up to 100 rows under a lease. Seal unsealed rows to the epoch
+//! 2. Claim up to 12 rows under a lease. Seal unsealed rows to the epoch
 //!    public key **outside** any SQLite lock, then compare-and-set the bytes.
-//! 3. Append the batch (≤ 100 events, ≤ 1 MiB, 10 s) and settle every row
+//! 3. Append the batch (≤ 12 events, ≤ 1 MiB, 10 s) and settle every row
 //!    from its own receipt: `stored`/`duplicate`/`expired` end retry;
 //!    `epoch_retired` re-seals the same frozen payload under the new epoch
 //!    with the same `event_id`; other row refusals park with a closed reason.
@@ -28,7 +28,8 @@ use super::jws::{IssuerKeys, TYP_EPOCH_MANIFEST};
 use super::machine::{MachinePrincipal, MachineTransport};
 use super::{AppendOutcome, Failure, MachineRelay, Position, SealedEvent};
 
-const BATCH: usize = 100;
+// Leave room for the outer base64 encoding and routing in a 1 MiB append.
+const BATCH: usize = 12;
 const LEASE_SECONDS: i64 = 60;
 
 /// The verified active epoch for sealing.
@@ -318,72 +319,69 @@ pub async fn drain_project(
         .ok()
         .and_then(|value| Position::new(value).ok())
         .ok_or(DrainError::Policy("feed generation"))?;
-    // Even at the wire maximum, sixteen events fit one append.
-    for batch in batch.chunks(16) {
-        let events: Vec<SealedEvent> = batch.iter().map(|(_, event)| event.clone()).collect();
-        let receipt = match relay.append(generation, &events).await {
-            Ok(receipt) => receipt,
-            Err(failure) => {
-                for (claim, _) in batch {
-                    store
-                        .settle_operator_cloud(claim, &OperatorCloudSettlement::Retry, Utc::now())
-                        .map_err(store_error)?;
-                    report.retry += 1;
-                }
-                if let Failure::Http { code, .. } = &failure
-                    && matches!(
-                        code.as_str(),
-                        "grant_revoked" | "grant_expired" | "grant_unknown"
-                    )
-                {
-                    return Err(DrainError::GrantInvalid(code.clone()));
-                }
-                if matches!(&failure, Failure::Http { code, .. } if code == "uploads_frozen") {
-                    report.frozen = true;
-                    return Ok(report);
-                }
-                return Err(DrainError::Transport(failure));
+    let events: Vec<SealedEvent> = batch.iter().map(|(_, event)| event.clone()).collect();
+    let receipt = match relay.append(generation, &events).await {
+        Ok(receipt) => receipt,
+        Err(failure) => {
+            for (claim, _) in &batch {
+                store
+                    .settle_operator_cloud(claim, &OperatorCloudSettlement::Retry, Utc::now())
+                    .map_err(store_error)?;
+                report.retry += 1;
             }
-        };
-        for ((claim, _), row) in batch.iter().zip(receipt.rows.iter()) {
-            let settlement = match &row.outcome {
-                AppendOutcome::Stored { sequence, .. } => OperatorCloudSettlement::Receipt {
-                    kind: "stored",
-                    sequence: sequence.value().to_string(),
-                },
-                AppendOutcome::Duplicate { sequence, .. } => OperatorCloudSettlement::Receipt {
-                    kind: "duplicate",
-                    sequence: sequence.value().to_string(),
-                },
-                AppendOutcome::Expired { sequence, .. } => OperatorCloudSettlement::Receipt {
-                    kind: "expired",
-                    sequence: sequence.value().to_string(),
-                },
-                AppendOutcome::Rejected { error, .. } if error == "epoch_retired" => {
-                    OperatorCloudSettlement::Reseal
-                }
-                AppendOutcome::Rejected { error, .. }
-                    if matches!(
-                        error.as_str(),
-                        "grant_revoked" | "grant_expired" | "grant_generation_stale"
-                    ) =>
-                {
-                    OperatorCloudSettlement::Retry
-                }
-                AppendOutcome::Rejected { error, .. } => OperatorCloudSettlement::Park {
-                    reason: park_reason(error),
-                },
-            };
-            match &settlement {
-                OperatorCloudSettlement::Receipt { .. } => report.stored += 1,
-                OperatorCloudSettlement::Reseal => report.resealed += 1,
-                OperatorCloudSettlement::Park { .. } => report.parked += 1,
-                OperatorCloudSettlement::Retry => report.retry += 1,
+            if let Failure::Http { code, .. } = &failure
+                && matches!(
+                    code.as_str(),
+                    "grant_revoked" | "grant_expired" | "grant_unknown"
+                )
+            {
+                return Err(DrainError::GrantInvalid(code.clone()));
             }
-            store
-                .settle_operator_cloud(claim, &settlement, Utc::now())
-                .map_err(store_error)?;
+            if matches!(&failure, Failure::Http { code, .. } if code == "uploads_frozen") {
+                report.frozen = true;
+                return Ok(report);
+            }
+            return Err(DrainError::Transport(failure));
         }
+    };
+    for ((claim, _), row) in batch.iter().zip(receipt.rows.iter()) {
+        let settlement = match &row.outcome {
+            AppendOutcome::Stored { sequence, .. } => OperatorCloudSettlement::Receipt {
+                kind: "stored",
+                sequence: sequence.value().to_string(),
+            },
+            AppendOutcome::Duplicate { sequence, .. } => OperatorCloudSettlement::Receipt {
+                kind: "duplicate",
+                sequence: sequence.value().to_string(),
+            },
+            AppendOutcome::Expired { sequence, .. } => OperatorCloudSettlement::Receipt {
+                kind: "expired",
+                sequence: sequence.value().to_string(),
+            },
+            AppendOutcome::Rejected { error, .. } if error == "epoch_retired" => {
+                OperatorCloudSettlement::Reseal
+            }
+            AppendOutcome::Rejected { error, .. }
+                if matches!(
+                    error.as_str(),
+                    "grant_revoked" | "grant_expired" | "grant_generation_stale"
+                ) =>
+            {
+                OperatorCloudSettlement::Retry
+            }
+            AppendOutcome::Rejected { error, .. } => OperatorCloudSettlement::Park {
+                reason: park_reason(error),
+            },
+        };
+        match &settlement {
+            OperatorCloudSettlement::Receipt { .. } => report.stored += 1,
+            OperatorCloudSettlement::Reseal => report.resealed += 1,
+            OperatorCloudSettlement::Park { .. } => report.parked += 1,
+            OperatorCloudSettlement::Retry => report.retry += 1,
+        }
+        store
+            .settle_operator_cloud(claim, &settlement, Utc::now())
+            .map_err(store_error)?;
     }
     Ok(report)
 }

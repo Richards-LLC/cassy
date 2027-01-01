@@ -24,11 +24,6 @@
 use super::*;
 
 pub const OPERATOR_CLOUD_SCHEMA_STATEMENTS: &[&str] = &[
-    "CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
-    "INSERT OR IGNORE INTO metadata(key,value) VALUES ('commander_database_id', lower(hex(randomblob(16))))",
-    "CREATE TRIGGER IF NOT EXISTS operator_cloud_parts_follow_local_purge
-        AFTER DELETE ON operator_delivery_outbox
-        BEGIN DELETE FROM operator_cloud_outbox WHERE event_id GLOB OLD.event_id || '_part_*'; END",
     "CREATE TABLE IF NOT EXISTS operator_feed_binding (
         singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
         account_id TEXT NOT NULL CHECK (length(account_id) BETWEEN 1 AND 200),
@@ -235,7 +230,19 @@ impl SqlitePromptQueueStore {
     }
 
     pub(super) fn database_id(conn: &Connection) -> Result<String> {
-        Ok(conn.query_row("SELECT value FROM metadata WHERE key='commander_database_id'", [], |row| row.get(0))?)
+        let read = || conn.query_row("SELECT value FROM metadata WHERE key='commander_database_id'", [], |row| row.get(0)).optional();
+        if let Some(id) = read()? {
+            return Ok(id);
+        }
+        // Existing projects have metadata but no origin yet. Install the
+        // cascade before publishing the ID, including on upgraded queues.
+        conn.execute_batch(
+            "CREATE TRIGGER IF NOT EXISTS operator_cloud_parts_follow_local_purge
+             AFTER DELETE ON operator_delivery_outbox
+             BEGIN DELETE FROM operator_cloud_outbox WHERE event_id BETWEEN OLD.event_id || '_part_00000000' AND OLD.event_id || '_part_99999999'; END;
+             INSERT OR IGNORE INTO metadata(key,value) VALUES ('commander_database_id', lower(hex(randomblob(16))));",
+        )?;
+        read()?.ok_or_else(|| StoreError::Other("Commander database identity unavailable".into()))
     }
 
     /// Insert the enrolled cloud row for a just-recorded turn, in the caller's

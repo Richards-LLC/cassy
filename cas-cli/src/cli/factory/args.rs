@@ -383,7 +383,14 @@ pub enum FactoryCommands {
         #[arg(last = true, required = true)]
         cargo_args: Vec<String>,
     },
-    /// Report local Claude/Codex/CAS-MCP readiness without spawning workers.
+    /// Report Claude, Codex, Grok, OpenCode and Antigravity readiness without spawning workers
+    ///
+    /// Claude, Codex, Grok and Antigravity: installed version and login, or the
+    /// Home Gateway when it serves them. OpenCode: the flags Cassy starts it
+    /// with, a model loaded on this machine, and the optional DeepSeek login.
+    ///
+    /// Cassy's MCP registration is checked for Codex only. Harnesses this launch
+    /// would not use are listed but cannot fail the report.
     Doctor {
         /// Also retire an `extensions.worktreeConfig` an older Cassy build
         /// enabled, when every checkout keeps its hooks path without it.

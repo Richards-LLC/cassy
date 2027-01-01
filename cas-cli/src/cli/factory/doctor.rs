@@ -236,7 +236,7 @@ fn required_harnesses(args: &FactoryArgs, project_root: &Path) -> Result<Vec<Sup
 
 fn parse_cli(value: &str) -> Result<SupervisorCli> {
     value.parse::<SupervisorCli>().map_err(|_| {
-        anyhow::anyhow!("invalid CLI {value:?}; expected 'claude', 'codex', or 'grok'")
+        anyhow::anyhow!("invalid CLI {value:?}; expected 'claude', 'codex', 'grok', 'agy' or 'opencode'")
     })
 }
 

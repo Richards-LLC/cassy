@@ -125,21 +125,31 @@ function transcribeEvent({ id, type, data }) {
   }
 }
 
-// `/clear` or `/new` on this pane's screen starts another conversation on its
-// private server. A subagent's has a parent, and one a tool opens comes while
-// that tool runs.
+// On a private PTY server /clear creates a root conversation when the
+// operator submits the first message. Creation alone can also come from a
+// tool. Follow the user inbox event, even if the old tool is still running.
+const newRoots = new Set();
 function followNewConversation({ type, data }) {
-  if (OVER_ACP || type !== "session.created" || data.parentID || readState()?.active_tool) return;
+  if (OVER_ACP || !data?.sessionID || data.sessionID === ownSession()) return;
+  if (type === "session.created" && !data.parentID) newRoots.add(data.sessionID);
+  if (type === "session.execution.started" || type === "session.deleted") newRoots.delete(data.sessionID);
+  if (type !== "session.inbox.enqueued" || data.item.type !== "user" || !newRoots.has(data.sessionID)) return;
+  newRoots.clear();
   globalThis[SWITCHED] = data.sessionID;
+  resetConversation();
+}
+
+function resetConversation() {
   waiting.clear();
-  record(() => ({ opencode_session_id: data.sessionID, liveness: "idle" }));
+  written = [];
+  answer = null;
+  stepModel = null;
+  record(() => ({ opencode_session_id: ownSession(), liveness: "idle", active_tool: null }));
 }
 
 // The pane host opened its session, or another one after `/clear`.
 function followAcpSession() {
-  if (!OVER_ACP || (readState()?.opencode_session_id ?? "") === ownSession()) return;
-  waiting.clear();
-  record(() => ({ liveness: "idle", active_tool: null }));
+  if (OVER_ACP && (readState()?.opencode_session_id ?? "") !== ownSession()) resetConversation();
 }
 
 function onEvent(event, models) {

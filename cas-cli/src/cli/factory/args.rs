@@ -337,6 +337,8 @@ pub enum FactoryCommands {
         harness: String,
         #[arg(long)]
         model: Option<String>,
+        #[arg(long)]
+        effort: Option<String>,
         /// First prompt, sent once the session is open.
         #[arg(long, allow_hyphen_values = true)]
         prompt: Option<String>,

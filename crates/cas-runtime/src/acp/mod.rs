@@ -39,6 +39,7 @@ const QUIET: Duration = Duration::from_secs(2);
 pub struct HostOptions {
     pub harness: cas_mux::SupervisorCli,
     pub model: Option<String>,
+    pub effort: Option<String>,
     pub prompt: Option<String>,
     pub command: Vec<String>,
 }
@@ -133,6 +134,16 @@ pub fn run(options: HostOptions) -> anyhow::Result<()> {
     result
 }
 
+/// A retry belongs to the session that refused it. A failed Clear keeps this
+/// whole queue, a successful one replaces it before releasing the held keys.
+#[derive(Default)]
+struct Conversation {
+    id: String,
+    queued: VecDeque<String>,
+    retry_at: Option<Instant>,
+    offered: Option<HashSet<String>>,
+}
+
 struct Host {
     adapter: &'static dyn AcpAdapter,
     cwd: PathBuf,
@@ -145,7 +156,8 @@ struct Host {
     client: Option<Client>,
     generation: u32,
     restarts: u32,
-    session: String,
+    session: Conversation,
+    effort: Option<String>,
     /// Conversations `/clear` ended. What they still send is not this one's.
     closed: HashSet<String>,
     /// `/clear` waits for the prompts sent before it.
@@ -154,21 +166,16 @@ struct Host {
     opening: Option<Instant>,
     /// Input meant for the conversation `/clear` opens. Never sent to the old one.
     held: Vec<Key>,
-    /// The slash commands the server offers, once it has said so.
-    offered: Option<HashSet<String>>,
     /// How often a cancel came. Each `!` line stops at the first one after its start.
     cancels: Arc<AtomicU32>,
     exiting: bool,
     calls: HashMap<u64, Call>,
-    /// Prompts held until the running one ends.
-    queued: VecDeque<String>,
     /// Calls refused over ACP. Such a refusal ends the turn without telling the model why.
     refusals: Vec<String>,
     /// The model wrote text since the last refusal.
     answered: bool,
     /// When the server last reported work, and whether that left the model at rest.
     last_update: Option<(Instant, bool)>,
-    retry_at: Option<Instant>,
 }
 
 impl Host {
@@ -185,21 +192,28 @@ impl Host {
             client: None,
             generation: 0,
             restarts: 0,
-            session: String::new(),
+            session: Conversation::default(),
+            effort: options.effort,
             closed: HashSet::new(),
             clearing: false,
             opening: None,
             held: Vec::new(),
-            offered: None,
             cancels: Arc::default(),
             exiting: false,
             calls: HashMap::new(),
-            queued: VecDeque::new(),
             refusals: Vec::new(),
             answered: false,
             last_update: None,
-            retry_at: None,
         }
+    }
+
+    fn new_conversation(&mut self, id: &str) -> anyhow::Result<()> {
+        self.adapter.session_opened(id)?;
+        if !self.session.queued.is_empty() {
+            self.screen.line("Clear cancelled pending retries from the previous conversation.");
+        }
+        self.session = Conversation { id: id.to_owned(), ..Conversation::default() };
+        Ok(())
     }
 
     /// Start the server and open a session, or `resume` an earlier one.
@@ -217,15 +231,19 @@ impl Host {
             Some(session) => {
                 params["sessionId"] = session.into();
                 client.ask("session/resume", params, OPEN_TIMEOUT).context("the session did not resume")?;
+                self.adapter.session_opened(&self.session.id)?;
+                self.session.offered = None;
             }
             None => {
                 let opened = client.ask("session/new", params, OPEN_TIMEOUT).context("no session opened")?;
-                self.session = opened["sessionId"].as_str().context("the server named no session")?.to_owned();
+                if let Some(effort) = self.effort.take() {
+                    self.model = Some(self.adapter.default_model_with_effort(&opened, &effort).map_err(anyhow::Error::msg)?);
+                }
+                self.new_conversation(opened["sessionId"].as_str().context("the server named no session")?)?;
             }
         }
-        self.adapter.session_opened(&self.session)?;
         if let Some(model) = &self.model {
-            client.ask("session/set_model", json!({"sessionId": self.session, "modelId": model}), OPEN_TIMEOUT)
+            client.ask("session/set_model", json!({"sessionId": self.session.id, "modelId": model}), OPEN_TIMEOUT)
                 .with_context(|| format!("model {model} was refused"))?;
         }
         client.track_helpers();
@@ -250,8 +268,8 @@ impl Host {
             let event = match inbox.recv_timeout(TICK) {
                 Ok(event) => event,
                 Err(RecvTimeoutError::Timeout) => {
-                    if self.retry_at.is_some_and(|at| at <= Instant::now()) {
-                        self.retry_at = None;
+                    if self.session.retry_at.is_some_and(|at| at <= Instant::now()) {
+                        self.session.retry_at = None;
                         self.next_prompt()?;
                     }
                     self.draw();
@@ -334,8 +352,15 @@ impl Host {
             self.held.push(Key::Text(text));
             return Ok(());
         }
-        self.queued.push_back(text);
+        self.session.queued.push_back(text);
         self.next_prompt()
+    }
+
+    fn supports_command(&self, name: &str) -> bool {
+        match &self.session.offered {
+            Some(offered) => offered.contains(name),
+            None => self.adapter.startup_commands().contains(&name),
+        }
     }
 
     /// Run a typed line. One that nothing here can do is refused, never sent to the model.
@@ -354,7 +379,7 @@ impl Host {
         }
         match name {
             "/clear" | "/new" => {
-                if self.queued.is_empty() {
+                if self.session.queued.is_empty() {
                     return self.clear();
                 }
                 self.clearing = true;
@@ -362,12 +387,10 @@ impl Host {
                 Ok(())
             }
             "/model" if !argument.trim().is_empty() => {
-                let params = json!({"sessionId": self.session, "modelId": argument.trim()});
+                let params = json!({"sessionId": self.session.id, "modelId": argument.trim()});
                 self.call("session/set_model", params, Call::Model(argument.trim().to_owned()))
             }
-            // A file path, or a command of the server's own. Until the server has
-            // listed those, it is the one that knows.
-            _ if name[1..].contains('/') || self.offered.as_ref().is_none_or(|offered| offered.contains(&name[1..])) => self.prompt(line),
+            _ if name[1..].contains('/') || self.supports_command(&name[1..]) => self.prompt(line),
             _ => {
                 self.screen.line(&format!("✗ {name} is not available over ACP. Nothing was sent."));
                 Ok(())
@@ -376,23 +399,23 @@ impl Host {
     }
 
     fn next_prompt(&mut self) -> anyhow::Result<()> {
-        while !self.queued.is_empty() && self.opening.is_none() && self.retry_at.is_none() && (self.adapter.prompts_during_turn() || !self.prompting()) {
+        while !self.session.queued.is_empty() && self.opening.is_none() && self.session.retry_at.is_none() && (self.adapter.prompts_during_turn() || !self.prompting()) {
             // What arrived during a turn is answered together, not one turn each.
             // A slash command is one only at the start of its own prompt.
             let together = if self.adapter.prompts_during_turn() { 1 } else {
-                self.queued.iter().position(|text| text.starts_with('/')).unwrap_or(self.queued.len()).max(1)
+                self.session.queued.iter().position(|text| text.starts_with('/')).unwrap_or(self.session.queued.len()).max(1)
             };
-            let text = self.queued.drain(..together).collect::<Vec<_>>().join("\n\n");
+            let text = self.session.queued.drain(..together).collect::<Vec<_>>().join("\n\n");
             self.screen.line("");
             for line in text.lines() {
                 self.screen.line(&format!("│ {line}"));
             }
             self.screen.line("");
             self.last_update = None;
-            let params = json!({"sessionId": self.session, "prompt": [{"type": "text", "text": text}]});
+            let params = json!({"sessionId": self.session.id, "prompt": [{"type": "text", "text": text}]});
             self.call("session/prompt", params, Call::Prompt(text))?;
         }
-        if self.clearing && self.queued.is_empty() && !self.prompting() {
+        if self.clearing && self.session.queued.is_empty() && !self.prompting() {
             self.clear()?;
         }
         Ok(())
@@ -406,7 +429,7 @@ impl Host {
     }
 
     fn cancel(&mut self) -> anyhow::Result<()> {
-        let session = self.session.clone();
+        let session = self.session.id.clone();
         self.refusals.clear();
         self.cancels.fetch_add(1, Ordering::Relaxed);
         self.client()?.notify("session/cancel", json!({"sessionId": session}))
@@ -468,7 +491,7 @@ impl Host {
                 false
             }
             Some("available_commands_update") => {
-                self.offered = Some(update["availableCommands"].as_array().into_iter().flatten()
+                self.session.offered = Some(update["availableCommands"].as_array().into_iter().flatten()
                     .filter_map(|command| Some(command["name"].as_str()?.trim_start_matches('/').to_owned())).collect());
                 return;
             }
@@ -486,8 +509,8 @@ impl Host {
             Call::Prompt(text) => {
                 // A turn no prompt of ours opened is still running.
                 if error.is_some_and(|error| error.contains("active ACP prompt")) {
-                    self.queued.push_front(text);
-                    self.retry_at = Some(Instant::now() + Duration::from_secs(1));
+                    self.session.queued.push_front(text);
+                    self.session.retry_at = Some(Instant::now() + Duration::from_secs(1));
                     return Ok(());
                 }
                 self.screen.end_stream();
@@ -500,7 +523,7 @@ impl Host {
                 self.last_update = None;
                 let refusals = std::mem::take(&mut self.refusals);
                 if !refusals.is_empty() && !self.answered {
-                    self.queued.push_front(format!(
+                    self.session.queued.push_front(format!(
                         "[system-reminder] Cassy refused a tool call and nothing ran: {}\nContinue the task without it.",
                         refusals.join("\n")
                     ));
@@ -530,8 +553,7 @@ impl Host {
                     self.opening = None;
                     return self.next_prompt();
                 };
-                let old = std::mem::replace(&mut self.session, session.to_owned());
-                self.adapter.session_opened(session)?;
+                let old = self.session.id.clone();
                 if self.prompting() {
                     self.client()?.notify("session/cancel", json!({"sessionId": old}))?;
                 }
@@ -540,10 +562,10 @@ impl Host {
                 self.calls.retain(|_, call| !matches!(call, Call::Prompt(_)));
                 self.refusals.clear();
                 self.last_update = None;
-                self.retry_at = None;
                 self.screen.clear();
+                self.new_conversation(session)?;
                 match self.model.clone() {
-                    Some(model) => self.call("session/set_model", json!({"sessionId": self.session, "modelId": model}), Call::Opened),
+                    Some(model) => self.call("session/set_model", json!({"sessionId": self.session.id, "modelId": model}), Call::Opened),
                     None => self.opened(),
                 }
             }
@@ -591,7 +613,7 @@ impl Host {
     /// The server died under a live pane: continue the same conversation in a new one.
     fn reopen(&mut self) -> anyhow::Result<()> {
         if let Some(client) = self.client.take() {
-            client.shut_down(&self.session);
+            client.shut_down(&self.session.id);
         }
         // A pane being stopped signals its whole process group, the server included.
         if STOP.load(Ordering::Relaxed) {
@@ -608,9 +630,9 @@ impl Host {
         self.refusals.clear();
         self.last_update = None;
         self.screen.line(if fresh { "The ACP server stopped. Opening a new conversation." } else { "The ACP server stopped. Resuming the conversation." });
-        self.open((!fresh).then(|| self.session.clone()))?;
+        self.open((!fresh).then(|| self.session.id.clone()))?;
         if interrupted {
-            self.queued.push_front("[system-reminder] The agent process restarted in the middle of this turn. Check what already ran, then continue.".into());
+            self.session.queued.push_front("[system-reminder] The agent process restarted in the middle of this turn. Check what already ran, then continue.".into());
         }
         if fresh { self.opened() } else { self.next_prompt() }
     }
@@ -627,7 +649,7 @@ impl Host {
     /// End the server. What else runs here belongs to the pane, and ends with it.
     fn shut_down(&mut self) {
         if let Some(client) = self.client.take() {
-            client.shut_down(&self.session);
+            client.shut_down(&self.session.id);
         }
     }
 }

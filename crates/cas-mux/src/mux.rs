@@ -1150,12 +1150,7 @@ impl Mux {
             if launch.cli == SupervisorCli::Agy
                 && let Some(current) = launch.model.as_deref()
             {
-                for tier in ["-low", "-medium", "-high", "-xhigh"] {
-                    if let Some(base) = current.strip_suffix(tier) {
-                        launch.model = Some(base.to_owned());
-                        break;
-                    }
-                }
+                launch.model = Some(crate::gateway::agy_base_model(current).to_owned());
             }
             launch.effort = Some(effort.to_owned());
         }
@@ -1173,7 +1168,8 @@ impl Mux {
                 launch.cwd.display()
             )));
         }
-        crate::transport::prepare_workdir(launch.cas_root.as_deref(), launch.cli, &launch.cwd, None)?;
+        let transport = crate::transport::configured(launch.cas_root.as_deref(), launch.cli)?;
+        transport.prepare_workdir(launch.cli, &launch.cwd, None)?;
         let mut config = Pane::build_supervisor_config_with_gateway_requirement(
             &launch.name,
             launch.cwd.clone(),
@@ -1188,6 +1184,7 @@ impl Mux {
         );
         crate::gateway::ensure_served(&config, launch.cli.backend().name())?;
         launch.cli.backend().settle_launch(&mut config)?;
+        transport.prepare(launch.cli, &mut config)?;
         let command = config.effective_command();
         if !command_resolves(command) {
             return Err(Error::pty(format!(

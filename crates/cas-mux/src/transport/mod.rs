@@ -117,7 +117,7 @@ impl HarnessTransport for AcpTransport {
         let launch = adapter.launch(config, arguments)
             .map_err(|error| Error::pty(format!("refusing to launch {command} over ACP: {error}")))?;
         let mut host: Vec<String> = ["factory", "acp-host", "--harness", adapter.cli().backend().name()].map(String::from).to_vec();
-        for (flag, value) in [("--model", launch.model), ("--prompt", launch.prompt)] {
+        for (flag, value) in [("--model", launch.model), ("--effort", launch.effort), ("--prompt", launch.prompt)] {
             host.extend(value.into_iter().flat_map(|value| [flag.to_string(), value]));
         }
         host.push("--".into());
@@ -158,7 +158,7 @@ pub fn of_kind(kind: TransportKind) -> &'static dyn HarnessTransport {
 }
 
 /// The transport `harness.<name>.transport` chooses for a new agent.
-pub(crate) fn configured(cas_root: Option<&Path>, cli: SupervisorCli) -> Result<&'static dyn HarnessTransport> {
+pub fn configured(cas_root: Option<&Path>, cli: SupervisorCli) -> Result<&'static dyn HarnessTransport> {
     #[derive(serde::Deserialize)]
     struct Document {
         #[serde(default)]
@@ -175,17 +175,14 @@ pub(crate) fn configured(cas_root: Option<&Path>, cli: SupervisorCli) -> Result<
     document.harness.transport(cli.backend().name()).map(of_kind).map_err(Error::pty)
 }
 
-/// [`HarnessTransport::prepare_workdir`] of the transport a launch in `cas_root` will use.
-pub fn prepare_workdir(cas_root: Option<&Path>, cli: SupervisorCli, cwd: &Path, config_dir: Option<&str>) -> Result<()> {
-    configured(cas_root, cli)?.prepare_workdir(cli, cwd, config_dir)
-}
-
 /// What an ACP server is started with.
 pub struct AcpLaunch {
     /// Arguments after the harness command.
     pub server_args: Vec<String>,
     /// Model the host selects once the session is open.
     pub model: Option<String>,
+    /// Effort to apply to the account model once the server names it.
+    pub effort: Option<String>,
     /// First prompt, sent as soon as the session is open.
     pub prompt: Option<String>,
 }
@@ -196,6 +193,14 @@ pub trait AcpAdapter: Sync {
 
     /// Convert the terminal launch's arguments and environment.
     fn launch(&self, config: &mut PtyConfig, arguments: Vec<String>) -> std::result::Result<AcpLaunch, String>;
+
+    /// Native commands known before the first available_commands_update.
+    fn startup_commands(&self) -> &'static [&'static str];
+
+    /// Resolve an effort-only launch against the server's default model.
+    fn default_model_with_effort(&self, _opened: &serde_json::Value, effort: &str) -> std::result::Result<String, String> {
+        Err(format!("{} cannot select effort {effort} over ACP", self.cli().display_name()))
+    }
 
     /// Whether the server takes a second prompt while one is running.
     fn prompts_during_turn(&self) -> bool;

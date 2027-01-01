@@ -36,7 +36,11 @@ impl AcpAdapter for OpenCodeAcp {
         }
         *inline = settings.to_string();
         config.env.push(("CAS_OPENCODE_TRANSPORT".into(), "acp".into()));
-        Ok(AcpLaunch { server_args: vec!["acp".into()], model: None, prompt: None })
+        Ok(AcpLaunch { server_args: vec!["acp".into()], model: None, effort: None, prompt: None })
+    }
+
+    fn startup_commands(&self) -> &'static [&'static str] {
+        &["compact", "goal", "init", "review", "automation", "opencode", "report"]
     }
 
     fn prompts_during_turn(&self) -> bool {

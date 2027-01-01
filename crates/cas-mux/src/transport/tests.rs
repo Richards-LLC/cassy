@@ -47,6 +47,22 @@ fn an_opted_in_harness_launches_its_acp_server_behind_the_pane_host() {
     assert_eq!(dir.join("antigravity-cli/brain").canonicalize().unwrap(),
         env.home().join(".gemini/antigravity-cli/brain").canonicalize().unwrap(), "transcripts stay where readers look");
 
+    let mut config = Pane::build_supervisor_config("boss", project.path().into(), Some(&root), SupervisorCli::Agy,
+        SupervisorCli::Agy, &[], Some("default"), Some("low"), None);
+    agy.prepare(SupervisorCli::Agy, &mut config).unwrap();
+    assert!(config.args.windows(3).any(|args| args == ["--effort", "low", "--"]), "{:?}", config.args);
+    let private = root.join("agy/agents/boss/config/hooks.json");
+    std::fs::write(&private, "broken").unwrap();
+    let mut mux = crate::Mux::new(24, 80);
+    mux.set_supervisor_launch(crate::SupervisorLaunch {
+        name: "boss".into(), cwd: project.path().into(), cas_root: Some(root.clone()),
+        cli: SupervisorCli::Agy, worker_cli: SupervisorCli::Agy, model: None, effort: Some("low".into()), teams: None,
+        gateway_routed: false,
+    });
+    let error = mux.preflight_supervisor_restart(&[]).unwrap_err().to_string();
+    assert!(error.contains("hooks.json"), "{error}");
+    assert_eq!(std::fs::read_to_string(private).unwrap(), "broken");
+
     let opencode = configured(Some(&root), SupervisorCli::OpenCode).unwrap();
     let mut config = worker(SupervisorCli::OpenCode, &root, "deepseek/deepseek-flash");
     opencode.prepare(SupervisorCli::OpenCode, &mut config).unwrap();

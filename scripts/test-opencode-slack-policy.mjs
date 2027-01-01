@@ -164,17 +164,33 @@ test('transcribes prompts, usage, notes, tools and turn ends of its own session'
 });
 test('follows a new conversation opened on the pane, not one a subagent or a tool opens', async () => {
   const own = async () => (await state()).opencode_session_id;
+  const prompt = (session, text) => send('session.inbox.enqueued', session, { inboxID: text, item: { type: 'user', payload: { text } } });
+  const transcript = async () => (await readFile(join(root, '.cas/opencode/sessions/opencode-test.jsonl'), 'utf8')).trim().split('\n').map(JSON.parse);
   await send('session.created', 'ses_sub', { parentID: 'ses_own' });
+  await prompt('ses_sub', 'child');
   await before('shell', {}, 'ses_own', 'call_3');
   await send('session.created', 'ses_tool');
-  hooks['execute.after']({ tool: 'shell', sessionID: 'ses_own', id: 'call_3', status: 'completed' });
+  await send('session.execution.started', 'ses_tool');
   assert.equal(await own(), 'ses_own');
   await send('session.created', 'ses_new');
+  await prompt('ses_new', 'typed');
   assert.equal(await own(), 'ses_new');
-  await send('session.execution.started', 'ses_new');
-  assert.equal((await state()).liveness, 'busy');
-  await send('session.execution.succeeded', 'ses_new');
+  assert.equal((await state()).active_tool, null);
+  for (const text of ['typed', 'relayed']) {
+    if (text === 'relayed') await prompt('ses_new', text);
+    await send('session.execution.started', 'ses_new');
+    if (text === 'typed') {
+      hooks['execute.after']({ tool: 'shell', sessionID: 'ses_own', id: 'call_3', status: 'completed' });
+      await send('session.execution.succeeded', 'ses_own');
+    }
+    assert.equal((await state()).liveness, 'busy');
+    await send('session.inbox.delivered', 'ses_new', { inboxID: text });
+    await send('session.text.ended', 'ses_new', { text: text + ' reply' });
+    await send('session.execution.succeeded', 'ses_new');
+    assert.deepEqual((await transcript()).slice(-2).map(row => [row.type, row.text]), [['prompt', text], ['turn_ended', text + ' reply']]);
+  }
   await send('session.created', 'ses_own');
+  await prompt('ses_own', 'back');
 });
 test('over ACP the recorded session is the one the server opened, never the launch id', async () => {
   const sessions = join(root, '.cas/opencode/sessions');

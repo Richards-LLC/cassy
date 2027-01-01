@@ -12,6 +12,7 @@ def say(text, message):
     send(method="session/update", params={"update": {"sessionUpdate": "agent_message_chunk", "messageId": message, "content": {"text": text}}})
 running = None
 opened = 0
+held = None
 def later():
     time.sleep(0.3); say("WOKE", "m2")
 def think():
@@ -19,10 +20,18 @@ def think():
 for line in sys.stdin:
     m = json.loads(line); method, id = m.get("method"), m.get("id")
     if method == "session/new":
-        opened += 1; time.sleep(0.2 * (opened - 1)); send(id=id, **({"error": {"message": "no room"}} if opened == 2 else {"result": {"sessionId": f"ses_{opened}"}}))
+        if held is not None:
+            send(id=held, error={"message": "Session already has an active ACP prompt: ses_1"})
+            held = None
+        opened += 1
+        send(id=id, **({"error": {"message": "no room"}} if opened == 2 else {"result": {"sessionId": f"ses_{opened}", "models": {"currentModelId": "gemini-4-neon-high"}}}))
+    elif method == "session/set_model":
+        assert m["params"]["modelId"] == "gemini-4-neon-low"
+        send(id=id, result={})
     elif method == "session/prompt":
         text = m["params"]["prompt"][0]["text"]
         if running: send(id=id, error={"message": "Session already has an active ACP prompt: ses_1"}); say("REFUSED SECOND PROMPT", "x")
+        elif text == "old question" and m["params"]["sessionId"] == "ses_1": held = id
         elif text == "write":
             running = id
             send(id=0, method="session/request_permission", params={"sessionId": "ses_1", "toolCall": {"name": "write", "rawInput": {"path": "/outside"}},
@@ -64,6 +73,48 @@ impl Shown {
     }
 }
 
+/// The same keys before and after discovery on both servers. The fake advertises
+/// commands only in response to the typed /compact, last in the batch.
+#[test]
+fn startup_and_discovered_commands_keep_typed_and_pasted_input_separate() {
+    use cas_mux::SupervisorCli::{Agy, OpenCode};
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let dir = tempfile::tempdir().unwrap();
+    env.set("CAS_ROOT", dir.path());
+    env.set("CAS_SESSION_ID", "commands");
+    for harness in [Agy, OpenCode] {
+        let shown = Shown::default();
+        let (events, inbox) = channel();
+        let options = HostOptions { harness, model: None, effort: (harness == Agy).then(|| "low".into()), prompt: None,
+            command: ["python3", "-c", SERVER].map(String::from).to_vec() };
+        let mut host = Host::new(cas_mux::transport::adapter(harness).unwrap(), options, dir.path().into(), Box::new(shown.clone()), events);
+        host.open(None).unwrap();
+        if harness == Agy { assert_eq!(host.model.as_deref(), Some("gemini-4-neon-low")); }
+        for discovered in [false, true] {
+            assert_eq!(host.session.offered.is_some(), discovered);
+            for line in ["/model", "/models", "/rewind", "/unknown", "/tmp/file", "/compact typed"] {
+                for input in [format!("\x1b[200~{line}\x1b[201~\r"), format!("{line}\r")] {
+                    let keys = host.composer.feed(input.as_bytes());
+                    host.keys(keys).unwrap();
+                    while host.prompting() {
+                        let Event::Wire(_, Wire::Message(message)) = inbox.recv_timeout(Duration::from_secs(10)).unwrap() else { panic!("server closed") };
+                        host.message(message).unwrap();
+                    }
+                }
+            }
+            let text = String::from_utf8(std::mem::take(&mut *shown.0.lock().unwrap())).unwrap();
+            for name in ["/model", "/models", "/rewind", "/unknown"] {
+                assert!(text.contains(&format!("✗ {name} is not available")) && !text.contains(&format!("GOT {name} ")), "{text}");
+                assert!(text.contains(&format!("GOT Message:/{name} @ses_1")), "{text}");
+            }
+            for line in ["/tmp/file", "/compact typed"] {
+                assert!(text.contains(&format!("GOT {line} @ses_1")) && text.contains(&format!("GOT Message:/{line} @ses_1")), "{text}");
+            }
+        }
+        host.shut_down();
+    }
+}
+
 /// One live pane: a refusal reaches the model with its reason, a background
 /// reply shows after its turn, a prompt typed mid-turn waits, and Esc cancels a
 /// model that is still writing along with the draft. Pasted text is never run,
@@ -85,25 +136,18 @@ fn the_pane_host_carries_refusals_background_replies_queued_prompts_and_cancel()
     let shown = Shown::default();
     let (events, inbox) = channel();
     let adapter = cas_mux::transport::adapter(cas_mux::SupervisorCli::OpenCode).unwrap();
-    let options = HostOptions { harness: cas_mux::SupervisorCli::OpenCode, model: None, prompt: None,
+    let options = HostOptions { harness: cas_mux::SupervisorCli::OpenCode, model: None, effort: None, prompt: None,
         command: ["python3", "-c", SERVER].map(String::from).to_vec() };
-    let (typed, ready) = channel();
     let mut host = Host::new(adapter, options, bin.path().into(), Box::new(shown.clone()), events.clone());
     std::thread::scope(|scope| {
         let running = scope.spawn(move || {
             host.open(None).unwrap();
-            ready.recv().unwrap();
             host.serve(&inbox).unwrap();
             let started = Instant::now();
             host.shut_down();
             started.elapsed()
         });
         let key = |bytes: &[u8]| events.send(Event::Input(bytes.to_vec())).unwrap();
-        // Sent before the server has listed its commands: only the typed one is a command.
-        key(b"\x1b[200~/compact early\x1b[201~\r/compact typed\r");
-        typed.send(()).unwrap();
-        shown.wait_for("GOT Message://compact early");
-        shown.wait_for("GOT /compact typed");
         key(b"\x1b[200~write\x1b[201~\r");
         shown.wait_for("GOT [system-reminder] Cassy refused a tool call and nothing ran: outside the worktree [H-29]");
         key(b"background\r");
@@ -116,26 +160,24 @@ fn the_pane_host_carries_refusals_background_replies_queued_prompts_and_cancel()
         shown.wait_for("GOT next//last");
         key(b"\x1b[200~!touch pasted\x1b[201~\r");
         shown.wait_for("GOT !touch pasted @ses_1");
-        key(b"\x1b[200~/compact is quoted\x1b[201~\r");
-        shown.wait_for("GOT Message://compact is quoted");
         key(b"!sleep 300\r\x03");
         // A `!` line shows once it has ended.
         shown.wait_for("● ! sleep 300\r");
-        key(b"/rewind\r");
-        shown.wait_for("✗ /rewind");
         key(b"long\rbefore\r/clear\rafter\r\x03");
         shown.wait_for("GOT before @ses_1");
         shown.wait_for("✗ Not sent: after");
         key(b"still\r");
         shown.wait_for("GOT still @ses_1");
-        key(b"/clear\r");
+        // The old prompt's rejection arrives between session/new and its answer.
+        key(b"old question\r/clear\r");
+        shown.wait_for("Clear cancelled pending retries");
         shown.wait_for("● New conversation");
         shown.wait_for("GOT after @ses_3");
         key(b"/exit\r");
         assert!(running.join().unwrap() < Duration::from_secs(3));
     });
     let text = String::from_utf8_lossy(&shown.0.lock().unwrap()).into_owned();
-    assert!(!text.contains("REFUSED SECOND PROMPT") && !text.contains("GOT /rewind") && !text.contains("GOT after @ses_1"), "{text}");
+    assert!(!text.contains("REFUSED SECOND PROMPT") && !text.contains("GOT old question") && !text.contains("GOT after @ses_1"), "{text}");
     assert!(!bin.path().join("pasted").exists());
     assert_eq!(std::fs::read_to_string(bin.path().join("opencode/sessions/opencode-test.acp-session")).unwrap(), "ses_3");
 }
@@ -147,7 +189,7 @@ fn the_pane_host_carries_refusals_background_replies_queued_prompts_and_cancel()
 fn a_shell_line_ends_with_its_cancel_or_with_its_pane() {
     if std::env::var_os("CAS_ACP_HOST_CHILD").is_some() {
         let command = ["python3", "-c", SERVER].map(String::from).to_vec();
-        return run(HostOptions { harness: cas_mux::SupervisorCli::OpenCode, model: None, prompt: None, command }).unwrap();
+        return run(HostOptions { harness: cas_mux::SupervisorCli::OpenCode, model: None, effort: None, prompt: None, command }).unwrap();
     }
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().to_string_lossy().into_owned();

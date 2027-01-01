@@ -59,15 +59,28 @@ impl AcpAdapter for AgyAcp {
         let dir: PathBuf = Path::new(root).join(cas_pty::AGY_AGENTS_DIRECTORY).join(name);
         private_gemini_dir(&dir, &home, cwd).map_err(|error| format!("could not prepare {}: {error}", dir.display()))?;
         let path = |path: PathBuf| path.to_string_lossy().into_owned();
+        let model = value("--model");
+        let effort = value("--effort");
         Ok(AcpLaunch {
             server_args: vec!["acp".into(), "--gemini-dir".into(), path(dir.clone()), "--disable-telemetry".into(), "--log-file".into(), path(dir.join("acp.log"))],
             // An effort agy's model names do not carry stays a separate flag on the terminal; ACP lists whole names only.
-            model: value("--model").map(|model| match value("--effort") {
+            effort: effort.clone().filter(|_| model.is_none()),
+            model: model.map(|model| match effort {
                 Some(effort) => format!("{model}-{effort}"),
                 None => model,
             }),
             prompt: value("-i"),
         })
+    }
+
+    fn startup_commands(&self) -> &'static [&'static str] {
+        &["compact", "goal", "schedule", "browser", "plan", "usage"]
+    }
+
+    fn default_model_with_effort(&self, opened: &Value, effort: &str) -> Result<String, String> {
+        let current = opened["models"]["currentModelId"].as_str()
+            .ok_or_else(|| format!("Antigravity named no default model for effort {effort}"))?;
+        Ok(format!("{}-{effort}", crate::gateway::agy_base_model(current)))
     }
 
     fn prompts_during_turn(&self) -> bool {

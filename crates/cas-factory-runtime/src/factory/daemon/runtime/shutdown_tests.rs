@@ -879,6 +879,10 @@ pub fn a_recycle_over_acp_leaves_global_antigravity_settings_alone() {
     assert!(daemon.app.preflight_worker_recycle("idle-agy", None, &spec).is_err(), "a terminal worker needs them");
     std::fs::write(cas_dir.join("config.toml"), "[harness.antigravity]\ntransport = \"acp\"\n").unwrap();
     daemon.app.preflight_worker_recycle("idle-agy", None, &spec).unwrap();
+    let private = cas_dir.join("agy/agents/idle-agy/config/hooks.json");
+    std::fs::write(private, "broken").unwrap();
+    let error = daemon.app.preflight_worker_recycle("idle-agy", None, &spec).unwrap_err().to_string();
+    assert!(error.contains("hooks.json"), "{error}");
     assert_eq!(std::fs::read_dir(&config).unwrap().count(), 1);
     assert_eq!(std::fs::read_to_string(config.join("hooks.json")).unwrap(), "not json");
 }

@@ -634,12 +634,9 @@ fn resolve_starting_supervisor(sources: &ConfigSources, at: &cas_mux::OpenCodeAt
 }
 
 fn apply_config_cli_defaults(
-    args: &FactoryArgs,
+    args: &mut FactoryArgs,
     effective_cas_dir: Option<&std::path::Path>,
-) -> Result<(FactoryArgs, bool, bool)> {
-    let worker_cli_explicit = args.worker_cli.is_some();
-    let supervisor_cli_from_cli = args.supervisor_cli_is_explicit();
-    let mut effective_args = args.clone();
+) -> Result<()> {
     // Preflight must check the harness that will start, spec override included.
     let cli_flag = args.supervisor_cli.as_deref().map(str::parse).transpose();
     if let Ok(cli_flag) = cli_flag {
@@ -656,19 +653,19 @@ fn apply_config_cli_defaults(
             Err(_) => cas_factory::configured_supervisor_cli(sources),
         };
         if let Ok(Some(cli)) = cli {
-            effective_args.supervisor_cli = Some(cli.backend().name().to_string());
+            args.supervisor_cli = Some(cli.backend().name().to_string());
         }
     }
-    if effective_args.worker_cli.is_none()
+    if args.worker_cli.is_none()
         && let Some(cas_dir) = effective_cas_dir
         && let Ok(workers) = cas_factory::resolve_workers(1, &ConfigSources {
             project_config: Some(cas_dir.join("config.toml")),
             ..Default::default()
         })
     {
-        effective_args.worker_cli = Some(workers[0].spec.cli.backend().name().to_string());
+        args.worker_cli = Some(workers[0].spec.cli.backend().name().to_string());
     }
-    Ok((effective_args, supervisor_cli_from_cli, worker_cli_explicit))
+    Ok(())
 }
 
 /// Convert a resolved recipe into the scalar fields consumed by the pane
@@ -1059,25 +1056,9 @@ pub fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&std::path::Path>
         return Ok(());
     }
 
-    let cas_dir_buf = project_root.join(".cas");
-    let effective_cas_dir = resolved_cas_root.as_deref().or_else(|| {
-        if cas_dir_buf.exists() {
-            Some(cas_dir_buf.as_path())
-        } else {
-            None
-        }
-    });
-    let (mut effective_args, supervisor_cli_from_cli, worker_cli_explicit) =
-        apply_config_cli_defaults(args, effective_cas_dir)?;
-
-    if effective_args.set_default {
-        let chosen = args.supervisor_cli.as_deref().unwrap_or(effective_args.supervisor_cli_or_default());
-        // A malformed host config stops the launch; a failed write only warns.
-        Config::load(&crate::store::known_repos::host_cas_dir())?;
-        if let Err(e) = crate::cli::provider_default::persist_supervisor_harness(chosen) {
-            eprintln!("Warning: could not persist supervisor default: {e}");
-        }
-    }
+    let supervisor_cli_from_cli = args.supervisor_cli_is_explicit();
+    let worker_cli_explicit = args.worker_cli.is_some();
+    let mut effective_args = args.clone();
     let worker_host = if let Some(train) = effective_args.worker_host.as_deref() {
         let root = crate::store::find_cas_root_from(&project_root)?;
         let host = crate::factory_session_scope::WorkerHost::resolve(&root, train).map_err(anyhow::Error::msg)?;
@@ -1093,10 +1074,8 @@ pub fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&std::path::Path>
         }
         Some(host)
     } else { None };
-    let args = &effective_args;
-
     let (session_name, preflight, replacement) =
-        match prepare_factory_session(args, &project_root, resolved_cas_root.as_deref())? {
+        match prepare_factory_session(&mut effective_args, &project_root, resolved_cas_root.as_deref())? {
             FactorySessionAction::Attach(name) => return attach(Some(name)),
             FactorySessionAction::Launch {
                 session_name,
@@ -1104,6 +1083,8 @@ pub fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&std::path::Path>
                 replacement,
             } => (session_name, preflight, replacement),
         };
+
+    let args = &effective_args;
 
     // Every refusal comes before the running session is ended.
     let LaunchPlan {
@@ -1712,10 +1693,29 @@ enum FactorySessionAction {
 }
 
 fn prepare_factory_session(
-    args: &FactoryArgs,
+    args: &mut FactoryArgs,
     project_root: &std::path::Path,
     cas_root: Option<&std::path::Path>,
 ) -> Result<FactorySessionAction> {
+    let cas_dir_buf = project_root.join(".cas");
+    let effective_cas_dir = cas_root.or_else(|| {
+        if cas_dir_buf.exists() {
+            Some(cas_dir_buf.as_path())
+        } else {
+            None
+        }
+    });
+    let explicit_supervisor_cli = args.supervisor_cli.clone();
+    let launch_defaults = apply_config_cli_defaults(args, effective_cas_dir);
+
+    if args.set_default && launch_defaults.is_ok() {
+        let chosen = explicit_supervisor_cli.as_deref().unwrap_or(args.supervisor_cli_or_default());
+        // A malformed host config stops the launch; a failed write only warns.
+        Config::load(&crate::store::known_repos::host_cas_dir())?;
+        if let Err(e) = crate::cli::provider_default::persist_supervisor_harness(chosen) {
+            eprintln!("Warning: could not persist supervisor default: {e}");
+        }
+    }
     let mut replacement = None;
     let codex_home = if cas_mux::gateway::routes_supervisor_client(
         cas_root,
@@ -1795,6 +1795,7 @@ fn prepare_factory_session(
         }
     }
 
+    launch_defaults?;
     let preflight = preflight_factory_launch(args, project_root, cas_root)?;
     let theme = crate::ui::theme::ActiveTheme::default();
     let mut stdout = std::io::stdout();
@@ -2246,7 +2247,7 @@ mod tests {
         let root = crate::store::init_cas_dir(&project).unwrap();
         std::fs::write(
             root.join("config.toml"),
-            "[logging]\nlog_dir = 'runtime-traces'\n",
+            "[logging]\nlog_dir = 'runtime-traces'\n[llm]\nlocal_only = true\n[llm.supervisor]\nharness = 'claude'\n",
         )
         .unwrap();
         let manager = SessionManager::new();
@@ -2271,14 +2272,8 @@ mod tests {
                 .collect::<std::collections::BTreeSet<_>>()
         };
         let before = session_dirs();
-        let mut args = FactoryArgs {
-            attach: true,
-            // Attaching reuses a daemon; it must not probe a new launch's harness.
-            supervisor_cli: Some("invalid-harness".into()),
-            no_worktrees: true,
-            ..Default::default()
-        };
-        let action = prepare_factory_session(&args, &project, Some(&root));
+        let mut args = parse_factory_flags(&["--attach", "--no-worktrees"]);
+        let action = prepare_factory_session(&mut args, &project, Some(&root));
         assert_eq!(
             session_dirs(),
             before,
@@ -2295,8 +2290,12 @@ mod tests {
                 .exists()
         );
 
-        // An actual unnamed launch refusal gets one project-scoped log, not a new session.
         args.legacy = true;
+        let refusal = prepare_factory_session(&mut args, &project, Some(&root)).err().unwrap();
+        assert!(refusal.to_string().contains("llm.local_only=true"), "{refusal}");
+
+        // An actual unnamed preflight refusal gets one project-scoped log, not a new session.
+        args.supervisor_cli = Some("invalid-harness".into());
         // Keep the missing-store row outside HOME so its ancestor is not the host .cas.
         let uninitialized = tempfile::tempdir().unwrap();
         env.remove("CAS_ROOT");
@@ -2313,7 +2312,7 @@ mod tests {
             ),
         ] {
             for _ in 0..2 {
-                let error = prepare_factory_session(&args, cwd, cas_root).err().unwrap();
+                let error = prepare_factory_session(&mut args, cwd, cas_root).err().unwrap();
                 let error = format!("{error:#}");
                 assert!(
                     !uninitialized.path().join(".cas").exists(),
@@ -3029,13 +3028,13 @@ mod tests {
             let route = &cas_factory::registry().unwrap().lanes[lane];
             let expected_model = route.candidates.iter().chain(&route.fallbacks).map(|id| &recipes[id])
                 .find(|recipe| recipe.harness == expected_cli).unwrap().model.as_str();
-            let raw_args = FactoryArgs {
+            let mut effective_args = FactoryArgs {
                 lane: Some(lane.to_string()),
                 workers: 2,
                 ..Default::default()
             };
-            let (effective_args, _, worker_cli_explicit) =
-                apply_config_cli_defaults(&raw_args, Some(&root)).unwrap();
+            let worker_cli_explicit = effective_args.worker_cli.is_some();
+            apply_config_cli_defaults(&mut effective_args, Some(&root)).unwrap();
             assert_eq!(
                 effective_args.worker_cli.as_deref(),
                 Some("claude"),
@@ -3072,14 +3071,14 @@ mod tests {
         let std_ctx_for_reject =
             crate::factory_auth_health::collect_lane_capability_context(&root, "standard").unwrap();
         for explicit_cli in ["claude", "codex"] {
-            let explicit_args = FactoryArgs {
+            let mut effective_explicit = FactoryArgs {
                 lane: Some("standard".to_string()),
                 worker_cli: Some(explicit_cli.to_string()),
                 workers: 1,
                 ..Default::default()
             };
-            let (effective_explicit, _, worker_cli_explicit) =
-                apply_config_cli_defaults(&explicit_args, Some(&root)).unwrap();
+            let worker_cli_explicit = effective_explicit.worker_cli.is_some();
+            apply_config_cli_defaults(&mut effective_explicit, Some(&root)).unwrap();
             assert!(worker_cli_explicit, "{explicit_cli}");
             let err = resolve_cli_lane_specs(
                 &root,

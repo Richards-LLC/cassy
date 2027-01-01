@@ -55,10 +55,10 @@ fn cli_and_commander_initial_workers_use_the_stock_model_under_every_supervisor(
     std::fs::create_dir(&root).unwrap();
     for cli in [Codex, Claude, Grok, Agy, OpenCode] {
         let name = cli.backend().name();
-        let direct = parse_factory_flags(&["--supervisor-cli", name]);
-        let (effective, _, explicit) = apply_config_cli_defaults(&direct, Some(&root)).unwrap();
-        assert!(!explicit);
-        assert_eq!(effective.worker_cli_or_default(), "claude");
+        let mut direct = parse_factory_flags(&["--supervisor-cli", name]);
+        assert!(direct.worker_cli.is_none());
+        apply_config_cli_defaults(&mut direct, Some(&root)).unwrap();
+        assert_eq!(direct.worker_cli_or_default(), "claude");
 
         let args = crate::hub::server::factory_daemon_args(project.path(), "demo", 2, cli.into());
         let flags: Vec<_> = args[1..].iter().map(|arg| arg.to_str().unwrap()).collect();
@@ -195,17 +195,15 @@ fn explicit_supervisor_cli_claude_is_distinguishable_from_omission_cas_ef1d() {
     assert_eq!(omitted.supervisor_cli, None);
     assert!(!omitted.supervisor_cli_is_explicit());
     assert_eq!(omitted.supervisor_cli_or_default(), "claude");
-    let (effective_omitted, from_cli_omitted, _) =
-        apply_config_cli_defaults(&omitted, Some(&project_cas)).unwrap();
-    assert!(!from_cli_omitted);
+    let mut effective_omitted = omitted.clone();
+    apply_config_cli_defaults(&mut effective_omitted, Some(&project_cas)).unwrap();
     assert_eq!(effective_omitted.supervisor_cli.as_deref(), Some("codex"));
 
     let explicit = parse_factory_flags(&["--supervisor-cli", "claude"]);
     assert_eq!(explicit.supervisor_cli.as_deref(), Some("claude"));
     assert!(explicit.supervisor_cli_is_explicit());
-    let (effective_explicit, from_cli_explicit, _) =
-        apply_config_cli_defaults(&explicit, Some(&project_cas)).unwrap();
-    assert!(from_cli_explicit);
+    let mut effective_explicit = explicit.clone();
+    apply_config_cli_defaults(&mut effective_explicit, Some(&project_cas)).unwrap();
     assert_eq!(effective_explicit.supervisor_cli.as_deref(), Some("claude"));
 
     let config = project_cas.join("config.toml");
@@ -219,9 +217,10 @@ models = ["local/build"]
 harness = "opencode"
 model = "local/build"
 "#).unwrap();
-    let error = apply_config_cli_defaults(&explicit, Some(&project_cas)).unwrap_err();
+    let error = apply_config_cli_defaults(&mut effective_explicit, Some(&project_cas)).unwrap_err();
     assert!(error.to_string().contains("llm.supervisor.harness=\"claude\""), "{error}");
-    let (local, _, _) = apply_config_cli_defaults(&omitted, Some(&project_cas)).unwrap();
+    let mut local = omitted;
+    apply_config_cli_defaults(&mut local, Some(&project_cas)).unwrap();
     assert_eq!(local.supervisor_cli.as_deref(), Some("opencode"));
 
     // A spec override or factory harness beats the harness a lower model implies.
@@ -230,14 +229,14 @@ model = "local/build"
         ("[llm.supervisor]\nmodel = \"grok-4.5\"\n[factory.supervisor]\ncli = \"claude\"\n", None),
     ] {
         std::fs::write(&config, settings).unwrap();
-        let args = FactoryArgs { supervisor_spec: spec.map(String::from), ..FactoryArgs::default() };
-        let (effective, _, _) = apply_config_cli_defaults(&args, Some(&project_cas)).unwrap();
+        let mut effective = FactoryArgs { supervisor_spec: spec.map(String::from), ..FactoryArgs::default() };
+        apply_config_cli_defaults(&mut effective, Some(&project_cas)).unwrap();
         assert_eq!(effective.supervisor_cli.as_deref(), Some("claude"), "{settings}");
     }
     std::fs::remove_file(&config).unwrap();
 
     let sources = ConfigSources {
-        cli_flag: from_cli_explicit.then_some(cas_mux::SupervisorCli::Claude),
+        cli_flag: explicit.supervisor_cli_is_explicit().then_some(cas_mux::SupervisorCli::Claude),
         user_config: Some(host_cas.join("config.toml")),
         project_config: Some(project_cas.join("config.toml")),
         ..ConfigSources::default()

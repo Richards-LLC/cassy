@@ -25,7 +25,7 @@ for line in sys.stdin:
                 "options": [{"optionId": "once", "kind": "allow_once"}, {"optionId": "no", "kind": "reject_once"}]})
         elif text == "background": say("STARTED", "m1"); send(id=id, result={"stopReason": "end_turn"}); threading.Thread(target=later).start()
         elif text == "long": running = id
-        else: say("GOT " + text, str(id)); send(id=id, result={"stopReason": "end_turn"})
+        else: say("GOT " + text.replace("\n", "/"), str(id)); send(id=id, result={"stopReason": "end_turn"})
     elif method == "session/cancel": send(id=running, result={"stopReason": "cancelled"}); running = None
     elif method is None: assert m["result"]["outcome"]["optionId"] == "no"; send(id=running, result={"stopReason": "cancelled"}); running = None
     elif id is not None: send(id=id, result={})
@@ -98,7 +98,7 @@ fn the_pane_host_carries_refusals_background_replies_queued_prompts_and_cancel()
         key(b"last\r");
         shown.wait_for("esc interrupt");
         key(b"\x1b");
-        shown.wait_for("GOT next\n\nlast");
+        shown.wait_for("GOT next//last");
         events.send(Event::InputClosed).unwrap();
         assert!(running.join().unwrap() < Duration::from_secs(3));
     });

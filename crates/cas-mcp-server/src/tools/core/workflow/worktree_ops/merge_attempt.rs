@@ -732,7 +732,7 @@ impl CasCore {
                             scoped_task.as_deref().map(|task| task.id.as_str()).unwrap_or_default())
                     } else if let Some(task) = scoped_task.as_deref()
                         && let Some(close) = self.close_contained_parked_delivery(
-                            task, &worktree.branch, &worktree.parent_branch, &target_tip,
+                            task, &worktree.branch, &worktree.parent_branch, &target_tip, &config,
                         ).await
                     {
                         use crate::tools::core::task::lifecycle::merge_close::CassyMergeClose;

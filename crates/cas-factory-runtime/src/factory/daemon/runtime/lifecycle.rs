@@ -789,6 +789,7 @@ pub mod worker_attention_tests {
         env.set("CAS_FACTORY_SESSION", "repeat-review-sweep");
         let temp = tempfile::tempdir().unwrap();
         let root = crate::store::init_cas_dir(temp.path()).unwrap();
+        std::fs::write(root.join("config.toml"), "[verification]\nadvisory_only=false\n").unwrap();
         register_supervisor(&root, "repeat-review-sweep");
         let tasks = crate::store::open_task_store_local(&root).unwrap();
         let mut train = Task::new("cas-2373-train".into(), "Train".into());
@@ -2132,7 +2133,10 @@ pub mod worker_attention_tests {
             assert!(rows[0].prompt.contains(&format!("merge_commit=\"{}\"", observation.merge_commit.as_deref().unwrap())));
             assert_eq!(rows[0].origin, Some(cas_store::QueueOrigin::Daemon));
 
-            for (id, old_approval) in [("cas-unreviewed", false), ("cas-new-cycle", true)] {
+            for (id, old_approval, advisory) in [
+                ("cas-unreviewed", false, false), ("cas-new-cycle", true, false), ("cas-advisory", false, true),
+            ] {
+                std::fs::write(cas_dir.join("config.toml"), format!("[verification]\nadvisory_only={advisory}\n")).unwrap();
                 let mut missing = cas_types::Task::new(id.into(), "Merged without reusable approval".into());
                 missing.status = cas_types::TaskStatus::AwaitingMerge;
                 missing.assignee = task.assignee.clone();
@@ -2156,6 +2160,12 @@ pub mod worker_attention_tests {
                 let rows: Vec<_> = crate::store::open_prompt_queue_store(&cas_dir).unwrap().peek_all(20).unwrap().into_iter()
                     .filter(|row| row.prompt.contains(id)).collect();
                 assert_eq!(rows.len(), 1, "one recovery per immutable merge");
+                if advisory {
+                    assert_eq!(rows[0].target, "delivery-worker");
+                    assert!(crate::supervisor_message_wakes::quiet(&rows[0].prompt));
+                    assert_eq!(task_store.get(id).unwrap().deliverables.delivery_pr_merge_commit, observed.merge_commit);
+                    continue;
+                }
                 assert_eq!(rows[0].target, "supervisor", "missing approval belongs to supervisor recovery");
                 assert_eq!(rows[0].factory_session.as_deref(), Some("delivery-owner"));
                 assert!(crate::store::open_supervisor_queue_store(&cas_dir).unwrap().peek("watcher-id", 10).unwrap().is_empty(),

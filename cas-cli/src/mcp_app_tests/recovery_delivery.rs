@@ -1441,6 +1441,32 @@ async fn pr_into_develop_reconciles_through_post_merge_verifier_gh2282() {
 }
 
 #[tokio::test]
+async fn reconcile_closes_contained_pr_with_pending_advisory_reviews() {
+    let mut env = TestEnvGuard::temp_home();
+    let (fixture, supervisor, tasks) = parked_for(&mut env, "develop").await;
+    let root = &supervisor.cas_root;
+    let mut config = crate::config::Config::load(root).unwrap();
+    config.set("verification.advisory_only", "true").unwrap();
+    config.save(root).unwrap();
+    let deadline = chrono::Utc::now() + chrono::Duration::hours(1);
+    // Fill the blocking-review cap, including a pending review of the landed PR.
+    for id in ["cas-review-a", "cas-review-b", "cas-review-c", TASK] {
+        if id != TASK {
+            let mut waiting = cas_types::Task::new(id.into(), "Other pending review".into());
+            waiting.status = TaskStatus::AwaitingMerge;
+            tasks.add(&waiting).unwrap();
+        }
+        cas_store::create_verification_dispatch(root, id, WORKER, "supervisor-session", deadline).unwrap();
+    }
+    let repo = fixture.dir.path();
+    merge_into(repo, "develop", BRANCH, "Merge externally reviewed PR");
+    crate::factory_delivery_wake::reconcile_contained(root, "reconcile-fixture").await.unwrap();
+    let task = tasks.get(TASK).unwrap();
+    assert_eq!(task.status, TaskStatus::Closed, "{}", task.notes);
+    assert_eq!(task.deliverables.green_merge_commit, Some(git(repo, &["rev-parse", "develop"])));
+}
+
+#[tokio::test]
 async fn reconcile_closes_landed_open_start_only_delivery() {
     use crate::mcp::tools::core::task::list_ready_tasks;
 

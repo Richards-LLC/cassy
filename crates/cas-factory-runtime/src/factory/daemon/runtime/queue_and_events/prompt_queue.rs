@@ -1983,7 +1983,15 @@ impl FactoryDaemon {
                                 pointer.as_deref().unwrap_or(&prompt_with_instructions), Some(queued.id),
                             )
                         };
-                        match self.app.mux.begin_inject(&pane_target, &payload) {
+                        let operator_tool_check = if is_supervisor_target && wake_sender == WakeSender::Operator
+                            && harness == cas_mux::SupervisorCli::Claude && pane_state.tool_call == ToolCallEvidence::InFlight
+                        {
+                            self.queue_jobs.prompt_preparation.recipient(&pane_target)
+                                .and_then(|inputs| inputs.transcript.clone())
+                                .map(|path| Box::new(move || cas_observe::transcript_evidence::transcript_has_in_flight_tool_call(&path, harness))
+                                    as Box<dyn FnOnce() -> bool + Send>)
+                        } else { None };
+                        match self.app.mux.begin_inject_with_tool_check_at(&pane_target, &payload, std::time::Instant::now(), operator_tool_check) {
                             Ok(cas_mux::InjectStart::Started(ticket)) => {
                                 self.urgent_injects.owners.insert(ticket,
                                     super::super::inject_commands::UrgentInject::NormalRow {

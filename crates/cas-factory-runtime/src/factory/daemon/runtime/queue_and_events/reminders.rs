@@ -335,7 +335,19 @@ pub fn run_reminder_scan(scan: ReminderScanInput) {
         }
     };
 
-    let split_ready: Vec<_> = reminder_store.get_event_reminders("epic_split_decided")
+    use cas_notices::reminders::{PROCESS_EXIT_EVENT, WatchedProcess};
+    let process_ready = reminder_store.get_event_reminders(PROCESS_EXIT_EVENT)
+        .unwrap_or_default().into_iter()
+        .filter(|row| row.session_id.as_deref() == Some(&session_name) && !row.cross_session)
+        .filter_map(|row| {
+            let process: WatchedProcess = serde_json::from_value(row.trigger_filter.clone()?).ok()?;
+            process.exited().then(|| (row, ReminderTriggerContext {
+                event_type: PROCESS_EXIT_EVENT.into(),
+                description: format!("Process {} exited", process.pid),
+                data: serde_json::json!({"pid": process.pid}),
+            }))
+        });
+    let local_ready: Vec<_> = reminder_store.get_event_reminders("epic_split_decided")
         .unwrap_or_default().into_iter().filter_map(|reminder| {
             let id = reminder.trigger_filter.as_ref()?.get("split_id")?.as_str()?;
             let split = cas_store::get_epic_split(&cas_dir, id).ok()??;
@@ -348,9 +360,9 @@ pub fn run_reminder_scan(scan: ReminderScanInput) {
                 data,
             };
             Some((reminder, context))
-        }).collect();
+        }).chain(process_ready).collect();
     let any_due = !due_reminders.is_empty()
-        || !split_ready.is_empty()
+        || !local_ready.is_empty()
         || !events.is_empty()
         || !external_ready.is_empty()
         || !ci_wakes.is_empty();
@@ -422,7 +434,7 @@ pub fn run_reminder_scan(scan: ReminderScanInput) {
         );
     }
 
-    for (reminder, context) in &split_ready {
+    for (reminder, context) in &local_ready {
         if reminder_matches_factory_session(reminder.session_id.as_deref(), reminder.cross_session, &session_name) {
             fire_reminder(reminder, &reminder_store, &supervisor_queue, &prompt_queue,
                 &session_name, &supervisor_name, &agent_id_to_name, Some(context), &cas_dir);

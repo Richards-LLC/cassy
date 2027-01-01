@@ -75,3 +75,46 @@ async fn bound_task_reminder_survives_phase_and_observes_remote_close_cas_d8a1()
     // daemon cancelled it: cancellation must be idempotent at that seam.
     crate::ui::factory::daemon::runtime::queue_and_events::reminders::cancel_task_reminder(reminders.as_ref(), &stale).unwrap();
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn process_exit_wakes_idle_codex_once() {
+    use crate::ui::factory::daemon::runtime::queue_and_events::reminders::{ReminderScanInput, run_reminder_scan};
+    use crate::ui::factory::daemon::runtime::supervisor_single_turn_tests::{fixture_child, fixture_for, typed_once};
+    use std::process::{Command, Stdio};
+
+    if !fixture_child("factory_app_tests::reminder_lifecycle::process_exit_wakes_idle_codex_once") { return; }
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let (root, mut daemon) = fixture_for(cas_mux::SupervisorCli::Codex).await;
+    env.set("CAS_FACTORY_SESSION", &daemon.session_name);
+    let cas = daemon.app.cas_dir().to_owned();
+    let owner = crate::store::open_agent_store(&cas).unwrap().get("single-sup").unwrap();
+    let service = subdir_hooks().service_for_owner(&cas, &owner);
+    let mut job = Command::new("cat").stdin(Stdio::piped()).spawn().unwrap();
+    let pid = job.id();
+    let body = "Read the completed job log";
+    service.coordination(serde_json::json!({
+        "action": "remind", "remind_event": "process_exit", "remind_message": body,
+        "remind_filter": serde_json::json!({"pid": pid}).to_string()
+    })).await;
+    let scan = || run_reminder_scan(ReminderScanInput {
+        cas_dir: cas.clone(), session_name: daemon.session_name.clone(), supervisor_name: owner.name.clone(),
+        agent_id_to_name: HashMap::from([(owner.id.clone(), owner.name.clone())]),
+        events: vec![], external_ready: vec![], ci_wakes: vec![],
+    });
+    scan();
+    let reminders = crate::store::open_reminder_store(&cas).unwrap();
+    assert_eq!(reminders.list_pending(&owner.id).unwrap().len(), 1);
+    let queue = crate::store::open_prompt_queue_store(&cas).unwrap();
+    assert!(queue.peek_all(10).unwrap().is_empty());
+    drop(job.stdin.take());
+    assert!(job.wait().unwrap().success());
+    scan();
+    scan();
+    let fired = reminders.list_recently_fired(60).unwrap();
+    assert_eq!(fired.len(), 1);
+    assert_eq!(fired[0].fired_event.as_ref().unwrap()["data"]["pid"], pid);
+    let wakes = queue.peek_all(10).unwrap();
+    assert_eq!(wakes.len(), 1);
+    assert!(wakes[0].prompt.contains(body));
+    typed_once(&root, &mut daemon, &format!("(msg {})", wakes[0].id)).await;
+}

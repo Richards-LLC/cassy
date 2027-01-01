@@ -1122,7 +1122,7 @@ pub async fn cas_aa152_codex_dispatch_enforces_sender_policy_during_tools_and_id
                 let expected = sender == "operator" || (!busy && matches!(sender, "worker" | "director" | "supervisor" | "daemon"));
                 let context = format!("{sender}/busy={busy}/oversized={oversized}");
                 let inputs = daemon.queue_jobs.prompt_preparation.recipient(&name).unwrap();
-                assert!(inputs.has_transcript, "{context}: dispatch must read the native rollout");
+                assert!(inputs.transcript.is_some(), "{context}: dispatch must read the native rollout");
                 assert_eq!(inputs.tool_call == super::queue_and_events::ToolCallEvidence::InFlight, busy, "{context}");
                 if expected {
                     if sender == "operator" {

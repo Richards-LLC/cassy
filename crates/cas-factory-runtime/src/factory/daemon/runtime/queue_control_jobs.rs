@@ -426,7 +426,7 @@ use std::collections::HashMap;
 pub struct RecipientInputs {
     pub latest: HarnessObservations,
     pub tool_call: ToolCallEvidence,
-    pub has_transcript: bool,
+    pub transcript: Option<PathBuf>,
     pub wait: WorkerWaitState,
     active_until: Option<chrono::DateTime<chrono::Utc>>,
     first_prompt_until: Option<chrono::DateTime<chrono::Utc>>,
@@ -461,7 +461,7 @@ impl RecipientInputs {
         }
     }
     pub fn mid_turn(&self) -> Option<bool> {
-        if !self.has_transcript {
+        if self.transcript.is_none() {
             return None;
         }
         Some(match (&self.latest.wake, &self.latest.completion) {
@@ -474,7 +474,7 @@ impl RecipientInputs {
     /// turn start. Unlike [`Self::mid_turn`], a read tail with no turn record
     /// (a turn longer than the read window) is not evidence of an ended turn.
     pub fn turn_completed(&self) -> bool {
-        self.has_transcript
+        self.transcript.is_some()
             && self.latest.completion.as_ref().is_some_and(|end| {
                 self.latest.wake.as_ref().is_none_or(|start| end.at > start.at)
             })
@@ -509,7 +509,7 @@ fn unknown_wake_inputs(
                     RecipientInputs {
                         latest: Default::default(),
                         tool_call: ToolCallEvidence::Unknown,
-                        has_transcript: false,
+                        transcript: None,
                         wait: WorkerWaitState {
                             harness_waiting_for_input: false,
                             task_blocked: false,
@@ -885,7 +885,7 @@ fn read_wake_inputs(
                 RecipientInputs {
                     latest: Default::default(),
                     tool_call: ToolCallEvidence::Unknown,
-                    has_transcript: false,
+                    transcript: None,
                     active_until: None,
                     first_prompt_until: None,
                     unknown_observed_at: Some(now),
@@ -953,7 +953,7 @@ fn read_wake_inputs(
             RecipientInputs {
                 latest,
                 tool_call,
-                has_transcript: path.is_some(),
+                transcript: path,
                 active_until,
                 first_prompt_until,
                 unknown_observed_at: None,

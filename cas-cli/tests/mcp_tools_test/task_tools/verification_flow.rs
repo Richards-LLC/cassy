@@ -7161,7 +7161,7 @@ async fn test_epic_close_refuses_an_epic_branch_that_never_reached_the_default_b
         repo,
         &["remote", "add", "origin", "git@github.com:org/cas-9452.git"],
     );
-    std::fs::write(repo.join("seed.txt"), "seed\n").unwrap();
+    std::fs::write(repo.join("seed.txt"), "seed\nobsolete\n").unwrap();
     proof_boundary_git(repo, &["add", "seed.txt"]);
     proof_boundary_git(repo, &["commit", "-q", "-m", "seed"]);
     proof_boundary_git(repo, &["checkout", "-q", "-b", "epic/cas-9452"]);
@@ -7246,6 +7246,97 @@ async fn test_epic_close_refuses_an_epic_branch_that_never_reached_the_default_b
     assert!(board.contains("epic_shipping: shipped default=main"), "{board}");
     let closed = extract_text(close("epic branch merged").await.expect("epic close returns"));
     assert!(closed.contains("Closed task:"), "a merged epic closes: {closed}");
+
+    // The declared epic lands by squash. A second child was reverted before
+    // the squash, while the first child's change survived.
+    let git = |args: &[&str]| proof_boundary_git(repo, args);
+    git(&["checkout", "-q", "epic/cas-9452"]);
+    let delivered = head_of(repo);
+    std::fs::write(repo.join("removed.txt"), "second child").unwrap();
+    git(&["add", "removed.txt"]);
+    git(&["commit", "-qm", "second child"]);
+    let removed = head_of(repo);
+    git(&["revert", "--no-edit", "HEAD"]);
+    std::fs::write(repo.join("extra.txt"), "other epic work").unwrap();
+    std::fs::write(repo.join("seed.txt"), "seed\n").unwrap();
+    git(&["add", "extra.txt", "seed.txt"]);
+    git(&["commit", "-qm", "other epic work"]);
+    let source = head_of(repo);
+    git(&["checkout", "-q", "main"]);
+    git(&["merge", "--squash", "epic/cas-9452"]);
+    git(&["commit", "-qm", "land epic"]);
+    let landing = head_of(repo);
+    let remote = TempDir::new().unwrap();
+    ci_check_run::local_ssh_origin(repo, remote.path(), &["main", "epic/cas-9452"]);
+    let pull = serde_json::json!([{
+        "state": "MERGED", "headRefName": "epic/cas-9452", "headRefOid": source,
+        "baseRefName": "main", "mergeCommit": {"oid": landing}, "isCrossRepository": false,
+    }]);
+    cas::test_paths::warm_stub(&gh, &format!(r#"#!/bin/sh
+case "$1 $2" in
+'pr list') echo '{pull}' ;;
+'repo view') echo '{{"nameWithOwner":"org/cas-9452"}}' ;;
+*) exit 1 ;;
+esac
+"#));
+    let add_child = |id: &str, anchor: String| {
+        let mut child = cas::types::Task::new(id.into(), id.into());
+        child.status = TaskStatus::Closed;
+        child.deliverables.factory_branch_anchor = Some(anchor);
+        task_store.add(&child).unwrap();
+        task_store.add_dependency(&cas::types::Dependency::new(
+            child.id, declared.id.clone(), cas::types::DependencyType::ParentChild,
+        )).unwrap();
+    };
+    let publish = |version: &str, sha: &str| {
+        git(&["tag", version, sha]);
+        let mut event = cas_store::NewQualityEvent::new(format!("release|{version}"), cas_store::QualityPayload::Release {
+            commit_to_main_minutes: None, main_to_published_minutes: None, ejections: 0, rescues: 0,
+        });
+        event.release_version = Some(version.into());
+        cas_store::record_quality_event(&cas_dir, &event).unwrap();
+    };
+    // Inspect an installed binary separately from the latest publication.
+    std::fs::create_dir_all(repo.join("cas-cli")).unwrap();
+    std::fs::write(repo.join("cas-cli/Cargo.toml"), "[package]\nname = \"cas\"\n").unwrap();
+    let bin = test_env.home().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let path = std::env::var_os("PATH").unwrap();
+    test_env.set("PATH", std::env::join_paths(
+        std::iter::once(bin.clone()).chain(std::env::split_paths(&path))
+    ).unwrap());
+    let install = |hash: &str| cas::test_paths::warm_stub(
+        &bin.join("cas"), &format!("#!/bin/sh\necho 'cas 1.1.0 ({hash})'\n"),
+    );
+    add_child("cas-9452-delivered", delivered.clone());
+    install(&delivered);
+    publish("v1.0.0", &delivered);
+    let board = epic_status_of(declared.id.clone()).await;
+    assert!(board.contains("epic_shipping: shipped") && board.contains("Published: unknown")
+        && board.contains("Installed: unknown"), "{board}");
+    install(&landing);
+    publish("v1.1.0", &landing);
+    let board = epic_status_of(declared.id.clone()).await;
+    assert!(board.contains(&format!("Published: confirmed v1.1.0 {landing}")), "{board}");
+    assert!(board.contains(&format!("Installed: confirmed 1.1.0 {landing}")), "{board}");
+    std::fs::write(repo.join("seed.txt"), "seed\nobsolete\nunrelated\n").unwrap();
+    git(&["commit", "-qam", "restore deleted line alongside unrelated work"]);
+    publish("v1.1.1", "HEAD");
+    let board = epic_status_of(declared.id.clone()).await;
+    assert!(board.contains("Published: unknown"), "{board}");
+    assert!(board.contains(&format!("Installed: confirmed 1.1.0 {landing}")), "{board}");
+
+    git(&["restore", "--source", &landing, "--staged", "--worktree", "seed.txt"]);
+    git(&["rm", "extra.txt"]);
+    git(&["commit", "-qm", "drop other epic work"]);
+    publish("v1.2.0", "HEAD");
+    let board = epic_status_of(declared.id.clone()).await;
+    assert!(board.contains("Published: unknown"), "{board}");
+    assert!(board.contains(&format!("Installed: confirmed 1.1.0 {landing}")), "{board}");
+    publish("v1.3.0", &landing);
+    add_child("cas-9452-reverted", removed);
+    let board = epic_status_of(declared.id.clone()).await;
+    assert!(board.contains("Published: unknown") && board.contains("Installed: unknown"), "{board}");
 }
 
 #[tokio::test]

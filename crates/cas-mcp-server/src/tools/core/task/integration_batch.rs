@@ -92,15 +92,16 @@ fn squash_content_survives(
     let origin = format!("origin/{target}");
     let target = if ancestor(repo, squash, &origin) { &origin } else { target };
     let Some(target) = revision(repo, target) else { return false; };
-    squash_content_survives_on_commit(repo, parent, squash, &target, squash_delta)
+    let Some(current) = tree_delta(repo, squash, &target) else { return false; };
+    squash_content_survives_on_commit(repo, parent, squash, &target, squash_delta, &current)
 }
 
 fn squash_content_survives_on_commit(
     repo: &Path, parent: &str, squash: &str, target: &str,
     squash_delta: &BTreeMap<Vec<u8>, (String, String)>,
+    current: &BTreeMap<Vec<u8>, (String, String)>,
 ) -> bool {
     let Some(before) = tree_delta(repo, squash, parent) else { return false; };
-    let Some(current) = tree_delta(repo, squash, target) else { return false; };
     for (path, (mode, blob)) in squash_delta {
         let Some((old_mode, old_blob)) = before.get(path) else { return false };
         let Some((now_mode, now_blob)) = current.get(path) else { continue };
@@ -226,16 +227,152 @@ impl CasCore {
     }
 }
 
+/// A squash can retain its whole net delta while omitting a reverted member.
+/// Check the member's own range against the exact commit under inspection.
+fn effect_survives(repo: &Path, base: Option<&str>, head: &str, build: &str) -> bool {
+    if !full_sha(head) || !full_sha(build) { return false; }
+    let parent;
+    let base = match base {
+        Some(base) if full_sha(base) && ancestor(repo, base, head) => base,
+        Some(_) => return false,
+        None => {
+            let Some(first) = revision(repo, &format!("{head}^1")) else { return false; };
+            parent = first;
+            &parent
+        }
+    };
+    let Some(delta) = final_delta(repo, base, head) else { return false; };
+    build_retains_delta(repo, base, head, build, &delta)
+}
+
+fn build_retains_delta(
+    repo: &Path, base: &str, head: &str, build: &str,
+    delta: &BTreeMap<Vec<u8>, (String, String)>,
+) -> bool {
+    if head == build { return true; }
+    let Some(changes) = tree_delta(repo, head, build) else { return false; };
+    let mut evolved = false;
+    for path in delta.keys().filter(|path| changes.contains_key(*path)) {
+        let Ok(path) = std::str::from_utf8(path) else { return false; };
+        // Line ownership alone has no added lines to follow for a deletion.
+        if !crate::delivery_identity::effect_stands(repo, base, head, build, path).unwrap_or(false) {
+            return false;
+        }
+        evolved = true;
+    }
+    !evolved || (ancestor(repo, head, build)
+        && squash_content_survives_on_commit(repo, base, head, build, delta, &changes))
+}
+
+/// The installed Cassy binary can only attest to its own source repository.
+pub(crate) fn installed_build(repo: &Path) -> Option<(String, String)> {
+    if !crate::quality_ledger::is_cassy_source(&repo.join(".cas")) { return None; }
+    let (version, Some(hash)) = crate::factory_binary_skew::installed_identity()? else { return None; };
+    if !(7..=64).contains(&hash.len()) || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let sha = revision(repo, &hash)?;
+    sha.starts_with(&hash).then_some((version, sha))
+}
+
+fn epic_tip_survives(repo: &Path, target: &str, tip: &str, base: Option<&str>, build: &str) -> bool {
+    if !full_sha(tip) || !ancestor(repo, tip, target) || !ancestor(repo, tip, build) {
+        return false;
+    }
+    if let Some(base) = base {
+        return effect_survives(repo, Some(base), tip, build);
+    }
+    // A root-only epic ref carries no epic commits. Read the raw parent headers
+    // so a shallow boundary cannot masquerade as an empty branch.
+    if git(repo, &["cat-file", "commit", tip]).is_some_and(|raw|
+        raw.split(|byte| *byte == b'\n').nth(1).is_some_and(|line| line.starts_with(b"author ")))
+    {
+        return true;
+    }
+    let range = format!("{tip}..{target}");
+    let Some(merges) = git(repo, &["rev-list", "--first-parent", "--merges", "--parents",
+        "--max-parents=2", &range, "--"]) else { return false; };
+    String::from_utf8_lossy(&merges).lines().any(|line| {
+        let mut fields = line.split_whitespace();
+        let (Some(merge), Some(parent), Some(source)) = (fields.next(), fields.next(), fields.next())
+            else { return false; };
+        source == tip && ancestor(repo, merge, build)
+            && effect_survives(repo, Some(parent), merge, build)
+    })
+}
+
+/// Integration, landing identity and child content are independent requirements.
+/// A newer destination tip never substitutes for the commit of the observed build.
+pub(crate) fn build_contains_epic(
+    repo: &Path, epic: &Task, children: &[Task], destination: &str,
+    squash: Option<&str>, build: &str,
+) -> bool {
+    use cas_landing::close_target::freshest_target_ref;
+
+    let d = &epic.deliverables;
+    let target = freshest_target_ref(repo, destination);
+    let landings = [squash, d.delivery_pr_merge_commit.as_deref(), d.merge_commit.as_deref(),
+        d.green_merge_commit.as_deref()];
+    for landing in landings.into_iter().flatten() {
+        if !full_sha(landing) || !ancestor(repo, landing, &target)
+            || !ancestor(repo, landing, build) || !effect_survives(repo, None, landing, build) {
+            return false;
+        }
+    }
+    let branch = epic.branch.as_deref().filter(|branch| *branch != destination);
+    let source = branch.and_then(|branch| revision(repo, &freshest_target_ref(repo, branch)));
+    let has_landing = landings.iter().any(Option::is_some);
+    if !has_landing {
+        if branch.is_some() && source.is_none() { return false; }
+        let base = d.factory_branch_start.as_ref().map(|start| start.base_sha.as_str());
+        for tip in [d.factory_branch_anchor.as_deref(), source.as_deref()].into_iter().flatten() {
+            if !epic_tip_survives(repo, &target, tip, base, build) { return false; }
+        }
+    }
+    let mut proven = has_landing;
+    for child in children {
+        let delivery = &child.deliverables;
+        if child.status == TaskStatus::Cancelled || crate::qa_pass::is_no_code(child)
+            || delivery.evidence_only.is_some() || delivery.negative_result.is_some() {
+            continue;
+        }
+        if child.status != TaskStatus::Closed || missing_current_anchor(child) { return false; }
+        let Some(head) = delivery.factory_branch_anchor.as_deref()
+            .or(delivery.delivery_pr_merge_commit.as_deref())
+            .or(delivery.merge_commit.as_deref())
+            .or(delivery.green_merge_commit.as_deref()) else { return false; };
+        let base = delivery.factory_branch_start.as_ref().map(|start| start.base_sha.as_str());
+        if !effect_survives(repo, base, head, build) { return false; }
+        for landing in landings.into_iter().flatten() {
+            if !effect_survives(repo, base, head, landing) { return false; }
+            if !ancestor(repo, head, landing) && !source.as_deref().is_some_and(|tip|
+                ancestor(repo, head, tip) && tree_delta(repo, tip, landing).is_some_and(|d| d.is_empty()))
+            {
+                return false;
+            }
+        }
+        if !has_landing && (!ancestor(repo, head, &target) || !tag_ships_delivery(repo, child, build)) {
+            return false;
+        }
+        proven = true;
+    }
+    proven
+}
+
+fn missing_current_anchor(task: &Task) -> bool {
+    let d = &task.deliverables;
+    d.factory_branch_anchor.is_none()
+        && (!d.historical_factory_branch_anchors.is_empty() || d.delivery_cycle != 0
+            || d.published_delivery.is_some() || d.integration_batch.is_some())
+}
+
 /// Check the reviewed delivery against a specific release commit, even when
 /// the default branch has since moved on. Never promote a retired review tip.
 pub fn tag_ships_delivery(repo: &Path, task: &Task, tag_sha: &str) -> bool {
     use crate::qa_batch::{release_tag_ships_delivery, resolved_delivery_anchor};
 
     let d = &task.deliverables;
-    if d.factory_branch_anchor.is_none()
-        && (!d.historical_factory_branch_anchors.is_empty() || d.delivery_cycle != 0
-            || d.published_delivery.is_some() || d.integration_batch.is_some())
-    {
+    if missing_current_anchor(task) {
         return false;
     }
     let Some(anchor) = resolved_delivery_anchor(repo, task, tag_sha) else {
@@ -250,7 +387,10 @@ pub fn tag_ships_delivery(repo: &Path, task: &Task, tag_sha: &str) -> bool {
         if !ancestor(repo, &batch.tip, tag_sha) {
             // A multi-task squash has a different tree from the individual
             // review. Prove its complete pinned delta and survival on this tag.
-            return tag_contains_batch_squash(repo, batch, tag_sha);
+            let base = d.factory_branch_start.as_ref().map(|start| start.base_sha.as_str());
+            return effect_survives(repo, base, &anchor, &batch.tip)
+                && effect_survives(repo, base, &anchor, tag_sha)
+                && tag_contains_batch_squash(repo, batch, tag_sha);
         }
     }
     release_tag_ships_delivery(&repo.join(".cas"), repo, task, &anchor, tag_sha)
@@ -268,7 +408,7 @@ fn tag_contains_batch_squash(repo: &Path, batch: &IntegrationBatchEvidence, tag_
     String::from_utf8_lossy(&history).lines().any(|line| {
         let Some((candidate, parent)) = line.split_once(' ') else { return false };
         final_delta(repo, parent, candidate).as_ref() == Some(&expected)
-            && squash_content_survives_on_commit(repo, parent, candidate, tag_sha, &expected)
+            && build_retains_delta(repo, parent, candidate, tag_sha, &expected)
     })
 }
 

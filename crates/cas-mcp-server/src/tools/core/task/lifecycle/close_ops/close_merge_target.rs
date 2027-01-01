@@ -345,14 +345,30 @@ pub fn epic_shipping(
 
 impl EpicShipping {
     /// One machine-readable line for `epic_status`.
-    pub(crate) fn status_token(&self) -> String {
-        match self {
+    pub(crate) fn status_token(&self, repo: &std::path::Path, epic: &Task, children: &[Task]) -> String {
+        use crate::tools::core::task::{integration_batch, lifecycle::epic_lane};
+
+        let integration = match self {
             Self::Shipped { default_branch, .. } => format!("epic_shipping: shipped default={default_branch}"),
             Self::Unshipped { default_branch, commits } => {
                 format!("epic_shipping: unshipped commits={commits} default={default_branch}")
             }
             Self::Unknown => "epic_shipping: unknown".to_string(),
-        }
+        };
+        let confirmation = |identity: Option<(String, String)>| {
+            let Self::Shipped { default_branch, squash_receipt } = self else { return "unknown".into() };
+            let Some((version, build)) = identity else { return "unknown".into() };
+            if integration_batch::build_contains_epic(
+                repo, epic, children, default_branch, squash_receipt.as_deref(), &build,
+            ) {
+                format!("confirmed {version} {build}")
+            } else {
+                "unknown".into()
+            }
+        };
+        let published = confirmation(epic_lane::published_build(repo));
+        let installed = confirmation(integration_batch::installed_build(repo));
+        format!("{integration} (integration only)\nPublished: {published}\nInstalled: {installed}")
     }
 }
 

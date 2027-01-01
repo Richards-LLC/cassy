@@ -69,9 +69,20 @@ impl CasService {
             .map(|snapshot| crate::factory_binary_skew::render(&snapshot, factory_session.as_deref()))
             .unwrap_or_else(|reason| format!("Factory MCP versions: unavailable ({reason})"));
         if !qa_progress.is_empty() { binary_versions.push_str(&format!("\n{qa_progress}")); }
-        // Use the same project and machine limits as spawn admission.
+        let launch_counts = |registered: &std::collections::HashSet<String>| {
+            let since = now - chrono::Duration::minutes(crate::factory_build_routing::SPAWN_IN_FLIGHT_MINUTES);
+            let queued = crate::store::open_spawn_queue_store(&self.inner.cas_root)
+                .and_then(|queue| Ok(queue.starting_workers(since)?))
+                .map(|rows| rows.into_iter()
+                    .filter(|(session, name)| factory_session.as_ref().is_none_or(|id| session.as_ref() == Some(id))
+                        && !registered.contains(name.as_str()))
+                    .collect::<std::collections::HashSet<_>>().len().to_string())
+                .unwrap_or_else(|_| "unknown".into());
+            format!("Registered active workers: {} | Queued or starting launches: {queued}", registered.len())
+        };
+        // Admission also reserves slots for launches that have not registered yet.
         binary_versions.push_str(&match crate::factory_build_routing::live_workers(&self.inner.cas_root) {
-            Ok(live) => format!("\nWorker capacity: {}", live.render(&config)),
+            Ok(live) => format!("\nWorker capacity: {}", live.render(&config).replacen(" live on this machine", " slots occupied on this machine", 1)),
             Err(error) => format!("\nWorker capacity unavailable: {error}"),
         });
         binary_versions.push_str(&format!("\n{}", crate::gh_budget::worker_status_line()));
@@ -115,6 +126,15 @@ impl CasService {
         let scoped_worker_count = scoped_workers.len();
         let compact = req.full != Some(true) && req.detail != Some(true) && req.summary != Some(true);
         if req.summary == Some(true) && req.full != Some(true) {
+            let registered = scoped_workers.iter()
+                .filter(|agent| agent.status == AgentStatus::Active)
+                .filter(|agent| match agent.pid {
+                    Some(_) => agent_process_is_alive(agent),
+                    None => cas_runtime::agent_liveness::is_live_factory_worker(agent),
+                })
+                .map(|agent| agent.name.clone())
+                .collect();
+            let counts = launch_counts(&registered);
             let mut summary = render_worker_liveness_summary_scoped(
                 &liveness_rows,
                 &scoped_workers,
@@ -125,7 +145,7 @@ impl CasService {
             for agent in &scoped_workers {
                 if let Some(line) = refusal_line(agent) { summary.push_str(&format!("\n{}: {line}", agent.name)); }
             }
-            summary.push_str(&format!("\n{attention}{binary_versions}"));
+            summary.push_str(&format!("\n{counts}\n{attention}{binary_versions}"));
             let capacity = crate::factory_capacity_wait::render(&self.inner.cas_root,
                 factory_session.as_deref(), chrono::Utc::now());
             if !capacity.is_empty() { summary.push_str(&format!("\n{capacity}")); }
@@ -383,6 +403,7 @@ impl CasService {
             .filter(|agent| agent.role == AgentRole::Worker)
             .map(|agent| agent.name.clone())
             .collect();
+        let counts = launch_counts(&live_worker_names);
         let died_section = super::super::orphan_recovery::format_recently_died_while_leased(
             &self.inner.cas_root,
             store.as_ref(),
@@ -441,7 +462,7 @@ impl CasService {
 
         if agents.is_empty() {
             let mut msg = format!(
-                "{}\n{idle_peer_hint}No active agents registered in this scope.\n\nNote: Factory TUI must be running for agents to be registered.",
+                "{}\n{counts}\n{idle_peer_hint}No active agents registered in this scope.\n\nNote: Factory TUI must be running for agents to be registered.",
                 render_worker_status_scope(
                     factory_session.as_deref(),
                     scoped_worker_count,
@@ -482,7 +503,7 @@ impl CasService {
 
         let owned = supervisor_owned_workers();
         let mut output = format!(
-            "Worker Status\n=============\n{}\n\n",
+            "Worker Status\n=============\n{}\n{counts}\n\n",
             render_worker_status_scope(
                 factory_session.as_deref(),
                 scoped_worker_count,

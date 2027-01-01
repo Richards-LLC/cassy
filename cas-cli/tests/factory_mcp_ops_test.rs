@@ -1760,6 +1760,11 @@ async fn test_spawn_workers_enqueues_with_epic_in_isolated_child() {
     assert_eq!(entries.len(), 1, "Should have 1 spawn queue entry");
     assert_eq!(entries[0].action, cas_store::SpawnAction::Spawn);
     assert_eq!(entries[0].worker_names, vec!["alpha", "beta", "gamma"]);
+    let mut status = factory_req("worker_status");
+    status.summary = Some(true);
+    let report = get_text(&env.service.factory_request(Parameters(status)).await.unwrap());
+    assert!(report.contains("Registered active workers: 0 | Queued or starting launches: 3"), "{report}");
+    assert!(!report.contains(" live on this machine"), "{report}");
 }
 
 #[test]
@@ -4103,6 +4108,9 @@ async fn test_worker_status_default_view_lists_every_live_worker_before_dead_row
     request.full = Some(true);
     let full = get_text(&env.service.factory_request(Parameters(request)).await.expect("full"));
     assert!(full.contains("Workers (8):"), "{full}");
+    for view in [&text, &summary, &full] {
+        assert!(view.contains("Registered active workers: 8 | Queued or starting launches: 0"), "{view}");
+    }
     for name in (0..8).map(|n| format!("live-worker-{n}")) {
         assert!(summary.contains(&name), "{name}: {summary}");
         assert!(worker_status_block(&full, &name).is_some(), "{name}: {full}");
@@ -4989,6 +4997,15 @@ async fn test_worker_status_and_agent_list_agree_on_live_workers() {
 
     // Truly dead stale (no pid) — must not appear as live.
     env.register_stale_worker_with_clone_path("dead-stale", "/tmp/cas-wt-dead", 40);
+    let mut exited = Agent::new(Agent::generate_fallback_id(), "fresh-but-exited".into());
+    exited.role = AgentRole::Worker;
+    exited.pid = Some(i32::MAX as u32);
+    store.register(&exited).unwrap();
+
+    let mut request = factory_req("worker_status");
+    request.summary = Some(true);
+    let summary = get_text(&env.service.factory_request(Parameters(request)).await.unwrap());
+    assert!(summary.contains("Registered active workers: 2 |"), "{summary}");
 
     let status_text = get_text(
         &env.service
@@ -5009,7 +5026,7 @@ async fn test_worker_status_and_agent_list_agree_on_live_workers() {
 
     // Live identities from worker_status (named bullets) — AC2 count + identity.
     assert!(
-        status_text.contains("Workers (2)"),
+        status_text.contains("Workers (2)") && status_text.contains("Registered active workers: 2 |"),
         "worker_status operational count must be 2. Got:\n{status_text}"
     );
     for name in ["live-fresh", "live-stale-hb"] {
@@ -13656,7 +13673,9 @@ async fn test_epic_status_and_close_use_declared_target_branch_cas_50fe() {
     let mut child = store.get(&child_id).expect("child");
     child.status = TaskStatus::Closed;
     child.assignee = Some("alpha".to_string());
+    child.deliverables.factory_branch_anchor = Some(delivered_sha.clone());
     store.update(&child).expect("set child branch evidence");
+    git(&["tag", "v1.2.3"]);
 
     let mut status_req = factory_req("epic_status");
     status_req.id = Some(epic.id.clone());
@@ -13672,6 +13691,18 @@ async fn test_epic_status_and_close_use_declared_target_branch_cas_50fe() {
         "status must evaluate the configured integration target, not the cosmetic epic branch: {status}"
     );
 
+    assert!(status.contains("Published: unknown") && status.contains("Installed: unknown"), "{status}");
+
+    // An unrelated advance after publication cannot exclude a delivered child.
+    let mut release = cas_store::NewQualityEvent::new("release|1.2.3", cas_store::QualityPayload::Release {
+        commit_to_main_minutes: None, main_to_published_minutes: None, ejections: 0, rescues: 0,
+    });
+    release.release_version = Some("1.2.3".into());
+    cas_store::record_quality_event(&env.cas_root, &release).unwrap();
+    std::fs::write(project.join("other.txt"), "later work").unwrap();
+    git(&["add", "other.txt"]);
+    git(&["commit", "-qm", "unrelated advance"]);
+
     let mut summary_req = factory_req("epic_status");
     summary_req.id = Some(epic.id.clone());
     summary_req.limit = Some(1);
@@ -13684,6 +13715,31 @@ async fn test_epic_status_and_close_use_declared_target_branch_cas_50fe() {
             .expect("paged summary epic_status"),
     );
     assert!(summary.contains("View: summary") && summary.contains("Page: children 1–1 of 1"));
+    assert!(summary.contains(&format!("Published: confirmed v1.2.3 {delivered_sha}")), "{summary}");
+
+    // A release on the earlier seed lacks the child, even with main ahead.
+    git(&["tag", "v1.2.4", "epic/main-only"]);
+    let mut req = factory_req("epic_status");
+    req.id = Some(epic.id.clone());
+    let mut older = cas_store::NewQualityEvent::new("release|1.2.4", release.payload.clone());
+    older.release_version = Some("v1.2.4".into());
+    cas_store::record_quality_event(&env.cas_root, &older).unwrap();
+    let older = get_text(&env.service.factory_request(Parameters(req.clone())).await.unwrap());
+    assert!(older.contains("Published: unknown"), "{older}");
+
+    git(&["checkout", "-q", "epic/main-only"]);
+    git(&["merge", "-q", "--ff-only", "main"]);
+    std::fs::write(project.join("extra.rs"), "// epic work after child\n").unwrap();
+    git(&["add", "extra.rs"]);
+    git(&["commit", "-qm", "finish epic"]);
+    git(&["checkout", "-q", "main"]);
+    git(&["merge", "-q", "--ff-only", "epic/main-only"]);
+    git(&["tag", "v1.2.5", &delivered_sha]);
+    let mut partial = cas_store::NewQualityEvent::new("release|1.2.5", release.payload);
+    partial.release_version = Some("v1.2.5".into());
+    cas_store::record_quality_event(&env.cas_root, &partial).unwrap();
+    let partial = get_text(&env.service.factory_request(Parameters(req)).await.unwrap());
+    assert!(partial.contains("epic_shipping: shipped") && partial.contains("Published: unknown"), "{partial}");
 
     std::fs::write(
         env.cas_root.join("config.toml"),

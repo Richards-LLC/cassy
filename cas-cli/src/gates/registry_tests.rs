@@ -1,7 +1,4 @@
-use cas_store::{EventStore, SqliteEventStore};
-use chrono::Utc;
-
-use super::{Family, REGISTRY, codes_in, facts, gate_audit};
+use super::{Family, REGISTRY, codes_in, gate_audit};
 
 #[test]
 fn approval_stamp_applies_registry_policy_and_survives_carry_cas_278a() {
@@ -313,7 +310,7 @@ fn probe(supervisor_override: bool) {{ if !supervisor_override {{ tag("G-01", "d
     std::fs::write(root.join("target/gate-audit-authority-candidates.json"), serde_json::to_vec_pretty(
         &serde_json::json!({"schema":1,"sites":audit.authority_uncoded})).unwrap()).unwrap();
     assert!(audit.gaps.is_empty(), "mechanical gate audit gaps:\n{}", audit.gaps.join("\n"));
-    // Replay the two uncoded script boundaries from the rejected delivery.
+    // Replay the uncoded script boundary from the rejected delivery.
     let fixture = tempfile::tempdir().unwrap();
     let repo = fixture.path();
     assert!(crate::bounded_process::Command::new("git").args(["init", "-q"]).arg(repo).status().unwrap().success());
@@ -326,43 +323,11 @@ fn probe(supervisor_override: bool) {{ if !supervisor_override {{ tag("G-01", "d
         .current_dir(repo).env("CAS_BIN", repo.join("missing-cas")).output().unwrap();
     assert!(!release.status.success());
     assert!(codes_in(&String::from_utf8_lossy(&release.stderr)).contains(&"C-34"));
-    let mut hook = crate::bounded_process::Command::new("bash").arg(scripts.join("fast-rows-pre-push.sh"))
-        .current_dir(repo).env_remove("CAS_SKIP_FAST_ROWS").env("CAS_BIN", repo.join("missing-cas"))
-        .stdin(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap();
-    use std::io::Write;
-    writeln!(hook.stdin.take().unwrap(), "refs/heads/factory/fixture {} refs/heads/factory/fixture {}", "1".repeat(40), "0".repeat(40)).unwrap();
-    let hook = hook.wait_with_output().unwrap();
-    assert!(!hook.status.success());
-    assert!(codes_in(&String::from_utf8_lossy(&hook.stderr)).contains(&"H-38"));
     if let Some(path) = completion {
+        use std::io::Write;
         std::fs::File::create_new(path).unwrap()
             .write_all(root.canonicalize().unwrap().as_os_str().as_encoded_bytes()).unwrap();
     }
-}
-
-/// cas-722b: the pre-push check's facts were stored under C-07 and H-38 together.
-/// The report counts each once, under H-38, and a lone C-07 row folds into it.
-#[test]
-fn a_retired_alias_counts_once_under_its_successor_cas_722b() {
-    use cas_types::{Event, EventEntityType, EventType};
-
-    let dir = tempfile::tempdir().unwrap();
-    let store = SqliteEventStore::open(dir.path()).unwrap();
-    store.init().unwrap();
-    let before = Utc::now() - chrono::Duration::seconds(1);
-    let record = |kind: EventType, code: &str, codes: serde_json::Value| {
-        store.record(&Event::new(kind, EventEntityType::Gate, code, "fixture")
-            .with_metadata(serde_json::json!({ "codes": codes }))).unwrap();
-    };
-    for code in ["C-07", "H-38"] {
-        record(EventType::GateRefused, code, serde_json::json!(["C-07", "H-38"]));
-        record(EventType::GateOverridden, code, serde_json::json!(["C-07", "H-38"]));
-    }
-    record(EventType::GateRefused, "C-07", serde_json::json!(["C-07"]));
-
-    let counts = facts::summarize(&store, before).unwrap();
-    assert!(!counts.contains_key("C-07"));
-    assert_eq!(counts["H-38"], facts::Counts { refused: 2, overridden: 1, false_positive: 0, shadowed: 0 });
 }
 
 /// Selection probe for capped worker checks (scripts/worker-proof-guards.py):

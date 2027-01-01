@@ -756,7 +756,11 @@ pub fn recover_expired_claim_with_probes(
     let caller = agents.get(&core.get_agent_id().map_err(|e| e.to_string())?).map_err(|e| store_refusal(&e))?;
     let Ok(owner) = agents.get(&dispatch.owner_agent_id) else {
         return if caller.role == cas_types::AgentRole::Supervisor {
-            launch_dispatch(&core.cas_root, &dispatch.id, None)
+            match launch_dispatch(&core.cas_root, &dispatch.id, None)? {
+                Some(adopted) => Ok(adopted),
+                None => cas_store::get_verification_dispatch(&core.cas_root, &dispatch.id)
+                    .map_err(|e| store_refusal(&e)),
+            }
         } else {
             Ok(dispatch.clone())
         };
@@ -800,13 +804,19 @@ pub fn recover_expired_claim_with_probes(
         .map_err(|e| store_refusal(&e))
 }
 
-/// Claim synchronously, then do provider work off the MCP/control loop. The
-/// existing dispatch claim prevents a second launch, including manual races.
-pub(super) fn launch_dispatch(root: &Path, id: &str, session: Option<&str>) -> Result<VerificationDispatch, String> {
+/// A queued request can outlive its review and its owner. Only a live review
+/// needs an owner lookup or handoff, even if another cycle has since started.
+fn unfinished_dispatch(root: &Path, id: &str) -> Result<Option<VerificationDispatch>, String> {
+    use cas_types::VerificationDispatchState::{Invalidated, Resolved};
     let dispatch = cas_store::get_verification_dispatch(root, id).map_err(|e| store_refusal(&e))?;
+    Ok((!matches!(dispatch.state, Resolved | Invalidated)).then_some(dispatch))
+}
+
+pub(super) fn launch_dispatch(root: &Path, id: &str, session: Option<&str>) -> Result<Option<VerificationDispatch>, String> {
+    let Some(dispatch) = unfinished_dispatch(root, id)? else { return Ok(None) };
     let agents = crate::store::open_agent_store(root).map_err(|e| e.to_string())?;
     if agents.get(&dispatch.owner_agent_id).is_ok() {
-        return Ok(dispatch);
+        return Ok(Some(dispatch));
     }
     let machine = cas_types::Agent::get_or_generate_machine_id();
     let retired = cas_store::SqliteAgentStore::open(root).map_err(|e| store_refusal(&e))?;
@@ -830,7 +840,7 @@ pub(super) fn launch_dispatch(root: &Path, id: &str, session: Option<&str>) -> R
                 .and_then(|id| agents.get(id).ok()).filter(&dead);
             return cas_store::adopt_retired_verification_dispatch(
                 root, id, &successor, verifier.as_ref(), chrono::Utc::now(),
-            ).map_err(|e| store_refusal(&e));
+            ).map(Some).map_err(|e| store_refusal(&e));
         }
     }
     Err("verification_owner_handoff_scope: missing owner's claimed local successor is unavailable".into())
@@ -848,13 +858,13 @@ pub fn launch(
     )
 }
 
-fn launch_with_factory(
+pub fn launch_with_factory(
     core: &CasCore,
     task: &Task,
     dispatch: &VerificationDispatch,
     #[cfg(unix)] request: impl Fn(&str, &str) -> Result<(), LaunchError> + Send + 'static,
 ) -> Result<Option<std::thread::JoinHandle<()>>, String> {
-    let dispatch = launch_dispatch(&core.cas_root, &dispatch.id, None)?;
+    let Some(dispatch) = launch_dispatch(&core.cas_root, &dispatch.id, None)? else { return Ok(None) };
     #[cfg(unix)]
     if let Some(session) = core.open_agent_store().map_err(|e| e.to_string())?
         .get(&dispatch.owner_agent_id).map_err(|e| store_refusal(&e))?.factory_session
@@ -869,16 +879,29 @@ fn launch_with_factory(
                     LAUNCH_ATTEMPTS,
                     LAUNCH_RETRY_DELAY,
                     CONTENTION_WINDOW,
-                    || request(&session, &dispatch.id),
+                    || match unfinished_dispatch(&worker.cas_root, &dispatch.id) {
+                        Ok(None) => Ok(()),
+                        _ => request(&session, &dispatch.id),
+                    },
                 ) {
-                    let _ = attention(&worker, &dispatch, &format!(
-                        "Automatic verifier could not start: {error} (launch attempt {attempts} of {LAUNCH_ATTEMPTS}). {}",
-                        recovery(&worker.cas_root, &dispatch)
+                    let _ = launch_failed(&worker, &dispatch, &format!(
+                        "{error} (launch attempt {attempts} of {LAUNCH_ATTEMPTS})"
                     ));
                 }
             }).map(Some).map_err(|e| e.to_string());
     }
     launch_local(core, task, &dispatch)
+}
+
+pub(super) fn launch_failed(core: &CasCore, dispatch: &VerificationDispatch, error: &str) -> Result<(), String> {
+    // A late refusal or response deadline can race a recorded verdict. A
+    // failed read is not evidence that the original failure can be ignored.
+    if matches!(unfinished_dispatch(&core.cas_root, &dispatch.id), Ok(None)) {
+        return Ok(());
+    }
+    attention(core, dispatch, &format!(
+        "Automatic verifier could not start: {error}. {}", recovery(&core.cas_root, dispatch)
+    ))
 }
 
 pub fn launch_local(

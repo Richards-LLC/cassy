@@ -258,7 +258,7 @@ async fn status_separates_rejected_starts_from_a_busy_background_worker() {
     get_text(&env.service.factory(Parameters(req)).await.unwrap());
     let held = at(11);
     assert_eq!(held.attention.matches("cas-local").count(), 1, "{}", held.attention);
-    assert!(held.attention.contains("cas-local held: cas-first"), "{}", held.attention);
+    assert!(held.attention.contains("not started: 4") && !held.attention.contains("cas-local refused"), "{}", held.attention);
     let mut started = tasks.get("cas-local").unwrap();
     started.status = TaskStatus::InProgress;
     started.assignee = Some("busy".into());

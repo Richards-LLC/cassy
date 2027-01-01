@@ -38,7 +38,33 @@ pub(crate) fn admit_round_with_conn(conn: &Connection, task_id: &str, reason: &s
     }
 }
 
+// The store sits below the runtime config crate. Read just the project key
+// from the database's own directory, including pre-TOML projects.
+fn advisory_only(root: &Path) -> Result<bool> {
+    #[derive(Default, serde::Deserialize)]
+    struct Project { #[serde(default)] verification: Review }
+    #[derive(Default, serde::Deserialize)]
+    struct Review { advisory_only: Option<bool> }
+
+    for name in ["config.toml", "config.yaml"] {
+        let source = match std::fs::read_to_string(root.join(name)) {
+            Ok(source) => source,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e.into()),
+        };
+        let config: Project = if name == "config.toml" {
+            toml::from_str(&source).map_err(|e| StoreError::Parse(e.to_string()))?
+        } else {
+            serde_yaml::from_str(&source).map_err(|e| StoreError::Parse(e.to_string()))?
+        };
+        return Ok(config.verification.advisory_only.unwrap_or(true));
+    }
+    Ok(true)
+}
+
 fn repair_limit_with_conn(conn: &Connection, task_id: &str, failing: bool, reason: &str) -> Result<Option<RepairLimit>> {
+    let Some(root) = conn.path().and_then(|p| Path::new(p).parent()) else { return Ok(None) };
+    if advisory_only(root)? { return Ok(None); }
     let mut verdicts: Vec<(String, String, DateTime<Utc>, Option<String>)> = Vec::new();
     if conn.table_exists(None, "verifications")? {
         let mut query = conn.prepare_cached(

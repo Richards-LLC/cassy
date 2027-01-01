@@ -429,7 +429,8 @@ pub fn review_content(core: &CasCore, req: &VerificationAddRequest, dispatch: Op
         let task = core.open_task_store().map_err(|e| e.message.to_string())?
             .get(&req.task_id).map_err(|e| e.to_string())?;
         let checked = if core.coverage_unasked { Ok("not asked".into()) } else { review_coverage(&task, req.coverage.as_deref()) };
-        let rejected_before = crate::tools::core::task::repeat_review::rejected_before(&core.cas_root, &task.id, &dispatch.id)
+        let rejected_before = !core.load_config().verification_advisory_only()
+            && crate::tools::core::task::repeat_review::rejected_before(&core.cas_root, &task.id, &dispatch.id)
             .map_err(|error| error.to_string())?;
         let approach = if rejected_before { review_approach(req.approach.as_deref()) } else { Ok(String::new()) };
         // A verifier gets one correction round, so one refusal names everything missing.
@@ -466,6 +467,11 @@ impl CasCore {
         std::fs::create_dir_all(path.parent().expect("prompt directory"))
             .and_then(|()| std::fs::write(&path, &prompt))
             .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?;
+        if task.task_type != cas_types::TaskType::Epic && self.load_config().verification_advisory_only() {
+            return Ok(Self::success(format!(
+                "Independent advisory review for {id}: {}. A supervisor records the findings with verification action=add task_id={id} on the reviewed dispatch.",
+                path.display())));
+        }
         let record = super::premerge_verification::automatic::independent_review_id(&self.cas_root, &task).map_err(refuse)?
             .map(|review| format!(" Name this exact delivery with dispatch_id={review}; that prepares and publishes no merge."))
             .unwrap_or_default();
@@ -530,6 +536,7 @@ impl CasCore {
             data: None,
         })?;
 
+        let advisory = task.task_type != cas_types::TaskType::Epic && self.load_config().verification_advisory_only();
         if let Some(target) = task.deliverables.work_target.as_ref() {
             crate::tools::core::task::repo_context::resolve_repo_context(
                 &self.cas_root,
@@ -546,7 +553,7 @@ impl CasCore {
         if matches!(review_status, VerificationStatus::Approved | VerificationStatus::Skipped) && !task.is_terminal() {
             crate::tools::core::task::repeat_review::refuse_past_limit(&self.cas_root, &task.id)?;
         }
-        if crate::tools::core::task::lifecycle::stale_close_guard::is_terminal_closed(
+        if !advisory && crate::tools::core::task::lifecycle::stale_close_guard::is_terminal_closed(
             task.status,
         ) {
             // A supervisor may replay its identical exact verdict after Cassy
@@ -888,8 +895,8 @@ impl CasCore {
                 // A restart can leave an immutable parked delivery without an
                 // active review cycle; recover the boundary without a close attempt.
                 None if task.status == TaskStatus::AwaitingMerge => {
-                    self.recover_parked_verification_dispatch(&task, &caller)?
-                        .id
+                    if advisory { self.advisory_dispatch(&task, &caller.id)?.id }
+                    else { self.recover_parked_verification_dispatch(&task, &caller)?.id }
                 }
                 None => {
                     return Err(Self::error(
@@ -968,7 +975,7 @@ impl CasCore {
         }
 
         if supervisor_direct {
-            if let Some(receipt) = crate::cloud::peer_mailbox::verification_answers::queue_answer(
+            if !advisory && let Some(receipt) = crate::cloud::peer_mailbox::verification_answers::queue_answer(
                 &self.cas_root, &task, &caller, &req, &authored_content.summary,
             ).map_err(|error| Self::error(ErrorCode::INVALID_PARAMS, error))? {
                 return Ok(Self::success(receipt));
@@ -1170,6 +1177,11 @@ impl CasCore {
                     // The verdict may have committed while the best-effort
                     // post-commit wake failed. An identical supervisor retry
                     // repairs that wake without recording a second verdict.
+                    if advisory {
+                        let note = self.advisory_verdict_notice(&proof_dispatch, &existing)?;
+                        return Ok(Self::success(verification_receipt(
+                            format!("Verification {} for task {} (idempotent retry)", existing.id, req.task_id), &existing, &note)));
+                    }
                     let hold = if existing.status == VerificationStatus::Rejected {
                         crate::tools::core::task::repeat_review::settle(&self.cas_root, &task.id)
                     } else { Ok(None) };
@@ -1439,7 +1451,7 @@ impl CasCore {
                 data: None,
             })?;
 
-            if let Some(question) = answered_question.as_deref() {
+            if !advisory && let Some(question) = answered_question.as_deref() {
                 let now = chrono::Utc::now();
                 let deadline = (now + chrono::Duration::minutes(10))
                     .min(dispatch.requested_at + chrono::Duration::minutes(60));
@@ -1464,7 +1476,11 @@ impl CasCore {
             // A question transfers the decision to the supervisor. The child
             // authority is spent, but the dispatch, delivery and pending task
             // remain unchanged until the supervisor records the answer/verdict.
-            if verification.status == VerificationStatus::Error && evidence_hold.is_some() && is_current_dispatch {
+            if advisory {
+                cas_store::resolve_verification_dispatch_with_conn(&tx, &dispatch.id, &caller_id,
+                    verification.capability_id.as_deref(), supervisor_direct)
+                    .map_err(|e| Self::error(ErrorCode::INVALID_PARAMS, e.to_string()))?;
+            } else if verification.status == VerificationStatus::Error && evidence_hold.is_some() && is_current_dispatch {
                 cas_store::end_held_verification_dispatch_with_conn(
                     &tx, &dispatch.id, &caller_id, verification.capability_id.as_deref(), supervisor_direct,
                 ).map_err(|e| Self::error(ErrorCode::INVALID_PARAMS, e.to_string()))?;
@@ -1555,7 +1571,7 @@ impl CasCore {
             }
 
             let event = super::premerge_verification::cycle::event(&tx, &self.cas_root, &task,
-                &dispatch, &verification).map_err(|e| Self::error(ErrorCode::INTERNAL_ERROR, e))?
+                &dispatch, &verification, advisory).map_err(|e| Self::error(ErrorCode::INTERNAL_ERROR, e))?
                 .with_session(&caller_id);
             if let Some(anchor) = event.metadata.as_ref()
                 .and_then(|metadata| metadata.get("approved_anchor"))
@@ -1609,6 +1625,13 @@ impl CasCore {
         }
 
         let status_emoji = verification_status_emoji(verification.status);
+
+        if advisory {
+            let note = self.advisory_verdict_notice(&proof_dispatch, &verification)?;
+            crate::quality_ledger::verification_recorded(&self.cas_root, &verification);
+            return Ok(Self::success(verification_receipt(
+                format!("{status_emoji} Verification {id} for task {}", req.task_id), &verification, &note)));
+        }
 
         let cassy_merged = task.deliverables.green_merge_commit.is_some()
             && task.deliverables.effective_merge_ci_admission()

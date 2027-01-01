@@ -906,6 +906,7 @@ pub fn claim_queued_merge(root: &Path, dispatch_id: &str, approving: bool) -> Me
 const RETIRED_BY_CONFLICT: &str = "now conflicts with the delivery";
 
 fn drop_queued_merge(core: &CasCore, dispatch: &VerificationDispatch) {
+    if core.load_config().verification_advisory_only() { return; }
     let retired_retry = original_candidate_for_dispatch(&core.cas_root, dispatch)
         .ok()
         .flatten()
@@ -1749,7 +1750,8 @@ impl Approval {
     pub(super) fn for_landing(
         root: &Path, task: &Task, repo: &Path, source_sha: &str, target: &str, base: &str,
     ) -> Result<Option<Self>, McpError> {
-        if !crate::config::Config::load(root).map_err(fail)?.verification_enabled() {
+        let config = crate::config::Config::load(root).map_err(fail)?;
+        if config.verification_advisory_only() || !config.verification_enabled() {
             return Ok(None);
         }
         let report = require_report_verdict(root, true, task, task).map_err(fail)?;
@@ -2100,10 +2102,13 @@ impl CasCore {
             };
         }
         let queue = crate::store::open_prompt_queue_store(&self.cas_root).map_err(fail)?;
-        let location = dispatch.repository.as_ref().map(|proof| format!(
+        let location = if self.load_config().verification_advisory_only() && task.task_type != cas_types::TaskType::Epic {
+            Some(format!("Review the parked delivery at {}. Record advisory findings for the supervisor.",
+                dispatch.repository.as_ref().map_or("the recorded head", |proof| proof.head_commit.as_str())))
+        } else { dispatch.repository.as_ref().map(|proof| format!(
             "Review the disposable candidate at {} (head {}). PASS continues this merge; no worker close retry or second verifier is needed.",
             proof.worktree_root, proof.head_commit,
-        ));
+        )) };
         crate::tools::core::task::lifecycle::supervisor_push::emit_candidate_verification_handoff(
             &self.cas_root, queue.as_ref(), dispatch, task.assignee.as_deref().unwrap_or("worker"),
             location.as_deref().unwrap_or("Review the exact candidate bound to this dispatch."),
@@ -2112,11 +2117,43 @@ impl CasCore {
         Ok(None)
     }
 
+    pub(crate) fn advisory_dispatch(
+        &self, task: &Task, requester: &str,
+    ) -> Result<VerificationDispatch, McpError> {
+        let owner = self.verification_dispatch_owner(requester)?;
+        let (repo, target) = crate::qa_batch::task_context(&self.cas_root, task).map_err(fail)?;
+        let proof = crate::tools::core::task::lifecycle::repository_proof::capture_parked_delivery_proof(
+            &repo, task, Some(&target)).map_err(fail)?;
+        let boundary = cas_types::VerificationProofBoundary::task_at(proof);
+        cas_store::create_verification_dispatch_bound(&self.cas_root, &task.id, requester, &owner,
+            &boundary, chrono::Utc::now() + chrono::Duration::minutes(10), false).map_err(fail)
+    }
+
+    pub(super) fn advisory_verdict_notice(
+        &self, dispatch: &VerificationDispatch, verdict: &Verification,
+    ) -> Result<String, McpError> {
+        let agents = self.open_agent_store()?.list(None).map_err(fail)?;
+        let recipient = crate::supervisor_notices::resolve(&agents, Some(&dispatch.owner_agent_id), None);
+        let issues = serde_json::to_string(&verdict.issues).map_err(fail)?;
+        crate::supervisor_notices::enqueue_once(&self.cas_root, &recipient, "advisory_verification",
+            &format!("Advisory review for {} ({}): {}\n{}\nFindings: {}",
+                dispatch.task_id, dispatch.id, verdict.status, verdict.summary, issues),
+            &verdict.id, Some(serde_json::json!({"task_id":dispatch.task_id, "dispatch_id":dispatch.id,
+                "verdict_id":verdict.id, "reviewed_head":dispatch.repository.as_ref().map(|repo| &repo.head_commit)})),
+        ).map_err(fail)?;
+        Ok("\nAdvisory findings sent to the supervisor.".into())
+    }
+
     pub async fn continue_premerge_after_verdict(
         &self,
         dispatch: &VerificationDispatch,
         status: VerificationStatus,
     ) -> Result<String, McpError> {
+        if self.load_config().verification_advisory_only() {
+            let verdict = cas_store::get_verification_for_dispatch(&self.cas_root, &dispatch.id).map_err(fail)?
+                .ok_or_else(|| fail("advisory verdict is missing"))?;
+            return self.advisory_verdict_notice(dispatch, &verdict);
+        }
         let approving = status == VerificationStatus::Approved && automatic::owns(&self.cas_root, dispatch);
         let claim = match claim_queued_merge(&self.cas_root, &dispatch.id, approving) {
             MergeClaim::Lost => return Ok("\nThis verdict's queued merge is already being continued.".into()),
@@ -2377,6 +2414,7 @@ impl CasCore {
             crate::cloud::peer_mailbox::train_parks::authorize(&self.cas_root,&current,&actor).map_err(fail)?;
         }
         crate::cloud::peer_mailbox::train_parks::require_admitted(&self.cas_root,&current).map_err(fail)?;
+        if self.load_config().verification_advisory_only() { return Ok(None); }
         // Every pre-merge review starts here, whoever moved the delivery.
         if let Some(owed) = crate::tools::core::task::repeat_review::approach_ruling_owed(&self.cas_root, &task.id, None).map_err(fail)? {
             return Err(owed);

@@ -94,7 +94,7 @@ async fn replay_premerge_rejection(transactional: bool) {
     let base = commit_file(repo, ".gitignore", ".cas/\n", "base");
     run(repo, &["checkout", "-q", "-b", "factory/w"]);
     let source = commit_file(repo, "work.txt", "delivery\n", "delivery");
-    std::fs::write(root.join("config.toml"), "[project]\ncanonical_id='fixture'\n[verification]\nenabled=true\n").unwrap();
+    std::fs::write(root.join("config.toml"), "[project]\ncanonical_id='fixture'\n[verification]\nenabled=true\nadvisory_only=false\n").unwrap();
     let mut cases = vec![
         ("cas-2f46", vec![simplicity.clone()], true),
         ("cas-d740", vec![data_loss], true),
@@ -714,7 +714,7 @@ async fn repeat_approval_of_one_candidate_wakes_once_cas_7a05() {
     let base = commit_file(repo, ".gitignore", ".cas/\n", "base");
     run(repo, &["checkout", "-q", "-b", "factory/w"]);
     let source = commit_file(repo, "work.txt", "delivery\n", "delivery");
-    std::fs::write(root.join("config.toml"), "[project]\ncanonical_id='fixture'\n[verification]\nenabled=true\n").unwrap();
+    std::fs::write(root.join("config.toml"), "[project]\ncanonical_id='fixture'\n[verification]\nenabled=true\nadvisory_only=false\n").unwrap();
     let mut task = Task::new("cas-2ec7".into(), "Review".into());
     task.origin_project = Some("fixture".into());
     task.status = cas_types::TaskStatus::AwaitingMerge;
@@ -837,7 +837,7 @@ fn train_delivery_with_origin(target: &str, owner_session: Option<&str>, also_de
     run(repo, &["config", "user.email", "fixture@example.invalid"]);
     let root = crate::store::init_cas_dir(repo).unwrap();
     std::fs::write(repo.join(".git/info/exclude"), ".cas\n").unwrap();
-    std::fs::write(root.join("config.toml"), "[worktrees]\nenabled = true\n[verification]\nenabled = true\n").unwrap();
+    std::fs::write(root.join("config.toml"), "[worktrees]\nenabled = true\n[verification]\nenabled = true\nadvisory_only=false\n").unwrap();
     if matches!(origin, TrainOrigin::Named) {
         let config = std::fs::read_to_string(root.join("config.toml")).unwrap();
         std::fs::write(root.join("config.toml"), format!("{config}[project]\ncanonical_id = 'train-fixture'\n")).unwrap();
@@ -2102,7 +2102,7 @@ async fn slow_merge_candidate_returns_durable_receipt_and_later_notice_cas_f39e(
     let source = commit_file(repo, "work.txt", "delivery\n", "delivery");
     run(repo, &["checkout", "-q", "main"]);
     let root = crate::store::init_cas_dir(repo).unwrap();
-    std::fs::write(root.join("config.toml"), "[project]\ncanonical_id='fixture'\n[qa]\nmode='batch'\n[verification]\nenabled=true\n").unwrap();
+    std::fs::write(root.join("config.toml"), "[project]\ncanonical_id='fixture'\n[qa]\nmode='batch'\n[verification]\nenabled=true\nadvisory_only=false\n").unwrap();
     env.set("CAS_ROOT", &root);
     let core = CasCore::with_daemon(root.clone(), None, None);
     core.set_agent_id_for_testing("merge-owner".into());

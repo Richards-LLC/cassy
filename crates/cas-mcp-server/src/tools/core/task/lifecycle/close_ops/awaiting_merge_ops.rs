@@ -276,6 +276,22 @@ impl CasCore {
                 }
                 self.retire_delivered_worker_cache(&parked);
                 let actor = self.get_agent_id().unwrap_or_else(|_| "unknown".into());
+                let config = self.load_config();
+                if config.verification_enabled() && config.verification_advisory_only()
+                    && parked.task_type != TaskType::Epic && parked.deliverables.factory_branch_anchor.is_some()
+                {
+                    let core = self.clone();
+                    let delivery = parked.clone();
+                    let requester = actor.clone();
+                    let spawn = std::thread::Builder::new().name("advisory-review".into()).spawn(move || {
+                        if let Err(error) = core.advisory_dispatch(&delivery, &requester)
+                            .and_then(|dispatch| core.emit_premerge_review_handoff(&delivery, &dispatch))
+                        {
+                            tracing::warn!(task_id = %delivery.id, %error, "could not start advisory review");
+                        }
+                    });
+                    if let Err(error) = spawn { tracing::warn!(task_id = %parked.id, %error, "could not schedule advisory review"); }
+                }
                 let ci_state = match crate::factory_delivery_wake::arm_task_with_ci_state(&self.cas_root, &parked, &actor) {
                     Ok(state) => state,
                     Err(error) => {

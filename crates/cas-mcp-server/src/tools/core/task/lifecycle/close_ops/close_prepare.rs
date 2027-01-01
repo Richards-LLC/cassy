@@ -288,7 +288,9 @@ impl CasCore {
                 Ok(receipt) => receipt,
                 Err(message) => return Ok(Self::tool_error(crate::gates::tag("G-24", message))),
             };
-        let verification_configured = self.load_config().verification_enabled();
+        let config = self.load_config();
+        let advisory = config.verification_advisory_only() && task.task_type != TaskType::Epic;
+        let verification_configured = config.verification_enabled() && !advisory;
         let policy = verification_policy(supervisor_harness_from_env(), worker_harness_from_env());
         let report_gate = if negative_result_receipt.is_none() && evidence_only_receipt.is_none()
             && task.task_type != TaskType::Gate
@@ -416,7 +418,7 @@ impl CasCore {
         }
 
         // gate[G-35 park as-of]: Shipped-timeout waiver
-        let shipped_timeout_waiver = (supervisor_override
+        let shipped_timeout_waiver = (!advisory && supervisor_override
             && !report_covered
             && close_disposition.requires_delivery_gates())
         .then(|| shipped_timeout_waiver(&self.cas_root, &task, req.commit_receipt.as_deref(), req.reason.as_deref()))
@@ -443,7 +445,7 @@ impl CasCore {
         // close projection may proceed until that exact dispatch resolves.
         // This guard also protects internal post-merge re-close calls.
         // A bound report gate already read the exact resolved dispatch.
-        if close_disposition != TaskCloseDisposition::Decision
+        if !advisory && close_disposition != TaskCloseDisposition::Decision
             && published_delivery.is_none()
             && report_gate.approval().is_none()
             && !crate::qa_batch::release_close::parent_dispatch_covered(&self.cas_root, &task.id)
@@ -1309,7 +1311,7 @@ impl CasCore {
         // previous rejected anchor already landed and its preservation ref
         // still points there. Track only an attributed, receipted pushed fix.
         let mut takeover_head = None;
-        let reviewed_delivery = if close_disposition.requires_delivery_gates()
+        let reviewed_delivery = if !advisory && close_disposition.requires_delivery_gates()
             && task.task_type != TaskType::Epic
             && task.execution_note.as_deref() != Some("no-code")
             // A legacy worktree alone locates a checkout; it does not bind

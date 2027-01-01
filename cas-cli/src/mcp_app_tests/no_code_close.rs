@@ -24,6 +24,7 @@ async fn retired_assignee_keeps_required_verification_cas_8826() {
             let f = fixture(&mut env, "main");
             let mut config = crate::config::Config::load(&f.cas_dir()).unwrap();
             config.set("verification.enabled", "true").unwrap();
+            config.set("verification.advisory_only", "false").unwrap();
             config.save(&f.cas_dir()).unwrap();
             env.set("CAS_AGENT_ROLE", "supervisor");
             let id = "cas-8826";
@@ -1031,6 +1032,7 @@ async fn empty_helper_closes_without_qa_or_factory_branch_cas_255b() {
         claim(&f, id);
         let mut config = crate::config::Config::load(&f.cas_dir()).unwrap();
         config.set("verification.enabled", "true").unwrap();
+        config.set("verification.advisory_only", "false").unwrap();
         config.save(&f.cas_dir()).unwrap();
         // A real exact-task verdict still binds this undeclared helper;
         // only a fresh no-delivery declaration may waive its delivery gates.
@@ -1428,6 +1430,7 @@ async fn approved_host_only_close_validates_the_declared_linux_platform_gh2586()
     let f = fixture(&mut env, "main");
     let mut config = crate::config::Config::load(&f.cas_dir()).unwrap();
     config.set("verification.enabled", "true").unwrap();
+    config.set("verification.advisory_only", "false").unwrap();
     config.save(&f.cas_dir()).unwrap();
     env.set("CAS_AGENT_ROLE", "supervisor");
 
@@ -1670,6 +1673,7 @@ async fn worker_no_code_train_child_parks_for_live_owner_cas_141a() {
         });
         let mut config = crate::config::Config::load(&f.cas_dir()).unwrap();
         config.set("verification.enabled", "true").unwrap();
+        config.set("verification.advisory_only", "false").unwrap();
         config.save(&f.cas_dir()).unwrap();
         env.set("CAS_FACTORY_SUPERVISOR_CLI", "codex");
     } else {
@@ -1900,6 +1904,7 @@ async fn expired_task_close_renews_verification_with_corrected_proof_cas_afd2() 
             if recorded {
                 let mut config = crate::config::Config::load(&f.cas_dir()).unwrap();
                 config.set("verification.enabled", "true").unwrap();
+                config.set("verification.advisory_only", "false").unwrap();
                 config.save(&f.cas_dir()).unwrap();
             }
             env.set("CAS_AGENT_ROLE", "worker");
@@ -1989,6 +1994,7 @@ async fn no_code_audit_ledger_closes_unless_it_declares_the_qa_matrix_gh1766() {
     agents.update(&agent).unwrap();
     let mut config = crate::config::Config::load(&f.cas_dir()).unwrap();
     config.set("verification.enabled", "true").unwrap();
+    config.set("verification.advisory_only", "false").unwrap();
     config.save(&f.cas_dir()).unwrap();
     let id = "cas-c766";
     let mut spike = no_code_spike(id, "main");
@@ -2104,6 +2110,7 @@ async fn artifact_scope_fix_retires_parked_docs_and_refuses_code_cas_3ff6() {
         f.put(&task);
         let mut config = crate::config::Config::load(&f.cas_dir()).unwrap();
         config.set("verification.enabled", "true").unwrap();
+        config.set("verification.advisory_only", "false").unwrap();
         config.set("qa.mode", "batch").unwrap();
         config.save(&f.cas_dir()).unwrap();
         let corrected = f.supervisor.task(Parameters(serde_json::from_value(serde_json::json!({

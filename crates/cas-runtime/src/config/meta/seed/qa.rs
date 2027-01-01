@@ -2,6 +2,13 @@ use crate::config::meta::registry::ConfigRegistry;
 use crate::config::meta::types::{ConfigMeta, ConfigType, Constraint};
 
 pub(super) fn register_qa(registry: &mut ConfigRegistry) {
+    registry.register(ConfigMeta {
+        key: "verification.advisory_only", section: "verification", name: "Advisory verification",
+        description: "Report verifier findings to the supervisor. Set false to require approval before merging or closing a task.",
+        value_type: ConfigType::Bool, default: "true", constraint: Constraint::None,
+        advanced: false, requires_feature: None, keywords: &["verification", "approval", "merge"],
+        use_cases: &["Choose whether pre-merge review blocks delivery"],
+    });
     for (key, name) in [("upkeep.codemap", "CODEMAP Upkeep Stage"), ("upkeep.product_overview", "Product Overview Upkeep Stage")] {
         registry.register(ConfigMeta {
             key, section: "upkeep", name,

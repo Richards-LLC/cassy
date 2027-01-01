@@ -84,6 +84,7 @@ async fn supervisor_close_of_parked_no_code_spike_needs_a_current_verdict_gh2417
         let f = fixture(&mut env, "main");
         let mut config = crate::config::Config::load(&f.cas_dir()).unwrap();
         config.set("verification.enabled", "true").unwrap();
+        config.set("verification.advisory_only", "false").unwrap();
         config.save(&f.cas_dir()).unwrap();
         env.set("CAS_AGENT_ROLE", "supervisor");
         if prior == "opencode-worker" {
@@ -203,6 +204,7 @@ async fn premerge_approval_of_a_no_code_spike_covers_the_artifacts_it_reviewed_g
         let f = fixture(&mut env, "main");
         let mut config = crate::config::Config::load(&f.cas_dir()).unwrap();
         config.set("verification.enabled", "true").unwrap();
+        config.set("verification.advisory_only", "false").unwrap();
         config.save(&f.cas_dir()).unwrap();
         env.set("CAS_AGENT_ROLE", "worker");
         if case == "opencode-worker" {
@@ -395,6 +397,7 @@ async fn revised_no_code_report_needs_a_new_verdict_before_close_gh2417() {
         let f = fixture(&mut env, "main");
         let mut config = crate::config::Config::load(&f.cas_dir()).unwrap();
         config.set("verification.enabled", "true").unwrap();
+        config.set("verification.advisory_only", "false").unwrap();
         config.save(&f.cas_dir()).unwrap();
         env.set("CAS_FACTORY_SUPERVISOR_CLI", "codex");
         let cloud = fixture_cloud(&f).await;
@@ -775,6 +778,7 @@ async fn blocked_supplemental_work_resumes_without_invalidating_proof_gh2247() {
     let f = fixture(&mut env, "main");
     let mut config = crate::config::Config::load(&f.cas_dir()).unwrap();
     config.set("verification.enabled", "true").unwrap();
+    config.set("verification.advisory_only", "false").unwrap();
     config.save(&f.cas_dir()).unwrap();
     let id = "cas-bd3d";
     let mut task = assigned(id, TaskType::Task, "main");
@@ -857,6 +861,7 @@ async fn approved_blocked_no_code_update_guides_supervisor_close_gh1710() {
     let cas_dir = f.cas_dir();
     let mut config = crate::config::Config::load(&cas_dir).unwrap();
     config.set("verification.enabled", "true").unwrap();
+    config.set("verification.advisory_only", "false").unwrap();
     config.save(&cas_dir).unwrap();
     env.set("CAS_FACTORY_SUPERVISOR_CLI", "codex");
     let id = "cas-bcf8";
@@ -919,6 +924,7 @@ async fn approved_no_code_dispatch_closes_and_releases_claim_gh1930() {
         let f = fixture(&mut env, "main");
         let mut config = crate::config::Config::load(&f.cas_dir()).unwrap();
         config.set("verification.enabled", "true").unwrap();
+        config.set("verification.advisory_only", "false").unwrap();
         config.save(&f.cas_dir()).unwrap();
         env.set("CAS_FACTORY_SUPERVISOR_CLI", "codex");
         let id = "cas-ea5d";

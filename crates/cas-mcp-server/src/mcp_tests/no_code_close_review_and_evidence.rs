@@ -95,6 +95,7 @@ async fn approved_peer_review_no_delivery_missing_supervisor_lane_cas_e0ee() {
         f.put(&task);
         let mut config = crate::config::Config::load(&f.cas_dir()).unwrap();
         config.set("verification.enabled", "true").unwrap();
+        config.set("verification.advisory_only", "false").unwrap();
         config.save(&f.cas_dir()).unwrap();
         let boundary = if case == "bound-own" {
             cas_types::VerificationProofBoundary::task_at(

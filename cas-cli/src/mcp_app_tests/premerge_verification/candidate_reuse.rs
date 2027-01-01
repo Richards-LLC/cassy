@@ -17,7 +17,7 @@ fn expired_dead_claim_merge_retry_preserves_candidate_cas_de6d() {
         env.set("CAS_CLONE_PATH", repo);
         env.set("CAS_AGENT_ROLE", "supervisor");
         std::fs::write(repo.join(".git/info/exclude"), ".cas\n").unwrap();
-        std::fs::write(root.join("config.toml"), "[project]\ncanonical_id='dead-claim-fixture'\n[qa]\nmode='batch'\n[verification]\nenabled=true\n").unwrap();
+        std::fs::write(root.join("config.toml"), "[project]\ncanonical_id='dead-claim-fixture'\n[qa]\nmode='batch'\n[verification]\nenabled=true\nadvisory_only=false\n").unwrap();
         commit_file(repo, "src/lib.rs", "base\n", "base");
         run(repo, &["checkout", "-q", "-b", "factory/worker"]);
         let source = commit_file(repo, "src/lib.rs", "delivery\n", "delivery");
@@ -215,7 +215,7 @@ fn production_delivery(file: &str) -> ProductionDelivery {
     env.set("CAS_CLONE_PATH", repo);
     env.set("CAS_AGENT_ROLE", "supervisor");
     // The per-delivery walk under test; `qa.visual_gate=release` (the default) moves it to the release walk.
-    std::fs::write(root.join("config.toml"), "[project]\ncanonical_id='carry-production'\n[verification]\nenabled=true\n[qa]\nvisual_gate='delivery'\n").unwrap();
+    std::fs::write(root.join("config.toml"), "[project]\ncanonical_id='carry-production'\n[verification]\nenabled=true\nadvisory_only=false\n[qa]\nvisual_gate='delivery'\n").unwrap();
     let branch = "factory/worker";
     let checkout = root.join("worktrees/worker");
     run(repo, &["worktree", "add", "-qb", branch, checkout.to_str().unwrap(), "main"]);
@@ -300,7 +300,7 @@ async fn carried_review_uses_the_live_production_qa_candidate() {
     assert!(reported.iter().any(|refusal| crate::gates::codes_in(refusal).contains(&"G-92")), "{reported:?}");
     // qa.visual_gate=release: the same approved rendered delivery merges with no walk.
     std::fs::remove_file(root.join("operator/project-hold.json")).unwrap();
-    std::fs::write(root.join("config.toml"), "[project]\ncanonical_id='carry-production'\n[verification]\nenabled=true\n").unwrap();
+    std::fs::write(root.join("config.toml"), "[project]\ncanonical_id='carry-production'\n[verification]\nenabled=true\nadvisory_only=false\n").unwrap();
     let merged = core.worktree_merge(branch, false, Some(&task.id), true, Some(false), false, None).await;
     assert!(matches!(&merged, Ok(result) if result.is_error != Some(true)), "{merged:?}");
 }
@@ -358,7 +358,7 @@ fn cas_da35c_expired_supervisor_approval_reuses_only_unchanged_candidate() {
         env.set("CAS_CLONE_PATH", repo);
         env.set("CAS_AGENT_ROLE", "supervisor");
         std::fs::write(repo.join(".git/info/exclude"), ".cas\n").unwrap();
-        std::fs::write(root.join("config.toml"), "[project]\ncanonical_id='reuse-fixture'\n[qa]\nmode = 'batch'\n[verification]\nenabled = true\n").unwrap();
+        std::fs::write(root.join("config.toml"), "[project]\ncanonical_id='reuse-fixture'\n[qa]\nmode = 'batch'\n[verification]\nenabled = true\nadvisory_only=false\n").unwrap();
         commit_file(repo, "src/lib.rs", "first\nsecond\nthird\nfourth\nfifth\nlast\n", "base");
         run(repo, &["checkout", "-q", "-b", "factory/worker"]);
         let source = commit_file(repo, "src/lib.rs", "delivery\nsecond\nthird\nfourth\nfifth\nlast\n", "delivery");
@@ -525,7 +525,7 @@ fn check_main_catch_up(change: &str) {
     env.set("CAS_CLONE_PATH", repo);
     env.set("CAS_AGENT_ROLE", "supervisor");
     std::fs::write(repo.join(".git/info/exclude"), ".cas\n").unwrap();
-    std::fs::write(root.join("config.toml"), "[project]\ncanonical_id='reuse-fixture'\n[qa]\nmode = 'batch'\n[verification]\nenabled = true\n").unwrap();
+    std::fs::write(root.join("config.toml"), "[project]\ncanonical_id='reuse-fixture'\n[qa]\nmode = 'batch'\n[verification]\nenabled = true\nadvisory_only=false\n").unwrap();
     commit_file(repo, "src/lib.rs", "first\nsecond\nthird\nfourth\nfifth\nlast\n", "base");
     commit_file(repo, "hub-web/dist/app.js", "base output\n", "base output");
     run(repo, &["checkout", "-q", "-b", "factory/worker"]);

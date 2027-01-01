@@ -1543,6 +1543,10 @@ impl Config {
                     .parse()
                     .map_err(|_| MemError::Parse(format!("Invalid boolean value: {value}")))?;
             }
+            "verification.advisory_only" => {
+                self.verification.get_or_insert_with(VerificationConfig::default).advisory_only = value
+                    .parse().map_err(|_| MemError::Parse(format!("Invalid boolean value: {value}")))?;
+            }
             "verification.model" => {
                 let verification = self
                     .verification

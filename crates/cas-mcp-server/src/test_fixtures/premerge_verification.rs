@@ -53,7 +53,7 @@ pub fn batch_delivery(id: &str) -> BatchDelivery {
     let source = commit_file(repo, "work.txt", "delivery\n", "delivery");
     run(repo, &["checkout", "-q", "main"]);
     let root = crate::store::init_cas_dir(repo).unwrap();
-    std::fs::write(root.join("config.toml"), "[project]\ncanonical_id='fixture'\n[qa]\nmode='batch'\nvisual_gate='delivery'\n[verification]\nenabled=true\n").unwrap();
+    std::fs::write(root.join("config.toml"), "[project]\ncanonical_id='fixture'\n[qa]\nmode='batch'\nvisual_gate='delivery'\n[verification]\nenabled=true\nadvisory_only=false\n").unwrap();
     env.set("CAS_ROOT", &root);
     let core = CasCore::with_daemon(root.clone(), None, None);
     core.set_agent_id_for_testing("candidate-owner".into());

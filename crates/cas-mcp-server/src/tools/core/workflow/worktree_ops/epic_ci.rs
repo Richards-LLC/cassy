@@ -161,6 +161,9 @@ pub(crate) fn epic_tip_ci_proof(
 ) -> Result<String, String> {
     let binary = crate::github_repo::gh_binary();
     let repo = crate::github_repo::resolve_origin(cwd, &binary, BRANCH_CI_LOOKUP_TIMEOUT)?;
+    if let Some(landing) = candidates.first().filter(|_| cas_landing::branch_ci::ci_retired(&repo.canonical)) {
+        return Ok(format!("{} runs no CI, so containment at {landing} is the proof", repo.canonical));
+    }
     let required = required_checks(gh_api_get(
         &format!(
             "repos/{}/branches/{}/protection/required_status_checks",

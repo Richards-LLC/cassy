@@ -438,10 +438,6 @@ pub(super) fn close_task_delivery_tip(
 pub(super) enum BuildProofs {
     /// Scoped `--proof` receipt and, for concurrency risk, a loaded proof.
     Required,
-    /// Successful merge-group CI already proved a landed tree containing the
-    /// delivery. Only the mandatory scoped suite is covered; declared risks
-    /// still require their ordinary evidence.
-    ScopedByMergeQueue,
     /// A factory worker's close: checks are separate evidence. The supervisor's
     /// ASSEMBLY_PROOF on the epic, one build and test of the epic tip, stands
     /// for it.
@@ -581,9 +577,6 @@ pub(super) fn validate_risk_close_proofs_with_base_and_target_and_cache(
              then retry `{caller}task action=close id={id}`.{host_only_hint} {correction}",
             id = task.id,
         )));
-    }
-    if build_proofs == BuildProofs::ScopedByMergeQueue {
-        return Ok(());
     }
     // gate[G-79 park as-of]: Scoped integration-test proof (targets, base, surface)
     let required_targets = required_scoped_proof_targets(

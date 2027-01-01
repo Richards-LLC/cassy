@@ -21,7 +21,6 @@ mod added_comments;
 pub use super::qa_dispatch::freshest_target_ref;
 mod epic_verdict_cache;
 mod receipt_scope;
-mod merge_queue_proof;
 pub mod verified_delivery;
 pub mod parked_push;
 mod park_pr;

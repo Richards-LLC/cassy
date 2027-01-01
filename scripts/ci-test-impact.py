@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
-"""Conservative CI test selection, additive failure history, and run receipts.
+"""Conservative test selection for a delivery, and journey failure attribution.
 
-No builds are performed by plan/history/record. Unknown inputs select the workspace;
+`lane` builds nothing. Unknown inputs select the workspace;
 module uncertainty selects the affected crate, never an empty successful run.
 """
 import argparse
 from bisect import bisect_right
-import io
 import hashlib
 import json
 import os
@@ -15,16 +14,11 @@ import re
 import shlex
 import signal
 import subprocess
-import statistics
 import sys
 import time
 import tempfile
 import tomllib
-import urllib.request
-from urllib.parse import urlparse
-import zipfile
 
-from ci_download import retry_download
 from ci_rust_inputs import GAP, OPEN, SPACE, STRING, include_path, literal, referenced_sources, repo_path
 
 VERSION = 1
@@ -327,21 +321,11 @@ def file_contracts(root, paths, crates, mapping, sources, path_owners=None):
 
 
 # cas-rule: rule-176 scope: "(4) Run tests only for what changed. Plumbing changes get a smoke check, not the full suite."
-def plan(root, base, zero, history, delivery=False):
+def plan(root, base):
     result = {"version": VERSION, "mode": "scoped", "head": git(root, "rev-parse", "HEAD"), "reasons": [], "commands": [], "paths": []}
     try:
-        if not base or set(base) == {"0"}:
-            base = zero
         base = git(root, "rev-parse", "--verify", f"{base}^{{commit}}")
-        parents = git(root, "rev-list", "--parents", "-n", "1", "HEAD").split()[1:]
-        if not delivery and len(parents) > 1 and base == parents[0]:
-            # On a merge push, GitHub's before SHA is the first parent. That
-            # parent can already contain the changed source, so diffing from it
-            # hides the change from this merge's selection. Compare from the
-            # parents' common base to keep affected tests such as cli::update.
-            result["base"] = git(root, "merge-base", "--octopus", *parents)
-        else:
-            result["base"] = git(root, "merge-base", base, "HEAD")
+        result["base"] = git(root, "merge-base", base, "HEAD")
         # Treat renames as delete/add pairs so both sides seed package ownership.
         output = subprocess.check_output(["git", "diff", "--name-only", "--no-renames", "-z", result["base"], "HEAD"], cwd=root)
         result["paths"] = output.decode().split("\0")[:-1]
@@ -405,16 +389,6 @@ def plan(root, base, zero, history, delivery=False):
         # the CLI selection. A changed dependency can affect any CLI target.
         widened = closure((direct - {"cas"}) | embedded, edges)
         affected = widened | closure(direct & {"cas"}, edges)
-        recorded = []
-        if history and Path(history).exists():
-            data = json.loads(Path(history).read_text())
-            if data.get("uncertain"):
-                return full(result, "failure history is incomplete")
-            recorded = data["failures"]
-            for failure in recorded:
-                if failure["package"] not in crates or not SAFE.fullmatch(failure["binary"]):
-                    return full(result, "failure history cannot be mapped")
-                affected.add(failure["package"])
         for name in sorted(affected):
             paths = changes[name]
             if (name in widened or name != "cas" or not paths
@@ -455,17 +429,6 @@ def plan(root, base, zero, history, delivery=False):
                     selected.setdefault(stem, "widened:embedded-contract")
             if any(p.startswith("cas-cli/tests/") for p in paths):
                 selected.setdefault("builtin_archive_portability_test", "widened:archive-contract")
-            lib_failed = set()
-            for failure in recorded:
-                if failure["package"] == "cas" and failure["binary"] == "cas":
-                    # A unit test in the cas lib: rerun exactly that test (cas-38ac).
-                    lib_failed.add(failure["test"])
-                elif failure["package"] == "cas":
-                    matches = {stem for stem, target in mapping.items() if target == failure["binary"]}
-                    if not matches:
-                        return full(result, "historical binary missing from inventory")
-                    for stem in matches:
-                        selected.setdefault(stem, "widened:historical-failure")
             selected = {stem: cause for stem, cause in selected.items() if stem in mapping}
             args = ["-p", "cas"]
             expressions = []
@@ -477,13 +440,6 @@ def plan(root, base, zero, history, delivery=False):
                 root_uncertain = "#[path" in (root / "cas-cli/src/lib.rs").read_text() or re.search(r"\bmod\s+tests\s*\{", (root / "cas-cli/src/lib.rs").read_text())
                 unit_modules = sorted(changed_modules) if not wide and not root_uncertain and changed_modules <= declared else None
                 expressions.append("binary(cas)" if unit_modules is None else "(binary(cas) and (" + " or ".join(f"test({module}::)" for module in unit_modules) + "))")
-            if lib_failed:
-                if "--lib" not in args:
-                    args.append("--lib")
-                    unit_modules = []
-                if unit_modules is not None:
-                    unit_modules = sorted(set(unit_modules) | {test.split("::")[0] for test in lib_failed})
-                expressions.append("(binary(cas) and (" + " or ".join(f"test(={test})" for test in sorted(lib_failed)) + "))")
             for target in sorted({mapping[stem] for stem in selected}):
                 args.extend(["--test", target])
             for stem in sorted(selected):
@@ -516,7 +472,7 @@ def plan(root, base, zero, history, delivery=False):
         result["selection_units"] = sum(len(command.get("packages", [command["package"]])) + len(command.get("stems") or []) for command in result["commands"])
         return result
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
-        return full(result, "uncertain graph/diff/history: " + str(error))
+        return full(result, "uncertain graph/diff: " + str(error))
 
 
 def rust_items(ts, ps, begin, end):
@@ -630,7 +586,7 @@ LANDING_ONLY = re.compile(r"(?:ui|\w+_app_tests)::")
 
 
 # cas-rule: rule-176 scope: "(4) Run tests only for what changed. Plumbing changes get a smoke check, not the full suite."
-def lane_split(root, selection, *, cross_crate_readers=True):
+def lane_split(root, selection):
     """Turn the selection into a suite filter and the worker's own commands.
 
     `lane` is what the main suite runs: `own` (changed modules, edited suites
@@ -679,7 +635,7 @@ def lane_split(root, selection, *, cross_crate_readers=True):
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
         crates, direct, mapping = {}, set(), {}
         unrun.append(f"changed crates: the workspace could not be read ({error})")
-    if cross_crate_readers and crates and path_owners:
+    if crates and path_owners:
         # The workspace fallback still emits scoped worker commands.
         try:
             reader_mapping = mapping or (inventory(root, crates["cas"][1]) if "cas" in crates else {})
@@ -766,40 +722,6 @@ def lane_split(root, selection, *, cross_crate_readers=True):
     lane = " or ".join(f"({part})" for part in parts if part) or None
     return {"build": build, "selected": selected, "own": own, "lane": lane, "worker": commands,
             "local": local, "unrun": unrun}
-
-
-# cas-rule: rule-176 scope: "(4) Run tests only for what changed. Plumbing changes get a smoke check, not the full suite."
-def lane_count(root, source, expression):
-    """Count the non-ignored tests a filter selects, so no suite runs empty."""
-    if not expression:
-        return 0
-    output = subprocess.check_output([os.environ.get("CARGO", "cargo"), "nextest", "list", *source, "-E", expression, "--message-format", "json"], cwd=root, text=True)
-    suites = json.loads(output)["rust-suites"].values()
-    return sum(1 for suite in suites for case in suite["testcases"].values() if case["filter-match"]["status"] == "matches" and not case.get("ignored"))
-
-
-def github_fetcher():
-    repo, token = os.environ["GITHUB_REPOSITORY"], os.environ["GH_TOKEN"]
-    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo):
-        raise ValueError("invalid repository")
-    class SafeRedirect(urllib.request.HTTPRedirectHandler):
-        def redirect_request(self, request, response, code, message, headers, url):
-            redirected = super().redirect_request(request, response, code, message, headers, url)
-            if redirected and urlparse(url).hostname != urlparse(request.full_url).hostname:
-                redirected.remove_header("Authorization")
-            return redirected
-    opener = urllib.request.build_opener(SafeRedirect())
-    def fetch(path):
-        request = urllib.request.Request("https://api.github.com/repos/" + repo + path,
-            headers={"Authorization": "Bearer " + token, "Accept": "application/vnd.github+json"})
-        def read():
-            with opener.open(request, timeout=15) as response:
-                data = response.read(5_000_001)
-                if len(data) > 5_000_000:
-                    raise ValueError("proof response too large")
-                return data
-        return retry_download(read)
-    return repo, fetch
 
 
 def failure_key(failure):
@@ -975,57 +897,9 @@ def web_attribute(root, base, failures, destination, web):
     return 1 if result["caused"] or result["unattributed"] or result["unresolved"] else 0
 
 
-# A shard of fewer tests costs more in setup than it saves.
-SHARD_TESTS = 500
-# cas-9b47: the main suite keeps its six hosted shards at most (cas-6758: was three).
-SUITE_SHARDS = 6
-
-
-def suite(root, args):
-    """Main-push and merge-queue suite selection (cas-9b47): archive and
-    shard only the tests the push base selects. A whole-workspace plan, or a
-    selection that counts zero tests, leaves the full archive to the job."""
-    selection = plan(root, args.base_sha, args.zero_base_ref, args.history, delivery=True)
-    split = lane_split(root, selection, cross_crate_readers=False)
-    scope, tests, shards, expression = "full", 0, SUITE_SHARDS, ""
-    if selection["mode"] == "scoped" and not split["lane"]:
-        scope, shards, why = "selected", 0, "no affected test"
-    elif selection["mode"] == "scoped":
-        status = subprocess.run([os.environ.get("CARGO", "cargo"), "nextest", "archive", *split["build"],
-                                 "--archive-file", args.archive], cwd=root).returncode
-        if status:
-            return status
-        try:
-            tests, why = lane_count(root, split["build"], split["lane"]), "the selection counts zero tests"
-        except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
-            why = f"the selection could not be counted: {error}"
-        if tests:
-            scope, shards, expression = "selected", min(SUITE_SHARDS, -(-tests // SHARD_TESTS)), split["lane"]
-            why = f"{tests} affected tests"
-    else:
-        why = "; ".join(selection["reasons"]) or "workspace plan"
-    base = "merge-queue base" if os.environ.get("GITHUB_EVENT_NAME") == "merge_group" else "push before"
-    print(f"::notice title=Suite selection::{scope}: {why}; {shards} shard(s); base {args.base_sha or 'none'} ({base})")
-    summary = os.environ.get("GITHUB_STEP_SUMMARY")
-    if summary:
-        with open(summary, "a") as handle:
-            handle.write(f"\n### Suite selection\n\n- Scope: **{scope}** ({why}); {tests} tests in {shards} shard(s)\n"
-                         f"- Base: `{args.base_sha or 'none'}` ({base}); merge-base `{selection.get('base', 'unresolved')}`\n"
-                         f"- Plan: {selection['mode']} ({'; '.join(selection['reasons']) or 'delivery range'}); "
-                         f"{len(selection['paths'])} changed paths; version bumps ignored: {len(selection.get('version_bumps', []))}\n"
-                         f"- Filter: `{expression or 'all()'}`\n")
-    if args.github_output:
-        values = {"scope": scope, "shards": json.dumps(list(range(1, shards + 1))), "filter": expression, "tests": str(tests)}
-        with open(args.github_output, "a") as handle:
-            handle.writelines(f"{key}={value}\n" for key, value in values.items())
-    return 0
-
-
 def lane(root, args):
-    """Print the tests a worker runs before hand-in, or select the main suite."""
-    if args.phase == "suite":
-        return suite(root, args)
-    selection = plan(root, args.base_sha, args.zero_base_ref, args.history, delivery=True)
+    """Print the tests a worker runs before hand-in."""
+    selection = plan(root, args.base_sha)
     split = lane_split(root, selection)
     write(args.out, {"plan": selection, "split": split})
     print(f"Base: {selection.get('base', args.base_sha)} (target merge-base); plan: {selection['mode']} ({'; '.join(selection['reasons']) or 'delivery range'})")
@@ -1036,126 +910,23 @@ def lane(root, args):
         print(f"Not run: {row}")
     for command in split["local"]:
         print(f"Runs them outside the factory: {command}")
-    print("Lane CI runs no Rust tests. The landing run is the first full suite, and the first to run app tests and the tests of crates that only use the changed ones.")
+    print("App tests and the tests of crates that only use the changed ones are not in this set.")
     print("Subprocess suites: " + ", ".join(selection.get("subprocess_stems", [])))
     return 0
-
-
-def collect_history(destination):
-    """Read bounded recent artifacts. History only adds tests or widens scope."""
-    records = []
-    uncertain = False
-    try:
-        _, fetch = github_fetcher()
-        artifacts = json.loads(fetch("/actions/artifacts?per_page=100"))["artifacts"]
-        selected = [a for a in artifacts if a["name"].startswith("ci-test-impact-") and not a["expired"]][:16]
-        for artifact in selected:
-            # Construct the endpoint from a numeric ID, not artifact-controlled URLs.
-            archive = zipfile.ZipFile(io.BytesIO(fetch(f"/actions/artifacts/{int(artifact['id'])}/zip")))
-            logged = []
-            receipt_uncertain = False
-            for info in archive.infolist():
-                if info.filename.endswith("receipt.json") and info.file_size <= 1_000_000:
-                    receipt = json.loads(archive.read(info))
-                    records.extend(receipt["failures"])
-                    receipt_uncertain |= receipt.get("uncertain", False)
-                elif info.filename.endswith(".log") and info.file_size <= 50_000_000:
-                    logged.extend(parse_failures(strip_ansi(archive.read(info).decode(errors="replace"))))
-            # Receipts written before the progress-counter fix recorded a failed
-            # run as uncertain; its uploaded log still names the failures.
-            if receipt_uncertain and logged:
-                records.extend(logged)
-            else:
-                uncertain |= receipt_uncertain
-    except (OSError, ValueError, KeyError, TypeError, RuntimeError, zipfile.BadZipFile) as error:
-        print("History unavailable; widening selection: " + str(error), file=sys.stderr)
-        uncertain = True
-    unique = {json.dumps(record, sort_keys=True): record for record in records}
-    write(destination, {"failures": list(unique.values()), "uncertain": uncertain})
-
-
-def selected_failure(plan, failure):
-    for command in plan["commands"]:
-        packages = command.get("packages")
-        includes_package = failure["package"] in packages if packages is not None else command["package"] in {"*", failure["package"]}
-        if includes_package:
-            if command["stems"] is None:
-                return True
-            if failure["binary"] == "cas" and "--lib" in command["args"]:
-                unit_modules = command.get("modules")
-                return unit_modules is None or any(failure["test"].startswith(module + "::") for module in unit_modules)
-            if failure["binary"] in command.get("targets", []):
-                return any(failure["test"].startswith(stem + "::") or stem == failure["binary"] for stem in command["stems"])
-    return False
 
 
 def strip_ansi(text):
     return re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", text)
 
 
-def parse_failures(text):
-    """Unsuccessful-test lines of an ANSI-stripped nextest log: FAIL, TIMEOUT,
-    a signal (SIGSEGV, SIGABRT, ...), ABORT and LEAK-FAIL (cas-2e1b). nextest
-    0.9.100+ prints a `( 3528/11850)` progress counter after the duration
-    (cas-38ac)."""
-    failures = []
-    for binary, test in re.findall(r"^\s*(?:FAIL|TIMEOUT|SIG[A-Z]+|ABORT|LEAK-FAIL)\s+\[[^\]]*\]\s+(?:\(\s*\d+/\d+\)\s+)?(\S+)\s+(\S+)\s*$", text, re.M):
-        package, separator, target = binary.partition("::")
-        if not separator:
-            target = package
-        if SAFE.fullmatch(package) and SAFE.fullmatch(target):
-            failures.append({"package": package, "binary": target, "test": test})
-    return failures
-
-
-def record(plan, logs, status, elapsed, destination, role):
-    count = 0
-    failures = []
-    for path in logs:
-        text = strip_ansi(Path(path).read_text())
-        count += sum(map(int, re.findall(r"Summary\s+\[.*?\]\s+(\d+) tests? run:", text)))
-        failures.extend(parse_failures(text))
-    misses = [failure for failure in failures if not selected_failure(plan, failure)] if role == "full" else []
-    receipt = {"version": VERSION, "head": plan["head"], "base": plan.get("base"), "role": role, "plan": plan, "selected_test_count": count, "elapsed_seconds": elapsed, "status": status, "failures": failures, "uncertain": status != 0 and not failures, "post_merge_missed": misses, "recall": (len(failures) - len(misses)) / len(failures) if failures and role == "full" else None}
-    write(destination, receipt)
-    print(f"CI impact: {plan['mode']}, {count} tests, {elapsed:.2f}s, status={status}, misses={len(misses)}, recall={receipt['recall']}")
-    summary = os.environ.get("GITHUB_STEP_SUMMARY")
-    if summary:
-        with open(summary, "a") as handle:
-            handle.write(f"\nCI impact ({role}): {count} tests; {elapsed:.2f}s; selection={plan['mode']}; post-merge misses={len(misses)}; recall={receipt['recall']} (null means no observed full-suite failures).\n")
-    return receipt
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=["plan", "run", "history", "record", "summarize", "lane", "web-attribute"])
+    parser.add_argument("mode", choices=["lane", "web-attribute"])
     parser.add_argument("--web-report")
     parser.add_argument("--web-run")
-    parser.add_argument("--phase", choices=["plan", "suite"], default="plan")
-    parser.add_argument("--archive", default="lane-impact.tar.zst")
-    parser.add_argument("--github-output", default="")
-    parser.add_argument("--base-sha", default=os.environ.get("BASE_SHA", ""))
-    parser.add_argument("--zero-base-ref", default=os.environ.get("ZERO_BASE_REF", ""))
-    parser.add_argument("--history", default="target/ci-impact/history.json")
+    parser.add_argument("--base-sha", required=True)
     parser.add_argument("--out", default="target/ci-impact/receipt.json")
-    parser.add_argument("--log", action="append", default=[])
-    parser.add_argument("--status", type=int, default=0)
-    parser.add_argument("--elapsed", type=float, default=0)
-    parser.add_argument("--role", choices=["full", "selected"], default="full")
     args = parser.parse_args()
-    if args.mode == "summarize":
-        receipts = [json.loads(Path(path).read_text()) for path in args.log]
-        roles = {}
-        for role in sorted({"scoped", "full"} | {receipt["role"] for receipt in receipts}):
-            rows = [receipt for receipt in receipts if receipt["role"] == role]
-            failures = sum(len(row["failures"]) for row in rows)
-            misses = sum(len(row["post_merge_missed"]) for row in rows)
-            roles[role] = {"runs": len(rows), "median_seconds": statistics.median(row["elapsed_seconds"] for row in rows) if rows else None, "failures": failures, "misses": misses, "recall": (failures - misses) / failures if failures and role == "full" else None}
-        write(args.out, roles)
-        return 0
-    if args.mode == "history":
-        collect_history(args.history)
-        return 0
     root = Path(git(Path.cwd(), "rev-parse", "--show-toplevel"))
     if args.mode == "web-attribute":
         report = json.loads(Path(args.web_report).read_text())
@@ -1163,35 +934,7 @@ def main():
         if not failures:
             raise ValueError("failed Playwright command has no attributable test failures")
         return web_attribute(root, args.base_sha, failures, Path(args.out), json.loads(Path(args.web_run).read_text()))
-    if args.mode == "lane":
-        return lane(root, args)
-    selection = plan(root, args.base_sha, args.zero_base_ref, args.history)
-    if args.mode == "plan":
-        write(args.out, selection)
-        return 0
-    if args.mode == "record":
-        record(selection, args.log, args.status, args.elapsed, args.out, args.role)
-        return 0
-    started = time.monotonic()
-    logs = []
-    status = 0
-    for index, command in enumerate(selection["commands"]):
-        log = Path(args.out).parent / f"run-{index}.log"
-        log.parent.mkdir(parents=True, exist_ok=True)
-        env = dict(os.environ, VERIFIED_TEST_LOG=str(log.resolve()))
-        run = subprocess.run([str(root / "scripts/run-verified-tests.sh"), "nextest", "run", *command["args"], "--no-fail-fast"], cwd=root, env=env)
-        logs.append(str(log))
-        counts = re.findall(r"Summary\s+\[.*?\]\s+(\d+) tests? run:", log.read_text())
-        if run.returncode and counts and not any(map(int, counts)) and "-E" in command["args"]:
-            selection["reasons"].append("zero selected tests: widened " + command["package"])
-            command.update(args=["-p", command["package"]], stems=None)
-            retry_log = log.with_name(f"retry-{index}.log")
-            env["VERIFIED_TEST_LOG"] = str(retry_log.resolve())
-            run = subprocess.run([str(root / "scripts/run-verified-tests.sh"), "nextest", "run", *command["args"], "--no-fail-fast"], cwd=root, env=env)
-            logs.append(str(retry_log))
-        status = status or run.returncode
-    record(selection, logs, status, time.monotonic() - started, args.out, "scoped")
-    return status
+    return lane(root, args)
 
 
 if __name__ == "__main__":

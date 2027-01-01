@@ -311,7 +311,7 @@ fn probe(supervisor_override: bool) {{ if !supervisor_override {{ tag("G-01", "d
     std::fs::write(root.join("target/gate-audit-authority-candidates.json"), serde_json::to_vec_pretty(
         &serde_json::json!({"schema":1,"sites":audit.authority_uncoded})).unwrap()).unwrap();
     assert!(audit.gaps.is_empty(), "mechanical gate audit gaps:\n{}", audit.gaps.join("\n"));
-    // Replay the two uncoded script boundaries from the rejected delivery.
+    // Replay the uncoded script boundary from the rejected delivery.
     let fixture = tempfile::tempdir().unwrap();
     let repo = fixture.path();
     assert!(crate::bounded_process::Command::new("git").args(["init", "-q"]).arg(repo).status().unwrap().success());
@@ -324,14 +324,6 @@ fn probe(supervisor_override: bool) {{ if !supervisor_override {{ tag("G-01", "d
         .current_dir(repo).env("CAS_BIN", repo.join("missing-cas")).output().unwrap();
     assert!(!release.status.success());
     assert!(codes_in(&String::from_utf8_lossy(&release.stderr)).contains(&"C-34"));
-    let mut hook = crate::bounded_process::Command::new("bash").arg(scripts.join("fast-rows-pre-push.sh"))
-        .current_dir(repo).env_remove("CAS_SKIP_FAST_ROWS").env("CAS_BIN", repo.join("missing-cas"))
-        .stdin(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap();
-    use std::io::Write;
-    writeln!(hook.stdin.take().unwrap(), "refs/heads/factory/fixture {} refs/heads/factory/fixture {}", "1".repeat(40), "0".repeat(40)).unwrap();
-    let hook = hook.wait_with_output().unwrap();
-    assert!(!hook.status.success());
-    assert!(codes_in(&String::from_utf8_lossy(&hook.stderr)).contains(&"H-38"));
 }
 
 /// cas-722b: the pre-push check's facts were stored under C-07 and H-38 together.
@@ -359,8 +351,6 @@ fn a_retired_alias_counts_once_under_its_successor_cas_722b() {
     assert_eq!(counts["H-38"], facts::Counts { refused: 2, overridden: 1, false_positive: 0, shadowed: 0 });
 }
 
-/// The explicit delivery audit uses the scan's own inventory, including
-/// forms a line pattern would miss and excluding unrelated error code.
 #[test]
 fn delivery_selection_follows_the_scan_inventory_cas_19792() {
     let fixture = tempfile::tempdir().unwrap();

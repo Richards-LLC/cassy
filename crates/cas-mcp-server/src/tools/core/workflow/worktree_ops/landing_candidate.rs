@@ -1676,7 +1676,7 @@ pub fn candidate_ci_status(root: &Path, request: &Retry, failing_tests: impl Fn(
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use landing_receipt::tests::{SHIPPED_POLICY, check_runs, complete, complete_except};
+    use landing_receipt::tests::{CONFIGURED_POLICY, check_runs, complete, complete_except};
     use tempfile::TempDir;
 
     /// The repository's own regeneration step: an index of its sources.
@@ -1689,7 +1689,7 @@ mod tests {
     /// The origin as the checkout names it; Git reaches the bare fixture behind it.
     const ORIGIN: &str = "https://github.com/acme/cas.git";
 
-    /// A bare origin whose main carries the shipped policy, a clone of it, a
+    /// A bare origin whose main carries the configured policy, a clone of it, a
     /// task store and a `gh` that answers each commit's check runs from a file.
     struct Fixture {
         dir: TempDir,
@@ -1717,7 +1717,7 @@ mod tests {
             ));
             std::fs::write(dir.path().join("failed.log"), FAILED_LOG).unwrap();
             env.set(crate::github_issue_attach::GH_BIN_ENV, gh);
-            let mut fixture = Self { dir, root: repo.join(".cas"), repo, policy: serde_json::from_str(SHIPPED_POLICY).unwrap(), base: String::new(), _env: env };
+            let mut fixture = Self { dir, root: repo.join(".cas"), repo, policy: serde_json::from_str(CONFIGURED_POLICY).unwrap(), base: String::new(), _env: env };
             let origin = fixture.dir.path().join("origin.git");
             fixture.git_in(fixture.dir.path(), &["init", "-q", "--bare", "-b", "main", origin.to_str().unwrap()]);
             fixture.git_in(fixture.dir.path(), &["init", "-q", "-b", "main", fixture.repo.to_str().unwrap()]);
@@ -1727,7 +1727,7 @@ mod tests {
             fixture.git(&["config", "user.email", "fixture@example.test"]);
             fixture.write(".git/info/exclude", "/.cas/\n");
             fixture.write(".cas/config.toml", "[project]\ncanonical_id = \"landing-fixture\"\n[verification]\nenabled = false\n");
-            fixture.write(landing_receipt::POLICY_PATH, SHIPPED_POLICY);
+            fixture.write(landing_receipt::POLICY_PATH, CONFIGURED_POLICY);
             fixture.write(crate::worktree::git::REGENERATE_ARTIFACTS_SCRIPT, REGENERATE);
             fixture.base = fixture.commit("base.rs", "// base\n");
             fixture.git(&["push", "-q", "origin", "main"]);
@@ -1950,7 +1950,7 @@ mod tests {
 
     #[test]
     fn missing_job_is_awaited_from_the_last_finished_check() {
-        let policy: Policy = serde_json::from_str(SHIPPED_POLICY).unwrap();
+        let policy: Policy = serde_json::from_str(CONFIGURED_POLICY).unwrap();
         let now = chrono::Utc::now();
         // Published 13 minutes ago, every check over, the last one `idle` ago.
         let judged = |checks: &[(&str, Option<&str>)], idle: chrono::Duration| {

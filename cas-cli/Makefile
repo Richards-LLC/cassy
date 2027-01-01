@@ -213,7 +213,6 @@ test-scoped-selftest:
 # exhaustive — if you add a scripts/test-*.sh, wire it into a lane here.
 test-ci-tiers:
 	cd .. && python3 scripts/check-crate-architecture.py
-	cd .. && python3 scripts/test-ci-archive-measure.py
 	cd .. && python3 scripts/test-check-crate-architecture.py
 	cd .. && python3 scripts/test-check-test-inventory-parity.py
 	cd .. && python3 scripts/test-compare-compile-scorecard.py
@@ -222,8 +221,6 @@ test-ci-tiers:
 	cd .. && bash scripts/test-cassy-actions-runner-registration.sh
 	cd .. && bash scripts/test-prune-cassy-actions-cache.sh
 	cd .. && bash scripts/test-cassy-actions-cache-job-lock.sh
-	cd .. && bash scripts/test-heavy-suite-archive.sh
-	cd .. && bash scripts/test-check-release-pr-admission.sh
 	cd .. && python3 scripts/test-model-boundary.py
 	cd .. && python3 scripts/test-test-audit.py
 	cd .. && node --test scripts/test-walk-kit.mjs
@@ -234,7 +231,6 @@ test-ci-tiers:
 	cd .. && python3 scripts/test-journey-bundles.py
 	cd .. && node --test scripts/test-opencode-slack-policy.mjs
 	cd .. && python3 scripts/test-release-budget-breach.py
-	cd .. && python3 scripts/test-release-precheck.py
 	cd .. && python3 scripts/test-release-report-post.py
 	cd .. && python3 scripts/test-release-report.py
 	cd .. && node scripts/test-verified-web-runners.mjs
@@ -245,25 +241,18 @@ test-ci-tiers:
 	cd .. && node --test scripts/visual-qa-readiness.test.mjs
 	cd .. && node --test scripts/visual-qa-secrets.test.mjs
 	cd .. && python3 scripts/test-qa-candidate-build.py
-	cd .. && python3 scripts/test-ci-queue-flakes.py
-	cd .. && python3 scripts/test-full-gate-receipts.py
 	cd .. && python3 scripts/test-sow-delivery-report.py
 	cd .. && python3 scripts/test-accounting-journals.py
 	cd .. && python3 scripts/test-regenerate-generated-artifacts.py
 	cd .. && python3 scripts/test-check-communication-slos.py
-	cd .. && python3 scripts/test-assembly-proof.py
 	cd .. && python3 scripts/test-proof-target.py
-	cd .. && python3 scripts/test-assembly-memory.py
 	cd .. && python3 scripts/test-worker-memory.py
-	cd .. && python3 scripts/test-ci-script-tests-for-diff.py
-	cd .. && python3 scripts/test-ci-step-watchdog.py
 	cd .. && node --test scripts/terminal-qa.test.mjs
 	cd .. && python3 scripts/test-release-scratch.py
 	cd .. && python3 scripts/test-release-env.py
 	cd .. && python3 scripts/test-release-test-env.py
 	cd .. && python3 scripts/test-review-pr-body.py
 	cd .. && bash scripts/test-hitl-loop-template.sh
-	cd .. && python3 scripts/test-fast-release-rows.py
 	cd .. && python3 scripts/test-doc-fragments.py
 	cd .. && python3 scripts/test-check-call-shapes.py
 	cd .. && python3 scripts/test-check-assignee-matching.py
@@ -271,19 +260,13 @@ test-ci-tiers:
 	cd .. && python3 scripts/test-check-removed-terms.py
 	cd .. && python3 scripts/test-live-check-peer-collab.py
 	cd .. && python3 scripts/test-text-ablation.py
-	cd .. && python3 scripts/test-hub-web-gate.py
 	cd .. && python3 scripts/test-release-portable.py
 	cd .. && ./scripts/test-workflow-run-interpolation.sh
-	cd .. && python3 scripts/test-check-workflow-job-graph.py
 	cd .. && python3 scripts/test-check-doc-identifiers.py
 	cd .. && ./scripts/test-run-verified-tests.sh
-	cd .. && python3 scripts/test-resolve-ci-base.py
-	cd .. && ./scripts/test-classify-fast-admission.sh
-	cd .. && ./scripts/test-ci-test-tiers.sh
-	cd .. && ./scripts/test-self-hosted-rust-setup.sh
+	cd .. && python3 scripts/test-cleanup-merged-epics.py
+	cd .. && python3 scripts/test-release-prebuild-workflow.py
 	cd .. && ./scripts/test-bootstrap-zig.sh
-	cd .. && python3 scripts/test-release-learning.py
-	cd .. && python3 scripts/test-release-binary-artifact.py
 	cd .. && ./scripts/test-check-operator-launch.sh
 	cd .. && ./scripts/test-release.sh
 	cd .. && ./scripts/test-release-publish.sh
@@ -294,10 +277,8 @@ test-ci-tiers:
 	cd .. && ./scripts/test-release-published-receipt.sh
 	cd .. && python3 scripts/test-release-completion.py
 	cd .. && ./scripts/test-release-latency-receipt.sh
-	cd .. && ./scripts/test-codemap-latency-receipt.sh
 	cd .. && ./scripts/test-detect-pending-release.sh
 	cd .. && ./scripts/test-find-release-prebuild.sh
-	cd .. && ./scripts/test-check-release-runner-trust.sh
 	cd .. && ./scripts/test-check-release-preflight.sh
 	cd .. && ./scripts/test-journeys.sh
 	cd .. && python3 scripts/test-journey-receipt.py

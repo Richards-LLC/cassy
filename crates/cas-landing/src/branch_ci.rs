@@ -157,6 +157,12 @@ pub fn delivery_tip_ci_runs(sha: &str, cwd: &Path) -> Result<(&'static str, Vec<
     }
 }
 
+/// Cassy removed its CI. Its deliveries owe no CI evidence; every other
+/// repository keeps its own requirement.
+pub fn ci_retired(canonical: &str) -> bool {
+    canonical.eq_ignore_ascii_case("Richards-LLC/cassy")
+}
+
 /// The workflow run in a check-run's Actions URL, which is `.../actions/runs/<id>/job/<job>`.
 pub fn check_run_workflow_id(run: &serde_json::Value) -> Option<&str> {
     let tail = run
@@ -252,13 +258,6 @@ pub fn fetch_branch_ci_within(sha: &str, cwd: &Path, repo: &str, binary: &Path, 
         }
     };
     if output.success
-        && let Some(checks) = without_slot_probe_runs(&output.stdout, standing, || {
-            read(format!("repos/{repo}/actions/workflows/{SLOT_PROBE_WORKFLOW}/runs?head_sha={sha}"))
-        })
-    {
-        output.stdout = checks;
-    }
-    if output.success
         && let Some(checks) = reconcile_cancelled_workflow_checks(&output.stdout, standing, || {
             read(format!("repos/{repo}/actions/runs?head_sha={sha}&status=cancelled"))
         })
@@ -277,37 +276,6 @@ fn names_another_commit(sha: &str, checks: &[u8]) -> bool {
         .is_some_and(|runs| runs.iter()
             .filter_map(|run| run.get("head_sha")?.as_str())
             .any(|head| head != sha))
-}
-
-const SLOT_PROBE_WORKFLOW: &str = "mac-ci-runner-probe.yml";
-
-fn without_slot_probe_runs(
-    checks: &[u8],
-    standing: bool,
-    fetch_probe_runs: impl FnOnce() -> Option<Vec<u8>>,
-) -> Option<Vec<u8>> {
-    let mut response: serde_json::Value = serde_json::from_slice(checks).ok()?;
-    let runs = response.get_mut("check_runs")?.as_array_mut()?;
-    if !runs.iter().any(|run| check_run_workflow_id(run).is_some()
-        && (run.get("conclusion").and_then(serde_json::Value::as_str) == Some("cancelled")
-            || !standing && check_run_failed(run)))
-    {
-        return None;
-    }
-    let probe: serde_json::Value = serde_json::from_slice(&fetch_probe_runs()?).ok()?;
-    let ids: HashSet<u64> = probe.get("workflow_runs")?.as_array()?.iter()
-        .filter_map(|run| run.get("id")?.as_u64())
-        .collect();
-    let listed = runs.len();
-    runs.retain(|run| !check_run_workflow_id(run)
-        .and_then(|id| id.parse::<u64>().ok())
-        .is_some_and(|id| ids.contains(&id)));
-    // The page total still counts the removed probes (GH #2958).
-    let removed = (listed - runs.len()) as u64;
-    if let Some(total) = response.get("total_count").and_then(serde_json::Value::as_u64) {
-        response["total_count"] = total.saturating_sub(removed).into();
-    }
-    serde_json::to_vec(&response).ok()
 }
 
 // A cancelled workflow can have a failed rollup check. Its child checks

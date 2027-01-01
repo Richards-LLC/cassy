@@ -72,7 +72,7 @@ esac
     let lane_path = root.join("lane.json");
     let output = crate::bounded_process::Command::new("python3")
         .arg(producer)
-        .args(["lane", "--phase", "plan", "--base-sha", &f.predecessor, "--out"])
+        .args(["lane", "--base-sha", &f.predecessor, "--out"])
         .arg(&lane_path)
         .current_dir(&f.worker_path)
         .output()

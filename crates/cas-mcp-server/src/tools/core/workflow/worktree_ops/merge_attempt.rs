@@ -914,6 +914,7 @@ impl CasCore {
             if let Some(approval) = premerge_approval.as_ref()
                 .filter(|approval| approval.target_catch_up && proven_landing.is_none())
                 && !matches!(&branch_ci_state, BranchCiState::Green { sha, .. } if sha == &approval.candidate.source_sha)
+                && !branch_ci_lookup.repo.as_deref().is_some_and(cas_landing::branch_ci::ci_retired)
             {
                 return Err(crate::gates::tag("G-108", format!(
                     "CODE CI REQUIRED: inherited approval needs green lane CI at {}. No merge was attempted.",

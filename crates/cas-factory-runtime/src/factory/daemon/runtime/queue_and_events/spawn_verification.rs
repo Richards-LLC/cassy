@@ -957,7 +957,9 @@ pub(super) fn enqueue_preassign_failure_lifecycle_relay(
 }
 
 /// Both a spent shared-connection budget and a foreign SQLite writer
-/// surface as SQLITE_BUSY. Only replay the idempotent store operation.
+/// surface as SQLITE_BUSY. Reopen on a private connection for the retry so a
+/// mirror holding the pool mutex cannot consume the binding's fresh budget.
+/// SQLite still backs off when another connection holds the write lock.
 pub(super) fn retry_once_on_contention<T>(
     mut attempt: impl FnMut() -> Result<T, cas_store::StoreError>,
 ) -> Result<T, cas_store::StoreError> {
@@ -966,7 +968,7 @@ pub(super) fn retry_once_on_contention<T>(
             let _grant = cas_store::wait_budget::grant_waits_for(
                 super::super::store_worker::SHUTDOWN_STORE_WAIT_BUDGET,
             );
-            attempt()
+            cas_store::shared_db::with_private_connections(attempt)
         }
         other => other,
     }

@@ -504,6 +504,63 @@ pub fn provisioning_failure_marks_the_spawn_request_failed_with_its_reason_cas_d
     ), Some(super::queue_and_events::SupervisorWakeClass::Blocker));
 }
 
+/// A mirror can hold the pooled connection after the loop has spent its
+/// budget. The worker must still reach the provisioner with its queue bound.
+#[test]
+fn spawn_provisions_with_a_contended_shared_connection() {
+    use cas_store::shared_db::{shared_connection, with_private_connections};
+    use cas_store::worker_task_queue_store::SqliteWorkerTaskQueueStore;
+
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let _enter = runtime.enter();
+    let (_dir, mut daemon) = setup();
+    let root = daemon.app.cas_dir().to_path_buf();
+    let worker = "stalled-worker";
+    let tasks = ["cas-stalled".to_string(), "cas-next".to_string()];
+    let request = crate::store::open_spawn_queue_store(&root)
+        .unwrap()
+        .enqueue_spawn_with_task_queue(
+            1,
+            &[worker.into()],
+            false,
+            None,
+            Some(&daemon.session_name),
+            Some(&tasks[0]),
+            None,
+            None,
+            &tasks,
+        )
+        .unwrap();
+    daemon.enqueue_spawn_requests().unwrap();
+
+    // Contend only the loop's connection. The off-loop name registry can read
+    // normally, so the failure is specifically at provisioning's queue bind.
+    with_private_connections(|| {
+        let conn = shared_connection(&root.join("cas.db")).unwrap();
+        let _holder = conn.lock().unwrap();
+        let _spent = cas_store::wait_budget::bound_waits_for(Duration::ZERO);
+        runtime.block_on(daemon.process_pending_spawns());
+    });
+
+    let spawn = daemon
+        .spawn_task
+        .as_ref()
+        .expect("worker entered provisioning");
+    assert_eq!((spawn.0.as_str(), spawn.1), (worker, Some(request)));
+    let queue = SqliteWorkerTaskQueueStore::open(&root)
+        .unwrap()
+        .get(&daemon.session_name, worker)
+        .unwrap();
+    assert_eq!(queue.revision, 1);
+    assert_eq!(queue.current_task.as_ref(), Some(&tasks[0]));
+    assert_eq!(queue.pending, tasks[1..]);
+    daemon.cancel_provisioning();
+}
+
 /// cas-3766: a request accepted from the queue whose task-queue binding fails
 /// used to be dropped by the consumer with no terminal state and no notice
 /// (request 3368 vanished among five concurrent requests). It must end FAILED,

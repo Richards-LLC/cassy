@@ -9,6 +9,7 @@ use fs2::FileExt;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use sha2::{Digest, Sha256};
 
+use crate::qa_walk_progress::WorkerActivity;
 use crate::types::{AgentRole, AgentStatus, Task, TaskStatus};
 use cas_project::store;
 use cas_runtime::harness_policy;
@@ -906,20 +907,20 @@ fn render_snapshot(
             blocked += 1;
         } else {
             let observed = match reads {
-                Reads::Live => crate::host::host().worker_activity(
+                Reads::Live => Some(crate::host::host().worker_activity(
                     root,
                     agent,
                     now,
                     cas_factory::agent_stall_threshold_secs(agent, stall_secs),
-                ),
+                )),
                 Reads::Stored => None,
             };
             match observed {
-                Some(host::WorkerActivity::Executing) => executing += 1,
-                Some(host::WorkerActivity::Stalled) => stalled += 1,
-                Some(host::WorkerActivity::Idle) => idle += 1,
-                None if agent.active_tasks > 0 => executing += 1,
-                None => idle += 1,
+                Some(WorkerActivity::Executing) => executing += 1,
+                Some(WorkerActivity::Stalled) => stalled += 1,
+                Some(WorkerActivity::WaitingForInput) => idle += 1,
+                _ if agent.active_tasks > 0 => executing += 1,
+                _ => idle += 1,
             }
         }
     }
@@ -1257,15 +1258,7 @@ pub mod host {
     use std::collections::HashMap;
     use std::sync::{Arc, Mutex};
 
-    pub enum WorkerActivity {
-        Executing,
-        Idle,
-        Stalled,
-    }
-
     pub trait SnapshotHooks {
-        /// What `worker_status` observes of the worker; `None` without evidence.
-        fn worker_activity(&self, root: &Path, agent: &Agent, now: DateTime<Utc>, stall_secs: i64) -> Option<WorkerActivity>;
         fn owns_factory_inbox(&self, input: &HookInput) -> bool;
         /// The worker transcript a wake report reads token usage from.
         fn wake_transcript_path(&self, root: &Path, agent: &Agent) -> Option<std::path::PathBuf>;

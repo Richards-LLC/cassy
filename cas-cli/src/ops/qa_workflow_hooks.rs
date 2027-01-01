@@ -9,7 +9,7 @@ use super::workflow_host::Host;
 use crate::hooks::handlers::handlers_events::{codemap, docs_freshness::Measurement};
 use crate::mcp::tools::service::{factory_ops, worker_liveness};
 use crate::qa_impact::io::ImpactHooks;
-use crate::qa_walk_progress::WalkHooks;
+use crate::qa_walk_progress::{WalkHooks, WorkerActivity};
 use crate::quality_ledger::QualityHooks;
 use crate::ui::factory;
 
@@ -26,19 +26,24 @@ impl WalkHooks for Host {
         (focus, held)
     }
 
-    fn waiting_for_input(
+    fn worker_activity(
         &self,
         root: &Path,
         agent: &Agent,
         now: DateTime<Utc>,
         stall_secs: i64,
-    ) -> bool {
+    ) -> WorkerActivity {
         use worker_liveness::Liveness;
         let observed = factory_ops::worker_liveness_for_agent(root, agent, now, stall_secs);
-        matches!(
-            observed.state,
-            Liveness::WaitingForInput | Liveness::AwaitingFirstPrompt
-        )
+        match observed.state {
+            Liveness::AwaitingFirstPrompt => WorkerActivity::AwaitingFirstPrompt,
+            Liveness::Executing => WorkerActivity::Executing,
+            Liveness::WaitingForInput => WorkerActivity::WaitingForInput,
+            Liveness::Stalled
+                if observed.evidence.contains("cpu unsampled")
+                    && !observed.evidence.contains("fatal provider error") => WorkerActivity::Unconfirmed,
+            Liveness::Stalled | Liveness::Dead | Liveness::BudgetAborted => WorkerActivity::Stalled,
+        }
     }
 }
 

@@ -923,7 +923,7 @@ const GATES_SOURCE: &[&str] = &["crates/cas-factory-ops/src/gates/", "cas-cli/sr
 /// Inputs of the registry tests themselves: any change can move their verdict.
 const AUDIT_INPUTS: &[&str] = &[
     "cas-cli/gate_audit.rs", "cas-cli/gate_audit_refusals.rs", "cas-cli/gate-audit-authority-baseline.json",
-    "crates/cas-factory-ops/build.rs", "scripts/check-test-shape.py", "scripts/release.sh", "scripts/fast-rows-pre-push.sh",
+    "crates/cas-factory-ops/build.rs", "scripts/check-test-shape.py", "scripts/release.sh",
 ];
 
 /// Whether `scan_against` reads this repository-relative path (see `files`).

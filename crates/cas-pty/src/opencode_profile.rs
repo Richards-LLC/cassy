@@ -51,16 +51,16 @@ pub fn resolve_opencode_profile(home: &Path, name: &str) -> Result<OpenCodeProfi
     let create = if is_profile_name(name) {
         format!(". To add it, run `cas opencode login {name}`")
     } else {
-        String::new()
+        ". That name can't be a profile".to_string()
     };
     Err(format!("no OpenCode profile is named {name:?}. Profiles here: {}{create}", known.join(", ")))
 }
 
 /// Whether `~/.opencode-<name>` can be a profile. Lock files and backups beside
-/// a profile are not one.
+/// a profile are not one, and `cas opencode login` and `help` are commands.
 pub fn is_profile_name(name: &str) -> bool {
     !name.is_empty()
-        && name != MAIN_PROFILE
+        && !matches!(name, MAIN_PROFILE | "login" | "help")
         && !name.starts_with(['-', '.'])
         && !name.contains(|c: char| c.is_whitespace() || c.is_control() || matches!(c, '/' | '\\'))
         && !name.split('.').skip(1).any(|part| matches!(part, "lock" | "tmp" | "bak" | "old" | "backup"))
@@ -142,7 +142,7 @@ mod tests {
     fn profiles_are_found_by_folder_and_an_unknown_name_is_refused() {
         let _env = crate::test_env_guard::TestEnvGuard::new();
         let home = tempfile::tempdir().unwrap();
-        for folder in [".opencode", ".opencode-work", ".opencode-alt@example.com", ".opencode-work.bak"] {
+        for folder in [".opencode", ".opencode-login", ".opencode-work", ".opencode-alt@example.com", ".opencode-work.bak"] {
             std::fs::create_dir(home.path().join(folder)).unwrap();
         }
         std::fs::write(home.path().join(".opencode-file"), "").unwrap();

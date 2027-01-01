@@ -35,6 +35,8 @@ cas grok              # Grok as the supervisor
 cas agy               # Antigravity (agy) as the supervisor
 cas opencode          # OpenCode as the supervisor, on the model it is set to run on this machine
 cas opencode --model provider/model   # name the model instead
+cas opencode work     # OpenCode supervisor and workers on the ~/.opencode-work profile
+cas opencode login work   # sign in only the work profile, creating it if it is new
 cas default opencode  # make OpenCode the default supervisor without launching
 cas claude alt        # Claude supervisor signed in as the ~/.claude-alt account
 cas claude login alt  # sign in only the alt profile without changing main

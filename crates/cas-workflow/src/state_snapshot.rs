@@ -9,6 +9,7 @@ use fs2::FileExt;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use sha2::{Digest, Sha256};
 
+use crate::qa_walk_progress::WorkerActivity;
 use crate::types::{AgentRole, AgentStatus, Task, TaskStatus};
 use cas_project::store;
 use cas_runtime::harness_policy;
@@ -17,7 +18,20 @@ pub use host::{enabled, for_pane, render, reset, shown_whole, surface};
 
 pub struct Snapshot {
     pub text: String,
+    /// Ignores ages, so an unchanged state is not shown again each minute.
     pub hash: String,
+    /// The asks, startable work and starts that did not happen.
+    pub attention: String,
+}
+
+/// Drops words such as `5m`, `(<1m)` and `(2h)`.
+fn without_ages(text: &str) -> String {
+    let aged = |word: &str| {
+        word.trim_matches(|c: char| !c.is_alphanumeric())
+            .strip_suffix(['m', 'h', 'd'])
+            .is_some_and(|age| !age.is_empty() && age.bytes().all(|byte| byte.is_ascii_digit()))
+    };
+    text.split_whitespace().filter(|word| !aged(word)).collect::<Vec<_>>().join(" ")
 }
 
 impl Snapshot {
@@ -396,12 +410,13 @@ fn approved_path(root: &Path, session: &str) -> anyhow::Result<PathBuf> {
 
 // A fresh staff_ready call can arrive while a snapshot is being rendered.
 // Serialize the read/modify/write and only replace the file on transitions.
-fn update_approved<T>(
+fn update_map<V: serde::Serialize + serde::de::DeserializeOwned, T>(
     path: &Path,
-    update: impl FnOnce(&mut BTreeMap<String, Option<DateTime<Utc>>>) -> T,
+    update: impl FnOnce(&mut BTreeMap<String, V>) -> T,
 ) -> anyhow::Result<T> {
+    fs::create_dir_all(path.parent().unwrap())?;
     let lock = OpenOptions::new().create(true).truncate(false).write(true)
-        .open(path.with_extension("approved.lock"))?;
+        .open(format!("{}.lock", path.display()))?;
     lock.lock_exclusive()?;
     let previous = match fs::read_to_string(path) {
         Ok(text) => text,
@@ -421,8 +436,7 @@ fn update_approved<T>(
 /// interrupts its wait, even if the next snapshot sees free capacity again.
 pub fn record_approved(root: &Path, session: &str, task_ids: &[String]) -> anyhow::Result<()> {
     let path = approved_path(root, session)?;
-    fs::create_dir_all(path.parent().unwrap())?;
-    update_approved(&path, |approved| {
+    update_map(&path, |approved: &mut BTreeMap<String, Option<DateTime<Utc>>>| {
         for id in task_ids {
             approved.insert(id.clone(), None);
         }
@@ -437,15 +451,123 @@ pub fn record_approved(root: &Path, session: &str, task_ids: &[String]) -> anyho
                 }
             }
         }
-    })
+    })?;
+    clear_refusals(&path.with_extension("refused"), task_ids)
 }
 
 /// A lane or account can still fail after planning. A snapshot cannot retry
 /// the requested recipe, so only a new staffing request can reopen its wait.
-pub fn record_spawn_refusal(root: &Path, session: &str, id: &str) -> anyhow::Result<()> {
-    update_approved(&approved_path(root, session)?, |approved| {
+pub fn record_spawn_refusal(root: &Path, session: &str, id: &str, reason: &str) -> anyhow::Result<()> {
+    let path = approved_path(root, session)?;
+    update_map(&path, |approved: &mut BTreeMap<String, Option<DateTime<Utc>>>| {
         approved.remove(id);
+    })?;
+    update_map(&path.with_extension("refused"), |refused| {
+        refused.insert(id.to_owned(), short(reason, 160));
     })
+}
+
+pub fn clear_spawn_refusal(root: &Path, session: &str, id: &str) -> anyhow::Result<()> {
+    clear_refusals(&approved_path(root, session)?.with_extension("refused"), &[id.to_owned()])
+}
+
+fn clear_refusals(path: &Path, ids: &[String]) -> anyhow::Result<()> {
+    if !path.exists() {
+        return Ok(());
+    }
+    update_map(path, |refused: &mut BTreeMap<String, String>| refused.retain(|id, _| !ids.contains(id)))
+}
+
+/// Requested starts that produced no worker: refused, or queued and then failed.
+fn failed_starts(root: &Path, session: &str, tasks: &[Task]) -> anyhow::Result<Vec<(String, String)>> {
+    let waiting = |id: &str| {
+        tasks.iter().any(|task| {
+            task.id == id && task.assignee.is_none() && matches!(task.status, TaskStatus::Open | TaskStatus::Blocked)
+        })
+    };
+    let path = approved_path(root, session)?.with_extension("refused");
+    let mut refused: BTreeMap<String, String> = match fs::read_to_string(&path) {
+        Ok(text) => serde_json::from_str(&text)?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
+        Err(error) => return Err(error.into()),
+    };
+    refused.values_mut().for_each(|reason| *reason = format!("refused: {reason}"));
+    // Newest first: only a task's latest request says how its start went.
+    let mut latest = std::collections::BTreeSet::new();
+    for row in store::open_spawn_queue_store(root)?.recent_spawn_lifecycle(session, 50)? {
+        let Some(id) = row.task_id else { continue };
+        if !latest.insert(id.clone()) {
+            continue;
+        }
+        match row.state {
+            cas_store::SpawnLifecycleState::Failed => {
+                let detail = row.detail.unwrap_or_else(|| "no reason recorded".into());
+                refused.entry(id).or_insert_with(|| format!("failed: {detail}"));
+            }
+            cas_store::SpawnLifecycleState::Registered => {}
+            // A start is under way; a refused duplicate says nothing of it.
+            _ => drop(refused.remove(&id)),
+        }
+    }
+    Ok(refused
+        .into_iter()
+        .filter(|(id, _)| waiting(id))
+        .map(|(id, why)| (format!("{id} {why}"), id))
+        .collect())
+}
+
+/// Approved work and why it has not started. The `key`s leave out ages and host
+/// readings, so an unchanged wait hashes the same.
+#[derive(Default)]
+struct ApprovedWait {
+    ready: String,
+    ready_key: String,
+    held: Vec<HeldStart>,
+}
+
+struct HeldStart {
+    id: String,
+    text: String,
+    key: String,
+}
+
+impl ApprovedWait {
+    fn ready(mut ids: Vec<String>, oldest: Option<(DateTime<Utc>, String)>, now: DateTime<Utc>, seen: &str) -> Self {
+        let Some((since, id)) = oldest else { return Self::default() };
+        let minutes = (now - since).num_minutes();
+        let count = ids.len();
+        ids.sort();
+        Self {
+            ready: format!("{count} approved ready with capacity{seen} · oldest {id} {minutes}m · run staff_ready"),
+            ready_key: format!("approved ready: {}", ids.join(" ")),
+            held: Vec::new(),
+        }
+    }
+}
+
+/// The ready clocks the last full snapshot saved. Runs no planner and writes nothing.
+fn stored_approved_wait(
+    root: &Path,
+    session: &str,
+    tasks: &[Task],
+    registered: Option<DateTime<Utc>>,
+    now: DateTime<Utc>,
+) -> anyhow::Result<Option<ApprovedWait>> {
+    let approved: BTreeMap<String, Option<DateTime<Utc>>> = match fs::read_to_string(approved_path(root, session)?) {
+        Ok(text) => serde_json::from_str(&text)?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    let ready: Vec<_> = approved
+        .into_iter()
+        .filter_map(|(id, since)| Some((since?, id)))
+        .filter(|(since, _)| *since <= now && registered.is_none_or(|launch| *since >= launch))
+        .filter(|(_, id)| {
+            tasks.iter().any(|task| task.id == *id && !task.is_terminal() && task.assignee.is_none())
+        })
+        .collect();
+    let ids = ready.iter().map(|(_, id)| id.clone()).collect();
+    Ok(Some(ApprovedWait::ready(ids, ready.into_iter().min(), now, " at the last check")))
 }
 
 /// Count only uninterrupted observations of a free slot and the same
@@ -457,12 +579,12 @@ fn approved_wait(
     tasks: &[Task],
     registered: Option<DateTime<Utc>>,
     now: DateTime<Utc>,
-) -> anyhow::Result<Option<String>> {
+) -> anyhow::Result<Option<ApprovedWait>> {
     let path = approved_path(root, session)?;
     if !path.exists() {
         return Ok(None);
     }
-    update_approved(&path, |approved| {
+    update_map(&path, |approved: &mut BTreeMap<String, Option<DateTime<Utc>>>| {
         let mut ids = Vec::new();
         for task in tasks {
             if task.is_terminal() {
@@ -471,6 +593,11 @@ fn approved_wait(
                 ids.push(task.id.clone());
             }
         }
+        // `tasks` lacks rows the board hides.
+        ids.extend(approved.keys().filter(|id| {
+            !tasks.iter().any(|task| task.id == **id)
+                && store.get(id).is_ok_and(|task| !task.is_terminal() && task.assignee.is_none())
+        }).cloned());
         let previous = std::mem::take(approved);
         approved.extend(previous.keys().cloned().map(|id| (id, None)));
         if ids.is_empty() {
@@ -481,7 +608,15 @@ fn approved_wait(
                 tracing::debug!(%error, "approved staffing plan unavailable");
                 Default::default()
             });
-        let count = plan.start.len();
+        let held = plan.waits.into_iter()
+            .filter(|(_, on, _)| !matches!(on.as_str(), "assignment" | "capacity"))
+            .map(|(id, on, why)| {
+                let text = format!("{id} held: {on}: {why}");
+                let key = if on == "host" { format!("{id} held: {on}") } else { text.clone() };
+                HeldStart { id, text, key }
+            })
+            .collect();
+        let ids = plan.start.iter().map(|(id, _)| id.clone()).collect();
         let oldest = plan.start.into_iter().map(|(id, _)| {
             let since = previous[&id]
                 .filter(|since| *since <= now && registered.is_none_or(|launch| *since >= launch))
@@ -491,17 +626,22 @@ fn approved_wait(
         }).min();
         // An active approved set supersedes the general backlog, including
         // when no approved task can start and cached advice still names one.
-        Some(oldest.map_or_else(String::new, |(since, id)| {
-            let minutes = (now - since).num_minutes();
-            format!("{count} approved ready with capacity · oldest {id} {minutes}m · run staff_ready")
-        }))
+        Some(ApprovedWait { held, ..ApprovedWait::ready(ids, oldest, now, "") })
     })
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reads {
+    Live,
+    /// Stores only: no Git, process or quota read.
+    Stored,
 }
 
 /// The supervisor's one-block state. It never shows the supervisor its own
 /// context fill: it announced the figure instead of acting, and the daemon
 /// clears it at the idle boundary (`supervisor_auto_clear`).
 fn render_snapshot(
+    reads: Reads,
     root: &Path,
     session: &str,
     recipient: &str,
@@ -748,6 +888,7 @@ fn render_snapshot(
             ));
         }
     }
+    let stall_secs = crate::config::Config::load(root).unwrap_or_default().factory().stall_threshold_secs as i64;
     let mut executing = 0;
     let mut idle = 0;
     let mut blocked = 0;
@@ -757,31 +898,68 @@ fn render_snapshot(
             && agent.factory_session.as_deref() == Some(session)
             && agent.status != AgentStatus::Shutdown
     }) {
-        if agent.status == AgentStatus::Stale {
-            stalled += 1;
-        } else if all_tasks.iter().any(|task| {
+        let observed = match reads {
+            Reads::Live => crate::host::host().worker_activity(
+                root,
+                agent,
+                now,
+                cas_factory::agent_stall_threshold_secs(agent, stall_secs),
+            ),
+            Reads::Stored => WorkerActivity::AwaitingFirstPrompt,
+        };
+        let has_blocked_task = || all_tasks.iter().any(|task| {
             task.status == TaskStatus::Blocked
                 && cas_types::task_assignee_matches(task.assignee.as_deref(), &agent.id, &agent.name)
-        }) {
-            blocked += 1;
-        } else if agent.active_tasks > 0 {
-            executing += 1;
-        } else {
-            idle += 1;
+        });
+        // The registry row answers only when nothing was observed.
+        match observed {
+            WorkerActivity::Stalled => stalled += 1,
+            WorkerActivity::AwaitingFirstPrompt if agent.status == AgentStatus::Stale => stalled += 1,
+            _ if has_blocked_task() => blocked += 1,
+            WorkerActivity::Executing => executing += 1,
+            WorkerActivity::WaitingForInput => idle += 1,
+            WorkerActivity::AwaitingFirstPrompt if agent.active_tasks > 0 => executing += 1,
+            WorkerActivity::AwaitingFirstPrompt => idle += 1,
         }
     }
-    let start = approved_wait(root, session, tasks.as_ref(), &all_tasks, own.map(|a| a.registered_at), now)
+    let mut not_started: Vec<HeldStart> = failed_starts(root, session, &all_tasks)
         .unwrap_or_else(|error| {
-            tracing::debug!(%error, "approved wait unavailable");
-            None
+            tracing::debug!(%error, "failed starts unavailable");
+            Vec::new()
         })
-        .or_else(|| {
+        .into_iter()
+        .map(|(text, id)| HeldStart { id, key: text.clone(), text })
+        .collect();
+    let registered = own.map(|agent| agent.registered_at);
+    let approved = match reads {
+        Reads::Live => approved_wait(root, session, tasks.as_ref(), &all_tasks, registered, now),
+        Reads::Stored => stored_approved_wait(root, session, &all_tasks, registered, now),
+    }
+    .unwrap_or_else(|error| {
+        tracing::debug!(%error, "approved wait unavailable");
+        None
+    });
+    let (start, start_key) = match approved {
+        Some(wait) => {
+            not_started.retain(|old| !wait.held.iter().any(|held| held.id == old.id));
+            not_started.extend(wait.held);
+            (wait.ready, wait.ready_key)
+        }
+        None if reads == Reads::Live => {
             let names = crate::start_advice::for_turn(root, session, tasks.as_ref(), &all_tasks);
-            (!names.is_empty()).then(|| format!("can start now: {names}"))
-        })
-        .filter(|line| !line.is_empty())
-        .map(|line| format!("\n{}", short(&line, 260)))
-        .unwrap_or_default();
+            let offer = if names.is_empty() { names } else { format!("can start now: {names}") };
+            (offer.clone(), offer)
+        }
+        None => Default::default(),
+    };
+    let start = if start.is_empty() { start } else { format!("\n{}", short(&start, 260)) };
+    let not_started_keys: Vec<_> = not_started.iter().map(|row| row.key.clone()).collect();
+    let not_started: Vec<_> = not_started.into_iter().map(|row| (row.text, row.id)).collect();
+    let not_started = if not_started.is_empty() {
+        String::new()
+    } else {
+        format!("\n{}", line("not started", &not_started, 240))
+    };
     let train: Vec<(String, String)> = Vec::new();
     let reminders = crate::store::open_reminder_store(root)?.list_all_pending()?;
     let mut reminders: Vec<_> = reminders
@@ -834,15 +1012,32 @@ fn render_snapshot(
         params![session, recipient],
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
-    let quota = quota_summary(root)
-        .map(|summary| format!("\n{}", short(&format!("quota: {summary}"), 100)))
-        .unwrap_or_default();
+    let quota = quota_summary(root).unwrap_or_default();
+    let handles = |rows: &[(String, String)]| rows.iter().map(|(_, handle)| handle.clone()).collect::<Vec<_>>();
+    // Whole rows, since an age decides how many fit on a displayed line. A
+    // worker starting or ending a turn is no news, so those counts stay out.
+    let state = serde_json::json!({
+        "asks": handles(&asks),
+        "merge": merge,
+        "merge_error": merge_error,
+        "ci": handles(&ci),
+        "next": handles(&next),
+        "start": start_key,
+        "not_started": not_started_keys,
+        "workers": [blocked, stalled],
+        "quota": without_ages(&quota),
+        "watchdog": [Some(unread), oldest],
+    });
+    let hash = format!("{:x}", Sha256::digest(state.to_string().as_bytes()));
+    let quota = if quota.is_empty() { quota } else { format!("\n{}", short(&format!("quota: {quota}"), 100)) };
     let watchdog = oldest
         .map(|oldest| format!("\nwatchdog: {unread} unread, unchanged · oldest msg {oldest}"))
         .unwrap_or_default();
+    let asks = line("asks", &asks, 240);
+    let attention = format!("{asks}{start}{not_started}");
     let text = format!(
-        "<cas-state>\n{}\n{}\n{}\nworkers: {executing} executing · {idle} idle · {blocked} blocked · {stalled} stalled{start}\n{}\n{}{quota}{watchdog}\n</cas-state>",
-        line("asks", &asks, 240),
+        "<cas-state>\n{}\n{}\n{}\nworkers: {executing} executing · {idle} idle · {blocked} blocked · {stalled} stalled{start}{not_started}\n{}\n{}{quota}{watchdog}\n</cas-state>",
+        asks,
         merge_error
             .map(|error| format!("merge: unavailable ({error})"))
             .unwrap_or_else(|| line("merge", &merge, 150)),
@@ -850,8 +1045,7 @@ fn render_snapshot(
         line("train", &train, 95),
         line("next", &next, 125)
     );
-    let hash = format!("{:x}", Sha256::digest(text.as_bytes()));
-    Ok(Snapshot { text, hash })
+    Ok(Snapshot { text, hash, attention })
 }
 
 pub fn receipt_path(root: &Path, session: &str, recipient: &str) -> PathBuf {
@@ -1047,7 +1241,7 @@ const STALL_WINDOWS: &[(&str, i64)] = &[
 /// Wire the snapshot and wake decisions to the hook, daemon and MCP services.
 pub mod host {
     use super::{
-        Path, STALL_WINDOWS, Snapshot, harness_policy, is_shown_whole, render_snapshot, reset_receipt,
+        Path, Reads, STALL_WINDOWS, Snapshot, harness_policy, is_shown_whole, render_snapshot, reset_receipt,
         surface_result, unavailable,
     };
     use crate::factory_build_routing::Application;
@@ -1074,6 +1268,7 @@ pub mod host {
 
     pub fn render_at(root: &Path, session: &str, recipient: &str, now: DateTime<Utc>) -> anyhow::Result<Snapshot> {
         render_snapshot(
+            Reads::Live,
             root,
             session,
             recipient,
@@ -1085,6 +1280,21 @@ pub mod host {
                     .format_compact_summary(now)
             },
         )
+    }
+
+    /// The attention lines from stored state alone, for a fast status poll.
+    pub fn stored_attention(root: &Path, session: &str, recipient: &str) -> anyhow::Result<String> {
+        render_snapshot(
+            Reads::Stored,
+            root,
+            session,
+            recipient,
+            Utc::now(),
+            STALL_WINDOWS,
+            cas_factory_ops::answered_blocker::answered_blocker_alert,
+            |_| None,
+        )
+        .map(|snapshot| snapshot.attention)
     }
 
     /// cas-7aca: the snapshot text a pane wake carries, or why it is unavailable.

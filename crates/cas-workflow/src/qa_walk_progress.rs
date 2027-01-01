@@ -9,15 +9,23 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// What `worker_status` observes of a worker.
+pub enum WorkerActivity {
+    AwaitingFirstPrompt,
+    Executing,
+    WaitingForInput,
+    Stalled,
+}
+
 pub trait WalkHooks {
     fn session_scope(&self, session: &str) -> (Option<String>, Option<HashSet<String>>);
-    fn waiting_for_input(
+    fn worker_activity(
         &self,
         root: &Path,
         agent: &cas_types::Agent,
         now: DateTime<Utc>,
         stall_secs: i64,
-    ) -> bool;
+    ) -> WorkerActivity;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -182,8 +190,9 @@ pub fn read(
             && !data.ready_tasks.iter().chain(&data.in_progress_tasks).any(|task|
                 cas_types::task_assignee_matches(task.assignee.as_deref(), &worker.id, &worker.name))
             && agents.iter().find(|agent| agent.id == worker.id).is_some_and(|agent| {
-                Application.waiting_for_input(cas_dir, agent, now,
-                    cas_factory::agent_stall_threshold_secs(agent, config.factory().stall_threshold_secs as i64))
+                matches!(Application.worker_activity(cas_dir, agent, now,
+                    cas_factory::agent_stall_threshold_secs(agent, config.factory().stall_threshold_secs as i64)),
+                    WorkerActivity::WaitingForInput | WorkerActivity::AwaitingFirstPrompt)
             })
     }));
     // gate[W-11 watchdog]: QA walk critical-path split hint (qa-split)

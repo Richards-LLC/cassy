@@ -1091,6 +1091,9 @@ for (const variant of variants) {
     test(`HUB-J22 reply files download byte for byte, and a file with no viewer gets a card · ${variant.name}`, journeyPart, async ({ page, journey, baseURL }, testInfo) => {
       const origin = new URL(baseURL!).origin;
       await underHubPolicy(page, origin);
+      // A download is read from the machine over the network, so the browser asks for Local Network Access first,
+      // as it does for a paired machine. The operator has allowed it here; headless Chromium refuses the prompt.
+      await page.context().grantPermissions(["local-network-access"]);
       const [pdf, workbook] = [
         { path: "/Downloads/Report.pdf", name: "Report.pdf", mime: "application/pdf", body: readFileSync(new URL("../media/evidence.pdf", import.meta.url)) },
         { path: "/repo/out/check-list.xlsx", name: "check-list.xlsx", mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", body: Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x00, 0xff, 0xfe, 0x0d, 0x0a, 0x80]) },

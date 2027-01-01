@@ -121,7 +121,7 @@ pub fn run(options: HostOptions) -> anyhow::Result<()> {
     let mut host = Host::new(adapter, options, std::env::current_dir()?, Box::new(std::io::stdout()), events);
     let result = host.open(None).and_then(|()| {
         if let Some(prompt) = prompt {
-            host.prompt(prompt)?;
+            host.prompt(quoted(prompt))?;
         }
         host.serve(&inbox)
     });
@@ -154,8 +154,8 @@ struct Host {
     opening: Option<Instant>,
     /// Input meant for the conversation `/clear` opens. Never sent to the old one.
     held: Vec<Key>,
-    /// The slash commands the server offers.
-    offered: HashSet<String>,
+    /// The slash commands the server offers, once it has said so.
+    offered: Option<HashSet<String>>,
     /// How often a cancel came. Each `!` line stops at the first one after its start.
     cancels: Arc<AtomicU32>,
     exiting: bool,
@@ -190,7 +190,7 @@ impl Host {
             clearing: false,
             opening: None,
             held: Vec::new(),
-            offered: HashSet::new(),
+            offered: None,
             cancels: Arc::default(),
             exiting: false,
             calls: HashMap::new(),
@@ -318,19 +318,12 @@ impl Host {
     fn keys(&mut self, keys: Vec<Key>) -> anyhow::Result<()> {
         for key in keys {
             match key {
-                Key::Text(text) => self.prompt(self.quoted(text))?,
+                Key::Text(text) => self.prompt(quoted(text))?,
                 Key::Command(line) => self.command(line)?,
                 Key::Cancel => self.cancel()?,
             }
         }
         Ok(())
-    }
-
-    /// A server runs any prompt that opens with one of its commands, so text that
-    /// only quotes one gets a line in front.
-    fn quoted(&self, text: String) -> String {
-        let name = text.split_whitespace().next().and_then(|word| word.strip_prefix('/'));
-        if name.is_some_and(|name| self.offered.contains(name)) { format!("Message:\n{text}") } else { text }
     }
 
     fn prompt(&mut self, text: String) -> anyhow::Result<()> {
@@ -372,8 +365,9 @@ impl Host {
                 let params = json!({"sessionId": self.session, "modelId": argument.trim()});
                 self.call("session/set_model", params, Call::Model(argument.trim().to_owned()))
             }
-            // A file path, or a command of the server's own.
-            _ if name[1..].contains('/') || self.offered.contains(&name[1..]) => self.prompt(line),
+            // A file path, or a command of the server's own. Until the server has
+            // listed those, it is the one that knows.
+            _ if name[1..].contains('/') || self.offered.as_ref().is_none_or(|offered| offered.contains(&name[1..])) => self.prompt(line),
             _ => {
                 self.screen.line(&format!("✗ {name} is not available over ACP. Nothing was sent."));
                 Ok(())
@@ -474,8 +468,8 @@ impl Host {
                 false
             }
             Some("available_commands_update") => {
-                self.offered = update["availableCommands"].as_array().into_iter().flatten()
-                    .filter_map(|command| Some(command["name"].as_str()?.trim_start_matches('/').to_owned())).collect();
+                self.offered = Some(update["availableCommands"].as_array().into_iter().flatten()
+                    .filter_map(|command| Some(command["name"].as_str()?.trim_start_matches('/').to_owned())).collect());
                 return;
             }
             Some("agent_thought_chunk" | "tool_call_update") => false,
@@ -636,6 +630,12 @@ impl Host {
             client.shut_down(&self.session);
         }
     }
+}
+
+/// A server runs any prompt that opens with one of its commands, and which those
+/// are can change, so text that opens with a slash always gets a line in front.
+fn quoted(text: String) -> String {
+    if text.trim_start().starts_with('/') { format!("Message:\n{text}") } else { text }
 }
 
 fn ask_guard(adapter: &dyn AcpAdapter, session: &str, cwd: &Path, call: &Value) -> anyhow::Result<Option<String>> {

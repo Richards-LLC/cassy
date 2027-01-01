@@ -850,7 +850,7 @@ impl Pane {
         before_spawn(session_id.as_deref())?;
         let pty = Pty::spawn(name, config)?;
         let mut pane = Self::with_pty(name, PaneKind::Worker, pty, rows, cols, cli)?;
-        pane.transport = transport;
+        pane.set_transport(transport);
         if let Some(sid) = session_id {
             pane.set_harness_session_id(sid);
         }
@@ -951,7 +951,7 @@ impl Pane {
         let session_id = cas_session_id_from_config(&config);
         let pty = Pty::spawn(name, config)?;
         let mut pane = Self::with_pty(name, PaneKind::Supervisor, pty, rows, cols, cli)?;
-        pane.transport = transport;
+        pane.set_transport(transport);
         if let Some(sid) = session_id {
             pane.set_harness_session_id(sid);
         }
@@ -2257,6 +2257,14 @@ impl Pane {
     /// Interactive harness for this pane (Claude / Codex / Grok).
     pub fn harness(&self) -> SupervisorCli {
         self.harness
+    }
+
+    /// What an ACP pane host started belongs to its pane, also once the host has exited.
+    fn set_transport(&mut self, transport: &'static dyn HarnessTransport) {
+        self.transport = transport;
+        if transport.kind() == TransportKind::Acp && let PaneBackend::Pty(pty) = &mut self.backend {
+            pty.end_group_with_child();
+        }
     }
 
     pub fn transport_kind(&self) -> TransportKind {

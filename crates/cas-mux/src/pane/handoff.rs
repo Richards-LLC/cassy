@@ -159,7 +159,7 @@ impl Pane {
             state.cols,
             state.harness,
         )?;
-        pane.transport = crate::transport::of_kind(state.transport);
+        pane.set_transport(crate::transport::of_kind(state.transport));
         pane.terminal
             .feed(&state.terminal)
             .map_err(|e| Error::terminal(e.to_string()))?;

@@ -19,7 +19,7 @@ def think():
 for line in sys.stdin:
     m = json.loads(line); method, id = m.get("method"), m.get("id")
     if method == "session/new":
-        opened += 1; send(method="session/update", params={"update": {"sessionUpdate": "available_commands_update", "availableCommands": [{"name": "compact"}]}}); time.sleep(0.2 * (opened - 1)); send(id=id, **({"error": {"message": "no room"}} if opened == 2 else {"result": {"sessionId": f"ses_{opened}"}}))
+        opened += 1; time.sleep(0.2 * (opened - 1)); send(id=id, **({"error": {"message": "no room"}} if opened == 2 else {"result": {"sessionId": f"ses_{opened}"}}))
     elif method == "session/prompt":
         text = m["params"]["prompt"][0]["text"]
         if running: send(id=id, error={"message": "Session already has an active ACP prompt: ses_1"}); say("REFUSED SECOND PROMPT", "x")
@@ -29,7 +29,9 @@ for line in sys.stdin:
                 "options": [{"optionId": "once", "kind": "allow_once"}, {"optionId": "no", "kind": "reject_once"}]})
         elif text == "background": say("STARTED", "m1"); send(id=id, result={"stopReason": "end_turn"}); threading.Thread(target=later).start()
         elif text == "long": running = id; threading.Thread(target=think).start()
-        else: say("GOT " + text.replace("\n", "/") + " @" + m["params"]["sessionId"], str(id)); send(id=id, result={"stopReason": "end_turn"})
+        else:
+            if text == "/compact typed": send(method="session/update", params={"update": {"sessionUpdate": "available_commands_update", "availableCommands": [{"name": "compact"}]}})
+            say("GOT " + text.replace("\n", "/") + " @" + m["params"]["sessionId"], str(id)); send(id=id, result={"stopReason": "end_turn"})
     elif method == "session/cancel": send(id=running, result={"stopReason": "cancelled"}); running = None
     elif method is None: assert m["result"]["outcome"]["optionId"] == "no"; send(id=running, result={"stopReason": "cancelled"}); running = None
     elif id is not None: send(id=id, result={})
@@ -85,16 +87,23 @@ fn the_pane_host_carries_refusals_background_replies_queued_prompts_and_cancel()
     let adapter = cas_mux::transport::adapter(cas_mux::SupervisorCli::OpenCode).unwrap();
     let options = HostOptions { harness: cas_mux::SupervisorCli::OpenCode, model: None, prompt: None,
         command: ["python3", "-c", SERVER].map(String::from).to_vec() };
+    let (typed, ready) = channel();
     let mut host = Host::new(adapter, options, bin.path().into(), Box::new(shown.clone()), events.clone());
     std::thread::scope(|scope| {
         let running = scope.spawn(move || {
             host.open(None).unwrap();
+            ready.recv().unwrap();
             host.serve(&inbox).unwrap();
             let started = Instant::now();
             host.shut_down();
             started.elapsed()
         });
         let key = |bytes: &[u8]| events.send(Event::Input(bytes.to_vec())).unwrap();
+        // Sent before the server has listed its commands: only the typed one is a command.
+        key(b"\x1b[200~/compact early\x1b[201~\r/compact typed\r");
+        typed.send(()).unwrap();
+        shown.wait_for("GOT Message://compact early");
+        shown.wait_for("GOT /compact typed");
         key(b"\x1b[200~write\x1b[201~\r");
         shown.wait_for("GOT [system-reminder] Cassy refused a tool call and nothing ran: outside the worktree [H-29]");
         key(b"background\r");
@@ -126,15 +135,16 @@ fn the_pane_host_carries_refusals_background_replies_queued_prompts_and_cancel()
         assert!(running.join().unwrap() < Duration::from_secs(3));
     });
     let text = String::from_utf8_lossy(&shown.0.lock().unwrap()).into_owned();
-    assert!(!text.contains("REFUSED SECOND PROMPT") && !text.contains("GOT /") && !text.contains("GOT after @ses_1"), "{text}");
+    assert!(!text.contains("REFUSED SECOND PROMPT") && !text.contains("GOT /rewind") && !text.contains("GOT after @ses_1"), "{text}");
     assert!(!bin.path().join("pasted").exists());
     assert_eq!(std::fs::read_to_string(bin.path().join("opencode/sessions/opencode-test.acp-session")).unwrap(), "ses_3");
 }
 
 /// A real pane: a cancel ends one `!` line with its background child and leaves
-/// the host running, and killing the pane outright leaves nothing of the next one.
+/// the host running, killing the pane outright leaves nothing of the next one, and
+/// neither does a typed `/exit`, which still reports its own exit code.
 #[test]
-fn a_shell_line_ends_with_its_cancel_or_with_the_killed_pane() {
+fn a_shell_line_ends_with_its_cancel_or_with_its_pane() {
     if std::env::var_os("CAS_ACP_HOST_CHILD").is_some() {
         let command = ["python3", "-c", SERVER].map(String::from).to_vec();
         return run(HostOptions { harness: cas_mux::SupervisorCli::OpenCode, model: None, prompt: None, command }).unwrap();
@@ -143,13 +153,13 @@ fn a_shell_line_ends_with_its_cancel_or_with_the_killed_pane() {
     let root = dir.path().to_string_lossy().into_owned();
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     let _inside = runtime.enter();
-    let mut pty = cas_pty::Pty::spawn("acp-pane", cas_pty::PtyConfig {
+    let config = cas_pty::PtyConfig {
         command: std::env::current_exe().unwrap().to_string_lossy().into_owned(),
-        args: ["--exact", "acp::tests::a_shell_line_ends_with_its_cancel_or_with_the_killed_pane", "--nocapture"].map(String::from).to_vec(),
+        args: ["--exact", "acp::tests::a_shell_line_ends_with_its_cancel_or_with_its_pane", "--nocapture"].map(String::from).to_vec(),
         cwd: Some(dir.path().into()),
         env: [("CAS_ACP_HOST_CHILD", "1"), ("CAS_ROOT", &root), ("CAS_SESSION_ID", "opencode-pane")].map(|(key, value)| (key.into(), value.into())).to_vec(),
         env_remove: vec![], rows: 24, cols: 80,
-    }).unwrap();
+    };
     let wait = |what: &str, done: &dyn Fn() -> bool| {
         let deadline = Instant::now() + Duration::from_secs(20);
         while !done() {
@@ -166,12 +176,17 @@ fn a_shell_line_ends_with_its_cancel_or_with_the_killed_pane() {
     let gone = |pids: &[libc::pid_t]| pids.iter().all(|pid| unsafe { libc::kill(*pid, 0) } != 0);
     let line = |name: &str| format!("!sleep 300 & echo $$ $! > {name}; sleep 300\r");
 
-    let mut drawn = String::new();
-    while !drawn.contains("OpenCode over ACP") {
-        let event = runtime.block_on(async { tokio::time::timeout(Duration::from_secs(20), pty.recv()).await });
-        let Ok(Some(cas_pty::PtyEvent::Output(bytes))) = event else { panic!("no prompt in {drawn}") };
-        drawn.push_str(&String::from_utf8_lossy(&bytes));
-    }
+    let next = |pty: &mut cas_pty::Pty| runtime.block_on(async { tokio::time::timeout(Duration::from_secs(20), pty.recv()).await }).unwrap().unwrap();
+    let open = || {
+        let mut pty = cas_pty::Pty::spawn("acp-pane", config.clone()).unwrap();
+        let mut drawn = String::new();
+        while !drawn.contains("OpenCode over ACP") {
+            let cas_pty::PtyEvent::Output(bytes) = next(&mut pty) else { panic!("no prompt in {drawn}") };
+            drawn.push_str(&String::from_utf8_lossy(&bytes));
+        }
+        pty
+    };
+    let mut pty = open();
     runtime.block_on(pty.write_str(&line("first"))).unwrap();
     let first = started("first");
     runtime.block_on(pty.write_str("\x03")).unwrap();
@@ -181,6 +196,17 @@ fn a_shell_line_ends_with_its_cancel_or_with_the_killed_pane() {
     assert!(!gone(&second));
     pty.kill_tree_force();
     wait("the line outlived its pane", &|| gone(&second));
+
+    let mut pty = open();
+    pty.end_group_with_child();
+    runtime.block_on(pty.write_str("!nohup sleep 300 & echo $! > third\r")).unwrap();
+    let third = started("third");
+    runtime.block_on(pty.write_str("/exit\r")).unwrap();
+    let code = loop {
+        if let cas_pty::PtyEvent::Exited(code) = next(&mut pty) { break code; }
+    };
+    assert_eq!(code, Some(0));
+    wait("the line outlived the pane it was typed in", &|| gone(&third));
 }
 
 #[test]

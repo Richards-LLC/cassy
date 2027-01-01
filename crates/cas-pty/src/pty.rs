@@ -2478,6 +2478,8 @@ pub struct Pty {
     reader_wake: Option<std::os::unix::net::UnixStream>,
     reader_activation: Option<std::sync::mpsc::Sender<()>>,
     process_group: Option<u32>,
+    /// See [`Self::end_group_with_child`].
+    ends_group: bool,
     /// Child process handle
     child: Box<dyn portable_pty::Child + Send + Sync>,
     /// Master PTY (keep alive)
@@ -2845,7 +2847,7 @@ impl Pty {
             id, writer, input, event_rx, peeked_event: None, _reader_handle: None,
             #[cfg(unix)]
             reader_wake: None,
-            reader_activation: None, process_group, child, master, is_codex, exit_signal: None,
+            reader_activation: None, process_group, ends_group: false, child, master, is_codex, exit_signal: None,
             exit_status_pending: false,
             _worker_startup_prompt_file: worker_startup_prompt_file,
             _grok_auth_dir: None,
@@ -3115,7 +3117,7 @@ impl Pty {
         if !self.exit_status_pending {
             return None;
         }
-        match self.child.try_wait() {
+        match self.wait_status() {
             Ok(Some(status)) => Some(self.exit_event_from_status(status)),
             Ok(None) => None,
             Err(error) => {
@@ -3130,6 +3132,28 @@ impl Pty {
         }
     }
 
+    /// When the child exits, also end what is left of its process group.
+    pub fn end_group_with_child(&mut self) {
+        self.ends_group = true;
+    }
+
+    fn wait_status(&mut self) -> std::io::Result<Option<portable_pty::ExitStatus>> {
+        #[cfg(unix)]
+        if self.ends_group && let (Some(child), Some(group)) = (self.child.process_id(), self.process_group) {
+            // SAFETY: looks at this process's own child without reaping it, so
+            // neither number can name anything else when the group is signalled.
+            unsafe {
+                let mut info = std::mem::zeroed::<libc::siginfo_t>();
+                if libc::waitid(libc::P_PID, child as libc::id_t, &mut info, libc::WEXITED | libc::WNOHANG | libc::WNOWAIT) == 0
+                    && info.si_pid() != 0
+                {
+                    libc::killpg(group as libc::pid_t, libc::SIGKILL);
+                }
+            }
+        }
+        self.child.try_wait()
+    }
+
     fn exit_event_from_status(&mut self, status: portable_pty::ExitStatus) -> PtyEvent {
         self.exit_status_pending = false;
         self.exit_signal = status.signal().map(str::to_owned);
@@ -3140,7 +3164,7 @@ impl Pty {
         let PtyEvent::Exited(None) = event else {
             return Some(event);
         };
-        match self.child.try_wait() {
+        match self.wait_status() {
             Ok(Some(status)) => Some(self.exit_event_from_status(status)),
             Ok(None) => {
                 self.exit_status_pending = true;

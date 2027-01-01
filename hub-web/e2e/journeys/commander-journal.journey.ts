@@ -404,3 +404,35 @@ test("HUB-J3 replies read before a reload stay read after it (cas-97d58 F14)", j
     await expect(casSrc.getByLabel(/unread/)).toHaveCount(0);
   });
 });
+
+test("HUB-J3 replacing a database keeps its read marks, dismissed asks and held send out of the new session", journeyPart, async ({ page, journey }) => {
+  const machine = structuredClone(ATLAS);
+  const hub = await journey.hub({ machines: [machine, STUDIO], paired: ["atlas", "studio"] });
+  const ask = (message: string) => hub.send(PELICAN, { OperatorReply: { notification_id: 7, reply_to: null,
+    message, summary: "", device_id: "journey-device", kind: "ask", options: ["Yes", "No"] } });
+  await journey.stage("Dismiss the original question and hold a message offline", async () => {
+    await journey.open(); await choose(page);
+    await hub.socketOpen(PELICAN);
+    ask("Original question?");
+    await page.getByRole("button", { name: "Dismiss question" }).click();
+    await expect(turn(page, "Original question?")).toHaveAttribute("data-retired", "dismissed");
+    await hub.down("atlas", { sockets: "close" });
+    await expect(connection(page)).not.toHaveAttribute("data-phase", "live");
+    await send(page, "For the original only");
+    await expect(heldLine(page)).toHaveCount(1);
+    await conversationRow(page, "gabber-studio").click();
+  });
+  await journey.stage("Reuse the name, session birth and local number on a different database", async () => {
+    machine.sessions[0].database_id = "fedcba9876543210fedcba9876543210";
+    await hub.up("atlas");
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    await expect.poll(() => hub.hasSocket(PELICAN), { timeout: 20000 }).toBe(true);
+    ask("Replacement question?");
+    await expect(conversationRow(page, "cas-src").getByLabel("1 unread")).toBeVisible();
+    await conversationRow(page, "cas-src").click();
+    await expect(page.getByTestId("pinned-bar")).toContainText("Replacement question?");
+    await expect(heldLine(page)).toHaveCount(0);
+    await expect(turn(page, "Original question?")).toHaveCount(0);
+    expect(hub.sends).toHaveLength(0);
+  });
+});

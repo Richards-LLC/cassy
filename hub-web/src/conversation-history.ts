@@ -72,14 +72,16 @@ export class ConversationHistory {
     this.attentionSnapshot = { through, open: new Set(replies.map(reply => reply.notification_id)) };
   }
   readonly events: ConversationEvent[] = [];
-  private readonly retained = new Map<string, ConversationEvent>();
+  private readonly retained = new Map<string, { event: ConversationEvent; database?: string }>();
 
-  retainEarlier(key: string, event: ConversationEvent): void {
-    this.retained.set(key, event);
+  retainEarlier(key: string, event: ConversationEvent, database?: string): void {
+    this.retained.set(key, { event, database });
   }
 
   resetOrigin(): void {
-    this.events.splice(0, this.events.length, ...this.events.filter(e => e.kind === "send" && e.value.notificationId === undefined));
+    this.events.length = 0;
+    this.machineAhead = false;
+    this.skewMs = undefined;
     this.others.clear();
     this.retained.clear();
     this.keptTimes.clear();
@@ -321,16 +323,27 @@ export class ConversationHistory {
       // An older tab can import a second copy without an origin. Hide only
       // matching copies while the verified turn is visible. Never give the
       // unverified record ownership of a live notification number.
-      const current = new Map(this.events.flatMap(event => event.kind === "reply"
-        ? [[event.value.notification_id, event.value] as const] : []));
-      const retained = [...this.retained.values()].filter(event => {
-        if (event.kind !== "reply") return true;
-        const reply = current.get(event.value.notification_id);
-        return !reply || reply.message !== replyText(event.value.message) || reply.kind !== (event.value.kind ?? "answer")
-          || reply.reply_to !== event.value.reply_to || reply.device_id !== event.value.device_id
-          || JSON.stringify(reply.attachments) !== JSON.stringify(event.value.attachments ?? []);
-      });
-      if (retained.length) earlier.set("", [...(earlier.get("") ?? []), ...retained].sort((a, b) => (a.at ?? 0) - (b.at ?? 0)));
+      const verified = new Map<number, OperatorReply>();
+      const ordered: ConversationEvent[] = [], unknown: ConversationEvent[] = [];
+      for (const event of this.events) if (event.kind === "reply") verified.set(event.value.notification_id, event.value);
+      for (const { event, database } of this.retained.values()) {
+        if (!database) { unknown.push(event); continue; }
+        ordered.push(event);
+        if (event.kind === "reply") verified.set(event.value.notification_id, event.value);
+      }
+      // Only one verified database is admitted for this conversation.
+      ordered.sort((a, b) => durableSeq(a)! - durableSeq(b)!);
+      for (const event of unknown) {
+        if (event.kind === "reply") {
+          const reply = verified.get(event.value.notification_id);
+          if (reply && replyText(reply.message) === replyText(event.value.message)
+            && (reply.kind ?? "answer") === (event.value.kind ?? "answer")
+            && reply.reply_to === event.value.reply_to && reply.device_id === event.value.device_id
+            && JSON.stringify(reply.attachments ?? []) === JSON.stringify(event.value.attachments ?? [])) continue;
+        }
+        ordered.push(event);
+      }
+      if (ordered.length) earlier.set("", [...(earlier.get("") ?? []), ...ordered]);
     }
     return [...earlier].map(([session, events]) => {
       const stamps = events.flatMap((event) => event.at !== undefined && Number.isFinite(event.at) ? [event.at] : []);

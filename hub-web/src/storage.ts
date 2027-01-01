@@ -187,6 +187,18 @@ export class MachineCatalog {
     return rolledBack;
   }
 
+  async enroll(machine: StoredMachine, accountEnrollment: StoredMachine["accountEnrollment"]): Promise<boolean> {
+    let enrolled = false;
+    await this.backend.update(machine.id, current => {
+      const prior = visibleMachine(current);
+      if (!prior || pairingEnvelope(current)?.state === "staged" || prior.credentialId !== machine.credentialId
+        || prior.deviceId !== machine.deviceId || prior.baseUrl !== machine.baseUrl) return current;
+      enrolled = true;
+      return { ...prior, accountEnrollment };
+    });
+    return enrolled;
+  }
+
   put(machine: StoredMachine, signal?: AbortSignal): Promise<void> {
     return this.backend.update(machine.id, (current) => {
       const prior = visibleMachine(current);

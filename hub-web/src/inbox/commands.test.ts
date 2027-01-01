@@ -51,7 +51,7 @@ describe("offline operator messages (§10)", () => {
     vi.spyOn(phone.client, "principals").mockImplementationOnce(async () => {
       sealing.release(); await continueSeal.wait; return principals();
     });
-    const queueing = queueOfflineMessage(phone.context, target, "Ship it once soundwave is back");
+    const queueing = queueOfflineMessage(phone.context, { ...target, databaseId: "second" }, "Ship it once soundwave is back");
     await sealing.wait;
     const commands = phone.store.commands.bind(phone.store);
     vi.spyOn(phone.store, "commands").mockImplementationOnce(async account => {
@@ -80,14 +80,14 @@ describe("offline operator messages (§10)", () => {
       operation: "operator_message",
       machineKeyId: machine.commandKeyId,
     });
-    expect(JSON.parse(new TextDecoder().decode(plain))).toMatchObject({ body: "Ship it once soundwave is back", session_name: SESSION_NAME });
+    expect(JSON.parse(new TextDecoder().decode(plain))).toMatchObject({ v: 2, database_id: "second", body: "Ship it once soundwave is back", session_name: SESSION_NAME });
 
     const desktop = await device(cloud, "desktop", []);
     const machines = async () => ({ has: () => true });
     await replayRound({ client: desktop.client, store: desktop.store, issuer: desktop.issuer, identity: desktop.identity, machines, refreshKeys: desktop.refreshKeys });
     const [history] = await desktop.store.events(cloud.accountId, "1");
     expect(history.eventId).toBe(queued.historyEventId);
-    expect(history.plaintext).toMatchObject({ type: "cas.operator.turn", snapshot: { prompt: "Ship it once soundwave is back", command_id: queued.commandId } });
+    expect(history.plaintext).toMatchObject({ type: "cas.operator.turn", snapshot: { database_id: "second", prompt: "Ship it once soundwave is back", command_id: queued.commandId } });
 
     cloud.acceptCommand(queued.commandId);
     const [synced] = await syncCommands(phone.context);

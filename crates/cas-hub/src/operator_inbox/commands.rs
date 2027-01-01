@@ -159,11 +159,11 @@ fn verify_reservation(
     })
 }
 
-/// Decrypt and check the command plaintext; returns `(session_name, body)`.
+/// Decrypt and check the command plaintext; v2 binds delivery to a database.
 fn open_command(
     principal: &MachinePrincipal,
     reserved: &Reserved,
-) -> Result<(String, String), Refusal> {
+) -> Result<(String, String, Option<String>), Refusal> {
     let secret = principal.command_secret().ok_or(Refusal::Decrypt)?;
     let plain = cas_operator_crypto::open_command(
         &secret,
@@ -181,10 +181,20 @@ fn open_command(
     )
     .map_err(|_| Refusal::Decrypt)?;
     let value: Value = serde_json::from_slice(&plain).map_err(|_| Refusal::Payload)?;
-    if value["type"] != "cas.operator.command" || value["v"] != 1 || value["operation"] != OPERATION
-    {
+    if value["type"] != "cas.operator.command" || value["operation"] != OPERATION {
         return Err(Refusal::Payload);
     }
+    let database = match value["v"].as_u64() {
+        Some(1) if value.get("database_id").is_none() => None,
+        Some(2) => Some(
+            value["database_id"]
+                .as_str()
+                .filter(|id| !id.is_empty())
+                .ok_or(Refusal::Payload)?
+                .to_owned(),
+        ),
+        _ => return Err(Refusal::Payload),
+    };
     let session_name = value["session_name"].as_str().ok_or(Refusal::Payload)?;
     let body = value["body"].as_str().ok_or(Refusal::Payload)?;
     if body.trim().is_empty() || body.len() > 32 * 1024 {
@@ -193,7 +203,7 @@ fn open_command(
     if cas_store::session_routing_id(session_name) != reserved.session_id {
         return Err(Refusal::Session);
     }
-    Ok((session_name.to_owned(), body.to_owned()))
+    Ok((session_name.to_owned(), body.to_owned(), database))
 }
 
 /// A rejection is decided again identically after a crash, so its receipt
@@ -235,13 +245,44 @@ fn send_receipt(
             && value["receipt"]["receipt_id"] == receipt_id))
 }
 
+// Recheck the live binding when opening each candidate. A path can be
+// reused after discovery. Old commands are safe only on a unique route.
+fn command_queue(
+    roots: &[(String, std::path::PathBuf)],
+    principal: &MachinePrincipal,
+    project: &str,
+    database: Option<&str>,
+) -> Option<SqlitePromptQueueStore> {
+    let mut selected = None;
+    for (_, root) in roots.iter().filter(|(id, _)| id == project) {
+        let queue = SqlitePromptQueueStore::open(root).ok()?;
+        let binding = queue.operator_feed_binding().ok()??;
+        if binding.project_id != project
+            || binding.machine_id != principal.machine_id
+            || binding.account_id != principal.account_id
+            || binding.hub_id != principal.hub_id
+        {
+            return None;
+        }
+        if let Some(id) = database {
+            if queue.commander_database_id().ok()? != id {
+                continue;
+            }
+        }
+        if selected.is_some() {
+            return None;
+        }
+        selected = Some(queue);
+    }
+    selected
+}
+
 /// One pass over this machine's pending and reserved commands.
-/// `queue_for(project_id)` opens the bound project database, if any.
 pub fn process_commands(
     transport: &MachineTransport,
     issuer: &IssuerKeys,
     principal: &MachinePrincipal,
-    queue_for: &dyn Fn(&str) -> Option<SqlitePromptQueueStore>,
+    roots: &[(String, std::path::PathBuf)],
 ) -> Result<CommandReport, DrainError> {
     let mut report = CommandReport::default();
     let (status, listing) = call(
@@ -303,20 +344,7 @@ pub fn process_commands(
                 continue;
             }
         };
-        let Some(queue) = queue_for(&reserved.project_id) else {
-            let receipt = rejection_receipt_id(command_id);
-            if send_receipt(
-                transport,
-                command_id,
-                &receipt,
-                &reserved.digest,
-                Some(Refusal::Project),
-            )? {
-                report.rejected += 1;
-            }
-            continue;
-        };
-        let (session_name, body) = match open_command(principal, &reserved) {
+        let (session_name, body, database) = match open_command(principal, &reserved) {
             Ok(opened) => opened,
             Err(refusal) => {
                 let receipt = rejection_receipt_id(command_id);
@@ -331,6 +359,21 @@ pub fn process_commands(
                 }
                 continue;
             }
+        };
+        let Some(queue) =
+            command_queue(roots, principal, &reserved.project_id, database.as_deref())
+        else {
+            let receipt = rejection_receipt_id(command_id);
+            if send_receipt(
+                transport,
+                command_id,
+                &receipt,
+                &reserved.digest,
+                Some(Refusal::Project),
+            )? {
+                report.rejected += 1;
+            }
+            continue;
         };
         let outcome = queue
             .admit_operator_command(&OperatorCommandAdmission {

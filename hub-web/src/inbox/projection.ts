@@ -135,7 +135,7 @@ export function projectInboxEvent(event: InboxEvent): InboxTurn | null {
 
 // The store commits verified transport rows and their cursor together. A
 // partial turn stays invisible until every byte from the same route arrives.
-function completeEvents(events: readonly InboxEvent[], hub: string): InboxEvent[] {
+export function completeEvents(events: readonly InboxEvent[], hub: string): InboxEvent[] {
   const complete: InboxEvent[] = [];
   const groups = new Map<string, Map<number, InboxEvent>>();
   for (const event of events) {

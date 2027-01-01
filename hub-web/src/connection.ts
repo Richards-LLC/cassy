@@ -198,7 +198,7 @@ export class HubConnectionSupervisor {
   private attempt = 0;
   private eventAbort?: AbortController;
   private catalogRequest?: Promise<HubSession[]>;
-  private readonly sessionBirths = new Map<string, string>();
+  private readonly sessionBirths = new Map<string, Pick<HubSession, "started_at" | "database_id">>();
   private readonly eventCatalog = new CoalescedRefresh(async () => {
     if (!this.desired || this.lifecycle.phase !== "live") return;
     const stream = this.eventAbort;
@@ -629,11 +629,12 @@ export class HubConnectionSupervisor {
       const listed = [...response.sessions, ...(response.worker_hosts ?? [])];
       for (const session of [...stopped, ...listed]) {
         const previous = this.sessionBirths.get(session.name);
-        if (session.worker_host || sessionStopped(session) || (previous && session.started_at && previous !== session.started_at)) this.setSessionEnded(session.name, true);
+        if (session.worker_host || sessionStopped(session) || (previous && (previous.database_id !== session.database_id
+          || (previous.started_at && session.started_at && previous.started_at !== session.started_at)))) this.setSessionEnded(session.name, true);
       }
       this.callbacks.onSessions(listed, response.freshness_threshold_secs, stopped);
       for (const session of response.sessions.filter(sessionRunning)) {
-        if (session.started_at) this.sessionBirths.set(session.name, session.started_at);
+        this.sessionBirths.set(session.name, { started_at: session.started_at, database_id: session.database_id });
         this.setSessionEnded(session.name, false);
       }
       return response.sessions;

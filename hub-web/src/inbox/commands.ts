@@ -36,6 +36,7 @@ export interface CommandTarget {
   projectId: string;
   sessionId: string;
   sessionName: string;
+  databaseId?: string;
 }
 
 export class CommandRefusal extends Error {
@@ -131,7 +132,7 @@ async function sealRequest(context: CommandContext, command: QueuedCommand, targ
   const binding = await verifiedBinding(context, target);
   const epoch = await activeEpochKey(context);
   const plaintext = encoder.encode(
-    JSON.stringify({ type: "cas.operator.command", v: 1, operation: OPERATION, session_name: target.sessionName, body: command.body }),
+    JSON.stringify({ type: "cas.operator.command", v: target.databaseId ? 2 : 1, database_id: target.databaseId, operation: OPERATION, session_name: target.sessionName, body: command.body }),
   );
   const machine = await sealCommand(binding.commandPublic, plaintext, {
     accountId: context.identity.accountId,
@@ -157,6 +158,7 @@ async function sealRequest(context: CommandContext, command: QueuedCommand, targ
           prompt: command.body,
           created_at: command.createdAt,
           factory_session: target.sessionName,
+          database_id: target.databaseId,
           kind: OPERATION,
           command_id: command.commandId,
         },
@@ -256,6 +258,7 @@ export async function queueOfflineMessage(context: CommandContext, target: Comma
     projectId: target.projectId,
     sessionId: target.sessionId,
     sessionName: target.sessionName,
+    databaseId: target.databaseId,
     request: null,
     body,
     historyEventId: b64urlEncode(crypto.getRandomValues(new Uint8Array(16))),
@@ -283,6 +286,7 @@ export async function syncCommands(context: CommandContext): Promise<QueuedComma
           projectId: command.projectId,
           sessionId: command.sessionId,
           sessionName: command.sessionName,
+          databaseId: command.databaseId,
         }),
       );
       continue;

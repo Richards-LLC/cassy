@@ -158,14 +158,21 @@ pub fn fetch_epoch_policy(
 pub fn event_plaintext(claim: &OperatorCloudClaim) -> Result<Vec<u8>, DrainError> {
     if let Some((event, part)) = claim.event_id.split_once("_part_") {
         let size = SqlitePromptQueueStore::OPERATOR_PART_BYTES;
-        let index: usize = part.parse().map_err(|_| DrainError::Store("invalid transport part".into()))?;
-        let bytes = claim.payload_snapshot.as_bytes().chunks(size).nth(index)
+        let index: usize = part
+            .parse()
+            .map_err(|_| DrainError::Store("invalid transport part".into()))?;
+        let bytes = claim
+            .payload_snapshot
+            .as_bytes()
+            .chunks(size)
+            .nth(index)
             .ok_or_else(|| DrainError::Store("missing transport part".into()))?;
         return serde_json::to_vec(&json!({
             "type": "cas.operator.part", "v": 1, "event_id": event,
             "index": index, "count": claim.payload_snapshot.len().div_ceil(size),
             "bytes": URL_SAFE_NO_PAD.encode(bytes)
-        })).map_err(|_| DrainError::Store("part encoding".into()));
+        }))
+        .map_err(|_| DrainError::Store("part encoding".into()));
     }
     let snapshot: Value = serde_json::from_str(&claim.payload_snapshot)
         .map_err(|_| DrainError::Store("frozen snapshot is not JSON".into()))?;
@@ -528,13 +535,7 @@ pub fn spawn_drain_loop(hub_state_dir: std::path::PathBuf) -> tokio::task::JoinH
             );
             if let Some(keys) = keys {
                 let processed = tokio::task::spawn_blocking(move || {
-                    let queue_for = |project: &str| {
-                        bound_roots
-                            .iter()
-                            .find(|(id, _)| id == project)
-                            .and_then(|(_, root)| SqlitePromptQueueStore::open(root).ok())
-                    };
-                    super::commands::process_commands(&transport, &keys, &principal, &queue_for)
+                    super::commands::process_commands(&transport, &keys, &principal, &bound_roots)
                 })
                 .await;
                 match processed {

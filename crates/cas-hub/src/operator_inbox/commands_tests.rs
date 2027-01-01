@@ -202,10 +202,25 @@ fn rig() -> Rig {
 impl Rig {
     /// A device seals and submits a command (the browser does this in S4).
     fn submit(&self, id: &str, session_name: &str, project: &str, body: &str) {
+        self.submit_to(id, session_name, project, body, None);
+    }
+
+    fn submit_to(
+        &self,
+        id: &str,
+        session_name: &str,
+        project: &str,
+        body: &str,
+        database: Option<String>,
+    ) {
         let session_id = cas_store::session_routing_id(SESSION_NAME);
-        let plaintext = serde_json::to_vec(&json!({"type": "cas.operator.command", "v": 1,
-            "operation": "operator_message", "session_name": session_name, "body": body}))
-        .unwrap();
+        let mut payload = json!({"type": "cas.operator.command", "v": 1,
+            "operation": "operator_message", "session_name": session_name, "body": body});
+        if let Some(database) = database {
+            payload["v"] = json!(2);
+            payload["database_id"] = json!(database);
+        }
+        let plaintext = serde_json::to_vec(&payload).unwrap();
         let public = URL_SAFE_NO_PAD
             .decode(&self.principal.command_public)
             .unwrap();
@@ -239,12 +254,13 @@ impl Rig {
     }
 
     fn process(&self) -> CommandReport {
-        let root = self.root.clone();
-        let queue_for = move |project: &str| {
-            let queue = SqlitePromptQueueStore::open(&root).ok()?;
-            (queue.operator_feed_binding().ok()??.project_id == project).then_some(queue)
-        };
-        process_commands(&self.transport, &self.issuer, &self.principal, &queue_for).unwrap()
+        process_commands(
+            &self.transport,
+            &self.issuer,
+            &self.principal,
+            &[(PROJECT.into(), self.root.clone())],
+        )
+        .unwrap()
     }
 
     fn queued(&self) -> Vec<(String, String)> {
@@ -330,4 +346,35 @@ fn a_tampered_admission_or_payload_is_rejected_without_a_queue_row() {
     assert_eq!(rig.process().rejected, 1);
     assert_eq!(rig.receipt(unbound)["reason"], "project_not_bound");
     assert!(rig.queued().is_empty());
+}
+
+#[test]
+fn a_shared_project_requires_a_unique_authenticated_database() {
+    let first = rig();
+    let second = rig();
+    let roots = [
+        (PROJECT.into(), first.root.clone()),
+        (PROJECT.into(), second.root.clone()),
+    ];
+    let process =
+        || process_commands(&first.transport, &first.issuer, &first.principal, &roots).unwrap();
+    first.submit(CMD, SESSION_NAME, PROJECT, "unqualified");
+    assert_eq!(process().rejected, 1);
+    let database = SqlitePromptQueueStore::open(&second.root)
+        .unwrap()
+        .commander_database_id()
+        .unwrap();
+    first.submit_to(
+        "cmdFixture0002AbCdEfGhIjKl",
+        SESSION_NAME,
+        PROJECT,
+        "second",
+        Some(database),
+    );
+    assert_eq!(process().admitted, 1);
+    assert!(first.queued().is_empty());
+    assert_eq!(
+        second.queued(),
+        vec![("supervisor".into(), "second".into())]
+    );
 }

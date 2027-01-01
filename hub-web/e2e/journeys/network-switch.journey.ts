@@ -73,8 +73,8 @@ async function holdJournalWrites(page: Page): Promise<void> {
     request.onerror = () => reject(request.error);
     request.onsuccess = () => {
       const db = request.result;
-      const tx = db.transaction("sends", "readwrite");
-      const sends = tx.objectStore("sends");
+      const tx = db.transaction("blocks", "readwrite");
+      const sends = tx.objectStore("blocks");
       let held = true;
       (window as unknown as { releaseJournal?: () => void }).releaseJournal = () => { held = false; };
       const keepAlive = () => { if (held) sends.get("held").onsuccess = keepAlive; };

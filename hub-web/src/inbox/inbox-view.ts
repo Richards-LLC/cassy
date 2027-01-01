@@ -23,6 +23,7 @@ interface Thread {
   session: string;
   projectId: string;
   sessionId: string;
+  databaseId?: string;
   turns: InboxTurn[];
   lastAt: string;
 }
@@ -81,6 +82,7 @@ export function inboxThreadList(snapshot: InboxSnapshot): Thread[] {
         session,
         projectId: last.projectId,
         sessionId: last.sessionId,
+        databaseId: last.databaseId,
         turns: group,
         lastAt: last.at,
         });
@@ -355,7 +357,8 @@ export class InboxView {
       log.append(item);
     }
     for (const command of this.snapshot?.commands ?? []) {
-      if (command.hubId !== thread.hubId || command.sessionName !== thread.session) continue;
+      if (command.hubId !== thread.hubId || command.sessionName !== thread.session
+        || command.projectId !== thread.projectId || command.sessionId !== thread.sessionId || command.databaseId !== thread.databaseId) continue;
       if (thread.turns.some((turn) => turn.kind === "command" && turn.commandId === command.commandId)) continue;
       const item = el("li", { class: "operator-inbox-turn operator-inbox-command" });
       item.append(...author("You"), el("p", { class: "operator-inbox-bubble", "data-testid": "operator-inbox-bubble" }, command.body), commandStateMarkup(command.state, thread.machineLabel));
@@ -526,7 +529,7 @@ export class InboxView {
       if (!body) { feedback.show("Write a reply first."); return; }
       void this.act(async () => {
         await this.controller.queueMessage(
-          { machineId: machine.machineId, hubId: thread.hubId, projectId: thread.projectId, sessionId: thread.sessionId, sessionName: thread.session },
+          { machineId: machine.machineId, hubId: thread.hubId, projectId: thread.projectId, sessionId: thread.sessionId, sessionName: thread.session, databaseId: thread.databaseId },
           body,
         );
         this.replyDrafts.delete(draftKey);

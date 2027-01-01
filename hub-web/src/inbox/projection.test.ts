@@ -1,3 +1,5 @@
+import { IDBFactory } from "fake-indexeddb";
+import { CommanderJournal } from "../commander-journal";
 import { describe, expect, it } from "vitest";
 import { inboxThreads, projectInboxEvent } from "./projection";
 import type { InboxEvent } from "./store";
@@ -128,7 +130,7 @@ describe("inbox projection", () => {
     expect(threads.get("a")!.map((turn) => (turn.kind === "reply" ? turn.notificationId : 0))).toEqual([7, 9, 9]);
   });
 
-  it("restores a split UTF-8 turn only from a complete verified route", () => {
+  it("restores a split UTF-8 turn only from a complete verified route and fences late replay after removal", async () => {
     const prompt = "界".repeat(32_000) + " Last line.";
     const bytes = new TextEncoder().encode(JSON.stringify({ database_id: "db", event_id: "original", factory_session: "s", prompt_id: 42, target: "operator", prompt }));
     const parts = [0, 1, 2].map(index => event({ type: "cas.operator.part", v: 1, event_id: "original", index, count: 3,
@@ -136,5 +138,13 @@ describe("inbox projection", () => {
       { eventId: "original_part_0000000" + index }));
     expect(inboxThreads([parts[0], { ...parts[1], verification: "unverified" }, parts[2]], "hub-1").size).toBe(0);
     expect(inboxThreads([parts[2], parts[0], parts[1], parts[0]], "hub-1").get("s")).toMatchObject([{ message: prompt, eventId: "original", databaseId: "db" }]);
+    const db = new IDBFactory(), fence = { credentialId: "rotated", generation: 3 };
+    const journal = () => new CommanderJournal(db, async () => fence, () => 1000, false);
+    const first = journal();
+    first.inboxBeforePurge = async hub => inboxThreads(parts, hub).get("s")!;
+    await first.purge("hub-1", fence);
+    const next = event(hubTurn({ database_id: "db", prompt_id: 43, target: "operator", prompt: "new" }));
+    const other = event(hubTurn({ database_id: "db", prompt_id: 42, target: "operator", prompt: "other" }), { hubId: "other" });
+    expect(await journal().retainedEvents([...parts, next, other])).toEqual([other, next]);
   });
 });

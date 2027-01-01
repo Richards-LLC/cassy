@@ -103,6 +103,7 @@ export interface QueuedCommand {
   projectId: string;
   sessionId: string;
   sessionName: string;
+  databaseId?: string;
   request: Record<string, unknown> | null;
   body: string;
   historyEventId: string;

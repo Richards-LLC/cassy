@@ -1,13 +1,16 @@
 import { MAX_PENDING_SENDS, validPendingSend, type PendingSend } from "./conversation-store";
 import { RECEIPT_TIMEOUT_MS, type ConversationHistory } from "./conversation-history";
-import type { InboxTurn } from "./inbox/projection";
+import type { InboxEvent } from "./inbox/store";
+import { completeEvents, projectInboxEvent, type InboxTurn } from "./inbox/projection";
 import type { HubSession, MessageQueued, OperatorReply, StoredMachine } from "./types";
 
 type Origin = { databaseId?: string; feedId?: string; accountId?: string };
 export type DeliveryScope = Origin & { hub: string; baseUrl: string; device: string; session: string; accountState?: "unenrolled" | "enrolled" | "unsupported" };
 export type CredentialFence = { credentialId: string; generation: number };
 export const DELIVERY_DB = "cas-commander-delivery-v1";
-export const scopeKey = (scope: DeliveryScope): string => JSON.stringify([scope.hub, scope.baseUrl, scope.device, scope.session, ...(scope.accountId ? [scope.accountId] : [])]);
+const threadKey = (scope: DeliveryScope): string => JSON.stringify([scope.hub, scope.baseUrl, scope.device, scope.session, ...(scope.accountId ? [scope.accountId] : [])]);
+export const scopeKey = (scope: DeliveryScope): string => scope.databaseId
+  ? JSON.stringify([threadKey(scope), scope.databaseId]) : threadKey(scope);
 export function deliveryScope(machine: StoredMachine, session: string, owner?: HubSession): DeliveryScope {
   const enrollment = machine.accountEnrollment;
   const enrolled = enrollment?.state === "enrolled" && [enrollment.account_id, enrollment.relay_device_id,
@@ -47,8 +50,13 @@ function validFence(value: unknown): value is CredentialFence {
     && Number.isSafeInteger(value.generation) && (value.generation as number) >= 0;
 }
 function validSendRow(value: unknown): value is JournalSend {
-  return object(value) && validScope(value.scope) && typeof value.key === "string"
-    && Number.isSafeInteger(value.revision) && (value.revision as number) > 0 && finiteTime(value.updatedAt)
+  if (!object(value) || !validScope(value.scope) || typeof value.key !== "string") return false;
+  try {
+    const id = JSON.parse(value.key)[1];
+    if (typeof id !== "string" || itemKey(value.scope, id) !== value.key) return false;
+  } catch { return false; }
+  return Number.isSafeInteger(value.revision)
+    && (value.revision as number) > 0 && finiteTime(value.updatedAt)
     && (value.flight === undefined || validFence(value.flight)) && (value.owner === undefined || boundedText(value.owner, 2_000))
     && (value.claim === undefined || (boundedText(value.claim, 2_000) && Boolean(value.claim)))
     && (value.send === undefined || (Boolean(validPendingSend(value.send)) && value.key === itemKey(value.scope, (value.send as PendingSend).id)))
@@ -88,8 +96,8 @@ function normalizedReply(value: unknown): OperatorReply | undefined {
   };
   return reply;
 }
-const replyKey = (scope: DeliveryScope, id: number) => JSON.stringify(["turn", scopeKey(scope), scope.databaseId, id]);
-const bindingKey = (scope: DeliveryScope) => JSON.stringify(["binding", scopeKey(scope)]);
+const replyKey = (scope: DeliveryScope, id: number) => JSON.stringify(["turn", threadKey(scope), scope.databaseId, id]);
+const bindingKey = (scope: DeliveryScope) => JSON.stringify(["binding", threadKey(scope)]);
 const removalKey = (hub: string, databaseId: string) => JSON.stringify(["removed-through", hub, databaseId]);
 type Binding = { key: string; scope: DeliveryScope };
 type HistoryTransaction = {
@@ -98,21 +106,13 @@ type HistoryTransaction = {
   bindings: Map<string, Binding>;
   blocked: Set<string>;
   removed: Map<string, number>;
-  sends: IDBObjectStore;
+  sends: JournalSend[];
 };
 function validReplyRow(value: unknown): value is StoredReply {
   return object(value) && validScope(value.scope) && finiteTime(value.persistedAt)
     && Boolean(normalizedReply(value.reply)) && (value.key === itemKey(value.scope, (value.reply as OperatorReply).notification_id)
       || value.key === replyKey(value.scope, (value.reply as OperatorReply).notification_id));
 }
-function survivingRows<T extends { key: string }>(store: IDBObjectStore, rows: unknown[], valid: (row: unknown) => row is T, stamp: (row: T) => number, now: number): T[] {
-  return rows.filter((row): row is T => {
-    if (valid(row) && now - stamp(row) <= RETENTION_MS) return true;
-    if (object(row) && row.key !== undefined) store.delete(row.key as IDBValidKey);
-    return false;
-  });
-}
-
 export class CommanderJournal {
   private readonly owner = crypto.randomUUID();
   private readonly observed = new Map<string, number>();
@@ -135,6 +135,7 @@ export class CommanderJournal {
     };
   }
   close(): void { this.channel?.close(); this.wireClaims.clear(); }
+  enrollmentChanged(): void { this.changed(); this.onChange?.(); }
   private changed(): void { this.channel?.postMessage("changed"); }
   private open(): Promise<IDBDatabase> {
     return new Promise((resolve, reject) => {
@@ -175,14 +176,30 @@ export class CommanderJournal {
   // importing, checking removal and writing a turn share one strict commit.
   onRemoved?: (hub: string) => void;
   inboxBeforePurge?: (hub: string) => Promise<InboxTurn[]>;
+  afterPurge?: () => void;
   onPurge?: (hub: string) => Promise<void>;
   // After re-pairing the hub sends the old history again. Only the
   // originating SQLite database owns these notification numbers.
+  private readonly retired = new Map<string, number>();
   private readonly removed = new Map<string, number>();
   wasRemoved(hub: string, databaseId: string | undefined, id: number): boolean {
-    return !!databaseId && id <= (this.removed.get(removalKey(hub, databaseId)) ?? 0);
+    return databaseId ? id <= (this.removed.get(removalKey(hub, databaseId)) ?? 0) : this.retired.has(hub);
   }
-  private async history<T>(run: (state: HistoryTransaction, done: (value: T) => void) => void, remove?: Block): Promise<T> {
+  async retainedEvents(events: InboxEvent[]): Promise<InboxEvent[]> {
+    await this.recover();
+    const result = events.filter(event => !this.retired.has(event.hubId) || event.scope !== "session" || event.verification !== "verified");
+    for (const [hub, cutoff] of this.retired) {
+      for (const event of completeEvents(events, hub)) {
+        const turn = projectInboxEvent(event);
+        if (!turn || !(Date.parse(turn.at) > cutoff)) continue;
+        if (turn.kind === "command" || !this.wasRemoved(hub, turn.databaseId, turn.notificationId)) result.push(event);
+      }
+    }
+    return result;
+  }
+  private async history<T>(run: (state: HistoryTransaction, done: (value: T) => void) => void, remove?: Block, enrollment?: DeliveryScope): Promise<T> {
+    const retired = new Map<string, number>();
+    const migrated = new Map<string, JournalSend>();
     const pending = new Map<string, string>();
     const removed = new Map<string, number>();
     const remember = (store: IDBObjectStore, hub: string, databaseId: string, id: number) => {
@@ -194,11 +211,13 @@ export class CommanderJournal {
     const result = await this.transaction<T>(["sends", "replies", "blocks"], "readwrite", (tx, done) => {
       const store = tx.objectStore("blocks"), legacy = tx.objectStore("replies");
       if (remove) store.put(remove);
-      const all = store.getAll(), old = legacy.getAll();
-      old.onsuccess = () => {
+      const oldSends = tx.objectStore("sends");
+      const all = store.getAll(), old = legacy.getAll(), outgoing = oldSends.getAll();
+      outgoing.onsuccess = () => {
         const blocked = new Set<string>(), purged = new Set<string>();
         const rows = new Map<string, StoredReply>(), bindings = new Map<string, Binding>();
         for (const entry of all.result) {
+          if (entry.retiredAt !== undefined) retired.set(entry.hub, entry.retiredAt);
           if (entry.through) removed.set(entry.key, entry.through);
           if (entry.cleanup) pending.set(entry.hub, entry.cleanup);
           if (!entry.credentialId) continue;
@@ -213,37 +232,65 @@ export class CommanderJournal {
           pending.set(hub, cleanup);
           store.put({ key: JSON.stringify(["cleanup", hub]), hub, cleanup });
         }
-        for (const entry of all.result) {
-          if (!validScope(entry.scope)) continue;
-          if (purged.has(entry.scope.hub)) {
-            if (entry.scope.databaseId && validReplyRow(entry)) {
-              remember(store, entry.scope.hub, entry.scope.databaseId, entry.reply.notification_id);
-            }
-            store.delete(entry.key);
-          }
-          else if (entry.key === bindingKey(entry.scope)) bindings.set(entry.key, entry);
-          else if (validReplyRow(entry) && this.now() - entry.persistedAt <= RETENTION_MS) rows.set(entry.key, entry);
-          else store.delete(entry.key);
+        for (const hub of purged) {
+          retired.set(hub, this.now());
+          store.put({ key: JSON.stringify(["retired", hub]), hub, retiredAt: retired.get(hub) });
         }
-        for (const entry of old.result) {
-          legacy.delete(entry.key);
-          if (!validReplyRow(entry) || purged.has(entry.scope.hub) || this.now() - entry.persistedAt > RETENTION_MS) continue;
-          const key = replyKey(entry.scope, entry.reply.notification_id);
-          if (rows.has(key)) continue;
+        const records = new Map(all.result.map(entry => [entry.key, entry]));
+        // Consume v1 rows once. Removal permanently retires this machine's
+        // unqualified writer, even if a tab later replays its old snapshot.
+        for (const entry of [...old.result, ...outgoing.result]) {
+          const reply = validReplyRow(entry);
+          if ((!reply && !validSendRow(entry)) || retired.has(entry.scope.hub)) continue;
+          const key = reply ? replyKey(entry.scope, entry.reply.notification_id) : entry.key;
+          if (records.has(key)) continue;
           const row = { ...entry, key };
           store.put(row);
-          rows.set(key, row);
+          records.set(key, row);
         }
-        const sends = tx.objectStore("sends");
-        if (purged.size) {
-          const read = sends.getAll();
-          read.onsuccess = () => {
-            for (const item of read.result) if (purged.has(item.scope?.hub)) sends.delete(item.key);
-          };
+        if (old.result.length) legacy.clear();
+        if (outgoing.result.length) oldSends.clear();
+        const sends: JournalSend[] = [];
+        for (let entry of records.values()) {
+          if (!validScope(entry.scope)) continue;
+          const prior: DeliveryScope = entry.scope;
+          if (purged.has(prior.hub)) {
+            if (prior.databaseId && validReplyRow(entry)) remember(store, prior.hub, prior.databaseId, entry.reply.notification_id);
+            store.delete(entry.key);
+            continue;
+          }
+          // Adopt this installation's pre-enrollment rows in the same
+          // transaction as the first enrolled read. Never transfer accounts.
+          if (enrollment?.accountId && !prior.accountId && prior.hub === enrollment.hub
+            && prior.device === enrollment.device && prior.baseUrl === enrollment.baseUrl) {
+            const scope = { ...prior, accountState: "enrolled" as const, accountId: enrollment.accountId };
+            const key = entry.key === bindingKey(prior) ? bindingKey(scope) : validReplyRow(entry)
+              ? replyKey(scope, entry.reply.notification_id) : validSendRow(entry)
+              ? itemKey(scope, JSON.parse(entry.key)[1]) : undefined;
+            store.delete(entry.key);
+            if (!key || records.has(key)) continue;
+            const updated = { ...entry, scope, key };
+            if (validSendRow(updated)) migrated.set(entry.key, updated);
+            store.put(updated);
+            entry = updated;
+          }
+          if (entry.key === bindingKey(entry.scope)) bindings.set(entry.key, entry);
+          else if (validReplyRow(entry) && this.now() - entry.persistedAt <= RETENTION_MS) rows.set(entry.key, entry);
+          else if (validSendRow(entry) && this.now() - entry.updatedAt <= RETENTION_MS) sends.push(entry);
+          else store.delete(entry.key);
         }
         run({ store, rows, bindings, blocked, removed, sends }, done);
       };
     });
+    for (const [old, row] of migrated) {
+      const attempts = this.wireClaims.get(old);
+      if (attempts) {
+        this.wireClaims.delete(old);
+        this.wireClaims.set(row.key, attempts.map(claim => ({ ...claim, key: row.key, scope: row.scope })));
+      }
+      if (this.observed.get(old) === row.revision) this.observed.set(row.key, row.revision);
+    }
+    for (const [hub, cutoff] of retired) this.retired.set(hub, cutoff);
     // The account feed is a separate input database. Resume interrupted
     // cleanup before returning a snapshot or allowing readmission.
     for (const [hub, token] of pending) {
@@ -267,6 +314,7 @@ export class CommanderJournal {
       });
     }
     for (const [key, id] of removed) this.removed.set(key, Math.max(id, this.removed.get(key) ?? 0));
+    if (pending.size) this.afterPurge?.();
     return result;
   }
   async recover(): Promise<void> {
@@ -279,28 +327,30 @@ export class CommanderJournal {
         const scope = deliveryScope(machine, session.name, session);
         const key = bindingKey(scope);
         const saved = bindings.get(key)?.scope;
-        if (!live && saved) return { ...session, database_id: saved.databaseId, operator_feed_id: saved.feedId };
+        if (!live && saved && !scope.databaseId) return { ...session, earlierDatabaseId: saved.databaseId };
         if (live && scope.databaseId && validScope(scope) && !blocked.has(blockKey(machine.id, fence))
           && (scope.databaseId !== saved?.databaseId || scope.feedId !== saved?.feedId)) store.put({ key, scope });
         return session;
       }));
-    });
+    }, undefined, deliveryScope(machine, "catalog"));
   }
   // Only an exact database can own local numbers. Feed membership is a
   // routing constraint, never proof of origin. Earlier turns cannot answer
   // current asks, consume their IDs or mutate delivery state.
   restore(history: ConversationHistory, session: HubSession, replies: StoredReply[], inbox: InboxTurn[]): void {
     const owner = session.database_id;
+    const visible = owner ?? session.earlierDatabaseId;
     const turns = new Map<string, InboxTurn | StoredReply>();
     for (const turn of inbox) {
       if (turn.kind === "command" || turn.session !== session.name) continue;
       if (this.wasRemoved(turn.hubId, turn.databaseId, turn.notificationId)) continue;
-      if (turn.databaseId && turn.databaseId !== owner) continue;
+      if (turn.databaseId && turn.databaseId !== visible) continue;
       if (!turn.databaseId && session.operator_feed_id && session.operator_feed_id !== turn.projectId) continue;
       turns.set(turn.databaseId ? JSON.stringify([turn.databaseId, turn.notificationId]) : turn.eventId, turn);
     }
     for (const row of replies) {
-      if (row.scope.session !== session.name || (row.scope.databaseId && row.scope.databaseId !== owner)) continue;
+      if (row.scope.session !== session.name || (row.scope.databaseId && row.scope.databaseId !== visible)) continue;
+      if (this.wasRemoved(row.scope.hub, row.scope.databaseId, row.reply.notification_id)) continue;
       turns.set(JSON.stringify([row.scope.databaseId, row.reply.notification_id]), row);
     }
     for (const [key, turn] of turns) {
@@ -313,7 +363,7 @@ export class CommanderJournal {
       if (!local && turn.kind === "message") {
         if (current) history.hydrateSend({ notification_id: turn.notificationId, target: "supervisor", text: turn.text,
           state: "acknowledged", stamped: true, device_id: turn.deviceId, operator_label: turn.operatorLabel, session: session.name, at: stamp });
-        else history.retainEarlier(key, { kind: "send", at, value: { id: key, target: "supervisor", text: turn.text, state: "acknowledged" } });
+        else history.retainEarlier(key, { kind: "send", at, value: { id: key, notificationId: turn.notificationId, target: "supervisor", text: turn.text, state: "acknowledged" } }, database);
       } else if (local || turn.kind === "reply") {
         const reply: OperatorReply = local ? turn.reply : {
           notification_id: turn.notificationId, reply_to: turn.replyTo, answered_ids: turn.answeredIds,
@@ -321,41 +371,35 @@ export class CommanderJournal {
           kind: turn.turnKind as OperatorReply["kind"], attachments: turn.attachments as OperatorReply["attachments"],
         };
         if (current) history.hydrateKeptReply({ ...reply, device_persisted: true, at: stamp, session: session.name });
-        else history.retainEarlier(key, { kind: "reply", at, value: reply });
+        else history.retainEarlier(key, { kind: "reply", at, value: reply }, database);
       }
     }
   }
   async read(scope: DeliveryScope): Promise<{ sends: PendingSend[]; replies: StoredReply[]; receipts: JournalReceipt[] }> {
     if (!validScope(scope)) return { sends: [], replies: [], receipts: [] };
-    return this.history(({ rows, sends: sendStore }, done) => {
-      const sends = sendStore.getAll();
-      sends.onsuccess = () => {
-        const pending: PendingSend[] = [], receipts: JournalReceipt[] = [];
-        for (const row of survivingRows(sendStore, sends.result, validSendRow, row => row.updatedAt, this.now())) {
-          if (scopeKey(row.scope) !== scopeKey(scope)) continue;
-          this.observed.set(row.key, row.revision);
-          if (row.receipt) receipts.push(row.receipt);
-          else if (row.send) pending.push(validPendingSend(row.send)!);
-        }
-        pending.sort((a, b) => a.at - b.at);
-        const replies = [...rows.values()].filter(row => scopeKey(row.scope) === scopeKey(scope));
-        done({ sends: pending, replies, receipts });
-      };
-    });
+    return this.history(({ rows, sends }, done) => {
+      const pending: PendingSend[] = [], receipts: JournalReceipt[] = [];
+      for (const row of sends) {
+        if (scopeKey(row.scope) !== scopeKey(scope)) continue;
+        this.observed.set(row.key, row.revision);
+        if (row.receipt) receipts.push(row.receipt);
+        else if (row.send) pending.push(validPendingSend(row.send)!);
+      }
+      pending.sort((a, b) => a.at - b.at);
+      const replies = [...rows.values()].filter(row => threadKey(row.scope) === threadKey(scope));
+      done({ sends: pending, replies, receipts });
+    }, undefined, scope);
   }
   async scopes(machine: StoredMachine): Promise<DeliveryScope[]> {
-    if (deliveryScope(machine, "scope-check").accountState === "unsupported") return [];
-    return this.history<DeliveryScope[]>(({ rows, sends: store }, done) => {
-      const all = store.getAll();
-      all.onsuccess = () => {
-        const scopes = new Map<string, DeliveryScope>();
-        const sends = survivingRows(store, all.result, validSendRow, row => row.updatedAt, this.now());
-        for (const { scope } of [...sends, ...rows.values()]) {
-          if (scopeKey(scope) === scopeKey(deliveryScope(machine, scope.session))) scopes.set(scopeKey(scope), scope);
-        }
-        done([...scopes.values()]);
-      };
-    });
+    const enrollment = deliveryScope(machine, "scope-check");
+    if (enrollment.accountState === "unsupported") return [];
+    return this.history<DeliveryScope[]>(({ rows, sends }, done) => {
+      const scopes = new Map<string, DeliveryScope>();
+      for (const { scope } of [...sends, ...rows.values()]) {
+        if (threadKey(scope) === threadKey(deliveryScope(machine, scope.session))) scopes.set(scope.session, scope);
+      }
+      done([...scopes.values()]);
+    }, undefined, enrollment);
   }
   async reconcile(scope: DeliveryScope, before: PendingSend[], after: PendingSend[], fence: CredentialFence): Promise<"kept" | "too-long" | "blocked" | "not-saved"> {
     this.storageFailure = undefined;
@@ -368,15 +412,15 @@ export class CommanderJournal {
     const clearedClaims = new Set<string>();
     let rejected = false;
     try {
-      await this.transaction<void>(["sends", "blocks"], "readwrite", (tx, done) => {
+      await this.transaction<void>(["blocks"], "readwrite", (tx, done) => {
         done(undefined);
         const blocked = tx.objectStore("blocks").get(blockKey(scope.hub, fence));
         blocked.onsuccess = () => {
           if (blocked.result) { rejected = true; return; }
-          const store = tx.objectStore("sends");
+          const store = tx.objectStore("blocks");
           const all = store.getAll();
           all.onsuccess = () => {
-            const records = new Map(survivingRows(store, all.result, validSendRow, row => row.updatedAt, this.now()).map(row => [row.key, row]));
+            const records = new Map(all.result.filter(validSendRow).map(row => [row.key, row]));
             for (const id of changes) {
               const key = itemKey(scope, id);
               const row = records.get(key);
@@ -447,12 +491,12 @@ export class CommanderJournal {
     const key = itemKey(scope, receipt.client_ref);
     let committed = false, modified = false;
     try {
-      await this.transaction<void>(["sends", "blocks"], "readwrite", (tx, done) => {
+      await this.transaction<void>(["blocks"], "readwrite", (tx, done) => {
         done(undefined);
         const blocked = tx.objectStore("blocks").get(blockKey(scope.hub, fence));
         blocked.onsuccess = () => {
           if (blocked.result) return;
-          const store = tx.objectStore("sends"), get = store.get(key);
+          const store = tx.objectStore("blocks"), get = store.get(key);
           get.onsuccess = () => {
             const row = validSendRow(get.result) ? get.result : undefined;
             if (!row || (!row.send && !row.flight) || (row.send && row.send.target !== receipt.target)) return;
@@ -479,12 +523,12 @@ export class CommanderJournal {
     const key = itemKey(scope, id);
     let result: "kept" | "delivered" | "not-saved" = "not-saved", revision: number | undefined;
     try {
-      await this.transaction<void>(["sends", "blocks"], "readwrite", (tx, done) => {
+      await this.transaction<void>(["blocks"], "readwrite", (tx, done) => {
         done(undefined);
         const blocked = tx.objectStore("blocks").get(blockKey(scope.hub, fence));
         blocked.onsuccess = () => {
           if (blocked.result) return;
-          const store = tx.objectStore("sends"), get = store.get(key);
+          const store = tx.objectStore("blocks"), get = store.get(key);
           get.onsuccess = () => {
             const row = validSendRow(get.result) ? get.result : undefined;
             if (row?.receipt) { result = "delivered"; return; }
@@ -504,9 +548,9 @@ export class CommanderJournal {
   }
   async importLegacy(scope: DeliveryScope, sends: PendingSend[], fence: CredentialFence): Promise<void> {
     if (!validScope(scope)) return;
-    await this.transaction<void>(["sends", "blocks"], "readwrite", (tx, done) => {
+    await this.transaction<void>(["blocks"], "readwrite", (tx, done) => {
       done(undefined);
-      const store = tx.objectStore("sends");
+      const store = tx.objectStore("blocks");
       const block = tx.objectStore("blocks").get(blockKey(scope.hub, fence));
       block.onsuccess = () => {
         if (block.result) return;
@@ -532,9 +576,9 @@ export class CommanderJournal {
     if (!validScope(scope)) return false;
     const key = itemKey(scope, id);
     let cancelled = false;
-    await this.transaction<void>(["sends"], "readwrite", (tx, done) => {
+    await this.transaction<void>(["blocks"], "readwrite", (tx, done) => {
       done(undefined);
-      const store = tx.objectStore("sends");
+      const store = tx.objectStore("blocks");
       const get = store.get(key);
       get.onsuccess = () => {
         const row = validSendRow(get.result) ? get.result : undefined;
@@ -554,12 +598,13 @@ export class CommanderJournal {
     let claimed: JournalSend | undefined;
     let expired = false;
     try {
-      await this.transaction<void>(["sends", "blocks"], "readwrite", (tx, done) => {
+      await this.transaction<void>(["blocks"], "readwrite", (tx, done) => {
         done(undefined);
+        const binding = tx.objectStore("blocks").get(bindingKey(scope));
         const block = tx.objectStore("blocks").get(blockKey(scope.hub, fence));
         block.onsuccess = () => {
-          if ((block.result as Block | undefined)?.credentialId === fence.credentialId) return;
-          const store = tx.objectStore("sends");
+          if (block.result || (binding.result && binding.result.scope.databaseId !== scope.databaseId)) return;
+          const store = tx.objectStore("blocks");
           const get = store.get(key);
           get.onsuccess = () => {
             const row = validSendRow(get.result) ? get.result : undefined;
@@ -581,12 +626,13 @@ export class CommanderJournal {
     if (!latest || !sameFence(latest, fence)) { this.changed(); return "stale"; }
     let sent: boolean | undefined;
     try {
-      sent = await this.transaction<boolean | undefined>(["sends", "blocks"], "readonly", (tx, done) => {
+      sent = await this.transaction<boolean | undefined>(["blocks"], "readonly", (tx, done) => {
         done(undefined);
+        const binding = tx.objectStore("blocks").get(bindingKey(scope));
         const block = tx.objectStore("blocks").get(blockKey(scope.hub, fence));
         block.onsuccess = () => {
-          if (block.result) return;
-          const get = tx.objectStore("sends").get(key);
+          if (block.result || (binding.result && binding.result.scope.databaseId !== scope.databaseId)) return;
+          const get = tx.objectStore("blocks").get(key);
           get.onsuccess = () => {
             const row = validSendRow(get.result) ? get.result : undefined;
             if (!row?.send || row.receipt || row.owner !== this.owner || !row.flight || !sameFence(row.flight, fence)
@@ -633,12 +679,12 @@ export class CommanderJournal {
     const { key, scope } = claimed;
     let revision: number | undefined;
     try {
-      await this.transaction<void>(["sends", "blocks"], "readwrite", (tx, done) => {
+      await this.transaction<void>(["blocks"], "readwrite", (tx, done) => {
         done(undefined);
         const block = tx.objectStore("blocks").get(blockKey(scope.hub, fence));
         block.onsuccess = () => {
           if (block.result) return;
-          const store = tx.objectStore("sends"), get = store.get(key);
+          const store = tx.objectStore("blocks"), get = store.get(key);
           get.onsuccess = () => {
             const row = validSendRow(get.result) ? get.result : undefined;
             if (!row?.send || row.receipt || row.owner !== this.owner || row.claim !== claimed!.claim

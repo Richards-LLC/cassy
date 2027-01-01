@@ -53,6 +53,21 @@ afterEach(() => {
 });
 
 describe("operator inbox view (cas-9b7d QA round 1)", () => {
+  it("shows a pending command only on the selected database in a shared session", () => {
+    const events = ["first", "second"].map((database_id, i) => ({ ...event(String(i + 1), "verified"),
+      plaintext: { type: "cas.operator.turn", v: 1, snapshot: { database_id, factory_session: "same", target: "operator", prompt_id: 1, prompt: database_id } } }));
+    const { inbox, snapshot } = view({ kind: "ready", accountHint: null, label: "Phone" }, events);
+    snapshot.commands.push({ hubId: "hub-1", projectId: "proj", sessionId: "sess", sessionName: "same",
+      databaseId: "second", state: "pending_machine", body: "queued here" } as InboxSnapshot["commands"][number]);
+    const open = (database: string) => [...inbox.dialog.querySelectorAll<HTMLButtonElement>(".operator-inbox-thread")]
+      .find(button => button.textContent?.includes(database))!.click();
+    open("first");
+    expect(inbox.dialog.textContent).not.toContain("queued here");
+    inbox.dialog.querySelector<HTMLButtonElement>(".operator-inbox-back")!.click();
+    open("second");
+    expect(inbox.dialog.textContent).toContain("queued here");
+  });
+
   it("declares an empty inbox only after replay completes, and names a read outage", () => {
     const { inbox, snapshot } = view({ kind: "ready", accountHint: null, label: "Phone" });
     snapshot.replay = { kind: "loading" };

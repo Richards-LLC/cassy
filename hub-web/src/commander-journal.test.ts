@@ -132,7 +132,7 @@ describe("atomic Commander journal", () => {
     expect(await b.cancel(scope, item.id)).toBe(true);
     const request = db.open(DELIVERY_DB, 1);
     const records = await new Promise<unknown[]>(resolve => { request.onsuccess = () => {
-      const database = request.result, tx = database.transaction("sends", "readonly"), read = tx.objectStore("sends").getAll();
+      const database = request.result, tx = database.transaction("blocks", "readonly"), read = tx.objectStore("blocks").getAll();
       tx.oncomplete = () => { database.close(); resolve(read.result); };
     }; });
     expect(JSON.stringify(records)).not.toContain(item.text);
@@ -205,7 +205,7 @@ describe("atomic Commander journal", () => {
     }
     const request = db.open(DELIVERY_DB, 1);
     const records = await new Promise<unknown[]>(resolve => { request.onsuccess = () => {
-      const database = request.result, tx = database.transaction("sends", "readonly"), read = tx.objectStore("sends").getAll();
+      const database = request.result, tx = database.transaction("blocks", "readonly"), read = tx.objectStore("blocks").getAll();
       tx.oncomplete = () => { database.close(); resolve(read.result); };
     }; });
     expect(JSON.stringify(records)).not.toContain(item.text);
@@ -605,20 +605,27 @@ describe("journal privacy and immutable replay", () => {
     await a.persistReply(other, reply, fence);
     const reload = make();
     const [saved] = await reload.catalog(machine, [session], false);
-    expect(saved).toEqual(origin);
+    expect(saved).toEqual({ ...session, earlierDatabaseId: "original" });
+    expect(await reload.catalog(machine, [origin], false)).toEqual([origin]);
     const history = new ConversationHistory();
     const rows = (await reload.read(scope)).replies;
     const legacy = { ...rows[0], scope };
     reload.restore(history, saved, [legacy, rows[0]], []);
+    expect(history.events).toHaveLength(0);
+    expect(history.earlierSessions()[0].events).toHaveLength(1);
+    history.resetOrigin();
+    reload.restore(history, origin, [legacy, rows[0]], []);
     expect(history.events).toHaveLength(1);
     expect(history.earlierSessions()).toHaveLength(0);
     history.resetOrigin();
     const inbox = { kind: "reply" as const, session: session.name, hubId: scope.hub, sessionId: "s", projectId: "feed",
       databaseId: "original", notificationId: 43, message: "Inbox only", summary: "", replyTo: null, deviceId: scope.device,
       eventId: "e", sequence: "1", at: new Date(2_000).toISOString(), attachments: [] };
-    reload.restore(history, { ...saved, operator_feed_id: undefined }, rows, [inbox, { ...inbox, databaseId: "other" }]);
+    const detached = { ...origin, operator_feed_id: undefined };
+    reload.restore(history, detached, [legacy, ...rows], [inbox, { ...inbox, databaseId: "other" }]);
+    reload.restore(history, detached, [{ ...rows[0], persistedAt: 3000, reply: { ...reply, notification_id: 40, message: "Older page" } }], []);
     expect(history.events).toHaveLength(0);
-    expect(history.earlierSessions()[0].events.map(row => row.kind === "reply" && row.value.message)).toEqual(["Reply", "Inbox only"]);
+    expect(history.earlierSessions()[0].events.map(row => row.kind === "reply" && row.value.message)).toEqual(["Older page", "Reply", "Inbox only"]);
     history.resetOrigin();
     reload.restore(history, { ...origin, database_id: "replacement" }, rows, [inbox, { ...inbox, databaseId: undefined }]);
     expect(history.events).toHaveLength(0);
@@ -631,12 +638,43 @@ describe("journal privacy and immutable replay", () => {
     expect((await retry.read(scope)).replies).toHaveLength(0);
     expect(retry.onPurge).toHaveBeenCalledWith(scope.hub);
     expect((await retry.read(other)).replies).toHaveLength(1);
+    await seedRows(db, { replies: [{ ...legacy, key: JSON.stringify([scopeKey(scope), 42]) }] });
+    expect((await make().read(scope)).replies).toHaveLength(0);
     const source = deliveryScope(machine, session.name, origin);
     expect(await retry.persistReply(source, reply, fence)).toBe(false);
     expect(await retry.persistReply(source, { ...reply, notification_id: 44 }, fence)).toBe(true);
     const replacement = { ...origin, database_id: "replacement" };
     await retry.catalog(machine, [replacement], true);
     expect(await retry.persistReply(deliveryScope(machine, session.name, replacement), reply, fence)).toBe(true);
+  });
+  it("adopts this installation on enrollment and keeps held sends away from v1 and a replacement database", async () => {
+    const { a, db, make } = journals();
+    const machine = { id: scope.hub, baseUrl: scope.baseUrl, deviceId: scope.device, credentialId: fence.credentialId } as import("./types").StoredMachine;
+    const owner = { name: scope.session, supervisor: "supervisor", workers: [], liveness: "live" as const, database_id: "original" };
+    const local = deliveryScope(machine, scope.session, owner);
+    await a.catalog(machine, [owner], true);
+    expect(await a.persistReply(local, reply, fence)).toBe(true);
+    await a.reconcile(local, [], [send("held"), send("sent")], fence);
+    await a.acknowledge(local, { client_ref: "sent", notification_id: 41, stamped: true, target: "supervisor" }, fence);
+    machine.accountEnrollment = { state: "enrolled", account_id: "mine", relay_device_id: "relay",
+      grant_generation: "1", feed_generation: "1", epoch: "1", verified_at: "now" };
+    const enrolled = deliveryScope(machine, scope.session, owner);
+    expect(await a.catalog(machine, [{ ...owner, database_id: undefined }], false)).toMatchObject([{ earlierDatabaseId: "original" }]);
+    expect((await a.read(local)).replies).toHaveLength(0);
+    await seedRows(db, { blocks: [{ key: JSON.stringify(["revoked", "unrelated", "v1"]), credentialId: "v1" }] });
+    const reload = make();
+    expect(await reload.read(enrolled)).toMatchObject({ replies: [{ reply }], sends: [send("held")], receipts: [{ client_ref: "sent" }] });
+    expect(await reload.read({ ...enrolled, accountId: "other" })).toEqual({ replies: [], sends: [], receipts: [] });
+    const replacement = { ...enrolled, databaseId: "replacement" };
+    await reload.catalog(machine, [{ ...owner, database_id: replacement.databaseId }], true);
+    expect((await reload.read(replacement)).sends).toEqual([]);
+    const write = vi.fn(() => true);
+    expect(await reload.dispatch(replacement, "held", fence, write)).toBe("unconfirmed");
+    expect(await reload.dispatch(enrolled, "held", fence, write)).toBe("unconfirmed");
+    expect(write).not.toHaveBeenCalled();
+    await reload.catalog(machine, [owner], true);
+    expect(await reload.dispatch(enrolled, "held", fence, write)).toBe("written");
+    expect(write).toHaveBeenCalledTimes(1);
   });
   it("incomplete account enrollment fails closed", async () => {
     const { a } = journals();

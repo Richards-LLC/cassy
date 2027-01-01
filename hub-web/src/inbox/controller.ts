@@ -45,6 +45,7 @@ export interface ControllerOptions {
   origin: string;
   store: InboxStore;
   pageOrigin: string;
+  retainedEvents?: (events: InboxEvent[]) => Promise<InboxEvent[]>;
   fetch?: Fetcher;
   now?: () => number;
   locks?: Pick<LockManager, "request"> | null;
@@ -123,7 +124,7 @@ export class OperatorInboxController {
     return {
       state: this.state,
       replay: this.replay,
-      events,
+      events: this.options.retainedEvents ? await this.options.retainedEvents(events) : events,
       commands,
       machines: this.machinesCache?.machines ?? [],
       generationWarning: this.generationWarning,

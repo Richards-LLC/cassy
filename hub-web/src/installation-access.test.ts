@@ -227,5 +227,12 @@ describe("installation transaction using real WebCrypto and catalog code", () =>
     await f.catalog.put({ ...machine, credentialGeneration: 3, credentialId: "stale" });
     await f.catalog.put({ ...machine, deviceId: "other", credentialGeneration: 8, credentialId: "other" });
     expect((await f.catalog.snapshot()).machines[0]).toEqual(machine);
+    const enrollment = { state: "enrolled" as const, account_id: "mine", relay_device_id: "relay",
+      grant_generation: "1", feed_generation: "1", epoch: "1", verified_at: "now" };
+    expect(await f.catalog.enroll(machine, enrollment)).toBe(true);
+    expect((await f.catalog.snapshot()).machines[0].accountEnrollment).toEqual(enrollment);
+    await f.catalog.remove(machine.id);
+    expect(await f.catalog.enroll(machine, enrollment)).toBe(false);
+    expect((await f.catalog.snapshot()).machines).toEqual([]);
   });
 });

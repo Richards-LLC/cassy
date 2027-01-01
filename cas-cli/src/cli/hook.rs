@@ -428,7 +428,7 @@ fn handle_event_input<'a>(
     let resolve_root = || root;
     let text = if agy_adapter::is_agy() {
         agy_adapter::record_conversation(&text, root);
-        if !agy_adapter::runs_at_turn_start(event, &text) {
+        if !agy_adapter::should_run_handler(event, &text, root) {
             return Ok(crate::hooks::HookOutput::empty());
         }
         agy_adapter::to_claude_input(&text)?

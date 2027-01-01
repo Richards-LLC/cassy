@@ -67,7 +67,7 @@ pub(super) fn record_conversation(raw: &str, cas_root: Option<&std::path::Path>)
     }
 }
 
-/// Whether `cas` should act on this hook call. Every event but `UserPromptSubmit`
+/// Whether to run the full hook handler. Every event but `UserPromptSubmit`
 /// (agy's PreInvocation) always does. PreInvocation fires before every model
 /// call, and only the first of a turn (`invocationNum` 0) may drain mail:
 /// measured on agy 1.5.26 with gemini-3-flash, a system message injected there
@@ -75,12 +75,34 @@ pub(super) fn record_conversation(raw: &str, cas_root: Option<&std::path::Path>)
 /// call) was shown to the model as data and ignored in 5 of 5, so draining the
 /// inbox there would mark mail seen that no turn acted on. An unreadable
 /// `invocationNum` leaves the mail unread for the next turn start.
-pub(super) fn runs_at_turn_start(event: &str, raw: &str) -> bool {
-    event != "UserPromptSubmit"
-        || serde_json::from_str::<Value>(raw)
-            .ok()
-            .and_then(|payload| payload.get("invocationNum")?.as_u64())
-            == Some(0)
+pub(super) fn should_run_handler(event: &str, raw: &str, root: Option<&std::path::Path>) -> bool {
+    use crate::hooks::handlers::handlers_middle::factory_inbox::record_turn_prompt_envelopes;
+    use serde::Deserialize;
+
+    if event != "UserPromptSubmit" {
+        return true;
+    }
+    let Ok(payload) = serde_json::from_str::<Value>(raw) else {
+        return false;
+    };
+    let Some(invocation) = payload["invocationNum"].as_u64() else {
+        return false;
+    };
+    if invocation == 0 {
+        return true;
+    }
+
+    // A steer is already in the model's input. Confirm only the transported
+    // envelopes it carries, without draining the rest of the turn-start inbox.
+    if let Some(root) = root
+        && let Some(prompt) = payload["lastUserInput"].as_str()
+        && prompt.contains("[cas #")
+        && super::owned_factory_session(Some(root)).is_some()
+        && let Ok(input) = crate::hooks::HookInput::deserialize(&payload)
+    {
+        record_turn_prompt_envelopes(root, &input, prompt);
+    }
+    false
 }
 
 /// Whether the model already answered `lastUserInput`, so a finished background
@@ -396,14 +418,15 @@ mod tests {
         };
         // The turn's first call runs the turn-start handler; a call after a tool
         // result and a payload that cannot say which call it is leave mail unread.
-        assert!(runs_at_turn_start("UserPromptSubmit", &payload(0)));
-        assert!(!runs_at_turn_start("UserPromptSubmit", &payload(1)));
-        assert!(!runs_at_turn_start(
+        assert!(should_run_handler("UserPromptSubmit", &payload(0), None));
+        assert!(!should_run_handler("UserPromptSubmit", &payload(1), None));
+        assert!(!should_run_handler(
             "UserPromptSubmit",
-            r#"{"conversationId":"c-1"}"#
+            r#"{"conversationId":"c-1"}"#,
+            None
         ));
-        assert!(!runs_at_turn_start("UserPromptSubmit", "not json"));
-        assert!(runs_at_turn_start("PostToolUse", "not json"));
+        assert!(!should_run_handler("UserPromptSubmit", "not json", None));
+        assert!(should_run_handler("PostToolUse", "not json", None));
 
         let input: HookInput =
             serde_json::from_str(&to_claude_input(&payload(0)).unwrap()).unwrap();
@@ -429,7 +452,7 @@ mod tests {
                 "conversationId": "c-1", "lastUserInput": "2+2?", "initialNumSteps": steps,
                 "transcriptPath": log.path()})
             .to_string();
-            assert!(runs_at_turn_start("UserPromptSubmit", &wake));
+            assert!(should_run_handler("UserPromptSubmit", &wake, None));
             let input: HookInput = serde_json::from_str(&to_claude_input(&wake).unwrap()).unwrap();
             assert_eq!(input.submitted_prompt(), prompt, "{steps} steps");
         }
@@ -450,6 +473,44 @@ mod tests {
             ),
             json!({})
         );
+    }
+
+    #[test]
+    fn mid_turn_steer_confirms_only_the_carried_message_without_draining_mail() {
+        use cas_store::SurfacingSource::{HookSurfaced, TransportClaimed};
+
+        let mut env = TestEnvGuard::temp_home();
+        let project = env.home().join("project");
+        std::fs::create_dir_all(&project).unwrap();
+        let root = crate::store::init_cas_dir(&project).unwrap();
+        env.set("CAS_ROOT", &root);
+        env.set("CAS_HOOK_HARNESS", "agy");
+        env.set("CAS_FACTORY_MODE", "1");
+        env.set("CAS_SESSION_ID", "cas-sess");
+        env.set("CAS_AGENT_ROLE", "worker");
+        env.set("CAS_AGENT_NAME", "worker");
+        env.set("CAS_FACTORY_SESSION", "factory-agy");
+        let queue = crate::store::open_prompt_queue_store(&root).unwrap();
+        let enqueue = |body| {
+            queue.enqueue_with_session("supervisor", "worker", body, "factory-agy").unwrap()
+        };
+        let steer = enqueue("status?");
+        assert!(queue.claim_recipient_transport(steer, "worker").unwrap());
+        let pending = enqueue("next assignment");
+        let invoke = |prompt: &str| {
+            let payload = json!({"hookEventName":"PreInvocation", "conversationId":"c-1",
+                "invocationNum":3, "lastUserInput":prompt});
+            let output = super::super::process_hook_input(
+                "UserPromptSubmit", Ok(payload.to_string()), false,
+            ).unwrap();
+            assert_eq!(project_output("UserPromptSubmit", &output), json!({}));
+            assert_eq!(queue.recipient_receipt(pending, "worker").unwrap(), None);
+        };
+        invoke("ordinary input");
+        invoke(&format!("[cas #{steer} supervisor-authored 0s first]\nother body"));
+        assert_eq!(queue.recipient_receipt(steer, "worker").unwrap(), Some(TransportClaimed));
+        invoke(&format!("[cas #{steer} supervisor-authored 0s first]\nstatus?"));
+        assert_eq!(queue.recipient_receipt(steer, "worker").unwrap(), Some(HookSurfaced));
     }
 
     #[cfg(unix)]

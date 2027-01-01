@@ -320,9 +320,13 @@ fn grok_prompt(value: &Value) -> Option<String> {
     update.pointer("/content/text").and_then(Value::as_str).map(str::to_owned)
 }
 
+/// `step_index` restarts in every agy conversation, so include the step's time.
+fn agy_step_key(value: &Value) -> Option<String> {
+    Some(format!("{}@{}", value.get("step_index")?, value.get("created_at")?.as_str()?))
+}
+
 /// An agy operator input: a `USER_INPUT` step whose `<USER_REQUEST>` wrapper
-/// holds the prompt. `step_index` restarts in every conversation, so the key
-/// carries the step's time as well; the scanner adds the conversation.
+/// holds the prompt.
 /// Returns `(key, prompt)`.
 fn agy_user_input(value: &Value) -> Option<(String, String)> {
     if value.get("type").and_then(Value::as_str) != Some("USER_INPUT")
@@ -332,25 +336,30 @@ fn agy_user_input(value: &Value) -> Option<(String, String)> {
     let content = value.get("content")?.as_str()?;
     let body = content.split_once("<USER_REQUEST>").map_or(content, |(_, rest)| rest);
     let prompt = body.split_once("</USER_REQUEST>").map_or(body, |(text, _)| text);
-    Some((format!("{}@{}", value.get("step_index")?, value.get("created_at")?.as_str()?), prompt.to_owned()))
+    Some((agy_step_key(value)?, prompt.to_owned()))
 }
 
 /// A finished background task wakes agy with a system message after the turn
 /// that started it was answered. Its reply is a turn of its own.
 fn agy_wake(value: &Value) -> Option<String> {
     (value.get("type").and_then(Value::as_str) == Some("SYSTEM_MESSAGE")).then_some(())?;
-    Some(format!("{}@{}", value.get("step_index")?, value.get("created_at")?.as_str()?))
+    agy_step_key(value)
 }
 
-/// agy's final answer: a finished model reply with text and no tool calls.
+fn agy_response(value: &Value) -> Option<&str> {
+    if value.get("type")? != "PLANNER_RESPONSE" || value.get("status")? != "DONE" {
+        return None;
+    }
+    value.get("content")?.as_str().filter(|text| !text.trim().is_empty())
+}
+
+fn agy_has_tool_calls(value: &Value) -> bool {
+    value.get("tool_calls").and_then(Value::as_array).is_some_and(|calls| !calls.is_empty())
+}
+
 /// A reply that lists tool calls is progress, and the turn goes on.
 fn agy_answer(value: &Value) -> Option<&str> {
-    (value.get("type").and_then(Value::as_str) == Some("PLANNER_RESPONSE")
-        && value.get("status").and_then(Value::as_str) == Some("DONE")
-        && value.get("tool_calls").and_then(Value::as_array).is_none_or(Vec::is_empty))
-        .then(|| value.get("content")?.as_str())
-        .flatten()
-        .filter(|text| !text.trim().is_empty())
+    agy_response(value).filter(|_| !agy_has_tool_calls(value))
 }
 
 /// The id and text of a `kind` row that Cassy's OpenCode plugin wrote.
@@ -435,8 +444,7 @@ pub(super) struct ProgressNote {
 }
 
 /// The harness itself marks these records as mid-turn, so an answer still
-/// waiting on its Stop hooks (`end_turn`) is never one of them. Grok and agy
-/// transcripts carry no such mark.
+/// waiting on its Stop hooks (`end_turn`) is never one of them.
 pub(super) fn progress_notes(values: &[Value], cli: cas_mux::SupervisorCli) -> Vec<ProgressNote> {
     values.iter().enumerate().filter_map(|(row, value)| {
         let field = |path: &str| value.pointer(path).and_then(Value::as_str);
@@ -445,19 +453,18 @@ pub(super) fn progress_notes(values: &[Value], cli: cas_mux::SupervisorCli) -> V
                 if field("/type") == Some("assistant")
                     && field("/message/stop_reason") == Some("tool_use")
                     && value.get("isSidechain").and_then(Value::as_bool) != Some(true) =>
-                (field("/uuid")?, text_blocks(value, "/message/content", "text")?),
+                (field("/uuid")?.to_owned(), text_blocks(value, "/message/content", "text")?),
             cas_mux::SupervisorCli::Codex
                 if field("/type") == Some("response_item")
                     && field("/payload/type") == Some("message")
                     && field("/payload/phase") == Some("commentary") =>
-                (field("/payload/id")?, text_blocks(value, "/payload/content", "output_text")?),
-            cas_mux::SupervisorCli::OpenCode => {
-                let (key, text) = opencode_text(value, "note")?;
-                return Some(ProgressNote { row, key, at: timestamp(value)?, text });
-            }
+                (field("/payload/id")?.to_owned(), text_blocks(value, "/payload/content", "output_text")?),
+            cas_mux::SupervisorCli::OpenCode => opencode_text(value, "note")?,
+            cas_mux::SupervisorCli::Agy if agy_has_tool_calls(value) =>
+                (agy_step_key(value)?, agy_response(value)?.to_owned()),
             _ => return None,
         };
-        Some(ProgressNote { row, key: key.to_owned(), at: timestamp(value)?, text })
+        Some(ProgressNote { row, key, at: timestamp(value)?, text })
     }).collect()
 }
 

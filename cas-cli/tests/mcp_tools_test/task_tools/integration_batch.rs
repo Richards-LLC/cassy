@@ -341,7 +341,7 @@ async fn cas_dbab_reclose_squash_after_rejected_verification() {
     git(repo, &["checkout", "-q", "factory/test-agent"]);
     env.remove("GIT_COMMITTER_DATE");
     std::fs::write(cas_dir.join("config.toml"),
-        "[verification]\nenabled=true\n[code_review]\nowner=\"worker\"\n[qa]\nmode='per_task'\n").unwrap();
+        "[verification]\nenabled=true\nadvisory_only=false\n[code_review]\nowner=\"worker\"\n[qa]\nmode='per_task'\n").unwrap();
     let first = close(worker.clone(), Some(&receipt)).await;
     assert!(first.contains("PRE-MERGE APPROVAL MISSING"), "{first}");
     assert!(cas_store::get_latest_verification_dispatch(&cas_dir, TASK).unwrap().is_none());

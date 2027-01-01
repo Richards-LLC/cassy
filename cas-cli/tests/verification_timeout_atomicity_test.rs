@@ -30,7 +30,7 @@ async fn close_recovery_names_only_the_dispatch_it_atomically_timed_out() {
     let cas_root = init_cas_dir(root.path()).expect("initialize CAS");
     std::fs::write(
         cas_root.join("config.toml"),
-        "[verification]\nenabled = true\n[worktrees]\nenabled = false\n",
+        "[verification]\nenabled = true\nadvisory_only=false\n[worktrees]\nenabled = false\n",
     )
     .expect("write config");
     let task_store = open_task_store(&cas_root).expect("task store");

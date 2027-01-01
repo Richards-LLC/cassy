@@ -22,7 +22,7 @@ async fn advisory_verification_pending_review_allows_close() {
     let config = std::fs::read_to_string(&path).unwrap();
     std::fs::write(path, config.replace("advisory_only=false\nenabled=false", "enabled=true")).unwrap();
     env.set("CAS_AGENT_ROLE", "supervisor");
-    let mut task = assigned("cas-advisory", TaskType::Bug, "main");
+    let mut task = assigned("cas-advisory", TaskType::Spike, "main");
     task.priority = cas_types::Priority(0);
     task.execution_note = Some("no-code".into());
     task.external_ref = Some(PROOF.into());
@@ -32,6 +32,10 @@ async fn advisory_verification_pending_review_allows_close() {
     let prompt = core.verification_review_prompt(Some(&task.id)).unwrap();
     let dispatch = cas_store::get_latest_verification_dispatch(&f.cas_dir(), &task.id).unwrap().unwrap();
     assert!(format!("{prompt:?}").contains(&dispatch.id));
+    let daemon_prompt = crate::mcp::tools::core::workflow::premerge_verification::automatic::prompt(
+        &core, &task, &dispatch,
+    ).unwrap();
+    assert!(daemon_prompt.contains(PROOF), "{daemon_prompt}");
     let response = call(&CasService::new(core, None), serde_json::json!({
         "action":"close", "id":task.id, "reason":"External repair measured",
     })).await;

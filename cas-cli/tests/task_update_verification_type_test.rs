@@ -164,7 +164,7 @@ async fn direct_update_to_closed_requires_the_task_types_verification_type() {
     let cas_root = init_cas_dir(root.path()).expect("initialize CAS");
     std::fs::write(
         cas_root.join("config.toml"),
-        "[verification]\nenabled = true\n[worktrees]\nenabled = false\n",
+        "[verification]\nenabled = true\nadvisory_only=false\n[worktrees]\nenabled = false\n",
     )
     .unwrap();
     let service = CasService::new(CasCore::with_daemon(cas_root.clone(), None, None), None);

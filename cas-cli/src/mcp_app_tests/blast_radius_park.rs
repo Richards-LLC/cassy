@@ -212,7 +212,7 @@ async fn automatic_close_resolves_task_owned_evidence_cas_31cd() {
     std::fs::write(&cloud_config, serde_json::json!({"endpoint": cloud.uri(), "token": "test-token"}).to_string()).unwrap();
     std::fs::write(
         f.cas_dir().join("config.toml"),
-        format!("[project]\ncanonical_id=\"{PROJECT}\"\n[qa]\nmode=\"batch\"\nevidence_gate=true\n"),
+        format!("[project]\ncanonical_id=\"{PROJECT}\"\n[qa]\nmode=\"batch\"\nevidence_gate=true\n[verification]\nadvisory_only=false\n"),
     )
     .unwrap();
     let tip = git(&f.worker_path, &["rev-parse", "HEAD"]);

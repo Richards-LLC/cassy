@@ -193,7 +193,7 @@ pub async fn run_epic_close_fixture_cas_7e91e(
     std::fs::write(
         cas_dir.join("config.toml"),
         if owner_verification {
-            "[verification]\nenabled = true\n"
+            "[verification]\nenabled = true\nadvisory_only=false\n"
         } else {
             "[verification]\nenabled = false\n"
         },

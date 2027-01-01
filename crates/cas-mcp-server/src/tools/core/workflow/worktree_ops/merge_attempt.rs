@@ -495,7 +495,6 @@ impl CasCore {
             .as_deref()
             .map_or(cas_types::DeliveryMode::PushBranch, |task| task.delivery_mode);
         let local_merge = delivery_mode == cas_types::DeliveryMode::LocalMerge;
-        let config = self.load_config();
         let verification_enabled = config.verification_enabled() && !config.verification_advisory_only();
         let refreshed_target = if scoped_task.is_some() && verification_enabled {
             Some(super::super::premerge_verification::refresh_review_target_status(

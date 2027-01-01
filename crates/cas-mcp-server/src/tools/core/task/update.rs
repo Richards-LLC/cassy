@@ -1620,7 +1620,7 @@ impl CasCore {
                 lifecycle_status_change = Some((task.status, new_status));
             }
             let closing = new_status == TaskStatus::Closed && task.status != TaskStatus::Closed;
-            let config = self.load_config();
+            let config = self.current_verification_config();
             let verification_on = closing && config.verification_enabled()
                 && (task.task_type == TaskType::Epic || !config.verification_advisory_only());
             if closing {

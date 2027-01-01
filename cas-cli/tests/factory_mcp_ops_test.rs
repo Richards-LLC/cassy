@@ -14871,7 +14871,7 @@ async fn cas_8725_a_workers_close_hands_its_verification_dispatch_to_the_supervi
     let env = FactoryTestEnv::with_agent_id("cas-8725-close-worker");
     std::fs::write(
         env.cas_root.join("config.toml"),
-        "[worktrees]\nenabled = false\n[verification]\nenabled = true\n",
+        "[worktrees]\nenabled = false\n[verification]\nenabled = true\nadvisory_only=false\n",
     )
     .expect("verification must be on for this close to reach a dispatch");
     let mut worker = Agent::new(

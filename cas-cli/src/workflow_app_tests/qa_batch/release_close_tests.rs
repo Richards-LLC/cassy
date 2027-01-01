@@ -334,7 +334,7 @@ fn deliberate_review_exemptions_require_green_lane_ci_cas_5a22() {
     let root = crate::store::init_cas_dir(&repo).unwrap();
     env.set("CAS_ROOT", &root);
     env.set("CAS_CLONE_PATH", &repo);
-    std::fs::write(root.join("config.toml"), "[project]\ncanonical_id='exempt'\n").unwrap();
+    std::fs::write(root.join("config.toml"), "[project]\ncanonical_id='exempt'\n[verification]\nadvisory_only=false\n").unwrap();
     let git = |args: &[&str]| {
         let output = Command::new("git").arg("-C").arg(&repo).args(args).output().unwrap();
         assert!(output.status.success(), "{output:?}");
@@ -436,7 +436,7 @@ esac
             }
             tasks.record_merge_admission(&id, &published, MergeCiAdmission::Green).unwrap();
         }
-        if kind == "light-pending" {
+        if kind == "light-pending" || kind == "required" {
             cas_store::create_verification_dispatch(&root, &id, "worker", "supervisor", now + chrono::Duration::hours(1)).unwrap();
         }
         expected.insert(id, gate);
@@ -456,6 +456,17 @@ esac
             Some(code) => assert!(matches!(outcomes.get(&id), Some(CassyMergeClose::Held(reason)) if reason == code), "{id}: {:?}", outcomes.get(&id)),
         }
     }
+
+    // A shipped deep delivery with an outstanding advisory review can close.
+    std::fs::write(root.join("config.toml"), "[project]\ncanonical_id='exempt'\n").unwrap();
+    let advisory_scope = ReleaseScope { included_task_ids: vec!["cas-required-0".into()], ..scope.clone() };
+    let advisory_inventory = resolve_release_inventory(&root, &repo, &advisory_scope).unwrap();
+    let preview = cas_workflow::release_reconcile::preview_release(&root, &repo, &advisory_inventory).unwrap();
+    assert!(matches!(preview.get("cas-required-0"), Some(CassyMergeClose::Closed { .. })), "{preview:?}");
+    let applied: BTreeMap<String, CassyMergeClose> =
+        reconcile_members(&root, &repo, &advisory_inventory, true, &mut |_, _| Ok(())).unwrap();
+    assert!(matches!(applied.get("cas-required-0"), Some(CassyMergeClose::Closed { .. })), "{applied:?}");
+    assert_eq!(tasks.get("cas-required-0").unwrap().status, TaskStatus::Closed);
 
     // Replay the pending-at-merge incident through release preview and apply,
     // without reopening the shipped docs task or producing a no-op merge.
@@ -508,7 +519,7 @@ fn unregistered_reconcile_queues_parent_review_cas_d47d() {
     let root = crate::store::init_cas_dir(&repo).unwrap();
     env.set("CAS_ROOT", &root);
     env.set("CAS_CLONE_PATH", &repo);
-    std::fs::write(root.join("config.toml"), "[project]\ncanonical_id='parent-fixture'\n[verification]\nenabled=true\n").unwrap();
+    std::fs::write(root.join("config.toml"), "[project]\ncanonical_id='parent-fixture'\n[verification]\nenabled=true\nadvisory_only=false\n").unwrap();
     let git = |args: &[&str]| {
         let out = Command::new("git").arg("-C").arg(&repo).args(args).output().unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
@@ -639,7 +650,7 @@ fn published_train_closes_members_independently_cas_734b() {
     let root = crate::store::init_cas_dir(&repo).unwrap();
     env.set("CAS_ROOT", &root);
     env.set("CAS_CLONE_PATH", &repo);
-    std::fs::write(root.join("config.toml"), "[project]\ncanonical_id='close-fixture'\n[verification]\nenabled=true\n").unwrap();
+    std::fs::write(root.join("config.toml"), "[project]\ncanonical_id='close-fixture'\n[verification]\nenabled=true\nadvisory_only=false\n").unwrap();
     let git = |args: &[&str]| {
         let out = Command::new("git").arg("-C").arg(&repo).args(args).output().unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
@@ -1031,7 +1042,7 @@ fn pre_backfill_exact_head_approval_closes_at_release_cas_692a7() {
     let root = crate::store::init_cas_dir(&repo).unwrap();
     env.set("CAS_ROOT", &root);
     env.set("CAS_CLONE_PATH", &repo);
-    std::fs::write(root.join("config.toml"), "[project]\ncanonical_id='backfill'\n").unwrap();
+    std::fs::write(root.join("config.toml"), "[project]\ncanonical_id='backfill'\n[verification]\nadvisory_only=false\n").unwrap();
     let git = |args: &[&str]| {
         let output = Command::new("git").arg("-C").arg(&repo).args(args).output().unwrap();
         assert!(output.status.success(), "{output:?}");
@@ -1118,7 +1129,7 @@ fn approval_carried_on_task_admits_cut_on_another_machine_cas_c8ae() {
     let root = crate::store::init_cas_dir(&repo).unwrap();
     env.set("CAS_ROOT", &root);
     env.set("CAS_CLONE_PATH", &repo);
-    std::fs::write(root.join("config.toml"), "[project]\ncanonical_id='crossmachine'\n").unwrap();
+    std::fs::write(root.join("config.toml"), "[project]\ncanonical_id='crossmachine'\n[verification]\nadvisory_only=false\n").unwrap();
     let git = |args: &[&str]| {
         let output = Command::new("git").arg("-C").arg(&repo).args(args).output().unwrap();
         assert!(output.status.success(), "{output:?}");
@@ -1189,7 +1200,7 @@ fn administrative_corrections_keep_merged_delivery_approval_cas_ed55() {
     let root = crate::store::init_cas_dir(&repo).unwrap();
     env.set("CAS_ROOT", &root);
     env.set("CAS_CLONE_PATH", &repo);
-    std::fs::write(root.join("config.toml"), "[project]\ncanonical_id='riskfix'\n").unwrap();
+    std::fs::write(root.join("config.toml"), "[project]\ncanonical_id='riskfix'\n[verification]\nadvisory_only=false\n").unwrap();
     let git = |args: &[&str]| {
         let output = Command::new("git").arg("-C").arg(&repo).args(args).output().unwrap();
         assert!(output.status.success(), "{output:?}");

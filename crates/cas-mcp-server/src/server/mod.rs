@@ -568,6 +568,11 @@ impl CasCore {
         self.cached_config.get().unwrap().clone()
     }
 
+    /// Verification policy can change while this MCP session is running.
+    pub(crate) fn current_verification_config(&self) -> Config {
+        Config::load(&self.cas_root).unwrap_or_default()
+    }
+
     /// Get the registered agent ID, auto-registering if a session file exists
     ///
     /// This method implements lazy auto-registration with auto-revival:

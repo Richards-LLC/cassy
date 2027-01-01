@@ -36,7 +36,7 @@ pub fn repeat_review_refusal(task_id: &str, rejection_id: Option<&str>, count: u
              In request_changes or a decision note, write `approach: simplify` or `approach: keep <why>`. \
              Include separate lines for `candidate: <full SHA>`, `source: <full delivered path>`, `worker: <worker name>`, \
              `correction: <change>` and `rationale: <distinct reason>`. Reference the worker without copying transcript text. \
-             `approach: drop` holds the repair for cancellation.")
+             If you proceed, fix every finding in one repair. `approach: drop` holds the repair for cancellation.")
     };
     held(task_id, rejection_id, count, versions, crate::gates::tag("G-172", format!("{}: {task_id} has {count} rejections.{} {choices}", if solo { "DECISION NEEDED" } else { "SUPERVISOR DECISION" }, growth(versions))))
 }

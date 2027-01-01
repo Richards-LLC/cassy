@@ -420,7 +420,7 @@ async fn a_reply_larger_than_one_append_arrives_whole_and_before_later_turns() {
                 .unwrap()
         })
         .collect();
-    assert!(joined.len() > super::MAX_APPEND_BYTES);
+    assert!(parts.len() > stranded.len());
     let turn: Value = serde_json::from_slice(&joined).unwrap();
     assert_eq!(turn["type"], "cas.operator.turn");
     assert!(turn["snapshot"]["prompt"] == long);

@@ -284,9 +284,14 @@ fn is_root_harness(root_pid: u32, parent_pid: u32, root_agent: Option<&str>, raw
     if parent_pid != root_pid {
         return false;
     }
-    let executable = raw.split(|byte| *byte == 0).next()
+    let mut argv = raw.split(|byte| *byte == 0);
+    let executable = argv.next()
         .and_then(|arg| std::str::from_utf8(arg).ok())
         .and_then(|arg| Path::new(arg).file_name()?.to_str());
+    // The pane host runs its ACP server as a child.
+    if matches!(executable, Some("opencode" | "agy")) && argv.next() == Some(b"acp") {
+        return true;
+    }
     matches!(executable, Some("claude" | "codex" | "grok" | "opencode" | "agy"))
         && root_agent.is_some_and(|root| agent_name_from_cmdline(raw).as_deref() == Some(root))
 }

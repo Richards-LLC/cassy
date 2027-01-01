@@ -1198,7 +1198,9 @@ impl FactoryDaemon {
         let command = self.supervisor_commands.records[&owner].receipt.command;
         let rerun = self.supervisor_commands.records[&owner].reload_restart;
         let reload = command == Command::ReloadCassy;
-        let restart = reload && (matches!(pane.harness(), cas_mux::SupervisorCli::Codex | cas_mux::SupervisorCli::OpenCode) || rerun);
+        // An ACP pane has no panel to walk.
+        let restart = reload && (matches!(pane.harness(), cas_mux::SupervisorCli::Codex | cas_mux::SupervisorCli::OpenCode)
+            || pane.transport_kind() == cas_mux::transport::TransportKind::Acp || rerun);
         let walks = reload && !restart && matches!(pane.harness(), cas_mux::SupervisorCli::Grok | cas_mux::SupervisorCli::Agy);
         let text = command.mapping(pane.harness());
         if text.is_none() && !restart { return; }

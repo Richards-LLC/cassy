@@ -487,10 +487,11 @@ const OPENCODE_CHECKS: [&str; 4] = ["flag-check", "login-check", "model-list", "
 /// An unregistered worker may still run, and macOS cannot find it by name.
 const OPENCODE_QUIET: Duration = Duration::from_secs(86400);
 
-/// Each OpenCode agent's database holds a copy of the user's logins. Shutdown
-/// deletes it; this deletes those of agents that ended any other way.
+/// Each OpenCode agent's database holds a copy of the user's logins, and agy over
+/// ACP keeps a private settings folder. Shutdown deletes both; this deletes those of agents that ended any other way.
 fn remove_opencode_databases(policy: &impl ArtifactPolicy, root: &Path, agents: Option<&[cas_types::Agent]>, apply: bool, report: &mut SweepReport) -> Result<()> {
-    let folder = root.join(cas_pty::opencode::AGENTS_DIRECTORY);
+    for agents_folder in cas_pty::opencode::AGENT_FOLDERS {
+    let folder = root.join(agents_folder);
     let found = children(&folder)?;
     if apply && !found.is_empty() { cas_pty::opencode::close_agent_folders(&folder)?; }
     for path in found {
@@ -510,9 +511,10 @@ fn remove_opencode_databases(policy: &impl ArtifactPolicy, root: &Path, agents: 
         }
         if SystemTime::now().duration_since(newest).unwrap_or_default() < OPENCODE_QUIET { continue; }
         if apply { cas_pty::opencode::remove_agent_folder(root, name)?; }
-        report.rows.push(Row { project: root.to_path_buf(), category: "opencode".into(), bytes,
+        report.rows.push(Row { project: root.to_path_buf(), category: agents_folder.split('/').next().unwrap_or_default().into(), bytes,
             reclaimed_bytes: if apply { bytes } else { 0 },
             disposition: if apply { "reclaimed" } else { "reclaimable" }.into(), path });
+    }
     }
     Ok(())
 }

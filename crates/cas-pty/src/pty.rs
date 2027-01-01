@@ -843,10 +843,23 @@ impl PtyConfig {
             .unwrap_or_default()
     }
 
+    /// The harness this launch runs, behind the optional `nice` wrapper and ACP pane host.
+    pub fn effective_command(&self) -> &str {
+        let program = self.program();
+        if program != "cas" {
+            return program;
+        }
+        let mut args = self.args.iter().map(String::as_str).skip_while(|arg| *arg != "acp-host");
+        if args.next().is_none() {
+            return program;
+        }
+        args.skip_while(|arg| *arg != "--").nth(1).unwrap_or(program)
+    }
+
     /// Executable behind the optional `nice` wrapper, without inspecting harness
     /// arguments such as `--model`. Accept short/long adjustment options and `--`;
     /// an incomplete or unknown wrapper option leaves the command as `nice`.
-    pub fn effective_command(&self) -> &str {
+    fn program(&self) -> &str {
         if self.command != "nice" {
             return &self.command;
         }

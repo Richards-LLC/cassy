@@ -62,6 +62,7 @@ mod preview;
 pub mod factory_scratch;
 pub mod factory_worker_policy;
 pub mod factory_claude;
+pub mod harness_transport;
 pub mod factory_gateway;
 pub mod tool_contract;
 mod prompt;

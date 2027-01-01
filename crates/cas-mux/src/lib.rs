@@ -46,6 +46,7 @@ mod pty;
 pub mod readiness;
 mod spec;
 pub mod submit_gate;
+pub mod transport;
 pub mod worker_resources;
 pub mod worker_sandbox;
 

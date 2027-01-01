@@ -17,6 +17,7 @@ use crate::backend::{SupervisorLaunchConfig, WorkerLaunchConfig};
 use crate::error::{Error, Result};
 use crate::harness::SupervisorCli;
 use crate::pane::style::{cell_style_to_ratatui, debug_log_enabled};
+use crate::transport::{HarnessTransport, PtyTransport, TransportKind};
 use crate::pty::{Pty, PtyConfig, PtyEvent, TeamsSpawnConfig};
 pub use cas_factory_protocol::TerminalSnapshot;
 use ghostty_vt::{CellStyle, Rgb, Terminal};
@@ -556,6 +557,8 @@ pub struct Pane {
     /// Shell and director panes default to [`SupervisorCli::Claude`] (Esc is a
     /// harmless no-op on bare shells).
     harness: SupervisorCli,
+    /// How prompts and cancels reach that harness.
+    transport: &'static dyn HarnessTransport,
     /// The keystream parser, with the streaming bracketed-paste tracker for submit
     /// detection (cas-4b99): split `\x1b[200~` / `\x1b[201~` packets never let
     /// embedded CR/LF inside a paste mark turn-in-flight. StructuredPaste does not
@@ -633,6 +636,7 @@ impl Pane {
             partial_esc: Vec::new(),
             partial_osc8: Vec::new(),
             harness,
+            transport: &PtyTransport,
             escape_wait: LONE_ESC_WAIT,
             composer: std::sync::Mutex::new(ComposerParser::default()),
             composer_dirty: std::sync::atomic::AtomicBool::new(false),
@@ -837,13 +841,16 @@ impl Pane {
         if let Some(prompt) = startup_prompt {
             config.set_worker_startup_prompt(cli.backend().name(), prompt);
         }
+        let transport = crate::transport::configured(cas_root.map(PathBuf::as_path), cli)?;
+        transport.prepare(cli, &mut config)?;
         push_factory_session_env(&mut config, cli, factory_session);
         push_factory_lane_env(&mut config, lane);
         record_runtime_capabilities(cli, &config);
         let session_id = cas_session_id_from_config(&config);
         before_spawn(session_id.as_deref())?;
         let pty = Pty::spawn(name, config)?;
-        let pane = Self::with_pty(name, PaneKind::Worker, pty, rows, cols, cli)?;
+        let mut pane = Self::with_pty(name, PaneKind::Worker, pty, rows, cols, cli)?;
+        pane.transport = transport;
         if let Some(sid) = session_id {
             pane.set_harness_session_id(sid);
         }
@@ -937,11 +944,14 @@ impl Pane {
         crate::gateway::ensure_served(&config, cli.backend().name())?;
         cli.backend().settle_launch(&mut config)?;
         let gateway_routed = crate::gateway::is_gateway_routed(&config);
+        let transport = crate::transport::configured(cas_root.map(PathBuf::as_path), cli)?;
+        transport.prepare(cli, &mut config)?;
         push_factory_session_env(&mut config, cli, factory_session);
         record_runtime_capabilities(cli, &config);
         let session_id = cas_session_id_from_config(&config);
         let pty = Pty::spawn(name, config)?;
-        let pane = Self::with_pty(name, PaneKind::Supervisor, pty, rows, cols, cli)?;
+        let mut pane = Self::with_pty(name, PaneKind::Supervisor, pty, rows, cols, cli)?;
+        pane.transport = transport;
         if let Some(sid) = session_id {
             pane.set_harness_session_id(sid);
         }
@@ -1872,12 +1882,12 @@ impl Pane {
     /// payload's bytes were written to the PTY, or failed (cas-786a6 review
     /// L1: a queued write is not yet a written one).
     pub fn inject_prompt_tracked(&self, prompt: &str) -> Result<PayloadWrite> {
-        self.inject_framed(crate::harness::injection_payload_bytes(self.harness, prompt.trim()))
+        self.inject_framed(self.transport.prompt_bytes(self.harness, prompt.trim()))
     }
 
     /// Submit the operator's own `!` line in the harness's shell mode.
     pub fn inject_shell_tracked(&self, command: &str) -> Result<PayloadWrite> {
-        self.inject_framed(crate::harness::shell_payload_bytes(self.harness, command.trim()))
+        self.inject_framed(self.transport.shell_bytes(self.harness, command.trim()))
     }
 
     fn inject_framed(&self, framed: Vec<u8>) -> Result<PayloadWrite> {
@@ -2212,10 +2222,10 @@ impl Pane {
     pub async fn break_turn(&self) -> Result<()> {
         match &self.backend {
             PaneBackend::Pty(pty) => {
-                pty.write(self.harness.backend().turn_cancel_bytes())
-                    .await?;
-                for keys in self.harness.backend().turn_cancel_follow_up() {
-                    tokio::time::sleep(crate::backend::TURN_CANCEL_GAP).await;
+                for (sent, keys) in self.transport.cancel_keys(self.harness).into_iter().enumerate() {
+                    if sent > 0 {
+                        tokio::time::sleep(crate::backend::TURN_CANCEL_GAP).await;
+                    }
                     pty.write(keys).await?;
                 }
                 self.clear_turn_in_flight();
@@ -2242,6 +2252,10 @@ impl Pane {
     /// Interactive harness for this pane (Claude / Codex / Grok).
     pub fn harness(&self) -> SupervisorCli {
         self.harness
+    }
+
+    pub fn transport_kind(&self) -> TransportKind {
+        self.transport.kind()
     }
 
     /// Override the harness (tests and late-bound config only).

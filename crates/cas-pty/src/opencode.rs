@@ -18,6 +18,9 @@ pub(crate) const DATABASE_ENV: &str = "OPENCODE_DB";
 /// copies the user's logins into every database it creates.
 pub const AGENTS_DIRECTORY: &str = "opencode/agents";
 
+/// Every parent of one-folder-per-agent state that ends with its agent.
+pub const AGENT_FOLDERS: [&str; 2] = [AGENTS_DIRECTORY, crate::AGY_AGENTS_DIRECTORY];
+
 /// Let only the user into the folders that hold agents' databases.
 pub fn close_agent_folders(agents: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
@@ -33,10 +36,13 @@ pub fn remove_agent_folder(cas_root: &Path, name: &str) -> std::io::Result<()> {
     if Path::new(name).file_name() != Some(name.as_ref()) {
         return Err(std::io::Error::other("invalid OpenCode agent name"));
     }
-    match std::fs::remove_dir_all(cas_root.join(AGENTS_DIRECTORY).join(name)) {
-        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
-        _ => Ok(()),
+    for agents in AGENT_FOLDERS {
+        match std::fs::remove_dir_all(cas_root.join(agents).join(name)) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
+            _ => {}
+        }
     }
+    Ok(())
 }
 
 /// The one hosted model a worker reaches through OpenCode's own login.

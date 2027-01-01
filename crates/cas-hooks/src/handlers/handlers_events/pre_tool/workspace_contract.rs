@@ -313,9 +313,14 @@ fn single_component(path: &std::path::Path) -> Option<&std::ffi::OsStr> {
 /// directory with owner read, write and search.
 fn agy_session_scratch(input: &HookInput) -> Option<std::path::PathBuf> {
     let brain = cas_pty::agy_state_dir()?.join("brain");
-    let relative = std::path::Path::new(input.transcript_path.as_deref()?).strip_prefix(&brain).ok()?;
-    let conversation = single_component(std::path::Path::new(relative.iter().next()?))?;
     let mut root = brain.canonicalize().ok()?;
+    let transcript = std::path::Path::new(input.transcript_path.as_deref()?);
+    // Over ACP agy reaches the same brain through a link in its private folder.
+    let relative = transcript.strip_prefix(&brain).ok().or_else(|| {
+        transcript.ancestors().find(|path| path.canonicalize().is_ok_and(|path| path == root))
+            .and_then(|linked| transcript.strip_prefix(linked).ok())
+    })?;
+    let conversation = single_component(std::path::Path::new(relative.iter().next()?))?;
     for level in [conversation, std::ffi::OsStr::new("scratch")] {
         root.push(level);
         if !owned_directory(&root, |mode| mode & 0o700 == 0o700) {

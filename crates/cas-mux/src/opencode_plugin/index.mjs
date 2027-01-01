@@ -7,7 +7,10 @@ import { dirname, join } from "node:path";
 const CAS_SESSION_ID = process.env.CAS_SESSION_ID || "";
 // The launcher picks this id and also passes it as `--session`, so no other
 // session on the server (a subagent, a second one) can be taken for the worker.
-const OWN_SESSION = process.env.CAS_OPENCODE_SESSION_ID || "";
+// Over ACP the server names the session instead, and the pane host writes that
+// name to a file before the first prompt.
+const LAUNCH_SESSION = process.env.CAS_OPENCODE_SESSION_ID || "";
+const OVER_ACP = process.env.CAS_OPENCODE_TRANSPORT === "acp";
 const DIRECTORY = process.env.PWD || process.cwd();
 const STATE_DIR = join(process.env.CAS_ROOT || join(DIRECTORY, ".cas"), "opencode", "sessions");
 const STATE_PATH = join(STATE_DIR, `${CAS_SESSION_ID}.json`);
@@ -15,6 +18,11 @@ const TRANSCRIPT_PATH = join(STATE_DIR, `${CAS_SESSION_ID}.jsonl`);
 // Well inside Cassy's 30-second signal window, so a long turn or a quiet
 // worker stays a fresh signal for as long as this plugin is really running.
 const HEARTBEAT_MS = 10_000;
+const ACP_SESSION_PATH = join(STATE_DIR, `${CAS_SESSION_ID}.acp-session`);
+function ownSession() {
+  if (!OVER_ACP) return LAUNCH_SESSION;
+  try { return readFileSync(ACP_SESSION_PATH, "utf8").trim(); } catch { return ""; }
+}
 // Commander's model pick arrives in the first file and is answered in the second.
 const MODEL_REQUEST_PATH = join(STATE_DIR, `${CAS_SESSION_ID}.model-request.json`);
 const MODEL_ANSWER_PATH = join(STATE_DIR, `${CAS_SESSION_ID}.model-answer.json`);
@@ -105,7 +113,7 @@ function transcribeEvent({ id, type, data }) {
 }
 
 function onEvent(event, models) {
-  if (event.data?.sessionID !== OWN_SESSION) return;
+  if (event.data?.sessionID !== ownSession()) return;
   if (event.type === "session.model.selected") models.onSelected(event.data.model).catch((error) => console.error("Cassy could not keep the chosen OpenCode model:", error));
   transcribeEvent(event);
   if (event.type === "session.execution.started") record(() => ({ liveness: "busy" }));
@@ -113,7 +121,7 @@ function onEvent(event, models) {
 }
 
 function toolStarted(event) {
-  if (event.sessionID !== OWN_SESSION) return;
+  if (event.sessionID !== ownSession()) return;
   record((_, at) => {
     const tool = { name: event.tool, call_id: event.id, started_at: at, completed_at: null, success: null };
     return { liveness: "busy", active_tool: tool, last_tool: tool };
@@ -122,7 +130,7 @@ function toolStarted(event) {
 }
 
 function toolEnded(event) {
-  if (event.sessionID !== OWN_SESSION) return;
+  if (event.sessionID !== ownSession()) return;
   record((state, at) => {
     const active = state.active_tool?.call_id === event.id ? state.active_tool : null;
     const last_tool = { name: event.tool, call_id: event.id, started_at: active?.started_at ?? at, completed_at: at, success: event.status === "completed" };
@@ -219,7 +227,7 @@ function modelSwitcher(ctx) {
 
   const drop = async (old) => { for (const edit of old) await edit.dispose(); };
   const session = async () => {
-    const found = await ctx.session.get({ sessionID: OWN_SESSION });
+    const found = await ctx.session.get({ sessionID: ownSession() });
     return found.data ?? found;
   };
   // A session that has not moved yet may leave its model to the launch, which turned on that one alone.
@@ -290,7 +298,7 @@ function modelSwitcher(ctx) {
       if (!(await ctx.model.list()).data.some((other) => modelName(other) === name)) throw new Error(`${name} is not a chat model OpenCode can run`);
       if (isBusy()) throw new Error("a turn started first");
       chosen = model;
-      await ctx.session.switchModel({ sessionID: OWN_SESSION, model });
+      await ctx.session.switchModel({ sessionID: ownSession(), model });
       const now = modelName((await session()).model);
       if (now !== name) throw new Error(`OpenCode stayed on ${now ?? "its earlier model"}`);
     } catch (error) {
@@ -333,7 +341,7 @@ function modelSwitcher(ctx) {
     },
     // The screen sends the model it last showed with a prompt, which can undo a switch made just before.
     async onSelected(model) {
-      if (chosen && modelName(model) !== modelName(chosen)) await ctx.session.switchModel({ sessionID: OWN_SESSION, model: chosen });
+      if (chosen && modelName(model) !== modelName(chosen)) await ctx.session.switchModel({ sessionID: ownSession(), model: chosen });
     },
   };
 }
@@ -348,7 +356,7 @@ export default {
 };
 
 async function start(ctx) {
-  if (!CAS_SESSION_ID || !OWN_SESSION.startsWith("ses_")) throw new Error("CAS_SESSION_ID and CAS_OPENCODE_SESSION_ID must both be set");
+  if (!CAS_SESSION_ID || !LAUNCH_SESSION.startsWith("ses_")) throw new Error("CAS_SESSION_ID and CAS_OPENCODE_SESSION_ID must both be set");
   // The guards apply to every session here, a subagent's included.
   await ctx.tool.hook("execute.before", async (event) => { await askCassyGuard(event); toolStarted(event); });
   await ctx.tool.hook("execute.after", toolEnded);
@@ -361,7 +369,7 @@ async function start(ctx) {
     transcribe("session_started");
     const at = Date.now();
     writeState({
-      schema_version: 1, cas_session_id: CAS_SESSION_ID, opencode_session_id: OWN_SESSION, directory: DIRECTORY,
+      schema_version: 1, cas_session_id: CAS_SESSION_ID, opencode_session_id: ownSession() || LAUNCH_SESSION, directory: DIRECTORY,
       database: process.env.OPENCODE_DB || null, liveness: "idle", last_event_at: at, last_activity_at: at, active_tool: null, last_tool: null,
     });
   }

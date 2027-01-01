@@ -254,11 +254,15 @@ fn preflight_model(
             if offered()? {
                 Ok(())
             } else {
-                Err(format!("OpenCode does not offer {selector}. Check that it is enabled in your OpenCode settings"))
+                Err(not_offered(selector))
             }
         }
         _ => preflight_hosted_from_env(selector, MODEL_PREFLIGHT_TIMEOUT).map(|_| ()),
     }
+}
+
+fn not_offered(selector: &str) -> String {
+    format!("OpenCode does not offer {selector}. Check that it is enabled in your OpenCode settings")
 }
 
 /// One model of the machine's OpenCode, as a launch sheet offers it.
@@ -279,7 +283,22 @@ pub struct OpenCodeLaunchModel {
 /// local servers answer for now, then what else OpenCode lists.
 /// DeepSeek's checked model is there without a login too, with what is missing.
 pub fn opencode_launch_models(at: &OpenCodeAt) -> Result<Vec<OpenCodeLaunchModel>, String> {
-    at.check_install()?;
+    // Each of these starts OpenCode, which takes a second or two. Someone is
+    // waiting for the list, so they run side by side.
+    let (install, local, offered, deepseek) = std::thread::scope(|scope| {
+        let install = scope.spawn(|| at.check_install());
+        let local = scope.spawn(|| at.local_models());
+        let offered = scope.spawn(|| at.models());
+        let deepseek = preflight_model(cas_pty::DEEPSEEK_MODEL, at, || Ok(true));
+        let stopped = "the OpenCode check stopped unexpectedly";
+        (
+            install.join().unwrap_or_else(|_| Err(stopped.into())),
+            local.join().unwrap_or_else(|_| Err(stopped.into())),
+            offered.join().unwrap_or_else(|_| Err(stopped.into())),
+            deepseek,
+        )
+    });
+    install?;
     let receipts = cas_pty::harness_conformance_receipts().map_err(|error| error.to_string())?;
     let checked = |id: &str| {
         receipts.iter().filter(|receipt| receipt.harness == cas_pty::Harness::OpenCode && receipt.validates_pin())
@@ -287,16 +306,18 @@ pub fn opencode_launch_models(at: &OpenCodeAt) -> Result<Vec<OpenCodeLaunchModel
             .filter_map(|receipt| receipt.serving_identity.as_ref())
             .any(|identity| id.split_once('/') == Some((identity.provider.as_str(), identity.model.as_str())))
     };
-    let mut models: Vec<OpenCodeLaunchModel> = at.local_models()?.into_iter()
+    let mut models: Vec<OpenCodeLaunchModel> = local?.into_iter()
         .map(|model| OpenCodeLaunchModel { id: model.selector, checked: true, local: model.local, reason: model.problem })
         .collect();
-    let offered = at.models()?;
+    let offered = offered?;
     let missing = (!offered.iter().any(|id| id == cas_pty::DEEPSEEK_MODEL)).then(|| cas_pty::DEEPSEEK_MODEL.to_string());
     let others: Vec<String> = offered.iter().cloned().chain(missing)
         .filter(|id| !models.iter().any(|model| model.id == *id)).collect();
     models.extend(others.into_iter().map(|id| {
         let checked = checked(&id);
-        let reason = if checked {
+        let reason = if checked && id == cas_pty::DEEPSEEK_MODEL {
+            deepseek.clone().err().or_else(|| (!offered.contains(&id)).then(|| not_offered(&id)))
+        } else if checked {
             preflight_model(&id, at, || Ok(offered.contains(&id))).err()
         } else {
             Some("Not checked with Cassy yet".to_string())

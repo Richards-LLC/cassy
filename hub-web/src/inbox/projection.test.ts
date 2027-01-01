@@ -54,7 +54,7 @@ describe("inbox projection", () => {
     const size = 32 * 1024, count = Math.ceil(bytes.length / size);
     const parts = Array.from({ length: count }, (_, part) => event(
       { type: "cas.operator.turn.part", v: 1, event_id: "long", part, parts: count, data: b64urlEncode(bytes.slice(part * size, (part + 1) * size)) },
-      { sequence: String(10 + part), eventId: part ? `long-p${part}` : "long" },
+      { sequence: String(10 + part), eventId: `long-p${part}-e1` },
     ));
     const later = event(hubTurn({ prompt_id: 901, source: "supervisor", target: "operator", prompt: "Later." }), { sequence: "99", eventId: "later" });
     const replies = (events: InboxEvent[]) => (inboxThreads(events, "hub-1").get("cas-src-quiet-hawk-74") ?? []).map(reply => reply.kind === "reply" && reply.message);

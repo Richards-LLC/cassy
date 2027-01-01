@@ -173,14 +173,10 @@ pub fn event_plaintext(claim: &OperatorCloudClaim) -> Result<Vec<u8>, DrainError
     .map_err(|_| DrainError::Store("plaintext encoding".into()))
 }
 
-/// The first part keeps the turn's event ID; later parts derive theirs, so a
-/// retry always names the same events.
-fn part_event_id(event_id: &str, part: usize) -> String {
-    if part == 0 {
-        event_id.to_owned()
-    } else {
-        format!("{event_id}-p{part}")
-    }
+/// One append can store some parts and then refuse the rest when the epoch
+/// retires, so a reseal names a fresh set instead of conflicting with them.
+fn part_event_id(event_id: &str, part: usize, epoch: &str) -> String {
+    format!("{event_id}-p{part}-e{epoch}")
 }
 
 fn seal_plaintext(
@@ -233,7 +229,7 @@ fn seal_claim(
                     seal_plaintext(
                         claim,
                         policy,
-                        &part_event_id(&claim.event_id, part),
+                        &part_event_id(&claim.event_id, part, &policy.epoch),
                         body.as_bytes(),
                     )
                 })
@@ -381,7 +377,11 @@ pub async fn drain_project(
             .zip(sealed.digest.split(PART_SEPARATOR))
             .enumerate()
             .map(|(part, (ciphertext, digest))| SealedEvent {
-                event_id: part_event_id(&claim.event_id, part),
+                event_id: if sealed_events == 1 {
+                    claim.event_id.clone()
+                } else {
+                    part_event_id(&claim.event_id, part, &sealed.key_epoch)
+                },
                 hub_id: claim.hub_id.clone(),
                 project_id: claim.project_id.clone(),
                 session_id: claim.session_id.clone(),

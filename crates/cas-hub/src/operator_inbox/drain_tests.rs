@@ -31,6 +31,7 @@ struct State {
     events: HashMap<String, (String, u64, usize, Value)>,
     head: u64,
     lose_next_response: bool,
+    rotate_at_head: Option<u64>,
 }
 
 struct Cloud {
@@ -49,7 +50,10 @@ impl Cloud {
     }
 
     fn rotate(&self) {
-        let mut state = self.state.lock().unwrap();
+        Self::rotate_state(&mut self.state.lock().unwrap());
+    }
+
+    fn rotate_state(state: &mut State) {
         for epoch in &mut state.epochs {
             epoch.active = false;
         }
@@ -151,6 +155,9 @@ impl Cloud {
                     rows.push(json!({"event_id": id, "outcome": "stored", "sequence": sequence.to_string(),
                         "digest": digest, "key_epoch": epoch.to_string(),
                         "stored_at": "2026-10-05T19:00:00Z", "expires_at": "2027-01-03T19:00:00Z"}));
+                    if state.rotate_at_head == Some(sequence) {
+                        Self::rotate_state(&mut state);
+                    }
                 }
                 if std::mem::take(&mut state.lose_next_response) {
                     return Self::reply(503, json!({"error": "temporarily_unavailable"}));
@@ -360,7 +367,7 @@ async fn bound_turns_are_sealed_once_and_the_cloud_opens_them() {
 }
 
 #[tokio::test]
-async fn an_oversized_multibyte_reply_uploads_whole_in_parts_beside_later_replies() {
+async fn an_oversized_multibyte_reply_uploads_whole_though_the_epoch_retires_between_its_parts() {
     let rig = rig();
     let long = "é界🙂\"\n".repeat(7_000);
     assert!(long.len() > 64 * 1024);
@@ -369,7 +376,11 @@ async fn an_oversized_multibyte_reply_uploads_whole_in_parts_beside_later_replie
     for _ in 0..24 {
         record(&rig.store, &later);
     }
-    rig.cloud.state.lock().unwrap().lose_next_response = true;
+    {
+        let mut state = rig.cloud.state.lock().unwrap();
+        state.lose_next_response = true;
+        state.rotate_at_head = Some(2);
+    }
     assert!(rig.drain().await.is_err());
     let database = rusqlite::Connection::open(rig._dir.path().join("cas.db")).unwrap();
     for _ in 0..3 {
@@ -384,19 +395,27 @@ async fn an_oversized_multibyte_reply_uploads_whole_in_parts_beside_later_replie
     assert_eq!(rig.store.operator_cloud_backlog().unwrap().delivered, 25);
 
     let state = rig.cloud.state.lock().unwrap();
-    let (mut parts, whole): (Vec<_>, Vec<_>) = state
+    let (parts, whole): (Vec<_>, Vec<_>) = state
         .events
         .values()
-        .map(|(_, _, _, plain)| plain)
-        .partition(|plain| plain["type"] == "cas.operator.turn.part");
+        .partition(|(_, _, _, plain)| plain["type"] == "cas.operator.turn.part");
     assert_eq!(whole.len(), 24);
     assert!(
         whole
             .iter()
-            .all(|plain| plain["snapshot"]["prompt"] == later)
+            .all(|(_, _, _, plain)| plain["snapshot"]["prompt"] == later)
     );
+    assert_eq!(
+        parts.iter().filter(|(_, _, epoch, _)| *epoch == 1).count(),
+        2
+    );
+    let mut parts: Vec<_> = parts
+        .into_iter()
+        .filter(|(_, _, epoch, _)| *epoch == 2)
+        .map(|(_, _, _, plain)| plain)
+        .collect();
     parts.sort_by_key(|plain| plain["part"].as_u64());
-    assert!(parts.len() > 1 && parts.iter().all(|plain| plain["parts"] == parts.len()));
+    assert!(parts.len() > 2 && parts.iter().all(|plain| plain["parts"] == parts.len()));
     let joined: Vec<u8> = parts
         .iter()
         .flat_map(|plain| {

@@ -163,6 +163,7 @@ fn verify_reservation(
 fn open_command(
     principal: &MachinePrincipal,
     reserved: &Reserved,
+    queue: &SqlitePromptQueueStore,
 ) -> Result<(String, String), Refusal> {
     let secret = principal.command_secret().ok_or(Refusal::Decrypt)?;
     let plain = cas_operator_crypto::open_command(
@@ -184,6 +185,11 @@ fn open_command(
     if value["type"] != "cas.operator.command" || value["v"] != 1 || value["operation"] != OPERATION
     {
         return Err(Refusal::Payload);
+    }
+    if let Some(id) = value.get("database_id")
+        && id.as_str() != Some(&queue.commander_database().map_err(|_| Refusal::Project)?.0)
+    {
+        return Err(Refusal::Project);
     }
     let session_name = value["session_name"].as_str().ok_or(Refusal::Payload)?;
     let body = value["body"].as_str().ok_or(Refusal::Payload)?;
@@ -316,7 +322,7 @@ pub fn process_commands(
             }
             continue;
         };
-        let (session_name, body) = match open_command(principal, &reserved) {
+        let (session_name, body) = match open_command(principal, &reserved, &queue) {
             Ok(opened) => opened,
             Err(refusal) => {
                 let receipt = rejection_receipt_id(command_id);

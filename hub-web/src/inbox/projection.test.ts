@@ -32,13 +32,26 @@ function hubTurn(snapshot: Record<string, unknown>) {
 }
 
 describe("inbox projection", () => {
+  it("projects one whole multibyte reply only after every verified part arrives in the same feed", () => {
+    const prompt = "証明🌐".repeat(8000);
+    const bytes = Buffer.from(JSON.stringify({ database_id: "db", prompt_id: 5, target: "operator", prompt }));
+    const parts = Array.from({ length: Math.ceil(bytes.length / 16384) }, (_, part) =>
+      event(hubTurn({ turn_id: "turn", part, parts: Math.ceil(bytes.length / 16384),
+        data: bytes.subarray(part * 16384, (part + 1) * 16384).toString("base64url") })));
+    const [first, ...rest] = parts;
+    expect(inboxThreads([...rest, { ...first, feedGeneration: "2" }, { ...first, verification: "unverified" }], "hub-1").size).toBe(0);
+    expect([...inboxThreads([...rest, first, first], "hub-1").values()]).toMatchObject([
+      [{ databaseId: "db", notificationId: 5, message: prompt, sequence: first.sequence }],
+    ]);
+  });
+
   it("replays terminal questions followed by mirrored answers once in cloud feed order (cas-5c89)", () => {
     const question = event(hubTurn({ prompt_id: 811, source: "terminal", target: "terminal-history", prompt: "What changed?", operator: null }));
     const answer = event(hubTurn({
       prompt_id: 812, source: "supervisor", target: "operator", kind: "answer", recipient_device_id: "*",
       prompt: JSON.stringify({ schema_version: 2, reply_to: 811, answered_ids: [809, 810], message: "**Two fixes landed.**", summary: "Two fixes", device_id: "*", kind: "answer", attachments: [] }),
     }));
-    const turns = inboxThreads([answer, question, answer, question], "hub-1").get("cas-src-quiet-hawk-74");
+    const turns = [...inboxThreads([answer, question, answer, question], "hub-1").values()][0];
     expect(turns).toMatchObject([
       { kind: "message", notificationId: 811, text: "What changed?", deviceId: "terminal", operatorLabel: "Terminal" },
       { kind: "reply", notificationId: 812, message: "**Two fixes landed.**", summary: "Two fixes", replyTo: 811, deviceId: "*", turnKind: "answer" },
@@ -123,7 +136,7 @@ describe("inbox projection", () => {
       event(hubTurn({ prompt_id: 10, target: "operator", prompt: "elsewhere", factory_session: "a" }), { hubId: "hub-2" }),
     ];
     const threads = inboxThreads(events, "hub-1");
-    expect([...threads.keys()]).toEqual(["a", "b"]);
-    expect(threads.get("a")!.map((turn) => (turn.kind === "reply" ? turn.notificationId : 0))).toEqual([7, 9]);
+    expect([...threads.values()].map(group => group[0].session)).toEqual(["a", "b"]);
+    expect([...threads.values()][0].map((turn) => (turn.kind === "reply" ? turn.notificationId : 0))).toEqual([7, 9]);
   });
 });

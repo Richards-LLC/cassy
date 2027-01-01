@@ -277,7 +277,7 @@ test("HUB-J3 reply application ACK follows real IndexedDB commit and replay dedu
     const transact = IDBDatabase.prototype.transaction;
     IDBDatabase.prototype.transaction = function(this: IDBDatabase, stores: string | string[], mode?: IDBTransactionMode, options?: IDBTransactionOptions) {
       const scope = typeof stores === "string" ? [stores] : [...stores];
-      if (mode === "readwrite" && scope.includes("replies") && scope.includes("blocks")) {
+      if (mode === "readwrite" && scope.includes("replies") && scope.includes("removals")) {
         const restoreRead = transact.call(this, "replies", "readwrite");
         restoreRead.objectStore("replies").getAll();
         restoreRead.addEventListener("complete", () => events.push("restore-read"));

@@ -356,7 +356,7 @@ pub(super) fn ensure_schema(conn: &Connection) -> Result<()> {
     for statement in OPERATOR_DELIVERY_SCHEMA_STATEMENTS {
         conn.execute_batch(statement)?;
     }
-    for statement in OPERATOR_CLOUD_SCHEMA_STATEMENTS {
+    for statement in OPERATOR_CLOUD_SCHEMA_STATEMENTS.iter().chain(COMMANDER_DELIVERY_SCHEMA) {
         conn.execute_batch(statement)?;
     }
     Ok(())

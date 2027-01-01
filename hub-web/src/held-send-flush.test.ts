@@ -6,7 +6,7 @@ import type { PendingSend } from "./conversation-store";
 
 afterEach(() => vi.restoreAllMocks());
 
-const scope: DeliveryScope = { hub: "hub-a", baseUrl: "https://hub.example", device: "phone", session: "session-a" };
+const scope: DeliveryScope = { hub: "hub-a", database_id: "db-a", baseUrl: "https://hub.example", device: "phone", session: "session-a" };
 const fence: CredentialFence = { credentialId: "credential-a", generation: 1 };
 const item: PendingSend = { id: "recovery-gap", target: "supervisor", text: "Send after recovery", state: "held", at: 1_000, heldAt: 1_000 };
 

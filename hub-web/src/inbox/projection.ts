@@ -1,9 +1,11 @@
 import { replyText } from "../conversation-history";
+import { b64urlDecode } from "./hpke";
 import type { InboxEvent } from "./store";
 
 export interface InboxMessage {
   kind: "message";
   hubId: string;
+  databaseId?: string;
   projectId: string;
   sessionId: string;
   session: string;
@@ -20,6 +22,7 @@ export interface InboxMessage {
 export interface InboxReply {
   kind: "reply";
   hubId: string;
+  databaseId?: string;
   projectId: string;
   sessionId: string;
   session: string;
@@ -39,6 +42,7 @@ export interface InboxReply {
 export interface InboxQueuedCommand {
   kind: "command";
   hubId: string;
+  databaseId?: string;
   projectId: string;
   sessionId: string;
   session: string;
@@ -52,7 +56,7 @@ export interface InboxQueuedCommand {
 
 export type InboxTurn = InboxMessage | InboxReply | InboxQueuedCommand;
 
-const TURN_KINDS = new Set(["answer", "status", "receipt", "ask", "blocker"]);
+const TURN_KINDS = new Set(["answer", "status", "progress", "receipt", "ask", "blocker"]);
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
@@ -86,7 +90,7 @@ export function projectInboxEvent(event: InboxEvent): InboxTurn | null {
   const at = text(snapshot.created_at) ?? event.storedAt;
   if (!session) return null;
   if (!event.projectId || !event.sessionId) return null;
-  const base = { hubId: event.hubId, projectId: event.projectId, sessionId: event.sessionId, session, at, eventId: event.eventId, sequence: event.sequence };
+  const base = { databaseId: text(snapshot.database_id), hubId: event.hubId, projectId: event.projectId, sessionId: event.sessionId, session, at, eventId: event.eventId, sequence: event.sequence };
 
   const commandId = text(snapshot.command_id);
   const promptId = positiveInt(snapshot.prompt_id);
@@ -129,20 +133,51 @@ export function projectInboxEvent(event: InboxEvent): InboxTurn | null {
   return null;
 }
 
+// Parts are individually authenticated. Project only a complete turn, at
+// the position of its first part, even if delivery was interleaved.
+function completeTurns(events: readonly InboxEvent[], hubId: string): InboxEvent[] {
+  const turns: InboxEvent[] = [];
+  const groups = new Map<string, { first: InboxEvent; chunks: Map<number, string> }>();
+  for (const event of events) {
+    if (event.hubId !== hubId || event.verification !== "verified" || event.scope !== "session") continue;
+    const plain = asRecord(event.plaintext);
+    if (plain?.type !== "cas.operator.turn" || plain.v !== 1) continue;
+    const snapshot = asRecord(plain.snapshot);
+    if (!snapshot?.turn_id) { turns.push(event); continue; }
+    const { turn_id, part, parts, data } = snapshot;
+    if (!text(turn_id) || !positiveInt(parts) || typeof part !== "number" || !Number.isSafeInteger(part)
+        || part < 0 || part >= Number(parts) || typeof data !== "string") continue;
+    const key = JSON.stringify([event.accountId, event.feedGeneration, event.projectId, event.sessionId, plain.session_name, turn_id, parts]);
+    let group = groups.get(key);
+    if (!group) { group = { first: event, chunks: new Map() }; groups.set(key, group); }
+    group.chunks.set(part, data);
+    if (group.chunks.size !== parts) continue;
+    try {
+      const decoder = new TextDecoder("utf-8", { fatal: true });
+      let json = "";
+      for (let i = 0; i < parts; i++) json += decoder.decode(b64urlDecode(group.chunks.get(i)!, "turn part"), { stream: true });
+      turns.push({ ...group.first, plaintext: { ...plain, snapshot: JSON.parse(json + decoder.decode()) } });
+      groups.delete(key);
+    } catch { /* An invalid part cannot yield a partial message. */ }
+  }
+  return turns;
+}
+
 export function inboxThreads(events: readonly InboxEvent[], hubId: string): Map<string, InboxTurn[]> {
   const threads = new Map<string, InboxTurn[]>();
   const seen = new Set<string>();
-  const ordered = [...events].sort((a, b) => (BigInt(a.sequence) < BigInt(b.sequence) ? -1 : 1));
+  const bySequence = (a: InboxEvent, b: InboxEvent) => Number(BigInt(a.sequence) - BigInt(b.sequence));
+  const ordered = completeTurns([...events].sort(bySequence), hubId).sort(bySequence);
   for (const event of ordered) {
-    if (event.hubId !== hubId) continue;
     const turn = projectInboxEvent(event);
     if (!turn) continue;
-    const identity = turn.kind === "command" ? `c:${turn.commandId}` : `${turn.kind}:${turn.notificationId}`;
+    const thread = JSON.stringify([turn.projectId, turn.sessionId, turn.session, turn.databaseId]);
+    const identity = JSON.stringify([thread, turn.kind, turn.kind === "command" ? turn.commandId : turn.notificationId]);
     if (seen.has(identity)) continue;
     seen.add(identity);
-    const list = threads.get(turn.session) ?? [];
+    const list = threads.get(thread) ?? [];
     list.push(turn);
-    threads.set(turn.session, list);
+    threads.set(thread, list);
   }
   return threads;
 }

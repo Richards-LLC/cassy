@@ -202,9 +202,10 @@ fn rig() -> Rig {
 impl Rig {
     /// A device seals and submits a command (the browser does this in S4).
     fn submit(&self, id: &str, session_name: &str, project: &str, body: &str) {
+        let database_id = SqlitePromptQueueStore::open(&self.root).unwrap().commander_database().unwrap().0;
         let session_id = cas_store::session_routing_id(SESSION_NAME);
         let plaintext = serde_json::to_vec(&json!({"type": "cas.operator.command", "v": 1,
-            "operation": "operator_message", "session_name": session_name, "body": body}))
+            "operation": "operator_message", "session_name": session_name, "database_id": database_id, "body": body}))
         .unwrap();
         let public = URL_SAFE_NO_PAD
             .decode(&self.principal.command_public)
@@ -329,5 +330,13 @@ fn a_tampered_admission_or_payload_is_rejected_without_a_queue_row() {
     );
     assert_eq!(rig.process().rejected, 1);
     assert_eq!(rig.receipt(unbound)["reason"], "project_not_bound");
+    let replaced = "cmdFixture0004AbCdEfGhIjKl";
+    rig.submit(replaced, SESSION_NAME, PROJECT, "for the previous database");
+    rusqlite::Connection::open(rig.root.join("cas.db"))
+        .unwrap()
+        .execute("UPDATE commander_database SET database_id = 'replacement'", [])
+        .unwrap();
+    assert_eq!(rig.process().rejected, 1);
+    assert_eq!(rig.receipt(replaced)["reason"], "project_not_bound");
     assert!(rig.queued().is_empty());
 }

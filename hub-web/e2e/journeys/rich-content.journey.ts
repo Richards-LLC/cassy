@@ -30,7 +30,7 @@ const conversationRow = (page: Page) => page.getByRole("navigation", { name: "Ch
 const connection = (page: Page) => page.getByRole("status", { name: "Connection", exact: true, includeHidden: true });
 const readingThread = (page: Page) => page.getByTestId("conversation-thread");
 const holdReplyStorage = (page: Page) => page.evaluate(() => new Promise<void>((ready, fail) => {
-  const open = indexedDB.open("cas-commander-delivery-v1", 1);
+  const open = indexedDB.open("cas-commander-delivery-v2", 1);
   open.onerror = () => fail(open.error);
   open.onsuccess = () => {
     const db = open.result;
@@ -1065,7 +1065,7 @@ for (const variant of variants) {
               await hub.up("atlas");
             }
             await expect(connection(page)).toHaveAttribute("data-phase", "live", { timeout: 30_000 });
-            await expect(log.getByTestId("coalesce")).toHaveText("Building the report");
+            await expect(log.getByText("Building the report", { exact: true })).toBeVisible();
             if (layout === "block") {
               await expect(turn.locator("strong")).toHaveText("Review bundle");
               await expect(turn.getByRole("listitem")).toHaveText("Ready for review");

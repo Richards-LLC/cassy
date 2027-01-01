@@ -77,6 +77,11 @@ fn accounts_list_shows_each_opencode_profile_and_only_what_its_files_prove() {
     write(".opencode-work/config/opencode/opencode.json", r#"{"model":"local/one"}"#);
     write(".opencode-work/data/opencode/auth.json", r#"{"deepseek":{"type":"api","key":"sk-fixture-secret"}}"#);
     std::fs::create_dir_all(home.path().join(".opencode-empty")).unwrap();
+    // Files that hold no usable login prove nothing.
+    write(".opencode-hollow/data/opencode/auth.json", r#"{"deepseek":{}}"#);
+    write(".opencode-blank/data/opencode/auth.json", "{}");
+    // `cas opencode doctor` is a command, so this folder can't be opened.
+    write(".opencode-doctor/config/opencode/opencode.json", "{}");
     // OpenCode's install folder is not a profile.
     std::fs::create_dir_all(home.path().join(".opencode/bin")).unwrap();
     let list = |extra: &[&str]| {
@@ -98,7 +103,13 @@ fn accounts_list_shows_each_opencode_profile_and_only_what_its_files_prove() {
         .iter()
         .map(|row| (row["name"].as_str().unwrap(), row["configured"] == true, row["agent_login_saved"] == true))
         .collect();
-    assert_eq!(rows, [("main", false, false), ("empty", false, false), ("work", true, true)]);
+    assert_eq!(rows, [
+        ("main", false, false),
+        ("blank", false, false),
+        ("empty", false, false),
+        ("hollow", false, false),
+        ("work", true, true),
+    ]);
     assert_eq!(doc["accounts"], serde_json::json!([]), "profiles are not subscriptions");
 
     let text = list(&[]);
@@ -108,6 +119,13 @@ fn accounts_list_shows_each_opencode_profile_and_only_what_its_files_prove() {
         line.split_whitespace().skip(1).collect::<Vec<_>>().join(" ")
     };
     assert_eq!(row("work"), "configured saved, not checked");
-    assert_eq!(row("empty"), "not set up none for agents");
+    for name in ["blank", "empty", "hollow"] {
+        assert_eq!(row(name), "not set up none for agents");
+    }
+    assert!(!section.contains("doctor"), "{section}");
+    let profiles = stdout(cas_cmd(home.path()).env_remove("CAS_OPENCODE_ACCOUNT_DIR").args(["opencode", "--list-profiles"]));
+    for name in ["blank", "hollow"] {
+        assert!(profiles.contains(&format!("{name}  (no settings or agent login yet)")), "{profiles}");
+    }
     assert!(!(json + &text).contains("sk-fixture-secret"));
 }

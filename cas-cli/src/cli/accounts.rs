@@ -549,7 +549,7 @@ fn render_gateway_list(
 struct OpenCodeRow {
     name: String,
     settings_folder: std::path::PathBuf,
-    /// Settings or a login are on disk.
+    /// A settings file or a saved login is on disk.
     configured: bool,
     /// Factory agents read only the login file. `opencode auth login` can save
     /// elsewhere, so `false` doesn't mean logged out.
@@ -557,18 +557,13 @@ struct OpenCodeRow {
 }
 
 fn opencode_rows(home: &Path) -> Result<Vec<OpenCodeRow>, String> {
-    let has_login = |file: &Path| {
-        std::fs::read(file)
-            .ok()
-            .and_then(|raw| serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(&raw).ok())
-            .is_some_and(|logins| !logins.is_empty())
-    };
-    Ok(cas_pty::opencode_profiles(home)?
+    Ok(super::opencode::launchable_profiles(home)
+        .map_err(|error| error.to_string())?
         .into_iter()
         .map(|profile| OpenCodeRow {
             settings_folder: profile.config_dir(home),
             configured: profile.configured(home),
-            agent_login_saved: has_login(&profile.auth_file(home)),
+            agent_login_saved: profile.agent_login_saved(home),
             name: profile.name,
         })
         .collect())

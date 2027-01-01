@@ -48,7 +48,7 @@ import { clearTransientAttachmentNotes, installAttachmentSheet, isVisualPage, re
 import { inlineAttachment, retryAttachmentPreviews, stageItems } from "./rich-attachment";
 import { retryReplyMedia } from "./reply-images";
 import { sentAttachments } from "./sent-attachments";
-import { artifactFailureFollowsConnection, artifactFailureIsAboutTheFile, artifactIdFromHref, artifactIsLocalOnly, artifactLinkFor, artifactOpenFailure, openArtifact, type ArtifactMachineReach } from "./artifact-open";
+import { artifactFailureFollowsConnection, artifactFailureIsAboutTheFile, artifactIdFromHref, artifactIsLocalOnly, artifactLinkFor, artifactOpenFailure, downloadArtifact, downloadFailure, openArtifact, type ArtifactMachineReach } from "./artifact-open";
 import { focusConversationAction, applyActionAvailability, arrangeConversationShell, redrawAround, type ConversationShellModel, contextSheetWhere, ensureConversationStage, rawOutputDrawerMarkup, type ConversationRegions, bindKeyboardViewport, conversationAttentionBadge, loadedBadgeContent, keyboardViewportHeight, conversationListState, conversationNoMatchText, conversationSearchPlaceholder, conversationSkeletonMarkup, KEYBOARD_HINT_MEDIA_QUERY, fitConversationHost, applePlatform } from "./conversation-shell";
 import { clockLabel } from "./thread-model";
 import { syncContextRail, waitingOnOperator } from "./context-rail";
@@ -399,10 +399,14 @@ installAttachmentSheet((sheet, file, context) => {
   };
   const fetchOriginal = async (entry: ArtifactRef) => isVisualPage(entry) || context.turn.event.kind === "send" ? fetchFile(entry) : connections.get(thread.machineId)?.artifactView(thread.session, entry.artifact_id);
   const explain = (refusal: Extract<ArtifactViewResult, { ok: false }>) => artifactOpenFailure(refusal, machines.get(thread.machineId)?.label ?? "that machine", artifactMachineReach(thread.machineId));
-  return inlineAttachment(sheet, file, () => fetchFile(file), { machineId: thread.machineId, available, gallery: () => stageItems(context.reply.attachments ?? [], fetchFile, fetchOriginal), explain });
+  return inlineAttachment(sheet, file, () => fetchFile(file), { machineId: thread.machineId, available, gallery: () => stageItems(context.reply.attachments ?? [], fetchFile, fetchOriginal, async (entry) => connections.get(thread.machineId)?.artifactPreview(thread.session, entry.artifact_id)), explain });
 }, async (artifactId, context) => {
   const thread = threadOf(context);
   return thread ? (await visualPageView(thread.machineId, thread.session, artifactId))?.url : undefined;
+}, async (file, context) => {
+  const thread = threadOf(context);
+  const saved = await downloadArtifact(document, async () => thread && connections.get(thread.machineId)?.artifactPreview(thread.session, file.artifact_id), file.name);
+  return saved.ok ? undefined : downloadFailure(saved);
 });
 const replyImageViews = new Map<string, { view: Promise<ArtifactViewResult | undefined>; until: number }>();
 registerReplyImageResolver((reference, context, page) => {

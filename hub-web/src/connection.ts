@@ -673,6 +673,7 @@ export class HubConnectionSupervisor {
         return { ok: true, view: { artifact_id: artifactId, url: url.href, expires_at: expiresAt,
           ...(typeof body.name === "string" ? { name: body.name } : {}),
           ...(typeof body.mime === "string" ? { mime: body.mime } : {}),
+          ...(typeof body.size_bytes === "number" ? { size_bytes: body.size_bytes } : {}),
         } };
       }
       return { ok: false, status: response.ok ? 502 : response.status, code: typeof body?.error === "string" ? body.error : "preview_unavailable" };

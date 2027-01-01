@@ -14,8 +14,8 @@
 .stage[open] { gap: var(--space-2); }
 .stage [hidden] { display: none; }
 
-.stage-head { display: flex; flex: none; align-items: center; gap: var(--space-2); }
-.stage-names { flex: 1; min-width: 0; }
+.stage-head { display: flex; flex: none; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-2); }
+.stage-names { flex: 1 1 12rem; min-width: 0; }
 .stage-title { margin: 0; font: var(--weight-semibold) var(--fs-md)/var(--line-ui) var(--font-ui); overflow-wrap: anywhere; }
 .stage-position { margin: 0; color: var(--ink-mid); font: var(--weight-regular) var(--fs-xs)/var(--line-ui) var(--font-mono); font-variant-numeric: tabular-nums; }
 

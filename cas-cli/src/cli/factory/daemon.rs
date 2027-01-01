@@ -102,7 +102,7 @@ pub(super) fn execute_daemon(
         if worker_host.is_some() {
             super::resolve_supervisor_launch(&sources)?
         } else {
-            super::resolve_starting_supervisor(&sources, &cas_mux::OpenCodeAt { folder: project_root.clone(), path: None })?
+            super::resolve_starting_supervisor(&sources, &cas_mux::OpenCodeAt { folder: project_root.clone(), path: None, profile: None })?
         }
     };
     if let Some(home) = dirs::home_dir() {

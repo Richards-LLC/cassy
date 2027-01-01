@@ -16,7 +16,7 @@ For browser/e2e/journey authoring, use [cas-playwright-tests](../cas-playwright-
 
 ## Test hygiene
 
-1. Use a failing case when it helps diagnose a bug. Never revert a fix or commit a red baseline to satisfy a receipt; named passing tests and green CI prove the delivery.
+1. Use a failing case when it helps diagnose a bug. Never revert a fix or commit a red baseline to satisfy a receipt; named passing tests, and green CI where the project has it, prove the delivery.
 2. Assert independent outcomes, not mirrored implementation/style. Browser accessibility has one narrow computed-style exception in the browser skill.
 3. Make fakes evaluate the same predicates as the dependency. Keep uniqueness, transactions, locking and Git ancestry on real disposable databases/repos; validate the disposable target before setup or cleanup. A canned success/count can hide races.
 4. For asynchronous work, use no fixed sleeps, no instant assertions that a port, process or file is already present or gone, and no wall-clock deadlines tighter than the event. Wait on the event or completion with a generous ceiling; control clocks only for time-dependent logic, before the code reads time.

@@ -14,7 +14,7 @@ Immediately before `task action=close`, treat your summary as a hypothesis, not 
 Every claim in a close reason or note carries exactly one verdict:
 
 - **VERIFIED**: the proof ran after your last change and its output is pasted.
-- **NOT VERIFIED**: not checked; say why and who owns the check. A factory worker's full suite runs once on the landing tree: the merge queue, else CI, else one supervisor run per epic.
+- **NOT VERIFIED**: not checked; say why and who owns the check. A factory worker never runs the full suite; name it as not run.
 - **INCONCLUSIVE**: checked, but the evidence does not settle it; paste what you saw. Inconclusive is not a pass.
 
 ## Proof ladder
@@ -52,7 +52,7 @@ A measurable claim (faster, smaller, fewer, fixed) needs a before and an after f
 
 | Claim | Proof |
 |---|---|
-| Tests pass (factory worker) | The capped runner's `check: PASS <sha>` and `test: PASS <sha>` receipts at the committed tip ([discipline.md](../cas-worker/references/discipline.md)), run once on the final commit per [close-gate.md](../cas-worker/references/close-gate.md); the landing run is the first full suite |
+| Tests pass (factory worker) | The capped runner's `check: PASS <sha>` and `test: PASS <sha>` receipts at the committed tip ([discipline.md](../cas-worker/references/discipline.md)), run once on the final commit per [close-gate.md](../cas-worker/references/close-gate.md) |
 | Tests pass (supervisor / non-factory, Rust) | `cargo test [--lib --test --workspace]` for the relevant scope |
 <!-- cas-src:begin -->
 | Build is clean (supervisor / non-factory) | `cargo build` for the touched crate(s); `cargo build --workspace` for `pub` type changes |

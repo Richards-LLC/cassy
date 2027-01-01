@@ -139,7 +139,7 @@ function sheet(options: {
   listing?: (root: string, path: string) => BrowseListing;
   result?: LaunchResult | Promise<LaunchResult>;
   listedAfter?: number;
-  profiles?: LaunchProfiles | ((target?: LaunchTarget, machineId?: string) => Promise<LaunchProfiles>);
+  profiles?: LaunchProfiles | ((target?: LaunchTarget, machineId?: string, profile?: string) => Promise<LaunchProfiles>);
   grantError?: SessionLaunchGrantError;
   grantWait?: Promise<void>;
   ended?: string;
@@ -150,7 +150,7 @@ function sheet(options: {
     machines: () => options.machines,
     currentMachineId: () => options.current ?? options.machines[0]?.id,
     projects: async (machineId) => { calls.projects.push(machineId); return options.catalog ?? { projects: [], browse_roots: [] }; },
-    profiles: async (machineId, _signal, target?: LaunchTarget) => typeof options.profiles === "function" ? options.profiles(target, machineId) : options.profiles ?? {},
+    profiles: async (machineId, _signal, target, profile) => typeof options.profiles === "function" ? options.profiles(target, machineId, profile) : options.profiles ?? {},
     browse: async (_machine, root, path) => { calls.browsed.push([root, path]); return options.listing!(root, path); },
     launch: async (machineId, request) => { calls.launches.push({ machineId, request }); return options.result ?? { ok: true, session: "new-otter-1", attached: false }; },
     reportLaunchTiming: (machineId, timing) => { calls.timings.push({ machineId, timing }); },
@@ -622,13 +622,22 @@ describe("accounts (cas-9666)", () => {
     await vi.waitFor(() => expect(calls.launches[0]?.request).toEqual({ target: CAS_SRC, supervisor_cli: "opencode", model: "lmstudio/mlx/fresh:7b" }));
 
     document.body.innerHTML = "";
-    const routed = sheet({ machines: [ATLAS], catalog: CATALOG, profiles: {
-      ...ACCOUNTS,
-      gateway: { available: true, preselected: "gateway", clients: ["codex"], supervisor_clients: ["codex"] },
-      opencode: { installed: true, profiles: [
-        { name: "main", is_default: true, logged_in: false, models: [...models, { id: "local/home", checked: true, local: true }] },
-        { name: "work", is_default: false, logged_in: false, models },
-      ] },
+    let late!: (profiles: LaunchProfiles) => void;
+    const requests: string[] = [];
+    const work = { name: "work", is_default: false, logged_in: false };
+    const routed = sheet({ machines: [ATLAS], catalog: CATALOG, profiles: async (target, _, profile) => {
+      if (!profile) return {
+        ...ACCOUNTS,
+        gateway: { available: true, preselected: "gateway", clients: ["codex"], supervisor_clients: ["codex"] },
+        opencode: { installed: true, profiles: [
+          { name: "main", is_default: true, logged_in: false, models: [...models, { id: "local/home", checked: true, local: true }] },
+          work,
+        ] },
+      };
+      requests.push(profile);
+      if (requests.length === 1) return new Promise<LaunchProfiles>((resolve) => { late = resolve; });
+      if (requests.length === 2) throw new Error("probe failed");
+      return { opencode: { installed: true, profiles: [{ ...work, models: target ? models : [] }] } };
     } });
     routed.sheet.open();
     await flush();
@@ -637,6 +646,16 @@ describe("accounts (cas-9666)", () => {
     pick(routed.dialog(), 'input[name="launch-cli"][value="opencode"]');
     pick(routed.dialog(), 'input[name="launch-model"]');
     pick(routed.dialog(), 'input[name="launch-account"][value="work"]');
+    expect(routed.dialog().textContent).toContain("Finding OpenCode");
+    pick(routed.dialog(), 'input[name="launch-account"][value="main"]');
+    pick(routed.dialog(), 'input[name="launch-account"][value="work"]');
+    await flush();
+    expect(routed.dialog().textContent).toContain("couldn't list");
+    q(routed.dialog(), '[data-launch-action="retry-accounts"]').click();
+    await flush();
+    late({ opencode: { installed: true, profiles: [{ ...work, models: [] }] } });
+    await flush();
+    expect(requests).toEqual(["work", "work", "work"]);
     expect(routed.dialog().textContent).not.toContain("local/home");
     expect(routed.dialog().querySelector("input[name=launch-model]:checked")).toBeNull();
     submit(routed.dialog());

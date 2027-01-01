@@ -1069,20 +1069,15 @@ case "$*" in
       if [ -f "$OPENCODE_CONFIG_DIR/disabled" ]; then
         echo '[{"info":{"providers":{"local":{"settings":{"baseURL":"ENDPOINT/v1"},"models":{"gpt-6.3-astra":{"disabled":true},"alias":{"disabled":true,"modelID":"grok-4.7"}}}}}}]'
       else
-        echo '[{"info":{"providers":{"local":{"settings":{"baseURL":"ENDPOINT/v1"},"models":{"custom model":{},"gpt-6.3-astra":{}}}}}}]'
+        echo '[{"info":{"providers":{"local":{"settings":{"baseURL":"ENDPOINT/v1"},"models":{"custom model":{},"gpt-6.3-astra":{},"monkey-7b":{"modelID":"gpt-6.3-astra"},"tokenizer-v2":{"modelID":"gpt-6.3-astra"},"author-chat":{"modelID":"gpt-6.3-astra"},"disk-helper":{"modelID":"gpt-6.3-astra"},"sk-test-1234567890":{}}}}}}]'
       fi
     else
       : > "$HOME/home-hit"
-      # Main cannot finish until the second profile starts probing.
-      n=0
-      while [ ! -f "$HOME/work-hit" ]; do
-        n=$((n+1))
-        [ "$n" -lt 40 ] || exit 1
-        /bin/sleep 0.05
-      done
-      echo '[{"info":{}}]'
+      exit 1
     fi ;;
-  models*) printf 'local/gpt-6.3-astra\nlocal/custom model\nlocal/sk-private\nwarning /raw-secret\nlocal/prefix-sk-hidden\nlocal/accessToken:hidden\nlocal/api_key:hidden\nlocal/Bearer:hidden\nauth/hidden\nwarning/hidden\nlocal/ERROR:hidden\nhttps://example.invalid/hidden\n' ;;
+  models*)
+    echo 'local/stderr-hidden' >&2
+    printf 'local/gpt-6.3-astra\nlocal/custom model\nlocal/sk-private\nwarning /raw-secret\nlocal/prefix-sk-hidden\nlocal/accessToken:hidden\nlocal/api_key:hidden\nlocal/Bearer:hidden\nauth/hidden\nwarning/hidden\nlocal/ERROR:hidden\nhttps://example.invalid/hidden\nlocal/hidden=value\nerror:local/hidden\nother/monkey-7b\n' ;;
   auth*) echo '[]' ;;
   --version) echo '2.7.0' ;;
 esac
@@ -1092,18 +1087,31 @@ esac
     assert_eq!(status, StatusCode::OK, "{catalog}");
     let profiles = &catalog["opencode"]["profiles"];
     assert_eq!(profiles[0]["name"], "main");
-    assert!(profiles[0]["models"].is_array(), "profile probes must overlap: {profiles}");
+    assert_eq!(profiles[0]["error"], "cli_probe_failed");
     assert_eq!(profiles[1]["name"], "work");
+    assert!(profiles[1].get("models").is_none() && profiles[1].get("error").is_none());
+    assert!(!home.join("work-hit").exists());
+    let home_hit = home.join("home-hit");
+    std::fs::remove_file(&home_hit).unwrap();
+
+    let url = format!("/v1/launch/profiles?{query}&opencode_profile=");
+    let (status, body) = fixture.call("GET", &format!("{url}missing"), None).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["error"], "invalid_profile");
+    let (status, catalog) = fixture.call("GET", &format!("{url}work"), None).await;
+    assert_eq!(status, StatusCode::OK, "{catalog}");
+    let profiles = &catalog["opencode"]["profiles"];
+    let models = profiles[1]["models"].as_array().unwrap();
     let model = "local/gpt-6.3-astra";
-    assert!(profiles[1]["models"].as_array().unwrap().iter().any(|row| {
-        row["id"] == model && row["checked"] == true && row["local"] == true
-    }), "{profiles}");
-    for private in ["custom model", "sk-private", "raw-secret", "hidden"] {
+    for alias in [model, "local/monkey-7b", "local/tokenizer-v2", "local/author-chat", "local/disk-helper"] {
+        assert!(models.iter().any(|row| row["id"] == alias && row["checked"] == true
+            && row["local"] == true && row["reason"].is_null()), "{alias}: {profiles}");
+    }
+    assert!(models.iter().any(|row| row["id"] == "other/monkey-7b"));
+    for private in ["custom model", "sk-private", "sk-test-", "raw-secret", "hidden"] {
         assert!(!catalog.to_string().contains(private), "{catalog}");
     }
 
-    let home_hit = home.join("home-hit");
-    std::fs::remove_file(&home_hit).unwrap();
     // Both server IDs remain loaded, but the profile disabled their settings.
     std::fs::write(settings.join("disabled"), "").unwrap();
     for (profile, selection, code) in [

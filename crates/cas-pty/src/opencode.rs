@@ -186,7 +186,19 @@ impl OpenCodeAt {
 
     /// Every model a new launch from here could name, as `provider/model`.
     pub fn models(&self) -> Result<Vec<String>, String> {
-        with_fresh_database(&self.config("model-list", None)?, |config, _| listed_models(config))
+        // Unlike startup, this is a public listing. Ignore diagnostics even if
+        // a wrapper writes them to stdout alongside the selectors.
+        let mut models = with_fresh_database(&self.config("model-list", None)?, |config, _| listed_models(config))?;
+        models.retain(|line| {
+            let Some((provider, model)) = line.split_once('/') else { return false };
+            let diagnostic = |part: &str| matches!(part.to_ascii_lowercase().as_str(),
+                "error" | "warn" | "warning" | "debug" | "trace" | "info" | "fatal" | "auth");
+            !provider.is_empty() && !provider.contains(':') && !diagnostic(provider)
+                && line.bytes().all(|c| c.is_ascii_alphanumeric() || b"_.-+:/".contains(&c))
+                && model.split('/').all(|part| !part.is_empty()
+                    && !part.split_once(':').is_some_and(|(prefix, _)| diagnostic(prefix)))
+        });
+        Ok(models)
     }
 
     /// Check the DeepSeek API login that OpenCode imports for a new worker.

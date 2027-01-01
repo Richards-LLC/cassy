@@ -275,18 +275,19 @@ pub struct OpenCodeLaunchModel {
     pub reason: Option<String>,
 }
 
-/// A listing can mix model IDs with diagnostics. Only publish selectors,
-/// never use this display rule to decide what to disable at startup.
+/// Check structured identities and parsed CLI selectors before publishing
+/// them. Startup uses the exact keys, including ones we cannot display.
 pub fn public_opencode_selector(id: &str) -> bool {
     let Some((provider, model)) = id.split_once('/') else { return false };
     let component = |part: &str| {
         let lower = part.to_ascii_lowercase();
+        let key = lower.strip_prefix("sk-").or_else(|| lower.split_once("-sk-").map(|(_, key)| key));
         !part.is_empty() && !matches!(part, "." | "..")
             && part.bytes().all(|c| c.is_ascii_alphanumeric() || b"_.-+:".contains(&c))
-            && !["sk-", "token", "key", "bearer", "auth", "secret", "credential", "password"]
-                .iter().any(|marker| lower.contains(marker))
-            && !["error", "warn", "debug", "trace", "info:", "fatal", "http:", "https:"]
-                .iter().any(|prefix| lower.starts_with(prefix))
+            && !key.is_some_and(|key| key.len() >= 6)
+            && !lower.split_once(':').is_some_and(|(field, _)| matches!(field,
+                "authorization" | "auth" | "bearer" | "accesstoken" | "access_token" | "token"
+                | "apikey" | "api_key" | "api-key" | "key" | "secret" | "credential" | "password"))
     };
     component(provider) && !provider.contains(':') && model.split('/').all(component)
         && cas_core::secrets::first_secret(id).is_none()

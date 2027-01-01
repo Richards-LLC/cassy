@@ -1327,7 +1327,7 @@ function openLaunchSheet(): void {
       })),
       currentMachineId: () => selectedMachineId,
       projects: (machineId, signal) => launchConnection(machineId).projects(signal),
-      profiles: (machineId, signal, target) => launchConnection(machineId).launchProfiles(signal, target),
+      profiles: (machineId, signal, target, profile) => launchConnection(machineId).launchProfiles(signal, target, profile),
       browse: (machineId, root, path, signal) => launchConnection(machineId).browseProjects(root, path, signal),
       launch: (machineId, request) => launchConnection(machineId).launchSession(request),
       reportLaunchTiming: (machineId, timing) => { void Promise.resolve().then(() => launchConnection(machineId).postLaunchTiming(timing)).catch(() => {}); },

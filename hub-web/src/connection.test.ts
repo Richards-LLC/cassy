@@ -24,8 +24,12 @@ describe("a refused hub request says what the hub said (cas-d382, fleet-operatio
     await connection.launchProfiles();
     const target = { kind: "browse" as const, root_id: "root-code", path: "clients/a & b" };
     await connection.launchProfiles(undefined, target);
+    await connection.launchProfiles(undefined, target, "work+lab");
     expect(urls[0]!.pathname + urls[0]!.search).toBe("/v1/launch/profiles");
     expect(JSON.parse(urls[1]!.searchParams.get("target")!)).toEqual(target);
+    expect(urls[1]!.searchParams.has("opencode_profile")).toBe(false);
+    expect(JSON.parse(urls[2]!.searchParams.get("target")!)).toEqual(target);
+    expect(urls[2]!.searchParams.get("opencode_profile")).toBe("work+lab");
   });
 
   it("surfaces the {error, detail} body instead of only the status", async () => {

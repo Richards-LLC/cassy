@@ -6,7 +6,6 @@ use axum::Json;
 use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use futures_util::{StreamExt, stream};
 use serde::{Deserialize, Serialize};
 
 use super::{HubState, authorize, launch_error, unauthorized, unauthorized_for, valid_session_name, with_cors};
@@ -37,42 +36,45 @@ pub(super) fn with_opencode<T>(
     Some(read(&environment, project.or_else(dirs::home_dir)?))
 }
 
-async fn opencode_catalog(project: Option<std::path::PathBuf>) -> Result<Option<serde_json::Value>, ()> {
-    // Leave room for the rest of the launch sheet inside Commander's 10s budget.
+async fn opencode_catalog(project: Option<std::path::PathBuf>, selected: Option<String>) -> Result<serde_json::Value, ()> {
+    // Give each selection its own budget inside Commander's 10s request deadline.
     let deadline = tokio::time::Instant::now() + Duration::from_secs(7);
     let discover = tokio::task::spawn_blocking(move || with_opencode(project, |environment, folder| {
         let profiles = launch_env::opencode_profiles().map_err(|error| error.to_string())?;
-        Ok(profiles.into_iter().map(|profile| {
-            let row = serde_json::json!({
-                "name": profile.name, "is_default": profile.root.is_none(),
-                "logged_in": false, "error": "cli_probe_failed",
-            });
-            (row, opencode_at(environment, folder.clone(), profile))
-        }).unzip::<_, _, Vec<_>, Vec<_>>())
+        let rows: Vec<_> = profiles.iter().map(|profile| serde_json::json!({
+            "name": profile.name, "is_default": profile.root.is_none(), "logged_in": false,
+        })).collect();
+        let name = selected.as_deref().unwrap_or(cas_pty::MAIN_PROFILE);
+        let probe = profiles.into_iter().enumerate().find(|(_, p)| p.name == name)
+            .map(|(index, profile)| (index, opencode_at(environment, folder, profile)));
+        Ok((rows, probe))
     }));
-    let Some(discovered) = tokio::time::timeout_at(deadline, discover).await.map_err(|_| ())?.map_err(|_| ())?
-        else { return Ok(None) };
-    let (mut rows, profiles) = discovered.map_err(|_| ())?;
-    let mut probes = stream::iter(profiles.into_iter().enumerate())
-        .map(|(index, at)| tokio::task::spawn_blocking(move || (index, opencode_launch_models(&at))))
-        .buffer_unordered(4);
-    // Preserve discovery order and leave failed or overdue rows unavailable.
-    while let Ok(Some(result)) = tokio::time::timeout_at(deadline, probes.next()).await {
-        let Ok((index, Ok(models))) = result else { continue };
-        rows[index].as_object_mut().unwrap().remove("error");
-        rows[index]["models"] = serde_json::json!(models);
+    let failed = || serde_json::json!({"installed": true, "profiles": [], "error": "cli_probe_failed"});
+    let (mut rows, probe) = match tokio::time::timeout_at(deadline, discover).await {
+        Ok(Ok(Some(Ok(found)))) => found,
+        Ok(Ok(None)) => return Ok(serde_json::json!({"installed": false, "profiles": []})),
+        _ => return Ok(failed()),
+    };
+    let (index, at) = probe.ok_or(())?;
+    let probe = tokio::task::spawn_blocking(move || opencode_launch_models(&at));
+    match tokio::time::timeout_at(deadline, probe).await {
+        Ok(Ok(Ok(models))) => rows[index]["models"] = serde_json::json!(models),
+        _ => rows[index]["error"] = "cli_probe_failed".into(),
     }
     if rows.len() == 1 {
-        let models = rows[0].get("models").ok_or(())?;
-        return Ok(Some(serde_json::json!({"installed": true, "profiles": [], "models": models})));
+        return Ok(match rows[0].get("models") {
+            Some(models) => serde_json::json!({"installed": true, "profiles": [], "models": models}),
+            None => failed(),
+        });
     }
-    Ok(Some(serde_json::json!({"installed": true, "profiles": rows})))
+    Ok(serde_json::json!({"installed": true, "profiles": rows}))
 }
 
 #[derive(Deserialize)]
 pub(super) struct LaunchProfilesQuery {
     /// The same opaque target as POST /v1/sessions, encoded as JSON.
     target: Option<String>,
+    opencode_profile: Option<String>,
 }
 
 pub(super) async fn launch_profiles<R: SessionReadModel>(
@@ -105,6 +107,14 @@ pub(super) async fn launch_profiles<R: SessionReadModel>(
     } else {
         None
     };
+    let project = project_cas_root.as_deref().and_then(std::path::Path::parent).map(std::path::Path::to_path_buf);
+    if let Some(profile) = query.opencode_profile {
+        let response = match opencode_catalog(project, Some(profile)).await {
+            Ok(catalog) => Json(serde_json::json!({"opencode": catalog})).into_response(),
+            Err(()) => launch_error(StatusCode::BAD_REQUEST, "invalid_profile", "Choose an available OpenCode profile."),
+        };
+        return with_cors(response, &headers);
+    }
     // A configured supervisor harness or model wins over the quota pick below.
     let configured_cli = cas_factory::configured_supervisor_cli(cas_factory::ConfigSources {
         user_config: Some(crate::store::known_repos::host_cas_dir().join("config.toml")),
@@ -114,8 +124,7 @@ pub(super) async fn launch_profiles<R: SessionReadModel>(
     .ok()
     .flatten()
     .map(|cli| cli.backend().name());
-    let project = project_cas_root.as_deref().and_then(std::path::Path::parent).map(std::path::Path::to_path_buf);
-    let opencode = tokio::spawn(opencode_catalog(project));
+    let opencode = tokio::spawn(opencode_catalog(project, None));
     let hooks = state.hooks;
     let gateway_root = project_cas_root.clone();
     let gateway = tokio::task::spawn_blocking(move || match gateway_root {
@@ -162,8 +171,7 @@ pub(super) async fn launch_profiles<R: SessionReadModel>(
     let grok = profile_envelope(grok);
     let agy = profile_envelope(agy);
     let opencode = match opencode.await {
-        Ok(Ok(None)) => serde_json::json!({"installed": false, "profiles": []}),
-        Ok(Ok(Some(catalog))) => catalog,
+        Ok(Ok(catalog)) => catalog,
         _ => serde_json::json!({"installed": true, "profiles": [], "error": "cli_probe_failed"}),
     };
     let recommended_cli = configured_cli.or_else(|| gateway

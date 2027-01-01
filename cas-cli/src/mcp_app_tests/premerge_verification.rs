@@ -988,6 +988,8 @@ fn caught_up_approval_lands_without_ci_only_where_none_runs() {
             train_delivery_with_origin("main", None, Some("hub-web/src/app.ts"), TrainOrigin::Lane);
         let repo = dir.path();
         let store = core.open_task_store().unwrap();
+        crate::store::known_repos::ensure_host_schema().unwrap();
+        env.set("CAS_CLONE_PATH", repo);
         // Only a review dispatched by the handler records the plan an approval carries under.
         task.deliverables.work_target = Some(cas_types::WorkTarget {
             repo_selector: "remote:github.com/org/verdict".into(), target_branch: "main".into(),

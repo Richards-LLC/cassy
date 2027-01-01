@@ -40,7 +40,7 @@ impl RefusalStreak {
     }
 }
 
-fn refusals(cas_root: &Path, agent_id: &str, now: DateTime<Utc>) -> Vec<Refusal> {
+fn refusals(cas_root: &Path, session: &str, agent_id: &str, now: DateTime<Utc>) -> Vec<Refusal> {
     let since = now - LOOKBACK;
     let mut dates = vec![since.date_naive(), now.date_naive()];
     dates.dedup();
@@ -51,6 +51,7 @@ fn refusals(cas_root: &Path, agent_id: &str, now: DateTime<Utc>) -> Vec<Refusal>
         for line in text.lines().filter(|line| line.contains("workspace_contract_")) {
             let Ok(row) = serde_json::from_str::<serde_json::Value>(line) else { continue };
             if !matches!(row["event"].as_str(), Some("workspace_contract_rejection" | "workspace_contract_git_rejection"))
+                || row["factory_session"] != session
                 || row["agent_id"] != agent_id
                 || row["role"] != "worker"
                 || row["enforced"] == "false"
@@ -76,8 +77,8 @@ fn field(value: &serde_json::Value) -> String {
     }
 }
 
-pub fn active(cas_root: &Path, agent_id: &str, now: DateTime<Utc>) -> Option<RefusalStreak> {
-    let rows = refusals(cas_root, agent_id, now);
+pub fn active(cas_root: &Path, session: &str, agent_id: &str, now: DateTime<Utc>) -> Option<RefusalStreak> {
+    let rows = refusals(cas_root, session, agent_id, now);
     let count = rows.iter().filter(|row| row.at > now - WINDOW).count();
     if count < THRESHOLD {
         return None;
@@ -99,7 +100,7 @@ pub fn active(cas_root: &Path, agent_id: &str, now: DateTime<Utc>) -> Option<Ref
 
 /// Without a live supervisor, the next refusal in the window tries again.
 pub fn notify(cas_root: &Path, session: &str, agent_id: &str, worker: &str, now: DateTime<Utc>) {
-    let Some(streak) = active(cas_root, agent_id, now) else { return };
+    let Some(streak) = active(cas_root, session, agent_id, now) else { return };
     if streak.crossed <= now - WINDOW {
         return;
     }

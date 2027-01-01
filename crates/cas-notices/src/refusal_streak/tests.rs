@@ -36,7 +36,7 @@ fn a_streak_notifies_its_own_supervisor_once_until_it_expires() {
     refuse(1, "own", "robin", git, "true");
     // None of these is robin's third refusal in this session.
     refuse(2, "own", "hawk", write, "true");
-    refuse(3, "other", "other-robin", write, "true");
+    refuse(3, "other", "robin", write, "true");
     assert!(refuse(4, "own", "robin", write, "false").is_empty());
 
     let sent = refuse(60, "own", "robin", write, "true");
@@ -48,7 +48,7 @@ fn a_streak_notifies_its_own_supervisor_once_until_it_expires() {
     for seconds in [130, 200, 270, 340, 410, 480] {
         assert_eq!(refuse(seconds, "own", "robin", write, "true").len(), 1, "{seconds}");
     }
-    let at = |seconds| active(root, "robin", start + Duration::seconds(seconds)).map(|streak| streak.count);
+    let at = |seconds| active(root, "own", "robin", start + Duration::seconds(seconds)).map(|streak| streak.count);
     assert_eq!(at(639), Some(3));
     assert_eq!(at(640), None, "two refusals left in the window");
     assert_eq!(refuse(640, "own", "robin", write, "true").len(), 2, "the next arrival crosses again");

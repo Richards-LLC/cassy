@@ -544,6 +544,11 @@ fn approved_wait(
                 ids.push(task.id.clone());
             }
         }
+        // A row the board hides is still an approved start that did not happen.
+        ids.extend(approved.keys().filter(|id| {
+            !tasks.iter().any(|task| task.id == **id)
+                && store.get(id).is_ok_and(|task| !task.is_terminal() && task.assignee.is_none())
+        }).cloned());
         let previous = std::mem::take(approved);
         approved.extend(previous.keys().cloned().map(|id| (id, None)));
         if ids.is_empty() {

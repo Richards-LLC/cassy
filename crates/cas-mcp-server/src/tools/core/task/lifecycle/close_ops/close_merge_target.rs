@@ -276,7 +276,6 @@ pub(super) fn epic_branch_commits_absent_from_default(
     worst
 }
 
-/// The origin-tracking and local refs that exist for a branch.
 fn branch_copies(repo_path: &std::path::Path, name: &str) -> Vec<String> {
     [format!("refs/remotes/origin/{name}"), format!("refs/heads/{name}")]
         .into_iter()

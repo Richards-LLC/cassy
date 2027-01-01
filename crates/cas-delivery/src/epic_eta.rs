@@ -45,7 +45,6 @@ fn median(root: &Path, check_id: &'static str, now: DateTime<Utc>) -> Median {
     }
 }
 
-/// One check an open child waits on, as the delivery record shows it.
 enum Step {
     /// The CI round was first recorded pending at this time.
     Ci(DateTime<Utc>),
@@ -343,7 +342,6 @@ mod tests {
             assert!(eta.contains(&line), "{line}{eta}");
         }
 
-        // An unparked task whose merge retry is armed behind a stalled gate run.
         let mut stalled = parked("cas-stalled", &[(Reason::held("G-178"), 50)]);
         stalled.status = TaskStatus::InProgress;
         let children = [

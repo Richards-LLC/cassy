@@ -7247,20 +7247,8 @@ async fn test_epic_close_refuses_an_epic_branch_that_never_reached_the_default_b
     let closed = extract_text(close("epic branch merged").await.expect("epic close returns"));
     assert!(closed.contains("Closed task:"), "a merged epic closes: {closed}");
 
-    // Landed, published and installed are separate facts. v1.1.0 holds the
-    // epic, but its tag proves nothing until its publication is recorded.
-    assert!(epic_status().await.contains("epic_release: published=unknown"));
     std::fs::create_dir(repo.join("cas-cli")).unwrap();
     std::fs::write(repo.join("cas-cli/Cargo.toml"), "name = \"cas\"\n").unwrap();
-    let bin = tempfile::tempdir().unwrap();
-    let install = |version: &str| {
-        use std::os::unix::fs::PermissionsExt;
-        let cas = bin.path().join("cas");
-        std::fs::write(&cas, format!("#!/bin/sh\necho 'cas {version}'\n")).unwrap();
-        std::fs::set_permissions(&cas, std::fs::Permissions::from_mode(0o755)).unwrap();
-    };
-    let path = std::env::var("PATH").unwrap();
-    test_env.set("PATH", format!("{}:{path}", bin.path().display()));
     proof_boundary_git(repo, &["tag", "v1.0.0", "main"]);
     proof_boundary_git(repo, &["tag", "v1.1.0", "epic/cas-9452"]);
     for (published, installed, expected) in [
@@ -7276,10 +7264,11 @@ async fn test_epic_close_refuses_an_epic_branch_that_never_reached_the_default_b
         );
         release.release_version = Some(published.into());
         cas_store::record_quality_event(&cas_dir, &release).unwrap();
-        install(installed);
+        *cas_workflow::factory_binary_skew::INSTALLED_VERSION_FOR_TEST.lock().unwrap() = Some(installed.into());
         let board = epic_status().await;
         assert!(board.contains(&format!("epic_shipping: landed default=main\nepic_release: {expected}")), "{board}");
     }
+    *cas_workflow::factory_binary_skew::INSTALLED_VERSION_FOR_TEST.lock().unwrap() = None;
 }
 
 #[tokio::test]

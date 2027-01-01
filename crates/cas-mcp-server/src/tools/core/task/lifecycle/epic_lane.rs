@@ -428,7 +428,6 @@ pub(crate) fn newest_published_release(repo: &Path) -> Option<(String, String)> 
     release_tag_commit(repo, &version)
 }
 
-/// The tag a version is released under, with or without its `v`, and its commit.
 pub(crate) fn release_tag_commit(repo: &Path, version: &str) -> Option<(String, String)> {
     let version = version.trim();
     [version.to_string(), format!("v{}", version.trim_start_matches('v'))].into_iter().find_map(|tag| {

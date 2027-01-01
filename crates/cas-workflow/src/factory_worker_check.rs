@@ -1744,13 +1744,6 @@ pub fn execute_at_with_scope_and_environment(cas_root: &Path, args: &[String], c
         ),
     };
     let check_path = check.as_ref().map(|sel| selection_receipt_path(&cas_root, &repo, &head, sel));
-    let initial_receipts = tests
-        .iter()
-        .map(|sel| selection_receipt_path(&cas_root, &repo, &head, sel))
-        .collect::<Vec<_>>();
-    if grouped {
-        update_withdrawals(&cas_root, &repo, &head, &initial_receipts, true)?;
-    }
     let mut runs = Vec::new();
     let mut withdrawn = Withdrawn::default();
     let mut owned_identities = Vec::new();
@@ -1819,7 +1812,9 @@ pub fn execute_at_with_scope_and_environment(cas_root: &Path, args: &[String], c
         let prior = if grouped { Vec::new() } else {
             stability::prior(&PassingTests::new(&cas_root, &repo, &head), &identities)
         };
-        for stale in [&ran_receipt, &requested_receipt] {
+        let receipts = [ran_receipt, requested_receipt];
+        update_withdrawals(&cas_root, &repo, &head, &receipts, true)?;
+        for stale in &receipts {
             match std::fs::remove_file(stale) {
                 Ok(()) => {}
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -1831,6 +1826,7 @@ pub fn execute_at_with_scope_and_environment(cas_root: &Path, args: &[String], c
         }
         withdrawn.extend(stability::invalidate(&cas_root, &repo, &head, &identities)?);
         owned_identities.extend(identities);
+        let [ran_receipt, _] = receipts;
         let directory = ran_receipt.parent().context("receipt directory")?.join("logs");
         #[cfg(unix)]
         let directory = stdout_log_path()
@@ -1853,17 +1849,6 @@ pub fn execute_at_with_scope_and_environment(cas_root: &Path, args: &[String], c
             log,
             count,
         });
-    }
-    // Close carries ancestor receipts across docs-only commits, even for
-    // selections with no changed tests for stability::invalidate to withdraw.
-    if grouped {
-        for (path, record) in stability::records(&cas_root, &repo, &head)? {
-            if record.head != head && runs.iter().any(|run|
-                path == selection_receipt_path(&cas_root, &repo, &record.head, &run.ran))
-            {
-                std::fs::remove_file(path)?;
-            }
-        }
     }
     if let Some(receipt) = &check_path {
         match std::fs::remove_file(receipt) {

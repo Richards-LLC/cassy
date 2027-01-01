@@ -691,7 +691,8 @@ fi
 printf '%s\n' "$*" >> target/invocations
 "#, body].concat());
     let selected_output = "\x1b[32m        PASS [ 0.01s] (1/1) cas::integration_factory unrelated\x1b[0m\n\x1b[32m     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped\x1b[0m\n";
-    selected_cargo(r#"printf '\033[32m        PASS [ 0.01s] (1/1) cas::integration_factory unrelated\033[0m\n\033[32m     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped\033[0m\n'"#);
+    let passing_output = r#"printf '\033[32m        PASS [ 0.01s] (1/1) cas::integration_factory unrelated\033[0m\n\033[32m     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped\033[0m\n'"#;
+    selected_cargo(passing_output);
     let scope = dir.path().join("scope");
     fake_scope(&scope, r#"while [ "$1" != -- ]; do shift; done
 shift
@@ -744,6 +745,13 @@ exec "$@" > target/raw.log 2>&1"#);
     }
     env.set("CAS_SESSION_ID", "supervisor-id");
 
+    std::fs::write(repo.join("README.md"), "Documentation only.\n").unwrap();
+    fixture_commit_as(&repo, "docs only");
+    let docs_head = fixture_head(&repo);
+    let carried = passing_test_records(&root, &repo, &docs_head, None).0;
+    assert_eq!(carried.len(), 1);
+    assert_eq!(carried[0].0, head);
+
     let captures = || std::fs::read_dir(selected.parent().unwrap()).unwrap()
         .map(|entry| entry.unwrap().path()).collect::<BTreeSet<_>>();
     let before_failure = captures();
@@ -756,7 +764,14 @@ exit 100"#);
     assert_eq!(new_captures.len(), 1);
     assert!(std::fs::read_to_string(new_captures[0]).unwrap().contains("1 failed"));
     assert_eq!(std::fs::read(&selected).unwrap(), selected_output.as_bytes());
-    assert!(passing_test_receipts(&root, &repo, &fixture_head(&repo)).is_empty());
+    assert!(passing_test_receipts(&root, &repo, &docs_head).is_empty());
+    assert!(receipt_path.exists());
+
+    selected_cargo(passing_output);
+    execute_at(&root, &args, &repo, &fake).unwrap();
+    let restored = passing_test_records(&root, &repo, &docs_head, None).0;
+    assert_eq!(restored.len(), 1);
+    assert_eq!(restored[0].0, docs_head);
 
     selected_cargo(r#"printf '        PASS [ 0.01s] (1/1) cas::integration_factory codex_trust::tests::spawn\n'
 printf '     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped\n'"#);
@@ -765,7 +780,7 @@ printf '     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped\n'"#);
     union[7] = ["test(codex_trust::tests::)", empty_term].join(" | ");
     let error = format!("{:#}", execute_at(&root, &union, &repo, &fake).unwrap_err());
     assert!(error.contains("EMPTY_FILTER_TERM") && error.contains(empty_term), "{error}");
-    assert!(passing_test_receipts(&root, &repo, &fixture_head(&repo)).is_empty());
+    assert_eq!(passing_test_receipts(&root, &repo, &docs_head).len(), 1);
 
     env.set("CAS_TEST_WORKSPACE_ROOT", dir.path());
     env.set("NEXTEST_WORKSPACE_ROOT", dir.path());

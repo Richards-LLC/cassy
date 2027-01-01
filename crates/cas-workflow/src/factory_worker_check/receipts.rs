@@ -121,9 +121,6 @@ pub fn selection_receipt_path(cas_root: &Path, repo: &Path, head: &str, selectio
     }
 }
 
-// The checkout lane serializes writers. One atomic replacement hides the
-// whole group from close, including carried, sibling and task-row copies.
-// Keep the withdrawal across failures until those selections pass again.
 fn selection_key(receipt: &Path) -> Option<&str> {
     receipt.file_name()?.to_str()?.split_once("-test-").map(|(_, key)| key)
 }

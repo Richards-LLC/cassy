@@ -16,16 +16,19 @@ def hook(event):
  payload=json.dumps(dict(session_id=sid,cwd=os.getcwd(),hook_event_name=event,transcript_path=transcript))
  subprocess.run([${JSON.stringify(cli)},'hook',event],input=payload,text=True,stdout=subprocess.DEVNULL,check=True)
 hook('SessionStart')
-def composer():
- # Match Claude's native composer, which the daemon checks before accepting
- # Commander input. A bare prompt is sufficient only for startup injection.
+def composer(answer=None):
+ # Claude redraws its composer at the foot of the live pane. A prompt
+ # higher up is history to the daemon, even after the turn has ended.
+ # Let the emulator clamp the cursor to its last row. The PTY can report a smaller size.
+ if sys.stdout.isatty(): print('\\x1b[999;1H')
+ if answer: print(answer)
  print('────────────\\n❯ \\n────────────',flush=True)
 def reply(message):
  with open(transcript,'a') as f: f.write(json.dumps(dict(type='system',subtype='turn_duration',sessionId=sid,timestamp=datetime.now(timezone.utc).isoformat()))+'\\n')
  payload=json.dumps(dict(schema_version=2,reply_to=None,message=message,summary=message,device_id='*',kind='status',attachments=[]))
  subprocess.run([${JSON.stringify(cli)},'--json','factory','message','--session',os.environ['CAS_FACTORY_SESSION'],'--project-dir',os.getcwd(),'--target','operator','--from','supervisor','--no-wrap','--message',payload],stdout=subprocess.DEVNULL,check=True)
  hook('Stop')
- composer()
+ composer(message)
 print('Claude Code disposable test supervisor',flush=True)
 composer()
 def prompts():
@@ -48,7 +51,9 @@ def prompts():
     elif char != b'\\x1b': message.extend(char)
 started=False
 for line in prompts():
- if line == '/exit': sys.exit(0)
+ if line == '/exit':
+  with open(os.path.join(os.environ['HOME'],'provider-exit'),'x') as f: f.write(line)
+  sys.exit(0)
  if not started:
   reply('Supervisor ready');started=True
  if 'ping launch supervisor' in line: reply('Launch supervisor answered')

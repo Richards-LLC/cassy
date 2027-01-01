@@ -1553,7 +1553,7 @@ describe("Commander live connection lifecycle", () => {
       session_name: "session-a", state: { focused_pane: "supervisor", panes: [] },
       protocol_version: 3, capabilities: [],
     } } });
-    await connection.attachedFolder("session-a"); // The new socket's catalog read spends time on this fixture's clock.
+    await connection.attachedRow("session-a"); // The new socket's catalog read spends time on this fixture's clock.
     expect(connection.snapshot().latencyMs).toBeUndefined();
     await vi.advanceTimersByTimeAsync(HEARTBEAT_INTERVAL_MS);
     await waitFor(() => expect(socket.sent.map((frame) => JSON.parse(frame)).some((frame) => frame.channel === "health")).toBe(true));

@@ -292,7 +292,9 @@ export class ConversationHistory {
     let events = this.others.get(session);
     if (!events) this.others.set(session, (events = []));
     const seq = durableSeq(event);
-    if (seq !== undefined && events.some((existing) => durableSeq(existing) === seq)) return;
+    // With no session recorded, two projects' replies can share a number; only the same words are the same reply.
+    const words = (kept: ConversationEvent) => kept.kind === "reply" ? kept.value.message : undefined;
+    if (seq !== undefined && events.some((existing) => durableSeq(existing) === seq && (session || words(existing) === words(event)))) return;
     const later = seq === undefined ? -1 : events.findIndex((existing) => (durableSeq(existing) ?? Number.POSITIVE_INFINITY) > seq);
     if (later < 0) events.push(event); else events.splice(later, 0, event);
   }

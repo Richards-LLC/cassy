@@ -4,7 +4,7 @@ import type { CommandReceipt } from "./supervisor-commands";
 import type { AccountChange, AccountsCatalog, GatewayInventory } from "./accounts-model";
 import { installationLock, notifyInstallation } from "./installation-access";
 import { catalog, installationStore } from "./storage";
-import { credentialFence, type CredentialFence } from "./commander-journal";
+import { credentialFence, projectKey, projectOf, sameConversation, type CredentialFence } from "./commander-journal";
 import { withRequestDeadline } from "./request-deadline";
 import { EventRecovery } from "./event-recovery";
 import { ConnectionDiagnostics, httpRefusalCause, type CauseEvidence } from "./connection-diagnostics";
@@ -90,8 +90,8 @@ export interface HubCallbacks {
   onHubBuild?(build: string): void;
   onSessions(sessions: HubSession[], freshnessThresholdSecs?: number, stoppedSessions?: HubSession[]): void;
   onMachineEvent(event: Record<string, unknown>, replaying?: boolean): void;
-  /** The catalog has said which project folder the newest socket of this session belongs to. */
-  onAttachedFolder?(session: string): void;
+  /** The catalog has said which project the newest socket of this session belongs to. */
+  onAttachedProject?(session: string): void;
   onSessionState(session: string, state: SessionState, scrollback?: Record<string, number[][]>): void;
   onOutput(session: string, paneId: string, data: Uint8Array): void;
   onMessageQueued?(session: string, queued: MessageQueued, fence?: CredentialFence): void;
@@ -255,10 +255,10 @@ export class HubConnectionSupervisor {
   private machineProtocolBlocked = false;
   private socketOwnershipEpoch = 0;
   private readonly desiredSessions = new Set<string>();
-  private readonly listedFolders = new Map<string, string | undefined>();
-  private folderAbort = new AbortController();
-  private readonly unsettledFolders = new Set<string>();
-  private readonly attachedFolders = new Map<string, Promise<string | undefined>>();
+  private readonly listedRows = new Map<string, HubSession>();
+  private attachedRowAbort = new AbortController();
+  private readonly unsettledProjects = new Set<string>();
+  private readonly attachedRows = new Map<string, Promise<HubSession | undefined>>();
   private readonly endedSessions = new Set<string>();
   private readonly endedAttachRequests = new Set<string>();
   private readonly machineSubscriptions = new Set<string>();
@@ -294,8 +294,8 @@ export class HubConnectionSupervisor {
     if (this.probeTimer !== undefined) window.clearTimeout(this.probeTimer);
     this.probeTimer = undefined;
     this.eventAbort?.abort();
-    this.folderAbort.abort();
-    this.folderAbort = new AbortController();
+    this.attachedRowAbort.abort();
+    this.attachedRowAbort = new AbortController();
     if (this.retryTimer !== undefined) window.clearTimeout(this.retryTimer);
     this.retryTimer = undefined;
     if (this.heartbeatTimer !== undefined) window.clearInterval(this.heartbeatTimer);
@@ -636,7 +636,10 @@ export class HubConnectionSupervisor {
       const stopped = (response.stopped_sessions ?? []).filter(sessionStopped);
       const listed = [...response.sessions, ...(response.worker_hosts ?? [])];
       for (const session of [...stopped, ...listed]) {
-        this.listedFolders.set(session.name, session.project_dir);
+        this.listedRows.set(session.name, session);
+        const attached = this.attachedRows.get(session.name);
+        // The same running session can be enrolled while its socket stays open.
+        if (attached && !this.unsettledProjects.has(session.name)) this.attachedRows.set(session.name, attached.then((row) => row && sameConversation(row, session) ? session : row));
         const previous = this.sessionBirths.get(session.name);
         if (session.worker_host || sessionStopped(session) || (previous && session.started_at && previous !== session.started_at)) this.setSessionEnded(session.name, true);
       }
@@ -947,17 +950,17 @@ export class HubConnectionSupervisor {
     return this.acquireLease(session, force);
   }
 
-  /** The project folder behind this session's socket, from a catalog read after the socket opened: an older catalog can
+  /** The catalog row behind this session's socket, from a catalog read after the socket opened: an older catalog can
    * still name the project that had the session name before. Undefined when the hub could not say. */
-  attachedFolder(session: string): Promise<string | undefined> { return this.attachedFolders.get(session) ?? Promise.resolve(undefined); }
-  attachedFolderUnsettled(session: string): boolean { return this.unsettledFolders.has(session); }
-  private async folderNow(session: string): Promise<string | undefined> {
+  attachedRow(session: string): Promise<HubSession | undefined> { return this.attachedRows.get(session) ?? Promise.resolve(undefined); }
+  attachedProjectUnsettled(session: string): boolean { return this.unsettledProjects.has(session); }
+  private async rowNow(session: string): Promise<HubSession | undefined> {
     try {
       return await withRequestDeadline(async (signal) => {
         const { response } = await this.authorizedFetch("GET", sessionsPath(revealDormant()), { signal });
         if (!response.ok) return undefined;
-        return (await response.json() as { sessions: HubSession[] }).sessions.find((item) => item.name === session)?.project_dir;
-      }, this.folderAbort.signal);
+        return (await response.json() as { sessions: HubSession[] }).sessions.find((item) => item.name === session);
+      }, this.attachedRowAbort.signal);
     } catch { return undefined; }
   }
 
@@ -2041,15 +2044,15 @@ export class HubConnectionSupervisor {
 
   private handleDaemonObject(session: string, message: Record<string, any>, frameFence = credentialFence(this.machine)): void {
     if (message.Welcome) {
-      const folder = this.folderNow(session);
-      this.attachedFolders.set(session, folder);
-      this.unsettledFolders.add(session);
-      void folder.then(async (found) => {
+      const row = this.rowNow(session);
+      this.attachedRows.set(session, row);
+      this.unsettledProjects.add(session);
+      void row.then(async (found) => {
         // The listing shown may still name the project that had this name before, or come from a read that began earlier.
-        for (let reads = 0; found && reads < 2 && this.listedFolders.get(session) !== found; reads += 1) await this.refreshSessions().catch(() => {});
-        if (this.attachedFolders.get(session) !== folder) return;
-        this.unsettledFolders.delete(session);
-        this.callbacks.onAttachedFolder?.(session);
+        for (let reads = 0; found && reads < 2 && projectKey(projectOf(this.listedRows.get(session))) !== projectKey(projectOf(found)); reads += 1) await this.refreshSessions().catch(() => {});
+        if (this.attachedRows.get(session) !== row) return;
+        this.unsettledProjects.delete(session);
+        this.callbacks.onAttachedProject?.(session);
       });
       this.workEventSupport.set(session, workEventSupport(message.Welcome.capabilities));
       this.callbacks.onSupervisorCommandSupport?.(session, Array.isArray(message.Welcome.capabilities) && message.Welcome.capabilities.includes("supervisor_commands"), commandEntries(message.Welcome.supervisor_commands));

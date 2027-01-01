@@ -443,14 +443,22 @@ describe("atomic Commander journal", () => {
   });
   it("keeps both projects' replies when a session name and number are reused, and never assigns an unfiled one", async () => {
     const { a, b } = journals();
-    const one = { ...scope, project: "/projects/one" }, two = { ...scope, project: "/projects/two" };
-    const kept = async (from: DeliveryScope) => (await b.read(from)).replies.map(row => [row.reply.message, row.unfiled ?? false]);
-    for (const [from, message] of [[scope, "before filing"], [one, "from one"], [two, "from two"]] as const) {
+    const local = { ...scope, project: { folder: "/projects/one" } }, two = { ...scope, project: { folder: "/projects/two" } };
+    const one = { ...scope, project: { folder: "/projects/one", feed: "one" } }, reused = { ...scope, project: { folder: "/projects/one", feed: "reused" } };
+    const kept = async (from: DeliveryScope) => Object.fromEntries((await b.read(from)).replies.map(row => [row.reply.message, row.unfiled ? "unfiled" : "own"]));
+    for (const [from, message] of [[scope, "before filing"], [local, "before enrolling"], [one, "from one"], [reused, "from reused"], [two, "from two"]] as const) {
       expect(await a.persistReply(from, { ...reply, message }, fence)).toBe(true);
     }
-    expect(await kept(one)).toEqual([["from one", false], ["before filing", true]]);
-    expect(await kept(two)).toEqual([["from two", false], ["before filing", true]]);
-    expect(await kept(scope)).toEqual([["before filing", false]]);
+    expect(await kept(one)).toEqual({ "from one": "own", "before enrolling": "unfiled", "before filing": "unfiled" });
+    expect(await kept(reused)).toEqual({ "from reused": "own", "before enrolling": "unfiled", "before filing": "unfiled" });
+    expect(await kept(two)).toEqual({ "from two": "own", "before filing": "unfiled" });
+    expect(await kept(scope)).toEqual({ "before filing": "unfiled" });
+    const history = new ConversationHistory();
+    history.currentSession = scope.session;
+    for (const row of (await b.read(one)).replies) if (row.unfiled) history.hydrateReply({ ...row.reply, session: "" }, 1_000, true);
+    history.reply({ ...reply, message: "a new reply 42" }, 2_000);
+    expect(history.visibleEvents().map(event => event.kind === "reply" && event.value.message)).toEqual(["a new reply 42"]);
+    expect(history.earlierSessions()[0]!.events).toHaveLength(2);
     expect(await a.scopes({ id: scope.hub, baseUrl: scope.baseUrl, deviceId: scope.device } as never)).toEqual([scope]);
   });
   it("a committed reply is durable before ACK authorization and dedupes after lost ACK", async () => {

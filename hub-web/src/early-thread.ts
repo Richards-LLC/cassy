@@ -7,7 +7,7 @@ export function threadBeforePanes(input: {
   history: ConversationHistory | undefined;
 }): boolean {
   return input.placeholder === "connecting"
-    && (input.history?.visibleEvents().length ?? 0) > 0;
+    && ((input.history?.visibleEvents().length ?? 0) > 0 || (input.history?.earlierSessions().length ?? 0) > 0);
 }
 
 export function gridPlaceholder(grid: HTMLElement): GridPlaceholder {

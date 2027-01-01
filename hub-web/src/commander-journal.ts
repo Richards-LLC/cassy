@@ -1,15 +1,30 @@
 import { MAX_PENDING_SENDS, validPendingSend, type PendingSend } from "./conversation-store";
 import { RECEIPT_TIMEOUT_MS } from "./conversation-history";
-import type { MessageQueued, OperatorReply, StoredMachine } from "./types";
+import type { HubSession, MessageQueued, OperatorReply, StoredMachine } from "./types";
 
-export type DeliveryScope = { hub: string; baseUrl: string; device: string; session: string; accountState?: "unenrolled" | "unsupported"; project?: string };
+export type DeliveryScope = { hub: string; baseUrl: string; device: string; session: string; accountState?: "unenrolled" | "unsupported"; project?: ProjectIdentity };
+/** Whose database a session's reply numbers come from: its project folder and, once the project is enrolled, its inbox
+ * feed. A folder can be reused by another project, and two checkouts can share a feed, so neither is enough alone. */
+export type ProjectIdentity = { folder: string; feed?: string };
+type ProjectRow = Pick<HubSession, "project_dir" | "operator_project_id" | "started_at">;
+export const projectOf = (row?: ProjectRow): ProjectIdentity | undefined =>
+  row?.project_dir ? { folder: row.project_dir, ...(row.operator_project_id ? { feed: row.operator_project_id } : {}) } : undefined;
+export const projectKey = (project?: ProjectIdentity): string => project ? JSON.stringify([project.folder, project.feed ?? null]) : "";
+/** Whether two catalog rows with one session name are one conversation. Gaining or losing a feed is the same
+ * conversation only when it is still the same running session. */
+export function sameConversation(a: ProjectRow, b: ProjectRow): boolean {
+  const before = projectOf(a), now = projectOf(b);
+  if (before && now && (before.folder !== now.folder || (before.feed && now.feed && before.feed !== now.feed))) return false;
+  return projectKey(before) === projectKey(now) ? Boolean(now) || a.started_at === b.started_at
+    : a.started_at !== undefined && a.started_at === b.started_at;
+}
 export type CredentialFence = { credentialId: string; generation: number };
 export const DELIVERY_DB = "cas-commander-delivery-v1";
 export const scopeKey = (scope: DeliveryScope): string => JSON.stringify([scope.hub, scope.baseUrl, scope.device, scope.session]);
-// Reply numbers belong to a project's database, so a kept reply is filed under its project's folder too. The folder
+// Reply numbers belong to a project's database, so a kept reply is filed under its project too. The project
 // goes in the stored session name: a tab still running the previous version then leaves the row alone.
-const replyScope = ({ project, ...scope }: DeliveryScope): DeliveryScope => project ? { ...scope, session: JSON.stringify([scope.session, project]) } : scope;
-export function deliveryScope(machine: StoredMachine, session: string, project?: string): DeliveryScope {
+const replyScope = ({ project, ...scope }: DeliveryScope): DeliveryScope => project ? { ...scope, session: JSON.stringify([scope.session, projectKey(project)]) } : scope;
+export function deliveryScope(machine: StoredMachine, session: string, project?: ProjectIdentity): DeliveryScope {
   const enrollment = (machine as StoredMachine & { accountEnrollment?: { state?: unknown } }).accountEnrollment;
   const accountState = enrollment === undefined || enrollment.state === "unenrolled" ? "unenrolled" : "unsupported";
   return { hub: machine.id, baseUrl: machine.baseUrl, device: machine.deviceId, session, accountState, ...(project ? { project } : {}) };
@@ -19,10 +34,10 @@ export function credentialFence(machine: StoredMachine): CredentialFence {
 }
 export type JournalReceipt = MessageQueued & { sentAt: number };
 export type JournalSend = { key: string; scope: DeliveryScope; send?: PendingSend; receipt?: JournalReceipt; revision: number; updatedAt: number; flight?: CredentialFence; owner?: string; claim?: string };
-export type StoredReply = { key: string; scope: DeliveryScope; session?: string; reply: OperatorReply; persistedAt: number;
-  /** Kept without a project, so nothing says whose number it is. */
+export type StoredReply = { key: string; scope: DeliveryScope; session?: string; project?: ProjectIdentity; reply: OperatorReply; persistedAt: number;
+  /** Not known to come from the project asked for, so its number says nothing about that project's replies. */
   unfiled?: boolean };
-type ReplyWrite = { scope: DeliveryScope; session: string; reply: OperatorReply; fence: CredentialFence; done: (saved: boolean) => void };
+type ReplyWrite = { scope: DeliveryScope; session: string; project?: ProjectIdentity; reply: OperatorReply; fence: CredentialFence; done: (saved: boolean) => void };
 type Block = { key: string; credentialId: string };
 const itemKey = (scope: DeliveryScope, id: string | number) => JSON.stringify([scopeKey(scope), id]);
 const blockKey = (hub: string, fence: CredentialFence) => JSON.stringify(["revoked", hub, fence.credentialId]);
@@ -33,10 +48,12 @@ const RETENTION_MS = 90 * 24 * 60 * 60 * 1_000;
 const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
 const finiteTime = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0;
 const boundedText = (value: unknown, limit = 64_000): value is string => typeof value === "string" && value.length <= limit;
+const validProject = (value: unknown): value is ProjectIdentity => object(value) && boundedText(value.folder, 1_000) && Boolean(value.folder)
+  && (value.feed === undefined || boundedText(value.feed, 1_000));
 function validScope(value: unknown): value is DeliveryScope {
   return object(value) && ["hub", "baseUrl", "device", "session"].every(key => boundedText(value[key], 2_000) && Boolean(value[key]))
     && (value.accountState === undefined || value.accountState === "unenrolled")
-    && (value.project === undefined || boundedText(value.project, 1_000));
+    && (value.project === undefined || validProject(value.project));
 }
 function validFence(value: unknown): value is CredentialFence {
   return object(value) && boundedText(value.credentialId, 2_000) && Boolean(value.credentialId)
@@ -86,6 +103,7 @@ function normalizedReply(value: unknown): OperatorReply | undefined {
 }
 function validReplyRow(value: unknown): value is StoredReply {
   return object(value) && validScope(value.scope) && finiteTime(value.persistedAt) && (value.session === undefined || boundedText(value.session, 2_000))
+    && (value.project === undefined || validProject(value.project))
     && Boolean(normalizedReply(value.reply)) && value.key === itemKey(value.scope, (value.reply as OperatorReply).notification_id);
 }
 function survivingRows<T extends { key: string }>(store: IDBObjectStore, rows: unknown[], valid: (row: unknown) => row is T, stamp: (row: T) => number, now: number): T[] {
@@ -166,9 +184,14 @@ export class CommanderJournal {
       };
       replies.onsuccess = () => {
         const rows = survivingRows(replyStore, replies.result, validReplyRow, row => row.persistedAt, this.now());
-        const wanted = scopeKey(replyScope(scope)), unfiled = scopeKey(scope);
-        stored = rows.filter(row => [wanted, unfiled].includes(scopeKey(row.scope)))
-          .map(row => ({ ...row, reply: normalizedReply(row.reply)!, ...(scopeKey(row.scope) === wanted ? {} : { unfiled: true }) }));
+        const wanted = scopeKey(replyScope(scope)), asked = scope.project;
+        stored = rows.flatMap(row => {
+          const own = asked !== undefined && scopeKey(row.scope) === wanted, kept = row.project;
+          // From before this project was known, before it was enrolled, or from another checkout of it.
+          const related = scopeKey({ ...row.scope, session: row.session ?? row.scope.session }) === scopeKey(scope)
+            && (!kept || (asked !== undefined && (kept.feed ? kept.feed === asked.feed : kept.folder === asked.folder)));
+          return own || related ? [{ ...row, reply: normalizedReply(row.reply)!, ...(own ? {} : { unfiled: true }) }] : [];
+        });
         done({ sends: pending, replies: stored, receipts });
       };
     });
@@ -495,7 +518,7 @@ export class CommanderJournal {
     const normalized = normalizedReply(reply);
     if (!normalized) return false;
     return new Promise(resolve => {
-      this.replyWrites.push({ scope: replyScope(scope), session: scope.session, reply: normalized, fence, done: resolve });
+      this.replyWrites.push({ scope: replyScope(scope), session: scope.session, project: scope.project, reply: normalized, fence, done: resolve });
       if (!this.writingReplies) {
         this.writingReplies = true;
         queueMicrotask(() => { void this.flushReplyWrites(); });
@@ -520,7 +543,7 @@ export class CommanderJournal {
     } finally { this.writingReplies = false; }
   }
   private async commitReplies(writes: ReplyWrite[]): Promise<boolean[]> {
-    const { scope, session, fence } = writes[0];
+    const { scope, session, project, fence } = writes[0];
     const saved = writes.map(() => false);
     const accepted = await this.current(scope);
     if (!accepted || !sameFence(accepted, fence)) return saved;
@@ -541,7 +564,7 @@ export class CommanderJournal {
             if (raw !== undefined && !existing) return;
             if (existing && JSON.stringify(normalizedReply(existing.reply)) !== JSON.stringify(reply)) return;
             if (!existing || this.now() - existing.persistedAt > RETENTION_MS) {
-              const row = { key, scope, ...(session === scope.session ? {} : { session }), reply, persistedAt: this.now() } satisfies StoredReply;
+              const row = { key, scope, ...(session === scope.session ? {} : { session }), ...(project ? { project } : {}), reply, persistedAt: this.now() } satisfies StoredReply;
               store.put(row); rows.set(key, row); written.add(key);
             }
             saved[index] = true;

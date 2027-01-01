@@ -4,8 +4,8 @@ import { test, expect, journeyPart, type Journey } from "./journey";
 import { journeyDay, journeyNow } from "./clock";
 import { HubDouble } from "./hub-double";
 import { journalRows } from "./commander-journal-storage";
-import { openConversation } from "./responsive-goals";
-import { operatorCloudDouble, routeOperatorCloud } from "./operator-cloud-route";
+import { openConversation, showConversationList } from "./responsive-goals";
+import { OPERATOR_CLOUD, operatorCloudDouble, routeOperatorCloud } from "./operator-cloud-route";
 
 const SESSION = "cas-src-amber-fox-29";
 const HUB = "hub-soundwave";
@@ -763,10 +763,10 @@ test("HUB-J19 unavailable or unshipped reply permissions never block history (ca
 });
 
 test("HUB-J19 two projects sharing a session name keep their own replies", journeyPart, async ({ page, journey, context }) => {
-  const other = "github.com/richards-llc/storefront";
+  const other = "github.com/richards-llc/storefront", third = "github.com/richards-llc/warehouse";
   const cloud = operatorCloudDouble();
   const commandKey = (await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"])) as CryptoKeyPair;
-  await cloud.enrollMachine(HUB, [PROJECT, other], new Uint8Array(await crypto.subtle.exportKey("raw", commandKey.publicKey)), "soundwave");
+  await cloud.enrollMachine(HUB, [PROJECT, other, third], new Uint8Array(await crypto.subtle.exportKey("raw", commandKey.publicKey)), "soundwave");
   await cloud.appendSessionEvent({ hubId: HUB, projectId: PROJECT, sessionId, plaintext: supervisorTurn(901, "Cassy answer.", journeyDay(1, 9)) });
   const long = Buffer.from(JSON.stringify(supervisorTurn(901, `${"Storefront detail. ".repeat(3_000)}Storefront answer.`, journeyDay(1, 10))));
   const size = 32 * 1024, parts = Math.ceil(long.length / size);
@@ -841,6 +841,41 @@ test("HUB-J19 two projects sharing a session name keep their own replies", journ
     await page.reload();
     await openConversation(page, "storefront");
     for (const reply of ["Storefront answer.", "Storefront live reply.", "Storefront late reply."]) await expect(log).toContainText(reply);
+    await expect(log).not.toContainText("Cassy");
+  });
+  await journey.stage("A third project reuses the folder and the numbers: each reply shows once", async () => {
+    await cloud.appendSessionEvent({ hubId: HUB, projectId: third, sessionId, plaintext: supervisorTurn(901, "Warehouse answer.", journeyDay(0, 1)) });
+    hub.moveToProject(HUB, SESSION, { ...storefront, cloud_project_id: third, operator_project_id: third });
+    await hub.waitFor(() => hub.hasSocket(SESSION));
+    hub.supervisorSays(SESSION, "Warehouse live reply.", { notification_id: 902 });
+    await nextReplay(page);
+    for (const reply of ["Warehouse answer.", "Warehouse live reply."]) await expect(log.getByText(reply, { exact: true })).toHaveCount(1, { timeout: 15_000 });
+    await expect(log).not.toContainText("Storefront");
+    await expect.poll(keptReplies).toEqual(["902 Cassy live reply.", "902 Storefront live reply.", "902 Warehouse live reply.", "904 Storefront late reply."]);
+  });
+  await journey.stage("Offline, replies an earlier version kept without a project are still readable", async () => {
+    await page.evaluate(() => new Promise<void>((resolve, reject) => {
+      const request = indexedDB.open("cas-commander-delivery-v1", 1);
+      request.onsuccess = () => {
+        const tx = request.result.transaction("replies", "readwrite"), store = tx.objectStore("replies"), all = store.getAll();
+        all.onsuccess = () => {
+          const row = all.result.find(item => item.reply.message === "Cassy live reply.");
+          const scope = { ...row.scope, session: row.session };
+          store.clear();
+          store.put({ key: JSON.stringify([JSON.stringify([scope.hub, scope.baseUrl, scope.device, scope.session]), 902]), scope, reply: row.reply, persistedAt: row.persistedAt });
+        };
+        tx.oncomplete = () => { request.result.close(); resolve(); };
+        tx.onabort = () => reject(tx.error);
+      };
+    }));
+    await hub.down(HUB, { sockets: "close" });
+    await page.context().unroute(`${OPERATOR_CLOUD}/api/operator/**`);
+    await page.reload();
+    await showConversationList(page);
+    await page.getByRole("navigation", { name: "Choose a supervisor" }).getByRole("button", { name: /^storefront on / }).first().click();
+    const earlier = page.getByRole("region", { name: "Earlier sessions" }).getByRole("group");
+    await earlier.locator("summary").click();
+    await expect(earlier).toContainText("Cassy live reply.");
     await expect(log).not.toContainText("Cassy");
   });
 });

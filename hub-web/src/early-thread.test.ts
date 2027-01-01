@@ -16,6 +16,14 @@ describe("the thread before the session attaches (cas-fc2c)", () => {
     expect(threadBeforePanes({ placeholder: "connecting", history: keptThread() })).toBe(true);
   });
 
+  it("shows a conversation whose only kept replies have no session recorded", () => {
+    const history = new ConversationHistory();
+    history.currentSession = "s";
+    history.hydrateReply({ notification_id: 42, reply_to: null, message: "Kept", summary: "", device_id: "phone", session: "" }, at(9, 0), true);
+    expect(history.visibleEvents()).toEqual([]);
+    expect(threadBeforePanes({ placeholder: "connecting", history })).toBe(true);
+  });
+
   it("waits for the session when there is nothing kept to show", () => {
     expect(threadBeforePanes({ placeholder: "connecting", history: new ConversationHistory() })).toBe(false);
     expect(threadBeforePanes({ placeholder: "connecting", history: undefined })).toBe(false);

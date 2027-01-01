@@ -127,7 +127,7 @@
 - **Tests:** crate unit tests, `cas-cli/src/*_app_tests/`, and `cas-cli/tests/`; process env isolation uses `TestEnvGuard`. Browser tests use Vitest (`hub-web/src/`) and Playwright (`hub-web/e2e/`).
 - **Docs:** `cas-cli/docs/ARCHITECTURE.md`, `cas-cli/docs/CONTRIBUTING.md`, `docs/RELEASE_SLACK_RUBRIC.md`, `docs/release-notes/`, `docs/release-reports/`, `docs/qa/`, `docs/PRODUCT_OVERVIEW.md`.
 - **Generated docs:** `docs/product-overview.d/`, `docs/qa/bug-families/` (transient), `scripts/doc-fragments.py` — fragment lint and release-time compilation.
-- **Local checks:** `scripts/check-doc-identifiers.py`, `scripts/check-crate-architecture.py`, `scripts/check-test-shape.py`, `scripts/check-assignee-matching.py`, `scripts/ci-test-impact.py` (worker test order).
+- **Local checks:** `scripts/check-doc-identifiers.py`, `scripts/check-crate-architecture.py`, `scripts/check-test-shape.py`, `scripts/check-assignee-matching.py`, `scripts/playwright-attribution.py` (browser failure attribution).
 - **Release:** `scripts/find-release-prebuild.sh`, `.github/workflows/{release-prebuild,release,install-path-proof}.yml`.
 - **Config:** `.mcp.json`, `.claude/settings.json`, `.codex/hooks.json`, `crates/cas-runtime/src/config/`, `hub-web/DESIGN.md`.
 

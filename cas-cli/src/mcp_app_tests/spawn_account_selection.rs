@@ -490,15 +490,18 @@ printf '{"loggedIn":%s}\n' "${QB_LOCAL_CLAUDE:-false}"
     std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
     // Fake `agy usage --json` returning Gemini 20% used (80% left).
     let agy = bin.join("agy");
+    let agy_reset = (chrono::Utc::now() + chrono::Duration::days(7))
+        .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
     std::fs::write(
         &agy,
         r#"#!/bin/sh
 if [ "$1" = usage ]; then
-  printf '%s\n' '{"status":"SUCCESS","command":{"data":{"groups":[{"name":"Gemini models","buckets":[{"window":"weekly","remaining_fraction":0.8,"reset_time":"2027-01-01T00:00:00Z"}]}]}}}'
+  printf '%s\n' '{"status":"SUCCESS","command":{"data":{"groups":[{"name":"Gemini models","buckets":[{"window":"weekly","remaining_fraction":0.8,"reset_time":"AGY_RESET"}]}]}}}'
   exit 0
 fi
 exit 1
-"#,
+"#
+        .replace("AGY_RESET", &agy_reset),
     )
     .unwrap();
     std::fs::set_permissions(&agy, std::fs::Permissions::from_mode(0o755)).unwrap();

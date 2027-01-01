@@ -64,20 +64,15 @@ Base URL: the fixture server playwright.config.ts starts on this checkout's own 
 
 **Seed:** `e2e/seed.spec.ts`
 
-#### 4.1. Collapsed gate updates expand and collapse without losing the pending ask
+#### 4.1. Both gate updates remain visible alongside the pending ask
 
 **File:** `e2e/generated/conversation-ask-status-history.spec.ts`
 
 **Steps:**
 
   1. From a fresh page, navigate to /?fixture=conversation-ask.
-    - expect: The gate progress appears as one condensed update with a Show full update button.
-    - expect: The pending question remains in the Waiting on you region.
-  2. Click Show full update.
     - expect: The history shows both “Gate started · 0 of 14 targets” and “gate 11 of 14 targets green”.
-    - expect: The toggle becomes Show less and the pending question remains available.
-  3. Click Show less.
-    - expect: The gate progress is condensed again and Show full update returns; fail if the pending ask or blocker disappears.
+    - expect: The pending question and blocker remain visible.
 
 ### 5. Pairing entry
 

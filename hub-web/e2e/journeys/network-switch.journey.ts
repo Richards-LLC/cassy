@@ -68,7 +68,7 @@ async function sendNow(page: Page, text: string): Promise<void> {
 }
 async function holdJournalWrites(page: Page): Promise<void> {
   await page.evaluate(() => new Promise<void>((resolve, reject) => {
-    const request = indexedDB.open("cas-commander-delivery-v1", 1);
+    const request = indexedDB.open("cas-commander-delivery-v2", 1);
     request.onupgradeneeded = () => request.transaction?.abort();
     request.onerror = () => reject(request.error);
     request.onsuccess = () => {

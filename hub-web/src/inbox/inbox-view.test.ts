@@ -35,7 +35,8 @@ function view(state: InboxState, events: InboxEvent[] = [], presence?: PresenceS
     snapshot: async () => snapshot,
     beginSignIn: vi.fn(async () => undefined),
     pollSignIn: vi.fn(async () => null),
-    commandScopes: () => [],
+    commandScopes: (): ReturnType<OperatorInboxController["commandScopes"]> => [],
+    queueMessage: vi.fn(),
     machines: async () => [],
     refreshPresence: vi.fn(async () => undefined),
     canManageMonitoring: () => manage,
@@ -53,6 +54,26 @@ afterEach(() => {
 });
 
 describe("operator inbox view (cas-9b7d QA round 1)", () => {
+  it("keeps a draft addressed to the original database when the same session is replaced", () => {
+    const turn = (database_id: string, id: string) => ({ ...event(id, "verified"), plaintext: {
+      type: "cas.operator.turn", v: 1, session_name: "quiet-hawk",
+      snapshot: { database_id, target: "operator", prompt_id: 1, prompt: database_id },
+    } });
+    const { inbox, snapshot, controller } = view({ kind: "ready", accountHint: null, label: "Phone" }, [turn("original", "1")]);
+    snapshot.machines = [{ machineId: "machine", hubId: "hub-1", label: "Atlas", status: "active", projects: [] }];
+    controller.commandScopes = () => [{ hub_id: "hub-1", project_id: "proj", session_id: "sess", operations: ["operator_message"] }];
+    const draft = () => inbox.dialog.querySelector<HTMLTextAreaElement>("#operator-inbox-reply")!;
+    inbox.dialog.querySelector<HTMLButtonElement>(".operator-inbox-thread")!.click();
+    draft().value = "For the original";
+    draft().dispatchEvent(new Event("input"));
+    snapshot.events.push(turn("replacement", "2"));
+    inbox.render();
+    expect(draft().value).toBe("For the original");
+    expect(inbox.dialog.querySelector(".operator-inbox-turns")!.textContent).not.toContain("replacement");
+    inbox.dialog.querySelector<HTMLButtonElement>("#operator-inbox-send")!.click();
+    expect(controller.queueMessage).toHaveBeenCalledWith(expect.objectContaining({ databaseId: "original" }), "For the original");
+  });
+
   it("declares an empty inbox only after replay completes, and names a read outage", () => {
     const { inbox, snapshot } = view({ kind: "ready", accountHint: null, label: "Phone" });
     snapshot.replay = { kind: "loading" };

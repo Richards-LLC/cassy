@@ -2,6 +2,12 @@
 -- ?1 = exact factory session; ?2 = observation time (RFC3339 UTC).
 WITH messages AS (
     SELECT * FROM prompt_queue WHERE factory_session = ?1
+), enrolled AS (
+    SELECT o.event_id, c.receipt_kind
+    FROM operator_cloud_outbox c
+    LEFT JOIN operator_cloud_parts p ON p.event_id=c.event_id
+    JOIN operator_delivery_outbox o ON o.event_id=COALESCE(p.turn_id,c.event_id)
+    WHERE o.factory_session=?1
 ), surfaced AS (
     SELECT s.* FROM prompt_queue_recipient_seen s JOIN messages p ON p.id=s.prompt_id
     WHERE s.source IN ('hook_surfaced', 'inbox_poll', 'observed_wake')
@@ -32,13 +38,10 @@ SELECT
     -- only with that snapshot, so a local row without one was never enrolled.
     -- A receipt proves the cloud retained the event, not that anyone read it;
     -- an expired tombstone is not retention.
-    (SELECT COUNT(*) FROM operator_cloud_outbox c JOIN operator_delivery_outbox o
-      ON o.event_id=c.event_id WHERE o.factory_session=?1) operator_events,
-    (SELECT COUNT(*) FROM operator_cloud_outbox c JOIN operator_delivery_outbox o
-      ON o.event_id=c.event_id WHERE o.factory_session=?1
-      AND c.receipt_kind IN ('stored','duplicate')) operator_receipts,
+    (SELECT COUNT(*) FROM enrolled) operator_events,
+    (SELECT COUNT(*) FROM enrolled WHERE receipt_kind IN ('stored','duplicate')) operator_receipts,
     (SELECT COUNT(*) FROM operator_delivery_outbox o WHERE o.factory_session=?1
-      AND NOT EXISTS(SELECT 1 FROM operator_cloud_outbox c WHERE c.event_id=o.event_id))
+      AND NOT EXISTS(SELECT 1 FROM enrolled e WHERE e.event_id=o.event_id))
       operator_unenrolled,
     (SELECT COALESCE(SUM(o.body_count-1),0) FROM communication_body_observations o
       JOIN messages p ON p.id=o.prompt_id) duplicate_body_reads,

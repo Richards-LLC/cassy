@@ -74,6 +74,45 @@ fn cas_7e24_false_abandon_pass_and_breach() {
 }
 
 #[test]
+fn multipart_receipts_count_and_prevent_early_retention() {
+    use crate::{OperatorFeedBinding, OperatorTurn, OperatorTurnMetadata, QueueOrigin};
+
+    let (_temp, queue, conn) = fixture();
+    queue.bind_operator_feed(&OperatorFeedBinding {
+        account_id: "acct".into(), machine_id: "machine".into(), hub_id: "hub".into(),
+        project_id: "project".into(), bound_at: NOW.into(),
+    }).unwrap();
+    let id = queue.record_operator_turn(&OperatorTurn {
+        source: "supervisor", target: "operator", prompt: &"x".repeat(200_000),
+        factory_session: Some("multipart"),
+        metadata: OperatorTurnMetadata {
+            origin: Some(&QueueOrigin::Daemon),
+            occurred_at: Some(Utc::now() - chrono::Duration::days(2)),
+            ..Default::default()
+        },
+    }).unwrap().id();
+    queue.mark_processed(id).unwrap();
+    let metrics = || measure(&conn, "multipart", NOW).unwrap();
+    let pending = metrics();
+    assert!(pending.operator_events > 1);
+    assert_eq!((pending.operator_receipts, pending.operator_unenrolled), (0, Some(0)));
+    let settle = |offset| conn.execute(
+        "UPDATE operator_cloud_outbox SET feed_generation='1',key_epoch='1',ciphertext='sealed',
+          digest='digest',receipt_kind='stored',receipt_at=?1 WHERE event_id IN
+          (SELECT event_id FROM operator_cloud_parts ORDER BY event_id LIMIT -1 OFFSET ?2)",
+        params![NOW, offset],
+    ).unwrap();
+    settle(1);
+    queue.prune_settled_operator_turns_batch(3600, 100).unwrap();
+    assert_eq!(metrics().operator_receipts, pending.operator_events - 1);
+    settle(0);
+    assert_eq!(metrics().operator_receipts, pending.operator_events);
+    queue.prune_settled_operator_turns_batch(3600, 100).unwrap();
+    assert!(queue.operator_delivery_event(id).unwrap().is_none());
+    assert_eq!(scalar(&conn, "SELECT COUNT(*) FROM operator_cloud_parts", []), 0);
+}
+
+#[test]
 fn cas_7e24_operator_receipts_pass_and_breach() {
     let (_temp, _queue, conn) = fixture();
     let m = values(&conn);

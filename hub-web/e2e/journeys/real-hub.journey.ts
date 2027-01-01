@@ -234,10 +234,6 @@ test(
         await expect(page.getByRole("log")).toContainText(message, {
           timeout: 15_000,
         });
-        const more = page
-          .getByRole("log")
-          .getByRole("button", { name: "Show full update", exact: true });
-        if (await more.isVisible()) await more.click();
         await expect(
           page.getByRole("log").getByText(message, { exact: true }),
         ).toHaveCount(1);
@@ -891,7 +887,7 @@ test("HUB-J14 real hub hides stopped sessions and recovers running sessions", {
     await expect(page.locator(".project-card")).toHaveCount(0);
     await expect(page.locator('[data-attention-id*=":stopped-send:"]')).toBeVisible();
     const readSaved = async () => journalSends = await page.evaluate(async () => {
-      const db = await new Promise<IDBDatabase>((resolve, reject) => { const r = indexedDB.open("cas-commander-delivery-v1", 1); r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error); });
+      const db = await new Promise<IDBDatabase>((resolve, reject) => { const r = indexedDB.open("cas-commander-delivery-v2", 1); r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error); });
       try { return await new Promise<unknown[]>((resolve, reject) => { const r = db.transaction("sends").objectStore("sends").getAll(); r.onsuccess = () => resolve(r.result.map(row => row.send).filter(Boolean)); r.onerror = () => reject(r.error); }); } finally { db.close(); }
     });
     await expect.poll(readSaved).toEqual(expect.arrayContaining([expect.objectContaining({ text: "Keep this stopped-session instruction", state: "error" })]));

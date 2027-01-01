@@ -12,6 +12,7 @@ pub(super) const TRANSCRIPT_TAIL_BYTES: u64 = 4 * 1024 * 1024;
 
 #[derive(Debug)]
 pub(super) struct CompletedTurn {
+    pub(super) row: usize,
     pub(super) key: String,
     pub(super) started_at: DateTime<Utc>,
     pub(super) completed_at: DateTime<Utc>,
@@ -427,6 +428,7 @@ pub(super) fn terminal_inputs(values: &[Value], cli: cas_mux::SupervisorCli) -> 
 
 /// Text the supervisor wrote between tool calls.
 pub(super) struct ProgressNote {
+    pub(super) row: usize,
     pub(super) key: String,
     pub(super) at: DateTime<Utc>,
     pub(super) text: String,
@@ -436,7 +438,7 @@ pub(super) struct ProgressNote {
 /// waiting on its Stop hooks (`end_turn`) is never one of them. Grok and agy
 /// transcripts carry no such mark.
 pub(super) fn progress_notes(values: &[Value], cli: cas_mux::SupervisorCli) -> Vec<ProgressNote> {
-    values.iter().filter_map(|value| {
+    values.iter().enumerate().filter_map(|(row, value)| {
         let field = |path: &str| value.pointer(path).and_then(Value::as_str);
         let (key, text) = match cli {
             cas_mux::SupervisorCli::Claude
@@ -451,11 +453,11 @@ pub(super) fn progress_notes(values: &[Value], cli: cas_mux::SupervisorCli) -> V
                 (field("/payload/id")?, text_blocks(value, "/payload/content", "output_text")?),
             cas_mux::SupervisorCli::OpenCode => {
                 let (key, text) = opencode_text(value, "note")?;
-                return Some(ProgressNote { key, at: timestamp(value)?, text });
+                return Some(ProgressNote { row, key, at: timestamp(value)?, text });
             }
             _ => return None,
         };
-        Some(ProgressNote { key: key.to_owned(), at: timestamp(value)?, text })
+        Some(ProgressNote { row, key: key.to_owned(), at: timestamp(value)?, text })
     }).collect()
 }
 
@@ -481,6 +483,7 @@ fn settle_claude_turn(
     status: &mut Option<ClaudeInput>,
     text: String,
     completed_at: DateTime<Utc>,
+    row: usize,
 ) {
     let status_only = inputs.is_empty();
     if status_only {
@@ -488,6 +491,7 @@ fn settle_claude_turn(
     }
     if let Some(input) = inputs.first() {
         turns.push(CompletedTurn {
+            row,
             key: input.key.clone(), started_at: input.at, completed_at,
             text, commander_id: inputs.iter().rev().find_map(|input| input.commander_id),
             commander_ids: inputs.iter().filter_map(|input| input.commander_id).collect(),
@@ -515,7 +519,7 @@ pub(super) fn completed_turns(values: &[Value], cli: cas_mux::SupervisorCli) -> 
         && values.iter().any(claude_stop_settled);
     // The held answer's record uuid: its Stop-hook feedback is its child.
     let mut held: Option<String> = None;
-    for value in values {
+    for (row, value) in values.iter().enumerate() {
         let Some(at) = timestamp(value) else { continue };
         match cli {
             cas_mux::SupervisorCli::Claude => {
@@ -534,7 +538,7 @@ pub(super) fn completed_turns(values: &[Value], cli: cas_mux::SupervisorCli) -> 
                     if claude_stop_settled(value) || input.is_some() {
                         held = None;
                         if let Some(text) = final_text.take() {
-                            settle_claude_turn(&mut turns, &mut claude_inputs, &mut claude_status, text, at);
+                            settle_claude_turn(&mut turns, &mut claude_inputs, &mut claude_status, text, at, row);
                         }
                     }
                 }
@@ -609,7 +613,7 @@ pub(super) fn completed_turns(values: &[Value], cli: cas_mux::SupervisorCli) -> 
                         && value.get("subtype").and_then(Value::as_str) == Some("turn_duration"));
                 if finished && let Some(text) = final_text.take()
                 {
-                    settle_claude_turn(&mut turns, &mut claude_inputs, &mut claude_status, text, at);
+                    settle_claude_turn(&mut turns, &mut claude_inputs, &mut claude_status, text, at, row);
                 }
             }
             cas_mux::SupervisorCli::Codex => {
@@ -667,6 +671,7 @@ pub(super) fn completed_turns(values: &[Value], cli: cas_mux::SupervisorCli) -> 
                             .and_then(Value::as_str);
                         if completed_id.is_none_or(|id| id == key) {
                             turns.push(CompletedTurn {
+                                row,
                                 key,
                                 started_at: begun,
                                 completed_at: at,
@@ -725,6 +730,7 @@ pub(super) fn completed_turns(values: &[Value], cli: cas_mux::SupervisorCli) -> 
                             (started.take(), final_text.take(), key) {
                             let ids = started_prompt.as_deref().map(commander_markers).unwrap_or_default();
                             turns.push(CompletedTurn {
+                                row,
                                 key: key.to_owned(), started_at: begun, completed_at: at,
                                 text, commander_id: ids.last().copied(), commander_ids: ids,
                                 prompt: started_prompt.take(),
@@ -744,6 +750,7 @@ pub(super) fn completed_turns(values: &[Value], cli: cas_mux::SupervisorCli) -> 
                     && let Some((key, begun, _)) = started.take() {
                     let ids = started_prompt.as_deref().map(commander_markers).unwrap_or_default();
                     turns.push(CompletedTurn {
+                        row,
                         key, started_at: begun, completed_at: at, text: text.to_owned(),
                         commander_id: ids.last().copied(), commander_ids: ids,
                         prompt: started_prompt.take(),
@@ -768,7 +775,7 @@ pub(super) fn completed_turns(values: &[Value], cli: cas_mux::SupervisorCli) -> 
                     Some("turn_ended") if value["outcome"] != "interrupted" => {
                         let text = value["text"].as_str().unwrap_or_default().trim();
                         if !text.is_empty() {
-                            settle_claude_turn(&mut turns, &mut claude_inputs, &mut claude_status, text.to_owned(), at);
+                            settle_claude_turn(&mut turns, &mut claude_inputs, &mut claude_status, text.to_owned(), at, row);
                         }
                     }
                     _ => {}

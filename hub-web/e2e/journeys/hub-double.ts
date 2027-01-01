@@ -29,6 +29,9 @@ export type Session = {
   standby?: boolean;
   last_activity_at?: string;
   last_activity?: string;
+  database_id?: string;
+  notification_head?: number;
+  feed_project_id?: string;
   cloud_project_id?: string;
   harness?: "claude" | "codex" | "grok" | "agy" | "opencode";
   model?: string;

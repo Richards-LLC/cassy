@@ -28,7 +28,9 @@ use super::jws::{IssuerKeys, TYP_EPOCH_MANIFEST};
 use super::machine::{MachinePrincipal, MachineTransport};
 use super::{AppendOutcome, Failure, MachineRelay, Position, SealedEvent};
 
-const BATCH: usize = 100;
+// Even a batch of maximum-sized parts must fit the 1 MiB append
+// after base64 expansion and routing metadata.
+const BATCH: usize = 22;
 const LEASE_SECONDS: i64 = 60;
 
 /// The verified active epoch for sealing.

@@ -1703,8 +1703,9 @@ pub fn a_codex_turn_longer_than_the_tail_answers_its_devices_questions_once_cas_
     append(vec![start("long"), input("developer", &[foreign, other_device, early]), stray_completion,
         tool(), input("user", &[waiting, late]), unframed]);
     assert_eq!(replies(false), [], "an unfinished turn answers nobody");
-    append(end("long", "All green."));
-    let answered = ("phone".to_owned(), "All green.".to_owned(), Some(late), vec![early, waiting]);
+    let full = format!("All green.\n{}\nLast line.", "世界🌍".repeat(20_000));
+    append(end("long", &full));
+    let answered = ("phone".to_owned(), full, Some(late), vec![early, waiting]);
     assert_eq!(replies(false), [answered.clone()],
         "one reply, to the last question, settling only its own device's earlier ones");
     for id in [early, waiting, late] { assert!(queue.supervisor_answered("factory-1", id).unwrap()); }
@@ -2540,8 +2541,8 @@ pub fn mirrored_supervisor_replies_bind_only_verified_inline_images_cas_678b3620
     let turns = vec![
         serde_json::json!({"timestamp": at(0), "type": "event_msg", "payload": {"type": "task_started", "turn_id": "turn-img"}}),
         serde_json::json!({"timestamp": at(1), "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Show QA proof"}]}}),
-        serde_json::json!({"timestamp": at(2), "type": "response_item", "payload": {"id": "note-img-1", "type": "message", "role": "assistant", "phase": "commentary", "content": [{"type": "output_text", "text": "Progress check ![Progress shot](artifact:art-progress-note)"}]}}),
-        serde_json::json!({"timestamp": at(3), "type": "response_item", "payload": {"type": "message", "role": "assistant", "phase": "final_answer", "content": [{"type": "output_text", "text": answer}]}}),
+        serde_json::json!({"timestamp": at(4), "type": "response_item", "payload": {"id": "note-img-1", "type": "message", "role": "assistant", "phase": "commentary", "content": [{"type": "output_text", "text": "Progress check ![Progress shot](artifact:art-progress-note)"}]}}),
+        serde_json::json!({"timestamp": at(4), "type": "response_item", "payload": {"type": "message", "role": "assistant", "phase": "final_answer", "content": [{"type": "output_text", "text": answer}]}}),
         serde_json::json!({"timestamp": at(4), "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "turn-img"}}),
     ];
 
@@ -2608,6 +2609,7 @@ pub fn mirrored_supervisor_replies_bind_only_verified_inline_images_cas_678b3620
         .iter()
         .find(|row| row.kind.as_deref() == Some("progress"))
         .expect("mirrored progress note");
+    assert_eq!(note_row.id, replies.iter().map(|row| row.id).min().unwrap());
     let note_payload: crate::factory::OperatorReplyPayload =
         serde_json::from_str(&note_row.prompt).unwrap();
     assert!(

@@ -18,9 +18,9 @@
 #
 # When the latest release is newer than `cas --version`, --once runs
 # `cas update --yes --version <x.y.z>`, checks `cas --version`, and completes
-# the release timer in the GitHub release notes: release.yml writes
-# "PR #N opened -> published" with a marker; the first host to install adds
-# "-> installed", the one timer from PR opened to installed. A failed install
+# the release timer in the GitHub release notes. The first host to install
+# adds GitHub's publication time and its install time to the PR opening
+# time recorded by release.yml in a single edit. A failed install
 # is retried after RELEASE_INSTALL_RETRY_SECONDS (default 600). Each newly seen
 # publication runs `cas release published` after the installed version is
 # verified; failed publications retry on that binary after newer installs.
@@ -158,9 +158,11 @@ installed_version() {
     "$cas_bin" --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1
 }
 
-# Replace "Installed: pending." with the install time and the full timer.
+# Use the publication we installed, but read the notes again in case another
+# host has already recorded its install.
 complete_timer() {
-    local tag="$1" installed_at="$2" body notes marker pr opened minutes host replacement
+    local tag="$1" installed_at="$2" publication="$3" published publication_time
+    local body notes marker pr opened minutes host replacement
     body="$("$gh_bin" api "repos/$repo/releases/tags/$tag" --jq .body 2>/dev/null)" || {
         log "could not read the $tag release notes; timer not completed"
         return 0
@@ -169,19 +171,35 @@ complete_timer() {
         return 0
     fi
     marker="$(grep -oE '<!-- cas-release-timer [^>]*-->' <<<"$body" | head -n 1 || true)"
+    [[ -n "$marker" && "$marker" != *" installed="* ]] || return 0
+    published="$(perl -MJSON::PP -MTime::Piece -0777 -ne '
+        my $stamp = decode_json($_)->{published_at};
+        exit 1 unless $stamp =~ /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/;
+        print Time::Piece->strptime($stamp, "%Y-%m-%dT%H:%M:%SZ")->epoch;
+    ' <<<"$publication")" || {
+        log "invalid publication time for $tag; timer not completed"
+        return 0
+    }
+    publication_time="published $(iso "$published")"
     pr="$(sed -n 's/.* pr=\([0-9]*\) .*/\1/p' <<<"$marker")"
     opened="$(sed -n 's/.* opened=\([0-9]*\) .*/\1/p' <<<"$marker")"
     host="${RELEASE_INSTALL_HOST:-$(hostname -s 2>/dev/null || echo host)}"
     if [[ -n "$pr" && -n "$opened" ]]; then
+        publication_time+=": $(( (published - opened + 59) / 60 )) min"
         minutes=$(( (installed_at - opened + 59) / 60 ))
         replacement="Installed on $host $(iso "$installed_at"). **PR #$pr opened → installed: $minutes min.**"
     else
         replacement="Installed on $host $(iso "$installed_at")."
     fi
     notes="$(mktemp "${TMPDIR:-/tmp}/cassy-publish-notes.XXXXXX")"
+    PUBLICATION_TIME="$publication_time" PUBLISHED="$published" \
     REPLACEMENT="$replacement" INSTALLED_AT="$installed_at" perl -pe '
-        s/Installed: pending\./$ENV{REPLACEMENT}/;
-        s/(<!-- cas-release-timer [^>]*?) -->/$1 installed=$ENV{INSTALLED_AT} -->/;
+        if (/^\*\*Release timer:\*\*/) {
+            # Older publishers wrote the preparation time here.
+            s/publication time pending|published [^.;]+/$ENV{PUBLICATION_TIME}/;
+            s/Installed: pending\./$ENV{REPLACEMENT}/;
+        }
+        s/(<!-- cas-release-timer [^>]*? published=)\d* -->/$1$ENV{PUBLISHED} installed=$ENV{INSTALLED_AT} -->/;
     ' <<<"$body" >"$notes"
     if "$gh_bin" release edit "$tag" --repo "$repo" --notes-file "$notes" >/dev/null; then
         log "release timer for $tag: $replacement"
@@ -432,7 +450,7 @@ run_once() {
         rm -f "$state_file"
         log "installed $tag in $(( $(now) - started )) s"
         (( status == 0 )) || log "cas update exited $status after installing $tag; its summary names the failed project refresh"
-        complete_timer "$tag" "$(now)"
+        complete_timer "$tag" "$(now)" "$publication"
         notify_published "$tag"
         queue_notice "$tag" "$state_dir/install-on-publish.pending.json"
         notify_installed "$tag"

@@ -25,7 +25,7 @@ cat >"$tmp/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$FAKE_LOG"
 case "$1 $2" in
-  "api repos/example/repo/releases/latest") printf '{"tag_name":"%s","published_at":"2026-11-05T23:00:00Z","draft":false}\n' "$FAKE_LATEST" ;;
+  "api repos/example/repo/releases/latest") printf '{"tag_name":"%s","published_at":"%s","draft":false}\n' "$FAKE_LATEST" "${FAKE_PUBLISHED_AT-2027-01-01T19:09:43Z}" ;;
   "api repos/example/repo/releases/tags/"*) cat "$FAKE_BODY" ;;
   "release edit")
     while (($#)); do [[ "$1" == --notes-file ]] && cp "$2" "$FAKE_BODY"; shift; done ;;
@@ -111,27 +111,31 @@ export PATH="$tmp/bin:$PATH"
 export GH_BIN="$tmp/bin/gh" CAS_BIN="$tmp/bin/cas" CAS_RELEASE_REPO=example/repo
 export FAKE_LOG="$tmp/log" FAKE_INSTALLED="$tmp/installed" FAKE_BODY="$tmp/body.md"
 export XDG_STATE_HOME="$tmp/state" RELEASE_INSTALL_HOST=testhost
-opened=1760500000
-published=$((opened + 20 * 60))
-installed=$((opened + 24 * 60))
+# GitHub published 33 seconds after notes preparation, crossing the 25 min mark.
+opened=1798829050
+published=1798830583
+installed=1798830730
 cat >"$FAKE_BODY" <<EOF
 - One shipped change.
 
 ---
 
-**Release timer:** PR #4242 opened x → published y: 20 min. Installed: pending.
-<!-- cas-release-timer pr=4242 opened=$opened published=$published -->
+**Release timer:** PR #4242 opened 2027-01-01T18:44:10Z → publication time pending. Installed: pending.
+<!-- cas-release-timer pr=4242 opened=$opened published= -->
 EOF
+
+echo 9.99.1 >"$FAKE_INSTALLED"
+FAKE_LATEST=v9.99.2 FAKE_PUBLISHED_AT= RELEASE_INSTALL_NOW=1798830550 "$installer" --once >/dev/null
+check '! grep -Eq "cas update|release edit" "$FAKE_LOG" && grep -q "published= -->" "$FAKE_BODY"' 'missing publication time leaves the timer pending'
 
 # 1. A newer release installs and completes the timer, even when a project
 # refresh failed after the binary became current.
-echo 9.99.1 >"$FAKE_INSTALLED"
 : >"$FAKE_LOG"
 FAKE_LATEST=v9.99.2 FAKE_REFRESH_FAILS=1 RELEASE_INSTALL_NOW="$installed" "$installer" --once >"$tmp/out" 2>&1
 check 'grep -q "^cas update --yes --version 9.99.2$" "$FAKE_LOG"' 'a newer release runs cas update for that version'
 check '[[ "$(cat "$FAKE_INSTALLED")" == 9.99.2 ]]' 'the host converges on the published version'
 check 'grep -q "<!-- cas-release-timer pr=4242 opened=$opened published=$published installed=$installed -->" "$FAKE_BODY"' 'the timer marker records the install time'
-check '! grep -q "Installed: pending" "$FAKE_BODY"' 'the pending timer is replaced'
+check 'grep -Fq "published 2027-01-01T19:09:43Z: 26 min. Installed on testhost 2027-01-01T19:12:10Z. **PR #4242 opened → installed: 28 min.**" "$FAKE_BODY"' 'the timer uses GitHub publication and independent install durations'
 
 check '[[ "$(grep -c "^cas release installed --receipt " "$FAKE_LOG")" == 1 ]]' 'cas-61e0: fake publication and verified install notify the owning supervisor once'
 if python3 - "$FAKE_LOG" <<'PY_INSTALL_ORDER'
@@ -303,21 +307,27 @@ FAKE_LATEST=v9.99.2 RELEASE_INSTALL_HOST=other "$installer" --once >/dev/null
 check 'cmp -s "$FAKE_BODY" "$tmp/before.md" && ! grep -q "release edit" "$FAKE_LOG"' 'a completed timer is not overwritten'
 
 # 4. A failed install is retried only after the back-off.
+cat >"$FAKE_BODY" <<EOF
+**Release timer:** publication time pending; no merged PR found for abc. Installed: pending.
+<!-- cas-release-timer pr= opened= published= -->
+EOF
 echo 9.99.2 >"$FAKE_INSTALLED"
 : >"$FAKE_LOG"
 set +e
-FAKE_LATEST=v9.99.3 FAKE_UPDATE_FAILS=1 RELEASE_INSTALL_NOW=2000 "$installer" --once >/dev/null
+FAKE_LATEST=v9.99.3 FAKE_UPDATE_FAILS=1 RELEASE_INSTALL_NOW=1798830600 "$installer" --once >/dev/null
 # shellcheck disable=SC2034 # Read by the assertion passed to check below.
 status=$?
 set -e
 check '[[ $status -ne 0 ]] && grep -q "^cas update --yes --version 9.99.3$" "$FAKE_LOG"' 'a failed install exits non-zero'
 check '! grep -q "^publish=" "$FAKE_LOG" && [[ -r "$XDG_STATE_HOME/cassy/install-on-publish.published.pending.d/v9.99.3.json" ]]' 'an unverified install keeps its publication pending without reconciling'
 : >"$FAKE_LOG"
-FAKE_LATEST=v9.99.3 FAKE_UPDATE_FAILS=1 RELEASE_INSTALL_NOW=2100 "$installer" --once >/dev/null || true
+FAKE_LATEST=v9.99.3 FAKE_UPDATE_FAILS=1 RELEASE_INSTALL_NOW=1798830700 "$installer" --once >/dev/null || true
 check '! grep -q "update" "$FAKE_LOG"' 'a failed version is not retried inside the back-off'
 : >"$FAKE_LOG"
-FAKE_LATEST=v9.99.3 RELEASE_INSTALL_NOW=2700 "$installer" --once >/dev/null
+FAKE_LATEST=v9.99.3 RELEASE_INSTALL_NOW=1798831300 "$installer" --once >/dev/null
 check 'grep -q "^cas update --yes --version 9.99.3$" "$FAKE_LOG" && [[ "$(cat "$FAKE_INSTALLED")" == 9.99.3 ]]' 'the install is retried after the back-off'
+
+check 'grep -Fq "published 2027-01-01T19:09:43Z; no merged PR found for abc. Installed on testhost" "$FAKE_BODY" && grep -q "pr= opened= published=$published installed=1798831300 -->" "$FAKE_BODY"' 'a retry without a PR keeps the publication time and records the successful install'
 
 # 5. A lookup failure is quiet and harmless.
 : >"$FAKE_LOG"

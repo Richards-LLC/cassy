@@ -97,8 +97,7 @@ echo linux >"$assets/cas-x86_64-unknown-linux-gnu.tar.gz"
 echo macos >"$assets/cas-aarch64-apple-darwin.tar.gz"
 
 run_publish() {
-    (cd "$repo" && GH_BIN="$tmp/bin/gh" GITHUB_REPOSITORY=example/repo FAKE_GH_LOG="$tmp/gh.log" \
-        RELEASE_PUBLISH_NOW=1760500000 "$publish" "$@")
+    (cd "$repo" && GH_BIN="$tmp/bin/gh" GITHUB_REPOSITORY=example/repo FAKE_GH_LOG="$tmp/gh.log" "$publish" "$@")
 }
 
 # 1. An existing release is never replaced.
@@ -122,8 +121,8 @@ check '[[ $status -ne 0 && "$output" == *"missing release asset cas-aarch64-appl
 
 # 3. First publication: annotated tag at the commit, notes, release with assets.
 : >"$tmp/gh.log"
-created=$((1760500000 - 25 * 60))
-pr_json="{\"number\":4242,\"created_at\":\"$(date -u -d "@$created" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -r "$created" +%Y-%m-%dT%H:%M:%SZ)\"}"
+created=1798829050
+pr_json='{"number":4242,"created_at":"2027-01-01T18:44:10Z"}'
 FAKE_PR_JSON="$pr_json" run_publish --version 9.99.2 --sha "$sha" --assets "$assets" \
     --notes-out "$tmp/notes.md" >/dev/null
 check '[[ "$(git -C "$remote" cat-file -t refs/tags/v9.99.2)" == tag ]]' 'the pushed tag is annotated'
@@ -132,7 +131,7 @@ check 'grep -q "release create v9.99.2 --repo example/repo --verify-tag --title 
 check 'grep -q "cas-x86_64-unknown-linux-gnu.tar.gz" "$tmp/gh.log" && grep -q "cas-aarch64-apple-darwin.tar.gz" "$tmp/gh.log"' 'both platform assets are uploaded'
 check '! grep -q -- "--prerelease" "$tmp/gh.log"' 'a real release is not a prerelease'
 check 'grep -q "^- One shipped change.$" "$tmp/notes.md" && ! grep -q "The previous release" "$tmp/notes.md"' 'notes carry exactly the version CHANGELOG section'
-check 'grep -q "<!-- cas-release-timer pr=4242 opened=$created published=1760500000 -->" "$tmp/notes.md"' 'notes carry the timer marker the host install completes'
+check 'grep -q "<!-- cas-release-timer pr=4242 opened=$created published= -->" "$tmp/notes.md" && grep -Fq "PR #4242 opened 2027-01-01T18:44:10Z → publication time pending." "$tmp/notes.md"' 'notes leave publication time open until GitHub publishes'
 
 # 4. A retry after the tag push accepts the tag at the same commit.
 : >"$tmp/gh.log"
@@ -159,7 +158,7 @@ check '[[ "$(git -C "$remote" rev-parse "refs/tags/dryrun-v9.99.2-1^{}")" == "$o
 # Wait for publication, not just the early timer line. grep -q on process
 # substitution returned while the publisher was still pushing into origin.git.
 output="$(run_publish --version 9.99.2 --sha "$other" --assets "$assets" --tag dryrun-v9.99.2-2 --notes-out /dev/stdout 2>/dev/null)"
-check 'grep -q "<!-- cas-release-timer pr= opened= published=" <<<"$output" && grep -q "release create dryrun-v9.99.2-2" "$tmp/gh.log"' 'a commit with no merged PR finishes publishing with a timer line'
+check 'grep -q "<!-- cas-release-timer pr= opened= published= -->" <<<"$output" && grep -Fq "publication time pending; no merged PR found for $other." <<<"$output" && grep -q "release create dryrun-v9.99.2-2" "$tmp/gh.log"' 'a commit with no merged PR finishes publishing with a timer line'
 
 printf '\n%s passed, %s failed\n' "$pass" "$fail"
 test "$fail" -eq 0

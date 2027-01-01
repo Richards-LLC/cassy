@@ -41,7 +41,7 @@ pub fn repeat_review_refusal(task_id: &str, rejection_id: Option<&str>, count: u
              To allow one repair, put these five lines in the request_changes reason or in a decision note. Cassy checks each citation:\n\
              approach: <keep|simplify> <why this repair will work>\n\
              brief \"<words from the description or design>\": <what you found>\n\
-             transcript <timestamp of one of the worker's records>: <what you found, in your own words; never paste the transcript>\n\
+             transcript <timestamp of one of the worker's records, or timestamp_us for Grok>: <what you found, in your own words; never paste the transcript>\n\
              diff {citation}: <what you found>\n\
              task \"<words from the acceptance criteria>\": <what you found>\n\
              `simplify` builds the simplest safe version. If you keep the approach, fix every finding in one repair. \

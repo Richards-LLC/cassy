@@ -41,6 +41,7 @@ pub trait CloudWorkflowHooks {
     /// Peer mailbox: the transcript `agent` wrote in `session`, and its harness.
     fn peer_transcript(
         &self,
+        root: &Path,
         agent: &cas_types::Agent,
         session: &str,
     ) -> Option<(std::path::PathBuf, cas_mux::SupervisorCli)>;

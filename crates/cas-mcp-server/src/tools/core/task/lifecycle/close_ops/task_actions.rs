@@ -679,19 +679,12 @@ impl CasCore {
             }
             return Err(Self::error(ErrorCode::INVALID_PARAMS, message));
         }
-        let supervisor_id = if source_commits.is_empty() {
-            self.get_agent_id().map_err(|error| {
-                Self::error(ErrorCode::INVALID_PARAMS,
-                    format!("task request_changes requires registered supervisor identity: {error}"))
-            })?
-        } else {
-            self.resolve_live_supervisor_authority().map_err(|error| {
-                Self::error(ErrorCode::INVALID_PARAMS,
-                    format!("merge_source requires a live registered supervisor: {error:?}"))
-            })?.id
-        };
-        let actor = self.open_agent_store()?.get(&supervisor_id)
-            .map_err(|error| Self::error(ErrorCode::INVALID_PARAMS,error.to_string()))?;
+        // The environment's role is not proof: a worker could set it and rule on its own delivery.
+        let actor = self.resolve_live_supervisor_authority().map_err(|error| {
+            Self::error(ErrorCode::INVALID_PARAMS,
+                format!("task request_changes requires a live registered supervisor: {error:?}"))
+        })?;
+        let supervisor_id = actor.id.clone();
         crate::cloud::peer_mailbox::train_parks::authorize(&self.cas_root,&task,&actor)
             .map_err(|error| Self::error(ErrorCode::INVALID_REQUEST,error))?;
         // First-park integration cannot decline a park that has not happened.

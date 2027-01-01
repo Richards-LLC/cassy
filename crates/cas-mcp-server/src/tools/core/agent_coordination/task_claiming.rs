@@ -49,6 +49,7 @@ impl CasCore {
             }),
         };
         agent_store.preview_task_claim(&task.id, &agent_id).map_err(claim_error)?;
+        super::super::task::repeat_review::refuse_unruled(&self.cas_root, &task.id)?;
 
         let mut task = task;
         if let Some(adopted) = super::super::task::ensure_task_origin(&task, &self.cas_root, "claim")?

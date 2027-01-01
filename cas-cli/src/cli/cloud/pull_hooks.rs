@@ -35,6 +35,7 @@ impl CloudWorkflowHooks for Host {
 
     fn peer_transcript(
         &self,
+        root: &Path,
         agent: &cas_types::Agent,
         session: &str,
     ) -> Option<(std::path::PathBuf, cas_mux::SupervisorCli)> {
@@ -55,6 +56,8 @@ impl CloudWorkflowHooks for Host {
         // never a recent or partially named one.
         let path = if cli == cas_mux::SupervisorCli::Codex {
             factory_ops::resolve_codex_session_rollout(session, account)
+        } else if cli == cas_mux::SupervisorCli::OpenCode {
+            cas_observe::opencode_liveness::transcript_path(root, session)
         } else {
             factory_ops::resolve_worker_transcript_path_for_account(None, session, cli, account)
         }?;

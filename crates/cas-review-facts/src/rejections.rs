@@ -384,9 +384,15 @@ pub fn supervisor_returns(root: &Path, task_id: &str) -> anyhow::Result<Vec<(chr
         .filter_map(|event| Some((event.created_at, event.metadata?.get("supervisor_return")?.clone()))).collect())
 }
 
-/// Refuse to start a repair that still waits for a ruling.
+/// Refuse to start a repair that still waits for a supervisor's ruling. A
+/// session without a factory rules for itself and may start first.
 pub fn refuse_unruled(root: &Path, task_id: &str) -> Result<(), McpError> {
-    match approach_ruling_owed(root, task_id, None) {
+    let owed = || -> anyhow::Result<Option<McpError>> {
+        let task = crate::store::open_task_store(root)?.get(task_id)?;
+        if solo_session(crate::store::open_agent_store(root)?.as_ref(), &task)?.is_ok() { return Ok(None); }
+        approach_ruling_owed(root, task_id, None)
+    };
+    match owed() {
         Ok(None) => Ok(()),
         Ok(Some(owed)) => Err(owed),
         Err(error) => Err(McpError::new(ErrorCode::INTERNAL_ERROR, format!("Could not read the rejections of {task_id}: {error}"), None)),

@@ -262,7 +262,7 @@ pub fn excerpt(
         .cc_session_id
         .as_deref()
         .ok_or("transcript session is unavailable")?;
-    let (path, cli) = (hooks.transcript)(&agent, session).ok_or("transcript is unavailable")?;
+    let (path, cli) = (hooks.transcript)(root, &agent, session).ok_or("transcript is unavailable")?;
     let mut file = File::open(path).map_err(|_| "transcript is unreadable")?;
     let meta = file
         .metadata()

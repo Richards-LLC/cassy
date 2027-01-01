@@ -64,8 +64,8 @@ pub(super) fn unsupported(root: &Path, task: &Task, ruling: &str) -> anyhow::Res
         let finding = words(finding).to_lowercase();
         if let Some(problem) = problem {
             missing.push(format!("{source}: {problem}"));
-        } else if finding.split(' ').count() < 3 || findings.contains(&finding) {
-            missing.push(format!("{source}: say what you found there"));
+        } else if !specific(&finding) || findings.contains(&finding) {
+            missing.push(format!("{source}: say specifically what you found, not that you read it"));
         }
         findings.push(finding);
     };
@@ -125,23 +125,16 @@ pub(super) fn delivery(root: &Path, task: &Task, head: &str) -> Option<cas_workf
 /// of the task. It belongs to the task's worker and to the rejected version.
 fn transcript_problem(root: &Path, task: &Task, cited: &str) -> anyhow::Result<Option<String>> {
     let Some(at) = record_time(cited) else { return Ok(Some("cite the timestamp of one of the worker's records".into())) };
-    let earlier = match candidate(root, task)? {
-        Some(Candidate::Record { id, dispatch, .. }) => super::rejected_verdicts(root, &task.id)?.into_iter()
-            .filter(|verdict| verdict.id != id && verdict.dispatch_id != dispatch).map(|verdict| verdict.created_at).max(),
-        commit => super::rejected_heads(root, &task.id)?.into_iter()
-            .filter(|(_, rejected)| rejected.as_deref().is_some_and(|head| commit.as_ref().is_none_or(|commit| commit.id() != head)))
-            .map(|(at, _)| at).max(),
-    };
-    if Some(at) <= earlier { return Ok(Some("that record is older than the previous rejection".into())); }
+    if Some(at) <= previous_round(root, task)? { return Ok(Some("that record is older than the previous rejection".into())); }
     let Some(assignee) = task.assignee.as_deref() else { return Ok(Some("this task names no worker".into())) };
     let query = transcript::Query {
         session: "current".into(), context: 0,
-        pattern: format!("[:\"]{}[\",}}]", cited.replace('.', "\\.").replace('+', "\\+")),
+        pattern: format!("\"(timestamp|timestamp_us|created_at)\":\"?{}[\",}}]", cited.replace('.', "\\.").replace('+', "\\+")),
     };
     let mut problem = format!("{assignee}'s transcript is unavailable");
     for worker in crate::store::open_agent_store(root)?.list(None)?.iter().filter(|agent| agent.id == assignee || agent.name == assignee) {
         match transcript::excerpt(&MailboxHooks::APPLICATION, root, worker, &query) {
-            Ok((_, record, _)) if !record.is_empty() => return Ok(None),
+            Ok((_, records, _)) if records.lines().any(|record| stamped(record, cited)) => return Ok(None),
             Ok(_) => problem = format!("{assignee}'s recent transcript has no record at that time"),
             Err(_) => {}
         }
@@ -149,15 +142,52 @@ fn transcript_problem(root: &Path, task: &Task, cited: &str) -> anyhow::Result<O
     Ok(Some(problem))
 }
 
-/// Harnesses stamp records in RFC 3339, or in Unix seconds or milliseconds.
+/// When the round before the one being ruled on failed. Rounds are counted, not
+/// commits: a repaired report or artifact is reviewed again at the same commit.
+fn previous_round(root: &Path, task: &Task) -> anyhow::Result<Option<DateTime<Utc>>> {
+    let returns = super::supervisor_returns(root, &task.id)?;
+    let mut failed: Vec<_> = super::rejected_verdicts(root, &task.id)?.into_iter().map(|verdict| (verdict.created_at, false))
+        .chain(returns.iter().filter(|(_, returned)| returned["rejection"] == true).map(|(at, returned)| (*at, returned["held"] == true)))
+        .collect();
+    failed.sort();
+    if super::unrecorded_failure(root, task, "review")? { return Ok(failed.pop().map(|(at, _)| at)); }
+    // The newest failure is this round. A return refused just before it, with
+    // nothing sent back or allowed since, is the same round.
+    let Some((newest, _)) = failed.pop() else { return Ok(None) };
+    let moved: Vec<_> = super::task_events(root, &task.id)?.into_iter().filter(|event| event.metadata.as_ref().is_some_and(|data|
+        data["reviewed_candidate"].is_string() || data["supervisor_return"].is_object() && data["supervisor_return"]["held"] != true))
+        .map(|event| event.created_at).collect();
+    Ok(failed.into_iter().rev().find(|(at, held)| !held || moved.iter().any(|moved| moved > at && *moved < newest)).map(|(at, _)| at))
+}
+
+/// Whether `cited` is the record's own time, not one its content mentions.
+fn stamped(record: &str, cited: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(record).is_ok_and(|record| ["timestamp", "timestamp_us", "created_at"].iter()
+        .any(|field| record[field].as_str() == Some(cited) || record[field].is_u64() && record[field].to_string() == cited))
+}
+
+/// Harnesses stamp records in RFC 3339; Grok also in Unix microseconds.
 fn record_time(text: &str) -> Option<DateTime<Utc>> {
     if let Ok(at) = DateTime::parse_from_rfc3339(text) { return Some(at.with_timezone(&Utc)); }
-    let number = text.parse::<i64>().ok()?;
-    match text.len() {
-        10 => DateTime::from_timestamp(number, 0),
-        13 => DateTime::from_timestamp_millis(number),
-        _ => None,
-    }
+    (text.len() == 16).then(|| DateTime::from_timestamp_micros(text.parse().ok()?)).flatten()
+}
+
+/// Words that only say a source was read or judged.
+const ATTESTATION: &[&str] = &[
+    "a", "about", "above", "acceptance", "all", "already", "am", "an", "and", "any", "are", "as", "at", "be", "been", "brief", "by",
+    "careful", "carefully", "checked", "complete", "completely", "confirmed", "correct", "criteria", "delivery", "diff", "done", "each",
+    "entire", "every", "everything", "examined", "fine", "for", "four", "from", "full", "fully", "good", "had", "has", "have", "i", "in",
+    "inspected", "is", "issue", "issues", "it", "its", "looked", "looks", "me", "my", "no", "not", "nothing", "of", "ok", "okay", "on",
+    "original", "our", "problem", "problems", "read", "reread", "review", "reviewed", "right", "saw", "seen", "so", "something", "source",
+    "sources", "studied", "supervisor", "task", "that", "the", "their", "them", "there", "these", "they", "this", "thoroughly", "through",
+    "to", "transcript", "understand", "understood", "verified", "was", "we", "well", "went", "were", "whole", "will", "with", "work",
+    "worker", "works", "wrong",
+];
+
+/// At least three different words beyond saying that something was read.
+fn specific(finding: &str) -> bool {
+    finding.split(|c: char| !c.is_alphanumeric() && c != '_').filter(|word| !word.is_empty() && !ATTESTATION.contains(word))
+        .collect::<std::collections::BTreeSet<_>>().len() >= 3
 }
 
 /// The finding after the quote in `"<quote>": <finding>`. The quote may itself

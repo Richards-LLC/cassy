@@ -1045,7 +1045,9 @@ impl CasCore {
             format!("Failed to claim task before start: {error}"),
         ));
         let repair_review = if !task.is_terminal() {
-            agents.preview_task_claim(&task.id, &agent_id).map_err(claim_error)?
+            let review = agents.preview_task_claim(&task.id, &agent_id).map_err(claim_error)?;
+            super::repeat_review::refuse_unruled(&self.cas_root, &task.id)?;
+            review
         } else {
             None
         };

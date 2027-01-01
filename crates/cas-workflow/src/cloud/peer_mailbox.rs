@@ -59,7 +59,7 @@ pub struct MailboxHooks {
     pub is_live: fn(&cas_types::Agent, i64) -> bool,
     pub message_committed: fn(&str),
     pub transcript:
-        fn(&cas_types::Agent, &str) -> Option<(std::path::PathBuf, cas_mux::SupervisorCli)>,
+        fn(&std::path::Path, &cas_types::Agent, &str) -> Option<(std::path::PathBuf, cas_mux::SupervisorCli)>,
     pub redact_secrets: fn(String) -> String,
 }
 
@@ -71,7 +71,7 @@ impl MailboxHooks {
             evaluate_supervision_liveness_with(agent, agent_process_is_alive(agent), stale_secs).is_live()
         },
         message_committed: |reference| Application.peer_message_committed(reference),
-        transcript: |agent, session| Application.peer_transcript(agent, session),
+        transcript: |root, agent, session| Application.peer_transcript(root, agent, session),
         redact_secrets: |text| cas_project::ai_enrichment::redact_secrets(text).0,
     };
 }

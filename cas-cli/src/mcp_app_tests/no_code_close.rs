@@ -138,6 +138,8 @@ async fn reject_repeat_review_gh2373(f: &Fixture, id: &str, finding: &str) -> se
     request
 }
 
+/// A time inside a record, which is not when the record was written.
+const MENTIONED: &str = "2099-01-01T00:00:00.000Z";
 const PRIVATE: &str = "the worker's private words";
 
 /// `ruling` with a finding from each source about the version parked now.
@@ -151,7 +153,7 @@ fn reviewed_ruling(f: &Fixture, id: &str, ruling: &str) -> String {
     let at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
     std::fs::create_dir_all(account.join("projects/lane")).unwrap();
     std::fs::write(account.join("projects/lane/nocode-worker-session.jsonl"), format!("{}\n",
-        serde_json::json!({"type":"assistant", "timestamp":at, "message":{"role":"assistant", "content":PRIVATE}}))).unwrap();
+        serde_json::json!({"type":"assistant", "timestamp":at, "message":{"role":"assistant", "content":PRIVATE, "created_at":MENTIONED}}))).unwrap();
     let mut task = f.task(id);
     task.description = "Keep every row a pull leaves behind".into();
     task.acceptance_criteria = "No newer row is ever overwritten".into();
@@ -353,7 +355,20 @@ async fn a_second_outside_rejection_waits_for_a_ruling_on_the_approach_cas_1182(
     })).await;
     note(&f.worker.inner, complete.clone()).await.unwrap();
     assert!(waits(), "a worker does not rule on its own delivery");
+    // Nor does it start again, by either door, while its blocked task waits.
+    let mut blocked = f.task(id);
+    blocked.status = TaskStatus::Blocked;
+    f.put(&blocked);
+    for action in ["start", "claim"] {
+        let refused = f.worker.task(Parameters(serde_json::from_value(serde_json::json!({"action":action, "id":id})).unwrap())).await.unwrap_err();
+        assert_eq!(crate::gates::codes_in(&refused.message), ["G-172"], "{action}: {refused}");
+    }
+    blocked.status = TaskStatus::AwaitingMerge;
+    f.put(&blocked);
     env.set("CAS_AGENT_ROLE", "supervisor");
+    let posing = f.worker.task(Parameters(serde_json::from_value(
+        serde_json::json!({"action":"request_changes", "id":id, "reason":complete})).unwrap())).await;
+    assert!(posing.is_err() && waits(), "the role a worker's environment claims is not its own");
     let without = |source: &str| complete.lines().filter(|line| !line.starts_with(source)).collect::<Vec<_>>().join("\n");
     let parked = &f.task(id).deliverables.factory_branch_anchor.unwrap()[..12];
     let first_version = git(&checkout, &["log", "--format=%H", "--grep", "implement transition"]);
@@ -363,7 +378,10 @@ async fn a_second_outside_rejection_waits_for_a_ruling_on_the_approach_cas_1182(
         ("diff", complete.replace("pub fn feature() {}", "pub fn elsewhere() {}")),
         ("transcript", complete.replace("transcript 2", "transcript 1")),
         ("task", complete.replace("this criterion still fails", "ok")),
+        ("transcript", complete.lines().map(|line| if line.starts_with("transcript") { format!("transcript {MENTIONED}: the worker never tried two pulls") } else { line.into() }).collect::<Vec<_>>().join("\n")),
         ("approach", complete.replace(" retry only the failed rows", "")),
+        ("approach", complete.replace("retry only the failed rows", "I reviewed everything")),
+        ("brief", complete.replace("asked for rows, not a queue", "I read the brief")),
         ("brief", "approach: keep I read the brief, transcript, diff and task".into()),
     ] {
         let refused = note(&supervisor, text.clone()).await.unwrap_err();
@@ -442,7 +460,15 @@ async fn a_twice_rejected_report_is_ruled_on_from_its_own_record() {
         dispatch_id: dispatch.clone(), reason: "Report counts every message twice".into(), assignee: Some(WORKER.into()), no_code_proof: None,
     });
     f.put(&task);
-    let ruling = reviewed_ruling(&f, id, "approach: keep only the count is wrong");
+    let ruling = reviewed_ruling(&f, id, "approach: keep only the retry count is off");
+    // An OpenCode worker keeps its transcript under the Cassy root.
+    let agents = open_agent_store(&f.cas_dir()).unwrap();
+    let mut worker = agents.get("nocode-worker-session").unwrap();
+    worker.metadata.insert("worker_cli".into(), "opencode".into());
+    agents.update(&worker).unwrap();
+    let transcript = cas_mux::opencode_session_transcript_path(&f.cas_dir(), "nocode-worker-session");
+    std::fs::create_dir_all(transcript.parent().unwrap()).unwrap();
+    std::fs::rename(f.dir.path().join("worker-account/projects/lane/nocode-worker-session.jsonl"), transcript).unwrap();
     let rule = async |text: String| f.supervisor.inner.cas_task_notes(Parameters(crate::mcp::tools::TaskNotesRequest {
         id: id.into(), note_type: "decision".into(), note: text, reason: None, supervisor_override: None,
     })).await;
@@ -507,7 +533,7 @@ async fn three_failed_rounds_stop_every_repair_until_the_operator_allows_one_cas
         };
         if round == 2 {
             // One short changed line is quoted whole.
-            let note = reviewed_ruling(&f, id, "approach: simplify to one list").replace("pub fn feature() {}\": the", "x\": the");
+            let note = reviewed_ruling(&f, id, "approach: simplify to one retry list").replace("pub fn feature() {}\": the", "x\": the");
             request(serde_json::json!({"action":"notes", "id":id, "note_type":"decision", "notes":note})).await.unwrap();
         }
         match send_back(&reason).await {

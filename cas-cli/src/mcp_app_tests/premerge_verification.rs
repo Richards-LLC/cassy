@@ -984,9 +984,19 @@ fn caught_up_approval_lands_without_ci_only_where_none_runs() {
     let install = "on:\n  release:\n    types: [published]\n  workflow_dispatch:\njobs: {}\n";
     let lane = "on:\n  push:\n    branches: ['factory/**']\njobs: {}\n";
     for (other, lands) in [(install, true), (lane, false)] {
-        let ApprovedTrainDelivery { _env: mut env, dir, root, core, task, source, dispatch, .. } =
+        let ApprovedTrainDelivery { _env: mut env, dir, root, core, mut task, source, .. } =
             train_delivery_with_origin("main", None, Some("hub-web/src/app.ts"), TrainOrigin::Lane);
         let repo = dir.path();
+        let store = core.open_task_store().unwrap();
+        let config = std::fs::read_to_string(root.join("config.toml")).unwrap();
+        std::fs::write(root.join("config.toml"), format!("{config}[project]\ncanonical_id = 'train-fixture'\n")).unwrap();
+        // Only a review dispatched by the handler records the plan an approval carries under.
+        task.deliverables.work_target = Some(cas_types::WorkTarget {
+            repo_selector: "project:train-fixture".into(), target_branch: "main".into(),
+        });
+        store.update(&task).unwrap();
+        core.prepare_premerge_verification(&task, repo, "factory/worker", "main").unwrap_err();
+        let dispatch = cas_store::get_latest_verification_dispatch(&root, &task.id).unwrap().unwrap();
         let gh = root.join("gh");
         crate::test_paths::warm_stub(&gh, r#"#!/bin/sh
 case "$1 $2" in
@@ -1008,13 +1018,13 @@ esac
         run(&worker, &["merge", "-q", "--no-edit", "main"]);
         run(&worker, &["push", "-q", "origin", "factory/worker"]);
         let caught_up = run(&worker, &["rev-parse", "HEAD"]);
-        let store = core.open_task_store().unwrap();
         let mut parked = store.get(&task.id).unwrap();
         parked.deliverables.factory_branch_anchor = Some(caught_up.clone());
         store.update(&parked).unwrap();
 
         let merged = runtime.block_on(core.worktree_merge("factory/worker", false, Some(&task.id), true, Some(false), false, None));
         assert_eq!(landed(repo, &caught_up, "origin/main"), lands, "{merged:?}");
+        assert_eq!(crate::gates::codes_in(&format!("{merged:?}")).contains(&"G-108"), !lands, "{merged:?}");
         assert_eq!(cas_store::get_latest_verification_dispatch(&root, &task.id).unwrap().unwrap().id, dispatch.id,
             "the approval of {source} carries over");
     }

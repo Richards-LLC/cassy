@@ -19,8 +19,10 @@ const TRANSCRIPT_PATH = join(STATE_DIR, `${CAS_SESSION_ID}.jsonl`);
 // worker stays a fresh signal for as long as this plugin is really running.
 const HEARTBEAT_MS = 10_000;
 const ACP_SESSION_PATH = join(STATE_DIR, `${CAS_SESSION_ID}.acp-session`);
+// Kept outside the module, so a plugin reload still knows it.
+const SWITCHED = Symbol.for("cassy.opencode.session");
 function ownSession() {
-  if (!OVER_ACP) return LAUNCH_SESSION;
+  if (!OVER_ACP) return globalThis[SWITCHED] ?? LAUNCH_SESSION;
   try { return readFileSync(ACP_SESSION_PATH, "utf8").trim(); } catch { return ""; }
 }
 // Commander's model pick arrives in the first file and is answered in the second.
@@ -123,7 +125,18 @@ function transcribeEvent({ id, type, data }) {
   }
 }
 
+// `/clear` or `/new` on this pane's screen starts another conversation on its
+// private server. A subagent's has a parent, and one a tool opens comes while
+// that tool runs.
+function followNewConversation({ type, data }) {
+  if (OVER_ACP || type !== "session.created" || data.parentID || readState()?.active_tool) return;
+  globalThis[SWITCHED] = data.sessionID;
+  waiting.clear();
+  record(() => ({ opencode_session_id: data.sessionID, liveness: "idle" }));
+}
+
 function onEvent(event, models) {
+  followNewConversation(event);
   if (event.data?.sessionID !== ownSession()) return;
   if (event.type === "session.model.selected") models.onSelected(event.data.model).catch((error) => console.error("Cassy could not keep the chosen OpenCode model:", error));
   transcribeEvent(event);

@@ -162,6 +162,20 @@ test('transcribes prompts, usage, notes, tools and turn ends of its own session'
     { type: 'shell', command: 'echo hi', output: 'hi\n' },
   ]);
 });
+test('follows a new conversation opened on the pane, not one a subagent or a tool opens', async () => {
+  const own = async () => (await state()).opencode_session_id;
+  await send('session.created', 'ses_sub', { parentID: 'ses_own' });
+  await before('shell', {}, 'ses_own', 'call_3');
+  await send('session.created', 'ses_tool');
+  hooks['execute.after']({ tool: 'shell', sessionID: 'ses_own', id: 'call_3', status: 'completed' });
+  assert.equal(await own(), 'ses_own');
+  await send('session.created', 'ses_new');
+  assert.equal(await own(), 'ses_new');
+  await send('session.execution.started', 'ses_new');
+  assert.equal((await state()).liveness, 'busy');
+  await send('session.execution.succeeded', 'ses_new');
+  await send('session.created', 'ses_own');
+});
 test("a model pick switches this session to a loaded local model, and a refused one leaves it alone", async () => {
   const sessions = join(root, '.cas/opencode/sessions');
   const [request, answer] = ['request', 'answer'].map((kind) => join(sessions, `opencode-test.model-${kind}.json`));

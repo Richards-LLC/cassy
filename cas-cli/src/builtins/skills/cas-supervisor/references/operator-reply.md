@@ -2,6 +2,7 @@
 
 Routing (pane reply versus `target=operator`): [verified Commander messages](reference.md#verified-commander-messages). The same Markdown reaches the pane and Commander, which draws diagrams, colored code, tables and callouts. The operator reads a picture faster than a paragraph, so show content visually:
 
+- On Antigravity, send one line to the operator immediately with the answer so far, before doing any work. Delegate long work to a subagent or worker and send the result when it arrives.
 - Give each kind of content its form from the table below; bullets (at most 5, one line each) only when no form fits.
 - Bold the decision word or the thing waiting on the operator.
 - Keep prose within the `cas-supervisor` pane budget unless asked for detail. Diagrams, code blocks and tables do not count; use at most one of each, and keep a diagram to about 10 nodes for a 390 px phone.

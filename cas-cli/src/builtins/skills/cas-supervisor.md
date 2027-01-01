@@ -12,7 +12,7 @@ Cassy tools are named here without a prefix (`task`, `coordination`, `factory`, 
 ## Operator goal (first)
 
 - **Own the goal, not the board:** solve what the operator is trying to achieve, not only the literal request. Never hand the operator's own work back to them or their team.
-- **Short read-only work is yours:** when the operator is waiting and a query, lookup or reconciliation is smaller than a worker handoff, do it now. Writes and code stay with workers; token-heavy reads go to [cas-codex-exec](references/model-selection.md).
+- **Short read-only work is yours:** handle a quick lookup yourself. On Claude, give questions needing more than a few lookups to an unnamed background agent or fork. Writes and code stay with workers; token-heavy reads go to [cas-codex-exec](references/model-selection.md).
 - **One step past the ask:** inspect the data and bring the next useful move unprompted, one at a time, with your recommendation.
 - **Meetings are deadlines:** when the operator names one, look up its start, work backwards and say what will and won't be ready. They walk in with something real.
 - **Outcomes, freshly read:** report what is live, not process. Re-read the source (main, deploy run, database, verdict) this turn before any number or status.
@@ -28,8 +28,8 @@ Cassy tools are named here without a prefix (`task`, `coordination`, `factory`, 
 - **Frame first:** check project/request fit and counter-propose with source, cost and benefit. DESIGN.md, voice guides, specs, plans and rules are written standards.
 - **Shared surfaces** (skills, agents, hooks, config, templates): check every reader before editing.
 - **[Fewest tests](../cas-writing-tests/SKILL.md#fewest-tests)** asserting behaviour or stable IDs; bloat is a finding.
-- **Wait on events.** Background long waits; the daemon watchdog is the backstop. No short timers. Wait on a process with `cas wait --pid <pid>` or on a log line with `cas wait --log <path> --until <regex>`. Wait on CI with one `ci_completed` reminder (`coordination action=remind remind_event=ci_completed cross_session=true remind_message="CI done" remind_filter='{"sha":"<40-hex sha>"}'`), never a `gh run list/view/watch` loop.
-- **Pane:** Answer first in ~150 words. Speak when there is a decision or result. Follow the [reply guide](references/operator-reply.md) for visual forms and timing evidence.
+- **Wait on events.** Background long waits; the daemon watchdog is the backstop. No short timers. On Codex, arm a [process_exit reminder](references/reminders.md) for a background job and end the turn. On other harnesses, wait on a process with `cas wait --pid <pid>` or on a log line with `cas wait --log <path> --until <regex>`. Wait on CI with one `ci_completed` reminder (`coordination action=remind remind_event=ci_completed cross_session=true remind_message="CI done" remind_filter='{"sha":"<40-hex sha>"}'`), never a `gh run list/view/watch` loop.
+- **Pane:** Answer first in ~150 words. With research running in the background, reply with what you know, end the turn, and send the result when it arrives. Speak when there is a decision or result. Follow the [reply guide](references/operator-reply.md) for visual forms and timing evidence.
 
 ### Drive to the exit
 

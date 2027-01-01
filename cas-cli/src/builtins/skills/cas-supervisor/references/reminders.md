@@ -2,6 +2,8 @@
 
 Reminders cover quiet work and frozen-suite job checks, not acknowledgement, liveness, merge authority or task status. Start from lifecycle events and worker messages; on a reminder turn, read the authoritative task or worker state once, then act.
 
+On Codex, start the job in the background and capture its OS PID. For example, for PID 12345, use `coordination action=remind remind_event=process_exit remind_filter='{"pid":12345}' remind_message="Read the job log and report its result"`. Record the log path in the reminder and end the turn. The factory wakes you on exit, including if the job finished before you armed the reminder. Read the result before reporting success.
+
 ## Decision table
 
 | Situation | First action | Reminder? |

@@ -107,7 +107,7 @@ pub(crate) fn coordination_descriptions_for_config(
         ("scope", "peers all=own account"),
         (
             "remind_event",
-            "remind_filter JSON: task_*(task_id),worker_idle,epic_completed,epic_split_decided(split_id). cross_session=true: branch_contained_in(commit,target_branch),tag_exists(tag),ci_completed(40-hex sha)",
+            "remind_filter JSON: task_*(task_id),worker_idle,epic_completed,epic_split_decided(split_id),process_exit(pid, current factory session). cross_session=true: branch_contained_in(commit,target_branch),tag_exists(tag),ci_completed(40-hex sha)",
         ),
     ];
     let mut descriptions: Vec<(&'static str, String)> = fixed

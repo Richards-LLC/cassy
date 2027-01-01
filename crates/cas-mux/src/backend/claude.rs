@@ -109,6 +109,10 @@ impl Backend for Claude {
         }
     }
 
+    fn submit_during_tool(&self) -> &'static [u8] {
+        b"\r\x18\x13" // Enter, then Claude Code’s send-now chord (Ctrl+X Ctrl+S).
+    }
+
     fn turn_cancel_bytes(&self) -> &'static [u8] {
         &[0x1b]
     }

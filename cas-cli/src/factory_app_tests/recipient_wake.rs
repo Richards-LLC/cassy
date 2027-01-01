@@ -514,3 +514,42 @@ fn a_supervisor_lifecycle_wake_survives_unreadable_transcript_evidence() {
         decision.reason
     );
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn claude_send_now_only_during_tool() {
+    use crate::ui::factory::daemon::runtime::queue_and_events::reminder_dispatch_tests::write_agent_transcript;
+    use crate::ui::factory::daemon::runtime::supervisor_single_turn_tests::{fixture, fixture_child};
+    use std::time::Duration;
+
+    if !fixture_child("factory_app_tests::recipient_wake::claude_send_now_only_during_tool") { return; }
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
+    for running in [true, false] {
+        let (root, mut daemon) = fixture().await;
+        let supervisor = daemon.app.supervisor_name().to_owned();
+        let mut transcript = vec![r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"one"}]}}"#.into()];
+        if !running {
+            transcript.push(r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"one"}]}}"#.into());
+            transcript.push(r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Writing the answer"}]}}"#.into());
+        }
+        write_agent_transcript(root.path(), daemon.app.cas_dir(), "single-sup", &transcript);
+        daemon.app.mux.get_mut(&supervisor).unwrap().feed(
+            "──────────────────\r\n❯ \r\n──────────────────".as_bytes()
+        ).unwrap();
+        let body = "How far did the command get?";
+        let send = commander_send(&supervisor, body, "mid-turn", true);
+        daemon.dispatch_commander_control(send).await.unwrap();
+        let input = root.path().join("input");
+        let received = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                daemon.process_prompt_queue().await.unwrap();
+                let bytes = std::fs::read_to_string(&input).unwrap();
+                if bytes.contains('\r') && !daemon.app.mux.has_pending_injects() {
+                    return bytes;
+                }
+                tokio::task::yield_now().await;
+            }
+        }).await.expect("operator message submitted to Claude PTY");
+        assert_eq!(received.matches(body).count(), 1);
+        assert_eq!(received.split_once('\r').unwrap().1, if running { "\x18\x13" } else { "" });
+    }
+}

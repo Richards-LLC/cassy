@@ -1345,7 +1345,7 @@ async fn merged_supervisor_close_with_expired_delivery_budget_refuses_cas_c129()
     merge_into(fixture.dir.path(), "develop", BRANCH, "Merge parked delivery");
     let before = tasks.get(TASK).unwrap();
     let receipt = mutation_receipt::Receipt::new("task", "close", Some(TASK));
-    receipt.close_gate_deadline.set(crate::bounded_process::Deadline::after(std::time::Duration::ZERO)).unwrap();
+    let _spent = crate::git_evidence::measurement::Scope::new(std::time::Duration::ZERO);
     let result = mutation_receipt::scope(
         receipt.clone(),
         supervisor.cas_task_close(Parameters(TaskCloseRequest {

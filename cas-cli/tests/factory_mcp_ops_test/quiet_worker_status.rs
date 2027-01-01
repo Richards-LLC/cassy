@@ -247,7 +247,7 @@ async fn status_separates_rejected_starts_from_a_busy_background_worker() {
     }
     let (first, later) = (at(8), at(11));
     // The tenth minute pushes the last ask off the line.
-    assert!(!first.attention.contains("more:") && later.attention.contains("and 1 more:"), "{}\n{}", first.text, later.text);
+    assert!(!first.text.contains("more: msg") && later.text.contains("and 1 more: msg"), "{}\n{}", first.text, later.text);
     assert_eq!(first.hash, later.hash, "{}\n{}", first.text, later.text);
     assert!(later.text.contains("workers: 1 executing · 0 idle"), "{}", later.text);
 

@@ -1326,6 +1326,8 @@ for (const variant of variants) {
   test.describe(`media windows hide and show · ${variant.name}`, () => {
     test.use({ viewport: { width: variant.width, height: variant.height }, colorScheme: variant.scheme });
     test(`HUB-J22 every media window hides behind its bar and shows again · ${variant.name}`, journeyPart, async ({ page, journey, baseURL }, testInfo) => {
+      // Twelve windows, each hidden and shown, run past the default minute on a loaded host.
+      test.setTimeout(120_000);
       const origin = new URL(baseURL!).origin;
       await underHubPolicy(page, origin);
       const media = (name: string) => readFileSync(new URL(`../media/${name}`, import.meta.url));

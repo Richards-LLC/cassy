@@ -312,7 +312,7 @@ pub enum Commands {
     /// Launch factory with OpenCode as the supervisor on a chosen profile
     ///
     /// `cas opencode work` runs Cassy on the OpenCode profile in
-    /// ~/.opencode-work: its settings, its logins, and the same for every
+    /// ~/.opencode-work: its settings, for the supervisor and every
     /// OpenCode worker it starts. `main` is your usual OpenCode setup. Use
     /// `--list-profiles` to see them, or `--bare` to open plain OpenCode.
     ///

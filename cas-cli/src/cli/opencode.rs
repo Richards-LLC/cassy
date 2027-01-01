@@ -172,7 +172,7 @@ fn profile_listing(home: &Path) -> Result<String> {
             notes.push_str("  (active)");
         }
         if !profile.configured(home) {
-            notes.push_str("  (no settings or login yet)");
+            notes.push_str("  (no settings or agent login yet)");
         }
         output.push_str(&format!("  {}{notes}\n    {}\n", profile.name, profile.config_dir(home).display()));
     }
@@ -230,21 +230,16 @@ fn login(home: &Path, name: &str, args: &[OsString]) -> Result<()> {
         anyhow::ensure!(status.success(), "OpenCode login cancelled or failed");
         return Ok(());
     };
-    let created = !root.exists();
-    if created {
-        create_private_dir(root)?;
-    }
+    create_private_dir(root)?;
     create_private_dir(&profile.config_dir(home))?;
-    let status = opencode_command(Some(root), &login_args, true)?.status();
-    if !status.as_ref().is_ok_and(|status| status.success()) {
-        if created {
-            let _ = std::fs::remove_dir_all(root);
-        }
-        status.context("could not run `opencode auth login`")?;
-        anyhow::bail!("OpenCode login cancelled or failed");
-    }
-    share_keys_with_agents(root, &profile.auth_file(home))?;
-    eprintln!("Profile {name} is ready. Its settings go in {}", profile.config_dir(home).join("opencode.jsonc").display());
+    let status = opencode_command(Some(root), &login_args, true)?.status().context("could not run `opencode auth login`")?;
+    // Nothing is removed here: the folder may hold settings or an older login.
+    anyhow::ensure!(status.success(), "OpenCode login cancelled or failed. The profile folder {} stays", root.display());
+    eprintln!("Signed in on profile {name}. Its settings go in {}", profile.config_dir(home).join("opencode.jsonc").display());
+    eprintln!(
+        "Plain OpenCode (`cas opencode --bare {name}`) uses this login. Factory agents don't see it: each has its own database, and takes logins only from {}",
+        profile.auth_file(home).display()
+    );
     Ok(())
 }
 
@@ -254,39 +249,6 @@ fn create_private_dir(path: &Path) -> Result<()> {
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
     builder.create(path).with_context(|| format!("could not create {}", path.display()))
-}
-
-/// OpenCode 2.x saves a login to the profile's own database, but each factory
-/// agent has a database of its own, filled from `auth.json`. Put the profile's
-/// API keys there. An OAuth login stays where it is: its refresh token works
-/// once, so a copy would sign the other holder out.
-fn share_keys_with_agents(root: &Path, auth_file: &Path) -> Result<()> {
-    let args = ["auth", "export"].map(OsString::from);
-    let output = opencode_command(Some(root), &args, true)?.output().context("could not run `opencode auth export`")?;
-    // Never relay this output: it holds the keys.
-    let logins: Vec<serde_json::Value> = output.status.success()
-        .then(|| serde_json::from_slice(&output.stdout).ok())
-        .flatten()
-        .context("OpenCode saved the login but did not list it, so factory agents can't use it yet")?;
-    let mut shared: serde_json::Map<String, serde_json::Value> = match std::fs::read(auth_file) {
-        Ok(existing) => serde_json::from_slice(&existing).with_context(|| format!("{} is not valid JSON", auth_file.display()))?,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Default::default(),
-        Err(error) => return Err(error).with_context(|| format!("could not read {}", auth_file.display())),
-    };
-    for login in &logins {
-        let Some(provider) = login["integrationID"].as_str() else { continue };
-        if login["active"] == true && login["value"]["type"] == "key" {
-            shared.insert(provider.to_string(), serde_json::json!({"type": "api", "key": login["value"]["key"]}));
-        } else if login["value"]["type"] != "key" {
-            eprintln!("Note: factory agents can't use the {provider} login. They use API keys only.");
-        }
-    }
-    let folder = auth_file.parent().expect("auth.json is in the data folder");
-    // A new file is private to the user, and replaces the old one whole.
-    let mut file = tempfile::NamedTempFile::new_in(folder)?;
-    serde_json::to_writer_pretty(&mut file, &shared)?;
-    file.persist(auth_file).with_context(|| format!("could not write {}", auth_file.display()))?;
-    Ok(())
 }
 
 /// The model an OpenCode supervisor started from `at` runs when neither the

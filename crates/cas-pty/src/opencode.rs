@@ -244,7 +244,7 @@ fn check_deepseek_login(config: &PtyConfig) -> Result<(), String> {
         }
         if let Some(root) = profile_root(config) {
             return Err(format!(
-                "the OpenCode profile in {root} has no DeepSeek API login that a new worker can use for {DEEPSEEK_MODEL}. Run `cas opencode login` with that profile's name and choose DeepSeek, then retry"
+                "the OpenCode profile in {root} has no DeepSeek API login that a new worker can use for {DEEPSEEK_MODEL}. Add the key as an API login in its data/opencode/auth.json, then retry. `opencode auth login` saves to another database, which new workers don't read"
             ));
         }
         Err(format!(

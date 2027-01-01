@@ -1053,4 +1053,72 @@ async fn launch_profiles_and_sessions_enforce_gateway_skip_local_probes_and_bala
         .await;
     assert_eq!(direct_status, StatusCode::UNPROCESSABLE_ENTITY, "{direct_body}");
     assert_eq!(direct_body["error"], "gateway_unavailable", "{direct_body}");
+
+    // The gateway carries the workers. The supervisor must probe and start
+    // in the chosen OpenCode profile, even with no hosted login.
+    let account = home.join(".opencode-work");
+    let settings = account.join("config/opencode");
+    std::fs::create_dir_all(&settings).unwrap();
+    std::fs::write(settings.join("opencode.json"), "{}").unwrap();
+    let script = r#"#!/bin/sh
+case "$*" in
+  *--cassy-flag-check*) echo "  Unrecognized flag: --cassy-flag-check in command opencode" >&2; exit 1 ;;
+  debug*)
+    if [ "$OPENCODE_CONFIG_DIR" = "$HOME/.opencode-work/config/opencode" ]; then
+      echo '[{"info":{"providers":{"local":{"settings":{"baseURL":"ENDPOINT/v1"},"models":{"custom model":{},"gpt-6.3-astra":{}}}}}}]'
+    else
+      : > "$HOME/home-hit"
+      echo '[{"info":{}}]'
+    fi ;;
+  models*) printf 'local/gpt-6.3-astra\nlocal/custom model\nlocal/sk-private\nwarning /raw-secret\n' ;;
+  auth*) echo '[]' ;;
+  --version) echo '2.7.0' ;;
+esac
+"#;
+    crate::test_paths::warm_stub(&bin.join("opencode"), &script.replace("ENDPOINT", &endpoint));
+    let (status, catalog) = fixture.call("GET", &format!("/v1/launch/profiles?{query}"), None).await;
+    assert_eq!(status, StatusCode::OK, "{catalog}");
+    let profiles = &catalog["opencode"]["profiles"];
+    assert_eq!(profiles[0]["name"], "main");
+    assert_eq!(profiles[1]["name"], "work");
+    let model = "local/gpt-6.3-astra";
+    assert!(profiles[1]["models"].as_array().unwrap().iter().any(|row| {
+        row["id"] == model && row["checked"] == true && row["local"] == true
+    }), "{profiles}");
+    for private in ["custom model", "sk-private", "raw-secret"] {
+        assert!(!catalog.to_string().contains(private), "{catalog}");
+    }
+
+    let home_hit = home.join("home-hit");
+    std::fs::remove_file(&home_hit).unwrap();
+    for (profile, selection, code) in [
+        (None, model, "invalid_profile"),
+        (Some("missing"), model, "invalid_profile"),
+        (Some("work"), "local/sk-private", "invalid_model"),
+        (Some("work"), "local/not-loaded", "model_unavailable"),
+    ] {
+        let (status, body) = fixture.call("POST", "/v1/sessions", Some(serde_json::json!({
+            "target": target, "supervisor_cli": "opencode", "routing": "gateway",
+            "workers": 1, "profile": profile, "model": selection,
+        }))).await;
+        assert!(status.is_client_error(), "{body}");
+        assert_eq!(body["error"], code, "{body}");
+        assert!(!body.to_string().contains("sk-private"));
+    }
+
+    let launch = crate::hub::launch_env::resolve_for_launch(
+        cas_mux::SupervisorCli::OpenCode, Some("work"), Some(&repo.join(".cas")), false,
+    ).unwrap();
+    let key = cas_pty::opencode::ACCOUNT_ROOT_ENV;
+    assert!(launch.set.iter().any(|(k, v)| k == key && v == account.as_os_str()));
+    env.set(key, &account);
+    let mut config = cas_pty::PtyConfig::opencode(
+        "boss", "supervisor", repo.clone(), None, None, None, Some(model), None, None,
+    );
+    config.env.push(("PATH".to_string(), format!("{}:/usr/bin:/bin", bin.display())));
+    cas_pty::settle_opencode_launch(&mut config).unwrap();
+    let (_, inline) = config.env.iter().rev().find(|(k, _)| k == "OPENCODE_CONFIG_CONTENT").unwrap();
+    let settled: serde_json::Value = serde_json::from_str(inline).unwrap();
+    assert_eq!(settled["providers"]["local"]["models"]["custom model"]["disabled"], true);
+    assert!(!home_hit.exists(), "the named launch probed the home provider");
 }

@@ -1,0 +1,7 @@
+### Fixed — Factory and verification
+
+- **Advisory verification edge cases** — Was: contained PR merges under `advisory_only` could emit false delivery stalls, release-close could drop independent CI obligations, and `qa_batch` could apply blocking vetoes. Now: `advisory_only` is honored consistently across merge recovery, release close, and QA batch paths.
+- **Delta scope for repeat repair reviews** — Was: a follow-up review after a rejection could inspect the entire branch history instead of the repair delta. Now: `review_prompt` scopes repeat rounds from the last rejected delivery.
+- **Accurate activity counts, release membership, and ETAs** — Was: worker counts, release membership proofs, and ETA estimates could drift from observed builds. Now: status and build membership derive directly from live worker state and observed build commits.
+- **Claimed wake bodies and active handoff context** — Was: claimed or previewed wake bodies could disappear on recipient polls, inline previews truncated early, and handoffs could drop active operator objectives. Now: claimed wakes remain retrievable up to 1600 characters and active handoffs retain replied objectives.
+- **Contended spawn queue binding** — Was: concurrent spawns could fail during provisioning when a shared SQLite connection was held by another thread. Now: spawn queue binding retries contended writes on a private SQLite connection.

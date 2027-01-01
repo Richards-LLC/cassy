@@ -1081,7 +1081,7 @@ esac
     // One profile's failure keeps the others, and none of what it printed.
     let (failed, listed): (Vec<_>, Vec<_>) = offered["opencode"]["profiles"].as_array().unwrap().iter().partition(|profile| profile["error"].is_string());
     assert_eq!(failed.iter().map(|profile| profile["name"].as_str().unwrap()).collect::<Vec<_>>(), ["torn"], "{offered}");
-    assert!(failed[0]["detail"].as_str().unwrap().contains("list its models"), "{offered}");
+    assert!(failed[0]["detail"].as_str().unwrap().contains("listed its models"), "{offered}");
     assert!(!offered.to_string().contains("synthetic-key") && !offered["opencode"].to_string().contains(home.to_str().unwrap()), "{offered}");
     let local: Vec<_> = listed.into_iter().map(|profile| {
         let models = profile["models"].as_array().unwrap_or_else(|| panic!("{profile}"));

@@ -763,12 +763,16 @@ pub enum FactoryCommands {
         cas_root: Option<std::path::PathBuf>,
     },
 
-    /// Print the tail of a worker's Claude Code transcript (cas-4513).
+    /// Print the tail of a worker's transcript
+    ///
+    /// Claude, Codex, Grok and Antigravity workers: the transcript file's own
+    /// lines. OpenCode workers: the end of the conversation, exported as text. A
+    /// worker that failed to boot: its boot output.
     Debug {
         /// Worker name
         worker: String,
 
-        /// Number of trailing JSONL lines to print
+        /// Number of trailing lines to print
         #[arg(long, default_value = "20")]
         tail: usize,
 

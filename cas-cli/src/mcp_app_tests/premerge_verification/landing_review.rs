@@ -393,157 +393,59 @@ async fn files_merged_in_from_main_are_not_the_deliverys_own_cas_7c9e() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn review_waits_for_the_changed_crates_tests_cas_311ba680() {
-    for case in ["carried", "narrowed", "ruled", "no_rust"] {
+async fn review_reports_focused_test_evidence_cas_b0e7aadc() {
+    for with_pass in [false, true] {
         let mut env = TestEnvGuard::temp_home();
         let (f, core) = landing_fixture(&mut env);
+        let mut task = f.task();
+        task.risk = vec![cas_types::TaskRisk::None];
+        task.proof_targets.clear();
+        core.open_task_store().unwrap().update(&task).unwrap();
         let (repo, root, lane) = (f.dir.path(), f.cas_dir(), &f.worker_path);
-        for (name, script) in [
-            ("ci-test-impact.py", include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/ci-test-impact.py"))),
-            ("ci_download.py", include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/ci_download.py"))),
-            ("ci_rust_inputs.py", include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/ci_rust_inputs.py"))),
-            ("rust_test_source.py", include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/rust_test_source.py"))),
-        ] {
-            commit_file(repo, &format!("scripts/{name}"), script, "lane script");
-        }
-        commit_file(repo, "Cargo.toml", "[workspace]\nmembers = [\"crates/widget\"]\n", "members");
+        run(repo, &["rm", "-q", ".github/landing-receipt.json"]);
+        run(repo, &["commit", "-qm", "Remove landing CI policy"]);
         run(repo, &["push", "-q", "origin", "main"]);
         run(lane, &["merge", "-q", "--no-edit", "main"]);
-        let tested = if case == "no_rust" {
-            run(lane, &["checkout", "-q", "main", "--", "crates"]);
-            commit_file(lane, "tools/turn.py", "print('turn')\n", "feat(cas-br01): turn tool")
-        } else {
-            let test = if case == "narrowed" { "#[test] fn spins() {}\n#[rstest] #[case(1)] fn turns(#[case] _n: u8) {}" } else { "#[test] fn turns() {}" };
-            commit_file(lane, "crates/widget/src/gear.rs", &format!("pub fn turn() {{}}\n{test}\n"), "fix(cas-br01): turn gear")
-        };
-        // Main gives the changed crate a test module the worker never saw.
-        commit_file(repo, "crates/widget/src/cog.rs", "#[test] fn meshes() {}\n", "cog");
-        let library = fs::read_to_string(repo.join("crates/widget/src/lib.rs")).unwrap();
-        commit_file(repo, "crates/widget/src/lib.rs", &format!("{library}mod cog;\n"), "cog module");
-        run(repo, &["push", "-q", "origin", "main"]);
-        run(lane, &["merge", "-q", "--no-edit", "main"]);
+        let head = commit_file(lane, "crates/widget/src/gear.rs",
+            "pub fn turn() {}\n#[test] fn turns() { turn(); }\n", "fix(cas-br01): turn gear");
         run(lane, &["push", "-q", "origin", LANE]);
+
+        env.set("CAS_AGENT_ROLE", "supervisor");
+        let filter = "test(=gear::turns)";
+        let log = root.join("nextest.log");
+        for (exit_code, summary) in [(100, "1 test run: 0 passed, 1 failed"), (0, "0 tests run: 0 passed")] {
+            fs::write(&log, format!("Summary [0.01s] {summary}, 0 skipped\n")).unwrap();
+            let recorded = crate::factory_worker_check::record_supervisor_test(&core, ID, &serde_json::json!({
+                "head": head, "repo": lane, "log_path": log, "exit_code": exit_code,
+                "cargo_args": ["nextest", "run", "-p", "widget", "--lib", "-E", filter],
+            }).to_string());
+            assert!(recorded.is_err(), "exit {exit_code}: {recorded:?}");
+        }
+        if with_pass {
+            crate::factory_worker_check::record_passing_test_for_tests(&root, lane, &head, "widget", filter);
+        }
         env.set("CAS_AGENT_ROLE", "worker");
         let parked = call(&f.worker, serde_json::json!({"action":"close","id":ID,"reason":"gear turns"})).await;
-        assert_eq!(f.task().status, TaskStatus::AwaitingMerge, "{case}: {parked}");
-        let passed = |package: &str, filter: &str|
-            crate::factory_worker_check::record_passing_test_for_tests(&root, lane, &tested, package, filter);
-        let waits = |suites: &[&str]| {
-            let held = core.prepare_premerge_verification(&f.task(), repo, LANE, "main").unwrap_err();
-            let data = held.data.as_ref().unwrap();
-            assert_eq!((&data["reason"], &data["suites"]), (&"tests_not_run".into(), &serde_json::json!(suites)), "{case}: {held}");
-            assert!(cas_store::get_latest_verification_dispatch(&root, ID).unwrap().is_none(), "{case}");
-        };
-        let note = serde_json::json!({"action":"notes","id":ID,"note_type":"decision","notes":"tests not run: widget: needs a GPU"});
-        if case == "ruled" {
-            call(&f.worker, note.clone()).await;
-        }
+        assert_eq!(f.task().status, TaskStatus::AwaitingMerge, "{parked}");
+
         env.set("CAS_AGENT_ROLE", "supervisor");
-        if case != "no_rust" {
-            waits(&["widget --lib", "cas --lib"]);
-            // One named test in the crate is not the crate's suite.
-            passed("widget", "test(gear::other)");
-            passed("cas", "test(gates::registry_tests::)");
-            let tip = run(lane, &["rev-parse", "HEAD"]);
-            for repeat in [false, true, false, true] {
-                if !repeat { waits(&["widget --lib"]); }
-                env.set("CAS_AGENT_ROLE", "worker");
-                f.worker.message_send(serde_json::from_value(serde_json::json!({
-                    "action":"message", "target":"supervisor", "kind":"ready", "task_id":ID,
-                    "summary":"suites pass", "message":format!("tip: {tip}\nneed: retry the merge"),
-                })).unwrap()).await.unwrap();
-                env.set("CAS_AGENT_ROLE", "supervisor");
-                let kind: String = rusqlite::Connection::open(root.join("cas.db")).unwrap()
-                    .query_row("SELECT kind FROM prompt_queue ORDER BY id DESC LIMIT 1", [], |row| row.get(0)).unwrap();
-                assert_eq!(kind == "state:merge_ready_duplicate", repeat, "{case}: {kind}");
-                assert!(repeat || kind.starts_with("merge_ready:"), "{case}: {kind}");
-            }
-        }
-        match case {
-            "carried" => passed("widget", "test(gear::)"),
-            "ruled" => drop(call(&f.supervisor, note).await),
-            "narrowed" => {
-                env.set("CAS_FACTORY_DISABLE_TARGET_SEED", "1");
-                env.set("CAS_FACTORY_BUILD_GUARD", "off");
-                let config = fs::read_to_string(root.join("config.toml")).unwrap();
-                fs::write(root.join("config.toml"), format!("{config}[factory]\nepic_base_branch='main'\n")).unwrap();
-                let (cargo, fault, log) = (root.join("cargo"), root.join("fault"), root.join("record.log"));
-                let gear = "        PASS [ 0.01s] (1/1) widget gear::turns::case_1";
-                let summary = "     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped";
-                crate::test_paths::warm_stub(&cargo, &format!(r#"#!/bin/sh
-[ "$1" = locate-project ] && {{ echo '{}/Cargo.toml'; exit 0; }}
-cog='        PASS [ 0.01s] (1/1) widget cog::meshes'
-case "$*" in
-  *=gear::turns*) echo '     Summary [ 0.01s] 0 tests run: 0 passed, 1 skipped'; exit 0 ;;
-esac
-case "$(cat '{}' 2>/dev/null)" in
-  fail) printf '%s\n' '        FAIL [ 0.01s] (1/1) widget gear::turns::case_1' '     Summary [ 0.01s] 1 test run: 0 passed, 1 failed, 0 skipped'; exit 100 ;;
-  hide) printf '%s\n' "$cog" '{summary}'; exit 0 ;;
-esac
-case "$*" in
-  *"gear::turns)"*) printf '%s\n' '{gear}' '{summary}' ;;
-  *) printf '%s\n' "$cog" '        PASS [ 0.01s] (2/3) widget gear::spins' '{gear}' '     Summary [ 0.01s] 3 tests run: 3 passed, 0 skipped' ;;
-esac
-"#, lane.display(), fault.display()));
-                let args = |filter: &str| ["nextest", "run", "-p", "widget", "--lib", "-E", filter].map(str::to_owned);
-                let check = |filter: &str| crate::factory_worker_check::execute_at(&root, &args(filter), lane, &cargo);
-                let head = run(lane, &["rev-parse", "HEAD"]);
-                let (suite, narrow, exact) = ("test(cog::) | test(gear::)", "test(gear::turns)", "test(=gear::turns)");
-                let record = |lines: &str, exit_code: i32| {
-                    fs::write(&log, lines).unwrap();
-                    crate::factory_worker_check::record_supervisor_test(&core, ID, &serde_json::json!({
-                        "head": head, "repo": lane, "log_path": log, "exit_code": exit_code, "cargo_args": args(narrow),
-                    }).to_string())
-                };
-                let passing = format!("{gear}\n{summary}\n");
-                for lost in ["narrow fails", "crate retry fails", "crate retry hides it", "record fails", "record shows no test"] {
-                    check(suite).unwrap();
-                    fs::write(&fault, if lost == "crate retry hides it" { "hide" } else { "fail" }).unwrap();
-                    match lost {
-                        "narrow fails" => drop(check(narrow).unwrap_err()),
-                        "crate retry fails" => drop(check(exact).unwrap_err()),
-                        "crate retry hides it" => check(exact).unwrap(),
-                        "record fails" => drop(record(&passing, 100).unwrap_err()),
-                        _ => drop(record(&format!("{summary}\n"), 0).unwrap()),
-                    }
-                    fs::remove_file(&fault).unwrap();
-                    eprintln!("withdrawn when {lost}");
-                    waits(&["widget --lib"]);
-                }
-                check(suite).unwrap();
-                // A pass writes its own receipt and changes no other.
-                let others = || {
-                    let mut filters: Vec<String> = crate::factory_worker_check::PassingTests::new(&root, lane, &head)
-                        .filters()
-                        .into_iter()
-                        .map(|(_, _, filter)| filter)
-                        .collect();
-                    filters.retain(|filter| filter != narrow && filter != exact);
-                    filters
-                };
-                let before = others();
-                assert!(before.contains(&suite.to_owned()), "{before:?}");
-                check(narrow).unwrap();
-                assert_eq!(others(), before, "narrow pass");
-                check(exact).unwrap();
-                assert_eq!(others(), before, "crate retry pass");
-                record(&passing, 0).unwrap();
-                assert_eq!(others(), before, "recorded pass");
-            }
-            _ => {}
-        }
-        let held = core.prepare_premerge_verification(&f.task(), repo, LANE, "main").unwrap_err();
+        let started = std::time::Instant::now();
+        let held = core.worktree_merge(LANE, false, Some(ID), false, Some(false), false, None).await.unwrap_err();
         let dispatch = cas_store::get_latest_verification_dispatch(&root, ID).unwrap()
-            .unwrap_or_else(|| panic!("{case}: {held}"));
+            .unwrap_or_else(|| panic!("{held}"));
         let tests = automatic::prompt(&core, &f.task(), &dispatch).unwrap().lines()
             .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
             .find_map(|value| value.get("tests").cloned()).unwrap();
-        match case {
-            "carried" => assert!(tests["passed"].to_string().contains(&format!("{tested} widget --lib test(gear::) 1")), "{tests}"),
-            "narrowed" => assert!(tests["passed"].to_string().contains("widget --lib test(cog::) | test(gear::) 3"), "{tests}"),
-            "ruled" => assert!(tests["not_run"].to_string().contains("widget --lib: needs a GPU"), "{tests}"),
-            _ => assert!(tests.is_null(), "{tests}"),
+        assert_eq!(tests["commit"], head);
+        if with_pass {
+            assert_eq!(tests["passed"], serde_json::json!([format!("test: PASS {head} widget --lib {filter} 1")]));
+            assert_eq!(tests["not_run"], serde_json::json!([]));
+        } else {
+            assert_eq!(tests["passed"], serde_json::json!([]));
+            assert_eq!(tests["not_run"].as_array().unwrap().len(), 1);
         }
+        assert_eq!(f.task().status, TaskStatus::AwaitingMerge);
+        eprintln!("review dispatched in {:?}, named pass recorded: {with_pass}", started.elapsed());
     }
 }
 

@@ -389,6 +389,44 @@ fn candidate_for_a_moved_target_does_not_join_the_stale_build_cas_2c75() {
 }
 
 #[test]
+fn independent_review_scopes_only_the_repair_after_rejection() {
+    let mut f = batch_delivery("cas-independent-delta");
+    let repo = f.dir.path();
+    let prompt_scope = |task: &Task| {
+        let prompt = automatic::independent_prompt(&f.core, task).unwrap();
+        prompt.lines().filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+            .find_map(|input| input.get("review").cloned()).unwrap()
+    };
+    assert_eq!(prompt_scope(&f.task)["mode"], "full");
+
+    let dispatch = f.core.advisory_dispatch(&f.task, "candidate-owner").unwrap();
+    review_scope::inputs(&f.core, &f.task, None, &dispatch).unwrap();
+    let mut verdict = Verification::new("ver-first".into(), f.task.id.clone());
+    verdict.status = VerificationStatus::Rejected;
+    verdict.provenance = VerificationProvenance::SupervisorDirect;
+    verdict.agent_id = Some(dispatch.owner_agent_id.clone());
+    verdict.issuer_agent_id = verdict.agent_id.clone();
+    verdict.dispatch_id = Some(dispatch.id.clone());
+    record_supervisor_rejection(&f.root, &verdict, &dispatch);
+    assert_eq!(prompt_scope(&f.task)["mode"], "full");
+
+    run(repo, &["checkout", "-q", "factory/w"]);
+    let repair = commit_file(repo, "work.txt", "repaired\n", "repair");
+    f.task.deliverables.factory_branch_anchor = Some(repair.clone());
+    let review = prompt_scope(&f.task);
+    assert_eq!(review["mode"], "delta", "{review}");
+    assert_eq!(review["prior_rounds"], 1);
+    assert_eq!(review["prior_reviewed_sha"], f.source);
+    assert_eq!(review["head"], repair);
+    assert_eq!(review["diff"], run(repo, &["diff", &f.source, &repair]));
+
+    run(repo, &["checkout", "-q", "-b", "rewritten", &f.target]);
+    let rewritten = commit_file(repo, "work.txt", "repaired\n", "replace delivery");
+    f.task.deliverables.factory_branch_anchor = Some(rewritten);
+    assert_eq!(prompt_scope(&f.task)["mode"], "full");
+}
+
+#[test]
 fn delta_review_survives_a_disjoint_target_merge_gh_2930() {
     for new_module in [false, true] {
         let mut env = TestEnvGuard::temp_home();

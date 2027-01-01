@@ -130,7 +130,8 @@ fn rereview_prompt_scopes_repair_and_expands_changed_scope_cas_8e19() {
             .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
             .find(|value| value.get("review").is_some()).unwrap();
         assert_eq!(independent["review_areas"], input["review_areas"], "{change}");
-        assert_eq!(independent["review"]["mode"], "full", "{change}");
+        let independent_mode = if matches!(change, "repair" | "same_module") { "delta" } else { "full" };
+        assert_eq!(independent["review"]["mode"], independent_mode, "{change}");
         assert_eq!(independent["review"]["head"], next, "{change}");
         assert!(independent["review"]["base"].is_string(), "{change}");
         assert_eq!(independent["review"]["earlier_reviews"][0]["findings"].as_array().unwrap().len(), 1, "{change}");

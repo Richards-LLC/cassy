@@ -88,9 +88,8 @@ pub(super) fn earlier_reviews(core: &CasCore, task: &Task, dispatch: &str, revie
     Ok(rounds.into_iter().map(|(_, _, round)| round).collect())
 }
 
-/// The scope of an independent review: the whole delivery, whatever earlier
-/// rounds covered.
-pub(super) fn independent(core: &CasCore, task: &Task) -> Result<serde_json::Value, String> {
+/// Resolve the live or parked delivery without binding an independent review to a dispatch.
+pub(super) fn independent(core: &CasCore, task: &Task, parent: Option<&Task>) -> Result<serde_json::Value, String> {
     let history = reviewed_history(core, task, "")?;
     let mut review = serde_json::json!({"mode":"full", "reason":"independent_review", "known_limits":known_limits(&history)});
     let start = task.deliverables.factory_branch_start.as_ref();
@@ -108,6 +107,18 @@ pub(super) fn independent(core: &CasCore, task: &Task) -> Result<serde_json::Val
         .and_then(|target| git(&repository, &["merge-base", &target, &head]).ok())
         .filter(|base| *base != head)
         .or_else(|| start.map(|start| own_base(&repository, &head, start)));
+    if let Some(base) = &base
+        && history.iter().any(Verification::is_rejected)
+        && let Some(files) = changed_paths(&repository, base, &head)?.into_iter().collect::<Option<Vec<_>>>()
+    {
+        let current = Scope {
+            repository: repository.clone(), head: head.clone(), base: base.clone(), files,
+            criteria: task.acceptance_criteria.clone(),
+            parent_criteria: parent.map(|parent| parent.acceptance_criteria.clone()),
+            repair_artifacts: Vec::new(),
+        };
+        review = compare_review(core, task, Some(current), &history, None)?;
+    }
     review["repository"] = serde_json::json!(repository);
     review["base"] = serde_json::json!(base);
     review["head"] = serde_json::json!(head);
@@ -266,10 +277,16 @@ fn portable_repair(task: &Task) -> bool {
 pub fn inputs(core: &CasCore, task: &Task, parent: Option<&Task>, dispatch: &VerificationDispatch) -> Result<serde_json::Value, String> {
     let current = record(core, task, parent, dispatch)?;
     let history = reviewed_history(core, task, &dispatch.id)?;
+    compare_review(core, task, current, &history, Some(dispatch))
+}
+
+fn compare_review(core: &CasCore, task: &Task, current: Option<Scope>, history: &[Verification], dispatch: Option<&VerificationDispatch>)
+    -> Result<serde_json::Value, String>
+{
     let prior = history.iter().find(|v| v.is_rejected());
     let blocking = prior.map(|prior| prior.issues.iter().filter(|issue| prior.is_blocking_issue(issue)).collect::<Vec<_>>())
         .unwrap_or_default();
-    let known_limits = known_limits(&history);
+    let known_limits = known_limits(history);
     let (base, head) = current.as_ref().map(|scope| (scope.base.clone(), scope.head.clone())).unzip();
     let full = |reason: &str| match prior {
         Some(prior) => serde_json::json!({"mode":"full", "reason":reason, "base":base, "head":head,
@@ -281,7 +298,9 @@ pub fn inputs(core: &CasCore, task: &Task, parent: Option<&Task>, dispatch: &Ver
         return Ok(full(if portable_repair(task) { "portable_repair" } else { "first_review" }));
     };
     let Some(prior_dispatch) = prior.dispatch_id.as_deref() else { return Ok(full("legacy_review")); };
-    if let Some(candidate) = original_candidate_for_dispatch(&core.cas_root, dispatch)? {
+    if let Some(dispatch) = dispatch
+        && let Some(candidate) = original_candidate_for_dispatch(&core.cas_root, dispatch)?
+    {
         let earlier = cas_store::get_verification_dispatch(&core.cas_root, prior_dispatch)
             .map_err(|error| error.to_string())?;
         if let Some(previous) = original_candidate_for_dispatch(&core.cas_root, &earlier)?
@@ -293,11 +312,11 @@ pub fn inputs(core: &CasCore, task: &Task, parent: Option<&Task>, dispatch: &Ver
             return Ok(full("target_scope_changed"));
         }
     }
-    let previous: Scope = match std::fs::read(path(&core.cas_root, prior_dispatch)) {
-        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| e.to_string())?,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(full("legacy_review")),
-        Err(error) => return Err(error.to_string()),
-    };
+    let Some(previous) = read_recorded(&core.cas_root, prior_dispatch)? else { return Ok(full("legacy_review")); };
+    if dispatch.is_none() {
+        if current.head == previous.head { return Ok(full("unchanged_head")); }
+        if previous.base != current.base { return Ok(full("target_scope_changed")); }
+    }
     if previous.criteria != current.criteria || previous.parent_criteria != current.parent_criteria {
         return Ok(full("criteria_changed"));
     }
@@ -342,7 +361,7 @@ pub fn inputs(core: &CasCore, task: &Task, parent: Option<&Task>, dispatch: &Ver
     }
     let (consumers, consumer_search_complete) = find_consumers(&current, &symbols, &changed)?;
     Ok(serde_json::json!({
-        "mode":"delta", "prior_reviewed_sha":previous.head, "base":current.base, "head":current.head,
+        "mode":"delta", "prior_rounds":history.len(), "prior_reviewed_sha":previous.head, "base":current.base, "head":current.head,
         "prior_blocking_findings":blocking, "known_limits":known_limits,
         "prior_verdict":prior.summary, "diff":diff, "consumer_candidates":consumers,
         "consumer_symbols":symbols, "consumer_search_complete":consumer_search_complete,

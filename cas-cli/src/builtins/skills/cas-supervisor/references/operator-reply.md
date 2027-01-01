@@ -143,6 +143,8 @@ Paste the absolute paths of the task's QA screenshots, PDFs or reports into the 
 
 File cards accept images (PNG, JPEG, WebP, GIF), PDF, HTML and Markdown under the project's write roots: the repo and its worktrees, the factory artifacts root, Downloads and configured `factory.write_roots`. Paste the existing path directly. A refused path or unsupported file type stays text. The terminal pane shows the path.
 
+Copy an image from anywhere else into the artifacts directory named on the operator's message (`[factory] artifacts_root/<project-key>/`), never `<repo>/.cas/artifacts/`, which is private and refused.
+
 For a before/after comparison, use image Markdown and put the two images consecutively, with alt text starting with `Before` then `After` (case-insensitive). Commander shows one swipe comparison with a draggable, keyboard-operable divider and a **Side by side** toggle. Tap either image to enlarge it in the image viewer. Different sizes fit without stretching. Separate pairs by viewport or scheme with a short caption:
 
 ```markdown

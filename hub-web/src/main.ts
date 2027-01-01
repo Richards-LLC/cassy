@@ -34,9 +34,9 @@ import { projectCrown, updateCrownCountdowns } from "./project-crown";
 import { commandPaletteMarkup, paletteEnterTarget, sessionJumpCommandMarkup } from "./palette-commands";
 import { HistoryPageState, ConversationHistory, supervisorWorking, waitingQuestion } from "./conversation-history";
 import { gridPlaceholder, threadBeforePanes } from "./early-thread";
-import { ConversationStore, arrivalStore, catalogCacheStore, readMarkStore, draftStore, pendingSendStore, purgeConversations, type Arrivals, type Draft, type PendingSend } from "./conversation-store";
+import { arrivalStore, catalogCacheStore, readMarkStore, draftStore, pendingSendStore, purgeConversations, type Arrivals, type Draft, type PendingSend } from "./conversation-store";
 import { drainHeld, HeldSendFlushes } from "./held-send-flush";
-import { CommanderJournal, REPLY_WRITE_BATCH, credentialFence, deliveryScope, scopeKey, type CredentialFence, type DeliveryScope } from "./commander-journal";
+import { CommanderJournal, REPLY_WRITE_BATCH, credentialFence, deliveryScope, scopeKey, type CredentialFence, type DeliveryScope, type StoredReply } from "./commander-journal";
 import { loadDismissedAsks, saveDismissedAsks, type DismissedAsksStorage } from "./dismissed-asks";
 import { ConversationView, emptyActivityText, registerReplyImageResolver, type TurnRenderContext } from "./conversation-view";
 import type { ArtifactViewResult } from "./artifact-open";
@@ -463,45 +463,66 @@ function conversationHistory(key: string, session?: string): ConversationHistory
   let history = conversationHistories.get(key);
   if (!history) {
     history = new ConversationHistory();
-    for (const id of loadDismissedAsks(dismissedAskStorage(), key)) history.dismissAsk(id);
-    const seen = storedArrivals.get(key);
-    if (seen && !conversationPersistenceBlocked.has(key.slice(0, key.indexOf(":")))) history.seedArrivals(seen);
+    seedConversation(key, history);
     conversationHistories.set(key, history);
   }
   if (session !== undefined) history.currentSession = session;
   return history;
 }
-/** Sessions whose name now belongs to another project, with its own message numbers. */
-function sessionsInAnotherProject(machineId: string, listed: readonly HubSession[], previous: ReadonlyMap<string, HubSession>): Set<string> {
+const conversationFolders = new Map<string, string>();
+/** Message numbers belong to a project's database, so whatever is filed by number is filed by project folder too. */
+function numbersKey(key: string): string {
+  const folder = conversationFolders.get(key);
+  return folder ? `${key}\n${folder}` : key;
+}
+function seedConversation(key: string, history: ConversationHistory): void {
+  for (const id of loadDismissedAsks(dismissedAskStorage(), numbersKey(key))) history.dismissAsk(id);
+  const seen = storedArrivals.get(numbersKey(key));
+  if (seen && !conversationPersistenceBlocked.has(key.slice(0, key.indexOf(":")))) history.seedArrivals(seen);
+}
+/** Notes each session's project folder; returns the names that now belong to another project. */
+function noteConversationFolders(machineId: string, listed: readonly HubSession[]): Set<string> {
   const moved = new Set<string>();
-  for (const { name, cloud_project_id: project } of listed) {
-    if (!project) continue;
-    const key = sessionKey(machineId, name);
-    const before = conversationProjects.get(key) ?? previous.get(name)?.cloud_project_id;
-    if (before && before !== project) moved.add(name);
-    if (conversationProjects.get(key) === project) continue;
-    conversationProjects.set(key, project);
-    if (!conversationPersistenceBlocked.has(machineId)) conversationProjectStore.set(key, project);
+  let changed = false;
+  for (const { name, project_dir: folder } of listed) {
+    const key = sessionKey(machineId, name), before = conversationFolders.get(key);
+    if (!folder || before === folder) continue;
+    changed = true;
+    if (before) moved.add(name);
+    conversationFolders.set(key, folder);
+    if (before) continue;
+    const history = conversationHistories.get(key);
+    if (history) seedConversation(key, history);
   }
+  if (changed && restoredMachines.has(machineId)) queueMicrotask(() => sendJournal.onChange?.());
   return moved;
 }
-async function restartConversation(machine: StoredMachine, session: string): Promise<void> {
+/** Files marks an earlier version kept by session name alone under the project its own saved catalog gives that name. */
+function fileEarlierNumbers(key: string): void {
+  if (conversationPersistenceBlocked.has(key.slice(0, key.indexOf(":")))) return;
+  const filed = numbersKey(key);
+  if (filed === key) return;
+  const seen = storedArrivals.get(key), mark = readMarks.get(key), dismissed = loadDismissedAsks(dismissedAskStorage(), key);
+  if (seen && !storedArrivals.has(filed)) { storedArrivals.set(filed, seen); arrivals.save(filed, seen); }
+  if (mark !== undefined && !readMarks.has(filed)) { readMarks.set(filed, mark); readMarkStorage.save(filed, mark); }
+  if (dismissed.length) {
+    saveDismissedAsks(dismissedAskStorage(), filed, [...loadDismissedAsks(dismissedAskStorage(), filed), ...dismissed]);
+    saveDismissedAsks(dismissedAskStorage(), key, []);
+  }
+  if (seen) { storedArrivals.delete(key); arrivals.save(key, undefined); }
+  if (mark !== undefined) { readMarks.delete(key); readMarkStorage.forget(key); }
+}
+/** Shows the project that now has this name. The other project's kept replies and marks stay filed under its folder. */
+function restartConversation(machine: StoredMachine, session: string): void {
   const key = sessionKey(machine.id, session);
-  await restoredMachines.get(machine.id);
-  await sendJournal.forgetReplies(deliveryScope(machine, session)).catch(() => {  });
   const unsent = conversationHistories.get(key)?.pendingSends() ?? [];
-  saveDismissedAsks(dismissedAskStorage(), key, []);
-  storedArrivals.delete(key); persistedArrivals.delete(key); arrivals.save(key, undefined);
-  readMarks.delete(key); readMarkStorage.save(key, undefined); readReplies.delete(key);
   conversationHistories.delete(key);
   conversationHistoryPages.delete(key);
   conversationHistory(key, session).restorePending(unsent);
   for (const viewKey of [...conversationViews.keys()]) if (viewKey === key || viewKey.startsWith(`${key}:`)) releaseThread(viewKey);
   if (attachStates.get(key)?.phase === "live") connections.get(machine.id)?.requestConversationHistory(session);
-  hydrateInboxThreads();
   const state = sessionStates.get(key);
   if (state) void renderSessionState(machine.id, session, state);
-  updateConversationViews(); renderConversationList();
 }
 function dismissedAskStorage(): DismissedAsksStorage | undefined {
   try { return window.localStorage; } catch { return undefined; }
@@ -728,7 +749,7 @@ function mountConversation(key: string, mount: HTMLElement): void {
           : undefined;
       },
       dismissalsChanged: () => {
-        saveDismissedAsks(dismissedAskStorage(), threadKey, history.dismissedAskIds());
+        saveDismissedAsks(dismissedAskStorage(), numbersKey(threadKey), history.dismissedAskIds());
         if (messageStatus?.session === threadKey && messageStatus.text === REFUSED_SEE_ABOVE && !history.visibleEvents().some((event) => event.kind === "send" && history.isFailedSend(event.value))) clearComposerStatus();
         renderConversationList();
         syncConversationContext();
@@ -1099,11 +1120,11 @@ function createConnection(machine: StoredMachine): HubConnectionSupervisor {
         if (sessionStopped(item)) supervisorCommands.get(sessionKey(machine.id, item.name))?.ended(item.ended?.reason ?? "daemon_stopped");
       }
       retireEndedSessionNotices(machine.id, items);
-      const moved = sessionsInAnotherProject(machine.id, items, previous);
+      const moved = noteConversationFolders(machine.id, items);
       settleSendsForStoppedSessions(machine, items, moved);
       sessions.set(machine.id, items);
-      for (const session of moved) void restartConversation(machine, session);
-      if (items.some(item => item.cloud_project_id !== previous.get(item.name)?.cloud_project_id)) hydrateInboxThreads();
+      for (const session of moved) restartConversation(machine, session);
+      if (moved.size || items.some(item => inboxProject(item) !== inboxProject(previous.get(item.name)))) hydrateInboxThreads();
       refreshCardStatuses(machine.id, items);
       const project = epicSessions().filter(entry => entry.machineId === machine.id).map(entry => entry.session.name);
       for (const item of items) {
@@ -1139,6 +1160,7 @@ function createConnection(machine: StoredMachine): HubConnectionSupervisor {
         void loadLease(machine.id, selectedSession);
       }
     },
+    onAttachedFolder: () => { persistArrivals(); renderConversationList(); },
     onSessionState: (session, state, scrollback) => {
       void renderSessionState(machine.id, session, state, scrollback);
     },
@@ -2942,8 +2964,6 @@ const conversationStorage = (() => { try { return window.localStorage; } catch {
 const drafts = draftStore(conversationStorage);
 const conversationDrafts: Map<string, Draft> = drafts.load();
 const conversationPersistenceBlocked = new Set<string>();
-const conversationProjectStore = new ConversationStore(conversationStorage, "projects", raw => typeof raw === "string" && raw ? raw : undefined, { maxConversations: 500 });
-const conversationProjects = conversationProjectStore.entries();
 
 const catalogCache = catalogCacheStore(conversationStorage);
 const cachedCatalogs = new Set<string>();
@@ -2956,6 +2976,8 @@ function showCachedCatalogs(): void {
     if (!cached?.length) continue;
     sessions.set(id, cached.map((session) => ({ ...session, unreachable: true })));
     cachedCatalogs.add(id);
+    noteConversationFolders(id, cached);
+    for (const { name } of cached) fileEarlierNumbers(sessionKey(id, name));
   }
   const target = restoreTarget;
   if (!target?.session || !cachedCatalogs.has(target.machineId)) return;
@@ -2994,12 +3016,15 @@ const persistedArrivals = new Map<string, string>();
 
 function persistArrivals(): void {
   for (const [key, history] of conversationHistories) {
-    if (conversationPersistenceBlocked.has(key.slice(0, key.indexOf(":")))) continue;
+    const separator = key.indexOf(":"), machineId = key.slice(0, separator);
+    if (conversationPersistenceBlocked.has(machineId) || connections.get(machineId)?.attachedFolderUnsettled(key.slice(separator + 1))) continue;
     const record = history.arrivalsRecord();
     const serialized = JSON.stringify(record);
-    if (persistedArrivals.get(key) === serialized) continue;
-    persistedArrivals.set(key, serialized);
-    arrivals.save(key, record);
+    const filed = numbersKey(key);
+    if (persistedArrivals.get(filed) === serialized) continue;
+    persistedArrivals.set(filed, serialized);
+    if (record) storedArrivals.set(filed, record);
+    arrivals.save(filed, record);
   }
 }
 
@@ -3554,7 +3579,8 @@ sendJournal.onChange = () => {
       await restoredMachines.get(machine.id);
       for (const scope of await sendJournal.scopes(machine)) {
         const key = sessionKey(machine.id, scope.session);
-        const snapshot = await sendJournal.read(scope);
+        const project = conversationFolders.get(key);
+        const snapshot = await sendJournal.read({ ...scope, project });
         pendingThreadScopes.set(key, scopeKey(scope));
         persistedSends.set(key, snapshot.sends);
         const history = conversationHistory(key, scope.session);
@@ -3571,16 +3597,22 @@ sendJournal.onChange = () => {
           else queueHeldSend(machine, key, held.id, held.target, held.text, held.replyTo, remaining);
         }
         scheduleReceiptCheck(key);
-        for (const row of snapshot.replies) {
-          if (isOperatorNotice(row.reply)) continue;
-          history.hydrateKeptReply({ ...row.reply, device_persisted: true, at: new Date(row.persistedAt).toISOString(), session: scope.session });
-        }
+        if (conversationFolders.get(key) === project) showKeptReplies(history, scope.session, snapshot.replies);
         if (sessionIsUp(machine.id, scope.session)) void flushHeldSends(machine, scope.session);
       }
     }
     updateConversationViews(); renderConversationList();
   }).catch(() => {  });
 };
+
+function showKeptReplies(history: ConversationHistory, session: string, rows: readonly StoredReply[]): void {
+  for (const row of rows) {
+    if (isOperatorNotice(row.reply)) continue;
+    const kept = { ...row.reply, device_persisted: true, at: new Date(row.persistedAt).toISOString() };
+    if (row.unfiled) history.hydrateReply({ ...kept, session: "" }, Date.now(), true);
+    else history.hydrateKeptReply({ ...kept, session });
+  }
+}
 
 const readmittedCredentials = new Set<string>();
 function readmitCredential(machine: StoredMachine): void {
@@ -3639,15 +3671,13 @@ function restoreStoredSends(machine: StoredMachine): void {
     }
     for (const scope of await sendJournal.scopes(machine)) {
       if (conversationPersistenceBlocked.has(machine.id)) return;
-      const snapshot = await sendJournal.read(scope);
       const key = sessionKey(machine.id, scope.session);
+      const project = conversationFolders.get(key);
+      const snapshot = await sendJournal.read({ ...scope, project });
       pendingThreadScopes.set(key, scopeKey(scope));
       persistedSends.set(key, snapshot.sends);
       const history = conversationHistory(key, scope.session);
-      for (const row of snapshot.replies) {
-        if (isOperatorNotice(row.reply)) continue;
-        history.hydrateKeptReply({ ...row.reply, device_persisted: true, at: new Date(row.persistedAt).toISOString(), session: scope.session });
-      }
+      if (conversationFolders.get(key) === project) showKeptReplies(history, scope.session, snapshot.replies);
       for (const held of history.synchronizePending(snapshot.sends, Date.now(), snapshot.receipts)) {
         const since = held.heldAt ?? held.at;
         heldSince.set(held.id, since);
@@ -3666,14 +3696,16 @@ function restoreStoredSends(machine: StoredMachine): void {
   });
 }
 
-type DeviceReplyWrite = { machine: StoredMachine; session: string; reply: OperatorReply; fence: CredentialFence; done: () => void };
+type DeviceReplyWrite = { machine: StoredMachine; session: string; project?: string; reply: OperatorReply; fence: CredentialFence; done: () => void };
 const deviceReplyWrites: DeviceReplyWrite[] = [];
 let writingDeviceReplies = false;
 
 async function persistDeviceReply(machine: StoredMachine, session: string, reply: OperatorReply, frameFence?: CredentialFence): Promise<void> {
   if (isOperatorNotice(reply)) return;
+  const origin = connections.get(machine.id)?.attachedFolder(session);
+  const fence = frameFence ?? credentialFence(machine), project = await origin;
   return new Promise(resolve => {
-    deviceReplyWrites.push({ machine, session, reply, fence: frameFence ?? credentialFence(machine), done: resolve });
+    deviceReplyWrites.push({ machine, session, project, reply, fence, done: resolve });
     if (!writingDeviceReplies) {
       writingDeviceReplies = true;
       queueMicrotask(() => { void flushDeviceReplyWrites(); });
@@ -3685,8 +3717,8 @@ async function flushDeviceReplyWrites(): Promise<void> {
   try {
     while (deviceReplyWrites.length) {
       const writes = deviceReplyWrites.splice(0, REPLY_WRITE_BATCH);
-      const saved = await Promise.all(writes.map(({ machine, session, reply, fence }) =>
-        sendJournal.persistReply(deliveryScope(machine, session), reply, fence).catch(() => false)));
+      const saved = await Promise.all(writes.map(({ machine, session, project, reply, fence }) =>
+        sendJournal.persistReply(deliveryScope(machine, session, project), reply, fence).catch(() => false)));
       const snapshot = saved.some(Boolean) ? await catalog.snapshot().catch(() => undefined) : undefined;
       writes.forEach(({ machine, session, reply, fence, done }, index) => {
         try {
@@ -3787,7 +3819,7 @@ function settleSendsForStoppedSessions(machine: StoredMachine, listed: readonly 
     const name = key.slice(machine.id.length + 1);
     const destination = destinations.get(name);
     if (!destination) return connections.get(machine.id)?.isSessionEnded(name) ?? false;
-    return sessionStopped(destination) || moved.has(name)
+    return sessionStopped(destination) || (moved.has(name) && (birth === undefined || birth !== destination.started_at))
       || (destination.started_at !== undefined && birth !== undefined && birth !== destination.started_at);
   };
   rememberComposerDraft();
@@ -4529,14 +4561,14 @@ function renderConversationList(): void {
     const selected = machine.id === selectedMachineId && session.name === selectedSession;
     const events = conversationHistories.get(key)?.events ?? [];
     const replyIds = events.flatMap((event) => event.kind === "reply" && event.value.kind !== "progress" ? [event.value.notification_id] : []);
-    const replies = replyIds.length;
-    if (selected && teamOpenKey !== key && !document.hidden && !document.documentElement.hasAttribute("data-ambient")) {
-      readReplies.set(key, replies);
-      const newest = replyIds.reduce((max, id) => Number.isSafeInteger(id) && id > max ? id : max, readMarks.get(key) ?? -1);
-      if (newest >= 0 && newest !== readMarks.get(key)) { readMarks.set(key, newest); readMarkStorage.save(key, newest); }
+    const replies = replyIds.length, filed = numbersKey(key);
+    if (selected && !connections.get(machine.id)?.attachedFolderUnsettled(session.name) && teamOpenKey !== key && !document.hidden && !document.documentElement.hasAttribute("data-ambient")) {
+      readReplies.set(filed, replies);
+      const newest = replyIds.reduce((max, id) => Number.isSafeInteger(id) && id > max ? id : max, readMarks.get(filed) ?? -1);
+      if (newest >= 0 && newest !== readMarks.get(filed)) { readMarks.set(filed, newest); readMarkStorage.save(filed, newest); }
     }
-    const mark = readMarks.get(key);
-    const unreadCount = mark === undefined ? Math.max(0, replies - (readReplies.get(key) ?? 0)) : replyIds.filter((id) => id > mark).length;
+    const mark = readMarks.get(filed);
+    const unreadCount = mark === undefined ? Math.max(0, replies - (readReplies.get(filed) ?? 0)) : replyIds.filter((id) => id > mark).length;
     const asks = conversationHistories.get(key)?.waiting() ?? [];
     const waiting = asks.length;
     if (!session.ended) for (const ask of asks) waitingAsks.set(`${key}\u0000${ask.notification_id}`, key);
@@ -6137,13 +6169,15 @@ async function forgetPairedMachine(id: string): Promise<void> {
   render();
 }
 
+/** The project ID this session's inbox turns carry. Hubs before it was reported name only the current cloud ID. */
+function inboxProject(session?: HubSession): string | undefined { return session?.operator_project_id ?? session?.cloud_project_id; }
 let inboxEvents: Parameters<typeof inboxThreads>[0] = [];
 function hydrateInboxThreads(events = inboxEvents): void {
   inboxEvents = events;
   let changed = false;
   for (const machine of machines.values()) {
     for (const { projectId, session, turns } of inboxThreads(events, machine.id)) {
-      if (sessions.get(machine.id)?.find(item => item.name === session)?.cloud_project_id !== projectId) continue;
+      if (inboxProject(sessions.get(machine.id)?.find(item => item.name === session)) !== projectId) continue;
       const history = conversationHistory(sessionKey(machine.id, session), session);
       for (const turn of turns) {
         if (turn.kind === "reply") {

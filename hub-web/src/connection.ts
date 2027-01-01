@@ -90,6 +90,8 @@ export interface HubCallbacks {
   onHubBuild?(build: string): void;
   onSessions(sessions: HubSession[], freshnessThresholdSecs?: number, stoppedSessions?: HubSession[]): void;
   onMachineEvent(event: Record<string, unknown>, replaying?: boolean): void;
+  /** The catalog has said which project folder the newest socket of this session belongs to. */
+  onAttachedFolder?(session: string): void;
   onSessionState(session: string, state: SessionState, scrollback?: Record<string, number[][]>): void;
   onOutput(session: string, paneId: string, data: Uint8Array): void;
   onMessageQueued?(session: string, queued: MessageQueued, fence?: CredentialFence): void;
@@ -253,6 +255,8 @@ export class HubConnectionSupervisor {
   private machineProtocolBlocked = false;
   private socketOwnershipEpoch = 0;
   private readonly desiredSessions = new Set<string>();
+  private readonly unsettledFolders = new Set<string>();
+  private readonly attachedFolders = new Map<string, Promise<string | undefined>>();
   private readonly endedSessions = new Set<string>();
   private readonly endedAttachRequests = new Set<string>();
   private readonly machineSubscriptions = new Set<string>();
@@ -936,6 +940,17 @@ export class HubConnectionSupervisor {
 
   async requestControl(session: string, force = false): Promise<LeaseState> {
     return this.acquireLease(session, force);
+  }
+
+  /** The project folder behind this session's socket, from a catalog read after the socket opened: an older catalog can
+   * still name the project that had the session name before. Undefined when the hub could not say. */
+  attachedFolder(session: string): Promise<string | undefined> { return this.attachedFolders.get(session) ?? Promise.resolve(undefined); }
+  attachedFolderUnsettled(session: string): boolean { return this.unsettledFolders.has(session); }
+  private async folderNow(session: string): Promise<string | undefined> {
+    try {
+      if (this.catalogRequest) await this.refreshSessions().catch(() => {});
+      return (await this.refreshSessions()).find((item) => item.name === session)?.project_dir;
+    } catch { return undefined; }
   }
 
   async dismissEndedSession(session: string, startedAt: string): Promise<void> {
@@ -2018,6 +2033,14 @@ export class HubConnectionSupervisor {
 
   private handleDaemonObject(session: string, message: Record<string, any>, frameFence = credentialFence(this.machine)): void {
     if (message.Welcome) {
+      const folder = this.folderNow(session);
+      this.attachedFolders.set(session, folder);
+      this.unsettledFolders.add(session);
+      void folder.then(() => {
+        if (this.attachedFolders.get(session) !== folder) return;
+        this.unsettledFolders.delete(session);
+        this.callbacks.onAttachedFolder?.(session);
+      });
       this.workEventSupport.set(session, workEventSupport(message.Welcome.capabilities));
       this.callbacks.onSupervisorCommandSupport?.(session, Array.isArray(message.Welcome.capabilities) && message.Welcome.capabilities.includes("supervisor_commands"), commandEntries(message.Welcome.supervisor_commands));
       const socket = this.sockets.get(session);

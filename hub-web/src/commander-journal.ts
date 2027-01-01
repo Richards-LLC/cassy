@@ -2,22 +2,27 @@ import { MAX_PENDING_SENDS, validPendingSend, type PendingSend } from "./convers
 import { RECEIPT_TIMEOUT_MS } from "./conversation-history";
 import type { MessageQueued, OperatorReply, StoredMachine } from "./types";
 
-export type DeliveryScope = { hub: string; baseUrl: string; device: string; session: string; accountState?: "unenrolled" | "unsupported" };
+export type DeliveryScope = { hub: string; baseUrl: string; device: string; session: string; accountState?: "unenrolled" | "unsupported"; project?: string };
 export type CredentialFence = { credentialId: string; generation: number };
 export const DELIVERY_DB = "cas-commander-delivery-v1";
 export const scopeKey = (scope: DeliveryScope): string => JSON.stringify([scope.hub, scope.baseUrl, scope.device, scope.session]);
-export function deliveryScope(machine: StoredMachine, session: string): DeliveryScope {
+// Reply numbers belong to a project's database, so a kept reply is filed under its project's folder too. The folder
+// goes in the stored session name: a tab still running the previous version then leaves the row alone.
+const replyScope = ({ project, ...scope }: DeliveryScope): DeliveryScope => project ? { ...scope, session: JSON.stringify([scope.session, project]) } : scope;
+export function deliveryScope(machine: StoredMachine, session: string, project?: string): DeliveryScope {
   const enrollment = (machine as StoredMachine & { accountEnrollment?: { state?: unknown } }).accountEnrollment;
   const accountState = enrollment === undefined || enrollment.state === "unenrolled" ? "unenrolled" : "unsupported";
-  return { hub: machine.id, baseUrl: machine.baseUrl, device: machine.deviceId, session, accountState };
+  return { hub: machine.id, baseUrl: machine.baseUrl, device: machine.deviceId, session, accountState, ...(project ? { project } : {}) };
 }
 export function credentialFence(machine: StoredMachine): CredentialFence {
   return { credentialId: machine.credentialId, generation: (machine as StoredMachine & { credentialGeneration?: number }).credentialGeneration ?? 0 };
 }
 export type JournalReceipt = MessageQueued & { sentAt: number };
 export type JournalSend = { key: string; scope: DeliveryScope; send?: PendingSend; receipt?: JournalReceipt; revision: number; updatedAt: number; flight?: CredentialFence; owner?: string; claim?: string };
-export type StoredReply = { key: string; scope: DeliveryScope; reply: OperatorReply; persistedAt: number };
-type ReplyWrite = { scope: DeliveryScope; reply: OperatorReply; fence: CredentialFence; done: (saved: boolean) => void };
+export type StoredReply = { key: string; scope: DeliveryScope; session?: string; reply: OperatorReply; persistedAt: number;
+  /** Kept without a project, so nothing says whose number it is. */
+  unfiled?: boolean };
+type ReplyWrite = { scope: DeliveryScope; session: string; reply: OperatorReply; fence: CredentialFence; done: (saved: boolean) => void };
 type Block = { key: string; credentialId: string };
 const itemKey = (scope: DeliveryScope, id: string | number) => JSON.stringify([scopeKey(scope), id]);
 const blockKey = (hub: string, fence: CredentialFence) => JSON.stringify(["revoked", hub, fence.credentialId]);
@@ -30,7 +35,8 @@ const finiteTime = (value: unknown): value is number => typeof value === "number
 const boundedText = (value: unknown, limit = 64_000): value is string => typeof value === "string" && value.length <= limit;
 function validScope(value: unknown): value is DeliveryScope {
   return object(value) && ["hub", "baseUrl", "device", "session"].every(key => boundedText(value[key], 2_000) && Boolean(value[key]))
-    && (value.accountState === undefined || value.accountState === "unenrolled");
+    && (value.accountState === undefined || value.accountState === "unenrolled")
+    && (value.project === undefined || boundedText(value.project, 1_000));
 }
 function validFence(value: unknown): value is CredentialFence {
   return object(value) && boundedText(value.credentialId, 2_000) && Boolean(value.credentialId)
@@ -79,7 +85,7 @@ function normalizedReply(value: unknown): OperatorReply | undefined {
   return JSON.stringify(reply).length <= 64_000 ? reply : undefined;
 }
 function validReplyRow(value: unknown): value is StoredReply {
-  return object(value) && validScope(value.scope) && finiteTime(value.persistedAt)
+  return object(value) && validScope(value.scope) && finiteTime(value.persistedAt) && (value.session === undefined || boundedText(value.session, 2_000))
     && Boolean(normalizedReply(value.reply)) && value.key === itemKey(value.scope, (value.reply as OperatorReply).notification_id);
 }
 function survivingRows<T extends { key: string }>(store: IDBObjectStore, rows: unknown[], valid: (row: unknown) => row is T, stamp: (row: T) => number, now: number): T[] {
@@ -159,8 +165,10 @@ export class CommanderJournal {
         pending.sort((a, b) => a.at - b.at); done({ sends: pending, replies: stored, receipts });
       };
       replies.onsuccess = () => {
-        stored = survivingRows(replyStore, replies.result, validReplyRow, row => row.persistedAt, this.now())
-          .filter(row => scopeKey(row.scope) === scopeKey(scope)).map(row => ({ ...row, reply: normalizedReply(row.reply)! }));
+        const rows = survivingRows(replyStore, replies.result, validReplyRow, row => row.persistedAt, this.now());
+        const wanted = scopeKey(replyScope(scope)), unfiled = scopeKey(scope);
+        stored = rows.filter(row => [wanted, unfiled].includes(scopeKey(row.scope)))
+          .map(row => ({ ...row, reply: normalizedReply(row.reply)!, ...(scopeKey(row.scope) === wanted ? {} : { unfiled: true }) }));
         done({ sends: pending, replies: stored, receipts });
       };
     });
@@ -175,7 +183,10 @@ export class CommanderJournal {
           const rows = name === "sends"
             ? survivingRows(store, all.result, validSendRow, row => row.updatedAt, this.now())
             : survivingRows(store, all.result, validReplyRow, row => row.persistedAt, this.now());
-          for (const row of rows) if (row.scope.hub === machine.id && row.scope.baseUrl === machine.baseUrl && row.scope.device === machine.deviceId) scopes.set(scopeKey(row.scope), row.scope);
+          for (const row of rows) if (row.scope.hub === machine.id && row.scope.baseUrl === machine.baseUrl && row.scope.device === machine.deviceId) {
+            const scope = "session" in row && row.session ? { ...row.scope, session: row.session } : row.scope;
+            scopes.set(scopeKey(scope), scope);
+          }
           done([...scopes.values()]);
         };
       }
@@ -484,7 +495,7 @@ export class CommanderJournal {
     const normalized = normalizedReply(reply);
     if (!normalized) return false;
     return new Promise(resolve => {
-      this.replyWrites.push({ scope, reply: normalized, fence, done: resolve });
+      this.replyWrites.push({ scope: replyScope(scope), session: scope.session, reply: normalized, fence, done: resolve });
       if (!this.writingReplies) {
         this.writingReplies = true;
         queueMicrotask(() => { void this.flushReplyWrites(); });
@@ -509,7 +520,7 @@ export class CommanderJournal {
     } finally { this.writingReplies = false; }
   }
   private async commitReplies(writes: ReplyWrite[]): Promise<boolean[]> {
-    const { scope, fence } = writes[0];
+    const { scope, session, fence } = writes[0];
     const saved = writes.map(() => false);
     const accepted = await this.current(scope);
     if (!accepted || !sameFence(accepted, fence)) return saved;
@@ -530,7 +541,7 @@ export class CommanderJournal {
             if (raw !== undefined && !existing) return;
             if (existing && JSON.stringify(normalizedReply(existing.reply)) !== JSON.stringify(reply)) return;
             if (!existing || this.now() - existing.persistedAt > RETENTION_MS) {
-              const row = { key, scope, reply, persistedAt: this.now() } satisfies StoredReply;
+              const row = { key, scope, ...(session === scope.session ? {} : { session }), reply, persistedAt: this.now() } satisfies StoredReply;
               store.put(row); rows.set(key, row); written.add(key);
             }
             saved[index] = true;
@@ -543,16 +554,6 @@ export class CommanderJournal {
     });
     if (saved.some(Boolean)) this.changed();
     return saved;
-  }
-  /** Drops one conversation's kept replies: its name now belongs to another project, whose numbers would collide. */
-  async forgetReplies(scope: DeliveryScope): Promise<void> {
-    await this.transaction<void>(["replies"], "readwrite", (tx, done) => {
-      done(undefined);
-      const store = tx.objectStore("replies"), all = store.getAll();
-      all.onsuccess = () => {
-        for (const row of all.result as StoredReply[]) if (validScope(row.scope) && scopeKey(row.scope) === scopeKey(scope)) store.delete(row.key);
-      };
-    });
   }
   async purge(hub: string, fence: CredentialFence): Promise<void> {
     for (const [key, attempts] of this.wireClaims) if (attempts[0]?.scope.hub === hub) this.wireClaims.delete(key);

@@ -298,9 +298,12 @@ export class ConversationHistory {
   }
 
   earlierSessions(): EarlierSession[] {
-    return [...this.others].map(([session, events]) => {
+    return [...this.others].flatMap(([session, all]) => {
+      const events = session ? all : all.filter((event) => event.kind !== "reply" || !this.events.some((shown) => shown.kind === "reply"
+        && shown.value.notification_id === event.value.notification_id && shown.value.message === event.value.message));
+      if (!events.length) return [];
       const stamps = events.flatMap((event) => event.at !== undefined && Number.isFinite(event.at) ? [event.at] : []);
-      return { session, events: [...events], ...(stamps.length ? { lastAt: Math.max(...stamps) } : {}) };
+      return [{ session, events: [...events], ...(stamps.length ? { lastAt: Math.max(...stamps) } : {}) }];
     }).sort((a, b) => (b.lastAt ?? 0) - (a.lastAt ?? 0));
   }
 

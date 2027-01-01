@@ -441,6 +441,18 @@ describe("atomic Commander journal", () => {
     expect(await a.read({ ...scope, device: "new-key-device" })).toEqual({ sends: [], replies: [], receipts: [] });
     expect(await a.read({ ...scope, baseUrl: "https://another.example" })).toEqual({ sends: [], replies: [], receipts: [] });
   });
+  it("keeps both projects' replies when a session name and number are reused, and never assigns an unfiled one", async () => {
+    const { a, b } = journals();
+    const one = { ...scope, project: "/projects/one" }, two = { ...scope, project: "/projects/two" };
+    const kept = async (from: DeliveryScope) => (await b.read(from)).replies.map(row => [row.reply.message, row.unfiled ?? false]);
+    for (const [from, message] of [[scope, "before filing"], [one, "from one"], [two, "from two"]] as const) {
+      expect(await a.persistReply(from, { ...reply, message }, fence)).toBe(true);
+    }
+    expect(await kept(one)).toEqual([["from one", false], ["before filing", true]]);
+    expect(await kept(two)).toEqual([["from two", false], ["before filing", true]]);
+    expect(await kept(scope)).toEqual([["before filing", false]]);
+    expect(await a.scopes({ id: scope.hub, baseUrl: scope.baseUrl, deviceId: scope.device } as never)).toEqual([scope]);
+  });
   it("a committed reply is durable before ACK authorization and dedupes after lost ACK", async () => {
     const { a, make } = journals();
     const mixed = { ...reply, reply_to: 41, answered_ids: [39, 40] };

@@ -674,6 +674,11 @@ pub struct HubSession {
     /// this project. Absent when the project has no cloud identity.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cloud_project_id: Option<String>,
+    /// The project ID this session's turns carry in the operator inbox: the
+    /// project's feed binding, which stays put when its cloud identity changes.
+    /// Absent when the project is not bound to this hub's inbox.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operator_project_id: Option<String>,
     #[serde(skip)]
     pub daemon_identity: Option<DaemonIdentity>,
 }
@@ -830,6 +835,12 @@ pub fn cloud_project_id(cas_root: &std::path::Path) -> Option<String> {
     id
 }
 
+/// The project ID the operator inbox files this project's turns under.
+pub fn operator_project_id(cas_root: &std::path::Path) -> Option<String> {
+    let store = cas_store::SqlitePromptQueueStore::open(cas_root).ok()?;
+    Some(store.operator_feed_binding().ok()??.project_id)
+}
+
 /// The project's human name: a non-empty `[project] display_name` in
 /// `<cas_root>/config.toml`, else the main project's folder name. The
 /// canonical id is a grouping key, never a label (cas-6f79).
@@ -887,6 +898,7 @@ impl LocalSessionReadModel {
                 projected.standby = cas_root.as_deref()
                     .is_some_and(|root| crate::factory_standby::active(root, &session.name));
                 projected.cloud_project_id = cas_root.as_deref().and_then(cloud_project_id);
+                projected.operator_project_id = cas_root.as_deref().and_then(operator_project_id);
                 projected.project = projected.cloud_project_id.clone().or_else(|| {
                     cas_root
                         .as_deref()?
@@ -961,6 +973,7 @@ impl LocalSessionReadModel {
                 })
             });
             let project_name = cas_root.as_deref().and_then(project_display_name);
+            let operator_project_id = cas_root.as_deref().and_then(operator_project_id);
             rows.push(HubSession {
                 name: receipt.metadata.name,
                 worker_host: identity.worker_host,
@@ -994,6 +1007,7 @@ impl LocalSessionReadModel {
                 last_activity: Some("Session ended".into()),
                 started_at: Some(receipt.metadata.created_at),
                 cloud_project_id: None,
+                operator_project_id,
                 daemon_identity: None,
                 ended: Some(receipt.ended),
                 dismissed: false,
@@ -1186,6 +1200,7 @@ pub fn project_session(session: &SessionInfo, hooks: &HubRuntimeHooks) -> HubSes
         last_activity: None,
         started_at: Some(session.metadata.created_at.clone()).filter(|at| !at.trim().is_empty()),
         cloud_project_id: None,
+        operator_project_id: None,
         daemon_identity: session
             .metadata
             .daemon_pid_starttime
@@ -1516,6 +1531,7 @@ pub fn fixture_session(name: &str) -> HubSession {
         last_activity: None,
         started_at: None,
         cloud_project_id: None,
+        operator_project_id: None,
         daemon_identity: None,
     }
 }

@@ -65,6 +65,8 @@ export interface HubSession {
   last_activity?: string;
   started_at?: string;
   cloud_project_id?: string;
+  /** The project ID this session's turns carry in the operator inbox. */
+  operator_project_id?: string;
   /** Additive session-read metadata; omitted by older hubs. */
   harness?: "claude" | "codex" | "grok" | "agy" | "opencode";
   model?: string;

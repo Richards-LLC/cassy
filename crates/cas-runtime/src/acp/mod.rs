@@ -19,8 +19,8 @@ use anyhow::{Context, bail};
 use cas_mux::transport::AcpAdapter;
 use serde_json::{Value, json};
 
-use crate::bounded_process::{Command, Deadline, configure_process_group, run_command_cancellable, terminate_process_group};
-use client::{Client, Wire, end_groups};
+use crate::bounded_process::{Command, Deadline, configure_process_group, run_command_cancellable};
+use client::{Client, Wire, group_has_others};
 use composer::{Composer, Key};
 use screen::Screen;
 
@@ -49,7 +49,7 @@ enum Event {
     Wire(u32, Wire),
     /// The guard's ruling on a permission request.
     Ruled { generation: u32, session: Value, request: Value, options: Value, refusal: Option<String> },
-    Shell { group: u32, command: String, output: String },
+    Shell { group: u32, others: bool, command: String, output: String },
 }
 
 enum Call {
@@ -59,6 +59,43 @@ enum Call {
     /// The chosen model, set on a new session.
     Opened,
     Other,
+}
+
+/// A `!` line. Its leader is reaped only once the group is empty, so the group
+/// number cannot name anything else while this is held.
+struct Shell {
+    child: std::process::Child,
+    running: bool,
+}
+
+impl Shell {
+    fn kill(&self) {
+        // SAFETY: the unreaped leader keeps this group number ours.
+        unsafe { libc::kill(-(self.child.id() as libc::pid_t), libc::SIGKILL) };
+    }
+}
+
+/// Wait for a shell to exit, without reaping it, and kill its group at the
+/// deadline. Returns whether it exited on its own.
+fn shell_exit(leader: u32, deadline: Instant) -> bool {
+    loop {
+        // SAFETY: the host reaps this child only after this returns.
+        let (waited, exit) = unsafe {
+            let mut exit = std::mem::zeroed::<libc::siginfo_t>();
+            (libc::waitid(libc::P_PID, leader, &mut exit, libc::WEXITED | libc::WNOHANG | libc::WNOWAIT), exit)
+        };
+        if waited != 0 {
+            return false;
+        }
+        // SAFETY: a successful waitid filled it, or left it zero.
+        if unsafe { exit.si_pid() } != 0 {
+            return exit.si_code == libc::CLD_EXITED;
+        }
+        if Instant::now() >= deadline {
+            unsafe { libc::kill(-(leader as libc::pid_t), libc::SIGKILL) };
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 static STOP: AtomicBool = AtomicBool::new(false);
@@ -149,13 +186,16 @@ struct Host {
     session: String,
     /// Conversations `/clear` ended. What they still send is not this one's.
     closed: HashSet<String>,
-    /// Since when a new session is opening. Input waits in `held` until it has.
+    /// `/clear` waits for the prompts sent before it.
+    clearing: bool,
+    /// Since when a new session is opening.
     opening: Option<Instant>,
+    /// Input meant for the conversation `/clear` opens. Never sent to the old one.
     held: Vec<Key>,
     /// The slash commands the server offers.
     offered: HashSet<String>,
-    /// Process groups of `!` lines, and whether the line is still running.
-    shells: HashMap<u32, bool>,
+    /// By process group.
+    shells: HashMap<u32, Shell>,
     exiting: bool,
     calls: HashMap<u64, Call>,
     /// Prompts held until the running one ends.
@@ -185,6 +225,7 @@ impl Host {
             restarts: 0,
             session: String::new(),
             closed: HashSet::new(),
+            clearing: false,
             opening: None,
             held: Vec::new(),
             offered: HashSet::new(),
@@ -270,8 +311,12 @@ impl Host {
                     self.rule(&session, request, &options, refusal)?;
                 }
                 Event::Ruled { .. } => {}
-                Event::Shell { group, command, output } => {
-                    self.shells.insert(group, false);
+                Event::Shell { group, others, command, output } => {
+                    if others {
+                        self.shells.get_mut(&group).into_iter().for_each(|shell| shell.running = false);
+                    } else if let Some(mut shell) = self.shells.remove(&group) {
+                        let _ = shell.child.wait();
+                    }
                     let at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
                     self.adapter.shell_finished(&at, &command, &output)?;
                     self.screen.line(&format!("● ! {command}"));
@@ -328,7 +373,7 @@ impl Host {
         if text.is_empty() {
             return Ok(());
         }
-        if self.opening.is_some() {
+        if self.clearing || self.opening.is_some() {
             self.held.push(Key::Text(text));
             return Ok(());
         }
@@ -346,15 +391,18 @@ impl Host {
             self.exiting = true;
             return Ok(());
         }
-        if self.opening.is_some() {
+        if self.clearing || self.opening.is_some() {
             self.held.push(Key::Command(line));
             return Ok(());
         }
         match name {
             "/clear" | "/new" => {
-                self.opening = Some(Instant::now());
-                let params = json!({"cwd": self.cwd, "mcpServers": []});
-                self.call("session/new", params, Call::NewSession)
+                if self.queued.is_empty() {
+                    return self.clear();
+                }
+                self.clearing = true;
+                self.screen.line("The new conversation opens after the messages already waiting.");
+                Ok(())
             }
             "/model" if !argument.trim().is_empty() => {
                 let params = json!({"sessionId": self.session, "modelId": argument.trim()});
@@ -386,13 +434,23 @@ impl Host {
             let params = json!({"sessionId": self.session, "prompt": [{"type": "text", "text": text}]});
             self.call("session/prompt", params, Call::Prompt(text))?;
         }
+        if self.clearing && self.queued.is_empty() && !self.prompting() {
+            self.clear()?;
+        }
         Ok(())
+    }
+
+    fn clear(&mut self) -> anyhow::Result<()> {
+        self.clearing = false;
+        self.opening = Some(Instant::now());
+        let params = json!({"cwd": self.cwd, "mcpServers": []});
+        self.call("session/new", params, Call::NewSession)
     }
 
     fn cancel(&mut self) -> anyhow::Result<()> {
         let session = self.session.clone();
         self.refusals.clear();
-        end_groups(&self.shells.iter().filter(|(_, running)| **running).map(|(group, _)| *group).collect::<Vec<_>>());
+        self.shells.values().filter(|shell| shell.running).for_each(Shell::kill);
         self.client()?.notify("session/cancel", json!({"sessionId": session}))
     }
 
@@ -406,29 +464,19 @@ impl Host {
         shell.args(["-c", "exec 2>&1; eval \"$1\"", "sh", &command]).current_dir(&self.cwd)
             .stdin(Stdio::null()).stdout(output.try_clone()?).stderr(Stdio::null());
         configure_process_group(&mut shell);
-        let mut child = shell.spawn().context("could not start sh")?;
+        let child = shell.spawn().context("could not start sh")?;
         let group = child.id();
-        self.shells.insert(group, true);
+        self.shells.insert(group, Shell { child, running: true });
         let events = self.events.clone();
         std::thread::spawn(move || {
-            let deadline = Instant::now() + SHELL_TIMEOUT;
-            let finished = loop {
-                match child.try_wait() {
-                    Ok(Some(status)) => break status.code().is_some(),
-                    Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
-                    _ => {
-                        terminate_process_group(&mut child);
-                        break false;
-                    }
-                }
-            };
+            let finished = shell_exit(group, Instant::now() + SHELL_TIMEOUT);
             let mut written = Vec::new();
             let _ = output.rewind().and_then(|()| output.read_to_end(&mut written));
             let mut output = String::from_utf8_lossy(&written).into_owned();
             if !finished {
                 output.push_str("\nThe command was stopped before it finished.");
             }
-            let _ = events.send(Event::Shell { group, command, output });
+            let _ = events.send(Event::Shell { group, others: group_has_others(group), command, output });
         });
         Ok(())
     }
@@ -522,7 +570,16 @@ impl Host {
             Call::NewSession => {
                 let Some(session) = message["result"]["sessionId"].as_str() else {
                     self.screen.line(&format!("✗ No new conversation: {}", error.unwrap_or("the server named no session")));
-                    return self.opened();
+                    for waiting in &self.held {
+                        if let Key::Text(text) | Key::Command(text) = waiting {
+                            self.screen.line(&format!("✗ Not sent: {text}"));
+                        }
+                    }
+                    if !self.held.is_empty() {
+                        self.screen.line("This is still the earlier conversation. /clear tries again and then sends them.");
+                    }
+                    self.opening = None;
+                    return self.next_prompt();
                 };
                 let old = std::mem::replace(&mut self.session, session.to_owned());
                 self.adapter.session_opened(session)?;
@@ -606,10 +663,10 @@ impl Host {
         if interrupted {
             self.queued.push_front("[system-reminder] The agent process restarted in the middle of this turn. Check what already ran, then continue.".into());
         }
-        self.opened()
+        if fresh { self.opened() } else { self.next_prompt() }
     }
 
-    /// The session can take prompts: send what waited for it.
+    /// The new conversation can take prompts: send what waited for it.
     fn opened(&mut self) -> anyhow::Result<()> {
         self.opening = None;
         self.next_prompt()?;
@@ -619,7 +676,10 @@ impl Host {
 
     /// End the server and every process a `!` line left.
     fn shut_down(&mut self) {
-        end_groups(&self.shells.keys().copied().collect::<Vec<_>>());
+        for (_, mut shell) in self.shells.drain() {
+            shell.kill();
+            let _ = shell.child.wait();
+        }
         if let Some(client) = self.client.take() {
             client.shut_down(&self.session);
         }

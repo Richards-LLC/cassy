@@ -129,26 +129,10 @@ impl Client {
 /// Requests made with [`Client::ask`] stay below this id.
 const ASKED: u64 = 1000;
 
-/// Kill every process in these groups, including what outlived a group's leader.
-/// A group number may be reused, so only this process's own session counts.
-pub(super) fn end_groups(groups: &[u32]) {
-    // SAFETY: plain process queries and signals, limited to this session.
-    let (own, session) = unsafe { (libc::getsid(0), |pid: u32| libc::getsid(pid as libc::pid_t)) };
-    let mut leaderless = false;
-    for &group in groups {
-        if session(group) == own {
-            unsafe { libc::kill(-(group as libc::pid_t), libc::SIGKILL) };
-        } else {
-            leaderless = true;
-        }
-    }
-    if leaderless {
-        for (pid, group, _) in processes("pgid") {
-            if groups.contains(&group) && session(pid) == own {
-                unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
-            }
-        }
-    }
+/// Whether anything but its leader is left in a process group. Yes when unreadable.
+pub(super) fn group_has_others(leader: u32) -> bool {
+    let table = processes("pgid");
+    table.is_empty() || table.iter().any(|(pid, group, _)| *group == leader && *pid != leader)
 }
 
 /// Every process as (pid, its `relation` column, command line).

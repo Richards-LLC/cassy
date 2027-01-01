@@ -19,7 +19,7 @@ def think():
 for line in sys.stdin:
     m = json.loads(line); method, id = m.get("method"), m.get("id")
     if method == "session/new":
-        opened += 1; time.sleep(0.2 * (opened - 1)); send(id=id, result={"sessionId": f"ses_{opened}"})
+        opened += 1; time.sleep(0.2 * (opened - 1)); send(id=id, **({"error": {"message": "no room"}} if opened == 2 else {"result": {"sessionId": f"ses_{opened}"}}))
     elif method == "session/prompt":
         text = m["params"]["prompt"][0]["text"]
         if running: send(id=id, error={"message": "Session already has an active ACP prompt: ses_1"}); say("REFUSED SECOND PROMPT", "x")
@@ -65,8 +65,8 @@ impl Shown {
 /// One live pane: a refusal reaches the model with its reason, a background
 /// reply shows after its turn, a prompt typed mid-turn waits, and Esc cancels a
 /// model that is still writing along with the draft. Pasted text is never run,
-/// a cancel and the pane's end stop a `!` line, and a prompt typed right after
-/// `/clear` goes to the new conversation.
+/// a cancel and the pane's end stop a `!` line, and `/clear` parts what was sent
+/// before it from what was sent after it, also when no conversation opens.
 #[test]
 fn the_pane_host_carries_refusals_background_replies_queued_prompts_and_cancel() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -114,13 +114,18 @@ fn the_pane_host_carries_refusals_background_replies_queued_prompts_and_cancel()
         shown.wait_for("! sleep 300 & echo");
         key(b"/rewind\r");
         shown.wait_for("✗ /rewind");
-        key(b"/clear\rafter\r");
-        shown.wait_for("GOT after @ses_2");
+        key(b"long\rbefore\r/clear\rafter\r\x03");
+        shown.wait_for("GOT before @ses_1");
+        shown.wait_for("✗ Not sent: after");
+        key(b"still\r");
+        shown.wait_for("GOT still @ses_1");
+        key(b"/clear\r");
+        shown.wait_for("GOT after @ses_3");
         key(b"/exit\r");
         assert!(running.join().unwrap() < Duration::from_secs(3));
     });
     let text = String::from_utf8_lossy(&shown.0.lock().unwrap()).into_owned();
-    assert!(!text.contains("REFUSED SECOND PROMPT") && !text.contains("GOT /"), "{text}");
+    assert!(!text.contains("REFUSED SECOND PROMPT") && !text.contains("GOT /") && !text.contains("GOT after @ses_1"), "{text}");
     assert!(!bin.path().join("pasted").exists());
     let left: libc::pid_t = std::fs::read_to_string(bin.path().join("left")).unwrap().trim().parse().unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -129,7 +134,7 @@ fn the_pane_host_carries_refusals_background_replies_queued_prompts_and_cancel()
         assert!(Instant::now() < deadline, "a `!` line outlived its pane");
         std::thread::sleep(Duration::from_millis(20));
     }
-    assert_eq!(std::fs::read_to_string(bin.path().join("opencode/sessions/opencode-test.acp-session")).unwrap(), "ses_2");
+    assert_eq!(std::fs::read_to_string(bin.path().join("opencode/sessions/opencode-test.acp-session")).unwrap(), "ses_3");
 }
 
 #[test]

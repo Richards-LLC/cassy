@@ -263,7 +263,13 @@ export function hydrateReplyImages(nodes: readonly HTMLElement[], resolveOnMachi
       event.preventDefault();
       const { items, index } = replyStage(button);
       void import("./stage").then(({ openStage }) => openStage(button, items, index)).catch(async error => {
-        showWaiting(button, imageLabel(button), await viewerFailure(button.ownerDocument, error));
+        let note = button.querySelector<HTMLElement>(".preview-note");
+        if (!note) {
+          note = button.ownerDocument.createElement("span");
+          note.className = "preview-note";
+          button.append(note);
+        }
+        note.textContent = await viewerFailure(button.ownerDocument, error);
       });
     };
   }

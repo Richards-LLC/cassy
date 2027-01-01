@@ -142,6 +142,6 @@ export function retryAttachmentPreviews(root: ParentNode, machineId: string): vo
   for (const preview of root.querySelectorAll<Preview>("commander-media-preview")) {
     if (preview.machineId !== machineId) continue;
     if (preview.retryPreview) preview.retryPreview();
-    else void installPreview(preview.ownerDocument).catch(() => {  });
+    else void installPreview(preview.ownerDocument).catch(() => {});
   }
 }

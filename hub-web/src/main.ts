@@ -3072,7 +3072,9 @@ function purgeMachineConversations(machineId: string, options: { forgetInMemory:
 
 document.addEventListener("commander-viewer-updated", () => {
   const action = document.createElement("button");
-  action.type = "button"; action.className = "btn"; action.textContent = "Reload";
+  action.type = "button";
+  action.className = "btn";
+  action.textContent = "Reload";
   action.onclick = () => {
     if (reloadWouldLoseWords()) {
       toast("Commander is keeping this page open. Finish sending or save your draft and attachments before reloading.", { failure: true, action });

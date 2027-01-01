@@ -1152,6 +1152,13 @@ for (const variant of variants) {
           const all = turn.getByRole("button", { name: "Download all (2)", exact: true });
           expect(await saves(all, 2)).toEqual([original(pdf), original(workbook)]);
           await expect(turn.getByText("2 downloads started.")).toBeVisible();
+          const preview = turn.locator(".reply-file-card commander-media-preview");
+          await turn.getByRole("button", { name: "Hide Report.pdf", exact: true }).click();
+          await expect(preview).toBeHidden();
+          expect(await saves(turn.getByRole("button", { name: "Download Report.pdf", exact: true })), "a hidden file still saves").toEqual([original(pdf)]);
+          expect(await saves(all, 2), "Download all counts hidden files").toEqual([original(pdf), original(workbook)]);
+          await turn.getByRole("button", { name: "Show Report.pdf", exact: true }).click();
+          await expect(preview).toBeVisible();
           expect(await saves(log.getByRole("button", { name: "Download Task list.csv", exact: true }))).toEqual([original(published)]);
           await all.evaluate(node => node.scrollIntoView({ block: "center" }));
           expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "the cards fit the screen").toBe(true);

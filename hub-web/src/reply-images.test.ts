@@ -150,7 +150,7 @@ it("gives every file a Download that outlives a failed preview, a file with no v
   // A previewed file keeps what the reply called it.
   const report = bubble.querySelector<HTMLElement>(".reply-file-card:not(.reply-file-deliverable)")!;
   expect(report.querySelector(".reply-file-sub")!.textContent).toBe("Signed contract · 2.0 KB");
-  const shown = () => [...report.querySelectorAll<HTMLButtonElement>("button")].filter(button => !button.hidden).map(button => [button.getAttribute("aria-label"), button.className]);
+  const shown = () => [...report.querySelectorAll<HTMLButtonElement>(".reply-file-actions button")].filter(button => !button.hidden).map(button => [button.getAttribute("aria-label"), button.className]);
   expect(shown()).toEqual([["Open report.pdf", "btn"], ["Download report.pdf", "btn"], ["Copy path for report.pdf", "btn"]]);
   expect(bubble.querySelector("p > .preview-note")!.textContent).toBe(`/etc/secrets.json · ${artifactRefusal("outside_write_roots")}`);
 

@@ -1357,6 +1357,16 @@ pub async fn supervisor_model_switches_persist_across_restart_for_all_harnesses_
         assert_eq!(observed.metadata.get("supervisor_model").map(String::as_str), Some(*want_model), "{cli:?}");
         assert_eq!(observed.metadata.get("supervisor_effort").map(String::as_str), *want_effort, "{cli:?}");
 
+        let config = cas.join("config.toml");
+        std::fs::write(&config, "[llm]\nlocal_only = true\n").unwrap();
+        let refusal = daemon.begin_supervisor_restart("test").unwrap_err();
+        assert!(refusal.contains("llm.supervisor.harness") && refusal.contains(cli.backend().name()), "{refusal}");
+        assert!(!daemon.app.mux.supervisor().unwrap().has_exited());
+        let refusal = daemon.app.restart_supervisor_pane("recover").err().unwrap().to_string();
+        assert!(refusal.contains("llm.supervisor.harness"), "{refusal}");
+        assert!(!argv_file.exists());
+        std::fs::write(config, "[llm]\nlocal_only = false\n").unwrap();
+
         // Restart the supervisor pane (same path as auto-clear / restart_supervisor).
         let previous = daemon.app.restart_supervisor_pane(&format!("restarted-{case_idx}")).unwrap();
         drop(previous);
@@ -1456,6 +1466,18 @@ pub async fn an_opencode_pick_goes_to_its_plugin_and_only_a_switch_changes_the_r
     daemon.dispatch_supervisor_command(pick("bench/org/model-b"), "busy".into(), owner.clone()).await.unwrap_err();
     assert!(!request.exists(), "a busy turn is not asked to switch");
     std::fs::write(&transcript, row("turn_started") + &row("turn_ended")).unwrap();
+
+    std::fs::write(cas.join("config.toml"), r#"
+[llm]
+local_only = true
+[llm.local]
+harnesses = ["opencode"]
+models = ["studio/model-c", "bench/org/Model B"]
+"#).unwrap();
+    quiet_for(&mut daemon, &name, COMMAND_SETTLE);
+    let refused = daemon.dispatch_supervisor_command(pick("studio/unlisted"), "unlisted".into(), owner.clone()).await.unwrap_err();
+    assert!(refused.to_string().contains("llm.supervisor.model=\"studio/unlisted\""), "{refused}");
+    assert!(!request.exists());
 
     for (client_ref, model, detail, phase, recorded) in [
         ("stale", "studio/model-c", "studio/model-c is no longer loaded", Phase::Rejected, ("studio/model-a", Some("high"))),

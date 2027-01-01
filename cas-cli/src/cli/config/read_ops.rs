@@ -660,7 +660,7 @@ fn execute_set_internal(
 
     // Measurement is best effort after the successful save, outside its config lock.
     let drift = enforcement_warning(config, key, &old_value, value, cas_root);
-    let reviewer_warning = if key == "llm.reviewer.harness"
+    let reviewer_warning = if !config.llm().local_only && key == "llm.reviewer.harness"
         && let Ok(harness) = value.parse()
         && cas_factory::reviewer_recipe_for_cli(harness).is_err()
     {
@@ -821,6 +821,11 @@ pub(crate) fn execute_list(
         let mut out = std::io::stdout();
         let mut fmt = Formatter::stdout(&mut out, theme);
 
+        if args.section.as_deref().is_none_or(|section| "llm".starts_with(section)) {
+            let llm = config.llm();
+            fmt.write_raw(&cas_factory::spec_resolver::local_summary(cas_root, llm.local_only, &llm.local))?;
+            fmt.newline()?;
+        }
         fmt.subheading("Configuration:")?;
         fmt.newline()?;
 

@@ -35,7 +35,7 @@ fn exa_installed(path: Option<&OsStr>) -> bool {
 fn card_facts(cas_root: &Path) -> CardFacts {
     CardFacts {
         claude: crate::harness_policy::own_harness_from_env() == cas_mux::SupervisorCli::Claude,
-        exa: exa_installed(std::env::var_os("PATH").as_deref()),
+        exa: crate::config::local_tools::web_allowed(cas_root) && exa_installed(std::env::var_os("PATH").as_deref()),
         neon_project: cas_root
             .parent()
             .and_then(|root| db_branch::project_binding(root).ok())

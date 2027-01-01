@@ -14,6 +14,14 @@ and favicons. Read the relevant
 references before generating; keep the style decision reusable and inspect the
 result at its intended size.
 
+## Local-only projects
+
+When `llm.local_only` is on, use an image tool from
+`llm.local.image_mcp_servers` through Cassy's MCP proxy. Check the destination
+against `llm.local.image_hosts` before sending a prompt or reference. If the
+project has no approved route, report the missing setting. Skip the external
+providers and helper script below.
+
 ## Workflow
 
 1. Resolve the target project's `DESIGN.md` ([DESIGN.md first](../design-spec/references/design-md-first.md)), then

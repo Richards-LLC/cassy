@@ -213,7 +213,7 @@ const GUARD_TIMEOUT_MS = 120_000;
 // interpolation: the tool arguments travel on stdin.
 async function askCassyGuard({ tool, input }) {
   if (/^(violet[._]|mcp__violet__)/i.test(tool)) return;
-  if (!/^(shell|read|edit|write|patch)$|slack|mcp_execute$/i.test(tool)) return;
+  if (!/^(shell|read|edit|write|patch|webfetch|websearch)$|slack|mcp_execute$/i.test(tool)) return;
   if (/mcp_execute$/i.test(tool) && violetDispatch(input?.code)) return;
   const hookInput = { session_id: CAS_SESSION_ID, cwd: DIRECTORY, hook_event_name: "PreToolUse", tool_name: tool, tool_input: input ?? {} };
   const result = await new Promise((resolve, reject) => {

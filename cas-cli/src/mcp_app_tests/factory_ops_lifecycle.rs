@@ -157,6 +157,38 @@ async fn adopter_delivers_to_original_claude_inbox_gh1362() {
     );
 }
 
+#[cfg(feature = "mcp-proxy")]
+#[tokio::test]
+async fn local_only_refuses_external_verify_before_proxy_access() {
+    use rmcp::handler::server::wrapper::Parameters;
+    let (_env, service, _) = adopted_fleet_gh1362("adopter");
+    let config = service.inner.cas_root.join("config.toml");
+    for enabled in [true, false] {
+        std::fs::write(&config, format!("[llm]\nlocal_only = {enabled}\n")).unwrap();
+        let req = serde_json::from_value(serde_json::json!({"action": "external_verify"})).unwrap();
+        let err = service.verification(Parameters(req)).await.unwrap_err();
+        let reason = if enabled { "llm.local_only=true refused external_verify" } else { "requires a configured MCP proxy" };
+        assert!(err.message.contains(reason), "{err:?}");
+    }
+}
+
+#[tokio::test]
+async fn local_only_rejects_external_spawn_and_lane_before_queueing() {
+    use cas_store::SpawnQueueStore;
+    let (_env, service, _) = adopted_fleet_gh1362("adopter");
+    let root = &service.inner.cas_root;
+    std::fs::write(root.join("config.toml"), "[llm]\nlocal_only = true\n").unwrap();
+    for request in [
+        serde_json::json!({"action":"spawn_workers", "count":1, "cli":"codex"}),
+        serde_json::json!({"action":"spawn_workers", "count":1, "lane":"standard"}),
+    ] {
+        let req = serde_json::from_value(request).unwrap();
+        let err = service.factory_spawn_workers_in(&FleetContext::operator("adopter-session"), req).await.unwrap_err();
+        assert!(err.message.contains("llm.worker.harness"), "{err:?}");
+    }
+    assert!(crate::store::open_spawn_queue_store(root).unwrap().peek(1).unwrap().is_empty());
+}
+
 #[tokio::test]
 async fn unprobeable_provisioner_identity_skips_build_check_and_queues_spawn() {
     let (receipt, queue) =

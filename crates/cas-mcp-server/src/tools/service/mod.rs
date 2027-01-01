@@ -1247,6 +1247,13 @@ impl CasService {
                 return self.proxy_originals.read(&caller, &req.code);
             }
 
+            if let Some(local) = cas_factory::spec_resolver::LocalConfig::load(&self.inner.cas_root)
+                .map_err(|e| Self::error(ErrorCode::INVALID_PARAMS, e.to_string()))?
+            {
+                proxy.check_routes(&req.code, |server, tool, args, endpoint| {
+                    crate::config::local_tools::check(&local, server, tool, args, endpoint)
+                }).await.map_err(|e| Self::error(ErrorCode::INVALID_REQUEST, e.to_string()))?;
+            }
             let health_epoch = proxy.health_epoch();
             let preview = proxy_preview::Preview::new(self, Some(caller.clone()), req.max_length);
             let outcome = proxy.execute(&caller, &req.code, preview.upstream_limit()).await;

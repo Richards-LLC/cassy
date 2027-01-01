@@ -1,6 +1,7 @@
 //! Configuration management for Cassy
 
 pub mod meta;
+pub mod local_tools;
 mod accounts;
 pub use accounts::{AccountSelection, AccountsConfig};
 mod fast_lane;

@@ -2,6 +2,31 @@ use super::*;
 use crate::test_env_guard::TestEnvGuard;
 
 #[test]
+fn local_only_opencode_web_tools_require_external_web_ok() {
+    let _env = TestEnvGuard::temp_home();
+    let root = tempfile::tempdir().unwrap();
+    for allowed in [false, true] {
+        std::fs::write(root.path().join("config.toml"),
+            format!("[llm]\nlocal_only = true\n[llm.local]\nexternal_web_ok = {allowed}\n")).unwrap();
+        for tool in ["webfetch", "websearch"] {
+            let input = HookInput {
+                hook_event_name: "PreToolUse".into(),
+                tool_name: Some(tool.into()),
+                cwd: root.path().display().to_string(),
+                ..Default::default()
+            };
+            let output = handle_pre_tool_use(&input, Some(root.path())).unwrap();
+            let denial = crate::gates::facts::hook_denial(&output);
+            if allowed {
+                assert!(denial.is_none(), "{denial:?}");
+            } else {
+                assert!(denial.unwrap().contains("llm.local.external_web_ok=false"));
+            }
+        }
+    }
+}
+
+#[test]
 fn harness_file_memory_canonicalizes_home_without_allowing_symlink_escape() {
     use std::os::unix::fs::symlink;
 

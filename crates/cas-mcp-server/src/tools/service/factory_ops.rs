@@ -1,5 +1,11 @@
 pub use cas_observe::usage_limits;
 mod spawn_names;
+
+fn local_policy(root: &std::path::Path) -> Result<Option<cas_factory::spec_resolver::LocalConfig>, McpError> {
+    cas_factory::spec_resolver::LocalConfig::load(root)
+        .map_err(|error| CasService::error(ErrorCode::INVALID_PARAMS, error.to_string()))
+}
+
 pub mod ui_hooks;
 use cas_delivery::factory_wire::protocol::SessionMetadata;
 use cas_sessions::orphan_gc::OrphanReport;
@@ -637,6 +643,15 @@ impl CasService {
         // visible in the queued receipt.
         let config = crate::config::Config::load(&self.inner.cas_root).unwrap_or_default();
         let factory_config = config.factory();
+        let local = local_policy(&self.inner.cas_root)?;
+        let check_local = |specs: &[cas_mux::WorkerSpec]| {
+            if let Some(policy) = &local {
+                for spec in specs {
+                    policy.check_spec("worker", spec).map_err(|e| Self::error(ErrorCode::INVALID_PARAMS, e))?;
+                }
+            }
+            Ok::<_, McpError>(())
+        };
         let build_guard = crate::factory_build_guard::inspect_for_task(
             &self.inner.cas_root,
             &factory_config,
@@ -646,7 +661,7 @@ impl CasService {
         let force_build_guard = req.force.unwrap_or(false);
         // Route only a single task, never silently split an ordered worker queue.
         // Accepted asks retain ownership; unsent asks yield to recovered local capacity.
-        if req.task_ids.is_none()
+        if local.is_none() && req.task_ids.is_none()
             && let Some(task_id) = req.task_id.as_deref()
         {
             let sender = self.inner.resolve_live_supervisor_authority().ok().or_else(|| {
@@ -715,7 +730,7 @@ impl CasService {
         let gateway_routes = |cli: cas_mux::SupervisorCli| {
             cas_mux::gateway::routes_worker_client(&self.inner.cas_root, cli.backend().name())
         };
-        let any_gateway_frontier = FRONTIER.iter().any(|&cli| gateway_routes(cli));
+        let any_gateway_frontier = local.is_none() && FRONTIER.iter().any(|&cli| gateway_routes(cli));
         let needs_quota_balance = any_gateway_frontier
             && (req
                 .lane
@@ -747,6 +762,11 @@ impl CasService {
                 )
                 .map_err(|error| Self::error(ErrorCode::INVALID_PARAMS, error.to_string()))?;
                 let root = self.inner.cas_root.clone();
+                if local.is_some() {
+                    let primary = cas_factory::resolve_lane(lane, &Default::default())
+                        .map_err(|e| Self::error(ErrorCode::INVALID_PARAMS, e.to_string()))?;
+                    check_local(&[primary.spec])?;
+                }
                 let lane_owned = lane.to_string();
                 let lane_ctx = tokio::task::spawn_blocking(move || {
                     crate::factory_auth_health::collect_lane_capability_context(&root, &lane_owned)
@@ -866,6 +886,7 @@ impl CasService {
         // After spec resolution and before queue insertion: a route without a
         // receipt, a bad hosted key or a local server that is down must not
         // leave an apparently runnable queue row.
+        check_local(&specs)?;
         preflight_opencode_specs(&specs)
             .map_err(|e| Self::error(ErrorCode::INVALID_PARAMS, e))?;
 
@@ -1172,6 +1193,7 @@ impl CasService {
             )
         })?;
 
+        check_local(&specs)?;
         let spec_summary = spawn_specs_summary(&specs, &worker_names);
         let lane_notice = req
             .lane

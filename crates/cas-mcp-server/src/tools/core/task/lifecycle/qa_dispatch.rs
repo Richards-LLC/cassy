@@ -35,6 +35,16 @@ impl CasCore {
                 .map_err(|e| Self::error(ErrorCode::INVALID_PARAMS, e.to_string()))?.name, id.to_string()),
             None => self.qa_caller_identity()?,
         };
+        // Existing workers can claim QA after the project policy changed.
+        if let Some(local) = cas_factory::spec_resolver::LocalConfig::load(&self.cas_root)
+            .map_err(|e| Self::error(ErrorCode::INVALID_PARAMS, e.to_string()))?
+        {
+            let reviewer = self.open_agent_store()?.get(&id)
+                .map_err(|e| Self::error(ErrorCode::INVALID_PARAMS, e.to_string()))?;
+            let field = |key: &str| reviewer.metadata.get(key).map(String::as_str);
+            local.check("worker", field("worker_cli").unwrap_or("unknown"), field("worker_model"))
+                .map_err(|e| Self::error(ErrorCode::INVALID_PARAMS, format!("QA dispatch: {e}")))?;
+        }
         let reject = |error: cas_store::StoreError| McpError {
             code: ErrorCode::INVALID_PARAMS,
             message: Cow::from(crate::gates::tag("G-17", format!("Cannot start QA task {}: {error}", qa_task.id))),

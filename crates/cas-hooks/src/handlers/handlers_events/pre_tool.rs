@@ -705,6 +705,12 @@ fn handle_pre_tool_use_checked(
         None => return Ok(HookOutput::empty()),
     };
 
+    if let Some(root) = cas_root
+        && let Err(reason) = crate::config::local_tools::check_native(root, tool_name, input.tool_input.as_ref())
+    {
+        return Ok(HookOutput::with_pre_tool_permission("deny", &reason));
+    }
+
     // Run before factory auto-approval and the missing-root early return.
     // Slack transport is an operator policy for every session.
     // gate[H-06 pre-tool]: Slack transport (Violet only)

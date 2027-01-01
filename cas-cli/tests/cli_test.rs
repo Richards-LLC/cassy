@@ -2073,6 +2073,29 @@ fn test_config_set_validation() {
         assert_eq!(saved["llm"][role]["harness"].as_str(), Some("opencode"));
     }
 
+    config(&["list", "--section", "llm"]).success().stdout(predicate::str::contains("LOCAL ONLY: off"));
+    config(&["set", "llm.local.harnesses", "opencode"]).success();
+    config(&["set", "llm.local.models", "local/build"]).success();
+    config(&["set", "llm.worker.model", "local/build"]).success();
+    config(&["set", "llm.local_only", "true"]).success();
+    config(&["set", "llm.reviewer.harness", "opencode"]).success()
+        .stdout(predicate::str::contains("cannot run automatic review").not());
+    config(&["list", "--section", "llm"]).success()
+        .stdout(predicate::str::contains("LOCAL ONLY: on"))
+        .stdout(predicate::str::contains("worker/QA opencode/local/build (local)"))
+        .stdout(predicate::str::contains("supervisor_direct"));
+    #[cfg(unix)]
+    for provider in ["nano-banana", "gateway"] {
+        let helper = cas::test_paths::workspace_root()
+            .join("cas-cli/src/builtins/skills/cas-image-generate/scripts/generate-image.sh");
+        Command::new("/bin/bash").arg(helper).current_dir(&temp)
+            .env("HOME", temp.path().join(".test-home"))
+            .env("CAS_ROOT", temp.path().join(".cas"))
+            .env("PATH", format!("{}:/usr/bin:/bin", cas::test_paths::cas_binary().parent().unwrap().display()))
+            .args(["--dry-run", "--provider", provider, "--prompt", "fixture", "--output", "test.png"])
+            .assert().failure().stderr(predicate::str::contains("llm.local_only=true"));
+    }
+
     config(&["set", "sync.enabled", "notabool"]).failure();
     config(&["set", "hooks.token_budget", "notanumber"]).failure();
 

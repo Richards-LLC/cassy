@@ -2070,3 +2070,44 @@ fn cas_4585_retirement_preserves_dotted_inline_and_multiline_config() {
         );
     }
 }
+
+#[test]
+fn local_only_round_trip_and_role_summary() {
+    use cas_factory::spec_resolver::{ConfigSources, local_summary, resolve_supervisor_spec};
+    let _env = TestEnvGuard::temp_home();
+    let dir = TempDir::new().unwrap();
+    let root = dir.path();
+    let mut config = Config::default();
+    assert_eq!(config.get("llm.local_only").as_deref(), Some("false"));
+    assert_eq!(config.get("llm.local.external_web_ok").as_deref(), Some("false"));
+    assert_eq!(config.get("llm.local.verifier_fallback").as_deref(), Some("supervisor_direct"));
+    assert!(config.set("llm.local.verifier_fallback", "codex").is_err());
+    let entries = [
+        ("llm.local_only", "true"),
+        ("llm.local.harnesses", "opencode"),
+        ("llm.local.models", "local/review,local/build"),
+        ("llm.local.image_hosts", "render.test"),
+        ("llm.local.image_mcp_servers", "studio"),
+        ("llm.supervisor.harness", "claude"),
+        ("llm.worker.model", "local/build"),
+        ("llm.reviewer.harness", "codex"),
+    ];
+    for (key, value) in entries {
+        config.set(key, value).unwrap();
+    }
+    config.save(root).unwrap();
+    let mut loaded = Config::load(root).unwrap();
+    let list = loaded.list();
+    for (key, value) in entries {
+        assert!(list.contains(&(key.into(), value.into())), "{key}");
+    }
+    let summary = local_summary(root, loaded.llm().local_only, &loaded.llm().local);
+    for part in ["LOCAL ONLY: on", "supervisor claude", "worker/QA opencode/local/build (local)", "reviewer codex", "supervisor_direct"] {
+        assert!(summary.contains(part), "{summary}");
+    }
+    let sources = ConfigSources { project_config: Some(root.join("config.toml")), ..Default::default() };
+    assert!(resolve_supervisor_spec(sources.clone()).unwrap_err().to_string().contains("llm.supervisor.harness"));
+    loaded.set("llm.local_only", "false").unwrap();
+    loaded.save(root).unwrap();
+    assert!(resolve_supervisor_spec(sources).is_ok());
+}

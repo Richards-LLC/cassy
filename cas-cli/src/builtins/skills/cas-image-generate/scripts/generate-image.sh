@@ -87,6 +87,20 @@ if [[ -z "$prompt" || -z "$output" ]]; then
     exit 2
 fi
 
+# Both providers in this helper send data to external models.
+project_root="$PWD"
+while [[ "$project_root" != / && ! -d "$project_root/.cas" ]]; do
+    project_root="$(dirname "$project_root")"
+done
+project_config="${CAS_ROOT:-$project_root/.cas}/config.toml"
+if [[ -f "$project_config" ]] && grep -q local_only "$project_config"; then
+    local_only="$(cas config get llm.local_only)"
+    if [[ "$local_only" != false ]]; then
+        echo "error: llm.local_only=$local_only refused --provider $provider. Use an approved llm.local.image_mcp_servers route." >&2
+        exit 2
+    fi
+fi
+
 case "$tier" in
     draft|final) ;;
     *)

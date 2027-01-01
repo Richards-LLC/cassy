@@ -636,7 +636,7 @@ fn resolve_starting_supervisor(sources: &ConfigSources, at: &cas_mux::OpenCodeAt
 fn apply_config_cli_defaults(
     args: &FactoryArgs,
     effective_cas_dir: Option<&std::path::Path>,
-) -> (FactoryArgs, bool, bool) {
+) -> Result<(FactoryArgs, bool, bool)> {
     let worker_cli_explicit = args.worker_cli.is_some();
     let supervisor_cli_from_cli = args.supervisor_cli_is_explicit();
     let mut effective_args = args.clone();
@@ -650,8 +650,11 @@ fn apply_config_cli_defaults(
             ..Default::default()
         };
         // A mismatched model is refused later; its harness is still the one set.
-        let cli = resolve_supervisor_spec(sources.clone()).map(|spec| Some(spec.cli))
-            .or_else(|_| cas_factory::configured_supervisor_cli(sources));
+        let cli = match resolve_supervisor_spec(sources.clone()) {
+            Ok(spec) => Ok(Some(spec.cli)),
+            Err(error @ cas_factory::SpecResolverError::LocalOnly(_)) => return Err(error.into()),
+            Err(_) => cas_factory::configured_supervisor_cli(sources),
+        };
         if let Ok(Some(cli)) = cli {
             effective_args.supervisor_cli = Some(cli.backend().name().to_string());
         }
@@ -665,7 +668,7 @@ fn apply_config_cli_defaults(
     {
         effective_args.worker_cli = Some(workers[0].spec.cli.backend().name().to_string());
     }
-    (effective_args, supervisor_cli_from_cli, worker_cli_explicit)
+    Ok((effective_args, supervisor_cli_from_cli, worker_cli_explicit))
 }
 
 /// Convert a resolved recipe into the scalar fields consumed by the pane
@@ -1065,7 +1068,7 @@ pub fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&std::path::Path>
         }
     });
     let (mut effective_args, supervisor_cli_from_cli, worker_cli_explicit) =
-        apply_config_cli_defaults(args, effective_cas_dir);
+        apply_config_cli_defaults(args, effective_cas_dir)?;
 
     if effective_args.set_default {
         let chosen = args.supervisor_cli.as_deref().unwrap_or(effective_args.supervisor_cli_or_default());
@@ -1308,6 +1311,11 @@ fn plan_factory_launch(
             (specs, fallback_model, None)
         }
     };
+    if let Some(local) = cas_factory::spec_resolver::LocalConfig::load(&preflight.cas_root)? {
+        for spec in &resolved_worker_specs {
+            local.check_spec("worker", spec).map_err(anyhow::Error::msg)?;
+        }
+    }
     refuse_overlapping_worker_names(&mut names, &worker_names)?;
 
     if args.lane.is_none()
@@ -3027,7 +3035,7 @@ mod tests {
                 ..Default::default()
             };
             let (effective_args, _, worker_cli_explicit) =
-                apply_config_cli_defaults(&raw_args, Some(&root));
+                apply_config_cli_defaults(&raw_args, Some(&root)).unwrap();
             assert_eq!(
                 effective_args.worker_cli.as_deref(),
                 Some("claude"),
@@ -3071,7 +3079,7 @@ mod tests {
                 ..Default::default()
             };
             let (effective_explicit, _, worker_cli_explicit) =
-                apply_config_cli_defaults(&explicit_args, Some(&root));
+                apply_config_cli_defaults(&explicit_args, Some(&root)).unwrap();
             assert!(worker_cli_explicit, "{explicit_cli}");
             let err = resolve_cli_lane_specs(
                 &root,

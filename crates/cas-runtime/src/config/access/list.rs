@@ -869,7 +869,7 @@ impl Config {
             ),
         ]
         .into_iter()
-        .chain(LlmConfig::ROLE_KEYS.iter().map(|key| ((*key).to_string(), self.get(key).unwrap_or_default())))
+        .chain(LlmConfig::ROLE_KEYS.iter().chain(&LlmConfig::LOCAL_KEYS).map(|key| ((*key).to_string(), self.get(key).unwrap_or_default())))
         .collect()
     }
 

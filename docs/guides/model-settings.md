@@ -28,6 +28,43 @@ default.
 
 A `lane=` spawn runs the lane's own recipe and ignores these settings.
 
+## Keep a project on local models
+
+Set the allowed OpenCode selectors in the project’s `.cas/config.toml`. Replace
+`local/build` with a model your local server has loaded.
+
+```toml
+[llm]
+local_only = true
+harness = "opencode"
+model = "local/build"
+
+[llm.local]
+harnesses = ["opencode"]
+models = ["local/build"]
+external_web_ok = false
+verifier_fallback = "supervisor_direct"
+image_mcp_servers = []
+image_hosts = []
+
+[llm.reviewer]
+harness = "opencode"
+model = "local/build"
+```
+
+Use `cas config set llm.local_only true` to enable the policy and
+`cas config list` to inspect role bindings. Empty lists permit nothing.
+The policy checks supervisor, worker and QA launches, including explicit lanes.
+It also checks automatic reviews before trying any external provider. If local
+review is unavailable, the supervisor receives the decision. Set
+`verifier_fallback = "refuse"` to leave the review pending instead.
+
+For image generation, list trusted MCP server names in `image_mcp_servers`.
+For HTTP endpoints and destination arguments, also list exact hostnames in
+`image_hosts`. Cassy checks recognized tool calls and suppresses external web
+search hints by default. Shell commands and the internals of trusted servers
+remain outside these checks.
+
 ## Restrict automatic review to Codex
 
 Set both values in the project's `.cas/config.toml` for the next review.

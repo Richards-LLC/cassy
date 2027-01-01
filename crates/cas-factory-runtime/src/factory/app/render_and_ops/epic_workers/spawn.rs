@@ -738,6 +738,9 @@ impl FactoryApp {
         // explicit triples immutable while making this the final fail-closed
         // gate before `Mux::add_worker` starts a process.
         let effective_spec = self.mux.effective_worker_spec(&worker_name, spec.clone());
+        if let Some(local) = cas_factory::spec_resolver::LocalConfig::load(self.cas_dir())? {
+            local.check_spec("worker", &effective_spec).map_err(anyhow::Error::msg)?;
+        }
         cas_factory::validate_for_role(&effective_spec, cas_mux::gateway::WORKER_MODEL_SETTING)
         .map_err(|error| anyhow::anyhow!("Failed to validate worker routing spec: {error}"))?;
 
@@ -1089,6 +1092,9 @@ impl FactoryApp {
         let effective_spec = requested_spec
             .clone()
             .unwrap_or_else(|| self.mux.effective_worker_spec(name, None));
+        if let Some(local) = cas_factory::spec_resolver::LocalConfig::load(self.cas_dir())? {
+            local.check_spec("worker", &effective_spec).map_err(anyhow::Error::msg)?;
+        }
         cas_factory::validate_for_role(&effective_spec, cas_mux::gateway::WORKER_MODEL_SETTING)
         .map_err(|error| anyhow::anyhow!("Failed to validate worker routing spec: {error}"))?;
 

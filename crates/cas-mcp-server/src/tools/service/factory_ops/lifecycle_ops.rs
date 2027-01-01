@@ -18,7 +18,11 @@ impl CasService {
         let root = &self.inner.cas_root;
         let ids = req.task_ids.take().unwrap_or_default();
         req.isolate = Some(true);
-        req.lane.get_or_insert_with(|| "standard".into());
+        // In local-only projects the worker binding replaces the implicit
+        // frontier lane. Explicit lanes still pass through spawn validation.
+        if local_policy(root)?.is_none() {
+            req.lane.get_or_insert_with(|| "standard".into());
+        }
 
         // Registration follows enqueue. Serialize overlapping calls across MCP
         // processes so a replay sees the first call's pending reservations.
@@ -972,6 +976,9 @@ impl CasService {
             )
         })?;
         let deadline = crate::bounded_process::Deadline::after(ACCOUNT_PREFLIGHT_BUDGET);
+        if let Some(local) = local_policy(&self.inner.cas_root)? {
+            local.check_spec("worker", &spec).map_err(|e| Self::error(ErrorCode::INVALID_PARAMS, e))?;
+        }
         let specs = std::slice::from_ref(&spec);
         let preflight = if cas_mux::gateway::routes_worker_client(&self.inner.cas_root, spec.cli.backend().name()) {
             cas_mux::gateway::verify_worker_route(

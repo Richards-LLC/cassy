@@ -2539,7 +2539,7 @@ printf '%s\n' '{"event":"result","result":{"conversation_id":"c1","status":"SUCC
         });
     assert_eq!(verdict.status, VerificationStatus::Approved);
     assert_eq!(verdict.provenance, VerificationProvenance::TaskVerifier);
-    assert_eq!(verdict.summary, "Agy verdict recorded");
+    assert_eq!(verdict.summary, "Agy verdict recorded [EXTERNAL REVIEWER: agy]");
     let trust: serde_json::Value = serde_json::from_slice(
         &std::fs::read(env.home().join(".gemini/antigravity-cli/settings.json")).unwrap(),
     )
@@ -2565,7 +2565,7 @@ printf '%s\n' '{"event":"result","result":{"conversation_id":"c1","status":"SUCC
     assert_eq!(std::fs::read_to_string(&log).unwrap().lines().collect::<Vec<_>>(), ["agy", "claude"]);
     let fallback_verdict = cas_store::get_verification_for_dispatch(&root, &dispatch_agy_auth.id).unwrap().unwrap();
     assert_eq!(fallback_verdict.status, VerificationStatus::Approved);
-    assert_eq!(fallback_verdict.summary, "Claude fallback verdict");
+    assert_eq!(fallback_verdict.summary, "Claude fallback verdict [EXTERNAL REVIEWER: claude]");
 
     // Direct Codex is still spent and Claude is healthy.
     let config = root.join("config.toml");
@@ -2576,6 +2576,53 @@ printf '%s\n' '{"event":"result","result":{"conversation_id":"c1","status":"SUCC
     automatic::launch_local(&core, &task, &dispatch).unwrap().unwrap().join().unwrap();
     assert_eq!(std::fs::read_to_string(&log).unwrap(), "");
     assert_eq!(cas_store::get_verification_dispatch(&root, &dispatch.id).unwrap().state, cas_types::VerificationDispatchState::Pending);
+
+    let local_review = |id, reviewer: &str| {
+        std::fs::write(&config, format!(r#"
+[llm]
+local_only = true
+[llm.local]
+harnesses = ["opencode"]
+models = ["local/review"]
+[llm.reviewer]
+{reviewer}
+"#)).unwrap();
+        let (task, dispatch) = make_dispatch(id, None);
+        automatic::launch_local(&core, &task, &dispatch).unwrap().unwrap().join().unwrap();
+        cas_store::get_verification_for_dispatch(&root, &dispatch.id).unwrap().unwrap()
+    };
+    let refused = local_review("cas-local-direct", r#"harness = "claude""#);
+    assert_eq!(refused.status, VerificationStatus::SupervisorCall);
+    assert!(refused.summary.contains("supervisor_direct") && refused.summary.contains("llm.reviewer.harness"), "{refused:?}");
+    assert_eq!(std::fs::read_to_string(&log).unwrap(), "");
+
+    let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+    let address = server.server_addr().to_string();
+    let models = std::thread::spawn(move || {
+        let request = server.recv_timeout(std::time::Duration::from_secs(10)).unwrap().unwrap();
+        assert_eq!(request.url(), "/v1/models");
+        request.respond(tiny_http::Response::from_string(r#"{"data":[{"id":"review"}]}"#)).unwrap();
+    });
+    let opencode = bin.join("opencode");
+    std::fs::write(&opencode, r#"#!/bin/sh
+case "$*" in
+    *--cassy-flag-check*) echo 'Unrecognized flag: --cassy-flag-check' >&2; exit 1 ;;
+    debug*) echo '[{"info":{"providers":{"local":{"settings":{"baseURL":"http://ADDRESS/v1"},"models":{"review":{}}}}}}]' ;;
+    models*) echo local/review ;;
+    'run --standalone --agent reviewer --model local/review')
+        read -r line || exit 2
+        echo opencode >> "$CAS_TEST_AGY_LOG"
+        echo '{"status":"approved","summary":"Local verdict","confidence":0.9,"files_reviewed":"automatic.rs","issues":"[]"}' ;;
+    *) exit 3 ;;
+esac
+"#.replace("ADDRESS", &address)).unwrap();
+    std::fs::set_permissions(&opencode, std::fs::Permissions::from_mode(0o755)).unwrap();
+    env.set("PATH", std::env::join_paths([bin.clone(), "/usr/bin".into(), "/bin".into()]).unwrap());
+    let allowed = local_review("cas-local-review", "harness = \"opencode\"\nmodel = \"local/review\"");
+    assert_eq!(allowed.summary, "Local verdict", "{allowed:?}");
+    assert_eq!(allowed.status, VerificationStatus::Approved);
+    assert_eq!(std::fs::read_to_string(&log).unwrap(), "opencode\n");
+    models.join().unwrap();
     std::fs::write(&config, original).unwrap();
 
     std::fs::remove_file(&agy_bin).unwrap();
@@ -2804,7 +2851,7 @@ printf '%s\n' '{"event":"result","result":{"conversation_id":"gw1","status":"SUC
             });
         assert_eq!(verdict.status, VerificationStatus::Approved, "{id}");
         assert_eq!(verdict.provenance, VerificationProvenance::TaskVerifier, "{id}");
-        assert_eq!(verdict.summary, expected_summary, "{id}");
+        assert_eq!(verdict.summary, format!("{expected_summary} [EXTERNAL REVIEWER: {expected_cli}]"), "{id}");
         assert!(!waiting_on_exhausted_accounts(&verdict), "{id}");
     }
 

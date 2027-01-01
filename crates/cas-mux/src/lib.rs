@@ -76,7 +76,7 @@ pub use pty::{
 };
 pub use pty::{
     OPENCODE_WORKER_STARTUP_PROMPT, Pty, PtyConfig, PtyEvent, TeamsSpawnConfig,
-    OpenCodeAt,
+    OpenCodeAt, hosted_route,
 };
 pub use spec::{Effort, WorkerSpec};
 

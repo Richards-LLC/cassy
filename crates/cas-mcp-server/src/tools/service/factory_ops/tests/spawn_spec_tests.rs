@@ -720,6 +720,11 @@ fn opencode_factory_default_model_is_config_driven() {
     std::fs::write(
         &config,
         r#"
+[llm]
+local_only = true
+[llm.local]
+harnesses = ["opencode"]
+models = ["local/qwen3.8", "deepseek/deepseek-flash"]
 [factory.defaults]
 cli = "opencode"
 model = "local/qwen3.8"
@@ -727,13 +732,21 @@ model = "local/qwen3.8"
     )
     .unwrap();
 
-    let json = build_spawn_spec_json_with_project_config(None, None, None, Some(config))
+    let json = build_spawn_spec_json_with_project_config(None, None, None, Some(config.clone()))
         .expect("OpenCode defaults should come from factory config");
     let spec = decoded_spawn_spec(&json);
 
     assert_eq!(spec.cli, cas_mux::SupervisorCli::OpenCode);
     assert_eq!(spec.model.as_deref(), Some("local/qwen3.8"));
     assert_eq!(spec.effort, None);
+    for cli in ["claude", "codex", "agy"] {
+        let error = build_spawn_spec_json_with_project_config(Some(cli), None, None, Some(config.clone())).unwrap_err();
+        assert!(error.contains("llm.worker.harness") && error.contains(cli), "{error}");
+    }
+    for model in ["local/unlisted", "deepseek/deepseek-flash"] {
+        let error = build_spawn_spec_json_with_project_config(Some("opencode"), Some(model), None, Some(config.clone())).unwrap_err();
+        assert!(error.contains("llm.worker.model") && error.contains(model), "{error}");
+    }
 }
 
 #[test]

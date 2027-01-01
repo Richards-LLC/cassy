@@ -740,6 +740,9 @@ pub fn handle_subagent_start(
     // agent_id/agent_type, but no Agent prompt or PreToolUse tool_use_id. Bind
     // only the sole durable sealed handoff for this exact registered parent.
     if input.agent_type.as_deref() != Some("task-verifier") {
+        if !crate::config::local_tools::web_allowed(cas_root) {
+            return Ok(HookOutput::empty());
+        }
         let path = std::env::var_os("PATH");
         return Ok(
             crate::tool_card::subagent_card(input.agent_role.as_deref(), path.as_deref())

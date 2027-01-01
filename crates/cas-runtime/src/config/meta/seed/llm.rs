@@ -2,10 +2,28 @@ use crate::config::meta::registry::ConfigRegistry;
 use crate::config::meta::types::{ConfigMeta, ConfigType, Constraint};
 
 pub(super) fn register_llm(registry: &mut ConfigRegistry) {
+    for (key, name, description, value_type, default) in [
+        ("llm.local_only", "Local only", "Restrict this project’s agent launches to local allowlists.", ConfigType::Bool, "false"),
+        ("llm.local.harnesses", "Local harnesses", "Allowed local harnesses, e.g. opencode.", ConfigType::StringList, ""),
+        ("llm.local.models", "Local models", "Allowed local provider/model selectors.", ConfigType::StringList, ""),
+        ("llm.local.external_web_ok", "External web", "Permit external web search and fetch tools in local-only mode.", ConfigType::Bool, "false"),
+        ("llm.local.verifier_fallback", "Local reviewer fallback", "When the local verifier is unavailable, hand review to the supervisor or refuse.", ConfigType::String, "supervisor_direct"),
+        ("llm.local.image_hosts", "Local image hosts", "Exact hostnames allowed for local image generation.", ConfigType::StringList, ""),
+        ("llm.local.image_mcp_servers", "Local image servers", "Exact MCP server names allowed for local image generation.", ConfigType::StringList, ""),
+    ] {
+        registry.register(ConfigMeta {
+            key, section: "llm", name, description, value_type, default,
+            constraint: if key == "llm.local.verifier_fallback" {
+                Constraint::OneOf(vec!["supervisor_direct".into(), "refuse".into()])
+            } else { Constraint::None },
+            advanced: false, requires_feature: None, keywords: &["llm", "local"],
+            use_cases: &["Keep project work on approved local models"],
+        });
+    }
     let registered = cas_factory::registered_harnesses().expect("embedded lane registry must be valid");
     let name = |cli: &cas_mux::SupervisorCli| cli.backend().name().to_owned();
     let harnesses = Constraint::OneOf(registered.iter().map(name).collect());
-    // OpenCode is a storable preference even before it has an automatic reviewer.
+    // OpenCode reviews use the project’s local policy instead of a stock recipe.
     let reviewers = Constraint::OneOf(
         registered
             .iter()

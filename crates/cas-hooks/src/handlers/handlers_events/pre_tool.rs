@@ -1050,7 +1050,7 @@ fn handle_pre_tool_use_checked(
                         let mut stores = ToolHookStores::new(root);
                         registered_factory_worktree_root(&mut stores, input)
                     });
-                    if let Some((target, deny_msg)) =
+                    if let Some((target, rule, deny_msg)) =
                         worker_git_scope_violation_for_command_with_worktree(
                             &input.cwd,
                             cmd,
@@ -1060,7 +1060,7 @@ fn handle_pre_tool_use_checked(
                         let reason = crate::gates::tag("H-22", deny_msg);
                         let enforced = !shadowed_by_sandbox(input, tool_name, cas_root, &reason);
                         if let Some(root) = cas_root {
-                            log_factory_git_scope_rejection(root, input, &target, cmd, enforced);
+                            log_factory_git_scope_rejection(root, input, &target, rule, cmd, enforced);
                         }
                         if enforced {
                             return Ok(HookOutput::with_pre_tool_permission("deny", &reason));

@@ -1888,8 +1888,9 @@ pub(super) fn log_factory_workspace_rejection(
         .map(|payload| payload.len().to_string())
         .unwrap_or_else(|| "0".to_string());
     let resolved_path = violation.resolved_path.display().to_string();
-    let _ = crate::handlers::session_hygiene::append_factory_session_event(
+    record_rejection(
         cas_root,
+        input,
         "workspace_contract_rejection",
         &[
             ("tool", tool),
@@ -1900,13 +1901,26 @@ pub(super) fn log_factory_workspace_rejection(
             ("enforced", if enforced { "true" } else { "false" }),
         ],
     );
-    notify_refusal_streak(cas_root);
 }
 
-fn notify_refusal_streak(cas_root: &Path) {
-    if let (Ok(session), Ok(worker)) = (std::env::var("CAS_FACTORY_SESSION"), std::env::var("CAS_AGENT_NAME")) {
-        cas_notices::refusal_streak::notify(cas_root, &session, &worker, chrono::Utc::now());
-    }
+/// A supervisor restart moves surviving workers to its new session, so the
+/// registry, not the inherited environment, names the worker's session.
+fn record_rejection(cas_root: &Path, input: &HookInput, event: &str, fields: &[(&str, &str)]) {
+    let agent_id = current_agent_id(input);
+    let agent = crate::store::open_agent_store(cas_root).ok().and_then(|store| store.get(&agent_id).ok());
+    let env = |key: &str| std::env::var(key).ok().filter(|value| !value.trim().is_empty());
+    let Some(session) = agent.as_ref().and_then(|agent| agent.factory_session.clone()).or_else(|| env("CAS_FACTORY_SESSION")) else {
+        return;
+    };
+    let name = agent.map(|agent| agent.name).or_else(|| env("CAS_AGENT_NAME"));
+    let role = crate::harness_policy::role_name_from_env();
+    let fields = [fields, &[("agent_id", agent_id.as_str())]].concat();
+    let _ = crate::config::operator_policy::append_factory_session_event_with_context(
+        cas_root, event, &session, name.as_deref(), role.as_deref(), &fields,
+    );
+    cas_notices::refusal_streak::notify(
+        cas_root, &session, &agent_id, name.as_deref().unwrap_or(&agent_id), chrono::Utc::now(),
+    );
 }
 
 pub(super) fn factory_workspace_contract_denial(
@@ -1927,14 +1941,14 @@ pub(super) fn factory_workspace_contract_denial(
     )
 }
 
-/// Persist a refusal for a history-changing Git command that targeted a
-/// path outside the worker's assigned worktree. Keep the command itself out
+/// Persist the Git guard's refusal under the rule that refused it. Keep the command itself out
 /// of the event: Bash payloads may contain credentials or other secrets, but
 /// the operation and evaluated path are enough to audit the refusal.
 pub(super) fn log_factory_git_scope_rejection(
     cas_root: &Path,
     input: &HookInput,
     target: &GitCommandTarget,
+    rule: &str,
     command: &str,
     enforced: bool,
 ) {
@@ -1978,19 +1992,19 @@ pub(super) fn log_factory_git_scope_rejection(
         })
         .unwrap_or("unknown");
     let evaluated_path = target.path_for_scope().display().to_string();
-    let _ = crate::handlers::session_hygiene::append_factory_session_event(
+    record_rejection(
         cas_root,
+        input,
         "workspace_contract_git_rejection",
         &[
             ("tool", tool),
             ("evaluated_path", evaluated_path.as_str()),
-            ("matched_rule", "history-changing git outside worker worktree"),
+            ("matched_rule", rule),
             ("git_operation", operation),
             ("payload_bytes", payload_bytes.as_str()),
             ("enforced", if enforced { "true" } else { "false" }),
         ],
     );
-    notify_refusal_streak(cas_root);
 }
 
 /// Normalize `.` and `..` without requiring the target to exist. Write

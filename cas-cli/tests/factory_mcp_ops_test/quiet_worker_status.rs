@@ -146,7 +146,7 @@ async fn worker_status_shows_a_refusal_streak_under_its_worker_only() {
     ]);
     let env = FactoryTestEnv::new();
     for (name, refusals) in [("looping", 3), ("working", 2)] {
-        env.register_worker_in_session(name, "refusal-session");
+        let id = env.register_worker_in_session(name, "refusal-session");
         for _ in 0..refusals {
             cas_runtime::config::operator_policy::append_factory_session_event_with_context(
                 &env.cas_root,
@@ -157,6 +157,7 @@ async fn worker_status_shows_a_refusal_streak_under_its_worker_only() {
                 &[
                     ("matched_rule", "unresolved shell variable"),
                     ("evaluated_path", "$TMPDIR/out.log"),
+                    ("agent_id", id.as_str()),
                 ],
             )
             .expect("log refusal");

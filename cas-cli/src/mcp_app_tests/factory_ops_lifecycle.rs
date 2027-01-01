@@ -1138,7 +1138,7 @@ async fn restarted_supervisor_sees_rehomed_worker_on_status_and_activity_surface
     use cas_store::{AgentStore, EventStore, SqliteAgentStore, SqliteEventStore};
     use cas_types::{Agent, AgentRole, Event, EventEntityType, EventType};
 
-    let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[
+    let mut env = crate::test_env_guard::TestEnvGuard::with_vars(&[
         ("CAS_FACTORY_SESSION", "factory-session-s2"),
         ("CAS_AGENT_ROLE", "supervisor"),
         ("CAS_AGENT_NAME", "stable-supervisor"),
@@ -1183,6 +1183,43 @@ async fn restarted_supervisor_sees_rehomed_worker_on_status_and_activity_surface
         .record(&activity)
         .expect("record worker activity");
 
+    // The surviving process still carries its original session.
+    let clone = project.path().join("worker");
+    std::fs::create_dir_all(&clone).unwrap();
+    for args in [
+        &["init", "-q", "-b", "main"][..],
+        &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "base"],
+    ] {
+        assert!(std::process::Command::new("git").arg("-C").arg(&clone).args(args).status().unwrap().success());
+    }
+    env.set("CAS_FACTORY_SESSION", "factory-session-s1");
+    env.set("CAS_AGENT_ROLE", "worker");
+    env.set("CAS_AGENT_NAME", "surviving-worker");
+    env.set("CAS_FACTORY_MODE", "1");
+    env.set("CAS_SESSION_ID", &worker.id);
+    env.set("CAS_CLONE_PATH", &clone);
+    for _ in 0..3 {
+        let commit = crate::hooks::HookInput {
+            session_id: worker.id.clone(),
+            cwd: clone.display().to_string(),
+            tool_name: Some("Bash".into()),
+            tool_input: Some(serde_json::json!({"command": "git commit --allow-empty -m x"})),
+            ..Default::default()
+        };
+        let denied = crate::hooks::handle_pre_tool_use(&commit, Some(&cas_root)).unwrap();
+        assert!(serde_json::to_string(&denied).unwrap().contains("[H-22]"), "{denied:?}");
+    }
+    let notices: Vec<_> = crate::store::open_prompt_queue_store(&cas_root).unwrap().peek_all(20).unwrap()
+        .into_iter().filter(|row| row.prompt.contains("worker_refusal_streak")).collect();
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert_eq!(notices[0].factory_session.as_deref(), Some("factory-session-s2"));
+    env.set("CAS_FACTORY_SESSION", "factory-session-s2");
+    env.set("CAS_AGENT_ROLE", "supervisor");
+    env.set("CAS_AGENT_NAME", "stable-supervisor");
+    for key in ["CAS_FACTORY_MODE", "CAS_SESSION_ID", "CAS_CLONE_PATH"] {
+        env.remove(key);
+    }
+
     let core = CasCore::with_daemon(cas_root, None, None);
     #[cfg(feature = "mcp-proxy")]
     let service = CasService::new(core, None);
@@ -1200,6 +1237,7 @@ async fn restarted_supervisor_sees_rehomed_worker_on_status_and_activity_surface
             .expect("worker status"),
     );
     assert!(status.contains("surviving-worker"), "{status}");
+    assert!(status.contains("REFUSED 3 tool calls in 5m; rule: protected branch"), "{status}");
     assert!(
         status.contains("re-homed from prior factory session factory-session-s1"),
         "{status}"

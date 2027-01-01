@@ -33,8 +33,7 @@ impl CasService {
         let config = crate::config::Config::load(&self.inner.cas_root).unwrap_or_default();
         let stall_secs = config.factory().stall_threshold_secs as i64;
         let refusal_line = |agent: &cas_types::Agent| {
-            let session = agent.factory_session.as_deref().or(factory_session.as_deref())?;
-            cas_notices::refusal_streak::active(&self.inner.cas_root, session, &agent.name, now)
+            cas_notices::refusal_streak::active(&self.inner.cas_root, &agent.id, now)
                 .map(|streak| streak.render())
         };
         if let Some(id) = req.id.as_deref() {

@@ -96,10 +96,28 @@ fn codex_commander_ids(row: &Value) -> Vec<i64> {
             }
         }
     }
-    if typed && ids.is_empty() {
-        ids.extend(commander_markers(&text).first());
+    if typed && !text.starts_with("[incoming messages]") {
+        ids.extend(commander_markers(text.lines().next().unwrap_or_default()));
     }
     ids
+}
+
+/// Only the next assistant step after an operator envelope can answer it mid-turn.
+pub(super) fn codex_commentary_question(before: &[Value]) -> Option<i64> {
+    for row in before.iter().rev() {
+        let kind = row.pointer("/payload/type").and_then(Value::as_str);
+        match row["type"].as_str() {
+            Some("response_item") if kind == Some("reasoning") => continue,
+            Some("response_item") => {
+                return (kind == Some("message")
+                    && matches!(row.pointer("/payload/role").and_then(Value::as_str), Some("user" | "developer")))
+                    .then(|| codex_commander_ids(row).pop()).flatten();
+            }
+            Some("event_msg") if matches!(kind, Some("task_started" | "turn_started" | "task_complete" | "turn_completed")) => break,
+            _ => {}
+        }
+    }
+    None
 }
 
 pub(super) fn transcript_tail(path: &Path) -> std::io::Result<Vec<Value>> {
@@ -140,6 +158,8 @@ pub(super) struct CodexTurnHead {
 }
 
 impl CodexTurnHead {
+    pub(super) fn retained_rows(&self) -> usize { self.rows.len() }
+
     fn advance(&mut self, path: &Path, cut: u64) -> std::io::Result<()> {
         // Quotes inside a JSON string are escaped, so quoted output never matches.
         const KEPT: [&str; 7] = [r#""task_started""#, r#""turn_started""#, r#""task_complete""#,

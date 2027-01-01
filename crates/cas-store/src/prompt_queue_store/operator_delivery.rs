@@ -258,7 +258,7 @@ impl SqlitePromptQueueStore {
                 metadata.kind, attachments, metadata.dedupe_key],
         )?;
         let id = conn.last_insert_rowid();
-        // A progress note is not account history: nothing leaves for the cloud.
+        // The mirror records verified mid-turn replies as answers. Unbound progress stays local.
         if metadata.cloud_history_event_id.is_none()
             && metadata.kind != Some("progress")
             && (turn.target.trim().eq_ignore_ascii_case("operator")

@@ -608,19 +608,19 @@ fn scan_transcripts(
             .as_ref()
             .and_then(|store| store.supervisor_handoffs_claimed_by(agent).ok())
             .is_some_and(|handoffs| !handoffs.is_empty());
+        let tail_start = state.codex_heads.get(&agent.id).map_or(0, CodexTurnHead::retained_rows);
+        let mut dispatch_note = |note: transcript::ProgressNote| {
+            let question = (cli == cas_mux::SupervisorCli::Codex)
+                .then(|| transcript::codex_commentary_question(&values[tail_start..note.row]))
+                .flatten();
+            mirror_note(root, session, agent, &publisher_ids, note, question, &mut state.published_notes)
+        };
         let mut notes = progress_notes(&values, cli).into_iter()
             .filter(|note| note.at >= notes_since).peekable();
         'turn: for turn in turns {
             // Preserve transcript order even when several turns share a timestamp.
             while let Some(note) = notes.next_if(|note| note.row < turn.row) {
-                written &= mirror_note(
-                    root,
-                    session,
-                    &agent.id,
-                    &publisher_ids,
-                    note,
-                    &mut state.published_notes,
-                );
+                written &= dispatch_note(note);
             }
             if resumed_since.is_some_and(|floor| turn.completed_at < floor) {
                 continue;
@@ -863,14 +863,7 @@ fn scan_transcripts(
             }
         }
         for note in notes {
-            written &= mirror_note(
-                root,
-                session,
-                &agent.id,
-                &publisher_ids,
-                note,
-                &mut state.published_notes,
-            );
+            written &= dispatch_note(note);
         }
         // Only acknowledge a snapshot once its rows are durable. A failed
         // queue write retries on the next poll, with store dedupe intact.
@@ -892,22 +885,22 @@ fn scan_transcripts(
     attachment.filter(|pane| state.cursors.values().any(|cursor| cursor.path == pane.transcript))
 }
 
-/// Queue one progress note for every paired device. It answers nothing, so it
-/// carries no reply id. False when the row could not be written.
+/// Mirror ordinary progress locally and route a mid-turn answer to its verified sender.
 fn mirror_note(
     root: &Path,
     session: &str,
-    agent_id: &str,
+    agent: &cas_types::Agent,
     publisher_ids: &[&str],
     note: transcript::ProgressNote,
+    question: Option<i64>,
     published: &mut HashSet<String>,
 ) -> bool {
-    let key = format!("commander-mirror:{session}:{agent_id}:note:{}", note.key);
+    let key = format!("commander-mirror:{session}:{}:note:{}", agent.id, note.key);
     if published.contains(&key) {
         return true;
     }
     let text = crate::ai_enrichment::redact_secrets(note.text).0;
-    if !text.is_empty() && !no_action_reply(&text) {
+    if !text.is_empty() && (question.is_some() || !no_action_reply(&text)) {
         let attachments = match resolve_mirrored_inline_attachments(
             root,
             session,
@@ -920,24 +913,32 @@ fn mirror_note(
                 return false;
             }
         };
-        let kind = crate::factory::OperatorTurnKind::Progress;
-        let summary: String = text.lines().next().unwrap_or("").chars().take(120).collect();
-        let payload = serde_json::json!({
-            "schema_version": 2, "reply_to": null, "message": text, "summary": summary,
-            "device_id": "*", "kind": kind, "attachments": [],
-        });
-        let (session, key) = (session.to_owned(), key.clone());
-        if let Err(error) = write_queue(root, move |queue| queue.mirror_supervisor_turn(
-            &session,
-            &key,
-            note.at,
-            note.at,
-            &payload.to_string(),
-            &summary,
-            "*",
-            kind.as_str(),
-            &attachments,
-        )) {
+        let (session, key, supervisor) = (session.to_owned(), key.clone(), agent.name.clone());
+        if let Err(error) = write_queue(root, move |queue| {
+            let mut destination = None;
+            if let Some(id) = question
+                && let Some(row) = queue.queued_prompt(id)?
+                && row.factory_session.as_deref() == Some(&session)
+                && (row.target == "supervisor" || row.target == supervisor)
+                && row.source.starts_with("commander:")
+                && let Some(device) = row.origin.as_ref().and_then(cas_store::QueueOrigin::verified_device_id)
+                && !queue.supervisor_answered(&session, id)?
+            {
+                destination = Some((id, device.to_owned()));
+            }
+            let (kind, reply_to, device) = match destination.as_ref() {
+                Some((id, device)) => (crate::factory::OperatorTurnKind::Answer, Some(*id), device.as_str()),
+                None if no_action_reply(&text) => return Ok(None),
+                None => (crate::factory::OperatorTurnKind::Progress, None, "*"),
+            };
+            let summary: String = text.lines().next().unwrap_or("").chars().take(120).collect();
+            let payload = serde_json::json!({
+                "schema_version": 2, "reply_to": reply_to, "message": text, "summary": summary,
+                "device_id": device, "kind": kind, "attachments": [],
+            });
+            queue.mirror_supervisor_turn(&session, &key, note.at, note.at, &payload.to_string(),
+                &summary, device, kind.as_str(), &attachments)
+        }) {
             tracing::warn!(%error, "supervisor progress note queue write failed");
             return false;
         }

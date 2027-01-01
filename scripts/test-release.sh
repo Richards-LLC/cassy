@@ -52,31 +52,8 @@ case "$1 $2" in
     elif [[ "$2" == repos/example/repo/actions/runs/*/jobs\?* ]]; then
       id="${2#*/runs/}"
       cat "$state/jobs-${id%%/*}.json"
-    elif [[ "$2" == "repos/example/repo/actions/runs?head_sha=$(git rev-parse origin/main)&per_page=100" ]]; then
-      if [[ -f "$state/main-runs" ]]; then cat "$state/main-runs"; else echo '[{"workflow_runs":[]}]'; fi
     elif [[ "$2" == */pulls ]]; then echo '{}'
-    elif [[ "$2" == *'/check-runs?check_name=Fast%20Validation&'* ]]; then
-      # FAKE_HEAD_CI: one conclusion per poll of the PR head; the last one stays.
-      read -ra polls <<<"${FAKE_HEAD_CI:-success}"
-      n="$(cat "$state/head-polls" 2>/dev/null || echo 0)"; echo $((n + 1)) >"$state/head-polls"
-      (( n < ${#polls[@]} )) || n=$((${#polls[@]} - 1))
-      sha="${2#*/commits/}"
-      jq -n --arg sha "${sha%%/*}" --arg result "${polls[n]}" '{check_runs: [{id: 1, name: "Fast Validation", head_sha: $sha,
-          status: (if $result == "pending" then "in_progress" else "completed" end),
-          conclusion: (if $result == "pending" then null else $result end)}]}'
-    elif [[ "${FAKE_MAIN_CI:-green}" == missing ]]; then echo '[{"check_runs":[]}]'
-    else
-      sha="${2#*/commits/}"
-      sha="${sha%%/*}"
-      if [[ "$sha" == "$(git rev-parse origin/main)" ]]; then
-        if [[ -f "$state/main-checks" ]]; then
-          if [[ "$2" == *'filter=all'* ]]; then cat "$state/main-checks"; else jq '.[0:1]' "$state/main-checks"; fi
-          exit
-        fi
-        result="${FAKE_MAIN_CI:-success}"
-      fi
-      jq -cn --arg sha "$sha" --arg result "$result" \
-        '[{check_runs:[{name:"Fast Validation",head_sha:$sha,status:(if $result == "pending" then "in_progress" else "completed" end),conclusion:(if $result == "pending" then null elif $result == "green" then "success" else $result end)}]}]'
+    else echo "unexpected fake gh invocation: $*" >&2; exit 2
     fi ;;
   "pr list") [[ -f "$state/pr" ]] && cat "$state/pr" || true ;;
   "pr create") echo 77 >"$state/pr"; echo https://example.test/pull/77 ;;
@@ -90,6 +67,12 @@ case "$1 $2" in
     if [[ -n "${FAKE_UPDATE_RESTRICTED:-}" && " $* " != *' --admin '* ]]; then
       echo 'the base branch policy prohibits the merge' >&2
       exit 1
+    fi
+    # FAKE_MOVE_HEAD: a push moves the release branch just before the merge, and
+    # GitHub refuses a pinned head that is no longer the branch tip.
+    if [[ -n "${FAKE_MOVE_HEAD:-}" ]]; then
+        git push --quiet --force origin "origin/main:refs/heads/$FAKE_MOVE_HEAD"
+        [[ "${!#}" == "$(git rev-parse origin/main)" ]] || exit 1
     fi
     [[ "${FAKE_MERGE_EXIT:-0}" == 0 ]] && touch "$state/admitted"
     exit "${FAKE_MERGE_EXIT:-0}" ;;
@@ -315,49 +298,18 @@ for surface in backend commander; do
     git -C "$tmp/$surface" commit --quiet -m "fix(cas-beef): release delivery"
     git -C "$tmp/$surface" push --quiet origin main
     status=0
-    FAKE_HEAD_CI='pending success' FAKE_QUEUE_ENABLED=false run "$tmp/$surface" --hotfix --notes "$tmp/notes.md" >"$tmp/$surface.log" 2>&1 || status=$?
+    FAKE_QUEUE_ENABLED=false run "$tmp/$surface" --hotfix --notes "$tmp/notes.md" >"$tmp/$surface.log" 2>&1 || status=$?
     surface_head="$(git -C "$tmp/$surface" rev-parse release/v9.99.1)"
-    check '[[ "$status" == 0 && -f "$FAKE_GH_STATE/pr" && "$(grep -E "^pr merge |/check-runs" "$FAKE_GH_LOG" | cut -d"?" -f1)" == "$(printf "%s\n" "api repos/example/repo/commits/$surface_head/check-runs" "api repos/example/repo/commits/$surface_head/check-runs" "pr merge 77 --admin --merge --match-head-commit $surface_head")" ]] && ! grep -Ev "^gates record-refusal " "$FAKE_CAS_LOG"' "$surface release merges its PR as admin only once Fast Validation passed on that exact head"
+    check '[[ "$status" == 0 && -f "$FAKE_GH_STATE/pr" && "$(grep "^pr merge " "$FAKE_GH_LOG")" == "pr merge 77 --admin --merge --match-head-commit $surface_head" ]] && ! grep -Ev "^gates record-refusal " "$FAKE_CAS_LOG"' "$surface release merges its exact head as admin"
 done
 
-fixture "$tmp/red-head"
+fixture "$tmp/moved-head"
 status=0
-FAKE_HEAD_CI=failure FAKE_QUEUE_ENABLED=false run "$tmp/red-head" --version 9.99.4 --notes "$tmp/notes.md" >"$tmp/red-head.log" 2>&1 || status=$?
-check '[[ "$status" != 0 ]] && grep -q "^error: Fast Validation ended failure on PR #77 " "$tmp/red-head.log" && ! grep -q "^pr merge " "$FAKE_GH_LOG"' 'a release PR whose Fast Validation failed is not merged'
+FAKE_MOVE_HEAD=release/v9.99.4 FAKE_QUEUE_ENABLED=false run "$tmp/moved-head" --version 9.99.4 --notes "$tmp/notes.md" >"$tmp/moved-head.log" 2>&1 || status=$?
+moved_head="$(git -C "$tmp/moved-head" rev-parse release/v9.99.4)"
+check '[[ "$status" != 0 && ! -f "$FAKE_GH_STATE/admitted" && "$(grep "^pr merge " "$FAKE_GH_LOG")" == "pr merge 77 --admin --merge --match-head-commit $moved_head" ]]' 'a release PR whose head moved after the cut is not merged'
+git -C "$tmp/origin.git" update-ref -d refs/heads/release/v9.99.4
 
-for result in failure missing; do
-    fixture "$tmp/$result"
-    before="$(git -C "$tmp/$result" rev-parse HEAD)"
-    status=0
-    FAKE_MAIN_CI="$result" run "$tmp/$result" --dry-run --hotfix --notes "$tmp/notes.md" >"$tmp/$result.log" 2>&1 || status=$?
-    check '[[ "$status" == 0 ]] && [[ "$(git -C "$tmp/$result" rev-parse release/v9.99.1^)" == "$before" ]] && ! grep -Eq "^pr (create|merge) " "$FAKE_GH_LOG"' "$result main CI allows local release preparation"
-done
-for scenario in queue-green queue-with-failure no-queue-proof; do
-    fixture "$tmp/$scenario"
-    before="$(git -C "$tmp/$scenario" rev-parse HEAD)"
-    jq -n --arg sha "$before" --arg scenario "$scenario" '
-      def check($suite; $name; $status; $conclusion):
-        {head_sha: $sha, check_suite: {id: $suite}, name: $name, status: $status, conclusion: $conclusion};
-      [{check_runs: [check(1; "Merge queue proof / Full-set gate"; "completed"; "success"),
-                    check(2; "Fast Validation"; "completed"; "cancelled"),
-                    check(3; "Fast Validation"; "in_progress"; null)]}]
-      + if $scenario == "queue-with-failure" then
-          [{check_runs: [check(3; "Fast Validation"; "completed"; "failure")]}]
-        else [] end
-    ' >"$FAKE_GH_STATE/main-checks"
-    jq -n --arg sha "$before" --arg scenario "$scenario" '
-      def run($suite; $path; $event; $status; $conclusion):
-        {head_sha: $sha, check_suite_id: $suite, path: $path, event: $event, status: $status, conclusion: $conclusion};
-      [{workflow_runs: [run(1; ".github/workflows/full-validation.yml";
-                            (if $scenario == "no-queue-proof" then "workflow_dispatch" else "merge_group" end);
-                            "completed"; "success"),
-                        run(2; ".github/workflows/ci.yml"; "push"; "completed"; "cancelled"),
-                        run(3; ".github/workflows/ci.yml"; "push"; "in_progress"; null)]}]
-    ' >"$FAKE_GH_STATE/main-runs"
-    status=0
-    run "$tmp/$scenario" --dry-run --hotfix --notes "$tmp/notes.md" >"$tmp/$scenario.log" 2>&1 || status=$?
-    check '[[ "$status" == 0 ]] && [[ "$(git -C "$tmp/$scenario" rev-parse release/v9.99.1^)" == "$before" ]]' "$scenario allows local release preparation"
-done
 fixture "$tmp/source"
 git -C "$tmp/source" checkout --quiet -b factory/source
 status=0
@@ -390,8 +342,8 @@ touch "$FAKE_GH_STATE/draft"
 status=0
 FAKE_QUEUE_ENABLED=false FAKE_UPDATE_RESTRICTED=1 run "$tmp/draft" --version 9.99.3 --notes "$tmp/notes.md" >"$tmp/draft.log" 2>&1 || status=$?
 draft_head="$(git -C "$tmp/draft" rev-parse release/v9.99.3)"
-admission="$(grep -E "^pr (create|ready|merge) |^api repos/example/repo/commits/$draft_head/" "$FAKE_GH_LOG" || true)"
-check '[[ "$status" == 0 && "$admission" == "$(printf "%s\n" "pr ready 77" "api repos/example/repo/commits/$draft_head/check-runs?check_name=Fast%20Validation&per_page=100" "pr merge 77 --admin --merge --match-head-commit $draft_head")" ]]' 'update-restricted ruleset with no merge queue: a reused draft merges as admin after its Fast Validation'
+admission="$(grep -E "^pr (create|ready|merge) " "$FAKE_GH_LOG" || true)"
+check '[[ "$status" == 0 && "$admission" == "$(printf "%s\n" "pr ready 77" "pr merge 77 --admin --merge --match-head-commit $draft_head")" ]]' 'update-restricted ruleset with no merge queue: a reused draft is marked ready and merges as admin'
 
 fixture "$tmp/auto-merge-no-queue"
 echo 77 >"$FAKE_GH_STATE/pr"

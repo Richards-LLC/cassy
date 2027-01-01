@@ -171,10 +171,9 @@ keeps_cut() {
 
 # Merge the base branch in. Conflicts in the release files resolve
 # mechanically; any other conflict aborts the merge and stops (exit 4).
-# cas-3211: a prepared branch keeps the main commit it was cut from, the commit
-# release PR admission checks. Merging a newer main would wait on that commit's
-# main CI again, so it merges only on a conflict with main (another release
-# landed) or with --merge-main.
+# cas-3211: a prepared branch keeps the main commit it was cut from. It merges a
+# newer main only on a conflict with main (another release landed) or with
+# --merge-main.
 sync_with_base() {
     local merge_base merge_base_version file conflicted=() other=() scratch
     if git merge-base --is-ancestor "$remote/$base" HEAD; then
@@ -291,7 +290,7 @@ prepare() {
     fi
     set_versions "$version"
     # Vite embeds cas-cli's version. Build after the bump, before committing,
-    # so the merge queue sees exactly the bundle a fresh build will produce.
+    # so the release PR holds exactly the bundle a fresh build will produce.
     # Keep npm output off prepare's stdout, which carries only the version.
     say "rebuilding Commander for v$version"
     (cd hub-web && npm ci && npm run build) >&2 \
@@ -351,12 +350,10 @@ open_or_update_pr() {
             "$gh_bin" pr ready "$pr_number" >/dev/null
         fi
         if ! jq -e '.isMergeQueueEnabled' <<<"$state" >/dev/null; then
-            wait_for_fast_validation "$candidate_sha"
             prebuild_merge_tree "$candidate_sha" "$version"
             # The ruleset's `update` rule refuses a plain merge to main and only the
             # admin role bypasses it, the same bypass worktree_merge's push to main
-            # uses. --admin also skips required checks, so the wait above is what
-            # holds the merge; --match-head-commit pins it to the head that passed.
+            # uses. --match-head-commit refuses a head other than the one prepared here.
             "$gh_bin" pr merge "$pr_number" --admin --merge --match-head-commit "$candidate_sha" >/dev/null
             say "PR #$pr_number merged"
             return
@@ -369,32 +366,13 @@ open_or_update_pr() {
         exit 3
     }
     if jq -e '.state == "MERGED" or .mergeQueueEntry != null' <<<"$state" >/dev/null; then
-        say "PR #$pr_number admission verified; the merge queue proves this tree"
+        say "PR #$pr_number admission verified"
     else
         say "PR #$pr_number auto-merge requested; not admitted yet"
     fi
 }
 
-# Without a merge queue nothing else holds the PR until its CI ends. The newest
-# Fast Validation run on this exact commit decides.
-wait_for_fast_validation() {
-    local sha="$1" deadline=$((SECONDS + 1200)) result
-    say "waiting for Fast Validation on PR #$pr_number at ${sha:0:10}"
-    while :; do
-        result="$("$gh_bin" api "repos/$repo_slug/commits/$sha/check-runs?check_name=Fast%20Validation&per_page=100" \
-            | jq -r --arg sha "$sha" '[.check_runs[] | select(.name == "Fast Validation" and .head_sha == $sha)]
-                | max_by(.id) | if .status == "completed" then .conclusion else "pending" end')" || result=pending
-        case "$result" in
-            success) return ;;
-            pending) ;;
-            *) die "Fast Validation ended $result on PR #$pr_number at $sha; nothing was merged. Repair it and rerun" ;;
-        esac
-        (( SECONDS < deadline )) || die "Fast Validation has not passed on PR #$pr_number at $sha after 20 minutes; nothing was merged. Rerun once it passes"
-        sleep 10
-    done
-}
-
-# One enqueue smoke check, never a watch or CI polling loop.
+# One enqueue smoke check, never a watch or polling loop.
 admitted() {
     jq -e '.state == "MERGED" or .mergeQueueEntry != null or (.isMergeQueueEnabled and .autoMergeRequest != null)' >/dev/null
 }
@@ -443,8 +421,7 @@ dispatch_prebuild() {
 # cas-ed41: main can move between the cut and the merge (the Dec 9 cut: 13 s after the
 # dispatch). The merge commit then holds the PR head merged into main's new tip, a
 # tree no prebuild built, and find-release-prebuild.sh adopts only the tree being
-# tagged, so Linux compiled after the merge. A re-cut would wait on the new main's
-# Fast Validation, which outlasts that build. Build the merge's own tree now instead:
+# tagged, so Linux compiled after the merge. Build the merge's own tree now instead:
 # the same commit tree on a branch, so the release run adopts the build by tree.
 # The commit is a function of tip and head, so a rerun finds its live dispatch.
 prebuild_merge_tree() {

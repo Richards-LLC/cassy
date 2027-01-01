@@ -19,9 +19,29 @@ retries = 0
 slow-timeout = { period = "60s", terminate-after = 10 }
 
 # Print the full output of failures at the end of the run instead of only the
-# last one, so a log answers "what broke?" without a re-run.
+# last one, so a CI log answers "what broke?" without a re-run.
 failure-output = "immediate-final"
 fail-fast = false
+
+[profile.ci]
+retries = 0
+slow-timeout = { period = "60s", terminate-after = 10 }
+failure-output = "immediate-final"
+fail-fast = false
+status-level = "fail"
+final-status-level = "slow"
+
+# Queue reports preserve first failures for P0 repair issues.
+# The archive-backed CI shards use this profile for reporting.
+# scripts/ci-queue-flakes.py passes --retries 1 in merge_group runs (cas-503b).
+[profile.queue]
+retries = 0
+slow-timeout = { period = "60s", terminate-after = 10 }
+failure-output = "immediate-final"
+fail-fast = false
+
+[profile.queue.junit]
+path = "junit.xml"
 
 # The explicitly ignored disposable production probe owns a 15-minute
 # lifecycle deadline plus bounded HTTP cleanup. Never select this in assembly.
@@ -43,8 +63,12 @@ platform = 'cfg(target_os = "macos")'
 test-group = 'hub-process'
 
 # Overlap the quiet-factory soak with the rest of the suite. Print its measured
-# footprint on success so logs retain the data used to calibrate the budgets.
+# footprint on success so CI logs retain the data used to calibrate the budgets.
 [[profile.default.overrides]]
 filter = 'test(quiet_factory_soak_test::)'
 priority = 100
+success-output = "immediate"
+
+[[profile.ci.overrides]]
+filter = 'test(quiet_factory_soak_test::)'
 success-output = "immediate"

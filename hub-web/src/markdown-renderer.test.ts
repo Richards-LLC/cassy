@@ -545,6 +545,40 @@ it("leaves a deck or live HTML fence as source until a machine answers, and keep
   root.remove();
 });
 
+it.each([
+  ["deck", '[{"src":"/repo/slide.png"}]', "Play deck", "Try Play again"],
+  ["diff", "-before\n+after", "Open in Stage", "Try Open again"],
+])("offers Reload only for a missing Stage chunk from a %s fence", async (kind, source, action, retry) => {
+  const { hydrateReplyFences } = await import("./reply-images");
+  const { VIEWER_UPDATED } = await import("./viewer-chunk");
+  const root = document.createElement("div");
+  root.append(...renderMarkdown(document, `~~~${kind}\n${source}\n~~~`));
+  document.body.append(root);
+  if (kind === "deck") hydrateReplyFences([root], async () => undefined);
+  const updated = vi.fn();
+  document.addEventListener("commander-viewer-updated", updated);
+  vi.doMock("./stage");
+  const probe = vi.spyOn(globalThis, "fetch");
+  try {
+    await vi.dynamicImportSettled();
+    const button = root.querySelector<HTMLButtonElement>(`button[aria-label^="${action}:"]`)!;
+    probe.mockResolvedValue(new Response(null, { status: 503 }));
+    button.click();
+    await vi.waitFor(() => expect(button.textContent).toBe(retry));
+    expect(updated).not.toHaveBeenCalled();
+
+    probe.mockResolvedValue(new Response(null, { status: 404 }));
+    button.click();
+    await vi.waitFor(() => expect(button.textContent).toBe(VIEWER_UPDATED));
+    expect(updated).toHaveBeenCalledTimes(1);
+  } finally {
+    probe.mockRestore();
+    vi.doUnmock("./stage");
+    document.removeEventListener("commander-viewer-updated", updated);
+    root.remove();
+  }
+});
+
 it("draws every chart and deck example the supervisor's reply reference teaches", async () => {
   const { readFileSync } = await import("node:fs");
   const { chart } = await import("./rich-chart");

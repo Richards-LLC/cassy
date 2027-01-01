@@ -106,8 +106,7 @@ async fn team_pull_materializes_an_accepted_proposal_from_target_scope() {
         "client_asserted": {}
     });
 
-    // 2027-01-01: the proposer's client sent null for a field that is not
-    // optional. The row was quarantined and no board or staffing plan saw it.
+    // Older clients send null for this required field.
     task["delivery_mode"] = serde_json::Value::Null;
 
     let (_temp, result, task_store, queue) =

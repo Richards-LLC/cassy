@@ -128,9 +128,8 @@ impl SyncQueue {
     /// updates from every pull and deleted its queued pushes. Such entries stay
     /// in the ledger but are not reported as quarantined.
     ///
-    /// Nor is a row this client once failed to decode, when the task was
-    /// accepted into this project and is stored here: the acceptance settles
-    /// whose it is, and hiding it kept it from every board and staffing plan.
+    /// Nor is a row that once failed to decode, when its task was accepted
+    /// into this project and is stored here: acceptance settles whose it is.
     pub fn quarantined_ids(&self, entity_type: &str) -> Result<BTreeSet<String>, CasError> {
         type Row = (String, Option<String>, Option<String>, String, String);
         let rows: Vec<Row> = {

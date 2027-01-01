@@ -17,15 +17,12 @@ pub use host::{enabled, for_pane, render, reset, shown_whole, surface};
 
 pub struct Snapshot {
     pub text: String,
-    /// Identifies the state, not its age: an unchanged question, refusal or
-    /// wait is not shown again just because a minute passed.
+    /// Ignores ages, so an unchanged state is not shown again each minute.
     pub hash: String,
-    /// The lines that need the supervisor: unanswered asks and blockers,
-    /// startable work beside free capacity, and starts that did not happen.
+    /// The asks, startable work and starts that did not happen.
     pub attention: String,
 }
 
-/// Blank the `12m` ages in a rendered state.
 fn without_ages(text: &str) -> String {
     text.split_inclusive(|c: char| !(c.is_alphanumeric() || c == '-'))
         .map(|token| {
@@ -460,7 +457,6 @@ pub fn record_approved(root: &Path, session: &str, task_ids: &[String]) -> anyho
 
 /// A lane or account can still fail after planning. A snapshot cannot retry
 /// the requested recipe, so only a new staffing request can reopen its wait.
-/// The refusal stays in the supervisor's state until the task starts.
 pub fn record_spawn_refusal(root: &Path, session: &str, id: &str, reason: &str) -> anyhow::Result<()> {
     let path = approved_path(root, session)?;
     update_map(&path, |approved: &mut BTreeMap<String, Option<DateTime<Utc>>>| {
@@ -471,7 +467,6 @@ pub fn record_spawn_refusal(root: &Path, session: &str, id: &str, reason: &str) 
     })
 }
 
-/// A start request that was accepted replaces an earlier refusal.
 pub fn clear_spawn_refusal(root: &Path, session: &str, id: &str) -> anyhow::Result<()> {
     let path = approved_path(root, session)?.with_extension("refused");
     if !path.exists() {
@@ -482,8 +477,7 @@ pub fn clear_spawn_refusal(root: &Path, session: &str, id: &str) -> anyhow::Resu
     })
 }
 
-/// Requested starts that produced no worker: refused when asked for, or
-/// queued and then failed. A task that has an owner or ended is not one.
+/// Requested starts that produced no worker: refused, or queued and then failed.
 fn failed_starts(root: &Path, session: &str, tasks: &[Task]) -> anyhow::Result<Vec<(String, String)>> {
     let waiting = |id: &str| {
         tasks.iter().any(|task| {
@@ -544,7 +538,7 @@ fn approved_wait(
                 ids.push(task.id.clone());
             }
         }
-        // A row the board hides is still an approved start that did not happen.
+        // `tasks` lacks rows the board hides.
         ids.extend(approved.keys().filter(|id| {
             !tasks.iter().any(|task| task.id == **id)
                 && store.get(id).is_ok_and(|task| !task.is_terminal() && task.assignee.is_none())

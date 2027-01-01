@@ -96,7 +96,6 @@ impl CasService {
             },
             Err(error) => binary_versions.push_str(&format!("\nTask queues unavailable: {error}")),
         }
-        // The supervisor's own state lines: one source, so the two never differ.
         let attention = factory_session.as_deref().and_then(|session| {
             use cas_workflow::factory_capacity_wait::{Application, FactoryCapacityHooks};
             let supervisor = FactoryCapacityHooks::supervisor_name(&*Application, store.as_ref(), session)?;

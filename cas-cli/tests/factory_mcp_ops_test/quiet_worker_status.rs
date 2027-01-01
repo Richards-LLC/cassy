@@ -138,10 +138,6 @@ async fn worker_status_does_not_call_a_quiet_xhigh_or_ci_waiting_worker_stalled(
     }
 }
 
-/// 2027-01-01: one accepted cross-project task, hidden by a failed decode,
-/// aborted a whole `staff_ready` batch, and a refused start then left no trace.
-/// The status must tell a start that did not happen from a worker that is busy
-/// in the background, and keep an unanswered blocker and idle capacity in view.
 #[tokio::test]
 async fn status_separates_rejected_starts_from_a_busy_background_worker() {
     const TEST: &str = "quiet_worker_status::status_separates_rejected_starts_from_a_busy_background_worker";
@@ -180,7 +176,6 @@ async fn status_separates_rejected_starts_from_a_busy_background_worker() {
         ledger.quarantine_row(cas::cloud::QUARANTINE_TASK, id, reason).unwrap();
     }
 
-    // A background command outlives the turn that launched it.
     let account = tempfile::tempdir().unwrap();
     let project = account.path().join("projects/-fixture");
     std::fs::create_dir_all(&project).unwrap();
@@ -237,7 +232,6 @@ async fn status_separates_rejected_starts_from_a_busy_background_worker() {
         assert!(!workers.iter().any(|line| line.contains("cas-local")), "{text}");
     }
 
-    // Seven minutes on, nothing changed: no second alert. An answer is a change.
     let at = |minutes| {
         cas::state_snapshot::host::render_at(root, "fixture", "supervisor", now + chrono::Duration::minutes(minutes)).unwrap()
     };

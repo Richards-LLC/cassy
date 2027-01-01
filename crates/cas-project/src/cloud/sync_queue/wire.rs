@@ -20,9 +20,8 @@ pub fn deserialize_pulled_entity<T: DeserializeOwned>(
     Err(format!("{entity_type} deserialize error (id={}): {error}", pull_wire_id(&raw)))
 }
 
-/// Older clients send null for task fields that are not optional, and Cloud
-/// stores and echoes them. Serde's defaults cover an absent field, not a null
-/// one, so drop each null `Task` cannot read. Reports whether any was dropped.
+/// Older clients send null for required task fields. Serde defaults cover an
+/// absent field, not a null one. Returns whether any null was dropped.
 pub fn drop_unreadable_task_nulls(raw: &mut serde_json::Value) -> bool {
     let Some(object) = raw.as_object_mut() else {
         return false;

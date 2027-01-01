@@ -349,7 +349,6 @@ fn read(
     for &id in &requested {
         if !unfinished.contains_key(id) {
             let task = store.get(id)?;
-            // One row the board hides must not cost the others their start.
             let why = if task.is_terminal() {
                 format!("already {}", task.status)
             } else {

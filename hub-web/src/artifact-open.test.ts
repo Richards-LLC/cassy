@@ -1,12 +1,16 @@
 // @vitest-environment jsdom
 import { webcrypto } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { artifactFailureFollowsConnection, artifactFailureIsAboutTheFile, artifactIdFromHref, artifactIsLocalOnly, artifactLinkFor, artifactOpenFailure, openArtifact, type ArtifactViewResult } from "./artifact-open";
+import { artifactFailureFollowsConnection, artifactFailureIsAboutTheFile, artifactIdFromHref, artifactIsLocalOnly, artifactLinkFor, artifactOpenFailure, downloadArtifact, downloadFailure, localDownload, openArtifact, type ArtifactViewResult } from "./artifact-open";
 import { HubConnectionSupervisor, type HubCallbacks } from "./connection";
 import { createDeviceKey } from "./dpop";
 import type { StoredMachine } from "./types";
 
 Object.defineProperty(globalThis, "crypto", { value: webcrypto, configurable: true });
+
+it("declines a malformed HTTPS download without interrupting the viewer", () => {
+  expect(localDownload(document, "https://[")).toBe(false);
+});
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -132,7 +136,11 @@ describe("opening an artifact from Commander (cassy#910)", () => {
     vi.stubGlobal("fetch", async (input: URL | string, init?: RequestInit) => {
       const url = String(input);
       seen.push({ url, method: init?.method, dpop: (init?.headers as Record<string, string> | undefined)?.DPoP });
+      if (url.includes("/content?")) return url.includes("file-gone") ? new Response("", { status: 410 }) : new Response(new Uint8Array([80, 75, 3, 4]));
+      if (url.includes("file-gone")) return new Response(JSON.stringify({ ticket: "gone-ticket", expires_at: "2030-01-01T00:00:00Z", name: "gone.zip", mime: "application/zip" }), { status: 200 });
       if (url.includes("art-preview")) return new Response(JSON.stringify({ ticket: "opaque-ticket", expires_at: "2030-01-01T00:00:00Z", url: "https://tracker.test/ignored" }), { status: 200 });
+      if (url.includes("file-sheet")) return new Response(JSON.stringify({ ticket: "sheet-ticket", expires_at: "2030-01-01T00:00:00Z", name: "check-list.xlsx", mime: "application/vnd.ms-excel", size_bytes: 88_064 }), { status: 200 });
+      if (url.includes("file-outside")) return new Response(JSON.stringify({ error: "outside_write_roots" }), { status: 403 });
       if (url.includes("art-ok")) {
         return new Response(JSON.stringify({ artifact_id: "art-ok", url: "https://store.example/v?sig=1", expires_at: "2026-09-24T21:10:00Z" }), { status: 200 });
       }
@@ -152,5 +160,29 @@ describe("opening an artifact from Commander (cassy#910)", () => {
     expect(seen.at(-1)?.url).toBe("https://atlas.test/v1/sessions/patient%20pelican/artifacts/art-preview/ticket");
     expect(seen.at(-1)?.method).toBe("POST");
     expect(seen.at(-1)?.dpop).toBeTruthy();
+
+    // #3022: the ticket names the file and its size. Its bytes are read with download=1 and saved from this page,
+    // so the machine's answer can neither replace Commander nor be cancelled by the next save.
+    const saved: string[] = [], blobs: Blob[] = [];
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) { saved.push(`${this.download} ${this.target} ${this.href}`); });
+    Object.assign(URL, { createObjectURL: (blob: Blob) => `blob:saved-${blobs.push(blob)}`, revokeObjectURL: () => {} });
+    const sheet = await downloadArtifact(document, () => connection.artifactPreview("patient pelican", "file-sheet"), "fallback");
+    expect(sheet).toMatchObject({ ok: true, view: { name: "check-list.xlsx", size_bytes: 88_064 } });
+    expect(seen.at(-1)?.url).toBe("https://atlas.test/v1/sessions/patient%20pelican/artifacts/file-sheet/content?t=sheet-ticket&download=1");
+    expect(saved).toEqual(["check-list.xlsx  blob:saved-1"]);
+    const reader = new FileReader(); reader.readAsArrayBuffer(blobs[0]!);
+    await vi.waitFor(() => expect([...new Uint8Array(reader.result as ArrayBuffer)]).toEqual([80, 75, 3, 4]));
+    expect(await downloadArtifact(document, () => connection.artifactPreview("patient pelican", "file-gone"), "gone.zip")).toEqual({ ok: false, status: 410 });
+    expect(saved).toHaveLength(1);
+    const outside = await downloadArtifact(document, () => connection.artifactPreview("patient pelican", "file-outside"), "fallback");
+    expect(outside).toEqual({ ok: false, status: 403, code: "outside_write_roots" });
+    const reasons = ["outside_write_roots", "private_path", "unknown"].map(code => downloadFailure({ ok: false, status: 403, code }));
+    expect(reasons.map(reason => reason.startsWith("Refused: "))).toEqual([true, true, false]);
+    expect(new Set(reasons).size).toBe(3);
+    expect([downloadFailure(outside), artifactOpenFailure({ ok: false, status: 403, code: "private_path" }, "Atlas")]).toEqual(reasons.slice(0, 2));
+    const remote = await downloadArtifact(document, async () => ({ ok: true, view: { artifact_id: "remote", url: "https://pictures.example/shot.png" } }), "shot.png");
+    expect(remote.ok).toBe(false);
+    expect(saved).toHaveLength(1);
+    vi.restoreAllMocks();
   });
 });

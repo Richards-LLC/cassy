@@ -1,6 +1,7 @@
 import type { ArtifactViewResult } from "./artifact-open";
 import type { ArtifactRef } from "./types";
 import { setHtml, trustedHtml } from "./html";
+import { mediaBar } from "./media-window";
 import type { StageItem } from "./stage";
 
 type Preview = HTMLElement & {
@@ -26,9 +27,9 @@ const previewed = (file: ArtifactRef) => INLINE_MIME.test(mimeOf(file)) || local
 
 type FetchFile = (file: ArtifactRef) => Promise<ArtifactViewResult | undefined>;
 
-export function stageItems(files: readonly ArtifactRef[], fetchView: FetchFile, fetchOriginal?: FetchFile): StageItem[] {
+export function stageItems(files: readonly ArtifactRef[], fetchView: FetchFile, fetchOriginal?: FetchFile, fetchDownload?: FetchFile): StageItem[] {
   return pairClips(files.filter(file => previewed(file) || mimeOf(file) === "text/html")
-    .map(file => ({ file, fetchView: () => fetchView(file), ...(fetchOriginal ? { fetchOriginal: () => fetchOriginal(file) } : {}) })));
+    .map(file => ({ file, fetchView: () => fetchView(file), ...(fetchOriginal ? { fetchOriginal: () => fetchOriginal(file) } : {}), ...(fetchDownload ? { fetchDownload: () => fetchDownload(file) } : {}) })));
 }
 
 export function pairClips(items: readonly StageItem[]): StageItem[] {
@@ -126,9 +127,12 @@ export function inlineAttachment(sheet: HTMLElement, file: ArtifactRef, fetchVie
     } catch { chunkFailed(); }
   };
   if (image) {
+    // The picture fills its sheet, so the bar names it: a card's own name moves up there, a link's stays in the link.
+    let title: HTMLElement | undefined;
+    if (!card.matches("a")) { title = sheet.cloneNode(false) as HTMLElement; title.append(...sheet.childNodes); }
     sheet.classList.add("sheet-image"); sheet.querySelector(".plate")?.remove();
-    sheet.prepend(viewport); root.append(sheet);
-  } else root.append(sheet, viewport);
+    sheet.prepend(viewport); root.append(mediaBar(root, file.name, title), sheet);
+  } else root.append(mediaBar(root, file.name, sheet), viewport);
   return root;
 }
 

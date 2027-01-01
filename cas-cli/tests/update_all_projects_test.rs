@@ -7,6 +7,9 @@ use std::path::{Path, PathBuf};
 use tantivy::directory::{Directory, META_LOCK};
 use tempfile::TempDir;
 
+#[path = "common/mod.rs"]
+mod common;
+
 fn cas_cmd(root: &Path) -> Command {
     let mut cmd = Command::new(cas::test_paths::cas_binary());
     let home = root.join(".test-home");
@@ -580,6 +583,93 @@ fn all_projects_migrates_a_legacy_store_before_reading_its_rules() {
         )
         .unwrap();
     assert_eq!(tasks, 1, "the missing task table is installed");
+}
+
+#[tokio::test]
+async fn only_throttled_team_pulls_repeat() {
+    use cas::types::{Task, TaskStatus};
+    use common::{TEST_TEAM, make_cloud_config};
+    use serde_json::json;
+    use wiremock::matchers::{method, path, query_param};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let mut env = crate::test_env_guard::TestEnvGuard::new();
+    let temp = TempDir::new_in(cas::test_paths::runtime_fixture_parent()).unwrap();
+    let root = temp.path();
+    let projects = root.join("projects");
+    let names = ["done", "recover", "refused", "conflict"];
+    for name in names {
+        init_project(root, &projects.join(name));
+    }
+    // Fixture credentials belong in a temp directory. Restore TMPDIR
+    // before discovery, which deliberately skips the system temp tree.
+    let system_temp = std::env::temp_dir();
+    env.set("TMPDIR", root);
+    let server = MockServer::start().await;
+    let cloud = make_cloud_config(server.uri());
+    let mut registrations = Vec::new();
+    for name in names {
+        let store = projects.join(name).join(".cas");
+        cas::cloud::set_canonical_id_in_config_toml(&store, name).unwrap();
+        cloud.save_to_cas_dir(&store).unwrap();
+        registrations.push(json!({"id": name, "canonical_id": name, "name": name,
+            "contributor_count": 1, "memory_count": 0}));
+    }
+    env.set("TMPDIR", system_temp);
+    let tasks = cas::store::open_task_store_local(&projects.join("conflict/.cas")).unwrap();
+    let mut task = Task::new("cas-guard".into(), "pending merge".into());
+    task.origin_project = Some("conflict".into());
+    task.status = TaskStatus::AwaitingMerge;
+    tasks.add(&task).unwrap();
+    task.status = TaskStatus::Closed;
+    task.updated_at -= chrono::Duration::minutes(1);
+    task.closed_at = Some(task.updated_at);
+    let mut stale = serde_json::to_value(&task).unwrap();
+    stale["project_id"] = json!("conflict");
+
+    Mock::given(path("/api/me"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"teams": []})))
+        .mount(&server).await;
+    Mock::given(path(format!("/api/teams/{TEST_TEAM}/projects")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"projects": registrations})))
+        .mount(&server).await;
+    // The protected memory POST precedes each pull. Retrying a whole sync
+    // would send it again, even when the project has no pending task writes.
+    Mock::given(method("POST")).and(path("/api/sync/memory"))
+        .respond_with(ResponseTemplate::new(404))
+        .expect(4).mount(&server).await;
+    let pull = |name: &str| Mock::given(method("GET"))
+        .and(path(format!("/api/teams/{TEST_TEAM}/sync/pull")))
+        .and(query_param("project_id", name));
+    let limited = ResponseTemplate::new(429).insert_header("Retry-After", "0");
+    pull("recover").respond_with(limited.clone()).up_to_n_times(1)
+        .with_priority(1).expect(1).mount(&server).await;
+    pull("refused").respond_with(limited).expect(3).mount(&server).await;
+    for name in ["done", "recover", "conflict"] {
+        let rows = if name == "conflict" { vec![&stale] } else { vec![] };
+        pull(name).respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "tasks": rows, "pulled_at": "2026-12-01T00:00:00Z"
+        }))).expect(1).mount(&server).await;
+    }
+
+    let mut cmd = cas_cmd(root);
+    cmd.current_dir(root)
+        .env("CAS_ROOT", projects.join("done/.cas"))
+        .env("CAS_PROJECT_ROOTS", &projects)
+        .env("CAS_UPDATE_JOBS", "2")
+        .args(["--json", "update", "--all-projects"]);
+    let output = tokio::task::spawn_blocking(move || cmd.assert().failure()).await.unwrap();
+    let receipt = refresh_receipt(&output.get_output().stdout);
+    let refreshed = receipt["projects"].as_array().unwrap();
+    assert_eq!(refreshed.len(), names.len());
+    for (name, expected) in [
+        ("done", "ok:"), ("recover", "ok:"), ("refused", "status 429"),
+        ("conflict", "lifecycle_timestamp"),
+    ] {
+        let row = refreshed.iter().find(|row| row["project"] == json!(projects.join(name))).unwrap();
+        assert!(row["cloud_sync"].as_str().unwrap().contains(expected), "{row}");
+    }
+    assert_eq!(tasks.get(&task.id).unwrap().status, TaskStatus::AwaitingMerge);
 }
 
 /// cas-0b93: a pull may wait up to 130 s for a busy database, and a sweep

@@ -642,6 +642,7 @@ async fn replay_premerge_rejection(transactional: bool) {
             let hold = crate::mcp::tools::core::task::repeat_review::settle(&root, &task.id).unwrap().unwrap();
             assert!(hold.detail.contains("Common failure: blocking findings recur in scripts/ci-queue-flakes.py (2 of 2: unnecessary_complexity)."), "{}", hold.detail);
             assert!(hold.detail.contains("fix every finding in one repair"), "{}", hold.detail);
+            assert!(hold.detail.contains("`approach: keep` doesn't count"), "the same finding came back: {}", hold.detail);
             assert!(hold.detail.contains("Before writing repair directions, re-derive the design from the source yourself"), "{}", hold.detail);
             assert_eq!(core.open_task_store().unwrap().get(&task.id).unwrap().status, task.status);
             let after = crate::store::open_prompt_queue_store(&root).unwrap().peek_all(200).unwrap();

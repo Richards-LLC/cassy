@@ -789,7 +789,8 @@ fn train_delivery(target: &str, owner_session: Option<&str>, also_delivered: Opt
 }
 
 /// `HeldClose` is `Local` with a park reason that a close gate refuses.
-enum TrainOrigin { Local, HeldClose, Lane, DocsTip, Receipt }
+/// `Named` is `Lane` in a project whose id a work target can name.
+enum TrainOrigin { Local, HeldClose, Lane, Named, DocsTip, Receipt }
 
 fn train_delivery_with_origin(target: &str, owner_session: Option<&str>, also_delivered: Option<&str>, origin: TrainOrigin)
     -> ApprovedTrainDelivery {
@@ -801,7 +802,11 @@ fn train_delivery_with_origin(target: &str, owner_session: Option<&str>, also_de
     run(repo, &["config", "user.email", "fixture@example.invalid"]);
     let root = crate::store::init_cas_dir(repo).unwrap();
     std::fs::write(repo.join(".git/info/exclude"), ".cas\n").unwrap();
-    std::fs::write(root.join("config.toml"), "[project]\ncanonical_id = 'train-fixture'\n[worktrees]\nenabled = true\n[verification]\nenabled = true\n").unwrap();
+    std::fs::write(root.join("config.toml"), "[worktrees]\nenabled = true\n[verification]\nenabled = true\n").unwrap();
+    if matches!(origin, TrainOrigin::Named) {
+        let config = std::fs::read_to_string(root.join("config.toml")).unwrap();
+        std::fs::write(root.join("config.toml"), format!("{config}[project]\ncanonical_id = 'train-fixture'\n")).unwrap();
+    }
     if matches!(origin, TrainOrigin::Receipt) {
         std::fs::create_dir(repo.join(".github")).unwrap();
         std::fs::write(repo.join(".github/landing-receipt.json"),
@@ -985,7 +990,7 @@ fn caught_up_approval_lands_without_ci_only_where_none_runs() {
     let lane = "on:\n  push:\n    branches: ['factory/**']\njobs: {}\n";
     for (other, lands) in [(install, true), (lane, false)] {
         let ApprovedTrainDelivery { _env: mut env, dir, root, core, mut task, source, .. } =
-            train_delivery_with_origin("main", None, Some("hub-web/src/app.ts"), TrainOrigin::Lane);
+            train_delivery_with_origin("main", None, Some("hub-web/src/app.ts"), TrainOrigin::Named);
         let repo = dir.path();
         let store = core.open_task_store().unwrap();
         crate::store::known_repos::ensure_host_schema().unwrap();

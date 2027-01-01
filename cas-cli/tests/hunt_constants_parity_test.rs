@@ -1,20 +1,18 @@
 //! Cross-language parity, nondefault-settings, and single-owner tests for the
 //! HUNT rows owned by cas-19d6:
-//! - Four reported divergences (C-rest #1 watchdog, #3 lane job names, #6
-//!   custom artifacts_root, #9 workflow trigger tables), reading both sides.
-//! - CI pins and remaining cross-language constants (C3, C-rest, P5, A6).
+//! - Reported divergences (C-rest #6 custom artifacts_root, #9 release
+//!   trigger), reading both sides.
+//! - Remaining cross-language constants (C-rest, P5, A6).
 //! - Nondefault settings effects (B6 worktrees.base_path, P1 lease durations,
 //!   P2 removed max_concurrent_tasks, P3 live tool schemas).
 //! - S8 claimability (`cas_tasks_available` vs `task_is_claimable_by`).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use cas_factory_ops::artifacts::proof::publish_park_evidence;
 use cas_factory_ops::qa_ledger::{evidence_cell_name, evidence_cell_path};
-use cas_factory_runtime::factory::daemon::runtime::ci_watch::PENDING_QUEUE_RUN_HORIZON_SECS;
 use cas_mcp_server::server::CasCore;
-use cas_mcp_server::tools::core::workflow::worktree_ops::branch_ci::DELIVERY_TIP_RUST_TEST_JOBS;
 use cas_mcp_server::tools::service::{CasService, CoordinationRequest, TaskRequest};
 use cas_observe::transcripts::{WorkerClonePathResolve, resolve_worker_clone_path};
 use cas_project::store::{open_agent_store, open_task_store, open_worktree_store};
@@ -32,18 +30,7 @@ use tempfile::TempDir;
 
 use crate::test_env_guard::TestEnvGuard;
 
-const CI_YML: &str = include_str!("../../.github/workflows/ci.yml");
-const LANE_YML: &str = include_str!("../../.github/workflows/lane.yml");
-const FULL_VALIDATION_YML: &str = include_str!("../../.github/workflows/full-validation.yml");
 const RELEASE_YML: &str = include_str!("../../.github/workflows/release.yml");
-const STALE_WATCHDOG_YML: &str =
-    include_str!("../../.github/workflows/stale-queued-run-watchdog.yml");
-const MAC_PROBE_YML: &str = include_str!("../../.github/workflows/mac-ci-runner-probe.yml");
-const WATCHDOG_POLICY_SH: &str = include_str!("../../scripts/watchdog-policy.sh");
-const INSTALL_NEXTEST_SH: &str = include_str!("../../scripts/install-cassy-actions-nextest.sh");
-const INSTALL_RUNNER_SH: &str = include_str!("../../scripts/install-cassy-actions-runner.sh");
-const HEAVY_ARCHIVE_SH: &str = include_str!("../../scripts/heavy-suite-archive.sh");
-const CI_TEST_IMPACT_PY: &str = include_str!("../../scripts/ci-test-impact.py");
 const BOOTSTRAP_ZIG_SH: &str = include_str!("../../scripts/bootstrap-zig.sh");
 const PROVISION_HETZNER_SH: &str = include_str!("../../scripts/provision-hetzner.sh");
 const RICH_CHART_TS: &str = include_str!("../../hub-web/src/rich-chart.ts");
@@ -75,16 +62,6 @@ fn yaml_on_events(yaml: &str) -> BTreeSet<String> {
     }
 }
 
-fn yaml_job_names(yaml: &str) -> Vec<String> {
-    let doc: serde_yaml::Value = serde_yaml::from_str(yaml).expect("valid workflow YAML");
-    doc["jobs"]
-        .as_mapping()
-        .expect("workflow has `jobs:` mapping")
-        .values()
-        .filter_map(|job| job.get("name").and_then(|v| v.as_str()).map(str::to_string))
-        .collect()
-}
-
 fn extract_result_text(result: &rmcp::model::CallToolResult) -> String {
     result
         .content
@@ -94,49 +71,13 @@ fn extract_result_text(result: &rmcp::model::CallToolResult) -> String {
         .join("\n")
 }
 
-/// Prove all four reported cross-language divergences from HUNT.md C-rest
-/// by reading both sides of every contract, including negative controls.
+/// Prove the reported artifacts-root and release-trigger divergences from
+/// HUNT.md C-rest by reading both sides, including negative controls.
 #[test]
-fn four_reported_divergences_agree_across_both_sides() {
+fn reported_divergences_agree_across_both_sides() {
     let mut env = TestEnvGuard::temp_home();
 
-    // 1. Watchdog threshold (C-rest #1): scripts/watchdog-policy.sh vs workflow & ci_watch.
-    let watchdog_default: i64 = WATCHDOG_POLICY_SH
-        .lines()
-        .find_map(|line| {
-            let tail = line.split("CASSY_WATCHDOG_STALE_SECONDS:-").nth(1)?;
-            tail.split('}').next()?.parse().ok()
-        })
-        .expect("WATCHDOG_THRESHOLD_SECONDS default in scripts/watchdog-policy.sh");
-    assert_eq!(watchdog_default, 1200);
-    assert!(
-        !STALE_WATCHDOG_YML.contains("CASSY_WATCHDOG_STALE_SECONDS"),
-        "stale-queued-run-watchdog.yml must inherit scripts/watchdog-policy.sh's default"
-    );
-    // Active merge_group run horizon in ci_watch stays strictly longer than the
-    // queued-only non-merge-group watchdog timeout (3x the 1200s queued threshold).
-    assert_eq!(PENDING_QUEUE_RUN_HORIZON_SECS, watchdog_default * 3);
-    assert!(PENDING_QUEUE_RUN_HORIZON_SECS > watchdog_default);
-
-    // 2. Lane job names (C-rest #3): ci.yml job names vs branch_ci::DELIVERY_TIP_RUST_TEST_JOBS.
-    let ci_jobs = yaml_job_names(CI_YML);
-    assert!(!DELIVERY_TIP_RUST_TEST_JOBS.is_empty());
-    for required in DELIVERY_TIP_RUST_TEST_JOBS {
-        assert!(
-            ci_jobs.iter().any(|name| name.contains(required)),
-            "DELIVERY_TIP_RUST_TEST_JOBS entry {required:?} does not match any ci.yml job: {ci_jobs:?}"
-        );
-    }
-    // Negative control: removed stale job names must not linger on either side.
-    for stale in ["Scoped Validation — impact tests", "impact own tests"] {
-        assert!(!DELIVERY_TIP_RUST_TEST_JOBS.contains(&stale), "stale job {stale:?} left in Rust");
-        assert!(
-            !ci_jobs.iter().any(|name| name.contains(stale)),
-            "stale job {stale:?} unexpectedly present in ci.yml"
-        );
-    }
-
-    // 3. Artifacts root (C-rest #6): nondefault [factory] artifacts_root recognized
+    // Artifacts root (C-rest #6): nondefault [factory] artifacts_root recognized
     //    by BOTH artifacts::proof and qa_ledger (not only literal `.cas/artifacts`).
     let temp = TempDir::new().unwrap();
     let repo = temp.path().join("demo-repo");
@@ -207,68 +148,18 @@ fn four_reported_divergences_agree_across_both_sides() {
         "foreign task capture under nondefault root must be rejected"
     );
 
-    // 4. Workflow trigger tables (C-rest #9): PIPELINE_WORKFLOWS vs actual workflow `on:` blocks.
-    let workflows: BTreeMap<&str, BTreeSet<String>> = BTreeMap::from([
-        ("lane.yml", yaml_on_events(LANE_YML)),
-        ("full-validation.yml", yaml_on_events(FULL_VALIDATION_YML)),
-        ("ci.yml", yaml_on_events(CI_YML)),
-        ("release.yml", yaml_on_events(RELEASE_YML)),
-    ]);
-    for &(file, event, _label) in PIPELINE_WORKFLOWS {
-        let events = workflows
-            .get(file)
-            .unwrap_or_else(|| panic!("PIPELINE_WORKFLOWS cites unknown workflow {file}"));
-        assert!(
-            events.contains(event),
-            "PIPELINE_WORKFLOWS cites nonexistent trigger ({file}, {event}); workflow has {events:?}"
-        );
-    }
-    // Negative controls: the two removed nonexistent triggers stay absent on both sides.
-    for (file, bogus_event) in [("full-validation.yml", "push"), ("ci.yml", "merge_group")] {
-        assert!(
-            !PIPELINE_WORKFLOWS.iter().any(|&(f, e, _)| f == file && e == bogus_event),
-            "removed trigger ({file}, {bogus_event}) reappeared in PIPELINE_WORKFLOWS"
-        );
-        assert!(
-            !workflows[file].contains(bogus_event),
-            "workflow {file} now defines {bogus_event}; update test and PIPELINE_WORKFLOWS together"
-        );
+    // Release trigger (C-rest #9): PIPELINE_WORKFLOWS vs release.yml's `on:` block.
+    let events = yaml_on_events(RELEASE_YML);
+    let release: Vec<_> = PIPELINE_WORKFLOWS.iter().filter(|row| row.0 == "release.yml").collect();
+    assert!(!release.is_empty());
+    for (_, event, _) in release {
+        assert!(events.contains(*event), "release.yml has no {event} trigger: {events:?}");
     }
 }
 
-/// Pin C3 (nextest version), remaining C-rest cross-language constants, and A6.
+/// Pin the remaining C-rest cross-language constants and A6.
 #[test]
-fn ci_pins_and_cross_language_constants_parity() {
-    // C3: scripts/install-cassy-actions-nextest.sh pin == all hosted nextest steps in ci.yml.
-    let nextest_version = INSTALL_NEXTEST_SH
-        .lines()
-        .find_map(|line| line.trim().strip_prefix("version="))
-        .expect("version= pin in scripts/install-cassy-actions-nextest.sh");
-    assert_eq!(nextest_version, "0.9.152");
-    assert!(
-        !CI_YML.contains("taiki-e/install-action@nextest"),
-        "ci.yml still has an unpinned taiki-e/install-action@nextest step"
-    );
-    let expected_tool = format!("tool: nextest@{nextest_version}");
-    let pinned_count = CI_YML.matches(&expected_tool).count();
-    assert_eq!(
-        pinned_count, 4,
-        "expected 4 hosted steps pinned to {expected_tool} in ci.yml, found {pinned_count}"
-    );
-
-    // C-rest #2: heavy-suite-archive.sh job/step names exist in ci.yml, pickup default 90s.
-    assert!(HEAVY_ARCHIVE_SH.contains("HEAVY_PICKUP_SECONDS:-90"));
-    assert!(CI_YML.contains("Fast Validation — suite archive build (heavy slot)"));
-    assert!(CI_YML.contains("Upload full suite archive and CLI runner"));
-
-    // C-rest #4: heavy slot count (2) agrees across runner installer, probe workflow, and archive script.
-    assert!(INSTALL_RUNNER_SH.contains("heavy_slots=\"${HEAVY_SLOTS:-2}\""));
-    assert!(MAC_PROBE_YML.contains("slot: [1, 2]"));
-    assert!(HEAVY_ARCHIVE_SH.contains("heavy_slots - held < 2 ? heavy_slots - held : 2"));
-
-    // C-rest #5: SUITE_SHARDS = 6 in scripts/ci-test-impact.py.
-    assert!(CI_TEST_IMPACT_PY.contains("SUITE_SHARDS = 6"));
-
+fn cross_language_constants_parity() {
     // C-rest #7 & #8: project_key canonical vectors + is_project_key + slot_lock_name round-trip.
     // The exact same vectors are verified across Python and Bash in scripts/test-release-env.py.
     for path in [

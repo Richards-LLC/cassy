@@ -1427,7 +1427,14 @@ impl Verification {
     pub fn sanitize_verifier_authored_content(&mut self) {
         self.summary = sanitize_verifier_text(&self.summary, VERIFIER_SUMMARY_MAX_BYTES);
 
-        self.issues.truncate(VERIFIER_ISSUES_MAX);
+        if self.issues.len() > VERIFIER_ISSUES_MAX {
+            // What holds a rejection must outlive the limit.
+            self.issues.sort_by_key(|issue| {
+                let hypothesis = matches!(issue.triage.severity, FindingSeverity::Money | FindingSeverity::DataLoss);
+                (!issue.is_blocking(), !hypothesis)
+            });
+            self.issues.truncate(VERIFIER_ISSUES_MAX);
+        }
         for issue in &mut self.issues {
             issue.triage.repro = issue.triage.repro.as_deref()
                 .map(|value| sanitize_verifier_text(value, VERIFIER_ISSUE_TEXT_MAX_BYTES));

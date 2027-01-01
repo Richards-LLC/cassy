@@ -761,11 +761,12 @@ async fn supervisor_accepts_a_rejection_only_when_no_finding_blocks() {
             })).unwrap()));
         let mut finding = serde_json::json!({"file": "README.md", "line": 1, "category": "missing_validation",
             "severity": "warning", "problem": "No capture shows the collapsed bar"});
+        let mut findings = vec![finding.clone(); if blocking { 128 } else { 0 }];
         if blocking {
             finding["impact"] = "correctness".into();
             finding["triage"] = serde_json::json!({"reach": "secondary", "repro": "open README.md: the heading is gone"});
         }
-        let rejected = format!("{:?}", add("rejected", "AC1: NOT VERIFIED — no capture", serde_json::json!([finding])).await.unwrap());
+        let rejected = format!("{:?}", add("rejected", "AC1: NOT VERIFIED — no capture", { findings.push(finding); findings.into() }).await.unwrap());
         let verdict = cas_store::get_verification_for_dispatch(&root, &dispatch.id).unwrap().unwrap();
         assert!(verdict.is_rejected());
         assert_eq!(verdict.rejects_on_warnings_only(), !blocking);

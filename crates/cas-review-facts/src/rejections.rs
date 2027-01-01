@@ -335,7 +335,6 @@ pub fn approach_ruling_owed(root: &Path, task_id: &str, returning: Option<&str>)
         .map(|verdict| verdict.created_at).max();
     let settled = !another && returned.max(approved) >= newest;
     let since = if another { newest.max(returned) } else { newest };
-    // Keeping an idea is no ruling once its review, or a finding that came back, says it fails.
     let recent: Vec<_> = rejected.iter().filter(|verdict| Some(verdict.created_at) > approved).map(|verdict| (*verdict).clone()).collect();
     let failed = !another && recent.iter().any(|verdict| Some(verdict.created_at) >= newest) && cas_store::approach_failed(&recent);
     let rules = |text: &str| approach_ruling(text).is_some_and(|ruling| !failed || ruling != "keep");
@@ -367,7 +366,6 @@ pub fn failure_history(root: &Path, task_id: &str) -> anyhow::Result<String> {
     Ok(format!("\nFailures so far, oldest first: {listed}{answers}\n"))
 }
 
-/// Each failed round and what failed in it, oldest first.
 fn failed_rounds(root: &Path, task_id: &str) -> anyhow::Result<Vec<(chrono::DateTime<chrono::Utc>, String)>> {
     let mut rounds: Vec<_> = supervisor_returns(root, task_id)?.iter().filter(|(_, returned)| returned["rejection"] == true)
         .filter_map(|(at, returned)| Some((*at, returned["reason"].as_str()?.lines()

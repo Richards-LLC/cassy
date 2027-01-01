@@ -18,7 +18,6 @@ pub const APPROACH_FAILED: &str = "Approach doesn't stand: ";
 
 /// Whether the newest of these rejections rules out keeping the approach: its
 /// review says the idea fails, or a blocking finding came back word for word.
-/// Any other rejection is a new finding.
 pub fn approach_failed(rejected: &[Verification]) -> bool {
     let Some(newest) = rejected.iter().max_by_key(|verdict| verdict.created_at) else { return false };
     let blocking = |verdict: &Verification| verdict.issues.iter().filter(|issue| verdict.is_blocking_issue(issue))

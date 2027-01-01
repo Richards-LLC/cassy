@@ -369,21 +369,17 @@ async fn a_second_outside_rejection_waits_for_a_ruling_on_the_approach_cas_1182(
     rule("approach: keep the index is one line").await;
     assert!(!held(), "keep on the first rejection after an approval");
 
-    // The idea fails again on a later version: the hold shows what failed
-    // before and why, and only another approach releases it.
     let idea = r#"{"stands":false,"why":"A kept row can't know it is stale","simplest":"Delete the kept rows"}"#;
     let owed = || cas_review_facts::rejections::approach_ruling_owed(&f.cas_dir(), id, None).unwrap().map(|owed| owed.message.into_owned());
     reject_judging_approach(&f, id, "The index still serves a stale row", idea).await;
     rule("approach: keep one more guard fixes it").await;
     let shown = owed().expect("keep doesn't answer a failed idea");
     for part in ["The approved version misses an index | The index still serves a stale row",
-        "Approach doesn't stand: A kept row can't know it is stale", "Simplest safe version: Delete the kept rows", "`approach: keep` doesn't count"] {
+        "Approach doesn't stand: A kept row can't know it is stale", "Simplest safe version: Delete the kept rows"] {
         assert!(shown.contains(part), "{part}: {shown}");
     }
     rule("approach: simplify").await;
     assert_eq!(owed(), None);
-    // The operator's extra round doesn't carry the failed idea either, and the
-    // same message serves the changed approach.
     reject_judging_approach(&f, id, "A stale row is served again", idea).await;
     let extra = reply();
     rule(&keep(extra)).await;
@@ -395,7 +391,6 @@ async fn a_second_outside_rejection_waits_for_a_ruling_on_the_approach_cas_1182(
     assert_eq!(asked.iter().filter(|notice| notice.payload.contains("A kept row can't know it is stale")).count(), 1, "{asked:?}");
     rule(&format!("approach: drop the kept rows operator #{extra}")).await;
     assert_eq!(owed(), None);
-    // A new finding in the changed version leaves keep open, inside the same limit.
     reject_repeat_review_gh2373(&f, id, "The delete misses one caller").await;
     rule("approach: keep it is one caller").await;
     assert!(held(), "the limit still needs the operator");

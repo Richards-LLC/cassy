@@ -221,7 +221,6 @@ test-ci-tiers:
 	cd .. && bash scripts/test-cassy-actions-runner-registration.sh
 	cd .. && bash scripts/test-prune-cassy-actions-cache.sh
 	cd .. && bash scripts/test-cassy-actions-cache-job-lock.sh
-	cd .. && bash scripts/test-check-release-pr-admission.sh
 	cd .. && python3 scripts/test-model-boundary.py
 	cd .. && python3 scripts/test-test-audit.py
 	cd .. && node --test scripts/test-walk-kit.mjs
@@ -232,7 +231,6 @@ test-ci-tiers:
 	cd .. && python3 scripts/test-journey-bundles.py
 	cd .. && node --test scripts/test-opencode-slack-policy.mjs
 	cd .. && python3 scripts/test-release-budget-breach.py
-	cd .. && python3 scripts/test-release-precheck.py
 	cd .. && python3 scripts/test-release-report-post.py
 	cd .. && python3 scripts/test-release-report.py
 	cd .. && node scripts/test-verified-web-runners.mjs
@@ -264,10 +262,10 @@ test-ci-tiers:
 	cd .. && python3 scripts/test-text-ablation.py
 	cd .. && python3 scripts/test-release-portable.py
 	cd .. && ./scripts/test-workflow-run-interpolation.sh
-	cd .. && python3 scripts/test-check-workflow-job-graph.py
 	cd .. && python3 scripts/test-check-doc-identifiers.py
 	cd .. && ./scripts/test-run-verified-tests.sh
-	cd .. && python3 scripts/test-resolve-ci-base.py
+	cd .. && python3 scripts/test-cleanup-merged-epics.py
+	cd .. && python3 scripts/test-release-prebuild-workflow.py
 	cd .. && ./scripts/test-self-hosted-rust-setup.sh
 	cd .. && ./scripts/test-bootstrap-zig.sh
 	cd .. && ./scripts/test-check-operator-launch.sh

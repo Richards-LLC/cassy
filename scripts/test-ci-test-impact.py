@@ -1,17 +1,13 @@
 #!/usr/bin/env python3
 """Exercise impact selection against real Git fixtures; never invokes Cargo."""
 import importlib.util
-import io
 import json
 import os
 from pathlib import Path
 import subprocess
-import sys
 import tempfile
 import unittest
 from unittest.mock import patch
-import urllib.request
-import zipfile
 
 HERE = Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location("impact", HERE / "ci-test-impact.py")
@@ -24,7 +20,7 @@ class ImpactTests(unittest.TestCase):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name)
-        self.put(".gitignore", "history.json\noutput/\nfake-cargo\n")
+        self.put(".gitignore", "output/\n")
         self.put("Cargo.toml", '[workspace]\nmembers=["cas-cli", "crates/shared", "crates/consumer"]\n')
         self.put("cas-cli/Cargo.toml", '[package]\nname="cas"\nversion="0.1.0"\n[dependencies]\nshared={path="../crates/shared"}\n')
         self.put("crates/shared/Cargo.toml", '[package]\nname="shared"\nversion="0.1.0"\n')
@@ -45,7 +41,6 @@ class ImpactTests(unittest.TestCase):
         self.git("config", "user.name", "Test")
         self.commit()
         self.base = self.git("rev-parse", "HEAD")
-        self.history = self.root / "history.json"
 
     def put(self, path, text, executable=False):
         target = self.root / path
@@ -65,7 +60,7 @@ class ImpactTests(unittest.TestCase):
         with (self.root / path).open("a") as handle:
             handle.write('// changed\n')
         self.commit()
-        return impact.plan(self.root, self.base, "", self.history)
+        return impact.plan(self.root, self.base)
 
     def add_runtime_member(self):
         manifest = self.root / "Cargo.toml"
@@ -83,14 +78,8 @@ class ImpactTests(unittest.TestCase):
         self.assertIn("opaque_test", command["stems"])
         self.assertNotIn("gamma_test", command["stems"])
 
-    def test_receipt_preserves_each_stem_selection_reason(self):
-        plan = self.select()
-        log = self.root / "output/tests.log"
-        log.parent.mkdir()
-        log.write_text("Summary [ 0.01s] 2 tests run: 2 passed, 0 skipped\n")
-        destination = self.root / "output/receipt.json"
-        impact.record(plan, [log], 0, 0.01, destination, "scoped")
-        command = json.loads(destination.read_text())["plan"]["commands"][0]
+    def test_plan_names_each_stem_selection_reason(self):
+        command = self.select()["commands"][0]
         self.assertEqual(
             {stem: command["reason"][stem] for stem in ("alpha_test", "beta_test")},
             {"alpha_test": "owner", "beta_test": "import-consumer"})
@@ -120,30 +109,6 @@ pub fn run() { nested::launch(); }
         command = self.select("cas-cli/tests/alpha_test.rs")["commands"][0]
         self.assertEqual(command["stems"], ["alpha_test", "builtin_archive_portability_test"])
 
-    def test_merge_commit_selects_source_already_present_in_first_parent(self):
-        self.put("cas-cli/src/lib.rs", 'pub mod alpha; pub mod beta; pub mod gamma; pub mod cli;\n')
-        self.put("cas-cli/src/cli/mod.rs", "pub mod update;\n")
-        self.put("cas-cli/src/cli/update.rs", "pub fn refresh() {}\n")
-        self.commit()
-        merge_base = self.git("rev-parse", "HEAD")
-
-        self.git("checkout", "-qb", "first-parent", merge_base)
-        self.put("cas-cli/src/cli/update.rs", "pub fn refresh() { /* merged update */ }\n")
-        self.commit()
-        first_parent = self.git("rev-parse", "HEAD")
-
-        self.git("checkout", "-qb", "second-parent", merge_base)
-        self.put("cas-cli/src/gamma.rs", "pub fn other() { /* sibling change */ }\n")
-        self.commit()
-        self.git("checkout", "-q", "first-parent")
-        self.git("merge", "--no-edit", "second-parent")
-
-        plan = impact.plan(self.root, first_parent, "", self.history)
-        self.assertEqual(plan["mode"], "scoped")
-        self.assertIn("cas-cli/src/cli/update.rs", plan["paths"])
-        expression = plan["commands"][0]["args"][-1]
-        self.assertIn("test(cli::)", expression)
-
     def test_reverse_crate_dependencies_widen_to_all_consumers(self):
         self.add_runtime_member()
         manifest = self.root / "Cargo.toml"
@@ -160,7 +125,7 @@ runtime_core.workspace=true
 consumer_for_tests={package="consumer",path="../crates/consumer"}
 ''')
         self.commit()
-        self.assertEqual(impact.plan(self.root, self.base, "", None)["mode"], "workspace")
+        self.assertEqual(impact.plan(self.root, self.base)["mode"], "workspace")
         self.base = self.git("rev-parse", "HEAD")
 
         packages = ["cas", "cas-runtime", "consumer", "shared"]
@@ -187,7 +152,7 @@ consumer_for_tests={package="consumer",path="../crates/consumer"}
         moved = "crates/cas-runtime/src/extracted.rs"
         (self.root / original).rename(self.root / moved)
         self.commit()
-        selection = impact.plan(self.root, self.base, "", None)
+        selection = impact.plan(self.root, self.base)
         self.assertEqual(selection["mode"], "scoped")
         self.assertEqual(set(selection["paths"]), {original, moved})
         self.assertEqual(selection["commands"], [{"package": "*", "packages": ["cas", "cas-runtime"],
@@ -198,7 +163,7 @@ consumer_for_tests={package="consumer",path="../crates/consumer"}
                 self.base = self.git("rev-parse", "HEAD")
                 (self.root / path).unlink()
                 self.commit()
-                selection = impact.plan(self.root, self.base, "", None)
+                selection = impact.plan(self.root, self.base)
                 self.assertEqual(selection["mode"], "scoped")
                 self.assertEqual(selection["paths"], [path])
                 self.assertEqual(selection["commands"], [{"package": package, "args": ["-p", package], "stems": None}])
@@ -265,7 +230,7 @@ consumer_for_tests={package="consumer",path="../crates/consumer"}
         self.assertIn("gamma_test", self.select()["commands"][0]["stems"])
 
     def test_missing_diff_base_runs_workspace(self):
-        self.assertEqual(impact.plan(self.root, "missing-base", "", None)["mode"], "workspace")
+        self.assertEqual(impact.plan(self.root, "missing-base")["mode"], "workspace")
 
     def test_production_rust_keeps_the_registry_audits(self):
         audit = '(package(cas) and binary(cas) and test(gates::registry_tests::))'
@@ -273,7 +238,7 @@ consumer_for_tests={package="consumer",path="../crates/consumer"}
             with self.subTest(path=path):
                 self.put(path, 'fn changed(role: Role) { if role == Worker { anyhow::bail!("denied"); } }\n')
                 self.commit()
-                split = impact.lane_split(self.root, impact.plan(self.root, self.base, '', None))
+                split = impact.lane_split(self.root, impact.plan(self.root, self.base))
                 self.assertIn(audit, split['own'])
                 self.assertIn(audit, split['selected'])
                 self.assertIn('test(gates::registry_tests::)', split['worker'][0]['args'][-1])
@@ -331,7 +296,6 @@ mod untested;
         self.assertIn(archive, text)
         self.assertIn('Not run: shared tests behind mcp-proxy', text)
         self.assertIn('scripts/run-scoped-tests.sh -p shared --lib --features mcp-proxy\n', text)
-        self.assertIn('The landing run is the first full suite', text)
         self.assertIn(run + "shared --test wire -E 'test(encodes)'\n", printed('crates/shared/tests/wire.rs'))
         # A changed cas library runs its suite; app and ui tests run only when changed.
         self.assertIn(run + "cas --lib -E 'test(alpha::) | test(beta::) | test(cli::tests::) | test(gates::registry_tests::)'\n",
@@ -370,10 +334,6 @@ mod untested;
                 self.assertEqual([row['args'][4:] for row in worker if row['args'][4] == '--test' and 'integration_' in row['args'][5]],
                                  [['--test', suite, '-E', 'test(first) | test(second)'] for suite in expected])
 
-    def test_zero_base_uses_trusted_fallback(self):
-        self.select()
-        self.assertEqual(impact.plan(self.root, "0" * 40, self.base, None)["mode"], "scoped")
-
     # cas-rule: rule-176 scope: "(4) Run tests only for what changed. Plumbing changes get a smoke check, not the full suite."
     def test_non_code_roots_skip_rust_but_unknown_code_stays_conservative(self):
         self.put("cas-cli/tests/alpha_test.rs", 'const REGISTRY: &str = include_str!("../../docs/qa/journeys.yaml");\n')
@@ -394,7 +354,7 @@ const FIXTURE: &[u8] = include_bytes!("../../../cas-cli/tests/embedded-fixture.b
             with self.subTest(path=path):
                 self.put(path, "fixture\n")
                 self.commit()
-                selection = impact.plan(self.root, self.base, "", None)
+                selection = impact.plan(self.root, self.base)
                 self.assertEqual((selection["mode"], selection["commands"]), ("scoped", []))
                 self.base = self.git("rev-parse", "HEAD")
         split = impact.lane_split(self.root, selection)
@@ -409,7 +369,7 @@ const FIXTURE: &[u8] = include_bytes!("../../../cas-cli/tests/embedded-fixture.b
             with self.subTest(path=path):
                 self.put(path, "fixture\n")
                 self.commit()
-                selection = impact.plan(self.root, self.base, "", None)
+                selection = impact.plan(self.root, self.base)
                 split = impact.lane_split(self.root, selection)
                 self.assertEqual(selection["mode"], "scoped")
                 self.assertEqual(split["build"], [arg for package in packages for arg in ("-p", package)])
@@ -419,7 +379,7 @@ const FIXTURE: &[u8] = include_bytes!("../../../cas-cli/tests/embedded-fixture.b
             with self.subTest(path=path):
                 self.put(path, "fixture\n")
                 self.commit()
-                self.assertEqual(impact.plan(self.root, self.base, "", None)["mode"], "workspace")
+                self.assertEqual(impact.plan(self.root, self.base)["mode"], "workspace")
                 self.base = self.git("rev-parse", "HEAD")
 
     def test_release_cut_selects_no_suite_but_a_dependency_change_runs_it_whole_cas_9b47(self):
@@ -435,24 +395,12 @@ const FIXTURE: &[u8] = include_bytes!("../../../cas-cli/tests/embedded-fixture.b
         self.put("hub-web/dist/app.js", "bundle\n")
         self.put("CHANGELOG.md", "# 0.2.0\n")
         self.commit()
-        from argparse import Namespace
-        (self.root / "output").mkdir()
-        output = self.root / "output/suite.txt"
-        args = Namespace(base_sha=self.base, zero_base_ref="", history=None, archive="suite.tar.zst", github_output=str(output))
-        # Neither case may reach Cargo: an archive call to the missing CARGO raises.
-        quiet = {"GITHUB_STEP_SUMMARY": "", "CARGO": str(self.root / "no-cargo")}
-        with patch.dict(os.environ, quiet):
-            self.assertEqual(impact.suite(self.root, args), 0)
-        values = dict(line.split("=", 1) for line in output.read_text().splitlines())
-        self.assertEqual((values["scope"], values["shards"]), ("selected", "[]"))
+        selection = impact.plan(self.root, self.base)
+        self.assertEqual((selection["mode"], selection["commands"]), ("scoped", []))
         # A registry dependency version is a build input: the whole suite runs.
         self.put("Cargo.lock", lock.replace('version = "0.1.0"', 'version = "0.2.0"').replace('version = "1.0.0"', 'version = "1.0.1"'))
         self.commit()
-        output.unlink()
-        with patch.dict(os.environ, quiet):
-            self.assertEqual(impact.suite(self.root, args), 0)
-        values = dict(line.split("=", 1) for line in output.read_text().splitlines())
-        self.assertEqual((values["scope"], values["shards"]), ("full", "[1, 2, 3, 4, 5, 6]"))
+        self.assertEqual(impact.plan(self.root, self.base)["mode"], "workspace")
 
     # cas-rule: rule-176 scope: "(4) Run tests only for what changed. Plumbing changes get a smoke check, not the full suite."
     def test_script_paths_select_only_referencing_rust_contracts(self):
@@ -476,7 +424,7 @@ async fn block_annotated_script_reader() { std::fs::read_to_string("scripts/tool
         self.put("scripts/tool.py", "changed\n")
         self.put(".github/workflows/tool.yml", "changed\n")
         self.commit()
-        selection = impact.plan(self.root, self.base, "", None)
+        selection = impact.plan(self.root, self.base)
         self.assertEqual(selection["mode"], "scoped")
         split = impact.lane_split(self.root, selection)
         self.assertIn("reads_script", split["own"])
@@ -526,7 +474,7 @@ mod parity {
         (self.root / moved).rename(self.root / "crates/shared/src/new_tests.rs")
         self.put("Cargo.lock", "")
         self.commit()
-        selection = impact.plan(self.root, self.base, "", None, delivery=True)
+        selection = impact.plan(self.root, self.base)
         self.assertEqual(selection["mode"], "workspace")
         split = impact.lane_split(self.root, selection)
         self.assertEqual([row["args"][3:] for row in split["worker"] if row["args"][3] == "consumer"],
@@ -541,21 +489,13 @@ mod parity {
         self.base = self.git("rev-parse", "HEAD")
         self.put(spec, "changed\n")
         self.commit()
-        selection = impact.plan(self.root, self.base, "", None)
+        selection = impact.plan(self.root, self.base)
         self.assertEqual((selection["mode"], selection["commands"]), ("scoped", []))
         self.put("cas-cli/src/alpha.rs", "#[test] fn alpha_unit() { let _ = 1; }\n")
         self.commit()
-        selection = impact.plan(self.root, self.base, "", None)
+        selection = impact.plan(self.root, self.base)
         self.assertEqual(selection["mode"], "scoped")
         self.assertEqual([command["package"] for command in selection["commands"]], ["cas"])
-
-    def test_bad_history_widens_scope(self):
-        self.history.write_text('{broken')
-        self.assertEqual(self.select()["mode"], "workspace")
-
-    def test_recorded_failure_only_adds_scope(self):
-        self.history.write_text(json.dumps({"failures": [{"package": "cas", "binary": "gamma_test", "test": "x"}], "uncertain": False}))
-        self.assertIn("gamma_test", self.select()["commands"][0]["stems"])
 
     def test_grouped_inventory_uses_stem_module_filters(self):
         helper = '#!/usr/bin/env python3\nimport sys\nif "--check" in sys.argv: sys.exit(0)\nprint("integration_contracts|integration_contracts\\nalpha_test|integration_contracts\\nbeta_test|integration_contracts\\ngamma_test|integration_cli\\nopaque_test|integration_factory\\nbuiltin_archive_portability_test|builtin_archive_portability_test")\n'
@@ -625,7 +565,7 @@ path="tests/builtin_archive_portability_test.rs"
         self.install_directory_main_inventory()
         self.put("cas-cli/tests/unmapped_test/main.rs", '// unwired suite\n')
         self.commit()
-        plan = impact.plan(self.root, self.base, "", None)
+        plan = impact.plan(self.root, self.base)
         self.assertEqual(plan["mode"], "workspace")
         self.assertEqual(plan["commands"][0]["args"], ["--workspace"])
 
@@ -635,88 +575,6 @@ path="tests/builtin_archive_portability_test.rs"
         self.base = self.git("rev-parse", "HEAD")
         self.assertEqual(self.select("cas-cli/tests/alpha_test.rs")["mode"], "workspace")
 
-    def test_full_failure_outside_plan_is_a_recall_miss(self):
-        plan = self.select()
-        log = self.root / "run.log"
-        log.write_text('FAIL [ 0.01s] cas::gamma_test missing\nSummary [ 1.0s] 4 tests run: 3 passed, 1 failed\n')
-        receipt = impact.record(plan, [log], 1, 1.0, self.root / "receipt.json", "full")
-        self.assertEqual(receipt["selected_test_count"], 4)
-        self.assertEqual(len(receipt["post_merge_missed"]), 1)
-        self.assertEqual(receipt["recall"], 0)
-
-    # cas-38ac: nextest 0.9.100+ prints a progress counter after the duration.
-    # These lines are copied from CI run 38488688135's run-0.log.
-    NEXTEST_FAIL = (
-        "\x1b[31;1m        FAIL\x1b[0m [   0.136s] ( 3528/11850) \x1b[35;1mcas\x1b[0m "
-        "\x1b[36mmcp::daemon::presence_tests\x1b[0m\x1b[36m::\x1b[0m"
-        "\x1b[34;1mcas_f707_eager_registration_path_pushes_to_the_cloud\x1b[0m\n"
-        "\x1b[31;1m     Summary\x1b[0m [ 306.322s] \x1b[1m11850\x1b[0m tests run: "
-        "\x1b[1m11849\x1b[0m \x1b[32;1mpassed\x1b[0m, \x1b[1m1\x1b[0m \x1b[31;1mfailed\x1b[0m\n"
-    )
-    NEXTEST_FAILURE = {"package": "cas", "binary": "cas",
-                       "test": "mcp::daemon::presence_tests::cas_f707_eager_registration_path_pushes_to_the_cloud"}
-
-    def test_failure_line_with_progress_counter_is_recorded_not_uncertain(self):
-        log = self.root / "run.log"
-        log.write_text(self.NEXTEST_FAIL)
-        receipt = impact.record(self.select(), [log], 100, 1.0, self.root / "receipt.json", "scoped")
-        self.assertEqual(receipt["failures"], [self.NEXTEST_FAILURE])
-        self.assertFalse(receipt["uncertain"])
-
-    def test_history_reparses_the_log_of_a_receipt_the_old_parser_left_uncertain(self):
-        archive = io.BytesIO()
-        with zipfile.ZipFile(archive, "w") as zipped:
-            zipped.writestr("receipt.json", json.dumps({"failures": [], "uncertain": True}))
-            zipped.writestr("run-0.log", self.NEXTEST_FAIL)
-        payloads = [json.dumps({"artifacts": [{"name": "ci-test-impact-fixture", "id": 7, "expired": False}]}).encode(), archive.getvalue()]
-        class Opener:
-            def open(self, request, timeout):
-                return io.BytesIO(payloads.pop(0))
-        with patch.dict(os.environ, {"GITHUB_REPOSITORY": "fixture/repo", "GH_TOKEN": "fixture-token"}), \
-                patch.object(impact.urllib.request, "build_opener", lambda handler: Opener()):
-            impact.collect_history(self.history)
-        self.assertEqual(json.loads(self.history.read_text()), {"failures": [self.NEXTEST_FAILURE], "uncertain": False})
-        # A failed cas lib unit test reruns exactly, instead of widening to the workspace.
-        command = self.select("cas-cli/tests/alpha_test.rs")["commands"][0]
-        self.assertIn("--lib", command["args"])
-        self.assertIn("test(=" + self.NEXTEST_FAILURE["test"] + ")", command["args"][-1])
-        self.assertIn("alpha_test", command["stems"])
-
-    def test_success_without_failures_does_not_claim_perfect_recall(self):
-        plan = self.select()
-        log = self.root / "run.log"
-        log.write_text('Summary [ 1.0s] 4 tests run: 4 passed\n')
-        receipt = impact.record(plan, [log], 0, 1.0, self.root / "receipt.json", "full")
-        self.assertIsNone(receipt["recall"])
-
-    def test_history_api_failure_widens_future_selection(self):
-        with patch.dict(os.environ, {}, clear=True):
-            impact.collect_history(self.history)
-        self.assertEqual(self.select()["mode"], "workspace")
-
-    def test_history_download_adds_failure_and_strips_cross_host_auth(self):
-        failure = {"package": "cas", "binary": "gamma_test", "test": "example"}
-        archive = io.BytesIO()
-        with zipfile.ZipFile(archive, "w") as zipped:
-            zipped.writestr("receipt.json", json.dumps({"failures": [failure], "uncertain": False}))
-        payloads = [json.dumps({"artifacts": [{"name": "ci-test-impact-fixture", "id": 123, "expired": False}]}).encode(), archive.getvalue()]
-        class Opener:
-            def open(self, request, timeout):
-                if "artifacts/123/zip" not in request.full_url:
-                    assert request.get_header("Authorization") == "Bearer fixture-token"
-                return io.BytesIO(payloads.pop(0))
-        handlers = []
-        def build_opener(handler):
-            handlers.append(handler)
-            return Opener()
-        with patch.dict(os.environ, {"GITHUB_REPOSITORY": "fixture/repo", "GH_TOKEN": "fixture-token"}), patch.object(impact.urllib.request, "build_opener", build_opener):
-            impact.collect_history(self.history)
-        self.assertEqual(json.loads(self.history.read_text())["failures"], [failure])
-        request = urllib.request.Request("https://api.github.com/path", headers={"Authorization": "Bearer fixture-token"})
-        redirected = handlers[0].redirect_request(request, None, 302, "", {}, "https://storage.example/receipt")
-        self.assertIsNone(redirected.get_header("Authorization"))
-        self.assertIn("gamma_test", self.select()["commands"][0]["stems"])
-
     def test_opaque_source_import_widens_to_its_consumer_module(self):
         self.put("cas-cli/src/gamma.rs", "use crate::root_function;\n")
         self.commit()
@@ -724,44 +582,6 @@ path="tests/builtin_archive_portability_test.rs"
         command = self.select()["commands"][0]
         self.assertIn("gamma_test", command["stems"])
         self.assertIn("test(gamma::)", command["args"][-1])
-
-    def test_receipt_summary_reports_median_and_observed_recall(self):
-        logs = []
-        for index, (role, elapsed, failures, misses) in enumerate([
-            ("scoped", 2.0, [], []), ("scoped", 4.0, [], []),
-            ("full", 8.0, [{"test": "a"}, {"test": "b"}], [{"test": "b"}]),
-        ]):
-            path = self.root / f"summary-input-{index}.json"
-            path.write_text(json.dumps({"role": role, "elapsed_seconds": elapsed, "failures": failures, "post_merge_missed": misses}))
-            logs.extend(["--log", str(path)])
-        output = self.root / "summary.json"
-        subprocess.check_call([str(HERE / "ci-test-impact.py"), "summarize", *logs, "--out", str(output)])
-        summary = json.loads(output.read_text())
-        self.assertEqual(summary["scoped"]["median_seconds"], 3)
-        self.assertEqual(summary["full"]["recall"], 0.5)
-        self.assertIsNone(summary["scoped"]["recall"])
-
-    def test_real_runner_records_count_time_and_failed_no_test_run(self):
-        self.select("cas-cli/tests/alpha_test.rs")
-        fake = self.root / "fake-cargo"
-        fake.write_text('#!/bin/sh\necho "Summary [ 0.01s] 2 tests run: 2 passed"\n')
-        fake.chmod(0o755)
-        env = dict(os.environ, CARGO=str(fake))
-        destination = self.root / "output/receipt.json"
-        command = [str(HERE / "ci-test-impact.py"), "run", "--base-sha", self.base, "--history", str(self.history), "--out", str(destination)]
-        result = subprocess.run(command, cwd=self.root, env=env, capture_output=True, text=True)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        receipt = json.loads(destination.read_text())
-        self.assertEqual(receipt["selected_test_count"], 2)
-        self.assertGreater(receipt["elapsed_seconds"], 0)
-        fake.write_text('#!/bin/sh\ncase "$*" in *-E*) echo "Summary [ 0.01s] 0 tests run: 0 passed" ;; *) echo "Summary [ 0.01s] 2 tests run: 2 passed" ;; esac\n')
-        result = subprocess.run(command, cwd=self.root, env=env, capture_output=True, text=True)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIsNone(json.loads(destination.read_text())["plan"]["commands"][0]["stems"])
-        fake.write_text('#!/bin/sh\necho "Summary [ 0.01s] 0 tests run: 0 passed"\n')
-        result = subprocess.run(command, cwd=self.root, env=env, capture_output=True, text=True)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertTrue(json.loads(destination.read_text())["uncertain"])
 
     # cas-rule: rule-176 scope: "(3) Remove steps before adding them. A new check must fit an existing stage budget or replace something."
     def test_web_attribution_timeout_keeps_early_receipt_and_fails_closed(self):

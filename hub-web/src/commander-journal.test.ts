@@ -626,6 +626,12 @@ describe("journal privacy and immutable replay", () => {
     expect((await retry.read(scope)).replies).toHaveLength(0);
     expect(retry.onPurge).toHaveBeenCalledWith(scope.hub);
     expect((await retry.read(other)).replies).toHaveLength(1);
+    const source = deliveryScope(machine, session.name, origin);
+    expect(await retry.persistReply(source, reply, fence)).toBe(false);
+    expect(await retry.persistReply(source, { ...reply, notification_id: 44 }, fence)).toBe(true);
+    const replacement = { ...origin, database_id: "replacement" };
+    await retry.catalog(machine, [replacement], true);
+    expect(await retry.persistReply(deliveryScope(machine, session.name, replacement), reply, fence)).toBe(true);
   });
   it("incomplete account enrollment fails closed", async () => {
     const { a } = journals();

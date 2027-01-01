@@ -1196,6 +1196,8 @@ function createConnection(machine: StoredMachine): HubConnectionSupervisor {
     },
     onOperatorReply: (session, reply, frameFence) => {
       if (isOperatorNotice(reply)) { void applyOperatorNotice(machine, session, reply, frameFence); return; }
+      const owner = sessions.get(machine.id)?.find(item => item.name === session);
+      if (sendJournal.wasRemoved(machine.id, owner?.database_id, reply.notification_id)) return;
       void persistDeviceReply(machine, session, reply, frameFence);
       conversationHistory(sessionKey(machine.id, session), session).receive({ ...reply, device_persisted: false }, Date.now(), session);
       scheduleReceiptCheck(sessionKey(machine.id, session));
@@ -1225,12 +1227,15 @@ function createConnection(machine: StoredMachine): HubConnectionSupervisor {
       const cursor = conversationHistoryPage(key);
       if (cursor.receive(page)) countUsage("history.older");
       const history = conversationHistory(key, session);
+      const owner = sessions.get(machine.id)?.find(item => item.name === session);
+      const retained = (row: { notification_id: number }) => !sendJournal.wasRemoved(machine.id, owner?.database_id, row.notification_id);
       if (page.open_attention !== undefined) {
         const through = Math.max(0, ...page.messages.map(row => row.notification_id), ...page.replies.map(row => row.notification_id), ...page.open_attention.map(row => row.notification_id));
-        history.setOpenAttention(page.open_attention.map(reply => ({ ...reply, device_persisted: false })), through);
+        history.setOpenAttention(page.open_attention.filter(retained).map(reply => ({ ...reply, device_persisted: false })), through);
       }
-      for (const message of [...page.messages, ...(page.earlier_messages ?? [])]) history.hydrateSend(message);
+      for (const message of [...page.messages, ...(page.earlier_messages ?? [])]) if (retained(message)) history.hydrateSend(message);
       for (const reply of [...page.replies, ...(page.open_attention ?? []), ...(page.earlier_replies ?? [])]) {
+        if (!retained(reply)) continue;
         if (isOperatorNotice(reply)) {
           if (reply.session === undefined || reply.session === session) void applyOperatorNotice(machine, session, reply, frameFence);
           continue;
@@ -3543,6 +3548,7 @@ sendJournal.onRemoved = hub => {
   restoredMachines.delete(hub);
   if (selectedMachineId === hub) render();
 };
+sendJournal.inboxBeforePurge = async hub => [...inboxThreads(await inboxStore.machineEvents(hub), hub).values()].flat();
 sendJournal.onPurge = async hub => {
   await inboxStore.removeMachine(hub);
   if (operatorInbox) await (await operatorInbox).changed();

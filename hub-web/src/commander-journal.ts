@@ -90,12 +90,14 @@ function normalizedReply(value: unknown): OperatorReply | undefined {
 }
 const replyKey = (scope: DeliveryScope, id: number) => JSON.stringify(["turn", scopeKey(scope), scope.databaseId, id]);
 const bindingKey = (scope: DeliveryScope) => JSON.stringify(["binding", scopeKey(scope)]);
+const removalKey = (hub: string, databaseId: string) => JSON.stringify(["removed-through", hub, databaseId]);
 type Binding = { key: string; scope: DeliveryScope };
 type HistoryTransaction = {
   store: IDBObjectStore;
   rows: Map<string, StoredReply>;
   bindings: Map<string, Binding>;
   blocked: Set<string>;
+  removed: Map<string, number>;
   sends: IDBObjectStore;
 };
 function validReplyRow(value: unknown): value is StoredReply {
@@ -172,9 +174,23 @@ export class CommanderJournal {
   // revocation keys in blocks. Keep versioned history beside those fences so
   // importing, checking removal and writing a turn share one strict commit.
   onRemoved?: (hub: string) => void;
+  inboxBeforePurge?: (hub: string) => Promise<InboxTurn[]>;
   onPurge?: (hub: string) => Promise<void>;
+  // After re-pairing the hub sends the old history again. Only the
+  // originating SQLite database owns these notification numbers.
+  private readonly removed = new Map<string, number>();
+  wasRemoved(hub: string, databaseId: string | undefined, id: number): boolean {
+    return !!databaseId && id <= (this.removed.get(removalKey(hub, databaseId)) ?? 0);
+  }
   private async history<T>(run: (state: HistoryTransaction, done: (value: T) => void) => void, remove?: Block): Promise<T> {
     const pending = new Map<string, string>();
+    const removed = new Map<string, number>();
+    const remember = (store: IDBObjectStore, hub: string, databaseId: string, id: number) => {
+      const key = removalKey(hub, databaseId);
+      if (id <= (removed.get(key) ?? 0)) return;
+      removed.set(key, id);
+      store.put({ key, through: id });
+    };
     const result = await this.transaction<T>(["sends", "replies", "blocks"], "readwrite", (tx, done) => {
       const store = tx.objectStore("blocks"), legacy = tx.objectStore("replies");
       if (remove) store.put(remove);
@@ -183,6 +199,7 @@ export class CommanderJournal {
         const blocked = new Set<string>(), purged = new Set<string>();
         const rows = new Map<string, StoredReply>(), bindings = new Map<string, Binding>();
         for (const entry of all.result) {
+          if (entry.through) removed.set(entry.key, entry.through);
           if (entry.cleanup) pending.set(entry.hub, entry.cleanup);
           if (!entry.credentialId) continue;
           blocked.add(entry.key);
@@ -198,7 +215,12 @@ export class CommanderJournal {
         }
         for (const entry of all.result) {
           if (!validScope(entry.scope)) continue;
-          if (purged.has(entry.scope.hub)) store.delete(entry.key);
+          if (purged.has(entry.scope.hub)) {
+            if (entry.scope.databaseId && validReplyRow(entry)) {
+              remember(store, entry.scope.hub, entry.scope.databaseId, entry.reply.notification_id);
+            }
+            store.delete(entry.key);
+          }
           else if (entry.key === bindingKey(entry.scope)) bindings.set(entry.key, entry);
           else if (validReplyRow(entry) && this.now() - entry.persistedAt <= RETENTION_MS) rows.set(entry.key, entry);
           else store.delete(entry.key);
@@ -219,7 +241,7 @@ export class CommanderJournal {
             for (const item of read.result) if (purged.has(item.scope?.hub)) sends.delete(item.key);
           };
         }
-        run({ store, rows, bindings, blocked, sends }, done);
+        run({ store, rows, bindings, blocked, removed, sends }, done);
       };
     });
     // The account feed is a separate input database. Resume interrupted
@@ -227,12 +249,24 @@ export class CommanderJournal {
     for (const [hub, token] of pending) {
       this.onRemoved?.(hub);
       this.channel?.postMessage({ removed: hub });
+      const turns = await this.inboxBeforePurge?.(hub);
+      if (turns?.length) await this.transaction<void>(["blocks"], "readwrite", (tx, done) => {
+        const store = tx.objectStore("blocks");
+        const all = store.getAll();
+        all.onsuccess = () => {
+          for (const row of all.result) if (row.through) removed.set(row.key, row.through);
+          for (const turn of turns) if (turn.kind !== "command" && turn.databaseId && turn.hubId === hub)
+            remember(store, hub, turn.databaseId, turn.notificationId);
+          done(undefined);
+        };
+      });
       await this.onPurge?.(hub);
       await this.transaction<void>(["blocks"], "readwrite", (tx, done) => {
         const store = tx.objectStore("blocks"), key = JSON.stringify(["cleanup", hub]), check = store.get(key);
         check.onsuccess = () => { if (check.result?.cleanup === token) store.delete(key); done(undefined); };
       });
     }
+    for (const [key, id] of removed) this.removed.set(key, Math.max(id, this.removed.get(key) ?? 0));
     return result;
   }
   async recover(): Promise<void> {
@@ -260,6 +294,7 @@ export class CommanderJournal {
     const turns = new Map<string, InboxTurn | StoredReply>();
     for (const turn of inbox) {
       if (turn.kind === "command" || turn.session !== session.name) continue;
+      if (this.wasRemoved(turn.hubId, turn.databaseId, turn.notificationId)) continue;
       if (turn.databaseId && turn.databaseId !== owner) continue;
       if (!turn.databaseId && session.operator_feed_id && session.operator_feed_id !== turn.projectId) continue;
       turns.set(turn.databaseId ? JSON.stringify([turn.databaseId, turn.notificationId]) : turn.eventId, turn);
@@ -655,11 +690,12 @@ export class CommanderJournal {
     const saved = writes.map(() => false);
     const accepted = await this.current(scope);
     if (!accepted || !sameFence(accepted, fence)) return saved;
-    await this.history<void>(({ store, rows, bindings, blocked }, done) => {
+    await this.history<void>(({ store, rows, bindings, blocked, removed }, done) => {
       done(undefined);
       if (blocked.has(blockKey(scope.hub, fence))) return;
       const written = new Set<string>();
       writes.forEach(({ scope, reply }, index) => {
+        if (scope.databaseId && reply.notification_id <= (removed.get(removalKey(scope.hub, scope.databaseId)) ?? 0)) return;
         const owner = bindings.get(bindingKey(scope))?.scope;
         if (owner && (owner.databaseId !== scope.databaseId || owner.feedId !== scope.feedId)) return;
         if (!owner && scope.databaseId) store.put({ key: bindingKey(scope), scope });

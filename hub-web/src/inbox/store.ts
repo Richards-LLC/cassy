@@ -371,6 +371,11 @@ export class IndexedDbInboxStore implements InboxStore {
     return result;
   }
 
+  async machineEvents(hubId: string): Promise<InboxEvent[]> {
+    return this.tx(["events"], "readonly", async tx =>
+      (await promisify(tx.objectStore("events").getAll())).filter(row => row.hubId === hubId));
+  }
+
   // Keep the account cursor. A machine removal must not request its old
   // events again or disturb the other machines sharing this account.
   async removeMachine(hubId: string): Promise<void> {

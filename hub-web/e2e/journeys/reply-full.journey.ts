@@ -8,7 +8,7 @@ test("HUB-J4 long replies and consecutive updates stay complete offline and on r
   const log = page.getByRole("log");
   const turns = log.getByTestId("conversation-turn");
   const check = async () => {
-    await expect(turns).toHaveText([message, "First progress update", "Second progress update"]);
+    await expect(turns).toHaveText([message, "First progress update", "Second progress update"], { useInnerText: true });
     await expect(turns.getByText("Final line of the report.", { exact: true })).toBeVisible();
     expect(await turns.evaluateAll(nodes => nodes.every(node => node.scrollHeight <= node.clientHeight + 1))).toBe(true);
   };

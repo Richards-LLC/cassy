@@ -123,21 +123,23 @@ fn operator_allows(conn: &Connection, id: i64, task_id: &str, since: Option<Date
         && (named.contains(&task_id) || named.is_empty() && asked.as_deref().is_some_and(only)))
 }
 
+pub const ACCEPT_WARNINGS: &str = "accept warnings:";
+
 pub fn accept_rejection_with_conn(conn: &Connection, dispatch_id: &str, summary: &str) -> Result<bool> {
     let Some(verdict) = crate::get_verification_for_dispatch_with_conn(conn, dispatch_id)?.filter(|verdict| verdict.is_rejected()) else { return Ok(false) };
     let task_id = verdict.task_id.to_ascii_lowercase();
+    let mut accepted = verdict.rejects_on_warnings_only() && summary.lines()
+        .any(|line| line.trim().strip_prefix(ACCEPT_WARNINGS).is_some_and(|reason| !reason.trim().is_empty()));
     for id in summary.lines().filter_map(|line| message_id(line.trim().strip_prefix("operator #")?)) {
+        if accepted { break; }
         let Some((words, _)) = operator_message(conn, id, Some(verdict.created_at))? else { continue };
-        let named = named_tasks(&words, &task_id);
-        if says(&words, "merge it") && named.iter().all(|id| *id == task_id) {
-            return Ok(conn.execute(
-                "UPDATE verification_dispatches SET state='pending', resolved_at=NULL WHERE id=?1 AND state='resolved'
-                   AND id=(SELECT id FROM verification_dispatches WHERE task_id=?2 ORDER BY requested_at DESC, id DESC LIMIT 1)
-                   AND EXISTS(SELECT 1 FROM tasks WHERE id=?2 AND status='awaiting_merge')",
-                params![dispatch_id, verdict.task_id])? == 1);
-        }
+        accepted = says(&words, "merge it") && named_tasks(&words, &task_id).iter().all(|id| *id == task_id);
     }
-    Ok(false)
+    Ok(accepted && conn.execute(
+        "UPDATE verification_dispatches SET state='pending', resolved_at=NULL WHERE id=?1 AND state='resolved'
+           AND id=(SELECT id FROM verification_dispatches WHERE task_id=?2 ORDER BY requested_at DESC, id DESC LIMIT 1)
+           AND EXISTS(SELECT 1 FROM tasks WHERE id=?2 AND status='awaiting_merge')",
+        params![dispatch_id, verdict.task_id])? == 1)
 }
 
 fn operator_message(conn: &Connection, id: i64, since: Option<DateTime<Utc>>) -> Result<Option<(String, Option<String>)>> {

@@ -41,7 +41,6 @@ function deckItem(entry: unknown, resolve: ResolveOnMachine): StageItem {
     if (!mime) throw new Error("Unknown kind of artifact");
     return { file: file(artifact, artifact, mime), fetchView: () => resolve(artifact, mime === "text/html"), fetchDownload: () => resolve(artifact), ...said };
   }
-  // A file the Stage has no viewer for (a spreadsheet, an archive) is a file card in the reply, never a deck item.
   const path = fileReference(target), mime = MIME[/\.([a-z0-9]+)$/i.exec(target)?.[1]?.toLowerCase() ?? ""];
   if (path && mime) {
     return { file: file(path, target.slice(target.lastIndexOf("/") + 1), mime), fetchView: (image?: string) => image ? resolve(image) : resolve(path, mime === "text/html"), fetchDownload: () => resolve(path), ...said };

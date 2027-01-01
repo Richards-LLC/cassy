@@ -168,17 +168,14 @@ describe("opening an artifact from Commander (cassy#910)", () => {
     expect(saved).toEqual(["check-list.xlsx  blob:saved-1"]);
     const reader = new FileReader(); reader.readAsArrayBuffer(blobs[0]!);
     await vi.waitFor(() => expect([...new Uint8Array(reader.result as ArrayBuffer)]).toEqual([80, 75, 3, 4]));
-    // A ticket the machine then refuses to honour is a failed download, and nothing is saved.
     expect(await downloadArtifact(document, () => connection.artifactPreview("patient pelican", "file-gone"), "gone.zip")).toEqual({ ok: false, status: 410 });
     expect(saved).toHaveLength(1);
     const outside = await downloadArtifact(document, () => connection.artifactPreview("patient pelican", "file-outside"), "fallback");
     expect(outside).toEqual({ ok: false, status: 403, code: "outside_write_roots" });
-    // Each refusal the machine names has its own reason, apart from a download that simply failed; opening says the same.
     const reasons = ["outside_write_roots", "private_path", "unknown"].map(code => downloadFailure({ ok: false, status: 403, code }));
     expect(reasons.map(reason => reason.startsWith("Refused: "))).toEqual([true, true, false]);
     expect(new Set(reasons).size).toBe(3);
     expect([downloadFailure(outside), artifactOpenFailure({ ok: false, status: 403, code: "private_path" }, "Atlas")]).toEqual(reasons.slice(0, 2));
-    // A URL that is not the machine's content opens beside Commander instead of replacing it.
     await downloadArtifact(document, async () => ({ ok: true, view: { artifact_id: "remote", url: "https://pictures.example/shot.png" } }), "shot.png");
     expect(saved).toHaveLength(2);
     expect(saved[1]).toBe("shot.png _blank https://pictures.example/shot.png");

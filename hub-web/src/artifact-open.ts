@@ -43,7 +43,6 @@ export function artifactIsLocalOnly(result: ArtifactViewResult | undefined): boo
   return result !== undefined && !result.ok && result.code === "artifact_not_in_cloud";
 }
 
-/** Why the machine will not hand over a path, in words a file card can show. */
 export function artifactRefusal(code: string | undefined): string | undefined {
   if (code === "outside_write_roots") return "Refused: this file is outside the project's allowed write roots.";
   if (code === "private_path") return "Refused: files inside private .cas or .git directories cannot be shared in Commander.";
@@ -126,7 +125,6 @@ export async function openArtifact(deps: ArtifactOpenDeps): Promise<boolean> {
   return true;
 }
 
-/** The machine's own copy of a file, answered as an attachment under its own name. */
 export function downloadUrl(url: string): string | undefined {
   try {
     const target = new URL(url);

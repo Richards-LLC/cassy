@@ -266,7 +266,6 @@ export const attachmentSheetRenderer = (_reply: OperatorReply, context: TurnRend
   return pages && isVisualPage(attachment) ? renderVisualPage(context.document, attachment, sheet, () => pages(attachment.artifact_id, context)) : sheet;
 };
 
-/** `download` saves the file and answers with why it could not, if it could not. */
 export function installAttachmentSheet(preview?: (sheet: HTMLElement, file: ArtifactRef, context: TurnRenderContext) => HTMLElement, pages?: VisualPageSource, download?: (file: ArtifactRef, context: TurnRenderContext) => Promise<string | undefined>): () => void {
   visualPageSource = pages;
   const unregister = registerTurnRenderer("attachment", (reply, context) => {

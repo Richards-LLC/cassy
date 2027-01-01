@@ -282,7 +282,6 @@ export function localFileUrlPath(target: string): string | undefined {
   }
 }
 
-/** A file Commander can show; the other file types a card accepts are only saved. */
 export const hasPreview = (path: string): boolean => /\.(png|jpe?g|webp|gif|avif|svg|mp4|m4v|webm|mp3|wav|m4a|ogg|opus|pdf|html?|md|markdown)$/i.test(path);
 
 export function fileReference(path: string): string | undefined {
@@ -310,7 +309,6 @@ export function filePlaceholder(document: Document, path: string, fallback: Node
 const PREVIEWED = /^(image\/(png|jpeg|webp|gif|avif|svg\+xml)|video\/(mp4|webm)|audio\/(mpeg|mp4|ogg|opus|wav|webm)|application\/pdf|text\/(html|markdown))$/;
 const downloads = new WeakMap<HTMLElement, () => Promise<ArtifactViewResult>>();
 
-/** One button for a reply's files, once it shows two or more that download. */
 function offerDownloadAll(reply: HTMLElement | null | undefined): void {
   if (!reply) return;
   const within = (selector: string) => [...reply.querySelectorAll<HTMLElement>(selector)].filter(node => node.closest(REPLY) === reply);
@@ -355,7 +353,6 @@ export function hydrateReplyFiles(nodes: readonly HTMLElement[], resolve: (refer
         if (!result?.ok || result.view.artifact_id !== reference || !result.view.name || !result.view.mime) { fallback(result?.ok ? undefined : artifactRefusal(result?.code)); return; }
         const file: ArtifactRef = { artifact_id: reference, name: result.view.name, mime: result.view.mime, size_bytes: 0, sha256: "" };
         const name = document.createElement("span"); name.className = "reply-file-name"; name.textContent = file.name;
-        // What the reply called the file, when that says more than its name, then its size.
         const label = holder.dataset.fileLabel, size = typeof result.view.size_bytes === "number" ? attachmentSize(result.view.size_bytes) : "";
         const sub = document.createElement("span"); sub.className = "reply-file-sub"; sub.textContent = [label && label !== file.name && label !== path ? label : "", size].filter(Boolean).join(" · ");
         const actions = document.createElement("span"); actions.className = "reply-file-actions";
@@ -396,7 +393,6 @@ export function hydrateReplyFiles(nodes: readonly HTMLElement[], resolve: (refer
             const { items, index } = replyStage(preview);
             void import("./stage").then(({ openStage }) => openStage(opens, items, index)).catch(() => { opens.textContent = "Try Open again"; });
           };
-          // A file the viewer cannot draw is not a Stage item.
           register(openers, preview, () => opens.hidden ? undefined : { file, fetchView: view, fetchDownload: () => resolve(reference), thumb: preview.querySelector<HTMLImageElement>("commander-media-preview img")?.src });
           const viewport = preview.querySelector<HTMLElement & { previewStateChanged?: (state: string) => void }>("commander-media-preview");
           if (viewport) {
@@ -418,7 +414,6 @@ export function hydrateReplyFiles(nodes: readonly HTMLElement[], resolve: (refer
           const toggle = preview.querySelector(".media-window-toggle");
           if (toggle) toggle.before(sub); else card.append(sub);
         } else {
-          // A deliverable with no viewer: its name, its size and the way to save it.
           card = document.createElement("div"); card.classList.add("reply-file-deliverable");
           const mark = document.createElement("span"); mark.className = "reply-file-mark"; mark.textContent = attachmentTypeMark(file.mime, file.name); mark.setAttribute("aria-hidden", "true");
           const text = document.createElement("span"); text.className = "reply-file-text"; text.append(name, sub);

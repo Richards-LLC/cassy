@@ -234,7 +234,6 @@ describe("supervisor markdown subset", () => {
     expect(root.querySelector("a.markdown-link")!.getAttribute("href")).toBe("https://example.com/a_(b)");
     expect(root.querySelector<HTMLElement>(".reply-file-pending")!.dataset.filePath).toBe("/repo/out/check-list(1).xlsx");
     expect(root.querySelector<HTMLElement>(".markdown-image")!.dataset.imageSource).toBe("![Shot](/repo/shot(1).png)");
-    // An unbalanced one still closes at its first parenthesis.
     expect(root.querySelectorAll("a.markdown-link")[1]!.getAttribute("href")).toBe("https://example.com/a_(b");
     expect(root.textContent).not.toContain(".xlsx)");
     expect(plainTextMarkdown("[wiki](https://example.com/a_(b)) done")).toBe("wiki done");
@@ -281,7 +280,6 @@ describe("supervisor markdown subset", () => {
       ["Draft config", "/repo/config#draft.json"],
     ]);
     expect(root.querySelector("a")).toBeNull();
-    // #3022: a .json link waits for its file card and reads as its label until the machine answers.
     expect([...root.querySelectorAll<HTMLElement>(".reply-file-pending")].map(holder => [holder.dataset.fileLabel, holder.dataset.filePath])).toEqual([
       ["state.json", "/home/user/.cas/footprint/state.json"], ["config.json", "/repo/config.json"], ["Draft config", "/repo/config#draft.json"],
     ]);
@@ -559,6 +557,5 @@ it("draws every chart and deck example the supervisor's reply reference teaches"
     expect(drawn.querySelector(kind === "chart" ? "svg" : "li"), source).not.toBeNull();
   }
   expect(deckCard(document, examples[3]![1], "Deck", async () => undefined).querySelectorAll("li")).toHaveLength(5);
-  // #3022: a path the Stage has no viewer for is refused as a deck item, so the fence keeps its source.
   expect(() => deckCard(document, '[{"src":"/repo/out/plan.xlsx"}]', "Deck", async () => undefined)).toThrow();
 });

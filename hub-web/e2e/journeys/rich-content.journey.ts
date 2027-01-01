@@ -1087,7 +1087,6 @@ for (const variant of variants) {
         }
       });
     });
-    // Its own test: the preview journey above already fills most of a test's time.
     test(`HUB-J22 reply files download byte for byte, and a file with no viewer gets a card · ${variant.name}`, journeyPart, async ({ page, journey, baseURL }, testInfo) => {
       const origin = new URL(baseURL!).origin;
       await underHubPolicy(page, origin);
@@ -1119,7 +1118,6 @@ for (const variant of variants) {
           if (id === outside) return route.fulfill({ status: 403, json: { error: "outside_write_roots" } });
           return file ? route.fulfill({ json: { ticket, expires_at: new Date(journeyNow() + 60_000).toISOString(), name: file.name, mime: file.mime, size_bytes: file.body.length } }) : route.fulfill({ status: 404, json: { error: "not_found" } });
         });
-        // Previews are answered here. A download goes on to the listener.
         for (const file of served) await page.route(`**/v1/sessions/${PELICAN}/artifacts/${file.id}/content?*`, route => new URL(route.request().url()).searchParams.get("download") === "1"
           ? route.continue()
           : route.fulfill({ contentType: file.mime.startsWith("text/") ? "text/plain; charset=utf-8" : file.mime, body: file.body }));
@@ -1486,6 +1484,8 @@ for (const variant of variants) {
         ].join("\n\n"), { attachments: [file("art-window-image", "Attached shot.png", "image/png"), file("art-window-page", "Attached page.html", "text/html")] });
         await expect(toggles).toHaveCount(names.length);
         expect(await spoken()).toEqual(names.map(name => `Hide ${name}`));
+        // Only reader input stops the thread following its newest message while media loads.
+        await readingThread(page).hover(); await page.mouse.wheel(0, -10_000);
         for (let index = 0; index < names.length; index++) {
           await windows.nth(index).scrollIntoViewIfNeeded();
           await expect.poll(() => windows.nth(index).evaluate(node => {

@@ -123,7 +123,6 @@ it("gives every file a Download that outlives a failed preview, a file with no v
   const saved: Array<{ href: string; name: string; target: string }> = [];
   vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) { saved.push({ href: this.href, name: this.download, target: this.target }); });
   Object.assign(URL, { createObjectURL: () => "blob:saved", revokeObjectURL: () => {} });
-  // The machine hands over every file but the archive. Previews are left loading.
   const read = vi.spyOn(globalThis, "fetch").mockImplementation(async input => String(input).endsWith("download=1")
     ? new Response("bytes", { status: String(input).includes("t=gone") ? 500 : 200 }) : new Promise<Response>(() => {}));
   const bubble = reply("All three are ready.\n\n[Check list](/repo/out/check-list(1).xlsx)\n\n[Signed contract](/repo/report.pdf)\n\n/repo/out/gone.zip\n\n`/etc/secrets.json`"); bubble.className = "conversation-turn";
@@ -142,19 +141,16 @@ it("gives every file a Download that outlives a failed preview, a file with no v
   hydrateReplyFiles([...bubble.children] as HTMLElement[], resolve);
   await vi.waitFor(() => expect(bubble.querySelectorAll(".reply-file-card")).toHaveLength(3));
 
-  // A destination with its own parentheses is one file, and a card with no viewer says what it is.
   const [sheet, archive] = [...bubble.querySelectorAll<HTMLElement>(".reply-file-deliverable")] as [HTMLElement, HTMLElement];
   expect([".reply-file-mark", ".reply-file-name", ".reply-file-sub"].map(part => sheet.querySelector(part)!.textContent)).toEqual(["XLSX", "check-list(1).xlsx", "Check list · 86 KB"]);
   expect([...sheet.querySelectorAll("button")].map(button => [button.textContent, button.className])).toEqual([["Download", "btn btn-primary"], ["Copy path", "btn"]]);
   expect(sheet.querySelector("commander-media-preview")).toBeNull();
-  // A previewed file keeps what the reply called it.
   const report = bubble.querySelector<HTMLElement>(".reply-file-card:not(.reply-file-deliverable)")!;
   expect(report.querySelector(".reply-file-sub")!.textContent).toBe("Signed contract · 2.0 KB");
   const shown = () => [...report.querySelectorAll<HTMLButtonElement>(".reply-file-actions button")].filter(button => !button.hidden).map(button => [button.getAttribute("aria-label"), button.className]);
   expect(shown()).toEqual([["Open report.pdf", "btn"], ["Download report.pdf", "btn"], ["Copy path for report.pdf", "btn"]]);
   expect(bubble.querySelector("p > .preview-note")!.textContent).toBe(`/etc/secrets.json · ${artifactRefusal("outside_write_roots")}`);
 
-  // The viewer cannot draw the report (a password, a codec): the card stays, says so, and still saves the file.
   const viewport = report.querySelector<HTMLElement & { previewStateChanged(state: string): void }>("commander-media-preview")!;
   viewport.dataset.previewReason = "This PDF needs a password."; viewport.previewStateChanged("failed");
   expect(report.isConnected).toBe(true);
@@ -166,7 +162,6 @@ it("gives every file a Download that outlives a failed preview, a file with no v
   expect(saved[0]).toEqual({ href: "blob:saved", name: "check-list(1).xlsx", target: "" });
   expect(String(read.mock.calls.at(-1)![0])).toMatch(/\/content\?t=ticket&download=1$/);
 
-  // Download all finishes with a true count when the machine refuses one file and another card leaves the reply midway.
   const all = bubble.querySelector<HTMLButtonElement>(".reply-file-all button")!;
   expect(all.textContent).toBe("Download all (3)");
   all.click();

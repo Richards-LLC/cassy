@@ -801,7 +801,7 @@ fn train_delivery_with_origin(target: &str, owner_session: Option<&str>, also_de
     run(repo, &["config", "user.email", "fixture@example.invalid"]);
     let root = crate::store::init_cas_dir(repo).unwrap();
     std::fs::write(repo.join(".git/info/exclude"), ".cas\n").unwrap();
-    std::fs::write(root.join("config.toml"), "[worktrees]\nenabled = true\n[verification]\nenabled = true\n").unwrap();
+    std::fs::write(root.join("config.toml"), "[project]\ncanonical_id = 'train-fixture'\n[worktrees]\nenabled = true\n[verification]\nenabled = true\n").unwrap();
     if matches!(origin, TrainOrigin::Receipt) {
         std::fs::create_dir(repo.join(".github")).unwrap();
         std::fs::write(repo.join(".github/landing-receipt.json"),
@@ -992,7 +992,7 @@ fn caught_up_approval_lands_without_ci_only_where_none_runs() {
         env.set("CAS_CLONE_PATH", repo);
         // Only a review dispatched by the handler records the plan an approval carries under.
         task.deliverables.work_target = Some(cas_types::WorkTarget {
-            repo_selector: "remote:github.com/org/verdict".into(), target_branch: "main".into(),
+            repo_selector: "project:train-fixture".into(), target_branch: "main".into(),
         });
         store.update(&task).unwrap();
         core.prepare_premerge_verification(&task, repo, "factory/worker", "main").unwrap_err();

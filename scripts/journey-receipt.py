@@ -146,7 +146,7 @@ def native_tests(suites: list[dict]):
         yield from native_tests(suite.get('suites', []))
         for spec in suite.get('specs', []):
             for test in spec.get('tests', []):
-                yield spec['title'], test
+                yield spec, test
 
 
 def fold(plan: dict, report: dict | None, suite_exit: int, version: str) -> tuple[dict, int]:
@@ -158,19 +158,30 @@ def fold(plan: dict, report: dict | None, suite_exit: int, version: str) -> tupl
     if ids and report is None:
         errors.append('native Playwright report absent; execution is unproven')
     if report:
-        for title, test in native_tests(report.get('suites', [])):
+        for spec, test in native_tests(report.get('suites', [])):
+            title = spec['title']
             named = re.findall(r'\b[A-Z]+-J\d+\b', title)
+            attempts = test.get('results', [])
+            expected = test.get('expectedStatus', 'passed') == 'passed' and test.get('status') == 'expected'
+            # The full journeys project also runs the scene sandbox. It must
+            # pass, but cannot supply evidence for any catalog journey.
+            if (plan['scope'] == 'full' and spec.get('file') == 'scene-sandbox.spec.ts'
+                    and test.get('projectName') == 'journeys'):
+                if named:
+                    errors.append(f'unexpected journey ID in supplemental scene test: {title}')
+                elif not expected or not attempts or any(r.get('status') != 'passed' for r in attempts):
+                    errors.append(f'supplemental scene test did not pass: {title}')
+                continue
             if len(set(named)) != 1 or named[0] not in rows:
                 errors.append(f'unmapped or unselected native test: {title}')
                 continue
             row = rows[named[0]]
-            attempts = test.get('results', [])
             # Preserve earlier failures even when retries later pass. A control
             # rerun is separate evidence, never replacement of the failed run.
             row['passed'] += sum(r.get('status') == 'passed' for r in attempts)
             row['failed'] += sum(r.get('status') in ('failed', 'timedOut', 'interrupted') for r in attempts)
             row['skipped'] += sum(r.get('status') == 'skipped' for r in attempts)
-            if not attempts or test.get('expectedStatus', 'passed') != 'passed' or test.get('status') not in ('expected',):
+            if not attempts or not expected:
                 row['status'] = 'FAIL'
         if report.get('errors'):
             errors.append('native runner reported errors')

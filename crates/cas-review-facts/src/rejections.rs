@@ -149,8 +149,47 @@ fn is_whole_flow_review(markdown: &str) -> bool {
     matrix && mismatch_item
 }
 
-pub fn unrecorded_rejections(root: &Path, task_id: &str) -> anyhow::Result<usize> {
-    Ok(supervisor_returns(root, task_id)?.iter().filter(|(_, returned)| returned["rejection"] == true).count())
+/// Only reviews since the last approval can hold a new repair.
+struct History {
+    rejected: Vec<cas_types::Verification>,
+    returns: Vec<(chrono::DateTime<chrono::Utc>, serde_json::Value)>,
+}
+
+impl History {
+    fn read(root: &Path, task_id: &str) -> anyhow::Result<Self> {
+        let verdicts = SqliteVerificationStore::open(root)?.get_for_task(task_id)?;
+        let approved = verdicts.iter().find(|v| v.is_approved()).map(|v| v.created_at);
+        let rejected = verdicts.into_iter().filter(|v| v.is_rejected() && Some(v.created_at) > approved).collect();
+        let returns = supervisor_returns(root, task_id)?.into_iter().filter(|(at, _)| Some(*at) > approved).collect();
+        Ok(Self { rejected, returns })
+    }
+
+    fn brief(&self) -> String {
+        let mut brief = String::new();
+        for verdict in self.rejected.iter().rev() {
+            brief.push_str(&format!("\n{}: {}", verdict.id, verdict.summary));
+            for issue in verdict.issues.iter().filter(|issue| verdict.is_blocking_issue(issue)) {
+                brief.push_str(&format!("\n{} ({}): {}", issue.location(), issue.category, issue.problem));
+            }
+        }
+        for (_, review) in &self.returns {
+            if review["rejection"] == true && let Some(reason) = review["reason"].as_str() {
+                let label = if review["held"] == true { "Pending outside review" } else { "Outside review" };
+                brief.push_str(&format!("\n{label}: {reason}"));
+            }
+        }
+        brief
+    }
+}
+
+pub fn repair_brief(root: &Path, task_id: &str) -> anyhow::Result<String> {
+    Ok(History::read(root, task_id)?.brief())
+}
+
+pub fn rejected_before(root: &Path, task_id: &str, dispatch: &str) -> anyhow::Result<bool> {
+    let history = History::read(root, task_id)?;
+    Ok(history.rejected.iter().any(|v| v.dispatch_id.as_deref() != Some(dispatch))
+        || history.returns.iter().any(|(_, r)| r["rejection"] == true))
 }
 
 /// Whether a return's reason passes on a review's rejection. "Re-park for
@@ -172,16 +211,8 @@ pub fn fails_delivery(reason: &str) -> bool {
 
 /// The newest rejected verdict, once this task has been rejected twice.
 pub fn latest_repeated_rejection(root: &Path, task_id: &str) -> anyhow::Result<Option<(String, chrono::DateTime<chrono::Utc>, u64)>> {
-    let rejected = rejected_verdicts(root, task_id)?;
-    let count = rejected.len() + unrecorded_rejections(root, task_id)?;
-    Ok(rejected.into_iter().max_by_key(|verdict| verdict.created_at).filter(|_| count >= 2)
-        .map(|verdict| (verdict.id, verdict.created_at, count as u64)))
-}
-
-fn rejected_verdicts(root: &Path, task_id: &str) -> anyhow::Result<Vec<cas_types::Verification>> {
-    let mut verdicts = SqliteVerificationStore::open(root)?.get_for_task(task_id)?;
-    verdicts.retain(|verdict| verdict.is_rejected());
-    Ok(verdicts)
+    let Some(rounds) = cas_store::RepairLimit::review_rounds(root, task_id, false, "")? else { return Ok(None) };
+    Ok(rounds.rejection_id.map(|id| (id, rounds.failed_at, rounds.count)))
 }
 
 /// The recorded rejection of the delivery parked now, if it has one. A return
@@ -218,9 +249,10 @@ pub fn review_scope_path(root: &Path, dispatch: &str) -> PathBuf {
 fn rejected_heads(root: &Path, task_id: &str) -> anyhow::Result<Vec<(chrono::DateTime<chrono::Utc>, Option<String>)>> {
     let head = |record: &serde_json::Value| record["head"].as_str().map(str::to_owned);
     let reviewed = |dispatch: String| head(&serde_json::from_slice(&std::fs::read(review_scope_path(root, &dispatch)).ok()?).ok()?);
-    let mut heads: Vec<_> = rejected_verdicts(root, task_id)?.into_iter()
+    let history = History::read(root, task_id)?;
+    let mut heads: Vec<_> = history.rejected.into_iter()
         .map(|verdict| (verdict.created_at, verdict.dispatch_id.and_then(reviewed)))
-        .chain(supervisor_returns(root, task_id)?.into_iter().filter(|(_, returned)| returned["rejection"] == true)
+        .chain(history.returns.into_iter().filter(|(_, returned)| returned["rejection"] == true)
             .map(|(at, returned)| (at, head(&returned)))).collect();
     heads.sort_by_key(|(at, _)| *at);
     Ok(heads)
@@ -302,6 +334,25 @@ pub fn refuse_past_limit(root: &Path, task_id: &str) -> Result<(), McpError> {
     }
 }
 
+/// Each field occupies its own line. Compare the whole path, including spaces.
+/// The worker name references the session without copying private transcript text.
+fn cites_candidate(root: &Path, task: &cas_types::Task, head: &str, text: &str) -> bool {
+    let Some(start) = &task.deliverables.factory_branch_start else { return false };
+    let field = |key: &str| {
+        let mut values = text.lines().filter_map(|line| line.trim().strip_prefix(key)).map(str::trim);
+        let value = values.next()?;
+        (!value.is_empty() && values.next().is_none()).then_some(value)
+    };
+    let (Some(source), Some(correction), Some(rationale)) =
+        (field("source:"), field("correction:"), field("rationale:")) else { return false };
+    if field("candidate:") != Some(head) || field("worker:") != Some(start.assignee.as_str())
+        || correction == rationale || [head, source, &start.assignee].iter().any(|&s| s == correction || s == rationale)
+    { return false; }
+    let Ok((repo, target)) = cas_workflow::factory_delivery_wake::task_context(root, &task.id) else { return false };
+    cas_workflow::delivery_identity::DeliveryIdentity::measure(&repo, head, &target, Some(&start.base_sha))
+        .is_some_and(|delivery| delivery.paths.iter().any(|path| path == source))
+}
+
 /// From the second rejection the supervisor rules on the approach before anyone
 /// builds a third version. The debt comes from the task's history: a pushed
 /// version replaces the latest dispatch, never the rejections. `returning` is the
@@ -314,35 +365,51 @@ pub fn approach_ruling_owed(root: &Path, task_id: &str, returning: Option<&str>)
         Some(reason) => unrecorded_failure(root, &task, reason)?,
         None => false,
     };
-    if let Some(limit) = cas_store::repair_limit(root, task_id, another, returning.unwrap_or_default())? {
-        if limit.operator.is_some() { return Ok(None); }
+    let Some(rounds) = cas_store::RepairLimit::review_rounds(root, task_id, another, returning.unwrap_or_default())?
+        else { return Ok(None) };
+    if rounds.requires_operator() {
+        if rounds.operator.is_some() { return Ok(None); }
         ask_operator(root, task_id)?;
-        return Ok(Some(repair_limit_refusal(task_id, limit.rejection_id.as_deref(), limit.count, &rejected_sizes(root, task_id, another))));
+        return Ok(Some(repair_limit_refusal(task_id, rounds.rejection_id.as_deref(), rounds.count, &rejected_sizes(root, task_id, another))));
     }
-    // Before the limit, only a cited review makes this return owe a ruling.
-    let another = another && returning.is_some_and(cites_review);
-    let verdicts = SqliteVerificationStore::open(root)?.get_for_task(task_id)?;
-    let rejected: Vec<_> = verdicts.iter().filter(|verdict| verdict.is_rejected()).collect();
-    let returns = supervisor_returns(root, task_id)?;
-    let unrecorded = returns.iter().filter(|(_, returned)| returned["rejection"] == true).map(|(at, _)| *at);
-    let newest = rejected.iter().map(|verdict| verdict.created_at).chain(unrecorded.clone()).max();
-    let returned = returns.iter().filter(|(_, returned)| returned["held"] != true).map(|(at, _)| *at).max();
-    let count = rejected.len() + unrecorded.count() + usize::from(another);
-    if count < 2 { return Ok(None); }
-    // A return goes through only when nothing is owed, so one settles every
-    // rejection up to it. So does an approval. Neither answers `another`.
-    let approved = verdicts.iter().filter(|verdict| verdict.status == cas_types::VerificationStatus::Approved)
-        .map(|verdict| verdict.created_at).max();
-    let settled = !another && returned.max(approved) >= newest;
+    let history = History::read(root, task_id)?;
+    let returned = history.returns.iter().filter(|(_, r)| r["held"] != true).map(|(at, _)| *at).max();
+    let newest = history.rejected.first().map(|v| v.created_at).max(Some(rounds.failed_at));
+    if !another && returned >= newest { return Ok(None); }
     let since = if another { newest.max(returned) } else { newest };
-    let ruled = settled || returning.is_some_and(rules_on_approach)
-        || task_events(root, task_id)?.iter().any(|event| Some(event.created_at) > since
-            && (supervisor_decisions(std::slice::from_ref(event)).any(rules_on_approach)
-                || event.metadata.as_ref().and_then(|data| data["owner_decision"].as_str()).is_some_and(rules_on_approach)));
-    if ruled { return Ok(None); }
-    let verdict = rejected.iter().max_by_key(|verdict| verdict.created_at);
+    let events = task_events(root, task_id)?;
+    let decision = events.iter().filter(|event| Some(event.created_at) > since)
+        .filter_map(|event| {
+            let data = event.metadata.as_ref()?;
+            let note = data["supervisor_decision"].as_str().or(data["owner_decision"].as_str())?;
+            rules_on_approach(note).then_some((event.created_at, note))
+        }).max_by_key(|(at, _)| *at);
+    let text = returning.filter(|reason| rules_on_approach(reason)).or(decision.map(|(_, note)| note));
     let solo = solo_session(crate::store::open_agent_store(root)?.as_ref(), &task)?.is_ok();
-    Ok(Some(repeat_review_refusal(task_id, verdict.map(|verdict| verdict.id.as_str()), count as u64, &rejected_sizes(root, task_id, another), solo)))
+    let repeated = !recurring(&history.rejected).is_empty();
+    let negative = history.rejected.iter().any(|v| v.rejection.stands == Some(false));
+    let mut detail = history.brief();
+    if repeated { detail.push_str("\nA blocking finding recurred. Cannot keep this approach."); }
+    if negative { detail.push_str("\nA reviewer rejected the approach. Cannot keep this approach."); }
+    // After a permitted push the anchor can move. The rejected candidate is
+    // still the one the decision must cite until the next review.
+    let reviewed = if another { None } else { rejected_heads(root, task_id)?.pop().and_then(|(_, head)| head) };
+    let head = reviewed.as_deref().or(task.deliverables.factory_branch_anchor.as_deref());
+    if let Some(text) = text {
+        match approach_ruling(text).as_deref() {
+            Some("drop") => detail.push_str("\nApproach dropped. Cancel this task instead of sending a repair."),
+            Some("keep") if negative || repeated => (),
+            Some("simplify" | "keep") if solo || head.is_some_and(|sha| cites_candidate(root, &task, sha, text)) => return Ok(None),
+            _ => (),
+        }
+    }
+    if !solo && let (Some(head), Some(start)) = (head, &task.deliverables.factory_branch_start) {
+        detail.push_str(&format!("\ncandidate: {head}\nworker: {}", start.assignee));
+    }
+    if another && let Some(reason) = returning { detail.push_str(&format!("\nPending outside review: {reason}")); }
+    let mut error = repeat_review_refusal(task_id, rounds.rejection_id.as_deref(), rounds.count, &rejected_sizes(root, task_id, another), solo);
+    error.message.to_mut().push_str(&detail);
+    Ok(Some(error))
 }
 
 pub fn supervisor_returns(root: &Path, task_id: &str) -> anyhow::Result<Vec<(chrono::DateTime<chrono::Utc>, serde_json::Value)>> {
@@ -453,7 +520,7 @@ pub fn ask_operator(root: &Path, task_id: &str) -> anyhow::Result<()> {
     let failed = returns.iter().filter(|(_, returned)| returned["rejection"] == true)
         .filter_map(|(at, returned)| Some((*at, returned["reason"].as_str()?.lines()
             .filter(|line| !rules_on_approach(line)).collect::<Vec<_>>().join(" "))))
-        .chain(rejected_verdicts(root, task_id)?.into_iter().map(|verdict| (verdict.created_at, verdict.summary)))
+        .chain(History::read(root, task_id)?.rejected.into_iter().map(|verdict| (verdict.created_at, verdict.summary)))
         .max_by_key(|(at, _)| *at).map(|(_, text)| first(&text)).unwrap_or_default();
     let detail = format!(
         "{task_id} stopped after {} failed review rounds.{}{} Last failure: {failed}\nLast decision: {decided}\n\
@@ -507,25 +574,26 @@ pub fn recurring_blocking_files(
     root: &Path,
     task_id: &str,
 ) -> anyhow::Result<Vec<RecurringBlockingFile>> {
+    Ok(recurring(&History::read(root, task_id)?.rejected))
+}
+
+fn recurring(rejected: &[cas_types::Verification]) -> Vec<RecurringBlockingFile> {
     use std::collections::{BTreeMap, BTreeSet};
-    let rejected: Vec<_> = SqliteVerificationStore::open(root)?
-        .get_for_task(task_id)?
-        .into_iter()
-        .filter(|verdict| verdict.is_rejected())
-        .collect();
-    if rejected.len() < 2 {
-        return Ok(Vec::new());
+    let mut occurrences = BTreeMap::<_, BTreeSet<_>>::new();
+    for verdict in rejected {
+        for key in verdict.rejection.blockers.iter().flatten() {
+            occurrences.entry(key).or_default().insert(&verdict.id);
+        }
     }
     let mut files = BTreeMap::<String, (usize, BTreeSet<String>)>::new();
-    for verdict in &rejected {
+    for verdict in rejected {
         let mut seen = BTreeSet::new();
-        for issue in verdict.issues.iter().filter(|issue| verdict.is_blocking_issue(issue)) {
+        for (issue, key) in verdict.issues.iter().zip(&verdict.rejection.blockers) {
+            if !key.as_ref().is_some_and(|key| occurrences[key].len() >= 2) { continue; }
             let label = issue.file_label();
             let (count, categories) = files.entry(label.to_owned()).or_default();
             categories.insert(issue.category.clone());
-            if seen.insert(label) {
-                *count += 1;
-            }
+            if seen.insert(label) { *count += 1; }
         }
     }
     let total_rejections = rejected.len();
@@ -540,7 +608,7 @@ pub fn recurring_blocking_files(
         })
         .collect();
     recurring.sort_by_key(|entry| std::cmp::Reverse(entry.rejection_count));
-    Ok(recurring)
+    recurring
 }
 
 /// Name what the rejections share (cas-1dbd): files whose blocking findings
@@ -564,11 +632,7 @@ fn common_failure(root: &Path, task_id: &str) -> anyhow::Result<String> {
         return Ok(format!(" Common failure: blocking findings recur in {}.", named.join("; ")));
     }
     // `get_for_task` lists newest first.
-    let rejected: Vec<_> = SqliteVerificationStore::open(root)?
-        .get_for_task(task_id)?
-        .into_iter()
-        .filter(|verdict| verdict.is_rejected())
-        .collect();
+    let rejected = History::read(root, task_id)?.rejected;
     let latest: Vec<_> = rejected.first().map(|verdict| {
         verdict.issues.iter().filter(|issue| verdict.is_blocking_issue(issue))
             .take(3).map(|issue| format!("{} ({})", issue.location(), issue.category)).collect()

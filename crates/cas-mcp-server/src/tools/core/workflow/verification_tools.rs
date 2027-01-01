@@ -375,12 +375,12 @@ fn review_coverage(task: &Task, coverage: Option<&str>) -> Result<String, String
 pub const VERDICT_APPROACH_REQUIRED: &str = "VERDICT_APPROACH_REQUIRED";
 
 /// Both answers a review owes from the second rejection on (cas-1182).
-fn review_approach(approach: Option<&str>) -> Result<String, String> {
+fn review_approach(approach: Option<&str>) -> Result<(bool, String), String> {
     let given: serde_json::Value = serde_json::from_str(approach.unwrap_or("{}")).unwrap_or_default();
     let text = |key: &str| given[key].as_str().map(str::trim).filter(|text| !text.is_empty());
     let (stands, why, simplest) = (given["stands"].as_bool(), text("why"), text("simplest"));
     if let (Some(stands), Some(why), Some(simplest)) = (stands, why, simplest) {
-        return Ok(crate::tools::core::task::repeat_review::approach_answers(stands, why, simplest));
+        return Ok((stands, crate::tools::core::task::repeat_review::approach_answers(stands, why, simplest)));
     }
     let missing: Vec<_> = [("stands (true or false: does the approach stand?)", stands.is_none()), ("why", why.is_none()),
         ("simplest (the simplest version that meets the goal without the rejected risk)", simplest.is_none())]
@@ -423,7 +423,6 @@ pub fn review_content(core: &CasCore, req: &VerificationAddRequest, dispatch: Op
     let may_block = repair_may_block(core, req, dispatch, &authored_content.issues);
     let review_status = apply_review_policy(submitted, &mut authored_content, &declared_main, &may_block);
     let known_limits = authored_content.issues.iter().filter(|issue| review_issue_is_known_limit(issue)).count();
-    authored_content.sanitize_verifier_authored_content();
     // The dispatch-less call only validates shape; the rejection is judged here.
     if review_status == VerificationStatus::Rejected && let Some(dispatch) = dispatch {
         let task = core.open_task_store().map_err(|e| e.message.to_string())?
@@ -431,12 +430,18 @@ pub fn review_content(core: &CasCore, req: &VerificationAddRequest, dispatch: Op
         let checked = if core.coverage_unasked { Ok("not asked".into()) } else { review_coverage(&task, req.coverage.as_deref()) };
         let rejected_before = crate::tools::core::task::repeat_review::rejected_before(&core.cas_root, &task.id, &dispatch.id)
             .map_err(|error| error.to_string())?;
-        let approach = if rejected_before { review_approach(req.approach.as_deref()) } else { Ok(String::new()) };
+        let approach = if rejected_before || req.approach.is_some() {
+            review_approach(req.approach.as_deref()).map(Some)
+        } else { Ok(None) };
         // A verifier gets one correction round, so one refusal names everything missing.
         let (checked, approach) = match (checked, approach) {
             (Ok(checked), Ok(approach)) => (checked, approach),
             (checked, approach) => return Err([checked.err(), approach.err()].into_iter().flatten().collect::<Vec<_>>().join("\n")),
         };
+        let approach = approach.map(|(stands, answer)| {
+            authored_content.rejection.stands = Some(stands);
+            answer
+        }).unwrap_or_default();
         authored_content.summary = format!("Checked: {checked}\n{approach}{}", authored_content.summary);
     }
     if review_status != submitted {
@@ -446,11 +451,8 @@ pub fn review_content(core: &CasCore, req: &VerificationAddRequest, dispatch: Op
         authored_content.summary = format!("Known limits: {known_limits} finding(s) recorded without blocking \
             (a narrow tail, or outside the lines a repair changed).\n{}", authored_content.summary);
     }
-    if review_status != submitted || known_limits > 0 || review_status == VerificationStatus::Rejected {
-        authored_content.sanitize_verifier_authored_content();
-    }
-
     authored_content.status = review_status;
+    authored_content.sanitize_verifier_authored_content();
     Ok(authored_content)
 }
 
@@ -1117,6 +1119,7 @@ impl CasCore {
             Some(note) => format!("{}\n\n{note}", authored_content.summary),
             None => authored_content.summary,
         };
+        verification.rejection = authored_content.rejection;
         verification.issues = authored_content.issues;
         verification.files_reviewed = authored_content.files_reviewed;
         if let Some(confidence) = req.confidence {
@@ -2189,6 +2192,7 @@ fn supervisor_verification_retry_matches(
         && existing.issuer_agent_id == candidate.issuer_agent_id
         && existing.status == candidate.status
         && existing.confidence == candidate.confidence
+        && existing.rejection == candidate.rejection
         && existing.summary == candidate.summary
         && existing.files_reviewed == candidate.files_reviewed
         // Server-derived elapsed time changes on retry. Only an explicit

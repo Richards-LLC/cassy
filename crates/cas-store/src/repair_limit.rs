@@ -24,14 +24,25 @@ pub struct RepairLimit {
 /// The task's limit once it is reached. `failing` adds a failed review nobody
 /// has recorded yet, and `reason` may cite the operator like a decision note.
 pub fn repair_limit(cas_dir: &Path, task_id: &str, failing: bool, reason: &str) -> Result<Option<RepairLimit>> {
-    let conn = crate::shared_db::shared_connection(&cas_dir.join("cas.db"))?;
-    let conn = crate::shared_db::lock_connection(&conn)?;
-    repair_limit_with_conn(&conn, task_id, failing, reason)
+    Ok(RepairLimit::review_rounds(cas_dir, task_id, failing, reason)?.filter(RepairLimit::requires_operator))
+}
+
+impl RepairLimit {
+    /// Both holds use the same count, including returns later covered by a verdict.
+    pub fn review_rounds(cas_dir: &Path, task_id: &str, failing: bool, reason: &str) -> Result<Option<Self>> {
+        let conn = crate::shared_db::shared_connection(&cas_dir.join("cas.db"))?;
+        let conn = crate::shared_db::lock_connection(&conn)?;
+        repair_limit_with_conn(&conn, task_id, failing, reason)
+    }
+
+    pub fn requires_operator(&self) -> bool {
+        self.count >= MAX_FAILED_ROUNDS as u64
+    }
 }
 
 /// Refuse the write that would start another round of a stopped task.
 pub(crate) fn admit_round_with_conn(conn: &Connection, task_id: &str, reason: &str) -> Result<()> {
-    match repair_limit_with_conn(conn, task_id, false, reason)? {
+    match repair_limit_with_conn(conn, task_id, false, reason)?.filter(RepairLimit::requires_operator) {
         Some(RepairLimit { rejection_id, count, operator: None, .. }) =>
             Err(StoreError::RepeatReviewRequired { task_id: task_id.to_owned(), rejection_id, count }),
         _ => Ok(()),
@@ -78,11 +89,11 @@ fn repair_limit_with_conn(conn: &Connection, task_id: &str, failing: bool, reaso
     let failures: Vec<_> = failed.iter().map(|(at, _)| *at)
         .chain(rejected().filter(|(_, _, at, proof)| !recounts(*at, proof.as_deref())).map(|(_, _, at, _)| *at)).collect();
     let count = failures.len() + usize::from(failing);
-    if count < MAX_FAILED_ROUNDS { return Ok(None); }
+    if count < 2 { return Ok(None); }
     let newest = failures.iter().max().copied();
     // A failure nobody has recorded always stops first: no answer can be older than its question.
     let mut operator = None;
-    if !failing {
+    if count >= MAX_FAILED_ROUNDS && !failing {
         // The return that used the operator's message started the round it allows.
         operator = returns().filter(|(at, _)| Some(*at) >= newest)
             .find_map(|(_, event)| event["supervisor_return"]["operator"].as_i64());
@@ -102,7 +113,8 @@ fn repair_limit_with_conn(conn: &Connection, task_id: &str, failing: bool, reaso
 fn cited_messages(text: &str) -> Vec<i64> {
     text.lines().filter_map(|line| {
         let line = line.trim().to_ascii_lowercase();
-        let (_, id) = line.strip_prefix("approach:")?.rsplit_once("operator #")?;
+        let (ruling, id) = line.strip_prefix("approach:")?.rsplit_once("operator #")?;
+        if !matches!(ruling.split_whitespace().next()?, "keep" | "simplify") { return None; }
         message_id(id)
     }).collect()
 }

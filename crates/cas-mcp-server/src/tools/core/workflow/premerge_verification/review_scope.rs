@@ -66,7 +66,7 @@ pub(super) fn earlier_reviews(core: &CasCore, task: &Task, dispatch: &str, revie
             .and_then(|bytes| serde_json::from_slice(&bytes).ok());
         let findings: Vec<_> = verdict.issues.iter().filter(|issue| verdict.is_blocking_issue(issue)).collect();
         (verdict.created_at, scope.map(|scope| scope.head), serde_json::json!({
-            "verdict":verdict.id, "status":verdict.status, "summary":verdict.summary, "findings":findings}))
+            "verdict":verdict.id, "status":verdict.status, "approach_stands":verdict.rejection.stands, "summary":verdict.summary, "findings":findings}))
     }).collect();
     for (at, returned) in crate::tools::core::task::repeat_review::supervisor_returns(&core.cas_root, &task.id).map_err(|e| e.to_string())? {
         // A refused return judged the version still parked, not an earlier one.

@@ -1172,6 +1172,14 @@ pub fn review_issue_is_known_limit(issue: &VerificationIssue) -> bool {
         && !review_issue_blocks_today(issue)
 }
 
+/// Internal facts for a rejected verdict. Indices follow the persisted issues.
+/// Old verdicts have no recoverable identity for redacted findings.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RejectionFacts {
+    pub stands: Option<bool>,
+    pub blockers: Vec<Option<String>>,
+}
+
 /// A task verification result
 ///
 /// Created when attempting to close a task. A Haiku subagent reviews
@@ -1211,6 +1219,9 @@ pub struct Verification {
     /// Verification status
     #[serde(flatten, with = "verification_status_wire")]
     pub status: VerificationStatus,
+
+    #[serde(skip)]
+    pub rejection: RejectionFacts,
 
     /// Confidence score (0.0 to 1.0)
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1255,6 +1266,7 @@ impl Verification {
             dispatch_id: None,
             issuer_agent_id: None,
             status: VerificationStatus::Approved,
+            rejection: RejectionFacts::default(),
             confidence: None,
             summary: String::new(),
             issues: Vec::new(),
@@ -1277,6 +1289,7 @@ impl Verification {
             dispatch_id: None,
             issuer_agent_id: None,
             status: VerificationStatus::Approved,
+            rejection: RejectionFacts::default(),
             confidence: None,
             summary,
             issues: Vec::new(),
@@ -1304,6 +1317,7 @@ impl Verification {
             dispatch_id: None,
             issuer_agent_id: None,
             status: VerificationStatus::Rejected,
+            rejection: RejectionFacts::default(),
             confidence: None,
             summary,
             issues,
@@ -1326,6 +1340,7 @@ impl Verification {
             dispatch_id: None,
             issuer_agent_id: None,
             status: VerificationStatus::Error,
+            rejection: RejectionFacts::default(),
             confidence: None,
             summary: error_message,
             issues: Vec::new(),
@@ -1348,6 +1363,7 @@ impl Verification {
             dispatch_id: None,
             issuer_agent_id: None,
             status: VerificationStatus::Skipped,
+            rejection: RejectionFacts::default(),
             confidence: None,
             summary: reason,
             issues: Vec::new(),
@@ -1418,6 +1434,24 @@ impl Verification {
         self.confidence = Some(confidence.clamp(0.0, 1.0));
     }
 
+    /// Capture once, after policy and ordering, before any text is redacted.
+    /// Line numbers and suggested repairs may change without fixing the bug.
+    pub fn identify_blockers(&mut self) {
+        use sha2::{Digest, Sha256};
+        if self.is_rejected() && self.rejection.blockers.is_empty() {
+            self.rejection.blockers = self.issues.iter().map(|issue| {
+                self.is_blocking_issue(issue).then(|| {
+                    let mut hash = Sha256::new();
+                    for field in [&issue.file, &issue.category, &issue.problem] {
+                        hash.update((field.len() as u64).to_be_bytes());
+                        hash.update(field.as_bytes());
+                    }
+                    format!("{:x}", hash.finalize())
+                })
+            }).collect();
+        }
+    }
+
     /// Sanitize only caller-authored verifier payload fields.
     ///
     /// Server-derived identity, authority, dispatch, status, confidence, and
@@ -1435,6 +1469,7 @@ impl Verification {
             });
             self.issues.truncate(VERIFIER_ISSUES_MAX);
         }
+        self.identify_blockers();
         for issue in &mut self.issues {
             issue.triage.repro = issue.triage.repro.as_deref()
                 .map(|value| sanitize_verifier_text(value, VERIFIER_ISSUE_TEXT_MAX_BYTES));
@@ -1472,6 +1507,7 @@ impl Default for Verification {
             dispatch_id: None,
             issuer_agent_id: None,
             status: VerificationStatus::Approved,
+            rejection: RejectionFacts::default(),
             confidence: None,
             summary: String::new(),
             issues: Vec::new(),

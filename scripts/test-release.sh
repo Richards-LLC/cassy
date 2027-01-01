@@ -264,30 +264,43 @@ printf 'merged after the cut\n' >"$tmp/release/app.txt"
 git -C "$tmp/release" commit --quiet -am 'main moves on'
 git -C "$tmp/release" push --quiet origin main
 run "$tmp/release" --hotfix --merge-main --notes "$tmp/notes.md" >"$tmp/merge-main.log" 2>&1 || { cat "$tmp/merge-main.log"; exit 1; }
-check '[[ "$(git -C "$tmp/release" rev-parse release/v9.99.1^1)" == "$prepared" && "$(git -C "$tmp/release" rev-parse release/v9.99.1^2)" == "$(git -C "$tmp/release" rev-parse main)" ]]' '--merge-main merges the newer main'
-git -C "$tmp/release" push --quiet origin "$(git -C "$tmp/release" commit-tree 'main^{tree}' -p main -m 'main moves again'):refs/heads/main"
-git -C "$tmp/release" pull --quiet --ff-only origin main
+check '[[ "$(git -C "$tmp/release" rev-parse release/v9.99.1^^1)" == "$prepared" && "$(git -C "$tmp/release" rev-parse release/v9.99.1^^2)" == "$(git -C "$tmp/release" rev-parse main)" ]] && git -C "$tmp/release" show release/v9.99.1:hub-web/dist/app.js | grep -q "merged after the cut"' '--merge-main merges the newer main and rebuilds Commander from it'
+# A contributor corrects the prepared changelog and pushes it; then main moves.
+release_branch="release/v9.99.1"
+git -C "$tmp/release" checkout --quiet "$release_branch"
+sed -i.bak 's/Prepare from main\./Prepare from main, corrected by hand./' "$tmp/release/CHANGELOG.md"
+rm "$tmp/release/CHANGELOG.md.bak"
+git -C "$tmp/release" commit --quiet -am 'correct the changelog'
+git -C "$tmp/release" push --quiet origin "$release_branch"
+corrected="$(git -C "$tmp/release" rev-parse HEAD)"
+git -C "$tmp/release" checkout --quiet main
+mkdir -p "$tmp/release/changelog.d"
+printf '### Fixed — Releases\n\n- **Late delivery** — Landed after the cut.\n' >"$tmp/release/changelog.d/cas-feed.md"
+git -C "$tmp/release" add changelog.d
+git -C "$tmp/release" commit --quiet -m 'main moves again'
+git -C "$tmp/release" push --quiet origin main
 run "$tmp/release" --hotfix --notes "$tmp/notes.md" >"$tmp/moved.log" 2>&1 || { cat "$tmp/moved.log"; exit 1; }
-rebuilt="release/v9.99.1"
-check '[[ "$(git -C "$tmp/release" rev-parse $rebuilt^)" == "$(git -C "$tmp/release" rev-parse main)" && "$(git -C "$tmp/origin.git" rev-parse refs/heads/$rebuilt)" == "$(git -C "$tmp/release" rev-parse $rebuilt)" && "$(git -C "$tmp/release" rev-parse $rebuilt)" != "$prepared" ]] && [[ "$(grep -c "^release: $rebuilt was cut from main " "$tmp/moved.log")" == 1 && "$(grep -c "^pr create " "$FAKE_GH_LOG")" == 1 ]] && grep -q "^release: updated PR #77 to v9.99.1" "$tmp/moved.log"' 'prepared retry after main moves rebuilds the release on the new main, publishes it, says so once and updates the same PR'
-check '[[ "$(git -C "$tmp/release" show $rebuilt:docs/release-reports/v9.99.1.md)" == "carried report" && "$(git -C "$tmp/release" show $rebuilt:.claude/CODEMAP.md)" == "refreshed map" ]] && ! git -C "$tmp/release" cat-file -e $rebuilt:docs/release-reports/v9.99.0.md 2>/dev/null' 'the rebuilt release keeps its carried report and codemap'
+check 'git -C "$tmp/release" merge-base --is-ancestor "$corrected" $release_branch && git -C "$tmp/release" merge-base --is-ancestor main $release_branch && [[ "$(git -C "$tmp/origin.git" rev-parse refs/heads/$release_branch)" == "$(git -C "$tmp/release" rev-parse $release_branch)" && "$(grep -c "^pr create " "$FAKE_GH_LOG")" == 1 ]] && grep -q "^release: updated PR #77 to v9.99.1" "$tmp/moved.log"' 'a retry after main moves merges main into the release, keeps its history and updates the same PR'
+moved_changelog="$(git -C "$tmp/release" show $release_branch:CHANGELOG.md)"
+check '[[ "$moved_changelog" == *"corrected by hand"* && "$moved_changelog" == *"Late delivery"* ]] && ! git -C "$tmp/release" cat-file -e $release_branch:changelog.d/cas-feed.md 2>/dev/null' 'the retry keeps a committed changelog correction and folds in what landed since'
+check '[[ "$(git -C "$tmp/release" show $release_branch:docs/release-reports/v9.99.1.md)" == "carried report" && "$(git -C "$tmp/release" show $release_branch:.claude/CODEMAP.md)" == "refreshed map" ]] && ! git -C "$tmp/release" cat-file -e $release_branch:docs/release-reports/v9.99.0.md 2>/dev/null' 'the retried release keeps its carried report and codemap'
 git -C "$tmp/release" push --quiet origin "$(git -C "$tmp/release" commit-tree 'main^{tree}' -p main -m 'main moves a third time'):refs/heads/main"
 git -C "$tmp/release" pull --quiet --ff-only origin main
 run "$tmp/release" --hotfix --dry-run --notes "$tmp/notes.md" >"$tmp/dry-rebuild.log" 2>&1 || { cat "$tmp/dry-rebuild.log"; exit 1; }
 run "$tmp/release" --hotfix --notes "$tmp/notes.md" >"$tmp/dry-publish.log" 2>&1 || { cat "$tmp/dry-publish.log"; exit 1; }
-check '[[ "$(git -C "$tmp/release" rev-parse $rebuilt^)" == "$(git -C "$tmp/release" rev-parse main)" && "$(git -C "$tmp/origin.git" rev-parse refs/heads/$rebuilt)" == "$(git -C "$tmp/release" rev-parse $rebuilt)" ]] && grep -q "^release: updated PR #77 to v9.99.1" "$tmp/dry-publish.log"' 'a dry-run rebuild followed by a normal run still updates the published branch and PR'
+check 'git -C "$tmp/release" merge-base --is-ancestor main $release_branch && [[ "$(git -C "$tmp/origin.git" rev-parse refs/heads/$release_branch)" == "$(git -C "$tmp/release" rev-parse $release_branch)" ]] && grep -q "^release: updated PR #77 to v9.99.1" "$tmp/dry-publish.log"' 'a dry run followed by a normal run still updates the published branch and PR'
 
-remote_only="$(git -C "$tmp/origin.git" commit-tree "$rebuilt^{tree}" -p "$(git -C "$tmp/origin.git" rev-parse main~1)" -m 'remote only')"
-git -C "$tmp/origin.git" update-ref "refs/heads/$rebuilt" "$remote_only"
+remote_only="$(git -C "$tmp/origin.git" commit-tree "$release_branch^{tree}" -p "$(git -C "$tmp/origin.git" rev-parse main~1)" -m 'remote only')"
+git -C "$tmp/origin.git" update-ref "refs/heads/$release_branch" "$remote_only"
 status=0
 run "$tmp/release" --hotfix --notes "$tmp/notes.md" >"$tmp/remote-only.log" 2>&1 || status=$?
-check '[[ "$status" != 0 && "$(git -C "$tmp/origin.git" rev-parse refs/heads/$rebuilt)" == "$remote_only" ]] && grep -q "^error: origin/$rebuilt is at $remote_only " "$tmp/remote-only.log"' 'a push with no rebuild refuses a divergent remote release branch, names its tip and keeps its commit'
-local_tip="$(git -C "$tmp/release" rev-parse $rebuilt)"
+check '[[ "$status" != 0 && "$(git -C "$tmp/origin.git" rev-parse refs/heads/$release_branch)" == "$remote_only" ]] && grep -q "^error: origin/$release_branch is at $remote_only " "$tmp/remote-only.log"' 'a retry refuses a divergent remote release branch, names its tip and keeps its commit'
+local_tip="$(git -C "$tmp/release" rev-parse $release_branch)"
 git -C "$tmp/release" push --quiet origin "$(git -C "$tmp/release" commit-tree 'main^{tree}' -p main -m 'main moves a fourth time'):refs/heads/main"
 git -C "$tmp/release" pull --quiet --ff-only origin main
 status=0
-run "$tmp/release" --hotfix --notes "$tmp/notes.md" >"$tmp/remote-only-rebuild.log" 2>&1 || status=$?
-check '[[ "$status" != 0 && "$(git -C "$tmp/origin.git" rev-parse refs/heads/$rebuilt)" == "$remote_only" && "$(git -C "$tmp/release" rev-parse $rebuilt)" == "$local_tip" ]]' 'a rebuild after main moves refuses the same divergent remote tip and resets neither branch'
+run "$tmp/release" --hotfix --notes "$tmp/notes.md" >"$tmp/remote-only-moved.log" 2>&1 || status=$?
+check '[[ "$status" != 0 && "$(git -C "$tmp/origin.git" rev-parse refs/heads/$release_branch)" == "$remote_only" && "$(git -C "$tmp/release" rev-parse $release_branch)" == "$local_tip" ]]' 'a retry after main moves refuses the same divergent remote tip and changes neither branch'
 
 fixture "$tmp/stray"
 git init --quiet --bare -b main "$tmp/stray-origin.git"

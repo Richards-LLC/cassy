@@ -417,7 +417,6 @@ use repair_artifacts::{
     RepairArtifactScope, active_premerge_repair, materialize_repair_artifacts,
     materialize_repair_artifacts_for_prompt, repair_artifact_digest,
 };
-pub(crate) use test_receipts::lane_command;
 #[cfg(any(test, feature = "test-support"))]
 pub use automatic::{launch_with_preparation as launch_verifier_with, prompt as verifier_prompt};
 #[cfg(unix)]
@@ -2640,7 +2639,6 @@ impl CasCore {
                 "could not refresh origin/{target} before preparing verification candidate: {error}. Retry once origin is reachable"
             )));
         }
-        let tests = test_receipts::require(self, task, repo, source, target)?;
         let candidate = self.build_verification_candidate(
             task,
             repo,
@@ -2657,9 +2655,7 @@ impl CasCore {
                 .map_err(fail)?,
         };
         candidate.validate(&self.cas_root, task).map_err(fail)?;
-        if let Some(tests) = &tests {
-            test_receipts::record(&candidate, tests).map_err(fail)?;
-        }
+        test_receipts::record(&candidate, task).map_err(fail)?;
         if let Some(inherited) = &candidate.inherited_supervisor_call {
             let store = self.open_task_store()?;
             let current = store.get(&task.id).map_err(fail)?;

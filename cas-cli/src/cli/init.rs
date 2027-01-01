@@ -1771,17 +1771,6 @@ mod init_watchdog_budget_tests {
     }
 
     #[test]
-    fn the_gate_budget_sits_under_the_ceiling() {
-        // scripts/release-gate.sh exports 900. If the ceiling ever dropped
-        // below the value the gate hands its children, the gate would silently
-        // be running on a shorter budget than its own receipt claims.
-        assert_eq!(
-            resolve_init_timeout(None, Some("900")),
-            Some(Duration::from_secs(900))
-        );
-    }
-
-    #[test]
     fn the_abort_message_names_both_knobs_and_the_effective_budget() {
         let message = watchdog_abort_message(Duration::from_secs(900));
         assert!(message.contains("900s"), "names the budget actually in force");

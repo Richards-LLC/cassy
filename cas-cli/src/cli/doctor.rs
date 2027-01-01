@@ -34,7 +34,7 @@ use foreign_rows::{
     run_cloud_row_quarantine,
 };
 use github::{
-    github_origin_check, issue_repositories_check, lesson_recurrence_check, shipped_issues_check,
+    github_origin_check, issue_repositories_check, shipped_issues_check,
 };
 use host::{host_autofix, host_checks, host_summary};
 use indexes::{
@@ -875,12 +875,6 @@ pub fn execute(args: &DoctorArgs, cli: &Cli, cas_root: Option<&Path>) -> anyhow:
             checks.push(memory_decay_check(&cas_root));
         }
     }
-    if let Some(check) = lesson_recurrence_check(&crate::cli::release_report::lesson_recurrences(
-        &Config::load(&cas_root).unwrap_or_default(),
-    )) {
-        checks.push(check);
-    }
-
     recorder.mark("memory statistics", &checks);
     if let Ok(rule_store) = open_rule_store(&cas_root) {
         if let Ok(rules) = rule_store.list() {

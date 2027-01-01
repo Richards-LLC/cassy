@@ -1,0 +1,3 @@
+This directory holds no hooks. Checkouts that ran the retired installer still
+have core.hooksPath=.githooks, and `cas` refuses a supervisor launch when that
+directory is missing, so it stays.

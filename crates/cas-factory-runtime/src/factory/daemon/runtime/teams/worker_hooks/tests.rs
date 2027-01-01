@@ -656,64 +656,64 @@ pub fn factory_start_retires_worktree_config_before_preparing_worktrees() {
     git_ok(repo, &["worktree", "remove", "--force", &cwds["w1"].to_string_lossy()]);
 }
 
-/// cas-eac2 (operator D2): a worker push runs the repository's fast-rows
-/// gate with git's ref lines, and its refusal stops the push. A guard
-/// installed by a cas-38e7 build (no delegation) is refreshed in place.
+/// A guard installed before the fast rows were removed chains a private copy
+/// of Cassy's old pre-push hook, which refuses without an executable delegate.
+/// An owned push succeeds through that copy, before and after the guard is
+/// refreshed, and the guard still refuses another worker's ref.
 #[test]
-pub fn worker_push_runs_the_repository_fast_rows_gate_cas_eac2() {
+pub fn worker_push_survives_the_retired_fast_rows_delegate_cas_b65a() {
     use std::os::unix::fs::PermissionsExt;
     let tmp = make_git_repo_for_hook_test();
     let repo = tmp.path();
     let hook_cas_root = tempfile::tempdir().unwrap();
-    let git = |dir: &std::path::Path, args: &[&str]| {
+    let executable = |path: &std::path::Path, body: &str| {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, body).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    executable(
+        &repo.join("scripts/fast-rows-pre-push.sh"),
+        include_str!("../../../../../../../../scripts/fast-rows-pre-push.sh"),
+    );
+    git_ok(repo, &["add", "scripts"]);
+    git_ok(repo, &["commit", "-qm", "retire the push checks"]);
+    let remote = repo.join("remote.git");
+    git_ok(repo, &["init", "-q", "--bare", &remote.to_string_lossy()]);
+    git_ok(repo, &["remote", "add", "origin", &remote.to_string_lossy()]);
+    let (wt, _) = worktree_beside(repo, "w");
+    let branch = "factory/w";
+
+    // The hook every pre-removal checkout tracked at .githooks/pre-push.
+    executable(
+        &repo.join(".git/hooks/pre-push"),
+        "#!/bin/sh\nroot=$(git rev-parse --show-toplevel) || exit 1\n\
+         gate=\"$root/scripts/fast-rows-pre-push.sh\"\n\
+         [ -x \"$gate\" ] || exit 1\nexec \"$gate\" \"$@\"\n",
+    );
+    let push = |refspec: &str| {
         crate::bounded_process::Command::new("git")
-            .args(args)
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_CONFIG_SYSTEM", "/dev/null")
-            .current_dir(dir)
+            .args(["push", "origin", refspec])
+            .env("CAS_AGENT_NAME", "w")
+            .env("CAS_ROOT", hook_cas_root.path())
+            .env_remove("CAS_SESSION_ID")
+            .env_remove("CAS_FACTORY_SESSION")
+            .current_dir(&wt)
             .output()
             .unwrap()
     };
-    let gate = repo.join("scripts/fast-rows-pre-push.sh");
-    std::fs::create_dir_all(gate.parent().unwrap()).unwrap();
-    let refusal = "FIX version-literals: fixture refusal";
-    std::fs::write(&gate, format!("#!/bin/sh\ncat > \"$(git rev-parse --git-common-dir)/gate-stdin\"\n\
-        echo '{}' >&2\nexit 1\n", refusal)).unwrap();
-    std::fs::set_permissions(&gate, std::fs::Permissions::from_mode(0o755)).unwrap();
-    assert!(git(repo, &["add", "scripts"]).status.success());
-    assert!(git(repo, &["commit", "-qm", "ship the push gate"]).status.success());
-    let remote = repo.join("remote.git");
-    assert!(git(repo, &["init", "-q", "--bare", &remote.to_string_lossy()]).status.success());
-    git(repo, &["remote", "add", "origin", &remote.to_string_lossy()]);
-    let wt = repo.parent().unwrap().join(format!(
-        "{}-fast-rows-wt",
-        repo.file_name().unwrap().to_string_lossy()
-    ));
-    assert!(git(repo, &["worktree", "add", "-q", "-b", "factory/w", &wt.to_string_lossy(), "main"]).status.success());
-
-    TeamsManager::install_worker_pre_commit_hook(&wt).unwrap();
-    let hooks = git(&wt, &["rev-parse", "--path-format=absolute", "--git-path", "hooks"]);
-    let pre_push = std::path::PathBuf::from(String::from_utf8_lossy(&hooks.stdout).trim()).join("pre-push");
-    std::fs::write(&pre_push, "#!/bin/sh\n# Cassy factory worker push guard (old)\nexit 0\n").unwrap();
-    TeamsManager::install_worker_pre_commit_hook(&wt).unwrap();
-    assert_eq!(std::fs::read_to_string(&pre_push).unwrap(), TeamsManager::WORKER_PRE_PUSH_HOOK);
-
-    let push = crate::bounded_process::Command::new("git")
-        .args(["push", "origin", "factory/w"])
-        .env("CAS_AGENT_NAME", "w")
-        .env("CAS_ROOT", hook_cas_root.path())
-        .env_remove("CAS_SESSION_ID")
-        .env_remove("CAS_FACTORY_SESSION")
-        .current_dir(&wt)
-        .output()
-        .unwrap();
-    assert!(!push.status.success());
-    assert!(String::from_utf8_lossy(&push.stderr).contains(refusal));
-    let tip = String::from_utf8_lossy(&git(&wt, &["rev-parse", "HEAD"]).stdout).trim().to_string();
-    let stdin = std::fs::read_to_string(repo.join(".git/gate-stdin")).unwrap();
-    assert!(stdin.contains(&format!("refs/heads/factory/w {tip} refs/heads/factory/w ")), "{stdin}");
-    assert!(git(&remote, &["rev-parse", "--verify", "-q", "refs/heads/factory/w"]).stdout.is_empty());
-    let _ = git(repo, &["worktree", "remove", "--force", &wt.to_string_lossy()]);
+    for round in ["install", "refresh"] {
+        TeamsManager::install_worker_pre_commit_hook(&wt).unwrap();
+        std::fs::write(wt.join("note.txt"), round).unwrap();
+        git_ok(&wt, &["add", "note.txt"]);
+        // The commit guard needs the worker identity; only the push is under test.
+        git_ok(&wt, &["commit", "-q", "--no-verify", "-m", round]);
+        let owned = push(branch);
+        assert!(owned.status.success(), "{round}: {}", String::from_utf8_lossy(&owned.stderr));
+        assert_eq!(git_ok(&remote, &["rev-parse", branch]), git_ok(&wt, &["rev-parse", "HEAD"]));
+        assert!(!push("HEAD:refs/heads/factory/other").status.success(), "{round}");
+        assert!(git_ok(&remote, &["for-each-ref", "refs/heads/factory/other"]).is_empty());
+    }
+    git_ok(repo, &["worktree", "remove", "--force", &wt.to_string_lossy()]);
 }
 
 /// cas-fee3 (gabber CI audit): a worker push runs the project's declared

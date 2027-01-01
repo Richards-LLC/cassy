@@ -53,8 +53,6 @@ class AdmissionTests(unittest.TestCase):
         self.events = []
         self.env = dict(os.environ)
         self.env.pop(host.LEASE_ENV, None)
-        # Local-worker behaviour unless a test opts into the CI case (cas-f632).
-        self.env.pop('GITHUB_ACTIONS', None)
         # Never start or contact the host's real compiler-cache server.
         for key in ('RUSTC_WRAPPER', 'CARGO_BUILD_RUSTC_WRAPPER'):
             self.env.pop(key, None)
@@ -77,7 +75,7 @@ class AdmissionTests(unittest.TestCase):
             f"import sys,pathlib;sys.path.insert(0,{str(ROOT/'scripts')!r});"
             f"import importlib.util;spec=importlib.util.spec_from_file_location('worker',{str(ROOT/'scripts/worker-memory.py')!r});"
             "m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m);"
-            f"m.proof.memory_budget=lambda env:{budget!r};"
+            f"m.host_memory.memory_budget=lambda env:{budget!r};"
             f"sys.exit(m.run({[str(binary), str(marker), str(release)]!r},directory=pathlib.Path({str(self.pool)!r})))"
         )
         # A ceiling, not a delay: admission returns as soon as capacity frees.
@@ -228,28 +226,6 @@ with host.admission('worker',dict(__import__('os').environ),lambda env: (_ for _
             child = subprocess.run([sys.executable, '-c', program], env=env, capture_output=True, text=True)
             self.assertEqual(child.returncode, 0, child.stdout + child.stderr)
 
-    def test_cas_7b7b9_assembly_rows_get_no_host_descriptors_and_holder_tracks_them(self):
-        # Replaces the 4cb9 contract that merged intent/budget into the rows'
-        # inherited leases: rows now get none, the lock stays held, and every
-        # row's process group is tracked by the proof's lease holder.
-        tracked = []
-        def inspect(root, clone, env, *args):
-            record = json.loads(env[host.LEASE_ENV])
-            self.assertTrue(set(record['fds']).isdisjoint(worker.proof.release_scratch.inherited_leases(env)))
-            with host.private_file(self.pool/'intent.lock') as probe:
-                with self.assertRaises(BlockingIOError):
-                    fcntl.flock(probe, fcntl.LOCK_SH | fcntl.LOCK_NB)
-            self.assertEqual(len(worker.proof.release_scratch.CURRENT.spawn_hooks), 1)
-            tracked.append(worker.proof.release_scratch.CURRENT.spawn_hooks[0])
-            return 'ran'
-        with mock.patch.object(worker.proof, 'HOST_MEMORY_DIRECTORY', self.pool), \
-             mock.patch.object(worker.proof, '_run_contexts', side_effect=inspect), \
-             worker.proof.release_scratch.ChildScope() as scope:
-            self.assertEqual(worker.proof.run_contexts(self.root, self.root, self.env, self.root, self.root, {}), 'ran')
-            self.assertEqual(scope.spawn_hooks, [])
-        self.assertEqual(len(tracked), 1)
-        with self.admit('proof'): pass  # released on a normal return
-
     def daemonizing_program(self, pidfile):
         # Double fork + setsid: the grandchild leaves the command's process
         # group and session, like an sccache server, and outlives the command.
@@ -286,8 +262,8 @@ while not pathlib.Path({str(pidfile)!r}).exists(): time.sleep(.01)
     def test_cas_7b7b9_daemonized_child_does_not_keep_the_lease(self):
         pidfile = self.root / 'daemon-pid'
         self.addCleanup(self.kill_pidfile, pidfile)
-        with mock.patch.object(worker.proof, 'memory_budget', return_value=HIGH), \
-             mock.patch.object(worker.proof, 'positive_knob', return_value=None):
+        with mock.patch.object(host, 'memory_budget', return_value=HIGH), \
+             mock.patch.object(host, 'positive_knob', return_value=None):
             status = worker.run([sys.executable, '-c', self.daemonizing_program(pidfile)],
                                 env=self.env, directory=self.pool)
         self.assertEqual(status, 0)
@@ -306,7 +282,7 @@ while not pathlib.Path({str(pidfile)!r}).exists(): time.sleep(.01)
         launcher = (f"import sys,pathlib;sys.path.insert(0,{str(ROOT/'scripts')!r});"
                     f"import importlib.util;spec=importlib.util.spec_from_file_location('worker',{str(ROOT/'scripts/worker-memory.py')!r});"
                     "m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m);"
-                    f"m.proof.memory_budget=lambda env:{HIGH!r};"
+                    f"m.host_memory.memory_budget=lambda env:{HIGH!r};"
                     f"sys.exit(m.run([sys.executable,'-c',{program!r}],directory=pathlib.Path({str(self.pool)!r})))")
         # stderr is not a pipe: the orphaned command keeps its copy open.
         wrapper = subprocess.Popen([sys.executable, '-c', launcher], env=self.env,
@@ -623,59 +599,11 @@ with host.admission('worker',dict(os.environ),lambda env:{HIGH!r},directory=path
 
     def test_memory_pressure_aborts_only_owned_child_group(self):
         snapshots = iter([HIGH, dict(HIGH, budget_bytes=GIB)])
-        with mock.patch.object(worker.proof, 'memory_budget', side_effect=lambda _: next(snapshots)), \
-             mock.patch.object(worker.proof, 'positive_knob', return_value=None), \
+        with mock.patch.object(host, 'memory_budget', side_effect=lambda _: next(snapshots)), \
+             mock.patch.object(host, 'positive_knob', return_value=None), \
              self.assertRaises(ValueError):
             worker.run([sys.executable, '-c', 'import time;time.sleep(30)'], env=self.env, directory=self.pool)
         with self.admit('worker'): pass  # aborted command did not strand the lease
-
-    # cas-f632: merge-group runs 38639494500 and 38642065261 were stopped at
-    # this headroom mid-journeys on the self-hosted runner and ejected PR #1198.
-    def test_cas_f632_ci_job_under_low_headroom_runs_to_completion(self):
-        snapshots = iter([HIGH] + [dict(HIGH, available_bytes=17*GIB, budget_bytes=GIB)] * 1000)
-        ci = dict(self.env, GITHUB_ACTIONS='true')
-        with mock.patch.object(worker.proof, 'memory_budget', side_effect=lambda _: next(snapshots)), \
-             mock.patch.object(worker.proof, 'positive_knob', return_value=None):
-            started = time.monotonic()
-            code = worker.run([sys.executable, '-c', 'import time;time.sleep(2.5)'], env=ci, directory=self.pool)
-        self.assertEqual(code, 0)
-        self.assertGreaterEqual(time.monotonic() - started, 2.5, 'the guard polled while the job ran')
-        with self.admit('worker'): pass
-
-    def run_until_job_deadline(self, frees_at):
-        """worker.run under a 900 s job deadline on a fake admission clock: (result, seconds waited)."""
-        clock = [0.0]
-        admission_clock = mock.Mock(monotonic=lambda: clock[0], sleep=lambda secs: clock.__setitem__(0, clock[0] + secs))
-        run_clock = mock.Mock(time=time.time, sleep=lambda _: time.sleep(.01))
-        low = dict(HIGH, available_bytes=16*GIB, budget_bytes=4*GIB)
-        env = dict(self.env, GITHUB_ACTIONS='true', CAS_HOST_MEMORY_DEADLINE=str(int(time.time()) + 900),
-                   CAS_RELEASE_GATE_ASSEMBLY_MEMORY_POLL_SECS='60')
-        with mock.patch.object(host, 'time', admission_clock), mock.patch.object(worker, 'time', run_clock), \
-             mock.patch.object(worker.proof, 'memory_budget', side_effect=lambda _: HIGH if clock[0] >= frees_at else low), \
-             contextlib.redirect_stdout(io.StringIO()):
-            try:
-                return worker.run([sys.executable, '-c', 'pass'], env=env, directory=self.pool), clock[0]
-            except host.NotStarted as refused:
-                return refused, clock[0]
-
-    def test_ci_admission_waits_past_600s_until_memory_frees(self):
-        self.assertEqual(self.run_until_job_deadline(frees_at=700), (0, 720))
-
-    def test_ci_admission_expires_at_the_job_deadline(self):
-        refused, waited = self.run_until_job_deadline(frees_at=float('inf'))
-        self.assertIsInstance(refused, host.NotStarted)
-        self.assertIn(waited, (899, 900))
-        self.assertEqual(refused.memory['budget_bytes'], 4*GIB)
-
-    def test_cas_f632_only_github_actions_true_is_a_ci_job(self):
-        for value in ('false', '1', ''):
-            with self.subTest(GITHUB_ACTIONS=value):
-                snapshots = iter([HIGH, dict(HIGH, budget_bytes=GIB)])
-                with mock.patch.object(worker.proof, 'memory_budget', side_effect=lambda _: next(snapshots)), \
-                     mock.patch.object(worker.proof, 'positive_knob', return_value=None), \
-                     self.assertRaises(ValueError):
-                    worker.run([sys.executable, '-c', 'import time;time.sleep(30)'],
-                               env=dict(self.env, GITHUB_ACTIONS=value), directory=self.pool)
 
     # cas-833e: a background assembly proof held intent for its whole run, and
     # QA browser runs timed out at 600 s. One bounded "taste lane" run is
@@ -726,15 +654,39 @@ with host.admission('worker',dict(os.environ),lambda env:{HIGH!r},directory=path
                     self.fail('worker admitted over a proof')
 
     def test_cas_833e_proof_budget_counts_the_live_taste_lane(self):
-        proof = worker.proof
         snapshot = {'total_bytes': 64*GIB, 'available_bytes': 40*GIB, 'source': 'fixture'}
-        with mock.patch.object(proof, 'memory_snapshot', return_value=snapshot), \
-             mock.patch.object(proof, 'HOST_MEMORY_DIRECTORY', self.pool):
-            self.assertEqual(proof.memory_budget({})['budget_bytes'], 24*GIB)
+        with mock.patch.object(host, 'memory_snapshot', return_value=snapshot), \
+             mock.patch.object(host, 'DIRECTORY', self.pool):
+            self.assertEqual(host.memory_budget({})['budget_bytes'], 24*GIB)
             with self.admit('proof'), self.taste():
-                budget = proof.memory_budget({})
+                budget = host.memory_budget({})
                 self.assertEqual(budget['taste_lane_bytes'], 4*GIB)
                 self.assertEqual(budget['budget_bytes'], 20*GIB)
+
+    def test_memory_budget_keeps_its_reserve_floor_and_refuses_bad_input(self):
+        small = {'total_bytes': 16*GIB, 'available_bytes': 9*GIB, 'source': 'fixture'}
+        with mock.patch.object(host, 'memory_snapshot', return_value=small), \
+             mock.patch.object(host, 'DIRECTORY', self.pool):
+            self.assertEqual(host.memory_budget({})['reserve_bytes'], 8*GIB)
+            for value in ('', '0', '-1', 'auto', '1.5'):
+                with self.subTest(value=value), self.assertRaises(ValueError):
+                    host.memory_budget({'CAS_RELEASE_GATE_ASSEMBLY_RESERVE_GIB': value})
+        with mock.patch.object(host, 'memory_snapshot', side_effect=OSError('unavailable')), \
+             self.assertRaises(ValueError):
+            host.memory_budget({})
+
+    def test_linux_memory_probe_uses_available_not_free(self):
+        with mock.patch.object(host.platform, 'system', return_value='Linux'), \
+             mock.patch.object(Path, 'read_text', return_value='MemTotal: 64000 kB\nMemFree: 1 kB\nMemAvailable: 40000 kB\n'):
+            self.assertEqual(host.memory_snapshot()['available_bytes'], 40000 * 1024)
+
+    def test_macos_memory_probe_uses_actual_page_size_without_double_counting(self):
+        vm = ('Mach Virtual Memory Statistics: (page size of 16384 bytes)\n'
+              'Pages free: 100.\nPages inactive: 200.\nPages speculative: 50.\n'
+              'Pages purgeable: 80.\nPages occupied by compressor: 900.\n')
+        with mock.patch.object(host.platform, 'system', return_value='Darwin'), \
+             mock.patch.object(host.subprocess, 'check_output', side_effect=[str(48*GIB).encode(), vm]):
+            self.assertEqual(host.memory_snapshot()['available_bytes'], 350 * 16384)
 
     def test_cas_833e_nested_admission_reuses_a_taste_lease(self):
         with self.admit('proof'), self.taste() as (env, fds):
@@ -764,12 +716,12 @@ with host.admission('worker',dict(os.environ),lambda env:{HIGH!r},directory=path
         breach = dict(HIGH, available_bytes=GIB, budget_bytes=0)
         command = [sys.executable, '-c', 'import time;time.sleep(.3)']
         with self.admit('proof'):
-            with mock.patch.object(worker.proof, 'memory_budget', return_value=at_peak), \
+            with mock.patch.object(host, 'memory_budget', return_value=at_peak), \
                  mock.patch.object(worker, 'taste_eligible', return_value=True):
                 self.assertEqual(worker.run(command, env=dict(self.env, CAS_RELEASE_GATE_ASSEMBLY_MEMORY_POLL_SECS='1'),
                                             directory=self.pool), 0)
             snapshots = iter([at_peak, breach])
-            with mock.patch.object(worker.proof, 'memory_budget', side_effect=lambda _: next(snapshots, breach)), \
+            with mock.patch.object(host, 'memory_budget', side_effect=lambda _: next(snapshots, breach)), \
                  mock.patch.object(worker, 'taste_eligible', return_value=True), \
                  self.assertRaises(ValueError):
                 worker.run([sys.executable, '-c', 'import time;time.sleep(30)'], env=self.env, directory=self.pool)

@@ -50,24 +50,10 @@ Use `scripts/visual-qa-allowlist.json` only for intentional exceptions. Every en
 finding `type`, an element `selector`, and a specific `reason`; the generated Markdown receipt keeps
 the allowlisted count visible for review.
 
-## CI check names are pinned
+## Testing
 
-CI job names are not free text. `docs/branch-protection/main-ruleset.json` lists required
-status checks for `main` by their exact job `name:`: the outer job in
-`.github/workflows/full-validation.yml` for merge-queue runs, and the
-`fast-validation` job in `.github/workflows/ci.yml` for other events. GitHub matches required
-checks by name string.
-
-Currently required: `Fast Validation`. There is no `macOS Check` job (cas-4d76);
-Release Prebuild retains pre-publish macOS proof.
-
-The heavy-tier guards (`Test Compile Guard`, `Panic Isolation`, `Build Benchmark & Timings`)
-are deliberately not required: their `if:` conditions skip pull requests and merge-group trees,
-so requiring one would make every PR wait forever on a check that cannot run. Keep it that way
-unless their triggers change.
-
-See [docs/branch-protection/README.md](docs/branch-protection/README.md) for the full ruleset
-and the rationale.
+No CI runs on a push or pull request. Run the tests that cover your change and name them
+in the pull request. See [build and test policy](cas-cli/docs/CONTRIBUTING.md#build-and-test-policy).
 
 ## Code of Conduct
 

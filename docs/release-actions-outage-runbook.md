@@ -7,9 +7,9 @@ Use this only when [GitHub Status](https://www.githubstatus.com/) reports **Acti
 1. Check GitHub Status and the queued timestamp. A queued run is an outage signal, not evidence that the release source is bad.
 2. Queue **one fresh rerun** after recovery is indicated. Do not repeatedly rerun an outage-era job: during the 2026-08-17 incident, those runs stayed wedged while newly-created runs progressed.
 3. Do not foreground-watch `gh run watch` or poll in a loop. In a factory session, record the run URL/ID, set a Cassy reminder, end the turn, and check once when it fires. A 10–15 minute reminder is appropriate while GitHub Status remains degraded.
-4. If Actions still cannot publish and the release owner accepts the missing CI evidence, build the Linux asset below. The GitHub REST/Release API can remain available while Actions runners are not.
+4. If Actions still cannot publish and the release owner accepts publishing by hand, build the Linux asset below. The GitHub REST/Release API can remain available while Actions runners are not.
 
-Git-over-SSH may also remain healthy while GitHub’s merge API returns 5xx. It does not bypass protected-main checks: keep the release-source PR open and merge it through the normal protected-branch path after recovery.
+Git-over-SSH may also remain healthy while GitHub’s merge API returns 5xx. It does not change who may update `main`: keep the release-source PR open and merge it with `scripts/release.sh` after recovery.
 
 ## Linux x86_64 fallback artifact
 
@@ -39,7 +39,7 @@ rm -rf "$STAGE"
 sha256sum "$OUT/cas-x86_64-unknown-linux-gnu.tar.gz"
 ```
 
-There is no scripted local publisher (cas-f95b): `scripts/release.sh` prepares a release in its epic PR and `release.yml` publishes it. An outage publication is this manual procedure, and it still needs both assets and the published-asset receipt.
+There is no scripted local publisher (cas-f95b): `scripts/release.sh` prepares a release in its `release/v*` PR and `release.yml` publishes it. An outage publication is this manual procedure, and it still needs both assets and the published-asset receipt.
 
 ## macOS ARM64 is not optional
 

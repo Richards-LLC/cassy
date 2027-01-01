@@ -27,7 +27,7 @@ fn refusal_codes_as(tool_input: serde_json::Value, agent_id: Option<&str>) -> Op
 
 const LONG: &[&str] = &[
     "scripts/release.sh 9.99.0",
-    "bash -lc 'scripts/release-gate.sh'",
+    "bash -lc 'scripts/release.sh 9.99.0'",
     "cd cas-cli && timeout 300 cargo nextest run -p cas --lib -E 'test(gates::registry_tests)'",
     "cargo build --release",
     "npm --prefix cas-hub run build",

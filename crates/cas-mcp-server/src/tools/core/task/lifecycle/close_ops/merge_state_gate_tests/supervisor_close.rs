@@ -264,7 +264,7 @@ pub async fn run_epic_close_fixture_cas_7e91e(
         "id": epic.id,
         "supervisor_override": !owner_verification && ci.is_none_or(|(_, override_requested)| override_requested),
         "reason": "inspected every terminal child delivery against main",
-        "stranded_branch_override": "inspected every child lane: each factory branch and anchor is deleted locally and on origin after its delivery shipped",
+        "stranded_branch_override": (children > 0).then_some("inspected every child lane: each factory branch and anchor is deleted locally and on origin after its delivery shipped"),
     }))
     .unwrap();
     let mut response = service.task(Parameters(request.clone())).await.unwrap();
@@ -523,6 +523,7 @@ async fn landed_epic_ci_close_cas_7e91e(
         checks,
         override_requested,
         None,
+        ("acme/epic", "merged"),
     )
     .await
     .0
@@ -539,6 +540,7 @@ async fn landed_epic_close_gh2825(
     checks: &str,
     override_requested: bool,
     proof: Option<bool>,
+    (repository, landing): (&str, &str),
 ) -> (EpicCloseRun, String) {
     let gh = format!(
         r#"#!/bin/sh
@@ -546,6 +548,9 @@ printf '%s\n' "$*" >> gh-requests.log
 case "$1 $2" in
 'repo view') printf '%s\n' '{{"nameWithOwner":"acme/epic"}}' ;;
 'api graphql') printf '%s\n' '{queue}' ;;
+'pr list')
+  printf '[{{"state":"MERGED","headRefName":"epic/landed","headRefOid":"%s","baseRefName":"main","isCrossRepository":false,"mergeCommit":{{"oid":"%s"}}}}]' \
+    "$(git rev-parse epic/landed)" "$(git rev-parse origin/main)" ;;
 'api --method')
   case "$4" in
   repos/acme/epic/branches/main/protection/required_status_checks)
@@ -557,7 +562,7 @@ case "$1 $2" in
 *) exit 97 ;;
 esac
 "#
-    );
+    ).replace("acme/epic", repository);
     let mut main_sha = String::new();
     let run = run_epic_close_fixture_cas_7e91e(
         0,
@@ -567,8 +572,19 @@ esac
             std::fs::write(p.join("delivery.js"), "export const delivered = true;\n").unwrap();
             git(p, &["add", "delivery.js"]);
             git(p, &["commit", "-q", "-m", "main integration"]);
-            git(p, &["push", "-q", "origin", "main"]);
             git(p, &["branch", "epic/landed", "main"]);
+            if landing == "rebased" {
+                git(p, &["commit", "-q", "--amend", "-m", "rebased integration"]);
+            }
+            git(p, &["push", "-q", "origin", "main", "epic/landed"]);
+            if landing == "stale" {
+                git(p, &["checkout", "-q", "epic/landed"]);
+                std::fs::write(p.join("late.js"), "export const late = true;\n").unwrap();
+                git(p, &["add", "late.js"]);
+                git(p, &["commit", "-q", "-m", "work after landing"]);
+                git(p, &["push", "-q", "origin", "epic/landed"]);
+                git(p, &["checkout", "-q", "main"]);
+            }
             main_sha = rev_parse_local(p, "main");
             let notes = proof.map_or_else(String::new, |current| {
                 let head = if current { &main_sha } else { &old };
@@ -634,7 +650,7 @@ async fn epic_close_falls_back_to_exact_sha_ci_without_required_check_metadata_g
         ("token lacks the scope", &no_scope, green, None, false),
         ("transport failure", &transport, green, None, false),
     ] {
-        let (run, sha) = landed_epic_close_gh2825(no_queue, protection, checks, false, proof).await;
+        let (run, sha) = landed_epic_close_gh2825(no_queue, protection, checks, false, proof, ("acme/epic", "merged")).await;
         assert_eq!(run.task.status == TaskStatus::Closed, closes, "{case}: {}", run.text);
         assert_eq!(run.is_error, !closes, "{case}: {}", run.text);
         if !closes {
@@ -645,6 +661,24 @@ async fn epic_close_falls_back_to_exact_sha_ci_without_required_check_metadata_g
                 run.text
             );
         }
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn epic_close_owes_no_ci_only_in_cassy() {
+    let required = r#"printf '%s\n' '{"checks":[{"context":"Tests","app_id":null}]}'"#;
+    for (repository, landing, closes) in [
+        ("Richards-LLC/cassy", "merged", true),
+        ("Richards-LLC/cassy", "rebased", true),
+        ("Richards-LLC/cassy", "stale", false),
+        ("acme/epic", "merged", false),
+        ("acme/epic", "rebased", false),
+    ] {
+        let (run, _) = landed_epic_close_gh2825(r#"{"data":{"repository":{"mergeQueue":null}}}"#,
+            required, r#"{"check_runs":[]}"#, false, None, (repository, landing)).await;
+        assert_eq!(run.task.status == TaskStatus::Closed, closes, "{repository} {landing}: {}", run.text);
+        assert_eq!(crate::gates::codes_in(&run.text).contains(&"G-71"), repository == "acme/epic", "{repository} {landing}: {}", run.text);
     }
 }
 

@@ -267,7 +267,7 @@ triaged here.
 
 - **A message joins at the next step and never interrupts a tool or a generation.** **[D, M]** → ✅
 - **On a local model, re-reading prompts costs more than writing:** 7,353 s against 5,210 s over 477 requests. Four slots
-  share one 131,072-token cache with `--cache-ram 0`, so parallel sessions push each other out. **[M]** → 🔧 fix the
+  share one 131,072-token cache with `--cache-ram 0`. **[M]** Parallel sessions probably push each other out **[I]**. → 🔧 fix the
   server's cache settings first (not tested yet), then measure again, #3059.
 - **Over ACP a second `session/prompt` is refused, but `_session/steering` is accepted.** **[M]** It is also in 2.6.4 and
   2.6.7 **[D]**. → 🔧 #3057, before ACP becomes the default.

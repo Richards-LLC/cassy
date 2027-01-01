@@ -2,12 +2,12 @@
 
 January 1, 2027. Covers Claude Code 2.1.358, Codex CLI 0.179.0, Antigravity CLI (`agy`) 1.6.7 and OpenCode 2.7.0, all on Linux, with Cassy 5.48.1 and 5.48.2. Grok has [a short section](#grok-not-covered).
 
-**Getting the message to the harness is not the problem; waiting for the supervisor is.** Long waits come from long turns, and each harness needs a different fix:
+**Getting the message to the harness is not the problem; waiting for the supervisor is.** Long waits come from long turns **[M]**, and each harness needs a different fix:
 
 - **Codex** has the message in about a second, but Cassy's own prompt tells it to hold the answer until the turn ends. **[M, D]**
 - **Antigravity** held the message until the turn ended, because of a default setting. **[M, D]**
 - **Claude Code** posts a first line quickly, then works for minutes before the final answer. **[M]**
-- **OpenCode on a local model** spends more time re-reading long conversations than writing, because parallel sessions push each other out of the server's prompt cache. **[M]**
+- **OpenCode on a local model** spends more time re-reading long conversations than writing **[M]**, most likely because parallel sessions push each other out of the server's prompt cache **[I]**.
 
 The target is a real answer within 30 seconds typically, and within 60 seconds nine times in ten, while work is running.
 
@@ -15,7 +15,7 @@ Every claim carries a label: **[M]** measured, **[D]** documented or read in sou
 
 ## What Cassy should change
 
-The order is a judgement across harnesses, by expected effect on waiting time **[I]**. Status is as of the evening of January 1, 2027; the issues hold the current state.
+The order is a judgement across harnesses, by expected effect on waiting time **[I]**. Status is as of the evening of January 1, 2027; it comes from GitHub and `main` **[D]**, and the issues hold the current state.
 
 | Rank | Change | Harness | Why | Status |
 | --- | --- | --- | --- | --- |
@@ -24,14 +24,14 @@ The order is a judgement across harnesses, by expected effect on waiting time **
 | 3 | Fix the model server's prompt-cache settings, so parallel sessions stop pushing each other out. This is a server setting, not Cassy code | OpenCode, local models | Reading prompts took 7,353 s, against 5,210 s of writing **[M]** | **Not tested yet**, [#3059](https://github.com/Richards-LLC/cassy/issues/3059) |
 | 4 | Front desk: Cassy answers from facts it already holds while the model is busy | OpenCode, local models | 17 of 24 messages arrived during a model step, reading or writing **[M]**. Measure again after rank 3, which may remove most of the need **[I]** | Design proof in progress, [#3059](https://github.com/Richards-LLC/cassy/issues/3059) |
 | 5 | Move a supervisor's foreground command to the background after 15 s, and tell the model about background work | OpenCode | Real status answer in 6–9 s, where there was none before the job ended **[M]** | Open, [#3058](https://github.com/Richards-LLC/cassy/issues/3058) |
-| 6 | Send mid-turn messages through `_session/steering` over ACP | OpenCode | Without it, switching to ACP makes OpenCode slower to reach than the terminal **[M, D]** | In progress, [#3057](https://github.com/Richards-LLC/cassy/issues/3057) |
+| 6 | Send mid-turn messages through `_session/steering` over ACP | OpenCode | Cassy's ACP path holds a message to the end of the turn **[D]**, so switching to ACP would make OpenCode slower to reach than the terminal **[I]** | In progress, [#3057](https://github.com/Richards-LLC/cassy/issues/3057) |
 | 7 | Use ACP by default where the harness has it. Needs rank 6 for OpenCode, and no lost messages or killed background work for Antigravity | Antigravity, OpenCode | ACP takes messages mid-turn on both **[M]** | In progress, [#3050](https://github.com/Richards-LLC/cassy/issues/3050). The lost-message fix is on `main` ([#3061](https://github.com/Richards-LLC/cassy/pull/3061)) |
 | 8 | Hand long questions to a background agent (Claude), wake on a finished job (Codex), reply before working (Antigravity), and use Claude's send-now key while a tool runs | Claude, Codex, Antigravity | See [each harness](#each-harness) | In progress, [#3060](https://github.com/Richards-LLC/cassy/issues/3060) |
 | 9 | Link progress notes to the question they answer. `mirror_note` in `commander_mirror.rs` always sends `reply_to: null` | Claude, Codex | Early replies reach Commander, but the question stays open **[M, D]** | No issue found |
 | 10 | Keep the conversation and the Cassy tools across a reload | OpenCode | A restart loses the conversation every time **[M]** | In progress, [#3056](https://github.com/Richards-LLC/cassy/issues/3056) |
 | 11 | Offer thinking levels for a running OpenCode supervisor | OpenCode | Cassy's choice, not an OpenCode limit **[D]**. Control, not speed | In progress, [#3054](https://github.com/Richards-LLC/cassy/issues/3054) |
 
-Claude Code and Codex should stay on the terminal. Neither has ACP of its own, and an adapter would not answer sooner.
+Claude Code and Codex should stay on the terminal. Neither has ACP of its own **[M]**. An adapter would probably not answer sooner **[I]**; neither adapter was run.
 
 ## Comparison
 
@@ -115,13 +115,13 @@ Cassy paths were read at `23cb62899c`, and the reload paths at `8ce2e47d5b`.
 - **Why the rule exists.** [An earlier spike](../notes/2026-10-27-codex-vs-claude-supervisor-spike.md) measured 718 commentary messages and 18 s added before the final answer **[M]**. The new wording must therefore keep worker and CI notices silent; the first draft did not, and Codex commented on a routine notice **[M]**.
 - **Long commands are not the main cause.** Tools took a median 20% of the wait, over a median 49 short calls. Of the 97 slow answers, 14 had one tool wait of 60 s or more. **[M]**
 - **Nothing wakes an idle Codex** when its background command or subagent ends **[M]**. `wake_on_agent_messages` exists, but is off and under development **[M]**. Cassy needs its own process-exit event **[I]**.
-- **ACP: no.** The adapter, [`codex-acp`](https://github.com/agentclientprotocol/codex-acp) 2.18.0, is a Node layer over the same [app server](https://learn.chatgpt.com/docs/app-server) and would lose the Codex screen **[D]**. Steering works there, but so does today's terminal route **[M]**. If Cassy later wants structured events, build on the app server directly **[I]**.
+- **ACP: no.** The adapter, [`codex-acp`](https://github.com/agentclientprotocol/codex-acp) 2.18.0, is a Node layer over the same [app server](https://learn.chatgpt.com/docs/app-server) **[D]** and would lose the Codex screen **[I]**. Steering works there, but so does today's terminal route **[M]**. If Cassy later wants structured events, build on the app server directly **[I]**.
 
 ### Antigravity
 
 - **Cause.** The terminal's default queue holds a message until the turn ends, and supervisor turns are long chains of short steps. The next model step came a median 10 s after the message arrived (90th percentile 28 s, worst 198 s). **[M]**
 - **Three parts were needed** **[D]**, all now on `main`: set `queuedMessages` to `send-immediately`, show text that sits beside a tool call, and mark a steered message as seen. `send-immediately` applies to everything typed into the pane, including worker notices **[I]**.
-- **Some waits remain.** Of 39 answers over 5 minutes, 11 were to messages seen within 5 s: the supervisor did the work first **[M]**. Faster delivery cannot fix those.
+- **Some waits remain.** Of 39 answers over 5 minutes, 11 were to messages seen within 5 s: the supervisor did the work first **[M]**. Faster delivery cannot fix those **[I]**.
 - **ACP: yes, once two faults are fixed.**
   - `agy` refuses a prompt with error -32603 while a permission request is open, and Cassy dropped the text **[M]**. It now retries, on `main` **[D]**.
   - ACP cancel killed a background command **[M]**, and Cassy's host sends the same cancel for an urgent message **[I]**. That fix is in progress.
@@ -133,6 +133,7 @@ Cassy paths were read at `23cb62899c`, and the reload paths at `8ce2e47d5b`.
   - Reading prompts took 7,353 s and writing took 5,210 s. Writing ran at 62 tokens per second at the median, 119 at best.
   - 32 requests re-read 40,000 tokens or more. Together they took 5,114 s, the worst 523 s.
   - Four slots share one 131,072-token cache, and the RAM prompt cache is off (`--cache-ram 0`). The log shows 45 slot purges and 28 forced full re-reads.
+  - That parallel sessions cause the re-reads is the likely explanation, not a tested one **[I]**.
 - **Fix the cache settings first, then measure again.** No other setting has been tried yet.
 - **Tools are not the cause.** In two local-model supervisors, model steps took 8,740 s, including prompt reading, against 642 s in tools. No message arrived during a tool call longer than 1 s. **[M]**
 - **The front desk is not proven.** Three standalone requests to the same model server finished in 2.6, 3.6 and 12.1 s, all correct **[M]**. It has not been tested inside Cassy, and its answers must be marked as Cassy's. It also takes a slot and cache space, so it could cause the re-read it is meant to hide **[I]**.

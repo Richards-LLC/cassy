@@ -412,7 +412,7 @@ impl SqliteVerificationStore {
             dispatch_id: row.get(6)?,
             issuer_agent_id: row.get(7)?,
             status,
-            rejection: detail.as_deref().and_then(|json| serde_json::from_str(json).ok()).unwrap_or_default(),
+            rejection: Verification::rejection_from_detail(detail.as_deref()),
             confidence: row.get(9)?,
             summary: row.get(10)?,
             files_reviewed,
@@ -439,6 +439,7 @@ impl SqliteVerificationStore {
                 let severity = IssueSeverity::from_str(&severity_str).unwrap_or_default();
 
                 Ok(VerificationIssue {
+                    prior_blocker: None,
                     impact: row.get::<_, Option<String>>(8)?.and_then(|value| serde_json::from_str(&value).ok()),
                     triage: serde_json::from_str(&row.get::<_, String>(7)?).unwrap_or_default(),
                     file: row.get(0)?,
@@ -489,6 +490,7 @@ impl SqliteVerificationStore {
             Ok((
                 vid,
                 VerificationIssue {
+                    prior_blocker: None,
                     impact: row.get::<_, Option<String>>(9)?.and_then(|value| serde_json::from_str(&value).ok()),
                     triage: serde_json::from_str(&row.get::<_, String>(8)?).unwrap_or_default(),
                     file: row.get(1)?,

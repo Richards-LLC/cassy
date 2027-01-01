@@ -177,6 +177,28 @@ async fn keep_refused_for_repeat_blocker_or_negative_verdict() {
 }
 
 #[tokio::test]
+async fn no_code_repeat_review_requires_the_delivered_reference() {
+    let mut env = TestEnvGuard::temp_home();
+    let f = fixture(&mut env, "main");
+    let id = "cas-6bad";
+    let mut report = assigned(id, TaskType::Chore, "main");
+    report.status = TaskStatus::AwaitingMerge;
+    report.execution_note = Some("no-code".into());
+    report.external_ref = Some(PROOF.into());
+    f.put(&report);
+    env.set("CAS_AGENT_ROLE", "supervisor");
+    reject_repeat_review_gh2373(&f, id, "Missing totals").await;
+    reject_repeat_review_gh2373(&f, id, "Missing units").await;
+    let rule = |source: &str| f.supervisor.task(Parameters(serde_json::from_value(serde_json::json!({
+        "action":"request_changes", "id":id,
+        "reason":format!("approach: simplify\nworker: {WORKER}\nsource: {source}\ncorrection: label the columns\nrationale: disambiguate units"),
+    })).unwrap()));
+    assert!(rule("unrelated report").await.unwrap_err().message.contains("external reference"));
+    rule(PROOF).await.unwrap();
+    assert_eq!(f.task(id).status, TaskStatus::Open);
+}
+
+#[tokio::test]
 async fn repeat_review_admits_repair_without_published_table_cas_09b9() {
     let mut env = TestEnvGuard::temp_home();
     let target = "epic/review-fixture";
@@ -344,6 +366,10 @@ async fn a_second_outside_rejection_waits_for_a_ruling_on_the_approach_cas_1182(
     assert!(earlier[0]["repair"].as_str().unwrap().contains("retry only the failed rows"), "{earlier:?}");
     assert!(prompt.contains(crate::mcp::tools::core::workflow::premerge_verification::automatic::APPROACH_REVIEW));
 
+    // A refused decision cannot turn the verdict for this delivery into round three.
+    call(&f.supervisor, serde_json::json!({"action":"notes", "id":id, "note_type":"decision", "notes":"approach: simplify"})).await;
+    assert!(cas_review_facts::rejections::approach_ruling_owed(&f.cas_dir(), id, None).unwrap().is_some());
+
     // Once recorded, that rejection holds the next version whoever moves it:
     // the daemon following the push, the supervisor's merge or the worker's close.
     reject_repeat_review_gh2373(&f, id, "The kept row overwrites a newer one").await;
@@ -459,7 +485,7 @@ async fn three_failed_rounds_stop_every_repair_until_the_operator_allows_one_cas
     };
 
     env.set("CAS_AGENT_ROLE", "supervisor");
-    reject_repeat_review_gh2373(&f, id, "The kept row overwrites a newer one").await;
+    reject_with_approach(&f, id, "The kept row overwrites a newer one", false).await;
     let mut repairs = 0;
     for round in 1..=52 {
         env.set("CAS_AGENT_ROLE", "supervisor");
@@ -550,6 +576,10 @@ async fn three_failed_rounds_stop_every_repair_until_the_operator_allows_one_cas
         assert!(send_back(&format!("approach: simplify operator #{}", says(other))).await.is_err(), "{other}");
     }
     let allowed = format!("approach: simplify operator #{}\nReview found a lost row", says(&format!("one more round on {id}")));
+    let keep = allowed.replace("simplify", "keep the queue");
+    note(&keep).await;
+    assert!(review().is_err(), "an operator citation cannot override a negative approach verdict");
+    assert!(send_back(&keep).await.unwrap_err().message.contains("Cannot keep this approach"));
     send_back(&allowed).await.unwrap();
     env.set("CAS_AGENT_ROLE", "worker");
     repair(53).await;

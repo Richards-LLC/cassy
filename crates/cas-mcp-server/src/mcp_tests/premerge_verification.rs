@@ -559,11 +559,13 @@ fn repair_review_blocks_only_repaired_code_or_regressions_cas_aa157() {
     let (second, review) = dispatch(&task);
     assert_eq!(review["mode"], "delta", "{review}");
     assert_eq!(review["known_limits"][0]["problem"], "An unavailable mirror hides payments", "{review}");
+    let route = "GET /private/one failed";
     let (verdict, severities) = judge(&second, verified, &[
-        finding("src/detect.ts", 5, "correctness", "A reopened invoice stays paid", &likely),
+        finding("src/detect.ts", 5, "correctness", route, &likely),
         finding("src/detect.ts", 6, "correctness", "Refunds still count as paid", &likely)]);
     assert_eq!((verdict.status, severities), (Rejected, vec![Blocking, Warning]));
     assert!(verdict.summary.starts_with("Known limits: 1 finding(s)"), "{}", verdict.summary);
+    let keys = verdict.rejection.blockers.clone();
     record(&second, verdict, "ver-546c961e3282");
 
     let header = "// totals v2\n// owner: billing\n";
@@ -573,7 +575,13 @@ fn repair_review_blocks_only_repaired_code_or_regressions_cas_aa157() {
     run(repo, &["checkout", "-q", "main"]);
     commit_detect(header, &[delivered, repair, (30, "const l30 = mirror() ?? [];")], "repair 2");
     let (third, review) = dispatch(&task);
-    assert_eq!(review["prior_blocking_findings"][0]["problem"], "A reopened invoice stays paid", "{review}");
+    let shown = review["prior_blocking_findings"][0]["problem"].as_str().unwrap();
+    assert!(shown.contains("[REDACTED_PATH]"), "{review}");
+    for problem in [route, shown] {
+        let (verdict, severities) = judge(&third, verified, &[finding("src/detect.ts", 7, "correctness", problem, &likely)]);
+        assert_eq!(severities, [Blocking]);
+        assert_eq!(verdict.rejection.blockers[0], keys[0]);
+    }
     let limits: Vec<_> = review["known_limits"].as_array().unwrap().iter()
         .map(|limit| limit["problem"].as_str().unwrap()).collect();
     assert_eq!(limits, ["Refunds still count as paid", "An unavailable mirror hides payments"], "{review}");
@@ -588,8 +596,8 @@ fn repair_review_blocks_only_repaired_code_or_regressions_cas_aa157() {
         (verified, finding("src/detect.ts", 33, "correctness", "The mirror cache never expires", &likely), Approved, Warning),
         (verified, finding("src/detect.ts", 1, "correctness", "The header names the wrong owner", &likely), Approved, Warning),
         (verified, file_only, Approved, Warning),
-        (verified, finding("src/detect.ts", 7, "correctness", "A reopened invoice stays paid", &likely), Rejected, Blocking),
-        (verified, finding("src/detect.ts", 20, "correctness", "A reopened invoice stays paid", &likely), Approved, Warning),
+        (verified, finding("src/detect.ts", 7, "correctness", "GET /private/two failed", &likely), Approved, Warning),
+        (verified, finding("src/detect.ts", 20, "correctness", route, &likely), Approved, Warning),
         (verified, finding("src/detect.ts", 32, "correctness", "The fallback drops the last order", &likely), Rejected, Blocking),
         (verified, finding("src/service.ts", 20, "correctness", "Report totals skip merged deals", &regression), Rejected, Blocking),
         ("AC1: NOT VERIFIED - totals still include paid orders",

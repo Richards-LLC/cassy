@@ -1046,6 +1046,11 @@ impl ReviewImpact {
 /// An issue found during verification
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VerificationIssue {
+    /// Only the server can link a verbatim restatement of a redacted finding
+    /// to its original identity. Keep the link with the issue during sorting.
+    #[serde(skip)]
+    pub prior_blocker: Option<String>,
+
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub impact: Option<ReviewImpact>,
 
@@ -1081,6 +1086,16 @@ pub struct VerificationIssue {
 }
 
 impl VerificationIssue {
+    pub fn blocker_key(&self) -> String {
+        use sha2::{Digest, Sha256};
+        let mut hash = Sha256::new();
+        for field in [self.file.trim().trim_start_matches("./"), &self.category, &self.problem] {
+            hash.update((field.len() as u64).to_be_bytes());
+            hash.update(field.as_bytes());
+        }
+        format!("{:x}", hash.finalize())
+    }
+
     /// The file to show for this issue: a finding with no file is about the
     /// whole delivery.
     pub fn file_label(&self) -> &str {
@@ -1101,6 +1116,7 @@ impl VerificationIssue {
     /// Create a new verification issue
     pub fn new(file: String, category: String, problem: String) -> Self {
         Self {
+            prior_blocker: None,
             impact: None,
             triage: FindingTriage::default(),
             file,
@@ -1123,6 +1139,7 @@ impl VerificationIssue {
         suggestion: Option<String>,
     ) -> Self {
         Self {
+            prior_blocker: None,
             impact: None,
             triage: FindingTriage::default(),
             file,
@@ -1138,6 +1155,7 @@ impl VerificationIssue {
     /// Create a warning issue
     pub fn warning(file: String, category: String, problem: String) -> Self {
         Self {
+            prior_blocker: None,
             impact: None,
             triage: FindingTriage::default(),
             file,
@@ -1434,20 +1452,16 @@ impl Verification {
         self.confidence = Some(confidence.clamp(0.0, 1.0));
     }
 
+    pub fn rejection_from_detail(detail: Option<&str>) -> RejectionFacts {
+        detail.and_then(|json| serde_json::from_str(json).ok()).unwrap_or_default()
+    }
+
     /// Capture once, after policy and ordering, before any text is redacted.
     /// Line numbers and suggested repairs may change without fixing the bug.
     pub fn identify_blockers(&mut self) {
-        use sha2::{Digest, Sha256};
         if self.is_rejected() && self.rejection.blockers.is_empty() {
             self.rejection.blockers = self.issues.iter().map(|issue| {
-                self.is_blocking_issue(issue).then(|| {
-                    let mut hash = Sha256::new();
-                    for field in [&issue.file, &issue.category, &issue.problem] {
-                        hash.update((field.len() as u64).to_be_bytes());
-                        hash.update(field.as_bytes());
-                    }
-                    format!("{:x}", hash.finalize())
-                })
+                self.is_blocking_issue(issue).then(|| issue.prior_blocker.clone().unwrap_or_else(|| issue.blocker_key()))
             }).collect();
         }
     }

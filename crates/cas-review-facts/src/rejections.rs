@@ -334,10 +334,14 @@ pub fn refuse_past_limit(root: &Path, task_id: &str) -> Result<(), McpError> {
     }
 }
 
+fn delivery_worker(task: &cas_types::Task) -> Option<&str> {
+    task.deliverables.factory_branch_start.as_ref().map(|start| start.assignee.as_str()).or(task.assignee.as_deref())
+}
+
 /// Each field occupies its own line. Compare the whole path, including spaces.
 /// The worker name references the session without copying private transcript text.
-fn cites_candidate(root: &Path, task: &cas_types::Task, head: &str, text: &str) -> bool {
-    let Some(start) = &task.deliverables.factory_branch_start else { return false };
+fn cites_candidate(root: &Path, task: &cas_types::Task, head: Option<&str>, text: &str) -> bool {
+    let Some(worker) = delivery_worker(task) else { return false };
     let field = |key: &str| {
         let mut values = text.lines().filter_map(|line| line.trim().strip_prefix(key)).map(str::trim);
         let value = values.next()?;
@@ -345,9 +349,19 @@ fn cites_candidate(root: &Path, task: &cas_types::Task, head: &str, text: &str) 
     };
     let (Some(source), Some(correction), Some(rationale)) =
         (field("source:"), field("correction:"), field("rationale:")) else { return false };
-    if field("candidate:") != Some(head) || field("worker:") != Some(start.assignee.as_str())
-        || correction == rationale || [head, source, &start.assignee].iter().any(|&s| s == correction || s == rationale)
+    if field("worker:") != Some(worker) || correction == rationale
+        || [head, Some(source), Some(worker)].into_iter().flatten().any(|s| s == correction || s == rationale)
     { return false; }
+    let delivery = &task.deliverables;
+    let Some(head) = head else {
+        // A report has no commit or diff. Its recorded proof is the source.
+        return task.external_ref.as_deref() == Some(source)
+            || delivery.no_delivery_close_intent.as_ref().and_then(|intent| intent.no_code_proof.as_deref()) == Some(source)
+            || delivery.evidence_only.as_ref().is_some_and(|e| e.artifact_path == source || e.reference == source)
+            || delivery.negative_result.as_ref().is_some_and(|e| e.artifact_path == source || e.reference == source);
+    };
+    let Some(start) = &delivery.factory_branch_start else { return false };
+    if field("candidate:") != Some(head) { return false; }
     let Ok((repo, target)) = cas_workflow::factory_delivery_wake::task_context(root, &task.id) else { return false };
     cas_workflow::delivery_identity::DeliveryIdentity::measure(&repo, head, &target, Some(&start.base_sha))
         .is_some_and(|delivery| delivery.paths.iter().any(|path| path == source))
@@ -367,12 +381,20 @@ pub fn approach_ruling_owed(root: &Path, task_id: &str, returning: Option<&str>)
     };
     let Some(rounds) = cas_store::RepairLimit::review_rounds(root, task_id, another, returning.unwrap_or_default())?
         else { return Ok(None) };
-    if rounds.requires_operator() {
-        if rounds.operator.is_some() { return Ok(None); }
-        ask_operator(root, task_id)?;
-        return Ok(Some(repair_limit_refusal(task_id, rounds.rejection_id.as_deref(), rounds.count, &rejected_sizes(root, task_id, another))));
-    }
+    // The store checks keep eligibility on operator citations too, including
+    // direct lease and review admissions that never enter this function.
+    if rounds.operator.is_some() { return Ok(None); }
     let history = History::read(root, task_id)?;
+    let mut detail = history.brief();
+    if rounds.repeated_blocker { detail.push_str("\nA blocking finding recurred. Cannot keep this approach."); }
+    if rounds.negative_approach { detail.push_str("\nA reviewer rejected the approach. Cannot keep this approach."); }
+    if another && let Some(reason) = returning { detail.push_str(&format!("\nPending outside review: {reason}")); }
+    if rounds.requires_operator() {
+        ask_operator(root, task_id)?;
+        let mut error = repair_limit_refusal(task_id, rounds.rejection_id.as_deref(), rounds.count, &rejected_sizes(root, task_id, another));
+        error.message.to_mut().push_str(&detail);
+        return Ok(Some(error));
+    }
     let returned = history.returns.iter().filter(|(_, r)| r["held"] != true).map(|(at, _)| *at).max();
     let newest = history.rejected.first().map(|v| v.created_at).max(Some(rounds.failed_at));
     if !another && returned >= newest { return Ok(None); }
@@ -386,11 +408,6 @@ pub fn approach_ruling_owed(root: &Path, task_id: &str, returning: Option<&str>)
         }).max_by_key(|(at, _)| *at);
     let text = returning.filter(|reason| rules_on_approach(reason)).or(decision.map(|(_, note)| note));
     let solo = solo_session(crate::store::open_agent_store(root)?.as_ref(), &task)?.is_ok();
-    let repeated = !recurring(&history.rejected).is_empty();
-    let negative = history.rejected.iter().any(|v| v.rejection.stands == Some(false));
-    let mut detail = history.brief();
-    if repeated { detail.push_str("\nA blocking finding recurred. Cannot keep this approach."); }
-    if negative { detail.push_str("\nA reviewer rejected the approach. Cannot keep this approach."); }
     // After a permitted push the anchor can move. The rejected candidate is
     // still the one the decision must cite until the next review.
     let reviewed = if another { None } else { rejected_heads(root, task_id)?.pop().and_then(|(_, head)| head) };
@@ -398,15 +415,15 @@ pub fn approach_ruling_owed(root: &Path, task_id: &str, returning: Option<&str>)
     if let Some(text) = text {
         match approach_ruling(text).as_deref() {
             Some("drop") => detail.push_str("\nApproach dropped. Cancel this task instead of sending a repair."),
-            Some("keep") if negative || repeated => (),
-            Some("simplify" | "keep") if solo || head.is_some_and(|sha| cites_candidate(root, &task, sha, text)) => return Ok(None),
+            Some("keep") if rounds.negative_approach || rounds.repeated_blocker => (),
+            Some("simplify" | "keep") if solo || cites_candidate(root, &task, head, text) => return Ok(None),
             _ => (),
         }
     }
-    if !solo && let (Some(head), Some(start)) = (head, &task.deliverables.factory_branch_start) {
-        detail.push_str(&format!("\ncandidate: {head}\nworker: {}", start.assignee));
+    if !solo && let Some(worker) = delivery_worker(&task) {
+        if let Some(head) = head { detail.push_str(&format!("\ncandidate: {head}")); }
+        detail.push_str(&format!("\nworker: {worker}"));
     }
-    if another && let Some(reason) = returning { detail.push_str(&format!("\nPending outside review: {reason}")); }
     let mut error = repeat_review_refusal(task_id, rounds.rejection_id.as_deref(), rounds.count, &rejected_sizes(root, task_id, another), solo);
     error.message.to_mut().push_str(&detail);
     Ok(Some(error))

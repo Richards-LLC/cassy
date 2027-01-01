@@ -450,7 +450,7 @@ fn issue_matches_repair_artifact(
 /// scope is recorded on every route, so the next repair can be judged. A
 /// first review, a rewritten history or a missing prior scope keeps every
 /// finding.
-pub fn repair_may_block(core: &CasCore, task: &Task, dispatch: &VerificationDispatch, issues: &[VerificationIssue])
+pub fn repair_may_block(core: &CasCore, task: &Task, dispatch: &VerificationDispatch, issues: &mut [VerificationIssue])
     -> Result<Vec<bool>, String>
 {
     let parent = core.open_task_store().map_err(|e| e.message.to_string())?
@@ -498,8 +498,8 @@ pub fn repair_may_block(core: &CasCore, task: &Task, dispatch: &VerificationDisp
     }
     // Each prior blocker's line carried into the current candidate.
     let mut moved = std::collections::BTreeMap::<&str, Vec<((usize, usize), (usize, usize))>>::new();
-    let blockers: Vec<&VerificationIssue> = prior.issues.iter().filter(|issue| prior.is_blocking_issue(issue)).collect();
-    for issue in &blockers {
+    let blockers: Vec<_> = prior.issues.iter().enumerate().filter(|(_, issue)| prior.is_blocking_issue(issue)).collect();
+    for (_, issue) in &blockers {
         let file = normalized(&issue.file);
         if !is_repo_relative_pathspec(file)
             || issue.line.is_none()
@@ -512,21 +512,33 @@ pub fn repair_may_block(core: &CasCore, task: &Task, dispatch: &VerificationDisp
             "--no-renames", "--no-ext-diff", "--no-textconv", was, now, "--", file])?;
         moved.insert(file, hunks.lines().filter_map(hunk_sides).collect());
     }
-    Ok(issues.iter().map(|issue| {
+    Ok(issues.iter_mut().map(|issue| {
         let file = normalized(&issue.file);
-        let restates = |earlier: &&VerificationIssue| normalized(&earlier.file) == file
-            && earlier.category == issue.category
-            && earlier.problem.split_whitespace().eq(issue.problem.split_whitespace())
-            && match (earlier.line, issue.line) {
-                (None, None) => true,
-                (Some(was), Some(now)) => match move_line(moved.get(file).map_or(&[][..], Vec::as_slice), was as usize) {
-                    Moved::To(line) => line == now as usize,
-                    Moved::Rewritten(start, end) => (start..end).contains(&(now as usize)),
-                },
-                _ => false,
-            };
+        let key = issue.blocker_key();
+        let mut copied = std::collections::BTreeSet::new();
+        let restates = blockers.iter().any(|&(index, earlier)| {
+            let prior_key = prior.rejection.blockers.get(index).and_then(Option::as_ref);
+            let same_place = normalized(&earlier.file) == file
+                && match (earlier.line, issue.line) {
+                    (None, None) => true,
+                    (Some(was), Some(now)) => match move_line(moved.get(file).map_or(&[][..], Vec::as_slice), was as usize) {
+                        Moved::To(line) => line == now as usize,
+                        Moved::Rewritten(start, end) => (start..end).contains(&(now as usize)),
+                    },
+                    _ => false,
+                };
+            if !same_place { return false; }
+            if prior_key == Some(&key) { return true; }
+            // The prompt also permits copying the displayed finding. Inherit
+            // only an unambiguous match, never compare two sanitized inputs.
+            if earlier.category == issue.category && earlier.problem == issue.problem {
+                if let Some(key) = prior_key { copied.insert(key); } else { return true; }
+            }
+            false
+        });
+        if !restates && copied.len() == 1 { issue.prior_blocker = copied.pop_first().cloned(); }
         issue.triage.is_regression()
-            || blockers.iter().any(restates)
+            || restates || issue.prior_blocker.is_some()
             || issue_matches_repair_artifact(issue, &current.repair_artifacts)
             || issue.line.zip(repaired.get(file)).is_some_and(|(line, lines)| lines.contains(&(line as usize)))
     }).collect())

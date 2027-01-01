@@ -338,9 +338,9 @@ fn held_epic_review(
 /// dispatch is resolved yet; a scope that cannot be read keeps them all
 /// (cas-aa157).
 fn repair_may_block(core: &CasCore, req: &VerificationAddRequest, dispatch: Option<&VerificationDispatch>,
-    issues: &[VerificationIssue]) -> Vec<bool>
+    issues: &mut [VerificationIssue]) -> Vec<bool>
 {
-    let scope = || -> Result<Vec<bool>, String> {
+    let mut scope = || -> Result<Vec<bool>, String> {
         let Some(dispatch) = dispatch else { return Ok(vec![true; issues.len()]) };
         let task = core.open_task_store().map_err(|e| e.message.to_string())?.get(&req.task_id).map_err(|e| e.to_string())?;
         crate::tools::core::workflow::premerge_verification::review_scope::repair_may_block(core, &task, dispatch, issues)
@@ -420,7 +420,7 @@ pub fn review_content(core: &CasCore, req: &VerificationAddRequest, dispatch: Op
     // Judge the complete submission: sanitizing first can redact a NOT
     // VERIFIED line or truncate away the finding that holds a rejection.
     let submitted = VerificationStatus::from_storage(&req.status, None);
-    let may_block = repair_may_block(core, req, dispatch, &authored_content.issues);
+    let may_block = repair_may_block(core, req, dispatch, &mut authored_content.issues);
     let review_status = apply_review_policy(submitted, &mut authored_content, &declared_main, &may_block);
     let known_limits = authored_content.issues.iter().filter(|issue| review_issue_is_known_limit(issue)).count();
     // The dispatch-less call only validates shape; the rejection is judged here.

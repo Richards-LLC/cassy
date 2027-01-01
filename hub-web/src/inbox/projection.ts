@@ -171,12 +171,13 @@ export function inboxThreads(events: readonly InboxEvent[], hubId: string): Map<
   for (const event of ordered) {
     const turn = projectInboxEvent(event);
     if (!turn) continue;
-    const identity = JSON.stringify([turn.databaseId ?? turn.session, turn.kind, turn.kind === "command" ? turn.commandId : turn.notificationId]);
+    const thread = JSON.stringify([turn.projectId, turn.sessionId, turn.session, turn.databaseId]);
+    const identity = JSON.stringify([thread, turn.kind, turn.kind === "command" ? turn.commandId : turn.notificationId]);
     if (seen.has(identity)) continue;
     seen.add(identity);
-    const list = threads.get(turn.session) ?? [];
+    const list = threads.get(thread) ?? [];
     list.push(turn);
-    threads.set(turn.session, list);
+    threads.set(thread, list);
   }
   return threads;
 }

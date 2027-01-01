@@ -614,13 +614,16 @@ describe("journal privacy and immutable replay", () => {
     expect(rows.find(row => row.reply.notification_id === 9)).toMatchObject({ persistedAt: 1_000 });
     a.close(); reload.close();
   });
-  it("future account enrollment fails closed until the enrolled journal contract exists", async () => {
-    const { a } = journals();
-    const machine = { id: scope.hub, baseUrl: scope.baseUrl, deviceId: scope.device, accountEnrollment: { state: "enrolled", account_id: "next-account" } };
-    const future = deliveryScope(machine as never, scope.session);
-    expect(await a.reconcile(future, [], [send("future")], fence)).toBe("not-saved");
-    expect(await a.persistReply(future, reply, fence)).toBe(false);
-    expect(await a.dispatch(future, "future", fence, () => { throw Error("must not send"); })).toBe("stale");
-    expect(await a.read(future)).toEqual({ sends: [], replies: [], receipts: [] });
+  it("keeps paired progress and sends across account enrollment", async () => {
+    const { a, b } = journals();
+    const machine = { id: scope.hub, baseUrl: scope.baseUrl, deviceId: scope.device, accountEnrollment: {
+      state: "enrolled", account_id: "operator", relay_device_id: "relay", grant_generation: "1",
+      feed_generation: "2", epoch: "3", verified_at: "2026-12-23T02:34:01Z",
+    } } as import("./types").StoredMachine;
+    const enrolled = deliveryScope(machine, scope.session, scope.database_id);
+    expect(await a.reconcile(scope, [], [send("pending")], fence)).toBe("kept");
+    expect(await a.persistReply(enrolled, { ...reply, kind: "progress" }, fence)).toBe(true);
+    expect(await b.scopes(machine)).toEqual([scope]);
+    expect(await b.read(scope)).toMatchObject({ replies: [{ reply: { kind: "progress" } }], sends: [{ id: "pending" }] });
   });
 });

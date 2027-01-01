@@ -611,8 +611,8 @@ fn scan_transcripts(
         let mut notes = progress_notes(&values, cli).into_iter()
             .filter(|note| note.at >= notes_since).peekable();
         'turn: for turn in turns {
-            // Rows are read back in the order they are written.
-            while let Some(note) = notes.next_if(|note| note.at < turn.completed_at) {
+            // Preserve transcript order even when several turns share a timestamp.
+            while let Some(note) = notes.next_if(|note| note.row < turn.row) {
                 written &= mirror_note(
                     root,
                     session,

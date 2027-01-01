@@ -543,6 +543,9 @@ impl SqlitePromptQueueStore {
                          WHERE q.id = o.prompt_id AND q.processed_at IS NULL)
                      AND NOT EXISTS (SELECT 1 FROM operator_cloud_outbox c
                          WHERE c.event_id = o.event_id AND c.receipt_kind IS NULL)
+                     AND NOT EXISTS (SELECT 1 FROM operator_cloud_parts p
+                         JOIN operator_cloud_outbox c ON c.event_id = p.event_id
+                         WHERE p.turn_id = o.event_id AND c.receipt_kind IS NULL)
                    ORDER BY o.created_at LIMIT ?2)",
                 params![cutoff, batch as i64],
             )?)

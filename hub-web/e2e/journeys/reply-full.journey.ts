@@ -15,6 +15,17 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 800 
       const message = "検証済みの結果です。".repeat(6600) + "END";
       const texts = [message, "First status", "Second status", "First progress", "Second progress"];
       const turns = log.getByTestId("conversation-turn");
+      const abortReply = () => page.evaluate(() => {
+        const put = IDBObjectStore.prototype.put;
+        IDBObjectStore.prototype.put = function(...args) {
+          const request = put.apply(this, args);
+          if (this.name === "replies") {
+            IDBObjectStore.prototype.put = put;
+            this.transaction.abort();
+          }
+          return request;
+        };
+      });
       const complete = async () => {
         await expect.poll(async () => (await turns.allTextContents()).map((text, i) => text === texts[i])).toEqual(texts.map(() => true));
         await expect(log.getByRole("button", { name: "Show all" })).toHaveCount(0);
@@ -28,17 +39,7 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 800 
         await expect.poll(() => hub.persistedReplies.some(row => row.notification_id === other)).toBe(true);
         await openConversation(page, "cas-src");
         await hub.socketOpen(PELICAN);
-        await page.evaluate(() => {
-          const put = IDBObjectStore.prototype.put;
-          IDBObjectStore.prototype.put = function(...args) {
-            const request = put.apply(this, args);
-            if (this.name === "replies") {
-              IDBObjectStore.prototype.put = put;
-              this.transaction.abort();
-            }
-            return request;
-          };
-        });
+        await abortReply();
         const id = hub.supervisorSays(PELICAN, message);
         const retry = log.getByRole("button", { name: "Retry saving" });
         await expect(retry).toBeVisible();
@@ -58,6 +59,7 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 800 
       });
       await journey.stage("An offline reload and hub replay each show every update once in order", async () => {
         await hub.down("atlas", { sockets: "close" });
+        await page.evaluate(() => localStorage.removeItem("cas-commander-conversation:catalog:v1"));
         await page.reload();
         await complete();
         const before = hub.persistedReplies.length;
@@ -67,6 +69,9 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 800 
         await complete();
       });
       await journey.stage("Removing and pairing again keeps only new replies and preserves the other machine", async () => {
+        await abortReply();
+        const unsaved = hub.supervisorSays(PELICAN, "Removed before retry");
+        await expect(log.getByRole("button", { name: "Retry saving" })).toBeVisible();
         await showConversationList(page);
         await page.getByRole("complementary", { name: "Supervisor conversations" }).getByRole("button", { name: /^2 paired machines/i }).click();
         const row = page.getByTestId("paired-machine").filter({ hasText: "Atlas" });
@@ -75,12 +80,31 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 800 
         await expect(row).toHaveCount(0);
         expect((await journalRows(page, "replies")).map(row => row.reply?.message)).toEqual(["Other machine"]);
         await hub.seedPaired();
+        await page.addInitScript(() => {
+          const get = IDBObjectStore.prototype.get;
+          IDBObjectStore.prototype.get = function(...args) {
+            const request = get.apply(this, args);
+            if (this.name === "removals" && args[0] === "atlas" && !sessionStorage.getItem("failed-read")) {
+              sessionStorage.setItem("failed-read", "yes");
+              this.transaction.abort();
+            }
+            return request;
+          };
+        });
+        const requests = () => hub.historyRequests.filter(r => r.session === PELICAN).length;
+        const before = requests();
+        await page.reload();
+        await expect(page.getByText(/Could not read saved conversation settings/)).toBeVisible();
+        await openConversation(page, "cas-src");
+        await expect.poll(requests).toBeGreaterThan(before);
+        await expect(turns).toHaveCount(0);
         await page.reload();
         await openConversation(page, "cas-src");
         await hub.socketOpen(PELICAN);
         const id = hub.supervisorSays(PELICAN, "After pairing");
         await expect.poll(() => hub.persistedReplies.some(row => row.notification_id === id)).toBe(true);
         await expect(turns).toHaveText(["After pairing"]);
+        expect(hub.persistedReplies.some(row => row.notification_id === unsaved)).toBe(false);
         expect((await journalRows(page, "replies")).map(row => row.reply?.message)).toEqual(["After pairing", "Other machine"]);
       });
     });

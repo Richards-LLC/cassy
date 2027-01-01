@@ -19,9 +19,9 @@ const rawOutput = (page: Page) => heading(page).getByRole("button", { name: "Raw
 const interruptButton = (page: Page) => heading(page).getByRole("button", { name: "Interrupt the gabber-studio supervisor", exact: true });
 const emptyCard = (page: Page) => page.getByTestId("conversation-thread").getByTestId("empty");
 
-for (const identity of ["resume", "replacement", "unknown"] as const) {
+for (const identity of ["resume", "replacement", "database replacement", "unknown"] as const) {
   test(`HUB-J14 held messages and drafts respect ${identity} session identity`, journeyPart, async ({ page, journey }) => {
-    const machine: Machine = { id: "atlas", label: "Atlas", sessions: [{ name: "birth-test", project_dir: "/projects/cas-src", supervisor: "supervisor", workers: [], liveness: "live", started_at: journeyStamp(-60000) }] };
+    const machine: Machine = { id: "atlas", label: "Atlas", sessions: [{ name: "birth-test", database_id: "original", project_dir: "/projects/cas-src", supervisor: "supervisor", workers: [], liveness: "live", started_at: journeyStamp(-60000) }] };
     const hub = await journey.hub({ machines: [machine], paired: [machine.id], multiplex: true });
     if (identity === "unknown") delete machine.sessions[0]!.started_at;
     await journey.open(); await showConversationList(page);
@@ -38,11 +38,12 @@ for (const identity of ["resume", "replacement", "unknown"] as const) {
     await page.getByRole("button", { name: /^Send to the .+ supervisor$/ }).click();
     await expect(heldLine(page)).toHaveCount(1);
     await composer(page).fill("Draft for the original session");
+    if (identity === "database replacement") machine.sessions[0]!.database_id = "replacement";
     if (identity === "replacement") machine.sessions[0]!.started_at = journeyStamp();
     await hub.up(machine.id);
     await expect(connection(page)).toHaveAttribute("data-phase", "live"); await expect(connection(page)).toHaveAttribute("data-degraded", "false");
     await journey.stage("Only the same session birth can keep its words", async () => {
-      if (identity === "replacement") {
+      if (identity === "replacement" || identity === "database replacement") {
         await expect(composer(page)).toHaveValue("");
         expect(hub.sends).toHaveLength(0);
         await showConversationList(page);
@@ -66,7 +67,7 @@ for (const identity of ["resume", "replacement", "unknown"] as const) {
 
 for (const [evidence, order] of [["stopped", "catalog-first"], ["stopped", "journal-first"], ["worker host", "catalog-first"]] as const) {
 test(`HUB-J14 a ${evidence} catalog ${order === "catalog-first" ? "before" : "after"} journal restoration still exposes the saved message`, journeyPart, async ({ page, journey }) => {
-  const machine: Machine = { id: "atlas", label: "Atlas", sessions: [{ name: "restore-test", project_dir: "/projects/cas-src", supervisor: "supervisor", workers: [], liveness: "live", started_at: journeyStamp(-60000) }] };
+  const machine: Machine = { id: "atlas", label: "Atlas", sessions: [{ name: "restore-test", database_id: "original", project_dir: "/projects/cas-src", supervisor: "supervisor", workers: [], liveness: "live", started_at: journeyStamp(-60000) }] };
   const hub = await journey.hub({ machines: [machine], paired: [machine.id], multiplex: true });
   await journey.open(); await showConversationList(page); await projectRows(page, "cas-src").click();
   await expect(connection(page)).toHaveAttribute("data-phase", "live"); await expect(connection(page)).toHaveAttribute("data-degraded", "false");
@@ -80,7 +81,7 @@ test(`HUB-J14 a ${evidence} catalog ${order === "catalog-first" ? "before" : "af
     machine.sessions[0]!.worker_host = { machine: "boreal", session: "restore-test", name: "supervisor" };
   } else machine.sessions[0]!.liveness = "stale_metadata";
   await page.addInitScript((order) => {
-    if (order === "catalog-first") localStorage.removeItem("cas-commander-conversation:catalog:v1");
+    localStorage.removeItem("cas-commander-conversation:catalog:v1");
     const fetch = window.fetch;
     let releaseCatalog!: () => void;
     const catalogReady = new Promise<void>(resolve => { releaseCatalog = resolve; });

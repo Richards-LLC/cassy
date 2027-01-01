@@ -128,15 +128,17 @@ export type Draft = {
   text: string;
   caret: number;
   id?: string;
+  databaseId?: string;
   sessionStartedAt?: string;
 };
 
 export function validDraft(raw: unknown): Draft | undefined {
   if (!raw || typeof raw !== "object") return undefined;
-  const { text, caret, id, sessionStartedAt } = raw as { text?: unknown; caret?: unknown; id?: unknown; sessionStartedAt?: unknown };
+  const { text, caret, id, databaseId, sessionStartedAt } = raw as Record<string, unknown>;
   if (typeof text !== "string" || !text.trim()) return undefined;
   const at = typeof caret === "number" && Number.isFinite(caret) ? Math.max(0, Math.min(Math.trunc(caret), text.length)) : text.length;
   return { text, caret: at, ...(typeof id === "string" && id.length > 0 && id.length <= 128 ? { id } : {}),
+    ...(typeof databaseId === "string" && databaseId.length > 0 && databaseId.length <= 2000 ? { databaseId } : {}),
     ...(typeof sessionStartedAt === "string" && sessionStartedAt.length > 0 && sessionStartedAt.length <= 128 ? { sessionStartedAt } : {}) };
 }
 

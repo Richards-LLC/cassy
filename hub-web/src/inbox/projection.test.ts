@@ -51,7 +51,7 @@ describe("inbox projection", () => {
       prompt_id: 812, source: "supervisor", target: "operator", kind: "answer", recipient_device_id: "*",
       prompt: JSON.stringify({ schema_version: 2, reply_to: 811, answered_ids: [809, 810], message: "**Two fixes landed.**", summary: "Two fixes", device_id: "*", kind: "answer", attachments: [] }),
     }));
-    const turns = inboxThreads([answer, question, answer, question], "hub-1").get("cas-src-quiet-hawk-74");
+    const turns = [...inboxThreads([answer, question, answer, question], "hub-1").values()][0];
     expect(turns).toMatchObject([
       { kind: "message", notificationId: 811, text: "What changed?", deviceId: "terminal", operatorLabel: "Terminal" },
       { kind: "reply", notificationId: 812, message: "**Two fixes landed.**", summary: "Two fixes", replyTo: 811, deviceId: "*", turnKind: "answer" },
@@ -136,7 +136,7 @@ describe("inbox projection", () => {
       event(hubTurn({ prompt_id: 10, target: "operator", prompt: "elsewhere", factory_session: "a" }), { hubId: "hub-2" }),
     ];
     const threads = inboxThreads(events, "hub-1");
-    expect([...threads.keys()]).toEqual(["a", "b"]);
-    expect(threads.get("a")!.map((turn) => (turn.kind === "reply" ? turn.notificationId : 0))).toEqual([7, 9]);
+    expect([...threads.values()].map(group => group[0].session)).toEqual(["a", "b"]);
+    expect([...threads.values()][0].map((turn) => (turn.kind === "reply" ? turn.notificationId : 0))).toEqual([7, 9]);
   });
 });

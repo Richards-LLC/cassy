@@ -1,15 +1,13 @@
 import { MAX_PENDING_SENDS, validPendingSend, type PendingSend } from "./conversation-store";
 import { RECEIPT_TIMEOUT_MS } from "./conversation-history";
-import type { MessageQueued, OperatorReply, StoredMachine } from "./types";
+import type { HubSession, MessageQueued, OperatorReply, StoredMachine } from "./types";
 
-export type DeliveryScope = { hub: string; database_id: string; baseUrl: string; device: string; session: string; accountState?: "unenrolled" | "unsupported" };
+export type DeliveryScope = { hub: string; database_id: string; baseUrl: string; device: string; session: string; preview?: HubSession };
 export type CredentialFence = { credentialId: string; generation: number };
 export const DELIVERY_DB = "cas-commander-delivery-v2";
 export const scopeKey = (scope: DeliveryScope): string => JSON.stringify([scope.hub, scope.database_id, scope.baseUrl, scope.device, scope.session]);
 export function deliveryScope(machine: StoredMachine, session: string, database_id = session): DeliveryScope {
-  const enrollment = (machine as StoredMachine & { accountEnrollment?: { state?: unknown } }).accountEnrollment;
-  const accountState = enrollment === undefined || enrollment.state === "unenrolled" ? "unenrolled" : "unsupported";
-  return { hub: machine.id, database_id, baseUrl: machine.baseUrl, device: machine.deviceId, session, accountState };
+  return { hub: machine.id, database_id, baseUrl: machine.baseUrl, device: machine.deviceId, session };
 }
 export function credentialFence(machine: StoredMachine): CredentialFence {
   return { credentialId: machine.credentialId, generation: (machine as StoredMachine & { credentialGeneration?: number }).credentialGeneration ?? 0 };
@@ -32,8 +30,7 @@ const object = (value: unknown): value is Record<string, unknown> => value !== n
 const finiteTime = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0;
 const boundedText = (value: unknown, limit = 64_000): value is string => typeof value === "string" && value.length <= limit;
 function validScope(value: unknown): value is DeliveryScope {
-  return object(value) && ["hub", "database_id", "baseUrl", "device", "session"].every(key => boundedText(value[key], 2_000) && Boolean(value[key]))
-    && (value.accountState === undefined || value.accountState === "unenrolled");
+  return object(value) && ["hub", "database_id", "baseUrl", "device", "session"].every(key => boundedText(value[key], 2_000) && Boolean(value[key]));
 }
 function validFence(value: unknown): value is CredentialFence {
   return object(value) && boundedText(value.credentialId, 2_000) && Boolean(value.credentialId)
@@ -170,17 +167,22 @@ export class CommanderJournal {
     });
   }
   async scopes(machine: StoredMachine): Promise<DeliveryScope[]> {
-    if (deliveryScope(machine, "scope-check").accountState === "unsupported") return [];
     return this.transaction<DeliveryScope[]>(["sends", "replies"], "readwrite", (tx, done) => {
-      const scopes = new Map<string, DeliveryScope>();
+      const scopes = new Map<string, { scope: DeliveryScope; at: number }>();
       for (const name of ["sends", "replies"]) {
         const store = tx.objectStore(name), all = store.getAll();
         all.onsuccess = () => {
           const rows = name === "sends"
             ? survivingRows(store, all.result, validSendRow, row => row.updatedAt, this.now())
             : survivingRows(store, all.result, validReplyRow, row => row.persistedAt, this.now());
-          for (const row of rows) if (row.scope.hub === machine.id && row.scope.baseUrl === machine.baseUrl && row.scope.device === machine.deviceId) scopes.set(scopeKey(row.scope), row.scope);
-          done([...scopes.values()]);
+          for (const row of rows) {
+            const { scope } = row;
+            if (scope.hub !== machine.id || scope.baseUrl !== machine.baseUrl || scope.device !== machine.deviceId) continue;
+            if (!("reply" in row) && !row.send && !row.receipt) continue;
+            const key = scopeKey(scope), at = "reply" in row ? row.persistedAt : row.updatedAt;
+            if ((scopes.get(key)?.at ?? -1) < at) scopes.set(key, { scope, at });
+          }
+          done([...scopes.values()].sort((a, b) => b.at - a.at).map(row => row.scope));
         };
       }
     });

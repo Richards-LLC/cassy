@@ -448,10 +448,12 @@ export class LaunchSheet {
         case "allow": void this.grant(); return;
         case "browse": this.browse(true); return;
         case "known": this.browse(false); return;
-        case "retry-accounts":
-          if (this.cli === "opencode" && this.chosenAccount()) void this.loadModels(machineId, this.chosenAccount()!);
+        case "retry-accounts": {
+          const profile = this.cli === "opencode" && this.chosenAccount();
+          if (profile) void this.loadModels(machineId, profile);
           else void this.loadProfiles(machineId);
           return;
+        }
         case "sign-in": case "accounts": case "start-gateway": this.host.openAccounts(machineId); return;
         case "check-machine": case "pair-again": this.host.openPairing(machineId); return;
         case "use-account": this.accounts[this.cli] = control.dataset.account!; this.clearRefusal(2); this.renderStep2(); return;
@@ -1121,7 +1123,12 @@ export class LaunchSheet {
         return;
       }
       refuse(result);
-      if (result.code === "invalid_profile" || result.code === "not_logged_in" || result.code === "gateway_unavailable" || result.code === "model_unavailable" || result.code === "invalid_model") void this.loadProfiles(machine.id, true);
+      if (result.code === "model_unavailable" || result.code === "invalid_model") {
+        if (cli === "opencode" && profile) void this.loadModels(machine.id, profile);
+        else void this.loadProfiles(machine.id, true);
+      } else if (result.code === "invalid_profile" || result.code === "not_logged_in" || result.code === "gateway_unavailable") {
+        void this.loadProfiles(machine.id, true);
+      }
       return;
     }
     countUsage("session.launch");

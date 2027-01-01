@@ -625,16 +625,16 @@ describe("accounts (cas-9666)", () => {
     let late!: (profiles: LaunchProfiles) => void;
     const requests: string[] = [];
     const work = { name: "work", is_default: false, logged_in: false };
-    const routed = sheet({ machines: [ATLAS], catalog: CATALOG, profiles: async (target, _, profile) => {
+    const routed = sheet({ machines: [ATLAS], catalog: CATALOG, result: { ok: false, status: 422, code: "model_unavailable" }, profiles: async (target, _, profile) => {
+      if (requests.length || profile) requests.push(profile ?? "main");
       if (!profile) return {
         ...ACCOUNTS,
         gateway: { available: true, preselected: "gateway", clients: ["codex"], supervisor_clients: ["codex"] },
         opencode: { installed: true, profiles: [
           { name: "main", is_default: true, logged_in: false, models: [...models, { id: "local/home", checked: true, local: true }] },
-          work,
+          { ...work },
         ] },
       };
-      requests.push(profile);
       if (requests.length === 1) return new Promise<LaunchProfiles>((resolve) => { late = resolve; });
       if (requests.length === 2) throw new Error("probe failed");
       return { opencode: { installed: true, profiles: [{ ...work, models: target ? models : [] }] } };
@@ -666,6 +666,9 @@ describe("accounts (cas-9666)", () => {
     await vi.waitFor(() => expect(routed.calls.launches[0]?.request).toEqual({
       target: CAS_SRC, supervisor_cli: "opencode", profile: "work", model: "lmstudio/mlx/fresh:7b", routing: "gateway",
     }));
+    await flush();
+    expect(requests.slice(3)).toEqual(["work"]);
+    expect(routed.dialog().querySelector("input[name=launch-model]:checked")).toBeNull();
   });
 
   it("moves a supervisor the next machine doesn't have to one it does, says so, and gives the choice back where it can run", async () => {

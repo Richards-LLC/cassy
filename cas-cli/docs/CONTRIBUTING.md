@@ -186,10 +186,9 @@ doctor does not install dependencies or disable them.
 and refreshes an older push guard in `<worker-git-dir>/hooks-cas-guard`, retaining
 its existing project-hook chain and `--worktree` scope. Installing a new Cassy
 binary alone does not refresh already running workers. The supervisor must
-coordinate a safe spawn/reuse after the new runtime is active, then inspect the
-effective worker pre-push hook for delegation and prove a rejected push against
-a disposable remote. Existing 3.62 private guards may still enforce ownership
-while lacking the fast-row delegate; inspect them rather than assuming absence.
+coordinate a safe spawn/reuse after the new runtime is active, then prove a
+refused foreign push against a disposable remote. The guard enforces branch
+ownership and a project's `factory.worker_local_gate`; pushes run no Cassy checks.
 Do not copy those guards into the main checkout. A hook-install warning during
 spawn/reuse means enforcement is not proven.
 
@@ -281,15 +280,10 @@ The merge still requires the complete suite on the exact landing tree.
 ### macOS worker sandbox
 
 If the macOS worker sandbox refuses a required fixture, the registered supervisor proves it at the
-clean delivery tip. If pre-push fast rows hit the sandbox, resolve the push base from the
-authoritative task-bound branch and live remote ref. The supervisor runs
-`bash scripts/release-gate.sh --fast-rows --base <base>` at that exact clean tip in the same Git
-common directory. Confirm the real receipt matches the tip and base and any required web proof
-exists. The worker then pushes its own ref explicitly with `git push origin <owned-branch>` (no
-`-u`). Do not copy receipts, bypass checks or weaken the sandbox.
+clean delivery tip. The worker then pushes its own ref explicitly with
+`git push origin <owned-branch>` (no `-u`). Do not weaken the sandbox.
 
-If the owner cannot authenticate Git inside its harness sandbox, fast-row proof does
-not solve that authentication failure. Use a normally registered, assigned worker
+If the owner cannot authenticate Git inside its harness sandbox, use a normally registered, assigned worker
 whose existing Git authentication works (the macOS Codex owner route has been
 exercised), with a separate task-bound branch and the original commits' authorship
 preserved. Keep the original branch intact. The new owner starts the task and

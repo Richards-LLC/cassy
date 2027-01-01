@@ -221,8 +221,8 @@ async fn arm_delivery_with_selector(
     if candidate_ci {
         std::fs::create_dir_all(repo.root.join(".github/workflows")).unwrap();
         for (workflow, text) in [
-            (".github/workflows/lane.yml", include_str!("../../.github/workflows/lane.yml")),
-            (".github/workflows/candidate.yml", include_str!("../../.github/workflows/candidate.yml")),
+            (".github/workflows/lane.yml", "name: CI\non:\n  push:\n    branches: ['factory/**', '!factory/candidate/**']\n"),
+            (".github/workflows/candidate.yml", "name: CI\non:\n  push:\n    branches: ['factory/candidate/**']\n"),
         ] {
             std::fs::write(repo.root.join(workflow), text).unwrap();
             run_git(&["add", workflow], &repo.root);
@@ -1634,7 +1634,7 @@ async fn red_ci_worktree_merge_refuses_supervisor_override_cas_9587() {
     let home = TempDir::new().expect("temp HOME");
     let fake_bin = TempDir::new().expect("fake gh dir");
     let gh = fake_bin.path().join("gh");
-    cas::test_paths::warm_stub(&gh, "#!/bin/sh\nif [ \"$1 $2 $3\" = 'repo view org/red-ci-override' ]; then printf '%s\\n' '{\"nameWithOwner\":\"Richards-LLC/cassy\"}'; exit 0; fi\nif [ \"$1 $2\" = 'api graphql' ]; then printf '%s\\n' '{\"data\":{\"repository\":{\"mergeQueue\":null}}}'; exit 0; fi\ncase \"$4\" in repos/Richards-LLC/cassy/commits/*/check-runs) ;; *) echo 'HTTP 422: No commit found for SHA' >&2; exit 1 ;; esac\ncat <<'JSON'\n{\"check_runs\":[{\"name\":\"Fast Validation\",\"status\":\"completed\",\"conclusion\":\"failure\",\"html_url\":\"https://github.com/org/repo/actions/runs/4150\"}]}\nJSON\n");
+    cas::test_paths::warm_stub(&gh, "#!/bin/sh\nif [ \"$1 $2 $3\" = 'repo view org/red-ci-override' ]; then printf '%s\\n' '{\"nameWithOwner\":\"acme/renamed\"}'; exit 0; fi\nif [ \"$1 $2\" = 'api graphql' ]; then printf '%s\\n' '{\"data\":{\"repository\":{\"mergeQueue\":null}}}'; exit 0; fi\ncase \"$4\" in repos/acme/renamed/commits/*/check-runs) ;; *) echo 'HTTP 422: No commit found for SHA' >&2; exit 1 ;; esac\ncat <<'JSON'\n{\"check_runs\":[{\"name\":\"Fast Validation\",\"status\":\"completed\",\"conclusion\":\"failure\",\"html_url\":\"https://github.com/org/repo/actions/runs/4150\"}]}\nJSON\n");
     let mut env = TestEnvGuard::new();
     env.set("HOME", home.path());
     env.set(cas::github_issue_attach::GH_BIN_ENV, &gh);
@@ -1653,7 +1653,7 @@ async fn red_ci_worktree_merge_refuses_supervisor_override_cas_9587() {
     let refusal = supervisor_service.factory(Parameters(merge)).await.unwrap_err();
     assert_eq!(refusal.code, rmcp::model::ErrorCode::INVALID_PARAMS);
     assert!(refusal.message.contains("[G-108]"), "{refusal}");
-    let endpoint = format!("repos/Richards-LLC/cassy/commits/{}/check-runs", fixture.receipt.commit_sha);
+    let endpoint = format!("repos/acme/renamed/commits/{}/check-runs", fixture.receipt.commit_sha);
     assert!(refusal.message.contains(&endpoint), "{refusal}");
     assert!(
         refusal.message.contains("https://github.com/org/repo/actions/runs/4150"),

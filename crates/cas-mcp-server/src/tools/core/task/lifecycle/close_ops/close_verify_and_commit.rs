@@ -1148,7 +1148,6 @@ impl CasCore {
             };
 
         let mut waived_risk_gate = None;
-        let mut accepted_merge_queue_proof = None;
         if close_disposition.requires_delivery_gates() {
             let proof_repo = worker_worktree_path
                 .as_deref()
@@ -1393,25 +1392,6 @@ impl CasCore {
                 registry_upkeep_notices.push(warning);
             }
             let gate_task = receipt_scoped_task.as_ref().unwrap_or(&task);
-            let build_proofs = if build_proofs == BuildProofs::Required {
-                match merge_queue_proof::verify_for_target(
-                    req.reason.as_deref().unwrap_or_default(),
-                    proof_repo,
-                    delivered_tip.as_deref(),
-                    task.deliverables.green_merge_commit.as_deref()
-                        .or(task.deliverables.delivery_pr_merge_commit.as_deref())
-                        .or(task.deliverables.merge_commit.as_deref()),
-                    &resolved_parent_branch,
-                ) {
-                    Ok(Some(proof)) => {
-                        accepted_merge_queue_proof = Some(proof);
-                        BuildProofs::ScopedByMergeQueue
-                    }
-                    Ok(None) | Err(_) => build_proofs,
-                }
-            } else {
-                build_proofs
-            };
             let required_platform = if no_code_without_own_commits
                 && !effective_has_reviewable
                 && changed_paths.is_empty()
@@ -1781,13 +1761,6 @@ impl CasCore {
             }
 
         }
-        if let Some(proof) = accepted_merge_queue_proof.as_deref() {
-            let timestamp = now.format("%Y-%m-%d %H:%M");
-            task.notes.push_str(&format!(
-                "\n\n[{timestamp}] Verified merge-queue scoped proof: {proof}"
-            ));
-        }
-
         if let Some(receipt) = negative_result_receipt.as_ref() {
             let timestamp = now.format("%Y-%m-%d %H:%M");
             let decision_note = format!(

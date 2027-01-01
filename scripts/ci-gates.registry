@@ -1,28 +1,9 @@
-# CI and release workflow checks (cas-b5cd). Workers cannot push edits under
-# .github/workflows/ (the token has no workflow scope), so each workflow job's
-# gate declaration lives here, naming its workflow file and job. cas-cli/build.rs
-# scans this file like any other check site.
+# Release workflow checks (cas-b5cd). Workers cannot push edits under
+# .github/workflows/ (the token has no workflow scope), so each release job's
+# gate declaration lives here, naming its workflow file and job. The check
+# registry build scans this file like any other check site.
 
-# gate[C-01 ci]: Classify CI diff (class, rust-unaffected, web, journeys, bridge, script tests) (.github/workflows/ci.yml job ci-diff)
-# gate[C-03 ci]: Docs Lint (fast rows, markdownlint, release-note drafts, instruction-file size) (.github/workflows/ci.yml job docs-lint)
-# gate[C-04 ci]: Suite archive route: heavy slot when idle for a main push, factory push or opted-in queue entry, else hosted; main keeps priority over factory (.github/workflows/ci.yml job ci-diff step route)
-# gate[C-08 ci]: Main-push and queue tree dedupe with full-gate receipt reuse (.github/workflows/ci.yml job ci-diff step tree-dedupe)
-# gate[C-05 ci]: Scoped Validation (fast): script suites, plus no-build fast rows on a factory push (.github/workflows/ci.yml job scoped-validation-fast)
-# gate[C-06 ci]: Scoped Validation (factory/PR): fast rows, installer fixtures, web, scoped nextest on pull requests (.github/workflows/ci.yml job scoped-validation)
-# gate[C-09 ci]: Fast Validation preflight (advisory; not on main push): cargo check, ISA test, debug build, CLI smoke (.github/workflows/ci.yml job fast-validation-preflight)
-# gate[C-10 ci]: CI tiers: script-suite tests and release publication guards (.github/workflows/ci.yml job fast-validation-light)
-# gate[C-11 ci]: Slack bridge build and test (.github/workflows/ci.yml job fast-validation-light)
-# gate[C-12 ci]: Commander web: typecheck, vitest, build, committed-dist drift, visual QA (.github/workflows/ci.yml job fast-validation-light)
-# gate[C-13 ci]: Commander journeys (2 hosted shards) (.github/workflows/ci.yml job fast-validation-journeys)
-# gate[C-14 ci]: Suite archive build (full archive on main push, affected targets on queue; adopts the heavy-slot build) (.github/workflows/ci.yml job fast-validation-suite-build)
-# gate[C-16 ci]: Suite shards (affected tests on main push and queue; full product suite weekly and on dispatch) and MCP store-untouched check (.github/workflows/ci.yml job fast-validation-suite-shards)
-# gate[C-17 ci]: Queue flake publication (.github/workflows/ci.yml job fast-validation step queue-publication)
-# gate[C-18 ci]: Full-suite evidence collection (shard completeness and zero-test guards) (.github/workflows/ci.yml job fast-validation)
-# gate[C-20 ci]: Fast Validation required fan-in and cas/full-gate status (.github/workflows/ci.yml job fast-validation)
-# gate[C-23 ci]: Test Compile Guard (workspace compile check; not on main push, whose full archive compiles every test target), panic isolation and build benchmark (.github/workflows/ci.yml job test-compile-guard)
 # gate[C-30 release]: Install-path proof (macOS and clean Linux) (.github/workflows/install-path-proof.yml job macos)
-# gate[C-02 ci]: Worker checkpoint classification, formatting and no-build policy checks (.github/workflows/lane.yml job light)
-# gate[C-33 ci]: Stale queued-run watchdog (.github/workflows/stale-queued-run-watchdog.yml job cancel-stale-non-merge-group-queued-runs)
 # gate[C-24 release]: Release prebuild Linux (.github/workflows/release-prebuild.yml job build)
 # gate[C-25 release]: Release prebuild macOS ARM64 (.github/workflows/release-prebuild.yml job build-macos)
 # gate[C-26 release]: Detect release version change on main push (.github/workflows/release.yml job detect)

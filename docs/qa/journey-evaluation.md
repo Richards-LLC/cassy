@@ -146,8 +146,7 @@ fallbacks remain in effect.
    Otherwise the train stops with the named blocker `journey-evaluation`.
 
 The report is keyed by the git tree of `hub-web/dist`, not by the version.
-`dist/` is the bundle `cas` embeds, and CI rebuilds it whenever the source
-changes. The report stays valid for that exact UI whatever version number
+`dist/` is the bundle `cas` embeds, rebuilt from the `hub-web` source. The report stays valid for that exact UI whatever version number
 ships it. A change to the shipped UI invalidates it; a change to a spec or a
 doc does not.
 

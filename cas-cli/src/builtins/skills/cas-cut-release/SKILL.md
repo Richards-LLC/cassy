@@ -1,15 +1,14 @@
 ---
 name: cas-cut-release
-description: Use when preparing a Cassy runtime release from green main.
+description: Use when preparing a Cassy runtime release from main.
 metadata:
   managed_by: cas
 ---
 
 # One-command release
 
-Deliveries target `main` through the merge queue. Lane CI and pre-merge verification
-prove each delivery; the queue runs the full suite on the landing tree. A release
-is a version-bump PR from green `main`, through that same queue.
+Cassy has no CI. Worker test receipts and pre-merge verification prove each
+delivery before it reaches `main`. A release is a version-bump PR from `main`.
 
 1. In a current-source checkout at remote `main`, run `scripts/release.sh --next-version`
    to read the version and draft path. The supervisor writes the draft per
@@ -23,8 +22,7 @@ is a version-bump PR from green `main`, through that same queue.
    remark in the release, most serious first. Staff what loses data, money or
    security, or breaks ordinary use; drop the rest.
 2. Run `scripts/release.sh --notes <draft>` from `main` (`--hotfix` chooses the next
-   patch). Without a merge queue it waits for Fast Validation on the PR head,
-   then merges.
+   patch). It opens the version PR and merges it at that exact head.
 3. Fill draft checksums with `release-published-receipt.sh --write-draft`, post
    through the Violet hub using `cas-release-notes`, and publish `cas-release-report`.
    Report main landing from GitHub `mergedAt`, publication from `publishedAt` and

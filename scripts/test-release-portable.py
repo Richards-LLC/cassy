@@ -112,33 +112,6 @@ esac
         self.assertIn('PUBLISH_LATENCY_SECONDS=250\n', result.stdout)
         self.assertIn('GREEN_TO_PIPELINE_SECS=5\n', result.stdout)
 
-    def test_codemap_timing_preserves_fractional_numeric_offset(self):
-        repo = self.root / 'repo'
-        (repo / '.claude').mkdir(parents=True)
-        (repo / '.claude/CODEMAP.md').write_text('fixture\n')
-        (repo / 'scripts').mkdir()
-        self.executable(repo / 'scripts/classify-ci-diff.sh', '#!/bin/sh\necho docs-only\n')
-        # This fixture isolates timestamp handling from the separate CI policy suite.
-        self.executable(repo / 'scripts/test-ci-test-tiers.sh', '#!/bin/sh\nexit 0\n')
-        for args in [('init', '-q'), ('config', 'user.name', 'Fixture'), ('config', 'user.email', 'fixture@example.invalid'),
-                     ('remote', 'add', 'origin', 'https://example.invalid/fixture'), ('add', '.'), ('commit', '-qm', 'fixture')]:
-            subprocess.run(['git', '-C', str(repo), *args], check=True, capture_output=True)
-        cas = self.bin / 'cas'
-        self.executable(cas, '#!/bin/sh\necho "Status: up to date"\n')
-        gh = self.bin / 'gh'
-        payload = dict(createdAt='2026-08-30T13:00:00.500+01:00', url='https://example.invalid/run',
-                       jobs=[dict(name='Fast Validation', startedAt='2026-08-30T12:00:03.500Z',
-                                  completedAt='2026-08-30T12:00:08.500Z', conclusion='success'),
-                             dict(name='macOS Check', startedAt='2026-08-30T12:00:04.500Z',
-                                  completedAt='2026-08-30T12:00:08.500Z', conclusion='success')])
-        self.executable(gh, '#!/bin/sh\nprintf "%s\\n" ' + shlex.quote(json.dumps(payload)) + '\n')
-        result = subprocess.run(['/bin/bash', str(ROOT / 'scripts/codemap-latency-receipt.sh'),
-                                 '--repo-root', str(repo), '--cas-bin', str(cas), '--github-run-id', '1'],
-                                env=dict(self.env, GH_BIN=str(gh)), text=True, capture_output=True)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn('GITHUB_QUEUE_SECONDS=3\n', result.stdout)
-        self.assertIn('DOCS_ONLY_REQUIRED_COMPUTE_SECONDS=5\n', result.stdout)
-
 
 if __name__ == '__main__':
     unittest.main()

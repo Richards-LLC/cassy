@@ -85,7 +85,7 @@ fi
 # A release-only patch changes one or more workspace package manifests and the
 # matching package entries in Cargo.lock. Every manifest must change exactly
 # one version line; Cargo.lock may change only version lines for those same
-# packages. Keep this conservative contract pinned in test-ci-test-tiers.sh.
+# packages.
 package_names=()
 manifest_versions=()
 lock_old_versions=()

@@ -4,7 +4,7 @@ name: Release
 #
 # scripts/release.sh commits the version bump and the CHANGELOG promotion
 # into the release PR and dispatches release-prebuild.yml
-# for Linux on the PR tip, so the archive builds while the PR's checks run.
+# for Linux on the PR tip, so the archive is building when the PR merges.
 # When the PR lands the version change on main, this workflow, with no agent
 # in between:
 #   1. detects the version change (scripts/detect-pending-release.sh);

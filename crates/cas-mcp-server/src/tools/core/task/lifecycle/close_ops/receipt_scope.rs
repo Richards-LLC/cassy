@@ -236,18 +236,13 @@ fn listed_park_refusals(
         let gates = stability::rust::platform_gates(proof_repo, head, &missing).unwrap_or_default();
         let (foreign, missing): (Vec<_>, Vec<_>) = missing.into_iter()
             .partition(|test| gates.get(test).is_some_and(|os| !os.contains(park_host_os())));
-        let lane = foreign.iter().any(|test| gates[test].contains(stability::LANE_CI_OS))
-            .then(|| crate::tools::core::workflow::delivery_tip_rust_tests(head, proof_repo));
-        let foreign = foreign.into_iter()
-            .filter(|test| !(lane.is_some_and(|(_, tested)| tested) && gates[test].contains(stability::LANE_CI_OS)))
-            .collect::<Vec<_>>();
         if !foreign.is_empty() {
             refusals.push(crate::gates::tag("G-61", format!(
-                "PLATFORM_TEST_PROOF_REQUIRED: task {} changes tests that this {host} host cannot build: {}. Do not run them here; the capped runner selects 0 of them. A test that builds on {lane_os} is proven only by a Rust test job that passes at {short} (lane CI now: {state}); a test for any other OS needs a named passing test recorded on that OS at {short}. The landing run is the first full suite; park continues.",
+                "PLATFORM_TEST_PROOF_REQUIRED: task {} changes tests that this {host} host cannot build: {}. Do not run them here; the capped runner selects 0 of them. Each needs a named passing test recorded on its OS at {short}. Park continues.",
                 task.id,
                 foreign.iter().map(|test| format!("{}::{} (target_os {})", test.path, test.name,
                     gates[test].iter().cloned().collect::<Vec<_>>().join(" or "))).collect::<Vec<_>>().join(", "),
-                host = park_host_os(), lane_os = stability::LANE_CI_OS, state = lane.map_or("not needed", |(conclusion, tested)| if conclusion == "success" && !tested { "green without a Rust test job" } else { conclusion }),
+                host = park_host_os(),
             )));
         }
         if !missing.is_empty() {
@@ -259,7 +254,7 @@ fn listed_park_refusals(
                 }
             }).collect::<String>();
             refusals.push(crate::gates::tag("G-61", format!(
-                "CHANGED_TEST_STABILITY_REQUIRED: task {} needs a named passing test at {short} for: {}.{voided} Fix or delete a failing test; never retry-wrap it. Run only these changed tests through the capped runner: {}. The landing run is the first full suite; park continues.",
+                "CHANGED_TEST_STABILITY_REQUIRED: task {} needs a named passing test at {short} for: {}.{voided} Fix or delete a failing test; never retry-wrap it. Run only these changed tests through the capped runner: {}. Park continues.",
                 task.id, missing.iter().map(|test| format!("{}::{}", test.path, test.name)).collect::<Vec<_>>().join(", "),
                 stability::rerun_commands(cas_root, proof_repo, head, &missing).join("; "),
             )));
@@ -332,7 +327,7 @@ fn listed_park_refusals(
     if !untested.is_empty() {
         let next = match crate::tools::core::workflow::premerge_verification::lane_command(proof_repo, head, target) {
             Some(lane) => format!("run `{lane}`, then every command it prints, once and unchanged. The merge is held until all of them have passed at the delivered commit; park continues."),
-            None => format!("run a named test for the changed behaviour in each crate through the capped runner (`cas factory worker-check --cas-root {} -- nextest run -p <crate> --lib -E 'test(<name>)'`, or `--test <harness>`). The landing run is the first full suite; park continues.", cas_root.display()),
+            None => format!("run a named test for the changed behaviour in each crate through the capped runner (`cas factory worker-check --cas-root {} -- nextest run -p <crate> --lib -E 'test(<name>)'`, or `--test <harness>`). Park continues.", cas_root.display()),
         };
         refusals.push(crate::gates::tag("G-61", format!(
             "⚠️ FOCUSED PROOF REQUIRED (cas-eac2): task {id} changes Rust in crates that have no passing worker test receipt at {short}: {crates}.\n\nNext: at {short}, {next}",
@@ -1133,13 +1128,11 @@ test('renders an example', async ({ page }) => {
     /// passes for a changed `#[cfg(target_os = "linux")]` test on a macOS
     /// worker, where the capped runner selects 0 tests. Replayed for that
     /// host and its mirror, with the gate on the test and on its module: a
-    /// test gated to the other OS owes proof on that OS, from green
-    /// lane CI's Rust test job (not a lint-only green) when it builds there,
-    /// else from a five-pass receipt synced from that OS, never a local run.
+    /// test gated to the other OS owes a receipt synced from that OS, never a
+    /// local run.
     #[test]
     fn changed_test_gated_to_another_os_is_proven_on_that_os_gh2320() {
         use crate::factory_worker_check::stability::{self, Identity, Proof};
-        let mut env = crate::test_env_guard::TestEnvGuard::new();
         assert_eq!(park_host_os(), std::env::consts::OS);
         for (host, other) in [("macos", "linux"), ("linux", "macos")] {
             PARK_HOST_OS.set(host);
@@ -1153,7 +1146,6 @@ test('renders an example', async ({ page }) => {
             std::fs::write(repo.path().join("src/child.rs"), "#[test]\nfn host() {}\n").unwrap();
             let base = commit_changelog_fixture(repo.path(), "base test");
             git(&["update-ref", "refs/heads/main", &base]);
-            git(&["remote", "add", "origin", "https://github.com/acme/fixture.git"]);
             std::fs::write(repo.path().join("src/child.rs"), format!(
                 "#[test]\nfn host() {{}}\n#[cfg(target_os = \"{other}\")]\n#[test]\nfn planted() {{ assert!(true); }}\n\
                  #[cfg(all(unix, target_os = \"{other}\"))]\nmod gated {{\n    #[test]\n    fn nested() {{ assert!(true); }}\n}}\n")).unwrap();
@@ -1163,33 +1155,13 @@ test('renders an example', async ({ page }) => {
             task.notes = "[2026-11-23 01:20] ✅ DECISION no changelog: test-only fixture".into();
             let paths = vec!["src/child.rs".to_string()];
 
-            let gh = root.path().join("gh");
-            let checks = root.path().join("checks.json");
-            std::fs::write(&gh, format!(
-                "#!/bin/sh\nif [ \"$1 $2\" = 'repo view' ]; then echo '{{\"nameWithOwner\":\"acme/fixture\"}}'; exit 0; fi\n\
-                 [ \"$4\" = 'repos/acme/fixture/commits/{head}/check-runs' ] && cat '{}' && exit 0\nexit 97\n",
-                checks.display())).unwrap();
-            std::fs::set_permissions(&gh, <std::fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o755)).unwrap();
-            env.set(crate::github_issue_attach::GH_BIN_ENV, &gh);
-            let lane = |name: &str, status: &str, conclusion: Option<&str>| std::fs::write(&checks, serde_json::json!({"check_runs": [{
-                "name": name, "status": status, "conclusion": conclusion,
-                "html_url": "https://github.com/acme/fixture/actions/runs/1/job/1"}]}).to_string()).unwrap();
             let codes = |refusals: Vec<String>| refusals.iter()
                 .flat_map(|refusal| ["PLATFORM_TEST_PROOF_REQUIRED", "CHANGED_TEST_STABILITY_REQUIRED"]
                     .into_iter().filter(|code| refusal.contains(code)))
                 .collect::<Vec<_>>();
 
-            let rust_job = "Scoped Validation (factory/PR)";
-            lane(rust_job, "in_progress", None);
             assert_eq!(codes(park_refusals(root.path(), repo.path(), &task, &paths, &head, "main", None)),
-                ["PLATFORM_TEST_PROOF_REQUIRED"], "no local run is owed, and pending lane CI proves nothing");
-            lane("Lint", "completed", Some("success"));
-            assert_eq!(codes(park_refusals(root.path(), repo.path(), &task, &paths, &head, "main", None)),
-                ["PLATFORM_TEST_PROOF_REQUIRED"], "a green lint-only lane ran no test");
-            lane(rust_job, "completed", Some("success"));
-            let lane_proves = other == stability::LANE_CI_OS;
-            assert_eq!(park_refusals(root.path(), repo.path(), &task, &paths, &head, "main", None).is_empty(), lane_proves,
-                "lane CI's Rust test job proves only a test that builds on the lane's OS");
+                ["PLATFORM_TEST_PROOF_REQUIRED"], "no local run is owed, and only a run on that OS proves it");
             // The five passes ran on the machine that builds the test; only its
             // exported receipt reaches this host, on the task row.
             let producer = tempfile::tempdir().unwrap();

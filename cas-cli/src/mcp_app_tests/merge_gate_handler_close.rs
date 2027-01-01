@@ -470,31 +470,24 @@ async fn approved_correction_must_land_after_rejected_anchor_cas_53bb() {
     drop(bare);
 }
 
+/// A supervisor's close of a delivery that reached main, with no CI evidence.
 #[cfg(unix)]
-async fn queue_proof_close_cas_4386(case: &str, supervisor_override: bool) -> (Task, String) {
+async fn merged_close(case: &str) -> (Task, String) {
     use crate::mcp::CasService;
     use crate::store::{open_agent_store, open_rule_store, open_skill_store, open_store, open_task_store};
     use cas_types::{Agent, AgentRole, WorkTarget};
 
-    let automatic = case.starts_with("automatic-");
-    let case = case.strip_prefix("automatic-").unwrap_or(case);
     let mut env = TestEnvGuard::temp_home();
-    let (dir, bare) = handoff_repo();
+    let (dir, _bare) = handoff_repo();
     let p = dir.path();
     std::fs::create_dir_all(p.join("cas-cli/tests")).unwrap();
     std::fs::write(p.join("delivery.rs"), "pub fn delivery() {}\n").unwrap();
-    std::fs::write(p.join("cas-cli/tests/queue_proof_test.rs"), "// integration target\n").unwrap();
+    std::fs::write(p.join("cas-cli/tests/merged_close_test.rs"), "// integration target\n").unwrap();
     std::fs::write(p.join(".gitignore"), ".cas/\n").unwrap();
     git(p, &["add", ".gitignore", "cas-cli", "delivery.rs"]);
     git(p, &["commit", "-q", "-m", "test(cas-4386): delivery with scoped proof obligation"]);
     let delivery = head_sha(p);
     git(p, &["push", "-q", "origin", "factory/worker"]);
-    let mut tree = rev_parse_local(p, "HEAD^{tree}");
-    // A queue's synthetic commit and the landed commit may differ while
-    // carrying the same tree. Keep that real Git boundary in the fixture.
-    git(p, &["checkout", "-q", "-b", "queue"]);
-    git(p, &["commit", "-q", "--allow-empty", "-m", "synthetic queue head"]);
-    let mut queue = head_sha(p);
     git(p, &["checkout", "-q", "main"]);
     git(p, &["merge", "-q", "--no-ff", "--no-commit", "factory/worker"]);
     if case == "dropped" {
@@ -504,62 +497,8 @@ async fn queue_proof_close_cas_4386(case: &str, supervisor_override: bool) -> (T
         git(p, &["rm", "-f", "delivery.rs"]);
     }
     git(p, &["commit", "-q", "-m", "land delivery"]);
-    if case == "dropped" {
-        tree = rev_parse_local(p, "HEAD^{tree}");
-        git(p, &["checkout", "-q", "-b", "queue-dropped"]);
-        git(p, &["commit", "-q", "--allow-empty", "-m", "queue proof of dropping merge"]);
-        queue = head_sha(p);
-        git(p, &["checkout", "-q", "main"]);
-    }
     let landed = head_sha(p);
-    assert_ne!(landed, queue);
-    let before_delivery = rev_parse_local(p, "main~1");
-    let before_tree = rev_parse_local(p, "main~1^{tree}");
-    std::fs::write(p.join("later.txt"), "unrelated later main change\n").unwrap();
-    git(p, &["add", "later.txt"]);
-    git(p, &["commit", "-q", "-m", "advance main after the queue landing"]);
     git(p, &["push", "-q", "origin", "main"]);
-    if case == "non-default-target" {
-        git(p, &["branch", "staging", "main"]);
-        git(p, &["push", "-q", "origin", "staging"]);
-    }
-    let tree = if case == "wrong-tree" { "a".repeat(40) } else { tree };
-    let proof_head = if case == "before-delivery" { before_delivery } else { queue };
-    let tree = if case == "before-delivery" { before_tree } else { tree };
-    let mut run = serde_json::json!({
-        "id": 4386, "event": "merge_group", "status": "completed", "conclusion": "success",
-        "path": ".github/workflows/ci.yml", "head_sha": proof_head,
-        "head_branch": "gh-readonly-queue/main/pr-1415-seed",
-        "repository": {"full_name": "acme/epic"},
-        "head_repository": {"full_name": "acme/epic"},
-    });
-    match case {
-        "queue-wrapper" | "queue-wrapper-colon" => run["path"] = serde_json::json!(".github/workflows/full-validation.yml"),
-        "failed" => run["conclusion"] = serde_json::json!("failure"),
-        "pending" => run["status"] = serde_json::json!("in_progress"),
-        "wrong-event" => run["event"] = serde_json::json!("pull_request"),
-        "wrong-workflow" => run["path"] = serde_json::json!(".github/workflows/lane.yml"),
-        "wrong-target" => run["head_branch"] = serde_json::json!("gh-readonly-queue/staging/pr-1415-seed"),
-        "wrong-repo" => run["repository"]["full_name"] = serde_json::json!("other/repo"),
-        _ => {}
-    }
-    let artifacts = if case == "no-gate-receipt" { serde_json::json!([]) } else {
-        serde_json::json!([{"name": format!("merge-queue-validated-tree-{tree}"), "expired": case == "expired", "workflow_run": {"id": 4386}}])
-    };
-    let gh = env.home().join("gh");
-    crate::test_paths::warm_stub(&gh, &format!(r#"#!/bin/sh
-case "$1 $2" in
-'repo view') printf '%s\n' '{{"nameWithOwner":"acme/epic"}}' ;;
-'api repos/acme/epic/actions/artifacts?name=merge-queue-validated-tree-'*) printf '%s\n' '{{"artifacts":{artifacts}}}' ;;
-'api repos/acme/epic/actions/runs/4386') printf '%s\n' '{run}' ;;
-'api repos/acme/epic/actions/runs/4386/artifacts?per_page=100') printf '%s\n' '{{"total_count":{},"artifacts":{artifacts}}}' ;;
-'api repos/acme/epic/git/commits/'*) printf '%s\n' '{{"sha":"{proof_head}","tree":{{"sha":"{tree}"}}}}' ;;
-*) exit 97 ;;
-esac
-"#, artifacts.as_array().unwrap().len()));
-    env.set(crate::github_issue_attach::GH_BIN_ENV, &gh);
-    git(p, &["config", &format!("url.{}.insteadOf", bare.path().display()), "https://github.com/acme/epic"]);
-    git(p, &["config", "remote.origin.url", "https://github.com/acme/epic"]);
 
     let root = p.join(".cas");
     std::fs::create_dir_all(&root).unwrap();
@@ -589,21 +528,15 @@ esac
     task.deliverables.parked_branch = Some("factory/worker".into());
     task.deliverables.work_target = Some(WorkTarget {
         repo_selector: "project:cas-4386-fixture".into(),
-        target_branch: if case == "non-default-target" { "staging" } else { "main" }.into(),
+        target_branch: "main".into(),
     });
-    task.notes = format!("WORKER TEST test: PASS {delivery} cas test(queue_proof) 1");
-    if automatic {
-        task.deliverables.green_merge_commit = Some(landed);
-    }
+    task.notes = format!("WORKER TEST test: PASS {delivery} cas test(merged_close) 1");
+    task.deliverables.green_merge_commit = Some(landed);
     store.add(&task).unwrap();
-    let reason = if case == "no-citation" || automatic { "Reviewed delivery" }
-        else if case == "queue-wrapper-colon" { "Reviewed delivery; merge_group_run=4386:" }
-        else { "Reviewed delivery; merge_group_run=4386" };
     let response = service.task(Parameters(serde_json::from_value(serde_json::json!({
-        "action": "close", "id": task.id, "commit_receipt": delivery,
-        "supervisor_override": supervisor_override, "reason": reason,
+        "action": "close", "id": task.id, "commit_receipt": delivery, "reason": "Reviewed delivery",
     })).unwrap())).await.unwrap();
-    if matches!(case, "concurrency" | "no-citation") {
+    if matches!(case, "concurrency" | "unproven") {
         let code = if case == "concurrency" { "G-76" } else { "G-79" };
         let events = crate::store::open_event_store(&root).unwrap()
             .list_by_type(cas_types::EventType::GateRefused, 100).unwrap();
@@ -618,7 +551,7 @@ esac
 #[cfg(unix)]
 #[tokio::test]
 async fn merged_concurrency_close_warns_once_and_counts_g76_cas_d8b0() {
-    let (task, text) = queue_proof_close_cas_4386("concurrency", false).await;
+    let (task, text) = merged_close("concurrency").await;
     assert_eq!(task.status, TaskStatus::Closed, "{text}");
     assert_eq!(task.risk, vec![TaskRisk::Concurrency]);
     assert_eq!(task.notes.matches("[G-76]").count(), 1, "{}", task.notes);
@@ -628,7 +561,7 @@ async fn merged_concurrency_close_warns_once_and_counts_g76_cas_d8b0() {
 #[cfg(unix)]
 #[tokio::test]
 async fn merged_close_without_scoped_receipt_warns_once_and_counts_g79_cas_d8b0() {
-    let (task, text) = queue_proof_close_cas_4386("no-citation", false).await;
+    let (task, text) = merged_close("unproven").await;
     assert_eq!(task.status, TaskStatus::Closed, "{text}");
     assert_eq!(task.notes.matches("[G-79]").count(), 1, "{}", task.notes);
     assert!(scoped_proof_note_base(&task.notes).is_none());
@@ -636,64 +569,11 @@ async fn merged_close_without_scoped_receipt_warns_once_and_counts_g79_cas_d8b0(
 
 #[cfg(unix)]
 #[tokio::test]
-async fn supervisor_close_reuses_landed_queue_proof_cas_4386() {
-    for case in ["green", "queue-wrapper", "queue-wrapper-colon"] {
-        let (task, text) = queue_proof_close_cas_4386(case, true).await;
-        assert_eq!(task.status, TaskStatus::Closed, "{case}: {text}");
-        assert!(task.notes.contains("MERGE_QUEUE_PROOF:"), "{}", task.notes);
-        assert!(task.notes.contains("run=4386"), "{}", task.notes);
-    }
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn direct_to_main_close_reuses_queue_after_capped_receipt_cas_d4310_cas_fe831() {
-    for case in ["green", "automatic-green", "automatic-queue-wrapper"] {
-        let (task, text) = queue_proof_close_cas_4386(case, false).await;
-        assert_eq!(task.status, TaskStatus::Closed, "{case}: {text}");
-        assert!(task.notes.contains("MERGE_QUEUE_PROOF:"), "{case}: {}", task.notes);
-        assert!(!task.notes.contains("supervisor_override=true accepted"), "{case}: {}", task.notes);
-        assert!(!task.notes.contains("SCOPED_PROOF:"), "{case}: {}", task.notes);
-    }
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn supervisor_close_warns_without_queue_proof_cas_4386() {
-    for case in ["no-citation", "failed", "pending", "wrong-event", "wrong-workflow", "wrong-target", "wrong-repo", "wrong-tree", "before-delivery", "no-gate-receipt", "expired"] {
-        let cases = if case == "no-citation" {
-            vec![(case.to_string(), true)]
-        } else {
-            vec![(case.to_string(), true), (format!("automatic-{case}"), false)]
-        };
-        for (case, supervisor_override) in cases {
-            let (task, text) = queue_proof_close_cas_4386(&case, supervisor_override).await;
-            assert_eq!(task.status, TaskStatus::Closed, "{case}: {text}");
-            assert_eq!(task.notes.matches("[G-79]").count(), 1, "{case}: {text}");
-            assert!(!task.notes.contains("MERGE_QUEUE_PROOF:"), "{case}: {}", task.notes);
-        }
-    }
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn supervisor_queue_proof_keeps_delivery_content_gate_cas_4386() {
-    for (case, supervisor_override) in [("dropped", true), ("automatic-dropped", false)] {
-        let (task, text) = queue_proof_close_cas_4386(case, supervisor_override).await;
+async fn merged_close_keeps_content_and_platform_gates_cas_4386() {
+    for (case, code) in [("dropped", "G-56"), ("platform", "G-78")] {
+        let (task, text) = merged_close(case).await;
         assert_ne!(task.status, TaskStatus::Closed, "{case}: {text}");
-        assert!(text.contains("DELIVERY CONTENT DROPPED"), "{case}: {text}");
-    }
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn ordinary_queue_proof_preserves_risk_and_target_gates_cas_fe831() {
-    for (case, refusal) in [
-        ("platform", "platform_proof"),
-    ] {
-        let (task, text) = queue_proof_close_cas_4386(case, false).await;
-        assert_ne!(task.status, TaskStatus::Closed, "{case}: {text}");
-        assert!(text.contains(refusal), "{case}: {text}");
+        assert!(crate::gates::codes_in(&text).contains(&code), "{case}: {text}");
     }
 }
 

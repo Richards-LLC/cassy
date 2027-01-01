@@ -30,7 +30,7 @@ rows were:
 
 **Historical note (cas-c0e0):** two fields were added to `FactoryConfig` (cas-factory). Per-crate tests passed. `cas-cli` constructors failed E0063 at workspace scope. The regression shipped to main as commit `3dc7488` and was caught only during manual merge.
 
-## From `cas-worker/references/discipline.md` — clean-CI wrapper
+## From `cas-worker/references/discipline.md` — clean-environment wrapper
 
 The supervisor's assembly run uses the project's clean-environment wrapper:
 

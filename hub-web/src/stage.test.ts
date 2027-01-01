@@ -185,7 +185,7 @@ it("plays a deck in order: each item's own title and caption, a progress rail, a
   openStage(opener, [
     item("before.png", { title: "The old header", caption: "It wrapped at 390 px." }),
     item("fence", { kind: "written", source: "flowchart LR", title: "How it merges" }),
-    item("after.png", { caption: "One line now." }),
+    item("https://pictures.example/after.png", { title: "after.png", caption: "One line now." }),
   ], 0, { deck: true });
   await ready();
   const steps = [...stage().querySelectorAll<HTMLButtonElement>(".stage-rail .stage-step")];
@@ -205,6 +205,7 @@ it("plays a deck in order: each item's own title and caption, a progress rail, a
   touch("pointerdown", 200, steps[0]); touch("pointerup", 120, steps[0]); steps[0]!.click();
   await ready();
   expect([text(".stage-title"), text(".stage-caption"), walked()]).toEqual(["after.png", "One line now.", ["shown", "shown", "now"]]);
+  expect([download!.hidden, original!.hidden]).toEqual([true, false]);
   key("ArrowRight"); await ready();
   expect(text(".stage-position")).toBe("3 / 3");
   steps[0]!.click(); await ready();

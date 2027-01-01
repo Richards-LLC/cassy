@@ -1,5 +1,5 @@
 import "./stage.css";
-import { betweenDownloads, downloadArtifact, downloadFailure, openArtifact, type ArtifactViewResult } from "./artifact-open";
+import { betweenDownloads, downloadArtifact, downloadFailure, localDownload, openArtifact, type ArtifactViewResult } from "./artifact-open";
 import { attachmentTypeMark, liveHtmlFrame } from "./attachment-sheet";
 import { bindModal, closeModal, dismissModal, openModal } from "./modal";
 import { compareViewer, imageViewer, SWIPE } from "./stage-image";
@@ -180,7 +180,11 @@ export function openStage(opener: HTMLElement, items: readonly StageItem[], sele
     title.textContent = nameOf(item);
     position.textContent = `${index + 1} / ${items.length}`;
     caption.textContent = item.caption ?? "";
-    download.hidden = original.hidden = item.source !== undefined;
+    original.hidden = item.source !== undefined;
+    download.hidden = original.hidden || [item, item.before].some(side => {
+      const id = side?.file.artifact_id;
+      return !!id && /^https:\/\//i.test(id) && !localDownload(document, id);
+    });
     tiles.forEach((tile, at) => {
       if (at === index) tile.setAttribute("aria-current", "true"); else tile.removeAttribute("aria-current");
       tile.toggleAttribute("data-shown", at < index);

@@ -1,5 +1,5 @@
 import { artifactRefusal, betweenDownloads, downloadArtifact, downloadFailure, type ArtifactViewResult } from "./artifact-open";
-import { attachmentSize, attachmentTypeMark } from "./attachment-sheet";
+import { attachmentSize, attachmentTypeMark, downloads } from "./attachment-sheet";
 import type { ArtifactRef } from "./types";
 import { contactSheet, imageCompare } from "./image-compare";
 import { copyCollapsed, mediaWindow } from "./media-window";
@@ -312,11 +312,13 @@ export function filePlaceholder(document: Document, path: string, fallback: Node
 }
 
 const PREVIEWED = /^(image\/(png|jpeg|webp|gif|avif|svg\+xml)|video\/(mp4|webm)|audio\/(mpeg|mp4|ogg|opus|wav|webm)|application\/pdf|text\/(html|markdown))$/;
-const downloads = new WeakMap<HTMLElement, () => Promise<ArtifactViewResult>>();
+const published = new WeakMap<HTMLElement, readonly HTMLElement[]>();
 
-function offerDownloadAll(reply: HTMLElement | null | undefined): void {
+export function offerDownloadAll(reply: HTMLElement | null, sheets?: readonly HTMLElement[]): void {
   if (!reply) return;
-  const cards = () => withinReply(reply, ".reply-file-card").filter(card => downloads.has(card));
+  // Ordinary turns render sheets beside the bubble. Questions render them inside it.
+  if (sheets?.length) published.set(reply, sheets);
+  const cards = () => withinReply(reply, ".reply-file-card, .sheet-file").concat(published.get(reply) ?? []).filter(card => downloads.has(card));
   const drawn = withinReply(reply, ".reply-file-all")[0], count = cards().length;
   if (count < 2) { drawn?.remove(); return; }
   const document = reply.ownerDocument;
@@ -331,13 +333,14 @@ function offerDownloadAll(reply: HTMLElement | null | undefined): void {
     for (const [at, save] of saves.entries()) {
       if (at) await betweenDownloads();
       status.textContent = `Downloading ${at + 1} of ${saves.length}…`;
-      if (!(await save().catch(() => undefined))?.ok) failed += 1;
+      if (!await save().catch(() => false)) failed += 1;
     }
     status.textContent = failed ? `${failed} of ${saves.length} didn't download. Each card says why.` : `${saves.length} downloads started.`;
     all.disabled = false;
   };
   row.append(all, status);
-  if (cards().at(-1)!.nextSibling !== row) cards().at(-1)!.after(row);
+  reply.classList.remove("bub-empty");
+  if (!drawn) (reply.querySelector(":scope > .reply-fold-content") ?? reply).append(row);
 }
 
 export function hydrateReplyFiles(nodes: readonly HTMLElement[], resolve: (reference: string, page?: boolean) => Promise<ArtifactViewResult | undefined>): void {
@@ -369,7 +372,7 @@ export function hydrateReplyFiles(nodes: readonly HTMLElement[], resolve: (refer
         const save = async () => {
           const saved = await downloadArtifact(document, () => resolve(reference), file.name);
           failure.textContent = saved.ok ? "" : downloadFailure(saved);
-          return saved;
+          return saved.ok;
         };
         const download = action("Download", `Download ${file.name}`), copy = action("Copy path", `Copy path for ${file.name}`);
         download.onclick = () => { void save(); };
@@ -378,8 +381,6 @@ export function hydrateReplyFiles(nodes: readonly HTMLElement[], resolve: (refer
           void (clipboard ? clipboard.writeText(path) : Promise.reject()).then(() => { copy.textContent = "Copied"; }, () => { copy.textContent = "Copy failed · retry"; });
         };
         let card: HTMLElement, open: HTMLButtonElement | undefined;
-        // A redrawn bubble keeps the card it already shows, so this one may never be placed.
-        const reply = () => (card.isConnected ? card : nodes.find(node => node.isConnected))?.closest<HTMLElement>(REPLY);
         if (PREVIEWED.test(file.mime)) {
           const { inlineAttachment } = await import("./rich-attachment");
           const page = file.mime === "text/html";
@@ -413,7 +414,7 @@ export function hydrateReplyFiles(nodes: readonly HTMLElement[], resolve: (refer
               downloads.delete(preview);
               copyCollapsed(preview, holder);
               preview.replaceWith(holder);
-              offerDownloadAll(reply());
+              offerDownloadAll(holder.closest(REPLY));
               wait(viewport.dataset.previewReason || NO_CONNECTION);
             };
           }
@@ -431,7 +432,7 @@ export function hydrateReplyFiles(nodes: readonly HTMLElement[], resolve: (refer
         card.append(unseen, actions, failure);
         downloads.set(card, save);
         holder.replaceWith(card);
-        offerDownloadAll(reply());
+        offerDownloadAll(card.closest(REPLY));
       }).catch(() => fallback());
     };
     load();

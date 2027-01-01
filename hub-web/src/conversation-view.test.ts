@@ -337,6 +337,23 @@ describe("ConversationView (Pebble thread)", () => {
     expect(removed.filter((node) => node.contains(frame))).toEqual([]);
     expect(frame.isConnected).toBe(true);
   });
+  it("keeps a hidden picture independent of its twin after the turn leaves the cache", () => {
+    const history = new ConversationHistory();
+    const view = new ConversationView(document, history, "sup");
+    document.body.replaceChildren(view.element);
+    onTestFinished(() => view.dispose());
+    const picture = "![Home](/repo/home.png)";
+    for (let id = 1; id <= 160; id++) history.reply(reply(id, "answer", id === 160 ? picture + "\n\n" + picture : "Older"), at(9, 0) + id * 360_000);
+    view.update();
+    const toggles = () => [...view.element.querySelectorAll<HTMLButtonElement>(".media-window-toggle")];
+    const second = toggles()[1]!;
+    second.click();
+    for (const notificationId of [1, 41, 81, 121, 160]) {
+      view.element.dispatchEvent(new CustomEvent("conversation-reveal-turn", { detail: { history, notificationId } }));
+    }
+    expect(toggles()[1]).not.toBe(second);
+    expect(toggles().map(button => button.textContent)).toEqual(["Hide", "Show"]);
+  });
   it("opens a bounded tail and exposes cached older turns before fetching another page", () => {
     const history = new ConversationHistory();
     const fetchEarlier = vi.fn();
@@ -612,6 +629,13 @@ describe("ConversationView (Pebble thread)", () => {
     expect(cross!.textContent).toContain("The import finished overnight.");
     expect(same!.querySelector(".reply-quote")).toBeNull();
     expect(view.element.querySelector(".earlier-session")).toBeNull();
+  });
+  it("lets the reader hide pictures in evidence cells independently", () => {
+    const [table] = renderBody(document, reply(1, "answer", "| A | B |\n| --- | --- |\n| ![Before](/a.png) | ![After](/b.png) |"));
+    const toggles = table!.querySelectorAll<HTMLButtonElement>("td .media-window-toggle");
+    expect(toggles).toHaveLength(2);
+    toggles[1]!.click();
+    expect([...toggles].map(button => button.textContent)).toEqual(["Hide", "Show"]);
   });
   it("renders a markdown table as an evidence table with toned cells", () => {
     const history = new ConversationHistory();

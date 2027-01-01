@@ -176,9 +176,9 @@ describe("opening an artifact from Commander (cassy#910)", () => {
     expect(reasons.map(reason => reason.startsWith("Refused: "))).toEqual([true, true, false]);
     expect(new Set(reasons).size).toBe(3);
     expect([downloadFailure(outside), artifactOpenFailure({ ok: false, status: 403, code: "private_path" }, "Atlas")]).toEqual(reasons.slice(0, 2));
-    await downloadArtifact(document, async () => ({ ok: true, view: { artifact_id: "remote", url: "https://pictures.example/shot.png" } }), "shot.png");
-    expect(saved).toHaveLength(2);
-    expect(saved[1]).toBe("shot.png _blank https://pictures.example/shot.png");
+    const remote = await downloadArtifact(document, async () => ({ ok: true, view: { artifact_id: "remote", url: "https://pictures.example/shot.png" } }), "shot.png");
+    expect(remote.ok).toBe(false);
+    expect(saved).toHaveLength(1);
     vi.restoreAllMocks();
   });
 });

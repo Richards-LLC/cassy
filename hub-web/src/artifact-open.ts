@@ -136,23 +136,24 @@ export function downloadUrl(url: string): string | undefined {
   }
 }
 
+export function localDownload(document: Document, url: string): boolean {
+  const target = new URL(url, document.baseURI);
+  return /^(https?:|blob:)$/.test(target.protocol) && target.origin === document.location.origin;
+}
+
 /**
  * Saves one file and answers its HTTP status. The machine's copy is read into this page before it is saved, so a
  * refusal is an answer here instead of a page that replaces Commander, and one save cannot cancel another.
  */
 async function saveFile(document: Document, url: string, name: string): Promise<number> {
-  const link = document.createElement("a"), attachment = downloadUrl(url);
-  link.download = name; link.rel = "noopener";
-  if (attachment) {
-    const response = await fetch(attachment, { credentials: "omit", referrerPolicy: "no-referrer", cache: "no-store" });
-    if (!response.ok) return response.status;
-    const saved = URL.createObjectURL(await response.blob());
-    link.href = saved;
-    setTimeout(() => URL.revokeObjectURL(saved), 60_000);
-  } else {
-    // Only the machine's content can be read here. Anything else opens beside Commander, never over it.
-    link.href = url; link.target = "_blank";
-  }
+  const attachment = downloadUrl(url);
+  if (!attachment && !localDownload(document, url)) return 0;
+  const response = await fetch(attachment ?? url, { credentials: "omit", referrerPolicy: "no-referrer", cache: "no-store" });
+  if (!response.ok) return response.status;
+  const saved = URL.createObjectURL(await response.blob());
+  const link = document.createElement("a");
+  link.download = name; link.rel = "noopener"; link.href = saved;
+  setTimeout(() => URL.revokeObjectURL(saved), 60_000);
   link.click();
   return 200;
 }

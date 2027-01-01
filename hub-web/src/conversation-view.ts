@@ -6,8 +6,8 @@ import { joinSpoken, spokenSupervisor, supervisorDescription } from "./spoken-na
 import { machineMonogram } from "./machine-accent";
 import { providerAvatarMarkup } from "./provider-mark";
 import { appendInline, plainTextMarkdown, renderMarkdown } from "./markdown-renderer";
-import { hydrateReplyFences, hydrateReplyFiles, hydrateReplyImages, withinReply } from "./reply-images";
-import { copyCollapsed } from "./media-window";
+import { hydrateReplyFences, hydrateReplyFiles, hydrateReplyImages, offerDownloadAll, pairReplyImages, withinReply } from "./reply-images";
+import { copyCollapsed, rememberMedia } from "./media-window";
 import { hydrateReplyLinks, parseReplyLink, replyLinksAnswer } from "./reply-links";
 import type { ProgressTask } from "./progress-model";
 import { syncReplyFold } from "./reply-fold";
@@ -300,6 +300,7 @@ export class ConversationView {
   private readonly options: ConversationViewOptions;
   private composing = false;
   private nodes = new Map<string, HTMLElement>();
+  private readonly hiddenMedia = new Set<string>();
   private readonly cachedNodes = new Map<string, HTMLElement>();
   private readonly window = new ThreadWindow();
   private readonly above: HTMLElement;
@@ -1254,6 +1255,10 @@ export class ConversationView {
           sheet.dataset.attachmentSignature = payload;
           return sheet;
         });
+        if (turn.event.kind === "reply") {
+          for (const part of [bubble, ...sheets]) rememberMedia(part, this.hiddenMedia, part.dataset.key!);
+          offerDownloadAll(bubble, sheets);
+        }
         if (focusedClass !== undefined) refocus = { bubble, className: focusedClass };
       }
       bubble.dataset.links = links;
@@ -1673,7 +1678,6 @@ function restoreReplyMedia(previous: HTMLElement, bubble: HTMLElement): void {
   }, ".reply-file-card, .reply-file-pending");
   match(REPLY_IMAGES, imageIdentity);
   match(".code-frame", fenceIdentity, putInPlace, ".code-frame:not(:has([data-rich-state='fallback']))");
-  match(".media-window[data-media-key]", node => node.dataset.mediaKey!, (fresh, old) => copyCollapsed(old, fresh));
 }
 
 function putInPlace(fresh: HTMLElement, drawn: HTMLElement): void {
@@ -1769,7 +1773,7 @@ export function renderBody(document: Document, reply: OperatorReply, context?: T
       actions.append(copy);
     }
     table.append(scroll, actions, status);
-    nodes.push(table);
+    nodes.push(...pairReplyImages([table]));
   }
   for (const node of nodes) {
     const selector = '.markdown-callout[data-kind="warning"], .markdown-callout[data-kind="caution"], .code-frame, .evi';

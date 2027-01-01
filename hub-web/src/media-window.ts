@@ -1,5 +1,6 @@
 import "./media-window.css";
 
+const choices = new WeakMap<HTMLElement, { hidden: Set<string>; key: string }>();
 const redraw = new WeakMap<HTMLElement, () => void>();
 
 /**
@@ -18,6 +19,11 @@ export function collapseToggle(root: HTMLElement, name: string): HTMLButtonEleme
   };
   toggle.addEventListener("click", () => {
     if (root.toggleAttribute("data-collapsed")) for (const player of root.querySelectorAll<HTMLMediaElement>("video, audio")) player.pause();
+    const choice = choices.get(root);
+    if (choice) {
+      if (root.hasAttribute("data-collapsed")) choice.hidden.add(choice.key);
+      else choice.hidden.delete(choice.key);
+    }
     draw();
   });
   redraw.set(root, draw); draw();
@@ -43,9 +49,34 @@ export function mediaWindow(media: HTMLElement, name: string, key: string): HTML
   return root;
 }
 
+/** Remember only hidden occurrences for this conversation, without retaining evicted nodes. */
+export function rememberMedia(container: HTMLElement, hidden: Set<string>, owner: string): void {
+  const counts = new Map<string, number>();
+  for (const root of container.querySelectorAll<HTMLElement>(".media-window, .code-frame, .reply-file-pending, .reply-file-card")) {
+    if (root.closest(".reply-markdown-document") && !container.matches(".reply-markdown-document")) continue;
+    const source = root.dataset.mediaKey ?? root.dataset.filePath ?? root.closest<HTMLElement>("[data-attachment-signature]")?.dataset.attachmentSignature ?? "code";
+    const index = counts.get(source) ?? 0;
+    counts.set(source, index + 1);
+    const key = JSON.stringify([owner, source, index]);
+    choices.set(root, { hidden, key });
+    setCollapsed(root, hidden.has(key));
+  }
+}
+
+export function rememberDocumentMedia(body: HTMLElement): void {
+  const parent = body.closest<HTMLElement>(".media-window");
+  const choice = parent && choices.get(parent);
+  if (choice) rememberMedia(body, choice.hidden, choice.key);
+}
+
 /** Carry the reader's choice through a redraw or a waiting placeholder without sending a scroll-changing click. */
 export function copyCollapsed(previous: HTMLElement, fresh: HTMLElement): void {
-  const collapsed = previous.hasAttribute("data-collapsed");
+  const choice = choices.get(previous);
+  if (choice) choices.set(fresh, choice);
+  setCollapsed(fresh, previous.hasAttribute("data-collapsed"));
+}
+
+function setCollapsed(fresh: HTMLElement, collapsed: boolean): void {
   if (collapsed === fresh.hasAttribute("data-collapsed")) return;
   fresh.toggleAttribute("data-collapsed", collapsed);
   redraw.get(fresh)?.();

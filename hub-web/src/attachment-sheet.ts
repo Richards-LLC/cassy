@@ -266,6 +266,9 @@ export const attachmentSheetRenderer = (_reply: OperatorReply, context: TurnRend
   return pages && isVisualPage(attachment) ? renderVisualPage(context.document, attachment, sheet, () => pages(attachment.artifact_id, context)) : sheet;
 };
 
+/** Each card and the reply's batch action use the same save and failure message. */
+export const downloads = new WeakMap<HTMLElement, () => Promise<boolean>>();
+
 export function installAttachmentSheet(preview?: (sheet: HTMLElement, file: ArtifactRef, context: TurnRenderContext) => HTMLElement, pages?: VisualPageSource, download?: (file: ArtifactRef, context: TurnRenderContext) => Promise<string | undefined>): () => void {
   visualPageSource = pages;
   const unregister = registerTurnRenderer("attachment", (reply, context) => {
@@ -276,8 +279,14 @@ export function installAttachmentSheet(preview?: (sheet: HTMLElement, file: Arti
       const file = context.attachment!, document = context.document, shown = node;
       const save = document.createElement("button"); save.type = "button"; save.className = "btn btn-secondary"; save.textContent = "Download"; save.setAttribute("aria-label", `Download ${file.name}`);
       const failure = document.createElement("span"); failure.className = "preview-note"; failure.setAttribute("role", "status");
-      save.onclick = () => { void download(file, context).then(reason => { failure.textContent = reason ?? ""; }); };
+      const saveFile = async () => {
+        const reason = await download(file, context);
+        failure.textContent = reason ?? "";
+        return !reason;
+      };
+      save.onclick = () => { void saveFile(); };
       node = document.createElement("div"); node.className = "sheet-file"; node.append(shown, save, failure);
+      downloads.set(node, saveFile);
     }
     node.dataset.attachmentSignature = JSON.stringify(context.attachment);
     return node;

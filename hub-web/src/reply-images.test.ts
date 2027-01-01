@@ -174,6 +174,7 @@ it("gives every file a Download that outlives a failed preview, a file with no v
   expect(archive.querySelector(":scope > [role=status]:not(:empty)")!.textContent).toBe(downloadFailure({ ok: false, status: 500 }));
   expect(all.disabled).toBe(false);
 
+  bubble.remove(); // Reconnect while the turn is outside the rendered window.
   retryReplyMedia();
   await vi.waitFor(() => expect(all.textContent).toBe("Download all (3)"));
   const restored = bubble.querySelector<HTMLElement>(".reply-file-card[data-file-path='/repo/report.pdf']")!;

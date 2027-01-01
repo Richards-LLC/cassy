@@ -1148,21 +1148,21 @@ for (const variant of variants) {
 
           expect(await saves(turn.getByRole("button", { name: "Download Report.pdf", exact: true }))).toEqual([original(pdf)]);
           expect(await saves(card.getByRole("button", { name: "Download check-list.xlsx", exact: true }))).toEqual([original(workbook)]);
-          const all = turn.getByRole("button", { name: "Download all (2)", exact: true });
-          expect(await saves(all, 2)).toEqual([original(pdf), original(workbook)]);
-          await expect(turn.getByText("2 downloads started.")).toBeVisible();
+          const all = turn.getByRole("button", { name: "Download all (3)", exact: true });
+          expect(await saves(all, 3)).toEqual([original(pdf), original(workbook), original(published)]);
+          await expect(turn.getByText("3 downloads started.")).toBeVisible();
           const preview = turn.locator(".reply-file-card commander-media-preview");
           await turn.getByRole("button", { name: "Hide Report.pdf", exact: true }).click();
           await expect(preview).toBeHidden();
           expect(await saves(turn.getByRole("button", { name: "Download Report.pdf", exact: true })), "a hidden file still saves").toEqual([original(pdf)]);
-          expect(await saves(all, 2), "Download all counts hidden files").toEqual([original(pdf), original(workbook)]);
+          expect(await saves(all, 3), "Download all counts hidden files").toEqual([original(pdf), original(workbook), original(published)]);
           ticket = "ticket-after-the-hub-restarted";
           hub.hold(PELICAN); hub.drop(PELICAN);
           await expect(connection(page)).toHaveAttribute("data-phase", /^(?:backoff|resolving|dialing|auth|attaching|failed)$/);
           hub.release(PELICAN);
           await expect(connection(page)).toHaveAttribute("data-phase", "live", { timeout: 30_000 });
           await expect(preview, "a reconnect leaves hidden media hidden").toBeHidden();
-          expect(await saves(all, 2), "a restarted hub hands over the same files").toEqual([original(pdf), original(workbook)]);
+          expect(await saves(all, 3), "a restarted hub hands over the same files").toEqual([original(pdf), original(workbook), original(published)]);
           await turn.getByRole("button", { name: "Show Report.pdf", exact: true }).click();
           await expect(preview).toBeVisible();
           expect(await saves(log.getByRole("button", { name: "Download Task list.csv", exact: true }))).toEqual([original(published)]);

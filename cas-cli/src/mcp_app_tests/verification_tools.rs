@@ -154,6 +154,8 @@ async fn review_impact_controls_verdict_and_files_no_task_cas_8e19() {
         ("improvement", &reproduced, "rejected", VerificationStatus::Approved),
         ("correctness", &reproduced, "approved", VerificationStatus::Rejected),
         ("safety", &reproduced, "approved", VerificationStatus::Rejected),
+        ("correctness", &serde_json::json!({"reach":"secondary", "repro":"scan twice", "severity":"awkward"}), "rejected", VerificationStatus::Approved),
+        ("correctness", &serde_json::json!({"reach":"secondary", "repro":"scan twice", "severity":"cosmetic"}), "rejected", VerificationStatus::Approved),
         ("signal", &reproduced, "rejected", VerificationStatus::Approved),
         ("user_experience", &reproduced, "rejected", VerificationStatus::Approved),
         ("correctness", &serde_json::json!({"reach":"theoretical"}), "rejected", VerificationStatus::Approved),
@@ -551,6 +553,8 @@ async fn cas_5dc0_request_changes_recovers_a_blocked_parked_verifier_failure() {
     assert!(output.contains("Assignee implementer NOT notified"), "{output}");
     let reopened = tasks.get(&task.id).unwrap();
     assert_eq!(reopened.status, TaskStatus::Open);
+    assert!(reopened.notes.contains(&format!("VERIFIER_BLOCKERS dispatch_id={}", dispatch.id)));
+    assert!(reopened.notes.contains("Correction required with detailed findings"));
     assert_eq!(reopened.assignee, task.assignee);
     assert!(reopened.deliverables.factory_branch_anchor.is_none());
     assert!(

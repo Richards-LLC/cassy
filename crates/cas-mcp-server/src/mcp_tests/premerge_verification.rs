@@ -524,7 +524,7 @@ fn repair_review_blocks_only_repaired_code_or_regressions_cas_aa157() {
         "file":file, "line":line, "category":category, "severity":"blocking", "impact":"correctness",
         "problem":problem, "triage":triage});
     let judge = |dispatch: &VerificationDispatch, summary: &str, issues: &[serde_json::Value]| {
-        let request = serde_json::json!({"task_id":"cas-aa157", "coverage":r#"{"task goal":"findings"}"#, "status":"rejected",
+        let request = serde_json::json!({"task_id":dispatch.task_id, "coverage":r#"{"task goal":"findings"}"#, "status":"rejected",
             "approach":r#"{"stands":true, "why":"only slips remain", "simplest":"sum each pair once"}"#, "summary":summary, "issues":serde_json::to_string(issues).unwrap()});
         let verdict = review_content(&core, &serde_json::from_value(request).unwrap(), Some(dispatch)).unwrap();
         let severities: Vec<_> = verdict.issues.iter().map(|issue| issue.severity).collect();
@@ -543,19 +543,41 @@ fn repair_review_blocks_only_repaired_code_or_regressions_cas_aa157() {
 
     let (first, review) = dispatch(&task);
     assert_eq!(review["reason"], "first_review");
+    let secondary = serde_json::json!({"severity":"broken", "reach":"secondary", "repro":"scan the merged pair"});
+    let mut rare = secondary.clone();
+    rare["likelihood"] = "rare_edge_case".into();
+    let (verdict, severities) = judge(&first, verified, &[
+        finding("src/detect.ts", 5, "correctness", "Legacy invoice lacks optional metadata", &rare)]);
+    assert_eq!((verdict.status, severities), (Approved, vec![Warning]));
+    assert!(cas_types::review_issue_is_known_limit(&verdict.issues[0]));
     let (verdict, severities) = judge(&first, verified, &[
         finding("src/detect.ts", 5, "correctness", "A paid order still counts as open", &likely),
         finding("src/service.ts", 25, "error_handling", "An unavailable mirror hides payments", &outage)]);
     assert_eq!((verdict.status, severities), (Rejected, vec![Blocking, Warning]));
     assert!(verdict.summary.starts_with("Known limits: 1 finding(s)"), "{}", verdict.summary);
     record(&first, verdict, "ver-60b1dd7e5097");
-    let mut stored = tasks.get(&task.id).unwrap();
-    stored.notes.push_str(cas_store::REQUEST_CHANGES_AUDIT_PREFIX);
-    tasks.update(&stored).unwrap();
-    task = stored;
-
+    // A rejected close retries directly, without a supervisor request_changes note.
     let repair = (5, "const l5 = paid(5);");
     commit_detect("", &[delivered, repair], "repair 1");
+
+    // The other machine has the task receipt, but no local verification history.
+    let mut remote = Task::new("cas-remote".into(), task.title.clone());
+    remote.status = task.status;
+    remote.deliverables.delivery_cycle = 1;
+    remote.deliverables.factory_branch_anchor = Some(run(repo, &["rev-parse", "factory/worker"]));
+    remote.deliverables.premerge_repair = Some(cas_types::PremergeRepair {
+        dispatch_id: first.id.clone(), rejected_anchor: review["head"].as_str().unwrap().into(),
+        repair_cycle: 1, acceptance: None,
+    });
+    tasks.add(&remote).unwrap();
+    let (remote_dispatch, remote_review) = dispatch(&remote);
+    assert_eq!(remote_review["reason"], "portable_repair");
+    let (verdict, severities) = judge(&remote_dispatch, verified, &[
+        finding("src/detect.ts", 5, "correctness", "New secondary finding", &secondary),
+        finding("src/detect.ts", 5, "correctness", "Duplicate charge", &likely),
+        finding("src/detect.ts", 6, "correctness", "Unrelated charge", &likely)]);
+    assert_eq!((verdict.status, severities), (Rejected, vec![Warning, Blocking, Warning]));
+
     let (second, review) = dispatch(&task);
     assert_eq!(review["mode"], "delta", "{review}");
     assert_eq!(review["known_limits"][0]["problem"], "An unavailable mirror hides payments", "{review}");
@@ -584,19 +606,35 @@ fn repair_review_blocks_only_repaired_code_or_regressions_cas_aa157() {
     assert!(verdict.summary.starts_with("Known limits: 2 finding(s)"), "{}", verdict.summary);
     let file_only = serde_json::json!({"file":"src/detect.ts", "category":"correctness", "severity":"blocking",
         "impact":"correctness", "problem":"Totals ignore credit notes", "triage":likely});
+    std::fs::create_dir_all(repo.join("docs/qa")).unwrap();
+    std::fs::write(repo.join("docs/qa/journeys.yaml"),
+        "main_journeys: [billing]\njourneys:\n- id: billing\n  status: live\n").unwrap();
+    let repaired = |triage: &serde_json::Value| finding("src/detect.ts", 32, "correctness", "The fallback drops the last order", triage);
+    let mut safety = repaired(&secondary);
+    safety["impact"] = "safety".into();
+    let mut loss = secondary.clone();
+    loss["severity"] = "data_loss".into();
+    let mut main = secondary.clone();
+    main["reach"] = "main".into();
+    main["journey"] = "billing".into();
     for (summary, issue, status, severity) in [
+        (verified, repaired(&secondary), Approved, Warning),
+        (verified, repaired(&main), Rejected, Blocking),
+        (verified, repaired(&loss), Rejected, Blocking),
+        (verified, safety, Rejected, Blocking),
         (verified, finding("src/detect.ts", 33, "correctness", "The mirror cache never expires", &likely), Approved, Warning),
         (verified, finding("src/detect.ts", 1, "correctness", "The header names the wrong owner", &likely), Approved, Warning),
         (verified, file_only, Approved, Warning),
-        (verified, finding("src/detect.ts", 7, "correctness", "A reopened invoice stays paid", &likely), Rejected, Blocking),
+        (verified, finding("src/detect.ts", 7, "correctness", "A reopened invoice stays paid", &secondary), Rejected, Blocking),
         (verified, finding("src/detect.ts", 20, "correctness", "A reopened invoice stays paid", &likely), Approved, Warning),
-        (verified, finding("src/detect.ts", 32, "correctness", "The fallback drops the last order", &likely), Rejected, Blocking),
-        (verified, finding("src/service.ts", 20, "correctness", "Report totals skip merged deals", &regression), Rejected, Blocking),
+        (verified, repaired(&regression), Rejected, Blocking),
+        (verified, finding("src/service.ts", 20, "correctness", "Report totals skip merged deals", &regression), Approved, Warning),
         ("AC1: NOT VERIFIED - totals still include paid orders",
             finding("src/service.ts", 20, "correctness", "Report totals skip merged deals", &likely), Rejected, Warning),
     ] {
         let (verdict, severities) = judge(&third, summary, &[issue.clone()]);
         assert_eq!((verdict.status, severities), (status, vec![severity]), "{issue}");
+        assert_eq!(cas_types::review_issue_is_known_limit(&verdict.issues[0]), severity == Warning);
     }
 }
 

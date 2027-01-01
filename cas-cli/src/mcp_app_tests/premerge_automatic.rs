@@ -923,6 +923,8 @@ fn a_rejection_records_only_with_every_review_area_gh_2969() {
         if repeat {
             let mut earlier = Verification::new(format!("ver-{id}"), task.id.clone());
             earlier.status = Rejected;
+            // The repeated rejection must restate unresolved blockers.
+            earlier.issues = serde_json::from_str(&issues).unwrap();
             core.open_verification_store().unwrap().add(&earlier).unwrap();
         }
         let directory = root.join("verification-runs").join(&dispatch.id);

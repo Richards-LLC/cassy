@@ -1,5 +1,5 @@
 use crate::tools::core::imports::*;
-use cas_types::{FindingReach, FindingSeverity, IssueSeverity, VerificationDispatch, review_issue_blocks_today as blocks_today,
+use cas_types::{FindingLikelihood, FindingReach, FindingSeverity, IssueSeverity, VerificationDispatch, review_issue_blocks_today as blocks_today,
     review_issue_is_known_limit};
 
 /// Structured task label marking an Open task that was reopened by a rejected
@@ -7,7 +7,7 @@ use cas_types::{FindingReach, FindingSeverity, IssueSeverity, VerificationDispat
 pub const VERIFICATION_REJECTED_REOPEN_LABEL: &str = "verification-rejected-reopen";
 
 const MAX_VERIFICATION_ISSUES_BYTES: usize = 512 * 1024;
-const VERIFICATION_ISSUE_FIELDS: &str = "each issue requires string fields `category` and `problem` (`description` or `message` may replace `problem`); optional fields are `file` (omit it for a finding about the whole delivery), `line`, `severity`, `impact` (correctness, safety, signal, user_experience, improvement), `triage` (severity: money, data_loss, broken, awkward or cosmetic; reach: main, secondary or theoretical; likelihood: common_path, needs_concurrency or needs_outage; journey, repro, regression), `code`, and `suggestion` (`fix` may replace `suggestion`)";
+const VERIFICATION_ISSUE_FIELDS: &str = "each issue requires string fields `category` and `problem` (`description` or `message` may replace `problem`); optional fields are `file` (omit it for a finding about the whole delivery), `line`, `severity`, `impact` (correctness, safety, signal, user_experience, improvement), `triage` (severity: money, data_loss, broken, awkward or cosmetic; reach: main, secondary or theoretical; likelihood: common_path, needs_concurrency, needs_outage or unlikely; journey, repro, regression), `code`, and `suggestion` (`fix` may replace `suggestion`). In full, delta and Tier 2 reviews, record contrived, multi-condition, missing-metadata or low-probability edge cases as `unlikely` known limits. Never reject or mark a criterion NOT VERIFIED solely for one";
 
 /// Opens every refusal of malformed issues, so a caller can tell it from other errors.
 pub const INVALID_VERIFICATION_ISSUES: &str = "Invalid verification issues";
@@ -210,8 +210,9 @@ fn apply_review_policy(status: VerificationStatus, content: &mut Verification, d
     // A NOT VERIFIED criterion, or the P2 money/data-loss exception
     // (docs/qa/triage.md), keeps the verifier's rejection.
     let rejection_stands = marks_criterion_not_verified(&content.summary)
-        || issues.iter().zip(declared_main).any(|(issue, &main)| {
-            main && theoretical(issue) && matches!(issue.triage.severity, FindingSeverity::Money | FindingSeverity::DataLoss)
+        || issues.iter().zip(declared_main).zip(may_block).any(|((issue, &main), &allowed)| {
+            allowed && main && theoretical(issue) && issue.triage.likelihood == FindingLikelihood::CommonPath
+                && matches!(issue.triage.severity, FindingSeverity::Money | FindingSeverity::DataLoss)
         });
     let normalized = if issues.iter().any(blocks_today) {
         VerificationStatus::Rejected
@@ -334,21 +335,14 @@ fn held_epic_review(
     Ok(Some(format!("{OWED_EPIC_EVIDENCE}: {reason}. {fresh}")))
 }
 
-/// Per issue, whether this review may block on it. Every finding may when no
-/// dispatch is resolved yet; a scope that cannot be read keeps them all
-/// (cas-aa157).
+/// The dispatch-less validation pass checks shape only. A resolved repair
+/// must use its recorded scope rather than treating every finding as in scope.
 fn repair_may_block(core: &CasCore, req: &VerificationAddRequest, dispatch: Option<&VerificationDispatch>,
-    issues: &[VerificationIssue]) -> Vec<bool>
+    issues: &[VerificationIssue]) -> Result<Vec<bool>, String>
 {
-    let scope = || -> Result<Vec<bool>, String> {
-        let Some(dispatch) = dispatch else { return Ok(vec![true; issues.len()]) };
-        let task = core.open_task_store().map_err(|e| e.message.to_string())?.get(&req.task_id).map_err(|e| e.to_string())?;
-        crate::tools::core::workflow::premerge_verification::review_scope::repair_may_block(core, &task, dispatch, issues)
-    };
-    scope().unwrap_or_else(|error| {
-        tracing::warn!(task_id = %req.task_id, %error, "repair review scope unreadable; every finding may block");
-        vec![true; issues.len()]
-    })
+    let Some(dispatch) = dispatch else { return Ok(vec![true; issues.len()]) };
+    let task = core.open_task_store().map_err(|e| e.message.to_string())?.get(&req.task_id).map_err(|e| e.to_string())?;
+    crate::tools::core::workflow::premerge_verification::review_scope::repair_may_block(core, &task, dispatch, issues)
 }
 
 /// Opens every refusal of a rejection that does not say what it checked.
@@ -420,7 +414,7 @@ pub fn review_content(core: &CasCore, req: &VerificationAddRequest, dispatch: Op
     // Judge the complete submission: sanitizing first can redact a NOT
     // VERIFIED line or truncate away the finding that holds a rejection.
     let submitted = VerificationStatus::from_storage(&req.status, None);
-    let may_block = repair_may_block(core, req, dispatch, &authored_content.issues);
+    let may_block = repair_may_block(core, req, dispatch, &authored_content.issues)?;
     let review_status = apply_review_policy(submitted, &mut authored_content, &declared_main, &may_block);
     let known_limits = authored_content.issues.iter().filter(|issue| review_issue_is_known_limit(issue)).count();
     authored_content.sanitize_verifier_authored_content();
@@ -444,8 +438,7 @@ pub fn review_content(core: &CasCore, req: &VerificationAddRequest, dispatch: Op
         authored_content.summary = format!("{review_status} (finding impact policy).\n{}", authored_content.summary);
     }
     if known_limits > 0 {
-        authored_content.summary = format!("Known limits: {known_limits} finding(s) recorded without blocking \
-            (a narrow tail, or outside the lines a repair changed).\n{}", authored_content.summary);
+        authored_content.summary = format!("Known limits: {known_limits} finding(s) recorded without blocking.\n{}", authored_content.summary);
     }
     if review_status != submitted || known_limits > 0 || review_status == VerificationStatus::Rejected {
         authored_content.sanitize_verifier_authored_content();

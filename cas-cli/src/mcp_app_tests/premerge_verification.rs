@@ -66,7 +66,8 @@ async fn replay_premerge_rejection(transactional: bool) {
     let simplicity: VerificationIssue = serde_json::from_value(serde_json::json!({
         "file": "scripts/ci-queue-flakes.py", "line": 320,
         "severity": "blocking", "category": "unnecessary_complexity", "impact": "correctness",
-        "problem": "unused --expect", "triage": {"severity": "awkward", "reach": "secondary", "repro": "replayed on the delivery"}
+        "problem": "duplicate parser drops --expect", "triage": {"severity": "broken", "reach": "secondary",
+            "repro": "run with --expect 1 and an empty queue; the command incorrectly succeeds"}
     })).unwrap();
     let data_loss: VerificationIssue = serde_json::from_value(serde_json::json!({
         "file": "cas-cli/src/factory_review_scratch.rs", "line": 1221,

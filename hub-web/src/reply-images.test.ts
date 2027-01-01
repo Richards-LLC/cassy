@@ -152,6 +152,7 @@ it("gives every file a Download that outlives a failed preview, a file with no v
   expect(bubble.querySelector("p > .preview-note")!.textContent).toBe(`/etc/secrets.json · ${artifactRefusal("outside_write_roots")}`);
 
   const viewport = report.querySelector<HTMLElement & { previewStateChanged(state: string): void }>("commander-media-preview")!;
+  report.querySelector<HTMLButtonElement>('[aria-label="Hide report.pdf"]')!.click();
   viewport.dataset.previewReason = "This PDF needs a password."; viewport.previewStateChanged("failed");
   expect(report.isConnected).toBe(true);
   expect(shown()).toEqual([["Download report.pdf", "btn btn-primary"], ["Copy path for report.pdf", "btn"]]);
@@ -172,5 +173,14 @@ it("gives every file a Download that outlives a failed preview, a file with no v
   expect(saved.slice(1).map(file => file.name)).toEqual(["check-list(1).xlsx", "report.pdf"]);
   expect(archive.querySelector(":scope > [role=status]:not(:empty)")!.textContent).toBe(downloadFailure({ ok: false, status: 500 }));
   expect(all.disabled).toBe(false);
+
+  retryReplyMedia();
+  await vi.waitFor(() => expect(all.textContent).toBe("Download all (3)"));
+  const restored = bubble.querySelector<HTMLElement>(".reply-file-card[data-file-path='/repo/report.pdf']")!;
+  expect(restored.hasAttribute("data-collapsed")).toBe(true);
+  restored.querySelector<HTMLButtonElement>('[aria-label="Download report.pdf"]')!.click();
+  await vi.waitFor(() => expect(saved[3]?.name).toBe("report.pdf"));
+  restored.querySelector<HTMLButtonElement>('[aria-label="Show report.pdf"]')!.click();
+  expect(restored.hasAttribute("data-collapsed")).toBe(false);
   vi.restoreAllMocks();
 });

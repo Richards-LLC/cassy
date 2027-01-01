@@ -1383,7 +1383,7 @@ impl Verification {
     }
 
     pub fn rejects_on_warnings_only(&self) -> bool {
-        self.is_rejected() && !self.issues.is_empty() && !self.issues.iter().any(VerificationIssue::is_blocking)
+        self.is_rejected() && !self.issues.is_empty() && self.blocking_count() == 0
     }
 
     /// Get count of warning issues

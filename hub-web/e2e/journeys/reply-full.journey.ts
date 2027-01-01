@@ -94,7 +94,7 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 800 
         const requests = () => hub.historyRequests.filter(r => r.session === PELICAN).length;
         const before = requests();
         await page.reload();
-        await expect(page.getByText(/Could not read saved conversation settings/)).toBeVisible();
+        await expect(page.getByRole("status", { name: "Notice" }).filter({ hasText: /Could not read saved conversation settings/ })).toBeVisible();
         await openConversation(page, "cas-src");
         await expect.poll(requests).toBeGreaterThan(before);
         await expect(turns).toHaveCount(0);

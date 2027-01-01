@@ -3627,7 +3627,8 @@ async function hydrateJournal(machine: StoredMachine): Promise<void> {
       render();
     }
     if (!currentScope(machine, scope)) {
-      if (binding && fleetCatalogUpdatedAt.has(machine.id)) {
+      // A worker host ends the supervisor session without leaving a binding.
+      if (fleetCatalogUpdatedAt.has(machine.id) && (binding || connections.get(machine.id)?.isSessionEnded(scope.session))) {
         for (const send of snapshot.sends) if (send.state === "held") {
           await saveStoppedSend(machine, scope.session, send);
           await sendJournal.cancel(scope, send.id);

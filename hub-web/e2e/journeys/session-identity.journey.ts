@@ -79,7 +79,10 @@ test(`HUB-J14 a ${evidence} catalog ${order === "catalog-first" ? "before" : "af
   if (evidence === "worker host") {
     await composer(page).fill("Draft for the former supervisor");
     machine.sessions[0]!.worker_host = { machine: "boreal", session: "restore-test", name: "supervisor" };
-  } else machine.sessions[0]!.liveness = "stale_metadata";
+  } else {
+    machine.sessions[0]!.liveness = "stale_metadata";
+    if (order === "catalog-first") machine.sessions[0]!.database_id = "replacement";
+  }
   await page.addInitScript((order) => {
     localStorage.removeItem("cas-commander-conversation:catalog:v1");
     const fetch = window.fetch;

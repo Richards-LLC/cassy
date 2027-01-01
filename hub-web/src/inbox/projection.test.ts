@@ -144,6 +144,7 @@ describe("inbox projection", () => {
       event(reply),
       event(reply),
       event(other),
+      event({ ...reply, event_id: "distinct" }),
       event(hubTurn({ prompt_id: 10, target: "operator", prompt: "elsewhere", factory_session: "a" }), { hubId: "hub-2" }),
       ...partsOf(hubTurn({ prompt_id: 9, target: "operator", prompt: long, factory_session: "a" }), { projectId: "p2" }),
       event(hubTurn({ prompt_id: 12, source: "terminal", target: "terminal-history", prompt: "asked", factory_session: "a" })),
@@ -151,11 +152,12 @@ describe("inbox projection", () => {
     ];
     const threads = inboxThreads(events, "hub-1");
     expect(threads.map(({ projectId, session, turns }) => [projectId, session, turns.map((turn) => (turn.kind === "command" ? 0 : turn.notificationId))])).toEqual([
-      ["p1", "a", [7, 9, 9, 12]],
+      ["p1", "a", [7, 9, 9, 9, 12]],
       ["p1", "b", [8]],
       ["p2", "a", [9, 12]],
     ]);
     expect(threads[0]!.turns[2]).toMatchObject({ checkoutId: other.checkout_id, message: other.snapshot.prompt });
+    expect(threads[0]!.turns[3]?.eventId).toBe("distinct");
     expect(threads[2]!.turns[0]).toMatchObject({ projectId: "p2", message: long });
   });
 });

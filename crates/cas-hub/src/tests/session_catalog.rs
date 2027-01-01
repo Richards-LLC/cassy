@@ -58,7 +58,22 @@ fn eaa3_session_reports_the_projects_cloud_identity_for_explorer() {
             bound_at: "2026-10-05T19:00:00Z".into(),
         })
         .unwrap();
-    assert_eq!(operator_project(&cas_root).0.as_deref(), Some("github.com/acme/old-name"));
+    let (feed, checkout) = operator_project(&cas_root);
+    assert_eq!(feed.as_deref(), Some("github.com/acme/old-name"));
+    let checkout = checkout.unwrap();
+    let binding = queue.operator_feed_binding().unwrap().unwrap();
+    drop(queue);
+    cas_store::shared_db::close_idle_connection(&cas_root.join("cas.db"));
+    let moved = project.path().join("moved");
+    std::fs::rename(&cas_root, &moved).unwrap();
+    assert_eq!(operator_project(&moved), (feed.clone(), Some(checkout.clone())));
+    std::fs::create_dir(&cas_root).unwrap();
+    let replacement = cas_store::SqlitePromptQueueStore::open(&cas_root).unwrap();
+    cas_store::PromptQueueStore::init(&replacement).unwrap();
+    replacement.bind_operator_feed(&binding).unwrap();
+    let (same_feed, fresh) = operator_project(&cas_root);
+    assert_eq!(same_feed, feed);
+    assert_ne!(fresh.unwrap(), checkout);
 
     let mut session = fixture_session("factory-main");
     assert!(

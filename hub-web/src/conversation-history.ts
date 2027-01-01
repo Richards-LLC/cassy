@@ -293,7 +293,7 @@ export class ConversationHistory {
     if (!events) this.others.set(session, (events = []));
     const seq = durableSeq(event);
     // With no session recorded, two projects' replies can share a number; only the same words are the same reply.
-    const words = (kept: ConversationEvent) => kept.kind === "reply" ? kept.value.message : undefined;
+    const words = (kept: ConversationEvent) => kept.kind === "reply" ? kept.value.message : kept.kind === "send" ? kept.value.text : undefined;
     if (seq !== undefined && events.some((existing) => durableSeq(existing) === seq && (session || words(existing) === words(event)))) return;
     const later = seq === undefined ? -1 : events.findIndex((existing) => (durableSeq(existing) ?? Number.POSITIVE_INFINITY) > seq);
     if (later < 0) events.push(event); else events.splice(later, 0, event);
@@ -310,7 +310,7 @@ export class ConversationHistory {
   }
 
   hydrateSend(message: ConversationHistoryMessage, now: number = Date.now()): void {
-    const incoming = this.events.some((event) => event.kind === "reply" && replyMatchesSend(event.value, message.notification_id))
+    const incoming = !this.foreign(message.session) && this.events.some((event) => event.kind === "reply" && replyMatchesSend(event.value, message.notification_id))
       ? "replied" : message.state === "sending" ? "acknowledged" : message.state;
     const paneHold = incoming === "acknowledged" ? message.pane_hold : undefined;
     if (this.foreign(message.session)) {
@@ -602,13 +602,13 @@ export class ConversationHistory {
   hydrateReply(reply: ConversationHistoryReply, now: number = Date.now(), kept = false): void {
     const { at, ...live } = reply;
     const stamped = ConversationHistory.timestamp(at);
-    if (!kept && stamped !== undefined && this.keptTimes.delete(reply.notification_id)) {
-      const existing = this.events.find((event) => event.kind === "reply" && event.value.notification_id === reply.notification_id);
-      if (existing) existing.at = stamped;
-    }
     if (this.foreign(reply.session)) {
       this.keepEarlier({ kind: "reply", value: conversationReply(live), at: stamped, session: reply.session }, reply.session!);
       return;
+    }
+    if (!kept && stamped !== undefined && this.keptTimes.delete(reply.notification_id)) {
+      const existing = this.events.find((event) => event.kind === "reply" && event.value.notification_id === reply.notification_id);
+      if (existing) existing.at = stamped;
     }
     if (!kept) this.observeStamp(stamped, now);
     const marked = this.liveMarks.get(`r:${reply.notification_id}`);

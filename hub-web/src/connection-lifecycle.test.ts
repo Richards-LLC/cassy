@@ -1460,11 +1460,18 @@ describe("Commander live connection lifecycle", () => {
       expect(pings, "catalog work must not prevent the socket liveness probe").toBe(beat + 1);
       expect(connection.snapshot()).toMatchObject({ phase: "live", degraded: false, missedHeartbeats: 0 });
     }
-    const recovered = { name: "session-a", project_dir: "/recovered", operator_project_id: "project", supervisor: "supervisor", workers: [], liveness: "live" };
+    const recovered = { name: "session-a", project_dir: "/recovered", operator_checkout_id: "original", operator_project_id: "project", supervisor: "supervisor", workers: [], liveness: "live" };
     vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) =>
       new URL(String(input)).pathname === "/v1/sessions" ? Promise.resolve(Response.json({ sessions: [recovered] })) : fetchNow(input, init)));
     await connection.refreshSessions();
     expect(await connection.attachedRow("session-a")).toEqual(recovered);
+    const detached = { ...recovered, operator_project_id: undefined };
+    Object.assign(recovered, detached);
+    await connection.refreshSessions();
+    expect(await connection.attachedRow("session-a")).toEqual(detached);
+    recovered.operator_checkout_id = "replacement";
+    await connection.refreshSessions();
+    expect(await connection.attachedRow("session-a")).toEqual(detached);
   });
 
   it("keeps the machine socket when a UI callback throws on a frame (cas-327d)", async () => {

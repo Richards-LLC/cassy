@@ -178,9 +178,9 @@ export function inboxThreads(events: readonly InboxEvent[], hubId: string): Inbo
     if (!turn) continue;
     const key = JSON.stringify([turn.projectId, turn.sessionId]);
     // Separate checkouts share a routing scope, but allocate notification numbers independently.
-    // For older turns only the original event ID distinguishes a replay from a second database.
+    // Only a repeated original event is a replay.
     const identity = turn.kind === "command" ? JSON.stringify([key, turn.kind, turn.commandId])
-      : JSON.stringify([key, turn.kind, turn.checkoutId ?? turn.eventId, turn.notificationId]);
+      : JSON.stringify([key, turn.kind, turn.eventId, turn.notificationId]);
     if (seen.has(identity)) continue;
     seen.add(identity);
     const thread = threads.get(key) ?? { projectId: turn.projectId, sessionId: turn.sessionId, session: turn.session, turns: [] };

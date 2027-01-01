@@ -36,7 +36,7 @@ import { HistoryPageState, ConversationHistory, supervisorWorking, waitingQuesti
 import { gridPlaceholder, threadBeforePanes } from "./early-thread";
 import { arrivalStore, catalogCacheStore, readMarkStore, draftStore, pendingSendStore, purgeConversations, type Arrivals, type Draft, type PendingSend } from "./conversation-store";
 import { drainHeld, HeldSendFlushes } from "./held-send-flush";
-import { CommanderJournal, REPLY_WRITE_BATCH, credentialFence, deliveryScope, projectKey, projectOf, sameConversation, scopeKey, type CredentialFence, type DeliveryScope, type ProjectIdentity, type StoredReply } from "./commander-journal";
+import { CommanderJournal, REPLY_WRITE_BATCH, classifyTurn, credentialFence, deliveryScope, projectKey, projectOf, sameConversation, scopeKey, type CredentialFence, type DeliveryScope, type ProjectIdentity, type StoredReply } from "./commander-journal";
 import { loadDismissedAsks, saveDismissedAsks, type DismissedAsksStorage } from "./dismissed-asks";
 import { ConversationView, emptyActivityText, registerReplyImageResolver, type TurnRenderContext } from "./conversation-view";
 import type { ArtifactViewResult } from "./artifact-open";
@@ -487,27 +487,14 @@ function noteConversationOwners(machineId: string, listed: readonly HubSession[]
   for (const row of listed) {
     const key = sessionKey(machineId, row.name), before = conversationOwners.get(key), was = numbersKey(key);
     conversationOwners.set(key, row);
-    if (before && !sameConversation(before, row)) moved.add(row.name);
-    else if (before) carryNumbers(key, was, numbersKey(key));
-    else if (conversationHistories.has(key)) seedConversation(key, conversationHistories.get(key)!);
+    if (before) {
+      // On a hub without database IDs, leave an uninterrupted live session alone.
+      if (before.operator_checkout_id || row.operator_checkout_id ? !sameConversation(before, row) : before.started_at !== row.started_at) moved.add(row.name);
+    } else if (conversationHistories.has(key)) seedConversation(key, conversationHistories.get(key)!);
     if (numbersKey(key) !== was) changed = true;
   }
   if (changed && restoredMachines.has(machineId)) queueMicrotask(() => sendJournal.onChange?.());
   return moved;
-}
-/** One conversation's arrival times, read mark and dismissed asks follow it when its project becomes better known. */
-function carryNumbers(key: string, from: string, to: string): void {
-  if (from === to || conversationPersistenceBlocked.has(key.slice(0, key.indexOf(":")))) return;
-  const seen = storedArrivals.get(from), mark = readMarks.get(from), dismissed = loadDismissedAsks(dismissedAskStorage(), from);
-  if (seen && !storedArrivals.has(to)) { storedArrivals.set(to, seen); arrivals.save(to, seen); }
-  if (mark !== undefined && mark > (readMarks.get(to) ?? -1)) { readMarks.set(to, mark); readMarkStorage.save(to, mark); }
-  if (readReplies.has(from) && !readReplies.has(to)) readReplies.set(to, readReplies.get(from)!);
-  if (dismissed.length) saveDismissedAsks(dismissedAskStorage(), to, [...loadDismissedAsks(dismissedAskStorage(), to), ...dismissed]);
-  if (from !== key) return;
-  // Filed by name alone, they would otherwise follow the name to its next project.
-  if (seen) { storedArrivals.delete(from); arrivals.save(from, undefined); }
-  if (mark !== undefined) { readMarks.delete(from); readMarkStorage.forget(from); }
-  if (dismissed.length) saveDismissedAsks(dismissedAskStorage(), from, []);
 }
 /** Shows the project that now has this name. The other project's kept replies and marks stay filed under it. */
 function restartConversation(machine: StoredMachine, session: string): void {
@@ -898,7 +885,6 @@ async function boot(): Promise<void> {
     }).catch(() => {  });
   });
   machineCatalogLoaded = true;
-  void restoreOperatorInbox();
   if (stored.pendingCleanup > 0 || remotePending > 0) {
     pairingCleanupFailed = true;
     pairingCleanupContext = { cause: "cancel", storeOpen: false, rollbackPending: true };
@@ -912,6 +898,7 @@ async function boot(): Promise<void> {
   if (selectedMachineId) selection = { current: { machineId: selectedMachineId }, history: [] };
   restoreTarget = restoredMachineId && lastSelection?.session ? lastSelection : undefined;
   showCachedCatalogs();
+  void restoreOperatorInbox();
   render();
   if (new URLSearchParams(location.search).get("celebrate") === "1") void releaseFirework.play();
   for (const machine of machines.values()) ensureConnection(machine);
@@ -1121,7 +1108,7 @@ function createConnection(machine: StoredMachine): HubConnectionSupervisor {
       settleSendsForStoppedSessions(machine, items, moved);
       sessions.set(machine.id, items);
       for (const session of moved) restartConversation(machine, session);
-      if (moved.size || items.some(item => inboxProject(item) !== inboxProject(previous.get(item.name)))) hydrateInboxThreads();
+      if (moved.size || items.some(item => !previous.has(item.name))) hydrateInboxThreads();
       refreshCardStatuses(machine.id, items);
       const project = epicSessions().filter(entry => entry.machineId === machine.id).map(entry => entry.session.name);
       for (const item of items) {
@@ -2974,8 +2961,6 @@ function showCachedCatalogs(): void {
     sessions.set(id, cached.map((session) => ({ ...session, unreachable: true })));
     cachedCatalogs.add(id);
     noteConversationOwners(id, cached);
-    // Marks an earlier version kept by session name alone belong to the project its own saved catalog gives that name.
-    for (const { name } of cached) carryNumbers(sessionKey(id, name), sessionKey(id, name), numbersKey(sessionKey(id, name)));
   }
   const target = restoreTarget;
   if (!target?.session || !cachedCatalogs.has(target.machineId)) return;
@@ -3718,8 +3703,10 @@ async function flushDeviceReplyWrites(): Promise<void> {
       const saved = await Promise.all(writes.map(({ machine, session, project, reply, fence }) =>
         sendJournal.persistReply(deliveryScope(machine, session, project), reply, fence).catch(() => false)));
       const snapshot = saved.some(Boolean) ? await catalog.snapshot().catch(() => undefined) : undefined;
-      writes.forEach(({ machine, session, reply, fence, done }, index) => {
+      writes.forEach(({ machine, session, project, reply, fence, done }, index) => {
         try {
+          // The name may have been reassigned while IndexedDB was committing.
+          if (projectKey(conversationProject(sessionKey(machine.id, session))) !== projectKey(project)) return;
           if (!saved[index]) { markReplyNotKept(machine, session, reply); return; }
           const current = snapshot?.machines.find(item => item.id === machine.id && item.deviceId === machine.deviceId && item.baseUrl === machine.baseUrl);
           if (!current || current.credentialId !== fence.credentialId || credentialFence(current).generation !== fence.generation || conversationPersistenceBlocked.has(machine.id)) return;
@@ -6167,22 +6154,20 @@ async function forgetPairedMachine(id: string): Promise<void> {
   render();
 }
 
-/** The project ID this session's inbox turns carry. Hubs before it was reported name only the current cloud ID. */
-function inboxProject(session?: HubSession): string | undefined { return session?.operator_project_id ?? (session?.operator_checkout_id ? undefined : session?.cloud_project_id); }
 let inboxEvents: Parameters<typeof inboxThreads>[0] = [];
 function hydrateInboxThreads(events = inboxEvents): void {
   inboxEvents = events;
   let changed = false;
   for (const machine of machines.values()) {
     for (const { projectId, session, turns } of inboxThreads(events, machine.id)) {
-      const owner = sessions.get(machine.id)?.find(item => item.name === session);
-      if (!owner || inboxProject(owner) !== projectId) continue;
+      const owner = projectOf(sessions.get(machine.id)?.find(item => item.name === session));
+      if (!owner) continue;
       const history = conversationHistory(sessionKey(machine.id, session), session);
       for (const turn of turns) {
         if (turn.kind === "command") continue;
-        if (turn.checkoutId && owner.operator_checkout_id && turn.checkoutId !== owner.operator_checkout_id) continue;
-        // Turns without a matching checkout are readable history but cannot claim local numbers.
-        const source = turn.checkoutId === owner.operator_checkout_id ? session : "";
+        const relation = classifyTurn(owner, { checkout: turn.checkoutId, feed: projectId });
+        if (relation === "unrelated") continue;
+        const source = relation === "current" ? session : "";
         if (turn.kind === "reply") {
           history.hydrateReply({
             notification_id: turn.notificationId,

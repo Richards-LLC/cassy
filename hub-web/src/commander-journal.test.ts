@@ -1,6 +1,6 @@
 import { IDBFactory, IDBDatabase } from "fake-indexeddb";
 import { describe, expect, it, vi } from "vitest";
-import { CommanderJournal, deliveryScope, DELIVERY_DB, scopeKey, type CredentialFence, type DeliveryScope, type StoredReply } from "./commander-journal";
+import { CommanderJournal, deliveryScope, DELIVERY_DB, REPLY_DB, sameConversation, scopeKey, type CredentialFence, type DeliveryScope } from "./commander-journal";
 import type { PendingSend } from "./conversation-store";
 import { ConversationHistory, RECEIPT_TIMEOUT_MS } from "./conversation-history";
 
@@ -443,15 +443,22 @@ describe("atomic Commander journal", () => {
   });
   it("keeps both projects' replies when a session name and number are reused, and never assigns an unfiled one", async () => {
     const { a, b } = journals();
-    const local = { ...scope, project: { folder: "/projects/one" } }, two = { ...scope, project: { folder: "/projects/two" } };
-    const one = { ...scope, project: { folder: "/projects/one", feed: "one" } }, reused = { ...scope, project: { folder: "/projects/one", feed: "reused" } };
+    const local = { ...scope, project: { checkout: "first", folder: "/projects/one" } };
+    const one = { ...scope, project: { ...local.project, feed: "one" } };
+    const reused = { ...scope, project: { ...one.project, checkout: "replacement" } };
+    const two = { ...scope, project: { checkout: "second", folder: "/projects/two" } };
+    const moved = { ...scope, project: { ...one.project, folder: "/projects/moved" } };
+    const unknown = { ...scope, project: { folder: one.project.folder, feed: one.project.feed } };
+    expect(sameConversation({ project_dir: one.project.folder }, { project_dir: one.project.folder })).toBe(false);
     const kept = async (from: DeliveryScope) => Object.fromEntries((await b.read(from)).replies.map(row => [row.reply.message, row.unfiled ? "unfiled" : "own"]));
     for (const [from, message] of [[scope, "before filing"], [local, "before enrolling"], [one, "from one"], [reused, "from reused"], [two, "from two"]] as const) {
       expect(await a.persistReply(from, { ...reply, message }, fence)).toBe(true);
     }
-    expect(await kept(local)).toEqual({ "before filing": "unfiled", "before enrolling": "own", "from one": "unfiled", "from reused": "unfiled" });
+    expect(await kept(local)).toEqual({ "before filing": "unfiled", "before enrolling": "own", "from one": "unfiled" });
     expect(await kept(one)).toEqual({ "from one": "own", "before enrolling": "unfiled", "before filing": "unfiled" });
-    expect(await kept(reused)).toEqual({ "from reused": "own", "before enrolling": "unfiled", "before filing": "unfiled" });
+    expect(await kept(moved)).toEqual(await kept(one));
+    expect(await kept(reused)).toEqual({ "from reused": "own", "before filing": "unfiled" });
+    expect(Object.values(await kept(unknown))).not.toContain("own");
     expect(await kept(two)).toEqual({ "from two": "own", "before filing": "unfiled" });
     expect(await kept(scope)).toEqual({ "before filing": "unfiled" });
     const history = new ConversationHistory();
@@ -479,7 +486,7 @@ describe("atomic Commander journal", () => {
   it("a reply waiting behind a busy writer commits before authorizing ACK even after five seconds (cas-c641)", async () => {
     const { a, db, make } = journals();
     await a.read(scope);
-    const peer = await new Promise<IDBDatabase>((resolve) => { const request = db.open(DELIVERY_DB, 1); request.onsuccess = () => resolve(request.result); });
+    const peer = await new Promise<IDBDatabase>((resolve) => { const request = db.open(REPLY_DB, 1); request.onsuccess = () => resolve(request.result); });
     const busy = peer.transaction("replies", "readwrite");
     let release = false;
     const hold = () => { if (!release) busy.objectStore("replies").get("peer").onsuccess = hold; };
@@ -490,7 +497,7 @@ describe("atomic Commander journal", () => {
     const transact = IDBDatabase.prototype.transaction;
     vi.spyOn(IDBDatabase.prototype, "transaction").mockImplementation(function(this: IDBDatabase, names, mode, options) {
       const tx = transact.call(this, names, mode, options);
-      if (Array.isArray(names) && names.includes("blocks")) queued();
+      if (this.name === REPLY_DB && Array.isArray(names) && names.includes("blocks")) queued();
       return tx;
     });
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
@@ -523,10 +530,10 @@ describe("atomic Commander journal", () => {
   });
   it.each([63_999, 70_000])("restores a %i-character acknowledged reply after feed detach", async length => {
     const { a, make } = journals();
-    const project = { folder: "/checkout", feed: "project" };
+    const project = { checkout: "db", folder: "/checkout", feed: "project" };
     const long = { ...reply, message: "界".repeat(length - 1) + "終" };
     expect(await a.persistReply({ ...scope, project }, long, fence)).toBe(true);
-    const reload = make(), detached = { ...scope, project: { folder: project.folder } };
+    const reload = make(), detached = { ...scope, project: { checkout: project.checkout, folder: project.folder } };
     expect(await reload.persistReply(detached, reply, fence)).toBe(true);
     const { replies } = await reload.read(detached);
     expect(replies.find(row => row.unfiled)?.reply.message).toBe(long.message);
@@ -606,20 +613,17 @@ describe("journal privacy and immutable replay", () => {
     expect(JSON.stringify(records)).not.toContain("Never reached it");
   });
   it("the newly committed reply remains durable at the cap even when all timestamps tie", async () => {
-    const { a, db, make } = journals();
-    await a.read(scope);
-    await seedRows(db, { replies: Array.from({ length: 400 }, (_, index) => {
-      const notification_id = 101 + index;
-      return { key: JSON.stringify([scopeKey(scope), notification_id]), scope,
-        reply: { ...reply, notification_id }, persistedAt: 1_000 } satisfies StoredReply;
-    }) });
+    const { a, make } = journals();
+    await Promise.all(Array.from({ length: 400 }, (_, index) => a.persistReply(scope, { ...reply, notification_id: 101 + index }, fence)));
     const existing = (await a.read(scope)).replies;
     expect(existing).toHaveLength(400);
     expect(existing.every(row => row.persistedAt === 1_000)).toBe(true);
-    expect(await a.persistReply(scope, { ...reply, notification_id: 9 }, fence)).toBe(true);
+    const replay = existing.at(-1)!.reply;
+    expect(await Promise.all([a.persistReply(scope, { ...reply, notification_id: 9 }, fence), a.persistReply(scope, replay, fence)])).toEqual([true, true]);
     const reload = make();
     const rows = (await reload.read(scope)).replies;
     expect(rows).toHaveLength(400);
+    expect(rows.some(row => row.reply.notification_id === replay.notification_id)).toBe(true);
     expect(rows.find(row => row.reply.notification_id === 9)).toMatchObject({ persistedAt: 1_000 });
     a.close(); reload.close();
   });

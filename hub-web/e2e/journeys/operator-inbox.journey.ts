@@ -767,15 +767,15 @@ test("HUB-J19 two projects sharing a session name keep their own replies", journ
   const cloud = operatorCloudDouble();
   const commandKey = (await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"])) as CryptoKeyPair;
   await cloud.enrollMachine(HUB, [PROJECT, other, third], new Uint8Array(await crypto.subtle.exportKey("raw", commandKey.publicKey)), "soundwave");
-  await cloud.appendSessionEvent({ hubId: HUB, projectId: PROJECT, sessionId, plaintext: supervisorTurn(901, "Cassy answer.", journeyDay(1, 9)) });
-  const long = Buffer.from(JSON.stringify(supervisorTurn(901, `${"Storefront detail. ".repeat(3_000)}Storefront answer.`, journeyDay(1, 10))));
+  await cloud.appendSessionEvent({ hubId: HUB, projectId: PROJECT, sessionId, plaintext: { ...supervisorTurn(901, "Cassy answer.", journeyDay(1, 9)), checkout_id: "cassy" } });
+  const long = Buffer.from(JSON.stringify({ ...supervisorTurn(901, `${"Storefront detail. ".repeat(3_000)}Storefront answer.`, journeyDay(1, 10)), checkout_id: "storefront", event_id: "long" }));
   const size = 32 * 1024, parts = Math.ceil(long.length / size);
   for (let part = 0; part < parts; part += 1) {
     await cloud.appendSessionEvent({ hubId: HUB, projectId: other, sessionId, plaintext: { type: "cas.operator.turn.part", v: 1, event_id: "long", part, parts, data: long.subarray(part * size, (part + 1) * size).toString("base64url") } });
   }
   await routeOperatorCloud(page.context(), cloud);
   const world = () => ({ paired: [HUB], machines: [{ id: HUB, label: "soundwave", sessions: [
-    { name: SESSION, supervisor: SESSION, project_dir: "/projects/cassy", cloud_project_id: PROJECT, operator_project_id: PROJECT, workers: [], liveness: "live" as const, started_at: journeyDay(1, 8) },
+    { name: SESSION, supervisor: SESSION, project_dir: "/projects/cassy", cloud_project_id: PROJECT, operator_project_id: PROJECT, operator_checkout_id: "cassy", workers: [], liveness: "live" as const, started_at: journeyDay(1, 8) },
   ] }] });
   const first = world();
   const hub = await journey.hub(first);
@@ -783,7 +783,7 @@ test("HUB-J19 two projects sharing a session name keep their own replies", journ
   await late.clock.install({ time: journeyNow() });
   const lateHub = new HubDouble(late, world());
   await lateHub.install();
-  const storefront = { cloud_project_id: other, operator_project_id: other, project_dir: "/projects/storefront" };
+  const storefront = { cloud_project_id: other, operator_project_id: other, operator_checkout_id: "storefront", project_dir: "/projects/storefront" };
   const keptReplies = async () => (await journalRows(page, "replies")).map((row) => `${row.reply!.notification_id} ${row.reply!.message}`).sort();
   const inbox = page.getByRole("dialog", { name: "Operator inbox" });
   const log = page.getByRole("log");
@@ -807,7 +807,7 @@ test("HUB-J19 two projects sharing a session name keep their own replies", journ
   await journey.stage("The project's cloud ID changes: its conversation and inbox replies stay", async () => {
     first.machines[0]!.sessions[0]!.cloud_project_id = "github.com/richards-llc/renamed";
     await hub.announceCatalog(HUB, { added: [SESSION] });
-    await cloud.appendSessionEvent({ hubId: HUB, projectId: PROJECT, sessionId, plaintext: supervisorTurn(903, "Cassy after the rename.", journeyDay(0, 1)) });
+    await cloud.appendSessionEvent({ hubId: HUB, projectId: PROJECT, sessionId, plaintext: { ...supervisorTurn(903, "Cassy after the rename.", journeyDay(0, 1)), checkout_id: "cassy" } });
     await nextReplay(page);
     await expect(log).toContainText("Cassy after the rename.", { timeout: 15_000 });
     await expect(log).toContainText("Cassy answer.");
@@ -833,7 +833,7 @@ test("HUB-J19 two projects sharing a session name keep their own replies", journ
     await expect(late.getByRole("log")).toContainText("Storefront live reply.");
     await expect(late.getByRole("log")).not.toContainText("Cassy");
     await expect.poll(keptReplies).toEqual(["902 Cassy live reply.", "902 Storefront live reply.", "904 Storefront late reply."]);
-    const filed = (await journalRows(page, "replies")).filter((row) => row.scope.session.includes("/projects/storefront"));
+    const filed = (await journalRows(page, "replies")).filter((row) => row.scope.project?.checkout === "storefront");
     expect(filed.map((row) => row.reply!.notification_id).sort()).toEqual([902, 904]);
     await late.close();
   });
@@ -842,6 +842,13 @@ test("HUB-J19 two projects sharing a session name keep their own replies", journ
     await openConversation(page, "storefront");
     for (const reply of ["Storefront answer.", "Storefront live reply.", "Storefront late reply."]) await expect(log).toContainText(reply);
     await expect(log).not.toContainText("Cassy");
+  });
+  await journey.stage("Moving the database keeps the same replies after reload", async () => {
+    hub.moveToProject(HUB, SESSION, { ...storefront, project_dir: "/projects/moved" });
+    await hub.waitFor(() => hub.hasSocket(SESSION));
+    await page.reload();
+    await openConversation(page, "moved");
+    for (const reply of ["Storefront answer.", "Storefront live reply.", "Storefront late reply."]) await expect(log).toContainText(reply);
   });
   await journey.stage("A third project reuses the folder and the numbers: each reply shows once", async () => {
     for (const [checkout, text] of [["another", "Other checkout."], ["warehouse", "Warehouse answer."]] as const) {
@@ -864,7 +871,7 @@ test("HUB-J19 two projects sharing a session name keep their own replies", journ
     hub.supervisorSays(SESSION, large, { notification_id: 905 });
     const acknowledgments = () => hub.persistedReplies.filter(row => row.notification_id === 905).length;
     await expect.poll(acknowledgments).toBeGreaterThan(0);
-    hub.moveToProject(HUB, SESSION, { ...storefront, cloud_project_id: third, operator_project_id: undefined });
+    hub.moveToProject(HUB, SESSION, { ...storefront, cloud_project_id: third, operator_project_id: undefined, operator_checkout_id: "warehouse" });
     await hub.waitFor(() => hub.hasSocket(SESSION));
     const before = acknowledgments();
     hub.supervisorSays(SESSION, "New local answer.", { notification_id: 905 });
@@ -872,20 +879,18 @@ test("HUB-J19 two projects sharing a session name keep their own replies", journ
     await expect.poll(acknowledgments).toBeGreaterThan(before);
   });
   await journey.stage("Offline, earlier sessions keep both detached and pre-enrollment replies", async () => {
-    await page.evaluate(() => new Promise<void>((resolve, reject) => {
+    const legacy = (await journalRows(page, "replies")).find(item => item.reply?.message === "Cassy live reply.")!;
+    await page.evaluate(row => new Promise<void>((resolve, reject) => {
       const request = indexedDB.open("cas-commander-delivery-v1", 1);
       request.onsuccess = () => {
-        const tx = request.result.transaction("replies", "readwrite"), store = tx.objectStore("replies"), all = store.getAll();
-        all.onsuccess = () => {
-          const row = all.result.find(item => item.reply.message === "Cassy live reply.");
-          const scope = { ...row.scope, session: row.session };
-          store.delete(row.key);
-          store.put({ key: JSON.stringify([JSON.stringify([scope.hub, scope.baseUrl, scope.device, scope.session]), 902]), scope, reply: row.reply, persistedAt: row.persistedAt });
-        };
+        const tx = request.result.transaction("replies", "readwrite");
+        const { project, ...scope } = row.scope;
+        const key = JSON.stringify([JSON.stringify([scope.hub, scope.baseUrl, scope.device, scope.session]), 902]);
+        tx.objectStore("replies").put({ key, scope, reply: row.reply, persistedAt: row.persistedAt });
         tx.oncomplete = () => { request.result.close(); resolve(); };
         tx.onabort = () => reject(tx.error);
       };
-    }));
+    }), legacy);
     await hub.down(HUB, { sockets: "close" });
     await page.context().unroute(`${OPERATOR_CLOUD}/api/operator/**`);
     await page.reload();
@@ -894,6 +899,8 @@ test("HUB-J19 two projects sharing a session name keep their own replies", journ
     await earlier.locator("summary").click();
     await expect(earlier).toContainText("Cassy live reply.");
     await expect(earlier).toContainText(large);
+    await expect(earlier).toContainText("Warehouse answer.");
+    await expect(earlier).not.toContainText("Other checkout.");
     await expect(log).toContainText("New local answer.");
     await expect(log).not.toContainText("Cassy");
     await expect(log).not.toContainText("Warehouse answer.");
@@ -907,5 +914,23 @@ test("HUB-J19 two projects sharing a session name keep their own replies", journ
     await expect(log).not.toContainText("Warehouse answer.");
     await earlier.locator("summary").click();
     await expect(earlier).toContainText(large);
+    await expect(earlier).toContainText("Warehouse answer.");
+    await expect(earlier).not.toContainText("Other checkout.");
+  });
+  await journey.stage("A different database at the same path and feed owns its own numbers", async () => {
+    hub.moveToProject(HUB, SESSION, { ...storefront, cloud_project_id: third, operator_project_id: third, operator_checkout_id: "another" });
+    await hub.waitFor(() => hub.hasSocket(SESSION));
+    const count = () => hub.persistedReplies.filter(row => row.notification_id === 905).length;
+    const before = count();
+    hub.supervisorSays(SESSION, "Replacement reply.", { notification_id: 905 });
+    await expect.poll(count).toBeGreaterThan(before);
+    await page.reload();
+    await openConversation(page, "storefront");
+    for (const reply of ["Other checkout.", "Replacement reply."]) await expect(log.getByText(reply, { exact: true })).toHaveCount(1);
+    await expect(log).not.toContainText("New local answer.");
+    await expect(log).not.toContainText("Warehouse answer.");
+    await earlier.locator("summary").click();
+    await expect(earlier).not.toContainText(large);
+    await expect(earlier).not.toContainText("Warehouse answer.");
   });
 });

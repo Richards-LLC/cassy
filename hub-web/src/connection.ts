@@ -4,7 +4,7 @@ import type { CommandReceipt } from "./supervisor-commands";
 import type { AccountChange, AccountsCatalog, GatewayInventory } from "./accounts-model";
 import { installationLock, notifyInstallation } from "./installation-access";
 import { catalog, installationStore } from "./storage";
-import { credentialFence, projectKey, projectOf, sameConversation, type CredentialFence } from "./commander-journal";
+import { credentialFence, projectKey, projectOf, type CredentialFence } from "./commander-journal";
 import { withRequestDeadline } from "./request-deadline";
 import { EventRecovery } from "./event-recovery";
 import { ConnectionDiagnostics, httpRefusalCause, type CauseEvidence } from "./connection-diagnostics";
@@ -646,7 +646,7 @@ export class HubConnectionSupervisor {
         // Recover a failed Welcome lookup or follow enrollment, but never from a read begun before this socket.
         const attached = attachments.get(session.name);
         if (attached && attached === this.attachedRows.get(session.name) && !this.unsettledProjects.has(session.name)) {
-          this.attachedRows.set(session.name, attached.then(row => !row || sameConversation(row, session) ? session : row));
+          this.attachedRows.set(session.name, attached.then(row => !row?.operator_checkout_id || row.operator_checkout_id === session.operator_checkout_id ? session : row));
         }
       }
       this.callbacks.onSessions(listed, response.freshness_threshold_secs, stopped);

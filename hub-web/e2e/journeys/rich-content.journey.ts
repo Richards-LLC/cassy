@@ -27,7 +27,7 @@ const conversationRow = (page: Page) => page.getByRole("navigation", { name: "Ch
 const connection = (page: Page) => page.getByRole("status", { name: "Connection", exact: true, includeHidden: true });
 const readingThread = (page: Page) => page.getByTestId("conversation-thread");
 const holdReplyStorage = (page: Page) => page.evaluate(() => new Promise<void>((ready, fail) => {
-  const open = indexedDB.open("cas-commander-delivery-v1", 1);
+  const open = indexedDB.open("cas-commander-replies-v2", 1);
   open.onerror = () => fail(open.error);
   open.onsuccess = () => {
     const db = open.result;

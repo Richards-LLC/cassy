@@ -142,7 +142,7 @@ pub struct OperatorCloudClaim {
     pub project_id: String,
     pub session_id: String,
     /// Distinguish local notification numbers inside a shared feed. Encrypted, never a routing ID.
-    pub checkout_id: Option<String>,
+    pub checkout_id: String,
     /// The m263 frozen payload (local plaintext JSON); never mutated.
     pub payload_snapshot: String,
     pub factory_session: Option<String>,
@@ -221,16 +221,27 @@ pub fn is_routing_id(value: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"._:@/-".contains(&b))
 }
 
-fn checkout_id(conn: &Connection) -> Option<String> {
-    let path = conn.path().filter(|path| !path.is_empty())?;
-    Some(base64url(&Sha256::digest(path.as_bytes())))
+// Like Commander command receipts, this lives in the database's local metadata.
+// Concurrent first opens must both return the inserted value, never their own candidate.
+fn checkout_id(conn: &Connection) -> Result<String> {
+    const KEY: &str = "commander.checkout.v1";
+    let read = || conn.query_row("SELECT value FROM metadata WHERE key = ?1", [KEY], |row| row.get(0));
+    if let Ok(id) = read() {
+        return Ok(id);
+    }
+    conn.execute_batch("CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL)")?;
+    conn.execute(
+        "INSERT OR IGNORE INTO metadata (key, value) VALUES (?1, ?2)",
+        params![KEY, super::operator_delivery::new_event_identity()],
+    )?;
+    Ok(read()?)
 }
 
 impl SqlitePromptQueueStore {
     /// The opaque database identity carried by this checkout's operator turns.
     pub fn operator_checkout_id(&self) -> Option<String> {
         let conn = crate::shared_db::lock_connection(&self.conn).ok()?;
-        checkout_id(&conn)
+        checkout_id(&conn).ok()
     }
 
     /// Insert the enrolled cloud row for a just-recorded turn, in the caller's
@@ -383,7 +394,7 @@ impl SqlitePromptQueueStore {
         crate::shared_db::with_write_retry(|| {
             let conn = crate::shared_db::lock_connection(&self.conn)?;
             let tx = ImmediateTx::new(&conn)?;
-            let checkout_id = checkout_id(&conn);
+            let checkout_id = checkout_id(&conn)?;
             let rows = {
                 let mut stmt = tx.prepare(
                     "SELECT c.event_id, c.account_id, c.hub_id, c.project_id, c.session_id,

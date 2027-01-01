@@ -3,27 +3,40 @@ import { RECEIPT_TIMEOUT_MS } from "./conversation-history";
 import type { HubSession, MessageQueued, OperatorReply, StoredMachine } from "./types";
 
 export type DeliveryScope = { hub: string; baseUrl: string; device: string; session: string; accountState?: "unenrolled" | "unsupported"; project?: ProjectIdentity };
-/** Whose database a session's reply numbers come from: its project folder and, once the project is enrolled, its inbox
- * feed. A folder can be reused by another project, and two checkouts can share a feed, so neither is enough alone. */
-export type ProjectIdentity = { folder: string; feed?: string };
-type ProjectRow = Pick<HubSession, "project_dir" | "operator_project_id" | "started_at">;
-export const projectOf = (row?: ProjectRow): ProjectIdentity | undefined =>
-  row?.project_dir ? { folder: row.project_dir, ...(row.operator_project_id ? { feed: row.operator_project_id } : {}) } : undefined;
-export const projectKey = (project?: ProjectIdentity): string => project ? JSON.stringify([project.folder, project.feed ?? null]) : "";
-/** Whether two catalog rows with one session name are one conversation. Gaining or losing a feed is the same
- * conversation only when it is still the same running session. */
+/** Notification numbers belong to a database. The folder is only a hint for pre-identity history. */
+export type ProjectIdentity = { checkout?: string; folder?: string; feed?: string };
+type ProjectRow = Pick<HubSession, "project_dir" | "operator_project_id" | "operator_checkout_id" | "cloud_project_id" | "started_at">;
+export function projectOf(row?: ProjectRow): ProjectIdentity | undefined {
+  if (!row) return undefined;
+  const checkout = row.operator_checkout_id, folder = row.project_dir;
+  const feed = row.operator_project_id ?? (checkout ? undefined : row.cloud_project_id);
+  return checkout || folder || feed ? { checkout, folder, feed } : undefined;
+}
+export const projectKey = (project?: ProjectIdentity): string =>
+  project?.checkout ? JSON.stringify([project.checkout, project.feed]) : "";
+
+export function classifyTurn(owner?: ProjectIdentity, source?: ProjectIdentity): "current" | "earlier" | "unrelated" {
+  if (!source) return "earlier";
+  if (!owner) return "unrelated";
+  if (source.checkout && owner.checkout) {
+    if (source.checkout !== owner.checkout) return "unrelated";
+    return source.feed === owner.feed ? "current" : "earlier";
+  }
+  // A legacy feed or folder can relate history, never assign its numbers.
+  const related = source.feed && owner.feed ? source.feed === owner.feed : source.folder && source.folder === owner.folder;
+  return related ? "earlier" : "unrelated";
+}
+
 export function sameConversation(a: ProjectRow, b: ProjectRow): boolean {
-  const before = projectOf(a), now = projectOf(b);
-  if (before && now && (before.folder !== now.folder || (before.feed && now.feed && before.feed !== now.feed))) return false;
-  return projectKey(before) === projectKey(now) ? Boolean(now) || a.started_at === b.started_at
-    : a.started_at !== undefined && a.started_at === b.started_at;
+  return classifyTurn(projectOf(a), projectOf(b)) === "current";
 }
 export type CredentialFence = { credentialId: string; generation: number };
 export const DELIVERY_DB = "cas-commander-delivery-v1";
 export const scopeKey = (scope: DeliveryScope): string => JSON.stringify([scope.hub, scope.baseUrl, scope.device, scope.session]);
-// Reply numbers belong to a project's database, so a kept reply is filed under its project too. The project
-// goes in the stored session name: a tab still running the previous version then leaves the row alone.
-const replyScope = ({ project, ...scope }: DeliveryScope): DeliveryScope => project ? { ...scope, session: JSON.stringify([scope.session, projectKey(project)]) } : scope;
+// Version-one clients delete any reply over 64,000 characters on every read. Keep their
+// database available for sends and existing history, but never expose new rows to that reader.
+export const REPLY_DB = "cas-commander-replies-v2";
+const replyKey = (scope: DeliveryScope, id: number) => JSON.stringify([scopeKey(scope), projectKey(scope.project), id]);
 export function deliveryScope(machine: StoredMachine, session: string, project?: ProjectIdentity): DeliveryScope {
   const enrollment = (machine as StoredMachine & { accountEnrollment?: { state?: unknown } }).accountEnrollment;
   const accountState = enrollment === undefined || enrollment.state === "unenrolled" ? "unenrolled" : "unsupported";
@@ -37,7 +50,7 @@ export type JournalSend = { key: string; scope: DeliveryScope; send?: PendingSen
 export type StoredReply = { key: string; scope: DeliveryScope; session?: string; project?: ProjectIdentity; reply: OperatorReply; persistedAt: number;
   /** Not known to come from the project asked for, so its number says nothing about that project's replies. */
   unfiled?: boolean };
-type ReplyWrite = { scope: DeliveryScope; session: string; project?: ProjectIdentity; reply: OperatorReply; fence: CredentialFence; done: (saved: boolean) => void };
+type ReplyWrite = { scope: DeliveryScope; reply: OperatorReply; fence: CredentialFence; done: (saved: boolean) => void };
 type Block = { key: string; credentialId: string };
 const itemKey = (scope: DeliveryScope, id: string | number) => JSON.stringify([scopeKey(scope), id]);
 const blockKey = (hub: string, fence: CredentialFence) => JSON.stringify(["revoked", hub, fence.credentialId]);
@@ -48,7 +61,10 @@ const RETENTION_MS = 90 * 24 * 60 * 60 * 1_000;
 const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
 const finiteTime = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0;
 const boundedText = (value: unknown, limit = 64_000): value is string => typeof value === "string" && value.length <= limit;
-const validProject = (value: unknown): value is ProjectIdentity => object(value) && boundedText(value.folder, 1_000) && Boolean(value.folder)
+const validProject = (value: unknown): value is ProjectIdentity => object(value)
+  && (value.folder === undefined || (boundedText(value.folder, 1_000) && Boolean(value.folder)))
+  && (value.checkout === undefined || (boundedText(value.checkout, 1_000) && Boolean(value.checkout)))
+  && Boolean(value.folder || value.checkout || value.feed)
   && (value.feed === undefined || boundedText(value.feed, 1_000));
 function validScope(value: unknown): value is DeliveryScope {
   return object(value) && ["hub", "baseUrl", "device", "session"].every(key => boundedText(value[key], 2_000) && Boolean(value[key]))
@@ -103,7 +119,9 @@ function normalizedReply(value: unknown): OperatorReply | undefined {
 function validReplyRow(value: unknown): value is StoredReply {
   return object(value) && validScope(value.scope) && finiteTime(value.persistedAt) && (value.session === undefined || boundedText(value.session, 2_000))
     && (value.project === undefined || validProject(value.project))
-    && Boolean(normalizedReply(value.reply)) && value.key === itemKey(value.scope, (value.reply as OperatorReply).notification_id);
+    && Boolean(normalizedReply(value.reply))
+    && (value.key === replyKey(value.scope, (value.reply as OperatorReply).notification_id)
+      || value.key === itemKey(value.scope, (value.reply as OperatorReply).notification_id));
 }
 function survivingRows<T extends { key: string }>(store: IDBObjectStore, rows: unknown[], valid: (row: unknown) => row is T, stamp: (row: T) => number, now: number): T[] {
   return rows.filter((row): row is T => {
@@ -133,16 +151,16 @@ export class CommanderJournal {
   }
   close(): void { this.channel?.close(); this.wireClaims.clear(); }
   private changed(): void { this.channel?.postMessage("changed"); }
-  private open(): Promise<IDBDatabase> {
+  private open(database: string): Promise<IDBDatabase> {
     return new Promise((resolve, reject) => {
       if (!this.factory) { reject(new Error("Browser storage is unavailable.")); return; }
-      const request = this.factory.open(DELIVERY_DB, 1);
+      const request = this.factory.open(database, 1);
       let settled = false;
       // IndexedDB events may wait behind rendering or another tab's writer.
       // Elapsed main-thread time does not prove a failed durable write.
       request.onblocked = () => { settled = true; reject(new Error("Browser storage upgrade is blocked by another tab.")); };
       request.onupgradeneeded = () => {
-        for (const name of ["sends", "replies", "blocks"]) request.result.createObjectStore(name, { keyPath: "key" });
+        for (const name of database === REPLY_DB ? ["replies", "blocks"] : ["sends", "replies", "blocks"]) request.result.createObjectStore(name, { keyPath: "key" });
       };
       request.onsuccess = () => {
         if (settled) { request.result.close(); return; }
@@ -152,8 +170,8 @@ export class CommanderJournal {
       request.onerror = () => { settled = true; reject(request.error); };
     });
   }
-  private async transaction<T>(names: string[], mode: IDBTransactionMode, run: (tx: IDBTransaction, result: (value: T) => void) => void): Promise<T> {
-    const db = await this.open();
+  private async transaction<T>(names: string[], mode: IDBTransactionMode, run: (tx: IDBTransaction, result: (value: T) => void) => void, database = DELIVERY_DB): Promise<T> {
+    const db = await this.open(database);
     return new Promise((resolve, reject) => {
       let tx: IDBTransaction;
       try { tx = db.transaction(names, mode, mode === "readwrite" ? { durability: "strict" } : undefined); }
@@ -166,54 +184,51 @@ export class CommanderJournal {
       try { run(tx, (next) => { value = next; }); } catch (error) { tx.abort(); cleanup(); reject(error); }
     });
   }
+  private async records(): Promise<{ sends: JournalSend[]; replies: StoredReply[] }> {
+    const sends: JournalSend[] = [], replies: StoredReply[] = [];
+    await Promise.all([DELIVERY_DB, REPLY_DB].map(database =>
+      this.transaction<void>(database === DELIVERY_DB ? ["sends", "replies"] : ["replies"], "readwrite", tx => {
+        if (database === DELIVERY_DB) {
+          const store = tx.objectStore("sends"), all = store.getAll();
+          all.onsuccess = () => sends.push(...survivingRows(store, all.result, validSendRow, row => row.updatedAt, this.now()));
+        }
+        const store = tx.objectStore("replies"), all = store.getAll();
+        all.onsuccess = () => {
+          for (const row of survivingRows(store, all.result, validReplyRow, row => row.persistedAt, this.now())) {
+            // Pre-upgrade rows may have a compound session key and a separate original session.
+            replies.push(row.session ? { ...row, scope: { ...row.scope, session: row.session } } : row);
+          }
+        };
+      }, database)));
+    return { sends, replies };
+  }
   async read(scope: DeliveryScope): Promise<{ sends: PendingSend[]; replies: StoredReply[]; receipts: JournalReceipt[] }> {
     if (!validScope(scope)) return { sends: [], replies: [], receipts: [] };
-    return this.transaction<{ sends: PendingSend[]; replies: StoredReply[]; receipts: JournalReceipt[] }>(["sends", "replies"], "readwrite", (tx, done) => {
-      const sendStore = tx.objectStore("sends"), replyStore = tx.objectStore("replies");
-      const sends = sendStore.getAll(), replies = replyStore.getAll();
-      let pending: PendingSend[] = [], stored: StoredReply[] = [], receipts: JournalReceipt[] = [];
-      sends.onsuccess = () => {
-        for (const row of survivingRows(sendStore, sends.result, validSendRow, row => row.updatedAt, this.now())) {
-          if (scopeKey(row.scope) !== scopeKey(scope)) continue;
-          this.observed.set(row.key, row.revision);
-          if (row.receipt) receipts.push(row.receipt);
-          else if (row.send) pending.push(validPendingSend(row.send)!);
-        }
-        pending.sort((a, b) => a.at - b.at); done({ sends: pending, replies: stored, receipts });
-      };
-      replies.onsuccess = () => {
-        const rows = survivingRows(replyStore, replies.result, validReplyRow, row => row.persistedAt, this.now());
-        const wanted = scopeKey(replyScope(scope)), asked = scope.project;
-        stored = rows.flatMap(row => {
-          const own = asked !== undefined && scopeKey(row.scope) === wanted, kept = row.project;
-          // Two bound projects must share a feed. Across enrollment or detach only the folder can link them.
-          // Related history never claims the current project's notification numbers.
-          const related = scopeKey({ ...row.scope, session: row.session ?? row.scope.session }) === scopeKey(scope)
-            && (!kept || (asked !== undefined && (kept.feed && asked.feed ? kept.feed === asked.feed : kept.folder === asked.folder)));
-          return own || related ? [{ ...row, reply: normalizedReply(row.reply)!, ...(own ? {} : { unfiled: true }) }] : [];
-        });
-        done({ sends: pending, replies: stored, receipts });
-      };
-    });
+    const records = await this.records();
+    const sends: PendingSend[] = [], receipts: JournalReceipt[] = [], replies: StoredReply[] = [];
+    for (const row of records.sends) {
+      if (scopeKey(row.scope) !== scopeKey(scope)) continue;
+      this.observed.set(row.key, row.revision);
+      if (row.receipt) receipts.push(row.receipt);
+      else if (row.send) sends.push(validPendingSend(row.send)!);
+    }
+    sends.sort((a, b) => a.at - b.at);
+    for (const row of records.replies) {
+      if (scopeKey(row.scope) !== scopeKey(scope)) continue;
+      const relation = classifyTurn(scope.project, row.scope.project ?? row.project);
+      if (relation !== "unrelated") replies.push({ ...row, reply: normalizedReply(row.reply)!, unfiled: relation === "earlier" });
+    }
+    return { sends, replies, receipts };
   }
   async scopes(machine: StoredMachine): Promise<DeliveryScope[]> {
     if (deliveryScope(machine, "scope-check").accountState === "unsupported") return [];
-    return this.transaction<DeliveryScope[]>(["sends", "replies"], "readwrite", (tx, done) => {
-      const scopes = new Map<string, DeliveryScope>();
-      for (const name of ["sends", "replies"]) {
-        const store = tx.objectStore(name), all = store.getAll();
-        all.onsuccess = () => {
-          const rows = name === "sends"
-            ? survivingRows(store, all.result, validSendRow, row => row.updatedAt, this.now())
-            : survivingRows(store, all.result, validReplyRow, row => row.persistedAt, this.now());
-          for (const row of rows) if (row.scope.hub === machine.id && row.scope.baseUrl === machine.baseUrl && row.scope.device === machine.deviceId) {
-            const scope = "session" in row && row.session ? { ...row.scope, session: row.session } : row.scope;
-            scopes.set(scopeKey(scope), scope);
-          }
-          done([...scopes.values()]);
-        };
-      }
-    });
+    const scopes = new Map<string, DeliveryScope>();
+    const { sends, replies } = await this.records();
+    for (const row of [...sends, ...replies]) {
+      const { project, ...scope } = row.scope;
+      if (scope.hub === machine.id && scope.baseUrl === machine.baseUrl && scope.device === machine.deviceId) scopes.set(scopeKey(scope), scope);
+    }
+    return [...scopes.values()];
   }
   async reconcile(scope: DeliveryScope, before: PendingSend[], after: PendingSend[], fence: CredentialFence): Promise<"kept" | "too-long" | "blocked" | "not-saved"> {
     this.storageFailure = undefined;
@@ -288,11 +303,11 @@ export class CommanderJournal {
     if (!accepted || !sameFence(accepted, fence)) return false;
     let cleared = false;
     try {
-      await this.transaction<void>(["blocks"], "readwrite", (tx, done) => {
+      await Promise.all([DELIVERY_DB, REPLY_DB].map(database => this.transaction<void>(["blocks"], "readwrite", (tx, done) => {
         done(undefined);
         const store = tx.objectStore("blocks"), key = blockKey(scope.hub, fence), get = store.get(key);
         get.onsuccess = () => { if (get.result) { store.delete(key); cleared = true; } };
-      });
+      }, database)));
     } catch { return false; }
     if (cleared) this.changed();
     return cleared;
@@ -518,7 +533,7 @@ export class CommanderJournal {
     const normalized = normalizedReply(reply);
     if (!normalized) return false;
     return new Promise(resolve => {
-      this.replyWrites.push({ scope: replyScope(scope), session: scope.session, project: scope.project, reply: normalized, fence, done: resolve });
+      this.replyWrites.push({ scope, reply: normalized, fence, done: resolve });
       if (!this.writingReplies) {
         this.writingReplies = true;
         queueMicrotask(() => { void this.flushReplyWrites(); });
@@ -530,7 +545,7 @@ export class CommanderJournal {
       while (this.replyWrites.length) {
         const groups = new Map<string, ReplyWrite[]>();
         for (const write of this.replyWrites.splice(0, REPLY_WRITE_BATCH)) {
-          const key = JSON.stringify([scopeKey(write.scope), write.fence.credentialId, write.fence.generation]);
+          const key = JSON.stringify([scopeKey(write.scope), projectKey(write.scope.project), write.fence.credentialId, write.fence.generation]);
           const group = groups.get(key) ?? [];
           group.push(write); groups.set(key, group);
         }
@@ -543,10 +558,16 @@ export class CommanderJournal {
     } finally { this.writingReplies = false; }
   }
   private async commitReplies(writes: ReplyWrite[]): Promise<boolean[]> {
-    const { scope, session, project, fence } = writes[0];
+    const { scope, fence } = writes[0];
     const saved = writes.map(() => false);
     const accepted = await this.current(scope);
     if (!accepted || !sameFence(accepted, fence)) return saved;
+    // A previous client may already have revoked this device.
+    const revoked = await this.transaction<boolean>(["blocks"], "readonly", (tx, done) => {
+      const request = tx.objectStore("blocks").get(blockKey(scope.hub, fence));
+      request.onsuccess = () => done(Boolean(request.result));
+    });
+    if (revoked) return saved;
     await this.transaction<void>(["replies", "blocks"], "readwrite", (tx, done) => {
       done(undefined);
       const blocked = tx.objectStore("blocks").get(blockKey(scope.hub, fence));
@@ -556,43 +577,48 @@ export class CommanderJournal {
         const all = store.getAll();
         all.onsuccess = () => {
           const rows = new Map<string, StoredReply>(all.result.map(row => [row.key, row]));
-          const written = new Set<string>();
+          const acknowledged = new Set<string>();
           writes.forEach(({ reply }, index) => {
-            const key = itemKey(scope, reply.notification_id);
+            const key = replyKey(scope, reply.notification_id);
             const raw = rows.get(key);
             const existing = validReplyRow(raw) ? raw : undefined;
             if (raw !== undefined && !existing) return;
             if (existing && JSON.stringify(normalizedReply(existing.reply)) !== JSON.stringify(reply)) return;
             if (!existing || this.now() - existing.persistedAt > RETENTION_MS) {
-              const row = { key, scope, ...(session === scope.session ? {} : { session }), ...(project ? { project } : {}), reply, persistedAt: this.now() } satisfies StoredReply;
-              store.put(row); rows.set(key, row); written.add(key);
+              const row = { key, scope, reply, persistedAt: this.now() } satisfies StoredReply;
+              store.put(row); rows.set(key, row);
             }
+            acknowledged.add(key);
             saved[index] = true;
           });
           const survivors = survivingRows(store, [...rows.values()], validReplyRow, row => row.persistedAt, this.now())
-            .sort((a, b) => b.persistedAt - a.persistedAt || Number(written.has(b.key)) - Number(written.has(a.key)));
+            .sort((a, b) => Number(acknowledged.has(b.key)) - Number(acknowledged.has(a.key)) || b.persistedAt - a.persistedAt);
           for (const row of survivors.slice(REPLY_WRITE_BATCH)) store.delete(row.key);
         };
       };
-    });
+    }, REPLY_DB);
     if (saved.some(Boolean)) this.changed();
     return saved;
   }
   async purge(hub: string, fence: CredentialFence): Promise<void> {
     for (const [key, attempts] of this.wireClaims) if (attempts[0]?.scope.hub === hub) this.wireClaims.delete(key);
-    await this.transaction<void>(["sends", "replies", "blocks"], "readwrite", (tx, done) => {
-      done(undefined);
-      tx.objectStore("blocks").put({ key: blockKey(hub, fence), credentialId: fence.credentialId } satisfies Block);
-      for (const name of ["sends", "replies"]) {
-        const store = tx.objectStore(name);
-        const all = store.getAll();
-        all.onsuccess = () => {
-          for (const row of all.result as (JournalSend | StoredReply)[]) if (!validScope(row.scope) || row.scope.hub === hub) {
-            store.delete(row.key);
-          }
-        };
-      }
-    });
+    await Promise.all([DELIVERY_DB, REPLY_DB].map(database => {
+      const stores = database === DELIVERY_DB ? ["sends", "replies"] : ["replies"];
+      return this.transaction<void>([...stores, "blocks"], "readwrite", (tx, done) => {
+        done(undefined);
+        tx.objectStore("blocks").put({ key: blockKey(hub, fence), credentialId: fence.credentialId } satisfies Block);
+        for (const name of stores) {
+          const store = tx.objectStore(name);
+          const all = store.getAll();
+          all.onsuccess = () => {
+            for (const row of all.result as (JournalSend | StoredReply)[]) if (!validScope(row.scope) || row.scope.hub === hub) {
+              store.delete(row.key);
+            }
+          };
+        }
+      }, database);
+    }));
+
     this.changed();
   }
 }

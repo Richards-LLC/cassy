@@ -20,7 +20,7 @@ pub fn growth(versions: &[VersionSize]) -> String {
     format!(" Rejected versions, oldest first: {} added lines; {} files changed.", steps(|version| version.added), steps(|version| version.files))
 }
 
-const KEEP_REFUSED: &str = ". `approach: keep` doesn't count: the last review says the approach doesn't stand, or the same finding came back.";
+const KEEP_REFUSED: &str = ". `approach: keep` doesn't count: the last review says the approach doesn't stand.";
 
 // gate[G-172 repair]: Repeated rejections hold for a ruling, and three failed rounds for the operator
 // gate-audit[solo]: selector Chooses who the refusal addresses; owner_may_rule decides whose note settles it.
@@ -52,7 +52,7 @@ pub fn repair_limit_refusal(task_id: &str, rejection_id: Option<&str>, count: u6
         "OPERATOR DECISION: {task_id} has {count} failed review rounds.{}{history} No repair or review starts again, whatever the approach, until the operator allows one more. \
          Their Commander message must say \"one more round\" and name {task_id}, or reply that to a message about {task_id} alone. Then cite it: \
          `{task}=notes id={task_id} note_type=decision notes=\"approach: <keep|simplify|drop> <why> operator #<message id>\"`. It allows one round. \
-         When the last review says the approach doesn't stand, or the same finding came back, only `simplify` or `drop` counts; the same operator message still serves. \
+         When the last review says the approach doesn't stand, only `simplify` or `drop` counts; the same operator message still serves. \
          To stop instead: `{task}=cancel id={task_id} reason=\"<why>\"`.", growth(versions))))
 }
 

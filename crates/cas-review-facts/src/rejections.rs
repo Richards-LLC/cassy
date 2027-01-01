@@ -192,7 +192,7 @@ pub fn parked_rejection(root: &Path, task_id: &str) -> anyhow::Result<Option<Str
     Ok(cas_store::get_verification_for_dispatch(root, &dispatch.id)?.filter(|verdict| verdict.is_rejected()).map(|verdict| verdict.id))
 }
 
-pub const APPROACH_ANSWERS: [&str; 3] = ["Approach stands: ", cas_store::APPROACH_FAILED, "Simplest safe version: "];
+pub const APPROACH_ANSWERS: [&str; 3] = [cas_store::APPROACH_STANDS, cas_store::APPROACH_FAILED, "Simplest safe version: "];
 
 /// A supervisor's ruling on the approach: a line `approach: keep <why>`,
 /// `approach: simplify` or `approach: drop`. Keeping it needs the reason.
@@ -335,15 +335,14 @@ pub fn approach_ruling_owed(root: &Path, task_id: &str, returning: Option<&str>)
         .map(|verdict| verdict.created_at).max();
     let settled = !another && returned.max(approved) >= newest;
     let since = if another { newest.max(returned) } else { newest };
-    let recent: Vec<_> = rejected.iter().filter(|verdict| Some(verdict.created_at) > approved).map(|verdict| (*verdict).clone()).collect();
-    let failed = !another && recent.iter().any(|verdict| Some(verdict.created_at) >= newest) && cas_store::approach_failed(&recent);
+    let verdict = rejected.iter().max_by_key(|verdict| verdict.created_at);
+    let failed = !another && verdict.is_some_and(|verdict| Some(verdict.created_at) >= newest && cas_store::approach_failed(&verdict.summary));
     let rules = |text: &str| approach_ruling(text).is_some_and(|ruling| !failed || ruling != "keep");
     let ruled = settled || returning.is_some_and(rules)
         || task_events(root, task_id)?.iter().any(|event| Some(event.created_at) > since
             && (supervisor_decisions(std::slice::from_ref(event)).any(rules)
                 || event.metadata.as_ref().and_then(|data| data["owner_decision"].as_str()).is_some_and(rules)));
     if ruled { return Ok(None); }
-    let verdict = rejected.iter().max_by_key(|verdict| verdict.created_at);
     let solo = solo_session(crate::store::open_agent_store(root)?.as_ref(), &task)?.is_ok();
     Ok(Some(repeat_review_refusal(task_id, verdict.map(|verdict| verdict.id.as_str()), count as u64, &rejected_sizes(root, task_id, another), &failure_history(root, task_id)?, failed, solo)))
 }

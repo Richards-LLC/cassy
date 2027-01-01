@@ -364,7 +364,6 @@ fn passing_summary_count(log: &str) -> Result<u64> {
     )?;
     let summaries = summary.captures_iter(&log).collect::<Vec<_>>();
     if summaries.len() != 1 {
-        // A grouped producer log may contain several selections.
         bail!("log must contain exactly one selected nextest summary; pass the \"Selected test log\" path worker-check prints, not its full output");
     }
     // Slow and leaky tests passed; a retried or timed-out one did not pass cleanly.
@@ -1731,7 +1730,6 @@ pub fn execute_at_with_scope_and_environment(cas_root: &Path, args: &[String], c
         })?;
         Some(proof_base(config.epic_base_branch.as_deref())?)
     } else { None };
-    // One lane covers invalidation and every selection.
     let lane_path = lane_lock_path(&cas_root, &repo)?;
     let _lane = try_lock_lane_with_command(&cas_root, &repo, &worker_check_command(original_args))?
         .ok_or_else(|| lane_lock_refusal(&lane_path))?;
@@ -1792,8 +1790,6 @@ pub fn execute_at_with_scope_and_environment(cas_root: &Path, args: &[String], c
                 true,
             )
         } else if cassy_workspace {
-            // A named check runs exactly what the caller submitted. A caller
-            // can request separate crate evidence with --all-targets.
             (requested.clone(), None, None, uncertain_reason.is_some())
         } else if let Some(reason) = uncertain_reason {
             let already_widened = !grouped

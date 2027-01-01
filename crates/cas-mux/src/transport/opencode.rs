@@ -72,8 +72,8 @@ impl AcpAdapter for OpenCodeAcp {
         writeln!(std::fs::OpenOptions::new().append(true).create(true).open(crate::opencode_session_transcript_path(&root, &own))?, "{row}")
     }
 
-    fn composer(&self, draft: &str, busy: bool, width: usize) -> Vec<String> {
-        let agent = if std::env::var("CAS_AGENT_ROLE").as_deref() == Ok("supervisor") { "Cassy-Supervisor" } else { "Cassy-Worker" };
+    fn composer(&self, supervisor: bool, draft: &str, busy: bool, width: usize) -> Vec<String> {
+        let agent = if supervisor { "Cassy-Supervisor" } else { "Cassy-Worker" };
         vec![
             format!("┃ {draft}").trim_end().to_string(),
             "┃".to_string(),

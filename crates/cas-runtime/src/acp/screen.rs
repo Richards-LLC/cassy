@@ -69,7 +69,7 @@ impl Screen {
         }
         let width = width();
         // One row each: a wrapped row could not be erased again.
-        let rows: Vec<String> = self.adapter.composer(&printable(draft.lines().last().unwrap_or_default()), busy, width)
+        let rows: Vec<String> = self.adapter.composer(crate::harness_policy::is_supervisor_from_env(), &printable(draft.lines().last().unwrap_or_default()), busy, width)
             .into_iter().map(|row| row.chars().take(width).collect()).collect();
         if rows != self.drawn {
             let erased = self.erase();

@@ -189,7 +189,7 @@ impl Host {
         client.ask("initialize", json!({
             "protocolVersion": 1,
             "clientCapabilities": {"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false},
-            "clientInfo": {"name": "cassy", "version": env!("CARGO_PKG_VERSION")},
+            "clientInfo": {"name": "cassy", "version": cas_types::CAS_VERSION},
         }), OPEN_TIMEOUT).context("the ACP server did not start")?;
         let mut params = json!({"cwd": self.cwd, "mcpServers": []});
         match resume {

@@ -92,7 +92,7 @@ impl AcpAdapter for AgyAcp {
         }
     }
 
-    fn composer(&self, draft: &str, busy: bool, width: usize) -> Vec<String> {
+    fn composer(&self, _supervisor: bool, draft: &str, busy: bool, width: usize) -> Vec<String> {
         vec![
             "─".repeat(width),
             format!("> {draft}").trim_end().to_string(),

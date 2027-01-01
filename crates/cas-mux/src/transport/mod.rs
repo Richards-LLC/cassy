@@ -180,7 +180,7 @@ pub trait AcpAdapter: Sync {
     }
 
     /// The composer's rows, in the shape Cassy's screen readers know from this harness.
-    fn composer(&self, draft: &str, busy: bool, width: usize) -> Vec<String>;
+    fn composer(&self, supervisor: bool, draft: &str, busy: bool, width: usize) -> Vec<String>;
 }
 
 /// The ACP registry. A new harness is one adapter here and one name in

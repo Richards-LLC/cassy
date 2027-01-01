@@ -1057,11 +1057,12 @@ fn handle_pre_tool_use_checked(
                             registered_worktree.as_deref(),
                         )
                     {
-                        if let Some(root) = cas_root {
-                            log_factory_git_scope_rejection(root, input, &target, cmd);
-                        }
                         let reason = crate::gates::tag("H-22", deny_msg);
-                        if !shadowed_by_sandbox(input, tool_name, cas_root, &reason) {
+                        let enforced = !shadowed_by_sandbox(input, tool_name, cas_root, &reason);
+                        if let Some(root) = cas_root {
+                            log_factory_git_scope_rejection(root, input, &target, cmd, enforced);
+                        }
+                        if enforced {
                             return Ok(HookOutput::with_pre_tool_permission("deny", &reason));
                         }
                     }
@@ -1237,7 +1238,6 @@ fn handle_pre_tool_use_checked(
                 log_write_root_uses(cas_root, input, &uses);
             }
             FactoryWriteDecision::Denied(violation) => {
-                log_factory_workspace_rejection(cas_root, input, &violation);
                 let mut reason = factory_workspace_contract_denial_with_roots(
                     input,
                     &violation,
@@ -1259,7 +1259,9 @@ fn handle_pre_tool_use_checked(
                     }
                 }
                 let reason = crate::gates::tag("H-29", reason).replacen("\n\n[H-29]", " [H-29]", 1);
-                if !shadowed_by_sandbox(input, tool_name, Some(cas_root), &reason) {
+                let enforced = !shadowed_by_sandbox(input, tool_name, Some(cas_root), &reason);
+                log_factory_workspace_rejection(cas_root, input, &violation, enforced);
+                if enforced {
                     return Ok(HookOutput::with_pre_tool_permission("deny", &reason));
                 }
             }

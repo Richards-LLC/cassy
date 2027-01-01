@@ -1878,6 +1878,7 @@ pub(super) fn log_factory_workspace_rejection(
     cas_root: &Path,
     input: &HookInput,
     violation: &FactoryWriteViolation,
+    enforced: bool,
 ) {
     let tool = input.tool_name.as_deref().unwrap_or("unknown");
     let payload_bytes = input
@@ -1896,8 +1897,16 @@ pub(super) fn log_factory_workspace_rejection(
             ("resolved_path", resolved_path.as_str()),
             ("matched_rule", violation.matched_rule),
             ("payload_bytes", payload_bytes.as_str()),
+            ("enforced", if enforced { "true" } else { "false" }),
         ],
     );
+    notify_refusal_streak(cas_root);
+}
+
+fn notify_refusal_streak(cas_root: &Path) {
+    if let (Ok(session), Ok(worker)) = (std::env::var("CAS_FACTORY_SESSION"), std::env::var("CAS_AGENT_NAME")) {
+        cas_notices::refusal_streak::notify(cas_root, &session, &worker, chrono::Utc::now());
+    }
 }
 
 pub(super) fn factory_workspace_contract_denial(
@@ -1927,6 +1936,7 @@ pub(super) fn log_factory_git_scope_rejection(
     input: &HookInput,
     target: &GitCommandTarget,
     command: &str,
+    enforced: bool,
 ) {
     let tool = input.tool_name.as_deref().unwrap_or("unknown");
     let payload_bytes = input
@@ -1977,8 +1987,10 @@ pub(super) fn log_factory_git_scope_rejection(
             ("matched_rule", "history-changing git outside worker worktree"),
             ("git_operation", operation),
             ("payload_bytes", payload_bytes.as_str()),
+            ("enforced", if enforced { "true" } else { "false" }),
         ],
     );
+    notify_refusal_streak(cas_root);
 }
 
 /// Normalize `.` and `..` without requiring the target to exist. Write

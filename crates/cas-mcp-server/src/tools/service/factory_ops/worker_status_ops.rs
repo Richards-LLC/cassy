@@ -32,6 +32,11 @@ impl CasService {
         let now = chrono::Utc::now();
         let config = crate::config::Config::load(&self.inner.cas_root).unwrap_or_default();
         let stall_secs = config.factory().stall_threshold_secs as i64;
+        let refusal_line = |agent: &cas_types::Agent| {
+            let session = agent.factory_session.as_deref().or(factory_session.as_deref())?;
+            cas_notices::refusal_streak::active(&self.inner.cas_root, session, &agent.name, now)
+                .map(|streak| streak.render())
+        };
         if let Some(id) = req.id.as_deref() {
             let agent = store.list(None)
                 .map_err(|e| Self::error(ErrorCode::INTERNAL_ERROR, e.to_string()))?
@@ -43,11 +48,12 @@ impl CasService {
                 .ok_or_else(|| Self::error(ErrorCode::INVALID_PARAMS, format!("No worker {id:?} in scope")))?;
             let liveness = worker_liveness_for_agent(&self.inner.cas_root, &agent, now,
                 cas_factory::agent_stall_threshold_secs(&agent, stall_secs));
-            let row = if req.summary == Some(true) && req.full != Some(true) {
+            let mut row = if req.summary == Some(true) && req.full != Some(true) {
                 liveness.summary(&agent.name)
             } else {
                 format!("{} | {}", liveness.detail(), agent.name)
             };
+            if let Some(line) = refusal_line(&agent) { row.push_str(&format!("\n    {line}")); }
             return Ok(Self::success(row));
         }
         let visible = |agent: &cas_types::Agent| req.full == Some(true)
@@ -106,6 +112,9 @@ impl CasService {
                 scoped_worker_count,
                 outside_scope_worker_count,
             );
+            for agent in &scoped_workers {
+                if let Some(line) = refusal_line(agent) { summary.push_str(&format!("\n{}: {line}", agent.name)); }
+            }
             summary.push_str(&format!("\n{binary_versions}"));
             let capacity = crate::factory_capacity_wait::render(&self.inner.cas_root,
                 factory_session.as_deref(), chrono::Utc::now());
@@ -1242,6 +1251,7 @@ impl CasService {
                         session_uuid
                     ));
                 }
+                if let Some(line) = refusal_line(agent) { workers_section.push_str(&format!("    {line}\n")); }
                 if worker_cli == cas_mux::SupervisorCli::OpenCode {
                     let opencode_info =
                         crate::tools::service::opencode_liveness::render_status(

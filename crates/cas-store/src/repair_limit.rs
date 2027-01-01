@@ -6,11 +6,27 @@
 use std::path::Path;
 
 use chrono::{DateTime, Utc};
+use cas_types::Verification;
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::{Result, StoreError};
 
 const MAX_FAILED_ROUNDS: usize = 3;
+
+/// Opens the line of a rejection's summary that says the idea itself fails.
+pub const APPROACH_FAILED: &str = "Approach doesn't stand: ";
+
+/// Whether the newest of these rejections rules out keeping the approach: its
+/// review says the idea fails, or a blocking finding came back word for word.
+/// Any other rejection is a new finding.
+pub fn approach_failed(rejected: &[Verification]) -> bool {
+    let Some(newest) = rejected.iter().max_by_key(|verdict| verdict.created_at) else { return false };
+    let blocking = |verdict: &Verification| verdict.issues.iter().filter(|issue| verdict.is_blocking_issue(issue))
+        .map(|issue| (issue.file.clone(), issue.category.clone(), issue.problem.trim().to_owned())).collect::<Vec<_>>();
+    let found = blocking(newest);
+    newest.summary.lines().any(|line| line.starts_with(APPROACH_FAILED))
+        || rejected.iter().filter(|verdict| verdict.id != newest.id).flat_map(blocking).any(|earlier| found.contains(&earlier))
+}
 
 /// A task at the limit. `operator` is the message that allows its next round.
 #[derive(Debug, Clone)]
@@ -88,8 +104,13 @@ fn repair_limit_with_conn(conn: &Connection, task_id: &str, failing: bool, reaso
             .find_map(|(_, event)| event["supervisor_return"]["operator"].as_i64());
         let decisions = events.iter().filter(|(at, _)| Some(*at) > newest)
             .flat_map(|(_, event)| [&event["supervisor_decision"], &event["owner_decision"]]).filter_map(|note| note.as_str());
-        for id in decisions.chain([reason]).flat_map(cited_messages) {
-            if operator.is_none() && operator_allows(conn, id, task_id, newest)? { operator = Some(id); }
+        let keep_refused = || -> Result<bool> {
+            let judged = rejected().map(|(id, ..)| crate::verification_store::get_verification_with_conn(conn, id))
+                .filter_map(Result::transpose).collect::<Result<Vec<_>>>()?;
+            Ok(judged.iter().any(|verdict| Some(verdict.created_at) >= newest) && approach_failed(&judged))
+        };
+        for (id, changes) in decisions.chain([reason]).flat_map(cited_messages) {
+            if operator.is_none() && (changes || !keep_refused()?) && operator_allows(conn, id, task_id, newest)? { operator = Some(id); }
         }
     }
     Ok(Some(RepairLimit {
@@ -98,12 +119,14 @@ fn repair_limit_with_conn(conn: &Connection, task_id: &str, failing: bool, reaso
     }))
 }
 
-/// The messages a ruling cites: a line `approach: <ruling> operator #<message id>`.
-fn cited_messages(text: &str) -> Vec<i64> {
+/// The messages a ruling cites: a line `approach: <ruling> operator #<message id>`,
+/// each with whether that ruling changes the approach.
+fn cited_messages(text: &str) -> Vec<(i64, bool)> {
     text.lines().filter_map(|line| {
         let line = line.trim().to_ascii_lowercase();
-        let (_, id) = line.strip_prefix("approach:")?.rsplit_once("operator #")?;
-        message_id(id)
+        let (ruling, id) = line.strip_prefix("approach:")?.rsplit_once("operator #")?;
+        let word = ruling.split(|c: char| !c.is_ascii_alphabetic()).find(|word| !word.is_empty());
+        Some((message_id(id)?, matches!(word, Some("simplify" | "drop"))))
     }).collect()
 }
 

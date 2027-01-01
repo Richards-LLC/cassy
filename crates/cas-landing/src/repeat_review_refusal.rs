@@ -20,33 +20,39 @@ pub fn growth(versions: &[VersionSize]) -> String {
     format!(" Rejected versions, oldest first: {} added lines; {} files changed.", steps(|version| version.added), steps(|version| version.files))
 }
 
+const KEEP_REFUSED: &str = ". `approach: keep` doesn't count: the last review says the approach doesn't stand, or the same finding came back.";
+
 // gate[G-172 repair]: Repeated rejections hold for a ruling, and three failed rounds for the operator
 // gate-audit[solo]: selector Chooses who the refusal addresses; owner_may_rule decides whose note settles it.
-pub fn repeat_review_refusal(task_id: &str, rejection_id: Option<&str>, count: u64, versions: &[VersionSize], solo: bool) -> McpError {
+pub fn repeat_review_refusal(task_id: &str, rejection_id: Option<&str>, count: u64, versions: &[VersionSize], history: &str, failed: bool, solo: bool) -> McpError {
+    let keep = "approach: keep <why the simplest safe version is not enough>";
     let choices = if solo {
         let task = format!("{}task action", tool_prefix::caller_prefix());
-        let note = |ruling: &str| format!("`{task}=notes id={task_id} note_type=decision notes=\"approach: {ruling}\"`");
+        let note = |ruling: &str| format!("`{task}=notes id={task_id} note_type=decision notes=\"{ruling}\"`");
         format!("It isn't reviewed again until you decide on the approach. Re-read the source first; don't only patch the findings. \
              Then record one decision and close it again; if another session is still open on this task, do it there: \
-             {} (build the simplest safe version); {} (solve it another way); {} (build the same approach, with every finding fixed).",
-            note("simplify"), note("drop"), note("keep <why the simplest safe version is not enough>"))
+             {} (build the simplest safe version); {} (solve it another way){}",
+            note("approach: simplify"), note("approach: drop"),
+            if failed { KEEP_REFUSED.to_owned() } else { format!("; {} (build the same approach, with every finding fixed).", note(keep)) })
     } else {
         format!("No repair goes out and no new version parks until you rule on the approach. \
              Before writing repair directions, re-derive the design from the source yourself; do not only forward the findings. \
-             Then put one line in the request_changes reason or in a decision note: `approach: keep <why the simplest safe version is not enough>`, \
-             `approach: simplify` (build the simplest safe version) or `approach: drop`. If you keep it, fix every finding in one repair. \
-             No review named a simplest version? Run verification action=review_prompt task_id={task_id}.")
+             Then put one line in the request_changes reason or in a decision note: `approach: simplify` (build the simplest safe version) \
+             or `approach: drop` (solve it another way){} Either way, fix every finding in one repair. \
+             No review named a simplest version? Run verification action=review_prompt task_id={task_id}.",
+            if failed { KEEP_REFUSED.to_owned() } else { format!(", or `{keep}`.") })
     };
-    held(task_id, rejection_id, count, versions, crate::gates::tag("G-172", format!("{}: {task_id} has {count} rejections.{} {choices}", if solo { "DECISION NEEDED" } else { "SUPERVISOR DECISION" }, growth(versions))))
+    held(task_id, rejection_id, count, versions, crate::gates::tag("G-172", format!("{}: {task_id} has {count} rejections.{}{history} {choices}", if solo { "DECISION NEEDED" } else { "SUPERVISOR DECISION" }, growth(versions))))
 }
 
 /// The refusal at the limit on failed rounds, which no ruling releases.
-pub fn repair_limit_refusal(task_id: &str, rejection_id: Option<&str>, count: u64, versions: &[VersionSize]) -> McpError {
+pub fn repair_limit_refusal(task_id: &str, rejection_id: Option<&str>, count: u64, versions: &[VersionSize], history: &str) -> McpError {
     let task = format!("{}task action", tool_prefix::caller_prefix());
     held(task_id, rejection_id, count, versions, crate::gates::tag("G-172", format!(
-        "OPERATOR DECISION: {task_id} has {count} failed review rounds.{} No repair or review starts again, whatever the approach, until the operator allows one more. \
+        "OPERATOR DECISION: {task_id} has {count} failed review rounds.{}{history} No repair or review starts again, whatever the approach, until the operator allows one more. \
          Their Commander message must say \"one more round\" and name {task_id}, or reply that to a message about {task_id} alone. Then cite it: \
-         `{task}=notes id={task_id} note_type=decision notes=\"approach: <keep|simplify> <why> operator #<message id>\"`. It allows one round. \
+         `{task}=notes id={task_id} note_type=decision notes=\"approach: <keep|simplify|drop> <why> operator #<message id>\"`. It allows one round. \
+         When the last review says the approach doesn't stand, or the same finding came back, only `simplify` or `drop` counts; the same operator message still serves. \
          To stop instead: `{task}=cancel id={task_id} reason=\"<why>\"`.", growth(versions))))
 }
 
@@ -61,7 +67,7 @@ fn held(task_id: &str, rejection_id: Option<&str>, count: u64, versions: &[Versi
 pub fn lease_claim_error(error: StoreError, fallback: impl FnOnce(StoreError) -> McpError) -> McpError {
     match error {
         StoreError::RepeatReviewRequired { task_id, rejection_id, count } =>
-            repair_limit_refusal(&task_id, rejection_id.as_deref(), count, &[]),
+            repair_limit_refusal(&task_id, rejection_id.as_deref(), count, &[], ""),
         other => fallback(other),
     }
 }

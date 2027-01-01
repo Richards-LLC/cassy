@@ -16,7 +16,7 @@ pub use cas_landing::repair_hold::{is_repair_hold, mismatch_brief};
 pub use cas_review_facts::rejections::{refuse_past_limit, require_review, settle};
 pub(crate) use cas_review_facts::rejections::{RepairAdmission, admit_repair, approach_ruling_owed, supervisor_returns};
 use cas_review_facts::rejections::{
-    APPROACH_ANSWERS, ask_operator, fails_delivery, outside_factory,
+    APPROACH_ANSWERS, ask_operator, failure_history, fails_delivery, outside_factory,
     solo_session, unrecorded_failure, unrecorded_rejections, verified_review_artifact,
 };
 #[cfg(any(test, feature = "test-support"))]
@@ -147,7 +147,9 @@ fn admitted_transition<T>(
     transition: impl FnOnce(&str, Option<&str>) -> Result<T, McpError>,
 ) -> Result<(T, String), McpError> {
     let admission = admit_repair(root, task_id)?;
-    let brief = format!("{}{}", reason.trim(), admission.brief());
+    let history = failure_history(root, task_id)
+        .map_err(|error| McpError::new(ErrorCode::INTERNAL_ERROR, format!("Could not read the failures of {task_id}: {error}"), None))?;
+    let brief = format!("{}{}{}", reason.trim(), admission.brief(), history.trim_end());
     let outcome = transition(&brief, admission.reviewed())?;
     let withdrawn = crate::factory_delivery_wake::task_context(root, task_id).map_err(|error| error.to_string())
         .and_then(|(repo, target)| crate::tools::core::workflow::withdraw(root, &repo, &target, task_id));

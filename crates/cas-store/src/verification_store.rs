@@ -559,14 +559,22 @@ pub fn get_verification_for_dispatch_with_conn(
     conn: &Connection,
     dispatch_id: &str,
 ) -> Result<Option<Verification>> {
+    newest_verification(conn, "dispatch_id", dispatch_id)
+}
+
+pub(crate) fn get_verification_with_conn(conn: &Connection, id: &str) -> Result<Option<Verification>> {
+    newest_verification(conn, "id", id)
+}
+
+fn newest_verification(conn: &Connection, column: &str, value: &str) -> Result<Option<Verification>> {
     let verification = conn
         .query_row(
-            "SELECT id, task_id, agent_id, verification_type, provenance, capability_id,
+            &format!("SELECT id, task_id, agent_id, verification_type, provenance, capability_id,
                     dispatch_id, issuer_agent_id, status, confidence, summary, files_reviewed,
                     duration_ms, created_at, status_detail, duration_source
-             FROM verifications WHERE dispatch_id = ?1
-             ORDER BY created_at DESC, id DESC LIMIT 1",
-            params![dispatch_id],
+             FROM verifications WHERE {column} = ?1
+             ORDER BY created_at DESC, id DESC LIMIT 1"),
+            params![value],
             SqliteVerificationStore::parse_verification,
         )
         .optional()

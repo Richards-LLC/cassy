@@ -1484,6 +1484,7 @@ models = ["studio/model-c", "bench/org/Model B"]
         // The browser reloads here and never asks again.
         ("moved", "bench/org/Model B", None, "", Phase::Observed, ("bench/org/Model B", None)),
         ("level", "bench/org/Model B", Some("medium"), "", Phase::Observed, ("bench/org/Model B", Some("medium"))),
+        ("reset", "bench/org/Model B", Some("default"), "", Phase::Observed, ("bench/org/Model B", Some("default"))),
     ] {
         quiet_for(&mut daemon, &name, COMMAND_SETTLE);
         let mut request_pick = pick(model);
@@ -1514,7 +1515,7 @@ models = ["studio/model-c", "bench/org/Model B"]
     }
     let store = crate::store::open_agent_store(&cas).unwrap();
     assert_eq!(store.get("single-sup").unwrap().metadata.get("supervisor_model").map(String::as_str), Some("bench/org/Model B"));
-    assert_eq!(store.get("single-sup").unwrap().metadata.get("supervisor_effort").map(String::as_str), Some("medium"));
+    assert_eq!(store.get("single-sup").unwrap().metadata.get("supervisor_effort").map(String::as_str), Some("default"));
     assert!(std::fs::read(root.path().join("input")).unwrap().is_empty(), "nothing is typed into OpenCode");
     daemon.app.mux.remove_pane(&name);
 }

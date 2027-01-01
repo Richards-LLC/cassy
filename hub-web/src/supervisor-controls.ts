@@ -236,7 +236,9 @@ export class ControlsPanel {
       const label = configured && !efforts.includes(configured) ? `Default (${configured})` : configured ? "Model settings" : "Default";
       levels.push({ id: "default", label });
     }
-    this.segments("Reasoning", "effort", levels, models.current.effort ?? (local ? "default" : undefined), id => effortPick(models, id), Boolean(reason));
+    const active = models.current.effort;
+    const currentLevel = local && (!active || (active === current?.default_effort && !efforts.includes(active))) ? "default" : active;
+    this.segments("Reasoning", "effort", levels, currentLevel, id => effortPick(models, id), Boolean(reason));
     this.segments("Speed", "speed", current?.speeds ?? [], undefined, id => speedPick(models, id), Boolean(reason));
     const scope = scopeSentence(models);
     const read = models.read_at && models.source ? `List read ${accountTime(models.read_at)} from ${models.source}.${models.stale ? " It may be out of date." : ""}` : models.stale ? "This list may be out of date." : undefined;

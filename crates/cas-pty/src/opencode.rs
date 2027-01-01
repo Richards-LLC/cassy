@@ -299,7 +299,7 @@ fn listed_models(config: &PtyConfig) -> Result<Vec<String>, String> {
 ///
 /// A refused launch leaves no database, which would hold the user's logins.
 pub fn settle_opencode_launch(config: &mut PtyConfig) -> Result<(), String> {
-    let (inline, settings) = with_fresh_database(config, |probe_config, _| settled_settings(probe_config))?;
+    let (inline, settings, initial_effort) = with_fresh_database(config, |probe_config, _| settled_settings(probe_config))?;
     let database = config.env.iter().rev().find(|(key, _)| key == DATABASE_ENV);
     if let Some(folder) = database.and_then(|(_, path)| Path::new(path).parent()) {
         std::fs::create_dir_all(folder)
@@ -308,6 +308,9 @@ pub fn settle_opencode_launch(config: &mut PtyConfig) -> Result<(), String> {
             .map_err(|error| format!("could not prepare {}: {error}", folder.display()))?;
     }
     config.env[inline].1 = settings;
+    if let Some(effort) = initial_effort {
+        config.env.push(("CAS_FACTORY_SUPERVISOR_EFFORT".to_owned(), effort));
+    }
     Ok(())
 }
 
@@ -324,7 +327,7 @@ fn allow_local_providers(config: &PtyConfig, settings: &mut serde_json::Value) {
     }));
 }
 
-fn settled_settings(config: &PtyConfig) -> Result<(usize, String), String> {
+fn settled_settings(config: &PtyConfig) -> Result<(usize, String, Option<String>), String> {
     check_opencode_flags(config)?;
 
     let inline = config
@@ -342,7 +345,9 @@ fn settled_settings(config: &PtyConfig) -> Result<(usize, String), String> {
         .to_string();
 
     let mut config = config.clone();
-    if config.env.iter().any(|(key, value)| key == "CAS_AGENT_ROLE" && value == "supervisor") {
+    let supervisor = config.env.iter().any(|(key, value)| key == "CAS_AGENT_ROLE" && value == "supervisor");
+    let mut initial_effort = None;
+    if supervisor {
         allow_local_providers(&config, &mut settings);
         config.env[inline].1 = settings.to_string();
     }
@@ -350,6 +355,15 @@ fn settled_settings(config: &PtyConfig) -> Result<(usize, String), String> {
         && hosted_route(provider).is_none()
     {
         let in_force = settings_in_force(&config, PROBE_BUDGET)?;
+        if supervisor && settings["agent"][agent]["variant"].is_null() {
+            let (_, selected) = in_force.variants(provider, id);
+            initial_effort = selected.or_else(|| in_force.base_effort(provider, id)).map(str::to_owned);
+            // A base reasoningEffort can share a variant's name without using its overrides.
+            if let Some(selected) = selected {
+                settings["agent"][agent]["variant"] = selected.into();
+                config.env[inline].1 = settings.to_string();
+            }
+        }
         let variant = settings["agent"][agent]["variant"].as_str();
         let served = check_local_server(&in_force.target(&model, variant)?, SERVER_TIMEOUT)?;
         if !in_force.defines(provider, id) {
@@ -376,7 +390,7 @@ fn settled_settings(config: &PtyConfig) -> Result<(usize, String), String> {
         let (provider, id) = other.split_once('/').expect("listed models carry a provider");
         settings["providers"][provider]["models"][id]["disabled"] = true.into();
     }
-    Ok((inline, settings.to_string()))
+    Ok((inline, settings.to_string(), initial_effort))
 }
 
 /// Environment variable carrying the selected OpenCode account root.
@@ -505,11 +519,11 @@ mod tests {
     /// that it does not know the flags in `unknown`.
     #[cfg(unix)]
     fn settle_at(address: &str, model: Option<&str>, unknown: &str) -> Result<serde_json::Value, String> {
-        settle_as("worker", address, model, unknown)
+        settle_as("worker", address, model, unknown, Some("high")).map(|(settings, _)| settings)
     }
 
     #[cfg(unix)]
-    fn settle_as(role: &str, address: &str, model: Option<&str>, unknown: &str) -> Result<serde_json::Value, String> {
+    fn settle_as(role: &str, address: &str, model: Option<&str>, unknown: &str, effort: Option<&str>) -> Result<(serde_json::Value, Option<String>), String> {
         use std::os::unix::fs::PermissionsExt;
         let _env = crate::test_env_guard::TestEnvGuard::new();
         let root = TempRoot::new();
@@ -536,7 +550,7 @@ exit $code
         std::fs::write(&binary, script.replace("UNKNOWN", unknown).replace("ADDRESS", address)).unwrap();
         std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
         let mut config = PtyConfig::opencode(
-            "worker", role, root.path().to_path_buf(), None, None, None, model, Some("high"), None,
+            "worker", role, root.path().to_path_buf(), None, None, None, model, effort, None,
         );
         config.env.push(("PATH".to_string(), format!("{}:/usr/bin:/bin", root.path().display())));
         let folder = root.path().join(".cas/opencode/agents/worker/main");
@@ -553,7 +567,8 @@ exit $code
             assert_eq!(std::fs::metadata(private).unwrap().permissions().mode() & 0o777, 0o700);
         }
         let inline = value(&config.env, "OPENCODE_CONFIG_CONTENT");
-        Ok(serde_json::from_str(inline).unwrap())
+        let effort = config.env.iter().rev().find(|(key, _)| key == "CAS_FACTORY_SUPERVISOR_EFFORT").map(|(_, v)| v.clone());
+        Ok((serde_json::from_str(inline).unwrap(), effort))
     }
 
     #[cfg(unix)]
@@ -633,6 +648,26 @@ exit $code
         assert!(missing_login.contains("auth.json"), "{missing_login}");
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn supervisor_identity_starts_with_the_effective_local_effort() {
+        let port = model_server(r#"{"data":[{"id":"qwen3.8"}]}"#);
+        let source = serde_json::json!({"info":{"providers":{"local":{
+            "settings":{"baseURL":format!("http://127.0.0.1:{port}/v1")},
+            "models":{"qwen3.8":{"settings":{"reasoningEffort":"low"}, "variants":[{"id":"low"},{"id":"high"}]}}
+        }}}}).to_string();
+        for effort in [None, Some("high"), Some("default")] {
+            let (settings, recorded) = settle_as("supervisor", &source, Some("local/qwen3.8"), "", effort).unwrap();
+            assert_eq!(recorded.as_deref(), effort.or(Some("low")));
+            assert_eq!(settings["agent"]["cassy-supervisor"]["variant"].as_str(), effort);
+        }
+        let mut selected: serde_json::Value = serde_json::from_str(&source).unwrap();
+        selected["info"]["model"] = serde_json::json!({"providerID":"local","model":"qwen3.8","variant":"high"});
+        let (settings, recorded) = settle_as("supervisor", &selected.to_string(), Some("local/qwen3.8"), "", None).unwrap();
+        assert_eq!(recorded.as_deref(), Some("high"));
+        assert_eq!(settings["agent"]["cassy-supervisor"]["variant"], "high");
+    }
+
     /// 2.6.7 removes a denied provider, so a running supervisor could not move to it.
     #[cfg(unix)]
     #[test]
@@ -649,7 +684,7 @@ exit $code
                 "deepseek":{{"settings":{{"baseURL":"http://localhost:1/v1"}}}}}}}}}}"#
         ).replace('\n', "");
         let allowed = |role: &str| {
-            let settled = settle_as(role, &settings, Some("local/qwen3.8"), "").unwrap();
+            let (settled, _) = settle_as(role, &settings, Some("local/qwen3.8"), "", Some("high")).unwrap();
             assert_eq!(settled["policies"][0], serde_json::json!({"action": "provider.use", "resource": "*", "effect": "deny"}));
             assert_eq!(settled["providers"]["local"]["models"]["other"]["disabled"], true);
             settled["policies"].as_array().unwrap()[1..].iter()

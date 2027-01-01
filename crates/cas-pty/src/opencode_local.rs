@@ -102,6 +102,31 @@ impl Settings {
         self.provider(provider).map(move |entry| &entry["models"][id]).filter(|model| model.is_object())
     }
 
+    /// Declared choices and the variant selected by the user's model setting.
+    pub(crate) fn variants(&self, provider: &str, id: &str) -> (Vec<String>, Option<&str>) {
+        let mut variants = Vec::new();
+        for model in self.model(provider, id).rev() {
+            for variant in model["variants"].as_array().into_iter().flatten().filter_map(|v| v["id"].as_str()) {
+                if !variants.iter().any(|v| v == variant) {
+                    variants.push(variant.to_owned());
+                }
+            }
+        }
+        let selection = self.0.iter().rev().find_map(|source| source["info"].get("model"));
+        let default_variant = selection.and_then(|model| {
+            if model["providerID"] == provider && model["model"] == id {
+                model["variant"].as_str()
+            } else {
+                model.as_str()?.strip_prefix(&format!("{provider}/{id}"))?.strip_prefix('#')
+            }
+        }).filter(|v| variants.iter().any(|id| id == *v));
+        (variants, default_variant)
+    }
+
+    pub(crate) fn base_effort(&self, provider: &str, id: &str) -> Option<&str> {
+        self.model(provider, id).find_map(|model| model["settings"]["reasoningEffort"].as_str())
+    }
+
     /// Whether the settings define this model, rather than only its provider.
     pub(crate) fn defines(&self, provider: &str, id: &str) -> bool {
         self.model(provider, id).next().is_some()
@@ -228,24 +253,8 @@ impl Settings {
                 }
                 let selector = format!("{provider}/{id}");
                 let target = self.target(&selector, None);
-                let mut variants = Vec::new();
-                for model in self.model(provider, id).rev() {
-                    for variant in model["variants"].as_array().into_iter().flatten().filter_map(|v| v["id"].as_str()) {
-                        if !variants.iter().any(|v| v == variant) {
-                            variants.push(variant.to_owned());
-                        }
-                    }
-                }
-                let selection = self.0.iter().rev().find_map(|source| source["info"].get("model"));
-                let default_variant = selection.and_then(|model| {
-                    if model["providerID"] == provider.as_str() && model["model"] == id.as_str() {
-                        model["variant"].as_str()
-                    } else {
-                        model.as_str()?.strip_prefix(&selector)?.strip_prefix('#')
-                    }
-                }).filter(|v| variants.iter().any(|id| id == *v))
-                    .or_else(|| self.model(provider, id).find_map(|model| model["settings"]["reasoningEffort"].as_str()))
-                    .map(str::to_owned);
+                let (variants, selected) = self.variants(provider, id);
+                let default_variant = selected.or_else(|| self.base_effort(provider, id)).map(str::to_owned);
                 found.push(LocalModel {
                     selector, variants, default_variant,
                     local: target.is_ok(),

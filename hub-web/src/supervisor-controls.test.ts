@@ -62,6 +62,16 @@ describe("the model panel", () => {
 });
 
 describe("OpenCode's loaded models", () => {
+  it.each([["low", "low (default)"], ["default", "Model settings"]])("marks the recorded %s selection", async (effort, label) => {
+    const local = { ...option("lab/probe", ["low", "high"]), default_effort: "low" };
+    const panel = new ControlsPanel({
+      harness: () => "opencode", models: async () => catalog("opencode", { model: local.id, effort }, [local], "session"),
+      usage: () => undefined, unavailable: () => undefined, sheet: () => false, pick: vi.fn(), readFromHarness: vi.fn(), refreshUsage: vi.fn(),
+    });
+    panel.show("model");
+    await vi.waitFor(() => expect(panel.panel.querySelector('[data-pick="effort"][aria-current]')?.textContent).toBe(label));
+    panel.dispose();
+  });
   it("names a current model that is not listed, says why none can be picked, and reads the list again on Refresh", async () => {
     document.body.innerHTML = '<button id="conversation-model-pill">Model</button>';
     const empty: SessionModels = { ...catalog("opencode", { model: "deepseek/deepseek-flash" }, [], "session"), reason: "studio/qwen4: the server did not answer." };

@@ -108,11 +108,12 @@ fn the_pane_host_carries_refusals_background_replies_queued_prompts_and_cancel()
         key(b"\x1b[200~!touch pasted\x1b[201~\r");
         shown.wait_for("GOT !touch pasted @ses_1");
         key(b"!sleep 300\r\x03");
-        shown.wait_for("The command was stopped before it finished.");
+        // A `!` line shows once it has ended.
+        shown.wait_for("● ! sleep 300\r");
         key(b"!sleep 300 & echo $! > left\r");
         shown.wait_for("! sleep 300 & echo");
         key(b"/rewind\r");
-        shown.wait_for("/rewind is not available over ACP");
+        shown.wait_for("✗ /rewind");
         key(b"/clear\rafter\r");
         shown.wait_for("GOT after @ses_2");
         key(b"/exit\r");

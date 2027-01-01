@@ -255,6 +255,8 @@ export class HubConnectionSupervisor {
   private machineProtocolBlocked = false;
   private socketOwnershipEpoch = 0;
   private readonly desiredSessions = new Set<string>();
+  private readonly listedFolders = new Map<string, string | undefined>();
+  private folderAbort = new AbortController();
   private readonly unsettledFolders = new Set<string>();
   private readonly attachedFolders = new Map<string, Promise<string | undefined>>();
   private readonly endedSessions = new Set<string>();
@@ -292,6 +294,8 @@ export class HubConnectionSupervisor {
     if (this.probeTimer !== undefined) window.clearTimeout(this.probeTimer);
     this.probeTimer = undefined;
     this.eventAbort?.abort();
+    this.folderAbort.abort();
+    this.folderAbort = new AbortController();
     if (this.retryTimer !== undefined) window.clearTimeout(this.retryTimer);
     this.retryTimer = undefined;
     if (this.heartbeatTimer !== undefined) window.clearInterval(this.heartbeatTimer);
@@ -632,6 +636,7 @@ export class HubConnectionSupervisor {
       const stopped = (response.stopped_sessions ?? []).filter(sessionStopped);
       const listed = [...response.sessions, ...(response.worker_hosts ?? [])];
       for (const session of [...stopped, ...listed]) {
+        this.listedFolders.set(session.name, session.project_dir);
         const previous = this.sessionBirths.get(session.name);
         if (session.worker_host || sessionStopped(session) || (previous && session.started_at && previous !== session.started_at)) this.setSessionEnded(session.name, true);
       }
@@ -948,8 +953,11 @@ export class HubConnectionSupervisor {
   attachedFolderUnsettled(session: string): boolean { return this.unsettledFolders.has(session); }
   private async folderNow(session: string): Promise<string | undefined> {
     try {
-      if (this.catalogRequest) await this.refreshSessions().catch(() => {});
-      return (await this.refreshSessions()).find((item) => item.name === session)?.project_dir;
+      return await withRequestDeadline(async (signal) => {
+        const { response } = await this.authorizedFetch("GET", sessionsPath(revealDormant()), { signal });
+        if (!response.ok) return undefined;
+        return (await response.json() as { sessions: HubSession[] }).sessions.find((item) => item.name === session)?.project_dir;
+      }, this.folderAbort.signal);
     } catch { return undefined; }
   }
 
@@ -2036,7 +2044,9 @@ export class HubConnectionSupervisor {
       const folder = this.folderNow(session);
       this.attachedFolders.set(session, folder);
       this.unsettledFolders.add(session);
-      void folder.then(() => {
+      void folder.then(async (found) => {
+        // The listing shown may still name the project that had this name before, or come from a read that began earlier.
+        for (let reads = 0; found && reads < 2 && this.listedFolders.get(session) !== found; reads += 1) await this.refreshSessions().catch(() => {});
         if (this.attachedFolders.get(session) !== folder) return;
         this.unsettledFolders.delete(session);
         this.callbacks.onAttachedFolder?.(session);

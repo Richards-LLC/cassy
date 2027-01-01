@@ -360,7 +360,7 @@ PY"#, has_known=if known.is_some() { "True" } else { "False" }, has_unknown=if u
 
 #[cfg(unix)]
 #[test]
-fn widened_failure_removes_both_keys_and_guards_all_targets_cas_6803() {
+fn empty_selection_stops_and_explicit_widened_receipts_stay_scoped_cas_6803() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     env.set("CAS_FACTORY_DISABLE_TARGET_SEED", "1");
     let root = env.home().join("project/.cas");
@@ -389,10 +389,6 @@ with Path('target/captured-argv').open('a') as out:
 if '-E' in args:
     print('error: no tests to run')
     raise SystemExit(4)
-if Path('target/fail-wide').exists():
-    print('        FAIL [ 0.01s] (1/1) fixture real')
-    print('     Summary [ 0.01s] 1 test run: 0 passed, 1 failed')
-    raise SystemExit(1)
 print('        PASS [ 0.01s] (1/1) fixture real')
 print('     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped')
 PY"#);
@@ -402,39 +398,17 @@ PY"#);
     assert!(execute_at(&root, &all_targets, &repo, &cargo).is_err());
     assert!(!repo.join("target/captured-argv").exists(), "refused --all-targets must not spawn Cargo");
 
-    // Zero-selection fallback widens to AllTargets, keys by hash(ran), and removes
-    // any stale receipt at hash(requested).
     let args = ["nextest", "run", "-p", "fixture", "--lib", "-E", "test(missing)"].map(str::to_owned);
     let requested = Selection::parse(&args).unwrap();
-    let widened_sel = requested.widen();
     let requested_path = selection_receipt_path(&root, &canonical, &head, &requested);
-    let ran_path = selection_receipt_path(&root, &canonical, &head, &widened_sel);
     record_passing_test_for_tests(&root, &repo, &head, "fixture", "test(missing)");
     assert!(requested_path.exists());
 
-    execute_at(&root, &args, &repo, &cargo).unwrap();
-    assert!(!requested_path.exists(), "hash(requested) must be removed when run widens");
-    assert!(ran_path.exists(), "hash(ran) must hold the widened receipt");
-    let record: CheckReceipt = serde_json::from_slice(&std::fs::read(&ran_path).unwrap()).unwrap();
-    let receipt = record.test.unwrap();
-    assert_eq!(receipt.ran.as_ref(), Some(&widened_sel));
-    assert_eq!(receipt.requested.as_ref(), Some(&requested));
-    assert!(receipt.filter.is_empty() && receipt.harness.is_none());
-    assert!(PassingTests::new(&root, &repo, &head).filters().is_empty());
-    let captured = std::fs::read_to_string(repo.join("target/captured-argv")).unwrap();
-    let lines: Vec<&str> = captured.lines().collect();
-    assert_eq!(lines.len(), 2, "{captured}");
-    assert_eq!(lines[0], requested.cargo_args().join(" "));
-    assert!(lines[1].starts_with(&widened_sel.cargo_args().join(" ")) && !lines[1].contains("-E"));
-
-    // Failed widened retry removes BOTH hash(ran) and hash(requested).
-    record_passing_test_for_tests(&root, &repo, &head, "fixture", "test(missing)");
-    assert!(requested_path.exists() && ran_path.exists());
-    std::fs::write(repo.join("target/fail-wide"), "").unwrap();
     assert!(execute_at(&root, &args, &repo, &cargo).is_err());
-    assert!(!requested_path.exists(), "failed widened run must remove hash(requested)");
-    assert!(!ran_path.exists(), "failed widened run must remove hash(ran)");
+    assert!(!requested_path.exists());
     assert!(passing_test_receipts(&root, &repo, &head).is_empty());
+    let captured = std::fs::read_to_string(repo.join("target/captured-argv")).unwrap();
+    assert_eq!(captured.lines().collect::<Vec<_>>(), [requested.cargo_args().join(" ")]);
 
     // End-to-end uncertain-class recovery through the real runner:
     // prescribed --all-targets clears widened scope, then prescribed --test h
@@ -452,6 +426,10 @@ PY"#);
     std::fs::write(urepo.join("src/uncertain.rs"), "#[path = \"fixtures/a.rs\"] mod nested;\n").unwrap();
     std::fs::write(urepo.join("src/fixtures/a.rs"), "#[test] fn opaque() {}\n").unwrap();
     std::fs::write(urepo.join("tests/h.rs"), "#[test] fn class_case() {}\n").unwrap();
+    std::fs::create_dir(urepo.join("cas-cli")).unwrap();
+    std::fs::create_dir(urepo.join("scripts")).unwrap();
+    std::fs::write(urepo.join("cas-cli/Cargo.toml"), "").unwrap();
+    std::fs::write(urepo.join("scripts/run-verified-tests.sh"), "").unwrap();
     fixture_commit_as(&urepo, "base");
     let ubase = fixture_head(&urepo);
     git(&urepo, &["update-ref", "refs/remotes/origin/main", &ubase]).unwrap();
@@ -486,12 +464,15 @@ else:
     print('     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped')
 PY"#);
 
+    let class_args = ["nextest", "run", "-p", "fixture", "--test", "h", "-E", "test(class_)"].map(str::to_owned);
+    execute_at(&root, &class_args, &urepo, &ucargo).unwrap();
+    let after_named = PassingTests::new(&root, &urepo, &uhead);
+    assert_eq!(widened::missing(&after_named, std::slice::from_ref(&scope), &Default::default()), vec![scope.clone()]);
+
     execute_at(&root, &all_targets, &urepo, &ucargo).unwrap();
     let after_widen = PassingTests::new(&root, &urepo, &uhead);
     assert!(widened::missing(&after_widen, std::slice::from_ref(&scope), &Default::default()).is_empty());
-    assert!(after_widen.filters().is_empty(), "widened receipt must not satisfy class filters");
 
-    let class_args = ["nextest", "run", "-p", "fixture", "--test", "h", "-E", "test(class_)"].map(str::to_owned);
     execute_at(&root, &class_args, &urepo, &ucargo).unwrap();
     let after_class = PassingTests::new(&root, &urepo, &uhead);
     assert!(widened::missing(&after_class, std::slice::from_ref(&scope), &Default::default()).is_empty(),
@@ -502,9 +483,11 @@ PY"#);
     );
     let captured = std::fs::read_to_string(urepo.join("target/captured-argv")).unwrap();
     let lines: Vec<&str> = captured.lines().collect();
-    assert_eq!(lines.len(), 2, "{captured}");
-    assert_eq!(lines[0], "nextest run -p fixture --retries 0");
-    assert_eq!(lines[1], "nextest run -p fixture --test h -E test(class_) --retries 0");
+    assert_eq!(lines, [
+        "nextest run -p fixture --test h -E test(class_) --status-level pass --retries 0",
+        "nextest run -p fixture --status-level pass --retries 0",
+        "nextest run -p fixture --test h -E test(class_) --status-level pass --retries 0",
+    ]);
 
     // A failing class run withdraws the earlier widened crate receipt too.
     std::fs::write(urepo.join("target/fail-class"), "").unwrap();
@@ -683,7 +666,7 @@ fn worker_test_logs_stay_in_receipt_directory_for_checkout_redirect_and_tty() {
 
 #[cfg(unix)]
 #[test]
-fn worker_proofs_include_fixed_guards_before_an_unrelated_filter() {
+fn worker_proofs_run_only_the_requested_selections() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     env.set("CAS_FACTORY_DISABLE_TARGET_SEED", "1");
     // Keep the real lease above the wrapper's log FD 3, so that log
@@ -698,36 +681,18 @@ fn worker_proofs_include_fixed_guards_before_an_unrelated_filter() {
     std::fs::write(repo.join("Cargo.toml"), "[workspace]\nmembers = [\"cas-cli\"]\n").unwrap();
     std::fs::write(repo.join("cas-cli/Cargo.toml"), "[package]\nname = \"cas\"\n[[test]]\nname = \"integration_factory\"\npath = \"factory.rs\"\n").unwrap();
     std::fs::write(repo.join("cas-cli/factory.rs"), "// fixture\n").unwrap();
-    for (name, source) in [
-        ("check-test-shape.py", include_str!("../../../scripts/check-test-shape.py")),
-        ("rust_test_source.py", include_str!("../../../scripts/rust_test_source.py")),
-    ] {
-        std::fs::write(repo.join("scripts").join(name), source).unwrap();
-    }
-    git(&repo, &["add", "."]).unwrap();
-    git(&repo, &["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "guard fixture"]).unwrap();
+    std::fs::write(repo.join("scripts/run-verified-tests.sh"), "").unwrap();
+    fixture_commit_as(&repo, "Cassy workspace fixture");
     let fake = dir.path().join("cargo");
-    let guarded_cargo = |body: &str| fake_cargo(&fake, &[r#"if [ -d /proc/self/fd ]; then
+    let selected_cargo = |body: &str| fake_cargo(&fake, &[r#"if [ -d /proc/self/fd ]; then
     [ -e "/proc/self/fd/$CAS_TARGET_LEASE_FD" ] || exit 11
 fi
 [ "$CAS_TEST_WORKSPACE_ROOT" = "$PWD" ] && [ "$NEXTEST_WORKSPACE_ROOT" = "$PWD" ] || exit 14
 printf '%s\n' "$*" >> target/invocations
-if [ -n "${CAS_GATE_AUDIT_SELECT_OUT:-}" ]; then
-    if [ -n "${CAS_TEST_SELECTION_PROBE:-}" ]; then
-        "$CAS_TEST_SELECTION_PROBE" --exact gates::registry_tests::delivery_touches_audited_site >/dev/null 2>&1 || exit 12
-    else
-        printf 0 > "$CAS_GATE_AUDIT_SELECT_OUT"
-    fi
-    echo '        PASS [ 0.01s] (1/3) cas test_support::lib_test_process_env_mutation_is_isolated'
-    echo '        PASS [ 0.01s] (2/3) cas gates::registry_tests::delivery_touches_audited_site'
-    case "$*" in
-        *"-p cas-runtime"*) [ -f target/missing ] || echo '        PASS [ 0.01s] (3/3) cas-runtime config::mod_tests::serialized_factory_fields_have_registry_entries_cas_f7b9' ;;
-    esac
-    echo '     Summary [ 0.01s] 3 tests run: 3 passed, 0 skipped'
-    exit 0
-fi
 "#, body].concat());
-    guarded_cargo(r#"printf '\033[32m     Summary [ 0.01s] 2 tests run: 2 passed, 0 skipped\033[0m\n'"#);
+    let selected_output = "\x1b[32m        PASS [ 0.01s] (1/1) cas::integration_factory unrelated\x1b[0m\n\x1b[32m     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped\x1b[0m\n";
+    let passing_output = r#"printf '\033[32m        PASS [ 0.01s] (1/1) cas::integration_factory unrelated\033[0m\n\033[32m     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped\033[0m\n'"#;
+    selected_cargo(passing_output);
     let scope = dir.path().join("scope");
     fake_scope(&scope, r#"while [ "$1" != -- ]; do shift; done
 shift
@@ -735,20 +700,16 @@ exec "$@" > target/raw.log 2>&1"#);
     let args = ["nextest", "run", "-p", "cas", "--test", "integration_factory", "-E", "test(unrelated)"].map(str::to_string);
     execute_at_with_scope(&root, &args, &repo, &fake, Some(&scope), None).unwrap();
     let invocations = std::fs::read_to_string(repo.join("target/invocations")).unwrap();
-    assert!(invocations.contains("test_support::lib_test_process_env_mutation_is_isolated"), "{invocations}");
-    assert!(invocations.contains("serialized_factory_fields_have_registry_entries_cas_f7b9"), "{invocations}");
-    assert!(invocations.lines().last().unwrap().ends_with("test(unrelated)"), "{invocations}");
-    assert_eq!(invocations.lines().count(), 2);
-    assert!(invocations.lines().next().unwrap().contains("delivery_touches_audited_site"), "{invocations}");
-    assert!(!invocations.contains("test(gates::registry_tests)"), "probe answered 0: {invocations}");
+    assert_eq!(invocations.lines().collect::<Vec<_>>(),
+        ["nextest run -p cas --test integration_factory -E test(unrelated) --status-level pass"]);
     let head = fixture_head(&repo);
     let receipt_path = test_receipt_path(&root, &repo.canonicalize().unwrap(), &head, &targeted_test(&args).unwrap());
     let receipt: serde_json::Value = serde_json::from_slice(&std::fs::read(&receipt_path).unwrap()).unwrap();
     let selected = PathBuf::from(receipt["test"]["selected_log"].as_str().expect("runner must expose its selected-test log"));
-    assert_eq!(std::fs::read(&selected).unwrap(), b"\x1b[32m     Summary [ 0.01s] 2 tests run: 2 passed, 0 skipped\x1b[0m\n");
+    assert_eq!(std::fs::read(&selected).unwrap(), selected_output.as_bytes());
     assert!(passing_test_receipts(&root, &repo, &head)[0].contains(selected.to_str().unwrap()));
     let raw = repo.join("target/raw.log");
-    assert_eq!(std::fs::read_to_string(&raw).unwrap().matches("Summary [").count(), 2);
+    assert_eq!(std::fs::read_to_string(&raw).unwrap().matches("Summary [").count(), 1);
     let agents = crate::store::open_agent_store(&root).unwrap();
     agents.init().unwrap();
     for (id, name, role) in [
@@ -763,11 +724,8 @@ exec "$@" > target/raw.log 2>&1"#);
     task.assignee = Some("worker".into());
     tasks.add(&task).unwrap();
     env.set("CAS_SESSION_ID", "supervisor-id");
-    let mut evidence = serde_json::json!({"head": head, "repo": repo.canonicalize().unwrap(), "cargo_args": args, "log_path": raw, "exit_code": 0});
+    let mut evidence = serde_json::json!({"head": head, "repo": repo.canonicalize().unwrap(), "cargo_args": args, "log_path": selected, "exit_code": 0});
     let request = dir.path().join("request.json");
-    std::fs::write(&request, evidence.to_string()).unwrap();
-    assert!(record_supervisor_test_from_cli(&root, "cas-70b8", &request).is_err(), "combined guard evidence must remain inadmissible");
-    evidence["log_path"] = serde_json::json!(&selected);
     std::fs::write(&request, evidence.to_string()).unwrap();
     record_supervisor_test_from_cli(&root, "cas-70b8", &request).unwrap();
     assert_eq!(passing_test_packages(&root, &repo, &head), vec!["cas"]);
@@ -787,59 +745,57 @@ exec "$@" > target/raw.log 2>&1"#);
     }
     env.set("CAS_SESSION_ID", "supervisor-id");
 
-    // Use actual registered gate identities in the admission fixture;
-    // bracket syntax alone must never authorize prose assertions.
-    std::fs::create_dir(repo.join("cas-cli/src")).unwrap();
-    std::fs::create_dir(repo.join("cas-cli/tests")).unwrap();
-    let declarations = ["G-59", "G-86"].map(|code| {
-        let gate = crate::gates::find(code).unwrap();
-        format!("// gate[{} {} integrity]: Fixture gate\n", gate.code, gate.stage)
-    }).join("");
-    std::fs::write(repo.join("cas-cli/src/receipt.rs"), declarations).unwrap();
-    for (token, admitted) in [
-        ("[G-59]", true),
-        ("[G-86]", true),
-        ("[G-999]", false),
-        ("[delivery rejected]", false),
-        ("[G-59] delivery rejected", false),
-    ] {
-        std::fs::write(repo.join("cas-cli/tests/receipt.rs"), format!(
-            "#[test] fn receipt() {{ assert!(error.contains({token:?})); }}\n"
-        )).unwrap();
-        fixture_commit_as(&repo, "gate token admission");
-        std::fs::remove_file(repo.join("target/invocations")).ok();
-        let result = execute_at(&root, &args, &repo, &fake);
-        assert_eq!(result.is_ok(), admitted, "token={token}: {result:?}");
-        assert_eq!(repo.join("target/invocations").exists(), admitted);
-        assert_eq!(passing_test_receipts(&root, &repo, &fixture_head(&repo)).is_empty(), !admitted);
-    }
-    std::fs::remove_file(repo.join("cas-cli/tests/receipt.rs")).unwrap();
-    fixture_commit_as(&repo, "remove admission probe");
-    guarded_cargo(r#"echo '     Summary [ 0.01s] 0 tests run: 0 passed, 0 skipped'"#);
-    assert!(execute_at(&root, &args, &repo, &fake).is_err(), "passing guards cannot hide an empty requested selection");
-    assert!(passing_test_receipts(&root, &repo, &fixture_head(&repo)).is_empty());
-    guarded_cargo(r#"printf '        PASS [ 0.01s] (1/1) cas::integration_factory codex_trust::tests::spawn\n'
+    let mut independent_args = args.clone();
+    independent_args[7] = "test(independent)".into();
+    selected_cargo(&passing_output.replace("unrelated", "independent"));
+    execute_at(&root, &independent_args, &repo, &fake).unwrap();
+
+    std::fs::write(repo.join("README.md"), "Documentation only.\n").unwrap();
+    fixture_commit_as(&repo, "docs only");
+    let docs_head = fixture_head(&repo);
+    let carried = passing_test_records(&root, &repo, &docs_head, None).0;
+    assert_eq!(carried.len(), 2);
+    assert!(carried.iter().all(|(tested, _, _)| tested == &head));
+
+    let captures = || std::fs::read_dir(selected.parent().unwrap()).unwrap()
+        .map(|entry| entry.unwrap().path()).collect::<BTreeSet<_>>();
+    let before_failure = captures();
+    selected_cargo(r#"echo '        FAIL [ 0.01s] (1/1) cas::integration_factory unrelated'
+echo '     Summary [ 0.01s] 1 test run: 0 passed, 1 failed'
+exit 100"#);
+    assert!(execute_at(&root, &args, &repo, &fake).is_err());
+    let after_failure = captures();
+    let new_captures = after_failure.difference(&before_failure).collect::<Vec<_>>();
+    assert_eq!(new_captures.len(), 1);
+    assert!(std::fs::read_to_string(new_captures[0]).unwrap().contains("1 failed"));
+    assert_eq!(std::fs::read(&selected).unwrap(), selected_output.as_bytes());
+    let only_independent = |tip: &str| {
+        let records = passing_test_records(&root, &repo, tip, None).0;
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].0, head);
+        assert_eq!(records[0].2.filter, independent_args[7]);
+    };
+    only_independent(&docs_head);
+    std::fs::write(repo.join("README.md"), "More documentation.\n").unwrap();
+    fixture_commit_as(&repo, "more docs");
+    let next_head = fixture_head(&repo);
+    only_independent(&next_head);
+
+    selected_cargo(passing_output);
+    execute_at(&root, &args, &repo, &fake).unwrap();
+    let restored = passing_test_records(&root, &repo, &next_head, None).0;
+    assert_eq!(restored.len(), 2);
+    assert!(restored.iter().any(|(tested, _, test)| tested == &next_head && test.filter == args[7]));
+
+    selected_cargo(r#"printf '        PASS [ 0.01s] (1/1) cas::integration_factory codex_trust::tests::spawn\n'
 printf '     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped\n'"#);
     let empty_term = "test(gates::registry_tests)";
     let mut union = args.clone();
     union[7] = ["test(codex_trust::tests::)", empty_term].join(" | ");
     let error = format!("{:#}", execute_at(&root, &union, &repo, &fake).unwrap_err());
     assert!(error.contains("EMPTY_FILTER_TERM") && error.contains(empty_term), "{error}");
-    assert!(passing_test_receipts(&root, &repo, &fixture_head(&repo)).is_empty());
-    let captures = || std::fs::read_dir(selected.parent().unwrap()).unwrap()
-        .map(|entry| entry.unwrap().path()).collect::<BTreeSet<_>>();
-    let before_guard_failure = captures();
-    fake_cargo(&fake, r#"printf '%s\n' "$*" > target/failed-guard
-printf '     Summary [ 0.01s] 0 tests run: 0 passed, 0 skipped\n'"#);
-    assert!(execute_at(&root, &args, &repo, &fake).is_err(), "guard execution itself must be nonzero");
-    let after_guard_failure = captures();
-    let new_captures = after_guard_failure.difference(&before_guard_failure).collect::<Vec<_>>();
-    assert_eq!(new_captures.len(), 1, "every attempt needs a separate capture");
-    assert!(std::fs::read(new_captures[0]).unwrap().is_empty(), "a refused guard must not populate selected output");
-    assert_eq!(std::fs::read(&selected).unwrap(), b"\x1b[32m     Summary [ 0.01s] 2 tests run: 2 passed, 0 skipped\x1b[0m\n", "failed retries must preserve earlier capture bytes");
-    // pin: the failing external invocation must be the fixed guard selection.
-    assert!(std::fs::read_to_string(repo.join("target/failed-guard")).unwrap().contains("test_support::"));
-    env.set("CAS_TEST_SELECTION_PROBE", std::env::current_exe().unwrap());
+    assert_eq!(passing_test_receipts(&root, &repo, &next_head).len(), 2);
+
     env.set("CAS_TEST_WORKSPACE_ROOT", dir.path());
     env.set("NEXTEST_WORKSPACE_ROOT", dir.path());
     env.set("CARGO_HOME", repo.join("target"));
@@ -864,13 +820,8 @@ printf '     Summary [ 0.01s] 0 tests run: 0 passed, 0 skipped\n'"#);
     let group = ["cas-hooks", "cas-project", "cas-hub"].into_iter().flat_map(|package|
         ["--and", "nextest", "run", "-p", package, "--lib", "-E", "test(selected)"]
     ).skip(1).map(str::to_owned).collect::<Vec<_>>();
-    guarded_cargo(r#"name=selected
+    selected_cargo(r#"name=selected
 case "$4" in
-    cas)
-        name=gates::registry_tests::every_registered_refusal_site_emits_its_code
-        [ ! -f target/no-audit ] || name=gates::registry_tests::delivery_touches_audited_site
-        [ -f target/no-completion ] || printf '%s' "$PWD" > "$CAS_GATE_AUDIT_COMPLETE"
-        [ ! -f target/decoy ] || printf '%s' "$PWD/.." > "$CAS_GATE_AUDIT_COMPLETE" ;;
     cas-hooks)
         [ ! -f target/edit ] || echo changed >> Cargo.toml
         [ ! -f target/config-edit ] || echo '# changed' >> "$CARGO_HOME/config.toml"
@@ -902,27 +853,20 @@ case "$4" in
 esac
 echo "        PASS [ 0.01s] $4 $name"
 echo '     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped'"#);
-    for (path, source, registry) in [
-        ("cas-cli/src/notes.rs", "pub fn notes() -> usize { 1 }\n", false),
-        ("cas-cli/src/merge.rs",
-         "pub fn merge(pushed_proof: bool) -> Result<(), String> { if pushed_proof { return Err(\"x\".into()); } Ok(()) }\n", true),
-    ] {
-        std::fs::write(repo.join(path), source).unwrap();
-        fixture_commit_as(&repo, path);
-        std::fs::remove_file(repo.join("target/invocations")).ok();
-        execute_at(&root, &group, &repo, &fake).unwrap();
-        let invocations = std::fs::read_to_string(repo.join("target/invocations")).unwrap();
-        assert_eq!(invocations.lines().nth(1).unwrap().ends_with("test(gates::registry_tests)"), registry, "{path}: {invocations}");
-        assert_eq!(invocations.lines().count(), 4 + usize::from(registry));
-        let head = fixture_head(&repo);
-        let mut logs = BTreeSet::new();
-        for selection in group.split(|arg| arg == "--and") {
-            let path = test_receipt_path(&root, &repo.canonicalize().unwrap(), &head, &targeted_test(selection).unwrap());
-            let receipt: CheckReceipt = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-            let test = receipt.test.unwrap();
-            assert_eq!(test.count, if selection[3] == "cas-hub" { 1 } else { 2 });
-            assert!(logs.insert(test.selected_log.unwrap()));
-        }
+    fixture_commit_as(&repo, "changed tests");
+    std::fs::remove_file(repo.join("target/invocations")).unwrap();
+    execute_at(&root, &group, &repo, &fake).unwrap();
+    let invocations = std::fs::read_to_string(repo.join("target/invocations")).unwrap();
+    assert_eq!(invocations.lines().map(|line| line.split_whitespace().nth(3).unwrap()).collect::<Vec<_>>(),
+        ["cas-hooks", "cas-project", "cas-hub"]);
+    let head = fixture_head(&repo);
+    let mut logs = BTreeSet::new();
+    for selection in group.split(|arg| arg == "--and") {
+        let path = test_receipt_path(&root, &repo.canonicalize().unwrap(), &head, &targeted_test(selection).unwrap());
+        let receipt: CheckReceipt = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let test = receipt.test.unwrap();
+        assert_eq!(test.count, if selection[3] == "cas-hub" { 1 } else { 2 });
+        assert!(logs.insert(test.selected_log.unwrap()));
     }
     let independent = ["nextest", "run", "-p", "cas-project", "--lib", "-E", "test(=independent)"].map(str::to_owned);
     execute_at(&root, &independent, &repo, &fake).unwrap();
@@ -956,9 +900,8 @@ echo '     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped'"#);
     };
     check_close(true);
     for (fault, expected_calls) in [
-        ("zero", 4), ("fail", 4), ("empty", 4), ("missing", 1), ("no-audit", 2),
-        ("no-completion", 2), ("decoy", 2), ("skipped", 5), ("suffix", 5), ("ambiguous", 5),
-        ("write-fault", 5), ("compiler-edit", 3), ("env-compiler-edit", 3), ("config-edit", 3), ("edit", 3),
+        ("zero", 2), ("fail", 2), ("empty", 2), ("skipped", 3), ("suffix", 3), ("ambiguous", 3),
+        ("write-fault", 3), ("compiler-edit", 1), ("env-compiler-edit", 1), ("config-edit", 1), ("edit", 1),
     ] {
         let marker = repo.join("target").join(fault);
         std::fs::write(&marker, last.to_str().unwrap()).unwrap();

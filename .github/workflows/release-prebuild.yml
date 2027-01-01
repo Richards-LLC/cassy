@@ -1,18 +1,18 @@
 name: Release Prebuild
 
-# Build the shipped release artifacts once, ahead of the merge (cas-f95b, cas-6682).
+# Build the shipped release artifacts once, starting at the cut (cas-f95b, cas-6682).
 #
 # scripts/release.sh commits the version bump into the release PR, pushes the
-# branch and dispatches Linux on the branch tip, alongside the PR's checks;
-# macOS builds on the release push to main. release.yml adopts each archive by exact commit or tree id
+# branch and dispatches Linux on the branch tip; macOS builds on the release
+# push to main. release.yml adopts each archive by exact commit or tree id
 # (scripts/find-release-prebuild.sh).
 # When main moved after the cut, the merge's tree is not the tip's: release.sh
 # then dispatches this workflow again on release-merge/v<version>, a commit of
 # the tree the merge will produce (cas-ed41), and release.yml adopts that run.
 #
-# The jobs here are not required status checks. A failed or missing build
-# never blocks a merge; release.yml then builds the same bytes itself by
-# calling this workflow (workflow_call), so the build steps exist once.
+# A failed or missing build never blocks a merge; release.yml then builds the
+# same bytes itself by calling this workflow (workflow_call), so the build steps
+# exist once.
 #
 # Trusted builds prefer self-hosted runners: Linux a soundwave heavy slot
 # (linux-route), macOS the Mac release runner (macos-route). workflow_dispatch builds the dispatched ref
@@ -471,8 +471,7 @@ jobs:
       && needs.macos-route.outputs.mode != 'already-dispatched'
       && (inputs.platform == '' || inputs.platform == 'all' || inputs.platform == 'macos')
     # Zig 0.15.2 needs the Xcode 26.3 / macOS 26.2 SDK; macos-latest uses an
-    # incompatible newer SDK. cas-4d76: ci.yml's macOS Check is gone; this
-    # job is the macOS compile on main.
+    # incompatible newer SDK. This job is the only macOS compile on main.
     runs-on: ${{ fromJSON(needs.macos-route.outputs.runner) }}
     # cas-3167: never the Commander journeys' group, so a release build starts
     # at once. Only main seeds share a group, and a newer main push cancels the

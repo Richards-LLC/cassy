@@ -37,28 +37,16 @@ with `scripts/refresh-worker-build-cache.sh` during a quiet window.
 
 ## From `cas-supervisor/references/workflow.md` — Phase 4 assembly gate
 
-Step 3. The final assembled-tree gate in cas-src is the merge queue (cas-2970):
-   after lane CI and the lane compile, open the epic PR and let the queue run
-   the full workspace suite, doctests and archive mode on the exact merged tree.
-   `Fast Validation` is the sole required context; macOS Check is excluded from
-   the queue, and Release Prebuild retains pre-publish macOS proof. The diagnostic before enqueue and after a failed queue run is
-   the [queue precheck](../../cas-cli/src/builtins/skills/cas-supervisor/references/workflow.md#queue-precheck):
-   `cas release precheck <full-sha>` dispatches the queue's required job set on
-   hosted runners, and `--status` reads the result. The queue remains the final proof.
-
-Step 5. After the fix lands, re-enqueue the PR. For a local diagnostic run,
-   capture the real exit code and record a fresh `ASSEMBLY_PROOF` for it:
+This repository has no CI and no merge queue, so no run gates the landing tree.
+Merge the reviewed tree. When a change crosses crates, choose the wider run by
+hand and capture the real exit code:
 
    ```bash
    cargo nextest run -p cas > <artifacts_root>/<epic-id>/assembly-nextest.log 2>&1; echo $?
    ```
 
    Never pipe the test run to `tail`; that captures the pipe status, not the
-   nextest status.
-
-## From `cas-supervisor/references/planning.md` — review cadence
-
-Phase 4's full final-tree gate for cross-task integration is the merge queue run.
+   nextest status. If the epic close asks for `ASSEMBLY_PROOF`, record this run.
 
 ## From `cas-supervisor/references/worker-recovery.md` — legacy verification jail
 
@@ -71,8 +59,7 @@ Phase 4's full final-tree gate for cross-task integration is the merge queue run
 
 - Reject any child whose `WorkTarget` resolves to trunk; repair its target before spawning (GH #625).
 - At session start, process `awaiting_merge` before open work; re-evaluate externally parked merges and install a durable wake signal when no event can wake them (GH #624).
-- Carry the version bump, CHANGELOG section, and release-notes draft as the epic branch’s final commit; land them through its single integration PR before tagging for one tree, one queue cycle; reserve `release/vX-prepare` for multi-PR batch releases (version lives in the tree; the merge queue revalidates every tree).
-- Own the release cut; land it through the `release/v<version>` branch prepared by `scripts/release.sh`; Release Prebuild starts when that PR enters the merge queue (`merge_group`) and on push to `main`, not on a push to the release branch. Tag as soon as it lands, because the tag workflow waits for an in-flight prebuild of the same tree.
+- Own the release cut: run `scripts/release.sh` from `main`. It opens the `release/v<version>` PR and merges it at its exact head; that landing starts `release.yml`. Never push a tag by hand.
 - Keep this reference under the 2 KB operator budget; split new guidance into a separate reference file and link it when this compact playbook would grow.
 - Mirror this skill/reference change into Claude, Codex, and Grok builtin trees; run flavor-drift and sync tests.
 
@@ -80,31 +67,6 @@ Phase 4's full final-tree gate for cross-task integration is the merge queue run
 
 This combined-tip check addresses the regressions found in
 <https://github.com/Richards-LLC/cassy/issues/759>.
-
-## Landing candidates on receipt targets
-
-Worker pushes keep their scoped checks. For a target listed in
-`.github/landing-receipt.json`, Cassy prepares the review locally. When review
-is required, both the daemon and `worktree_merge` wait for approval of that
-delivery before publishing it to `factory/candidate/<worker>/<sha>`. A pending
-or rejected peer stays out of the batch. A repair that changes the delivered
-code needs fresh approval.
-
-The full suite runs on the combined candidate. Approval resumes a queued
-merge, and a pending suite holds it for automatic retry. Under the target
-lock Cassy rechecks the approvals and requires the full receipt for the
-exact landing tree. A moved base spends the receipt and requires a new
-candidate. An unchanged delivery can keep its review across a disjoint move.
-
-## Standalone factory candidate CI
-
-The merge gate reuses covering worker CI when it can. When the supervisor's
-queued merge needs to replace cancelled code CI, it publishes the commit under
-`factory/candidate/<worker>/<sha>`. The separate ref runs the factory workflow
-while newer worker pushes continue to supersede older tips on `factory/<worker>`.
-The queued merge still reads the checks by commit and requires green CI.
-Cassy removes the candidate ref after landing or replacement. Worker shutdown
-sweeps the worker's remaining candidate refs.
 
 ## For `cas-supervisor/references/epic-flow-walk.md` and `cas-qa-craft` — exact-tip binaries
 
@@ -118,10 +80,9 @@ In cas-src, a `real-build` row that drives the binary cites one of these sources
   SHA, for example `cas 3.62.0 (8a41668 2026-10-17)`. Record `sha256sum`. Run
   it from scratch projects and sessions only; never install it or restart
   production with it.
-- **Release prebuild archive, release queue entries only.**
-  `release-prebuild.yml` builds the Linux `release-fast` and macOS archives
-  for a merge-queue entry that changes the release version, or when
-  `release.yml` calls it; ordinary queue entries build nothing.
+- **Release prebuild archive, releases only.** `scripts/release.sh` dispatches
+  `release-prebuild.yml` for Linux on the release PR's tip; macOS builds when
+  the version change lands on `main`, or when `release.yml` calls it.
   `scripts/find-release-prebuild.sh <sha>` prints `found=` and `run-id=` for a
   successful run whose head commit or tree equals `<sha>`. Download it with
   `gh run download <run-id> -n cas-x86_64-unknown-linux-gnu`. The artifacts

@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
-"""Run a worker JS/browser/build command under the assembly host budget."""
+"""Run a worker JS/browser/build command under the host memory budget."""
 import argparse
-import importlib.util
 import os
 import json
 from pathlib import Path
@@ -12,10 +11,6 @@ import sys
 import time
 
 import host_memory
-
-spec = importlib.util.spec_from_file_location('assembly_proof', Path(__file__).with_name('assembly-proof.py'))
-proof = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(proof)
 
 
 def constrained(command):
@@ -212,22 +207,14 @@ def taste_eligible(command, cwd=None, depth=0):
 
 def run(command, env=None, directory=None, role='worker'):
     env = dict(os.environ if env is None else env)
-    # A CI job waits for memory as it waits for a runner: until its deadline.
-    deadline = proof.positive_knob(env, 'CAS_HOST_MEMORY_DEADLINE')
-    wait = (max(0, round(deadline - time.time())) if deadline else
-            proof.positive_knob(env, 'CAS_RELEASE_GATE_ASSEMBLY_MEMORY_WAIT_SECS') or 600)
-    poll = proof.positive_knob(env, 'CAS_RELEASE_GATE_ASSEMBLY_MEMORY_POLL_SECS') or 1
+    wait = host_memory.positive_knob(env, 'CAS_RELEASE_GATE_ASSEMBLY_MEMORY_WAIT_SECS') or 600
+    poll = host_memory.positive_knob(env, 'CAS_RELEASE_GATE_ASSEMBLY_MEMORY_POLL_SECS') or 1
     command = constrained(command)
     # A compiler-cache server first started inside the suite would inherit the
     # suite's tree and outlive it (cas-7b7b9); start it outside admission.
     host_memory.start_compiler_cache(env)
     lane = 'taste' if role == 'worker' and taste_eligible(command) else None
-    # cas-f632: the assembly-headroom stop keeps a local worker suite from
-    # starving the supervisor's assembly proof. A CI job runs on a runner with
-    # its own budget, and stopping it ejects the PR it validates; it is
-    # still admitted (and waits) like any suite, but is never stopped mid-run.
-    ci_job = env.get('GITHUB_ACTIONS') == 'true'
-    with host_memory.admission(role, env, proof.memory_budget, wait, poll, directory,
+    with host_memory.admission(role, env, host_memory.memory_budget, wait, poll, directory,
                                estimate_bytes=estimate(command), lane=lane) as (admitted_env, fds), \
          host_memory.LeaseHolder(fds) as holder:
         try:
@@ -246,13 +233,13 @@ def run(command, env=None, directory=None, role='worker'):
             for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
                 handlers[sig] = signal.signal(sig, interrupted)
             while child.poll() is None:
-                memory = proof.memory_budget(env)
+                memory = host_memory.memory_budget(env)
                 if in_taste_lane:
                     # The lane runs inside the proof's reserve, where the
                     # budget is ~0 by design; protect the floor instead.
                     if memory['available_bytes'] < host_memory.TASTE_FLOOR_BYTES:
                         raise ValueError('taste lane reached the memory floor; stopping its process group')
-                elif role == 'worker' and not ci_job and memory['budget_bytes'] < proof.GUARD_HEADROOM_BYTES:
+                elif role == 'worker' and memory['budget_bytes'] < host_memory.HEADROOM_BYTES:
                     raise ValueError('worker suite reached assembly memory headroom; stopping its process group')
                 time.sleep(poll)
             return child.returncode if child.returncode >= 0 else 128 - child.returncode

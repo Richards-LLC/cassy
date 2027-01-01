@@ -30,7 +30,7 @@ cargo nextest run -p cas --test integration_cli cli_test::
 The test's existing leaf name remains a substring filter. A complete old suite
 now matches `-E 'test(cli_test::)'`; `binary(cli_test)` no longer selects it.
 For a scoped proof, select the entire required harness so a narrower filter
-cannot exclude a changed sibling suite. CI shards and nextest archives still
+cannot exclude a changed sibling suite. Nextest archives still
 partition individual tests, including their new source-suite module prefixes.
 
 `scripts/cas-test-targets.py cas-cli --check` rejects missing or duplicate suites and more than ten harnesses.

@@ -64,34 +64,15 @@ esac
 "#, root=root.display());
     crate::test_paths::warm_stub(&gh, &script);
     env.set(crate::github_issue_attach::GH_BIN_ENV, &gh);
-    // Consume the producer's output so this seam cannot invent a lane schema.
-    let producer = root.join("ci-test-impact.py");
-    std::fs::write(&producer, include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/ci-test-impact.py"))).unwrap();
-    std::fs::write(root.join("ci_download.py"), include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/ci_download.py"))).unwrap();
-    std::fs::write(root.join("ci_rust_inputs.py"), include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/ci_rust_inputs.py"))).unwrap();
-    let lane_path = root.join("lane.json");
-    let output = crate::bounded_process::Command::new("python3")
-        .arg(producer)
-        .args(["lane", "--phase", "plan", "--base-sha", &f.predecessor, "--out"])
-        .arg(&lane_path)
-        .current_dir(&f.worker_path)
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "lane plan: {}", String::from_utf8_lossy(&output.stderr));
-    let lane: serde_json::Value = serde_json::from_slice(&std::fs::read(lane_path).unwrap()).unwrap();
-    assert_eq!(lane["plan"]["head"], f.final_tip);
+    // Model the receipt from a project that still runs legacy lane CI.
     let write_receipt = |head: &str, caused: bool, artifact_id: u64| {
         std::fs::write(root.join("artifacts.json"), serde_json::to_vec(&serde_json::json!({"artifacts":[{
             "id":artifact_id,"name":"lane-impact-91-shard-1","size_in_bytes":4096,"expired":false
         }]})).unwrap()).unwrap();
         let file = std::fs::File::create(root.join("receipt.zip")).unwrap();
         let mut zip = zip::ZipWriter::new(file);
-        let mut lane = lane.clone();
-        if head != f.final_tip {
-            lane["plan"]["head"] = head.into();
-        }
         for (name, data) in [
-            ("lane.json", lane),
+            ("lane.json", serde_json::json!({"plan":{"head":head}})),
             ("shard-attribution.json", serde_json::json!({
                 "base":"base","status":if caused {"caused"} else {"inherited"},
                 "caused":if caused {serde_json::json!([

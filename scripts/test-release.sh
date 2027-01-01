@@ -52,31 +52,8 @@ case "$1 $2" in
     elif [[ "$2" == repos/example/repo/actions/runs/*/jobs\?* ]]; then
       id="${2#*/runs/}"
       cat "$state/jobs-${id%%/*}.json"
-    elif [[ "$2" == "repos/example/repo/actions/runs?head_sha=$(git rev-parse origin/main)&per_page=100" ]]; then
-      if [[ -f "$state/main-runs" ]]; then cat "$state/main-runs"; else echo '[{"workflow_runs":[]}]'; fi
     elif [[ "$2" == */pulls ]]; then echo '{}'
-    elif [[ "$2" == *'/check-runs?check_name=Fast%20Validation&'* ]]; then
-      # FAKE_HEAD_CI: one conclusion per poll of the PR head; the last one stays.
-      read -ra polls <<<"${FAKE_HEAD_CI:-success}"
-      n="$(cat "$state/head-polls" 2>/dev/null || echo 0)"; echo $((n + 1)) >"$state/head-polls"
-      (( n < ${#polls[@]} )) || n=$((${#polls[@]} - 1))
-      sha="${2#*/commits/}"
-      jq -n --arg sha "${sha%%/*}" --arg result "${polls[n]}" '{check_runs: [{id: 1, name: "Fast Validation", head_sha: $sha,
-          status: (if $result == "pending" then "in_progress" else "completed" end),
-          conclusion: (if $result == "pending" then null else $result end)}]}'
-    elif [[ "${FAKE_MAIN_CI:-green}" == missing ]]; then echo '[{"check_runs":[]}]'
-    else
-      sha="${2#*/commits/}"
-      sha="${sha%%/*}"
-      if [[ "$sha" == "$(git rev-parse origin/main)" ]]; then
-        if [[ -f "$state/main-checks" ]]; then
-          if [[ "$2" == *'filter=all'* ]]; then cat "$state/main-checks"; else jq '.[0:1]' "$state/main-checks"; fi
-          exit
-        fi
-        result="${FAKE_MAIN_CI:-success}"
-      fi
-      jq -cn --arg sha "$sha" --arg result "$result" \
-        '[{check_runs:[{name:"Fast Validation",head_sha:$sha,status:(if $result == "pending" then "in_progress" else "completed" end),conclusion:(if $result == "pending" then null elif $result == "green" then "success" else $result end)}]}]'
+    else echo "unexpected fake gh invocation: $*" >&2; exit 2
     fi ;;
   "pr list") [[ -f "$state/pr" ]] && cat "$state/pr" || true ;;
   "pr create") echo 77 >"$state/pr"; echo https://example.test/pull/77 ;;
@@ -90,6 +67,12 @@ case "$1 $2" in
     if [[ -n "${FAKE_UPDATE_RESTRICTED:-}" && " $* " != *' --admin '* ]]; then
       echo 'the base branch policy prohibits the merge' >&2
       exit 1
+    fi
+    # FAKE_MOVE_HEAD: a push moves the release branch just before the merge, and
+    # GitHub refuses a pinned head that is no longer the branch tip.
+    if [[ -n "${FAKE_MOVE_HEAD:-}" ]]; then
+        git push --quiet --force origin "origin/main:refs/heads/$FAKE_MOVE_HEAD"
+        [[ "${!#}" == "$(git rev-parse origin/main)" ]] || exit 1
     fi
     [[ "${FAKE_MERGE_EXIT:-0}" == 0 ]] && touch "$state/admitted"
     exit "${FAKE_MERGE_EXIT:-0}" ;;
@@ -281,24 +264,63 @@ printf 'merged after the cut\n' >"$tmp/release/app.txt"
 git -C "$tmp/release" commit --quiet -am 'main moves on'
 git -C "$tmp/release" push --quiet origin main
 run "$tmp/release" --hotfix --merge-main --notes "$tmp/notes.md" >"$tmp/merge-main.log" 2>&1 || { cat "$tmp/merge-main.log"; exit 1; }
-check '[[ "$(git -C "$tmp/release" rev-parse release/v9.99.1^1)" == "$prepared" && "$(git -C "$tmp/release" rev-parse release/v9.99.1^2)" == "$(git -C "$tmp/release" rev-parse main)" ]]' '--merge-main merges the newer main'
-git -C "$tmp/release" push --quiet origin "$(git -C "$tmp/release" commit-tree 'main^{tree}' -p main -m 'main moves again'):refs/heads/main"
-git -C "$tmp/release" pull --quiet --ff-only origin main
+check '[[ "$(git -C "$tmp/release" rev-parse release/v9.99.1^^1)" == "$prepared" && "$(git -C "$tmp/release" rev-parse release/v9.99.1^^2)" == "$(git -C "$tmp/release" rev-parse main)" ]] && git -C "$tmp/release" show release/v9.99.1:hub-web/dist/app.js | grep -q "merged after the cut"' '--merge-main merges the newer main and rebuilds Commander from it'
+# A contributor corrects the prepared changelog and pushes it; then main moves.
+release_branch="release/v9.99.1"
+git -C "$tmp/release" checkout --quiet "$release_branch"
+sed -i.bak 's/Prepare from main\./Prepare from main, corrected by hand./' "$tmp/release/CHANGELOG.md"
+rm "$tmp/release/CHANGELOG.md.bak"
+git -C "$tmp/release" commit --quiet -am 'correct the changelog'
+git -C "$tmp/release" push --quiet origin "$release_branch"
+corrected="$(git -C "$tmp/release" rev-parse HEAD)"
+git -C "$tmp/release" checkout --quiet main
+mkdir -p "$tmp/release/changelog.d"
+printf '### Fixed — Releases\n\n- **Late delivery** — Landed after the cut.\n' >"$tmp/release/changelog.d/cas-feed.md"
+git -C "$tmp/release" add changelog.d
+git -C "$tmp/release" commit --quiet -m 'main moves again'
+git -C "$tmp/release" push --quiet origin main
 run "$tmp/release" --hotfix --notes "$tmp/notes.md" >"$tmp/moved.log" 2>&1 || { cat "$tmp/moved.log"; exit 1; }
-rebuilt="release/v9.99.1"
-check '[[ "$(git -C "$tmp/release" rev-parse $rebuilt^)" == "$(git -C "$tmp/release" rev-parse main)" && "$(git -C "$tmp/origin.git" rev-parse refs/heads/$rebuilt)" == "$(git -C "$tmp/release" rev-parse $rebuilt)" && "$(git -C "$tmp/release" rev-parse $rebuilt)" != "$prepared" ]] && [[ "$(grep -c "^release: $rebuilt was cut from main " "$tmp/moved.log")" == 1 && "$(grep -c "^pr create " "$FAKE_GH_LOG")" == 1 ]] && grep -q "^release: updated PR #77 to v9.99.1" "$tmp/moved.log"' 'prepared retry after main moves rebuilds the release on the new main, publishes it, says so once and updates the same PR'
-check '[[ "$(git -C "$tmp/release" show $rebuilt:docs/release-reports/v9.99.1.md)" == "carried report" && "$(git -C "$tmp/release" show $rebuilt:.claude/CODEMAP.md)" == "refreshed map" ]] && ! git -C "$tmp/release" cat-file -e $rebuilt:docs/release-reports/v9.99.0.md 2>/dev/null' 'the rebuilt release keeps its carried report and codemap'
+check 'git -C "$tmp/release" merge-base --is-ancestor "$corrected" $release_branch && git -C "$tmp/release" merge-base --is-ancestor main $release_branch && [[ "$(git -C "$tmp/origin.git" rev-parse refs/heads/$release_branch)" == "$(git -C "$tmp/release" rev-parse $release_branch)" && "$(grep -c "^pr create " "$FAKE_GH_LOG")" == 1 ]] && grep -q "^release: updated PR #77 to v9.99.1" "$tmp/moved.log"' 'a retry after main moves merges main into the release, keeps its history and updates the same PR'
+moved_changelog="$(git -C "$tmp/release" show $release_branch:CHANGELOG.md)"
+check '[[ "$moved_changelog" == *"corrected by hand"* && "$moved_changelog" == *"Late delivery"* ]] && ! git -C "$tmp/release" cat-file -e $release_branch:changelog.d/cas-feed.md 2>/dev/null' 'the retry keeps a committed changelog correction and folds in what landed since'
+check '[[ "$(git -C "$tmp/release" show $release_branch:docs/release-reports/v9.99.1.md)" == "carried report" && "$(git -C "$tmp/release" show $release_branch:.claude/CODEMAP.md)" == "refreshed map" ]] && ! git -C "$tmp/release" cat-file -e $release_branch:docs/release-reports/v9.99.0.md 2>/dev/null' 'the retried release keeps its carried report and codemap'
 git -C "$tmp/release" push --quiet origin "$(git -C "$tmp/release" commit-tree 'main^{tree}' -p main -m 'main moves a third time'):refs/heads/main"
 git -C "$tmp/release" pull --quiet --ff-only origin main
 run "$tmp/release" --hotfix --dry-run --notes "$tmp/notes.md" >"$tmp/dry-rebuild.log" 2>&1 || { cat "$tmp/dry-rebuild.log"; exit 1; }
 run "$tmp/release" --hotfix --notes "$tmp/notes.md" >"$tmp/dry-publish.log" 2>&1 || { cat "$tmp/dry-publish.log"; exit 1; }
-check '[[ "$(git -C "$tmp/release" rev-parse $rebuilt^)" == "$(git -C "$tmp/release" rev-parse main)" && "$(git -C "$tmp/origin.git" rev-parse refs/heads/$rebuilt)" == "$(git -C "$tmp/release" rev-parse $rebuilt)" ]] && grep -q "^release: updated PR #77 to v9.99.1" "$tmp/dry-publish.log"' 'a dry-run rebuild followed by a normal run still updates the published branch and PR'
+check 'git -C "$tmp/release" merge-base --is-ancestor main $release_branch && [[ "$(git -C "$tmp/origin.git" rev-parse refs/heads/$release_branch)" == "$(git -C "$tmp/release" rev-parse $release_branch)" ]] && grep -q "^release: updated PR #77 to v9.99.1" "$tmp/dry-publish.log"' 'a dry run followed by a normal run still updates the published branch and PR'
 
-remote_only="$(git -C "$tmp/origin.git" commit-tree "$rebuilt^{tree}" -p "$(git -C "$tmp/origin.git" rev-parse main~1)" -m 'remote only')"
-git -C "$tmp/origin.git" update-ref "refs/heads/$rebuilt" "$remote_only"
+remote_only="$(git -C "$tmp/origin.git" commit-tree "$release_branch^{tree}" -p "$(git -C "$tmp/origin.git" rev-parse main~1)" -m 'remote only')"
+git -C "$tmp/origin.git" update-ref "refs/heads/$release_branch" "$remote_only"
 status=0
 run "$tmp/release" --hotfix --notes "$tmp/notes.md" >"$tmp/remote-only.log" 2>&1 || status=$?
-check '[[ "$status" != 0 && "$(git -C "$tmp/origin.git" rev-parse refs/heads/$rebuilt)" == "$remote_only" ]] && grep -q "^error: origin/$rebuilt is at $remote_only " "$tmp/remote-only.log"' 'a push with no rebuild refuses a divergent remote release branch, names its tip and keeps its commit'
+check '[[ "$status" != 0 && "$(git -C "$tmp/origin.git" rev-parse refs/heads/$release_branch)" == "$remote_only" ]] && grep -q "^error: origin/$release_branch is at $remote_only " "$tmp/remote-only.log"' 'a retry refuses a divergent remote release branch, names its tip and keeps its commit'
+local_tip="$(git -C "$tmp/release" rev-parse $release_branch)"
+git -C "$tmp/release" push --quiet origin "$(git -C "$tmp/release" commit-tree 'main^{tree}' -p main -m 'main moves a fourth time'):refs/heads/main"
+git -C "$tmp/release" pull --quiet --ff-only origin main
+status=0
+run "$tmp/release" --hotfix --notes "$tmp/notes.md" >"$tmp/remote-only-moved.log" 2>&1 || status=$?
+check '[[ "$status" != 0 && "$(git -C "$tmp/origin.git" rev-parse refs/heads/$release_branch)" == "$remote_only" && "$(git -C "$tmp/release" rev-parse $release_branch)" == "$local_tip" ]]' 'a retry after main moves refuses the same divergent remote tip and changes neither branch'
+
+fixture "$tmp/stray"
+git init --quiet --bare -b main "$tmp/stray-origin.git"
+git -C "$tmp/stray" push --quiet "$tmp/stray-origin.git" main
+git -C "$tmp/stray" remote set-url origin "$tmp/stray-origin.git"
+run "$tmp/stray" --hotfix --dry-run --notes "$tmp/notes.md" >"$tmp/stray-dry.log" 2>&1 || { cat "$tmp/stray-dry.log"; exit 1; }
+git -C "$tmp/stray" checkout --quiet release/v9.99.1
+printf 'not a release change\n' >"$tmp/stray/app.txt"
+git -C "$tmp/stray" commit --quiet -am 'stray source change'
+stray_tip="$(git -C "$tmp/stray" rev-parse HEAD)"
+git -C "$tmp/stray" checkout --quiet main
+for main_state in unchanged moved; do
+    if [[ "$main_state" == moved ]]; then
+        git -C "$tmp/stray" commit --quiet --allow-empty -m 'main moves'
+        git -C "$tmp/stray" push --quiet origin main
+    fi
+    status=0
+    FAKE_QUEUE_ENABLED=false run "$tmp/stray" --hotfix --notes "$tmp/notes.md" >"$tmp/stray-$main_state.log" 2>&1 || status=$?
+    check '[[ "$status" != 0 && ! -f "$FAKE_GH_STATE/pr" && -z "$(git -C "$tmp/stray" ls-remote origin refs/heads/release/v9.99.1)" && "$(git -C "$tmp/stray" rev-parse release/v9.99.1)" == "$stray_tip" ]]' "$main_state main: a source commit added to a prepared release neither ships nor is dropped"
+done
 
 for surface in backend commander; do
     fixture "$tmp/$surface"
@@ -315,49 +337,18 @@ for surface in backend commander; do
     git -C "$tmp/$surface" commit --quiet -m "fix(cas-beef): release delivery"
     git -C "$tmp/$surface" push --quiet origin main
     status=0
-    FAKE_HEAD_CI='pending success' FAKE_QUEUE_ENABLED=false run "$tmp/$surface" --hotfix --notes "$tmp/notes.md" >"$tmp/$surface.log" 2>&1 || status=$?
+    FAKE_QUEUE_ENABLED=false run "$tmp/$surface" --hotfix --notes "$tmp/notes.md" >"$tmp/$surface.log" 2>&1 || status=$?
     surface_head="$(git -C "$tmp/$surface" rev-parse release/v9.99.1)"
-    check '[[ "$status" == 0 && -f "$FAKE_GH_STATE/pr" && "$(grep -E "^pr merge |/check-runs" "$FAKE_GH_LOG" | cut -d"?" -f1)" == "$(printf "%s\n" "api repos/example/repo/commits/$surface_head/check-runs" "api repos/example/repo/commits/$surface_head/check-runs" "pr merge 77 --admin --merge --match-head-commit $surface_head")" ]] && ! grep -Ev "^gates record-refusal " "$FAKE_CAS_LOG"' "$surface release merges its PR as admin only once Fast Validation passed on that exact head"
+    check '[[ "$status" == 0 && -f "$FAKE_GH_STATE/pr" && "$(grep "^pr merge " "$FAKE_GH_LOG")" == "pr merge 77 --admin --merge --match-head-commit $surface_head" ]] && ! grep -Ev "^gates record-refusal " "$FAKE_CAS_LOG"' "$surface release merges its exact head as admin"
 done
 
-fixture "$tmp/red-head"
+fixture "$tmp/moved-head"
 status=0
-FAKE_HEAD_CI=failure FAKE_QUEUE_ENABLED=false run "$tmp/red-head" --version 9.99.4 --notes "$tmp/notes.md" >"$tmp/red-head.log" 2>&1 || status=$?
-check '[[ "$status" != 0 ]] && grep -q "^error: Fast Validation ended failure on PR #77 " "$tmp/red-head.log" && ! grep -q "^pr merge " "$FAKE_GH_LOG"' 'a release PR whose Fast Validation failed is not merged'
+FAKE_MOVE_HEAD=release/v9.99.4 FAKE_QUEUE_ENABLED=false run "$tmp/moved-head" --version 9.99.4 --notes "$tmp/notes.md" >"$tmp/moved-head.log" 2>&1 || status=$?
+moved_head="$(git -C "$tmp/moved-head" rev-parse release/v9.99.4)"
+check '[[ "$status" != 0 && ! -f "$FAKE_GH_STATE/admitted" && "$(grep "^pr merge " "$FAKE_GH_LOG")" == "pr merge 77 --admin --merge --match-head-commit $moved_head" ]]' 'a release PR whose head moved after the cut is not merged'
+git -C "$tmp/origin.git" update-ref -d refs/heads/release/v9.99.4
 
-for result in failure missing; do
-    fixture "$tmp/$result"
-    before="$(git -C "$tmp/$result" rev-parse HEAD)"
-    status=0
-    FAKE_MAIN_CI="$result" run "$tmp/$result" --dry-run --hotfix --notes "$tmp/notes.md" >"$tmp/$result.log" 2>&1 || status=$?
-    check '[[ "$status" == 0 ]] && [[ "$(git -C "$tmp/$result" rev-parse release/v9.99.1^)" == "$before" ]] && ! grep -Eq "^pr (create|merge) " "$FAKE_GH_LOG"' "$result main CI allows local release preparation"
-done
-for scenario in queue-green queue-with-failure no-queue-proof; do
-    fixture "$tmp/$scenario"
-    before="$(git -C "$tmp/$scenario" rev-parse HEAD)"
-    jq -n --arg sha "$before" --arg scenario "$scenario" '
-      def check($suite; $name; $status; $conclusion):
-        {head_sha: $sha, check_suite: {id: $suite}, name: $name, status: $status, conclusion: $conclusion};
-      [{check_runs: [check(1; "Merge queue proof / Full-set gate"; "completed"; "success"),
-                    check(2; "Fast Validation"; "completed"; "cancelled"),
-                    check(3; "Fast Validation"; "in_progress"; null)]}]
-      + if $scenario == "queue-with-failure" then
-          [{check_runs: [check(3; "Fast Validation"; "completed"; "failure")]}]
-        else [] end
-    ' >"$FAKE_GH_STATE/main-checks"
-    jq -n --arg sha "$before" --arg scenario "$scenario" '
-      def run($suite; $path; $event; $status; $conclusion):
-        {head_sha: $sha, check_suite_id: $suite, path: $path, event: $event, status: $status, conclusion: $conclusion};
-      [{workflow_runs: [run(1; ".github/workflows/full-validation.yml";
-                            (if $scenario == "no-queue-proof" then "workflow_dispatch" else "merge_group" end);
-                            "completed"; "success"),
-                        run(2; ".github/workflows/ci.yml"; "push"; "completed"; "cancelled"),
-                        run(3; ".github/workflows/ci.yml"; "push"; "in_progress"; null)]}]
-    ' >"$FAKE_GH_STATE/main-runs"
-    status=0
-    run "$tmp/$scenario" --dry-run --hotfix --notes "$tmp/notes.md" >"$tmp/$scenario.log" 2>&1 || status=$?
-    check '[[ "$status" == 0 ]] && [[ "$(git -C "$tmp/$scenario" rev-parse release/v9.99.1^)" == "$before" ]]' "$scenario allows local release preparation"
-done
 fixture "$tmp/source"
 git -C "$tmp/source" checkout --quiet -b factory/source
 status=0
@@ -390,8 +381,8 @@ touch "$FAKE_GH_STATE/draft"
 status=0
 FAKE_QUEUE_ENABLED=false FAKE_UPDATE_RESTRICTED=1 run "$tmp/draft" --version 9.99.3 --notes "$tmp/notes.md" >"$tmp/draft.log" 2>&1 || status=$?
 draft_head="$(git -C "$tmp/draft" rev-parse release/v9.99.3)"
-admission="$(grep -E "^pr (create|ready|merge) |^api repos/example/repo/commits/$draft_head/" "$FAKE_GH_LOG" || true)"
-check '[[ "$status" == 0 && "$admission" == "$(printf "%s\n" "pr ready 77" "api repos/example/repo/commits/$draft_head/check-runs?check_name=Fast%20Validation&per_page=100" "pr merge 77 --admin --merge --match-head-commit $draft_head")" ]]' 'update-restricted ruleset with no merge queue: a reused draft merges as admin after its Fast Validation'
+admission="$(grep -E "^pr (create|ready|merge) " "$FAKE_GH_LOG" || true)"
+check '[[ "$status" == 0 && "$admission" == "$(printf "%s\n" "pr ready 77" "pr merge 77 --admin --merge --match-head-commit $draft_head")" ]]' 'update-restricted ruleset with no merge queue: a reused draft is marked ready and merges as admin'
 
 fixture "$tmp/auto-merge-no-queue"
 echo 77 >"$FAKE_GH_STATE/pr"

@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Normalize one compile run with `parse`, then compare sets of runs with `compare`.
 
-Use run*.time files from ci-archive-measure.py, Linux logs captured with
-LC_ALL=C /usr/bin/time -v, or macOS logs captured with LC_ALL=C /usr/bin/time -l.
+Use Linux logs captured with LC_ALL=C /usr/bin/time -v, or macOS logs captured with LC_ALL=C /usr/bin/time -l.
 Use logs from successful commands and the same runner class, profile, and
 benchmark target labels across waves. A time log measures the largest process.
 Supply an independently measured whole-job peak for the physical RAM headroom check.
@@ -327,7 +326,7 @@ def main():
     parse.add_argument("--profile", required=True)
     parse.add_argument("--target", required=True, help="benchmark target or command label")
     parse.add_argument("--population", choices=("cold", "dep-warm", "incremental"), required=True)
-    parse.add_argument("--invocations", type=Path, help="optional ci-archive-measure.py rustc JSONL for this run")
+    parse.add_argument("--invocations", type=Path, help="optional rustc invocation JSONL for this run")
     parse.add_argument("--cargo-timings", type=Path, help="optional cargo-timing.html for this run")
     parse.add_argument("--physical-ram-gib", type=nonnegative)
     parse.add_argument("--job-peak-rss-gib", type=nonnegative, help="independent whole-job peak, in GiB")

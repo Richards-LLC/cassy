@@ -14,13 +14,18 @@ running = None
 permission = False
 opened = 0
 held = None
+steering = sys.argv[1:]
+injected = []
+late_steer = None
 def later():
     time.sleep(0.3); say("WOKE", "m2")
 def think():
     while running: time.sleep(0.02); send(method="session/update", params={"update": {"sessionUpdate": "agent_thought_chunk", "content": {"text": "x"}}})
 for line in sys.stdin:
     m = json.loads(line); method, id = m.get("method"), m.get("id")
-    if method == "session/new":
+    if method == "initialize":
+        send(id=id, result={"_meta": {"steering": {"supported": True}}} if steering else {})
+    elif method == "session/new":
         if held is not None:
             send(id=held, error={"message": "Session already has an active ACP prompt: ses_1"})
             held = None
@@ -48,11 +53,25 @@ for line in sys.stdin:
         else:
             if text == "/compact typed": send(method="session/update", params={"update": {"sessionUpdate": "available_commands_update", "availableCommands": [{"name": "compact"}]}})
             say("GOT " + text.replace("\n", "/") + " @" + m["params"]["sessionId"], str(id)); send(id=id, result={"stopReason": "end_turn"})
+    elif method == "_session/steering":
+        assert steering and running and m["params"]["sessionId"] == "ses_1"
+        text = m["params"]["prompt"][0]["text"]
+        if steering == ["refuse"]:
+            send(id=id, error={"code": -32603, "message": "waiting for a permission or question answer"})
+        elif steering == ["late"]:
+            late_steer = id
+        else:
+            injected.append(text)
+            send(id=id, result={"outcome": "injected"})
     elif method == "session/cancel": send(id=running, result={"stopReason": "cancelled"}); running = None
     elif method is None:
         allowed = m["result"]["outcome"]["optionId"] == "once"
+        if injected: say("NEXT STEP " + ", ".join(injected), "step"); injected.clear()
         send(id=running, result={"stopReason": "end_turn" if allowed else "cancelled"})
         running = None; permission = False
+        if late_steer is not None:
+            send(id=late_steer, result={"outcome": "promptRequired", "reason": "noRunningTurn"})
+            late_steer = None
     elif id is not None: send(id=id, result={})
 "#;
 
@@ -125,12 +144,11 @@ fn startup_and_discovered_commands_keep_typed_and_pasted_input_separate() {
     }
 }
 
-fn agy_host(cwd: &Path) -> (Host, Receiver<Event>, Shown) {
+fn test_host(cwd: &Path, harness: cas_mux::SupervisorCli, server_args: &[&str]) -> (Host, Receiver<Event>, Shown) {
     let shown = Shown::default();
     let (events, inbox) = channel();
-    let harness = cas_mux::SupervisorCli::Agy;
     let options = HostOptions { harness, model: None, effort: None, prompt: None,
-        command: ["python3", "-c", SERVER].map(String::from).to_vec() };
+        command: ["python3", "-c", SERVER].into_iter().chain(server_args.iter().copied()).map(String::from).collect() };
     let mut host = Host::new(cas_mux::transport::adapter(harness).unwrap(), options, cwd.into(), Box::new(shown.clone()), events);
     host.open(None).unwrap();
     (host, inbox, shown)
@@ -144,9 +162,49 @@ fn receive(inbox: &Receiver<Event>) -> Value {
 }
 
 #[test]
+fn opencode_steering_injects_in_order_or_falls_back_to_ordinary_prompts() {
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let dir = tempfile::tempdir().unwrap();
+    env.set("CAS_ROOT", dir.path());
+    env.set("CAS_SESSION_ID", "steering");
+    for (mode, replies_before_turn_end) in [("inject", 2), ("refuse", 1), ("late", 0), ("unsupported", 0)] {
+        let args = [mode];
+        let (mut host, inbox, shown) = test_host(dir.path(), cas_mux::SupervisorCli::OpenCode,
+            if mode == "unsupported" { &[] } else { &args });
+        host.prompt("write".into()).unwrap();
+        let request = receive(&inbox);
+        assert_eq!(request["method"], "session/request_permission");
+        host.prompt("first".into()).unwrap();
+        host.prompt("second".into()).unwrap();
+        for _ in 0..replies_before_turn_end {
+            let ack = receive(&inbox);
+            if mode == "inject" {
+                assert_eq!(ack["result"]["outcome"], "injected");
+            } else {
+                assert_eq!(ack["error"]["code"], -32603);
+            }
+            host.message(ack).unwrap();
+            assert!(host.prompting(), "steering must leave the original turn running");
+        }
+        host.rule(&request["params"]["sessionId"], request["id"].clone(), &request["params"]["options"], None).unwrap();
+        while !host.calls.is_empty() {
+            host.message(receive(&inbox)).unwrap();
+        }
+        host.shut_down();
+        let output = String::from_utf8(shown.0.lock().unwrap().clone()).unwrap();
+        let delivered: Vec<_> = output.lines().filter(|s| s.starts_with("NEXT STEP ") || s.starts_with("GOT ")).collect();
+        match mode {
+            "inject" => assert_eq!(delivered, ["NEXT STEP first, second"]),
+            "unsupported" => assert_eq!(delivered, ["GOT first//second @ses_1"]),
+            _ => assert_eq!(delivered, ["GOT first @ses_1", "GOT second @ses_1"]),
+        }
+    }
+}
+
+#[test]
 fn permission_wait_retries_prompts_in_send_order() {
     let dir = tempfile::tempdir().unwrap();
-    let (mut host, inbox, shown) = agy_host(dir.path());
+    let (mut host, inbox, shown) = test_host(dir.path(), cas_mux::SupervisorCli::Agy, &[]);
     host.prompt("write".into()).unwrap();
     let request = receive(&inbox);
     assert_eq!(request["method"], "session/request_permission");
@@ -177,7 +235,7 @@ fn permission_wait_retries_prompts_in_send_order() {
 #[test]
 fn permanent_and_exhausted_prompt_errors_report_the_failed_message() {
     let dir = tempfile::tempdir().unwrap();
-    let (mut host, inbox, shown) = agy_host(dir.path());
+    let (mut host, inbox, shown) = test_host(dir.path(), cas_mux::SupervisorCli::Agy, &[]);
     for (text, reason, retries) in [
         ("closed session", "session no longer exists", 0),
         ("always busy", "the running prompt is being cancelled", MAX_PROMPT_RETRIES),

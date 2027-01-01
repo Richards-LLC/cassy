@@ -3144,9 +3144,9 @@ impl Pty {
             // neither number can name anything else when the group is signalled.
             unsafe {
                 let mut info = std::mem::zeroed::<libc::siginfo_t>();
-                if libc::waitid(libc::P_PID, child as libc::id_t, &mut info, libc::WEXITED | libc::WNOHANG | libc::WNOWAIT) == 0
-                    && info.si_pid() != 0
-                {
+                if libc::waitid(libc::P_PID, child as libc::id_t, &mut info, libc::WEXITED | libc::WNOHANG | libc::WNOWAIT) == 0 {
+                    // Still running. Never reap it here: it may exit right now.
+                    if info.si_pid() == 0 { return Ok(None); }
                     libc::killpg(group as libc::pid_t, libc::SIGKILL);
                 }
             }

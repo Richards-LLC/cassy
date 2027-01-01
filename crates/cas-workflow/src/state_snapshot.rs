@@ -923,13 +923,13 @@ fn render_snapshot(
             }
         }
     }
-    let mut not_started: BTreeMap<String, (String, String)> = failed_starts(root, session, &all_tasks)
+    let mut not_started: Vec<HeldStart> = failed_starts(root, session, &all_tasks)
         .unwrap_or_else(|error| {
             tracing::debug!(%error, "failed starts unavailable");
             Vec::new()
         })
         .into_iter()
-        .map(|(text, id)| (id, (text.clone(), text)))
+        .map(|(text, id)| HeldStart { id, key: text.clone(), text })
         .collect();
     let registered = own.map(|agent| agent.registered_at);
     let approved = match reads {
@@ -942,7 +942,8 @@ fn render_snapshot(
     });
     let (start, start_key) = match approved {
         Some(wait) => {
-            not_started.extend(wait.held.into_iter().map(|held| (held.id, (held.text, held.key))));
+            not_started.retain(|old| !wait.held.iter().any(|held| held.id == old.id));
+            not_started.extend(wait.held);
             (wait.ready, wait.ready_key)
         }
         None if reads == Reads::Live => {
@@ -953,8 +954,8 @@ fn render_snapshot(
         None => Default::default(),
     };
     let start = if start.is_empty() { start } else { format!("\n{}", short(&start, 260)) };
-    let not_started_keys: Vec<_> = not_started.values().map(|(_, key)| key.clone()).collect();
-    let not_started: Vec<_> = not_started.into_iter().map(|(id, (text, _))| (text, id)).collect();
+    let not_started_keys: Vec<_> = not_started.iter().map(|row| row.key.clone()).collect();
+    let not_started: Vec<_> = not_started.into_iter().map(|row| (row.text, row.id)).collect();
     let not_started = if not_started.is_empty() {
         String::new()
     } else {

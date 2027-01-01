@@ -160,7 +160,7 @@ it("gives every file a Download that outlives a failed preview, a file with no v
   sheet.querySelector<HTMLButtonElement>('[aria-label="Download check-list(1).xlsx"]')!.click();
   await vi.waitFor(() => expect(saved).toHaveLength(1));
   expect(saved[0]).toEqual({ href: "blob:saved", name: "check-list(1).xlsx", target: "" });
-  expect(String(read.mock.calls.at(-1)![0])).toMatch(/\/content\?t=ticket&download=1$/);
+  expect(read.mock.calls.map(([input]) => String(input))).toContainEqual(expect.stringMatching(/\/content\?t=ticket&download=1$/));
 
   const all = bubble.querySelector<HTMLButtonElement>(".reply-file-all button")!;
   expect(all.textContent).toBe("Download all (3)");

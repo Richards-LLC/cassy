@@ -63,6 +63,8 @@ fn verified_commander_rows_request_one_reply_on_the_attached_route() {
         // Both routes carry the pair Commander draws as one comparison
         // (rendered by hub-web/src/markdown-renderer.test.ts).
         assert!(text.contains("\n![Before](/absolute/before.png)\n![After](/absolute/after.png)\n"), "{text}");
+        assert!(text.contains("\n![What it shows](/absolute/image.png)\n"), "{text}");
+        assert!(text.contains("Never use `<repo>/.cas/artifacts/`"), "{text}");
         text
     };
     let explicit = |row: &cas_store::QueuedPrompt| {
@@ -87,8 +89,10 @@ fn verified_commander_rows_request_one_reply_on_the_attached_route() {
     row.target = "other".into();
     explicit(&row);
     row.target = "owner".into();
-    std::fs::write(root.join("config.toml"), "[factory]\ncommander_mirror_enabled = false\n").unwrap();
+    std::fs::write(root.join("config.toml"), "[factory]\ncommander_mirror_enabled = false\nartifacts_root = \"/srv/evidence\"\n").unwrap();
     explicit(&row);
+    let directory = crate::config::project_factory_artifacts_root(&root, std::path::Path::new("/srv/evidence"));
+    assert!(frame(&row).contains(&format!("copy others into `{}/`", directory.display())));
     std::fs::remove_file(root.join("config.toml")).unwrap();
     cas_pty::record_agy_conversation_in(&state, "agy-owner", "conv-2").unwrap();
     explicit(&row);

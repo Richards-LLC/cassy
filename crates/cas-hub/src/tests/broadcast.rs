@@ -36,7 +36,7 @@ fn input_scopes() -> BTreeSet<Scope> {
 }
 
 /// A broadcast reads no usage and ends no session.
-fn unused_hooks() -> HubRuntimeHooks {
+pub(super) fn unused_hooks() -> HubRuntimeHooks {
     HubRuntimeHooks {
         worker_stale_secs: 60,
         quality_reports: |_, _| unreachable!(),

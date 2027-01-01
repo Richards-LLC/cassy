@@ -60,6 +60,10 @@ fn named_type(extension: &str) -> Option<&'static str> {
         "woff2" => "font/woff2",
         "ttf" => "font/ttf",
         "otf" => "font/otf",
+        "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        "zip" => "application/zip",
         _ => return None,
     })
 }
@@ -87,7 +91,9 @@ fn below_same_directory(_written: &Path, _project: &Path) -> Option<PathBuf> {
 }
 
 /// Resolve a `local-…` image or `file-…` card reference for the project whose `.cas` is `cas_root`.
-/// Every refusal is the same opaque error; the route answers a generic 404.
+/// A `file-…` path outside the write roots, or private below them, fails with
+/// [`LocalFileRefusal`](crate::artifacts::paths::LocalFileRefusal); every other
+/// refusal is the same opaque error.
 pub(crate) fn open_local_image(cas_root: &Path, reference: &str) -> anyhow::Result<(PublishedArtifact, File)> {
     if let Some(encoded) = reference.strip_prefix(LOCAL_FILE_PREFIX) {
         anyhow::ensure!(!encoded.is_empty() && encoded.len() <= 4_096, "file unavailable");
@@ -179,6 +185,13 @@ fn open_reply_file(cas_root: &Path, written: &Path, reference: &str, within: Opt
         anyhow::ensure!(!text.chars().any(|ch| ch.is_control() && !matches!(ch, '\n' | '\r' | '\t')), "file unavailable");
         "text/markdown"
     } else {
+        // Office documents are ZIP archives; the second form is an empty one.
+        anyhow::ensure!(
+            !matches!(extension.as_str(), "xlsx" | "docx" | "pptx" | "zip")
+                || head[..read].starts_with(b"PK\x03\x04")
+                || head[..read].starts_with(b"PK\x05\x06"),
+            "file unavailable"
+        );
         named_type(&extension).ok_or_else(|| anyhow::anyhow!("file unavailable"))?
     };
     file.rewind()?;
@@ -302,6 +315,13 @@ mod tests {
             (checkout.join("voice.opus"), b"OggS", "audio/ogg"),
             (checkout.join("diagram.svg"), b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>", "image/svg+xml"),
             (checkout.join("shot.avif"), b"\0\0\0\x1cftypavif", "image/avif"),
+            (checkout.join("list.xlsx"), b"PK\x03\x04", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+            (checkout.join("brief.docx"), b"PK\x03\x04", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+            (checkout.join("deck.pptx"), b"PK\x03\x04", "application/vnd.openxmlformats-officedocument.presentationml.presentation"),
+            (checkout.join("bundle.zip"), b"PK\x05\x06", "application/zip"),
+            (checkout.join("rows.csv"), b"a,b\n", "text/csv"),
+            (checkout.join("readme.txt"), b"Read me", "text/plain"),
+            (checkout.join("data.json"), b"{}", "application/json"),
         ];
         let reference = |path: &Path| format!("{LOCAL_FILE_PREFIX}{}", URL_SAFE_NO_PAD.encode(path.to_str().unwrap()));
         for (path, bytes, mime) in &allowed {
@@ -337,6 +357,9 @@ mod tests {
             std::fs::write(&path, png).unwrap();
             refused.push(path);
         }
+        let renamed = checkout.join("renamed.xlsx");
+        std::fs::write(&renamed, "not a workbook").unwrap();
+        refused.push(renamed);
         #[cfg(unix)]
         {
             let escape = checkout.join("escape.png");
@@ -354,6 +377,26 @@ mod tests {
         }
         for path in refused {
             assert!(open_local_image(&root, &reference(&path)).is_err(), "{} must be refused", path.display());
+        }
+
+        // The reason names the rule and never tells whether the file exists.
+        use crate::artifacts::paths::LocalFileRefusal::{OutsideWriteRoots, PrivatePath};
+        let dangling = checkout.join("dangling.png");
+        std::os::unix::fs::symlink(base.join("absent.png"), &dangling).unwrap();
+        for (path, reason) in [
+            (outside, Some(OutsideWriteRoots)),
+            (base.join("absent/absent.png"), Some(OutsideWriteRoots)),
+            (checkout.join("escape.png"), Some(OutsideWriteRoots)),
+            (dangling, Some(OutsideWriteRoots)),
+            (artifacts.join("other-project/absent.md"), Some(OutsideWriteRoots)),
+            (checkout.join(".cas/private.md"), Some(PrivatePath)),
+            (checkout.join(".cas/absent.md"), Some(PrivatePath)),
+            (downloads.join("sessions/absent.json"), Some(PrivatePath)),
+            (checkout.join("absent/absent.png"), None),
+            (checkout.join(".env"), None),
+        ] {
+            let error = open_local_image(&root, &reference(&path)).unwrap_err();
+            assert_eq!(error.downcast_ref().copied(), reason, "{}", path.display());
         }
     }
 

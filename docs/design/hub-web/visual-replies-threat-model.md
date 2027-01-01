@@ -74,7 +74,7 @@ A sibling's path is relative to the page's own directory and may not contain `..
 
 Local files have no size cap and stream by Range with a seek, so a long screen recording plays and scrubs. Markdown alone keeps a 10 MiB bound, because Commander parses it whole in its own origin. Cloud's 25 MiB ceiling still applies to published artifacts, where it is Cloud's contract.
 
-On the media route (`/ticket` and `/content`), a local HTML file's ticket names the file and opens nothing: the bytes are a page and are served only by the page route, under the page policy. Markdown is served as sandboxed plain text. An SVG keeps `default-src 'none'; sandbox` beside Commander's policy.
+On the media route (`/ticket` and `/content`), an HTML file's ticket names the file and only downloads it, with `download=1`: the bytes are a page and are shown only by the page route, under the page policy. Markdown is served as sandboxed plain text. Spreadsheets, documents, slides, archives and data files are sandboxed attachments. A ticket for a local path outside the write roots, or private below them, is refused with 403 and a reason that is the same whether or not the file exists. An SVG keeps `default-src 'none'; sandbox` beside Commander's policy.
 
 ## Threats and controls
 

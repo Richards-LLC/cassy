@@ -57,11 +57,24 @@ pub const COMMANDER_REPLY_CONTRACT_POINTER: &str =
     "Reply contract, with the diagram, callout, table and colored-code forms Commander renders: see `cas-supervisor/references/operator-reply.md`.";
 
 /// On the turn itself: a first reply is written before the guide above is read.
-const COMMANDER_IMAGE_FORMS: &str = "\
-Asked for a picture or a before/after? Put the image files in the reply, not a page, link or clipboard copy unless one is requested. Two consecutive lines with no text between them become one swipe comparison:
+/// Names the resolved directory, because "the artifacts directory" was read as
+/// the checkout's private `.cas/artifacts/`, which Commander refuses.
+fn commander_image_forms(root: Option<&std::path::Path>) -> String {
+    let artifacts = root
+        .and_then(|root| {
+            let config = crate::config::Config::load(root).ok()?;
+            let paths = crate::config::resolved_factory_artifact_paths(root, config.factory().artifacts_root.as_deref());
+            Some(paths.project_root.display().to_string())
+        })
+        .unwrap_or_else(|| "[factory] artifacts_root/<project-key>".to_owned());
+    format!("\
+Asked for a picture or a before/after? Put the image files in the reply, not a page, link or clipboard copy unless one is requested. One image:
+![What it shows](/absolute/image.png)
+Two consecutive lines with no text between them become one swipe comparison:
 ![Before](/absolute/before.png)
 ![After](/absolute/after.png)
-For one image, describe it in the alt text. Use real files inside the project; copy others into its Cassy artifacts directory.";
+Use real files inside the project; copy others into `{artifacts}/`. Never use `<repo>/.cas/artifacts/`: it is private and Commander refuses it.")
+}
 
 /// A verified question needs one answer. The daemon owns attachment evidence,
 /// including account selection and the ownership check for unbound Codex.
@@ -80,7 +93,7 @@ pub fn commander_reply_framing(root: Option<&std::path::Path>, message: &cas_sto
         format!("Reply once via `coordination action=message target=operator in_reply_to={} summary=<summary> message=<answer>`. \
             Do not repeat the answer in this pane.", message.id)
     };
-    Some(format!("{directive}\n{COMMANDER_REPLY_CONTRACT_POINTER}\n{COMMANDER_IMAGE_FORMS}\n"))
+    Some(format!("{directive}\n{COMMANDER_REPLY_CONTRACT_POINTER}\n{}\n", commander_image_forms(root)))
 }
 
 /// Non-waking counterpart of [`LIFECYCLE_WAKE_SOURCE_PREFIX`].

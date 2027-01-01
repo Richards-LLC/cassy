@@ -26,6 +26,8 @@ pub struct MediaTicket {
     pub name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mime: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size_bytes: Option<u64>,
 }
 
 impl AuthStore {
@@ -70,6 +72,7 @@ impl AuthStore {
             expires_at,
             name: None,
             mime: None,
+            size_bytes: None,
         })
     }
 

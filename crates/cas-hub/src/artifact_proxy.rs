@@ -1,6 +1,7 @@
 //! Session-scoped media tickets and bounded, credential-free blob streaming.
 use super::*;
 pub use crate::hub::auth::MediaTicket;
+use crate::artifacts::paths::LocalFileRefusal;
 use cas_store::PublishedArtifact;
 use cas_types::ARTIFACT_MAX_BYTES;
 use std::io::{self, Read, Seek};
@@ -8,6 +9,7 @@ use std::io::{self, Read, Seek};
 #[derive(Deserialize)]
 pub(super) struct MediaQuery {
     t: Option<String>,
+    download: Option<String>,
 }
 
 /// A route can add a restrictive policy without replacing the application CSP.
@@ -21,10 +23,44 @@ const ANY_MIME: &[&str] = &["*/*"];
 /// A published artifact's bytes never change under its id, so the device may
 /// keep them for as long as a ticket lasts. Never a shared cache.
 const IMMUTABLE_CACHE: &str = "private, max-age=28800, immutable";
-/// The other types this hub's own upload sniffer assigns. The media routes admit
-/// them only for the session's own composer upload, and never as a document:
-/// text is served as sandboxed UTF-8 plain text and anything else downloads.
-const OWN_UPLOAD_MIME_ALLOWLIST: &[&str] = &["text/plain", "application/zip"];
+/// The other types the media routes hand over, never as a document: each is a
+/// sandboxed attachment. HTML needs an explicit `download=1`.
+const DOWNLOAD_FILE_MIME_ALLOWLIST: &[&str] = &[
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    "application/zip",
+    "application/json",
+    "text/csv",
+    "text/plain",
+    "text/markdown",
+    "text/vtt",
+    "text/html",
+];
+
+/// How an admitted artifact is served.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Delivery {
+    /// Under its own type, by the route's allowlist.
+    Inline,
+    /// As sandboxed UTF-8 plain text.
+    Text,
+    /// As a sandboxed download of the original bytes.
+    Attachment,
+}
+
+/// `attachment` under the file's own name. The quoted form is safe ASCII; a name
+/// it cannot carry exactly is also given in the RFC 5987 form.
+fn attachment(name: &str) -> HeaderValue {
+    let name: String = name.chars().filter(|ch| !ch.is_control() && !matches!(ch, '"' | '/' | '\\')).collect();
+    let name = if name.trim().is_empty() { "download" } else { name.as_str() };
+    let ascii: String = name.chars().map(|ch| if ch.is_ascii() { ch } else { '_' }).collect();
+    let mut value = format!("attachment; filename=\"{ascii}\"");
+    if ascii != name || name.contains('%') {
+        value.push_str(&format!("; filename*=UTF-8''{}", urlencoding::encode(name)));
+    }
+    HeaderValue::from_str(&value).unwrap_or_else(|_| HeaderValue::from_static("attachment"))
+}
 
 fn mime_allowed(mime: &str, allowlist: &'static [&'static str]) -> bool {
     let valid_token = |part: &str| {
@@ -78,27 +114,26 @@ impl ScopedArtifact {
             && self.record.id.starts_with(super::local_image::LOCAL_FILE_PREFIX)
     }
 
-    /// `Some(false)` admits by the route's allowlist; `Some(true)` admits
-    /// local Markdown, a local clip's WebVTT chapters or own uploads, which
-    /// must be served as non-documents.
-    fn admission(
-        &self,
-        allowlist: &'static [&'static str],
-        own_uploads: &'static [&'static str],
-    ) -> Option<bool> {
-        if mime_allowed(&self.record.mime, allowlist) {
-            Some(false)
-        } else if self.local_file()
-            && matches!(self.record.mime.as_str(), "text/markdown" | "text/vtt")
-            && allowlist == MEDIA_MIME_ALLOWLIST
-        {
-            Some(true)
-        } else if matches!(self.source, ArtifactSource::Composer(_))
-            && mime_allowed(&self.record.mime, own_uploads)
-        {
-            Some(true)
-        } else {
+    /// How the route serves this artifact, or `None` when it does not. Only the
+    /// media routes serve more than their allowlist.
+    fn admission(&self, allowlist: &'static [&'static str], download: bool) -> Option<Delivery> {
+        let mime = self.record.mime.as_str();
+        let allowed = mime_allowed(mime, allowlist);
+        let deliverable = allowlist == MEDIA_MIME_ALLOWLIST && mime_allowed(mime, DOWNLOAD_FILE_MIME_ALLOWLIST);
+        if download && (allowed || deliverable) {
+            Some(Delivery::Attachment)
+        } else if allowed {
+            Some(Delivery::Inline)
+        } else if !deliverable || mime == "text/html" {
             None
+        } else if (self.local_file() && matches!(mime, "text/markdown" | "text/vtt"))
+            || (matches!(self.source, ArtifactSource::Composer(_)) && mime == "text/plain")
+        {
+            // Commander previews local Markdown, a clip's chapters and an
+            // uploaded note from their text.
+            Some(Delivery::Text)
+        } else {
+            Some(Delivery::Attachment)
         }
     }
 }
@@ -129,11 +164,13 @@ async fn scoped<R: SessionReadModel>(
         let root = crate::store::find_cas_root_ignoring_env(std::path::Path::new(&project)).ok()?;
         if let Some(page) = beside {
             let (record, file) = super::local_image::open_page_sibling(&root, &page, &artifact).ok()?;
-            return Some(ScopedArtifact { record, source: ArtifactSource::Local(file) });
+            return Some(Ok(ScopedArtifact { record, source: ArtifactSource::Local(file) }));
         }
         if !attached_only && (artifact.starts_with(super::local_image::LOCAL_IMAGE_PREFIX) || artifact.starts_with(super::local_image::LOCAL_FILE_PREFIX)) {
-            let (record, file) = super::local_image::open_local_image(&root, &artifact).ok()?;
-            return Some(ScopedArtifact { record, source: ArtifactSource::Local(file) });
+            return match super::local_image::open_local_image(&root, &artifact) {
+                Ok((record, file)) => Some(Ok(ScopedArtifact { record, source: ArtifactSource::Local(file) })),
+                Err(error) => error.downcast::<LocalFileRefusal>().ok().map(Err),
+            };
         }
         let store = cas_store::SqliteArtifactStore::open(&root).ok()?;
         if !attached_only
@@ -142,10 +179,10 @@ async fn scoped<R: SessionReadModel>(
             && record.task_id == format!("commander-{session}")
         {
             let file = super::composer_upload::open_preview(&root, &session, &record).ok()?;
-            return Some(ScopedArtifact {
+            return Some(Ok(ScopedArtifact {
                 record,
                 source: ArtifactSource::Composer(file),
-            });
+            }));
         }
         let record = store.get_for_session(&artifact, &session).ok()??;
         if record.revocation.is_some()
@@ -163,12 +200,19 @@ async fn scoped<R: SessionReadModel>(
             }
             _ => return None,
         };
-        Some(ScopedArtifact { record, source })
+        Some(Ok(ScopedArtifact { record, source }))
     })
     .await
     .ok()
     .flatten()
-    .ok_or_else(generic_not_found)
+    .ok_or_else(generic_not_found)?
+    .map_err(|refused| {
+        let code = match refused {
+            LocalFileRefusal::OutsideWriteRoots => "outside_write_roots",
+            LocalFileRefusal::PrivatePath => "private_path",
+        };
+        (StatusCode::FORBIDDEN, Json(serde_json::json!({ "error": code }))).into_response()
+    })
 }
 
 fn private(response: Response, headers: &HeaderMap) -> Response {
@@ -204,38 +248,25 @@ pub async fn issue_session_artifact_ticket<R: SessionReadModel>(
     artifact: &str,
     allowlist: &'static [&'static str],
 ) -> Result<MediaTicket, Response> {
-    issue_ticket(state, context, session, artifact, allowlist, &[]).await
-}
-
-async fn issue_ticket<R: SessionReadModel>(
-    state: &HubState<R>,
-    context: &AuthContext,
-    session: &str,
-    artifact: &str,
-    allowlist: &'static [&'static str],
-    own_uploads: &'static [&'static str],
-) -> Result<MediaTicket, Response> {
     let auth = state.auth.as_ref().ok_or_else(unauthorized)?;
     if !context.has(Scope::SessionRead) {
         return Err(refusal(&ScopeDenied.into()));
     }
     auth.ensure_active_context(context, chrono::Utc::now())
         .map_err(|error| refusal(&error))?;
-    let found = scoped(state, session, Target::Artifact(artifact)).await?;
-    // A local HTML file's media ticket names it and opens nothing: its bytes
-    // are a page, served only by the page route under the page policy.
-    let page = found.local_file()
-        && found.record.mime == "text/html"
-        && allowlist == MEDIA_MIME_ALLOWLIST;
-    if !page && found.admission(allowlist, own_uploads).is_none() {
+    let found = scoped(state, session, Target::Artifact(artifact)).await
+        // Only the media ticket explains a refused path.
+        .map_err(|refused| if allowlist == MEDIA_MIME_ALLOWLIST { refused } else { generic_not_found() })?;
+    // One media ticket views and downloads. An HTML file's only downloads: its
+    // page is served by the page route under the page policy.
+    if found.admission(allowlist, true).is_none() {
         return Err(generic_not_found());
     }
     let mut ticket = auth.issue_media_ticket(context, session, artifact, chrono::Utc::now())
         .map_err(|error| refusal(&error))?;
-    if artifact.starts_with(super::local_image::LOCAL_FILE_PREFIX) {
-        ticket.name = Some(found.record.name);
-        ticket.mime = Some(found.record.mime);
-    }
+    ticket.name = Some(found.record.name);
+    ticket.mime = Some(found.record.mime);
+    ticket.size_bytes = Some(found.record.size_bytes);
     Ok(ticket)
 }
 
@@ -273,13 +304,12 @@ pub(super) async fn ticket<R: SessionReadModel>(
         Ok(None) => return private(unauthorized(), &headers),
         Err(error) => return private(refusal(&error), &headers),
     };
-    match issue_ticket(
+    match issue_session_artifact_ticket(
         &state,
         &context,
         &session,
         &artifact,
         MEDIA_MIME_ALLOWLIST,
-        OWN_UPLOAD_MIME_ALLOWLIST,
     )
     .await
     {
@@ -384,16 +414,19 @@ pub(super) async fn content<R: SessionReadModel>(
             Err(response) => return private(response, &headers),
         }
     };
-    fetch_session_media(&state, context, &session, &artifact, &headers).await
+    let download = matches!(query.download.as_deref(), Some("1" | "true"));
+    fetch_session_media(&state, context, &session, &artifact, &headers, download).await
 }
 
-/// Fixed media facade: callers cannot relax image/video/audio/PDF eligibility.
-pub(crate) async fn fetch_session_media<R: SessionReadModel>(
+/// Fixed media facade: callers cannot relax which types are viewed and which
+/// only download.
+async fn fetch_session_media<R: SessionReadModel>(
     state: &HubState<R>,
     context: AuthContext,
     session: &str,
     artifact: &str,
     headers: &HeaderMap,
+    download: bool,
 ) -> Response {
     if origin(headers).is_some_and(|origin| origin != context.controller_origin) {
         return private(unauthorized(), headers);
@@ -405,7 +438,7 @@ pub(crate) async fn fetch_session_media<R: SessionReadModel>(
         Target::Artifact(artifact),
         headers,
         MEDIA_MIME_ALLOWLIST,
-        OWN_UPLOAD_MIME_ALLOWLIST,
+        download,
     )
     .await;
     if response.status().is_success()
@@ -438,7 +471,7 @@ pub async fn fetch_session_artifact<R: SessionReadModel>(
     headers: &HeaderMap,
     allowlist: &'static [&'static str],
 ) -> Response {
-    fetch_artifact(state, context, session, Target::Artifact(artifact), headers, allowlist, &[]).await
+    fetch_artifact(state, context, session, Target::Artifact(artifact), headers, allowlist, false).await
 }
 
 /// Fetch what a published page names beside itself: an artifact of any type
@@ -452,7 +485,7 @@ pub(crate) async fn fetch_thread_artifact<R: SessionReadModel>(
     artifact: &str,
     headers: &HeaderMap,
 ) -> Response {
-    fetch_artifact(state, context, session, Target::Attached(artifact), headers, ANY_MIME, &[]).await
+    fetch_artifact(state, context, session, Target::Attached(artifact), headers, ANY_MIME, false).await
 }
 
 /// Fetch the file at `path` beside the local page `page`, of any known type.
@@ -465,7 +498,7 @@ pub(crate) async fn fetch_page_sibling<R: SessionReadModel>(
     path: &str,
     headers: &HeaderMap,
 ) -> Response {
-    fetch_artifact(state, context, session, Target::Beside { page, path }, headers, ANY_MIME, &[]).await
+    fetch_artifact(state, context, session, Target::Beside { page, path }, headers, ANY_MIME, false).await
 }
 
 async fn fetch_artifact<R: SessionReadModel>(
@@ -475,7 +508,7 @@ async fn fetch_artifact<R: SessionReadModel>(
     target: Target<'_>,
     headers: &HeaderMap,
     allowlist: &'static [&'static str],
-    own_uploads: &'static [&'static str],
+    download: bool,
 ) -> Response {
     let Some(auth) = state.auth.clone() else {
         return private(unauthorized(), headers);
@@ -490,7 +523,7 @@ async fn fetch_artifact<R: SessionReadModel>(
         Ok(found) => found,
         Err(response) => return private(response, headers),
     };
-    let Some(own_upload) = found.admission(allowlist, own_uploads) else {
+    let Some(delivery) = found.admission(allowlist, download) else {
         return private(generic_not_found(), headers);
     };
     let ScopedArtifact { record, source } = found;
@@ -667,12 +700,7 @@ async fn fetch_artifact<R: SessionReadModel>(
         StatusCode::OK
     };
     let out = response.headers_mut();
-    if !own_upload {
-        out.insert(
-            "content-type",
-            HeaderValue::from_str(&mime).expect("validated media MIME"),
-        );
-    } else if matches!(mime.as_str(), "text/plain" | "text/markdown" | "text/vtt") {
+    if delivery == Delivery::Text {
         // The upload sniffer and local file resolver prove Markdown and plain
         // text are UTF-8; a chapter file is read by Commander as text only.
         out.insert(
@@ -683,14 +711,11 @@ async fn fetch_artifact<R: SessionReadModel>(
     } else {
         out.insert(
             "content-type",
-            HeaderValue::from_str(&mime).expect("validated upload MIME"),
+            HeaderValue::from_str(&mime).expect("validated media MIME"),
         );
-        // open_preview admitted only a safe_name: [A-Za-z0-9._-], no quotes.
-        out.insert(
-            "content-disposition",
-            HeaderValue::from_str(&format!("attachment; filename=\"{}\"", record_name))
-                .unwrap_or_else(|_| HeaderValue::from_static("attachment")),
-        );
+        if delivery == Delivery::Attachment {
+            out.insert("content-disposition", attachment(&record_name));
+        }
     }
     out.insert(
         "content-length",
@@ -699,7 +724,7 @@ async fn fetch_artifact<R: SessionReadModel>(
     out.insert("accept-ranges", HeaderValue::from_static("bytes"));
     out.insert(
         "access-control-expose-headers",
-        HeaderValue::from_static("Content-Type, Content-Length, Content-Range, Accept-Ranges"),
+        HeaderValue::from_static("Content-Type, Content-Length, Content-Range, Accept-Ranges, Content-Disposition"),
     );
     if requested.is_some() {
         out.insert(
@@ -707,7 +732,7 @@ async fn fetch_artifact<R: SessionReadModel>(
             HeaderValue::from_str(&format!("bytes {start}-{end}/{size}")).unwrap(),
         );
     }
-    if own_upload {
+    if delivery != Delivery::Inline {
         response
             .extensions_mut()
             .insert(AdditionalContentSecurityPolicy(HeaderValue::from_static(

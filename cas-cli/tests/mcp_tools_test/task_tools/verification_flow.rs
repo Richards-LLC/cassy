@@ -7295,23 +7295,40 @@ esac
         event.release_version = Some(version.into());
         cas_store::record_quality_event(&cas_dir, &event).unwrap();
     };
+    // Inspect an installed binary separately from the latest publication.
+    std::fs::create_dir_all(repo.join("cas-cli")).unwrap();
+    std::fs::write(repo.join("cas-cli/Cargo.toml"), "[package]\nname = \"cas\"\n").unwrap();
+    let bin = test_env.home().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let path = std::env::var_os("PATH").unwrap();
+    test_env.set("PATH", std::env::join_paths(
+        std::iter::once(bin.clone()).chain(std::env::split_paths(&path))
+    ).unwrap());
+    let install = |hash: &str| cas::test_paths::warm_stub(
+        &bin.join("cas"), &format!("#!/bin/sh\necho 'cas 1.1.0 ({hash})'\n"),
+    );
     add_child("cas-9452-delivered", delivered.clone());
+    install(&delivered);
     publish("v1.0.0", &delivered);
     let board = epic_status_of(declared.id.clone()).await;
-    assert!(board.contains("epic_shipping: shipped") && board.contains("Published: unknown"), "{board}");
+    assert!(board.contains("epic_shipping: shipped") && board.contains("Published: unknown")
+        && board.contains("Installed: unknown"), "{board}");
+    install(&landing);
     publish("v1.1.0", &landing);
     let board = epic_status_of(declared.id.clone()).await;
     assert!(board.contains(&format!("Published: confirmed v1.1.0 {landing}")), "{board}");
+    assert!(board.contains(&format!("Installed: confirmed 1.1.0 {landing}")), "{board}");
     // A build can retain the child while dropping the rest of the landing.
     git(&["rm", "extra.txt"]);
     git(&["commit", "-qm", "drop other epic work"]);
     publish("v1.2.0", "HEAD");
     let board = epic_status_of(declared.id.clone()).await;
     assert!(board.contains("Published: unknown"), "{board}");
+    assert!(board.contains(&format!("Installed: confirmed 1.1.0 {landing}")), "{board}");
     publish("v1.3.0", &landing);
     add_child("cas-9452-reverted", removed);
     let board = epic_status_of(declared.id.clone()).await;
-    assert!(board.contains("Published: unknown"), "{board}");
+    assert!(board.contains("Published: unknown") && board.contains("Installed: unknown"), "{board}");
 }
 
 #[tokio::test]

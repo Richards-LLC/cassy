@@ -282,14 +282,15 @@ pub(crate) fn build_contains_epic(
     }
     let source = epic.branch.as_deref().filter(|branch| *branch != destination)
         .and_then(|branch| revision(repo, &freshest_target_ref(repo, branch)));
-    let mut proven = landings.iter().any(Option::is_some);
+    let has_landing = landings.iter().any(Option::is_some);
+    let mut proven = has_landing;
     for child in children {
         let delivery = &child.deliverables;
         if child.status == TaskStatus::Cancelled || crate::qa_pass::is_no_code(child)
             || delivery.evidence_only.is_some() || delivery.negative_result.is_some() {
             continue;
         }
-        if child.status != TaskStatus::Closed { return false; }
+        if child.status != TaskStatus::Closed || missing_current_anchor(child) { return false; }
         let Some(head) = delivery.factory_branch_anchor.as_deref()
             .or(delivery.delivery_pr_merge_commit.as_deref())
             .or(delivery.merge_commit.as_deref())
@@ -304,13 +305,19 @@ pub(crate) fn build_contains_epic(
                 return false;
             }
         }
-        if landings.iter().all(Option::is_none)
-            && (!tag_ships_delivery(repo, child, build) || !ancestor(repo, head, &target)) {
+        if !has_landing && (!ancestor(repo, head, &target) || !tag_ships_delivery(repo, child, build)) {
             return false;
         }
         proven = true;
     }
     proven
+}
+
+fn missing_current_anchor(task: &Task) -> bool {
+    let d = &task.deliverables;
+    d.factory_branch_anchor.is_none()
+        && (!d.historical_factory_branch_anchors.is_empty() || d.delivery_cycle != 0
+            || d.published_delivery.is_some() || d.integration_batch.is_some())
 }
 
 /// Check the reviewed delivery against a specific release commit, even when
@@ -319,10 +326,7 @@ pub fn tag_ships_delivery(repo: &Path, task: &Task, tag_sha: &str) -> bool {
     use crate::qa_batch::{release_tag_ships_delivery, resolved_delivery_anchor};
 
     let d = &task.deliverables;
-    if d.factory_branch_anchor.is_none()
-        && (!d.historical_factory_branch_anchors.is_empty() || d.delivery_cycle != 0
-            || d.published_delivery.is_some() || d.integration_batch.is_some())
-    {
+    if missing_current_anchor(task) {
         return false;
     }
     let Some(anchor) = resolved_delivery_anchor(repo, task, tag_sha) else {

@@ -841,14 +841,19 @@ pub(crate) fn prepare_worker_hooks(worktree_path: &std::path::Path) {
 pub fn prepare_worker_worktrees(
     manager: &mut crate::worktree::WorktreeManager,
     worker_names: &[String],
-    base: &str,
+    resolve_base: impl FnOnce() -> crate::worktree::git::Result<String>,
 ) -> anyhow::Result<std::collections::HashMap<String, std::path::PathBuf>> {
     if let WorktreeConfigMigration::Kept(reason) = TeamsManager::migrate_worktree_config_extension(manager.repo_root()) {
         tracing::warn!("extensions.worktreeConfig kept; see `cas factory doctor`: {reason}");
     }
     let mut cwds = std::collections::HashMap::new();
+    // Keep the manager and migration for later spawns, even in an unborn repository.
+    if worker_names.is_empty() {
+        return Ok(cwds);
+    }
+    let base = resolve_base()?;
     for name in worker_names {
-        let worktree = manager.ensure_worker_worktree_from(name, base)?;
+        let worktree = manager.ensure_worker_worktree_from(name, &base)?;
         crate::factory_isolation::verify_worker_worktree_binding(
             name,
             &worktree.path,

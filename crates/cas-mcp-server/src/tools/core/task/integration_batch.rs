@@ -226,6 +226,72 @@ impl CasCore {
     }
 }
 
+/// A squash can retain its whole net delta while omitting a reverted member.
+/// Check the member's own range against the exact commit under inspection.
+fn effect_survives(repo: &Path, base: Option<&str>, head: &str, build: &str) -> bool {
+    if !full_sha(head) || !full_sha(build) { return false; }
+    let parent;
+    let base = match base {
+        Some(base) if full_sha(base) && ancestor(repo, base, head) => base,
+        Some(_) => return false,
+        None => {
+            let Some(first) = revision(repo, &format!("{head}^1")) else { return false; };
+            parent = first;
+            &parent
+        }
+    };
+    final_delta(repo, base, head).is_some_and(|delta|
+        head == build || squash_content_survives_on_commit(repo, base, head, build, &delta))
+}
+
+/// Prove the landing and every code delivery independently. A destination
+/// branch can establish integration, but its current tip is never a receipt.
+pub(crate) fn build_contains_epic(
+    repo: &Path, epic: &Task, children: &[Task], destination: &str,
+    squash: Option<&str>, build: &str,
+) -> bool {
+    let d = &epic.deliverables;
+    let target = super::lifecycle::close_ops::freshest_target_ref(repo, destination);
+    let source = epic.branch.as_deref().filter(|branch| *branch != destination)
+        .and_then(|branch| revision(repo, &super::lifecycle::close_ops::freshest_target_ref(repo, branch)));
+    let mut landed = false;
+    for landing in [squash, d.delivery_pr_merge_commit.as_deref(), d.merge_commit.as_deref(),
+        d.green_merge_commit.as_deref()].into_iter().flatten() {
+        if !full_sha(landing) || !ancestor(repo, landing, &target)
+            || !ancestor(repo, landing, build) || !effect_survives(repo, None, landing, build) {
+            return false;
+        }
+        landed = true;
+    }
+    let mut members = 0;
+    for child in children {
+        let delivery = &child.deliverables;
+        if child.status == cas_types::TaskStatus::Cancelled || crate::qa_pass::is_no_code(child)
+            || delivery.evidence_only.is_some() || delivery.negative_result.is_some() {
+            continue;
+        }
+        if child.status != cas_types::TaskStatus::Closed { return false; }
+        let Some(head) = delivery.factory_branch_anchor.as_deref()
+            .or(delivery.delivery_pr_merge_commit.as_deref())
+            .or(delivery.merge_commit.as_deref())
+            .or(delivery.green_merge_commit.as_deref()) else { return false; };
+        let base = delivery.factory_branch_start.as_ref().map(|start| start.base_sha.as_str());
+        if !effect_survives(repo, base, head, build) { return false; }
+        if let Some(landing) = squash {
+            // The verified squash maps its source tree to the landing.
+            if !source.as_deref().is_some_and(|tip| ancestor(repo, head, tip))
+                || !effect_survives(repo, base, head, landing) {
+                return false;
+            }
+        } else if !tag_ships_delivery(repo, child, build)
+            || !ancestor(repo, head, &target) && !tag_ships_delivery(repo, child, &target) {
+            return false;
+        }
+        members += 1;
+    }
+    members > 0 || landed
+}
+
 /// Check the reviewed delivery against a specific release commit, even when
 /// the default branch has since moved on. Never promote a retired review tip.
 pub fn tag_ships_delivery(repo: &Path, task: &Task, tag_sha: &str) -> bool {
@@ -250,7 +316,10 @@ pub fn tag_ships_delivery(repo: &Path, task: &Task, tag_sha: &str) -> bool {
         if !ancestor(repo, &batch.tip, tag_sha) {
             // A multi-task squash has a different tree from the individual
             // review. Prove its complete pinned delta and survival on this tag.
-            return tag_contains_batch_squash(repo, batch, tag_sha);
+            let base = d.factory_branch_start.as_ref().map(|start| start.base_sha.as_str());
+            return effect_survives(repo, base, &anchor, &batch.tip)
+                && effect_survives(repo, base, &anchor, tag_sha)
+                && tag_contains_batch_squash(repo, batch, tag_sha);
         }
     }
     release_tag_ships_delivery(&repo.join(".cas"), repo, task, &anchor, tag_sha)

@@ -79,6 +79,11 @@ impl Estimate {
                 self.subject, self.evidence_count
             ),
         };
+        if matches!(self.subject_kind.as_str(), "pipeline" | "release") {
+            let check = if self.subject_kind == "release" { "release_total" }
+                else { self.subject.split(':').next().unwrap_or_default() };
+            output.push_str(&format!("\n  Local quality ledger, {check}, {} distinct samples", self.evidence_count));
+        }
         if let Some(active) = &self.active {
             if let Some(start) = &active.start {
                 output.push_str(&format!("\n  Observed start {}", start.started_at.to_rfc3339()));
@@ -88,6 +93,8 @@ impl Estimate {
             }
             if let Some(finish) = active.typical_finish_at {
                 output.push_str(&format!("\n  Typical finish {}", finish.to_rfc3339()));
+            } else {
+                output.push_str("\n  Typical finish unknown");
             }
             if !active.missing_evidence.is_empty() {
                 output.push_str(&format!("\n  Missing evidence for {}", active.missing_evidence.join(", ")));
@@ -129,7 +136,13 @@ fn active_estimate(start: Result<ObservedStart, &'static str>, typical: Option<f
             if finish.is_none() {
                 missing_evidence.push("valid_duration");
             }
-            finish
+            finish.filter(|time| {
+                if *time <= observed_at {
+                    missing_evidence.push("run_exceeded_typical_duration");
+                    return false;
+                }
+                true
+            })
         }
         _ => None,
     };
@@ -280,9 +293,10 @@ pub fn estimate(
         if kind == "pipeline" && !PIPELINES.contains(&stage) {
             bail!("pipeline must be one of {}", PIPELINES.join(", "));
         }
+        let now = Utc::now();
         cas_store::quality_check_samples(root, stage, limit)?
             .into_iter()
-            .filter(|e| !e.from_cloud)
+            .filter(|e| !e.from_cloud && e.occurred_at <= now)
             .filter_map(|e| match e.payload {
                 QualityPayload::CheckRun {
                     check_id,
@@ -774,6 +788,7 @@ mod tests {
             record_pipeline_completion(&root, stage, id + 10, None, start - TimeDelta::minutes(duration), start, None);
             let result = estimate(&root, "pipeline", stage, Some(&sha), "operator", 20, false).unwrap();
             assert_eq!(result.evidence_count, 1);
+            assert!(result.render().contains(&format!("Local quality ledger, {stage}, 1 distinct samples")));
             let active = result.active.unwrap();
             assert_eq!(active.start.as_ref().unwrap().run_id, Some(id));
             assert_eq!(active.start.unwrap().started_at, start);
@@ -785,6 +800,13 @@ mod tests {
                 assert!(active.missing_evidence.is_empty());
             }
         }
+
+        record_pipeline_completion(&root, "lane_ci", 70, None, start - TimeDelta::minutes(1), start, None);
+        let stalled = estimate(&root, "pipeline", "lane_ci", Some(&sha), "operator", 20, false).unwrap();
+        assert!(stalled.render().contains("Typical finish unknown"));
+        let stalled = stalled.active.unwrap();
+        assert!(stalled.typical_finish_at.is_none());
+        assert_eq!(stalled.missing_evidence, ["run_exceeded_typical_duration"]);
 
         let missing = estimate(&root, "pipeline", "train_tip_suite", Some(&sha), "operator", 20, false)
             .unwrap().active.unwrap();

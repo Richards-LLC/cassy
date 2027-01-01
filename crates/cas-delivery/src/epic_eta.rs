@@ -1,9 +1,4 @@
-//! Measured ETA for `factory action=epic_status` (cas-da4b).
-//!
-//! Read-only and local: the queued steps of each open child come from its
-//! delivery reasons and verification dispatches in `cas.db`, and each step is
-//! priced at the median of the last seven days of recorded `lane_ci` and
-//! `task_verifier` runs. Too few samples print "unknown", never a guess.
+//! Estimate only reviews with a live claim and a matching observed start.
 
 use std::path::Path;
 
@@ -11,8 +6,8 @@ use cas_store::{DeliveryReason, QualityPayload};
 use cas_types::{Task, TaskStatus};
 use chrono::{DateTime, Duration, Utc};
 
-use cas_runtime::fs_stamp::{eastern, eastern_time};
 use crate::quality_ledger::estimates::{MIN_REFERENCES, percentile};
+use cas_runtime::fs_stamp::{eastern, eastern_time};
 
 const WINDOW_DAYS: i64 = 7;
 
@@ -22,19 +17,28 @@ struct Median {
     samples: usize,
 }
 
-fn median(root: &Path, check_id: &str, now: DateTime<Utc>) -> Median {
-    let since = now - Duration::days(WINDOW_DAYS);
-    let mut minutes: Vec<f64> = cas_store::quality_check_samples_since(root, check_id, since)
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|event| match event.payload {
-            QualityPayload::CheckRun {
-                minutes: Some(minutes),
-                ..
-            } if minutes.is_finite() && minutes > 0.0 => Some(minutes),
-            _ => None,
-        })
-        .collect();
+const CHECK: &str = "task_verifier";
+
+fn median(root: &Path, now: DateTime<Utc>) -> Median {
+    // Provenance upgrades append a companion to the same verification.
+    let mut seen = std::collections::HashSet::new();
+    let mut minutes: Vec<f64> =
+        cas_store::quality_check_samples_since(root, CHECK, now - Duration::days(WINDOW_DAYS))
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|event| event.occurred_at <= now)
+            .filter_map(|event| match event.payload {
+                QualityPayload::CheckRun {
+                    review,
+                    minutes: Some(minutes),
+                    ..
+                } if minutes.is_finite() && minutes > 0.0 => {
+                    let id = review.map_or(event.id, |review| review.verification_id);
+                    seen.insert(id).then_some(minutes)
+                }
+                _ => None,
+            })
+            .collect();
     minutes.sort_by(f64::total_cmp);
     Median {
         samples: minutes.len(),
@@ -42,98 +46,43 @@ fn median(root: &Path, check_id: &str, now: DateTime<Utc>) -> Median {
     }
 }
 
-/// The queued steps one open child still waits on.
-#[derive(Clone, Copy, Default)]
-struct Steps {
-    ci_rounds: usize,
-    reviews: usize,
-}
-
-impl Steps {
-    fn is_empty(self) -> bool {
-        self.ci_rounds == 0 && self.reviews == 0
-    }
-}
-
-enum Standing {
-    Queued(Steps),
-    /// Parked with no queued CI round or review: the delivery reason it waits on.
-    Waiting(String),
-    /// Not parked and nothing queued: its remaining work has no measured step.
-    Working,
-}
-
-fn standing(root: &Path, task: &Task) -> Standing {
-    let latest = cas_store::delivery_reasons_for_task(root, &task.id)
+fn review_finish(
+    root: &Path,
+    task: &Task,
+    now: DateTime<Utc>,
+    median: &Median,
+) -> Result<DateTime<Utc>, String> {
+    let row = cas_store::delivery_reasons_for_task(root, &task.id)
         .ok()
-        .and_then(|rows| rows.into_iter().last())
-        .map(|row| row.reason);
-    let reason = latest.as_deref().and_then(DeliveryReason::parse);
-    let mut steps = Steps::default();
-    // G-178: a gate run is in flight on the merge target, which is a CI round.
-    if reason == Some(DeliveryReason::CiPending) || reason == Some(DeliveryReason::held("G-178")) {
-        steps.ci_rounds = 1;
+        .and_then(|mut rows| rows.pop())
+        .ok_or_else(|| task.status.to_string())?;
+    if row.reason != DeliveryReason::VerifierRunning.code() {
+        return Err(row.reason);
     }
-    // A merge held on a verification dispatch records `held:merge_stopped`, so
-    // the dispatch itself says whether a review is still open.
-    if matches!(
-        reason,
-        Some(
-            DeliveryReason::VerifierQueued
-                | DeliveryReason::VerifierRunning
-                | DeliveryReason::CandidatePreparing
+    let claimed = cas_store::get_latest_verification_dispatch(root, &task.id)
+        .ok()
+        .flatten()
+        .is_some_and(|dispatch| {
+            dispatch.state == cas_types::VerificationDispatchState::Claimed
+                && dispatch.is_live_at(now)
+                && row.detail.as_deref() == Some(dispatch.id.as_str())
+                && dispatch.verifier_agent_id.as_deref() == Some(row.actor.as_str())
+                && dispatch.requested_at <= row.at
+                && row.at <= now
+        });
+    if !claimed {
+        return Err("verifier_running without a current matching claim".into());
+    }
+    let minutes = median.minutes.ok_or_else(|| {
+        format!(
+            "{CHECK} median needs {MIN_REFERENCES} samples in the last {WINDOW_DAYS} days, have {}",
+            median.samples
         )
-    ) || cas_store::has_active_verification_dispatch(root, &task.id).unwrap_or(false)
-    {
-        steps.reviews = 1;
-    }
-    if !steps.is_empty() {
-        Standing::Queued(steps)
-    } else if task.status == TaskStatus::AwaitingMerge {
-        Standing::Waiting(latest.unwrap_or_else(|| "parked".into()))
-    } else {
-        Standing::Working
-    }
-}
-
-/// `14` or `3.2`: the median as measured, without a false decimal.
-fn minutes_text(minutes: f64) -> String {
-    format!("{minutes:.1}").trim_end_matches(".0").to_string()
-}
-
-/// The minutes the steps take at the measured medians, with the inputs
-/// labelled; or why a needed median is not known yet.
-fn price(steps: Steps, ci: &Median, review: &Median) -> Result<(f64, String), String> {
-    let mut minutes = 0.0;
-    let mut inputs = Vec::new();
-    let mut missing = Vec::new();
-    for (count, one, many, median) in [
-        (steps.ci_rounds, "CI round", "CI rounds", ci),
-        (steps.reviews, "review", "reviews", review),
-    ] {
-        if count == 0 {
-            continue;
-        }
-        match median.minutes {
-            Some(each) => {
-                minutes += count as f64 * each;
-                inputs.push(format!(
-                    "{count} {} at {} min median",
-                    if count == 1 { one } else { many },
-                    minutes_text(each)
-                ));
-            }
-            None => missing.push(format!(
-                "{one} median needs {MIN_REFERENCES} samples in the last {WINDOW_DAYS} days, have {}",
-                median.samples
-            )),
-        }
-    }
-    if missing.is_empty() {
-        Ok((minutes, inputs.join(", ")))
-    } else {
-        Err(missing.join("; "))
-    }
+    })?;
+    Duration::try_seconds((minutes * 60.0).round() as i64)
+        .and_then(|duration| row.at.checked_add_signed(duration))
+        .filter(|finish| *finish > now)
+        .ok_or_else(|| "review reached its typical duration".into())
 }
 
 /// Eastern 12-hour time; the date joins it when it is not today.
@@ -146,102 +95,53 @@ fn at(instant: DateTime<Utc>, now: DateTime<Utc>) -> String {
     }
 }
 
-fn eta_text(steps: Steps, ci: &Median, review: &Median, now: DateTime<Utc>) -> String {
-    match price(steps, ci, review) {
-        Ok((minutes, inputs)) => {
-            format!(
-                "{} ({inputs})",
-                at(
-                    now + Duration::seconds((minutes * 60.0).round() as i64),
-                    now
-                )
-            )
-        }
-        Err(missing) => format!("unknown ({missing})"),
-    }
-}
-
-/// The `epic_status` ETA block: one line per child with a queued step or a
-/// parked wait (at most `max_children`), then the epic's. Empty when no child
-/// is open.
+/// Concurrent reviews finish at the latest measured time. One unknown child
+/// makes the whole epic unknown, even if that child is outside the displayed page.
 pub fn render_epic_eta(
     root: &Path,
     subtasks: &[Task],
     now: DateTime<Utc>,
     max_children: usize,
 ) -> String {
-    let open: Vec<&Task> = subtasks.iter().filter(|task| !task.is_terminal()).collect();
+    let open: Vec<_> = subtasks.iter().filter(|task| !task.is_terminal()).collect();
     if open.is_empty() {
         return String::new();
     }
-    let ci = median(root, "lane_ci", now);
-    let review = median(root, "task_verifier", now);
-    let mut listed: Vec<(&Task, Standing)> = Vec::new();
-    let mut working = 0;
-    for task in open {
-        match standing(root, task) {
-            Standing::Working => working += 1,
-            standing => listed.push((task, standing)),
+    let review = median(root, now);
+    let mut out = format!(
+        "\nETA (local quality ledger, {CHECK}, {} distinct samples in {WINDOW_DAYS} days):\n",
+        review.samples
+    );
+    let render = |result: &Result<DateTime<Utc>, String>| match result {
+        Ok(finish) => format!(
+            "{} ({:.1} min median)",
+            at(*finish, now),
+            review.minutes.unwrap()
+        ),
+        Err(reason) => format!("unknown ({reason})"),
+    };
+    let mut epic = Ok(now);
+    for (index, task) in open.iter().enumerate() {
+        let finish = review_finish(root, task, now, &review);
+        if index < max_children {
+            out.push_str(&format!("- {}: {}\n", task.id, render(&finish)));
         }
+        epic = epic.and_then(|latest| finish.map(|time| latest.max(time)));
     }
-
-    let mut out =
-        format!("\nETA (measured medians of the last {WINDOW_DAYS} days, steps summed):\n");
-    let mut total = Steps::default();
-    for (task, standing) in listed.iter().take(max_children) {
-        match standing {
-            Standing::Queued(steps) => {
-                out.push_str(&format!(
-                    "- {}: {}\n",
-                    task.id,
-                    eta_text(*steps, &ci, &review, now)
-                ));
-            }
-            Standing::Waiting(reason) => {
-                out.push_str(&format!(
-                    "- {}: no CI round or review queued; waiting on {reason}\n",
-                    task.id
-                ));
-            }
-            Standing::Working => {}
-        }
-    }
-    if listed.len() > max_children {
+    if open.len() > max_children {
         out.push_str(&format!(
             "- +{} more (factory action=epic_status full=true)\n",
-            listed.len() - max_children
+            open.len() - max_children
         ));
     }
-    for (_, standing) in &listed {
-        if let Standing::Queued(steps) = standing {
-            total.ci_rounds += steps.ci_rounds;
-            total.reviews += steps.reviews;
-        }
-    }
-    let tail = if working > 0 {
-        format!("; {working} still being worked, not estimated")
-    } else {
-        String::new()
-    };
-    if total.is_empty() {
-        if working > 0 {
-            out.push_str(&format!("Epic: unknown ({working} still being worked)\n"));
-        } else {
-            out.push_str("Epic: no CI round or review queued\n");
-        }
-    } else {
-        out.push_str(&format!(
-            "Epic: {}{tail}\n",
-            eta_text(total, &ci, &review, now)
-        ));
-    }
+    out.push_str(&format!("Epic: {}\n", render(&epic)));
     out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::quality_ledger::{emit, estimates::record_pipeline_completion};
+    use crate::quality_ledger::emit;
     use cas_store::{CheckOutcome, CheckStage, NewQualityEvent};
 
     fn fixture() -> (
@@ -265,9 +165,14 @@ mod tests {
 
     fn review_sample(root: &Path, key: String, minutes: f64, at: DateTime<Utc>) {
         let mut event = NewQualityEvent::new(
-            key,
+            key.clone(),
             QualityPayload::CheckRun {
-                review: None,
+                review: Some(cas_store::ReviewEvidence {
+                    verification_id: key.split('|').next().unwrap().into(),
+                    cycle_id: None,
+                    provenance: "independent".into(),
+                    supersedes: None,
+                }),
                 check_id: "task_verifier".into(),
                 stage: CheckStage::Verifier,
                 outcome: CheckOutcome::Pass,
@@ -280,53 +185,73 @@ mod tests {
     }
 
     #[test]
-    fn queued_steps_are_priced_at_the_full_seven_day_medians() {
+    fn only_live_reviews_with_distinct_samples_have_a_finish() {
         let (_temp, root, _env) = fixture();
-        let now = Utc::now();
-        // Lane CI: five runs in the window (median 14 min) and six older than
-        // seven days that would drag the median to 40 min if they counted.
-        for (index, minutes) in [10, 12, 14, 16, 18].into_iter().enumerate() {
-            let end = now - Duration::hours(2);
-            record_pipeline_completion(
-                &root,
-                "lane_ci",
-                100 + index as u64,
-                None,
-                end - Duration::minutes(minutes),
-                end,
-                None,
-            );
+        let mut task = Task::new("cas-review".into(), "Review".into());
+        task.status = TaskStatus::AwaitingMerge;
+        task.pending_verification = true;
+        crate::store::open_task_store(&root)
+            .unwrap()
+            .add(&task)
+            .unwrap();
+        let dispatch = cas_store::create_verification_dispatch(
+            &root,
+            &task.id,
+            "worker",
+            "owner",
+            Utc::now() + Duration::hours(1),
+        )
+        .unwrap();
+        cas_store::claim_verification_dispatch(&root, &task.id, "owner", "verifier", "capability")
+            .unwrap();
+        cas_store::note_delivery_reason(
+            &root,
+            &task.id,
+            &DeliveryReason::VerifierRunning,
+            Some(&dispatch.id),
+            "verifier",
+        );
+        let start = cas_store::delivery_reasons_for_task(&root, &task.id)
+            .unwrap()
+            .pop()
+            .unwrap()
+            .at;
+        let now = start + Duration::minutes(2);
+        let eta = |when| render_epic_eta(&root, std::slice::from_ref(&task), when, 1);
+        for index in 0..4 {
+            review_sample(&root, format!("review-{index}"), 11.0, start);
         }
-        for index in 0..6 {
-            let end = now - Duration::days(8);
-            record_pipeline_completion(
-                &root,
-                "lane_ci",
-                200 + index,
-                None,
-                end - Duration::minutes(40),
-                end,
-                None,
-            );
-        }
-        // Reviews: the newest 200 take 9 min, the 201 before them 11 min, so
-        // the whole window's median is 11 and a newest-200 cut would say 9.
-        for index in 0..200 {
-            review_sample(
-                &root,
-                format!("review-new|{index}"),
-                9.0,
-                now - Duration::hours(1),
-            );
-        }
-        for index in 0..201 {
-            review_sample(
-                &root,
-                format!("review-old|{index}"),
-                11.0,
-                now - Duration::days(3),
-            );
-        }
+        review_sample(&root, "review-0|upgrade".into(), 11.0, start);
+        review_sample(&root, "old".into(), 9.0, start - Duration::days(8));
+        assert!(eta(now).contains(
+            "Epic: unknown (task_verifier median needs 5 samples in the last 7 days, have 4)"
+        ));
+        review_sample(&root, "review-4".into(), 11.0, start);
+        let measured = eta(now);
+        assert!(
+            measured.contains("local quality ledger, task_verifier, 5 distinct samples"),
+            "{measured}"
+        );
+        assert!(
+            measured.contains(&format!("Epic: {}", at(start + Duration::minutes(11), now))),
+            "{measured}"
+        );
+        assert!(
+            eta(start + Duration::minutes(11))
+                .contains("Epic: unknown (review reached its typical duration)")
+        );
+        assert!(
+            cas_store::release_failed_verifier_dispatch(&root, &dispatch.id, "verifier", "failed")
+                .unwrap()
+        );
+        assert!(
+            eta(now).contains("Epic: unknown (verifier_running without a current matching claim)")
+        );
+    }
+
+    #[test]
+    fn pending_and_ambiguous_holds_keep_their_reason() {
+        let (_temp, root, _env) = fixture();
         let children = [
             child(
                 "cas-ci",
@@ -335,83 +260,17 @@ mod tests {
                 &root,
             ),
             child(
-                "cas-review",
+                "cas-hold",
                 TaskStatus::AwaitingMerge,
-                DeliveryReason::VerifierRunning,
-                &root,
-            ),
-            child(
-                "cas-merge",
-                TaskStatus::AwaitingMerge,
-                DeliveryReason::AwaitingMergeOwner,
-                &root,
-            ),
-            // An unparked task whose merge retry is armed behind a gate run.
-            child(
-                "cas-retry",
-                TaskStatus::InProgress,
                 DeliveryReason::held("G-178"),
                 &root,
             ),
-            Task::new("cas-wip".into(), "still working".into()),
         ];
-
-        let eta = render_epic_eta(&root, &children, now, 10);
-        let when = |minutes| at(now + Duration::minutes(minutes), now);
+        let eta = render_epic_eta(&root, &children, Utc::now(), 10);
         assert!(
-            eta.contains(&format!(
-                "- cas-ci: {} (1 CI round at 14 min median)",
-                when(14)
-            )),
-            "{eta}"
-        );
-        assert!(
-            eta.contains(&format!(
-                "- cas-review: {} (1 review at 11 min median)",
-                when(11)
-            )),
-            "{eta}"
-        );
-        assert!(
-            eta.contains(&format!(
-                "- cas-retry: {} (1 CI round at 14 min median)",
-                when(14)
-            )),
-            "{eta}"
-        );
-        assert!(
-            eta.contains(
-                "- cas-merge: no CI round or review queued; waiting on awaiting_merge_owner"
-            ),
-            "{eta}"
-        );
-        assert!(
-            eta.contains(&format!(
-                "Epic: {} (2 CI rounds at 14 min median, 1 review at 11 min median); 1 still being worked, not estimated",
-                when(39)
-            )),
-            "{eta}"
-        );
-    }
-
-    #[test]
-    fn too_few_samples_print_unknown_instead_of_a_guess() {
-        let (_temp, root, _env) = fixture();
-        let task = child(
-            "cas-ci",
-            TaskStatus::AwaitingMerge,
-            DeliveryReason::CiPending,
-            &root,
-        );
-        let eta = render_epic_eta(&root, &[task], Utc::now(), 10);
-        assert!(
-            eta.contains(
-                "- cas-ci: unknown (CI round median needs 5 samples in the last 7 days, have 0)"
-            ),
-            "{eta}"
-        );
-        assert!(
-            eta.contains("Epic: unknown (CI round median needs 5 samples"),
+            eta.contains("- cas-ci: unknown (ci_pending)")
+                && eta.contains("- cas-hold: unknown (held:G-178)")
+                && eta.contains("Epic: unknown"),
             "{eta}"
         );
     }

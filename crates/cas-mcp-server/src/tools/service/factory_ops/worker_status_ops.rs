@@ -69,9 +69,21 @@ impl CasService {
             .map(|snapshot| crate::factory_binary_skew::render(&snapshot, factory_session.as_deref()))
             .unwrap_or_else(|reason| format!("Factory MCP versions: unavailable ({reason})"));
         if !qa_progress.is_empty() { binary_versions.push_str(&format!("\n{qa_progress}")); }
-        // Use the same project and machine limits as spawn admission.
+        let registered: std::collections::HashSet<_> = scoped_workers.iter()
+            .filter(|agent| cas_runtime::agent_liveness::is_live_factory_worker(agent))
+            .map(|agent| agent.name.as_str()).collect();
+        let since = now - chrono::Duration::minutes(crate::factory_build_routing::SPAWN_IN_FLIGHT_MINUTES);
+        let queued = crate::store::open_spawn_queue_store(&self.inner.cas_root)
+            .and_then(|queue| Ok(queue.starting_workers(since)?))
+            .map(|rows| rows.into_iter()
+                .filter(|(session, name)| factory_session.as_ref().is_none_or(|id| session.as_ref() == Some(id))
+                    && !registered.contains(name.as_str()))
+                .collect::<std::collections::HashSet<_>>().len().to_string())
+            .unwrap_or_else(|_| "unknown".into());
+        binary_versions.push_str(&format!("\nRegistered active workers: {} | Queued or starting launches: {queued}", registered.len()));
+        // Admission also reserves slots for launches that have not registered yet.
         binary_versions.push_str(&match crate::factory_build_routing::live_workers(&self.inner.cas_root) {
-            Ok(live) => format!("\nWorker capacity: {}", live.render(&config)),
+            Ok(live) => format!("\nWorker capacity: {}", live.render(&config).replacen(" live on this machine", " slots occupied on this machine", 1)),
             Err(error) => format!("\nWorker capacity unavailable: {error}"),
         });
         binary_versions.push_str(&format!("\n{}", crate::gh_budget::worker_status_line()));

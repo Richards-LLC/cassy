@@ -1760,6 +1760,11 @@ async fn test_spawn_workers_enqueues_with_epic_in_isolated_child() {
     assert_eq!(entries.len(), 1, "Should have 1 spawn queue entry");
     assert_eq!(entries[0].action, cas_store::SpawnAction::Spawn);
     assert_eq!(entries[0].worker_names, vec!["alpha", "beta", "gamma"]);
+    let mut status = factory_req("worker_status");
+    status.summary = Some(true);
+    let report = get_text(&env.service.factory_request(Parameters(status)).await.unwrap());
+    assert!(report.contains("Registered active workers: 0 | Queued or starting launches: 3"), "{report}");
+    assert!(!report.contains(" live on this machine"), "{report}");
 }
 
 #[test]

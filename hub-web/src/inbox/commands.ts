@@ -132,7 +132,7 @@ async function sealRequest(context: CommandContext, command: QueuedCommand, targ
   const binding = await verifiedBinding(context, target);
   const epoch = await activeEpochKey(context);
   const plaintext = encoder.encode(
-    JSON.stringify({ type: "cas.operator.command", v: target.databaseId ? 2 : 1, database_id: target.databaseId, operation: OPERATION, session_name: target.sessionName, body: command.body }),
+    JSON.stringify({ type: "cas.operator.command", v: 2, database_id: target.databaseId, operation: OPERATION, session_name: target.sessionName, body: command.body }),
   );
   const machine = await sealCommand(binding.commandPublic, plaintext, {
     accountId: context.identity.accountId,
@@ -235,6 +235,9 @@ async function submit(context: CommandContext, command: QueuedCommand, target: C
     const current = (await context.store.commands(context.identity.accountId)).find(row => row.commandId === command.commandId);
     if (!current) throw new CommandRefusal("command_missing");
     if (current.state !== "sealing" && current.state !== "submitting") return current;
+    if (!current.databaseId || current.databaseId !== target.databaseId) {
+      return save(context, current, { state: "refused", reason: "database_unknown" });
+    }
     return submitRequest(context, current, target);
   };
   const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
@@ -249,6 +252,7 @@ export async function queueOfflineMessage(context: CommandContext, target: Comma
   if (!body.trim() || encoder.encode(body).length > MAX_BODY_BYTES) throw new CommandRefusal("body_invalid");
   if (!scopeCovers(context.identity, target)) throw new CommandRefusal("scope_not_granted");
   if ((await sessionRoutingId(target.sessionName)) !== target.sessionId) throw new CommandRefusal("session_mismatch");
+  if (!target.databaseId) throw new CommandRefusal("database_unknown");
   const now = new Date().toISOString();
   const command: QueuedCommand = {
     commandId: b64urlEncode(crypto.getRandomValues(new Uint8Array(16))),

@@ -131,6 +131,7 @@ export interface ArtifactRef {
 }
 
 export interface OperatorReply {
+  at?: string;
   task_id?: string;
   device_persisted?: boolean;
   device_store_failed?: boolean;

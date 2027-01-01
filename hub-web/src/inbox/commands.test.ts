@@ -32,7 +32,7 @@ async function setup() {
   const machineKeys = await generateKeyPair();
   const machine = await cloud.enrollMachine("hub-soundwave", ["proj-cas"], await exportPublicKey(machineKeys.publicKey));
   const sessionId = await sessionRoutingId(SESSION_NAME);
-  const target = { machineId: machine.id, hubId: "hub-soundwave", projectId: "proj-cas", sessionId, sessionName: SESSION_NAME };
+  const target = { databaseId: "original", machineId: machine.id, hubId: "hub-soundwave", projectId: "proj-cas", sessionId, sessionName: SESSION_NAME };
   const scope = [{ hub_id: "hub-soundwave", project_id: "proj-cas", session_id: null, operations: ["operator_message"] }];
   return { cloud, machine, machineKeys, target, scope };
 }
@@ -117,6 +117,8 @@ describe("offline operator messages (§10)", () => {
     const { cloud, target, scope } = await setup();
     const phone = await device(cloud, "phone", scope);
     cloud.faults.push({ method: "POST", pathPrefix: "/api/operator/commands", status: 503, code: "temporarily_unavailable", times: 1 });
+    await expect(queueOfflineMessage(phone.context, { ...target, databaseId: undefined }, "old thread"))
+      .rejects.toMatchObject({ reason: "database_unknown" });
     const queued = await queueOfflineMessage(phone.context, target, "during outage");
     expect(queued.state).toBe("submitting");
     const [retried] = await syncCommands(phone.context);

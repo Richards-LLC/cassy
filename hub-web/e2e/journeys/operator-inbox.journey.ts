@@ -296,7 +296,7 @@ function supervisorTurn(promptId: number, prompt: string, at: string) {
     v: 1,
     event_id: `evt-${promptId}`,
     session_name: SESSION,
-    snapshot: { schema_version: 1, prompt_id: promptId, source: "supervisor", target: "operator", prompt, summary: "", kind: "answer", created_at: at, factory_session: SESSION, attachments: [] },
+    snapshot: { schema_version: 1, database_id: "fixture-db", prompt_id: promptId, source: "supervisor", target: "operator", prompt, summary: "", kind: "answer", created_at: at, factory_session: SESSION, attachments: [] },
   };
 }
 
@@ -474,7 +474,7 @@ test("HUB-J19 terminal question and supervisor answer survive cloud replay on tw
   await cloud.enrollMachine(HUB, [PROJECT], new Uint8Array(await crypto.subtle.exportKey("raw", commandKey.publicKey)), "soundwave");
   await cloud.appendSessionEvent({ hubId: HUB, projectId: PROJECT, sessionId, plaintext: {
     type: "cas.operator.turn", v: 1, session_name: SESSION,
-    snapshot: { prompt_id: 301, source: "terminal", target: "terminal-history", prompt: "What changed in Violet today?", operator: null, factory_session: SESSION, created_at: journeyDay(1, 12) },
+    snapshot: { database_id: "fixture-db", prompt_id: 301, source: "terminal", target: "terminal-history", prompt: "What changed in Violet today?", operator: null, factory_session: SESSION, created_at: journeyDay(1, 12) },
   } });
   await cloud.appendSessionEvent({ hubId: HUB, projectId: PROJECT, sessionId, plaintext: supervisorTurn(302, JSON.stringify({
     schema_version: 2, reply_to: 301, message: "<cas-message-quiet/>\n**Two fixes landed.**", summary: "", device_id: "*", kind: "answer", attachments: [],
@@ -527,7 +527,7 @@ async function replyUpgradeCloud(enabled = true) {
   await cloud.enrollMachine(HUB, [PROJECT], new Uint8Array(await crypto.subtle.exportKey("raw", key.publicKey)), "soundwave");
   await cloud.appendSessionEvent({ hubId: HUB, projectId: PROJECT, sessionId, plaintext: {
     type: "cas.operator.turn", v: 1, session_name: SESSION,
-    snapshot: { prompt_id: 874, source: "terminal", target: "terminal-history", prompt: "Keep this conversation.", operator: null, factory_session: SESSION, created_at: journeyDay(1, 12) },
+    snapshot: { database_id: "fixture-db", prompt_id: 874, source: "terminal", target: "terminal-history", prompt: "Keep this conversation.", operator: null, factory_session: SESSION, created_at: journeyDay(1, 12) },
   } });
   return cloud;
 }

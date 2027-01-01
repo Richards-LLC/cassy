@@ -1082,6 +1082,7 @@ function createConnection(machine: StoredMachine): HubConnectionSupervisor {
         const prior = previous.get(item.name);
         return !prior || item.database_id !== prior.database_id || item.operator_feed_id !== prior.operator_feed_id;
       });
+      settleSendsForStoppedSessions(machine, items);
       sessions.set(machine.id, items);
       if (!conversationPersistenceBlocked.has(machine.id)) {
         catalogCache.save(machine.id, items);
@@ -1112,7 +1113,6 @@ function createConnection(machine: StoredMachine): HubConnectionSupervisor {
         if (sessionStopped(item)) supervisorCommands.get(sessionKey(machine.id, item.name))?.ended(item.ended?.reason ?? "daemon_stopped");
       }
       retireEndedSessionNotices(machine.id, items);
-      settleSendsForStoppedSessions(machine, items);
       refreshCardStatuses(machine.id, items);
       const project = epicSessions().filter(entry => entry.machineId === machine.id).map(entry => entry.session.name);
       for (const item of items) {
@@ -1172,6 +1172,7 @@ function createConnection(machine: StoredMachine): HubConnectionSupervisor {
       updateConversationViews(); renderConversationList();
     },
     onOperatorMessage: (session, message) => {
+      if (sendJournal.wasRemoved(machine.id, sessionScope(machine, session).databaseId, message.notification_id, message.at)) return;
       conversationHistory(sessionKey(machine.id, session), session).hydrateSend(message);
       updateConversationViews(); renderConversationList();
       if (selectedMachineId === machine.id && selectedSession === session) render();
@@ -1220,7 +1221,7 @@ function createConnection(machine: StoredMachine): HubConnectionSupervisor {
     onOperatorReply: (session, reply, frameFence) => {
       if (isOperatorNotice(reply)) { void applyOperatorNotice(machine, session, reply, frameFence); return; }
       const owner = sessions.get(machine.id)?.find(item => item.name === session);
-      if (sendJournal.wasRemoved(machine.id, owner?.database_id, reply.notification_id)) return;
+      if (sendJournal.wasRemoved(machine.id, owner?.database_id, reply.notification_id, reply.at)) return;
       void persistDeviceReply(machine, session, reply, frameFence);
       conversationHistory(sessionKey(machine.id, session), session).receive({ ...reply, device_persisted: false }, Date.now(), session);
       scheduleReceiptCheck(sessionKey(machine.id, session));
@@ -1251,7 +1252,7 @@ function createConnection(machine: StoredMachine): HubConnectionSupervisor {
       if (cursor.receive(page)) countUsage("history.older");
       const history = conversationHistory(key, session);
       const owner = sessions.get(machine.id)?.find(item => item.name === session);
-      const retained = (row: { notification_id: number }) => !sendJournal.wasRemoved(machine.id, owner?.database_id, row.notification_id);
+      const retained = (row: { notification_id: number; at: string }) => !sendJournal.wasRemoved(machine.id, owner?.database_id, row.notification_id, row.at);
       if (page.open_attention !== undefined) {
         const through = Math.max(0, ...page.messages.map(row => row.notification_id), ...page.replies.map(row => row.notification_id), ...page.open_attention.map(row => row.notification_id));
         history.setOpenAttention(page.open_attention.filter(retained).map(reply => ({ ...reply, device_persisted: false })), through);
@@ -3618,7 +3619,7 @@ sendJournal.onChange = () => {
       for (const { session } of await sendJournal.scopes(machine)) {
         const scope = sessionScope(machine, session);
         const key = sessionKey(machine.id, session);
-        const snapshot = await sendJournal.read(scope);
+        const snapshot = await recoverConversation(machine, scope);
         if (scopeKey(scope) !== scopeKey(sessionScope(machine, session))) continue;
         pendingThreadScopes.set(key, scopeKey(scope));
         persistedSends.set(key, snapshot.sends);
@@ -3691,6 +3692,22 @@ function persistPendingSends(): Promise<void> {
   return journalWrites;
 }
 
+async function recoverConversation(machine: StoredMachine, scope: DeliveryScope) {
+  const owner = sessions.get(machine.id)?.find(item => item.name === scope.session);
+  const stopped = owner ? sessionStopped(owner) : connections.get(machine.id)?.isSessionEnded(scope.session);
+  const snapshot = await sendJournal.read(scope, stopped);
+  for (const send of snapshot.recoverable ?? []) {
+    const fingerprint = `${machine.id}:stopped-send:${send.id}`;
+    if (attention.some(item => item.fingerprint === fingerprint)) continue;
+    await addAttention(machine, undefined, "stopped_message", {
+      headline: "Saved message",
+      detail: "The original destination is unavailable. Copy this message from Details to send it again.",
+      severity: "critical", action: "none", payload: { session: scope.session, message: send.text }, fingerprint,
+    });
+  }
+  return snapshot;
+}
+
 function restoreStoredSends(machine: StoredMachine): void {
   if (restoredMachines.has(machine.id)) return;
   const restore = (async () => {
@@ -3705,7 +3722,7 @@ function restoreStoredSends(machine: StoredMachine): void {
       if (conversationPersistenceBlocked.has(machine.id)) return;
       const scope = sessionScope(machine, session);
       const key = sessionKey(machine.id, session);
-      const snapshot = await sendJournal.read(scope);
+      const snapshot = await recoverConversation(machine, scope);
       if (scopeKey(scope) !== scopeKey(sessionScope(machine, session))) continue;
       pendingThreadScopes.set(key, scopeKey(scope));
       persistedSends.set(key, snapshot.sends);
@@ -6239,7 +6256,7 @@ function enrollPairedInstallations(operatorInbox: OperatorInboxController): void
   }
 }
 
-const inboxStore = new IndexedDbInboxStore(window.indexedDB);
+const inboxStore = new IndexedDbInboxStore(window.indexedDB, undefined, sendJournal);
 let operatorInbox: Promise<OperatorInboxController> | undefined;
 let inboxView: InboxView | undefined;
 

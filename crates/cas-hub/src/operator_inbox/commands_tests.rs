@@ -202,7 +202,11 @@ fn rig() -> Rig {
 impl Rig {
     /// A device seals and submits a command (the browser does this in S4).
     fn submit(&self, id: &str, session_name: &str, project: &str, body: &str) {
-        self.submit_to(id, session_name, project, body, None);
+        let database = SqlitePromptQueueStore::open(&self.root)
+            .unwrap()
+            .commander_database_id()
+            .unwrap();
+        self.submit_to(id, session_name, project, body, Some(database));
     }
 
     fn submit_to(
@@ -358,7 +362,9 @@ fn a_shared_project_requires_a_unique_authenticated_database() {
     ];
     let process =
         || process_commands(&first.transport, &first.issuer, &first.principal, &roots).unwrap();
-    first.submit(CMD, SESSION_NAME, PROJECT, "unqualified");
+    first.submit_to(CMD, SESSION_NAME, PROJECT, "unqualified", None);
+    assert_eq!(first.process().rejected, 1);
+    first.submit_to("cmdFixture0003AbCdEfGhIjKl", SESSION_NAME, PROJECT, "ambiguous", None);
     assert_eq!(process().rejected, 1);
     let database = SqlitePromptQueueStore::open(&second.root)
         .unwrap()

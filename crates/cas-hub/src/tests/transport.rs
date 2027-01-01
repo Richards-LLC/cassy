@@ -16,6 +16,7 @@ fn operator_reply_relay_reaches_another_authenticated_device() {
         request_id: "request-shared".into(), preview: false,
     };
     let frame = serde_json::to_vec(&DaemonMessage::OperatorReply {
+        at: None,
         answered_ids: Vec::new(),
         notification_id: 42,
         reply_to: Some(41),

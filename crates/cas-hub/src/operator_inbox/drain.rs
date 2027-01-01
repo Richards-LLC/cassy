@@ -156,6 +156,8 @@ pub fn fetch_epoch_policy(
 /// The encrypted plaintext of one session event (DESIGN D3). Readable names
 /// travel only here, never in routing IDs.
 pub fn event_plaintext(claim: &OperatorCloudClaim) -> Result<Vec<u8>, DrainError> {
+    let snapshot: Value = serde_json::from_str(&claim.payload_snapshot)
+        .map_err(|_| DrainError::Store("frozen snapshot is not JSON".into()))?;
     if let Some((event, part)) = claim.event_id.split_once("_part_") {
         let size = SqlitePromptQueueStore::OPERATOR_PART_BYTES;
         let index: usize = part
@@ -169,13 +171,13 @@ pub fn event_plaintext(claim: &OperatorCloudClaim) -> Result<Vec<u8>, DrainError
             .ok_or_else(|| DrainError::Store("missing transport part".into()))?;
         return serde_json::to_vec(&json!({
             "type": "cas.operator.part", "v": 1, "event_id": event,
+            "database_id": snapshot["database_id"], "prompt_id": snapshot["prompt_id"],
+            "created_at": snapshot["created_at"],
             "index": index, "count": claim.payload_snapshot.len().div_ceil(size),
             "bytes": URL_SAFE_NO_PAD.encode(bytes)
         }))
         .map_err(|_| DrainError::Store("part encoding".into()));
     }
-    let snapshot: Value = serde_json::from_str(&claim.payload_snapshot)
-        .map_err(|_| DrainError::Store("frozen snapshot is not JSON".into()))?;
     serde_json::to_vec(&json!({
         "type": "cas.operator.turn",
         "v": 1,

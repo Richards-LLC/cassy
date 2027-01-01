@@ -516,6 +516,10 @@ export class InboxView {
       }
       return form;
     }
+    if (!thread.databaseId) {
+      form.append(el("p", {}, "This conversation has no verified destination. Copy your message to a live conversation."));
+      return form;
+    }
     const reply = field(document, { kind: "prose", id: "operator-inbox-reply", name: "reply", label: `Reply — ${machine.label ?? "the machine"} gets it when it’s back`, enter: "enter", lines: 3, required: true, attrs: { maxlength: "8000" } });
     const text = reply.control;
     const draftKey = thread.key;

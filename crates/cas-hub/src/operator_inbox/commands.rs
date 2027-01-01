@@ -163,7 +163,7 @@ fn verify_reservation(
 fn open_command(
     principal: &MachinePrincipal,
     reserved: &Reserved,
-) -> Result<(String, String, Option<String>), Refusal> {
+) -> Result<(String, String, String), Refusal> {
     let secret = principal.command_secret().ok_or(Refusal::Decrypt)?;
     let plain = cas_operator_crypto::open_command(
         &secret,
@@ -184,17 +184,14 @@ fn open_command(
     if value["type"] != "cas.operator.command" || value["operation"] != OPERATION {
         return Err(Refusal::Payload);
     }
-    let database = match value["v"].as_u64() {
-        Some(1) if value.get("database_id").is_none() => None,
-        Some(2) => Some(
-            value["database_id"]
-                .as_str()
-                .filter(|id| !id.is_empty())
-                .ok_or(Refusal::Payload)?
-                .to_owned(),
-        ),
-        _ => return Err(Refusal::Payload),
-    };
+    if value["v"] != 2 {
+        return Err(Refusal::Payload);
+    }
+    let database = value["database_id"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .ok_or(Refusal::Payload)?
+        .to_owned();
     let session_name = value["session_name"].as_str().ok_or(Refusal::Payload)?;
     let body = value["body"].as_str().ok_or(Refusal::Payload)?;
     if body.trim().is_empty() || body.len() > 32 * 1024 {
@@ -246,12 +243,12 @@ fn send_receipt(
 }
 
 // Recheck the live binding when opening each candidate. A path can be
-// reused after discovery. Old commands are safe only on a unique route.
+// reused after discovery. The project alone never identifies a database.
 fn command_queue(
     roots: &[(String, std::path::PathBuf)],
     principal: &MachinePrincipal,
     project: &str,
-    database: Option<&str>,
+    database: &str,
 ) -> Option<SqlitePromptQueueStore> {
     let mut selected = None;
     for (_, root) in roots.iter().filter(|(id, _)| id == project) {
@@ -264,10 +261,8 @@ fn command_queue(
         {
             return None;
         }
-        if let Some(id) = database {
-            if queue.commander_database_id().ok()? != id {
-                continue;
-            }
+        if queue.commander_database_id().ok()? != database {
+            continue;
         }
         if selected.is_some() {
             return None;
@@ -360,9 +355,7 @@ pub fn process_commands(
                 continue;
             }
         };
-        let Some(queue) =
-            command_queue(roots, principal, &reserved.project_id, database.as_deref())
-        else {
+        let Some(queue) = command_queue(roots, principal, &reserved.project_id, &database) else {
             let receipt = rejection_receipt_id(command_id);
             if send_receipt(
                 transport,

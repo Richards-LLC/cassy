@@ -626,6 +626,10 @@ describe("journal privacy and immutable replay", () => {
     reload.restore(history, detached, [{ ...rows[0], persistedAt: 3000, reply: { ...reply, notification_id: 40, message: "Older page" } }], []);
     expect(history.events).toHaveLength(0);
     expect(history.earlierSessions()[0].events.map(row => row.kind === "reply" && row.value.message)).toEqual(["Older page", "Reply", "Inbox only"]);
+    history.receive(reply);
+    reload.restore(history, detached, rows, [inbox]);
+    expect(history.events).toHaveLength(1);
+    expect(history.earlierSessions()[0].events.map(row => row.kind === "reply" && row.value.message)).toEqual(["Older page", "Inbox only"]);
     history.resetOrigin();
     reload.restore(history, { ...origin, database_id: "replacement" }, rows, [inbox, { ...inbox, databaseId: undefined }]);
     expect(history.events).toHaveLength(0);
@@ -646,6 +650,40 @@ describe("journal privacy and immutable replay", () => {
     const replacement = { ...origin, database_id: "replacement" };
     await retry.catalog(machine, [replacement], true);
     expect(await retry.persistReply(deliveryScope(machine, session.name, replacement), reply, fence)).toBe(true);
+  });
+  it("uses the original date after a v1-only removal and accepts fresh replies with or without database IDs", async () => {
+    const { a, make, db } = journals();
+    await a.read(scope);
+    await seedRows(db, { blocks: [{ key: JSON.stringify(["revoked", scope.hub, "old"]), credentialId: "old" }] });
+    for (const origin of [scope, { ...scope, databaseId: "newly-qualified" }]) {
+      const journal = make();
+      const old = { ...reply, at: new Date(500).toISOString() };
+      expect(await journal.persistReply(origin, old, fence)).toBe(false);
+      expect(journal.wasRemoved(scope.hub, origin.databaseId, 42, old.at)).toBe(true);
+      const fresh = { ...reply, at: new Date(2000).toISOString(), message: "New" };
+      expect(await journal.persistReply(origin, fresh, fence)).toBe(true);
+      expect(journal.wasRemoved(scope.hub, origin.databaseId, 42, fresh.at)).toBe(false);
+    }
+  });
+  it("imports only this installation’s old sends and keeps unresolved text without dispatching", async () => {
+    const { a, make, db } = journals();
+    await a.read(scope);
+    const other = { ...scope, hub: "other" };
+    const row = (s: DeliveryScope) => ({ scope: s, key: JSON.stringify([scopeKey(s), "held"]), send: send("held"), revision: 1, updatedAt: 1000 });
+    await seedRows(db, { sends: [row(scope), row(other)] });
+    const current = { ...scope, databaseId: "new" };
+    expect(await make().read(current)).toMatchObject({ sends: [], recoverable: [{ text: "message held", state: "error" }] });
+    const remaining = await new Promise<unknown[]>(resolve => {
+      const request = db.open(DELIVERY_DB, 1);
+      request.onsuccess = () => {
+        const read = request.result.transaction("sends").objectStore("sends").getAll();
+        read.onsuccess = () => { resolve(read.result); request.result.close(); };
+      };
+    });
+    expect(remaining).toEqual([row(other)]);
+    const write = vi.fn(() => true);
+    await a.dispatch(scope, "held", fence, write);
+    expect(write).not.toHaveBeenCalled();
   });
   it("adopts this installation on enrollment and keeps held sends away from v1 and a replacement database", async () => {
     const { a, db, make } = journals();

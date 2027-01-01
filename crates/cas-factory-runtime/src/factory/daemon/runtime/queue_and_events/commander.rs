@@ -461,6 +461,7 @@ impl FactoryDaemon {
                 self.open_operator_notices.insert(queued.id, subject);
             }
             let reply = crate::factory::DaemonMessage::OperatorReply {
+                at: Some(queued.created_at.to_rfc3339()),
                 answered_ids: payload.answered_ids,
                 notification_id: queued.id,
                 reply_to: payload.reply_to,

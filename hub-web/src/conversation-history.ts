@@ -75,6 +75,13 @@ export class ConversationHistory {
   private readonly retained = new Map<string, { event: ConversationEvent; database?: string }>();
 
   retainEarlier(key: string, event: ConversationEvent, database?: string): void {
+    // A conversation has one verified origin. A live row supersedes
+    // its detached copy whichever transport supplied the number first.
+    if (database) {
+      const id = durableSeq(event)!;
+      if (this.events.some(current => durableSeq(current) === id)) return;
+      key = String(id);
+    }
     this.retained.set(key, { event, database });
   }
 
@@ -359,6 +366,7 @@ export class ConversationHistory {
       this.keepEarlier({ kind: "send", value: { id: `history:${message.notification_id}`, target: message.target, text: message.text, state: incoming, notificationId: message.notification_id, stamped: message.stamped, deviceLabel: message.operator_label, ...(message.reply_to === undefined ? {} : { replyTo: message.reply_to }) }, at: ConversationHistory.timestamp(message.at), session: message.session }, message.session!);
       return;
     }
+    this.retained.delete(String(message.notification_id));
     if (message.client_ref) this.acknowledge({ client_ref: message.client_ref, notification_id: message.notification_id, target: message.target, stamped: message.stamped, operator_label: message.operator_label });
     const existing = this.events.find((event) => event.kind === "send" && event.value.notificationId === message.notification_id);
     if (existing?.kind === "send") {
@@ -496,6 +504,7 @@ export class ConversationHistory {
     return this.events.filter((event) => !(event.kind === "send" && event.value.dismissed && this.isFailedSend(event.value)));
   }
   acknowledge(receipt: MessageQueued): boolean {
+    this.retained.delete(String(receipt.notification_id));
     const optimistic = this.events.find((event) => event.kind === "send" && event.value.id === receipt.client_ref && event.value.target === receipt.target);
     const durable = this.events.find((event) => event.kind === "send" && event.value.notificationId === receipt.notification_id && event.value.target === receipt.target);
     const send = optimistic ?? durable;
@@ -616,6 +625,7 @@ export class ConversationHistory {
   }
   reply(reply: OperatorReply, at: number | undefined = Date.now(), session?: string, shownAt?: number, arrivedAt: number = Date.now(), placement: "time" | "durable" = "time", clockAhead = false, seenLive = false): void {
     if (this.events.some((event) => event.kind === "reply" && event.value.notification_id === reply.notification_id)) return;
+    this.retained.delete(String(reply.notification_id));
     const normalized = conversationReply(reply);
     const event: ConversationEvent = { kind: "reply", value: normalized, at, ...(shownAt === undefined ? {} : { shownAt }), arrivedAt, ...(clockAhead ? { clockAhead } : {}), ...(seenLive ? { seenLive } : {}), session };
     if (placement === "durable") this.insertDurable(event);

@@ -302,7 +302,8 @@ function promisify<T>(request: IDBRequest<T>): Promise<T> {
 export class IndexedDbInboxStore implements InboxStore {
   private db: Promise<IDBDatabase> | null = null;
 
-  constructor(private readonly factory: IDBFactory = indexedDB, private readonly name = DB_NAME) {}
+  constructor(private readonly factory: IDBFactory = indexedDB, private readonly name = DB_NAME,
+    private readonly journal?: Pick<import("../commander-journal").CommanderJournal, "commitEvents" | "forgetAccount">) {}
 
   private open(): Promise<IDBDatabase> {
     this.db ??= new Promise((resolve, reject) => {
@@ -433,6 +434,7 @@ export class IndexedDbInboxStore implements InboxStore {
   }
 
   async commitPage(page: PageCommit) {
+    if (this.journal && page.events.length) page = { ...page, events: await this.journal.commitEvents(page.events) };
     return this.tx(["events", "cursors"], "readwrite", async (tx) => {
       const cursors = tx.objectStore("cursors");
       const current = (await promisify(cursors.get([page.accountId, page.feedGeneration]))) as FeedCursor | undefined;
@@ -510,6 +512,7 @@ export class IndexedDbInboxStore implements InboxStore {
   }
 
   async wipe(accountId: string) {
+    await this.journal?.forgetAccount(accountId);
     await this.tx([...STORES], "readwrite", async (tx) => {
       const identity = tx.objectStore("identity");
       const current = (await promisify(identity.get("current"))) as InboxIdentity | undefined;

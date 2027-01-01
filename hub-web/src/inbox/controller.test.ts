@@ -302,7 +302,7 @@ describe("Cloud reply grant upgrades (proposal #174)", () => {
     expect((await owner.inbox.snapshot()).replyGrants!.requests).toHaveLength(1);
     await owner.inbox.decideReplyRequest(request.request_id, "approve");
     await reader.inbox.runOnce();
-    const command = await reader.inbox.queueMessage({ ...target, machineId: [...cloud.machines.keys()][0], sessionName: "amber-fox-29" }, "Now I can reply");
+    const command = await reader.inbox.queueMessage({ ...target, databaseId: "fixture-db", machineId: [...cloud.machines.keys()][0], sessionName: "amber-fox-29" }, "Now I can reply");
     expect(command.state).toBe("pending_machine");
     expect(reader.store.identity!.deviceId).toBe(id);
     expect(reader.store.identity!.signingKey).toBe(before.signingKey);

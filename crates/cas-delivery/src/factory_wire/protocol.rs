@@ -814,6 +814,8 @@ daemon_message! {
     /// handed to the daemon's connected hub transport.
     OperatorReply {
         notification_id: i64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<String>,
         #[serde(default)]
         reply_to: Option<i64>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]

@@ -2,7 +2,7 @@ import { IDBFactory } from "fake-indexeddb";
 import { CommanderJournal } from "../commander-journal";
 import { describe, expect, it } from "vitest";
 import { inboxThreads, projectInboxEvent } from "./projection";
-import type { InboxEvent } from "./store";
+import { IndexedDbInboxStore, type InboxEvent } from "./store";
 
 let sequence = 0;
 function event(plaintext: unknown, overrides: Partial<InboxEvent> = {}): InboxEvent {
@@ -145,6 +145,16 @@ describe("inbox projection", () => {
     await first.purge("hub-1", fence);
     const next = event(hubTurn({ database_id: "db", prompt_id: 43, target: "operator", prompt: "new" }));
     const other = event(hubTurn({ database_id: "db", prompt_id: 42, target: "operator", prompt: "other" }), { hubId: "other" });
-    expect(await journal().retainedEvents([...parts, next, other])).toEqual([other, next]);
+    const writer = journal(), inbox = new IndexedDbInboxStore(db, "inbox", writer);
+    const old = event(hubTurn({ database_id: "db", prompt_id: 42, target: "operator", prompt: "removed" }));
+    await inbox.commitPage({ accountId: "acct", feedGeneration: "1", cursor: "50", intervals: [], events: [...parts, old, next, other] });
+    const legacy = new IndexedDbInboxStore(db, "inbox");
+    const stored = await legacy.events("acct", "1");
+    expect(stored.map(row => row.eventId)).toEqual([next.eventId, other.eventId]);
+    expect(stored.every(row => !row.plaintext)).toBe(true);
+    expect(await journal().retainedEvents(stored)).toEqual([next, other]);
+    expect(await journal().retainedEvents([...parts, next, other])).toEqual([next, other]);
+    await inbox.wipe("acct");
+    expect(await journal().retainedEvents(stored)).toEqual([]);
   });
 });

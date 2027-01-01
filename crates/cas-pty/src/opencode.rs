@@ -188,7 +188,7 @@ impl OpenCodeAt {
 
     /// Every model a new launch from here could name, as `provider/model`.
     pub fn models(&self) -> Result<Vec<String>, String> {
-        with_fresh_database(&self.config("model-list", None)?, |config, _| listed_models(config))
+        with_fresh_database(&self.config("model-list", None)?, |config, _| listed_models(config, None))
     }
 
     /// Check the DeepSeek API login that OpenCode imports for a new worker.
@@ -270,8 +270,18 @@ fn settings_in_force(config: &PtyConfig, budget: Duration) -> Result<Settings, S
     Settings::parse(&output.stdout)
 }
 
-/// The models OpenCode offers `config`.
-fn listed_models(config: &PtyConfig) -> Result<Vec<String>, String> {
+/// Whether `line` is a model's `provider/model` name and nothing else. Plugins
+/// and wrappers print to the same output, and what they say may be private.
+fn is_model_selector(line: &str) -> bool {
+    let only = |part: &str, marks: &str| !part.is_empty() && part.chars().all(|c| c.is_ascii_alphanumeric() || marks.contains(c));
+    line.split_once('/').is_some_and(|(provider, model)| {
+        only(provider, "._-") && model.split('/').all(|part| only(part, "._-:@~+"))
+    })
+}
+
+/// The models OpenCode offers `config`. `named` is the one it is to launch, which
+/// the user's settings may give a name of any form.
+fn listed_models(config: &PtyConfig, named: Option<&str>) -> Result<Vec<String>, String> {
     // Listing models starts the configured MCP servers and plugins. Under this
     // launch's identity they would register the agent before it exists.
     let mut listing = config.clone();
@@ -288,7 +298,7 @@ fn listed_models(config: &PtyConfig) -> Result<Vec<String>, String> {
         // Never relay the output: an error can quote a key or a private address.
         return Err("OpenCode stopped with an error before it listed its models. Run `opencode models` on this profile to see why".to_string());
     }
-    Ok(output.stdout.lines().map(str::trim).filter(|line| line.contains('/')).map(str::to_string).collect())
+    Ok(output.stdout.lines().map(str::trim).filter(|line| is_model_selector(line) || Some(*line) == named).map(str::to_string).collect())
 }
 
 /// Make the launch run the model it names, or say why it cannot.
@@ -367,7 +377,7 @@ fn settled_settings(config: &PtyConfig) -> Result<(usize, String), String> {
     if model == DEEPSEEK_MODEL {
         check_deepseek_login(config)?;
     }
-    let listed = listed_models(config)?;
+    let listed = listed_models(config, Some(&model))?;
     if !listed.contains(&model) {
         let available = if listed.is_empty() { "none".to_string() } else { listed.join(", ") };
         return Err(format!(

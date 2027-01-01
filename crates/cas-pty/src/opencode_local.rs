@@ -126,6 +126,13 @@ impl Settings {
         if hosted_route(provider).is_some() {
             return Err(format!("{provider} is a hosted provider, so {selector} is not a local model"));
         }
+        // Match the catalog: a server ID behind a configured alias is not
+        // an independent choice that can bypass the alias's settings.
+        if self.is_off(provider, id) || (!id.is_empty() && !self.defines(provider, id)
+            && self.model_names(provider).any(|name| self.served(provider, name) == id))
+        {
+            return Err(format!("{selector} is disabled or listed under another name in OpenCode's settings"));
+        }
         if id.contains('#') {
             return Err(format!(
                 "OpenCode reads what follows `#` in {selector} as an effort. Give the model a name without it in OpenCode's settings"
@@ -164,6 +171,12 @@ impl Settings {
     /// The server's name for a model.
     fn served<'a>(&'a self, provider: &str, id: &'a str) -> &'a str {
         self.model(provider, id).find_map(|model| model["modelID"].as_str()).unwrap_or(id)
+    }
+
+    fn model_names(&self, provider: &str) -> impl Iterator<Item = &String> {
+        self.provider(provider)
+            .filter_map(|entry| entry["models"].as_object())
+            .flat_map(|models| models.keys())
     }
 
     fn providers(&self) -> BTreeSet<&String> {
@@ -209,11 +222,7 @@ impl Settings {
         let mut server_problems = Vec::new();
         for provider in providers {
             let earlier = found.len();
-            let defined: BTreeSet<&String> = self
-                .provider(provider)
-                .filter_map(|entry| entry["models"].as_object())
-                .flat_map(|models| models.keys())
-                .collect();
+            let defined: BTreeSet<&String> = self.model_names(provider).collect();
             // The settings decide about each model they define, under its name
             // there and the server's: the live list does not offer it again.
             let mut covered: BTreeSet<String> =

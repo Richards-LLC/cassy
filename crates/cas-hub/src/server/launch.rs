@@ -6,6 +6,7 @@ use axum::Json;
 use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
+use futures_util::{StreamExt, stream};
 use serde::{Deserialize, Serialize};
 
 use super::{HubState, authorize, launch_error, unauthorized, unauthorized_for, valid_session_name, with_cors};
@@ -36,22 +37,36 @@ pub(super) fn with_opencode<T>(
     Some(read(&environment, project.or_else(dirs::home_dir)?))
 }
 
-fn opencode_catalog(environment: &LaunchEnvironment, folder: std::path::PathBuf) -> Result<serde_json::Value, String> {
-    let profiles = launch_env::opencode_profiles().map_err(|error| error.to_string())?;
-    let short = profiles.len() == 1;
-    let mut rows = Vec::new();
-    for profile in profiles {
-        let mut row = serde_json::json!({"name": profile.name, "is_default": profile.root.is_none(), "logged_in": false});
-        // Failure of one profile must leave the other choices usable.
-        match opencode_launch_models(&opencode_at(environment, folder.clone(), profile)) {
-            Ok(models) if short => return Ok(serde_json::json!({"installed": true, "profiles": [], "models": models})),
-            Ok(models) => row["models"] = serde_json::json!(models),
-            Err(error) if short => return Err(error),
-            Err(_) => row["error"] = "cli_probe_failed".into(),
-        }
-        rows.push(row);
+async fn opencode_catalog(project: Option<std::path::PathBuf>) -> Result<Option<serde_json::Value>, ()> {
+    // Leave room for the rest of the launch sheet inside Commander's 10s budget.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(7);
+    let discover = tokio::task::spawn_blocking(move || with_opencode(project, |environment, folder| {
+        let profiles = launch_env::opencode_profiles().map_err(|error| error.to_string())?;
+        Ok(profiles.into_iter().map(|profile| {
+            let row = serde_json::json!({
+                "name": profile.name, "is_default": profile.root.is_none(),
+                "logged_in": false, "error": "cli_probe_failed",
+            });
+            (row, opencode_at(environment, folder.clone(), profile))
+        }).unzip::<_, _, Vec<_>, Vec<_>>())
+    }));
+    let Some(discovered) = tokio::time::timeout_at(deadline, discover).await.map_err(|_| ())?.map_err(|_| ())?
+        else { return Ok(None) };
+    let (mut rows, profiles) = discovered.map_err(|_| ())?;
+    let mut probes = stream::iter(profiles.into_iter().enumerate())
+        .map(|(index, at)| tokio::task::spawn_blocking(move || (index, opencode_launch_models(&at))))
+        .buffer_unordered(4);
+    // Preserve discovery order and leave failed or overdue rows unavailable.
+    while let Ok(Some(result)) = tokio::time::timeout_at(deadline, probes.next()).await {
+        let Ok((index, Ok(models))) = result else { continue };
+        rows[index].as_object_mut().unwrap().remove("error");
+        rows[index]["models"] = serde_json::json!(models);
     }
-    Ok(serde_json::json!({"installed": true, "profiles": rows}))
+    if rows.len() == 1 {
+        let models = rows[0].get("models").ok_or(())?;
+        return Ok(Some(serde_json::json!({"installed": true, "profiles": [], "models": models})));
+    }
+    Ok(Some(serde_json::json!({"installed": true, "profiles": rows})))
 }
 
 #[derive(Deserialize)]
@@ -100,7 +115,7 @@ pub(super) async fn launch_profiles<R: SessionReadModel>(
     .flatten()
     .map(|cli| cli.backend().name());
     let project = project_cas_root.as_deref().and_then(std::path::Path::parent).map(std::path::Path::to_path_buf);
-    let opencode = tokio::task::spawn_blocking(move || with_opencode(project, opencode_catalog));
+    let opencode = tokio::spawn(opencode_catalog(project));
     let hooks = state.hooks;
     let gateway_root = project_cas_root.clone();
     let gateway = tokio::task::spawn_blocking(move || match gateway_root {
@@ -147,8 +162,8 @@ pub(super) async fn launch_profiles<R: SessionReadModel>(
     let grok = profile_envelope(grok);
     let agy = profile_envelope(agy);
     let opencode = match opencode.await {
-        Ok(None) => serde_json::json!({"installed": false, "profiles": []}),
-        Ok(Some(Ok(catalog))) => catalog,
+        Ok(Ok(None)) => serde_json::json!({"installed": false, "profiles": []}),
+        Ok(Ok(Some(catalog))) => catalog,
         _ => serde_json::json!({"installed": true, "profiles": [], "error": "cli_probe_failed"}),
     };
     let recommended_cli = configured_cli.or_else(|| gateway
@@ -420,6 +435,28 @@ mod launch_profile_tests {
     use super::{LaunchSessionRequest, StatusCode, profile_envelope, selected_profile};
 
     #[test]
+    fn opencode_reattachment_requires_the_same_profile_and_model() {
+        let pending = super::PendingLaunch {
+            name: "demo".into(), started: super::Instant::now(), profile: "work".into(), model: Some("local/a".into()),
+        };
+        let mut running = crate::hub::SupervisorAccount {
+            cli: cas_mux::SupervisorCli::OpenCode, key: Some("opencode:work".into()), model: pending.model.clone(),
+            selector: None, gateway: false, opencode: None,
+        };
+        for (profile, model, matches) in [
+            ("work", Some("local/a"), true), ("main", Some("local/a"), false),
+            ("work", Some("local/b"), false), ("work", None, false),
+        ] {
+            assert_eq!(pending.matches(profile, model), matches);
+            assert_eq!(super::can_attach(Some(&running), profile, model), matches);
+        }
+        running.key = None;
+        assert!(!super::can_attach(Some(&running), "main", Some("local/a")));
+        assert!(!super::can_attach(None, "work", Some("local/a")));
+        assert!(super::can_attach(None, "main", None));
+    }
+
+    #[test]
     fn only_listed_logged_in_profiles_are_selectable() {
         let rows = vec![
             crate::hub::launch_env::LaunchProfile {
@@ -575,11 +612,40 @@ mod launch_profile_tests {
     }
 }
 
+pub(super) struct PendingLaunch {
+    name: String,
+    started: Instant,
+    profile: String,
+    // Only OpenCode requests specify a model.
+    model: Option<String>,
+}
+
+impl PendingLaunch {
+    fn matches(&self, profile: &str, model: Option<&str>) -> bool {
+        self.model.as_deref() == model && (model.is_none() || self.profile == profile)
+    }
+}
+
+fn can_attach(account: Option<&crate::hub::SupervisorAccount>, profile: &str, model: Option<&str>) -> bool {
+    match account {
+        Some(account) if account.cli == cas_mux::SupervisorCli::OpenCode => {
+            model.is_some() && account.model.as_deref() == model
+                && account.key.as_deref().and_then(|key| key.strip_prefix("opencode:")) == Some(profile)
+        }
+        _ => model.is_none(),
+    }
+}
+
+fn launch_conflict() -> Response {
+    launch_error(StatusCode::CONFLICT, "session_conflict",
+        "Open the current session or stop it before choosing another OpenCode profile or model.")
+}
+
 fn launch_session_blocking(
     request: LaunchSessionRequest,
     auth: &AuthStore,
     context: &AuthContext,
-    launches: &Mutex<HashMap<std::path::PathBuf, (String, Instant, String)>>,
+    launches: &Mutex<HashMap<std::path::PathBuf, PendingLaunch>>,
     hooks: &crate::hub::HubRuntimeHooks,
 ) -> Response {
     let mut trace = crate::timings::Trace::new(crate::timings::Kind::Launch);
@@ -770,6 +836,10 @@ fn launch_session_blocking(
                 .as_deref()
                 == Some(root.as_path())
     }) {
+        let account = crate::hub::supervisor_account(existing);
+        if !can_attach(account.as_ref(), &chosen_profile, model) {
+            return launch_conflict();
+        }
         pending.remove(&root);
         return (
             StatusCode::OK,
@@ -777,11 +847,15 @@ fn launch_session_blocking(
         )
             .into_response();
     }
-    if let Some((name, started, profile)) = pending.get(&root) {
+    if let Some(launch) = pending.get(&root) {
+        let PendingLaunch { name, started, profile, .. } = launch;
         // A start that already ended (a refused supervisor leaves a receipt) no longer holds the project.
         let ended = !sessions.iter().any(|session| &session.name == name && session.is_running)
             && cas_sessions::session::SessionManager::new().recorded_birth(name).is_some();
         if started.elapsed() < Duration::from_secs(90) && !ended {
+            if !launch.matches(&chosen_profile, model) {
+                return launch_conflict();
+            }
             return (
                 StatusCode::ACCEPTED,
                 Json(serde_json::json!({"session":name, "attached":false, "profile":profile})),
@@ -930,7 +1004,9 @@ fn launch_session_blocking(
     ) {
         tracing::warn!(session = %name, %error, "launched factory but could not write placement audit");
     }
-    pending.insert(root, (name.clone(), Instant::now(), chosen_profile.clone()));
+    pending.insert(root, PendingLaunch {
+        name: name.clone(), started: Instant::now(), profile: chosen_profile.clone(), model: model.map(str::to_owned),
+    });
     (
         StatusCode::ACCEPTED,
         Json(serde_json::json!({"session":name, "attached":false, "placement":placement, "profile":chosen_profile, "account_links":account_links})),

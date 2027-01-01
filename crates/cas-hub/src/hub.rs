@@ -1131,7 +1131,7 @@ pub fn project_session(session: &SessionInfo, hooks: &HubRuntimeHooks) -> HubSes
     let account_email = account.as_ref().zip(home.as_deref()).and_then(|(account, home)| {
         session_account::provider(account.cli)?.login_email(home, account.selector.as_deref()?)
     });
-    let account_key = account.as_ref().zip(home.as_deref()).and_then(|(account, home)| session_account::key(account.cli, home, selector));
+    let account_key = account.as_ref().and_then(|account| account.key.clone());
     let usage = account.as_ref().zip(home.as_deref()).filter(|_| session.is_running)
         .and_then(|(account, home)| match &account.opencode {
             Some((root, id)) => Some(session_account::opencode(root, id)),
@@ -1219,6 +1219,8 @@ pub fn session_agent_models(session: &SessionInfo) -> Vec<crate::agent_model::Ag
 /// for it. Neither names/prompts nor the hub process's provider variables
 /// establish the account of another pane.
 struct SupervisorAccount {
+    key: Option<String>,
+    model: Option<String>,
     cli: cas_mux::SupervisorCli,
     selector: Option<std::path::PathBuf>,
     /// The supervisor's recorded transport is the home gateway.
@@ -1247,17 +1249,22 @@ fn supervisor_account(session: &SessionInfo) -> Option<SupervisorAccount> {
         .and_then(|cli| crate::harness_policy::parse_harness(cli))?;
     // Older registrations wrote CODEX_HOME here even for Claude. Require
     // the provider binding captured alongside the corrected selector.
-    let selector = agent.metadata.get("supervisor_account_harness").and_then(|recorded| {
-        if crate::harness_policy::parse_harness(recorded) != Some(cli) {
-            return None;
-        }
-        let selector = std::path::Path::new(agent.metadata.get("supervisor_account_dir")?);
-        selector.is_absolute().then(|| selector.to_path_buf())
-    });
+    let bound = agent.metadata.get("supervisor_account_harness")
+        .and_then(|recorded| crate::harness_policy::parse_harness(recorded)) == Some(cli);
+    let dir = agent.metadata.get("supervisor_account_dir");
+    let selector = dir.map(std::path::PathBuf::from).filter(|path| bound && path.is_absolute());
+    let key = if cli == cas_mux::SupervisorCli::OpenCode && bound && dir.is_none()
+        && agent.metadata.get("supervisor_account_profile").is_some_and(|name| name == cas_pty::MAIN_PROFILE)
+    {
+        Some("opencode:main".into())
+    } else {
+        dirs::home_dir().and_then(|home| session_account::key(cli, &home, selector.as_deref()))
+    };
+    let model = crate::agent_model::AgentModel::from_agent(&agent).model;
     let gateway = agent.metadata.get("supervisor_transport").is_some_and(|route| route == "gateway");
     let opencode = (cli == cas_mux::SupervisorCli::OpenCode)
         .then(|| (root, agent.cc_session_id.unwrap_or(agent.id)));
-    Some(SupervisorAccount { cli, selector, gateway, opencode })
+    Some(SupervisorAccount { cli, selector, key, model, gateway, opencode })
 }
 
 /// A session's metadata names the supervisor, but does not prove that the

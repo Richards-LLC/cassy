@@ -51,8 +51,7 @@ pub(super) fn key(cli: SupervisorCli, home: &Path, dir: Option<&Path>) -> Option
             Some(format!("{}:{name}", provider.name()))
         }
         (None, SupervisorCli::OpenCode) => {
-            let Some(dir) = dir else { return Some("opencode:main".into()) };
-            let name = dir.strip_prefix(home).ok()?.to_str()?.strip_prefix(".opencode-")?;
+            let name = dir?.strip_prefix(home).ok()?.to_str()?.strip_prefix(".opencode-")?;
             cas_pty::is_profile_name(name).then(|| format!("opencode:{name}"))
         }
         (None, SupervisorCli::Grok) => Some("grok:default".into()),

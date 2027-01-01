@@ -280,9 +280,13 @@ pub struct OpenCodeLaunchModel {
 pub fn public_opencode_selector(id: &str) -> bool {
     let Some((provider, model)) = id.split_once('/') else { return false };
     let component = |part: &str| {
+        let lower = part.to_ascii_lowercase();
         !part.is_empty() && !matches!(part, "." | "..")
             && part.bytes().all(|c| c.is_ascii_alphanumeric() || b"_.-+:".contains(&c))
-            && !part.to_ascii_lowercase().starts_with("sk-")
+            && !["sk-", "token", "key", "bearer", "auth", "secret", "credential", "password"]
+                .iter().any(|marker| lower.contains(marker))
+            && !["error", "warn", "debug", "trace", "info:", "fatal", "http:", "https:"]
+                .iter().any(|prefix| lower.starts_with(prefix))
     };
     component(provider) && !provider.contains(':') && model.split('/').all(component)
         && cas_core::secrets::first_secret(id).is_none()

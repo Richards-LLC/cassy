@@ -1065,12 +1065,24 @@ case "$*" in
   *--cassy-flag-check*) echo "  Unrecognized flag: --cassy-flag-check in command opencode" >&2; exit 1 ;;
   debug*)
     if [ "$OPENCODE_CONFIG_DIR" = "$HOME/.opencode-work/config/opencode" ]; then
-      echo '[{"info":{"providers":{"local":{"settings":{"baseURL":"ENDPOINT/v1"},"models":{"custom model":{},"gpt-6.3-astra":{}}}}}}]'
+      : > "$HOME/work-hit"
+      if [ -f "$OPENCODE_CONFIG_DIR/disabled" ]; then
+        echo '[{"info":{"providers":{"local":{"settings":{"baseURL":"ENDPOINT/v1"},"models":{"gpt-6.3-astra":{"disabled":true},"alias":{"disabled":true,"modelID":"grok-4.7"}}}}}}]'
+      else
+        echo '[{"info":{"providers":{"local":{"settings":{"baseURL":"ENDPOINT/v1"},"models":{"custom model":{},"gpt-6.3-astra":{}}}}}}]'
+      fi
     else
       : > "$HOME/home-hit"
+      # Main cannot finish until the second profile starts probing.
+      n=0
+      while [ ! -f "$HOME/work-hit" ]; do
+        n=$((n+1))
+        [ "$n" -lt 40 ] || exit 1
+        /bin/sleep 0.05
+      done
       echo '[{"info":{}}]'
     fi ;;
-  models*) printf 'local/gpt-6.3-astra\nlocal/custom model\nlocal/sk-private\nwarning /raw-secret\n' ;;
+  models*) printf 'local/gpt-6.3-astra\nlocal/custom model\nlocal/sk-private\nwarning /raw-secret\nlocal/prefix-sk-hidden\nlocal/accessToken:hidden\nlocal/api_key:hidden\nlocal/Bearer:hidden\nauth/hidden\nwarning/hidden\nlocal/ERROR:hidden\nhttps://example.invalid/hidden\n' ;;
   auth*) echo '[]' ;;
   --version) echo '2.7.0' ;;
 esac
@@ -1080,22 +1092,27 @@ esac
     assert_eq!(status, StatusCode::OK, "{catalog}");
     let profiles = &catalog["opencode"]["profiles"];
     assert_eq!(profiles[0]["name"], "main");
+    assert!(profiles[0]["models"].is_array(), "profile probes must overlap: {profiles}");
     assert_eq!(profiles[1]["name"], "work");
     let model = "local/gpt-6.3-astra";
     assert!(profiles[1]["models"].as_array().unwrap().iter().any(|row| {
         row["id"] == model && row["checked"] == true && row["local"] == true
     }), "{profiles}");
-    for private in ["custom model", "sk-private", "raw-secret"] {
+    for private in ["custom model", "sk-private", "raw-secret", "hidden"] {
         assert!(!catalog.to_string().contains(private), "{catalog}");
     }
 
     let home_hit = home.join("home-hit");
     std::fs::remove_file(&home_hit).unwrap();
+    // Both server IDs remain loaded, but the profile disabled their settings.
+    std::fs::write(settings.join("disabled"), "").unwrap();
     for (profile, selection, code) in [
         (None, model, "invalid_profile"),
         (Some("missing"), model, "invalid_profile"),
         (Some("work"), "local/sk-private", "invalid_model"),
         (Some("work"), "local/not-loaded", "model_unavailable"),
+        (Some("work"), model, "model_unavailable"),
+        (Some("work"), "local/grok-4.7", "model_unavailable"),
     ] {
         let (status, body) = fixture.call("POST", "/v1/sessions", Some(serde_json::json!({
             "target": target, "supervisor_cli": "opencode", "routing": "gateway",
@@ -1106,6 +1123,7 @@ esac
         assert!(!body.to_string().contains("sk-private"));
     }
 
+    std::fs::remove_file(settings.join("disabled")).unwrap();
     let launch = crate::hub::launch_env::resolve_for_launch(
         cas_mux::SupervisorCli::OpenCode, Some("work"), Some(&repo.join(".cas")), false,
     ).unwrap();

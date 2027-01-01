@@ -35,9 +35,16 @@ pub fn apply_factory_worker_metadata(agent: &mut Agent, clone_path: Option<&str>
                 .insert("supervisor_cli".to_string(), cli.clone());
             agent.metadata.remove("supervisor_account_dir");
             agent.metadata.remove("supervisor_account_harness");
+            agent.metadata.remove("supervisor_account_profile");
             let selector = match crate::harness_policy::parse_harness(&cli) {
                 Some(cas_mux::SupervisorCli::Claude) => Some(("CLAUDE_CONFIG_DIR", Some(".claude"))),
                 Some(cas_mux::SupervisorCli::Codex) => Some(("CODEX_HOME", Some(".codex"))),
+                Some(cas_mux::SupervisorCli::OpenCode) if std::env::var_os(cas_pty::opencode::ACCOUNT_ROOT_ENV).is_none() => {
+                    // Only this registration can distinguish main from a legacy, unbound session.
+                    agent.metadata.insert("supervisor_account_harness".into(), cli.clone());
+                    agent.metadata.insert("supervisor_account_profile".into(), cas_pty::MAIN_PROFILE.into());
+                    None
+                }
                 Some(cas_mux::SupervisorCli::OpenCode) => Some((cas_pty::opencode::ACCOUNT_ROOT_ENV, None)),
                 _ => None,
             };

@@ -37,6 +37,8 @@ async fn conversation_catalog_uses_recorded_accounts_and_session_read_scope_cas_
         ("default-codex", "codex", Some(home.join(".codex")), None),
         ("grok", "grok", None, None),
         ("opencode", "opencode", None, None),
+        ("unbound", "opencode", None, None),
+        ("mismatched", "opencode", None, None),
         ("work", "opencode", Some(home.join(".opencode-work")), None),
         ("legacy", "claude", None, None),
         ("unknown", "new-harness", None, None),
@@ -64,7 +66,12 @@ async fn conversation_catalog_uses_recorded_accounts_and_session_read_scope_cas_
         agent.role = cas_types::AgentRole::Supervisor;
         agent.factory_session = Some(name.to_string());
         crate::mcp::daemon::apply_factory_worker_metadata(&mut agent, None);
-        if *name == "legacy" {
+        if *name == "unbound" {
+            agent.metadata.remove("supervisor_account_profile");
+            agent.metadata.remove("supervisor_account_harness");
+        } else if *name == "mismatched" {
+            agent.metadata.insert("supervisor_account_harness".into(), "codex".into());
+        } else if *name == "legacy" {
             // Old registrations have a selector but no proven provider binding.
             agent.metadata.remove("supervisor_account_harness");
         } else {
@@ -130,7 +137,7 @@ async fn conversation_catalog_uses_recorded_accounts_and_session_read_scope_cas_
             assert_eq!(row["supervisor_route"].as_str(), (*name == "claude").then_some("gateway"), "{name}");
         }
         let row = |name: &str| rows.iter().find(|row| row["name"] == name).unwrap();
-        for (name, key) in [("default-claude", Some("claude:main")), ("default-codex", Some("codex:main")), ("grok", Some("grok:default")), ("claude", None), ("legacy", None), ("opencode", Some("opencode:main")), ("work", Some("opencode:work"))] {
+        for (name, key) in [("default-claude", Some("claude:main")), ("default-codex", Some("codex:main")), ("grok", Some("grok:default")), ("claude", None), ("legacy", None), ("opencode", Some("opencode:main")), ("unbound", None), ("mismatched", None), ("work", Some("opencode:work"))] {
             assert_eq!(row(name)["account"].as_str(), key, "{name}");
         }
         assert_eq!(row("default-claude")["usage"]["source"], "Claude Code statusline snapshot");

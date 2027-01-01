@@ -66,7 +66,7 @@ pub use opencode::{
     OpenCodeSessionState, OpenCodeToolAttribution, load_opencode_session_state,
     merge_opencode_projection, opencode_plugin_path, opencode_session_state_path, opencode_session_transcript_path,
     opencode_supervisor_role_prompt, persist_opencode_plugin, persist_opencode_session_state,
-    opencode_model_answer, opencode_model_answer_path, opencode_model_request_path, render_opencode_config, request_opencode_model,
+    opencode_model_answer, opencode_model_answer_path, opencode_model_request_path, render_opencode_config, request_opencode_model, request_opencode_reload,
 };
 pub use pane::TerminalSnapshot;
 pub use pane::{LONE_ESC_WAIT, Pane, PaneBackend, PaneId, PaneKind, PayloadWrite, UserInputKind};

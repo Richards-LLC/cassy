@@ -66,7 +66,17 @@ const transform = (domain) => async (change) => {
   return { dispose: async () => { catalog.edits = catalog.edits.filter((other) => other !== edit); rebuild(); } };
 };
 rebuild();
+const servers = new Map([['cas', ['cas', 'serve']], ['other', ['other']]]);
+const reloads = [];
 const stop = await plugin.setup({
+  mcp: {
+    async transform(edit) {
+      const saved = new Map(servers);
+      edit({ remove: name => servers.delete(name) });
+      return { dispose: async () => { for (const [name, config] of saved) servers.set(name, config); } };
+    },
+    async reload() { reloads.push([...servers.keys()].sort()); },
+  },
   tool: { hook: async (name, callback) => { hooks[name] = callback; } },
   session: {
     hook: async (name, callback) => { hooks[name] = callback; },
@@ -93,6 +103,15 @@ after(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
+test('reconnect removes only cas and restores its tools in the same conversation', async () => {
+  const request = join(root, '.cas/opencode/sessions/opencode-test.reload-request.json');
+  const session = (await state()).opencode_session_id;
+  await writeFile(request, JSON.stringify(Date.now() + 10000));
+  for (let n = 0; n < 100 && reloads.length < 2; n++) await new Promise(resolve => setTimeout(resolve, 25));
+  assert.deepEqual(reloads, [['other'], ['cas', 'other']]);
+  assert.deepEqual(servers.get('cas'), ['cas', 'serve']);
+  assert.equal((await state()).opencode_session_id, session);
+});
 test('records busy, idle and tools of its own session only', async () => {
   assert.equal((await state()).opencode_session_id, 'ses_own');
   assert.equal((await state()).liveness, 'idle');

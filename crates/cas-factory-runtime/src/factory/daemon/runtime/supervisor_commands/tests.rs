@@ -1530,6 +1530,7 @@ pub async fn a_restarted_opencode_supervisor_replaces_the_one_it_killed() {
         ("opencode", r#"[ "$1" = models ] && { echo qwencloud/qwen3.8-max; exit 0; }
 [ "$1" = debug ] && { echo '[]'; exit 0; }
 for flag; do [ "$flag" = --cassy-flag-check ] && { echo "Unrecognized flag: $flag" >&2; exit 1; }; done
+printf '%s\n' "$CAS_SESSION_ID" "$CAS_OPENCODE_SESSION_ID" "$@" > "$CAS_ROOT/launch"
 exec /bin/sleep 30"#),
     ] {
         std::fs::write(bin.join(name), format!("#!/bin/sh\n{body}\n")).unwrap();
@@ -1558,9 +1559,22 @@ exec /bin/sleep 30"#),
     running.factory_session = Some(daemon.session_name.clone());
     running.machine_id = Some(cas_types::Agent::get_or_generate_machine_id());
     store.register(&running).unwrap();
+    std::fs::write(cas.join("config.toml"), "[harness.opencode]\ntransport = 'pty'\n").unwrap();
+    daemon.app.mux.supervisor().unwrap().set_harness_session_id("killed");
+    let mut state = cas_mux::OpenCodeSessionState::new("killed", root.path().to_string_lossy());
+    state.opencode_session_id = Some("ses_after_clear".into());
+    cas_mux::persist_opencode_session_state(&cas_mux::opencode_session_state_path(&cas, "killed"), &state).unwrap();
     daemon.app.restart_supervisor_pane("replacement").unwrap();
 
     let session = daemon.app.mux.get(&name).unwrap().harness_session_id().unwrap();
+    let args = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Ok(text) = std::fs::read_to_string(cas.join("launch")) && text.contains("--session\nses_after_clear") { break text; }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }).await.expect("restart uses the conversation selected after /clear");
+    assert!(args.starts_with(&format!("{session}\nses_after_clear\n")));
+    assert_ne!(session, "killed");
     let live: Vec<_> = store.list(Some(Active)).unwrap()
         .into_iter().filter(|agent| agent.name == name).map(|agent| (agent.id, agent.machine_id)).collect();
     assert_eq!(live, [(session, None)], "a named machine would refuse the new server its own row");

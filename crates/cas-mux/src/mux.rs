@@ -726,6 +726,7 @@ impl Mux {
             sup_teams,
             config.factory_session.as_deref(),
             false,
+            None,
         )?;
         if let Some(launch) = mux.supervisor_launch.as_mut() {
             launch.gateway_routed = gateway_routed;
@@ -1214,6 +1215,12 @@ impl Mux {
         {
             teams.lead_session_id = Some(lead.to_string());
         }
+        let resume = self.supervisor().filter(|_| launch.cli == SupervisorCli::OpenCode)
+            .and_then(|pane| {
+                let own = pane.harness_session_id()?;
+                let root = launch.cas_root.clone().unwrap_or_else(|| launch.cwd.join(".cas"));
+                crate::opencode::previous_conversation(&root, &own, pane.transport_kind())
+            });
         let (replacement, gateway_routed) = Pane::supervisor_with_gateway_requirement(
             &launch.name,
             launch.cwd.clone(),
@@ -1228,6 +1235,7 @@ impl Mux {
             launch.teams.as_ref(),
             self.factory_session.as_deref(),
             launch.gateway_routed,
+            resume.as_deref(),
         )?;
         launch.gateway_routed = gateway_routed;
         let name = launch.name.clone();

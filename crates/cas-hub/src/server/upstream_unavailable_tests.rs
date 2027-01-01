@@ -153,7 +153,7 @@ async fn supervisor_commands_require_control_confirmation_and_private_audited_re
     let mut pending = PendingRefs::new();
     pending.insert(("command-session".into(), "cmd-test".into()), PendingRefKind::SupervisorCommand);
     let mut receipt = SupervisorCommandReceipt { device_id: "another-device".into(), client_ref: "cmd-test".into(), command: SupervisorCommand::Compact,
-        phase: SupervisorCommandPhase::Observed, detail: "Native context reset observed".into(), output: String::new(), interactive: false };
+        phase: SupervisorCommandPhase::Observed, detail: "Native context reset observed".into(), output: String::new(), interactive: false, can_reload_now: false };
     let frame = |receipt| serde_json::to_vec(&DaemonMessage::SupervisorCommandReceipt { receipt }).unwrap();
     assert!(!admit_correlated_daemon_frame(&mut pending, "command-session", &trusted, &frame(receipt.clone())));
     receipt.device_id = context.device_id;

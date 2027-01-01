@@ -36,6 +36,16 @@ it("shows Reload Cassy when an older hub only reports a newer installed version"
   expect(setupRowReload().render({ mcp_version: "4.95.0", mcp_reload_needed: undefined }).direct.hidden).toBe(false);
 });
 
+it("offers Reload now on the card while the automatic reconnect waits for a draft", () => {
+  const { render, reload } = setupRowReload();
+  const row = { queuedReloadReason: "an unsent draft is in the supervisor's prompt" };
+  const { direct } = render(row);
+  expect(direct.parentElement?.textContent).toContain(row.queuedReloadReason);
+  expect(direct.textContent).toBe("Reload now");
+  direct.click();
+  expect(reload).toHaveBeenCalledWith(expect.objectContaining(row));
+});
+
 it("honors the older hub's reload flag when version strings match", () => {
   const { render } = setupRowReload();
   expect(render().direct.hidden).toBe(false);

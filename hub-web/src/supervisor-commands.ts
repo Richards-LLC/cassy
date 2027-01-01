@@ -5,7 +5,7 @@ import { HARNESS_NAME, isHarness } from "./provider-mark";
 import type { CommandEntry, ModelPick } from "./supervisor-control-model";
 
 export type SupervisorCommand = "compact" | "clear" | "model" | "usage" | "exit" | "finish" | "standby" | "mcp" | "rewind" | "shell";
-export type CommandKey = "cancel";
+export type CommandKey = "cancel" | "reload_now";
 export interface CommandReceipt {
   client_ref: string;
   command: SupervisorCommand;
@@ -13,6 +13,7 @@ export interface CommandReceipt {
   detail: string;
   output: string;
   interactive: boolean;
+  can_reload_now?: boolean;
 }
 const COMMAND_COPY: Readonly<Record<string, { effect: string; confirm?: string }>> = {
   compact: { effect: "Summarize the supervisor's context" },
@@ -344,6 +345,10 @@ export function reloadWaitNode(doc: Document): HTMLElement {
   return wait;
 }
 
+export function canReloadNow(receipt?: CommandReceipt): boolean {
+  return receipt?.command === "mcp" && receipt.phase === "queued" && receipt.can_reload_now === true;
+}
+
 function canCloseUnconfirmedUsage(receipt: CommandReceipt): boolean {
   return receipt.command === "usage" && receipt.phase === "unconfirmed";
 }
@@ -352,7 +357,7 @@ const PHASE_TITLE: Readonly<Record<CommandReceipt["phase"], string>> = { queued:
 
 export function commandReceiptNode(receipt: CommandReceipt, step?: (key: CommandKey) => void, dismiss?: () => void): HTMLElement {
   const row = document.createElement("article"); row.className = "supervisor-command-receipt"; row.dataset.phase = receipt.phase;
-  if (!receipt.interactive && !receipt.output && !canCloseUnconfirmedUsage(receipt)) row.classList.add("command-status");
+  if (!receipt.interactive && !receipt.output && !canCloseUnconfirmedUsage(receipt) && !canReloadNow(receipt)) row.classList.add("command-status");
   const title = document.createElement("strong"); title.textContent = `${receipt.command === "shell" ? "! command" : `/${receipt.command}`} · ${PHASE_TITLE[receipt.phase]}`;
   const detail = document.createElement("p"); detail.textContent = receipt.detail;
   row.append(title, detail);
@@ -361,6 +366,10 @@ export function commandReceiptNode(receipt: CommandReceipt, step?: (key: Command
     const details = document.createElement("details"); const summary = document.createElement("summary"); summary.textContent = "Harness output";
     const output = document.createElement("pre"); output.textContent = receipt.output;
     details.open = receipt.command === "shell"; details.append(summary, output); row.append(details);
+  }
+  if (canReloadNow(receipt) && step) {
+    const button = document.createElement("button"); button.type = "button";
+    button.textContent = "Reload now"; button.onclick = () => step("reload_now"); row.append(button);
   }
   if ((receipt.interactive || canCloseUnconfirmedUsage(receipt)) && step) {
     const button = document.createElement("button"); button.type = "button";
@@ -618,12 +627,12 @@ export class SupervisorCommandSession {
   }
   async step(ref: string, key: CommandKey): Promise<void> {
     const receipt = this.receipts.get(ref);
-    if (!receipt || (!receipt.interactive && !canCloseUnconfirmedUsage(receipt))) return;
+    if (!receipt || (key === "reload_now" ? !canReloadNow(receipt) : !receipt.interactive && !canCloseUnconfirmedUsage(receipt))) return;
     const reason = this.options.unavailable(); if (reason) throw new Error(reason);
     await this.options.control();
     const changed = this.options.unavailable(); if (changed) throw new Error(changed);
-    if (!this.options.send({ SupervisorCommandStep: { client_ref: ref, key } })) throw new Error("Closing the chooser was not sent. Check the connection.");
-    receipt.phase = "submitted"; receipt.interactive = false; receipt.detail = "Closing requested; awaiting the harness's response.";
+    if (!this.options.send({ SupervisorCommandStep: { client_ref: ref, key } })) throw new Error("The command was not sent. Check the connection.");
+    receipt.phase = "submitted"; receipt.interactive = false; receipt.detail = key === "reload_now" ? "Reload requested. Waiting for OpenCode." : "Closing requested; awaiting the harness's response.";
     this.options.changed(); this.poll(ref);
   }
   private stopPoll(ref: string): void { clearTimeout(this.polls.get(ref)); this.polls.delete(ref); }

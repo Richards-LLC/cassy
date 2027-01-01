@@ -104,6 +104,7 @@ fn factory_review_starts_outside_worker_userns_cas_343d() {
                 &encode_message(&DaemonMessage::Welcome {
                     session_name: session.clone(),
                     state: SessionState {
+                        queued_reload_reason: None,
                         focused_pane: None,
                         panes: vec![],
                         epic_id: None,

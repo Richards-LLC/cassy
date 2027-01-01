@@ -148,7 +148,7 @@ fn merge_retry(case: &'static str) {
         client.set_write_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
         client.write_all(&encode_message(&DaemonMessage::Welcome {
             session_name: "gh-2023".into(),
-            state: SessionState { focused_pane: None, panes: vec![], epic_id: None,
+            state: SessionState { queued_reload_reason: None, focused_pane: None, panes: vec![], epic_id: None,
                 epic_title: None, cols: 80, rows: 24 },
             scrollback: None, protocol_version: PROTOCOL_VERSION,
             capabilities: local_gui_capabilities(), pane_bootstrap: vec![],
@@ -307,7 +307,7 @@ fn launch_retry_class_is_the_daemons_code_not_its_text_cas_4fd6() {
                 let capabilities = if reply.is_some() { local_gui_capabilities() } else { vec![] };
                 client.write_all(&encode_message(&DaemonMessage::Welcome {
                     session_name: session.into(),
-                    state: SessionState { focused_pane: None, panes: vec![], epic_id: None,
+                    state: SessionState { queued_reload_reason: None, focused_pane: None, panes: vec![], epic_id: None,
                         epic_title: None, cols: 80, rows: 24 },
                     scrollback: None, protocol_version: PROTOCOL_VERSION,
                     capabilities, pane_bootstrap: vec![],
@@ -355,7 +355,7 @@ fn a_daemon_slower_than_the_response_deadline_is_waited_for_cas_7caf() {
             let (mut client, _) = listener.accept().unwrap();
             client.write_all(&encode_message(&DaemonMessage::Welcome {
                 session_name: session.into(),
-                state: SessionState { focused_pane: None, panes: vec![], epic_id: None,
+                state: SessionState { queued_reload_reason: None, focused_pane: None, panes: vec![], epic_id: None,
                     epic_title: None, cols: 80, rows: 24 },
                 scrollback: None, protocol_version: PROTOCOL_VERSION,
                 capabilities: local_gui_capabilities(), pane_bootstrap: vec![],
@@ -1116,7 +1116,7 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
             client.set_write_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
             client.write_all(&encode_message(&DaemonMessage::Welcome {
                 session_name: session.clone(),
-                state: SessionState { focused_pane: None, panes: vec![], epic_id: None,
+                state: SessionState { queued_reload_reason: None, focused_pane: None, panes: vec![], epic_id: None,
                     epic_title: None, cols: 80, rows: 24 },
                 scrollback: None, protocol_version: PROTOCOL_VERSION,
                 capabilities: local_gui_capabilities(), pane_bootstrap: vec![],

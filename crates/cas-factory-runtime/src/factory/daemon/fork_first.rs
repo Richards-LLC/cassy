@@ -299,11 +299,10 @@ impl DaemonInitPhase {
         self.send_progress("Preparing worker directories", 4, 6, false)?;
         let mut worker_cwds = HashMap::new();
         if let Some(ref mut manager) = worktree_manager {
-            let worker_base = epic_branch.clone().map_or_else(&trunk, Ok)?;
             worker_cwds = crate::factory::daemon::runtime::teams::worker_hooks::prepare_worker_worktrees(
                 manager,
                 &self.worker_names,
-                &worker_base,
+                || epic_branch.clone().map_or_else(trunk, Ok),
             )?;
         }
         self.send_progress("Preparing worker directories", 4, 6, true)?;

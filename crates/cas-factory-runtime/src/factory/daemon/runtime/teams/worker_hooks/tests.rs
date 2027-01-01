@@ -646,7 +646,11 @@ pub fn factory_start_retires_worktree_config_before_preparing_worktrees() {
     )
     .unwrap();
 
-    let cwds = super::prepare_worker_worktrees(&mut manager, &["w1".to_string()], "main").unwrap();
+    let workers = ["w1".to_string()];
+    let no_trunk = || Err(crate::worktree::GitError::NoDefaultBranch("unborn".into()));
+    assert!(super::prepare_worker_worktrees(&mut manager, &[], no_trunk).unwrap().is_empty());
+    assert!(super::prepare_worker_worktrees(&mut manager, &workers, no_trunk).is_err());
+    let cwds = super::prepare_worker_worktrees(&mut manager, &workers, || Ok("main".into())).unwrap();
 
     assert_eq!(git_ok(repo, &["config", "--list", "--local"]).matches("extensions.worktreeconfig").count(), 0);
     assert_eq!(git_ok(repo, &["config", "core.hooksPath"]), ".githooks");

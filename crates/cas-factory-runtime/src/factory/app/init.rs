@@ -175,13 +175,11 @@ impl FactoryApp {
 
             // Worker worktrees base off the epic branch when one is active,
             // otherwise off the configured trunk — never off supervisor HEAD.
-            let worker_base = epic_branch.clone().map_or_else(&trunk, Ok)?;
-
             let mut manager = WorktreeManager::new(&config.cwd, wt_config)?;
             let cwds = crate::factory::daemon::runtime::teams::worker_hooks::prepare_worker_worktrees(
                 &mut manager,
                 &worker_names,
-                &worker_base,
+                || epic_branch.clone().map_or_else(trunk, Ok),
             )?;
 
             (Some(manager), cwds, initial_mux_cas_root(true, &cas_dir))

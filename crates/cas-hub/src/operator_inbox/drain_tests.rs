@@ -329,6 +329,31 @@ async fn terminal_question_and_mirrored_answer_relay_once_in_order_cas_5c89() {
 }
 
 #[tokio::test]
+async fn large_turn_parts_keep_original_identity_and_order() {
+    let rig = rig();
+    let text = format!("{}\nFinal line.", "確認中".repeat(12_000));
+    record(&rig.store, &text);
+    let id = rig.store.commander_database_id().unwrap();
+    let report = rig.drain().await.unwrap();
+    assert!(report.stored > 2);
+    assert_eq!(rig.drain().await.unwrap().claimed, 0);
+    let state = rig.cloud.state.lock().unwrap();
+    let mut parts: Vec<_> = state.events.values().collect();
+    parts.sort_by_key(|row| row.1);
+    let mut bytes = Vec::new();
+    for (index, (_, _, _, part)) in parts.iter().enumerate() {
+        assert_eq!(part["index"], index);
+        assert_eq!(part["count"], parts.len());
+        assert_eq!(part["event_id"], parts[0].3["event_id"]);
+        bytes.extend(URL_SAFE_NO_PAD.decode(part["bytes"].as_str().unwrap()).unwrap());
+    }
+    let snapshot: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(snapshot["event_id"], parts[0].3["event_id"]);
+    assert_eq!(snapshot["database_id"], id);
+    assert_eq!(snapshot["prompt"], text);
+}
+
+#[tokio::test]
 async fn bound_turns_are_sealed_once_and_the_cloud_opens_them() {
     let rig = rig();
     for prompt in ["one", "two", "three"] {

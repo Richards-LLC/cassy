@@ -140,7 +140,7 @@ export class OperatorInboxController {
     for (const listener of this.listeners) listener(snapshot);
   }
 
-  private async changed(): Promise<void> {
+  async changed(): Promise<void> {
     this.options.channel?.postMessage({ type: "inbox-changed" });
     await this.emit();
   }

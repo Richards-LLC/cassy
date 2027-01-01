@@ -33,12 +33,12 @@ SELECT
     -- A receipt proves the cloud retained the event, not that anyone read it;
     -- an expired tombstone is not retention.
     (SELECT COUNT(*) FROM operator_cloud_outbox c JOIN operator_delivery_outbox o
-      ON o.event_id=c.event_id WHERE o.factory_session=?1) operator_events,
+      ON o.event_id=substr(c.event_id,1,32) WHERE o.factory_session=?1) operator_events,
     (SELECT COUNT(*) FROM operator_cloud_outbox c JOIN operator_delivery_outbox o
-      ON o.event_id=c.event_id WHERE o.factory_session=?1
+      ON o.event_id=substr(c.event_id,1,32) WHERE o.factory_session=?1
       AND c.receipt_kind IN ('stored','duplicate')) operator_receipts,
     (SELECT COUNT(*) FROM operator_delivery_outbox o WHERE o.factory_session=?1
-      AND NOT EXISTS(SELECT 1 FROM operator_cloud_outbox c WHERE c.event_id=o.event_id))
+      AND NOT EXISTS(SELECT 1 FROM operator_cloud_outbox c WHERE substr(c.event_id,1,32)=o.event_id))
       operator_unenrolled,
     (SELECT COALESCE(SUM(o.body_count-1),0) FROM communication_body_observations o
       JOIN messages p ON p.id=o.prompt_id) duplicate_body_reads,

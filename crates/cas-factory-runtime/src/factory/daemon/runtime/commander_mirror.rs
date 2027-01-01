@@ -25,23 +25,12 @@ use transcript::{
     progress_notes, terminal_inputs, text_blocks, transcript_tail,
 };
 
-const MAX_REPLY_CHARS: usize = 4_000;
 const UNBOUND_CODEX_RETRY: Duration = Duration::from_secs(1);
 const MAX_UNBOUND_CODEX_RETRY: Duration = Duration::from_secs(30);
 const FINALIZED_RECEIPT_POLL: Duration = Duration::from_secs(30);
 /// How far from a turn's start a recorded terminal question may be and still be the question that
 /// turn answers.
 const TERMINAL_TURN_MATCH_SECS: i64 = 120;
-
-fn bounded_reply(text: &str) -> String {
-    let text = text.trim();
-    if text.chars().count() <= MAX_REPLY_CHARS {
-        return text.to_owned();
-    }
-    let cut: String = text.chars().take(MAX_REPLY_CHARS - 2).collect();
-    let cut = cut.rsplit_once('\n').map(|(head, _)| head).unwrap_or(&cut);
-    format!("{cut}\n…")
-}
 
 /// Only suppress complete, content-free updates. A real answer, or a status
 /// containing another sentence, still belongs in the operator's history.
@@ -721,7 +710,7 @@ fn scan_transcripts(
             if before_activation && prior.is_none() {
                 continue;
             }
-            let text = bounded_reply(&crate::ai_enrichment::redact_secrets(turn.text).0);
+            let text = crate::ai_enrichment::redact_secrets(turn.text).0.trim().to_owned();
             if text.is_empty()
                 || (prior.is_none() && terminal_question.is_none() && no_action_reply(&text)) {
                 continue;
@@ -917,7 +906,7 @@ fn mirror_note(
     if published.contains(&key) {
         return true;
     }
-    let text = bounded_reply(&crate::ai_enrichment::redact_secrets(note.text).0);
+    let text = crate::ai_enrichment::redact_secrets(note.text).0.trim().to_owned();
     if !text.is_empty() && !no_action_reply(&text) {
         let attachments = match resolve_mirrored_inline_attachments(
             root,

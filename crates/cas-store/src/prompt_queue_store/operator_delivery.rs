@@ -267,6 +267,7 @@ impl SqlitePromptQueueStore {
         {
             let snapshot = serde_json::to_string(&serde_json::json!({
                 "schema_version": 1, "event_id": event_id, "prompt_id": id,
+                "database_id": Self::database_id(conn)?,
                 "source": turn.source, "target": turn.target, "prompt": turn.prompt,
                 "created_at": created_at, "factory_session": turn.factory_session,
                 "summary": metadata.summary, "priority": priority, "urgent": metadata.urgent,
@@ -279,7 +280,7 @@ impl SqlitePromptQueueStore {
                 "INSERT INTO operator_delivery_outbox (event_id,prompt_id,factory_session,payload_snapshot,created_at)
                  VALUES (?1,?2,?3,?4,?5)", params![event_id, id, turn.factory_session, snapshot, created_at],
             )?;
-            Self::insert_cloud_outbox_row(conn, event_id, turn.factory_session, &created_at)?;
+            Self::insert_cloud_outbox_row(conn, event_id, turn.factory_session, &created_at, snapshot.len())?;
         }
         if let Some(ack_id) = metadata.acknowledge_prompt_id {
             Self::ack_in_tx(conn, ack_id, &created_at)?;
@@ -538,7 +539,7 @@ impl SqlitePromptQueueStore {
                      AND NOT EXISTS (SELECT 1 FROM prompt_queue q
                          WHERE q.id = o.prompt_id AND q.processed_at IS NULL)
                      AND NOT EXISTS (SELECT 1 FROM operator_cloud_outbox c
-                         WHERE c.event_id = o.event_id AND c.receipt_kind IS NULL)
+                         WHERE substr(c.event_id, 1, 32) = o.event_id AND c.receipt_kind IS NULL)
                    ORDER BY o.created_at LIMIT ?2)",
                 params![cutoff, batch as i64],
             )?)

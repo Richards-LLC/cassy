@@ -72,6 +72,24 @@ export class ConversationHistory {
     this.attentionSnapshot = { through, open: new Set(replies.map(reply => reply.notification_id)) };
   }
   readonly events: ConversationEvent[] = [];
+  private readonly retained = new Map<string, ConversationEvent>();
+
+  retainEarlier(key: string, event: ConversationEvent): void {
+    this.retained.set(key, event);
+  }
+
+  resetOrigin(): void {
+    this.events.splice(0, this.events.length, ...this.events.filter(e => e.kind === "send" && e.value.notificationId === undefined));
+    this.others.clear();
+    this.retained.clear();
+    this.keptTimes.clear();
+    this.arrivals.clear();
+    this.liveMarks.clear();
+    this.liveArrivals.clear();
+    this.dismissedAsks.clear();
+    this.attentionSnapshot = undefined;
+  }
+
   private readonly others = new Map<string, ConversationEvent[]>();
   currentSession?: string;
   private readonly dismissedAsks = new Set<number>();
@@ -298,7 +316,9 @@ export class ConversationHistory {
   }
 
   earlierSessions(): EarlierSession[] {
-    return [...this.others].map(([session, events]) => {
+    const earlier = new Map(this.others);
+    if (this.retained.size) earlier.set("", [...this.retained.values()].sort((a, b) => (a.at ?? 0) - (b.at ?? 0)));
+    return [...earlier].map(([session, events]) => {
       const stamps = events.flatMap((event) => event.at !== undefined && Number.isFinite(event.at) ? [event.at] : []);
       return { session, events: [...events], ...(stamps.length ? { lastAt: Math.max(...stamps) } : {}) };
     }).sort((a, b) => (b.lastAt ?? 0) - (a.lastAt ?? 0));

@@ -61,6 +61,33 @@ fn eaa3_session_reports_the_projects_cloud_identity_for_explorer() {
     );
 }
 
+#[test]
+fn commander_identity_moves_with_database_and_survives_detach() {
+    use cas_store::{PromptQueueStore, SqlitePromptQueueStore};
+    let root = tempfile::tempdir().unwrap();
+    let original = root.path().join("original");
+    let moved = root.path().join("moved");
+    std::fs::create_dir(&original).unwrap();
+    let open = |path: &std::path::Path| {
+        let store = SqlitePromptQueueStore::open(path).unwrap();
+        store.init().unwrap();
+        store
+    };
+    let store = open(&original);
+    let id = store.commander_database_id().unwrap();
+    store.bind_operator_feed(&cas_store::OperatorFeedBinding {
+        account_id: "acct".into(), machine_id: "machine".into(), hub_id: "hub".into(),
+        project_id: "feed".into(), bound_at: "2026-10-05T19:00:00Z".into(),
+    }).unwrap();
+    store.detach_operator_feed(chrono::Utc::now()).unwrap();
+    drop(store);
+    cas_store::shared_db::close_idle_connection(&original.join("cas.db"));
+    std::fs::rename(&original, &moved).unwrap();
+    std::fs::create_dir(&original).unwrap();
+    assert_eq!(open(&moved).commander_database_id().unwrap(), id);
+    assert_ne!(open(&original).commander_database_id().unwrap(), id);
+}
+
 /// cas-6f79: Commander titled a project card with its canonical id ("cas-src").
 /// The session's human name is the configured display name, else the main
 /// project's folder, and never the canonical id.

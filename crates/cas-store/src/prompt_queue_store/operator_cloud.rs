@@ -8,7 +8,7 @@
 //!   project database: one row, written by `cas hub operator bind` after the
 //!   hub's machine enrollment verified its cloud binding. It names the
 //!   account, machine, hub and canonical project routing IDs.
-//! - `operator_cloud_outbox` gets one row per turn recorded **while a binding
+//! - `operator_cloud_outbox` gets one row per transport part recorded **while a binding
 //!   is active**, inside the same IMMEDIATE transaction as the prompt and its
 //!   m263 snapshot. Turns recorded before the binding never get a row: there
 //!   is no implicit backfill of pre-consent history.
@@ -24,6 +24,11 @@
 use super::*;
 
 pub const OPERATOR_CLOUD_SCHEMA_STATEMENTS: &[&str] = &[
+    "CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+    "INSERT OR IGNORE INTO metadata(key,value) VALUES ('commander_database_id', lower(hex(randomblob(16))))",
+    "CREATE TRIGGER IF NOT EXISTS operator_cloud_parts_follow_local_purge
+        AFTER DELETE ON operator_delivery_outbox
+        BEGIN DELETE FROM operator_cloud_outbox WHERE event_id GLOB OLD.event_id || '_part_*'; END",
     "CREATE TABLE IF NOT EXISTS operator_feed_binding (
         singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
         account_id TEXT NOT NULL CHECK (length(account_id) BETWEEN 1 AND 200),
@@ -220,6 +225,19 @@ pub fn is_routing_id(value: &str) -> bool {
 }
 
 impl SqlitePromptQueueStore {
+    /// Frozen v1 part size. Base64 and the encrypted envelope must fit 64 KiB.
+    pub const OPERATOR_PART_BYTES: usize = 32 * 1024;
+
+    /// Belongs to this SQLite database, even when its directory moves.
+    pub fn commander_database_id(&self) -> Result<String> {
+        let conn = crate::shared_db::lock_connection(&self.conn)?;
+        Self::database_id(&conn)
+    }
+
+    pub(super) fn database_id(conn: &Connection) -> Result<String> {
+        Ok(conn.query_row("SELECT value FROM metadata WHERE key='commander_database_id'", [], |row| row.get(0))?)
+    }
+
     /// Insert the enrolled cloud row for a just-recorded turn, in the caller's
     /// transaction, when (and only when) a binding is active.
     pub(super) fn insert_cloud_outbox_row(
@@ -227,6 +245,7 @@ impl SqlitePromptQueueStore {
         event_id: &str,
         factory_session: Option<&str>,
         created_at: &str,
+        snapshot_bytes: usize,
     ) -> Result<()> {
         let binding: Option<(String, String, String, String)> = conn
             .query_row(
@@ -240,11 +259,16 @@ impl SqlitePromptQueueStore {
         else {
             return Ok(());
         };
-        conn.execute(
-            "INSERT INTO operator_cloud_outbox (event_id, account_id, machine_id, hub_id, project_id, session_id, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            params![event_id, account, machine, hub, project, session_routing_id(session), created_at],
-        )?;
+        let parts = snapshot_bytes.div_ceil(Self::OPERATOR_PART_BYTES);
+        let route = session_routing_id(session);
+        for index in 0..parts {
+            let id = if parts == 1 { event_id.to_owned() } else { format!("{event_id}_part_{index:08}") };
+            conn.execute(
+                "INSERT INTO operator_cloud_outbox (event_id, account_id, machine_id, hub_id, project_id, session_id, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![id, account, machine, hub, project, route, created_at],
+            )?;
+        }
         Ok(())
     }
 
@@ -374,10 +398,10 @@ impl SqlitePromptQueueStore {
                             o.payload_snapshot, o.factory_session,
                             c.feed_generation, c.key_epoch, c.ciphertext, c.digest, c.attempts
                      FROM operator_cloud_outbox c
-                     JOIN operator_delivery_outbox o ON o.event_id = c.event_id
+                     JOIN operator_delivery_outbox o ON o.event_id = substr(c.event_id, 1, 32)
                      WHERE c.machine_id = ?1 AND c.receipt_kind IS NULL AND c.parked_reason IS NULL
                        AND c.retry_at_ms <= ?2 AND (c.lease_until_ms IS NULL OR c.lease_until_ms <= ?2)
-                     ORDER BY c.created_at, c.event_id LIMIT ?3",
+                     ORDER BY o.prompt_id, c.event_id LIMIT ?3",
                 )?;
                 stmt.query_map(
                     params![machine_id, now.timestamp_millis(), max_events as i64],

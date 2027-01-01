@@ -371,6 +371,21 @@ export class IndexedDbInboxStore implements InboxStore {
     return result;
   }
 
+  // Keep the account cursor. A machine removal must not request its old
+  // events again or disturb the other machines sharing this account.
+  async removeMachine(hubId: string): Promise<void> {
+    await this.tx(["events", "commands", "readMarks"], "readwrite", async tx => {
+      for (const name of ["events", "commands", "readMarks"]) {
+        const store = tx.objectStore(name);
+        for (const row of await promisify(store.getAll())) {
+          if (row.hubId !== hubId) continue;
+          store.delete(name === "events" ? [row.accountId, row.eventId] : name === "commands"
+            ? row.commandId : [row.accountId, row.hubId, row.projectId, row.sessionId]);
+        }
+      }
+    });
+  }
+
   async loadIdentity() {
     return this.tx(["identity"], "readonly", async (tx) => (await promisify(tx.objectStore("identity").get("current"))) ?? null);
   }

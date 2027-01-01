@@ -1,3 +1,4 @@
+import { b64urlDecode } from "./hpke";
 import { replyText } from "../conversation-history";
 import type { InboxEvent } from "./store";
 
@@ -5,6 +6,7 @@ export interface InboxMessage {
   kind: "message";
   hubId: string;
   projectId: string;
+  databaseId?: string;
   sessionId: string;
   session: string;
   notificationId: number;
@@ -21,6 +23,7 @@ export interface InboxReply {
   kind: "reply";
   hubId: string;
   projectId: string;
+  databaseId?: string;
   sessionId: string;
   session: string;
   notificationId: number;
@@ -40,6 +43,7 @@ export interface InboxQueuedCommand {
   kind: "command";
   hubId: string;
   projectId: string;
+  databaseId?: string;
   sessionId: string;
   session: string;
   commandId: string;
@@ -86,7 +90,7 @@ export function projectInboxEvent(event: InboxEvent): InboxTurn | null {
   const at = text(snapshot.created_at) ?? event.storedAt;
   if (!session) return null;
   if (!event.projectId || !event.sessionId) return null;
-  const base = { hubId: event.hubId, projectId: event.projectId, sessionId: event.sessionId, session, at, eventId: event.eventId, sequence: event.sequence };
+  const base = { databaseId: text(snapshot.database_id), hubId: event.hubId, projectId: event.projectId, sessionId: event.sessionId, session, at, eventId: event.eventId, sequence: event.sequence };
 
   const commandId = text(snapshot.command_id);
   const promptId = positiveInt(snapshot.prompt_id);
@@ -129,15 +133,46 @@ export function projectInboxEvent(event: InboxEvent): InboxTurn | null {
   return null;
 }
 
+// The store commits verified transport rows and their cursor together. A
+// partial turn stays invisible until every byte from the same route arrives.
+function completeEvents(events: readonly InboxEvent[], hub: string): InboxEvent[] {
+  const complete: InboxEvent[] = [];
+  const groups = new Map<string, Map<number, InboxEvent>>();
+  for (const event of events) {
+    if (event.hubId !== hub || event.scope !== "session" || event.verification !== "verified") continue;
+    const part = asRecord(event.plaintext);
+    if (part?.type !== "cas.operator.part") { complete.push(event); continue; }
+    const id = text(part.event_id), index = part.index, count = positiveInt(part.count);
+    if (part.v !== 1 || !id || !count || typeof index !== "number" || !Number.isSafeInteger(index)
+      || index < 0 || index >= count || event.eventId !== id + "_part_" + String(index).padStart(8, "0")) continue;
+    const key = JSON.stringify([event.accountId, event.feedGeneration, event.projectId, event.sessionId, id, count]);
+    const group = groups.get(key) ?? new Map<number, InboxEvent>();
+    groups.set(key, group);
+    group.set(index, event);
+    if (group.size !== count) continue;
+    try {
+      const decoder = new TextDecoder("utf-8", { fatal: true });
+      let body = "";
+      for (let i = 0; i < count; i++) {
+        const bytes = asRecord(group.get(i)?.plaintext)?.bytes;
+        if (typeof bytes !== "string") throw new Error("Missing part");
+        body += decoder.decode(b64urlDecode(bytes, "turn"), { stream: true });
+      }
+      const snapshot = JSON.parse(body + decoder.decode());
+      if (snapshot.event_id === id) complete.push({ ...group.get(0)!, eventId: id, plaintext: { type: "cas.operator.turn", v: 1, snapshot } });
+    } catch { /* Corrupt groups must never become partial messages. */ }
+  }
+  return complete;
+}
+
 export function inboxThreads(events: readonly InboxEvent[], hubId: string): Map<string, InboxTurn[]> {
   const threads = new Map<string, InboxTurn[]>();
   const seen = new Set<string>();
-  const ordered = [...events].sort((a, b) => (BigInt(a.sequence) < BigInt(b.sequence) ? -1 : 1));
+  const ordered = completeEvents(events, hubId).sort((a, b) => (BigInt(a.sequence) < BigInt(b.sequence) ? -1 : 1));
   for (const event of ordered) {
-    if (event.hubId !== hubId) continue;
     const turn = projectInboxEvent(event);
     if (!turn) continue;
-    const identity = turn.kind === "command" ? `c:${turn.commandId}` : `${turn.kind}:${turn.notificationId}`;
+    const identity = turn.eventId;
     if (seen.has(identity)) continue;
     seen.add(identity);
     const list = threads.get(turn.session) ?? [];

@@ -17,6 +17,7 @@ export interface InboxViewDeps {
 }
 
 interface Thread {
+  key: string;
   hubId: string;
   machineLabel: string;
   session: string;
@@ -64,16 +65,26 @@ export function inboxThreadList(snapshot: InboxSnapshot): Thread[] {
   const threads: Thread[] = [];
   for (const hubId of hubs) {
     for (const [session, turns] of inboxThreads(snapshot.events, hubId)) {
-      const last = turns.at(-1)!;
-      threads.push({
+      const groups = new Map<string, InboxTurn[]>();
+      for (const turn of turns) {
+        const key = JSON.stringify([hubId, turn.projectId, turn.sessionId, turn.databaseId]);
+        const group = groups.get(key) ?? [];
+        group.push(turn);
+        groups.set(key, group);
+      }
+      for (const [key, group] of groups) {
+        const last = group.at(-1)!;
+        threads.push({
+        key,
         hubId,
         machineLabel: labels.get(hubId) ?? "Machine",
         session,
         projectId: last.projectId,
         sessionId: last.sessionId,
-        turns,
+        turns: group,
         lastAt: last.at,
-      });
+        });
+      }
     }
   }
   return threads.sort((a, b) => (a.lastAt < b.lastAt ? 1 : -1));
@@ -82,7 +93,7 @@ export function inboxThreadList(snapshot: InboxSnapshot): Thread[] {
 export class InboxView {
   readonly dialog: HTMLDialogElement;
   private snapshot: InboxSnapshot | null = null;
-  private selected: { hubId: string; session: string } | null = null;
+  private selected: string | null = null;
   private polling = false;
   private busy = false;
   private status = "";
@@ -268,7 +279,7 @@ export class InboxView {
     const section = el("div", { class: "operator-inbox-ready" });
     const snapshot = this.snapshot;
     const threads = snapshot ? inboxThreadList(snapshot) : [];
-    const selected = this.selected ? threads.find((thread) => thread.hubId === this.selected!.hubId && thread.session === this.selected!.session) : undefined;
+    const selected = this.selected ? threads.find((thread) => thread.key === this.selected) : undefined;
     const withheld = snapshot ? unverifiedCount(snapshot) : 0;
     if (snapshot?.replay?.kind === "unavailable") section.append(el("p", { class: "operator-inbox-warning", role: "status" }, snapshot.replay.reason));
     if (withheld > 0) section.append(el("p", { class: "operator-inbox-withheld", "data-testid": "operator-inbox-withheld", role: "status" }, withheldCopy(withheld)));
@@ -293,7 +304,7 @@ export class InboxView {
           el("time", { datetime: thread.lastAt }, relativeTimestamp(thread.lastAt)),
         );
         open.onclick = () => {
-          this.selected = { hubId: thread.hubId, session: thread.session };
+          this.selected = thread.key;
           this.render();
         };
         item.append(open);
@@ -504,7 +515,7 @@ export class InboxView {
     }
     const reply = field(document, { kind: "prose", id: "operator-inbox-reply", name: "reply", label: `Reply — ${machine.label ?? "the machine"} gets it when it’s back`, enter: "enter", lines: 3, required: true, attrs: { maxlength: "8000" } });
     const text = reply.control;
-    const draftKey = JSON.stringify([thread.hubId, thread.projectId, thread.sessionId]);
+    const draftKey = thread.key;
     text.value = this.replyDrafts.get(draftKey) ?? "";
     text.oninput = () => this.replyDrafts.set(draftKey, text.value);
     const send = el("button", { type: "submit", class: "primary", id: "operator-inbox-send" }, this.busy ? "Queuing…" : "Queue reply");

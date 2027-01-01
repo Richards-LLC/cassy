@@ -674,6 +674,10 @@ pub struct HubSession {
     /// this project. Absent when the project has no cloud identity.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cloud_project_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub database_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operator_feed_id: Option<String>,
     #[serde(skip)]
     pub daemon_identity: Option<DaemonIdentity>,
 }
@@ -886,6 +890,13 @@ impl LocalSessionReadModel {
                 let cas_root = session_cas_root(session);
                 projected.standby = cas_root.as_deref()
                     .is_some_and(|root| crate::factory_standby::active(root, &session.name));
+                if let Some(root) = cas_root.as_deref()
+                    && root.join("cas.db").is_file()
+                    && let Ok(queue) = cas_store::SqlitePromptQueueStore::open(root)
+                {
+                    projected.database_id = queue.commander_database_id().ok();
+                    projected.operator_feed_id = queue.operator_feed_binding().ok().flatten().map(|b| b.project_id);
+                }
                 projected.cloud_project_id = cas_root.as_deref().and_then(cloud_project_id);
                 projected.project = projected.cloud_project_id.clone().or_else(|| {
                     cas_root
@@ -994,6 +1005,8 @@ impl LocalSessionReadModel {
                 last_activity: Some("Session ended".into()),
                 started_at: Some(receipt.metadata.created_at),
                 cloud_project_id: None,
+                database_id: None,
+                operator_feed_id: None,
                 daemon_identity: None,
                 ended: Some(receipt.ended),
                 dismissed: false,
@@ -1186,6 +1199,8 @@ pub fn project_session(session: &SessionInfo, hooks: &HubRuntimeHooks) -> HubSes
         last_activity: None,
         started_at: Some(session.metadata.created_at.clone()).filter(|at| !at.trim().is_empty()),
         cloud_project_id: None,
+        database_id: None,
+        operator_feed_id: None,
         daemon_identity: session
             .metadata
             .daemon_pid_starttime
@@ -1516,6 +1531,8 @@ pub fn fixture_session(name: &str) -> HubSession {
         last_activity: None,
         started_at: None,
         cloud_project_id: None,
+        database_id: None,
+        operator_feed_id: None,
         daemon_identity: None,
     }
 }

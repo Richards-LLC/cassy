@@ -2039,7 +2039,7 @@ mod tests {
         let landing = fixture.admit(&member).unwrap();
 
         // Review becomes mandatory while this explicit merge is in flight.
-        fixture.write(".cas/config.toml", "[project]\ncanonical_id = \"landing-fixture\"\n[verification]\nenabled = true\n");
+        fixture.write(".cas/config.toml", "[project]\ncanonical_id = \"landing-fixture\"\n[verification]\nenabled = true\nadvisory_only=false\n");
         let held = landing.confirm(fixture.root(), &fixture.repo, "main", None, Ok(())).unwrap_err();
         assert_eq!(held.code, Some(code::SCOPE_CHANGED));
         fixture.stage(&[]);
@@ -2316,7 +2316,7 @@ mod tests {
         use super::super::super::premerge_verification::context_digest;
         let root = fixture.root();
         let tasks = crate::store::open_task_store(root).unwrap();
-        fixture.write(".cas/config.toml", "[project]\ncanonical_id = \"landing-fixture\"\n[verification]\nenabled = true\n");
+        fixture.write(".cas/config.toml", "[project]\ncanonical_id = \"landing-fixture\"\n[verification]\nenabled = true\nadvisory_only=false\n");
         let core = CasCore::with_daemon(root.to_path_buf(), None, None);
         core.set_agent_id_for_testing("lead".into());
         for member in members {

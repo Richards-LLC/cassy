@@ -87,7 +87,7 @@ esac
     env.set("XDG_CONFIG_HOME", env.home().join(".config"));
     env.set("CAS_AGENT_ROLE", "supervisor");
     env.set("CAS_FACTORY_SUPERVISOR_CLI", "codex");
-    std::fs::write(cas_dir.join("config.toml"), "[project]\ncanonical_id = \"cas-b03c-fixture\"\n[verification]\nenabled = true\n").unwrap();
+    std::fs::write(cas_dir.join("config.toml"), "[project]\ncanonical_id = \"cas-b03c-fixture\"\n[verification]\nenabled = true\nadvisory_only=false\n").unwrap();
     open_store(&cas_dir).unwrap().init().unwrap();
     open_rule_store(&cas_dir).unwrap().init().unwrap();
     open_skill_store(&cas_dir).unwrap().init().unwrap();

@@ -1045,6 +1045,7 @@ async fn cas_5dc0_merged_redelivery_cannot_create_a_postmerge_dispatch() {
     let cas_dir = f.dir.path().join(".cas");
     let mut config = crate::config::Config::load(&cas_dir).unwrap();
     config.set("verification.enabled", "true").unwrap();
+    config.set("verification.advisory_only", "false").unwrap();
     config.save(&cas_dir).unwrap();
     // CasCore caches config for its lifetime: enable verification before
     // the first close, so the merged close cannot skip verification implicitly.
@@ -1172,6 +1173,7 @@ async fn parked_in_decided_epic(
     let cas_dir = f.dir.path().join(".cas");
     let mut config = crate::config::Config::load(&cas_dir).unwrap();
     config.set("verification.enabled", "true").unwrap();
+    config.set("verification.advisory_only", "false").unwrap();
     config.save(&cas_dir).unwrap();
     let mut parked = close(&f).await;
     let tasks = open_task_store(&cas_dir).unwrap();

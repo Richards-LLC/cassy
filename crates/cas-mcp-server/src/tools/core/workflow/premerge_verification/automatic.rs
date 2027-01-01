@@ -1853,6 +1853,7 @@ fn review(
     }
     let recorded = cas_store::get_verification_for_dispatch(&core.cas_root, &dispatch.id)
         .map_err(|e| e.to_string())?.ok_or("recorded verifier verdict missing")?;
+    if core.load_config().verification_advisory_only() && task.task_type != cas_types::TaskType::Epic { return Ok(()); }
     let evidence_hold = verdict.structured_content.as_ref().and_then(|data| data["evidence_hold"].as_str());
     let held = (recorded.status != VerificationStatus::Approved).then(|| if refused {
         format!("Automatic verifier recorded an infrastructure ERROR, not a code verdict: {}. {}", recorded.summary, direct_verdict(dispatch))
@@ -2792,7 +2793,7 @@ mod tests {
         std::fs::create_dir_all(&cas_dir).unwrap();
         std::fs::write(
             cas_dir.join("config.toml"),
-            "[project]\ncanonical_id = \"cas-0a65-fixture\"\n[verification]\nenabled = true\n",
+            "[project]\ncanonical_id = \"cas-0a65-fixture\"\n[verification]\nenabled = true\nadvisory_only=false\n",
         )
         .unwrap();
         let cas_dir = crate::store::init_cas_dir(repo).unwrap();

@@ -61,7 +61,7 @@ impl SqliteAgentStore {
         let rejection = {
             let conn = self.lock_conn()?;
             crate::repair_limit::admit_round_with_conn(&conn, task_id, "")?;
-            if conn.table_exists(None, "verifications")? {
+            if conn.table_exists(None, "verifications")? && !crate::repair_limit::advisory_only(&conn)? {
                 crate::verification_store::latest_repeated_rejection_with_conn(&conn, task_id)?
             } else {
                 None

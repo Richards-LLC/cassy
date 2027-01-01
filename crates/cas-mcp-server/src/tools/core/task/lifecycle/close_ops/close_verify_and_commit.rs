@@ -1588,7 +1588,8 @@ impl CasCore {
         let now = chrono::Utc::now();
         let old_status_for_lifecycle = task.status;
         task.status = TaskStatus::Closed;
-        if published_delivery.is_some() || crate::qa_batch::release_close::parent_review(&self.cas_root, &task.id).is_some() {
+        if (!verification_enabled && self.load_config().verification_advisory_only())
+            || published_delivery.is_some() || crate::qa_batch::release_close::parent_review(&self.cas_root, &task.id).is_some() {
             task.pending_verification = false;
         }
         task.deliverables.no_delivery_close_intent = None;

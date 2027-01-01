@@ -36,7 +36,7 @@ mod batch_landed_tests {
         let source = commit(repo, "work.txt", "delivery\n");
         git(repo, &["checkout", "-q", "main"]);
         let root = crate::store::init_cas_dir(repo).unwrap();
-        std::fs::write(root.join("config.toml"), "[project]\ncanonical_id='fixture'\n[qa]\nmode='batch'\n[verification]\nenabled=true\n").unwrap();
+        std::fs::write(root.join("config.toml"), "[project]\ncanonical_id='fixture'\n[qa]\nmode='batch'\n[verification]\nenabled=true\nadvisory_only=false\n").unwrap();
         env.set("CAS_ROOT", &root);
         env.set("CAS_CLONE_PATH", repo);
         let core = CasCore::with_daemon(root.clone(), None, None);

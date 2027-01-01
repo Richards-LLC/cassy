@@ -230,7 +230,7 @@ async fn premerge_repair_rejects_retired_receipts_cas_ed08() {
     let base = commit_file(repo, ".gitignore", ".cas/\n", "base");
     run(repo, &["checkout", "-q", "-b", "factory/w"]);
     let source = commit_file(repo, "work.txt", "delivery\n", "delivery");
-    std::fs::write(root.join("config.toml"), "[project]\ncanonical_id='fixture'\n[verification]\nenabled=true\n[qa]\nevidence_gate=false\n").unwrap();
+    std::fs::write(root.join("config.toml"), "[project]\ncanonical_id='fixture'\n[verification]\nenabled=true\nadvisory_only=false\n[qa]\nevidence_gate=false\n").unwrap();
     let core = CasCore::with_daemon(root.clone(), None, None);
     let worker = Agent::new_with_role("worker-id".into(), "w".into(), AgentRole::Worker);
     let owner = Agent::new_with_role("owner-id".into(), "owner".into(), AgentRole::Supervisor);
@@ -399,7 +399,7 @@ fn delta_review_survives_a_disjoint_target_merge_gh_2930() {
         run(repo, &["config", "user.email", "fixture@example.invalid"]);
         let root = crate::store::init_cas_dir(repo).unwrap();
         std::fs::write(repo.join(".git/info/exclude"), ".cas\n").unwrap();
-        std::fs::write(root.join("config.toml"), "[verification]\nenabled = true\n").unwrap();
+        std::fs::write(root.join("config.toml"), "[verification]\nenabled = true\nadvisory_only=false\n").unwrap();
         for (path, body) in [("docs/plan.md", "Call apply_policy.\n"), ("docs/snippet.rs", "apply_policy();\n"),
             ("notes.txt", "apply_policy\n"), ("Cargo.lock", "# apply_policy\n"),
             (".claude/hooks/guard.sh", "apply_policy\n"), ("RELEASE_NOTES.generated.ts", "export const note = \"apply_policy\";\n")]
@@ -484,7 +484,7 @@ fn repair_review_blocks_only_repaired_code_or_regressions_cas_aa157() {
     run(repo, &["config", "user.email", "fixture@example.invalid"]);
     let root = crate::store::init_cas_dir(repo).unwrap();
     std::fs::write(repo.join(".git/info/exclude"), ".cas\n").unwrap();
-    std::fs::write(root.join("config.toml"), "[verification]\nenabled = true\n").unwrap();
+    std::fs::write(root.join("config.toml"), "[verification]\nenabled = true\nadvisory_only=false\n").unwrap();
     let lines = |header: &str, edits: &[(usize, &str)]| header.to_owned() + &(1..=40).map(|n| edits.iter()
         .find(|(line, _)| *line == n).map_or(format!("const l{n} = {n};\n"), |(_, text)| format!("{text}\n"))).collect::<String>();
     commit_file(repo, "src/detect.ts", &lines("", &[]), "base");

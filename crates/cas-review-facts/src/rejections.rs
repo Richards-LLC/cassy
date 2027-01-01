@@ -172,6 +172,7 @@ pub fn fails_delivery(reason: &str) -> bool {
 
 /// The newest rejected verdict, once this task has been rejected twice.
 pub fn latest_repeated_rejection(root: &Path, task_id: &str) -> anyhow::Result<Option<(String, chrono::DateTime<chrono::Utc>, u64)>> {
+    if cas_runtime::config::Config::load(root)?.verification_advisory_only() { return Ok(None); }
     let rejected = rejected_verdicts(root, task_id)?;
     let count = rejected.len() + unrecorded_rejections(root, task_id)?;
     Ok(rejected.into_iter().max_by_key(|verdict| verdict.created_at).filter(|_| count >= 2)
@@ -309,6 +310,7 @@ pub fn refuse_past_limit(root: &Path, task_id: &str) -> Result<(), McpError> {
 /// fails a delivery nobody recorded. Without a factory the task's owner rules.
 /// From the third failed round since an approval only the operator allows another.
 pub fn approach_ruling_owed(root: &Path, task_id: &str, returning: Option<&str>) -> anyhow::Result<Option<McpError>> {
+    if cas_runtime::config::Config::load(root)?.verification_advisory_only() { return Ok(None); }
     let task = crate::store::open_task_store(root)?.get(task_id)?;
     let another = match returning {
         Some(reason) => unrecorded_failure(root, &task, reason)?,
@@ -418,6 +420,7 @@ pub fn settle(root: &Path, task_id: &str) -> anyhow::Result<Option<RepeatHold>> 
 }
 
 pub fn settle_repeated_rejections(root: &Path, now: chrono::DateTime<chrono::Utc>) -> anyhow::Result<()> {
+    if cas_runtime::config::Config::load(root)?.verification_advisory_only() { return Ok(()); }
     let verifications = SqliteVerificationStore::open(root)?;
     let notices = crate::store::open_supervisor_queue_store(root)?;
     for task_id in verifications.tasks_with_repeated_rejections(now)? {
@@ -436,6 +439,7 @@ pub fn settle_repeated_rejections(root: &Path, now: chrono::DateTime<chrono::Utc
 
 /// Tell the operator once per stop what failed and what was last decided.
 pub fn ask_operator(root: &Path, task_id: &str) -> anyhow::Result<()> {
+    if cas_runtime::config::Config::load(root)?.verification_advisory_only() { return Ok(()); }
     let Some(limit) = cas_store::repair_limit(root, task_id, false, "")?.filter(|limit| limit.operator.is_none()) else { return Ok(()) };
     if crate::store::open_task_store(root)?.get(task_id)?.is_terminal() { return Ok(()); }
     // Naming another task here would make a bare "one more round" reply ambiguous.

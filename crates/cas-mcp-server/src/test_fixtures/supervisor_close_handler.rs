@@ -34,7 +34,7 @@ pub async fn detached_assignee_close_cas_258f(supervisor: bool, self_close: bool
     std::fs::create_dir_all(&cas_dir).unwrap();
     std::fs::write(
         cas_dir.join("config.toml"),
-        "[project]\ncanonical_id = \"cas-258f-fixture\"\n\n[verification]\nenabled = false\n",
+        "[project]\ncanonical_id = \"cas-258f-fixture\"\n\n[verification]\nadvisory_only=false\nenabled = false\n",
     )
     .unwrap();
 

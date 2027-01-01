@@ -28,7 +28,7 @@ async fn epic_timeout_recovery_commands_execute_cas_bf13() {
     let receipt = rev_parse_local(p, "origin/main");
     let cas_dir = crate::store::init_cas_dir(p).unwrap();
     env.set("CAS_ROOT", &cas_dir);
-    std::fs::write(cas_dir.join("config.toml"), "[verification]\nenabled = true\n").unwrap();
+    std::fs::write(cas_dir.join("config.toml"), "[verification]\nenabled = true\nadvisory_only=false\n").unwrap();
     let core = CasCore::with_daemon(cas_dir.clone(), None, None);
     let actor = "cas-bf13-supervisor";
     core.open_agent_store().unwrap().register(&Agent::new_with_role(

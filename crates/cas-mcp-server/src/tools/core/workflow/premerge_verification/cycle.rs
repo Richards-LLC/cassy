@@ -83,11 +83,13 @@ pub(crate) fn event(
     task: &Task,
     dispatch: &VerificationDispatch,
     verdict: &Verification,
+    advisory: bool,
 ) -> Result<Event, String> {
     let mut metadata = serde_json::json!({"task_id":task.id,"status":verdict.status.storage_status(),
         "verification_type":verdict.verification_type.to_string(),"provenance":verdict.provenance.to_string(),
         "capability_id":verdict.capability_id,"dispatch_id":dispatch.id,"verdict_id":verdict.id});
-    if verdict.status == VerificationStatus::Approved {
+    if advisory { metadata["advisory"] = true.into(); }
+    if !advisory && verdict.status == VerificationStatus::Approved {
         if let Some(cycle) = receipt_cycle(conn, dispatch)? {
             let anchor = if let Some(candidate) = candidate_for_dispatch(root, dispatch)? {
                 candidate.source_sha

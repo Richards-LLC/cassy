@@ -165,6 +165,10 @@ pub struct VerificationConfig {
     #[serde(default = "default_true")]
     pub enabled: bool,
 
+    /// Report task verification findings without gating delivery.
+    #[serde(default = "default_true")]
+    pub advisory_only: bool,
+
     /// Keep an approval when the source only catches up to its merge target.
     #[serde(default = "default_true")]
     pub carry_target_catch_up: bool,
@@ -240,6 +244,7 @@ impl Default for VerificationConfig {
     fn default() -> Self {
         Self {
             enabled: true,
+            advisory_only: true,
             carry_target_catch_up: true,
             model: default_verification_model(),
             force_bypass_allowed: false,

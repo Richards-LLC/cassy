@@ -43,7 +43,7 @@ fn rereview_prompt_scopes_repair_and_expands_changed_scope_cas_8e19() {
         env.set("CAS_ROOT", &core.cas_root);
         env.set("CAS_AGENT_ROLE", "supervisor");
         let repo = dir.path();
-        std::fs::write(core.cas_root.join("config.toml"), "[project]\ncanonical_id = \"fixture\"\n").unwrap();
+        std::fs::write(core.cas_root.join("config.toml"), "[project]\ncanonical_id = \"fixture\"\n[verification]\nadvisory_only=false\n").unwrap();
         let run = |args: &[&str]| crate::mcp_app_tests::premerge_verification::run(repo, args);
         run(&["init", "-q", "-b", "main"]);
         run(&["config", "user.name", "Test"]);
@@ -526,6 +526,7 @@ async fn local_parent_proof_fixture(env: &mut TestEnvGuard, separate_owner: bool
 fn contention_fixture(tasks: &[&str]) -> (tempfile::TempDir, CasCore, cas_types::Agent, Vec<(Task, VerificationDispatch)>) {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::store::init_cas_dir(dir.path()).unwrap();
+    std::fs::write(root.join("config.toml"), "[verification]\nadvisory_only=false\n").unwrap();
     let core = CasCore::with_daemon(root.clone(), None, None);
     let owner = cas_types::Agent::new_with_role(
         "owner".into(), "supervisor".into(), cas_types::AgentRole::Supervisor,
@@ -782,6 +783,7 @@ fn provider_policy_refusal_is_an_infrastructure_error_with_a_supervisor_route_gh
     let mut env = TestEnvGuard::temp_home();
     let dir = tempfile::tempdir().unwrap();
     let root = crate::store::init_cas_dir(dir.path()).unwrap();
+    std::fs::write(root.join("config.toml"), "[verification]\nadvisory_only=false\n").unwrap();
     env.set("CAS_ROOT", &root);
     let daemon = crate::mcp::daemon::EmbeddedDaemon::new(crate::mcp::daemon::EmbeddedDaemonConfig {
         cas_root: root.clone(),
@@ -907,7 +909,7 @@ fn a_rejection_records_only_with_every_review_area_gh_2969() {
         ("cas-416f-codex-full", vec![answer("rejected", None)], Rejected),
     ] {
         let codex = id.contains("codex");
-        if id == "cas-416f-codex-full" { std::fs::write(root.join("config.toml"), "[verification]\ncriteria_only = false\n").unwrap(); }
+        if id == "cas-416f-codex-full" { std::fs::write(root.join("config.toml"), "[verification]\ncriteria_only = false\nadvisory_only=false\n").unwrap(); }
         let mut task = Task::new(id.into(), "Send the current quote".into());
         task.acceptance_criteria = "1. The sent quote is current. 2. A cancelled quote is never sent.".into();
         task.risk = vec![cas_types::TaskRisk::Concurrency];

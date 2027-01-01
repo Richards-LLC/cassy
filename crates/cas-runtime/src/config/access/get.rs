@@ -442,6 +442,7 @@ impl Config {
                     .enabled
                     .to_string(),
             ),
+            "verification.advisory_only" => Some(self.verification_advisory_only().to_string()),
             "verification.model" => Some(self.verification.clone().unwrap_or_default().model),
             "verification.carry_target_catch_up" => {
                 Some(self.verification().carry_target_catch_up.to_string())

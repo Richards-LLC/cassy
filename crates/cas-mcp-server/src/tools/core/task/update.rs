@@ -1620,7 +1620,9 @@ impl CasCore {
                 lifecycle_status_change = Some((task.status, new_status));
             }
             let closing = new_status == TaskStatus::Closed && task.status != TaskStatus::Closed;
-            let verification_on = closing && self.load_config().verification_enabled();
+            let config = self.load_config();
+            let verification_on = closing && config.verification_enabled()
+                && (task.task_type == TaskType::Epic || !config.verification_advisory_only());
             if closing {
                 use super::lifecycle::report_proof::{ReportGate, require_report_verdict};
                 closing_report = match require_report_verdict(

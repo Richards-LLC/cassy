@@ -29,7 +29,7 @@ async fn no_code_dispatch_survives_a_sibling_merge_into_its_epic_cas_defb() {
     env.set("XDG_CONFIG_HOME", env.home().join(".config"));
     env.set("CAS_AGENT_ROLE", "supervisor");
     env.set("CAS_FACTORY_SUPERVISOR_CLI", "codex");
-    std::fs::write(cas_dir.join("config.toml"), "[project]\ncanonical_id = \"cas-defb-fixture\"\n[verification]\nenabled = true\n").unwrap();
+    std::fs::write(cas_dir.join("config.toml"), "[project]\ncanonical_id = \"cas-defb-fixture\"\n[verification]\nenabled = true\nadvisory_only=false\n").unwrap();
     open_store(&cas_dir).unwrap().init().unwrap();
     open_rule_store(&cas_dir).unwrap().init().unwrap();
     open_skill_store(&cas_dir).unwrap().init().unwrap();

@@ -15,6 +15,38 @@ pub(super) use crate::mcp::test_fixtures::no_code_close::*;
 pub(super) use crate::mcp::test_fixtures::no_code_close::fixture;
 
 #[tokio::test]
+async fn advisory_verification_pending_review_allows_close() {
+    let mut env = TestEnvGuard::temp_home();
+    let f = fixture(&mut env, "main");
+    let path = f.cas_dir().join("config.toml");
+    let config = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(path, config.replace("advisory_only=false\nenabled=false", "enabled=true")).unwrap();
+    env.set("CAS_AGENT_ROLE", "supervisor");
+    let mut task = assigned("cas-advisory", TaskType::Bug, "main");
+    task.priority = cas_types::Priority(0);
+    task.execution_note = Some("no-code".into());
+    task.external_ref = Some(PROOF.into());
+    f.put(&task);
+    let core = CasCore::with_daemon(f.cas_dir(), None, None);
+    core.set_agent_id_for_testing("nocode-supervisor-session".into());
+    let prompt = core.verification_review_prompt(Some(&task.id)).unwrap();
+    let dispatch = cas_store::get_latest_verification_dispatch(&f.cas_dir(), &task.id).unwrap().unwrap();
+    assert!(format!("{prompt:?}").contains(&dispatch.id));
+    let response = call(&CasService::new(core, None), serde_json::json!({
+        "action":"close", "id":task.id, "reason":"External repair measured",
+    })).await;
+    assert_eq!(f.task(&task.id).status, TaskStatus::Closed, "{response}");
+    let late = f.supervisor.verification(Parameters(serde_json::from_value(serde_json::json!({
+        "action":"add", "task_id":task.id, "dispatch_id":dispatch.id, "status":"rejected",
+        "summary":"AC1: NOT VERIFIED — review completed after close",
+        "coverage":r#"{"task goal":"findings"}"#,
+    })).unwrap())).await.unwrap();
+    assert_ne!(late.is_error, Some(true), "{late:?}");
+    assert!(cas_store::get_verification_for_dispatch(&f.cas_dir(), &dispatch.id).unwrap().unwrap().is_rejected());
+    assert_eq!(f.task(&task.id).status, TaskStatus::Closed);
+}
+
+#[tokio::test]
 async fn retired_assignee_keeps_required_verification_cas_8826() {
     use cas_store::VerificationStore;
     use cas_types::{Verification, VerificationProvenance, VerificationStatus};
@@ -24,6 +56,7 @@ async fn retired_assignee_keeps_required_verification_cas_8826() {
             let f = fixture(&mut env, "main");
             let mut config = crate::config::Config::load(&f.cas_dir()).unwrap();
             config.set("verification.enabled", "true").unwrap();
+            config.set("verification.advisory_only", "false").unwrap();
             config.save(&f.cas_dir()).unwrap();
             env.set("CAS_AGENT_ROLE", "supervisor");
             let id = "cas-8826";
@@ -1031,6 +1064,7 @@ async fn empty_helper_closes_without_qa_or_factory_branch_cas_255b() {
         claim(&f, id);
         let mut config = crate::config::Config::load(&f.cas_dir()).unwrap();
         config.set("verification.enabled", "true").unwrap();
+        config.set("verification.advisory_only", "false").unwrap();
         config.save(&f.cas_dir()).unwrap();
         // A real exact-task verdict still binds this undeclared helper;
         // only a fresh no-delivery declaration may waive its delivery gates.
@@ -1428,6 +1462,7 @@ async fn approved_host_only_close_validates_the_declared_linux_platform_gh2586()
     let f = fixture(&mut env, "main");
     let mut config = crate::config::Config::load(&f.cas_dir()).unwrap();
     config.set("verification.enabled", "true").unwrap();
+    config.set("verification.advisory_only", "false").unwrap();
     config.save(&f.cas_dir()).unwrap();
     env.set("CAS_AGENT_ROLE", "supervisor");
 
@@ -1670,6 +1705,7 @@ async fn worker_no_code_train_child_parks_for_live_owner_cas_141a() {
         });
         let mut config = crate::config::Config::load(&f.cas_dir()).unwrap();
         config.set("verification.enabled", "true").unwrap();
+        config.set("verification.advisory_only", "false").unwrap();
         config.save(&f.cas_dir()).unwrap();
         env.set("CAS_FACTORY_SUPERVISOR_CLI", "codex");
     } else {
@@ -1900,6 +1936,7 @@ async fn expired_task_close_renews_verification_with_corrected_proof_cas_afd2() 
             if recorded {
                 let mut config = crate::config::Config::load(&f.cas_dir()).unwrap();
                 config.set("verification.enabled", "true").unwrap();
+                config.set("verification.advisory_only", "false").unwrap();
                 config.save(&f.cas_dir()).unwrap();
             }
             env.set("CAS_AGENT_ROLE", "worker");
@@ -1989,6 +2026,7 @@ async fn no_code_audit_ledger_closes_unless_it_declares_the_qa_matrix_gh1766() {
     agents.update(&agent).unwrap();
     let mut config = crate::config::Config::load(&f.cas_dir()).unwrap();
     config.set("verification.enabled", "true").unwrap();
+    config.set("verification.advisory_only", "false").unwrap();
     config.save(&f.cas_dir()).unwrap();
     let id = "cas-c766";
     let mut spike = no_code_spike(id, "main");
@@ -2104,6 +2142,7 @@ async fn artifact_scope_fix_retires_parked_docs_and_refuses_code_cas_3ff6() {
         f.put(&task);
         let mut config = crate::config::Config::load(&f.cas_dir()).unwrap();
         config.set("verification.enabled", "true").unwrap();
+        config.set("verification.advisory_only", "false").unwrap();
         config.set("qa.mode", "batch").unwrap();
         config.save(&f.cas_dir()).unwrap();
         let corrected = f.supervisor.task(Parameters(serde_json::from_value(serde_json::json!({
@@ -2186,3 +2225,38 @@ async fn parked_ops_task_closes_no_code_on_its_pull_request_cas_b38a() {
 mod review_and_evidence;
 #[cfg(test)]
 mod lane_reuse;
+
+#[test]
+fn advisory_verification_suppresses_repeat_rejection_holds() {
+    use cas_review_facts::rejections::{approach_ruling_owed, ask_operator, refuse_past_limit, settle_repeated_rejections};
+    use cas_store::{SqliteVerificationStore, VerificationStore};
+    use cas_types::{Verification, VerificationStatus};
+
+    let _env = TestEnvGuard::temp_home();
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let id = "cas-advisory";
+    crate::store::open_task_store(root).unwrap()
+        .add(&cas_types::Task::new(id.into(), "Review policy".into())).unwrap();
+    let store = SqliteVerificationStore::open(root).unwrap();
+    store.init().unwrap();
+    for round in 1..=3 {
+        let mut verdict = Verification::new(format!("ver-{round}"), id.into());
+        verdict.status = VerificationStatus::Rejected;
+        store.add(&verdict).unwrap();
+    }
+    let notices = crate::store::open_supervisor_queue_store(root).unwrap();
+    let operator_asks = || notices.list_pending_prompt_outbox("operator", "supervisor_notice", 10).unwrap().len();
+    assert!(approach_ruling_owed(root, id, Some("repair")).unwrap().is_none());
+    refuse_past_limit(root, id).unwrap();
+    ask_operator(root, id).unwrap();
+    settle_repeated_rejections(root, chrono::Utc::now()).unwrap();
+    assert!(cas_store::repair_limit(root, id, false, "").unwrap().is_none());
+    assert_eq!(operator_asks(), 0);
+
+    std::fs::write(root.join("config.toml"), "[verification]\nadvisory_only=false\n").unwrap();
+    assert!(approach_ruling_owed(root, id, None).unwrap().is_some());
+    assert!(refuse_past_limit(root, id).unwrap_err().message.contains("G-172"));
+    ask_operator(root, id).unwrap();
+    assert_eq!(operator_asks(), 1);
+}

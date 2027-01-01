@@ -684,6 +684,7 @@ impl Config {
                     .enabled
                     .to_string(),
             ),
+            ("verification.advisory_only".into(), self.verification_advisory_only().to_string()),
             (
                 "verification.model".to_string(),
                 self.verification.clone().unwrap_or_default().model,
@@ -931,6 +932,10 @@ impl Config {
             .as_ref()
             .map(|t| t.block_exit_on_open)
             .unwrap_or(true)
+    }
+
+    pub fn verification_advisory_only(&self) -> bool {
+        self.verification.as_ref().is_none_or(|v| v.advisory_only)
     }
 
     /// Check if verification is enabled

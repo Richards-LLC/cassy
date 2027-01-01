@@ -23,6 +23,7 @@ async fn reset_reused_lane_no_delivery_closes_after_approval_cas_d4d8() {
     agents.update(&worker).unwrap();
     let mut config = crate::config::Config::load(&f.cas_dir()).unwrap();
     config.set("verification.enabled", "true").unwrap();
+    config.set("verification.advisory_only", "false").unwrap();
     config.save(&f.cas_dir()).unwrap();
     env.set("CAS_FACTORY_SUPERVISOR_CLI", "codex");
     let id = "cas-d4d8";
@@ -1021,6 +1022,7 @@ async fn revalidated_landed_task_does_not_reuse_its_worker_gh1695() {
     }
     let mut config = crate::config::Config::load(&f.cas_dir()).unwrap();
     config.set("verification.enabled", "true").unwrap();
+    config.set("verification.advisory_only", "false").unwrap();
     config.save(&f.cas_dir()).unwrap();
 
     // The first cycle's delivery landed on the target and the task closed.

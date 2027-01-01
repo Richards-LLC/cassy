@@ -85,6 +85,7 @@ fn setup_cas_fixture(env: &mut TestEnvGuard, role: AgentRole) -> (TempDir, CasCo
     env.set("GIT_CEILING_DIRECTORIES", temp.path().parent().unwrap());
     let cas_dir = temp.path().join(".cas");
     std::fs::create_dir_all(&cas_dir).expect(".cas dir should be created");
+    std::fs::write(cas_dir.join("config.toml"), "[verification]\nadvisory_only=false\n").unwrap();
     env.set("CAS_ROOT", &cas_dir);
 
     let store = open_store(&cas_dir).expect("entry store should open");

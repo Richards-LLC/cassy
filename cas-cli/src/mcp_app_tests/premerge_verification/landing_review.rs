@@ -23,7 +23,7 @@ fn landing_fixture(env: &mut TestEnvGuard) -> (Fixture, CasCore) {
         agents.update(&agent).unwrap();
     }
     fs::write(root.join("config.toml"), format!(
-        "[project]\ncanonical_id='{PROJECT}'\n[worktrees]\nenabled=true\n[verification]\nenabled=true\n"
+        "[project]\ncanonical_id='{PROJECT}'\n[worktrees]\nenabled=true\n[verification]\nenabled=true\nadvisory_only=false\n"
     )).unwrap();
     run(repo, &["config", "user.name", "Fixture"]);
     run(repo, &["config", "user.email", "fixture@example.invalid"]);

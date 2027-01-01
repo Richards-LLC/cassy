@@ -495,7 +495,8 @@ impl CasCore {
             .as_deref()
             .map_or(cas_types::DeliveryMode::PushBranch, |task| task.delivery_mode);
         let local_merge = delivery_mode == cas_types::DeliveryMode::LocalMerge;
-        let verification_enabled = self.load_config().verification_enabled();
+        let config = self.load_config();
+        let verification_enabled = config.verification_enabled() && !config.verification_advisory_only();
         let refreshed_target = if scoped_task.is_some() && verification_enabled {
             Some(super::super::premerge_verification::refresh_review_target_status(
                 &cwd,
@@ -517,7 +518,7 @@ impl CasCore {
             )?);
         }
 
-        let deferred_contained_review = if let Some(task) = scoped_task.as_deref() {
+        let deferred_contained_review = if let Some(task) = scoped_task.as_deref().filter(|_| !config.verification_advisory_only()) {
             let branch_tip = manager.git().resolve_commit(&worktree.branch);
             let bound = match cas_store::get_latest_verification_dispatch(&cas_root, &task.id)
                 .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))? {

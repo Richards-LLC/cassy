@@ -15,6 +15,7 @@ async fn pending_close_dispatch_suppresses_only_its_watchdog_relay_cas_31d9d() {
     env.set("CAS_FACTORY_SUPERVISOR_CLI", "codex");
     let mut config = crate::config::Config::load(&f.cas_dir()).unwrap();
     config.set("verification.enabled", "true").unwrap();
+    config.set("verification.advisory_only", "false").unwrap();
     config.save(&f.cas_dir()).unwrap();
     let agents = open_agent_store(&f.cas_dir()).unwrap();
     for id in ["nocode-worker-session", "nocode-supervisor-session"] {

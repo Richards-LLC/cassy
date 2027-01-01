@@ -110,7 +110,7 @@ async fn queue_landed_premerge_candidate_closes_cas_192b0() {
         std::fs::create_dir_all(&root).unwrap();
         env.set("CAS_ROOT", &root);
         env.set("XDG_CONFIG_HOME", env.home().join(".config"));
-        std::fs::write(root.join("config.toml"), "[project]\ncanonical_id = 'cas-192b0-fixture'\n[verification]\nenabled = true\n[code_review]\nowner = 'worker'\n").unwrap();
+        std::fs::write(root.join("config.toml"), "[project]\ncanonical_id = 'cas-192b0-fixture'\n[verification]\nenabled = true\nadvisory_only=false\n[code_review]\nowner = 'worker'\n").unwrap();
         open_store(&root).unwrap().init().unwrap();
         open_rule_store(&root).unwrap().init().unwrap();
         open_skill_store(&root).unwrap().init().unwrap();
@@ -139,7 +139,7 @@ async fn queue_landed_premerge_candidate_closes_cas_192b0() {
             tasks.update(&task).unwrap();
             assert_eq!(crate::mcp::tools::core::task::lifecycle::review_tier::tier_for_delivery(&task, p).unwrap().tier,
                 crate::mcp::tools::core::task::lifecycle::review_tier::VerificationTier::Adversarial);
-            std::fs::write(root.join("config.toml"), "[project]\ncanonical_id = 'cas-192b0-fixture'\n[verification]\nenabled = true\n[code_review]\nowner = 'worker'\n[qa]\nevidence_gate = false\n").unwrap();
+            std::fs::write(root.join("config.toml"), "[project]\ncanonical_id = 'cas-192b0-fixture'\n[verification]\nenabled = true\nadvisory_only=false\n[code_review]\nowner = 'worker'\n[qa]\nevidence_gate = false\n").unwrap();
         }
         let core = CasCore::with_daemon(root.clone(), None, None);
         core.set_agent_id_for_testing("supervisor-id".into());
@@ -390,7 +390,7 @@ async fn approved_correction_must_land_after_rejected_anchor_cas_53bb() {
     std::fs::create_dir_all(&root).unwrap();
     env.set("CAS_ROOT", &root);
     env.set("XDG_CONFIG_HOME", env.home().join(".config"));
-    std::fs::write(root.join("config.toml"), "[project]\ncanonical_id = 'cas-53bb-fixture'\n[verification]\nenabled = true\n[code_review]\nowner = 'worker'\n").unwrap();
+    std::fs::write(root.join("config.toml"), "[project]\ncanonical_id = 'cas-53bb-fixture'\n[verification]\nenabled = true\nadvisory_only=false\n[code_review]\nowner = 'worker'\n").unwrap();
     open_store(&root).unwrap().init().unwrap();
     open_rule_store(&root).unwrap().init().unwrap();
     open_skill_store(&root).unwrap().init().unwrap();

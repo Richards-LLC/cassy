@@ -106,7 +106,7 @@ fn merge_retry(case: &'static str) {
     run(&["config", "user.email", "test@example.invalid"]);
     let root = crate::store::init_cas_dir(repo).unwrap();
     std::fs::write(repo.join(".git/info/exclude"), ".cas\n").unwrap();
-    std::fs::write(root.join("config.toml"), "[worktrees]\nenabled = true\n[qa]\nmode = 'batch'\n[verification]\nenabled = true\n[code_review]\nowner = 'worker'\n").unwrap();
+    std::fs::write(root.join("config.toml"), "[worktrees]\nenabled = true\n[qa]\nmode = 'batch'\n[verification]\nenabled = true\nadvisory_only=false\n[code_review]\nowner = 'worker'\n").unwrap();
     commit_file(repo, "README.md", "base\n", "base");
     run(&["branch", "main"]);
     let lane = root.join("worktrees/worker");
@@ -691,7 +691,7 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
         run(&["config", "user.email", "test@example.invalid"]);
         let root = crate::store::init_cas_dir(repo).unwrap();
         std::fs::write(repo.join(".git/info/exclude"), ".cas\n").unwrap();
-        std::fs::write(root.join("config.toml"), "[worktrees]\nenabled = true\n[qa]\nmode = 'batch'\n[verification]\nenabled = true\n[code_review]\nowner = 'worker'\n").unwrap();
+        std::fs::write(root.join("config.toml"), "[worktrees]\nenabled = true\n[qa]\nmode = 'batch'\n[verification]\nenabled = true\nadvisory_only=false\n[code_review]\nowner = 'worker'\n").unwrap();
         commit_file(repo, "README.md", "heading\n\nbase\n\nfooter\n", "base");
         run(&["branch", "main"]);
         let lane = root.join("worktrees/worker");
@@ -1046,7 +1046,7 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
         let root = crate::store::init_cas_dir(dir.path()).unwrap();
         std::fs::write(repo.join(".git/info/exclude"), ".cas\n").unwrap();
         commit_file(repo, "README.md", "base\n", "base");
-        std::fs::write(root.join("config.toml"), "[verification]\nenabled = true\n[worktrees]\nenabled = false\n[qa]\nmode = 'batch'\nevidence_gate = false\n").unwrap();
+        std::fs::write(root.join("config.toml"), "[verification]\nenabled = true\nadvisory_only=false\n[worktrees]\nenabled = false\n[qa]\nmode = 'batch'\nevidence_gate = false\n").unwrap();
         env.set("CAS_ROOT", &root);
         env.set("CAS_AGENT_ROLE", "worker");
         env.set("CAS_FACTORY_MODE", "1");

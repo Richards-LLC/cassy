@@ -491,7 +491,7 @@ describe("atomic Commander journal", () => {
       vi.useRealTimers(); vi.restoreAllMocks();
     }
   });
-  it("storage failure and oversized content authorize neither send nor application ACK", async () => {
+  it("storage failure withholds ACK while large replies survive reload", async () => {
     const a = new CommanderJournal(undefined, async () => fence, () => 1_000, false);
     expect(await a.reconcile(scope, [], [send("a")], fence)).toBe("not-saved");
     expect(a.storageFailure).toBeTruthy();
@@ -499,7 +499,9 @@ describe("atomic Commander journal", () => {
     expect(await a.persistReply(scope, reply, fence)).toBe(false);
     const { b } = journals();
     expect(await b.reconcile(scope, [], [{ ...send("a"), text: "x".repeat(65_000) }], fence)).toBe("too-long");
-    expect(await b.persistReply(scope, { ...reply, message: "x".repeat(65_000) }, fence)).toBe(false);
+    const message = "世界🌍".repeat(20_000);
+    expect(await b.persistReply(scope, { ...reply, message }, fence)).toBe(true);
+    expect((await b.read(scope)).replies[0].reply.message).toBe(message);
   });
   it("legacy import is commit-once, converting on-wire state to unconfirmed", async () => {
     const { a, b } = journals();

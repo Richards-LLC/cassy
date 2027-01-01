@@ -8,7 +8,7 @@ import { relativeTimestamp } from "../time";
 import { commandStatusLabel } from "./commands";
 import type { CommandState } from "./store";
 import type { InboxSnapshot, InboxState, OperatorInboxController } from "./controller";
-import { inboxThreads, type InboxTurn } from "./projection";
+import { inboxThreads, type InboxThread } from "./projection";
 import { presenceLabel, presenceNotices } from "./presence";
 
 export interface InboxViewDeps {
@@ -16,13 +16,10 @@ export interface InboxViewDeps {
   onOpenPaired?: (hubId: string, session: string) => void;
 }
 
-interface Thread {
+interface Thread extends InboxThread {
   hubId: string;
   machineLabel: string;
-  session: string;
-  projectId: string;
-  sessionId: string;
-  turns: InboxTurn[];
+  title: string;
   lastAt: string;
 }
 
@@ -63,26 +60,21 @@ export function inboxThreadList(snapshot: InboxSnapshot): Thread[] {
   const labels = new Map(snapshot.machines.map((machine) => [machine.hubId, machine.label ?? "Machine"]));
   const threads: Thread[] = [];
   for (const hubId of hubs) {
-    for (const [session, turns] of inboxThreads(snapshot.events, hubId)) {
-      const last = turns.at(-1)!;
-      threads.push({
-        hubId,
-        machineLabel: labels.get(hubId) ?? "Machine",
-        session,
-        projectId: last.projectId,
-        sessionId: last.sessionId,
-        turns,
-        lastAt: last.at,
-      });
+    for (const thread of inboxThreads(snapshot.events, hubId)) {
+      const machineLabel = labels.get(hubId) ?? "Machine";
+      threads.push({ ...thread, hubId, machineLabel, title: `${machineLabel} · ${codename(thread.session)}`, lastAt: thread.turns.at(-1)!.at });
     }
   }
+  const titles = new Map<string, number>();
+  for (const { title } of threads) titles.set(title, (titles.get(title) ?? 0) + 1);
+  for (const thread of threads) if (titles.get(thread.title)! > 1) thread.title += ` · ${thread.projectId}`;
   return threads.sort((a, b) => (a.lastAt < b.lastAt ? 1 : -1));
 }
 
 export class InboxView {
   readonly dialog: HTMLDialogElement;
   private snapshot: InboxSnapshot | null = null;
-  private selected: { hubId: string; session: string } | null = null;
+  private selected: Pick<Thread, "hubId" | "projectId" | "sessionId"> | null = null;
   private polling = false;
   private busy = false;
   private status = "";
@@ -268,7 +260,7 @@ export class InboxView {
     const section = el("div", { class: "operator-inbox-ready" });
     const snapshot = this.snapshot;
     const threads = snapshot ? inboxThreadList(snapshot) : [];
-    const selected = this.selected ? threads.find((thread) => thread.hubId === this.selected!.hubId && thread.session === this.selected!.session) : undefined;
+    const selected = this.selected ? threads.find((thread) => thread.hubId === this.selected!.hubId && thread.projectId === this.selected!.projectId && thread.sessionId === this.selected!.sessionId) : undefined;
     const withheld = snapshot ? unverifiedCount(snapshot) : 0;
     if (snapshot?.replay?.kind === "unavailable") section.append(el("p", { class: "operator-inbox-warning", role: "status" }, snapshot.replay.reason));
     if (withheld > 0) section.append(el("p", { class: "operator-inbox-withheld", "data-testid": "operator-inbox-withheld", role: "status" }, withheldCopy(withheld)));
@@ -285,15 +277,15 @@ export class InboxView {
       const list = el("ul", { class: "operator-inbox-threads", "aria-label": "Conversations in your inbox" });
       for (const thread of threads) {
         const item = el("li");
-        const open = el("button", { type: "button", class: "operator-inbox-thread", "data-hub": thread.hubId, "data-session": thread.session });
+        const open = el("button", { type: "button", class: "operator-inbox-thread", "data-hub": thread.hubId, "data-project": thread.projectId, "data-session": thread.session });
         const last = thread.turns.at(-1)!;
         open.append(
-          el("strong", {}, `${thread.machineLabel} · ${codename(thread.session)}`),
+          el("strong", {}, thread.title),
           el("span", { class: "operator-inbox-preview" }, last.kind === "reply" ? last.summary || last.message.slice(0, 120) : `You: ${last.text.slice(0, 120)}`),
           el("time", { datetime: thread.lastAt }, relativeTimestamp(thread.lastAt)),
         );
         open.onclick = () => {
-          this.selected = { hubId: thread.hubId, session: thread.session };
+          this.selected = { hubId: thread.hubId, projectId: thread.projectId, sessionId: thread.sessionId };
           this.render();
         };
         item.append(open);
@@ -318,7 +310,7 @@ export class InboxView {
       this.selected = null;
       this.render();
     };
-    section.append(back, el("h3", {}, `${thread.machineLabel} · ${codename(thread.session)}`));
+    section.append(back, el("h3", {}, thread.title));
     const log = el("ol", { class: "operator-inbox-turns", "aria-label": `Messages with ${codename(thread.session)}` });
     const commands = new Map((this.snapshot?.commands ?? []).map((command) => [command.commandId, command]));
     let previousAuthor: string | null = null;
@@ -344,7 +336,7 @@ export class InboxView {
       log.append(item);
     }
     for (const command of this.snapshot?.commands ?? []) {
-      if (command.hubId !== thread.hubId || command.sessionName !== thread.session) continue;
+      if (command.hubId !== thread.hubId || command.projectId !== thread.projectId || command.sessionId !== thread.sessionId) continue;
       if (thread.turns.some((turn) => turn.kind === "command" && turn.commandId === command.commandId)) continue;
       const item = el("li", { class: "operator-inbox-turn operator-inbox-command" });
       item.append(...author("You"), el("p", { class: "operator-inbox-bubble", "data-testid": "operator-inbox-bubble" }, command.body), commandStateMarkup(command.state, thread.machineLabel));
@@ -450,7 +442,7 @@ export class InboxView {
     const threads = this.snapshot ? inboxThreadList(this.snapshot) : [];
     for (const request of pending) {
       const thread = threads.find(t => t.hubId === request.hub_id && t.projectId === request.project_id && t.sessionId === request.session_id);
-      const conversation = thread ? `${thread.machineLabel} · ${codename(thread.session)}` : `${request.hub_id} · ${request.session_id}`;
+      const conversation = thread ? thread.title : `${request.hub_id} · ${request.session_id}`;
       const group = el("section", { "aria-label": `${request.device_label} asks to reply` });
       group.append(el("p", {}, `${request.device_label} (${request.origin}) asks to reply to ${conversation}. This allows replies only in this conversation and keeps the browser's messages.`));
       const actions = el("div", { class: "dialog-actions" });

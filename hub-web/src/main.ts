@@ -471,6 +471,29 @@ function conversationHistory(key: string, session?: string): ConversationHistory
   if (session !== undefined) history.currentSession = session;
   return history;
 }
+const conversationProjects = new Map<string, string>();
+/** Sessions whose name now belongs to another project, with its own message numbers. */
+function sessionsInAnotherProject(machineId: string, listed: readonly HubSession[], previous: ReadonlyMap<string, HubSession>): Set<string> {
+  const moved = new Set<string>();
+  for (const { name, cloud_project_id: project } of listed) {
+    if (!project) continue;
+    const key = sessionKey(machineId, name);
+    const before = conversationProjects.get(key) ?? previous.get(name)?.cloud_project_id;
+    if (before && before !== project) moved.add(name);
+    conversationProjects.set(key, project);
+  }
+  return moved;
+}
+function restartConversation(machineId: string, session: string): void {
+  const key = sessionKey(machineId, session);
+  saveDismissedAsks(dismissedAskStorage(), key, []);
+  storedArrivals.delete(key); persistedArrivals.delete(key); arrivals.delete(key);
+  readMarks.delete(key); readMarkStorage.delete(key); readReplies.delete(key);
+  conversationHistories.delete(key);
+  conversationHistoryPages.delete(key);
+  for (const viewKey of [...conversationViews.keys()]) if (viewKey === key || viewKey.startsWith(`${key}:`)) releaseThread(viewKey);
+  if (attachStates.get(key)?.phase === "live") connections.get(machineId)?.requestConversationHistory(session);
+}
 function dismissedAskStorage(): DismissedAsksStorage | undefined {
   try { return window.localStorage; } catch { return undefined; }
 }
@@ -1067,8 +1090,11 @@ function createConnection(machine: StoredMachine): HubConnectionSupervisor {
         if (sessionStopped(item)) supervisorCommands.get(sessionKey(machine.id, item.name))?.ended(item.ended?.reason ?? "daemon_stopped");
       }
       retireEndedSessionNotices(machine.id, items);
-      settleSendsForStoppedSessions(machine, items);
+      const moved = sessionsInAnotherProject(machine.id, items, previous);
+      settleSendsForStoppedSessions(machine, items, moved);
       sessions.set(machine.id, items);
+      for (const session of moved) restartConversation(machine.id, session);
+      if (items.some(item => item.cloud_project_id !== previous.get(item.name)?.cloud_project_id)) hydrateInboxThreads();
       refreshCardStatuses(machine.id, items);
       const project = epicSessions().filter(entry => entry.machineId === machine.id).map(entry => entry.session.name);
       for (const item of items) {
@@ -3744,13 +3770,13 @@ function settleSendsForPairingLoss(machine: StoredMachine): void {
   if (changed) { updateConversationViews(); renderConversationList(); }
 }
 
-function settleSendsForStoppedSessions(machine: StoredMachine, listed: readonly HubSession[]): void {
+function settleSendsForStoppedSessions(machine: StoredMachine, listed: readonly HubSession[], moved: ReadonlySet<string>): void {
   const destinations = new Map(listed.map(item => [item.name, item]));
   const retired = (key: string, birth?: string) => {
     const name = key.slice(machine.id.length + 1);
     const destination = destinations.get(name);
     if (!destination) return connections.get(machine.id)?.isSessionEnded(name) ?? false;
-    return sessionStopped(destination)
+    return sessionStopped(destination) || moved.has(name)
       || (destination.started_at !== undefined && birth !== undefined && birth !== destination.started_at);
   };
   rememberComposerDraft();
@@ -6100,10 +6126,13 @@ async function forgetPairedMachine(id: string): Promise<void> {
   render();
 }
 
-function hydrateInboxThreads(events: Parameters<typeof inboxThreads>[0]): void {
+let inboxEvents: Parameters<typeof inboxThreads>[0] = [];
+function hydrateInboxThreads(events = inboxEvents): void {
+  inboxEvents = events;
   let changed = false;
   for (const machine of machines.values()) {
-    for (const [session, turns] of inboxThreads(events, machine.id)) {
+    for (const { projectId, session, turns } of inboxThreads(events, machine.id)) {
+      if (sessions.get(machine.id)?.find(item => item.name === session)?.cloud_project_id !== projectId) continue;
       const history = conversationHistory(sessionKey(machine.id, session), session);
       for (const turn of turns) {
         if (turn.kind === "reply") {

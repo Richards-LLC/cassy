@@ -158,20 +158,29 @@ function joinParts(events: readonly InboxEvent[]): InboxEvent[] {
   return whole;
 }
 
-export function inboxThreads(events: readonly InboxEvent[], hubId: string): Map<string, InboxTurn[]> {
-  const threads = new Map<string, InboxTurn[]>();
+/** One conversation on a hub. Its session name is a label: two projects can use the same one. */
+export interface InboxThread {
+  projectId: string;
+  sessionId: string;
+  session: string;
+  turns: InboxTurn[];
+}
+
+export function inboxThreads(events: readonly InboxEvent[], hubId: string): InboxThread[] {
+  const threads = new Map<string, InboxThread>();
   const seen = new Set<string>();
   const ordered = joinParts(events).sort((a, b) => (BigInt(a.sequence) < BigInt(b.sequence) ? -1 : 1));
   for (const event of ordered) {
     if (event.hubId !== hubId) continue;
     const turn = projectInboxEvent(event);
     if (!turn) continue;
-    const identity = JSON.stringify([turn.projectId, turn.sessionId, turn.kind, turn.kind === "command" ? turn.commandId : turn.notificationId]);
+    const key = JSON.stringify([turn.projectId, turn.sessionId]);
+    const identity = JSON.stringify([key, turn.kind, turn.kind === "command" ? turn.commandId : turn.notificationId]);
     if (seen.has(identity)) continue;
     seen.add(identity);
-    const list = threads.get(turn.session) ?? [];
-    list.push(turn);
-    threads.set(turn.session, list);
+    const thread = threads.get(key) ?? { projectId: turn.projectId, sessionId: turn.sessionId, session: turn.session, turns: [] };
+    thread.turns.push(turn);
+    threads.set(key, thread);
   }
-  return threads;
+  return [...threads.values()];
 }

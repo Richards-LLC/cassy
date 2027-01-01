@@ -14658,12 +14658,12 @@ mod tests {
     #[test]
     fn inbox_poll_recovers_claims_and_hook_previews_once_per_recipient() {
         let (_temp, store) = create_test_store();
-        let body = "peer report";
-        for preview in [false, true] {
+        for (body, preview) in [("claimed report", false), ("previewed report", true)] {
             let id = store.enqueue("worker", "supervisor", body).unwrap();
             assert!(store.claim_recipient_transport(id, "supervisor").unwrap());
             if preview {
-                store.surface_wake_named_for_recipient("supervisor", None, &[id]).unwrap();
+                let wake = store.surface_wake_named_for_recipient("supervisor", None, &[id]).unwrap();
+                assert_eq!(wake.len(), 1);
                 store.record_wake_line_only(id, "supervisor").unwrap();
             }
             assert_eq!(store.count_unseen_for_recipient("supervisor", None).unwrap(), 1);

@@ -352,6 +352,12 @@ fn same_repo(repo: &Path, expected: &Path) -> bool {
     matches!((key(repo), key(expected)), (Some(a), Some(b)) if a == b)
 }
 
+fn ci_retired(repo: &Path) -> bool {
+    use cas_landing::branch_ci::{BRANCH_CI_LOOKUP_TIMEOUT, ci_retired};
+    crate::github_repo::resolve_origin(repo, &crate::github_repo::gh_binary(), BRANCH_CI_LOOKUP_TIMEOUT)
+        .is_ok_and(|origin| ci_retired(&origin.canonical))
+}
+
 pub fn delivery_base(repo: &Path, anchor: &str, target: &str) -> Option<String> {
     CURRENT
         .try_with(|context| {
@@ -834,7 +840,8 @@ fn reconcile_members_with<E: DeliveryEvidence + ReviewEvidence + ?Sized, O: From
                         // without rewriting history during a cut preview.
                         && (task.deliverables.effective_merge_ci_admission() == cas_types::MergeCiAdmission::Green
                             || (task.deliverables.effective_merge_ci_admission() == cas_types::MergeCiAdmission::Advisory
-                                && cas_landing::branch_ci::delivery_tip_ci_conclusion(anchor, repo) == "success"))
+                                && (ci_retired(repo)
+                                    || cas_landing::branch_ci::delivery_tip_ci_conclusion(anchor, repo) == "success")))
                 }) {
                     return Err("LANE_CI_MISSING".into());
                 }

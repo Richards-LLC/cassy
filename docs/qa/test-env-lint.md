@@ -3,20 +3,15 @@
 `python3 scripts/check-test-env.py` scans Rust sources in every member of the
 root Cargo workspace. It checks tracked files and untracked files that Git
 would admit. It tokenizes source without compiling or executing Rust.
-`release-gate.sh --fast-rows --base <commit>` and the full release gate require
-the `test-env` row. Fast mode supplies `--changed-since <commit> --changed-paths`:
-it analyzes every Rust path in crates affected by changed or deleted Rust files,
-including untracked files. Keeping the entire affected crate preserves unchanged
-helper definitions and callers of changed helpers. A scripts-only or web-only
-lane analyzes no Rust paths. Lint implementation, baseline, or Cargo manifest
-changes require the full inventory. Without `--changed-paths`, the lint still
-scans the whole workspace.
-
-Fast mode runs the lint's fixture suite when its implementation or fixtures
-change. The full release gate always scans the whole workspace and runs that
-suite. Scoped admission checks stale baseline entries only in audited paths,
-including deleted sources; baseline growth and disposition checks retain their
-complete Git history comparison.
+Run it by hand after changing Rust tests; nothing runs it on a push or merge.
+With `--changed-since <commit> --changed-paths` it analyzes every Rust path in
+crates affected by changed or deleted Rust files, including untracked files.
+Keeping the entire affected crate preserves unchanged helper definitions and
+callers of changed helpers. Lint implementation, baseline, or Cargo manifest
+changes require the full inventory. Without `--changed-paths`, the lint scans
+the whole workspace. A scoped run checks stale baseline entries only in audited
+paths, including deleted sources; baseline growth and disposition checks retain
+their complete Git history comparison.
 
 Tests and test support that mutate the process environment or current directory
 must use the canonical `TestEnvGuard` setters (`set`, `remove`, and
@@ -106,9 +101,6 @@ change; the ratchet rejects additions automatically.
 (cas-da84, cas-4a8e, cas-4cf0), scopes, aliases, explicit drops, returned guards,
 callbacks, threads, child command APIs, exact exceptions, and real-Git baseline
 admission/pruning/growth. It parses fixture strings; it never runs their Rust.
-`scripts/test-fast-release-rows.py` exercises the real gate against committed
-miniature Git workspaces with a Cargo tripwire, including newly unsafe tests
-in another crate, nesting, missing checker, baseline growth and stale entries.
 
 This is a conservative source lint, not Rust name resolution or a borrow
 checker. Test-support helpers are checked independently; a shared guard parameter

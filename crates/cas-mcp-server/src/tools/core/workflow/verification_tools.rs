@@ -1222,7 +1222,7 @@ impl CasCore {
                     accepts_rejection = existing.is_rejected() && status == VerificationStatus::Approved
                         && reviewed_tip_unchanged(&self.cas_root, &proof_dispatch);
                     if !accepts_rejection {
-                        return Err(verdict_conflict(&req.task_id, &requested_dispatch_id));
+                        return Err(verdict_conflict(Some(&existing), &req.task_id, &requested_dispatch_id));
                     }
                 }
                 if status == VerificationStatus::SupervisorCall
@@ -1292,7 +1292,9 @@ impl CasCore {
                 && !cas_store::accept_rejection_with_conn(&tx, &requested_dispatch_id, &verification.summary)
                     .map_err(|e| Self::error(ErrorCode::INTERNAL_ERROR, e.to_string()))?
             {
-                return Err(verdict_conflict(&req.task_id, &requested_dispatch_id));
+                let existing = cas_store::get_verification_for_dispatch_with_conn(&tx, &requested_dispatch_id)
+                    .map_err(|e| Self::error(ErrorCode::INTERNAL_ERROR, e.to_string()))?;
+                return Err(verdict_conflict(existing.as_ref(), &req.task_id, &requested_dispatch_id));
             }
             if supervisor_direct {
                 cas_store::recover_errored_verification_dispatch_with_conn(&tx, &requested_dispatch_id)
@@ -2164,11 +2166,11 @@ fn reviewed_tip_unchanged(root: &std::path::Path, dispatch: &VerificationDispatc
         git(&candidate.repository, &["rev-parse", &candidate.source_branch]).is_ok_and(|tip| tip == candidate.source_sha))
 }
 
-fn verdict_conflict(task: &str, dispatch: &str) -> McpError {
+fn verdict_conflict(existing: Option<&Verification>, task: &str, dispatch: &str) -> McpError {
     // gate[G-155 verification]: Conflicting terminal supervisor verification verdict
     CasCore::error(ErrorCode::INVALID_PARAMS, crate::gates::tag("G-155", format!(
         "Supervisor-direct verification rejected: the exact dispatch was already resolved with a different verdict. {} To change the outcome any other way, record your ruling with {prefix}task action=notes id={task} note_type=decision notes=\"<ruling>\", then {prefix}task action=request_changes id={task} reason=\"<repair>\"; the next review receives the ruling in supervisor_decisions.",
-        super::premerge_verification::operator_merge(task, dispatch),
+        super::premerge_verification::accept_rejection(existing, task, dispatch),
         prefix = crate::tools::core::guidance::caller_prefix(),
     )))
 }

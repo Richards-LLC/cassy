@@ -363,6 +363,7 @@ echo '[{"info":{"model":"lab/one","providers":{"lab":{"settings":{"baseURL":"htt
     let at = cas_mux::OpenCodeAt {
         folder: project.path().to_path_buf(),
         path: Some(format!("{}:/usr/bin:/bin", bin.path().display())),
+        profile: None,
     };
     let config = project.path().join("config.toml");
 

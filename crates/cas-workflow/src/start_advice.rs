@@ -349,8 +349,12 @@ fn read(
     for &id in &requested {
         if !unfinished.contains_key(id) {
             let task = store.get(id)?;
-            anyhow::ensure!(task.is_terminal(), "task {id} changed during selection, retry");
-            advice.waits.push((id.to_owned(), "status".into(), format!("already {}", task.status)));
+            let why = if task.is_terminal() {
+                format!("already {}", task.status)
+            } else {
+                format!("task is {} but hidden from the task board; see `cas doctor`", task.status)
+            };
+            advice.waits.push((id.to_owned(), "status".into(), why));
         }
     }
     let mut waiting: Vec<&Task> = unfinished.values().copied().filter(|task| match approved {

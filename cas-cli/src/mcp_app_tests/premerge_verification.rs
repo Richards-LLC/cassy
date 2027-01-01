@@ -750,6 +750,41 @@ async fn repeat_approval_of_one_candidate_wakes_once_cas_7a05() {
     }
 }
 
+#[tokio::test]
+async fn supervisor_accepts_a_rejection_only_when_no_finding_blocks() {
+    for blocking in [false, true] {
+        let ApprovedTrainDelivery { _env, dir, root, core, task, source, dispatch, .. } = train_delivery("epic/train", None, None);
+        let add = |status: &str, summary: &str, issues: serde_json::Value| core.cas_verification_add(
+            rmcp::handler::server::wrapper::Parameters(serde_json::from_value(serde_json::json!({
+                "task_id": task.id, "dispatch_id": dispatch.id, "status": status, "summary": summary,
+                "coverage": r#"{"task goal":"findings"}"#, "issues": issues.to_string(),
+            })).unwrap()));
+        let mut finding = serde_json::json!({"file": "README.md", "line": 1, "category": "missing_validation",
+            "severity": "warning", "problem": "No capture shows the collapsed bar"});
+        let mut findings = vec![finding.clone(); if blocking { 128 } else { 0 }];
+        if blocking {
+            finding["impact"] = "correctness".into();
+            finding["triage"] = serde_json::json!({"reach": "secondary", "repro": "open README.md: the heading is gone"});
+        }
+        let rejected = format!("{:?}", add("rejected", "AC1: NOT VERIFIED — no capture", { findings.push(finding); findings.into() }).await.unwrap());
+        let verdict = cas_store::get_verification_for_dispatch(&root, &dispatch.id).unwrap().unwrap();
+        assert!(verdict.is_rejected());
+        assert_eq!(verdict.rejects_on_warnings_only(), !blocking);
+        let call = format!("task_id={} dispatch_id={} status=approved summary=\"accept warnings: ", task.id, dispatch.id);
+        let notices = crate::store::open_prompt_queue_store(&root).unwrap().peek_all(10).unwrap();
+        assert_eq!(notices.iter().any(|notice| notice.prompt.contains(&call)), !blocking, "{rejected} {notices:?}");
+
+        let refused = add("approved", "accept warnings: ", serde_json::json!([])).await.unwrap_err();
+        assert_eq!(crate::gates::codes_in(&refused.message), ["G-155"]);
+        assert_eq!(refused.message.contains(&call), !blocking, "{}", refused.message);
+        let accepted = add("approved", "accept warnings: the release walk captures the bar", serde_json::json!([])).await;
+        assert_eq!(accepted.is_ok(), !blocking, "{accepted:?}");
+        assert_eq!(landed(dir.path(), &source, "epic/train"), !blocking, "{accepted:?}");
+        let history = core.open_verification_store().unwrap().get_for_task(&task.id).unwrap();
+        assert!(history.iter().any(|row| row.id == verdict.id && row.is_rejected()), "the rejection stays on record");
+    }
+}
+
 struct ApprovedTrainDelivery {
     _env: TestEnvGuard,
     dir: tempfile::TempDir,
@@ -789,7 +824,8 @@ fn train_delivery(target: &str, owner_session: Option<&str>, also_delivered: Opt
 }
 
 /// `HeldClose` is `Local` with a park reason that a close gate refuses.
-enum TrainOrigin { Local, HeldClose, Lane, DocsTip, Receipt }
+/// `Named` is `Lane` in a project whose id a work target can name.
+enum TrainOrigin { Local, HeldClose, Lane, Named, DocsTip, Receipt }
 
 fn train_delivery_with_origin(target: &str, owner_session: Option<&str>, also_delivered: Option<&str>, origin: TrainOrigin)
     -> ApprovedTrainDelivery {
@@ -802,6 +838,10 @@ fn train_delivery_with_origin(target: &str, owner_session: Option<&str>, also_de
     let root = crate::store::init_cas_dir(repo).unwrap();
     std::fs::write(repo.join(".git/info/exclude"), ".cas\n").unwrap();
     std::fs::write(root.join("config.toml"), "[worktrees]\nenabled = true\n[verification]\nenabled = true\n").unwrap();
+    if matches!(origin, TrainOrigin::Named) {
+        let config = std::fs::read_to_string(root.join("config.toml")).unwrap();
+        std::fs::write(root.join("config.toml"), format!("{config}[project]\ncanonical_id = 'train-fixture'\n")).unwrap();
+    }
     if matches!(origin, TrainOrigin::Receipt) {
         std::fs::create_dir(repo.join(".github")).unwrap();
         std::fs::write(repo.join(".github/landing-receipt.json"),
@@ -817,6 +857,7 @@ fn train_delivery_with_origin(target: &str, owner_session: Option<&str>, also_de
         if matches!(origin, TrainOrigin::DocsTip) {
             commit_file(&lane, path, "delivered too\n", "code before docs");
         } else {
+            std::fs::create_dir_all(lane.join(path).parent().unwrap()).unwrap();
             std::fs::write(lane.join(path), "delivered too\n").unwrap();
         }
     }
@@ -970,6 +1011,71 @@ esac
             }
             _ => unreachable!(),
         }
+    }
+}
+
+/// A one-line web change, approved, catches up with main and merges again.
+/// Cassy runs no CI, so the kept approval lands it. Another repository still
+/// owes lane CI, and an unpublished source still lands nowhere.
+#[test]
+fn caught_up_approval_owes_no_ci_only_in_cassy() {
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let none = r#"echo '{"total_count":0,"check_runs":[]}'"#;
+    let pending = r#"echo '{"total_count":1,"check_runs":[{"name":"Publish","status":"in_progress"}]}'"#;
+    let missing = "echo 'gh: No commit found for SHA (HTTP 422)' >&2; exit 1";
+    let policy = ".github/landing-receipt.json";
+    for (repository, checks, on_main, refusal) in [
+        ("Richards-LLC/cassy", none, "main.md", None),
+        ("Richards-LLC/cassy", pending, policy, None),
+        ("Richards-LLC/cassy", missing, "main.md", Some("G-107")),
+        ("org/verdict", none, "main.md", Some("G-108")),
+    ] {
+        let origin = &format!("git@github.com:{repository}.git");
+        let ApprovedTrainDelivery { _env: mut env, dir, root, core, mut task, source, .. } =
+            train_delivery_with_origin("main", None, Some("hub-web/src/app.ts"), TrainOrigin::Named);
+        let repo = dir.path();
+        let store = core.open_task_store().unwrap();
+        crate::store::known_repos::ensure_host_schema().unwrap();
+        env.set("CAS_CLONE_PATH", repo);
+        // Only a review dispatched by the handler records the plan an approval carries under.
+        task.deliverables.work_target = Some(cas_types::WorkTarget {
+            repo_selector: "project:train-fixture".into(), target_branch: "main".into(),
+        });
+        store.update(&task).unwrap();
+        core.prepare_premerge_verification(&task, repo, "factory/worker", "main").unwrap_err();
+        let dispatch = cas_store::get_latest_verification_dispatch(&root, &task.id).unwrap().unwrap();
+        let gh = root.join("gh");
+        crate::test_paths::warm_stub(&gh, &r#"#!/bin/sh
+case "$1 $2" in
+  'repo view') echo '{"nameWithOwner":"org/verdict"}'; exit 0 ;;
+  'api graphql') echo '{"data":{"repository":{"mergeQueue":null}}}'; exit 0 ;;
+esac
+case "$4" in
+  */check-runs) CHECKS ;;
+  *) exit 1 ;;
+esac
+"#.replace("CHECKS", checks).replace("org/verdict", repository));
+        env.set(crate::github_issue_attach::GH_BIN_ENV, &gh);
+        let bare = repo.join(".git/origin.git");
+        run(repo, &["config", &format!("url.{}.insteadOf", bare.display()), origin]);
+        run(repo, &["remote", "set-url", "origin", origin]);
+        record_approval(&root, &dispatch, &dispatch.owner_agent_id);
+        std::fs::create_dir_all(repo.join(".github")).unwrap();
+        commit_file(repo, on_main, r#"{"version":1,"branches":["main"],"workflow":"CI","required_jobs":["Tests"]}"#, "main moves");
+        run(repo, &["push", "-q", "origin", "main"]);
+        let worker = root.join("worktrees/worker");
+        run(&worker, &["merge", "-q", "--no-edit", "main"]);
+        run(&worker, &["push", "-q", "origin", "factory/worker"]);
+        let caught_up = run(&worker, &["rev-parse", "HEAD"]);
+        let mut parked = store.get(&task.id).unwrap();
+        parked.deliverables.factory_branch_anchor = Some(caught_up.clone());
+        store.update(&parked).unwrap();
+
+        let merged = runtime.block_on(core.worktree_merge("factory/worker", false, Some(&task.id), true, Some(false), false, None));
+        assert_eq!(landed(repo, &caught_up, "origin/main"), refusal.is_none(), "{merged:?}");
+        assert!(refusal.is_none_or(|code| crate::gates::codes_in(&format!("{merged:?}")).contains(&code)), "{merged:?}");
+        assert_eq!(cas_store::get_latest_verification_dispatch(&root, &task.id).unwrap().unwrap().id, dispatch.id,
+            "the approval of {source} carries over");
     }
 }
 

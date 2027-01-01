@@ -409,7 +409,11 @@ pub fn settle(root: &Path, task_id: &str) -> anyhow::Result<Option<RepeatHold>> 
     let owner = verdict.dispatch_id.as_deref()
         .map(|dispatch| cas_store::get_verification_dispatch(root, dispatch)).transpose()?
         .map(|dispatch| dispatch.owner_agent_id);
-    let detail = enqueue_hold(root, task_id, &rejection, &owed.message, owner.as_deref())?;
+    let mut owed = owed.message.to_string();
+    if let Some(dispatch) = verdict.dispatch_id.as_deref().filter(|_| verdict.rejects_on_warnings_only()) {
+        owed = format!("{owed}\n{}", crate::verdict::accept_rejection(Some(&verdict), task_id, dispatch));
+    }
+    let detail = enqueue_hold(root, task_id, &rejection, &owed, owner.as_deref())?;
     Ok(Some(RepeatHold { detail: format!("\n{detail}") }))
 }
 

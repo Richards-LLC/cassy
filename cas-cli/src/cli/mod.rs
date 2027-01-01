@@ -54,7 +54,6 @@ pub(crate) mod task_cmd;
 mod opencode;
 mod provider_default;
 pub(crate) mod release_report;
-mod release_precheck;
 pub(crate) mod release_adapters;
 pub(crate) mod release_automation;
 mod release_notice_failure;
@@ -310,7 +309,12 @@ pub enum Commands {
     /// Antigravity CLI (`agy`) to be installed.
     Agy(FactoryArgs),
 
-    /// Launch factory with OpenCode as the supervisor (shortcut for `cas factory --supervisor-cli=opencode`)
+    /// Launch factory with OpenCode as the supervisor on a chosen profile
+    ///
+    /// `cas opencode work` runs Cassy on the OpenCode profile in
+    /// ~/.opencode-work: its settings, for the supervisor and every
+    /// OpenCode worker it starts. `main` is your usual OpenCode setup. Use
+    /// `--list-profiles` to see them, or `--bare` to open plain OpenCode.
     ///
     /// Runs the model set in OpenCode's own settings when it is served on this
     /// machine. If none is set, runs the only model loaded here. Use `--model`
@@ -549,8 +553,6 @@ pub enum ReleaseCommands {
     Installed(release_automation::InstalledArgs),
     /// Backfill shipped release trains from their published tags
     Backfill(release_automation::BackfillArgs),
-    /// Validate any commit with the merge queue job set on hosted CI
-    Precheck(release_precheck::ReleasePrecheckArgs),
     /// Assemble a Markdown, standalone HTML, and optional PDF release report
     Report(ReleaseReportArgs),
 }
@@ -831,6 +833,9 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
     // inherit the selected ChatGPT account.
     if let Some(Commands::Codex(codex_args)) = &cli.command {
         codex::apply_profile_env(codex_args, early_cas_root.as_deref())?;
+    }
+    if let Some(Commands::OpenCode(opencode_args)) = &cli.command {
+        opencode::apply_profile_env(opencode_args)?;
     }
 
     initialize_telemetry();
@@ -1121,7 +1126,7 @@ fn run_command(cli: &Cli, cas_root: Option<&Path>) -> anyhow::Result<()> {
             a.supervisor_cli_explicit = true;
             factory::execute(&a, cli, cas_root)
         }
-        Commands::OpenCode(args) => factory::execute(&args.factory_args(), cli, cas_root),
+        Commands::OpenCode(args) => opencode::execute(args, cli, cas_root),
         Commands::Default(args) => provider_default::execute(args),
         Commands::Bridge(args) => bridge::execute(args, cli),
         Commands::Hub(args) => hub::execute(args, cli),
@@ -1159,7 +1164,6 @@ fn run_command(cli: &Cli, cas_root: Option<&Path>) -> anyhow::Result<()> {
         Commands::Release(ReleaseCommands::Promoted(args)) => release_adapters::promoted(args, require_cas_root(cas_root)?),
         Commands::Release(ReleaseCommands::Installed(args)) => release_automation::installed(args, cas_root),
         Commands::Release(ReleaseCommands::Backfill(args)) => release_automation::backfill(args, require_cas_root(cas_root)?),
-        Commands::Release(ReleaseCommands::Precheck(args)) => release_precheck::execute(args, cli),
         Commands::Release(ReleaseCommands::Report(args)) => release_report::execute(args, cli),
         Commands::ReleaseReport(args) => release_report::execute(args, cli),
         Commands::Scorecard(args) => ledger::execute_scorecard(args, cli, require_cas_root(cas_root)?),

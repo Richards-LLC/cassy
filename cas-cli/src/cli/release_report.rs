@@ -34,7 +34,7 @@ mod render;
 mod tests;
 
 use collect::{
-    acquire_sources, area_counts, fetch_release_pr, release_artifacts_root, standalone_latency_receipt,
+    acquire_sources, area_counts, fetch_release_pr, standalone_latency_receipt,
 };
 use render::{assemble_markdown, render_html, render_human_output, report_link_hrefs};
 
@@ -482,10 +482,9 @@ pub(crate) fn publication_epic_for_reports(cas_root: &Path, files: &[PathBuf]) -
     released.or(Some(focused))
 }
 
-/// cas-9734: `<run-dir>/lesson-recurrence.json`, written by release-learning.py.
+/// cas-9734: `<run-dir>/lesson-recurrence.json` from an earlier release run; no longer written.
 #[derive(Debug, Clone, serde::Deserialize)]
 pub(crate) struct LessonRecurrence {
-    pub version: String,
     pub rescues: u64,
     pub recurrences: u64,
     pub rate: f64,
@@ -507,23 +506,6 @@ impl LessonRecurrence {
         }
         summary
     }
-}
-
-/// Every recorded release run's lesson recurrence, newest version first.
-pub(crate) fn lesson_recurrences(config: &Config) -> Vec<LessonRecurrence> {
-    let (artifacts_root, _) = release_artifacts_root(config);
-    let mut runs: Vec<LessonRecurrence> = fs::read_dir(artifacts_root.join("release"))
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|run| fs::read_to_string(run.path().join("lesson-recurrence.json")).ok())
-        .filter_map(|json| serde_json::from_str(&json).ok())
-        .collect();
-    let key = |run: &LessonRecurrence| -> Vec<u64> {
-        run.version.split('.').map(|part| part.parse().unwrap_or(0)).collect()
-    };
-    runs.sort_by_key(|run| std::cmp::Reverse(key(run)));
-    runs
 }
 
 fn parse_utc(value: Option<&str>) -> Option<DateTime<Utc>> {

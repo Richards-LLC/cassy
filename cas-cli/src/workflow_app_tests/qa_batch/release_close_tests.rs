@@ -371,7 +371,7 @@ fn deliberate_review_exemptions_require_green_lane_ci_cas_5a22() {
     let gh = root.join("gh-fixture");
     crate::test_paths::warm_stub(&gh, &format!(r#"#!/bin/sh
 if [ "$1 $2" = 'repo view' ]; then
-    printf '%s\n' '{{"nameWithOwner":"example/exempt"}}'
+    printf '{{"nameWithOwner":"%s"}}' "$3"
     exit 0
 fi
 printf '%s\n' "$4" >> .cas/ci-requests.log
@@ -463,6 +463,13 @@ esac
     let before = tasks.get(&late_id).unwrap();
     let scope = ReleaseScope { included_task_ids: vec![late_id.clone()], ..scope };
     let inventory = resolve_release_inventory(&root, &repo, &scope).unwrap();
+    // Cassy runs no CI, so the same delivery there waits for none.
+    git(&["remote", "set-url", "origin", "https://github.com/Richards-LLC/cassy.git"]);
+    let cassy = ReleaseScope { repository: "Richards-LLC/cassy".into(), ..scope.clone() };
+    let cassy = resolve_release_inventory(&root, &repo, &cassy).unwrap();
+    let outcomes = cas_workflow::release_reconcile::preview_release(&root, &repo, &cassy).unwrap();
+    assert!(matches!(outcomes.get(&late_id), Some(CassyMergeClose::Closed { .. })), "{outcomes:?}");
+    git(&["remote", "set-url", "origin", "https://github.com/example/exempt.git"]);
     for (case, response_body, eligible) in [
         ("pending", checks(None), false),
         ("failed", checks(Some("failure")), false),

@@ -8,6 +8,5 @@
     "test/webstorage-setup.ts",
     "vite.*.config.ts",
     "playwright.*.config.ts"
-  ],
-  "ignoreDependencies": ["@actions/glob"]
+  ]
 }

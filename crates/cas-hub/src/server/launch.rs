@@ -18,7 +18,7 @@ fn opencode_at(
     folder: std::path::PathBuf,
 ) -> cas_pty::OpenCodeAt {
     let path = environment.set.iter().find(|(key, _)| key == "PATH");
-    cas_pty::OpenCodeAt { folder, path: path.map(|(_, path)| path.to_string_lossy().into_owned()) }
+    cas_pty::OpenCodeAt { folder, path: path.map(|(_, path)| path.to_string_lossy().into_owned()), profile: None }
 }
 
 /// The machine's OpenCode, read fresh: a local model starts and stops with its

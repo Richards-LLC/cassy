@@ -408,7 +408,7 @@ pub mod automatic;
 pub use automatic::{DispatchTiming, run_harness_with_timing};
 #[cfg(unix)]
 pub use automatic::{LaunchError, Retry, retry_for_code};
-pub use cas_review_facts::verdict::{direct_verdict, operator_merge};
+pub use cas_review_facts::verdict::{accept_rejection, direct_verdict};
 pub mod review_scope;
 mod repair_artifacts;
 mod test_receipts;
@@ -417,7 +417,6 @@ use repair_artifacts::{
     RepairArtifactScope, active_premerge_repair, materialize_repair_artifacts,
     materialize_repair_artifacts_for_prompt, repair_artifact_digest,
 };
-pub(crate) use test_receipts::lane_command;
 #[cfg(any(test, feature = "test-support"))]
 pub use automatic::{launch_with_preparation as launch_verifier_with, prompt as verifier_prompt};
 #[cfg(unix)]
@@ -2177,6 +2176,8 @@ impl CasCore {
         let class_gap = rejection.and_then(|_|
             crate::tools::core::task::repair_class::class_audit_gap(&self.cas_root, &task.id));
         let action = match (rejection, class_gap) {
+            (Some(_), _) if verdict.as_ref().is_some_and(Verification::rejects_on_warnings_only) => format!("Queued merge dropped, not landed. {} Unrelated deliveries may continue.",
+                accept_rejection(verdict.as_ref(), &task.id, &dispatch.id)),
             (Some(_), Some(gap)) => format!("Queued merge dropped, not landed. Hold this unpublished delivery for the supervisor. Automatic repair is unavailable: {gap} Unrelated deliveries may continue."),
             (Some(_), None) => "Queued merge dropped, not landed. Hold this unpublished delivery for the supervisor. Automatic repair is unavailable: the rejection has no blocking finding, the worker cannot be reached, or the repair round is exhausted. Unrelated deliveries may continue.".into(),
             (None, _) if status == VerificationStatus::Approved => "The existing task verifier approved the candidate. Retry this delivery's worktree_merge; an unchanged candidate reuses this verdict. Changed delivery code or review context requires a new review. No worker close retry is needed.".into(),
@@ -2598,7 +2599,8 @@ impl CasCore {
                 }
                 return Err(premerge_verification_refusal(format!(
                     "task {}: merge held on verification dispatch {} ({:?}); finish this exact verdict before retrying the merge.{route} {}",
-                    task.id, dispatch.id, dispatch.state, operator_merge(&task.id, &dispatch.id)
+                    task.id, dispatch.id, dispatch.state, accept_rejection(
+                        cas_store::get_verification_for_dispatch(&self.cas_root, &dispatch.id).map_err(fail)?.as_ref(), &task.id, &dispatch.id)
                 )));
             }
             if receipt.transaction().is_some() {
@@ -2637,7 +2639,6 @@ impl CasCore {
                 "could not refresh origin/{target} before preparing verification candidate: {error}. Retry once origin is reachable"
             )));
         }
-        let tests = test_receipts::require(self, task, repo, source, target)?;
         let candidate = self.build_verification_candidate(
             task,
             repo,
@@ -2654,9 +2655,7 @@ impl CasCore {
                 .map_err(fail)?,
         };
         candidate.validate(&self.cas_root, task).map_err(fail)?;
-        if let Some(tests) = &tests {
-            test_receipts::record(&candidate, tests).map_err(fail)?;
-        }
+        test_receipts::record(&candidate, task).map_err(fail)?;
         if let Some(inherited) = &candidate.inherited_supervisor_call {
             let store = self.open_task_store()?;
             let current = store.get(&task.id).map_err(fail)?;

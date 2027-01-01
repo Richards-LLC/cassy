@@ -11,7 +11,7 @@ pub(super) use cas_landing::branch_ci::{
     fetch_branch_ci, fetch_branch_ci_within, gh_api_get, standing_ci_reads_within,
 };
 use cas_landing::branch_ci::{
-    check_run_failed, check_run_unfinished, check_run_workflow_id, delivery_tip_ci_runs,
+    check_run_failed, check_run_unfinished, check_run_workflow_id,
     is_test_check_run, select_latest_check_runs,
 };
 
@@ -344,27 +344,6 @@ pub fn delivery_ci_pending(root: Option<&Path>, branch: &str, target: &str, cwd:
     )
 }
 
-/// Workflow job names in `.github/workflows/ci.yml` that execute Rust tests
-/// (C-rest #3). Kept in parity with `ci.yml` by cross-language tests.
-pub const DELIVERY_TIP_RUST_TEST_JOBS: &[&str] = &[
-    "Scoped Validation (factory/PR)",
-    "Fast Validation — suite shard",
-];
-
-/// GH #2320: the exact tip's lane CI verdict, and whether a lane job that
-/// runs this delivery's Rust tests passed there (`Scoped Validation (factory/PR)`
-/// or a `Fast Validation — suite shard`). A lint, typecheck, docs check or the
-/// archive build never counts.
-pub(crate) fn delivery_tip_rust_tests(sha: &str, cwd: &Path) -> (&'static str, bool) {
-    match delivery_tip_ci_runs(sha, cwd) {
-        Ok((conclusion, runs)) => (conclusion, conclusion == "success" && runs.iter().any(|run|
-            run.get("conclusion").and_then(serde_json::Value::as_str) == Some("success")
-                && run.get("name").and_then(serde_json::Value::as_str).is_some_and(|name|
-                    DELIVERY_TIP_RUST_TEST_JOBS.iter().any(|job| name.contains(job))))),
-        Err(_) => ("unknown", false),
-    }
-}
-
 /// Prefer tip CI that contains code checks: a multi-commit push runs CI there.
 /// Otherwise query the latest code commit in merge-base..tip, falling back to
 /// the newest run that includes it when it has none of its own, or Docs Lint
@@ -415,6 +394,15 @@ pub(super) fn lookup_branch_ci(branch: &str, target: &str, cwd: &Path) -> Branch
     } else {
         classify_branch_ci_response(branch, &tip, tip_output)
     };
+    if cas_landing::branch_ci::ci_retired(&repo) && !matches!(tip_state, BranchCiState::MissingCommit { .. }) {
+        return BranchCiLookup {
+            state: BranchCiState::NoChecks { sha: tip, reason: "this repository runs no CI".into(), stderr: None },
+            repo: Some(repo),
+            repository_lookup_attempted: true,
+            gh_failed: false,
+            tip_green: false,
+        };
+    }
     let tip_green = matches!(tip_state, BranchCiState::Green { .. });
     let state = match code_sha {
         // An older green code receipt cannot clear a refusal on the push tip.

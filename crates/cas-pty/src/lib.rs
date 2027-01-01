@@ -72,6 +72,7 @@ mod native_session;
 pub use native_session::{codex_thread_in, record_codex_thread_in};
 pub mod opencode;
 mod opencode_local;
+mod opencode_profile;
 pub mod parity;
 mod process;
 mod pty;
@@ -101,6 +102,7 @@ pub use conformance::{
 };
 pub use claude_binary::CLAUDE_AUTOCOMPACT_WINDOW;
 pub use opencode::{DEEPSEEK_ENDPOINT, DEEPSEEK_MODEL, OpenCodeAt, settle_opencode_launch};
+pub use opencode_profile::{MAIN_PROFILE, OpenCodeProfile, PROFILE_OVERRIDES, is_profile_name, opencode_profiles, resolve_opencode_profile};
 pub use opencode_local::{LocalModel, LocalSelection, LocalTarget, ServedModel, check_local_server, hosted_route};
 pub use display::is_unsafe_terminal_character;
 pub use error::{Error, Result};

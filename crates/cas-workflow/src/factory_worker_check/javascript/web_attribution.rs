@@ -1,4 +1,4 @@
-//! Reuse lane CI's attribution engine for widened Playwright failures.
+//! Attribute widened Playwright failures by replaying them against the base.
 use super::super::stability::Identity;
 use super::*;
 use sha2::{Digest, Sha256};
@@ -32,15 +32,12 @@ pub(super) fn attribute(
         "package": relative(package)?, "executable": relative(executable)?,
         "config": config.get(1).map(|path| relative(Path::new(path))).transpose()?,
     }))?)?;
-    // Embedded so installed Cassy and downstream projects use the same engine
-    // as lane CI, without depending on a source checkout at runtime.
-    let helper = evidence.join("ci-test-impact.py");
-    std::fs::write(&helper, include_str!("../../../../../scripts/ci-test-impact.py"))?;
-    std::fs::write(evidence.join("ci_download.py"), include_str!("../../../../../scripts/ci_download.py"))?;
-    std::fs::write(evidence.join("ci_rust_inputs.py"), include_str!("../../../../../scripts/ci_rust_inputs.py"))?;
+    // Installed Cassy can replay failures in downstream projects.
+    let helper = evidence.join("playwright-attribution.py");
+    std::fs::write(&helper, include_str!("../../../../../scripts/playwright-attribution.py"))?;
     let mut command = Command::new("python3");
     command.current_dir(repo).envs(environment.iter().copied())
-        .arg(&helper).arg("web-attribute").args(["--base-sha", &base])
+        .arg(&helper).args(["--base-sha", &base])
         .arg("--web-report").arg(&input).arg("--web-run").arg(&settings)
         .arg("--out").arg(&output);
     let success = super::run_scoped_javascript(command, high, &evidence.join("scope"))?.success();

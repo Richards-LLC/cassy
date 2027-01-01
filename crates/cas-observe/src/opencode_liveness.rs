@@ -74,7 +74,8 @@ pub fn plugin_not_loaded_reason(
 }
 
 fn opencode_log_path(account_dir: Option<&str>) -> Option<PathBuf> {
-    let data = match account_dir {
+    let selected = std::env::var(cas_pty::opencode::ACCOUNT_ROOT_ENV).ok().filter(|root| !root.is_empty());
+    let data = match account_dir.or(selected.as_deref()) {
         Some(account) => cas_pty::opencode::account_root_env(account, None, None)
             .ok()?
             .into_iter()

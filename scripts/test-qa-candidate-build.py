@@ -325,7 +325,7 @@ def admission(role, *args, **kwargs):
     raise NotStarted('fixture refusal; command was not started', {{}})
 """
         scripts = {name: (here / name).read_text() for name in
-                   ("worker-memory.py", "assembly-proof.py", "proof_target.py", "release_env.py", "release_scratch.py")}
+                   ("worker-memory.py",)}
         scripts.update({"host_memory_real.py": (here / "host_memory.py").read_text(), "host_memory.py": shim})
         error, _kept, built = self.failed_journey_build(scripts=scripts, env={"CAS_AGENT_ROLE": "supervisor"})
         self.assertIsInstance(error, candidate["journey_dist"].NotStarted)

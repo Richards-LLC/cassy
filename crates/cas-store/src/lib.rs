@@ -315,6 +315,7 @@ pub use repair_limit::{RepairLimit, accept_rejection_with_conn, repair_limit};
 pub use verification_hold::{
     ReviewPrerequisite, end_held_verification_dispatch_with_conn, record_review_prerequisite_with_conn, review_prerequisite,
 };
+pub use repair_limit::ACCEPT_WARNINGS;
 
 // Worktree store for git worktree tracking
 pub use worktree_store::{SqliteWorktreeStore, WORKTREE_SCHEMA, WorktreeStore};

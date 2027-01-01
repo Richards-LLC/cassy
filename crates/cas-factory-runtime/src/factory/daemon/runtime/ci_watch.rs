@@ -1211,8 +1211,7 @@ fn queue_run_failed(run: &CiRun) -> bool {
 }
 
 /// cas-e722: the PR's newest `merge_group` run still going. A run created
-/// over an hour ago no longer holds an exit (intentionally longer than the
-/// 1200s queued-only non-merge-group watchdog in `scripts/watchdog-policy.sh`).
+/// over an hour ago no longer holds an exit.
 pub const PENDING_QUEUE_RUN_HORIZON_SECS: i64 = 3600;
 
 fn pending_queue_run(runs: &[CiRun], pr_number: u64) -> Option<u64> {

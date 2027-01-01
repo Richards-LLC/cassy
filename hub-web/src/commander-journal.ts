@@ -544,6 +544,16 @@ export class CommanderJournal {
     if (saved.some(Boolean)) this.changed();
     return saved;
   }
+  /** Drops one conversation's kept replies: its name now belongs to another project, whose numbers would collide. */
+  async forgetReplies(scope: DeliveryScope): Promise<void> {
+    await this.transaction<void>(["replies"], "readwrite", (tx, done) => {
+      done(undefined);
+      const store = tx.objectStore("replies"), all = store.getAll();
+      all.onsuccess = () => {
+        for (const row of all.result as StoredReply[]) if (validScope(row.scope) && scopeKey(row.scope) === scopeKey(scope)) store.delete(row.key);
+      };
+    });
+  }
   async purge(hub: string, fence: CredentialFence): Promise<void> {
     for (const [key, attempts] of this.wireClaims) if (attempts[0]?.scope.hub === hub) this.wireClaims.delete(key);
     await this.transaction<void>(["sends", "replies", "blocks"], "readwrite", (tx, done) => {

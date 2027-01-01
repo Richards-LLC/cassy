@@ -2,6 +2,7 @@ import type { Locator, Page } from "@playwright/test";
 import { createHash } from "node:crypto";
 import { test, expect, journeyPart, type Journey } from "./journey";
 import { journeyDay, journeyNow } from "./clock";
+import { openConversation } from "./responsive-goals";
 import { operatorCloudDouble, routeOperatorCloud } from "./operator-cloud-route";
 
 const SESSION = "cas-src-amber-fox-29";
@@ -756,5 +757,53 @@ test("HUB-J19 unavailable or unshipped reply permissions never block history (ca
     expect(cloud.log.some(r => r.path === "/api/operator/grants/me")).toBe(true);
     expect(cloud.log.some(r => r.path.includes("reply-grant-requests"))).toBe(false);
     await captureReply(page, "F03-unshipped");
+  });
+});
+
+test("HUB-J19 two projects sharing a session name keep their own replies", journeyPart, async ({ page, journey }) => {
+  const other = "github.com/richards-llc/storefront";
+  const cloud = operatorCloudDouble();
+  const commandKey = (await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"])) as CryptoKeyPair;
+  await cloud.enrollMachine(HUB, [PROJECT, other], new Uint8Array(await crypto.subtle.exportKey("raw", commandKey.publicKey)), "soundwave");
+  await cloud.appendSessionEvent({ hubId: HUB, projectId: PROJECT, sessionId, plaintext: supervisorTurn(901, "Cassy answer.", journeyDay(1, 9)) });
+  const long = Buffer.from(JSON.stringify(supervisorTurn(901, `${"Storefront detail. ".repeat(3_000)}Storefront answer.`, journeyDay(1, 10))));
+  const size = 32 * 1024, parts = Math.ceil(long.length / size);
+  for (let part = 0; part < parts; part += 1) {
+    await cloud.appendSessionEvent({ hubId: HUB, projectId: other, sessionId, plaintext: { type: "cas.operator.turn.part", v: 1, event_id: "long", part, parts, data: long.subarray(part * size, (part + 1) * size).toString("base64url") } });
+  }
+  await routeOperatorCloud(page.context(), cloud);
+  const hub = await journey.hub({ paired: [HUB], machines: [{ id: HUB, label: "soundwave", sessions: [
+    { name: SESSION, supervisor: SESSION, project_dir: "/projects/cassy", cloud_project_id: PROJECT, workers: [], liveness: "live", started_at: journeyDay(1, 8) },
+  ] }] });
+  const inbox = page.getByRole("dialog", { name: "Operator inbox" });
+  const log = page.getByRole("log");
+
+  await journey.stage("The inbox lists one conversation for each project", async () => {
+    await journey.open();
+    await page.getByRole("button", { name: "Operator inbox", exact: true }).click();
+    await inbox.getByLabel("Name this browser").fill("Shared name phone");
+    await inbox.getByRole("button", { name: "Sign in" }).click();
+    await cloud.approve((await inbox.getByLabel("Sign-in code").textContent())!.trim());
+    await expect(inbox.getByRole("button", { name: /soundwave · amber-fox-29/ })).toHaveCount(2, { timeout: 15_000 });
+    await page.keyboard.press("Escape");
+  });
+  await journey.stage("Main Commander shows only the running project's replies", async () => {
+    await openConversation(page, "cassy");
+    await expect(log).toContainText("Cassy answer.");
+    hub.supervisorSays(SESSION, "Cassy live reply.", { notification_id: 902 });
+    await expect(log).toContainText("Cassy live reply.");
+    await expect(log).not.toContainText("Storefront answer.");
+  });
+  await journey.stage("The name moves to the other project: its replies replace them, also after a reload", async () => {
+    await hub.moveToProject(HUB, SESSION, { cloud_project_id: other, project_dir: "/projects/storefront" });
+    await expect(log).toContainText("Storefront answer.");
+    hub.supervisorSays(SESSION, "Storefront live reply.", { notification_id: 902 });
+    await expect(log).toContainText("Storefront live reply.");
+    await expect(log).not.toContainText("Cassy");
+    await page.reload();
+    await openConversation(page, "storefront");
+    await expect(log).toContainText("Storefront answer.");
+    await expect(log).toContainText("Storefront live reply.");
+    await expect(log).not.toContainText("Cassy");
   });
 });

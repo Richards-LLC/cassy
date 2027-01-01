@@ -261,12 +261,12 @@ export function arrivalStore(storage: StorageLike | undefined): {
 
 export function readMarkStore(storage: StorageLike | undefined): {
   load(): Map<string, number>;
-  save(conversation: string, mark: number): void;
+  save(conversation: string, mark: number | undefined): void;
 } {
   const store = new ConversationStore(storage, "read", (raw) => typeof raw === "number" && Number.isSafeInteger(raw) && raw >= 0 ? raw : undefined);
   return {
     load: () => store.entries(),
-    save: (conversation, mark) => { store.set(conversation, mark); },
+    save: (conversation, mark) => { if (mark === undefined) store.delete(conversation); else store.set(conversation, mark); },
   };
 }
 

@@ -143,6 +143,28 @@ describe("operator inbox view (cas-9b7d QA round 1)", () => {
     await vi.waitFor(() => expect(controller.beginSignIn).toHaveBeenCalledWith("Kitchen laptop"));
   });
 
+  it("keeps two projects' conversations apart when their sessions share a name", async () => {
+    const reply = (eventId: string, projectId: string, message: string): InboxEvent => ({
+      ...event(eventId, "verified"), projectId,
+      plaintext: { type: "cas.operator.turn", v: 1, session_name: "quiet-hawk-74", snapshot: { prompt_id: 9, target: "operator", prompt: message } },
+    });
+    const { inbox, controller, snapshot } = view({ kind: "ready", accountHint: null, label: "Phone" }, [reply("1", "p1", "from one"), reply("2", "p2", "from two")]);
+    snapshot.machines = [{ machineId: "machine", hubId: "hub-1", label: "Atlas", status: "active", projects: [] }];
+    const queueMessage = vi.fn(async () => undefined);
+    Object.assign(controller, { queueMessage, commandScopes: () => ["p1", "p2"].map((project_id) => ({ hub_id: "hub-1", project_id, session_id: null, operations: ["operator_message"] })) });
+    inbox.render();
+    expect(new Set([...inbox.dialog.querySelectorAll(".operator-inbox-thread strong")].map((title) => title.textContent)).size).toBe(2);
+    for (const [projectId, message] of [["p1", "from one"], ["p2", "from two"]] as const) {
+      inbox.dialog.querySelector<HTMLButtonElement>(`[data-project="${projectId}"]`)!.click();
+      expect([...inbox.dialog.querySelectorAll("[data-testid=operator-inbox-bubble]")].map((bubble) => bubble.textContent)).toEqual([message]);
+      inbox.dialog.querySelector<HTMLTextAreaElement>("#operator-inbox-reply")!.value = `to ${projectId}`;
+      inbox.dialog.querySelector("form.operator-inbox-composer")!.dispatchEvent(new Event("submit", { cancelable: true }));
+      await vi.waitFor(() => expect(queueMessage).toHaveBeenLastCalledWith(expect.objectContaining({ hubId: "hub-1", projectId, sessionId: "sess" }), `to ${projectId}`));
+      await vi.waitFor(() => expect(inbox.dialog.querySelector<HTMLButtonElement>("#operator-inbox-send")!.disabled).toBe(false));
+      inbox.dialog.querySelector<HTMLButtonElement>(".operator-inbox-back")!.click();
+    }
+  });
+
   it("F03: an envelope that failed to open or verify is named, never shown", () => {
     const events = [event("1", "verified"), event("2", "undecryptable"), event("3", "unverified")];
     expect(unverifiedCount({ state: { kind: "signed_out" }, events, commands: [], machines: [], generationWarning: null, expiredThrough: null })).toBe(2);

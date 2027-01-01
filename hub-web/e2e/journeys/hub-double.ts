@@ -831,6 +831,13 @@ export class HubDouble {
     return turns;
   }
 
+  /** The session name now belongs to another project, which has its own history. */
+  moveToProject(machineId: string, session: string, project: { cloud_project_id: string; project_dir: string }): Promise<void> {
+    this.live.delete(session);
+    Object.assign(this.machine(machineId).sessions.find((item) => item.name === session)!, project, { started_at: this.stamp() });
+    return this.announceCatalog(machineId, { added: [session] });
+  }
+
   drop(session: string): void {
     const ws = this.sockets.get(session);
     if (!ws) throw new Error(`hub double: no socket open for ${session}`);

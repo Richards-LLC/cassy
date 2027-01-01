@@ -34,7 +34,7 @@ import { projectCrown, updateCrownCountdowns } from "./project-crown";
 import { commandPaletteMarkup, paletteEnterTarget, sessionJumpCommandMarkup } from "./palette-commands";
 import { HistoryPageState, ConversationHistory, supervisorWorking, waitingQuestion } from "./conversation-history";
 import { gridPlaceholder, threadBeforePanes } from "./early-thread";
-import { arrivalStore, catalogCacheStore, readMarkStore, draftStore, pendingSendStore, purgeConversations, type Arrivals, type Draft, type PendingSend } from "./conversation-store";
+import { ConversationStore, arrivalStore, catalogCacheStore, readMarkStore, draftStore, pendingSendStore, purgeConversations, type Arrivals, type Draft, type PendingSend } from "./conversation-store";
 import { drainHeld, HeldSendFlushes } from "./held-send-flush";
 import { CommanderJournal, REPLY_WRITE_BATCH, credentialFence, deliveryScope, scopeKey, type CredentialFence, type DeliveryScope } from "./commander-journal";
 import { loadDismissedAsks, saveDismissedAsks, type DismissedAsksStorage } from "./dismissed-asks";
@@ -471,7 +471,6 @@ function conversationHistory(key: string, session?: string): ConversationHistory
   if (session !== undefined) history.currentSession = session;
   return history;
 }
-const conversationProjects = new Map<string, string>();
 /** Sessions whose name now belongs to another project, with its own message numbers. */
 function sessionsInAnotherProject(machineId: string, listed: readonly HubSession[], previous: ReadonlyMap<string, HubSession>): Set<string> {
   const moved = new Set<string>();
@@ -480,19 +479,29 @@ function sessionsInAnotherProject(machineId: string, listed: readonly HubSession
     const key = sessionKey(machineId, name);
     const before = conversationProjects.get(key) ?? previous.get(name)?.cloud_project_id;
     if (before && before !== project) moved.add(name);
+    if (conversationProjects.get(key) === project) continue;
     conversationProjects.set(key, project);
+    if (!conversationPersistenceBlocked.has(machineId)) conversationProjectStore.set(key, project);
   }
   return moved;
 }
-function restartConversation(machineId: string, session: string): void {
-  const key = sessionKey(machineId, session);
+async function restartConversation(machine: StoredMachine, session: string): Promise<void> {
+  const key = sessionKey(machine.id, session);
+  await restoredMachines.get(machine.id);
+  await sendJournal.forgetReplies(deliveryScope(machine, session)).catch(() => {  });
+  const unsent = conversationHistories.get(key)?.pendingSends() ?? [];
   saveDismissedAsks(dismissedAskStorage(), key, []);
-  storedArrivals.delete(key); persistedArrivals.delete(key); arrivals.delete(key);
-  readMarks.delete(key); readMarkStorage.delete(key); readReplies.delete(key);
+  storedArrivals.delete(key); persistedArrivals.delete(key); arrivals.save(key, undefined);
+  readMarks.delete(key); readMarkStorage.save(key, undefined); readReplies.delete(key);
   conversationHistories.delete(key);
   conversationHistoryPages.delete(key);
+  conversationHistory(key, session).restorePending(unsent);
   for (const viewKey of [...conversationViews.keys()]) if (viewKey === key || viewKey.startsWith(`${key}:`)) releaseThread(viewKey);
-  if (attachStates.get(key)?.phase === "live") connections.get(machineId)?.requestConversationHistory(session);
+  if (attachStates.get(key)?.phase === "live") connections.get(machine.id)?.requestConversationHistory(session);
+  hydrateInboxThreads();
+  const state = sessionStates.get(key);
+  if (state) void renderSessionState(machine.id, session, state);
+  updateConversationViews(); renderConversationList();
 }
 function dismissedAskStorage(): DismissedAsksStorage | undefined {
   try { return window.localStorage; } catch { return undefined; }
@@ -1093,7 +1102,7 @@ function createConnection(machine: StoredMachine): HubConnectionSupervisor {
       const moved = sessionsInAnotherProject(machine.id, items, previous);
       settleSendsForStoppedSessions(machine, items, moved);
       sessions.set(machine.id, items);
-      for (const session of moved) restartConversation(machine.id, session);
+      for (const session of moved) void restartConversation(machine, session);
       if (items.some(item => item.cloud_project_id !== previous.get(item.name)?.cloud_project_id)) hydrateInboxThreads();
       refreshCardStatuses(machine.id, items);
       const project = epicSessions().filter(entry => entry.machineId === machine.id).map(entry => entry.session.name);
@@ -2933,6 +2942,8 @@ const conversationStorage = (() => { try { return window.localStorage; } catch {
 const drafts = draftStore(conversationStorage);
 const conversationDrafts: Map<string, Draft> = drafts.load();
 const conversationPersistenceBlocked = new Set<string>();
+const conversationProjectStore = new ConversationStore(conversationStorage, "projects", raw => typeof raw === "string" && raw ? raw : undefined, { maxConversations: 500 });
+const conversationProjects = conversationProjectStore.entries();
 
 const catalogCache = catalogCacheStore(conversationStorage);
 const cachedCatalogs = new Set<string>();
@@ -3770,7 +3781,7 @@ function settleSendsForPairingLoss(machine: StoredMachine): void {
   if (changed) { updateConversationViews(); renderConversationList(); }
 }
 
-function settleSendsForStoppedSessions(machine: StoredMachine, listed: readonly HubSession[], moved: ReadonlySet<string>): void {
+function settleSendsForStoppedSessions(machine: StoredMachine, listed: readonly HubSession[], moved: ReadonlySet<string> = new Set()): void {
   const destinations = new Map(listed.map(item => [item.name, item]));
   const retired = (key: string, birth?: string) => {
     const name = key.slice(machine.id.length + 1);

@@ -32,6 +32,16 @@ function hubTurn(snapshot: Record<string, unknown>) {
   return { type: "cas.operator.turn", v: 1, event_id: "e", session_name: "cas-src-quiet-hawk-74", snapshot };
 }
 
+/** One turn as the hub uploads it when it is over the cloud's per-event cap. */
+function partsOf(turn: unknown, overrides: Partial<InboxEvent> = {}): InboxEvent[] {
+  const bytes = new TextEncoder().encode(JSON.stringify(turn));
+  const size = 32 * 1024, count = Math.ceil(bytes.length / size);
+  return Array.from({ length: count }, (_, part) => event(
+    { type: "cas.operator.turn.part", v: 1, event_id: "long", part, parts: count, data: b64urlEncode(bytes.slice(part * size, (part + 1) * size)) },
+    overrides,
+  ));
+}
+
 describe("inbox projection", () => {
   it("replays terminal questions followed by mirrored answers once in cloud feed order (cas-5c89)", () => {
     const question = event(hubTurn({ prompt_id: 811, source: "terminal", target: "terminal-history", prompt: "What changed?", operator: null }));
@@ -39,7 +49,7 @@ describe("inbox projection", () => {
       prompt_id: 812, source: "supervisor", target: "operator", kind: "answer", recipient_device_id: "*",
       prompt: JSON.stringify({ schema_version: 2, reply_to: 811, answered_ids: [809, 810], message: "**Two fixes landed.**", summary: "Two fixes", device_id: "*", kind: "answer", attachments: [] }),
     }));
-    const turns = inboxThreads([answer, question, answer, question], "hub-1").get("cas-src-quiet-hawk-74");
+    const turns = inboxThreads([answer, question, answer, question], "hub-1")[0]?.turns;
     expect(turns).toMatchObject([
       { kind: "message", notificationId: 811, text: "What changed?", deviceId: "terminal", operatorLabel: "Terminal" },
       { kind: "reply", notificationId: 812, message: "**Two fixes landed.**", summary: "Two fixes", replyTo: 811, deviceId: "*", turnKind: "answer" },
@@ -50,14 +60,9 @@ describe("inbox projection", () => {
   it("joins an oversized reply's parts into one intact turn beside later replies, and waits for a missing part", () => {
     const message = "é界🙂\"\n".repeat(7_000) + "end";
     const turn = hubTurn({ prompt_id: 900, source: "supervisor", target: "operator", prompt: JSON.stringify({ schema_version: 2, reply_to: null, message, summary: "", device_id: "*", kind: "answer", attachments: [] }) });
-    const bytes = new TextEncoder().encode(JSON.stringify(turn));
-    const size = 32 * 1024, count = Math.ceil(bytes.length / size);
-    const parts = Array.from({ length: count }, (_, part) => event(
-      { type: "cas.operator.turn.part", v: 1, event_id: "long", part, parts: count, data: b64urlEncode(bytes.slice(part * size, (part + 1) * size)) },
-      { sequence: String(10 + part), eventId: `long-p${part}-e1` },
-    ));
-    const later = event(hubTurn({ prompt_id: 901, source: "supervisor", target: "operator", prompt: "Later." }), { sequence: "99", eventId: "later" });
-    const replies = (events: InboxEvent[]) => (inboxThreads(events, "hub-1").get("cas-src-quiet-hawk-74") ?? []).map(reply => reply.kind === "reply" && reply.message);
+    const parts = partsOf(turn);
+    const later = event(hubTurn({ prompt_id: 901, source: "supervisor", target: "operator", prompt: "Later." }));
+    const replies = (events: InboxEvent[]) => (inboxThreads(events, "hub-1")[0]?.turns ?? []).map(reply => reply.kind === "reply" && reply.message);
     expect(replies([later, ...parts.toReversed(), parts[0]!])).toEqual([message, "Later."]);
     expect(replies([later, ...parts.slice(1)])).toEqual(["Later."]);
   });
@@ -129,21 +134,25 @@ describe("inbox projection", () => {
     expect(projectInboxEvent(event(hubTurn({ target: "operator", factory_session: "s" })))).toBeNull();
   });
 
-  it("groups one machine's turns by session in feed order and drops duplicates", () => {
+  it("groups one machine's turns by project and session in feed order and drops duplicates", () => {
+    const long = "another project's 9 ".repeat(4_000);
     const reply = hubTurn({ prompt_id: 9, target: "operator", prompt: "r", factory_session: "a" });
     const events = [
       event(hubTurn({ prompt_id: 7, target: "operator", prompt: "first", factory_session: "a" })),
-      event(hubTurn({ prompt_id: 8, target: "operator", prompt: "other", factory_session: "b" })),
+      event(hubTurn({ prompt_id: 8, target: "operator", prompt: "other", factory_session: "b" }), { sessionId: "s_b" }),
       event(reply),
       event(reply),
       event(hubTurn({ prompt_id: 10, target: "operator", prompt: "elsewhere", factory_session: "a" }), { hubId: "hub-2" }),
-      event(hubTurn({ prompt_id: 9, target: "operator", prompt: "another project's 9", factory_session: "c" }), { projectId: "p2", sessionId: "s_y" }),
+      ...partsOf(hubTurn({ prompt_id: 9, target: "operator", prompt: long, factory_session: "a" }), { projectId: "p2" }),
       event(hubTurn({ prompt_id: 12, source: "terminal", target: "terminal-history", prompt: "asked", factory_session: "a" })),
-      event(hubTurn({ prompt_id: 12, source: "terminal", target: "terminal-history", prompt: "asked elsewhere", factory_session: "c" }), { projectId: "p2", sessionId: "s_y" }),
+      event(hubTurn({ prompt_id: 12, source: "terminal", target: "terminal-history", prompt: "asked elsewhere", factory_session: "a" }), { projectId: "p2" }),
     ];
     const threads = inboxThreads(events, "hub-1");
-    expect([...threads.keys()]).toEqual(["a", "b", "c"]);
-    expect(threads.get("a")!.map((turn) => (turn.kind === "command" ? 0 : turn.notificationId))).toEqual([7, 9, 12]);
-    expect(threads.get("c")).toMatchObject([{ kind: "reply", projectId: "p2", notificationId: 9 }, { kind: "message", projectId: "p2", notificationId: 12 }]);
+    expect(threads.map(({ projectId, session, turns }) => [projectId, session, turns.map((turn) => (turn.kind === "command" ? 0 : turn.notificationId))])).toEqual([
+      ["p1", "a", [7, 9, 12]],
+      ["p1", "b", [8]],
+      ["p2", "a", [9, 12]],
+    ]);
+    expect(threads[2]!.turns[0]).toMatchObject({ projectId: "p2", message: long });
   });
 });

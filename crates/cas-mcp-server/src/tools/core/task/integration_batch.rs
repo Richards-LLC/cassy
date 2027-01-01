@@ -240,56 +240,77 @@ fn effect_survives(repo: &Path, base: Option<&str>, head: &str, build: &str) -> 
             &parent
         }
     };
-    final_delta(repo, base, head).is_some_and(|delta|
-        head == build || squash_content_survives_on_commit(repo, base, head, build, &delta))
+    let Some(delta) = final_delta(repo, base, head) else { return false; };
+    if head == build { return true; }
+    if ancestor(repo, head, build) {
+        return squash_content_survives_on_commit(repo, base, head, build, &delta);
+    }
+    // Across a squash there is no line history from the child to follow.
+    // Require exact blobs and modes on its changed paths, including deletions.
+    tree_delta(repo, head, build).is_some_and(|changes|
+        delta.keys().all(|path| !changes.contains_key(path)))
 }
 
-/// Prove the landing and every code delivery independently. A destination
-/// branch can establish integration, but its current tip is never a receipt.
+/// The installed Cassy binary can only attest to its own source repository.
+pub(crate) fn installed_build(repo: &Path) -> Option<(String, String)> {
+    if !crate::quality_ledger::is_cassy_source(&repo.join(".cas")) { return None; }
+    let (version, Some(hash)) = crate::factory_binary_skew::installed_identity()? else { return None; };
+    if !(7..=64).contains(&hash.len()) || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let sha = revision(repo, &hash)?;
+    sha.starts_with(&hash).then_some((version, sha))
+}
+
+/// Integration, landing identity and child content are independent requirements.
+/// A newer destination tip never substitutes for the commit of the observed build.
 pub(crate) fn build_contains_epic(
     repo: &Path, epic: &Task, children: &[Task], destination: &str,
     squash: Option<&str>, build: &str,
 ) -> bool {
+    use cas_landing::close_target::freshest_target_ref;
+
     let d = &epic.deliverables;
-    let target = super::lifecycle::close_ops::freshest_target_ref(repo, destination);
-    let source = epic.branch.as_deref().filter(|branch| *branch != destination)
-        .and_then(|branch| revision(repo, &super::lifecycle::close_ops::freshest_target_ref(repo, branch)));
-    let mut landed = false;
-    for landing in [squash, d.delivery_pr_merge_commit.as_deref(), d.merge_commit.as_deref(),
-        d.green_merge_commit.as_deref()].into_iter().flatten() {
+    let target = freshest_target_ref(repo, destination);
+    let landings = [squash, d.delivery_pr_merge_commit.as_deref(), d.merge_commit.as_deref(),
+        d.green_merge_commit.as_deref()];
+    for landing in landings.into_iter().flatten() {
         if !full_sha(landing) || !ancestor(repo, landing, &target)
             || !ancestor(repo, landing, build) || !effect_survives(repo, None, landing, build) {
             return false;
         }
-        landed = true;
     }
-    let mut members = 0;
+    let source = epic.branch.as_deref().filter(|branch| *branch != destination)
+        .and_then(|branch| revision(repo, &freshest_target_ref(repo, branch)));
+    let mut proven = landings.iter().any(Option::is_some);
     for child in children {
         let delivery = &child.deliverables;
-        if child.status == cas_types::TaskStatus::Cancelled || crate::qa_pass::is_no_code(child)
+        if child.status == TaskStatus::Cancelled || crate::qa_pass::is_no_code(child)
             || delivery.evidence_only.is_some() || delivery.negative_result.is_some() {
             continue;
         }
-        if child.status != cas_types::TaskStatus::Closed { return false; }
+        if child.status != TaskStatus::Closed { return false; }
         let Some(head) = delivery.factory_branch_anchor.as_deref()
             .or(delivery.delivery_pr_merge_commit.as_deref())
             .or(delivery.merge_commit.as_deref())
             .or(delivery.green_merge_commit.as_deref()) else { return false; };
         let base = delivery.factory_branch_start.as_ref().map(|start| start.base_sha.as_str());
         if !effect_survives(repo, base, head, build) { return false; }
-        if let Some(landing) = squash {
-            // The verified squash maps its source tree to the landing.
-            if !source.as_deref().is_some_and(|tip| ancestor(repo, head, tip))
-                || !effect_survives(repo, base, head, landing) {
+        for landing in landings.into_iter().flatten() {
+            if !effect_survives(repo, base, head, landing) { return false; }
+            if !ancestor(repo, head, landing) && !source.as_deref().is_some_and(|tip|
+                ancestor(repo, head, tip) && tree_delta(repo, tip, landing).is_some_and(|d| d.is_empty()))
+            {
                 return false;
             }
-        } else if !tag_ships_delivery(repo, child, build)
-            || !ancestor(repo, head, &target) && !tag_ships_delivery(repo, child, &target) {
+        }
+        if landings.iter().all(Option::is_none)
+            && (!tag_ships_delivery(repo, child, build) || !ancestor(repo, head, &target)) {
             return false;
         }
-        members += 1;
+        proven = true;
     }
-    members > 0 || landed
+    proven
 }
 
 /// Check the reviewed delivery against a specific release commit, even when

@@ -13661,7 +13661,9 @@ async fn test_epic_status_and_close_use_declared_target_branch_cas_50fe() {
     let mut child = store.get(&child_id).expect("child");
     child.status = TaskStatus::Closed;
     child.assignee = Some("alpha".to_string());
+    child.deliverables.factory_branch_anchor = Some(delivered_sha.clone());
     store.update(&child).expect("set child branch evidence");
+    git(&["tag", "v1.2.3"]);
 
     let mut status_req = factory_req("epic_status");
     status_req.id = Some(epic.id.clone());
@@ -13677,6 +13679,18 @@ async fn test_epic_status_and_close_use_declared_target_branch_cas_50fe() {
         "status must evaluate the configured integration target, not the cosmetic epic branch: {status}"
     );
 
+    assert!(status.contains("Published: unknown") && status.contains("Installed: unknown"), "{status}");
+
+    // An unrelated advance after publication cannot exclude a delivered child.
+    let mut release = cas_store::NewQualityEvent::new("release|1.2.3", cas_store::QualityPayload::Release {
+        commit_to_main_minutes: None, main_to_published_minutes: None, ejections: 0, rescues: 0,
+    });
+    release.release_version = Some("1.2.3".into());
+    cas_store::record_quality_event(&env.cas_root, &release).unwrap();
+    std::fs::write(project.join("other.txt"), "later work").unwrap();
+    git(&["add", "other.txt"]);
+    git(&["commit", "-qm", "unrelated advance"]);
+
     let mut summary_req = factory_req("epic_status");
     summary_req.id = Some(epic.id.clone());
     summary_req.limit = Some(1);
@@ -13689,6 +13703,17 @@ async fn test_epic_status_and_close_use_declared_target_branch_cas_50fe() {
             .expect("paged summary epic_status"),
     );
     assert!(summary.contains("View: summary") && summary.contains("Page: children 1–1 of 1"));
+    assert!(summary.contains(&format!("Published: confirmed v1.2.3 {delivered_sha}")), "{summary}");
+
+    // A release on the earlier seed lacks the child, even with main ahead.
+    git(&["tag", "v1.2.4", "epic/main-only"]);
+    let mut older = cas_store::NewQualityEvent::new("release|1.2.4", release.payload);
+    older.release_version = Some("v1.2.4".into());
+    cas_store::record_quality_event(&env.cas_root, &older).unwrap();
+    let mut req = factory_req("epic_status");
+    req.id = Some(epic.id.clone());
+    let older = get_text(&env.service.factory_request(Parameters(req)).await.unwrap());
+    assert!(older.contains("Published: unknown"), "{older}");
 
     std::fs::write(
         env.cas_root.join("config.toml"),

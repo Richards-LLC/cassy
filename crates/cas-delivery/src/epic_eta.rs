@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use cas_store::{DeliveryReason, QualityPayload};
-use cas_types::{Task, TaskStatus};
+use cas_types::Task;
 use chrono::{DateTime, Duration, Utc};
 
 use crate::quality_ledger::estimates::{MIN_REFERENCES, percentile};
@@ -22,23 +22,35 @@ const CHECK: &str = "task_verifier";
 fn median(root: &Path, now: DateTime<Utc>) -> Median {
     // Provenance upgrades append a companion to the same verification.
     let mut seen = std::collections::HashSet::new();
-    let mut minutes: Vec<f64> =
+    let events =
         cas_store::quality_check_samples_since(root, CHECK, now - Duration::days(WINDOW_DAYS))
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|event| event.occurred_at <= now)
-            .filter_map(|event| match event.payload {
-                QualityPayload::CheckRun {
-                    review,
-                    minutes: Some(minutes),
-                    ..
-                } if minutes.is_finite() && minutes > 0.0 => {
-                    let id = review.map_or(event.id, |review| review.verification_id);
-                    seen.insert(id).then_some(minutes)
-                }
-                _ => None,
-            })
-            .collect();
+            .unwrap_or_default();
+    let superseded: std::collections::HashSet<_> = events
+        .iter()
+        .filter(|event| event.occurred_at <= now)
+        .filter_map(|event| match &event.payload {
+            QualityPayload::CheckRun {
+                review: Some(review),
+                ..
+            } => review.supersedes.clone(),
+            _ => None,
+        })
+        .collect();
+    let mut minutes: Vec<f64> = events
+        .into_iter()
+        .filter(|event| event.occurred_at <= now && !superseded.contains(&event.id))
+        .filter_map(|event| match event.payload {
+            QualityPayload::CheckRun {
+                review,
+                minutes: Some(minutes),
+                ..
+            } if minutes.is_finite() && minutes > 0.0 => {
+                let id = review.map_or(event.id, |review| review.verification_id);
+                seen.insert(id).then_some(minutes)
+            }
+            _ => None,
+        })
+        .collect();
     minutes.sort_by(f64::total_cmp);
     Median {
         samples: minutes.len(),
@@ -143,6 +155,7 @@ mod tests {
     use super::*;
     use crate::quality_ledger::emit;
     use cas_store::{CheckOutcome, CheckStage, NewQualityEvent};
+    use cas_types::TaskStatus;
 
     fn fixture() -> (
         tempfile::TempDir,

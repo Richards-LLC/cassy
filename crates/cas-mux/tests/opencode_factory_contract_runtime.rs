@@ -277,6 +277,38 @@ fn a_model_loaded_after_the_settings_were_written_runs_both_roles() {
     assert!(error.to_string().contains("first-model"), "{error}");
 }
 
+/// Needs no model of yours: the servers are stand-ins, OpenCode is real. Both
+/// profiles give `lab/shared` an address of their own, so each request shows
+/// whose settings its agent runs on.
+#[test]
+#[ignore = "runs a real opencode on two throwaway profiles"]
+fn a_chosen_profile_runs_the_supervisor_and_its_workers() {
+    let _serial = real_pty_serial::lock();
+    let home = tempfile::tempdir().unwrap();
+    let servers = [ModelServer::start(&["shared"]), ModelServer::start(&["shared"])];
+    let count = |server: &ModelServer| server.asked.lock().unwrap().len();
+    for (name, server, other) in [("work", &servers[0], &servers[1]), ("play", &servers[1], &servers[0])] {
+        let root = home.path().join(format!(".opencode-{name}"));
+        std::fs::create_dir_all(root.join("config/opencode")).unwrap();
+        std::fs::write(root.join("config/opencode/opencode.json"), json!({"provider": {"lab": {
+            "npm": "@ai-sdk/openai-compatible",
+            "options": {"baseURL": format!("http://127.0.0.1:{}/v1", server.port)},
+        }}}).to_string()).unwrap();
+        // SAFETY: the lock above keeps every other live test out.
+        unsafe { std::env::set_var(cas_pty::opencode::ACCOUNT_ROOT_ENV, &root) };
+        let elsewhere = count(other);
+        let mut factory = Factory::launch_on("lab/shared".into(), None, None);
+        for pane in [LEAD, WORKERS[0], WORKERS[1]] {
+            let marker = format!("marker-{name}-{pane}");
+            factory.inject(pane, &format!("Answer READY to {marker}."));
+            factory.wait(pane, 60, |_| server.asked.lock().unwrap().iter().any(|(_, request)| request.contains(&marker)));
+            assert!(factory.cas_root().join(format!("opencode/agents/{pane}/opencode.db")).is_file(), "{pane} has its own database");
+        }
+        assert_eq!(count(other), elsewhere, "{name} reached the other profile's server");
+    }
+    unsafe { std::env::remove_var(cas_pty::opencode::ACCOUNT_ROOT_ENV) };
+}
+
 /// Needs no model of yours: the servers are stand-ins, OpenCode is real.
 #[test]
 #[ignore = "runs a real opencode against two stand-in model servers"]

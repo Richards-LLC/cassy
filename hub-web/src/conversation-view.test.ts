@@ -857,7 +857,7 @@ describe("ConversationView (Pebble thread)", () => {
     history.reply(reply(3, "status", "gate 1 of 3"), at(12, 46)); history.reply(reply(4, "status", "gate 2 of 3"), at(12, 46));
     view.update();
     const groups = [...view.element.querySelectorAll<HTMLElement>('.msgs [role="group"]')];
-    expect(groups.map((group) => group.getAttribute("aria-label")?.replace(/(?:[A-Z][a-z]{2} \d{1,2}, )?\d{1,2}:\d{2}\s[AP]M/, "<t>"))).toEqual(["You, <t>", "sup, <t>", "sup, status, <t>"]);
+    expect(groups.map((group) => group.getAttribute("aria-label")?.replace(/(?:[A-Z][a-z]{2} \d{1,2}(?: \d{4})?, )?\d{1,2}:\d{2}\s[AP]M/, "<t>"))).toEqual(["You, <t>", "sup, <t>", "sup, status, <t>"]);
     for (const time of view.element.querySelectorAll(".msgs time")) expect(time.getAttribute("aria-hidden")).toBe("true");
   });
   it("distinguishes queued acceptance from transport delivery across replay until the reply lands (F5, journey F4)", () => {

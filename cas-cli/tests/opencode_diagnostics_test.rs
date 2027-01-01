@@ -108,6 +108,6 @@ fn accounts_list_shows_each_opencode_profile_and_only_what_its_files_prove() {
         line.split_whitespace().skip(1).collect::<Vec<_>>().join(" ")
     };
     assert_eq!(row("work"), "configured saved, not checked");
-    assert_eq!(row("empty"), "none none for agents");
+    assert_eq!(row("empty"), "not set up none for agents");
     assert!(!(json + &text).contains("sk-fixture-secret"));
 }

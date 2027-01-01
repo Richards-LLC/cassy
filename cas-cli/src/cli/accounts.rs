@@ -112,7 +112,7 @@ pub enum AccountsCommand {
     /// List Claude, Codex and Antigravity subscriptions and OpenCode profiles
     ///
     /// Subscriptions show usage, resets and login findings. OpenCode profiles show
-    /// whether settings and a saved login are on disk; neither is checked online.
+    /// whether each is set up and has a saved login on disk, not checked online.
     List,
     /// Permanently delete a named account (shared base items stay intact)
     #[command(after_help = MACOS_SHELL_NOTE)]
@@ -549,6 +549,7 @@ fn render_gateway_list(
 struct OpenCodeRow {
     name: String,
     settings_folder: std::path::PathBuf,
+    /// Settings or a login are on disk.
     configured: bool,
     /// Factory agents read only the login file. `opencode auth login` can save
     /// elsewhere, so `false` doesn't mean logged out.
@@ -574,14 +575,14 @@ fn opencode_rows(home: &Path) -> Result<Vec<OpenCodeRow>, String> {
 }
 
 fn render_opencode(rows: &Result<Vec<OpenCodeRow>, String>, home: &Path) -> String {
-    let mut out = format!("\nOpenCode\n  {:<34} {:<12} {}\n", "PROFILE", "SETTINGS", "LOGIN");
+    let mut out = format!("\nOpenCode\n  {:<34} {:<12} {}\n", "PROFILE", "STATE", "LOGIN");
     match rows {
         Ok(rows) => {
             for row in rows {
                 out.push_str(&format!(
                     "  {:<34} {:<12} {}\n    folder: {}\n",
                     cell(&row.name, 34),
-                    if row.configured { "configured" } else { "none" },
+                    if row.configured { "configured" } else { "not set up" },
                     if row.agent_login_saved { "saved, not checked" } else { "none for agents" },
                     cell(&short_folder(&row.settings_folder, home), 64),
                 ));

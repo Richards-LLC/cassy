@@ -16,6 +16,15 @@ impl CasService {
         &self,
         req: VerificationRequest,
     ) -> Result<CallToolResult, McpError> {
+        if cas_factory::spec_resolver::LocalConfig::load(&self.inner.cas_root)
+            .map_err(|error| Self::error(ErrorCode::INVALID_PARAMS, error.to_string()))?
+            .is_some()
+        {
+            return Err(Self::error(
+                ErrorCode::INVALID_REQUEST,
+                "llm.local_only=true refused external_verify. Use local review or supervisor verification.",
+            ));
+        }
         let proxy = self.proxy.as_ref().ok_or_else(|| {
             Self::error(
                 ErrorCode::INVALID_REQUEST,

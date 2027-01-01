@@ -157,6 +157,21 @@ async fn adopter_delivers_to_original_claude_inbox_gh1362() {
     );
 }
 
+#[cfg(feature = "mcp-proxy")]
+#[tokio::test]
+async fn local_only_refuses_external_verify_before_proxy_access() {
+    use rmcp::handler::server::wrapper::Parameters;
+    let (_env, service, _) = adopted_fleet_gh1362("adopter");
+    let config = service.inner.cas_root.join("config.toml");
+    for enabled in [true, false] {
+        std::fs::write(&config, format!("[llm]\nlocal_only = {enabled}\n")).unwrap();
+        let req = serde_json::from_value(serde_json::json!({"action": "external_verify"})).unwrap();
+        let err = service.verification(Parameters(req)).await.unwrap_err();
+        let reason = if enabled { "llm.local_only=true refused external_verify" } else { "requires a configured MCP proxy" };
+        assert!(err.message.contains(reason), "{err:?}");
+    }
+}
+
 #[tokio::test]
 async fn local_only_rejects_external_spawn_and_lane_before_queueing() {
     use cas_store::SpawnQueueStore;

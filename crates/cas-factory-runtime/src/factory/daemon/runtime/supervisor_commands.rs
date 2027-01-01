@@ -362,7 +362,7 @@ impl FactoryDaemon {
         if self.supervisor_commands.restart.is_some() { return Ok(true); }
         self.settle_opencode_model();
         self.app.sync_supervisor_launch_from_store();
-        if let Err(error) = self.app.mux.preflight_supervisor_restart(self.app.worker_names()) {
+        if let Err(error) = self.app.preflight_supervisor_restart() {
             let detail = format!("Supervisor restart refused; this session keeps running: {error}");
             tracing::warn!(%requester, "{detail}");
             return Err(detail);
@@ -1215,7 +1215,7 @@ impl FactoryDaemon {
             if !rerun { record.receipt.detail = format!("{name} is queued: {hold}. Nothing has been typed yet."); }
             return;
         }
-        if walks && let Err(error) = self.app.mux.preflight_supervisor_restart(self.app.worker_names()) {
+        if walks && let Err(error) = self.app.preflight_supervisor_restart() {
             self.refuse_queued(&owner, format!("Reload Cassy was not sent: the supervisor could not be restarted if its own reload fails ({error}). Nothing was typed."));
             return;
         }
@@ -1625,6 +1625,12 @@ impl FactoryDaemon {
                 .ok_or_else(|| anyhow::anyhow!("The supervisor has not started."))?;
             let opencode_pick = pick.as_ref().filter(|_| harness == cas_mux::SupervisorCli::OpenCode)
                 .map(opencode_model).transpose().map_err(|reason| anyhow::anyhow!(reason))?;
+            if let Some(pick) = &pick
+                && let Some(local) = cas_factory::spec_resolver::LocalConfig::load(self.app.cas_dir())?
+            {
+                local.check("supervisor", harness.backend().name(), pick.id.as_deref())
+                    .map_err(anyhow::Error::msg)?;
+            }
             let model_text = match pick.as_ref().filter(|_| opencode_pick.is_none()) {
                 Some(pick) => Some(self.checked_model_line(pick.clone()).await?),
                 None => None,

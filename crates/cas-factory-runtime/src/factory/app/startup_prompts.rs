@@ -150,6 +150,22 @@ impl FactoryApp {
         }
     }
 
+    fn check_supervisor_launch(&self) -> anyhow::Result<()> {
+        if let Some(local) = cas_factory::spec_resolver::LocalConfig::load(self.cas_dir())?
+            && let Some(launch) = self.mux.supervisor_launch()
+        {
+            local.check("supervisor", launch.cli.backend().name(), launch.model.as_deref())
+                .map_err(anyhow::Error::msg)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn preflight_supervisor_restart(&self) -> anyhow::Result<()> {
+        self.check_supervisor_launch()?;
+        self.mux.preflight_supervisor_restart(self.worker_names())?;
+        Ok(())
+    }
+
     /// Swap in a new supervisor pane under a new lead session (cas-b492).
     /// Returns the previous pane for the caller to drop off the control loop.
     pub fn restart_supervisor_pane(
@@ -157,6 +173,7 @@ impl FactoryApp {
         lead_session_id: &str,
     ) -> anyhow::Result<Option<cas_mux::Pane>> {
         self.sync_supervisor_launch_from_store();
+        self.check_supervisor_launch()?;
         let previous = self.mux.restart_supervisor(&self.worker_names, Some(lead_session_id))?;
         self.lead_session_id = Some(lead_session_id.to_string());
         // The pane's MCP server can call before its SessionStart hook registers it, and is

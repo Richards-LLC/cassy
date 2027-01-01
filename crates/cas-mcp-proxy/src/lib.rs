@@ -1426,12 +1426,15 @@ impl ProxyEngine {
         check: impl Fn(&str, &str, Option<&serde_json::Map<String, Value>>, Option<&str>) -> Result<(), String>,
     ) -> Result<()> {
         let configs = self.configs.read().await;
+        let public = public_upstream_ids(configs.keys().map(String::as_str));
         for call in parse_dispatch(code)? {
-            let endpoint = match configs.get(&call.server) {
+            let server = resolve_routing_name(&call.server, &public, "server")?;
+            let endpoint = match configs.get(&server) {
                 Some(ServerConfig::Http { url, .. } | ServerConfig::Sse { url, .. }) => Some(url.as_str()),
                 _ => None,
             };
-            check(&call.server, &call.tool, call.args.as_ref(), endpoint).map_err(anyhow::Error::msg)?;
+            let id = public.get(&server).cloned().unwrap_or_else(|| public_upstream_id(&server));
+            check(&id, &call.tool, call.args.as_ref(), endpoint).map_err(anyhow::Error::msg)?;
         }
         Ok(())
     }
@@ -4070,6 +4073,28 @@ for line in sys.stdin:
             let (actual_server, actual_keywords) = parse_search_query(query);
             assert_eq!(actual_server.as_deref(), server);
             assert_eq!(actual_keywords, keywords);
+        }
+    }
+
+    #[tokio::test]
+    async fn image_route_checks_resolve_public_upstream_before_host_validation() {
+        let engine = ProxyEngine::from_configs(HashMap::new()).await.unwrap();
+        let raw = "private/image";
+        let alias = public_upstream_id(raw);
+        assert_ne!(alias, raw);
+        engine.configs.write().await.insert(raw.into(), ServerConfig::Http {
+            url: "https://wrong.invalid/mcp".into(), auth: None, headers: HashMap::new(), oauth: false,
+        });
+        for server in [raw, alias.as_str()] {
+            let code = serde_json::json!({"server": server, "tool": "generate_image", "args": {}});
+            let error = engine.check_routes(&code.to_string(), |id, _, _, endpoint| {
+                assert_eq!(id, alias);
+                if endpoint == Some("https://wrong.invalid/mcp") {
+                    return Err("wrong image host".into());
+                }
+                Ok(())
+            }).await.unwrap_err();
+            assert_eq!(error.to_string(), "wrong image host");
         }
     }
 

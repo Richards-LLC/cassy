@@ -220,9 +220,9 @@ fn write_targets(command: &str, expand: bool) -> Vec<String> {
     targets
 }
 
-/// Shared by scratchpad admission and its refusal guidance. The UID and project
-/// components are placeholders; the session component is always literal.
-pub(super) fn harness_session_scratchpad_pattern(session_id: &str) -> [&str; 5] {
+/// The UID and project components are placeholders; the session component is
+/// always literal.
+fn harness_session_scratchpad_pattern(session_id: &str) -> [&str; 5] {
     ["tmp", "claude-<uid>", "<project-slug>", session_id, "scratchpad"]
 }
 
@@ -286,6 +286,25 @@ fn session_scratch(input: &HookInput) -> SessionScratch {
         return SessionScratch::ClaudePattern;
     };
     native.map_or(SessionScratch::Unavailable, SessionScratch::Native)
+}
+
+/// The literal scratch directory [`session_scratch`] admits for this call. Claude names its project
+/// component after the transcript's project folder; admission accepts any.
+fn literal_session_scratch(input: &HookInput, worktree: &std::path::Path) -> Option<std::path::PathBuf> {
+    match session_scratch(input) {
+        SessionScratch::Native(root) => Some(root),
+        SessionScratch::Unavailable => None,
+        SessionScratch::ClaudePattern => {
+            let slug = input.transcript_path.as_deref().map(std::path::Path::new)
+                .filter(|path| path.file_stem().is_some_and(|stem| stem == input.session_id.as_str()))
+                .and_then(|path| path.parent()?.file_name()?.to_str().map(str::to_owned))
+                .unwrap_or_else(|| crate::factory_context_reset::claude_project_slug(&worktree.to_string_lossy()));
+            // SAFETY: geteuid has no preconditions.
+            let uid = unsafe { libc::geteuid() };
+            let root = std::path::PathBuf::from(format!("/tmp/claude-{uid}/{slug}/{}/scratchpad", input.session_id));
+            is_harness_session_scratchpad(&root, &input.session_id).then_some(root)
+        }
+    }
 }
 
 /// `path` is a real directory (never followed through a link) owned by this user, whose permission
@@ -1596,7 +1615,15 @@ pub(super) fn factory_workspace_contract_denial_with_roots(
         refused.truncate(refused.floor_char_boundary(317));
         refused.push('…');
     }
-    let mut reason = format!("{WORKSPACE_CONTRACT_DENIAL}: refused {refused}.\n");
+    let mut reason = format!("{WORKSPACE_CONTRACT_DENIAL}: refused {refused}.");
+    let unresolved = rule.contains("unresolved");
+    let mut scratch = literal_session_scratch(input, &worktree)
+        .map(|root| root.display().to_string())
+        .filter(|root| !root.contains(['\n', '\r']));
+    if unresolved && let Some(root) = scratch.take() {
+        reason.push_str(&format!(" Use literal scratch path: `{root}`."));
+    }
+    reason.push('\n');
     let artifacts = crate::config::resolved_factory_artifacts_root(configured_artifacts_root);
     let mut roots = vec![
         format!("worktree `{}`", worktree.display()),
@@ -1607,33 +1634,48 @@ pub(super) fn factory_workspace_contract_denial_with_roots(
             .filter(|root| !root.trim().is_empty())
             .map(|root| format!("scratch `{root}/`")),
     );
-    match session_scratch(input) {
-        SessionScratch::Native(root) => roots.push(format!("session scratch `{}/`", root.display())),
-        SessionScratch::ClaudePattern => roots.push(format!(
-            "session scratchpad `/{}`",
-            harness_session_scratchpad_pattern(&input.session_id).join("/")
-        )),
-        SessionScratch::Unavailable => {}
-    }
+    roots.extend(scratch.map(|root| format!("session scratch `{root}/`")));
     const DETAILS: &str = "Run `cas config get factory.write_roots`. Task grants are in `.cas/operator/write-policy.toml`.";
-    let operators = policy.describe(task_ids).map(|root| format!("operator root {root}"));
+    // A deletion refusal lists only roots that permit deletion and counts the rest.
+    let deletion = rule.starts_with("deletion");
     let base_count = roots.len();
-    for (index, root) in roots.into_iter().chain(operators).enumerate() {
-        let prefix = if index == 0 { "Allowed write roots: " } else { ", " };
-        if (index == base_count && rule.contains("unresolved"))
+    roots.extend(
+        policy.describe(task_ids, deletion.then_some(super::super::write_roots::WriteMode::Delete))
+            .map(|root| format!("operator root {root}")),
+    );
+    let without_delete = if deletion {
+        policy.describe(task_ids, None).count() - (roots.len() - base_count)
+    } else {
+        0
+    };
+    let heading = if deletion { "Allowed delete roots: " } else { "Allowed write roots: " };
+    let mut listed = 0;
+    for root in &roots {
+        let prefix = if listed == 0 { heading } else { ", " };
+        if (listed == base_count && unresolved)
             || reason.len() + prefix.len() + root.len() + 2 + DETAILS.len() > 700
             || root.contains(['\n', '\r'])
         {
-            if index != 0 {
-                reason.push_str(". ");
-            }
-            reason.push_str(DETAILS);
-            return reason;
+            break;
         }
         reason.push_str(prefix);
-        reason.push_str(&root);
+        reason.push_str(root);
+        listed += 1;
     }
-    reason.push('.');
+    if listed > 0 {
+        reason.push_str(". ");
+    }
+    let omitted = roots.len() - listed;
+    if deletion && omitted > 0 {
+        reason.push_str(&format!("+{omitted} additional delete roots. "));
+    }
+    if without_delete > 0 {
+        reason.push_str(&format!("+{without_delete} additional create/edit roots (no delete). "));
+    }
+    if omitted > 0 || without_delete > 0 {
+        reason.push_str(DETAILS);
+    }
+    reason.truncate(reason.trim_end().len());
     reason
 }
 

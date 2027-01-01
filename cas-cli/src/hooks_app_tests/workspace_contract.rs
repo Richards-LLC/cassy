@@ -1839,11 +1839,29 @@ fn gh_2478_glob_lookup_has_a_literal_artifact_retry() {
     env.set("CAS_CLONE_PATH", &worktree);
     env.set("CAS_ROOT", &cas_root);
 
+    let transcript = home.join(format!(".claude/projects/-started-here/{}.jsonl", worker.id));
     let decide = |command: &str| {
-        let input = bash_input(command, &worktree);
+        let input = HookInput {
+            session_id: worker.id.clone(),
+            transcript_path: Some(transcript.display().to_string()),
+            ..bash_input(command, &worktree)
+        };
         serde_json::to_value(handle_pre_tool_use(&input, Some(&cas_root)).unwrap()).unwrap()
             ["hookSpecificOutput"].clone()
     };
+    // An unresolved variable or executable names this session's real scratch, which is admitted,
+    // and never an environment value.
+    env.remove("TMPDIR");
+    env.set("H29_SECRET", "48151623");
+    // SAFETY: geteuid has no preconditions.
+    let scratch = format!("/tmp/claude-{}/-started-here/{}/scratchpad", unsafe { libc::geteuid() }, worker.id);
+    for command in ["$TMPDIR/script.py", "echo x > $TMPDIR/script.py", "echo x > $H29_SECRET/script.py"] {
+        let refused = decide(command);
+        assert_eq!(refused["permissionDecision"], "deny", "{command}");
+        let reason = refused["permissionDecisionReason"].as_str().unwrap();
+        assert!(reason.split('`').any(|part| part == scratch) && !reason.contains("48151623"), "{command}: {reason}");
+    }
+    assert_ne!(decide(&format!("echo x > {scratch}/script.py"))["permissionDecision"], "deny");
     let glob = shell_quote_path(&artifacts.join("*").join(task_id));
     let unresolved = decide(&format!("A=$(compgen -G {glob} | head -1); mkdir -p \"$A/regional\""));
     assert_eq!(unresolved["permissionDecision"], "deny");
@@ -1870,6 +1888,28 @@ fn gh_2478_glob_lookup_has_a_literal_artifact_retry() {
     let refused = decide(&format!("{assignment}; mkdir -p \"$ARTIFACT_DIR/outside/regional\""));
     assert_eq!(refused["permissionDecision"], "deny");
     assert_eq!(crate::gates::codes_in(refused["permissionDecisionReason"].as_str().unwrap()), ["H-29"]);
+
+    // A refused deletion counts the create/edit roots apart from the delete roots.
+    use crate::config::operator_policy::{OperatorWriteMode, OperatorWritePolicy, OperatorWriteRoot, save_operator_policy};
+    std::fs::write(cas_root.join("config.toml"), format!("[factory]\nwrite_roots = [{:?}]\n", roots[0])).unwrap();
+    save_operator_policy(&cas_root, &OperatorWritePolicy {
+        roots: roots[1..].iter().map(|path| OperatorWriteRoot {
+            path: path.clone(),
+            modes: [OperatorWriteMode::Create, OperatorWriteMode::Edit].into(),
+        }).collect(),
+        ..Default::default()
+    }).unwrap();
+    let kept = roots[1].join("kept");
+    std::fs::write(&kept, "x").unwrap();
+    assert_ne!(decide(&format!("echo y > {}", kept.display()))["permissionDecision"], "deny");
+    let refused = decide(&format!("rm {}", kept.display()));
+    assert_eq!(refused["permissionDecision"], "deny");
+    let reason = refused["permissionDecisionReason"].as_str().unwrap();
+    assert!(
+        reason.contains(roots[0].to_str().unwrap())
+            && reason.contains("+39 ") && !reason.contains(roots[2].to_str().unwrap()),
+        "{reason}"
+    );
 }
 
 #[test]

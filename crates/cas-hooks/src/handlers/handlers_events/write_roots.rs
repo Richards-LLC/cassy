@@ -139,9 +139,15 @@ impl WritePolicy {
         })
     }
 
-    /// Human-readable list for denial messages: `path (create, edit)`.
-    pub(crate) fn describe(&self, task_ids: &HashSet<String>) -> impl Iterator<Item = String> {
+    /// Human-readable list for denial messages: `path (create, edit)`, only
+    /// the roots permitting `mode` when one is given.
+    pub(crate) fn describe(
+        &self,
+        task_ids: &HashSet<String>,
+        mode: Option<WriteMode>,
+    ) -> impl Iterator<Item = String> {
         self.in_effect(task_ids)
+            .filter(move |root| mode.is_none_or(|mode| root.modes.contains(&mode)))
             .map(|root| {
                 let modes = root
                     .modes

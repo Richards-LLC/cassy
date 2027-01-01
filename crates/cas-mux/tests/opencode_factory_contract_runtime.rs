@@ -12,6 +12,7 @@ mod real_pty_serial;
 #[path = "../../cas-runtime/src/test_env_guard.rs"]
 mod test_env_guard;
 
+use cas_mux::transport::TransportKind;
 use cas_mux::{Effort, Mux, MuxConfig, SupervisorCli, WorkerSpec};
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -290,7 +291,7 @@ fn a_model_loaded_after_the_settings_were_written_runs_both_roles() {
 
 /// Needs no model of yours: the servers are stand-ins, OpenCode is real. Both
 /// profiles give `lab/shared` an address of their own, so each request shows
-/// whose settings its agent runs on.
+/// whose settings its agent runs on, over each transport.
 #[test]
 #[ignore = "runs a real opencode on two throwaway profiles"]
 fn a_chosen_profile_runs_the_supervisor_and_its_workers() {
@@ -300,26 +301,30 @@ fn a_chosen_profile_runs_the_supervisor_and_its_workers() {
     let count = |server: &ModelServer| server.asked.lock().unwrap().len();
     // One project and the same agent names: the second profile must not open
     // the first one's databases.
-    let project = Factory::project(None);
-    for (launch, (name, server, other)) in [("work", &servers[0], &servers[1]), ("play", &servers[1], &servers[0])].into_iter().enumerate() {
-        let root = env.home().join(format!(".opencode-{name}"));
-        std::fs::create_dir_all(root.join("config/opencode")).unwrap();
-        std::fs::write(root.join("config/opencode/opencode.json"), json!({"provider": {"lab": {
-            "npm": "@ai-sdk/openai-compatible",
-            "options": {"baseURL": format!("http://127.0.0.1:{}/v1", server.port)},
-        }}}).to_string()).unwrap();
-        env.set(cas_pty::opencode::ACCOUNT_ROOT_ENV, &root);
-        let elsewhere = count(other);
-        let mut factory = Factory::launch_in(project.clone(), "lab/shared".into(), None);
-        for pane in [LEAD, WORKERS[0], WORKERS[1]] {
-            let marker = format!("marker-{name}-{pane}");
-            factory.inject(pane, &format!("Answer READY to {marker}."));
-            factory.wait(pane, 60, |_| server.asked.lock().unwrap().iter().any(|(_, request)| request.contains(&marker)));
-            let own = std::fs::read_dir(factory.cas_root().join("opencode/agents").join(pane)).unwrap();
-            let databases = own.filter(|entry| entry.as_ref().unwrap().path().join("opencode.db").is_file()).count();
-            assert_eq!(databases, launch + 1, "{pane} has a database of its own on each profile");
+    for transport in [TransportKind::Pty, TransportKind::Acp] {
+        let project = Factory::project(None);
+        std::fs::write(project.path().join("project/.cas/config.toml"), format!("[harness.opencode]\ntransport = \"{}\"\n", transport.as_str())).unwrap();
+        for (launch, (name, server, other)) in [("work", &servers[0], &servers[1]), ("play", &servers[1], &servers[0])].into_iter().enumerate() {
+            let root = env.home().join(format!(".opencode-{name}"));
+            std::fs::create_dir_all(root.join("config/opencode")).unwrap();
+            std::fs::write(root.join("config/opencode/opencode.json"), json!({"provider": {"lab": {
+                "npm": "@ai-sdk/openai-compatible",
+                "options": {"baseURL": format!("http://127.0.0.1:{}/v1", server.port)},
+            }}}).to_string()).unwrap();
+            env.set(cas_pty::opencode::ACCOUNT_ROOT_ENV, &root);
+            let elsewhere = count(other);
+            let mut factory = Factory::launch_in(project.clone(), "lab/shared".into(), None);
+            for pane in [LEAD, WORKERS[0], WORKERS[1]] {
+                assert_eq!(factory.mux.get(pane).unwrap().transport_kind(), transport);
+                let marker = format!("marker-{transport:?}-{name}-{pane}");
+                factory.inject(pane, &format!("Answer READY to {marker}."));
+                factory.wait(pane, 60, |_| server.asked.lock().unwrap().iter().any(|(_, request)| request.contains(&marker)));
+                let own = std::fs::read_dir(factory.cas_root().join("opencode/agents").join(pane)).unwrap();
+                let databases = own.filter(|entry| entry.as_ref().unwrap().path().join("opencode.db").is_file()).count();
+                assert_eq!(databases, launch + 1, "{pane} has a database of its own on each profile");
+            }
+            assert_eq!(count(other), elsewhere, "{name} reached the other profile's server");
         }
-        assert_eq!(count(other), elsewhere, "{name} reached the other profile's server");
     }
 }
 

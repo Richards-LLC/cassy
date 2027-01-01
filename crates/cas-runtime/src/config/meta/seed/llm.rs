@@ -2,21 +2,32 @@ use crate::config::meta::registry::ConfigRegistry;
 use crate::config::meta::types::{ConfigMeta, ConfigType, Constraint};
 
 pub(super) fn register_llm(registry: &mut ConfigRegistry) {
+    let registered = cas_factory::registered_harnesses().expect("embedded lane registry must be valid");
+    let name = |cli: &cas_mux::SupervisorCli| cli.backend().name().to_owned();
+    let harnesses = Constraint::OneOf(registered.iter().map(name).collect());
+    // OpenCode is a storable preference even before it has an automatic reviewer.
+    let reviewers = Constraint::OneOf(
+        registered
+            .iter()
+            .filter(|&&cli| {
+                cli == cas_mux::SupervisorCli::OpenCode
+                    || cas_factory::reviewer_recipe_for_cli(cli).is_ok()
+            })
+            .map(name)
+            .collect(),
+    );
+
     registry.register(ConfigMeta {
         key: "llm.harness",
         section: "llm",
         name: "Harness",
-        description: "Which CLI harness to use for spawning agents. 'claude' uses Claude Code CLI, 'codex' uses Codex CLI, 'agy' uses Antigravity. The default is 'claude' for both supervisors and workers.",
+        description: "Default CLI harness for supervisors and workers. Role settings override this choice.",
         value_type: ConfigType::String,
         default: "(default)",
-        constraint: Constraint::OneOf(vec![
-            "claude".to_string(),
-            "codex".to_string(),
-            "agy".to_string(),
-        ]),
+        constraint: harnesses.clone(),
         advanced: false,
         requires_feature: None,
-        keywords: &["llm", "harness", "cli", "claude", "codex", "agent", "binary"],
+        keywords: &["llm", "harness", "cli", "claude", "codex", "grok", "opencode", "agy", "agent", "binary"],
         use_cases: &[
             "Set to 'claude' for Claude Code agents",
             "Set to 'codex' for OpenAI Codex agents",
@@ -64,11 +75,7 @@ pub(super) fn register_llm(registry: &mut ConfigRegistry) {
         description: "Override harness for supervisor agents. Falls back to llm.harness if not set.",
         value_type: ConfigType::String,
         default: "(inherit)",
-        constraint: Constraint::OneOf(vec![
-            "claude".to_string(),
-            "codex".to_string(),
-            "agy".to_string(),
-        ]),
+        constraint: harnesses.clone(),
         advanced: false,
         requires_feature: None,
         keywords: &["llm", "supervisor", "harness", "cli", "override"],
@@ -118,11 +125,7 @@ pub(super) fn register_llm(registry: &mut ConfigRegistry) {
         description: "Override harness for worker agents. Fallback chain: [llm.worker.harness] → [llm.harness] → stock worker default (claude).",
         value_type: ConfigType::String,
         default: "(inherit)",
-        constraint: Constraint::OneOf(vec![
-            "claude".to_string(),
-            "codex".to_string(),
-            "agy".to_string(),
-        ]),
+        constraint: harnesses,
         advanced: false,
         requires_feature: None,
         keywords: &["llm", "worker", "harness", "cli", "override"],
@@ -168,8 +171,8 @@ pub(super) fn register_llm(registry: &mut ConfigRegistry) {
     });
 
     for (key, name, description, constraint) in [
-        ("llm.reviewer.harness", "Reviewer Harness", "Harness the automatic pre-merge reviewer tries first. Unset, llm.reviewer.model picks it; with neither, the delivery's own harness reviews.",
-            Constraint::OneOf(["claude", "codex", "agy"].map(String::from).to_vec())),
+        ("llm.reviewer.harness", "Reviewer Harness", "Preferred harness for automatic pre-merge review. OpenCode can be saved, but automatic review requires Claude, Codex or Antigravity. If unset, llm.reviewer.model selects the harness.",
+            reviewers),
         ("llm.reviewer.model", "Reviewer Model", "Model for the automatic pre-merge reviewer on its harness. Any id your account or gateway serves works, and the next review uses it. Cassy refuses a wrong id before launch through the gateway and on direct Codex; on other direct accounts the harness itself reports it. Does not inherit llm.model.",
             Constraint::None),
         ("llm.reviewer.reasoning_effort", "Reviewer Reasoning Effort", "Reasoning effort for the automatic pre-merge reviewer. Unset, the harness's built-in reviewer effort applies.",

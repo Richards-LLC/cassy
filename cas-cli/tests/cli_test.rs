@@ -2040,19 +2040,41 @@ fn test_config_set_validation() {
         .assert()
         .success();
 
-    // Try to set invalid boolean value
-    cas_cmd(temp.path())
-        .current_dir(&temp)
-        .args(["config", "set", "sync.enabled", "notabool"])
-        .assert()
-        .failure();
+    let config = |args: &[&str]| {
+        cas_cmd(temp.path()).current_dir(&temp).arg("config").args(args).assert()
+    };
+    config(&["set", "llm.harness", "opencode"]).success();
+    let roles = ["worker", "supervisor", "reviewer"];
+    for role in roles {
+        let key = format!("llm.{role}.harness");
+        if role == "reviewer" {
+            config(&["set", &key, "grok"]).failure();
+            config(&["set", &key, "opencode"])
+                .success()
+                .stdout(predicate::str::contains("cannot run automatic review"));
+            let result = config(&["set", &key, "opencode", "--json"]).success();
+            let json: serde_json::Value = serde_json::from_slice(&result.get_output().stdout).unwrap();
+            assert!(json["warnings"][0]["message"].is_string(), "{json}");
+        } else {
+            config(&["set", &key, "grok"]).success();
+            config(&["get", &key]).success().stdout("grok\n");
+            config(&["set", &key, "opencode"]).success();
+        }
+        config(&["set", &key, "unknown"]).failure();
+        config(&["get", &key]).success().stdout("opencode\n");
+    }
+    let list = config(&["list", "--section", "llm", "--json"]).success();
+    let listed: serde_json::Value = serde_json::from_slice(&list.get_output().stdout).unwrap();
+    let contents = std::fs::read_to_string(temp.path().join(".cas/config.toml")).unwrap();
+    let saved: toml::Value = toml::from_str(&contents).unwrap();
+    assert_eq!(saved["llm"]["harness"].as_str(), Some("opencode"));
+    for role in roles {
+        assert_eq!(listed["llm"][format!("llm.{role}.harness")]["value"], "opencode");
+        assert_eq!(saved["llm"][role]["harness"].as_str(), Some("opencode"));
+    }
 
-    // Try to set invalid integer value
-    cas_cmd(temp.path())
-        .current_dir(&temp)
-        .args(["config", "set", "hooks.token_budget", "notanumber"])
-        .assert()
-        .failure();
+    config(&["set", "sync.enabled", "notabool"]).failure();
+    config(&["set", "hooks.token_budget", "notanumber"]).failure();
 
     // Refusals under --json still produce one machine-readable error document.
     let invalid = cas_cmd(temp.path())

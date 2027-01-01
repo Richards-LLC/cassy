@@ -383,7 +383,7 @@ async fn an_oversized_multibyte_reply_uploads_whole_though_the_epoch_retires_bet
     }
     assert!(rig.drain().await.is_err());
     let database = rusqlite::Connection::open(rig._dir.path().join("cas.db")).unwrap();
-    for _ in 0..3 {
+    for _ in 0..4 {
         database
             .execute(
                 "UPDATE operator_cloud_outbox SET retry_at_ms = 0 WHERE receipt_kind IS NULL",

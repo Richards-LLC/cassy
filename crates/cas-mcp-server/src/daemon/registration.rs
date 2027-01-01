@@ -38,7 +38,8 @@ pub fn apply_factory_worker_metadata(agent: &mut Agent, clone_path: Option<&str>
             let selector = match crate::harness_policy::parse_harness(&cli) {
                 Some(cas_mux::SupervisorCli::Claude) => Some(("CLAUDE_CONFIG_DIR", Some(".claude"))),
                 Some(cas_mux::SupervisorCli::Codex) => Some(("CODEX_HOME", Some(".codex"))),
-                // OpenCode's main profile has no root of its own to record.
+                // OpenCode's main profile has no root of its own: the harness
+                // recorded without a folder says it is `main`.
                 Some(cas_mux::SupervisorCli::OpenCode) => Some((cas_pty::opencode::ACCOUNT_ROOT_ENV, None)),
                 _ => None,
             };
@@ -57,12 +58,14 @@ pub fn apply_factory_worker_metadata(agent: &mut Agent, clone_path: Option<&str>
                         std::env::current_dir().ok().map(|cwd| cwd.join(path))
                     }
                 });
+                if account_dir.is_some() || default.is_none() {
+                    agent.metadata.insert("supervisor_account_harness".into(), cli);
+                }
                 if let Some(account_dir) = account_dir {
                     agent.metadata.insert(
                         "supervisor_account_dir".to_string(),
                         account_dir.to_string_lossy().into_owned(),
                     );
-                    agent.metadata.insert("supervisor_account_harness".into(), cli);
                 }
             }
         }

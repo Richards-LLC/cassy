@@ -74,6 +74,7 @@ describe("launch model", () => {
       [{ status: 422, code: "not_logged_in" }, 2],
       [{ status: 400, code: "invalid_profile" }, 2],
       [{ status: 422, code: "cli_missing" }, 2],
+      [{ status: 400, code: "profile_required" }, 2],
       [{ status: 422, code: "profile_missing" }, 2],
       [{ status: 422, code: "cli_probe_failed" }, 2],
       [{ status: 400, code: "invalid_supervisor_cli" }, 2],
@@ -628,7 +629,8 @@ describe("accounts (cas-9666)", () => {
       { name: "main", is_default: true, models: [shared] },
       { name: "work", is_default: false, models: [shared, { id: "local/work-only", checked: true, local: true }] },
     ] };
-    const { sheet: s, calls, dialog } = sheet({ machines: [ATLAS], catalog: CATALOG, profiles: () => Promise.resolve({ ...ACCOUNTS, opencode, gateway: { available: true, preselected: "gateway", clients: ["codex"], supervisor_clients: ["codex"] } }) });
+    const options: Parameters<typeof sheet>[0] = { machines: [ATLAS, { ...ATLAS, id: "forge", label: "Forge" }], catalog: CATALOG, result: { ok: false, status: 400, code: "invalid_profile" }, profiles: () => Promise.resolve({ ...ACCOUNTS, opencode, gateway: { available: true, preselected: "gateway", clients: ["codex"], supervisor_clients: ["codex"] } }) };
+    const { sheet: s, calls, dialog } = sheet(options);
     s.open();
     await flush();
     pick(dialog(), 'input[name="launch-project"]');
@@ -640,13 +642,35 @@ describe("accounts (cas-9666)", () => {
     pick(dialog(), 'input[name="launch-model"]');
     pick(dialog(), 'input[name="launch-account"][value="work"]');
     expect(models()).toEqual(["local/shared", "local/work-only"]);
-    submit(dialog());
+    const asksForAModel = async () => {
+      const before = calls.launches.length;
+      submit(dialog());
+      await flush();
+      expect(q(dialog(), '[data-launch-note="2"]').textContent).toContain("Choose a model");
+      expect(calls.launches).toHaveLength(before);
+    };
+    await asksForAModel();
+    pick(dialog(), 'input[name="launch-account"][value="main"]');
+    await asksForAModel();
+    pick(dialog(), 'input[name="launch-model"]');
+    q(dialog(), '[data-launch-action="change"]').click();
+    q(dialog(), '[data-launch-machine="forge"]').click();
     await flush();
-    expect(q(dialog(), '[data-launch-note="2"]').textContent).toContain("Choose a model");
-    expect(calls.launches).toEqual([]);
+    pick(dialog(), 'input[name="launch-project"]');
+    await flush();
+    pick(dialog(), 'input[name="launch-cli"][value="opencode"]');
+    await asksForAModel();
+    pick(dialog(), 'input[name="launch-model"]');
+    submit(dialog());
+    await vi.waitFor(() => expect(q(dialog(), '[data-launch-action="use-account"]').textContent).toBe("Use work"));
+    q(dialog(), '[data-launch-action="use-account"]').click();
+    pick(dialog(), 'input[name="launch-account"][value="main"]');
+    await asksForAModel();
+    options.result = undefined;
+    pick(dialog(), 'input[name="launch-account"][value="work"]');
     pick(dialog(), 'input[name="launch-model"][value="local/work-only"]');
     submit(dialog());
-    await vi.waitFor(() => expect(calls.launches[0]?.request).toEqual({ target: CAS_SRC, supervisor_cli: "opencode", profile: "work", model: "local/work-only", routing: "gateway" }));
+    await vi.waitFor(() => expect(calls.launches[1]?.request).toEqual({ target: CAS_SRC, supervisor_cli: "opencode", profile: "work", model: "local/work-only", routing: "gateway" }));
   });
 
   it("moves a supervisor the next machine doesn't have to one it does, says so, and gives the choice back where it can run", async () => {

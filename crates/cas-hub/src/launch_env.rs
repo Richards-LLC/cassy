@@ -229,7 +229,8 @@ pub fn resolve_for_launch(
         // Only the profile's root: Cassy expands it for OpenCode alone, so git,
         // gh and the other harnesses' workers keep the machine's own folders.
         remove.extend(cas_pty::OpenCodeProfile::main_env_remove().into_iter().map(OsString::from));
-        if let Some(root) = opencode_profile(profile)?.root {
+        let chosen = opencode_profile(profile).map_err(|detail| LaunchError::ProbeFailed { cli: cli_name(cli), detail })?;
+        if let Some(root) = chosen.root {
             remove.retain(|key| key != cas_pty::opencode::ACCOUNT_ROOT_ENV);
             set.push((cas_pty::opencode::ACCOUNT_ROOT_ENV.into(), root.into_os_string()));
         }
@@ -519,22 +520,27 @@ pub fn captured_profile(
 }
 
 /// The profiles `cas opencode` offers, `main` first.
-pub fn opencode_profiles() -> Result<Vec<cas_pty::OpenCodeProfile>, LaunchError> {
-    opencode_home().and_then(|home| cas_pty::opencode_profiles(&home).map_err(opencode_failed))
+pub fn opencode_profiles() -> Result<Vec<cas_pty::OpenCodeProfile>, String> {
+    cas_pty::opencode_profiles(&opencode_home()?)
 }
 
-/// The named OpenCode profile, or `main` when none is named. An unknown name is
-/// an error, never another profile.
-pub fn opencode_profile(name: Option<&str>) -> Result<cas_pty::OpenCodeProfile, LaunchError> {
-    opencode_home().and_then(|home| cas_pty::resolve_opencode_profile(&home, name.unwrap_or(cas_pty::MAIN_PROFILE)).map_err(opencode_failed))
+/// The named OpenCode profile. An unknown name is an error, never another
+/// profile, and so is no name on a machine that has more than `main`.
+pub fn opencode_profile(name: Option<&str>) -> Result<cas_pty::OpenCodeProfile, String> {
+    let home = opencode_home()?;
+    let Some(name) = name else {
+        let profiles = cas_pty::opencode_profiles(&home)?;
+        if profiles.len() > 1 {
+            let names: Vec<_> = profiles.iter().map(|profile| profile.name.as_str()).collect();
+            return Err(format!("no OpenCode profile was named, and this machine has several: {}", names.join(", ")));
+        }
+        return cas_pty::resolve_opencode_profile(&home, cas_pty::MAIN_PROFILE);
+    };
+    cas_pty::resolve_opencode_profile(&home, name)
 }
 
-fn opencode_home() -> Result<PathBuf, LaunchError> {
-    dirs::home_dir().ok_or_else(|| opencode_failed("home directory is unavailable".into()))
-}
-
-fn opencode_failed(detail: String) -> LaunchError {
-    LaunchError::ProbeFailed { cli: "opencode", detail }
+fn opencode_home() -> Result<PathBuf, String> {
+    dirs::home_dir().ok_or_else(|| "home directory is unavailable".into())
 }
 
 fn valid_profile_name(name: &str) -> bool {

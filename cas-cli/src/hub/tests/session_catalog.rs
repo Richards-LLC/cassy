@@ -73,6 +73,9 @@ async fn session_models_route_serves_pane_read_and_keeps_the_last_list_cas_3786(
     row.harness = Some("codex".into());
     row.model = Some("gpt-6.2-sol".into());
     row.effort = Some("high".into());
+    let mut renamed = fixture_session("renamed");
+    renamed.harness = Some("opencode".into());
+    renamed.account = Some("opencode:work".into());
     let temp = private_tempdir();
     let auth = AuthStore::open(temp.path().join("hub"), "machine-test").unwrap();
     let signing = SigningKey::random(&mut OsRng);
@@ -86,7 +89,7 @@ async fn session_models_route_serves_pane_read_and_keeps_the_last_list_cas_3786(
     let blind = pair([Scope::MachineRead, Scope::SessionRead].into_iter().collect());
     let events = MachineEventBus::new(16);
     let app = router(HubState::new(
-        SessionCatalog::new(RecordingReadModel::with_sessions(vec![row])),
+        SessionCatalog::new(RecordingReadModel::with_sessions(vec![row, renamed])),
         Arc::new(PreAuthAuthorizer), MachineIdentity { id: "machine-test".into() },
         DaemonConnector::new(SessionMultiplexer::new(8), events.clone()), events,
     ).with_auth(auth));
@@ -120,6 +123,10 @@ async fn session_models_route_serves_pane_read_and_keeps_the_last_list_cas_3786(
 
     assert_eq!(get(path, &blind.credential).await.0, StatusCode::UNAUTHORIZED, "the list needs pane:read");
     assert_eq!(get("/v1/sessions/nope/models", &reader.credential).await.0, StatusCode::NOT_FOUND);
+
+    let (_, renamed) = get("/v1/sessions/renamed/models", &reader.credential).await;
+    assert_eq!(renamed["groups"], serde_json::json!([]), "never another profile's models");
+    assert!(renamed["reason"].as_str().unwrap().contains("\"work\""), "{renamed}");
 }
 
 #[cfg(unix)]
@@ -1056,8 +1063,8 @@ async fn launch_profiles_and_sessions_enforce_gateway_skip_local_probes_and_bala
 
     // OpenCode's supervisor takes no gateway route, so its profiles stay on
     // offer, each with the models of its own settings.
-    let work = home.join(".opencode-work");
-    for (folder, provider) in [(home.join(".config/opencode"), "local-home"), (work.join("config/opencode"), "local-work")] {
+    let (work, torn) = (home.join(".opencode-work"), home.join(".opencode-torn"));
+    for (folder, provider) in [(home.join(".config/opencode"), "local-home"), (work.join("config/opencode"), "local-work"), (torn.join("config/opencode"), "local-torn")] {
         std::fs::create_dir_all(&folder).unwrap();
         let settings = serde_json::json!([{"info": {"providers": {provider: {"settings": {"baseURL": format!("{endpoint}/v1")}}}}}]);
         std::fs::write(folder.join("opencode.json"), settings.to_string()).unwrap();
@@ -1065,18 +1072,24 @@ async fn launch_profiles_and_sessions_enforce_gateway_skip_local_probes_and_bala
     crate::test_paths::warm_stub(&bin.join("opencode"), r#"#!/bin/sh
 case "$*" in
   *--cassy-flag-check*) echo "  Unrecognized flag: --cassy-flag-check in command opencode" >&2; exit 1 ;;
+  models*) case "$OPENCODE_CONFIG_DIR" in *torn*) echo "GET https://me:synthetic-key@models.example failed" >&2; exit 1 ;; esac ;;
   debug*) cat "${OPENCODE_CONFIG_DIR:-$HOME/.config/opencode}/opencode.json" ;;
   auth*) echo '[]' ;;
 esac
 "#);
     let (_, offered) = fixture.call("GET", &format!("/v1/launch/profiles?{query}"), None).await;
-    let local: Vec<_> = offered["opencode"]["profiles"].as_array().unwrap().iter().map(|profile| {
+    // One profile's failure keeps the others, and none of what it printed.
+    let (failed, listed): (Vec<_>, Vec<_>) = offered["opencode"]["profiles"].as_array().unwrap().iter().partition(|profile| profile["error"].is_string());
+    assert_eq!(failed.iter().map(|profile| profile["name"].as_str().unwrap()).collect::<Vec<_>>(), ["torn"], "{offered}");
+    assert!(failed[0]["detail"].as_str().unwrap().contains("list its models"), "{offered}");
+    assert!(!offered.to_string().contains("synthetic-key") && !offered["opencode"].to_string().contains(home.to_str().unwrap()), "{offered}");
+    let local: Vec<_> = listed.into_iter().map(|profile| {
         let models = profile["models"].as_array().unwrap_or_else(|| panic!("{profile}"));
         let first = models.iter().find(|model| model["local"] == true).unwrap();
         (profile["name"].as_str().unwrap(), profile["is_default"].as_bool().unwrap(), first["id"].as_str().unwrap().split('/').next().unwrap())
     }).collect();
     assert_eq!(local, [("main", true, "local-home"), ("work", false, "local-work")]);
-    for (profile, code) in [("gone", "invalid_profile"), ("main", "model_unavailable")] {
+    for (profile, code) in [(Some("gone"), "invalid_profile"), (None, "profile_required"), (Some("main"), "model_unavailable")] {
         let request = serde_json::json!({"target": target, "supervisor_cli": "opencode", "profile": profile, "model": "local-work/gpt-6.3-astra"});
         let (_, refused) = fixture.call("POST", "/v1/sessions", Some(request)).await;
         assert_eq!(refused["error"], code, "{refused}");
@@ -1085,5 +1098,5 @@ esac
         let launch = crate::hub::launch_env::resolve(cas_mux::SupervisorCli::OpenCode, profile).unwrap();
         launch.set.into_iter().find(|(key, _)| key == "CAS_OPENCODE_ACCOUNT_DIR").map(|(_, root)| std::path::PathBuf::from(root))
     };
-    assert_eq!((account(Some("work")), account(None)), (Some(work), None));
+    assert_eq!((account(Some("work")), account(Some("main"))), (Some(work), None));
 }

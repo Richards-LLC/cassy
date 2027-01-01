@@ -50,9 +50,8 @@ pub(super) fn key(cli: SupervisorCli, home: &Path, dir: Option<&Path>) -> Option
             let name = super::launch_env::profile_name_from_dir(cli, home, dir?)?;
             Some(format!("{}:{name}", provider.name()))
         }
-        (None, SupervisorCli::OpenCode) => cas_pty::opencode_profiles(home).ok()?.into_iter()
-            .find(|profile| profile.root.as_deref() == dir)
-            .map(|profile| format!("opencode:{}", profile.name)),
+        // Not looked up: a running session keeps its name when the folder goes.
+        (None, SupervisorCli::OpenCode) => Some(format!("opencode:{}", cas_pty::OpenCodeProfile::recorded_name(home, dir))),
         (None, SupervisorCli::Grok) => Some("grok:default".into()),
         (None, SupervisorCli::Agy) => Some("antigravity:default".into()),
         _ => None,

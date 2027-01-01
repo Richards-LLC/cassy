@@ -108,9 +108,10 @@ fn check_opencode_flags(config: &PtyConfig) -> Result<(), String> {
     }
     let version = probe(config, Some(&["--version"]), PROBE_BUDGET).map_or_else(
         |_| "of unknown version".to_string(),
-        |output| output.stdout.trim().trim_start_matches("opencode ").to_string(),
+        |output| version_number(&output.stdout).unwrap_or("of unknown version").to_string(),
     );
-    let refused: Vec<&str> = refused.into_iter().filter(|flag| *flag != FLAG_CHECK).collect();
+    // What it printed is not trusted: only name a flag this launch passes.
+    let refused: Vec<&str> = config.args.iter().map(String::as_str).filter(|flag| refused.contains(flag)).collect();
     let problem = if refused.is_empty() {
         "does not check its launch flags the way OpenCode 2.x does".to_string()
     } else {
@@ -119,6 +120,13 @@ fn check_opencode_flags(config: &PtyConfig) -> Result<(), String> {
     Err(format!(
         "the installed OpenCode {version} {problem}. Install a version Cassy supports (checked on 2.6.7)"
     ))
+}
+
+/// The version in what `opencode --version` printed, and nothing else of it.
+fn version_number(printed: &str) -> Option<&str> {
+    let word = printed.split_whitespace().map(|word| word.trim_start_matches('v'))
+        .find(|word| word.starts_with(|c: char| c.is_ascii_digit()) && word.contains('.'))?;
+    word.split(|c: char| !c.is_ascii_digit() && c != '.').next()
 }
 
 /// Where a caller with nothing to launch yet asks OpenCode from: the folder of
@@ -277,8 +285,8 @@ fn listed_models(config: &PtyConfig) -> Result<Vec<String>, String> {
     }
     let output = probe(&listing, Some(&["models", "--standalone"]), PROBE_BUDGET)?;
     if !output.success {
-        let reason = output.stderr.lines().map(str::trim).rfind(|line| !line.is_empty());
-        return Err(format!("OpenCode could not list its models: {}", reason.unwrap_or("no reason given")));
+        // Never relay the output: an error can quote a key or a private address.
+        return Err("OpenCode stopped with an error before it listed its models. Run `opencode models` on this profile to see why".to_string());
     }
     Ok(output.stdout.lines().map(str::trim).filter(|line| line.contains('/')).map(str::to_string).collect())
 }

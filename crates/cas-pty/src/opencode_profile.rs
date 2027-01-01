@@ -82,6 +82,18 @@ impl OpenCodeProfile {
         Self { name: name.to_string(), root: Some(home.join(format!("{NAMED_PREFIX}{name}"))) }
     }
 
+    /// The name of the profile an agent recorded as running on `root`, whether or
+    /// not that folder is still there. A folder that is no profile gets a name no
+    /// profile can have, so it never passes for one.
+    pub fn recorded_name(home: &Path, root: Option<&Path>) -> String {
+        let Some(root) = root else { return MAIN_PROFILE.to_string() };
+        root.strip_prefix(home).ok()
+            .and_then(|folder| folder.to_str()?.strip_prefix(NAMED_PREFIX))
+            .filter(|name| is_profile_name(name))
+            .unwrap_or("another folder")
+            .to_string()
+    }
+
     /// The folder holding this profile's `opencode.json` or `opencode.jsonc`.
     pub fn config_dir(&self, home: &Path) -> PathBuf {
         self.folder(home, "config", "XDG_CONFIG_HOME", ".config")

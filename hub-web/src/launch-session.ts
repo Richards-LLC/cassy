@@ -149,6 +149,8 @@ export function launchRefusal(result: { status: number; code?: string }, context
     case "invalid_profile":
       if (context.cli === "opencode") return { seat: 2, text: `${machine} has no OpenCode profile named ${profile ?? "that"} any more. Choose another profile and its model.`, actions: ["use-account", "use-supervisor"] };
       return { seat: 2, text: `That ${name} account isn't on ${machine} any more. Use another account.`, actions: ["use-account", "accounts"] };
+    case "profile_required":
+      return { seat: 2, text: `${machine} has several OpenCode profiles. Choose one and its model.`, actions: ["try-again", "use-supervisor"] };
     case "cli_missing":
       return { seat: 2, text: `${name} isn't installed where ${machine} can find it.`, actions: ["use-supervisor"] };
     case "profile_missing":
@@ -383,7 +385,6 @@ export class LaunchSheet {
       ?? machines.find((m) => m.id === current && launchUsable(m)) ?? machines.find(launchUsable)
       ?? machines.find((m) => m.id === current && canLaunch(m)) ?? machines.find(canLaunch) ?? machines.find((m) => m.id === current) ?? machines[0];
     this.picked = undefined;
-    this.model = undefined;
     this.query = "";
     this.workers = 0;
     openModal(dialog, { fallbackOpener: "#new-session-toggle" });
@@ -453,7 +454,7 @@ export class LaunchSheet {
         case "retry-accounts": void this.loadProfiles(machineId); return;
         case "sign-in": case "accounts": case "start-gateway": this.host.openAccounts(machineId); return;
         case "check-machine": case "pair-again": this.host.openPairing(machineId); return;
-        case "use-account": this.accounts[this.cli] = control.dataset.account!; this.clearRefusal(2); this.renderStep2(); return;
+        case "use-account": this.setAccount(control.dataset.account!); return;
         case "use-supervisor": this.setCli(control.dataset.cli as SupervisorCli); return;
         case "use-direct": this.setRoute("direct"); return;
         case "try-again": void this.start(); return;
@@ -463,7 +464,7 @@ export class LaunchSheet {
     dialog.addEventListener("change", (event) => {
       const target = event.target as HTMLInputElement;
       if (target.name === "launch-cli") { this.setCli(target.value as SupervisorCli); return; }
-      if (target.name === "launch-account") { this.accounts[this.cli] = target.value; this.clearRefusal(2); this.renderStep2(); return; }
+      if (target.name === "launch-account") { this.setAccount(target.value); return; }
       if (target.name === "launch-model") { this.model = { id: target.value, profile: this.chosenAccount() }; this.clearRefusal(2); this.renderStep2(); return; }
       if (target.name === "launch-route") { this.setRoute(target.value as WorkerRoute); return; }
       if (target.name === "launch-project" || target.name === "launch-folder") this.choose(target);
@@ -505,6 +506,7 @@ export class LaunchSheet {
     this.browsePath = "";
     this.selection = undefined;
     this.accounts = {};
+    this.model = undefined;
     this.signedOut.clear();
     this.machinesOpen = false;
     this.denied = false;
@@ -559,6 +561,7 @@ export class LaunchSheet {
       const data = await this.host.profiles(machineId, signal, selection?.target);
       if (signal.aborted || this.machineId !== machineId || generation !== this.profilesGeneration) return;
       this.profiles = { status: "ready", data };
+      if (this.model?.profile !== undefined && !data.opencode?.profiles.some(({ name }) => name === this.model!.profile)) this.model = undefined;
       this.missing = new Set(SUPERVISOR_CLIS.map(({ id }) => id).filter((id) => data[id] ? !data[id].installed : id === "agy" || id === "opencode"));
       recommended = data.recommended_cli;
       if (selection) { selection.routed = data.gateway ?? null; selection.recommended = recommended; }
@@ -681,6 +684,13 @@ export class LaunchSheet {
     this.renderStep2();
   }
 
+  private setAccount(name: string): void {
+    this.accounts[this.cli] = name;
+    if (this.cli === "opencode") this.model = undefined;
+    this.clearRefusal(2);
+    this.renderStep2();
+  }
+
   private setRoute(route: WorkerRoute): void {
     if (this.gatewayEnforced() && route === "direct") return;
     if (this.selection) this.selection.route = route;
@@ -777,6 +787,7 @@ export class LaunchSheet {
     if (this.refusal && TARGET_REFUSALS.has(this.refusal.code ?? "")) { this.refusal = undefined; this.renderMachine(); }
     for (const other of this.dialog!.querySelectorAll<HTMLInputElement>(`input[name="${input.name === "launch-project" ? "launch-folder" : "launch-project"}"]`)) other.checked = false;
     this.accounts = {};
+    this.model = undefined;
     this.clearProjectMissing();
     this.clearRefusal(1);
     this.renderNotes();
@@ -1086,7 +1097,7 @@ export class LaunchSheet {
         return;
       }
       refuse(result);
-      if (result.code === "invalid_profile" || result.code === "not_logged_in" || result.code === "gateway_unavailable" || result.code === "model_unavailable" || result.code === "invalid_model") void this.loadProfiles(machine.id, true);
+      if (result.code === "invalid_profile" || result.code === "profile_required" || result.code === "not_logged_in" || result.code === "gateway_unavailable" || result.code === "model_unavailable" || result.code === "invalid_model") void this.loadProfiles(machine.id, true);
       return;
     }
     countUsage("session.launch");

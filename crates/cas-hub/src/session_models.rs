@@ -89,11 +89,12 @@ fn read(row: HubSession) -> Option<Models> {
         let profile = row.account.as_deref().and_then(|key| key.strip_prefix("opencode:"));
         opencode_list(match crate::hub::launch_env::opencode_profile(profile) {
             Ok(profile) => launch::with_opencode(row.project_dir.as_deref().map(std::path::PathBuf::from), profile, cas_pty::OpenCodeAt::local_models),
-            Err(error) => Some(Err(error.to_string())),
+            Err(error) => Some(Err(format!("This session's OpenCode profile can't be read: {error}"))),
         })
     } else {
         (factory_host().model_list(cli, dir.as_deref(), gateway_root.as_deref()), None)
     };
+    let reason = reason.map(launch::home_relative);
     Some(Models {
         session: row.name,
         harness: cli.backend().name().to_owned(),

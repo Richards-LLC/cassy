@@ -37,6 +37,8 @@ async fn conversation_catalog_uses_recorded_accounts_and_session_read_scope_cas_
         ("default-codex", "codex", Some(home.join(".codex")), None),
         ("grok", "grok", None, None),
         ("opencode", "opencode", None, None),
+        // Its folder is already gone, as after a rename under a live session.
+        ("opencode-work", "opencode", Some(home.join(".opencode-work")), None),
         ("legacy", "claude", None, None),
         ("unknown", "new-harness", None, None),
     ];
@@ -48,6 +50,11 @@ async fn conversation_catalog_uses_recorded_accounts_and_session_read_scope_cas_
         if name.starts_with("default-") {
             env.remove("CLAUDE_CONFIG_DIR");
             env.remove("CODEX_HOME");
+        }
+        if *name == "opencode-work" {
+            env.set("CAS_OPENCODE_ACCOUNT_DIR", home.join(".opencode-work"));
+        } else {
+            env.remove("CAS_OPENCODE_ACCOUNT_DIR");
         }
         if *name == "claude" {
             env.set(cas_mux::gateway::TRANSPORT_ENV, "gateway");
@@ -123,7 +130,7 @@ async fn conversation_catalog_uses_recorded_accounts_and_session_read_scope_cas_
             assert_eq!(row["supervisor_route"].as_str(), (*name == "claude").then_some("gateway"), "{name}");
         }
         let row = |name: &str| rows.iter().find(|row| row["name"] == name).unwrap();
-        for (name, key) in [("default-claude", Some("claude:main")), ("default-codex", Some("codex:main")), ("grok", Some("grok:default")), ("claude", None), ("legacy", None), ("opencode", None)] {
+        for (name, key) in [("default-claude", Some("claude:main")), ("default-codex", Some("codex:main")), ("grok", Some("grok:default")), ("claude", None), ("legacy", None), ("opencode", Some("opencode:main")), ("opencode-work", Some("opencode:work"))] {
             assert_eq!(row(name)["account"].as_str(), key, "{name}");
         }
         assert_eq!(row("default-claude")["usage"]["source"], "Claude Code statusline snapshot");

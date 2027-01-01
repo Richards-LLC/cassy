@@ -39,37 +39,63 @@ pub(super) fn with_opencode<T>(
     Some(read(&opencode_at(&environment, folder, profile)))
 }
 
+/// How long the launch choices wait for OpenCode. Commander gives the whole
+/// answer 10 s, and the other harnesses are in it.
+const OPENCODE_CHOICES_BUDGET: Duration = Duration::from_secs(8);
+
+/// `read` of every key at once, and `None` for one not done by `deadline`. Its
+/// thread is left to finish alone: waiting for it would hold up the others.
+fn read_by<K, T>(deadline: Instant, keys: Vec<K>, read: impl Fn(K) -> T + Clone + Send + 'static) -> Vec<Option<T>>
+where
+    K: Send + 'static,
+    T: Send + 'static,
+{
+    let mut found: Vec<Option<T>> = keys.iter().map(|_| None).collect();
+    let (done, results) = std::sync::mpsc::channel();
+    for (index, key) in keys.into_iter().enumerate() {
+        let (done, read) = (done.clone(), read.clone());
+        std::thread::spawn(move || done.send((index, read(key))));
+    }
+    drop(done);
+    while let Ok((index, value)) = results.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+        found[index] = Some(value);
+    }
+    found
+}
+
 /// Every OpenCode profile with the models it can start. Each profile has its
 /// own settings and logins, so none answers for another. The fields beside
-/// `profiles` are the default profile's, for a launch that names none.
-fn opencode_envelope(project: Option<std::path::PathBuf>) -> serde_json::Value {
-    let failed = |detail: String| serde_json::json!({"installed": true, "profiles": [], "error": "cli_probe_failed", "detail": detail});
+/// `profiles` are the default profile's, for a machine that has no other.
+fn opencode_envelope(project: Option<std::path::PathBuf>, deadline: Instant) -> serde_json::Value {
+    let failed = |detail: String| serde_json::json!({"error": "cli_probe_failed", "detail": home_relative(detail)});
     let profiles = match crate::hub::launch_env::opencode_profiles() {
         Ok(profiles) => profiles,
-        Err(error) => return failed(error.to_string()),
+        Err(error) => {
+            let mut envelope = failed(error);
+            envelope["installed"] = true.into();
+            envelope["profiles"] = serde_json::json!([]);
+            return envelope;
+        }
     };
-    let read = std::thread::scope(|scope| {
-        let probes: Vec<_> = profiles.into_iter().map(|profile| {
-            let project = project.clone();
-            let name = profile.name.clone();
-            (name, scope.spawn(move || with_opencode(project, profile, cas_delivery::opencode_preflight::opencode_launch_models)))
-        }).collect();
-        probes.into_iter()
-            .map(|(name, probe)| (name, probe.join().unwrap_or_else(|_| Some(Err("the model check stopped unexpectedly".into())))))
-            .collect::<Vec<_>>()
+    let read = read_by(deadline, profiles.clone(), move |profile| {
+        with_opencode(project.clone(), profile, cas_delivery::opencode_preflight::opencode_launch_models)
     });
     let mut envelope = serde_json::json!({"installed": true});
     let mut rows = Vec::new();
-    for (name, models) in read {
-        let Some(models) = models else {
-            return serde_json::json!({"installed": false, "profiles": []});
-        };
+    for (profile, models) in profiles.into_iter().zip(read) {
         let fields = match models {
-            Ok(models) => serde_json::json!({"models": models}),
-            Err(detail) => serde_json::json!({"error": "cli_probe_failed", "detail": detail}),
+            Some(None) => return serde_json::json!({"installed": false, "profiles": []}),
+            Some(Some(Ok(mut models))) => {
+                for model in &mut models {
+                    model.reason = model.reason.take().map(home_relative);
+                }
+                serde_json::json!({"models": models})
+            }
+            Some(Some(Err(detail))) => failed(detail),
+            None => failed("OpenCode took too long to list this profile's models".into()),
         };
-        let is_default = name == cas_pty::MAIN_PROFILE;
-        let mut row = serde_json::json!({"name": name, "is_default": is_default});
+        let is_default = profile.name == cas_pty::MAIN_PROFILE;
+        let mut row = serde_json::json!({"name": profile.name, "is_default": is_default});
         for (key, value) in fields.as_object().into_iter().flatten() {
             row[key] = value.clone();
             if is_default {
@@ -93,6 +119,7 @@ pub(super) async fn launch_profiles<R: SessionReadModel>(
     Query(query): Query<LaunchProfilesQuery>,
     headers: HeaderMap,
 ) -> Response {
+    let asked = Instant::now();
     if let Err(error) = authorize(
         &state,
         HubAction::MachineRead,
@@ -128,7 +155,7 @@ pub(super) async fn launch_profiles<R: SessionReadModel>(
     .flatten()
     .map(|cli| cli.backend().name());
     let project = project_cas_root.as_deref().and_then(std::path::Path::parent).map(std::path::Path::to_path_buf);
-    let opencode = tokio::task::spawn_blocking(move || opencode_envelope(project));
+    let opencode = tokio::task::spawn_blocking(move || opencode_envelope(project, asked + OPENCODE_CHOICES_BUDGET));
     let hooks = state.hooks;
     let gateway_root = project_cas_root.clone();
     let gateway = tokio::task::spawn_blocking(move || match gateway_root {
@@ -209,10 +236,13 @@ pub(super) async fn launch_profiles<R: SessionReadModel>(
 fn sanitize_gateway_option(
     mut option: cas_mux::gateway::SessionRouteOption,
 ) -> cas_mux::gateway::SessionRouteOption {
-    if let (Some(reason), Some(home)) = (option.reason.as_mut(), dirs::home_dir()) {
-        *reason = reason.replace(&home.display().to_string(), "~");
-    }
+    option.reason = option.reason.take().map(home_relative);
     option
+}
+
+/// `text` without the machine's home folder, which names its user.
+pub(super) fn home_relative(text: String) -> String {
+    dirs::home_dir().map_or(text.clone(), |home| text.replace(&home.display().to_string(), "~"))
 }
 
 /// The gateway choice New Session offers, with any readiness reason made
@@ -441,7 +471,19 @@ fn selected_profile<'a>(
 
 #[cfg(test)]
 mod launch_profile_tests {
-    use super::{LaunchSessionRequest, StatusCode, profile_envelope, selected_profile};
+    use super::{LaunchSessionRequest, StatusCode, profile_envelope, read_by, selected_profile};
+
+    #[test]
+    fn a_slow_read_is_left_behind_and_the_others_are_kept() {
+        use std::time::{Duration, Instant};
+        let asked = Instant::now();
+        let found = read_by(asked + Duration::from_secs(1), vec![0, 60, 0], |seconds| {
+            std::thread::sleep(Duration::from_secs(seconds));
+            seconds
+        });
+        assert_eq!(found, [Some(0), None, Some(0)]);
+        assert!(asked.elapsed() < Duration::from_secs(30), "the slow read held up the answer");
+    }
 
     #[test]
     fn only_listed_logged_in_profiles_are_selectable() {
@@ -719,7 +761,10 @@ fn launch_session_blocking(
     let opencode_profile = if supervisor_cli == cas_mux::SupervisorCli::OpenCode {
         match crate::hub::launch_env::opencode_profile(request.profile.as_deref()) {
             Ok(profile) => Some(profile),
-            Err(error) => return launch_error(StatusCode::BAD_REQUEST, "invalid_profile", &error.to_string()),
+            Err(error) => {
+                let code = if request.profile.is_none() { "profile_required" } else { "invalid_profile" };
+                return launch_error(StatusCode::BAD_REQUEST, code, &home_relative(error));
+            }
         }
     } else {
         None
@@ -842,7 +887,7 @@ fn launch_session_blocking(
             &opencode_at(&environment, root.clone(), profile),
         )
     {
-        return launch_error(StatusCode::UNPROCESSABLE_ENTITY, "model_unavailable", &reason);
+        return launch_error(StatusCode::UNPROCESSABLE_ENTITY, "model_unavailable", &home_relative(reason));
     }
     trace.mark("probe_environment");
     if let Some(routing) = effective_routing

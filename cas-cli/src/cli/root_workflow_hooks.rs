@@ -276,5 +276,27 @@ mod snapshot {
             factory_ops::worker_transcript_path_for_agent(root, agent)
         }
 
+        fn worker_activity(
+            &self,
+            root: &Path,
+            agent: &cas_types::Agent,
+            now: chrono::DateTime<chrono::Utc>,
+            stall_secs: i64,
+        ) -> Option<crate::state_snapshot::host::WorkerActivity> {
+            use crate::state_snapshot::host::WorkerActivity;
+            use cas_observe::worker_liveness::{Liveness, worker_liveness_for_agent};
+            let observed = worker_liveness_for_agent(root, agent, now, stall_secs);
+            match observed.state {
+                Liveness::AwaitingFirstPrompt => None,
+                Liveness::Executing => Some(WorkerActivity::Executing),
+                Liveness::WaitingForInput => Some(WorkerActivity::Idle),
+                // A hook is a new process with no earlier CPU sample, so it
+                // cannot tell a long silent command from a stall.
+                Liveness::Stalled
+                    if observed.evidence.contains("cpu unsampled")
+                        && !observed.evidence.contains("fatal provider error") => None,
+                Liveness::Stalled | Liveness::Dead | Liveness::BudgetAborted => Some(WorkerActivity::Stalled),
+            }
+        }
     }
 }

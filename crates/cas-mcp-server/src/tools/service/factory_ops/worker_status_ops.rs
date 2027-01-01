@@ -99,8 +99,12 @@ impl CasService {
         let attention = factory_session.as_deref().and_then(|session| {
             use cas_workflow::factory_capacity_wait::{Application, FactoryCapacityHooks};
             let supervisor = FactoryCapacityHooks::supervisor_name(&*Application, store.as_ref(), session)?;
-            Some(crate::state_snapshot::render(&self.inner.cas_root, session, &supervisor)
-                .map_or_else(|error| format!("Supervisor attention unavailable: {error}"), |state| state.attention))
+            let attention = if req.summary == Some(true) && req.full != Some(true) {
+                crate::state_snapshot::host::stored_attention(&self.inner.cas_root, session, &supervisor)
+            } else {
+                crate::state_snapshot::render(&self.inner.cas_root, session, &supervisor).map(|state| state.attention)
+            };
+            Some(attention.unwrap_or_else(|error| format!("Supervisor attention unavailable: {error}")))
         }).map(|lines| format!("{lines}\n")).unwrap_or_default();
         let scoped_worker_count = scoped_workers.len();
         let compact = req.full != Some(true) && req.detail != Some(true) && req.summary != Some(true);

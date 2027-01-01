@@ -147,7 +147,7 @@ async fn status_separates_rejected_starts_from_a_busy_background_worker() {
     let root = &env.cas_root;
     std::fs::write(
         root.join("config.toml"),
-        "[project]\ncanonical_id = \"staffing\"\n[factory]\nmax_workers = 4\n",
+        "[project]\ncanonical_id = \"staffing\"\n[factory]\nmax_workers = 4\nstall_threshold_secs = 3600\n",
     )
     .unwrap();
     let mut supervisor = Agent::new("test-agent-id".into(), "supervisor".into());
@@ -224,8 +224,13 @@ async fn status_separates_rejected_starts_from_a_busy_background_worker() {
         let text = get_text(&env.service.factory_request(Parameters(req)).await.unwrap());
         let line = |label: &str| text.lines().find(|line| line.starts_with(label)).unwrap_or_else(|| panic!("no {label} in {text}"));
         assert!(line("asks: 1").contains(&format!("msg {blocker}")), "{text}");
-        assert!(text.contains("1 approved ready with capacity · oldest cas-idle"), "{text}");
-        let starts = line("not started: 4");
+        // The fast poll plans nothing: saved clocks, and no held rows.
+        let (ready, starts) = match summary {
+            None => ("1 approved ready with capacity · oldest cas-idle", "not started: 4"),
+            Some(_) => ("1 approved ready with capacity at the last check · oldest cas-idle", "not started: 2"),
+        };
+        assert!(text.contains(ready), "{text}");
+        let starts = line(starts);
         assert!(starts.contains("cas-accepted refused: ") && starts.contains("cas-local refused: "), "{starts}");
         let workers: Vec<_> = text.lines().filter(|line| line.contains("executing")).collect();
         assert!(workers.iter().any(|line| line.contains("busy")), "{text}");
@@ -235,9 +240,25 @@ async fn status_separates_rejected_starts_from_a_busy_background_worker() {
     let at = |minutes| {
         cas::state_snapshot::host::render_at(root, "fixture", "supervisor", now + chrono::Duration::minutes(minutes)).unwrap()
     };
-    let (first, later) = (at(1), at(8));
-    assert_ne!(first.text, later.text);
+    let prompts = cas::store::open_prompt_queue_store(root).unwrap();
+    for n in 0..4 {
+        let ask = cas::supervisor_message_wakes::attach_waking_kind(&format!("question {n}"), "ask");
+        prompts.enqueue_with_session(&format!("long-worker-name{n}"), "supervisor", &ask, "fixture").unwrap();
+    }
+    let (first, later) = (at(8), at(11));
+    // The tenth minute pushes the last ask off the line.
+    assert!(!first.attention.contains("more:") && later.attention.contains("and 1 more:"), "{}\n{}", first.text, later.text);
     assert_eq!(first.hash, later.hash, "{}\n{}", first.text, later.text);
+    assert!(later.text.contains("workers: 1 executing · 0 idle"), "{}", later.text);
+
+    add("cas-first", None);
+    tasks.add_dependency(&cas_types::Dependency::new("cas-local".into(), "cas-first".into(), cas_types::DependencyType::RequiresStart)).unwrap();
+    let mut req = coord_req("staff_ready");
+    req.task_ids = Some(vec!["cas-local".into()]);
+    get_text(&env.service.factory(Parameters(req)).await.unwrap());
+    let held = at(11);
+    assert_eq!(held.attention.matches("cas-local").count(), 1, "{}", held.attention);
+    assert!(held.attention.contains("cas-local held: cas-first"), "{}", held.attention);
     let mut started = tasks.get("cas-local").unwrap();
     started.status = TaskStatus::InProgress;
     started.assignee = Some("busy".into());

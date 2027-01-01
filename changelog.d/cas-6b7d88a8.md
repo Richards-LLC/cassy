@@ -5,5 +5,7 @@
   too, and a return that didn't say "review" went out with no ruling. Now: the
   supervisor cites the brief, the worker's transcript, the rejected diff and the
   acceptance criteria, and Cassy checks each citation before one repair goes out.
+  Until then the worker can't start or claim the task again, and only a live,
+  registered supervisor can return it.
   `approach: drop` leaves the work stopped. The third failed round still waits
   for the operator.

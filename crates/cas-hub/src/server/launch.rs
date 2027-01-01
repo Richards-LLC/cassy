@@ -12,40 +12,46 @@ use super::{HubState, authorize, launch_error, unauthorized, unauthorized_for, v
 use crate::hub::{AuthContext, AuthStore, HubAction, Scope, SessionReadModel};
 use crate::hub::factory_hooks::factory_host;
 
-/// OpenCode as a launch in `folder` would find it.
-fn opencode_at(
-    environment: &crate::hub::launch_env::LaunchEnvironment,
+use crate::hub::launch_env::{self, LaunchEnvironment, LaunchError};
+use cas_delivery::opencode_preflight::{opencode_launch_models, public_opencode_selector};
+
+pub(super) fn opencode_at(
+    environment: &LaunchEnvironment,
     folder: std::path::PathBuf,
+    profile: cas_pty::OpenCodeProfile,
 ) -> cas_pty::OpenCodeAt {
     let path = environment.set.iter().find(|(key, _)| key == "PATH");
-    cas_pty::OpenCodeAt { folder, path: path.map(|(_, path)| path.to_string_lossy().into_owned()), profile: None }
+    cas_pty::OpenCodeAt { folder, path: path.map(|(_, path)| path.to_string_lossy().into_owned()), profile: Some(profile) }
 }
 
-/// The machine's OpenCode, read fresh: a local model starts and stops with its
-/// server. `None` when OpenCode is not installed.
 pub(super) fn with_opencode<T>(
     project: Option<std::path::PathBuf>,
-    read: impl FnOnce(&cas_pty::OpenCodeAt) -> Result<T, String>,
+    read: impl FnOnce(&LaunchEnvironment, std::path::PathBuf) -> Result<T, String>,
 ) -> Option<Result<T, String>> {
-    use crate::hub::launch_env::{LaunchError, resolve_gateway_verifier};
-    let environment = match resolve_gateway_verifier(cas_mux::SupervisorCli::OpenCode) {
+    let environment = match launch_env::resolve_gateway_verifier(cas_mux::SupervisorCli::OpenCode) {
         Ok(environment) => environment,
         Err(LaunchError::MissingBinary { .. }) => return None,
-        Err(error) => return Some(Err(error.to_string())),
+        Err(_) => return Some(Err("Check the OpenCode installation.".into())),
     };
-    let folder = project.or_else(dirs::home_dir)?;
-    Some(read(&opencode_at(&environment, folder)))
+    Some(read(&environment, project.or_else(dirs::home_dir)?))
 }
 
-fn opencode_envelope(
-    read: Result<Option<Result<Vec<cas_delivery::opencode_preflight::OpenCodeLaunchModel>, String>>, tokio::task::JoinError>,
-) -> serde_json::Value {
-    match read {
-        Ok(None) => serde_json::json!({"installed": false, "profiles": []}),
-        Ok(Some(Ok(models))) => serde_json::json!({"installed": true, "profiles": [], "models": models}),
-        Ok(Some(Err(detail))) => serde_json::json!({"installed": true, "profiles": [], "error": "cli_probe_failed", "detail": detail}),
-        Err(_) => serde_json::json!({"installed": true, "profiles": [], "error": "cli_probe_failed"}),
+fn opencode_catalog(environment: &LaunchEnvironment, folder: std::path::PathBuf) -> Result<serde_json::Value, String> {
+    let profiles = launch_env::opencode_profiles().map_err(|error| error.to_string())?;
+    let short = profiles.len() == 1;
+    let mut rows = Vec::new();
+    for profile in profiles {
+        let mut row = serde_json::json!({"name": profile.name, "is_default": profile.root.is_none(), "logged_in": false});
+        // Failure of one profile must leave the other choices usable.
+        match opencode_launch_models(&opencode_at(environment, folder.clone(), profile)) {
+            Ok(models) if short => return Ok(serde_json::json!({"installed": true, "profiles": [], "models": models})),
+            Ok(models) => row["models"] = serde_json::json!(models),
+            Err(error) if short => return Err(error),
+            Err(_) => row["error"] = "cli_probe_failed".into(),
+        }
+        rows.push(row);
     }
+    Ok(serde_json::json!({"installed": true, "profiles": rows}))
 }
 
 #[derive(Deserialize)]
@@ -94,7 +100,7 @@ pub(super) async fn launch_profiles<R: SessionReadModel>(
     .flatten()
     .map(|cli| cli.backend().name());
     let project = project_cas_root.as_deref().and_then(std::path::Path::parent).map(std::path::Path::to_path_buf);
-    let opencode = tokio::task::spawn_blocking(move || with_opencode(project, cas_delivery::opencode_preflight::opencode_launch_models));
+    let opencode = tokio::task::spawn_blocking(move || with_opencode(project, opencode_catalog));
     let hooks = state.hooks;
     let gateway_root = project_cas_root.clone();
     let gateway = tokio::task::spawn_blocking(move || match gateway_root {
@@ -140,7 +146,11 @@ pub(super) async fn launch_profiles<R: SessionReadModel>(
     let codex = profile_envelope(codex);
     let grok = profile_envelope(grok);
     let agy = profile_envelope(agy);
-    let opencode = opencode_envelope(opencode.await);
+    let opencode = match opencode.await {
+        Ok(None) => serde_json::json!({"installed": false, "profiles": []}),
+        Ok(Some(Ok(catalog))) => catalog,
+        _ => serde_json::json!({"installed": true, "profiles": [], "error": "cli_probe_failed"}),
+    };
     let recommended_cli = configured_cli.or_else(|| gateway
         .as_ref()
         .filter(|option| option.preselected == "gateway")
@@ -594,6 +604,9 @@ fn launch_session_blocking(
     if model.is_some() != (supervisor_cli == cas_mux::SupervisorCli::OpenCode) {
         return launch_error(StatusCode::BAD_REQUEST, "invalid_model", "name a model for opencode, and only for opencode");
     }
+    if model.is_some_and(|id| !public_opencode_selector(id)) {
+        return launch_error(StatusCode::BAD_REQUEST, "invalid_model", "Choose an OpenCode model from this profile’s list.");
+    }
     let workers = request.workers.unwrap_or(0);
     if workers > 16 {
         return launch_error(
@@ -682,7 +695,17 @@ fn launch_session_blocking(
             return launch_error(StatusCode::BAD_REQUEST, "invalid_routing", "routing must be direct or gateway");
         }
     };
-    let chosen_profile = if supervisor_routed {
+    let opencode = if supervisor_cli == cas_mux::SupervisorCli::OpenCode {
+        match launch_env::opencode_profile(request.profile.as_deref()) {
+            Ok(profile) => Some(profile),
+            Err(_) => return launch_error(StatusCode::BAD_REQUEST, "invalid_profile", "Refresh and choose an available OpenCode profile and model."),
+        }
+    } else {
+        None
+    };
+    let chosen_profile = if let Some(profile) = &opencode {
+        profile.name.clone()
+    } else if supervisor_routed {
         request.profile.clone().unwrap_or_else(|| "gateway".to_string())
     } else if let Some(profile) = request.profile.as_deref() {
         let profiles = match crate::hub::launch_env::profiles_with_hooks(supervisor_cli, Some(&project_cas_root), hooks) {
@@ -792,13 +815,13 @@ fn launch_session_blocking(
             return launch_error(StatusCode::UNPROCESSABLE_ENTITY, code, &error.to_string());
         }
     };
-    if let Some(model) = model
-        && let Err(reason) = cas_delivery::opencode_preflight::preflight_opencode_model(
+    if let (Some(model), Some(profile)) = (model, opencode)
+        && cas_delivery::opencode_preflight::preflight_opencode_model(
             model,
-            &opencode_at(&environment, root.clone()),
-        )
+            &opencode_at(&environment, root.clone(), profile),
+        ).is_err()
     {
-        return launch_error(StatusCode::UNPROCESSABLE_ENTITY, "model_unavailable", &reason);
+        return launch_error(StatusCode::UNPROCESSABLE_ENTITY, "model_unavailable", "Check the model server or provider settings for this OpenCode profile, then refresh.");
     }
     trace.mark("probe_environment");
     if let Some(routing) = effective_routing

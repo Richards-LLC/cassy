@@ -51,6 +51,45 @@ pub fn resolve_for_project(
     resolve_for_launch(cli, profile, cas_root, false)
 }
 
+/// Mirror the subcommands that take precedence over a folder in `cas opencode`.
+/// The default uses XDG and can also be configured by the project alone.
+pub(super) fn opencode_profiles() -> Result<Vec<cas_pty::OpenCodeProfile>, LaunchError> {
+    let failed = || LaunchError::ProbeFailed { cli: "opencode", detail: "Check access to your OpenCode profiles.".into() };
+    let home = dirs::home_dir().ok_or_else(failed)?;
+    let mut profiles = cas_pty::opencode_profiles(&home).map_err(|_| failed())?;
+    profiles.retain(|profile| profile.root.is_none() || (
+        !matches!(profile.name.as_str(),
+            "handoff-check" | "reexec" | "design-review-lift" | "hold" | "crown" | "ci-watch-dry-run"
+            | "shadow-review" | "recover-branch" | "record-test-receipt" | "worker-check" | "acp-host"
+            | "worker-run-begin" | "worker-run-end" | "scratch-checkout" | "verifier-test" | "doctor"
+            | "preflight" | "gc" | "daemon" | "check-staleness" | "sync" | "sessions" | "agents"
+            | "activity" | "worker-status" | "status" | "targets" | "message" | "parity" | "probe-comm"
+            | "is-wedged" | "approve" | "deny" | "debug" | "kill")
+        && profile.configured(&home)
+    ));
+    Ok(profiles)
+}
+
+pub(super) fn opencode_profile(name: Option<&str>) -> Result<cas_pty::OpenCodeProfile, LaunchError> {
+    let profiles = opencode_profiles()?;
+    let name = name.or_else(|| (profiles.len() == 1).then_some(cas_pty::MAIN_PROFILE));
+    profiles.into_iter().find(|p| Some(p.name.as_str()) == name)
+        .ok_or_else(|| LaunchError::ProbeFailed {
+            cli: "opencode", detail: "Choose an available OpenCode profile and model.".into(),
+        })
+}
+
+fn opencode_environment(profile: &cas_pty::OpenCodeProfile) -> Result<LaunchEnvironment, LaunchError> {
+    let mut environment = resolve_gateway_verifier(SupervisorCli::OpenCode)?;
+    environment.remove.extend(cas_pty::OpenCodeProfile::main_env_remove().into_iter().map(OsString::from));
+    if let Some(root) = &profile.root {
+        let key = cas_pty::opencode::ACCOUNT_ROOT_ENV;
+        environment.remove.retain(|variable| variable != key);
+        environment.set.push((key.into(), root.as_os_str().to_owned()));
+    }
+    Ok(environment)
+}
+
 /// `gateway`: Commander routes this supervisor's model traffic through the
 /// project's ready home gateway. Local OAuth logins and local profile folders
 /// are never required; the daemon is pinned via [`cas_mux::gateway::ROUTE_ENV`].
@@ -60,6 +99,9 @@ pub fn resolve_for_launch(
     cas_root: Option<&Path>,
     gateway: bool,
 ) -> Result<LaunchEnvironment, LaunchError> {
+    if cli == SupervisorCli::OpenCode {
+        return opencode_environment(&opencode_profile(profile)?);
+    }
     if gateway {
         let mut environment = resolve_gateway_verifier(cli)?;
         if let Some(explicit) = profile.map(str::trim).filter(|name| !name.is_empty() && *name != "gateway")

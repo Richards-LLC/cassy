@@ -283,10 +283,11 @@ fn listed_models(config: &PtyConfig) -> Result<Vec<String>, String> {
     }
     let output = probe(&listing, Some(&["models", "--standalone"]), PROBE_BUDGET)?;
     if !output.success {
-        let reason = output.stderr.lines().map(str::trim).rfind(|line| !line.is_empty());
-        return Err(format!("OpenCode could not list its models: {}", reason.unwrap_or("no reason given")));
+        return Err("OpenCode could not list its models. Check the profile settings and try again.".into());
     }
-    Ok(output.stdout.lines().map(str::trim).filter(|line| line.contains('/')).map(str::to_string).collect())
+    // Keep exact model keys, including spaces. Startup disables the alternatives
+    // by these identities even when Commander cannot display them.
+    Ok(output.stdout.lines().filter(|line| line.contains('/')).map(str::to_string).collect())
 }
 
 /// Make the launch run the model it names, or say why it cannot.
@@ -367,9 +368,8 @@ fn settled_settings(config: &PtyConfig) -> Result<(usize, String), String> {
     }
     let listed = listed_models(config)?;
     if !listed.contains(&model) {
-        let available = if listed.is_empty() { "none".to_string() } else { listed.join(", ") };
         return Err(format!(
-            "OpenCode does not offer the model {model}, and would run another in its place. Available from that provider: {available}"
+            "OpenCode does not offer the model {model}, and would run another in its place. Check this profile's enabled models."
         ));
     }
     for other in listed.iter().filter(|other| **other != model) {
@@ -625,7 +625,7 @@ exit $code
         let gone = settle_at(&moved, Some("local/qwen3.8"), "").unwrap_err();
         assert!(gone.contains(&emptied.to_string()), "{gone}");
         let wrong = settle(Some("qwencloud/nope"), "").unwrap_err();
-        assert!(["qwencloud/nope", "opencode/free"].iter().all(|part| wrong.contains(part)), "{wrong}");
+        assert!(wrong.contains("qwencloud/nope") && !wrong.contains("opencode/free"), "{wrong}");
         let missing = settle(None, "").unwrap_err();
         assert!(missing.contains("provider/model"), "{missing}");
 

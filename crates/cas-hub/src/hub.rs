@@ -1247,8 +1247,7 @@ fn supervisor_account(session: &SessionInfo) -> Option<SupervisorAccount> {
         .and_then(|cli| crate::harness_policy::parse_harness(cli))?;
     // Older registrations wrote CODEX_HOME here even for Claude. Require
     // the provider binding captured alongside the corrected selector.
-    let selector = session_account::provider(cli).and_then(|_| {
-        let recorded = agent.metadata.get("supervisor_account_harness")?;
+    let selector = agent.metadata.get("supervisor_account_harness").and_then(|recorded| {
         if crate::harness_policy::parse_harness(recorded) != Some(cli) {
             return None;
         }

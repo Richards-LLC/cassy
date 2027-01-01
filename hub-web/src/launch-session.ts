@@ -615,14 +615,14 @@ export class LaunchSheet {
   }
 
   private chosenModel(): string | undefined {
-    return this.models().find((model) => model.id === this.model && model.checked && !model.reason)?.id;
+    return this.models()?.find((model) => model.id === this.model && model.checked && !model.reason)?.id;
   }
 
-  private models(): LaunchModel[] {
-    if (this.cli !== "opencode" || this.profiles.status !== "ready") return [];
+  private models(): LaunchModel[] | undefined {
+    if (this.cli !== "opencode" || this.profiles.status !== "ready") return undefined;
     const profiles = this.openCodeProfiles();
     const chosen = this.chosenAccount();
-    return (profiles.length ? profiles.find((p) => p.name === chosen)?.models : this.profiles.data.opencode?.models) ?? [];
+    return profiles.length ? profiles.find((p) => p.name === chosen)?.models : this.profiles.data.opencode?.models;
   }
 
   private profileMarkup(): string {
@@ -638,12 +638,11 @@ export class LaunchSheet {
     const head = '<p class="launch-k" id="launch-model-k">Model</p>';
     if (this.profiles.status === "loading" || this.profiles.status === "idle") return `${head}<p class="launch-aside"><span>Finding OpenCode's models on ${machine}…</span></p>`;
     const again = quiet("retry-accounts", "Try again");
-    const profiles = this.openCodeProfiles();
-    const entry = profiles.length ? profiles.find((p) => p.name === this.chosenAccount()) : this.profiles.status === "ready" ? this.profiles.data.opencode : undefined;
-    if (!entry?.models) return `${head}<div class="launch-note"><p>${machine} couldn't list OpenCode's models.</p> Check the profile settings and try again.<p class="launch-acts">${again}</p></div>`;
+    const models = this.models();
+    if (!models) return `${head}<div class="launch-note"><p>${machine} couldn't list OpenCode's models. Check the profile settings and try again.</p><p class="launch-acts">${again}</p></div>`;
     const chosen = this.chosenModel();
-    const unchecked = entry.models.filter((model) => !model.checked);
-    const rows = entry.models.filter((model) => model.checked).map((model) => model.reason
+    const unchecked = models.filter((model) => !model.checked);
+    const rows = models.filter((model) => model.checked).map((model) => model.reason
       ? `<div class="launch-opt launch-opt-out"><span class="launch-opt-t"><span class="launch-opt-n">${escapeHtml(model.id)}</span><span class="launch-opt-m">${proseMarkup(model.reason)}</span></span>${again}</div>`
       : optionMarkup(`name="launch-model" value="${escapeHtml(model.id)}"`, escapeHtml(model.id), model.local ? `Loaded on ${machine}` : "Checked with Cassy", model.id === chosen)).join("");
     return `${head}<div class="launch-list" role="radiogroup" aria-labelledby="launch-model-k" aria-required="true">${rows || `<p class="launch-empty">OpenCode on ${machine} lists no model Cassy can start.</p>`}${unchecked.length
@@ -1071,7 +1070,7 @@ export class LaunchSheet {
       (models ?? this.dialog!.querySelector<HTMLElement>(`${seat} .launch-acts button`) ?? this.$("#launch-title")).focus();
     };
     if (selection.routed === undefined) { refuse({ status: 0, code: ROUTE_UNKNOWN }); return; }
-    if (cli === "opencode" && !model) { refuse({ status: 0, code: this.models().some((entry) => entry.checked && !entry.reason) ? MODEL_MISSING : NO_MODEL }); return; }
+    if (cli === "opencode" && !model) { refuse({ status: 0, code: this.models()?.some((entry) => entry.checked && !entry.reason) ? MODEL_MISSING : NO_MODEL }); return; }
     this.refusal = undefined;
     this.showStarting(selection.name, machine.label, `${supervisorCliLabel(cli)}${profile ?? model ? ` · ${profile ?? model}` : ""}${this.carried() ? ", through the home gateway" : ""}`, routing);
     let result: LaunchResult;

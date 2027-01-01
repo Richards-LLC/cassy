@@ -275,6 +275,19 @@ pub struct OpenCodeLaunchModel {
     pub reason: Option<String>,
 }
 
+/// A listing can mix model IDs with diagnostics. Only publish selectors,
+/// never use this display rule to decide what to disable at startup.
+pub fn public_opencode_selector(id: &str) -> bool {
+    let Some((provider, model)) = id.split_once('/') else { return false };
+    let component = |part: &str| {
+        !part.is_empty() && !matches!(part, "." | "..")
+            && part.bytes().all(|c| c.is_ascii_alphanumeric() || b"_.-+:".contains(&c))
+            && !part.to_ascii_lowercase().starts_with("sk-")
+    };
+    component(provider) && !provider.contains(':') && model.split('/').all(component)
+        && cas_core::secrets::first_secret(id).is_none()
+}
+
 /// Every model a launch from `at` could name, the startable ones first: what the
 /// local servers answer for now, then what else OpenCode lists.
 /// DeepSeek's checked model is there without a login too, with what is missing.
@@ -288,16 +301,26 @@ pub fn opencode_launch_models(at: &OpenCodeAt) -> Result<Vec<OpenCodeLaunchModel
             .any(|identity| id.split_once('/') == Some((identity.provider.as_str(), identity.model.as_str())))
     };
     let mut models: Vec<OpenCodeLaunchModel> = at.local_models()?.into_iter()
-        .map(|model| OpenCodeLaunchModel { id: model.selector, checked: true, local: model.local, reason: model.problem })
+        .filter(|model| public_opencode_selector(&model.selector))
+        .map(|model| OpenCodeLaunchModel {
+            id: model.selector, checked: true, local: model.local,
+            reason: model.problem.map(|_| "Check the local server and load the model, then refresh.".into()),
+        })
         .collect();
     let offered = at.models()?;
     let missing = (!offered.iter().any(|id| id == cas_pty::DEEPSEEK_MODEL)).then(|| cas_pty::DEEPSEEK_MODEL.to_string());
     let others: Vec<String> = offered.iter().cloned().chain(missing)
-        .filter(|id| !models.iter().any(|model| model.id == *id)).collect();
+        .filter(|id| public_opencode_selector(id) && !models.iter().any(|model| model.id == *id)).collect();
     models.extend(others.into_iter().map(|id| {
         let checked = checked(&id);
         let reason = if checked {
-            preflight_model(&id, at, || Ok(offered.contains(&id))).err()
+            preflight_model(&id, at, || Ok(offered.contains(&id))).err().map(|_| {
+                if id == cas_pty::DEEPSEEK_MODEL {
+                    "Check the DeepSeek login in this profile’s auth.json and enable the model.".into()
+                } else {
+                    "Check this profile’s provider settings and refresh.".into()
+                }
+            })
         } else {
             Some("Not checked with Cassy yet".to_string())
         };
@@ -1135,7 +1158,7 @@ esac
         assert_eq!(models.iter().map(|model| (model.id.as_str(), model.checked, model.local, model.reason.is_none())).collect::<Vec<_>>(), [
             ("lmstudio/mlx/gemma-9", true, true, true), ("lmstudio/fresh:7b", true, true, true),
             ("local-qwen4/qwen4-35b", true, true, false), ("deepseek/deepseek-flash", true, false, false), ("deepseek/flash", false, false, false)]);
-        assert!(models[2].reason.as_deref().is_some_and(|reason| reason.contains("127.0.0.1:1/")), "{models:?}");
+        assert!(models[2].reason.as_deref().is_some_and(|reason| reason.contains("local server") && !reason.contains("127.0.0.1")), "{models:?}");
         assert!(models[3].reason.as_deref().is_some_and(|reason| reason.contains("auth.json")), "{models:?}");
         preflight_opencode_model("lmstudio/fresh:7b", &at).unwrap();
         let refused = at.local_target("other/model", None).unwrap_err();

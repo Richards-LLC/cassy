@@ -36,8 +36,9 @@ pub fn apply_factory_worker_metadata(agent: &mut Agent, clone_path: Option<&str>
             agent.metadata.remove("supervisor_account_dir");
             agent.metadata.remove("supervisor_account_harness");
             let selector = match crate::harness_policy::parse_harness(&cli) {
-                Some(cas_mux::SupervisorCli::Claude) => Some(("CLAUDE_CONFIG_DIR", ".claude")),
-                Some(cas_mux::SupervisorCli::Codex) => Some(("CODEX_HOME", ".codex")),
+                Some(cas_mux::SupervisorCli::Claude) => Some(("CLAUDE_CONFIG_DIR", Some(".claude"))),
+                Some(cas_mux::SupervisorCli::Codex) => Some(("CODEX_HOME", Some(".codex"))),
+                Some(cas_mux::SupervisorCli::OpenCode) => Some((cas_pty::opencode::ACCOUNT_ROOT_ENV, None)),
                 _ => None,
             };
             if let Some((variable, default)) = selector {
@@ -45,7 +46,7 @@ pub fn apply_factory_worker_metadata(agent: &mut Agent, clone_path: Option<&str>
                 let account_dir = std::env::var_os(variable)
                     .filter(|value| !value.is_empty())
                     .map(std::path::PathBuf::from)
-                    .or_else(|| home.as_ref().map(|home| home.join(default)));
+                    .or_else(|| Some(home.as_ref()?.join(default?)));
                 let account_dir = account_dir.and_then(|path| {
                     if let Some(tail) = path.to_str().and_then(|path| path.strip_prefix("~/")) {
                         home.as_ref().map(|home| home.join(tail))

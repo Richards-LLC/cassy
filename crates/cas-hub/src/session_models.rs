@@ -50,17 +50,16 @@ struct Models {
 fn opencode_list(read: Option<Result<Vec<LocalModel>, String>>) -> (Option<ModelList>, Option<String>) {
     let models = match read {
         Some(Ok(models)) => models,
-        Some(Err(reason)) => return (None, Some(reason)),
+        Some(Err(_)) => return (None, Some("Check the session’s OpenCode profile and refresh.".into())),
         None => return (None, Some("OpenCode was not found on this machine.".to_owned())),
     };
-    let (ready, unready): (Vec<_>, Vec<_>) = models.into_iter().filter(|model| model.local).partition(|model| model.problem.is_none());
-    let reason = ready.is_empty().then(|| {
-        let why: Vec<_> = unready.into_iter().filter_map(|model| Some(format!("{}: {}.", model.selector, model.problem?.trim_end_matches('.')))).collect();
-        if why.is_empty() { "No local model is loaded. Load one, then refresh.".to_owned() } else { why.join(" ") }
-    });
-    let models = ready.into_iter().map(|model| ModelOption {
-        label: model.selector.clone(), id: model.selector, group: String::new(), efforts: Vec::new(), speeds: Vec::new(),
-    }).collect();
+    let models: Vec<_> = models.into_iter()
+        .filter(|model| model.local && model.problem.is_none()
+            && cas_delivery::opencode_preflight::public_opencode_selector(&model.selector))
+        .map(|model| ModelOption {
+            label: model.selector.clone(), id: model.selector, group: String::new(), efforts: Vec::new(), speeds: Vec::new(),
+        }).collect();
+    let reason = models.is_empty().then(|| "No local model is loaded. Load one, then refresh.".to_owned());
     (Some(ModelList { models, source: "the local model servers OpenCode uses", read_at: chrono::Utc::now(), stale: false }), reason)
 }
 
@@ -85,7 +84,13 @@ fn read(row: HubSession) -> Option<Models> {
         _ => None,
     };
     let (list, reason) = if cli == cas_mux::SupervisorCli::OpenCode {
-        opencode_list(launch::with_opencode(row.project_dir.as_deref().map(std::path::PathBuf::from), cas_pty::OpenCodeAt::local_models))
+        let project = row.project_dir.as_deref().map(std::path::PathBuf::from);
+        opencode_list(launch::with_opencode(project, |environment, folder| {
+            let name = row.account.as_deref().and_then(|key| key.strip_prefix("opencode:"))
+                .ok_or("Unknown OpenCode profile")?;
+            let profile = crate::hub::launch_env::opencode_profile(Some(name)).map_err(|error| error.to_string())?;
+            launch::opencode_at(environment, folder, profile).local_models()
+        }))
     } else {
         (factory_host().model_list(cli, dir.as_deref(), gateway_root.as_deref()), None)
     };
@@ -140,7 +145,7 @@ mod tests {
         let unloaded = model("local-b/two", true, Some("the server did not answer."));
         assert_eq!(ids(Some(Ok(vec![model("local-a/org/one", true, None), model("local-c/elsewhere", false, None), unloaded.clone()]))),
             (Some(vec!["local-a/org/one".to_owned()]), None));
-        assert_eq!(ids(Some(Ok(vec![unloaded]))), (Some(vec![]), Some("local-b/two: the server did not answer.".to_owned())));
-        assert_eq!(ids(Some(Err("no answer".into()))), (None, Some("no answer".to_owned())));
+        assert_eq!(ids(Some(Ok(vec![unloaded]))), (Some(vec![]), Some("No local model is loaded. Load one, then refresh.".to_owned())));
+        assert_eq!(ids(Some(Err("no answer".into()))), (None, Some("Check the session’s OpenCode profile and refresh.".to_owned())));
     }
 }

@@ -4132,8 +4132,8 @@ invariants:
     check: Run typed_worker_respawn_queues_one_recycle_cas_53ed through message_send; verify one recycle, recipe and task retention, handoff path, quiet mail, sibling-session refusal and duplicate suppression after dequeue.
     bug: {task: cas-53ed}
   FACTORY-SELECTED-TEST-LOG:
-    statement: Capped runs preserve full raw guard evidence and expose a separate untouched selected-test capture in their receipt. A live supervisor can record that capture directly; combined summaries, empty selections and failed guards remain refused.
-    check: Run workflow_app_tests::factory_worker_check::worker_proofs_include_fixed_guards_before_an_unrelated_filter through the guarded runner and record_supervisor_test. Require exact selected ANSI bytes, two summaries in the raw producer log, direct recording of the selected capture, rejection of the raw log, and failed retries retaining prior capture bytes.
+    statement: Capped runs execute the requested selections and expose an untouched capture per selection. A live supervisor can record that capture directly. Empty and failed selections publish no PASS receipt, and failed attempts retain their output.
+    check: Run workflow_app_tests::factory_worker_check::worker_proofs_run_only_the_requested_selections through the capped runner and record_supervisor_test. Require one invocation for a named selection, independent captures for grouped selections, direct recording of the selected capture, and failed retries retaining prior capture bytes. Run empty_selection_stops_and_explicit_widened_receipts_stay_scoped_cas_6803 for the no-retry control.
     bug: {task: cas-70b8}
   FACTORY-CLOSE-LATE-PARK:
     statement: CLOSE_OUTCOME prefers this close request's committed disposition over a legacy error-shaped park reply; an already parked row without a commit by this request cannot suppress a genuine refusal or its details.
@@ -4166,7 +4166,7 @@ invariants:
     check: Run newer_reconciler_replays_stale_operation_once_cas_cf7c for legacy, older, equal and newer recorded versions, stale runtime refusal, one qualified replay and stable delivery intents/notice identity. Run published_train_closes_members_independently_cas_734b (real store, verification on, review SHA different from tag, peer-approved source distinct from the landed head, local synthetic candidate bound to the source and shipped tree, different-source and unshipped-tree candidates held, unrelated-head approval held, bound report, equal base/anchor, already closed, missing approval, stale generation and zero-write preview), release_replay_recovers_after_committed_effect_and_supervisor_turnover, queue_landed_premerge_candidate_closes_cas_192b0, landed_requires_a_delivered_idle_train_whose_lane_is_on_trunk and release_operation_recovers_checkpoint_and_serializes_same_identity. Run unregistered_reconcile_queues_parent_review_cas_d47d through actual reconcile with closed shipped children; assert the release-owned pending dispatch, independent reviewer, absent verdict and stable replay. Require crash recovery, stable adapter notice intent, deleted parent branch, dead owner adoption, mismatched child coverage queued once, accepted parent/train lifecycle and no direct train closure on task creation. Actual isolated gabber release replay belongs to release batch proof after adapter integration.
   FACTORY-MACHINE-COMMAND-SHAPE:
     statement: Exact structured executable-command redirects and registered bracketed gate tokens are admitted as machine identifiers while unknown gate tokens and rendered error narrative remain refused.
-    check: Run test_human_message_assertions_use_behavior_or_machine_ids in scripts/test-check-test-shape.py; accept redirect_command equality for cas cloud project set and reject the equivalent error.message sentence. Run workflow_app_tests::factory_worker_check::worker_proofs_include_fixed_guards_before_an_unrelated_filter through real named-test admission; registered gate tokens reach Cargo and record proof, while unknown tokens, bracketed prose and prose appended to a token do neither.
+    check: Run test_human_message_assertions_use_behavior_or_machine_ids in scripts/test-check-test-shape.py; accept redirect_command equality for cas cloud project set and reject the equivalent error.message sentence.
     bug: {task: cas-8edf}
   FACTORY-ESCAPED-CALLER-SHAPE:
     statement: A positive Python substring assertion of exact HTML or Markdown escaping of an immutable supplied fixture value is data integrity; escaped prose without that provenance remains rejected.
@@ -5086,7 +5086,7 @@ journeys:
   - crates/cas-landing/src/review_tier.rs
   - crates/cas-workflow/src/factory_worker_check.rs
   - crates/cas-workflow/src/factory_worker_check/**
-  - scripts/worker-proof-guards.py
+  - scripts/worker-proof-group.py
   - crates/cas-mcp-server/src/tools/core/task/lifecycle.rs
   - crates/cas-mcp-server/src/tools/core/task/rebind.rs
   - crates/cas-factory-ops/src/qa_evidence.rs

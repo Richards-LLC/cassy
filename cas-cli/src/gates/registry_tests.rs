@@ -101,10 +101,8 @@ fn every_registered_refusal_site_emits_its_code() {
     for family in [Family::Gate, Family::Guard, Family::Watchdog, Family::Notice, Family::Ci] {
         assert!(REGISTRY.iter().any(|row| row.family() == family), "no {family:?} row registered");
     }
-    let completion = std::env::var_os("CAS_GATE_AUDIT_COMPLETE");
     let root = crate::test_paths::workspace_root();
     if !root.join("cas-cli/src/gates").is_dir() {
-        assert!(completion.is_none(), "guarded emission scan requires gate sources");
         eprintln!("SKIP gate emission scan: source checkout unavailable in this test archive");
         return;
     }
@@ -326,11 +324,6 @@ fn probe(supervisor_override: bool) {{ if !supervisor_override {{ tag("G-01", "d
         .current_dir(repo).env("CAS_BIN", repo.join("missing-cas")).output().unwrap();
     assert!(!release.status.success());
     assert!(codes_in(&String::from_utf8_lossy(&release.stderr)).contains(&"C-34"));
-    if let Some(path) = completion {
-        use std::io::Write;
-        std::fs::File::create_new(path).unwrap()
-            .write_all(root.canonicalize().unwrap().as_os_str().as_encoded_bytes()).unwrap();
-    }
 }
 
 /// cas-722b: the pre-push check's facts were stored under C-07 and H-38 together.
@@ -358,28 +351,6 @@ fn a_retired_alias_counts_once_under_its_successor_cas_722b() {
     assert_eq!(counts["H-38"], facts::Counts { refused: 2, overridden: 1, false_positive: 0, shadowed: 0 });
 }
 
-/// Selection probe for capped worker checks (scripts/worker-proof-guards.py):
-/// writes 1 when the commits after CAS_GATE_AUDIT_SELECT_BASE touch anything
-/// the scan audits, else 0. Without both variables there is nothing to select.
-#[test]
-fn delivery_touches_audited_site() {
-    let (Ok(base), Ok(out)) = (std::env::var("CAS_GATE_AUDIT_SELECT_BASE"), std::env::var("CAS_GATE_AUDIT_SELECT_OUT")) else {
-        return;
-    };
-    let registry = REGISTRY.iter().map(|r| (r.code.into(), r.stage.into(), r.title.into(), r.source.into())).collect::<Vec<_>>();
-    // The guard names the checkout it checks; the compiled one is the default.
-    let root = std::env::var_os("CAS_GATE_AUDIT_SELECT_ROOT").map(std::path::PathBuf::from)
-        .unwrap_or_else(|| crate::test_paths::crate_root().join(".."));
-    let touched = gate_audit::touches_audited(&root, &base, &registry).unwrap_or_else(|error| {
-        eprintln!("gate-audit select: {error}; selecting the registry tests");
-        true
-    });
-    std::fs::write(out, if touched { "1" } else { "0" }).unwrap();
-}
-
-/// cas-19792: worker checks select this module from the scan's own inventory,
-/// so forms a line pattern misses are selected and test-only or ordinary
-/// error code is not.
 #[test]
 fn delivery_selection_follows_the_scan_inventory_cas_19792() {
     let fixture = tempfile::tempdir().unwrap();

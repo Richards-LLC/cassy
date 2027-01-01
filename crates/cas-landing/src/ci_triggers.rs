@@ -59,60 +59,65 @@ fn workflow_push_covers(workflow: &Value, branch: &str) -> Option<bool> {
 
 /// GitHub's `*` and `**` branch globs; other operators are not evaluated.
 fn branch_glob(pattern: &str, branch: &str) -> Option<bool> {
-    if pattern.contains(['?', '+', '[', ']', '\\']) { return None; }
+    if pattern.contains(['?', '+', '[', ']', '\\']) || pattern.contains("**/") { return None; }
     let regex = pattern.split("**").map(|part| part.split('*').map(regex::escape)
         .collect::<Vec<_>>().join("[^/]*")).collect::<Vec<_>>().join(".*");
     regex::Regex::new(&format!("^{regex}$")).ok().map(|regex| regex.is_match(branch))
 }
 
-/// Events that publish or run on request. Any other event, `push` aside, may
-/// validate a delivery.
-const ON_REQUEST: [&str; 4] = ["workflow_dispatch", "workflow_call", "repository_dispatch", "release"];
+/// Cassy's publication workflows. They build and publish releases and validate
+/// no delivery.
+const PUBLICATION: [&str; 3] = ["install-path-proof.yml", "release-prebuild.yml", "release.yml"];
 
-/// The workflows at `sha` validate neither a push to `branch` nor what lands
-/// on `default`; they only publish. `landed` is set for a commit already on
-/// `default`, where a path-filtered push workflow that matches it owes a run.
-/// No workflow files, an unreadable one or a filter this cannot evaluate
-/// answers false. The caller must also know that GitHub lists no check on
-/// `sha`: an external CI app needs no workflow.
-pub fn only_publishes(repo: &Path, sha: &str, branch: &str, default: &str, landed: bool) -> bool {
-    let judge = || {
-        let listing = crate::git_evidence::git_text(repo, &["ls-tree", "--name-only", sha, ".github/workflows/"])?;
-        let changed = if landed {
-            crate::git_evidence::git_text(repo, &["diff", "--name-only", &format!("{sha}^1"), sha])?
-        } else {
-            String::new()
-        };
-        let mut files = listing.lines().filter(|path| path.ends_with(".yml") || path.ends_with(".yaml")).peekable();
-        files.peek()?;
-        for path in files {
-            let text = crate::git_evidence::git_text(repo, &["show", &format!("{sha}:{path}")])?;
-            let workflow = serde_yaml::from_str::<Value>(&text).ok()?;
-            let on_request = |event: &Value| event.as_str().is_some_and(|event| event == "push" || ON_REQUEST.contains(&event));
-            let requested = match workflow.get("on")? {
-                Value::Sequence(events) => events.iter().all(on_request),
-                Value::Mapping(events) => events.keys().all(on_request),
-                event => on_request(event),
-            };
-            if !requested
-                || (branch != default && workflow_push_covers(&workflow, branch)?)
-                || (workflow_push_covers(&workflow, default)? && paths_owe_a_run(&workflow, &changed)?)
-            {
-                return None;
-            }
-        }
-        Some(())
-    };
-    judge().is_some()
+/// No CI can appear on `commits`, a delivery from `branch` bound for `target`:
+/// the repository holds only Cassy's publication workflows, GitHub requires no
+/// check on the target or default branch, and it lists neither a check run nor
+/// a commit status on any of the commits. `landed` is set when the first commit
+/// is already on `default`, where a publication may be owed. Any unread,
+/// unknown or contrary answer is false.
+pub fn runs_no_ci(repo: &Path, commits: &[&str], branch: &str, target: &str, default: &str, landed: bool) -> bool {
+    let Some(tip) = commits.first() else { return false };
+    if (!landed && branch == default) || only_publishes(repo, tip, default, landed).is_none() { return false; }
+    let binary = crate::github_repo::gh_binary();
+    let Ok(origin) = crate::github_repo::resolve_origin(repo, &binary, crate::branch_ci::BRANCH_CI_LOOKUP_TIMEOUT) else { return false };
+    [default, target].iter().enumerate().all(|(index, name)| index == 1 && target == default
+        || crate::required_checks::required_checks(&origin.canonical, name, repo, &binary).is_ok_and(|checks| checks.is_empty()))
+        && commits.iter().all(|sha| crate::branch_ci::lists_no_ci(sha, repo, &origin.canonical, &binary))
 }
 
-/// A push workflow runs unless its `paths` filter misses every `changed` file.
-fn paths_owe_a_run(workflow: &Value, changed: &str) -> Option<bool> {
-    let Some(paths) = workflow.get("on")?.get("push").and_then(|push| push.get("paths")) else { return Some(true) };
-    for pattern in paths.as_sequence()? {
-        for file in changed.lines() {
-            if branch_glob(pattern.as_str()?, file)? { return Some(true); }
+/// Every workflow at `sha` is a known publication that starts on request, on a
+/// release or on a push to `default` changing a listed file, and no such push
+/// run is owed for a landed `sha`.
+fn only_publishes(repo: &Path, sha: &str, default: &str, landed: bool) -> Option<()> {
+    let listing = crate::git_evidence::git_text(repo, &["ls-tree", "--name-only", sha, ".github/workflows/"])?;
+    let mut files = listing.lines().peekable();
+    files.peek()?;
+    for path in files {
+        if !PUBLICATION.contains(&path.strip_prefix(".github/workflows/")?) { return None; }
+        let text = crate::git_evidence::git_text(repo, &["show", &format!("{sha}:{path}")])?;
+        let workflow = serde_yaml::from_str::<Value>(&text).ok()?;
+        let Value::Mapping(events) = workflow.get("on")? else { return None };
+        for (event, filters) in events {
+            match event.as_str()? {
+                "workflow_dispatch" | "workflow_call" | "release" => {}
+                "push" => {
+                    let literals = |key: &str| filters.get(key)?.as_sequence()?.iter()
+                        .map(|item| item.as_str().filter(|item| !item.contains(['*', '?', '+', '[', ']', '!', '\\'])))
+                        .collect::<Option<Vec<_>>>();
+                    if filters.as_mapping()?.len() != 2 || literals("branches")? != [default] { return None; }
+                    let paths = literals("paths")?;
+                    // A merge's first parent bounds the push that landed it.
+                    // Without one, the push may hold earlier commits.
+                    if landed {
+                        crate::git_evidence::git_text(repo, &["rev-parse", "--verify", "--quiet", &format!("{sha}^2")])?;
+                        let changed = crate::git_evidence::git_text(repo,
+                            &["diff", "--name-only", "--no-renames", "-z", &format!("{sha}^1"), sha])?;
+                        if changed.split('\0').any(|file| paths.contains(&file)) { return None; }
+                    }
+                }
+                _ => return None,
+            }
         }
     }
-    Some(false)
+    Some(())
 }

@@ -4945,7 +4945,7 @@ invariants:
     check: Run test-cassy-actions-runner-registration.sh through the real installer with fake privilege/network/host boundaries; cover accepted and out-of-range slots, the org group, retirement of a light lane directory and refusal of a repository registration. Run test-prune-cassy-actions-cache.sh with a busy slot8 and the job-lock integration fixture.
     bug: {task: cas-91b0}
   FACTORY-NO-CI-ADMISSION:
-    statement: A delivery merges and closes without CI evidence only where the repository's own workflows provably run none on it; a required check, a failed or owed run, a configured CI workflow or an unreadable answer still holds it.
+    statement: A delivery merges and closes without CI evidence only for a repository that holds just Cassy's publication workflows on a confirmed GitHub origin; a required check, a failed or owed run, a configured CI workflow or an unreadable answer still holds it.
     check: Run epic_close_needs_no_ci_where_the_repository_runs_none, deliberate_review_exemptions_require_green_lane_ci_cas_5a22 and caught_up_approval_lands_without_ci_only_where_none_runs through the close, release and merge handlers.
 # Add bug cases in bug-families/<slug>.yaml; see journey-registry.md.
 journeys:

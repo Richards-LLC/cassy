@@ -238,7 +238,7 @@ fn listed_park_refusals(
             .partition(|test| gates.get(test).is_some_and(|os| !os.contains(park_host_os())));
         if !foreign.is_empty() {
             refusals.push(crate::gates::tag("G-61", format!(
-                "PLATFORM_TEST_PROOF_REQUIRED: task {} changes tests that this {host} host cannot build: {}. Do not run them here; the capped runner selects 0 of them. Each needs a named passing test recorded on its OS at {short}. The landing run is the first full suite; park continues.",
+                "PLATFORM_TEST_PROOF_REQUIRED: task {} changes tests that this {host} host cannot build: {}. Do not run them here; the capped runner selects 0 of them. Each needs a named passing test recorded on its OS at {short}. Park continues.",
                 task.id,
                 foreign.iter().map(|test| format!("{}::{} (target_os {})", test.path, test.name,
                     gates[test].iter().cloned().collect::<Vec<_>>().join(" or "))).collect::<Vec<_>>().join(", "),

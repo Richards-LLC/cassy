@@ -49,6 +49,7 @@ pub mod other_task;
 pub mod project_ownership;
 pub mod repair_hold;
 pub mod repeat_review_refusal;
+pub mod required_checks;
 pub mod review_tier;
 pub mod task_target;
 pub mod verification_cycle;

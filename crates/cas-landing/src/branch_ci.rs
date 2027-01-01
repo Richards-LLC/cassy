@@ -157,13 +157,22 @@ pub fn delivery_tip_ci_runs(sha: &str, cwd: &Path) -> Result<(&'static str, Vec<
     }
 }
 
-/// GitHub answered for `sha` and lists no check on it.
-pub fn lists_no_checks(sha: &str, cwd: &Path) -> bool {
-    let binary = crate::github_repo::gh_binary();
-    let Ok(repo) = crate::github_repo::resolve_origin(cwd, &binary, BRANCH_CI_LOOKUP_TIMEOUT) else { return false };
-    let output = fetch_branch_ci(sha, cwd, &repo.canonical, &binary);
+/// The latest commit status of each context on `sha`. External CI can post
+/// these without creating a check run. `None` when GitHub did not show them all.
+pub fn commit_statuses(sha: &str, cwd: &Path, repo: &str, binary: &Path) -> Option<Vec<serde_json::Value>> {
+    let output = gh_api_get(&format!("repos/{repo}/commits/{sha}/status"), cwd, binary);
+    if !output.success { return None; }
+    let response: serde_json::Value = serde_json::from_slice(&output.stdout).ok()?;
+    let statuses = response.get("statuses")?.as_array()?.clone();
+    (response.get("total_count")?.as_u64()? == statuses.len() as u64).then_some(statuses)
+}
+
+/// GitHub answered for `sha` and lists neither a check run nor a commit status.
+pub fn lists_no_ci(sha: &str, cwd: &Path, repo: &str, binary: &Path) -> bool {
+    let output = fetch_branch_ci(sha, cwd, repo, binary);
     output.success && serde_json::from_slice::<serde_json::Value>(&output.stdout).ok()
         .and_then(|response| Some(response.get("check_runs")?.as_array()?.is_empty())).unwrap_or(false)
+        && commit_statuses(sha, cwd, repo, binary).is_some_and(|statuses| statuses.is_empty())
 }
 
 /// The workflow run in a check-run's Actions URL, which is `.../actions/runs/<id>/job/<job>`.

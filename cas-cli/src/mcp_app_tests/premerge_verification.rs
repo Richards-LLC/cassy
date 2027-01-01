@@ -981,14 +981,22 @@ esac
 
 /// A one-line web change, approved, catches up with main and merges again. Where
 /// the repository only publishes, no check can ever appear on it, so the kept
-/// approval lands it. Where CI is configured, the same empty answer holds it.
+/// approval lands it. Configured CI, an external status or another forge holds it.
 #[test]
 fn caught_up_approval_lands_without_ci_only_where_none_runs() {
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     let release = "on:\n  push:\n    branches:\n      - main\n    paths:\n      - cas-cli/Cargo.toml\n  workflow_dispatch:\njobs: {}\n";
     let install = "on:\n  release:\n    types: [published]\n  workflow_dispatch:\njobs: {}\n";
     let lane = "on:\n  push:\n    branches: ['factory/**']\njobs: {}\n";
-    for (other, lands) in [(install, true), (lane, false)] {
+    let github = "git@github.com:org/verdict.git";
+    let quiet = r#"{"statuses":[],"total_count":0}"#;
+    let pending = r#"{"statuses":[{"context":"ci/external","state":"pending"}],"total_count":1}"#;
+    for (file, other, origin, statuses, lands) in [
+        ("install-path-proof.yml", install, github, quiet, true),
+        ("lane.yml", lane, github, quiet, false),
+        ("install-path-proof.yml", install, github, pending, false),
+        ("install-path-proof.yml", install, "https://gitlab.com/org/verdict.git", quiet, false),
+    ] {
         let ApprovedTrainDelivery { _env: mut env, dir, root, core, mut task, source, .. } =
             train_delivery_with_origin("main", None, Some("hub-web/src/app.ts"), TrainOrigin::Named);
         let repo = dir.path();
@@ -1003,21 +1011,27 @@ fn caught_up_approval_lands_without_ci_only_where_none_runs() {
         core.prepare_premerge_verification(&task, repo, "factory/worker", "main").unwrap_err();
         let dispatch = cas_store::get_latest_verification_dispatch(&root, &task.id).unwrap().unwrap();
         let gh = root.join("gh");
-        crate::test_paths::warm_stub(&gh, r#"#!/bin/sh
+        crate::test_paths::warm_stub(&gh, &r#"#!/bin/sh
 case "$1 $2" in
   'repo view') echo '{"nameWithOwner":"org/verdict"}'; exit 0 ;;
   'api graphql') echo '{"data":{"repository":{"mergeQueue":null}}}'; exit 0 ;;
 esac
 case "$4" in
   */check-runs) echo '{"total_count":0,"check_runs":[]}' ;;
+  */status) echo 'STATUSES' ;;
+  */protection/required_status_checks) echo '{"checks":[]}' ;;
+  */rules/branches/main) echo '[]' ;;
   *) exit 1 ;;
 esac
-"#);
+"#.replace("STATUSES", statuses));
         env.set(crate::github_issue_attach::GH_BIN_ENV, &gh);
+        let bare = repo.join(".git/origin.git");
+        run(repo, &["config", &format!("url.{}.insteadOf", bare.display()), origin]);
+        run(repo, &["remote", "set-url", "origin", origin]);
         record_approval(&root, &dispatch, &dispatch.owner_agent_id);
         std::fs::create_dir_all(repo.join(".github/workflows")).unwrap();
         commit_file(repo, ".github/workflows/release.yml", release, "publish from main");
-        commit_file(repo, ".github/workflows/other.yml", other, "second workflow");
+        commit_file(repo, &format!(".github/workflows/{file}"), other, "second workflow");
         run(repo, &["push", "-q", "origin", "main"]);
         let worker = root.join("worktrees/worker");
         run(&worker, &["merge", "-q", "--no-edit", "main"]);

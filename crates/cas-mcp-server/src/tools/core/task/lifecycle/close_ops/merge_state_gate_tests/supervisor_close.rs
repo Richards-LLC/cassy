@@ -542,7 +542,7 @@ async fn landed_epic_close_gh2825(
     proof: Option<bool>,
     workflow: Option<&str>,
 ) -> (EpicCloseRun, String) {
-    let rules = if protection.contains("ruleset") { r#"[{"type":"required_status_checks"}]"# } else { r#"[{"type":"deletion"}]"# };
+    let rules = if protection.contains("ruleset") { r#"[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"Tests"}]}}]"# } else { r#"[{"type":"deletion"}]"# };
     let gh = format!(
         r#"#!/bin/sh
 printf '%s\n' "$*" >> gh-requests.log
@@ -554,7 +554,7 @@ case "$1 $2" in
   repos/acme/epic/branches/main/protection/required_status_checks)
     {protection} ;;
   repos/acme/epic/rules/branches/main) printf '%s\n' '{rules}' ;;
-  repos/acme/epic/commits/$(git rev-parse origin/main)/check-runs)
+  repos/acme/epic/commits/$(git rev-parse origin/main)/check-runs|repos/acme/epic/commits/$(git rev-parse origin/main)/status)
     printf '%s\n' '{checks}' ;;
   *) exit 97 ;;
   esac ;;
@@ -569,14 +569,19 @@ esac
         |p| {
             if let Some(workflow) = workflow {
                 std::fs::create_dir_all(p.join(".github/workflows")).unwrap();
-                std::fs::write(p.join(".github/workflows/w.yml"), workflow).unwrap();
+                std::fs::write(p.join(".github/workflows/release.yml"), workflow).unwrap();
                 git(p, &["add", ".github"]);
                 git(p, &["commit", "-q", "-m", "workflow"]);
+                git(p, &["checkout", "-q", "-b", "landing"]);
             }
             let old = rev_parse_local(p, "main");
             std::fs::write(p.join("delivery.js"), "export const delivered = true;\n").unwrap();
             git(p, &["add", "delivery.js"]);
             git(p, &["commit", "-q", "-m", "main integration"]);
+            if workflow.is_some() {
+                git(p, &["checkout", "-q", "main"]);
+                git(p, &["merge", "-q", "--no-ff", "--no-edit", "landing"]);
+            }
             git(p, &["push", "-q", "origin", "main"]);
             git(p, &["branch", "epic/landed", "main"]);
             main_sha = rev_parse_local(p, "main");
@@ -665,15 +670,23 @@ async fn epic_close_falls_back_to_exact_sha_ci_without_required_check_metadata_g
 async fn epic_close_needs_no_ci_where_the_repository_runs_none() {
     let none_required = r#"printf '%s\n' '{"checks":[],"contexts":[]}'"#;
     let required = r#"printf '%s\n' '{"checks":[{"context":"Tests","app_id":null}]}'"#;
-    let none = r#"{"check_runs":[]}"#;
+    let none = r#"{"check_runs":[],"statuses":[],"total_count":0}"#;
+    let external_red = r#"{"check_runs":[],"statuses":[{"context":"Tests","state":"failure"}],"total_count":1}"#;
+    let unrelated = r#"{"check_runs":[{"name":"Release","status":"completed","conclusion":"success"}],"statuses":[],"total_count":0}"#;
+    let answered = r#"{"check_runs":[{"name":"Release","status":"completed","conclusion":"success"}],"statuses":[{"context":"Tests","state":"success"}],"total_count":1}"#;
     let red = r#"{"check_runs":[{"name":"Release","status":"completed","conclusion":"failure"}]}"#;
     let publishing = "on:\n  push:\n    branches: [main]\n    paths: [Cargo.toml]\n  workflow_dispatch:\njobs: {}\n";
-    let owed = publishing.replace("Cargo.toml", "'*.js'");
+    let owed = publishing.replace("Cargo.toml", "delivery.js");
+    let globbed = publishing.replace("Cargo.toml", "'**/*.js'");
     for (case, workflow, protection, checks, closes) in [
         ("publishing only", publishing, none_required, none, true),
         ("required check", publishing, required, none, false),
         ("check required by a ruleset", publishing, &format!(": ruleset; {none_required}"), none, false),
+        ("unrelated check beside a ruleset requirement", publishing, &format!(": ruleset; {none_required}"), unrelated, false),
+        ("ruleset requirement met by a commit status", publishing, &format!(": ruleset; {none_required}"), answered, true),
+        ("failed external status", publishing, none_required, external_red, false),
         ("failed publication", publishing, none_required, red, false),
+        ("publication path this cannot evaluate", globbed.as_str(), none_required, none, false),
         ("publication owed", owed.as_str(), none_required, none, false),
         ("CI on every push", "on: [push]\njobs: {}\n", none_required, none, false),
     ] {
@@ -753,6 +766,7 @@ case "$1 $2" in
   case "$4" in
   repos/acme/epic/branches/main/protection/required_status_checks)
     printf '%s\n' '{metadata}'; {metadata_status} ;;
+  repos/acme/epic/rules/branches/main) printf '%s\n' '[]' ;;
   repos/acme/epic/commits/$(git rev-parse origin/main)/check-runs)
     printf '%s\n' '{{"check_runs":{target}}}' ;;
   repos/acme/epic/commits/$(git rev-parse epic/landed)/check-runs)

@@ -22,7 +22,7 @@ pub fn growth(versions: &[VersionSize]) -> String {
 
 // gate[G-172 repair]: Repeated rejections hold for a ruling, and three failed rounds for the operator
 // gate-audit[solo]: selector Chooses who the refusal addresses; owner_may_rule decides whose note settles it.
-pub fn repeat_review_refusal(task_id: &str, rejection_id: Option<&str>, count: u64, versions: &[VersionSize], candidate: Option<&str>, solo: bool) -> McpError {
+pub fn repeat_review_refusal(task_id: &str, rejection_id: Option<&str>, count: u64, versions: &[VersionSize], citation: Option<&str>, solo: bool) -> McpError {
     let choices = if solo {
         let task = format!("{}task action", tool_prefix::caller_prefix());
         let note = |ruling: &str| format!("`{task}=notes id={task_id} note_type=decision notes=\"approach: {ruling}\"`");
@@ -32,16 +32,17 @@ pub fn repeat_review_refusal(task_id: &str, rejection_id: Option<&str>, count: u
             note("simplify"), note("drop"), note("keep <why the simplest safe version is not enough>"))
     } else {
         let prefix = tool_prefix::caller_prefix();
-        let commit = candidate.map_or("<commit>", |head| head.get(..12).unwrap_or(head));
+        let citation = citation.unwrap_or("<commit> <path> \"<words from a changed line>\"");
+        let version = citation.split(' ').next().unwrap_or_default();
         format!("No repair goes out and no new version parks until you reread four sources and decide. \
              Read your brief and the acceptance criteria (`{prefix}task action=show id={task_id} full=true`), \
-             the worker's transcript (`{prefix}coordination action=peer_transcript peer=<worker> message=<regex>`) and the diff of {commit}. \
+             the worker's transcript (`{prefix}coordination action=peer_transcript peer=<worker> message=<regex>`) and what {version} delivered. \
              Before writing repair directions, re-derive the design from the source yourself; do not only forward the findings. \
              To allow one repair, put these five lines in the request_changes reason or in a decision note. Cassy checks each citation:\n\
              approach: <keep|simplify> <why this repair will work>\n\
              brief \"<words from the description or design>\": <what you found>\n\
              transcript <timestamp of one of the worker's records>: <what you found, in your own words; never paste the transcript>\n\
-             diff {commit} <path> \"<words from a changed line>\": <what you found>\n\
+             diff {citation}: <what you found>\n\
              task \"<words from the acceptance criteria>\": <what you found>\n\
              `simplify` builds the simplest safe version. If you keep the approach, fix every finding in one repair. \
              To scrap it: `{prefix}task action=cancel id={task_id} reason=\"<why>\"`. \

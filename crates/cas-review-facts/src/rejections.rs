@@ -355,12 +355,12 @@ pub fn approach_ruling_owed(root: &Path, task_id: &str, returning: Option<&str>)
         !scrapped && (decided.is_some() && missing.is_empty()
             || noted.filter(|event| by_supervisor(event)).max_by_key(|event| (event.created_at, event.id))
                 .and_then(|event| event.metadata.as_ref()?["reviewed_candidate"].as_str())
-                .is_some_and(|reviewed| !another || candidate.as_deref() == Some(reviewed)))
+                .is_some_and(|reviewed| !another || candidate.as_ref().is_some_and(|candidate| candidate.id() == reviewed)))
     };
     if ruled { return Ok(None); }
     let verdict = rejected.iter().max_by_key(|verdict| verdict.created_at);
     Ok(Some(ruling::with_missing(repeat_review_refusal(task_id, verdict.map(|verdict| verdict.id.as_str()), count as u64,
-        &rejected_sizes(root, task_id, another), candidate.as_deref(), solo), &missing)))
+        &rejected_sizes(root, task_id, another), candidate.map(|candidate| candidate.citation()).as_deref(), solo), &missing)))
 }
 
 /// The candidate a supervisor's decision note reviewed, when the note allows
@@ -373,7 +373,7 @@ pub fn review_ruling(root: &Path, task_id: &str, note: &str) -> Result<Option<St
         let task = crate::store::open_task_store(root)?.get(task_id)?;
         if solo_session(crate::store::open_agent_store(root)?.as_ref(), &task)?.is_ok() { return Ok(Ok(None)); }
         let missing = ruling::unsupported(root, &task, note)?;
-        if missing.is_empty() { return Ok(Ok(ruling::candidate(root, &task)?)); }
+        if missing.is_empty() { return Ok(Ok(ruling::candidate(root, &task)?.map(|candidate| candidate.id().to_owned()))); }
         Ok(approach_ruling_owed(root, task_id, None)?.map_or(Ok(None), |owed| Err(ruling::with_missing(owed, &missing))))
     };
     check().unwrap_or_else(|error| Err(McpError::new(ErrorCode::INTERNAL_ERROR, format!("Could not check the ruling on {task_id}: {error}"), None)))

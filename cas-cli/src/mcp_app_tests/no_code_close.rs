@@ -156,11 +156,14 @@ fn reviewed_ruling(f: &Fixture, id: &str, ruling: &str) -> String {
     task.description = "Keep every row a pull leaves behind".into();
     task.acceptance_criteria = "No newer row is ever overwritten".into();
     f.put(&task);
-    let head = task.deliverables.factory_branch_anchor.unwrap();
+    let delivered = match (task.deliverables.factory_branch_anchor, task.deliverables.no_delivery_close_intent) {
+        (Some(head), _) => format!("{} feature.rs \"pub fn feature() {{}}\"", &head[..12]),
+        (None, intent) => { let intent = intent.unwrap(); format!("{} \"{}\"", intent.dispatch_id, intent.reason) }
+    };
     format!("{ruling}\nbrief \"every row a pull leaves\": asked for rows, not a queue\n\
         transcript {at}: the worker never tried two pulls\n\
-        diff {} feature.rs \"pub fn feature() {{}}\": the change has no ordering check\n\
-        task \"newer row is ever overwritten\": this criterion still fails", &head[..12])
+        diff {delivered}: the change has no ordering check\n\
+        task \"newer row is ever overwritten\": this criterion still fails")
 }
 
 #[tokio::test]
@@ -422,6 +425,35 @@ async fn a_second_outside_rejection_waits_for_a_ruling_on_the_approach_cas_1182(
     assert!(!held(), "keep on the first rejection after an approval");
 }
 
+/// A report with no Git change was rejected twice and could never be ruled on.
+#[tokio::test]
+async fn a_twice_rejected_report_is_ruled_on_from_its_own_record() {
+    let mut env = TestEnvGuard::temp_home();
+    let f = fixture(&mut env, "main");
+    env.set("CAS_AGENT_ROLE", "supervisor");
+    let id = "cas-no-code-report";
+    f.put(&assigned(id, TaskType::Spike, "main"));
+    claim(&f, id);
+    reject_repeat_review_gh2373(&f, id, "The first count is wrong").await;
+    reject_repeat_review_gh2373(&f, id, "The second count is wrong").await;
+    let dispatch = cas_store::get_latest_verification_dispatch(&f.cas_dir(), id).unwrap().unwrap().id;
+    let mut task = f.task(id);
+    task.deliverables.no_delivery_close_intent = Some(cas_types::NoDeliveryCloseIntent {
+        dispatch_id: dispatch.clone(), reason: "Report counts every message twice".into(), assignee: Some(WORKER.into()), no_code_proof: None,
+    });
+    f.put(&task);
+    let ruling = reviewed_ruling(&f, id, "approach: keep only the count is wrong");
+    let rule = async |text: String| f.supervisor.inner.cas_task_notes(Parameters(crate::mcp::tools::TaskNotesRequest {
+        id: id.into(), note_type: "decision".into(), note: text, reason: None, supervisor_override: None,
+    })).await;
+    let held = || cas_review_facts::rejections::approach_ruling_owed(&f.cas_dir(), id, None).unwrap().is_some();
+    assert!(rule(ruling.replace(&dispatch, "vdispatch-earlier")).await.is_err());
+    assert!(rule(ruling.replace("counts every message", "counts no message")).await.is_err());
+    assert!(held());
+    rule(ruling).await.unwrap();
+    assert!(!held());
+}
+
 #[tokio::test]
 async fn three_failed_rounds_stop_every_repair_until_the_operator_allows_one_cas_0eb1() {
     let mut env = TestEnvGuard::temp_home();
@@ -449,7 +481,7 @@ async fn three_failed_rounds_stop_every_repair_until_the_operator_allows_one_cas
         worker.coordination(Parameters(serde_json::from_value(serde_json::json!({"action":"inbox_poll"})).unwrap())).await.unwrap();
         call(&worker, serde_json::json!({"action":"start", "id":id})).await;
         let lines = if round == 2 { 4 } else { 1 };
-        std::fs::write(checkout.join("feature.rs"), format!("pub fn feature() {{}} // {round}\n").repeat(lines)).unwrap();
+        std::fs::write(checkout.join("feature.rs"), if round == 1 { "x\n".into() } else { format!("pub fn feature() {{}} // {round}\n").repeat(lines) }).unwrap();
         git(&checkout, &["commit", "-qam", &format!("fix({id}): repair {round}")]);
         git(&checkout, &["push", "-q", "origin", "HEAD"]);
         let receipt = crate::mcp::tools::service::mutation_receipt::Receipt::new("task", "close", Some(id));
@@ -474,7 +506,9 @@ async fn three_failed_rounds_stop_every_repair_until_the_operator_allows_one_cas
             _ => format!("approach: simplify\nReview {round} found a lost row"),
         };
         if round == 2 {
-            request(serde_json::json!({"action":"notes", "id":id, "note_type":"decision", "notes":reviewed_ruling(&f, id, "approach: simplify to one list")})).await.unwrap();
+            // One short changed line is quoted whole.
+            let note = reviewed_ruling(&f, id, "approach: simplify to one list").replace("pub fn feature() {}\": the", "x\": the");
+            request(serde_json::json!({"action":"notes", "id":id, "note_type":"decision", "notes":note})).await.unwrap();
         }
         match send_back(&reason).await {
             Ok(_) => {

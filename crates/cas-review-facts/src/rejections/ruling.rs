@@ -14,11 +14,37 @@ use crate::cloud::peer_mailbox::{MailboxHooks, transcript};
 const MIN_QUOTE: usize = 12;
 
 /// The rejected version a ruling is about.
-pub(super) fn candidate(root: &Path, task: &Task) -> anyhow::Result<Option<String>> {
-    Ok(match &task.deliverables.factory_branch_anchor {
-        Some(head) => Some(head.clone()),
-        None => super::rejected_heads(root, &task.id)?.into_iter().filter_map(|(_, head)| head).next_back(),
-    })
+pub(super) enum Candidate {
+    Commit(String),
+    /// Work that changes nothing in Git: the record its review judged, with the
+    /// words the worker closed on or, without those, the verdict's.
+    Record { id: String, dispatch: Option<String>, text: String },
+}
+
+impl Candidate {
+    pub(super) fn id(&self) -> &str {
+        match self { Self::Commit(id) | Self::Record { id, .. } => id }
+    }
+
+    /// How a ruling cites it.
+    pub(super) fn citation(&self) -> String {
+        match self {
+            Self::Commit(head) => format!("{} <path> \"<words from a changed line>\"", head.get(..12).unwrap_or(head)),
+            Self::Record { id, .. } => format!("{id} \"<words from the rejected close reason or verdict>\""),
+        }
+    }
+}
+
+pub(super) fn candidate(root: &Path, task: &Task) -> anyhow::Result<Option<Candidate>> {
+    if let Some(head) = &task.deliverables.factory_branch_anchor { return Ok(Some(Candidate::Commit(head.clone()))); }
+    if let Some(intent) = &task.deliverables.no_delivery_close_intent {
+        return Ok(Some(Candidate::Record { id: intent.dispatch_id.clone(), dispatch: Some(intent.dispatch_id.clone()), text: intent.reason.clone() }));
+    }
+    // A review of work outside Git records the commit it ran at, which changes nothing.
+    if let Some((_, Some(head))) = super::rejected_heads(root, &task.id)?.pop()
+        && delivery(root, task, &head).is_none_or(|delivery| !delivery.paths.is_empty()) { return Ok(Some(Candidate::Commit(head))); }
+    Ok(super::rejected_verdicts(root, &task.id)?.into_iter().max_by_key(|verdict| verdict.created_at)
+        .map(|verdict| Candidate::Record { id: verdict.id, dispatch: verdict.dispatch_id, text: verdict.summary }))
 }
 
 pub(super) fn with_missing(mut owed: McpError, missing: &[String]) -> McpError {
@@ -56,21 +82,33 @@ pub(super) fn unsupported(root: &Path, task: &Task, ruling: &str) -> anyhow::Res
         ("brief", written(format!("{}\n{}", task.description, task.design))),
         ("task", written(task.acceptance_criteria.clone())),
     ] {
-        let (_, quote, finding) = quoted(cited(source));
-        check(source, finding, (!cites(quote, &text)).then(|| "quote its own words".into()));
+        let finding = quoting(cited(source), |quote| cites(quote, &text));
+        check(source, finding.unwrap_or_default(), finding.is_none().then(|| "quote its own words".into()));
     }
 
-    let (version, quote, finding) = quoted(cited("diff"));
-    let (commit, path) = version.trim().split_once(' ').unwrap_or_default();
-    check("diff", finding, match candidate(root, task)? {
+    let line = cited("diff");
+    let (version, path) = line.split('"').next().unwrap_or_default().trim().split_once(' ')
+        .unwrap_or((line.split(' ').next().unwrap_or_default(), ""));
+    let mut finding = None;
+    let problem = match candidate(root, task)? {
         None => Some("this task has no recorded candidate".into()),
-        Some(head) if commit.len() < 7 || !head.starts_with(commit) => Some(format!("cite the rejected candidate {head}")),
-        Some(head) => match delivery(root, task, &head) {
+        Some(Candidate::Commit(head)) if version.len() < 7 || !head.starts_with(version) => Some(format!("cite the rejected candidate {head}")),
+        Some(Candidate::Commit(head)) => match delivery(root, task, &head) {
             None => Some(format!("Git can't read the delivery at {head}")),
-            Some(delivery) => (!delivery.changed_lines(path.trim()).is_some_and(|lines| cites(quote, &lines)))
-                .then(|| "quote a line this candidate changes, with its path".into()),
+            Some(delivery) => {
+                // A whole changed line is enough, however short it is.
+                finding = delivery.changed_lines(path.trim()).and_then(|lines| quoting(line, |quote|
+                    cites(quote, &lines) || lines.lines().any(|line| !quote.trim().is_empty() && words(line) == words(quote))));
+                finding.is_none().then(|| "quote a line this candidate changes, with its path".into())
+            }
         },
-    });
+        Some(Candidate::Record { id, .. }) if version != id => Some(format!("nothing changed in Git; cite the rejected record {id}")),
+        Some(Candidate::Record { text, .. }) => {
+            finding = quoting(line, |quote| cites(quote, &text));
+            finding.is_none().then(|| "quote that record's own words".into())
+        }
+    };
+    check("diff", finding.unwrap_or_default(), problem);
 
     let (at, finding) = cited("transcript").split_once(": ").unwrap_or_default();
     check("transcript", finding, transcript_problem(root, task, at.trim())?);
@@ -87,9 +125,13 @@ pub(super) fn delivery(root: &Path, task: &Task, head: &str) -> Option<cas_workf
 /// of the task. It belongs to the task's worker and to the rejected version.
 fn transcript_problem(root: &Path, task: &Task, cited: &str) -> anyhow::Result<Option<String>> {
     let Some(at) = record_time(cited) else { return Ok(Some("cite the timestamp of one of the worker's records".into())) };
-    let head = candidate(root, task)?;
-    let earlier = super::rejected_heads(root, &task.id)?.into_iter()
-        .filter(|(_, rejected)| rejected.is_some() && *rejected != head).map(|(at, _)| at).max();
+    let earlier = match candidate(root, task)? {
+        Some(Candidate::Record { id, dispatch, .. }) => super::rejected_verdicts(root, &task.id)?.into_iter()
+            .filter(|verdict| verdict.id != id && verdict.dispatch_id != dispatch).map(|verdict| verdict.created_at).max(),
+        commit => super::rejected_heads(root, &task.id)?.into_iter()
+            .filter(|(_, rejected)| rejected.as_deref().is_some_and(|head| commit.as_ref().is_none_or(|commit| commit.id() != head)))
+            .map(|(at, _)| at).max(),
+    };
     if Some(at) <= earlier { return Ok(Some("that record is older than the previous rejection".into())); }
     let Some(assignee) = task.assignee.as_deref() else { return Ok(Some("this task names no worker".into())) };
     let query = transcript::Query {
@@ -118,12 +160,11 @@ fn record_time(text: &str) -> Option<DateTime<Utc>> {
     }
 }
 
-/// `<before> "<quote>": <finding>`.
-fn quoted(line: &str) -> (&str, &str, &str) {
-    line.split_once('"').and_then(|(before, rest)| {
-        let (quote, finding) = rest.split_once("\":")?;
-        Some((before, quote, finding))
-    }).unwrap_or_default()
+/// The finding after the quote in `"<quote>": <finding>`. The quote may itself
+/// hold `":`, as JSON does, so it ends wherever it holds in its source.
+fn quoting(line: &str, holds: impl Fn(&str) -> bool) -> Option<&str> {
+    let (_, rest) = line.split_once('"')?;
+    rest.match_indices("\":").find(|(end, _)| holds(&rest[..*end])).map(|(end, _)| &rest[end + 2..])
 }
 
 fn words(text: &str) -> String {

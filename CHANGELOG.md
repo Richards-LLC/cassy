@@ -7,6 +7,27 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [5.45.0] - 2027-01-01
+
+### Removed — Continuous integration
+
+- **CI orchestration scripts are gone** — Was: `scripts/` carried the CI tiers, diff classifiers, assembly proof, sharding, queue-flake and receipt tooling, and `release-gate.sh`. Now: only the source tests, the build and test runners, and the release tooling remain; `ci-test-impact.py lane` still names the tests a delivery runs.
+- **Repository CI workflows are gone** — Was: every pull request, push, merge-queue entry and weekly schedule started validation runs. Now: GitHub Actions runs only the release, release-prebuild and install-proof workflows.
+
+### Removed — Releases
+
+- **Releases no longer wait for CI** — Was: `scripts/release.sh` held the release
+  PR for up to 20 minutes until its Fast Validation check passed, and
+  `cas release precheck` ran the merge queue's job set on a commit. Now: the
+  release PR merges as soon as its branch is pushed and its Linux build is
+  dispatched, still only at the exact commit that was prepared, and
+  `cas release precheck` is gone. Packaging, audits and publication are unchanged.
+
+### Removed — Runner provisioning
+
+- **CI-only runner setup is gone** — Was: the repository carried installers, service units and a probe workflow for light lanes and Mac CI slots. Now: it provisions only the Linux and Mac runners that build releases.
+- **Cache pruning ignores slots that are not installed** — Was: a slot with no service unit stopped the daily prune. Now: it counts as idle and pruning continues.
+
 ## [5.44.0] - 2027-01-01
 
 ### Fixed — Commander

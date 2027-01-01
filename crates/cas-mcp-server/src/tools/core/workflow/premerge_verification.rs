@@ -1687,11 +1687,9 @@ impl Candidate {
 
 /// A live review covers the source's own changes against the captured base.
 /// A local branch may already contain code that hasn't been published.
-pub(crate) fn review_paths(repo: &Path, source: &str, base: &str) -> Option<Vec<String>> {
+fn review_paths(repo: &Path, source: &str, base: &str) -> Option<Vec<String>> {
     let common = git(repo, &["merge-base", base, source]).ok()?;
-    let mut paths = crate::delivery_identity::changed_paths(repo, &common, source)?;
-    paths.sort_unstable();
-    Some(paths)
+    crate::delivery_identity::changed_paths(repo, &common, source)
 }
 
 /// Dispatch and publication share the same exemptions. Mechanical and

@@ -9,8 +9,8 @@
 #   1. refuses an existing release object for the tag (never replaces bytes
 #      that a receipt may already have announced);
 #   2. writes the notes: the CHANGELOG section for the version plus the
-#      release timer, "PR #N opened -> published", with a marker that the
-#      host's install-on-publish step completes with the install time;
+#      PR opening time. The installer fills in GitHub's publication time
+#      and the install time in one edit after publication;
 #   3. creates the annotated tag at <commit> and pushes it (an existing remote
 #      tag is accepted only when it already peels to <commit>);
 #   4. creates the GitHub release with the assets.
@@ -18,8 +18,7 @@
 # --prerelease publishes a dry run: GitHub's latest-release endpoint, which
 # `cas update` and the installer read, never returns a prerelease.
 #
-# Environment: GITHUB_REPOSITORY (owner/repo), GH_BIN (default gh),
-# RELEASE_PUBLISH_NOW (epoch override for tests).
+# Environment: GITHUB_REPOSITORY (owner/repo), GH_BIN (default gh).
 set -euo pipefail
 
 version=""
@@ -72,9 +71,8 @@ if [[ ! -s "$notes" ]]; then
     printf 'Release %s.\n' "$tag" >"$notes"
 fi
 
-now="${RELEASE_PUBLISH_NOW:-$(date -u +%s)}"
 iso() { date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -r "$1" +%Y-%m-%dT%H:%M:%SZ; }
-pr_line=""
+opened=""
 pr_json="$("$gh_bin" api "repos/$repo/commits/$sha/pulls" \
     --jq '[.[] | select(.merged_at != null)] | first | {number, created_at} // empty' 2>/dev/null || true)"
 pr_number=""
@@ -88,15 +86,14 @@ if [[ -n "$pr_number" && -n "$pr_created" ]]; then
 fi
 {
     printf '\n---\n\n'
-    if [[ -n "${opened:-}" ]]; then
-        minutes=$(( (now - opened + 59) / 60 ))
-        printf '**Release timer:** PR #%s opened %s → published %s: %s min. Installed: pending.\n' \
-            "$pr_number" "$(iso "$opened")" "$(iso "$now")" "$minutes"
-        printf '<!-- cas-release-timer pr=%s opened=%s published=%s -->\n' "$pr_number" "$opened" "$now"
+    if [[ -n "$opened" ]]; then
+        printf '**Release timer:** PR #%s opened %s → publication time pending. Installed: pending.\n' \
+            "$pr_number" "$(iso "$opened")"
     else
-        printf '**Release timer:** published %s; no merged PR found for %s. Installed: pending.\n' "$(iso "$now")" "$sha"
-        printf '<!-- cas-release-timer pr= opened= published=%s -->\n' "$now"
+        pr_number=""
+        printf '**Release timer:** publication time pending; no merged PR found for %s. Installed: pending.\n' "$sha"
     fi
+    printf '<!-- cas-release-timer pr=%s opened=%s published= -->\n' "$pr_number" "$opened"
 } >>"$notes"
 
 # 3. The annotated tag. A retry after a partial run may find it already pushed.

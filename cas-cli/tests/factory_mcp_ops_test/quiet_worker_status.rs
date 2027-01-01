@@ -139,6 +139,46 @@ async fn worker_status_does_not_call_a_quiet_xhigh_or_ci_waiting_worker_stalled(
 }
 
 #[tokio::test]
+async fn worker_status_shows_a_refusal_streak_under_its_worker_only() {
+    let _guard = EnvGuard::set_optional(&[
+        ("CAS_FACTORY_SESSION", Some("refusal-session")),
+        ("CAS_AGENT_ROLE", Some("supervisor")),
+    ]);
+    let env = FactoryTestEnv::new();
+    for (name, refusals) in [("looping", 3), ("working", 2)] {
+        let id = env.register_worker_in_session(name, "refusal-session");
+        for _ in 0..refusals {
+            cas_runtime::config::operator_policy::append_factory_session_event_with_context(
+                &env.cas_root,
+                "workspace_contract_rejection",
+                "refusal-session",
+                Some(name),
+                Some("worker"),
+                &[
+                    ("matched_rule", "unresolved shell variable"),
+                    ("evaluated_path", "$TMPDIR/out.log"),
+                    ("agent_id", id.as_str()),
+                ],
+            )
+            .expect("log refusal");
+        }
+    }
+    let line = "⚠ REFUSED 3 tool calls in 5m; rule: unresolved shell variable; last path: $TMPDIR/out.log";
+    for (summary, full) in [(false, false), (false, true), (true, false)] {
+        let mut status = factory_req("worker_status");
+        status.summary = Some(summary);
+        status.full = Some(full);
+        let text = get_text(&env.service.factory_request(Parameters(status)).await.unwrap());
+        assert_eq!(text.matches("⚠ REFUSED").count(), 1, "{text}");
+        if summary {
+            assert!(text.contains(&format!("looping: {line}")), "{text}");
+        } else {
+            assert!(worker_status_block(&text, "looping").unwrap().contains(line), "{text}");
+        }
+    }
+}
+
+#[tokio::test]
 async fn status_separates_rejected_starts_from_a_busy_background_worker() {
     const TEST: &str = "quiet_worker_status::status_separates_rejected_starts_from_a_busy_background_worker";
     if run_authenticated_recycle_child(TEST) { return; }

@@ -524,7 +524,7 @@ fn repair_review_blocks_only_repaired_code_or_regressions_cas_aa157() {
         "file":file, "line":line, "category":category, "severity":"blocking", "impact":"correctness",
         "problem":problem, "triage":triage});
     let judge = |dispatch: &VerificationDispatch, summary: &str, issues: &[serde_json::Value]| {
-        let request = serde_json::json!({"task_id":"cas-aa157", "coverage":r#"{"task goal":"findings"}"#, "status":"rejected",
+        let request = serde_json::json!({"task_id":dispatch.task_id, "coverage":r#"{"task goal":"findings"}"#, "status":"rejected",
             "approach":r#"{"stands":true, "why":"only slips remain", "simplest":"sum each pair once"}"#, "summary":summary, "issues":serde_json::to_string(issues).unwrap()});
         let verdict = review_content(&core, &serde_json::from_value(request).unwrap(), Some(dispatch)).unwrap();
         let severities: Vec<_> = verdict.issues.iter().map(|issue| issue.severity).collect();
@@ -556,13 +556,27 @@ fn repair_review_blocks_only_repaired_code_or_regressions_cas_aa157() {
     assert_eq!((verdict.status, severities), (Rejected, vec![Blocking, Warning]));
     assert!(verdict.summary.starts_with("Known limits: 1 finding(s)"), "{}", verdict.summary);
     record(&first, verdict, "ver-60b1dd7e5097");
-    let mut stored = tasks.get(&task.id).unwrap();
-    stored.notes.push_str(cas_store::REQUEST_CHANGES_AUDIT_PREFIX);
-    tasks.update(&stored).unwrap();
-    task = stored;
-
+    // A rejected close retries directly, without a supervisor request_changes note.
     let repair = (5, "const l5 = paid(5);");
     commit_detect("", &[delivered, repair], "repair 1");
+
+    // The other machine has the task receipt, but no local verification history.
+    let mut remote = Task::new("cas-remote".into(), task.title.clone());
+    remote.status = task.status;
+    remote.deliverables.delivery_cycle = 1;
+    remote.deliverables.premerge_repair = Some(cas_types::PremergeRepair {
+        dispatch_id: first.id.clone(), rejected_anchor: review["head"].as_str().unwrap().into(),
+        repair_cycle: 1, acceptance: None,
+    });
+    tasks.add(&remote).unwrap();
+    let (remote_dispatch, remote_review) = dispatch(&remote);
+    assert_eq!(remote_review["reason"], "portable_repair");
+    let (verdict, severities) = judge(&remote_dispatch, verified, &[
+        finding("src/detect.ts", 5, "correctness", "New secondary finding", &secondary),
+        finding("src/detect.ts", 5, "correctness", "Duplicate charge", &likely),
+        finding("src/detect.ts", 6, "correctness", "Unrelated charge", &likely)]);
+    assert_eq!((verdict.status, severities), (Rejected, vec![Warning, Blocking, Warning]));
+
     let (second, review) = dispatch(&task);
     assert_eq!(review["mode"], "delta", "{review}");
     assert_eq!(review["known_limits"][0]["problem"], "An unavailable mirror hides payments", "{review}");

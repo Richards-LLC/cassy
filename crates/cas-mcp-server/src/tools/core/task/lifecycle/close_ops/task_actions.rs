@@ -5,7 +5,9 @@ use super::*;
 /// labelled lines so it cannot introduce task markers or supervisor commands.
 fn verifier_blockers(core: &CasCore, task_id: &str, reason: &str) -> Option<String> {
     let verdicts = core.open_verification_store().ok()?.get_for_task(task_id).ok()?;
-    let verdict = verdicts.iter().find(|v| v.is_rejected())?;
+    let mut verdict = verdicts.into_iter().find(|v| v.is_rejected())?;
+    // Legacy rows predate write-time sanitization. Only export the cleaned copy.
+    verdict.sanitize_verifier_authored_content();
     let identity = match verdict.dispatch_id.as_deref() {
         Some(dispatch) if reason.contains(dispatch) => return None,
         Some(dispatch) => format!("dispatch_id={dispatch}"),

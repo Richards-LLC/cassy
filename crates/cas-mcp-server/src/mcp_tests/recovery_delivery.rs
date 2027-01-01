@@ -408,4 +408,18 @@ async fn request_changes_is_idempotent_on_auto_reopened_task_cas_6ef5() {
         fifth.contains(&format!("expired lease held by {} (epoch {})", worker.id, lease.epoch)),
         "expired lease must be accurately reported: {fifth}"
     );
+
+    // Legacy rows were stored verbatim. A synced decision must not copy them verbatim.
+    let mut issue = cas_types::VerificationIssue::new("/home/operator/private.sql".into(), "backfill".into(), "Rows lost".into());
+    issue.triage.repro = Some("Authorization: Bearer fixture-value".into());
+    let legacy = Verification::rejected("ver-legacy".into(), task.id.clone(),
+        "Simplest safe version: run /home/operator/private.sql".into(), vec![issue]);
+    core.open_verification_store().unwrap().add(&legacy).unwrap();
+    core.cas_task_request_changes(Parameters(crate::tools::TaskRequestChangesRequest {
+        class_audit: None, id: task.id.clone(), reason: "Review the earlier backfill".into(),
+    })).await.unwrap();
+    let notes = tasks.get(&task.id).unwrap().notes;
+    assert!(notes.contains("VERIFIER_BLOCKERS verification_id=ver-legacy"));
+    assert!(notes.contains("[REDACTED_PATH] | category=backfill | repro=[REDACTED_SECRET]"));
+    assert!(!notes.contains("private.sql") && !notes.contains("fixture-value"));
 }

@@ -81,7 +81,7 @@ fn the_pane_host_carries_refusals_background_replies_queued_prompts_and_cancel()
         command: ["python3", "-c", SERVER].map(String::from).to_vec() };
     let mut host = Host::new(adapter, options, bin.path().into(), Box::new(shown.clone()), events.clone());
     std::thread::scope(|scope| {
-        let running = scope.spawn(|| {
+        let running = scope.spawn(move || {
             host.open(None).unwrap();
             host.serve(&inbox).unwrap();
             let started = Instant::now();

@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """One resolver for the release environment: Zig and the scratch base (cas-9f61).
 
-assembly-proof.py and release-gate.sh
-(with its preflight) all ask this module, so they agree without anything being
+Every release script asks this module, so they agree without anything being
 exported by hand. Resolution is deterministic and takes milliseconds, so it
 runs every time and nothing is persisted beyond creating
 <factory.scratch_root>/<project-key>/release-gate when that root is set.
@@ -21,8 +20,8 @@ exception is a base inside the configured factory.scratch_root (cas-baa8): it
 may sit on another device, but it must share the scratch root's filesystem,
 because assembly clones there hard-link the baseline from
 <factory.scratch_root>/<project-key>/build-cache. Durable mode
-(assembly-proof and the release train) also refuses system temporary roots,
-because assembly-proof's plain clone must not look like a throwaway project.
+(the release train) also refuses system temporary roots, because its build
+clone must not look like a throwaway project.
 
   release_env.py resolve --worktree W [--durable] [--create] [--link-zig]
   release_env.py doctor  --worktree W
@@ -302,7 +301,7 @@ def scratch_problem(base: Path, checkout_device, env, durable: bool, host: Host,
         return f".cas ancestor at {ancestor}"
     root = under_temp_root(base, env) if durable else None
     if root is not None:
-        return f"under system temporary root {root}, which assembly-proof's plain clone refuses"
+        return f"under system temporary root {root}, which a durable release build refuses"
     return ""
 
 

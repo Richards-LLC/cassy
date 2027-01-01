@@ -13,11 +13,9 @@ use std::path::Path;
 /// Cargo builds and tests are recognized by `worker_command_rust_build`.
 const LONG_COMMANDS: &[&[&str]] = &[
     &["release.sh"],
-    &["release-gate.sh"],
     &["release-publish.sh"],
     &["release-portable.sh"],
     &["release-zig.sh"],
-    &["test-release-gate.sh"],
     &["journey-eval.sh"],
     &["npm", "test"],
     &["npm", "ci"],

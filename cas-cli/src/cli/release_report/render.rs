@@ -216,7 +216,7 @@ pub(super) fn assemble_markdown(
         )),
     }
     match sources.release_evidence.lesson_recurrence.as_deref() {
-        None => unavailable.push("lesson recurrence"),
+        None => {}
         Some(value) if value.trim() == "0" || value.trim().starts_with("0 ") => {
             zero_notes.push("No rescue repeated a lesson already learned.".to_string())
         }

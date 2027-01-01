@@ -4428,10 +4428,6 @@ invariants:
     statement: Mirrored replies preserve disk-limit, risk-label, ask-me and task-id verbatim while long key-shaped SK credentials remain redacted.
     check: Run message_display::inner_tests::sk_token_redacted_without_mangling_words_cas_c1ff and the MessageDisplay hook tests; on the batch candidate compare those ordinary words and a synthetic key in the native reply with Commander history.
     bug: {task: cas-c1ff}
-  FACTORY-DELIVERY-CI-RANGE:
-    statement: A docs-only followup push retains Rust, Commander and bridge validation for earlier code in the same delivery.
-    check: 'Run scripts/test-resolve-ci-base.py through the actual classifier action; compare each factory delivery fork with a direct branch event delta and retain unknown-base and ambiguous-epic fail-closed controls.'
-    bug: {task: cas-fc10}
   HUB-J5-RENDER-CLOCK:
     statement: Agent message provenance and pointer wakes carry their render time in the host operator timezone, in twelve-hour form with a zone; identity, age and replay remain visible.
     check: 'Run delayed_messages_and_wakes_show_the_host_clock_cas_06eb for delayed messages and cloud peers, noon/midnight and both sides of Eastern daylight saving, plus pointer wakes. On the release candidate, compare an actual delayed reminder, inbox digest and peer delivery against the host clock; confirm supervisor clock times and ETAs cite a clock read or measured start in the same turn.'
@@ -4944,13 +4940,13 @@ invariants:
   HUB-J22-DECK-LIVE-STAGE:
     statement: A deck fence plays its items in order in the Stage with each item's title, caption and a progress rail, by arrow key and by a swipe on its bar, and stops at its ends. A live HTML fence runs in the reply in the machine's opaque page frame with nothing uploaded or stored, sized by the bridge up to 80dvh and following Commander's scheme after the HTML runs; it cannot read Commander's storage or document. A diagram, chart, diff and live page open in the Stage from their frame and walk with the reply's other items. A malformed deck, and live HTML on a machine with no live page, stay source.
     check: Run the HUB-J22 decks, live HTML and fences cases of rich-content.journey.ts at 1280x800 and 390x844, the deck case of stage.test.ts, the fence fallback and reply reference cases of markdown-renderer.test.ts, and visual_reply_page_is_ticketed_runs_in_an_opaque_sandbox_and_serves_its_thread. Set REPLY_STAGE_QA to the task artifacts directory for card and Stage screenshots.
-  FACTORY-NO-CI-ADMISSION:
-    statement: A delivery merges and closes without CI evidence only where the repository's own workflows provably run none on it; a required check, a failed or owed run, a configured CI workflow or an unreadable answer still holds it.
-    check: Run epic_close_needs_no_ci_where_the_repository_runs_none, deliberate_review_exemptions_require_green_lane_ci_cas_5a22 and caught_up_approval_lands_without_ci_only_where_none_runs through the close, release and merge handlers.
   RELEASE-RUNNER-CAPACITY:
     statement: Soundwave's release runner slots are 1 through HEAVY_SLOTS, organization-registered, each with its own Cargo target, sccache server and port; the installer never prints its token, and the cache idle guard counts every installed listener.
     check: Run test-cassy-actions-runner-registration.sh through the real installer with fake privilege/network/host boundaries; cover accepted and out-of-range slots, the org group, retirement of a light lane directory and refusal of a repository registration. Run test-prune-cassy-actions-cache.sh with a busy slot8 and the job-lock integration fixture.
     bug: {task: cas-91b0}
+  FACTORY-NO-CI-ADMISSION:
+    statement: A delivery merges and closes without CI evidence only where the repository's own workflows provably run none on it; a required check, a failed or owed run, a configured CI workflow or an unreadable answer still holds it.
+    check: Run epic_close_needs_no_ci_where_the_repository_runs_none, deliberate_review_exemptions_require_green_lane_ci_cas_5a22 and caught_up_approval_lands_without_ci_only_where_none_runs through the close, release and merge handlers.
 # Add bug cases in bug-families/<slug>.yaml; see journey-registry.md.
 journeys:
 - id: FACTORY-SOURCE-REACTIONS
@@ -5142,8 +5138,6 @@ journeys:
   - crates/cas-workflow/src/qa_batch.rs
   - crates/cas-workflow/src/qa_batch/release_close.rs
   - cas-cli/src/workflow_app_tests/qa_batch/release_close_tests.rs
-  - scripts/full-gate-receipts.py
-  - scripts/test-full-gate-receipts.py
   - scripts/install-on-publish.sh
   - scripts/test-install-on-publish.sh
   - scripts/release-report-post.py

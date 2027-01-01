@@ -7,26 +7,6 @@ use crate::config::Config;
 
 use super::{Check, CheckStatus};
 
-/// cas-9734: lesson recurrence for the newest release runs, from the
-/// lesson-recurrence.json release-learning.py writes; absent where none ran.
-pub(super) fn lesson_recurrence_check(runs: &[crate::cli::release_report::LessonRecurrence]) -> Option<Check> {
-    let latest = runs.first()?;
-    let mut message = format!("Lesson recurrence: v{} {}", latest.version, latest.summary());
-    if runs.len() > 1 {
-        let trend: Vec<String> = runs
-            .iter()
-            .take(5)
-            .map(|run| format!("v{} {:.0}%", run.version, run.rate * 100.0))
-            .collect();
-        message.push_str(&format!("; trend: {}", trend.join(", ")));
-    }
-    if latest.recurrences == 0 {
-        return Some(Check::new("lesson recurrence", CheckStatus::Ok, message));
-    }
-    message.push_str(" — a repeated lesson needs a P0/P1 task that removes the cause (--learn … --task <id>)");
-    Some(Check::new("lesson recurrence", CheckStatus::Warning, message))
-}
-
 /// cas-dd56: open GitHub issues whose every referencing task is closed with
 /// its delivery in a release tag. Partial lookups retain findings and name
 /// unchecked references; a wholly unavailable check is an explicit skip.
@@ -460,18 +440,5 @@ mod tests {
         let check = issue_repositories_check(&config, temp.path());
         assert!(matches!(check.status, CheckStatus::Ok));
         assert!(check.message.contains("project=example/explicit"));
-    }
-
-    #[test]
-    fn lesson_recurrence_row_warns_when_the_latest_release_repeated_a_lesson() {
-        let run = |json: &str| serde_json::from_str(json).unwrap();
-        let runs = [
-            run(r#"{"version":"9.98.0","rescues":4,"recurrences":2,"rate":0.5,"classes":["scratch-base","version-literals"]}"#),
-            run(r#"{"version":"9.97.1","rescues":2,"recurrences":0,"rate":0.0,"classes":[]}"#),
-        ];
-        let check = lesson_recurrence_check(&runs).unwrap();
-        assert!(matches!(check.status, CheckStatus::Warning));
-
-        assert!(lesson_recurrence_check(&[]).is_none());
     }
 }

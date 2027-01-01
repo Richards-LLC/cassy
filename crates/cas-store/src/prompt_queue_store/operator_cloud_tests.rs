@@ -111,6 +111,24 @@ fn terminal_questions_follow_enrollment_without_backfill_cas_5c89() {
 }
 
 #[test]
+fn mirrored_operator_answer_keeps_its_thread_in_cloud_history() {
+    let (_dir, store) = fixture();
+    store.bind_operator_feed(&binding()).unwrap();
+    let now = Utc::now();
+    for (kind, device, reply_to) in [("progress", "*", None), ("answer", "phone", Some(42))] {
+        let payload = serde_json::json!({"kind":kind, "device_id":device, "message":"update", "reply_to":reply_to});
+        store.mirror_supervisor_turn("session", kind, now, now, &payload.to_string(),
+            "update", device, kind, &[]).unwrap();
+    }
+    let claims = store.claim_operator_cloud(&binding().machine_id, Utc::now(), 100, 30).unwrap();
+    assert_eq!(claims.len(), 1, "only the answer enters cloud history");
+    let snapshot: serde_json::Value = serde_json::from_str(&claims[0].payload_snapshot).unwrap();
+    let payload: serde_json::Value = serde_json::from_str(snapshot["prompt"].as_str().unwrap()).unwrap();
+    assert_eq!(payload["reply_to"], 42);
+    assert_eq!(snapshot["recipient_device_id"], "phone");
+}
+
+#[test]
 fn turns_before_binding_never_enter_the_cloud_lane() {
     let (_dir, store) = fixture();
     store.record_operator_turn(&turn("before consent")).unwrap();

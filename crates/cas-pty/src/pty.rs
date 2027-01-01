@@ -196,8 +196,9 @@ fn supervisor_contract(
     let agy = if harness == Agy { agy_supervisor_guidance!() } else { "" };
     let commentary = match harness {
         Codex => {
-            " Commentary channel: stay silent on triage turns; never announce which skill you \
-             are using; answer a status question with a final answer, not commentary."
+            " Commentary channel: when an operator message arrives, answer it in commentary within your \
+             next step, before any other tool call, then continue the work. Stay silent on worker, \
+             CI and other notices. Never announce which skill you are using."
         }
         Claude | Grok | Agy | OpenCode => "",
     };
@@ -5391,6 +5392,7 @@ esac
             ] {
                 assert!(surface.contains(guidance), "{harness} is missing {guidance}");
             }
+            assert_eq!(surface.contains(" Commentary channel: when an operator message arrives, answer it in commentary within your next step, before any other tool call, then continue the work. Stay silent on worker, CI and other notices. Never announce which skill you are using."), harness == "codex", "{harness}");
             assert_eq!(surface.contains(agy_supervisor_guidance!()), harness == "agy", "{harness}");
             let at = ["Operator goal:", "Merge and verify:", "Housekeeping:"].map(|section| surface.find(section).unwrap_or_else(|| panic!("{harness} is missing {section}")));
             assert!(at.is_sorted(), "{harness} sections out of order {at:?}: {surface}");

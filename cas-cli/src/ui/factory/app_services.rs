@@ -90,10 +90,15 @@ impl Host for CliHost {
         worker: &str,
         cwd: &Path,
         supervisor: &str,
-    ) -> Option<SpawnAdoption> {
-        let adoption = core::adopt_delivery_at_spawn(root, id, worker, cwd, supervisor)?;
-        Some(match adoption {
-            Ok(core::Adoption::Adopted(adopted)) => SpawnAdoption {
+    ) -> anyhow::Result<Option<SpawnAdoption>> {
+        use crate::mcp::tools::core::agent_coordination::branch_adoption::SpawnAdoptionError;
+
+        let outcome = match core::adopt_delivery_at_spawn(root, id, worker, cwd, supervisor) {
+            Ok(None) => return Ok(None),
+            Err(SpawnAdoptionError::Deferred(reason)) => {
+                anyhow::bail!("Delivery adoption deferred for {worker}: {reason}. Retry the spawn.")
+            }
+            Ok(Some(core::Adoption::Adopted(adopted))) => SpawnAdoption {
                 brief: format!(
                     "\n\nDelivery adopted: your worktree is on {} at {}, this task's latest delivery. Build on it.",
                     adopted.branch, adopted.tip,
@@ -101,7 +106,7 @@ impl Host for CliHost {
                 notice: format!("DELIVERY ADOPTED: {} at {}", adopted.branch, adopted.tip),
                 branch: Some(adopted.branch),
             },
-            Ok(core::Adoption::Landed { target, delivery }) => SpawnAdoption {
+            Ok(Some(core::Adoption::Landed { target, delivery })) => SpawnAdoption {
                 branch: None,
                 brief: format!(
                     "\n\nDelivery already landed: {delivery} is in {target}, so there is nothing to adopt. \
@@ -109,7 +114,7 @@ impl Host for CliHost {
                 ),
                 notice: format!("DELIVERY ALREADY LANDED on {target} at {delivery}: nothing adopted"),
             },
-            Err(reason) => SpawnAdoption {
+            Err(SpawnAdoptionError::Refused(reason)) => SpawnAdoption {
                 branch: None,
                 brief: core::refusal_brief(&reason),
                 notice: if core::replay_conflict(&reason) {
@@ -120,7 +125,8 @@ impl Host for CliHost {
                     format!("DELIVERY ADOPTION REFUSED: {reason}; the worker was told to block")
                 },
             },
-        })
+        };
+        Ok(Some(outcome))
     }
 
     fn ci_pending(&self, root: &Path, branch: &str, target: &str, repo: &Path) -> bool {

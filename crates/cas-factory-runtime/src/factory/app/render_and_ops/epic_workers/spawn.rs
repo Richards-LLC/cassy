@@ -805,7 +805,7 @@ impl FactoryApp {
         let adoption = match (&review, task_id.as_deref(), &expected_branch) {
             (Ok(_), Some(id), Some(_)) if !queued_spawn => services().adopt_delivery(
                 self.cas_dir(), id, &worker_name, &cwd, &self.supervisor_name,
-            ),
+            )?,
             _ => None,
         };
         if let Some(branch) = adoption.as_ref().and_then(|outcome| outcome.branch.as_ref()) {

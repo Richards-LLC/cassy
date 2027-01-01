@@ -12,7 +12,7 @@ use crate::factory_isolation::{
     WorkerBinding, classify_worker_binding, verify_worker_worktree_binding, worker_task_branch,
 };
 use crate::tools::core::task::lifecycle::close_ops;
-use crate::store::{open_task_store, open_worktree_store};
+use crate::store::{open_task_store, open_task_store_cached, open_worktree_store};
 
 pub struct AdoptedBranch {
     pub source_branch: String,
@@ -519,30 +519,45 @@ fn merge_target_into_adoption(
     }
 }
 
+pub enum SpawnAdoptionError {
+    /// The task is still unread. Do not launch a worker on an unknown delivery.
+    Deferred(String),
+    Refused(String),
+}
+
 /// cas-0299: a worker spawned onto a task whose latest delivery is parked or
 /// declined starts on that delivery, as `transfer adopt_branch` would put it
 /// there, with the target merged in when it moved on (cas-7cf0). `None` when
-/// the task has no delivery; `Err` names why adoption was refused, which is
-/// also recorded on the task.
+/// the task has no delivery.
 pub fn adopt_delivery_at_spawn(
     cas_root: &Path,
     task_id: &str,
     worker: &str,
     worktree: &Path,
     actor: &str,
-) -> Option<Result<Adoption, String>> {
-    let store = match open_task_store(cas_root) {
-        Ok(store) => store,
-        Err(error) => return Some(Err(format!("cannot open the task store: {error}"))),
+) -> Result<Option<Adoption>, SpawnAdoptionError> {
+    use SpawnAdoptionError::{Deferred, Refused};
+
+    let read = |store: std::sync::Arc<dyn cas_store::TaskStore>| {
+        let task = store.get(task_id)?;
+        Ok((store, task))
     };
-    let mut task = match store.get(task_id) {
-        Ok(task) => task,
-        Err(error) => return Some(Err(format!("cannot read task {task_id}: {error}"))),
-    };
+    // A spent daemon pass may have no time to wait for the shared connection.
+    // Retry only the read on a private connection, before any Git or task mutation.
+    let (store, mut task) = match open_task_store_cached(cas_root).and_then(read) {
+        Err(error) if error.is_busy() => cas_store::shared_db::with_private_connections(|| {
+            open_task_store(cas_root).and_then(read)
+        }),
+        result => result,
+    }
+    .map_err(|error| {
+        let reason = format!("cannot read task {task_id}: {error}");
+        if error.is_busy() { Deferred(reason) } else { Refused(reason) }
+    })?;
     if task.deliverables.factory_branch_anchor.is_none()
         && task.deliverables.historical_factory_branch_anchors.is_empty()
     {
-        return None;
+        return Ok(None);
     }
     let mut adopted = adopt_into(cas_root, &task, worker, worktree);
     if let Ok(Adoption::Adopted(adoption)) = &mut adopted {
@@ -557,14 +572,38 @@ pub fn adopt_delivery_at_spawn(
     }
     task.updated_at = chrono::Utc::now();
     if let Err(error) = store.update(&task) {
-        return Some(Err(format!("could not record the adoption on {task_id}: {error}")));
+        return Err(Refused(format!("could not record the adoption on {task_id}: {error}")));
     }
-    Some(adopted)
+    adopted.map(Some).map_err(Refused)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn contended_spawn_reads_the_delivery_before_launch() {
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
+        let temp = tempfile::tempdir().unwrap();
+        let root = crate::store::init_cas_dir(temp.path()).unwrap();
+        let store = open_task_store_cached(&root).unwrap();
+        let task = Task::new("cas-fresh".into(), "fresh assignment".into());
+        store.add(&task).unwrap();
+        let conn = cas_store::shared_db::shared_connection(&root.join("cas.db")).unwrap();
+        let _held = conn.lock().unwrap();
+        let _spent = cas_store::wait_budget::bound_waits_for(Duration::ZERO);
+        assert!(matches!(store.get(&task.id), Err(cas_store::StoreError::Database(e))
+            if cas_store::shared_db::is_busy_error(&e)));
+        let adopt = |root, id| adopt_delivery_at_spawn(root, id, "worker", temp.path(), "supervisor");
+        assert!(matches!(adopt(&root, &task.id), Ok(None)));
+        assert!(matches!(adopt(&root, "cas-missing"), Err(SpawnAdoptionError::Refused(_))));
+
+        // Take the exclusive lock before any pooled connection opens this database.
+        let locked = tempfile::tempdir().unwrap();
+        let writer = cas_store::shared_db::open_writable(&locked.path().join("cas.db")).unwrap();
+        writer.execute_batch("BEGIN EXCLUSIVE").unwrap();
+        assert!(matches!(adopt(locked.path(), &task.id), Err(SpawnAdoptionError::Deferred(_))));
+    }
 
     #[test]
     fn replay_conflict_routes_the_worker_to_rebind_branch_cas_d185() {

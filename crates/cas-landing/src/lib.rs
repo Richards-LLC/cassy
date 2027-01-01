@@ -44,6 +44,7 @@ pub mod delivery_git;
 pub mod generated_output;
 pub mod landed_commit;
 pub mod merge_target;
+pub mod no_ci;
 pub mod other_task;
 pub mod project_ownership;
 pub mod repair_hold;

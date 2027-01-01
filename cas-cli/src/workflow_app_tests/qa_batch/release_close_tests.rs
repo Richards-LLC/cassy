@@ -357,6 +357,12 @@ fn deliberate_review_exemptions_require_green_lane_ci_cas_5a22() {
     git(&["add", "docs/guide.md"]);
     git(&["commit", "-qm", "docs"]);
     let published = git(&["rev-parse", "HEAD"]);
+    // From here the repository only publishes, so a delivery never gets CI.
+    std::fs::create_dir_all(repo.join(".github/workflows")).unwrap();
+    std::fs::write(repo.join(".github/workflows/release.yml"), "on: workflow_dispatch\njobs: {}\n").unwrap();
+    git(&["add", ".github"]);
+    git(&["commit", "-qm", "publish on request"]);
+    let without_ci = git(&["rev-parse", "HEAD"]);
     git(&["commit", "--allow-empty", "-qm", "release"]);
     let release = git(&["rev-parse", "HEAD"]);
     // Only the forge boundary is fake: target CI is green even when the
@@ -381,7 +387,7 @@ repos/example/exempt/commits/{release}/check-runs) cat <<'JSON'
 {}
 JSON
 ;;
-repos/example/exempt/commits/{code}/check-runs) printf '%s\n' '{{"check_runs":[]}}' ;;
+repos/example/exempt/commits/{code}/check-runs|repos/example/exempt/commits/{without_ci}/check-runs) printf '%s\n' '{{"check_runs":[]}}' ;;
 *) exit 97 ;;
 esac
 "#, checks(Some("success"))));
@@ -401,6 +407,7 @@ esac
         ("rapid", Some(MergeCiAdmission::Green), None),
         ("mechanical", None, Some("LANE_CI_MISSING")),
         ("light", Some(MergeCiAdmission::Advisory), Some("LANE_CI_MISSING")),
+        ("light-without-ci", Some(MergeCiAdmission::Advisory), None),
         ("rapid", Some(MergeCiAdmission::Override), Some("LANE_CI_MISSING")),
         ("rapid-reopened", Some(MergeCiAdmission::Green), Some("REVIEW_MISSING")),
         ("required", Some(MergeCiAdmission::Green), Some("REVIEW_MISSING")),
@@ -414,7 +421,8 @@ esac
         task.status = TaskStatus::AwaitingMerge;
         if kind.starts_with("light") { task.depth = TaskDepth::Light; }
         if kind == "forced" { task.labels.push("force-verifier".into()); }
-        task.deliverables.factory_branch_anchor = Some(if kind == "mechanical" || kind == "forced" { published.clone() } else { code.clone() });
+        let merge = if kind == "light-without-ci" { &without_ci } else { &published };
+        task.deliverables.factory_branch_anchor = Some(if kind == "light-without-ci" { without_ci.clone() } else if kind == "mechanical" || kind == "forced" { published.clone() } else { code.clone() });
         task.deliverables.factory_branch_start = Some(FactoryBranchStart {
             work_target: WorkTarget { repo_selector: "project:exempt".into(), target_branch: "main".into() },
             branch: format!("factory/{id}"), assignee: "worker".into(),
@@ -425,7 +433,7 @@ esac
             late_id = id.clone();
         }
         tasks.add_dependency(&cas_types::Dependency::new(id.clone(), train.id.clone(), cas_types::DependencyType::ParentChild)).unwrap();
-        if let Some(admission) = admission { tasks.record_merge_admission(&id, &published, admission).unwrap(); }
+        if let Some(admission) = admission { tasks.record_merge_admission(&id, merge, admission).unwrap(); }
         if kind.starts_with("rapid") { assert!(crate::rapid_response::record_skip(&root, &window, &id, "verification", "not sampled")); }
         if kind == "rapid-reopened" {
             for status in [TaskStatus::Closed, TaskStatus::Open, TaskStatus::AwaitingMerge] {

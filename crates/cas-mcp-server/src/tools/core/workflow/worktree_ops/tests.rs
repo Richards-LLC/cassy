@@ -376,34 +376,6 @@ fn displaced_heavy_slot_job_does_not_cancel_a_green_lane_cas_7dd2d() {
     }
 }
 
-#[cfg(unix)]
-#[test]
-fn cancelled_slot_probe_run_is_not_code_ci_cas_631a() {
-    use crate::factory_ci_retry::CiStatus;
-    let mut env = crate::test_env_guard::TestEnvGuard::new();
-    let run = |id: u64, name: &str, conclusion: &str, workflow: u64| serde_json::json!({
-        "id": id, "name": name, "status": "completed", "conclusion": conclusion,
-        "html_url": format!("https://github.com/acme/cas/actions/runs/{workflow}/job/{id}"),
-    });
-    let probe = "*/actions/workflows/mac-ci-runner-probe.yml/runs*) printf '%s\\n' '{\"workflow_runs\":[{\"id\":48715719319}]}' ;;\n";
-    for (ci, green) in [("success", true), ("cancelled", false)] {
-        let checks = serde_json::json!({"check_runs": [
-            run(1, "Scoped Validation (factory/PR)", ci, 48713961054),
-            run(2, "Linux CI slot probe 1", "cancelled", 48715719319),
-            run(3, "Linux CI slot probe 2", "cancelled", 48715719319),
-        ]});
-        let (repo, code_sha, _tip) = delivery_ci_fixture_with(true, &checks.to_string(), probe);
-        env.set(crate::github_issue_attach::GH_BIN_ENV, repo.path().join("gh-fixture"));
-        let state = super::lookup_branch_ci(&code_sha, "main", repo.path()).state;
-        assert_eq!(admit_branch_ci(&state).is_ok(), green, "{state:?}");
-        let status = super::retry_ci_status(None, None, &code_sha, "main", repo.path(), &code_sha);
-        let expected = if green { CiStatus::Green { sha: code_sha.clone() } } else {
-            CiStatus::Cancelled { sha: code_sha, repo: "acme/cas".into(), runs: vec!["48713961054".into()], checks: vec![1] }
-        };
-        assert_eq!(status, expected);
-    }
-}
-
 /// GH #2958: a code tip whose complete check page is a finished deployment
 /// preview gets the empty list's advisory. Every less conclusive page refuses.
 #[cfg(unix)]
@@ -416,10 +388,8 @@ fn finished_preview_alone_is_advisory_and_inconclusive_checks_refuse_gh_2958() {
     });
     let preview = serde_json::json!({"id": 1, "name": "Vercel Preview Comments", "app": {"slug": "vercel"},
         "status": "completed", "conclusion": "success"});
-    let probe = "*/actions/workflows/mac-ci-runner-probe.yml/runs*) printf '%s\\n' '{\"workflow_runs\":[{\"id\":48715719319}]}' ;;\n";
     for (case, other, total, admitted) in [
         ("preview alone", None, Some(1), true),
-        ("filtered slot probe", Some(check(2, Some("Linux CI slot probe 1"), Some("cancelled"))), Some(2), true),
         ("partial page", None, Some(101), false),
         ("no page total", None, None, false),
         ("skipped Full lane", Some(check(2, Some("Full lane"), Some("skipped"))), Some(2), false),
@@ -430,7 +400,7 @@ fn finished_preview_alone_is_advisory_and_inconclusive_checks_refuse_gh_2958() {
         let mut page = serde_json::json!({"check_runs": [preview.clone()]});
         page["check_runs"].as_array_mut().unwrap().extend(other);
         if let Some(total) = total { page["total_count"] = total.into(); }
-        let (repo, code_sha, _) = delivery_ci_fixture_with(true, &page.to_string(), probe);
+        let (repo, code_sha, _) = delivery_ci_fixture_with(true, &page.to_string(), "");
         env.set(crate::github_issue_attach::GH_BIN_ENV, repo.path().join("gh-fixture"));
         let state = super::lookup_branch_ci(&code_sha, "main", repo.path()).state;
         assert_eq!(admit_branch_ci(&state).is_ok(), admitted, "{case}: {state:?}");

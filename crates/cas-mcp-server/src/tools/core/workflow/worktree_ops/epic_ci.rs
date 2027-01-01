@@ -187,6 +187,13 @@ pub(crate) fn epic_tip_ci_proof(
             Err(_) => {}
         }
     }
+    // Only where GitHub requires nothing: a required check is never waived.
+    if required.is_empty()
+        && let Some(landing) = candidates.first()
+        && cas_landing::no_ci::runs_no_ci(cwd, landing, default, true)
+    {
+        return Ok(format!("the repository runs no CI on {landing} and requires no check, so containment is the proof"));
+    }
     Err(refusal.unwrap_or_else(|| "no default-branch commit to read CI on".to_string()))
 }
 

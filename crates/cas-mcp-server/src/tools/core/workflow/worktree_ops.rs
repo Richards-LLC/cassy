@@ -22,7 +22,7 @@ pub use branch_ci::delivery_tip_ci_conclusion;
 pub use branch_ci::{delivery_ci_pending, retry_ci_status, standing_ci_reads};
 pub use branch_ci::check_suite_passed;
 pub use landing_candidate::{REVIEW_HOLD_REASONS, candidate_ci_status, stage_parked, withdraw};
-pub(crate) use branch_ci::{delivery_tip_rust_tests};
+
 
 // Epic close has stricter required-check and exact-tree rules than lane CI.
 pub(crate) use epic_ci::epic_tip_ci_proof;

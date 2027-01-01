@@ -11,7 +11,7 @@ pub(super) use cas_landing::branch_ci::{
     fetch_branch_ci, fetch_branch_ci_within, gh_api_get, standing_ci_reads_within,
 };
 use cas_landing::branch_ci::{
-    check_run_failed, check_run_unfinished, check_run_workflow_id, delivery_tip_ci_runs,
+    check_run_failed, check_run_unfinished, check_run_workflow_id, 
     is_test_check_run, select_latest_check_runs,
 };
 
@@ -342,27 +342,6 @@ pub fn delivery_ci_pending(root: Option<&Path>, branch: &str, target: &str, cwd:
         lookup_branch_ci(branch, target, cwd).state,
         BranchCiState::Pending { .. } | BranchCiState::CodePending { .. }
     )
-}
-
-/// Workflow job names in `.github/workflows/ci.yml` that execute Rust tests
-/// (C-rest #3). Kept in parity with `ci.yml` by cross-language tests.
-pub const DELIVERY_TIP_RUST_TEST_JOBS: &[&str] = &[
-    "Scoped Validation (factory/PR)",
-    "Fast Validation — suite shard",
-];
-
-/// GH #2320: the exact tip's lane CI verdict, and whether a lane job that
-/// runs this delivery's Rust tests passed there (`Scoped Validation (factory/PR)`
-/// or a `Fast Validation — suite shard`). A lint, typecheck, docs check or the
-/// archive build never counts.
-pub(crate) fn delivery_tip_rust_tests(sha: &str, cwd: &Path) -> (&'static str, bool) {
-    match delivery_tip_ci_runs(sha, cwd) {
-        Ok((conclusion, runs)) => (conclusion, conclusion == "success" && runs.iter().any(|run|
-            run.get("conclusion").and_then(serde_json::Value::as_str) == Some("success")
-                && run.get("name").and_then(serde_json::Value::as_str).is_some_and(|name|
-                    DELIVERY_TIP_RUST_TEST_JOBS.iter().any(|job| name.contains(job))))),
-        Err(_) => ("unknown", false),
-    }
 }
 
 /// Prefer tip CI that contains code checks: a multi-commit push runs CI there.

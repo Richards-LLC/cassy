@@ -1017,11 +1017,6 @@ bug_families:
     title: Worktree merge publishes its detached candidate with compare-and-swap before moving the shared local target
     tasks: [cas-53f2, cas-7daf]
     journeys: [FACTORY-MERGE]
-  merge-queue-wrapper-run-citation:
-    title: Canonical queue wrapper CI and punctuated run citations authorize exact landed-tree evidence
-    tasks: [cas-f448]
-    invariants: [FACTORY-MERGE-QUEUE-CI-IDENTITY]
-    journeys: [FACTORY-CLOSE]
   mirror-secret-shapes:
     title: Commander preserves ordinary sk-containing words while redacting long key-shaped SK credentials
     found: '2026-11-06'
@@ -2092,7 +2087,6 @@ bug_families:
     title: Expired or orphaned train advancement cannot indefinitely hold approved deliveries or append requests
     tasks: [cas-deb2]
     journeys: [FACTORY-MERGE]
-    invariants: [FACTORY-MERGE-QUEUE-CI-IDENTITY]
     statement: >-
       Publish one queued delivery, hold the next on its verification dispatch, then
       approve that dispatch while an earlier advancement owner remains stalled.
@@ -4187,10 +4181,9 @@ invariants:
   FACTORY-RELEASE-CLOSEOUT:
     statement: Release receipts stamp the reconciler version; binaries older than the tag record stale refusals without effects, and qualified binaries replay unstamped or below-tag outcomes once. Release finalization closes unchanged approved shipped members independently, preserves already-closed outcomes and leaves REVIEW_MISSING as an individual residual; preview produces the same decisions without store or cache writes. Release replay preserves immutable delivery cycles, committed member outcomes and named exceptions; parent closure requires complete shipped children and explicit independent acceptance, and missing coverage queues one existing epic proof cycle under the recorded release identity without requiring a registered caller.
     check: Run newer_reconciler_replays_stale_operation_once_cas_cf7c for legacy, older, equal and newer recorded versions, stale runtime refusal, one qualified replay and stable delivery intents/notice identity. Run published_train_closes_members_independently_cas_734b (real store, verification on, review SHA different from tag, peer-approved source distinct from the landed head, local synthetic candidate bound to the source and shipped tree, different-source and unshipped-tree candidates held, unrelated-head approval held, bound report, equal base/anchor, already closed, missing approval, stale generation and zero-write preview), release_replay_recovers_after_committed_effect_and_supervisor_turnover, queue_landed_premerge_candidate_closes_cas_192b0, landed_requires_a_delivered_idle_train_whose_lane_is_on_trunk and release_operation_recovers_checkpoint_and_serializes_same_identity. Run unregistered_reconcile_queues_parent_review_cas_d47d through actual reconcile with closed shipped children; assert the release-owned pending dispatch, independent reviewer, absent verdict and stable replay. Require crash recovery, stable adapter notice intent, deleted parent branch, dead owner adoption, mismatched child coverage queued once, accepted parent/train lifecycle and no direct train closure on task creation. Actual isolated gabber release replay belongs to release batch proof after adapter integration.
-  FACTORY-MERGE-QUEUE-CI-IDENTITY:
-    statement: Successful canonical or legacy merge-group CI evidence can prove an exact landed delivery, including punctuated run citations, while unrelated or failed runs remain refused.
-    check: Run supervisor_close_reuses_landed_queue_proof_cas_4386, direct_to_main_close_reuses_queue_after_capped_receipt_cas_d4310_cas_fe831 and supervisor_close_keeps_scoped_obligation_without_queue_proof_cas_4386 through the close handler. Require legacy and full-validation wrapper receipts, a trailing colon and automatic discovery; retain event/status/repository/workflow/tree/artifact/containment refusals.
-    bug: {task: cas-f448}
+  FACTORY-NO-CI-ADMISSION:
+    statement: A delivery merges and closes without CI evidence only where the repository's own workflows provably run none on it; a required check, a failed or owed run, a configured CI workflow or an unreadable answer still holds it.
+    check: Run epic_close_needs_no_ci_where_the_repository_runs_none, deliberate_review_exemptions_require_green_lane_ci_cas_5a22 and caught_up_approval_lands_without_ci_only_where_none_runs through the close, release and merge handlers.
   FACTORY-MACHINE-COMMAND-SHAPE:
     statement: Exact structured executable-command redirects and registered bracketed gate tokens are admitted as machine identifiers while unknown gate tokens and rendered error narrative remain refused.
     check: Run test_human_message_assertions_use_behavior_or_machine_ids in scripts/test-check-test-shape.py; accept redirect_command equality for cas cloud project set and reject the equivalent error.message sentence. Run workflow_app_tests::factory_worker_check::worker_proofs_include_fixed_guards_before_an_unrelated_filter through real named-test admission; registered gate tokens reach Cargo and record proof, while unknown tokens, bracketed prose and prose appended to a token do neither.
@@ -5152,7 +5145,7 @@ journeys:
   - crates/cas-hooks/src/handlers/handlers_events/pre_tool/**
   - crates/cas-mcp-server/src/tools/service/server_handler.rs
   - crates/cas-mcp-server/src/tools/service/server_handler/**
-  invariants: [FACTORY-SELECTED-TEST-LOG, FACTORY-QUEUED-SOURCE-BOUNDARY, FACTORY-FINDING-PRIORITY, FACTORY-RECOVER-SHIPPED-IDENTITY, FACTORY-CLOSE-PAIR-SCHEMA, FACTORY-REFUSED-CLOSE-CORRECTION, FACTORY-CLI-PAYLOAD-SHAPE, FACTORY-ESCAPED-CALLER-SHAPE, FACTORY-MERGE-QUEUE-CI-IDENTITY, FACTORY-EXACT-TIMEOUT-RECOVERY, FACTORY-COMMIT-DIRECTORY, FACTORY-CLOSE-LATE-PARK, FACTORY-MACHINE-COMMAND-SHAPE, FACTORY-JS-STABILITY-RUNNER-ROOT]
+  invariants: [FACTORY-SELECTED-TEST-LOG, FACTORY-QUEUED-SOURCE-BOUNDARY, FACTORY-FINDING-PRIORITY, FACTORY-RECOVER-SHIPPED-IDENTITY, FACTORY-CLOSE-PAIR-SCHEMA, FACTORY-REFUSED-CLOSE-CORRECTION, FACTORY-CLI-PAYLOAD-SHAPE, FACTORY-ESCAPED-CALLER-SHAPE, FACTORY-NO-CI-ADMISSION, FACTORY-EXACT-TIMEOUT-RECOVERY, FACTORY-COMMIT-DIRECTORY, FACTORY-CLOSE-LATE-PARK, FACTORY-MACHINE-COMMAND-SHAPE, FACTORY-JS-STABILITY-RUNNER-ROOT]
   traffic: {share_pct: null, basis: No per-workflow usage instrumentation.}
 - id: CLI-RELEASE
   name: Prepare and publish a release train

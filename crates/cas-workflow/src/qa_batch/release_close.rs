@@ -834,7 +834,9 @@ fn reconcile_members_with<E: DeliveryEvidence + ReviewEvidence + ?Sized, O: From
                         // without rewriting history during a cut preview.
                         && (task.deliverables.effective_merge_ci_admission() == cas_types::MergeCiAdmission::Green
                             || (task.deliverables.effective_merge_ci_admission() == cas_types::MergeCiAdmission::Advisory
-                                && cas_landing::branch_ci::delivery_tip_ci_conclusion(anchor, repo) == "success"))
+                                && (cas_landing::branch_ci::delivery_tip_ci_conclusion(anchor, repo) == "success"
+                                    || cas_landing::task_target::resolve_default_branch(repo).is_ok_and(|default|
+                                        cas_landing::no_ci::runs_no_ci(repo, anchor, &default, false)))))
                 }) {
                     return Err("LANE_CI_MISSING".into());
                 }

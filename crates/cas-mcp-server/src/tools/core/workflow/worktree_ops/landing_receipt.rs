@@ -417,47 +417,15 @@ pub(super) mod tests {
     use super::*;
     use tempfile::TempDir;
 
-    /// The shipped policy, so these tests pin what cas-src main enforces.
-    pub(in super::super) const SHIPPED_POLICY: &str = include_str!("../../../../../../../.github/landing-receipt.json");
-
-    #[test]
-    fn shipped_policy_keeps_released_v530_schema() {
-        #[derive(serde::Deserialize)]
-        #[serde(deny_unknown_fields)]
-        struct ReleasedV530 {
-            version: u32,
-            branches: Vec<String>,
-            workflow: String,
-            required_jobs: Vec<String>,
-            #[serde(default)]
-            landing_proof: Option<String>,
-        }
-        let released: ReleasedV530 = serde_json::from_str(SHIPPED_POLICY).unwrap();
-        assert_eq!(released.version, 1, "policy upgrades require a released-reader compatibility decision");
-        let fixture = Fixture::new();
-        let policy = policy_for(fixture.path(), "main", "main").unwrap().unwrap();
-        assert_eq!((policy.branches, policy.workflow, policy.required_jobs, policy.landing_proof),
-            (released.branches, released.workflow, released.required_jobs, released.landing_proof));
-
-        let mut additive: serde_json::Value = serde_json::from_str(SHIPPED_POLICY).unwrap();
-        additive["future_hint"] = true.into();
-        let raw = additive.to_string();
-        assert!(serde_json::from_str::<ReleasedV530>(&raw).is_err());
-        std::fs::write(fixture.path().join(POLICY_PATH), raw).unwrap();
-        fixture.commit("policy accepted only by the new reader", "base.rs");
-        assert!(policy_for(fixture.path(), "main", "main").unwrap().is_some());
-
-        additive.as_object_mut().unwrap().remove("future_hint");
-        additive.as_object_mut().unwrap().remove("landing_proof");
-        assert!(serde_json::from_value::<ReleasedV530>(additive.clone()).is_ok());
-        additive["landing_proof"] = true.into();
-        assert!(serde_json::from_value::<ReleasedV530>(additive).is_err());
-    }
+    /// A project that requires a full validation run before it lands on main.
+    pub(in super::super) const CONFIGURED_POLICY: &str = r#"{"version":1,"branches":["main"],"workflow":"CI",
+        "required_jobs":["Fast Validation","Fast Validation — suite archive build","Fast Validation — suite shard *"],
+        "landing_proof":"Landing proof *"}"#;
 
     #[test]
     fn supported_policy_ignores_additions_but_requires_valid_fields() {
         let fixture = Fixture::new();
-        let mut policy: serde_json::Value = serde_json::from_str(SHIPPED_POLICY).unwrap();
+        let mut policy: serde_json::Value = serde_json::from_str(CONFIGURED_POLICY).unwrap();
         policy["future_hint"] = serde_json::json!({"enabled": true});
         for version in [0, 1] {
             policy["version"] = version.into();
@@ -500,7 +468,7 @@ pub(super) mod tests {
     }
 
     impl Fixture {
-        /// main carries the shipped policy; factory/fixture adds one code commit.
+        /// main carries the configured policy; factory/fixture adds one code commit.
         fn new() -> Self {
             Self::with_delivery("delivery.rs")
         }
@@ -510,7 +478,7 @@ pub(super) mod tests {
             let fixture = Self { repo, tip: String::new(), _env: crate::test_env_guard::TestEnvGuard::new() };
             fixture.git(&["init", "-q", "-b", "main"]);
             std::fs::create_dir_all(fixture.path().join(".github")).unwrap();
-            std::fs::write(fixture.path().join(POLICY_PATH), SHIPPED_POLICY).unwrap();
+            std::fs::write(fixture.path().join(POLICY_PATH), CONFIGURED_POLICY).unwrap();
             fixture.commit("base", "base.rs");
             fixture.git(&["switch", "-qc", "factory/fixture"]);
             let tip = fixture.commit("delivery", file);

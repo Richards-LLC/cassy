@@ -523,6 +523,7 @@ async fn landed_epic_ci_close_cas_7e91e(
         checks,
         override_requested,
         None,
+        None,
     )
     .await
     .0
@@ -539,6 +540,7 @@ async fn landed_epic_close_gh2825(
     checks: &str,
     override_requested: bool,
     proof: Option<bool>,
+    workflow: Option<&str>,
 ) -> (EpicCloseRun, String) {
     let gh = format!(
         r#"#!/bin/sh
@@ -563,6 +565,12 @@ esac
         0,
         "#!/bin/sh\ncat >/dev/null\n",
         |p| {
+            if let Some(workflow) = workflow {
+                std::fs::create_dir_all(p.join(".github/workflows")).unwrap();
+                std::fs::write(p.join(".github/workflows/w.yml"), workflow).unwrap();
+                git(p, &["add", ".github"]);
+                git(p, &["commit", "-q", "-m", "workflow"]);
+            }
             let old = rev_parse_local(p, "main");
             std::fs::write(p.join("delivery.js"), "export const delivered = true;\n").unwrap();
             git(p, &["add", "delivery.js"]);
@@ -634,7 +642,7 @@ async fn epic_close_falls_back_to_exact_sha_ci_without_required_check_metadata_g
         ("token lacks the scope", &no_scope, green, None, false),
         ("transport failure", &transport, green, None, false),
     ] {
-        let (run, sha) = landed_epic_close_gh2825(no_queue, protection, checks, false, proof).await;
+        let (run, sha) = landed_epic_close_gh2825(no_queue, protection, checks, false, proof, None).await;
         assert_eq!(run.task.status == TaskStatus::Closed, closes, "{case}: {}", run.text);
         assert_eq!(run.is_error, !closes, "{case}: {}", run.text);
         if !closes {
@@ -645,6 +653,30 @@ async fn epic_close_falls_back_to_exact_sha_ci_without_required_check_metadata_g
                 run.text
             );
         }
+    }
+}
+
+/// A repository whose workflows only publish has no CI to wait for. Anything
+/// that says CI is configured keeps the refusal.
+#[cfg(unix)]
+#[tokio::test]
+async fn epic_close_needs_no_ci_where_the_repository_runs_none() {
+    let none_required = r#"printf '%s\n' '{"checks":[],"contexts":[]}'"#;
+    let required = r#"printf '%s\n' '{"checks":[{"context":"Tests","app_id":null}]}'"#;
+    let none = r#"{"check_runs":[]}"#;
+    let red = r#"{"check_runs":[{"name":"Release","status":"completed","conclusion":"failure"}]}"#;
+    let publishing = "on:\n  push:\n    branches: [main]\n    paths: [Cargo.toml]\n  workflow_dispatch:\njobs: {}\n";
+    let owed = publishing.replace("Cargo.toml", "'*.js'");
+    for (case, workflow, protection, checks, closes) in [
+        ("publishing only", publishing, none_required, none, true),
+        ("required check", publishing, required, none, false),
+        ("failed publication", publishing, none_required, red, false),
+        ("publication owed", owed.as_str(), none_required, none, false),
+        ("CI on every push", "on: [push]\njobs: {}\n", none_required, none, false),
+    ] {
+        let (run, _) = landed_epic_close_gh2825(
+            r#"{"data":{"repository":{"mergeQueue":null}}}"#, protection, checks, false, None, Some(workflow)).await;
+        assert_eq!(run.task.status == TaskStatus::Closed, closes, "{case}: {}", run.text);
     }
 }
 

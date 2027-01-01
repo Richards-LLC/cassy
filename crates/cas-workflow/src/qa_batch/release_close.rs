@@ -352,14 +352,10 @@ fn same_repo(repo: &Path, expected: &Path) -> bool {
     matches!((key(repo), key(expected)), (Some(a), Some(b)) if a == b)
 }
 
-/// A delivery of Cassy itself, which runs and requires no CI.
-fn runs_no_ci(repo: &Path, task: &Task, anchor: &str) -> bool {
-    let start = task.deliverables.factory_branch_start.as_ref();
-    let branch = task.deliverables.parked_branch.as_deref().or(start.map(|start| start.branch.as_str()));
-    let target = task.deliverables.work_target.as_ref().or(start.map(|start| &start.work_target));
-    let (Some(branch), Some(target), Ok(default)) = (branch, target, cas_landing::task_target::resolve_default_branch(repo)) else { return false };
-    cas_landing::ci_triggers::runs_no_ci(repo, &[anchor], branch, &target.target_branch, &default,
-        cas_landing::ci_triggers::Landing::Ahead)
+fn ci_retired(repo: &Path) -> bool {
+    use cas_landing::branch_ci::{BRANCH_CI_LOOKUP_TIMEOUT, ci_retired};
+    crate::github_repo::resolve_origin(repo, &crate::github_repo::gh_binary(), BRANCH_CI_LOOKUP_TIMEOUT)
+        .is_ok_and(|origin| ci_retired(&origin.canonical))
 }
 
 pub fn delivery_base(repo: &Path, anchor: &str, target: &str) -> Option<String> {
@@ -844,7 +840,7 @@ fn reconcile_members_with<E: DeliveryEvidence + ReviewEvidence + ?Sized, O: From
                         // without rewriting history during a cut preview.
                         && (task.deliverables.effective_merge_ci_admission() == cas_types::MergeCiAdmission::Green
                             || (task.deliverables.effective_merge_ci_admission() == cas_types::MergeCiAdmission::Advisory
-                                && (runs_no_ci(repo, &task, anchor)
+                                && (ci_retired(repo)
                                     || cas_landing::branch_ci::delivery_tip_ci_conclusion(anchor, repo) == "success")))
                 }) {
                     return Err("LANE_CI_MISSING".into());

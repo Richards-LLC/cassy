@@ -801,13 +801,13 @@ fn moved_origin_with_upstream_uses_canonical_ci_and_refuses_red_cas_28c8() {
     }
     let gh = repo.path().join("gh-fixture");
     crate::test_paths::warm_stub(&gh, &format!(
-        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> canonical-requests.log\ncase \"$1 $2 $3\" in\n'repo view pippenz/cas') printf '%s\\n' '{{\"nameWithOwner\":\"Richards-LLC/cassy\"}}'; exit 0 ;;\nesac\ncase \"$4\" in\nrepos/Richards-LLC/cassy/commits/{tip}/check-runs) printf '%s\\n' '{{\"check_runs\":[{{\"name\":\"Scoped Validation\",\"status\":\"completed\",\"conclusion\":\"failure\"}}]}}' ;;\n*) printf '%s\\n' 'HTTP 422: No commit found for SHA' >&2; exit 1 ;;\nesac\n"
+        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> canonical-requests.log\ncase \"$1 $2 $3\" in\n'repo view pippenz/cas') printf '%s\\n' '{{\"nameWithOwner\":\"acme/renamed\"}}'; exit 0 ;;\nesac\ncase \"$4\" in\nrepos/acme/renamed/commits/{tip}/check-runs) printf '%s\\n' '{{\"check_runs\":[{{\"name\":\"Scoped Validation\",\"status\":\"completed\",\"conclusion\":\"failure\"}}]}}' ;;\n*) printf '%s\\n' 'HTTP 422: No commit found for SHA' >&2; exit 1 ;;\nesac\n"
     ));
     env.set(crate::github_issue_attach::GH_BIN_ENV, &gh);
     let lookup = super::lookup_branch_ci("factory/ci-fixture", "main", repo.path());
     let receipt = super::describe_branch_ci_lookup("factory/ci-fixture", &lookup);
     assert!(
-        receipt.contains("repos/Richards-LLC/cassy/commits/"),
+        receipt.contains("repos/acme/renamed/commits/"),
         "{receipt}"
     );
     let state = lookup.state;
@@ -824,7 +824,7 @@ fn moved_origin_with_upstream_uses_canonical_ci_and_refuses_red_cas_28c8() {
     );
     assert!(
         requests.contains(&format!(
-            "repos/Richards-LLC/cassy/commits/{tip}/check-runs"
+            "repos/acme/renamed/commits/{tip}/check-runs"
         )),
         "{requests}"
     );
@@ -881,7 +881,7 @@ fn ssh_factory_worktree_confirms_green_lane_ci_cas_e1ca() {
             "remote",
             "set-url",
             "origin",
-            "git@github.com:Richards-LLC/cassy.git",
+            "git@github.com:acme/renamed.git",
         ],
         vec![
             "worktree",
@@ -905,7 +905,7 @@ fn ssh_factory_worktree_confirms_green_lane_ci_cas_e1ca() {
     crate::test_paths::warm_stub(
         &gh,
         &format!(
-            "#!/bin/sh\ncase \"$1 $2 $3\" in\n'repo view Richards-LLC/cassy') printf '%s\\n' '{{\"nameWithOwner\":\"Richards-LLC/cassy\"}}'; exit 0 ;;\nesac\ncase \"$4\" in\nrepos/Richards-LLC/cassy/commits/{tip}/check-runs) printf '%s\\n' '{{\"check_runs\":[{{\"name\":\"Scoped Validation\",\"status\":\"completed\",\"conclusion\":\"success\"}}]}}' ;;\n*) exit 97 ;;\nesac\n"
+            "#!/bin/sh\ncase \"$1 $2 $3\" in\n'repo view acme/renamed') printf '%s\\n' '{{\"nameWithOwner\":\"acme/renamed\"}}'; exit 0 ;;\nesac\ncase \"$4\" in\nrepos/acme/renamed/commits/{tip}/check-runs) printf '%s\\n' '{{\"check_runs\":[{{\"name\":\"Scoped Validation\",\"status\":\"completed\",\"conclusion\":\"success\"}}]}}' ;;\n*) exit 97 ;;\nesac\n"
         ),
     );
     env.set(crate::github_issue_attach::GH_BIN_ENV, &gh);
@@ -914,7 +914,7 @@ fn ssh_factory_worktree_confirms_green_lane_ci_cas_e1ca() {
     let receipt = super::describe_branch_ci_lookup("factory/alice", &lookup);
     assert!(
         receipt.contains(&format!(
-            "repos/Richards-LLC/cassy/commits/{tip}/check-runs"
+            "repos/acme/renamed/commits/{tip}/check-runs"
         )),
         "{receipt}"
     );

@@ -979,27 +979,23 @@ esac
     }
 }
 
-/// A one-line web change, approved, catches up with main and merges again. In
-/// Cassy, which only publishes, no check can ever appear on it, so the kept
-/// approval lands it. Another repository, configured CI, an external status or
-/// another forge holds it.
+/// A one-line web change, approved, catches up with main and merges again.
+/// Cassy runs no CI, so the kept approval lands it. Another repository still
+/// owes lane CI, and an unpublished source still lands nowhere.
 #[test]
-fn caught_up_approval_lands_without_ci_only_where_none_runs() {
+fn caught_up_approval_owes_no_ci_only_in_cassy() {
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-    let release = "on:\n  push:\n    branches:\n      - main\n    paths:\n      - cas-cli/Cargo.toml\n  workflow_dispatch:\njobs: {}\n";
-    let install = "on:\n  release:\n    types: [published]\n  workflow_dispatch:\njobs: {}\n";
-    let lane = "on:\n  push:\n    branches: ['factory/**']\njobs: {}\n";
-    let github = "git@github.com:org/verdict.git";
-    let quiet = r#"{"statuses":[],"total_count":0}"#;
-    let pending = r#"{"statuses":[{"context":"ci/external","state":"pending"}],"total_count":1}"#;
-    let cassy = "Richards-LLC/cassy";
-    for (file, other, origin, repository, statuses, lands) in [
-        ("install-path-proof.yml", install, github, cassy, quiet, true),
-        ("install-path-proof.yml", install, github, "org/verdict", quiet, false),
-        ("lane.yml", lane, github, cassy, quiet, false),
-        ("install-path-proof.yml", install, github, cassy, pending, false),
-        ("install-path-proof.yml", install, "https://gitlab.com/org/verdict.git", cassy, quiet, false),
+    let none = r#"echo '{"total_count":0,"check_runs":[]}'"#;
+    let pending = r#"echo '{"total_count":1,"check_runs":[{"name":"Publish","status":"in_progress"}]}'"#;
+    let missing = "echo 'gh: No commit found for SHA (HTTP 422)' >&2; exit 1";
+    let policy = ".github/landing-receipt.json";
+    for (repository, checks, on_main, refusal) in [
+        ("Richards-LLC/cassy", none, "main.md", None),
+        ("Richards-LLC/cassy", pending, policy, None),
+        ("Richards-LLC/cassy", missing, "main.md", Some("G-107")),
+        ("org/verdict", none, "main.md", Some("G-108")),
     ] {
+        let origin = &format!("git@github.com:{repository}.git");
         let ApprovedTrainDelivery { _env: mut env, dir, root, core, mut task, source, .. } =
             train_delivery_with_origin("main", None, Some("hub-web/src/app.ts"), TrainOrigin::Named);
         let repo = dir.path();
@@ -1020,21 +1016,17 @@ case "$1 $2" in
   'api graphql') echo '{"data":{"repository":{"mergeQueue":null}}}'; exit 0 ;;
 esac
 case "$4" in
-  */check-runs) echo '{"total_count":0,"check_runs":[]}' ;;
-  */status) echo 'STATUSES' ;;
-  */protection/required_status_checks) echo '{"checks":[]}' ;;
-  */rules/branches/main) echo '[]' ;;
+  */check-runs) CHECKS ;;
   *) exit 1 ;;
 esac
-"#.replace("STATUSES", statuses).replace("org/verdict", repository));
+"#.replace("CHECKS", checks).replace("org/verdict", repository));
         env.set(crate::github_issue_attach::GH_BIN_ENV, &gh);
         let bare = repo.join(".git/origin.git");
         run(repo, &["config", &format!("url.{}.insteadOf", bare.display()), origin]);
         run(repo, &["remote", "set-url", "origin", origin]);
         record_approval(&root, &dispatch, &dispatch.owner_agent_id);
-        std::fs::create_dir_all(repo.join(".github/workflows")).unwrap();
-        commit_file(repo, ".github/workflows/release.yml", release, "publish from main");
-        commit_file(repo, &format!(".github/workflows/{file}"), other, "second workflow");
+        std::fs::create_dir_all(repo.join(".github")).unwrap();
+        commit_file(repo, on_main, r#"{"version":1,"branches":["main"],"workflow":"CI","required_jobs":["Tests"]}"#, "main moves");
         run(repo, &["push", "-q", "origin", "main"]);
         let worker = root.join("worktrees/worker");
         run(&worker, &["merge", "-q", "--no-edit", "main"]);
@@ -1045,8 +1037,8 @@ esac
         store.update(&parked).unwrap();
 
         let merged = runtime.block_on(core.worktree_merge("factory/worker", false, Some(&task.id), true, Some(false), false, None));
-        assert_eq!(landed(repo, &caught_up, "origin/main"), lands, "{merged:?}");
-        assert_eq!(crate::gates::codes_in(&format!("{merged:?}")).contains(&"G-108"), !lands, "{merged:?}");
+        assert_eq!(landed(repo, &caught_up, "origin/main"), refusal.is_none(), "{merged:?}");
+        assert!(refusal.is_none_or(|code| crate::gates::codes_in(&format!("{merged:?}")).contains(&code)), "{merged:?}");
         assert_eq!(cas_store::get_latest_verification_dispatch(&root, &task.id).unwrap().unwrap().id, dispatch.id,
             "the approval of {source} carries over");
     }

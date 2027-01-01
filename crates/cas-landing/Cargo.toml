@@ -20,15 +20,12 @@ cas-factory-ops = { path = "../cas-factory-ops" }
 
 anyhow.workspace = true
 chrono = { version = "0.4", features = ["serde"] }
-regex = "1.11"
 rmcp = { version = "3.10", features = ["server", "macros", "transport-io", "client", "transport-child-process", "transport-streamable-http-client-reqwest", "reqwest-tls-no-provider"] }
 rusqlite = { version = "0.39", features = ["bundled", "backup"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-serde_yaml = "0.9"
 sha2 = "0.10.9"
 tempfile = "3.14"
-urlencoding = "2.1"
 
 [dev-dependencies]
 cas-runtime = { path = "../cas-runtime", features = ["test-support"] }

@@ -50,6 +50,11 @@ pub(super) fn policy_for(cwd: &Path, target: &str, tip: &str) -> Result<Option<P
     if ci_git(cwd, &["cat-file", "-e", &spec], deadline).is_err() {
         return Ok(None);
     }
+    if crate::github_repo::resolve_origin(cwd, &crate::github_repo::gh_binary(), BRANCH_CI_LOOKUP_TIMEOUT)
+        .is_ok_and(|origin| cas_landing::branch_ci::ci_retired(&origin.canonical))
+    {
+        return Ok(None);
+    }
     let raw = ci_git(cwd, &["show", &spec], deadline).map_err(PolicyError::Invalid)?;
     // Read the version before the rest: a future schema may change required
     // fields, but its refusal must still explain how to upgrade the reader.

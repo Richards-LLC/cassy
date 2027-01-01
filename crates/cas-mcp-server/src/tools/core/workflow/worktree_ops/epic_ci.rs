@@ -1,9 +1,86 @@
 //! Epic-close CI authority: required checks, or the exact merge's proven tree.
 
-use super::{BRANCH_CI_LOOKUP_TIMEOUT, GhApiOutput, ci_git, fetch_branch_ci};
-use cas_landing::required_checks::{RequiredCheck, required_checks};
+use super::{BRANCH_CI_LOOKUP_TIMEOUT, GhApiOutput, ci_git, fetch_branch_ci, gh_api_get};
 use serde_json::Value;
 use std::path::Path;
+
+#[derive(serde::Deserialize)]
+struct RequiredCheck {
+    context: String,
+    app_id: Option<i64>,
+}
+
+/// GitHub's definitive answers that the branch has no required-check metadata
+/// to give: a plan without branch protection (403 "Upgrade to GitHub ... or
+/// make this repository public"), an unprotected branch (404 "Branch not
+/// protected") or a protected one that requires no status checks (404
+/// "Required status checks not enabled"). A rate limit, a missing token scope or a transport failure is
+/// not one of them: those say nothing about what the repository requires.
+fn declares_no_required_checks(output: &GhApiOutput) -> bool {
+    let stderr = String::from_utf8_lossy(&output.stderr).to_ascii_lowercase();
+    let body: Value = serde_json::from_slice(&output.stdout).unwrap_or(Value::Null);
+    let message = body
+        .get("message")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let body_status = match body.get("status") {
+        Some(Value::String(status)) => status.clone(),
+        Some(Value::Number(status)) => status.to_string(),
+        _ => String::new(),
+    };
+    let refused = |code: &str, phrases: &[&str]| {
+        (body_status == code || stderr.contains(&format!("(http {code})")))
+            && phrases
+                .iter()
+                .all(|phrase| message.contains(*phrase) || stderr.contains(*phrase))
+    };
+    refused("403", &["upgrade to github", "make this repository public"])
+        || refused("404", &["branch not protected"])
+        || refused("404", &["required status checks not enabled"])
+}
+
+/// The checks the default branch requires. An empty list is GitHub saying the
+/// branch declares none (plan without protection, unprotected branch, or none
+/// configured). Any other failure to read them is an error.
+fn required_checks(output: GhApiOutput) -> Result<Vec<RequiredCheck>, String> {
+    let unavailable = "required-check metadata could not be read (API failure); cannot establish CI authority";
+    if !output.success {
+        if declares_no_required_checks(&output) {
+            return Ok(Vec::new());
+        }
+        return Err(format!("{unavailable}: {}", output.status));
+    }
+    let value: Value = serde_json::from_slice(&output.stdout).map_err(|_| unavailable)?;
+    let mut checks: Vec<RequiredCheck> = serde_json::from_value(
+        value
+            .get("checks")
+            .cloned()
+            .unwrap_or_else(|| serde_json::json!([])),
+    )
+    .map_err(|_| unavailable)?;
+    // Legacy protection metadata binds contexts without an app restriction.
+    if checks.is_empty() {
+        let contexts: Vec<String> = serde_json::from_value(
+            value
+                .get("contexts")
+                .cloned()
+                .unwrap_or_else(|| serde_json::json!([])),
+        )
+        .map_err(|_| unavailable)?;
+        checks = contexts
+            .into_iter()
+            .map(|context| RequiredCheck {
+                context,
+                app_id: None,
+            })
+            .collect();
+    }
+    if checks.iter().any(|check| check.context.trim().is_empty()) {
+        return Err(unavailable.into());
+    }
+    Ok(checks)
+}
 
 enum SkipPolicy {
     RejectSkipped,
@@ -63,26 +140,9 @@ fn matches_required(run: &Value, required: &RequiredCheck) -> bool {
             .is_none_or(|id| run.pointer("/app/id").and_then(Value::as_i64) == Some(id))
 }
 
-/// Every required context passed on `sha`. GitHub holds a context that has both
-/// a check run and a commit status to both. A status names no app, so it cannot
-/// meet an app's requirement. `runs` hold no failed or unfinished check.
-fn require_contexts(
-    sha: &str,
-    runs: &[Value],
-    required: &[RequiredCheck],
-    canonical: &str,
-    binary: &Path,
-    cwd: &Path,
-) -> Result<(), String> {
-    if required.is_empty() { return Ok(()); }
-    let statuses = cas_landing::branch_ci::commit_statuses(sha, cwd, canonical, binary)
-        .ok_or_else(|| format!("commit statuses on exact SHA {sha} could not be read in full"))?;
+fn require_coverage(runs: &[Value], required: &[RequiredCheck]) -> Result<(), String> {
     for check in required {
-        let posted = statuses.iter().filter(|status| status.get("context").and_then(Value::as_str) == Some(check.context.as_str()))
-            .map(|status| status.get("state").and_then(Value::as_str) == Some("success")).collect::<Vec<_>>();
-        let proven = runs.iter().any(|run| matches_required(run, check))
-            || (!posted.is_empty() && check.app_id.is_none_or(|id| id <= 0));
-        if !proven || posted.contains(&false) {
+        if !runs.iter().any(|run| matches_required(run, check)) {
             return Err(format!(
                 "necessary CI check {:?} (app {:?}) is missing or unsuccessful",
                 check.context, check.app_id
@@ -96,14 +156,23 @@ fn require_contexts(
 /// CI, else the first candidate's refusal.
 pub(crate) fn epic_tip_ci_proof(
     candidates: &[String],
-    branch: &str,
     default: &str,
-    squash: Option<&str>,
     cwd: &Path,
 ) -> Result<String, String> {
     let binary = crate::github_repo::gh_binary();
     let repo = crate::github_repo::resolve_origin(cwd, &binary, BRANCH_CI_LOOKUP_TIMEOUT)?;
-    let required = required_checks(&repo.canonical, default, cwd, &binary)?;
+    if let Some(landing) = candidates.first().filter(|_| cas_landing::branch_ci::ci_retired(&repo.canonical)) {
+        return Ok(format!("{} runs no CI, so containment at {landing} is the proof", repo.canonical));
+    }
+    let required = required_checks(gh_api_get(
+        &format!(
+            "repos/{}/branches/{}/protection/required_status_checks",
+            repo.canonical,
+            urlencoding::encode(default)
+        ),
+        cwd,
+        &binary,
+    ))?;
     let authority = if required.is_empty() {
         "none declared, so every check-run succeeded or was skipped".to_string()
     } else {
@@ -113,12 +182,6 @@ pub(crate) fn epic_tip_ci_proof(
             .collect::<Vec<_>>()
             .join(", ")
     };
-    if let Some(landing) = candidates.first()
-        && cas_landing::ci_triggers::runs_no_ci(cwd, &[landing], branch, default, default,
-            cas_landing::ci_triggers::Landing::Landed { squash })
-    {
-        return Ok(format!("the repository runs no CI on {landing} and requires no check, so containment is the proof"));
-    }
     let mut refusal = None;
     for sha in candidates {
         match exact_sha_ci_proof(sha, &required, &authority, &repo.canonical, &binary, cwd) {
@@ -143,7 +206,7 @@ fn exact_sha_ci_proof(
         sha,
         SkipPolicy::AcceptIntentionalSkips,
     )?;
-    require_contexts(sha, &target, required, canonical, binary, cwd)?;
+    require_coverage(&target, required)?;
     if !target.iter().any(|run| conclusion(run) == Some("success")) {
         return Err(format!("CI on {sha} has no successful post-merge check"));
     }
@@ -200,7 +263,7 @@ fn exact_sha_ci_proof(
         source,
         SkipPolicy::RejectSkipped,
     )?;
-    require_contexts(source, &proven, required, canonical, binary, cwd)?;
+    require_coverage(&proven, required)?;
     for skipped in required_skips {
         let app = skipped
             .pointer("/app/id")

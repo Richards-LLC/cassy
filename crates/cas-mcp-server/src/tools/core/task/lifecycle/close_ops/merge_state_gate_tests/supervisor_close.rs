@@ -523,7 +523,7 @@ async fn landed_epic_ci_close_cas_7e91e(
         checks,
         override_requested,
         None,
-        None,
+        ("acme/epic", "merged"),
     )
     .await
     .0
@@ -532,8 +532,7 @@ async fn landed_epic_ci_close_cas_7e91e(
 /// [`landed_epic_ci_close_cas_7e91e`] with the shell that answers the
 /// required-checks read and an optional `ASSEMBLY_PROOF` note (`Some(true)`
 /// covers the exact main SHA, `Some(false)` an older one without the
-/// delivery). `cassy` adds a workflow, how the epic landed and the repository
-/// GitHub names. Also returns the exact main SHA the gate reads.
+/// delivery). Also returns the exact main SHA the gate reads.
 #[cfg(unix)]
 async fn landed_epic_close_gh2825(
     queue: &str,
@@ -541,12 +540,8 @@ async fn landed_epic_close_gh2825(
     checks: &str,
     override_requested: bool,
     proof: Option<bool>,
-    cassy: Option<(&str, &str, &str)>,
+    (repository, landing): (&str, &str),
 ) -> (EpicCloseRun, String) {
-    let rules = if protection.contains("ruleset") { r#"[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"Tests"}]}}]"# } else { r#"[{"type":"deletion"}]"# };
-    let statuses = serde_json::from_str::<serde_json::Value>(checks).ok()
-        .and_then(|answer| answer.get("statuses").cloned()).unwrap_or_else(|| serde_json::json!([]));
-    let statuses = serde_json::json!({"total_count": statuses.as_array().unwrap().len(), "statuses": statuses});
     let gh = format!(
         r#"#!/bin/sh
 printf '%s\n' "$*" >> gh-requests.log
@@ -560,49 +555,36 @@ case "$1 $2" in
   case "$4" in
   repos/acme/epic/branches/main/protection/required_status_checks)
     {protection} ;;
-  repos/acme/epic/rules/branches/main) printf '%s\n' '{rules}' ;;
   repos/acme/epic/commits/$(git rev-parse origin/main)/check-runs)
     printf '%s\n' '{checks}' ;;
-  repos/acme/epic/commits/$(git rev-parse origin/main)/status) printf '%s\n' '{statuses}' ;;
   *) exit 97 ;;
   esac ;;
 *) exit 97 ;;
 esac
 "#
-    ).replace("acme/epic", cassy.map_or("acme/epic", |(_, _, repository)| repository));
+    ).replace("acme/epic", repository);
     let mut main_sha = String::new();
     let run = run_epic_close_fixture_cas_7e91e(
         0,
         "#!/bin/sh\ncat >/dev/null\n",
         |p| {
-            if let Some((workflow, _, _)) = cassy {
-                std::fs::create_dir_all(p.join(".github/workflows")).unwrap();
-                std::fs::write(p.join(".github/workflows/release.yml"), workflow).unwrap();
-                git(p, &["add", ".github"]);
-                git(p, &["commit", "-q", "-m", "workflow"]);
-                git(p, &["checkout", "-q", "-b", "landing"]);
-            }
             let old = rev_parse_local(p, "main");
             std::fs::write(p.join("delivery.js"), "export const delivered = true;\n").unwrap();
             git(p, &["add", "delivery.js"]);
             git(p, &["commit", "-q", "-m", "main integration"]);
-            let landing = cassy.map_or("direct", |(_, landing, _)| landing);
-            if cassy.is_some() {
-                git(p, &["branch", "epic/landed"]);
+            git(p, &["branch", "epic/landed", "main"]);
+            if landing == "rebased" {
+                git(p, &["commit", "-q", "--amend", "-m", "rebased integration"]);
+            }
+            git(p, &["push", "-q", "origin", "main", "epic/landed"]);
+            if landing == "stale" {
+                git(p, &["checkout", "-q", "epic/landed"]);
+                std::fs::write(p.join("late.js"), "export const late = true;\n").unwrap();
+                git(p, &["add", "late.js"]);
+                git(p, &["commit", "-q", "-m", "work after landing"]);
                 git(p, &["push", "-q", "origin", "epic/landed"]);
                 git(p, &["checkout", "-q", "main"]);
-                match landing {
-                    "merge" => git(p, &["merge", "-q", "--no-ff", "--no-edit", "landing"]),
-                    "squash" => {
-                        git(p, &["merge", "-q", "--squash", "landing"]);
-                        git(p, &["commit", "-q", "-m", "squash landing"])
-                    }
-                    _ => git(p, &["merge", "-q", "--ff-only", "landing"]),
-                };
-            } else {
-                git(p, &["branch", "epic/landed", "main"]);
             }
-            git(p, &["push", "-q", "origin", "main"]);
             main_sha = rev_parse_local(p, "main");
             let notes = proof.map_or_else(String::new, |current| {
                 let head = if current { &main_sha } else { &old };
@@ -668,7 +650,7 @@ async fn epic_close_falls_back_to_exact_sha_ci_without_required_check_metadata_g
         ("token lacks the scope", &no_scope, green, None, false),
         ("transport failure", &transport, green, None, false),
     ] {
-        let (run, sha) = landed_epic_close_gh2825(no_queue, protection, checks, false, proof, None).await;
+        let (run, sha) = landed_epic_close_gh2825(no_queue, protection, checks, false, proof, ("acme/epic", "merged")).await;
         assert_eq!(run.task.status == TaskStatus::Closed, closes, "{case}: {}", run.text);
         assert_eq!(run.is_error, !closes, "{case}: {}", run.text);
         if !closes {
@@ -682,45 +664,21 @@ async fn epic_close_falls_back_to_exact_sha_ci_without_required_check_metadata_g
     }
 }
 
-/// A repository whose workflows only publish has no CI to wait for. Anything
-/// that says CI is configured keeps the refusal.
 #[cfg(unix)]
 #[tokio::test]
-async fn epic_close_needs_no_ci_where_the_repository_runs_none() {
-    let none_required = r#"printf '%s\n' '{"checks":[],"contexts":[]}'"#;
+async fn epic_close_owes_no_ci_only_in_cassy() {
     let required = r#"printf '%s\n' '{"checks":[{"context":"Tests","app_id":null}]}'"#;
-    let ruleset = format!(": ruleset; {none_required}");
-    let answer = |runs: &[(&str, &str)], statuses: &[&str]| serde_json::json!({
-        "check_runs": runs.iter().map(|(name, conclusion)| serde_json::json!({"name": name, "status": "completed", "conclusion": conclusion})).collect::<Vec<_>>(),
-        "statuses": statuses.iter().map(|state| serde_json::json!({"context": "Tests", "state": state})).collect::<Vec<_>>(),
-    }).to_string();
-    let (release, tests) = (("Release", "success"), ("Tests", "success"));
-    let publishing = "on:\n  push:\n    branches: [main]\n    paths: [Cargo.toml]\n  workflow_dispatch:\njobs: {}\n";
-    let owed = publishing.replace("Cargo.toml", "delivery.js");
-    let globbed = publishing.replace("Cargo.toml", "'**/*.js'");
-    let cassy = "Richards-LLC/cassy";
-    for (case, workflow, landing, repository, protection, checks, closes) in [
-        ("publishing only", publishing, "merge", cassy, none_required, answer(&[], &[]), true),
-        ("squash GitHub recorded", publishing, "squash", cassy, none_required, answer(&[], &[]), true),
-        ("direct push", publishing, "direct", cassy, none_required, answer(&[], &[]), false),
-        ("another repository", publishing, "merge", "acme/epic", none_required, answer(&[], &[]), false),
-        ("required check", publishing, "merge", cassy, required, answer(&[], &[]), false),
-        ("check required by a ruleset", publishing, "merge", cassy, &ruleset, answer(&[], &[]), false),
-        ("unrelated check beside a ruleset requirement", publishing, "merge", cassy, &ruleset, answer(&[release], &[]), false),
-        ("ruleset requirement met by a status", publishing, "merge", cassy, &ruleset, answer(&[release], &["success"]), true),
-        ("required check and status pass", publishing, "merge", "acme/epic", required, answer(&[tests], &["success"]), true),
-        ("required check passes, status failed", publishing, "merge", "acme/epic", required, answer(&[tests], &["failure"]), false),
-        ("required check passes, status pending", publishing, "merge", "acme/epic", required, answer(&[tests], &["pending"]), false),
-        ("failed external status", publishing, "merge", cassy, none_required, answer(&[], &["failure"]), false),
-        ("failed publication", publishing, "merge", cassy, none_required, answer(&[("Release", "failure")], &[]), false),
-        ("publication owed", owed.as_str(), "squash", cassy, none_required, answer(&[], &[]), false),
-        ("publication path this cannot evaluate", globbed.as_str(), "merge", cassy, none_required, answer(&[], &[]), false),
-        ("CI on every push", "on: [push]\njobs: {}\n", "merge", cassy, none_required, answer(&[], &[]), false),
+    for (repository, landing, closes) in [
+        ("Richards-LLC/cassy", "merged", true),
+        ("Richards-LLC/cassy", "rebased", true),
+        ("Richards-LLC/cassy", "stale", false),
+        ("acme/epic", "merged", false),
+        ("acme/epic", "rebased", false),
     ] {
         let (run, _) = landed_epic_close_gh2825(r#"{"data":{"repository":{"mergeQueue":null}}}"#,
-            protection, &checks, false, None, Some((workflow, landing, repository))).await;
-        assert_eq!(run.task.status == TaskStatus::Closed, closes, "{case}: {}", run.text);
-        assert_eq!(crate::gates::codes_in(&run.text).contains(&"G-71"), !closes, "{case}: {}", run.text);
+            required, r#"{"check_runs":[]}"#, false, None, (repository, landing)).await;
+        assert_eq!(run.task.status == TaskStatus::Closed, closes, "{repository} {landing}: {}", run.text);
+        assert_eq!(crate::gates::codes_in(&run.text).contains(&"G-71"), repository == "acme/epic", "{repository} {landing}: {}", run.text);
     }
 }
 
@@ -794,12 +752,10 @@ case "$1 $2" in
   case "$4" in
   repos/acme/epic/branches/main/protection/required_status_checks)
     printf '%s\n' '{metadata}'; {metadata_status} ;;
-  repos/acme/epic/rules/branches/main) printf '%s\n' '[]' ;;
   repos/acme/epic/commits/$(git rev-parse origin/main)/check-runs)
     printf '%s\n' '{{"check_runs":{target}}}' ;;
   repos/acme/epic/commits/$(git rev-parse epic/landed)/check-runs)
     printf '%s\n' '{{"check_runs":{source}}}' ;;
-  repos/acme/epic/commits/*/status) printf '%s\n' '{{"statuses":[],"total_count":0}}' ;;
   *) exit 97 ;;
   esac ;;
 *) exit 97 ;;

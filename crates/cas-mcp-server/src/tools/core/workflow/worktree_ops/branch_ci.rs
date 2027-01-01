@@ -11,7 +11,7 @@ pub(super) use cas_landing::branch_ci::{
     fetch_branch_ci, fetch_branch_ci_within, gh_api_get, standing_ci_reads_within,
 };
 use cas_landing::branch_ci::{
-    check_run_failed, check_run_unfinished, check_run_workflow_id, 
+    check_run_failed, check_run_unfinished, check_run_workflow_id,
     is_test_check_run, select_latest_check_runs,
 };
 
@@ -394,6 +394,15 @@ pub(super) fn lookup_branch_ci(branch: &str, target: &str, cwd: &Path) -> Branch
     } else {
         classify_branch_ci_response(branch, &tip, tip_output)
     };
+    if cas_landing::branch_ci::ci_retired(&repo) && !matches!(tip_state, BranchCiState::MissingCommit { .. }) {
+        return BranchCiLookup {
+            state: BranchCiState::NoChecks { sha: tip, reason: "this repository runs no CI".into(), stderr: None },
+            repo: Some(repo),
+            repository_lookup_attempted: true,
+            gh_failed: false,
+            tip_green: false,
+        };
+    }
     let tip_green = matches!(tip_state, BranchCiState::Green { .. });
     let state = match code_sha {
         // An older green code receipt cannot clear a refusal on the push tip.

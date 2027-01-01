@@ -343,7 +343,7 @@ fn deliberate_review_exemptions_require_green_lane_ci_cas_5a22() {
     git(&["init", "-q", "-b", "main"]);
     git(&["config", "user.name", "Fixture"]);
     git(&["config", "user.email", "fixture@example.test"]);
-    git(&["remote", "add", "origin", "https://github.com/Richards-LLC/cassy.git"]);
+    git(&["remote", "add", "origin", "https://github.com/example/exempt.git"]);
     std::fs::write(repo.join(".gitignore"), ".cas/\n").unwrap();
     git(&["add", ".gitignore"]);
     git(&["commit", "-qm", "base"]);
@@ -357,14 +357,6 @@ fn deliberate_review_exemptions_require_green_lane_ci_cas_5a22() {
     git(&["add", "docs/guide.md"]);
     git(&["commit", "-qm", "docs"]);
     let published = git(&["rev-parse", "HEAD"]);
-    // From here Cassy only publishes, so a delivery never gets CI.
-    std::fs::create_dir_all(repo.join(".github/workflows")).unwrap();
-    std::fs::write(repo.join(".github/workflows/release.yml"), "on:\n  workflow_dispatch:\njobs: {}\n").unwrap();
-    git(&["add", ".github"]);
-    git(&["commit", "-qm", "publish on request"]);
-    let without_ci = git(&["rev-parse", "HEAD"]);
-    git(&["commit", "--allow-empty", "-qm", "external CI fails"]);
-    let external_red = git(&["rev-parse", "HEAD"]);
     git(&["commit", "--allow-empty", "-qm", "release"]);
     let release = git(&["rev-parse", "HEAD"]);
     // Only the forge boundary is fake: target CI is green even when the
@@ -379,21 +371,17 @@ fn deliberate_review_exemptions_require_green_lane_ci_cas_5a22() {
     let gh = root.join("gh-fixture");
     crate::test_paths::warm_stub(&gh, &format!(r#"#!/bin/sh
 if [ "$1 $2" = 'repo view' ]; then
-    printf '%s\n' '{{"nameWithOwner":"Richards-LLC/cassy"}}'
+    printf '{{"nameWithOwner":"%s"}}' "$3"
     exit 0
 fi
 printf '%s\n' "$4" >> .cas/ci-requests.log
 case "$4" in
-repos/Richards-LLC/cassy/commits/{published}/check-runs) cat .cas/late-ci.json ;;
-repos/Richards-LLC/cassy/commits/{release}/check-runs) cat <<'JSON'
+repos/example/exempt/commits/{published}/check-runs) cat .cas/late-ci.json ;;
+repos/example/exempt/commits/{release}/check-runs) cat <<'JSON'
 {}
 JSON
 ;;
-repos/Richards-LLC/cassy/commits/{code}/check-runs|repos/Richards-LLC/cassy/commits/{without_ci}/check-runs|repos/Richards-LLC/cassy/commits/{external_red}/check-runs) printf '%s\n' '{{"check_runs":[]}}' ;;
-repos/Richards-LLC/cassy/commits/{without_ci}/status) printf '%s\n' '{{"statuses":[],"total_count":0}}' ;;
-repos/Richards-LLC/cassy/commits/{external_red}/status) printf '%s\n' '{{"statuses":[{{"context":"ci/external","state":"failure"}}],"total_count":1}}' ;;
-repos/Richards-LLC/cassy/branches/main/protection/required_status_checks) printf '%s\n' '{{"checks":[]}}' ;;
-repos/Richards-LLC/cassy/rules/branches/main) printf '%s\n' '[]' ;;
+repos/example/exempt/commits/{code}/check-runs) printf '%s\n' '{{"check_runs":[]}}' ;;
 *) exit 97 ;;
 esac
 "#, checks(Some("success"))));
@@ -413,8 +401,6 @@ esac
         ("rapid", Some(MergeCiAdmission::Green), None),
         ("mechanical", None, Some("LANE_CI_MISSING")),
         ("light", Some(MergeCiAdmission::Advisory), Some("LANE_CI_MISSING")),
-        ("light-without-ci", Some(MergeCiAdmission::Advisory), None),
-        ("light-external-red", Some(MergeCiAdmission::Advisory), Some("LANE_CI_MISSING")),
         ("rapid", Some(MergeCiAdmission::Override), Some("LANE_CI_MISSING")),
         ("rapid-reopened", Some(MergeCiAdmission::Green), Some("REVIEW_MISSING")),
         ("required", Some(MergeCiAdmission::Green), Some("REVIEW_MISSING")),
@@ -428,9 +414,7 @@ esac
         task.status = TaskStatus::AwaitingMerge;
         if kind.starts_with("light") { task.depth = TaskDepth::Light; }
         if kind == "forced" { task.labels.push("force-verifier".into()); }
-        let publishing_only = match kind { "light-without-ci" => Some(&without_ci), "light-external-red" => Some(&external_red), _ => None };
-        let merge = publishing_only.unwrap_or(&published);
-        task.deliverables.factory_branch_anchor = Some(if let Some(anchor) = publishing_only { anchor.clone() } else if kind == "mechanical" || kind == "forced" { published.clone() } else { code.clone() });
+        task.deliverables.factory_branch_anchor = Some(if kind == "mechanical" || kind == "forced" { published.clone() } else { code.clone() });
         task.deliverables.factory_branch_start = Some(FactoryBranchStart {
             work_target: WorkTarget { repo_selector: "project:exempt".into(), target_branch: "main".into() },
             branch: format!("factory/{id}"), assignee: "worker".into(),
@@ -441,7 +425,7 @@ esac
             late_id = id.clone();
         }
         tasks.add_dependency(&cas_types::Dependency::new(id.clone(), train.id.clone(), cas_types::DependencyType::ParentChild)).unwrap();
-        if let Some(admission) = admission { tasks.record_merge_admission(&id, merge, admission).unwrap(); }
+        if let Some(admission) = admission { tasks.record_merge_admission(&id, &published, admission).unwrap(); }
         if kind.starts_with("rapid") { assert!(crate::rapid_response::record_skip(&root, &window, &id, "verification", "not sampled")); }
         if kind == "rapid-reopened" {
             for status in [TaskStatus::Closed, TaskStatus::Open, TaskStatus::AwaitingMerge] {
@@ -459,7 +443,7 @@ esac
     }
     crate::rapid_response::disable(&root, tasks.as_ref(), &train.id, now + chrono::Duration::minutes(1)).unwrap();
     let scope = ReleaseScope {
-        project_id: "exempt".into(), repository: "Richards-LLC/cassy".into(), release_id: "v9.99.0".into(),
+        project_id: "exempt".into(), repository: "example/exempt".into(), release_id: "v9.99.0".into(),
         reviewed_sha: code, final_release_sha: release, promotion_pr: None, release_tag: None,
         constituent_epic_ids: vec![], included_task_ids: expected.keys().cloned().collect(),
         no_code_members: BTreeMap::new(), proof_refs: vec![],
@@ -479,6 +463,13 @@ esac
     let before = tasks.get(&late_id).unwrap();
     let scope = ReleaseScope { included_task_ids: vec![late_id.clone()], ..scope };
     let inventory = resolve_release_inventory(&root, &repo, &scope).unwrap();
+    // Cassy runs no CI, so the same delivery there waits for none.
+    git(&["remote", "set-url", "origin", "https://github.com/Richards-LLC/cassy.git"]);
+    let cassy = ReleaseScope { repository: "Richards-LLC/cassy".into(), ..scope.clone() };
+    let cassy = resolve_release_inventory(&root, &repo, &cassy).unwrap();
+    let outcomes = cas_workflow::release_reconcile::preview_release(&root, &repo, &cassy).unwrap();
+    assert!(matches!(outcomes.get(&late_id), Some(CassyMergeClose::Closed { .. })), "{outcomes:?}");
+    git(&["remote", "set-url", "origin", "https://github.com/example/exempt.git"]);
     for (case, response_body, eligible) in [
         ("pending", checks(None), false),
         ("failed", checks(Some("failure")), false),
@@ -493,8 +484,8 @@ esac
         assert_eq!(serde_json::to_value(tasks.get(&late_id).unwrap()).unwrap(), serde_json::to_value(&before).unwrap());
     }
     let requests = std::fs::read_to_string(root.join("ci-requests.log")).unwrap_or_default();
-    assert!(requests.lines().any(|endpoint| endpoint == format!("repos/Richards-LLC/cassy/commits/{published}/check-runs")));
-    assert!(!requests.lines().any(|endpoint| endpoint == format!("repos/Richards-LLC/cassy/commits/{}/check-runs", scope.final_release_sha)));
+    assert!(requests.lines().any(|endpoint| endpoint == format!("repos/example/exempt/commits/{published}/check-runs")));
+    assert!(!requests.lines().any(|endpoint| endpoint == format!("repos/example/exempt/commits/{}/check-runs", scope.final_release_sha)));
     let outcomes: BTreeMap<String, CassyMergeClose> =
         reconcile_members(&root, &repo, &inventory, true, &mut |_, _| Ok(())).unwrap();
     assert!(matches!(outcomes.get(&late_id), Some(CassyMergeClose::Closed { .. })));

@@ -339,7 +339,6 @@ case "$1 $2" in
 'api --method')
   case "$4" in
   repos/acme/epic/branches/main/protection/required_status_checks) printf '%s\n' '{{"checks":[]}}' ;;
-  repos/acme/epic/rules/branches/main) printf '%s\n' '[]' ;;
   repos/acme/epic/commits/{release}/check-runs) printf '%s\n' '{landing_checks}' ;;
   repos/acme/epic/commits/{tip}/check-runs) printf '%s\n' '{tip_checks}' ;;
   *) exit 97 ;;
@@ -671,7 +670,6 @@ case "$1 $2" in
 'api --method')
   case "$4" in
   repos/acme/epic/branches/main/protection/required_status_checks) printf '%s\n' '{{"checks":[]}}' ;;
-  repos/acme/epic/rules/branches/main) printf '%s\n' '[]' ;;
   repos/acme/epic/commits/{landing_first}/check-runs) printf '%s\n' '{first}' ;;
   repos/acme/epic/commits/{landing}/check-runs) printf '%s\n' '{last}' ;;
   repos/acme/epic/commits/{moved_tip}/check-runs) printf '%s\n' '{tip}' ;;

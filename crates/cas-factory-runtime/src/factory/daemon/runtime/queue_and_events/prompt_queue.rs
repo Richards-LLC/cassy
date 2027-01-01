@@ -46,6 +46,24 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 impl FactoryDaemon {
+    async fn begin_urgent_queue_inject(
+        &mut self,
+        pane: &str,
+        payload: &str,
+        message_id: i64,
+    ) -> cas_mux::Result<cas_mux::InjectStart> {
+        if self.app.mux.pane_steers_prompts_during_turn(pane) {
+            tracing::info!(target: "cas::coordination", stage = "urgent_steer",
+                message_id, target_agent = %pane, "steering the active turn");
+            return self.app.mux.begin_inject(pane, payload);
+        }
+        let settle = self.urgent_settle_duration(pane);
+        tracing::info!(target: "cas::coordination", stage = "urgent_interrupt",
+            message_id, target_agent = %pane, settle_ms = settle.as_millis() as u64,
+            "urgent message: breaking turn then injecting");
+        self.app.mux.begin_interrupt_and_inject(pane, payload, settle, true).await
+    }
+
     fn opencode_dialog_open(&self, pane_id: &str) -> bool {
         use super::super::supervisor_commands::{opencode_dialog, screen};
         self.app.harness_for(pane_id) == cas_mux::SupervisorCli::OpenCode
@@ -1482,9 +1500,8 @@ impl FactoryDaemon {
                             &member_prompt,
                             Some(queued.id),
                         );
-                        let settle = self.urgent_settle_duration(name);
                         let started = if queued.urgent {
-                            self.app.mux.begin_interrupt_and_inject(name, &payload, settle, true).await
+                            self.begin_urgent_queue_inject(name, &payload, queued.id).await
                         } else {
                             self.app.mux.begin_inject(name, &payload)
                         };
@@ -1754,12 +1771,8 @@ impl FactoryDaemon {
                     target_agent = %pane_target, "Attempting prompt injection to '{}': {}", target,
                     queued.prompt.chars().take(50).collect::<String>());
                 let inject_result: anyhow::Result<super::super::delivery::NudgeReport> = if queued.urgent {
-                    // Urgent: interrupt-and-redirect by name via the PTY, bypassing the inbox even
-                    // in teams mode. An attached operator draft is a hard boundary : leave the
-                    // urgent row pending, with its priority intact, until the human submits or
-                    // clears. Only then break the agent turn (Esc), let the pane settle, and
-                    // inject. Apply shared Codex framing before inject so urgent direct delivery
-                    // matches normal PTY framing.
+                    // Urgent rows bypass the inbox, including in teams mode. Both pane
+                    // routes retain the row while the operator has a draft.
                     let harness = self.app.harness_for(&pane_target);
                     let payload = super::super::delivery::prepare_pty_machine_delivery(
                         self.app.cas_dir(),
@@ -1769,24 +1782,10 @@ impl FactoryDaemon {
                         &prompt_with_instructions,
                         Some(queued.id),
                     );
-                    let settle = self.urgent_settle_duration(&pane_target);
-                    tracing::info!(
-                        target: "cas::coordination",
-                        stage = "urgent_interrupt",
-                        message_id = queued.id,
-                        target_agent = %pane_target,
-                        settle_ms = settle.as_millis() as u64,
-                        "urgent message: breaking turn then injecting"
-                    );
                     let bytes_at_inject =
                         self.app.mux.pane_bytes_received(&pane_target).unwrap_or(0);
                     super::super::loop_watchdog::mark(super::super::loop_watchdog::Step::prompt_queue("prompt queue: urgent inject"));
-                    match self
-                        .app
-                        .mux
-                        .begin_interrupt_and_inject(&pane_target, &payload, settle, true)
-                        .await
-                    {
+                    match self.begin_urgent_queue_inject(&pane_target, &payload, queued.id).await {
                         Ok(cas_mux::InjectStart::Started(ticket)) => {
                             self.urgent_injects.owners.insert(
                                 ticket,

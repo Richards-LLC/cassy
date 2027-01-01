@@ -744,6 +744,60 @@ async fn passes_per_pane(
     echoed
 }
 
+/// Replay a direct urgent row and a mixed all-workers broadcast at the ACP host's
+/// input boundary. Raw mode makes Ctrl+C observable as the exact cancel byte.
+#[tokio::test]
+pub async fn urgent_acp_queue_steers_per_recipient_and_preserves_drafts() {
+    use cas_mux::{Pane, PaneKind, Pty, PtyConfig, SupervisorCli, UserInputKind, WorkerSpec};
+    const OTHER: &str = "worker-b";
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let config = env.home().join(".claude");
+    std::fs::create_dir_all(config.join("teams").join(SESSION).join("inboxes")).unwrap();
+    env.set("CLAUDE_CONFIG_DIR", &config);
+
+    for target in [WORKER, "all_workers"] {
+        let (_root, cas_dir) = project_with_workers(&[WORKER, OTHER]);
+        let mut daemon = super::provisioning_tests::daemon(&cas_dir);
+        daemon.teams = Some(super::teams::TeamsManager::new(SESSION));
+        for (name, cli) in [(WORKER, SupervisorCli::Agy), (OTHER, SupervisorCli::OpenCode)] {
+            let pty = Pty::spawn(name, PtyConfig {
+                command: "sh".into(),
+                args: vec!["-c".into(), "stty raw -echo; printf 'ready Cassy-Worker'; exec cat".into()],
+                ..Default::default()
+            }).unwrap();
+            let pane = Pane::with_pty(name, PaneKind::Worker, pty, 24, 80, cli).unwrap()
+                .with_transport(&cas_mux::transport::AcpTransport);
+            daemon.app.mux.set_worker_spec(name, WorkerSpec { cli, ..Default::default() });
+            daemon.app.adopt_worker_pane_for_test(pane);
+            super::provisioning_tests::await_ready_fixture_pane(&mut daemon, name).await;
+        }
+        enqueue_urgent_to(&cas_dir, target, "ACP-URGENT");
+        let output = passes_per_pane(&mut daemon, Duration::from_secs(8), |echoed| {
+            echoed.get(WORKER).is_some_and(|text| text.contains("ACP-URGENT"))
+                && (target == WORKER || echoed.get(OTHER).is_some_and(|text| text.contains("ACP-URGENT")))
+        }).await;
+        let steered = &output[WORKER];
+        assert!(steered.contains("ACP-URGENT") && !steered.contains('\x03'), "{target}: {output:?}");
+        if target == "all_workers" {
+            let interrupted = &output[OTHER];
+            assert!(interrupted.find('\x03').zip(interrupted.find("ACP-URGENT"))
+                .is_some_and(|(cancel, prompt)| cancel < prompt), "{output:?}");
+        } else {
+            let pane = daemon.app.mux.get(WORKER).unwrap();
+            pane.deliver_user_input(b"draft", UserInputKind::KeyStream).await.unwrap();
+            let id = enqueue_urgent_to(&cas_dir, target, "ACP-DRAFT");
+            let queue = open_prompt_queue_store(&cas_dir).unwrap();
+            let held = passes_until(&mut daemon, Duration::from_secs(5), |_| {
+                queue.message_delivery_report(id).unwrap().is_some_and(|report|
+                    report.holding_detail.as_deref() == Some(super::queue_and_events::COMPOSER_HOLD_DETAIL))
+            }).await;
+            assert_eq!(queue.message_delivery_report(id).unwrap().unwrap().holding_detail.as_deref(),
+                Some(super::queue_and_events::COMPOSER_HOLD_DETAIL));
+            assert!(!held.contains("ACP-DRAFT") && !held.contains('\x03'), "{held:?}");
+        }
+    }
+}
+
 /// cas-73f7: replay #4226952. An urgent Esc into zealous-condor-27's in-flight
 /// `task show` read to Claude as the operator rejecting the call. While the
 /// transcript shows a call in flight the urgent row is held, nothing typed;

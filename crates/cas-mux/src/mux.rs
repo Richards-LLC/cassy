@@ -1398,6 +1398,10 @@ impl Mux {
             .unwrap_or(false)
     }
 
+    pub fn pane_steers_prompts_during_turn(&self, pane_id: &str) -> bool {
+        self.get(pane_id).is_some_and(Pane::steers_prompts_during_turn)
+    }
+
     /// Inject a prompt into a specific pane
     pub async fn inject(&self, pane_id: &str, prompt: &str) -> Result<InjectOutcome> {
         let pane = self

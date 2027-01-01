@@ -1574,7 +1574,9 @@ impl FactoryDaemon {
         queued: &cas_store::QueuedPrompt,
         pane: &str,
     ) -> Option<UrgentToolCallHold> {
-        (queued.urgent && self.prepared_tool_call_evidence(pane) == ToolCallEvidence::InFlight).then(|| {
+        (queued.urgent
+            && !self.app.mux.pane_steers_prompts_during_turn(pane)
+            && self.prepared_tool_call_evidence(pane) == ToolCallEvidence::InFlight).then(|| {
             if chrono::Utc::now() - queued.created_at
                 < chrono::Duration::from_std(URGENT_TOOL_CALL_HOLD).unwrap()
             {

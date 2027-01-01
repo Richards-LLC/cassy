@@ -988,11 +988,9 @@ fn caught_up_approval_lands_without_ci_only_where_none_runs() {
             train_delivery_with_origin("main", None, Some("hub-web/src/app.ts"), TrainOrigin::Lane);
         let repo = dir.path();
         let store = core.open_task_store().unwrap();
-        let config = std::fs::read_to_string(root.join("config.toml")).unwrap();
-        std::fs::write(root.join("config.toml"), format!("{config}[project]\ncanonical_id = 'train-fixture'\n")).unwrap();
         // Only a review dispatched by the handler records the plan an approval carries under.
         task.deliverables.work_target = Some(cas_types::WorkTarget {
-            repo_selector: "project:train-fixture".into(), target_branch: "main".into(),
+            repo_selector: "remote:github.com/org/verdict".into(), target_branch: "main".into(),
         });
         store.update(&task).unwrap();
         core.prepare_premerge_verification(&task, repo, "factory/worker", "main").unwrap_err();

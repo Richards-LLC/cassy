@@ -92,6 +92,10 @@
 
 ## Factory runtime, Commander and Slack
 
+- `crates/cas-types/src/harness_transport.rs` defines transport selection. `crates/cas-mux/src/transport/` holds the terminal and ACP adapters for OpenCode and Antigravity.
+- `crates/cas-runtime/src/acp/` contains the stdio client, session state, input composer and screen. `crates/cas-pty/src/opencode_profile.rs` resolves OpenCode profiles.
+- `crates/cas-notices/src/refusal_streak.rs` tracks repeated workspace refusals for worker status and supervisor alerts.
+
 - `crates/cas-factory-runtime/src/factory/app/` — TUI state, worker provisioning, task assignment and session metadata.
 - `crates/cas-factory-runtime/src/factory/director/events/reminders.rs` — matches pending reminders to deliveries and epic releases.
 - `crates/cas-factory-runtime/src/factory/daemon/runtime/commander_mirror.rs` — transcript reads and changed-reply writes.

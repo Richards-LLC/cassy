@@ -742,6 +742,7 @@ async fn supervisor_exit_and_restart_keep_live_worker_ownership_cas_382b() {
         }),
         gateway_routed: false,
     };
+    daemon.app.set_factory_session_name_for_test(SESSION);
     daemon.app.mux.set_supervisor_launch(launch.clone());
     assert!(daemon.app.mux.restart_supervisor(&[], None).unwrap().is_none());
     let first_pid = daemon.app.mux.pane_process_group_id(&supervisor).unwrap();
@@ -785,7 +786,20 @@ async fn supervisor_exit_and_restart_keep_live_worker_ownership_cas_382b() {
         agents.register(&row).unwrap();
         agents.get(id).unwrap()
     };
-    register_supervisor("supervisor-before");
+    // Each supervisor's own MCP server: its pane's environment, and no SessionStart hook.
+    env.set("CAS_AGENT_ROLE", "supervisor");
+    env.set("CAS_AGENT_NAME", &supervisor);
+    env.set("CAS_FACTORY_SESSION", SESSION);
+    env.set("CAS_SESSION_ID", "supervisor-before");
+    let server = || crate::mcp::tools::service::CasService::new(
+        crate::mcp::CasCore::with_daemon(cas_dir.clone(), None, None), #[cfg(feature = "mcp-proxy")] None,
+    );
+    let whoami = || rmcp::handler::server::wrapper::Parameters(
+        serde_json::from_value(serde_json::json!({"action": "whoami"})).unwrap(),
+    );
+    let before = server();
+    before.coordination(whoami()).await.unwrap();
+    assert!(before.inner.resolve_live_supervisor_authority().is_ok());
 
     // A restart that cannot relaunch leaves the supervisor running.
     daemon.app.mux.set_supervisor_launch(cas_mux::SupervisorLaunch {
@@ -833,8 +847,11 @@ async fn supervisor_exit_and_restart_keep_live_worker_ownership_cas_382b() {
         "the new session is told its workers are still running"
     );
 
-    // The successor's registration retires its predecessor, not the fleet.
-    register_supervisor("supervisor-after");
+    env.set("CAS_SESSION_ID", &lead);
+    let after = server();
+    after.coordination(whoami()).await.expect("the first call recognizes the current supervisor");
+    assert_eq!(after.inner.resolve_live_supervisor_authority().unwrap().id, lead);
+    assert!(before.inner.resolve_live_supervisor_authority().is_err(), "the replaced supervisor stays refused");
     assert_eq!(agents.get("supervisor-before").unwrap().status, cas_types::AgentStatus::Shutdown);
     let kept = agents.get(&registration.id).unwrap();
     assert_eq!(kept.status, registration.status);
@@ -842,8 +859,8 @@ async fn supervisor_exit_and_restart_keep_live_worker_ownership_cas_382b() {
     assert_eq!(agents.get_lease(&task.id).unwrap().unwrap().agent_id, registration.id);
     assert_eq!(tasks.get(&task.id).unwrap().assignee.as_deref(), Some(worker));
 
-    crate::supervisor_continuity::record_end(&cas_dir, "supervisor-after", Some("prompt_input_exit")).unwrap();
-    agents.unregister("supervisor-after").unwrap();
+    crate::supervisor_continuity::record_end(&cas_dir, &lead, Some("prompt_input_exit")).unwrap();
+    agents.unregister(&lead).unwrap();
     daemon.app.mux.send_input_to(&supervisor, b"exit\r").await.unwrap();
     let deadline = Instant::now() + Duration::from_secs(15);
     while !daemon.app.mux.supervisor().unwrap().has_exited() {
@@ -877,7 +894,7 @@ async fn supervisor_exit_and_restart_keep_live_worker_ownership_cas_382b() {
     let successor = register_supervisor("supervisor-reattached");
     crate::supervisor_continuity::resume(&cas_dir, &successor).unwrap();
     let handoffs = cas_store::SqliteAgentStore::open(&cas_dir).unwrap().supervisor_handoffs_claimed_by(&successor).unwrap();
-    let fresh = handoffs.iter().find(|handoff| handoff.agent_id == "supervisor-after").unwrap();
+    let fresh = handoffs.iter().find(|handoff| handoff.agent_id == lead).unwrap();
     assert_eq!(fresh.reason, "prompt_input_exit");
     assert!(fresh.workers.iter().any(|row| row["id"] == registration.id));
     assert!(fresh.tasks.iter().any(|row| row["id"] == task.id));

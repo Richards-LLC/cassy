@@ -883,7 +883,7 @@ async fn close_deadline_after_an_intermediate_write_reports_in_progress_cas_24d8
                     mutation_receipt::task_disposition_committed(id, &supplied_outcome);
                 }
                 held.await.unwrap();
-                if !committed && mutation_receipt::current().unwrap().close_gate_timeout.get().is_none() {
+                if !committed {
                     let mut task = store.get(id).unwrap();
                     task.status = crate::types::TaskStatus::AwaitingMerge;
                     store.update(&task).unwrap();
@@ -893,15 +893,6 @@ async fn close_deadline_after_an_intermediate_write_reports_in_progress_cas_24d8
                 Ok(CasCore::tool_error(supplied_refusal))
             },
         ).await.expect("retained close must return a normal tool result");
-        if phase == "G-56" {
-            assert_eq!(answer.is_error, Some(true), "{answer:?}");
-            assert!(crate::gates::codes_in(answer.content[0].as_text().unwrap().text.as_str()).contains(&"G-56"));
-            assert!(answer.structured_content.is_none());
-            release.send(()).unwrap();
-            service.tool_work.wait_idle().await;
-            assert_eq!(tasks.get(id).unwrap().status, crate::types::TaskStatus::Open);
-            continue;
-        }
         assert_eq!(answer.is_error, Some(false));
         let data = answer.structured_content.unwrap();
         assert_eq!(data["mutation_outcome"], if committed { "COMMITTED" } else { "IN_PROGRESS" });

@@ -32,7 +32,7 @@ export default defineConfig({
         // throwaway profile and must not run the boot cache.
         if (basename(filename) !== "index.html") return html;
         const src = base + (server ? themeBootstrapPath : themeBootstrapName);
-        return html.replace("<title>", `<script blocking="render" src="${src}"></script>\n    <title>`);
+        return html.replace("<title>", `<meta name="commander-build" content="${hubBuild}">\n    <script blocking="render" src="${src}"></script>\n    <title>`);
       },
     },
     generateBundle() {

@@ -3,6 +3,7 @@ import { attachmentSize, attachmentTypeMark, downloads } from "./attachment-shee
 import type { ArtifactRef } from "./types";
 import { contactSheet, imageCompare } from "./image-compare";
 import { copyCollapsed, mediaWindow } from "./media-window";
+import { viewerFailure } from "./viewer-chunk";
 import { pairClips } from "./rich-attachment";
 import type { StageItem, StageSource } from "./stage";
 
@@ -261,7 +262,15 @@ export function hydrateReplyImages(nodes: readonly HTMLElement[], resolveOnMachi
       if (!ready(button)) return;
       event.preventDefault();
       const { items, index } = replyStage(button);
-      void import("./stage").then(({ openStage }) => openStage(button, items, index));
+      void import("./stage").then(({ openStage }) => openStage(button, items, index)).catch(async error => {
+        let note = button.querySelector<HTMLElement>(".preview-note");
+        if (!note) {
+          note = button.ownerDocument.createElement("span");
+          note.className = "preview-note";
+          button.append(note);
+        }
+        note.textContent = await viewerFailure(button.ownerDocument, error);
+      });
     };
   }
 }
@@ -397,7 +406,7 @@ export function hydrateReplyFiles(nodes: readonly HTMLElement[], resolve: (refer
           const opens = open = action("Open", `Open ${file.name}`);
           opens.onclick = () => {
             const { items, index } = replyStage(preview);
-            void import("./stage").then(({ openStage }) => openStage(opens, items, index)).catch(() => { opens.textContent = "Try Open again"; });
+            void import("./stage").then(({ openStage }) => openStage(opens, items, index)).catch(async error => { failure.textContent = await viewerFailure(document, error); });
           };
           register(openers, preview, () => opens.hidden ? undefined : { file, fetchView: view, fetchDownload: () => resolve(reference), thumb: preview.querySelector<HTMLImageElement>("commander-media-preview img")?.src });
           const viewport = preview.querySelector<HTMLElement & { previewStateChanged?: (state: string) => void }>("commander-media-preview");

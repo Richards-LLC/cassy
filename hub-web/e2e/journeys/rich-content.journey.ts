@@ -466,6 +466,26 @@ for (const [index, variant] of variants.entries()) {
 }
 
 
+test("HUB-J22 a missing viewer chunk offers Reload and restores the unsent draft", journeyPart, async ({ page, journey }, info) => {
+  const hub = await journey.hub({ machines: [ATLAS], paired: ["atlas"] });
+  const composer = page.getByRole("textbox", { name: "Your message", exact: true });
+  await journey.open();
+  await conversationRow(page).click();
+  await hub.socketOpen(PELICAN);
+  await composer.fill("Keep these words through the update.");
+  await page.route("**/chunk-rich-media-*.js", route => route.fulfill({ status: 404, body: "" }));
+  hub.supervisorSays(PELICAN, "The screenshot is attached.", { attachments: [file("art-inline-image", "Evidence screenshot.png", "image/png")] });
+  const notice = page.getByRole("status", { name: "Notice", exact: true });
+  await expect(notice).toContainText("Commander was updated. Reload to see images.");
+  await page.screenshot({ path: info.outputPath("stale-viewer-reload.png") });
+  await page.unroute("**/chunk-rich-media-*.js");
+  await Promise.all([
+    page.waitForEvent("domcontentloaded"),
+    notice.getByRole("button", { name: "Reload", exact: true }).click(),
+  ]);
+  await expect(composer).toHaveValue("Keep these words through the update.");
+});
+
 test("HUB-J22 unavailable syntax color retains source and reading controls", journeyPart, async ({ page, journey }) => {
   const hub = await journey.hub({ machines: [ATLAS], paired: ["atlas"] });
   await page.route("**/chunk-rich-syntax-*.js", route => route.abort("failed"));

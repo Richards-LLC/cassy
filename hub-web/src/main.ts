@@ -22,6 +22,7 @@ import { escapeHtml, projectTitle } from "./cloud-brand";
 import { cassyLoaded, cassyLoadedBadge, LatestRelease, RELEASE_CHECK_INTERVAL, supervisorBuildNotice, supervisorBuildWarning } from "./machine-version";
 import { ReleaseFirework } from "./release-firework";
 import { FireworkPicker } from "./firework-picker";
+import { VIEWER_UPDATED } from "./viewer-chunk";
 import { everyDraftKept, watchHubBuild } from "./hub-build-reload";
 import { setHtml, trustedHtml } from "./html";
 import { CANT_REACH_RETRYING, machineFooterMarkup, orderPairedMachines, pairedMachinesDialogMarkup, renderPairedMachines, type PairedMachineRow } from "./paired-machines";
@@ -2882,7 +2883,7 @@ function placeToast(output: HTMLElement): void {
   if (openModalDialog()) { output.style.removeProperty("top"); output.style.removeProperty("right"); } else placeToastClearOfBanner(output);
 }
 
-function toast(message: string, scope?: { thread?: string; until?: () => boolean; failure?: boolean }): void {
+function toast(message: string, scope?: { thread?: string; until?: () => boolean; failure?: boolean; action?: HTMLButtonElement }): void {
   let output = document.querySelector<HTMLElement>("#toast");
   if (!output) {
     const created = document.createElement("div");
@@ -2900,6 +2901,7 @@ function toast(message: string, scope?: { thread?: string; until?: () => boolean
   }
   const failure = scope?.failure === true;
   output.replaceChildren(message);
+  if (scope?.action) output.append(scope.action);
   if (failure) {
     const dismiss = document.createElement("button");
     dismiss.type = "button";
@@ -3067,6 +3069,19 @@ function purgeMachineConversations(machineId: string, options: { forgetInMemory:
     for (const key of [...draftsNotKept.keys()]) if (key.startsWith(`${machineId}:`)) draftsNotKept.delete(key);
   }
 }
+
+document.addEventListener("commander-viewer-updated", () => {
+  const action = document.createElement("button");
+  action.type = "button";
+  action.className = "btn";
+  action.textContent = "Reload";
+  action.onclick = () => {
+    if (reloadWouldLoseWords()) {
+      toast("Commander is keeping this page open. Finish sending or save your draft and attachments before reloading.", { failure: true, action });
+    } else location.reload();
+  };
+  toast(VIEWER_UPDATED, { failure: true, action });
+});
 
 function reloadWouldLoseWords(): boolean {
   rememberComposerDraft();

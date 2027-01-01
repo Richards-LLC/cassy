@@ -328,7 +328,9 @@ impl CasService {
                 message.processed_at.is_some(),
                 solicited_action_observed,
             );
-            if redelivery == InboxRedelivery::MarkRedelivery
+            // A processed transport claim or preview still owes the first body.
+            // Consume its marker even when the row has no processed timestamp.
+            if redelivery != InboxRedelivery::WithholdConsumed
                 && queue
                     .take_wake_line_only(message.id, &aliases)
                     .unwrap_or_else(|error| {

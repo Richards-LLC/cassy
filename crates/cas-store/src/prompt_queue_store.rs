@@ -218,6 +218,13 @@ const UNSURFACED_UNLESS_EXPLICIT_ACK_SQL: &str = "AND (q.target = 'all_workers'
 const UNCLAIMED_RECIPIENT_RECEIPT_SQL: &str =
     "AND (seen.prompt_id IS NULL OR seen.source = 'transport_delivered')";
 
+// An explicit poll can take a transport reservation or recover a hook
+// preview. Automatic hooks still defer to the transport holding a claim.
+const UNREAD_BODY_SQL: &str = "AND (seen.prompt_id IS NULL
+          OR seen.source = 'transport_delivered'
+          OR (seen.source = 'transport_claimed' AND seen.teams_body_fallback_at IS NULL)
+          OR (seen.source = 'hook_surfaced' AND seen.wake_line_only_at IS NOT NULL))";
+
 /// Which transport-delivered rows a drain may surface.
 #[derive(Debug, Clone, Copy)]
 enum TransportEligibility {
@@ -1490,9 +1497,15 @@ struct BlockerRelayOccurrence {
     recipient_factory_session: Option<String>,
 }
 
-/// A SQL string literal for `value`, quotes doubled. Used only to name the
-/// draining recipient inside [`broadcast_audience_sql`], so the shared drain
-/// predicates keep their positional parameter lists unchanged.
+// Broadcasts keep explicit acknowledgements per recipient, independently of
+// both the shared queue row and any provisional transport receipt.
+fn unacknowledged_sql(recipient: &str) -> String {
+    format!("{UNSURFACED_UNLESS_EXPLICIT_ACK_SQL} AND NOT EXISTS (
+        SELECT 1 FROM prompt_queue_recipient_ack ack
+        WHERE ack.prompt_id = q.id AND ack.recipient = {})", sql_literal(recipient))
+}
+
+/// A SQL string literal for the recipient, with quotes doubled.
 fn sql_literal(value: &str) -> String {
     format!("'{}'", value.replace('\'', "''"))
 }
@@ -2972,8 +2985,8 @@ pub trait PromptQueueStore: Send + Sync {
     /// Turn-start surfacing drain for the `UserPromptSubmit` hook (cas-7a01,
     /// GH #155).
     ///
-    /// Same eligibility predicate as [`PromptQueueStore::poll_unseen_for_recipient`],
-    /// with three differences that matter:
+    /// Unlike a recipient poll, defer to transport claims and skip previews
+    /// that the hook already emitted.
     ///
     /// 1. The receipt is stamped `source = 'hook_surfaced'`, so
     ///    `message_status` can tell "the recipient chose to look" from "CAS
@@ -3033,8 +3046,8 @@ pub trait PromptQueueStore: Send + Sync {
 
     /// cas-ad92: surface, into the turn a pointer wake started, the rows that
     /// wake named. A Claude teams handoff keeps the daemon's
-    /// `transport_claimed` receipt, which hides the row from every other
-    /// drain, while Claude Code holds the teams copy back until the next turn
+    /// `transport_claimed` receipt, which hides the row from ordinary hook
+    /// drains, while Claude Code holds the teams copy back until the next turn
     /// boundary; the wake turn otherwise starts with no body and an empty
     /// inbox. Only rows addressed to `recipient` are eligible, and the
     /// receipt becomes `hook_surfaced`, so `message_status` reports the body
@@ -5539,13 +5552,14 @@ impl SqlitePromptQueueStore {
             "AND q.factory_session IS NULL"
         };
         let automatic = recipient_delivery::automatic_delivery_sql();
+        let explicit_ack_sql = unacknowledged_sql(recipient);
         let sql = format!(
             "FROM prompt_queue q
              LEFT JOIN prompt_queue_recipient_seen seen
                ON seen.prompt_id = q.id AND seen.recipient = ?
              WHERE 1 = 1
-               {UNCLAIMED_RECIPIENT_RECEIPT_SQL}
-               {UNSURFACED_UNLESS_EXPLICIT_ACK_SQL}
+               {UNREAD_BODY_SQL}
+               {explicit_ack_sql}
                {automatic}
                AND COALESCE(q.kind, '') NOT IN ('state', 'delete')
                AND COALESCE(q.kind, '') NOT LIKE 'state:%'
@@ -7980,7 +7994,7 @@ impl PromptQueueStore for SqlitePromptQueueStore {
     }
 
     /// cas-7a01 (GH #155): the turn-start counterpart of the inbox drain.
-    /// Ordinary mail shares poll eligibility and atomicity; daemon stall
+    /// Ordinary mail shares poll atomicity; daemon stall
     /// nudges stay on their premise-checked transport lane. The receipt carries
     /// hook provenance and acknowledges the surfaced row.
     fn surface_unseen_for_recipient(
@@ -11118,9 +11132,7 @@ impl SqlitePromptQueueStore {
                 (Utc::now() - chrono::Duration::seconds(PROMPT_QUEUE_STALE_TTL_SECS)).to_rfc3339()
             };
             let explicit_ack_sql = if named_read { String::new() } else {
-                format!("{UNSURFACED_UNLESS_EXPLICIT_ACK_SQL} AND NOT EXISTS (
-                    SELECT 1 FROM prompt_queue_recipient_ack ack
-                    WHERE ack.prompt_id = q.id AND ack.recipient = {})", sql_literal(recipient))
+                unacknowledged_sql(recipient)
             };
             let terminal_stage_sql = if named_read {
                 "AND (q.highest_stage IS NULL
@@ -11166,6 +11178,7 @@ impl SqlitePromptQueueStore {
                 String::new()
             };
             let receipt_sql = match transport {
+                TransportEligibility::Any if source == SurfacingSource::InboxPoll => UNREAD_BODY_SQL,
                 TransportEligibility::Any => UNCLAIMED_RECIPIENT_RECEIPT_SQL,
                 TransportEligibility::NoneRecorded => UNSEEN_RECIPIENT_RECEIPT_SQL,
                 TransportEligibility::After(_) => DELIVERED_AFTER_TURN_START_RECEIPT_SQL,
@@ -11344,7 +11357,8 @@ impl SqlitePromptQueueStore {
                 }
             }
             let prompts = prompts.into_iter().map(|prompt| {
-                Self::recipient_delivery_on_conn(&tx, prompt, recipient, named_read)
+                // UNREAD_BODY_SQL admits hook receipts only for a preview.
+                Self::recipient_delivery_on_conn(&tx, prompt, recipient, source == SurfacingSource::InboxPoll)
                     .map(RecipientDelivery::into_prompt)
             }).collect::<Result<Vec<_>>>()?;
 
@@ -11377,15 +11391,21 @@ impl SqlitePromptQueueStore {
                      VALUES (?1, ?2, ?3, ?4)
                      ON CONFLICT(prompt_id, recipient) DO UPDATE SET
                          seen_at = excluded.seen_at,
-                         source = excluded.source
+                         source = excluded.source,
+                         wake_line_only_at = CASE
+                             WHEN excluded.source = 'inbox_poll'
+                              AND prompt_queue_recipient_seen.source = 'transport_claimed'
+                              AND teams_body_fallback_at IS NULL THEN excluded.seen_at
+                             ELSE wake_line_only_at END
                      WHERE prompt_queue_recipient_seen.source = 'transport_delivered'
+                        OR (excluded.source = 'inbox_poll' AND wake_line_only_at IS NOT NULL
+                            AND prompt_queue_recipient_seen.source = 'hook_surfaced')
                         OR (?5 AND prompt_queue_recipient_seen.source = 'transport_claimed')
                         OR (?6 AND prompt_queue_recipient_seen.source = 'inbox_poll')",
                 )?;
-                let takes_claim = matches!(
+                let takes_claim = source == SurfacingSource::InboxPoll || matches!(
                     transport,
                     TransportEligibility::WakeNamed
-                        | TransportEligibility::NamedRead
                         | TransportEligibility::After(_)
                         | TransportEligibility::NoneRecorded
                 );
@@ -14641,6 +14661,25 @@ mod tests {
     }
 
     #[test]
+    fn inbox_poll_recovers_claims_and_hook_previews_once_per_recipient() {
+        let (_temp, store) = create_test_store();
+        for (body, preview) in [("claimed report", false), ("previewed report", true)] {
+            let id = store.enqueue("worker", "supervisor", body).unwrap();
+            assert!(store.claim_recipient_transport(id, "supervisor").unwrap());
+            if preview {
+                let wake = store.surface_wake_named_for_recipient("supervisor", None, &[id]).unwrap();
+                assert_eq!(wake.len(), 1);
+                store.record_wake_line_only(id, "supervisor").unwrap();
+            }
+            assert_eq!(store.count_unseen_for_recipient("supervisor", None).unwrap(), 1);
+            let rows = store.poll_unseen_for_recipient("supervisor", None, 1).unwrap();
+            assert_eq!(rows[0].prompt, body);
+            assert!(!rows[0].reference_only);
+            assert!(store.poll_unseen_for_recipient("supervisor", None, 1).unwrap().is_empty());
+        }
+    }
+
+    #[test]
     fn a_transport_delivered_row_is_pollable_until_the_recipients_own_poll_claims_it() {
         let (_temp, store) = create_test_store();
         let id = store
@@ -15793,19 +15832,20 @@ mod tests {
     #[test]
     fn count_unseen_includes_all_workers_broadcasts_per_recipient() {
         let (_temp, store) = create_test_store();
-        store
+        let id = store
             .enqueue("supervisor", "all_workers", "everyone report")
             .unwrap();
 
-        assert_eq!(
-            store.count_unseen_for_recipient("worker-a", None).unwrap(),
-            1
-        );
-        assert_eq!(
-            store.count_unseen_for_recipient("worker-b", None).unwrap(),
-            1
-        );
+        assert!(store.claim_recipient_transport(id, "worker-c").unwrap());
+        assert_eq!(store.count_unseen_for_recipient("worker-c", None).unwrap(), 1);
+        store.acknowledge_for_recipients(id, &["worker-c".into()], None).unwrap();
+        assert_eq!(store.count_unseen_for_recipient("worker-c", None).unwrap(), 0);
+        assert_eq!(store.oldest_unseen_age_secs_for_recipient("worker-c", None).unwrap(), None);
+        assert!(store.peek_unseen_for_recipient("worker-c", None, 10).unwrap().is_empty());
+        assert!(store.poll_unseen_for_recipient("worker-c", None, 10).unwrap().is_empty());
 
+        assert_eq!(store.count_unseen_for_recipient("worker-a", None).unwrap(), 1);
+        assert_eq!(store.count_unseen_for_recipient("worker-b", None).unwrap(), 1);
         store
             .poll_unseen_for_recipient("worker-a", None, 10)
             .unwrap();

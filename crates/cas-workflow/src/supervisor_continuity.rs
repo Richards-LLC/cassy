@@ -319,7 +319,7 @@ pub(crate) fn encode_bounded_receipt(
         encoded = encode_json(snapshot, true)?;
     }
     if encoded.len() > max_bytes {
-        snapshot.operator_asks.retain(|ask| ask["answered_at"].is_null());
+        snapshot.operator_asks.retain(|ask| ask["answered_at"].is_null() || ask["status"] == "in_progress");
         encoded = encode_json(snapshot, true)?;
     }
     if encoded.len() > max_bytes && !snapshot.pending.is_empty() {
@@ -553,6 +553,7 @@ pub fn resume(root: &Path, successor: &Agent) -> anyhow::Result<()> {
             )
         };
         let open: Vec<_> = handoff.operator_asks.iter().filter(|ask| ask["answered_at"].is_null()).collect();
+        detail.push_str(&active_objective(&handoff.operator_asks));
         detail.push_str(&open_operator_asks(&open));
         // The complete immutable receipt remains readable when a large lane
         // exceeds startup's context budget. Each projection has an explicit count.
@@ -699,6 +700,17 @@ fn pending_row_covered_by_asks(row: &Value, asks: &[Value]) -> bool {
         }
         false
     })
+}
+
+pub(crate) fn active_objective(asks: &[Value]) -> String {
+    let Some(ask) = asks.iter().rev().find(|ask| ask["status"] == "in_progress") else {
+        return String::new();
+    };
+    format!(
+        "Active objective (reply sent) — {}\nNext step — {}\n",
+        ask["ask"].as_str().unwrap_or_default(),
+        ask["next_step"].as_str().unwrap_or_default(),
+    )
 }
 
 /// cas-131a: the predecessor's asks lead the handoff, one numbered line each
@@ -857,7 +869,10 @@ pub fn status_section(root: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::{MAX_HANDOFF_RECEIPT_BYTES, encode_bounded_receipt, record_end, resume};
-    use cas_store::{AgentStore, OperatorStamp, PromptQueueStore, SqliteAgentStore, SqlitePromptQueueStore};
+    use cas_store::{
+        AgentStore, OperatorStamp, OperatorTurn, OperatorTurnMetadata, PromptQueueStore, QueueOrigin,
+        SqliteAgentStore, SqlitePromptQueueStore,
+    };
     use cas_types::{Agent, AgentRole, Task, TaskStatus};
     use serde_json::json;
 
@@ -924,6 +939,26 @@ mod tests {
             scopes: vec!["message:send".into()],
             verified: true,
         };
+        let direction = "Finish the release for cas-active-1";
+        let replied = queue.enqueue_operator_message(
+            "commander:op@Phone", "calm-heron", direction, Some("factory-a865"),
+            None, None, false, None, &stamp,
+        ).unwrap().id();
+        queue.record_operator_turn(&OperatorTurn {
+            source: "supervisor",
+            target: "operator",
+            prompt: &json!({
+                "schema_version": 2, "kind": "answer", "reply_to": replied,
+                "device_id": "phone-1", "summary": "Started", "message": "The worker is on it."
+            }).to_string(),
+            factory_session: Some("factory-a865"),
+            metadata: OperatorTurnMetadata {
+                origin: Some(&QueueOrigin::Daemon),
+                kind: Some("answer"),
+                acknowledge_prompt_id: Some(replied),
+                ..Default::default()
+            },
+        }).unwrap();
         let open_ask_prompt = format!("Check abundant-mines release status {}", "log ".repeat(3_000));
         let open_ask_id = queue
             .enqueue_operator_message(
@@ -999,6 +1034,14 @@ mod tests {
         );
         assert_eq!(parsed.workers.len(), 1, "only live workers survive when over cap");
         assert_eq!(parsed.workers[0]["name"], "swift-owl");
+
+        let active = parsed.operator_asks.iter().find(|ask| ask["id"] == replied).unwrap();
+        assert!(active["answered_at"].is_string());
+        assert_eq!(active["status"], "in_progress");
+        let startup = queue.peek_all(100).unwrap().into_iter()
+            .find(|row| row.target == "bright-fox" && row.prompt.contains("Supervisor handoff")).unwrap();
+        assert!(startup.prompt.contains("Active objective (reply sent) — Finish the release for cas-active-1"));
+        assert!(startup.prompt.contains("Check progress on cas-active-1 with swift-owl"));
 
         // 2. Extreme pathological load: 500 active tasks + live workers + open asks.
         let mut extreme: cas_store::SupervisorLaneSnapshot = serde_json::from_value(json!({

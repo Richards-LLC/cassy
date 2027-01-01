@@ -30,6 +30,12 @@ use super::{AppendOutcome, Failure, MAX_APPEND_BYTES, MachineRelay, Position, Se
 
 const BATCH: usize = 100;
 const LEASE_SECONDS: i64 = 60;
+/// Base64 inside the part and again in the envelope keeps this under the
+/// cloud's 64 KiB per-event cap.
+const PART_BYTES: usize = 32 * 1024;
+/// Joins the sealed parts of one turn in its outbox row; never in base64url
+/// or a digest.
+const PART_SEPARATOR: &str = ".";
 
 /// The verified active epoch for sealing.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -167,35 +173,82 @@ pub fn event_plaintext(claim: &OperatorCloudClaim) -> Result<Vec<u8>, DrainError
     .map_err(|_| DrainError::Store("plaintext encoding".into()))
 }
 
-/// `None` when the sealed event would exceed the cloud's per-event cap.
-fn seal_claim(
+/// The first part keeps the turn's event ID; later parts derive theirs, so a
+/// retry always names the same events.
+fn part_event_id(event_id: &str, part: usize) -> String {
+    if part == 0 {
+        event_id.to_owned()
+    } else {
+        format!("{event_id}-p{part}")
+    }
+}
+
+fn seal_plaintext(
     claim: &OperatorCloudClaim,
     policy: &EpochPolicy,
-) -> Result<Option<OperatorSealedBytes>, DrainError> {
-    let plaintext = event_plaintext(claim)?;
-    let sealed = match cas_operator_crypto::seal_event(
+    event_id: &str,
+    plaintext: &[u8],
+) -> cas_operator_crypto::Result<cas_operator_crypto::SealedEnvelope> {
+    cas_operator_crypto::seal_event(
         &policy.public_key,
-        &plaintext,
+        plaintext,
         &cas_operator_crypto::EventIds {
             account_id: &claim.account_id,
             feed_generation: &policy.feed_generation,
             key_epoch: &policy.epoch,
-            event_id: &claim.event_id,
+            event_id,
             hub_id: &claim.hub_id,
             project_id: &claim.project_id,
             session_id: &claim.session_id,
         },
-    ) {
-        Ok(sealed) => sealed,
-        Err(cas_operator_crypto::CryptoError::TooLarge) => return Ok(None),
-        Err(error) => return Err(DrainError::Store(format!("seal: {error}"))),
+    )
+}
+
+/// Seal a turn as one event, or as ordered parts when it exceeds the cloud's
+/// per-event cap. Commander joins the parts back into the same plaintext.
+fn seal_claim(
+    claim: &OperatorCloudClaim,
+    policy: &EpochPolicy,
+) -> Result<OperatorSealedBytes, DrainError> {
+    let seal_error =
+        |error: cas_operator_crypto::CryptoError| DrainError::Store(format!("seal: {error}"));
+    let plaintext = event_plaintext(claim)?;
+    let sealed = match seal_plaintext(claim, policy, &claim.event_id, &plaintext) {
+        Ok(sealed) => vec![sealed],
+        Err(cas_operator_crypto::CryptoError::TooLarge) => {
+            let parts = plaintext.chunks(PART_BYTES);
+            let count = parts.len();
+            parts
+                .enumerate()
+                .map(|(part, bytes)| {
+                    let body = json!({
+                        "type": "cas.operator.turn.part",
+                        "v": 1,
+                        "event_id": claim.event_id,
+                        "part": part,
+                        "parts": count,
+                        "data": URL_SAFE_NO_PAD.encode(bytes),
+                    })
+                    .to_string();
+                    seal_plaintext(
+                        claim,
+                        policy,
+                        &part_event_id(&claim.event_id, part),
+                        body.as_bytes(),
+                    )
+                })
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(seal_error)?
+        }
+        Err(error) => return Err(seal_error(error)),
     };
-    Ok(Some(OperatorSealedBytes {
+    let join = |values: Vec<String>| values.join(PART_SEPARATOR);
+    Ok(OperatorSealedBytes {
         feed_generation: policy.feed_generation.clone(),
         key_epoch: policy.epoch.clone(),
-        ciphertext: URL_SAFE_NO_PAD.encode(&sealed.bytes),
-        digest: sealed.digest,
-    }))
+        ciphertext: join(sealed.iter().map(|part| URL_SAFE_NO_PAD.encode(&part.bytes)).collect()),
+        digest: join(sealed.into_iter().map(|part| part.digest).collect()),
+    })
 }
 
 fn park_reason(code: &str) -> &'static str {
@@ -237,8 +290,9 @@ pub async fn drain_project(
     if claims.is_empty() {
         return Ok(report);
     }
-    let mut batch: Vec<(OperatorCloudClaim, SealedEvent)> = Vec::new();
+    let mut batch: Vec<(OperatorCloudClaim, Vec<SealedEvent>)> = Vec::new();
     let mut batch_bytes = 0;
+    let mut batch_events = 0;
     for mut claim in claims {
         if claim.account_id != principal.account_id || claim.hub_id != principal.hub_id {
             // Pending rows keep their audience; a different machine identity
@@ -273,22 +327,7 @@ pub async fn drain_project(
                 continue;
             }
             None => {
-                let Some(sealed) = seal_claim(&claim, policy)? else {
-                    // The local hub still serves this turn whole. Parking it
-                    // keeps one huge reply from blocking every later upload.
-                    tracing::warn!(event_id = %claim.event_id, "operator turn is too large for cloud history; it stays on this machine");
-                    store
-                        .settle_operator_cloud(
-                            &claim,
-                            &OperatorCloudSettlement::Park {
-                                reason: "event_too_large",
-                            },
-                            Utc::now(),
-                        )
-                        .map_err(store_error)?;
-                    report.parked += 1;
-                    continue;
-                };
+                let sealed = seal_claim(&claim, policy)?;
                 if !store
                     .seal_operator_cloud(&claim, &sealed, Utc::now())
                     .map_err(store_error)?
@@ -301,7 +340,22 @@ pub async fn drain_project(
             }
         };
         let sealed_bytes = sealed.ciphertext.len() * 3 / 4;
-        if batch_bytes + sealed_bytes > MAX_APPEND_BYTES {
+        let sealed_events = sealed.ciphertext.split(PART_SEPARATOR).count();
+        if sealed_bytes > MAX_APPEND_BYTES {
+            tracing::warn!(event_id = %claim.event_id, "operator turn exceeds one cloud append; it stays on this machine");
+            store
+                .settle_operator_cloud(
+                    &claim,
+                    &OperatorCloudSettlement::Park {
+                        reason: "event_too_large",
+                    },
+                    Utc::now(),
+                )
+                .map_err(store_error)?;
+            report.parked += 1;
+            continue;
+        }
+        if batch_bytes + sealed_bytes > MAX_APPEND_BYTES || batch_events + sealed_events > BATCH {
             store
                 .settle_operator_cloud(&claim, &OperatorCloudSettlement::Retry, Utc::now())
                 .map_err(store_error)?;
@@ -309,23 +363,30 @@ pub async fn drain_project(
             continue;
         }
         batch_bytes += sealed_bytes;
+        batch_events += sealed_events;
         let epoch = sealed
             .key_epoch
             .parse::<u64>()
             .ok()
             .and_then(|value| Position::new(value).ok())
             .ok_or(DrainError::Store("stored key epoch".into()))?;
-        let event = SealedEvent {
-            event_id: claim.event_id.clone(),
-            hub_id: claim.hub_id.clone(),
-            project_id: claim.project_id.clone(),
-            session_id: claim.session_id.clone(),
-            key_epoch: epoch,
-            ciphertext: sealed.ciphertext.clone(),
-            digest: sealed.digest.clone(),
-            attachment_ids: Vec::new(),
-        };
-        batch.push((claim, event));
+        let events = sealed
+            .ciphertext
+            .split(PART_SEPARATOR)
+            .zip(sealed.digest.split(PART_SEPARATOR))
+            .enumerate()
+            .map(|(part, (ciphertext, digest))| SealedEvent {
+                event_id: part_event_id(&claim.event_id, part),
+                hub_id: claim.hub_id.clone(),
+                project_id: claim.project_id.clone(),
+                session_id: claim.session_id.clone(),
+                key_epoch: epoch,
+                ciphertext: ciphertext.to_owned(),
+                digest: digest.to_owned(),
+                attachment_ids: Vec::new(),
+            })
+            .collect();
+        batch.push((claim, events));
     }
     if batch.is_empty() {
         return Ok(report);
@@ -336,7 +397,7 @@ pub async fn drain_project(
         .ok()
         .and_then(|value| Position::new(value).ok())
         .ok_or(DrainError::Policy("feed generation"))?;
-    let events: Vec<SealedEvent> = batch.iter().map(|(_, event)| event.clone()).collect();
+    let events: Vec<SealedEvent> = batch.iter().flat_map(|(_, events)| events.clone()).collect();
     let receipt = match relay.append(generation, &events).await {
         Ok(receipt) => receipt,
         Err(failure) => {
@@ -361,7 +422,15 @@ pub async fn drain_project(
             return Err(DrainError::Transport(failure));
         }
     };
-    for ((claim, _), row) in batch.iter().zip(receipt.rows.iter()) {
+    let mut rows = receipt.rows.iter();
+    for (claim, events) in &batch {
+        let parts = &rows.as_slice()[..events.len()];
+        rows = rows.as_slice()[events.len()..].iter();
+        // One refused part leaves the turn unreadable, so it decides the row.
+        let row = parts
+            .iter()
+            .find(|row| matches!(row.outcome, AppendOutcome::Rejected { .. }))
+            .unwrap_or(&parts[0]);
         let settlement = match &row.outcome {
             AppendOutcome::Stored { sequence, .. } => OperatorCloudSettlement::Receipt {
                 kind: "stored",

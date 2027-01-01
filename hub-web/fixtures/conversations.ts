@@ -252,7 +252,6 @@ export function renderConversationFixture(app: HTMLElement, state: string): void
     reply(42, null, 'On it. Both lanes are green on their own CI — the gate starts after the second merge lands.', 'answer', at(9, 44));
     reply(43, null, 'Both lanes are on the epic branch. The release gate is running.', 'receipt', at(9, 47));
   } else if (state === 'conversation-thread') {
-    // thread-a: directive, answer, receipt, statuses, question, answer, ask (Pebble 3 fallback), working.
     history.submit('directive', supervisor, 'Merge the two green lanes, then cut 3.26.0 once the gate is green.', at(9, 41));
     history.acknowledge({ client_ref: 'directive', notification_id: 41, target: supervisor, stamped: true });
     reply(42, 41, 'On it. Both lanes are green on their own CI — the gate starts after the second merge lands.', 'answer', at(9, 44));
@@ -261,10 +260,6 @@ export function renderConversationFixture(app: HTMLElement, state: string): void
     reply(45, null, 'Gate 4 of 14 targets green', 'status', at(9, 51));
     reply(46, null, 'Gate 8 of 14 targets green', 'status', at(9, 53));
     reply(47, null, 'gate 11 of 14 targets green', 'status', at(9, 55));
-    // thread-a's sheet at 09:55, after the last status: an attachment-only
-    // turn is its sheet alone. History is ordered by time (durable replay), so
-    // a sheet stamped inside the 09:49–09:55 run would land between the
-    // statuses (cas-7294).
     reply(51, null, '', 'answer', at(9, 55), [REPORT_CARD_ATTACHMENTS[0]!]);
     history.submit('question', supervisor, 'Did the tokens drift test move?', at(9, 56));
     history.acknowledge({ client_ref: 'question', notification_id: 48, target: supervisor, stamped: true });

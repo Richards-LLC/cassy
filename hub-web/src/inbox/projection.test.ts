@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { b64urlEncode } from "./hpke";
 import { inboxThreads, projectInboxEvent } from "./projection";
 import type { InboxEvent } from "./store";
 
@@ -44,6 +45,21 @@ describe("inbox projection", () => {
       { kind: "reply", notificationId: 812, message: "**Two fixes landed.**", summary: "Two fixes", replyTo: 811, deviceId: "*", turnKind: "answer" },
     ]);
     expect(turns?.[1]).toMatchObject({ answeredIds: [809, 810] });
+  });
+
+  it("joins an oversized reply's parts into one intact turn beside later replies, and waits for a missing part", () => {
+    const message = "é界🙂\"\n".repeat(7_000) + "end";
+    const turn = hubTurn({ prompt_id: 900, source: "supervisor", target: "operator", prompt: JSON.stringify({ schema_version: 2, reply_to: null, message, summary: "", device_id: "*", kind: "answer", attachments: [] }) });
+    const bytes = new TextEncoder().encode(JSON.stringify(turn));
+    const size = 32 * 1024, count = Math.ceil(bytes.length / size);
+    const parts = Array.from({ length: count }, (_, part) => event(
+      { type: "cas.operator.turn.part", v: 1, event_id: "long", part, parts: count, data: b64urlEncode(bytes.slice(part * size, (part + 1) * size)) },
+      { sequence: String(10 + part), eventId: part ? `long-p${part}` : "long" },
+    ));
+    const later = event(hubTurn({ prompt_id: 901, source: "supervisor", target: "operator", prompt: "Later." }), { sequence: "99", eventId: "later" });
+    const replies = (events: InboxEvent[]) => (inboxThreads(events, "hub-1").get("cas-src-quiet-hawk-74") ?? []).map(reply => reply.kind === "reply" && reply.message);
+    expect(replies([later, ...parts.toReversed(), parts[0]!])).toEqual([message, "Later."]);
+    expect(replies([later, ...parts.slice(1)])).toEqual(["Later."]);
   });
 
   it("keeps JSON typed by an operator and plain supervisor replies as text (cas-5c89)", () => {

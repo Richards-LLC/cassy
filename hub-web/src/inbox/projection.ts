@@ -1,4 +1,5 @@
 import { replyText } from "../conversation-history";
+import { b64urlDecode } from "./hpke";
 import type { InboxEvent } from "./store";
 
 export interface InboxMessage {
@@ -129,10 +130,38 @@ export function projectInboxEvent(event: InboxEvent): InboxTurn | null {
   return null;
 }
 
+// The hub splits a turn over the cloud's per-event cap into parts; it reads as one turn once every part is here.
+function joinParts(events: readonly InboxEvent[]): InboxEvent[] {
+  const turns = new Map<string, { first: InboxEvent; count: number; data: Map<number, string> }>();
+  const whole: InboxEvent[] = [];
+  for (const event of events) {
+    const plain = event.verification === "verified" && event.scope === "session" ? asRecord(event.plaintext) : null;
+    if (plain?.type !== "cas.operator.turn.part" || plain.v !== 1) { whole.push(event); continue; }
+    const id = text(plain.event_id), data = text(plain.data), count = positiveInt(plain.parts), part = plain.part;
+    if (!id || data === undefined || !count || typeof part !== "number") continue;
+    const key = JSON.stringify([event.hubId, event.projectId, event.sessionId, id]);
+    const turn = turns.get(key) ?? { first: event, count, data: new Map<number, string>() };
+    if (part === 0) turn.first = event;
+    turn.data.set(part, data);
+    turns.set(key, turn);
+  }
+  for (const { first, count, data } of turns.values()) {
+    const parts = Array.from({ length: Math.min(count, data.size) }, (_, part) => data.get(part));
+    if (parts.length !== count || parts.includes(undefined)) continue;
+    try {
+      const bytes = parts.map(part => b64urlDecode(part!, "part"));
+      const decoder = new TextDecoder("utf-8", { fatal: true });
+      const json = bytes.map(part => decoder.decode(part, { stream: true })).join("") + decoder.decode();
+      whole.push({ ...first, plaintext: JSON.parse(json) });
+    } catch { continue; }
+  }
+  return whole;
+}
+
 export function inboxThreads(events: readonly InboxEvent[], hubId: string): Map<string, InboxTurn[]> {
   const threads = new Map<string, InboxTurn[]>();
   const seen = new Set<string>();
-  const ordered = [...events].sort((a, b) => (BigInt(a.sequence) < BigInt(b.sequence) ? -1 : 1));
+  const ordered = joinParts(events).sort((a, b) => (BigInt(a.sequence) < BigInt(b.sequence) ? -1 : 1));
   for (const event of ordered) {
     if (event.hubId !== hubId) continue;
     const turn = projectInboxEvent(event);

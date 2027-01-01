@@ -405,7 +405,6 @@ pub fn terminal_operator_prompt_is_captured_before_the_supervisor_finishes() {
 
 #[test]
 pub fn ct2_p3_operator_mirror_without_prior_send() {
-    // Longer than 64 KiB: the operator gets every line, with no ellipsis.
     let answer = (0..2_000)
         .map(|line| format!("Evidence {line}: the release gate é passed."))
         .collect::<Vec<_>>()
@@ -434,7 +433,7 @@ pub fn ct2_p3_operator_mirror_without_prior_send() {
         assert_eq!(reply.kind, crate::factory::OperatorTurnKind::Status);
         assert_eq!(reply.reply_to, None);
         assert_eq!(reply.device_id, "*");
-        assert!(reply.message == answer, "the mirrored reply was cut");
+        assert!(reply.message == answer);
     }
 }
 

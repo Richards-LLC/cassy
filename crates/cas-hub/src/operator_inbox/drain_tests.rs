@@ -360,21 +360,44 @@ async fn bound_turns_are_sealed_once_and_the_cloud_opens_them() {
 }
 
 #[tokio::test]
-async fn long_replies_upload_whole_and_an_oversized_one_never_blocks_the_rest() {
+async fn an_oversized_multibyte_reply_uploads_whole_in_parts_beside_later_replies() {
     let rig = rig();
-    record(&rig.store, &"x".repeat(70_000));
+    let long = "é界🙂\"\n".repeat(7_000);
+    assert!(long.len() > 64 * 1024);
+    record(&rig.store, &long);
     // Together these exceed one 1 MiB append.
-    let long = "y".repeat(40_000);
+    let later = "y".repeat(40_000);
     for _ in 0..24 {
-        record(&rig.store, &long);
+        record(&rig.store, &later);
     }
-    let report = rig.drain().await.unwrap();
-    assert_eq!((report.claimed, report.parked), (25, 1));
-    assert!(report.stored > 0 && report.retry > 0, "{report:?}");
-    assert_eq!(report.stored + report.retry, 24);
+    rig.cloud.state.lock().unwrap().lose_next_response = true;
+    assert!(rig.drain().await.is_err());
+    let database = rusqlite::Connection::open(rig._dir.path().join("cas.db")).unwrap();
+    for _ in 0..3 {
+        database
+            .execute("UPDATE operator_cloud_outbox SET retry_at_ms = 0 WHERE receipt_kind IS NULL", [])
+            .unwrap();
+        rig.drain().await.unwrap();
+    }
+    assert_eq!(rig.store.operator_cloud_backlog().unwrap().delivered, 25);
+
     let state = rig.cloud.state.lock().unwrap();
-    assert_eq!(state.events.len(), report.stored);
-    assert!(state.events.values().all(|(_, _, _, plain)| plain["snapshot"]["prompt"] == long));
+    let (mut parts, whole): (Vec<_>, Vec<_>) = state
+        .events
+        .values()
+        .map(|(_, _, _, plain)| plain)
+        .partition(|plain| plain["type"] == "cas.operator.turn.part");
+    assert_eq!(whole.len(), 24);
+    assert!(whole.iter().all(|plain| plain["snapshot"]["prompt"] == later));
+    parts.sort_by_key(|plain| plain["part"].as_u64());
+    assert!(parts.len() > 1 && parts.iter().all(|plain| plain["parts"] == parts.len()));
+    let joined: Vec<u8> = parts
+        .iter()
+        .flat_map(|plain| URL_SAFE_NO_PAD.decode(plain["data"].as_str().unwrap()).unwrap())
+        .collect();
+    let turn: Value = serde_json::from_slice(&joined).unwrap();
+    assert_eq!(turn["type"], "cas.operator.turn");
+    assert!(turn["snapshot"]["prompt"] == long);
 }
 
 #[tokio::test]

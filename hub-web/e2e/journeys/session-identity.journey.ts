@@ -66,7 +66,7 @@ for (const identity of ["resume", "replacement", "unknown"] as const) {
 
 for (const [evidence, order] of [["stopped", "catalog-first"], ["stopped", "journal-first"], ["worker host", "catalog-first"]] as const) {
 test(`HUB-J14 a ${evidence} catalog ${order === "catalog-first" ? "before" : "after"} journal restoration still exposes the saved message`, journeyPart, async ({ page, journey }) => {
-  const machine: Machine = { id: "atlas", label: "Atlas", sessions: [{ name: "restore-test", project_dir: "/projects/cas-src", supervisor: "supervisor", workers: [], liveness: "live", started_at: journeyStamp(-60000) }] };
+  const machine: Machine = { id: "atlas", label: "Atlas", sessions: [{ name: "restore-test", database_id: "original", project_dir: "/projects/cas-src", supervisor: "supervisor", workers: [], liveness: "live", started_at: journeyStamp(-60000) }] };
   const hub = await journey.hub({ machines: [machine], paired: [machine.id], multiplex: true });
   await journey.open(); await showConversationList(page); await projectRows(page, "cas-src").click();
   await expect(connection(page)).toHaveAttribute("data-phase", "live"); await expect(connection(page)).toHaveAttribute("data-degraded", "false");
@@ -75,6 +75,7 @@ test(`HUB-J14 a ${evidence} catalog ${order === "catalog-first" ? "before" : "af
   await composer(page).fill("Restore before retiring my words");
   await page.getByRole("button", { name: /^Send to the .+ supervisor$/ }).click();
   await expect(heldLine(page)).toHaveCount(1);
+  delete machine.sessions[0]!.database_id;
   if (evidence === "worker host") {
     await composer(page).fill("Draft for the former supervisor");
     machine.sessions[0]!.worker_host = { machine: "boreal", session: "restore-test", name: "supervisor" };
@@ -92,11 +93,13 @@ test(`HUB-J14 a ${evidence} catalog ${order === "catalog-first" ? "before" : "af
     };
     const original = IDBFactory.prototype.open;
     const pending: (() => void)[] = [];
-    let released = false;
+    let released = false, recovered = false;
     (window as unknown as { releaseDelivery: () => void }).releaseDelivery = () => { released = true; pending.splice(0).forEach(run => run()); };
     IDBFactory.prototype.open = function(...args: Parameters<IDBFactory["open"]>) {
       const request = original.apply(this, args);
       if (args[0] === "cas-commander-delivery-v1") {
+        // Startup always consumes removals before dialing. Delay the subsequent send restore.
+        if (!recovered) { recovered = true; return request; }
         const setter = Object.getOwnPropertyDescriptor(IDBRequest.prototype, "onsuccess")!.set!;
         Object.defineProperty(request, "onsuccess", { set(callback) {
           setter.call(request, (event: Event) => { const run = () => callback.call(request, event); if (released) run(); else pending.push(run); });

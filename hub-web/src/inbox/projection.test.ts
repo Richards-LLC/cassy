@@ -130,6 +130,20 @@ describe("inbox projection", () => {
     expect(threads.get("a")!.map((turn) => (turn.kind === "reply" ? turn.notificationId : 0))).toEqual([7, 9, 9]);
   });
 
+  it("keeps the local reply and feed receipt when replay beats installation enrollment", async () => {
+    const db = new IDBFactory(), fence = { credentialId: "one", generation: 1 };
+    const journal = new CommanderJournal(db, async () => fence, Date.now, false);
+    const local = { hub: "hub-1", baseUrl: "https://hub.example", device: "phone", session: "s", databaseId: "db" };
+    const scope = { ...local, accountState: "enrolled" as const, accountId: "acct" };
+    const reply = { notification_id: 9, message: "Answer", summary: "", device_id: "phone", reply_to: null };
+    await journal.persistReply(local, reply, fence);
+    const [receipt] = await journal.commitEvents([event(hubTurn({ database_id: "db", prompt_id: 9, factory_session: "s", target: "operator", prompt: reply.message }))]);
+    expect((await journal.read(scope)).replies).toMatchObject([{ reply }]);
+    expect(inboxThreads(await journal.retainedEvents([receipt]), local.hub).get("s")).toMatchObject([{ message: reply.message }]);
+    await journal.forgetAccount("acct");
+    expect((await journal.read(scope)).replies).toMatchObject([{ reply }]);
+  });
+
   it("restores a split UTF-8 turn only from a complete verified route and fences late replay after removal", async () => {
     const prompt = "界".repeat(32_000) + " Last line.";
     const bytes = new TextEncoder().encode(JSON.stringify({ database_id: "db", event_id: "original", factory_session: "s", prompt_id: 42, target: "operator", prompt }));

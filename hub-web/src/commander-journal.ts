@@ -365,8 +365,11 @@ export class CommanderJournal {
               ? replyKey(scope, entry.reply.notification_id) : validSendRow(entry)
               ? itemKey(scope, JSON.parse(entry.key)[1]) : undefined;
             store.delete(entry.key);
-            if (!key || records.has(key)) continue;
-            const updated = { ...entry, scope, key };
+            if (!key) continue;
+            const existing = records.get(key);
+            if (existing && (!existing.inbox || existing.reply)) continue;
+            const updated = { ...entry, scope, key, ...(existing ? { inbox: routeOnly(existing.inbox) } : {}) };
+            if (updated.inbox) feed.set(key, updated.inbox);
             if (validSendRow(updated)) migrated.set(entry.key, updated);
             store.put(updated);
             entry = updated;

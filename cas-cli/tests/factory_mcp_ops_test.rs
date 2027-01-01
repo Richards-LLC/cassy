@@ -4096,9 +4096,14 @@ async fn test_worker_status_default_view_lists_every_live_worker_before_dead_row
     assert!(roster < not_live, "dead rows must sit below the live roster: {text}");
     assert_eq!(text.matches("dead-worker-").count(), 10, "one collapsed line, not rows: {text}");
 
+    // A queued launch has no worker row yet: the summary must still show it, as queued.
+    let queue = cas::store::open_spawn_queue_store(&env.cas_root).unwrap();
+    queue.enqueue_spawn(1, &["queued-worker".into()], true, None, Some("session-a"), None).unwrap();
     let mut request = factory_req("worker_status");
     request.summary = Some(true);
     let summary = get_text(&env.service.factory_request(Parameters(request.clone())).await.expect("summary"));
+    assert!(summary.contains("(requested queued-worker): queued ("), "{summary}");
+    assert!(!summary.contains("| queued-worker"), "a queued launch is not a worker: {summary}");
     request.summary = None;
     request.full = Some(true);
     let full = get_text(&env.service.factory_request(Parameters(request)).await.expect("full"));

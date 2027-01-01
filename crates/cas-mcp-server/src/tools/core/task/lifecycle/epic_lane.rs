@@ -419,6 +419,24 @@ pub(crate) fn assignment_branch_note(
     crate::host::host().epic_branch_readiness(root, &epic).unwrap_or_default()
 }
 
+/// The repository's newest published release: its tag and commit. Publication
+/// comes from the recorded receipts; a tag alone may still be building.
+pub(crate) fn newest_published_release(repo: &Path) -> Option<(String, String)> {
+    let release_root = crate::store::find_cas_root_ignoring_env(repo).ok()?;
+    let version = cas_store::quality_release_events(&release_root).ok()?
+        .into_iter().find_map(|event| event.release_version)?;
+    release_tag_commit(repo, &version)
+}
+
+/// The tag a version is released under, with or without its `v`, and its commit.
+pub(crate) fn release_tag_commit(repo: &Path, version: &str) -> Option<(String, String)> {
+    let version = version.trim();
+    [version.to_string(), format!("v{}", version.trim_start_matches('v'))].into_iter().find_map(|tag| {
+        let commit = git_stdout(repo, &["rev-parse", "--verify", "--quiet", &format!("refs/tags/{tag}^{{commit}}")])?;
+        Some((tag, commit))
+    })
+}
+
 /// Staffing is still admitted when an epic lacks published release history.
 /// Use publication receipts, not arbitrary tags, and the subject's own repo.
 pub(crate) fn published_release_note(
@@ -442,14 +460,7 @@ pub(crate) fn published_release_note(
         {
             return None;
         }
-        let release_root = crate::store::find_cas_root_ignoring_env(&repo).ok()?;
-        let version = cas_store::quality_release_events(&release_root).ok()?
-            .into_iter().find_map(|event| event.release_version)?;
-        let mut tag = version.trim().to_string();
-        if !git_ok(&repo, &["rev-parse", "--verify", "--quiet", &format!("refs/tags/{tag}^{{commit}}")]) {
-            tag = format!("v{}", tag.trim_start_matches('v'));
-        }
-        let release = git_stdout(&repo, &["rev-parse", "--verify", &format!("refs/tags/{tag}^{{commit}}")])?;
+        let (tag, release) = newest_published_release(&repo)?;
         // Match spawning's fresher-origin choice without fetching or moving refs.
         let resolve = |reference: &str| git_stdout(&repo, &["rev-parse", "--verify", "--quiet", &format!("{reference}^{{commit}}")]);
         let tip = match (resolve(branch), resolve(&format!("origin/{branch}"))) {

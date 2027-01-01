@@ -253,40 +253,19 @@ pub(super) fn epic_branch_commits_absent_from_default(
     epic_branch: &str,
     default_branch: &str,
 ) -> Option<usize> {
-    use crate::bounded_process::Command;
     if epic_branch == default_branch
         || !is_safe_git_refname(epic_branch)
         || !is_safe_git_refname(default_branch)
     {
         return None;
     }
-    let resolve = |name: &str| -> Vec<String> {
-        [format!("refs/remotes/origin/{name}"), format!("refs/heads/{name}")]
-            .into_iter()
-            .filter(|reference| {
-                Command::new("git")
-                    .args(["show-ref", "--verify", "--quiet", reference])
-                    .current_dir(repo_path)
-                    .measurement_status()
-                    .is_ok_and(|status| status.success())
-            })
-            .collect()
-    };
-    let epic_refs = resolve(epic_branch);
-    let default_refs = resolve(default_branch);
-    let ahead = |epic: &str, default: &str| -> Option<usize> {
-        let output = Command::new("git")
-            .args(["rev-list", "--no-merges", "--count", &format!("{default}..{epic}")])
-            .current_dir(repo_path)
-            .measurement_output()
-            .ok()?;
-        output.status.success().then(|| String::from_utf8_lossy(&output.stdout).trim().parse().ok()).flatten()
-    };
+    let epic_refs = branch_copies(repo_path, epic_branch);
+    let default_refs = branch_copies(repo_path, default_branch);
     let mut worst: Option<usize> = None;
     for epic in &epic_refs {
         let mut best: Option<usize> = None;
         for default in &default_refs {
-            if let Some(count) = ahead(epic, default) {
+            if let Some(count) = commits_ahead(repo_path, epic, default) {
                 best = Some(best.map_or(count, |current| current.min(count)));
             }
         }
@@ -297,9 +276,33 @@ pub(super) fn epic_branch_commits_absent_from_default(
     worst
 }
 
+/// The origin-tracking and local refs that exist for a branch.
+fn branch_copies(repo_path: &std::path::Path, name: &str) -> Vec<String> {
+    [format!("refs/remotes/origin/{name}"), format!("refs/heads/{name}")]
+        .into_iter()
+        .filter(|reference| {
+            crate::bounded_process::Command::new("git")
+                .args(["show-ref", "--verify", "--quiet", reference])
+                .current_dir(repo_path)
+                .measurement_status()
+                .is_ok_and(|status| status.success())
+        })
+        .collect()
+}
+
+/// Non-merge commits on `tip` that `base` lacks.
+fn commits_ahead(repo_path: &std::path::Path, tip: &str, base: &str) -> Option<usize> {
+    let output = crate::bounded_process::Command::new("git")
+        .args(["rev-list", "--no-merges", "--count", &format!("{base}..{tip}"), "--"])
+        .current_dir(repo_path)
+        .measurement_output()
+        .ok()?;
+    output.status.success().then(|| String::from_utf8_lossy(&output.stdout).trim().parse().ok()).flatten()
+}
+
 /// cas-9452: whether an epic's closing branch has reached the default branch.
 /// Close refuses on `Unshipped`; `epic_status` prints the same answer as a
-/// token so the board shows merged-to-epic apart from shipped before anyone
+/// token so the board shows merged-to-epic apart from landed before anyone
 /// tries to close.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EpicShipping {
@@ -347,12 +350,53 @@ impl EpicShipping {
     /// One machine-readable line for `epic_status`.
     pub(crate) fn status_token(&self) -> String {
         match self {
-            Self::Shipped { default_branch, .. } => format!("epic_shipping: shipped default={default_branch}"),
+            Self::Shipped { default_branch, .. } => format!("epic_shipping: landed default={default_branch}"),
             Self::Unshipped { default_branch, commits } => {
                 format!("epic_shipping: unshipped commits={commits} default={default_branch}")
             }
             Self::Unknown => "epic_shipping: unknown".to_string(),
         }
+    }
+
+    /// For a landed epic, whether a published release and the installed `cas`
+    /// hold its commits. Landing proves neither. Empty until it has landed.
+    pub(crate) fn release_token(&self, repo_path: &std::path::Path, task: &Task) -> String {
+        use super::super::epic_lane::{newest_published_release, release_tag_commit};
+        let Self::Shipped { squash_receipt, .. } = self else {
+            return String::new();
+        };
+        let tips = match (squash_receipt, task.branch.as_deref()) {
+            (Some(receipt), _) => vec![receipt.clone()],
+            (None, Some(branch)) if is_safe_git_refname(branch) => branch_copies(repo_path, branch),
+            _ => Vec::new(),
+        };
+        let held_by = |commit: &str| -> &'static str {
+            let ahead: Option<Vec<usize>> =
+                tips.iter().map(|tip| commits_ahead(repo_path, tip, commit)).collect();
+            match ahead {
+                Some(ahead) if !ahead.is_empty() => if ahead.iter().all(|count| *count == 0) { "yes" } else { "no" },
+                _ => "unknown",
+            }
+        };
+        let mut token = match newest_published_release(repo_path) {
+            Some((tag, commit)) => format!("epic_release: published={} (newest published release {tag})", held_by(&commit)),
+            None => "epic_release: published=unknown (no publication receipt with a local tag)".to_string(),
+        };
+        // Only Cassy's own checkout can be compared with the installed `cas`.
+        if crate::store::find_cas_root_ignoring_env(repo_path)
+            .is_ok_and(|root| crate::quality_ledger::is_cassy_source(&root))
+        {
+            token.push_str(&match crate::factory_binary_skew::installed_identity() {
+                Some((version, build)) => {
+                    let commit = build
+                        .and_then(|build| resolve_branch_sha(repo_path, &build))
+                        .or_else(|| release_tag_commit(repo_path, &version).map(|(_, commit)| commit));
+                    format!("; installed={} (cas {version})", commit.map_or("unknown", |commit| held_by(&commit)))
+                }
+                None => "; installed=unknown (no cas on PATH)".to_string(),
+            });
+        }
+        token
     }
 }
 

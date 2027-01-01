@@ -129,7 +129,11 @@ fn active_estimate(start: Result<ObservedStart, &'static str>, typical: Option<f
             if finish.is_none() {
                 missing_evidence.push("valid_duration");
             }
-            finish
+            // A run that outlived its typical duration has no measured finish.
+            if finish.is_some_and(|finish| finish <= observed_at) {
+                missing_evidence.push("finish_past_typical_duration");
+            }
+            finish.filter(|finish| *finish > observed_at)
         }
         _ => None,
     };
@@ -770,7 +774,7 @@ mod tests {
         std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
         env.set(crate::github_issue_attach::GH_BIN_ENV, &gh);
 
-        for (stage, id, duration) in [("lane_ci", 41, 8), ("release_publish", 43, 12), ("merge_queue", 44, 10)] {
+        for (stage, id, duration) in [("lane_ci", 41, 8), ("release_publish", 43, 1), ("merge_queue", 44, 10)] {
             record_pipeline_completion(&root, stage, id + 10, None, start - TimeDelta::minutes(duration), start, None);
             let result = estimate(&root, "pipeline", stage, Some(&sha), "operator", 20, false).unwrap();
             assert_eq!(result.evidence_count, 1);
@@ -780,6 +784,9 @@ mod tests {
             if stage == "merge_queue" {
                 assert!(active.typical_finish_at.is_none());
                 assert_eq!(active.missing_evidence, ["comparable_duration_history"]);
+            } else if stage == "release_publish" {
+                assert!(active.typical_finish_at.is_none(), "two minutes into a one-minute run");
+                assert_eq!(active.missing_evidence, ["finish_past_typical_duration"]);
             } else {
                 assert_eq!(active.typical_finish_at, Some(start + TimeDelta::minutes(duration)));
                 assert!(active.missing_evidence.is_empty());

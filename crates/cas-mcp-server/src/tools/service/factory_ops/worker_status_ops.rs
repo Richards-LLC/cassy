@@ -106,6 +106,14 @@ impl CasService {
                 scoped_worker_count,
                 outside_scope_worker_count,
             );
+            // A launch that has not registered has no worker row to show it.
+            let launches: Vec<_> = factory_session.as_deref()
+                .and_then(|session| crate::store::open_spawn_queue_store(&self.inner.cas_root).ok()?.recent_spawn_lifecycle(session, 10).ok())
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|row| !matches!(row.state, cas_store::SpawnLifecycleState::Registered | cas_store::SpawnLifecycleState::Stopped))
+                .collect();
+            summary.push_str(&format_spawn_lifecycle_section(&launches, now));
             summary.push_str(&format!("\n{binary_versions}"));
             let capacity = crate::factory_capacity_wait::render(&self.inner.cas_root,
                 factory_session.as_deref(), chrono::Utc::now());
@@ -1197,7 +1205,7 @@ impl CasService {
                     .iter()
                     .find(|(name, _)| name == &agent.name)
                     .map(|(_, observation)| observation.state.as_str())
-                    .unwrap_or("stalled");
+                    .unwrap_or("unknown");
                 if compact {
                     let availability = if usage_limited {
                         match worker_cli {

@@ -168,7 +168,7 @@ esac
             "action": "epic_status", "id": epic.id,
         })).unwrap();
         let report = service.factory(Parameters(status)).await.unwrap();
-        assert!(format!("{report:?}").contains("epic_shipping: shipped default=develop"), "{report:?}");
+        assert!(format!("{report:?}").contains("epic_shipping: landed default=develop"), "{report:?}");
     }
 
     commit_file(p, "next.rs", "another unrelated target push during review");

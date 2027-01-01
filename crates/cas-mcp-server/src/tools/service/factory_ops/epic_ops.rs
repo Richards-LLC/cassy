@@ -165,7 +165,9 @@ impl CasService {
             &close_project_root, &epic,
             declared_repo_context.as_ref().map(|context| context.target_branch.as_str()),
             None,
-        ).status_token();
+        );
+        let release = shipping.release_token(&close_project_root, &epic);
+        let shipping = format!("{}\n{release}", shipping.status_token()).trim_end().to_string();
         report.push_str(&format!("\n{shipping}\n"));
         if let Some(gain) = crate::tools::core::task::lifecycle::review_loop::epic_loop_gain(&self.inner.cas_root, epic_id) {
             report.push_str(&gain.status_line());

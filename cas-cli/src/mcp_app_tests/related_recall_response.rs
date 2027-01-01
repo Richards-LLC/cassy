@@ -999,7 +999,7 @@ async fn removed_epic_worktree_recovers_recorded_delivery_lane_g10() {
     })).unwrap())).await.unwrap();
     let status = text(status);
     assert!(status.contains(&format!("Parent branch: {durable}")), "{status}");
-    assert!(status.contains(&format!("epic_shipping: shipped default={durable}")), "{status}");
+    assert!(status.contains(&format!("epic_shipping: landed default={durable}")), "{status}");
     epic_lane_git(&repo, &["push", "-q", "origin", &format!("{durable}:main")]);
     let close = service.task(Parameters(serde_json::from_value(serde_json::json!({
         "action": "close", "id": epic.id, "reason": "Delivery measured against the recorded epic lane",

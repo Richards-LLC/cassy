@@ -415,7 +415,7 @@ describe("atomic Commander journal", () => {
     expect(writes).toBe(1);
   });
   it("revocation purges private content and fences stale writers, imports and ACKs", async () => {
-    const { a, b } = journals();
+    const { a, b, db } = journals();
     await a.reconcile(scope, [], [send("a")], fence);
     await a.persistReply(scope, reply, fence);
     await a.purge(scope.hub, fence);
@@ -423,6 +423,14 @@ describe("atomic Commander journal", () => {
     await b.importLegacy(scope, [send("c")], fence);
     expect(await b.persistReply(scope, reply, fence)).toBe(false);
     expect(await b.read(scope)).toEqual({ sends: [], replies: [], receipts: [] });
+    expect(await b.readmit(scope, fence)).toBe(true);
+    expect(await b.persistReply(scope, reply, fence)).toBe(true);
+    // The previous bundle revokes the device in v1 alone.
+    await seedRows(db, { blocks: [{ key: JSON.stringify(["revoked", scope.hub, fence.credentialId]), credentialId: fence.credentialId }] });
+    expect(await b.persistReply(scope, reply, fence)).toBe(false);
+    expect((await b.read(scope)).replies).toEqual([]);
+    expect(await b.readmit(scope, fence)).toBe(true);
+    expect((await b.read(scope)).replies).toEqual([]);
   });
   it("a block on a credential the hub accepts again says so, then clears (cas-2904)", async () => {
     const { a, b, db } = journals();
@@ -552,11 +560,11 @@ describe("atomic Commander journal", () => {
   });
 });
 
-async function seedRows(factory: IDBFactory, rows: { sends?: unknown[]; replies?: unknown[] }) {
+async function seedRows(factory: IDBFactory, rows: { sends?: unknown[]; replies?: unknown[]; blocks?: unknown[] }) {
   const db = await new Promise<IDBDatabase>((resolve) => { const open = factory.open(DELIVERY_DB, 1); open.onsuccess = () => resolve(open.result); });
   await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(["sends", "replies"], "readwrite");
-    for (const name of ["sends", "replies"] as const) for (const row of rows[name] ?? []) tx.objectStore(name).put(row);
+    const tx = db.transaction(["sends", "replies", "blocks"], "readwrite");
+    for (const name of ["sends", "replies", "blocks"] as const) for (const row of rows[name] ?? []) tx.objectStore(name).put(row);
     tx.oncomplete = () => resolve(); tx.onabort = () => reject(tx.error);
   }); db.close();
 }

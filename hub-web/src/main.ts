@@ -472,12 +472,15 @@ function conversationHistory(key: string, session?: string): ConversationHistory
 const conversationOwners = new Map<string, HubSession>();
 const conversationProject = (key: string) => projectOf(conversationOwners.get(key));
 /** Message numbers belong to a project's database, so whatever is filed by number is filed by project too. */
-function numbersKey(key: string, project = conversationProject(key)): string {
-  return project ? `${key}\n${projectKey(project)}` : key;
+function numbersKey(key: string): string | undefined {
+  const owner = projectKey(conversationProject(key));
+  return owner ? `${key}\n${owner}` : undefined;
 }
 function seedConversation(key: string, history: ConversationHistory): void {
-  for (const id of loadDismissedAsks(dismissedAskStorage(), numbersKey(key))) history.dismissAsk(id);
-  const seen = storedArrivals.get(numbersKey(key));
+  const filed = numbersKey(key);
+  if (!filed) return;
+  for (const id of loadDismissedAsks(dismissedAskStorage(), filed)) history.dismissAsk(id);
+  const seen = storedArrivals.get(filed);
   if (seen && !conversationPersistenceBlocked.has(key.slice(0, key.indexOf(":")))) history.seedArrivals(seen);
 }
 /** Notes which project each session belongs to; returns the names that now belong to another conversation. */
@@ -485,13 +488,15 @@ function noteConversationOwners(machineId: string, listed: readonly HubSession[]
   const moved = new Set<string>();
   let changed = false;
   for (const row of listed) {
-    const key = sessionKey(machineId, row.name), before = conversationOwners.get(key), was = numbersKey(key);
+    const key = sessionKey(machineId, row.name), before = conversationOwners.get(key);
     conversationOwners.set(key, row);
     if (before) {
       // On a hub without database IDs, leave an uninterrupted live session alone.
-      if (before.operator_checkout_id || row.operator_checkout_id ? !sameConversation(before, row) : before.started_at !== row.started_at) moved.add(row.name);
+      const changedOwner = before.operator_checkout_id || row.operator_checkout_id
+        ? !sameConversation(before, row) : before.started_at !== row.started_at;
+      if (changedOwner) moved.add(row.name);
     } else if (conversationHistories.has(key)) seedConversation(key, conversationHistories.get(key)!);
-    if (numbersKey(key) !== was) changed = true;
+    if (!before || moved.has(row.name)) changed = true;
   }
   if (changed && restoredMachines.has(machineId)) queueMicrotask(() => sendJournal.onChange?.());
   return moved;
@@ -733,7 +738,8 @@ function mountConversation(key: string, mount: HTMLElement): void {
           : undefined;
       },
       dismissalsChanged: () => {
-        saveDismissedAsks(dismissedAskStorage(), numbersKey(threadKey), history.dismissedAskIds());
+        const filed = numbersKey(threadKey);
+        if (filed) saveDismissedAsks(dismissedAskStorage(), filed, history.dismissedAskIds());
         if (messageStatus?.session === threadKey && messageStatus.text === REFUSED_SEE_ABOVE && !history.visibleEvents().some((event) => event.kind === "send" && history.isFailedSend(event.value))) clearComposerStatus();
         renderConversationList();
         syncConversationContext();
@@ -3004,7 +3010,7 @@ function persistArrivals(): void {
     const record = history.arrivalsRecord();
     const serialized = JSON.stringify(record);
     const filed = numbersKey(key);
-    if (persistedArrivals.get(filed) === serialized) continue;
+    if (!filed || persistedArrivals.get(filed) === serialized) continue;
     persistedArrivals.set(filed, serialized);
     if (record) storedArrivals.set(filed, record);
     arrivals.save(filed, record);
@@ -4548,12 +4554,12 @@ function renderConversationList(): void {
     const replyIds = events.flatMap((event) => event.kind === "reply" && event.value.kind !== "progress" ? [event.value.notification_id] : []);
     const replies = replyIds.length, filed = numbersKey(key);
     if (selected && !connections.get(machine.id)?.attachedProjectUnsettled(session.name) && teamOpenKey !== key && !document.hidden && !document.documentElement.hasAttribute("data-ambient")) {
-      readReplies.set(filed, replies);
-      const newest = replyIds.reduce((max, id) => Number.isSafeInteger(id) && id > max ? id : max, readMarks.get(filed) ?? -1);
-      if (newest >= 0 && newest !== readMarks.get(filed)) { readMarks.set(filed, newest); readMarkStorage.save(filed, newest); }
+      readReplies.set(filed ?? key, replies);
+      const newest = replyIds.reduce((max, id) => Number.isSafeInteger(id) && id > max ? id : max, -1);
+      if (filed && newest > (readMarks.get(filed) ?? -1)) { readMarks.set(filed, newest); readMarkStorage.save(filed, newest); }
     }
-    const mark = readMarks.get(filed);
-    const unreadCount = mark === undefined ? Math.max(0, replies - (readReplies.get(filed) ?? 0)) : replyIds.filter((id) => id > mark).length;
+    const mark = filed ? readMarks.get(filed) : undefined;
+    const unreadCount = mark === undefined ? Math.max(0, replies - (readReplies.get(filed ?? key) ?? 0)) : replyIds.filter((id) => id > mark).length;
     const asks = conversationHistories.get(key)?.waiting() ?? [];
     const waiting = asks.length;
     if (!session.ended) for (const ask of asks) waitingAsks.set(`${key}\u0000${ask.notification_id}`, key);

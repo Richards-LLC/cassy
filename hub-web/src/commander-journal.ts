@@ -47,7 +47,7 @@ export function credentialFence(machine: StoredMachine): CredentialFence {
 }
 export type JournalReceipt = MessageQueued & { sentAt: number };
 export type JournalSend = { key: string; scope: DeliveryScope; send?: PendingSend; receipt?: JournalReceipt; revision: number; updatedAt: number; flight?: CredentialFence; owner?: string; claim?: string };
-export type StoredReply = { key: string; scope: DeliveryScope; session?: string; project?: ProjectIdentity; reply: OperatorReply; persistedAt: number;
+export type StoredReply = { key: string; scope: DeliveryScope; session?: string; project?: ProjectIdentity; revocationKey?: string; reply: OperatorReply; persistedAt: number;
   /** Not known to come from the project asked for, so its number says nothing about that project's replies. */
   unfiled?: boolean };
 type ReplyWrite = { scope: DeliveryScope; reply: OperatorReply; fence: CredentialFence; done: (saved: boolean) => void };
@@ -186,20 +186,27 @@ export class CommanderJournal {
   }
   private async records(): Promise<{ sends: JournalSend[]; replies: StoredReply[] }> {
     const sends: JournalSend[] = [], replies: StoredReply[] = [];
-    await Promise.all([DELIVERY_DB, REPLY_DB].map(database =>
-      this.transaction<void>(database === DELIVERY_DB ? ["sends", "replies"] : ["replies"], "readwrite", tx => {
+    // Old clients can revoke a pairing but can only purge their own database.
+    // Apply their revocations before serving any rows from the new one.
+    const revoked = new Set<IDBValidKey>();
+    for (const database of [DELIVERY_DB, REPLY_DB]) {
+      await this.transaction<void>(database === DELIVERY_DB ? ["sends", "replies", "blocks"] : ["replies"], "readwrite", tx => {
         if (database === DELIVERY_DB) {
+          const blocks = tx.objectStore("blocks").getAllKeys();
+          blocks.onsuccess = () => blocks.result.forEach(key => revoked.add(key));
           const store = tx.objectStore("sends"), all = store.getAll();
           all.onsuccess = () => sends.push(...survivingRows(store, all.result, validSendRow, row => row.updatedAt, this.now()));
         }
         const store = tx.objectStore("replies"), all = store.getAll();
         all.onsuccess = () => {
           for (const row of survivingRows(store, all.result, validReplyRow, row => row.persistedAt, this.now())) {
+            if (row.revocationKey && revoked.has(row.revocationKey)) { store.delete(row.key); continue; }
             // Pre-upgrade rows may have a compound session key and a separate original session.
             replies.push(row.session ? { ...row, scope: { ...row.scope, session: row.session } } : row);
           }
         };
-      }, database)));
+      }, database);
+    }
     return { sends, replies };
   }
   async read(scope: DeliveryScope): Promise<{ sends: PendingSend[]; replies: StoredReply[]; receipts: JournalReceipt[] }> {
@@ -297,12 +304,20 @@ export class CommanderJournal {
       return "not-saved";
     }
   }
+  private revoked(hub: string, fence: CredentialFence): Promise<boolean> {
+    return this.transaction<boolean>(["blocks"], "readonly", (tx, done) => {
+      const request = tx.objectStore("blocks").get(blockKey(hub, fence));
+      request.onsuccess = () => done(Boolean(request.result));
+    });
+  }
   async readmit(scope: DeliveryScope, fence: CredentialFence): Promise<boolean> {
     if (!validScope(scope)) return false;
     const accepted = await this.current(scope);
     if (!accepted || !sameFence(accepted, fence)) return false;
     let cleared = false;
     try {
+      // Finish any legacy purge before lifting the block.
+      if (await this.revoked(scope.hub, fence)) await this.records();
       await Promise.all([DELIVERY_DB, REPLY_DB].map(database => this.transaction<void>(["blocks"], "readwrite", (tx, done) => {
         done(undefined);
         const store = tx.objectStore("blocks"), key = blockKey(scope.hub, fence), get = store.get(key);
@@ -562,12 +577,7 @@ export class CommanderJournal {
     const saved = writes.map(() => false);
     const accepted = await this.current(scope);
     if (!accepted || !sameFence(accepted, fence)) return saved;
-    // A previous client may already have revoked this device.
-    const revoked = await this.transaction<boolean>(["blocks"], "readonly", (tx, done) => {
-      const request = tx.objectStore("blocks").get(blockKey(scope.hub, fence));
-      request.onsuccess = () => done(Boolean(request.result));
-    });
-    if (revoked) return saved;
+    if (await this.revoked(scope.hub, fence)) return saved;
     await this.transaction<void>(["replies", "blocks"], "readwrite", (tx, done) => {
       done(undefined);
       const blocked = tx.objectStore("blocks").get(blockKey(scope.hub, fence));
@@ -585,7 +595,7 @@ export class CommanderJournal {
             if (raw !== undefined && !existing) return;
             if (existing && JSON.stringify(normalizedReply(existing.reply)) !== JSON.stringify(reply)) return;
             if (!existing || this.now() - existing.persistedAt > RETENTION_MS) {
-              const row = { key, scope, reply, persistedAt: this.now() } satisfies StoredReply;
+              const row = { key, scope, reply, revocationKey: blockKey(scope.hub, fence), persistedAt: this.now() } satisfies StoredReply;
               store.put(row); rows.set(key, row);
             }
             acknowledged.add(key);

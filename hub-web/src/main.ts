@@ -6168,16 +6168,21 @@ async function forgetPairedMachine(id: string): Promise<void> {
 }
 
 /** The project ID this session's inbox turns carry. Hubs before it was reported name only the current cloud ID. */
-function inboxProject(session?: HubSession): string | undefined { return session?.operator_project_id ?? session?.cloud_project_id; }
+function inboxProject(session?: HubSession): string | undefined { return session?.operator_project_id ?? (session?.operator_checkout_id ? undefined : session?.cloud_project_id); }
 let inboxEvents: Parameters<typeof inboxThreads>[0] = [];
 function hydrateInboxThreads(events = inboxEvents): void {
   inboxEvents = events;
   let changed = false;
   for (const machine of machines.values()) {
     for (const { projectId, session, turns } of inboxThreads(events, machine.id)) {
-      if (inboxProject(sessions.get(machine.id)?.find(item => item.name === session)) !== projectId) continue;
+      const owner = sessions.get(machine.id)?.find(item => item.name === session);
+      if (!owner || inboxProject(owner) !== projectId) continue;
       const history = conversationHistory(sessionKey(machine.id, session), session);
       for (const turn of turns) {
+        if (turn.kind === "command") continue;
+        if (turn.checkoutId && owner.operator_checkout_id && turn.checkoutId !== owner.operator_checkout_id) continue;
+        // Turns without a matching checkout are readable history but cannot claim local numbers.
+        const source = turn.checkoutId === owner.operator_checkout_id ? session : "";
         if (turn.kind === "reply") {
           history.hydrateReply({
             notification_id: turn.notificationId,
@@ -6188,7 +6193,7 @@ function hydrateInboxThreads(events = inboxEvents): void {
             device_id: turn.deviceId,
             ...(turn.turnKind ? { kind: turn.turnKind as OperatorReply["kind"] } : {}),
             attachments: turn.attachments as OperatorReply["attachments"],
-            session,
+            session: source,
             at: turn.at,
           });
           changed = true;
@@ -6201,7 +6206,7 @@ function hydrateInboxThreads(events = inboxEvents): void {
             stamped: true,
             device_id: turn.deviceId,
             ...(turn.operatorLabel ? { operator_label: turn.operatorLabel } : {}),
-            session,
+            session: source,
             at: turn.at,
           });
           changed = true;

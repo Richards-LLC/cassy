@@ -1445,6 +1445,8 @@ describe("Commander live connection lifecycle", () => {
       new URL(String(input)).pathname === "/v1/sessions"
         ? Promise.resolve(new Response("catalog busy", { status: 503 }))
         : fetchNow(input, init)));
+    socket.receive({ channel: "pty:session-a", message: { Welcome: { state: { panes: [] } } } });
+    expect(await connection.attachedRow("session-a")).toBeUndefined();
     let pings = 0;
     vi.spyOn(socket, "send").mockImplementation(value => {
       const frame = JSON.parse(value);
@@ -1458,6 +1460,11 @@ describe("Commander live connection lifecycle", () => {
       expect(pings, "catalog work must not prevent the socket liveness probe").toBe(beat + 1);
       expect(connection.snapshot()).toMatchObject({ phase: "live", degraded: false, missedHeartbeats: 0 });
     }
+    const recovered = { name: "session-a", project_dir: "/recovered", operator_project_id: "project", supervisor: "supervisor", workers: [], liveness: "live" };
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) =>
+      new URL(String(input)).pathname === "/v1/sessions" ? Promise.resolve(Response.json({ sessions: [recovered] })) : fetchNow(input, init)));
+    await connection.refreshSessions();
+    expect(await connection.attachedRow("session-a")).toEqual(recovered);
   });
 
   it("keeps the machine socket when a UI callback throws on a frame (cas-327d)", async () => {

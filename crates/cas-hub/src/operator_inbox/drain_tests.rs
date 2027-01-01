@@ -424,6 +424,7 @@ async fn a_reply_larger_than_one_append_arrives_whole_and_before_later_turns() {
     let turn: Value = serde_json::from_slice(&joined).unwrap();
     assert_eq!(turn["type"], "cas.operator.turn");
     assert!(turn["snapshot"]["prompt"] == long);
+    assert_eq!(turn["checkout_id"], later[0].3["checkout_id"]);
 }
 
 #[tokio::test]
@@ -507,13 +508,24 @@ async fn frozen_uploads_hold_the_lane_and_a_policy_regression_is_refused() {
 
 #[tokio::test]
 async fn the_plaintext_carries_names_and_routing_ids_stay_opaque() {
-    let rig = rig();
-    record(&rig.store, "routing");
-    rig.drain().await.unwrap();
-    let claims_seen = rig.cloud.state.lock().unwrap().events.len();
-    assert_eq!(claims_seen, 1);
-    let backlog = rig.store.operator_cloud_backlog().unwrap();
-    assert_eq!(backlog.delivered, 1);
+    let mut turns = Vec::new();
+    for prompt in ["first checkout", "second checkout"] {
+        let rig = rig();
+        record(&rig.store, prompt);
+        rig.drain().await.unwrap();
+        let state = rig.cloud.state.lock().unwrap();
+        assert_eq!(state.events.len(), 1);
+        let turn = &state.events.values().next().unwrap().3;
+        let (feed, checkout) = crate::hub::operator_project(rig._dir.path());
+        assert_eq!(feed.unwrap(), rig.principal.projects[0]);
+        assert_eq!(turn["checkout_id"], checkout.unwrap());
+        assert_eq!(turn["snapshot"]["prompt"], prompt);
+        turns.push(turn.clone());
+        assert_eq!(rig.store.operator_cloud_backlog().unwrap().delivered, 1);
+    }
+    assert_eq!(turns[0]["session_name"], turns[1]["session_name"]);
+    assert_eq!(turns[0]["snapshot"]["prompt_id"], turns[1]["snapshot"]["prompt_id"]);
+    assert_ne!(turns[0]["checkout_id"], turns[1]["checkout_id"]);
     assert!(cas_store::is_routing_id(&cas_store::session_routing_id(
         "cas-src-quiet hawk ✦"
     )));

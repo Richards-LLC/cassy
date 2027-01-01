@@ -170,6 +170,7 @@ pub fn event_plaintext(claim: &OperatorCloudClaim) -> Result<Vec<u8>, DrainError
         "v": 1,
         "event_id": claim.event_id,
         "session_name": claim.factory_session,
+        "checkout_id": claim.checkout_id,
         "snapshot": snapshot,
     }))
     .map_err(|_| DrainError::Store("plaintext encoding".into()))

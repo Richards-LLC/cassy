@@ -77,7 +77,7 @@ function validReceipt(value: unknown): value is JournalReceipt {
 function normalizedReply(value: unknown): OperatorReply | undefined {
   if (!object(value) || (value.notice !== undefined && value.notice !== null) || !Number.isSafeInteger(value.notification_id) || (value.notification_id as number) <= 0
     || !(value.reply_to === null || (Number.isSafeInteger(value.reply_to) && (value.reply_to as number) > 0))
-    || !boundedText(value.message) || !boundedText(value.summary) || !boundedText(value.device_id, 2_000)) return undefined;
+    || typeof value.message !== "string" || typeof value.summary !== "string" || !boundedText(value.device_id, 2_000)) return undefined;
   const ids = value.answered_ids ?? [];
   if (!Array.isArray(ids) || ids.some(id => !Number.isSafeInteger(id) || id <= 0 || id === value.reply_to)) return undefined;
   const kind = value.kind ?? "answer";
@@ -90,7 +90,7 @@ function normalizedReply(value: unknown): OperatorReply | undefined {
   const operatorLabel = value.operator_label ?? undefined;
   if (operatorLabel !== undefined && !boundedText(operatorLabel, 2_000)) return undefined;
   if (value.reply_to_session !== undefined && value.reply_to_session !== null && !boundedText(value.reply_to_session, 2_000)) return undefined;
-  const reply: OperatorReply = {
+  return {
     notification_id: value.notification_id as number, reply_to: value.reply_to as number | null,
     ...(ids.length ? { answered_ids: [...ids] } : {}),
     message: value.message, summary: value.summary, device_id: value.device_id, kind: kind as OperatorReply["kind"],
@@ -99,7 +99,6 @@ function normalizedReply(value: unknown): OperatorReply | undefined {
     ...(value.options === undefined || !(value.options as string[]).length ? {} : { options: value.options as string[] }),
     ...(value.reply_to_session === undefined || value.reply_to_session === null ? {} : { reply_to_session: value.reply_to_session as string }),
   };
-  return JSON.stringify(reply).length <= 64_000 ? reply : undefined;
 }
 function validReplyRow(value: unknown): value is StoredReply {
   return object(value) && validScope(value.scope) && finiteTime(value.persistedAt) && (value.session === undefined || boundedText(value.session, 2_000))
@@ -187,9 +186,10 @@ export class CommanderJournal {
         const wanted = scopeKey(replyScope(scope)), asked = scope.project;
         stored = rows.flatMap(row => {
           const own = asked !== undefined && scopeKey(row.scope) === wanted, kept = row.project;
-          // From before this project was known, before it was enrolled, or from another checkout of it.
+          // Two bound projects must share a feed. Across enrollment or detach only the folder can link them.
+          // Related history never claims the current project's notification numbers.
           const related = scopeKey({ ...row.scope, session: row.session ?? row.scope.session }) === scopeKey(scope)
-            && (!kept || (asked !== undefined && (kept.feed ? kept.feed === asked.feed : kept.folder === asked.folder)));
+            && (!kept || (asked !== undefined && (kept.feed && asked.feed ? kept.feed === asked.feed : kept.folder === asked.folder)));
           return own || related ? [{ ...row, reply: normalizedReply(row.reply)!, ...(own ? {} : { unfiled: true }) }] : [];
         });
         done({ sends: pending, replies: stored, receipts });

@@ -31,6 +31,7 @@ export type Session = {
   last_activity?: string;
   cloud_project_id?: string;
   operator_project_id?: string;
+  operator_checkout_id?: string;
   harness?: "claude" | "codex" | "grok" | "agy" | "opencode";
   model?: string;
   effort?: string;
@@ -833,7 +834,7 @@ export class HubDouble {
   }
 
   /** The session ended and another project's session took its name: its own history, and a new socket. */
-  moveToProject(machineId: string, session: string, project: Pick<Session, "cloud_project_id" | "operator_project_id" | "project_dir">): void {
+  moveToProject(machineId: string, session: string, project: Pick<Session, "cloud_project_id" | "operator_project_id" | "operator_checkout_id" | "project_dir">): void {
     this.live.delete(session);
     Object.assign(this.machine(machineId).sessions.find((item) => item.name === session)!, project, { started_at: this.stamp() });
     this.drop(session);

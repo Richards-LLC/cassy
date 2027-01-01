@@ -449,6 +449,7 @@ describe("atomic Commander journal", () => {
     for (const [from, message] of [[scope, "before filing"], [local, "before enrolling"], [one, "from one"], [reused, "from reused"], [two, "from two"]] as const) {
       expect(await a.persistReply(from, { ...reply, message }, fence)).toBe(true);
     }
+    expect(await kept(local)).toEqual({ "before filing": "unfiled", "before enrolling": "own", "from one": "unfiled", "from reused": "unfiled" });
     expect(await kept(one)).toEqual({ "from one": "own", "before enrolling": "unfiled", "before filing": "unfiled" });
     expect(await kept(reused)).toEqual({ "from reused": "own", "before enrolling": "unfiled", "before filing": "unfiled" });
     expect(await kept(two)).toEqual({ "from two": "own", "before filing": "unfiled" });
@@ -511,7 +512,7 @@ describe("atomic Commander journal", () => {
       vi.useRealTimers(); vi.restoreAllMocks();
     }
   });
-  it("storage failure and oversized content authorize neither send nor application ACK", async () => {
+  it("storage failure prevents ACK and the send limit applies only to outgoing messages", async () => {
     const a = new CommanderJournal(undefined, async () => fence, () => 1_000, false);
     expect(await a.reconcile(scope, [], [send("a")], fence)).toBe("not-saved");
     expect(a.storageFailure).toBeTruthy();
@@ -519,7 +520,17 @@ describe("atomic Commander journal", () => {
     expect(await a.persistReply(scope, reply, fence)).toBe(false);
     const { b } = journals();
     expect(await b.reconcile(scope, [], [{ ...send("a"), text: "x".repeat(65_000) }], fence)).toBe("too-long");
-    expect(await b.persistReply(scope, { ...reply, message: "x".repeat(65_000) }, fence)).toBe(false);
+  });
+  it.each([63_999, 70_000])("restores a %i-character acknowledged reply after feed detach", async length => {
+    const { a, make } = journals();
+    const project = { folder: "/checkout", feed: "project" };
+    const long = { ...reply, message: "界".repeat(length - 1) + "終" };
+    expect(await a.persistReply({ ...scope, project }, long, fence)).toBe(true);
+    const reload = make(), detached = { ...scope, project: { folder: project.folder } };
+    expect(await reload.persistReply(detached, reply, fence)).toBe(true);
+    const { replies } = await reload.read(detached);
+    expect(replies.find(row => row.unfiled)?.reply.message).toBe(long.message);
+    expect(replies.find(row => !row.unfiled)?.reply.message).toBe(reply.message);
   });
   it("legacy import is commit-once, converting on-wire state to unconfirmed", async () => {
     const { a, b } = journals();

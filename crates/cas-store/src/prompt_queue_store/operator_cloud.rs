@@ -141,6 +141,8 @@ pub struct OperatorCloudClaim {
     pub hub_id: String,
     pub project_id: String,
     pub session_id: String,
+    /// Distinguish local notification numbers inside a shared feed. Encrypted, never a routing ID.
+    pub checkout_id: Option<String>,
     /// The m263 frozen payload (local plaintext JSON); never mutated.
     pub payload_snapshot: String,
     pub factory_session: Option<String>,
@@ -219,7 +221,18 @@ pub fn is_routing_id(value: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"._:@/-".contains(&b))
 }
 
+fn checkout_id(conn: &Connection) -> Option<String> {
+    let path = conn.path().filter(|path| !path.is_empty())?;
+    Some(base64url(&Sha256::digest(path.as_bytes())))
+}
+
 impl SqlitePromptQueueStore {
+    /// The opaque database identity carried by this checkout's operator turns.
+    pub fn operator_checkout_id(&self) -> Option<String> {
+        let conn = crate::shared_db::lock_connection(&self.conn).ok()?;
+        checkout_id(&conn)
+    }
+
     /// Insert the enrolled cloud row for a just-recorded turn, in the caller's
     /// transaction, when (and only when) a binding is active.
     pub(super) fn insert_cloud_outbox_row(
@@ -370,6 +383,7 @@ impl SqlitePromptQueueStore {
         crate::shared_db::with_write_retry(|| {
             let conn = crate::shared_db::lock_connection(&self.conn)?;
             let tx = ImmediateTx::new(&conn)?;
+            let checkout_id = checkout_id(&conn);
             let rows = {
                 let mut stmt = tx.prepare(
                     "SELECT c.event_id, c.account_id, c.hub_id, c.project_id, c.session_id,
@@ -407,6 +421,7 @@ impl SqlitePromptQueueStore {
                             hub_id: row.get(2)?,
                             project_id: row.get(3)?,
                             session_id: row.get(4)?,
+                            checkout_id: checkout_id.clone(),
                             payload_snapshot: row.get(5)?,
                             factory_session: row.get(6)?,
                             sealed,

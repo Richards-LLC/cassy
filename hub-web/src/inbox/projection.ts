@@ -7,6 +7,7 @@ export interface InboxMessage {
   hubId: string;
   projectId: string;
   sessionId: string;
+  checkoutId?: string;
   session: string;
   notificationId: number;
   text: string;
@@ -23,6 +24,7 @@ export interface InboxReply {
   hubId: string;
   projectId: string;
   sessionId: string;
+  checkoutId?: string;
   session: string;
   notificationId: number;
   message: string;
@@ -87,7 +89,7 @@ export function projectInboxEvent(event: InboxEvent): InboxTurn | null {
   const at = text(snapshot.created_at) ?? event.storedAt;
   if (!session) return null;
   if (!event.projectId || !event.sessionId) return null;
-  const base = { hubId: event.hubId, projectId: event.projectId, sessionId: event.sessionId, session, at, eventId: event.eventId, sequence: event.sequence };
+  const base = { hubId: event.hubId, projectId: event.projectId, sessionId: event.sessionId, checkoutId: text(plain.checkout_id), session, at, eventId: text(plain.event_id) ?? event.eventId, sequence: event.sequence };
 
   const commandId = text(snapshot.command_id);
   const promptId = positiveInt(snapshot.prompt_id);
@@ -175,7 +177,10 @@ export function inboxThreads(events: readonly InboxEvent[], hubId: string): Inbo
     const turn = projectInboxEvent(event);
     if (!turn) continue;
     const key = JSON.stringify([turn.projectId, turn.sessionId]);
-    const identity = JSON.stringify([key, turn.kind, turn.kind === "command" ? turn.commandId : turn.notificationId]);
+    // Separate checkouts share a routing scope, but allocate notification numbers independently.
+    // For older turns only the original event ID distinguishes a replay from a second database.
+    const identity = turn.kind === "command" ? JSON.stringify([key, turn.kind, turn.commandId])
+      : JSON.stringify([key, turn.kind, turn.checkoutId ?? turn.eventId, turn.notificationId]);
     if (seen.has(identity)) continue;
     seen.add(identity);
     const thread = threads.get(key) ?? { projectId: turn.projectId, sessionId: turn.sessionId, session: turn.session, turns: [] };

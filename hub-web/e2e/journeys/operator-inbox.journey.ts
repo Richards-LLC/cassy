@@ -844,16 +844,31 @@ test("HUB-J19 two projects sharing a session name keep their own replies", journ
     await expect(log).not.toContainText("Cassy");
   });
   await journey.stage("A third project reuses the folder and the numbers: each reply shows once", async () => {
-    await cloud.appendSessionEvent({ hubId: HUB, projectId: third, sessionId, plaintext: supervisorTurn(901, "Warehouse answer.", journeyDay(0, 1)) });
-    hub.moveToProject(HUB, SESSION, { ...storefront, cloud_project_id: third, operator_project_id: third });
+    for (const [checkout, text] of [["another", "Other checkout."], ["warehouse", "Warehouse answer."]] as const) {
+      await cloud.appendSessionEvent({ hubId: HUB, projectId: third, sessionId, plaintext: {
+        ...supervisorTurn(901, text, journeyDay(0, 1)), event_id: checkout, checkout_id: checkout,
+      } });
+    }
+    hub.moveToProject(HUB, SESSION, { ...storefront, cloud_project_id: third, operator_project_id: third, operator_checkout_id: "warehouse" });
     await hub.waitFor(() => hub.hasSocket(SESSION));
     hub.supervisorSays(SESSION, "Warehouse live reply.", { notification_id: 902 });
     await nextReplay(page);
     for (const reply of ["Warehouse answer.", "Warehouse live reply."]) await expect(log.getByText(reply, { exact: true })).toHaveCount(1, { timeout: 15_000 });
     await expect(log).not.toContainText("Storefront");
+    await expect(log).not.toContainText("Other checkout.");
     await expect.poll(keptReplies).toEqual(["902 Cassy live reply.", "902 Storefront live reply.", "902 Warehouse live reply.", "904 Storefront late reply."]);
   });
-  await journey.stage("Offline, replies an earlier version kept without a project are still readable", async () => {
+  const large = "界".repeat(69_997) + "end";
+  await journey.stage("A long reply is acknowledged before the feed detaches and a new session reuses its number", async () => {
+    hub.supervisorSays(SESSION, large, { notification_id: 905 });
+    await hub.waitFor(() => hub.persistedReplies.some(row => row.notification_id === 905));
+    hub.moveToProject(HUB, SESSION, { ...storefront, cloud_project_id: third, operator_project_id: undefined });
+    await hub.waitFor(() => hub.hasSocket(SESSION));
+    hub.supervisorSays(SESSION, "New local answer.", { notification_id: 905 });
+    await expect(log).toContainText("New local answer.");
+    await hub.waitFor(() => hub.persistedReplies.filter(row => row.notification_id === 905).length === 2);
+  });
+  await journey.stage("Offline, earlier sessions keep both detached and pre-enrollment replies", async () => {
     await page.evaluate(() => new Promise<void>((resolve, reject) => {
       const request = indexedDB.open("cas-commander-delivery-v1", 1);
       request.onsuccess = () => {
@@ -861,7 +876,7 @@ test("HUB-J19 two projects sharing a session name keep their own replies", journ
         all.onsuccess = () => {
           const row = all.result.find(item => item.reply.message === "Cassy live reply.");
           const scope = { ...row.scope, session: row.session };
-          store.clear();
+          store.delete(row.key);
           store.put({ key: JSON.stringify([JSON.stringify([scope.hub, scope.baseUrl, scope.device, scope.session]), 902]), scope, reply: row.reply, persistedAt: row.persistedAt });
         };
         tx.oncomplete = () => { request.result.close(); resolve(); };
@@ -876,6 +891,13 @@ test("HUB-J19 two projects sharing a session name keep their own replies", journ
     const earlier = page.getByRole("region", { name: "Earlier sessions" }).getByRole("group");
     await earlier.locator("summary").click();
     await expect(earlier).toContainText("Cassy live reply.");
+    await expect(earlier).toContainText(large);
+    await expect(log).toContainText("New local answer.");
     await expect(log).not.toContainText("Cassy");
+    await expect(log).not.toContainText("Warehouse answer.");
+    await hub.up(HUB);
+    await page.reload();
+    await openConversation(page, "storefront");
+    await expect(log.getByText("New local answer.", { exact: true })).toHaveCount(1);
   });
 });

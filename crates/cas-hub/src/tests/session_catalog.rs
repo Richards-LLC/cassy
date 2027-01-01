@@ -48,7 +48,7 @@ fn eaa3_session_reports_the_projects_cloud_identity_for_explorer() {
     // The inbox keeps filing turns under the ID the project was bound with.
     let queue = cas_store::SqlitePromptQueueStore::open(&cas_root).unwrap();
     cas_store::PromptQueueStore::init(&queue).unwrap();
-    assert_eq!(operator_project_id(&cas_root), None, "not bound");
+    assert_eq!(operator_project(&cas_root).0, None, "not bound");
     queue
         .bind_operator_feed(&cas_store::OperatorFeedBinding {
             account_id: "acct-1".into(),
@@ -58,7 +58,7 @@ fn eaa3_session_reports_the_projects_cloud_identity_for_explorer() {
             bound_at: "2026-10-05T19:00:00Z".into(),
         })
         .unwrap();
-    assert_eq!(operator_project_id(&cas_root).as_deref(), Some("github.com/acme/old-name"));
+    assert_eq!(operator_project(&cas_root).0.as_deref(), Some("github.com/acme/old-name"));
 
     let mut session = fixture_session("factory-main");
     assert!(

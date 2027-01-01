@@ -631,17 +631,23 @@ export class HubConnectionSupervisor {
   async refreshSessions(signal: AbortSignal = AbortSignal.timeout(SOCKET_PROBE_TIMEOUT_MS)): Promise<HubSession[]> {
     signal.throwIfAborted();
     if (!this.catalogRequest) this.catalogRequest = (async () => {
+      const attachments = new Map(this.attachedRows);
       const response = await this.request<{ sessions: HubSession[]; worker_hosts?: HubSession[]; freshness_threshold_secs?: number; stopped_sessions?: HubSession[] }>("GET", sessionsPath(revealDormant()), undefined, signal);
       signal.throwIfAborted();
       const stopped = (response.stopped_sessions ?? []).filter(sessionStopped);
       const listed = [...response.sessions, ...(response.worker_hosts ?? [])];
       for (const session of [...stopped, ...listed]) {
         this.listedRows.set(session.name, session);
-        const attached = this.attachedRows.get(session.name);
-        // The same running session can be enrolled while its socket stays open.
-        if (attached && !this.unsettledProjects.has(session.name)) this.attachedRows.set(session.name, attached.then((row) => row && sameConversation(row, session) ? session : row));
         const previous = this.sessionBirths.get(session.name);
-        if (session.worker_host || sessionStopped(session) || (previous && session.started_at && previous !== session.started_at)) this.setSessionEnded(session.name, true);
+        if (session.worker_host || sessionStopped(session) || (previous && session.started_at && previous !== session.started_at)) {
+          this.setSessionEnded(session.name, true);
+          continue;
+        }
+        // Recover a failed Welcome lookup or follow enrollment, but never from a read begun before this socket.
+        const attached = attachments.get(session.name);
+        if (attached && attached === this.attachedRows.get(session.name) && !this.unsettledProjects.has(session.name)) {
+          this.attachedRows.set(session.name, attached.then(row => !row || sameConversation(row, session) ? session : row));
+        }
       }
       this.callbacks.onSessions(listed, response.freshness_threshold_secs, stopped);
       for (const session of response.sessions.filter(sessionRunning)) {

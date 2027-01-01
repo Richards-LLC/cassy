@@ -137,7 +137,7 @@ fn the_composer_tells_prompts_from_commands_and_esc_from_a_sequence() {
     let mut composer = Composer::default();
     assert!(composer.feed(b"\x1b[20").is_empty());
     assert!(composer.feed(b"0~two\r\nlines\x1b[20").is_empty() && composer.rest().is_empty());
-    assert_eq!(composer.feed(b"1~\r"), [Key::Prompt("two\r\nlines".into())]);
+    assert_eq!(composer.feed(b"1~\r"), [Key::Text("two\r\nlines".into())]);
     // An arrow key types nothing, and Backspace takes a whole character.
     assert!(composer.feed("é\x7fok\x1b[A".as_bytes()).is_empty());
     assert!(composer.feed(b"\x1b").is_empty());
@@ -146,7 +146,7 @@ fn the_composer_tells_prompts_from_commands_and_esc_from_a_sequence() {
 
     let (acp, cli) = (cas_mux::transport::of_kind(cas_mux::transport::TransportKind::Acp), cas_mux::SupervisorCli::OpenCode);
     let mut sent = |bytes: Vec<u8>| { composer.feed(b"!stale "); composer.feed(&[&bytes[..], b"\r"].concat()) };
-    assert_eq!(sent(acp.prompt_bytes(cli, "!a\x1b[201~\r/exit")), [Key::Prompt("!a[201~\r/exit".into())]);
+    assert_eq!(sent(acp.prompt_bytes(cli, "!a\x1b[201~\r/exit")), [Key::Text("!a[201~\r/exit".into())]);
     assert_eq!(sent(acp.command_bytes(cli, "/clear")), [Key::Command("/clear".into())]);
     assert_eq!(sent(acp.shell_bytes(cli, "ls")), [Key::Command("!ls".into())]);
 }

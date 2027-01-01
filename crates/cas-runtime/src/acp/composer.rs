@@ -6,7 +6,7 @@ const PASTE_END: &[u8] = b"\x1b[201~";
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Key {
     /// Text for the model, whatever it says.
-    Prompt(String),
+    Text(String),
     /// A line that starts with a typed `!` or `/`. Pasted text is never one.
     Command(String),
     Cancel,
@@ -36,7 +36,7 @@ impl Composer {
 
     fn submit(&mut self) -> Key {
         let text = String::from_utf8_lossy(&std::mem::take(&mut self.draft)).trim().to_owned();
-        if self.typed && text.starts_with(['!', '/']) { Key::Command(text) } else { Key::Prompt(text) }
+        if self.typed && text.starts_with(['!', '/']) { Key::Command(text) } else { Key::Text(text) }
     }
 
     fn cancel(&mut self) -> Key {

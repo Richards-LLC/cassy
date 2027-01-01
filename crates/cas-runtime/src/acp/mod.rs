@@ -316,7 +316,7 @@ impl Host {
     fn keys(&mut self, keys: Vec<Key>) -> anyhow::Result<()> {
         for key in keys {
             match key {
-                Key::Prompt(text) => self.prompt(text)?,
+                Key::Text(text) => self.prompt(text)?,
                 Key::Command(line) => self.command(line)?,
                 Key::Cancel => self.cancel()?,
             }
@@ -329,7 +329,7 @@ impl Host {
             return Ok(());
         }
         if self.opening.is_some() {
-            self.held.push(Key::Prompt(text));
+            self.held.push(Key::Text(text));
             return Ok(());
         }
         self.queued.push_back(text);

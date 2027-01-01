@@ -350,25 +350,40 @@ fn snapshot(
 fn preserve_active_objective(snapshot: &mut SessionEnd, inherited: &InheritedAskContext) {
     let asks = &mut snapshot.operator_asks;
     // The resolver normally drops already answered requests on the next hop.
-    if !asks.iter().any(|ask| !ask["answered_at"].is_null())
-        && let Some(previous) = inherited.previously_answered_ids.values()
-            .filter(|ask| ask["status"] == "in_progress")
-            .max_by_key(|ask| ask["id"].as_i64())
+    if let Some(previous) = inherited.previously_answered_ids.values()
+        .filter(|ask| ask["status"] == "in_progress")
+        .max_by_key(|ask| ask["id"].as_i64())
         && !asks.iter().any(|ask| ask_key_from_value(ask) == ask_key_from_value(previous))
     {
         asks.insert(0, previous.clone());
     }
-    let Some(ask) = asks.iter_mut().rev().find(|ask| !ask["answered_at"].is_null()) else {
+    // Recompute next steps from this snapshot, even when the lane went idle.
+    for previous in asks.iter_mut().filter(|ask| ask["status"] == "in_progress") {
+        let (status, next) = status_and_next_step(true, None, None);
+        previous["status"] = status.into();
+        previous["next_step"] = next.into();
+    }
+    let active = snapshot.tasks.iter()
+        .filter(|task| matches!(task["status"].as_str(), Some("blocked" | "awaiting_merge" | "in_progress")));
+    // A later answered question must not displace a direction naming live work.
+    let answered = |ask: &Value| !ask["answered_at"].is_null();
+    let linked = asks.iter().rposition(|ask| {
+        if !answered(ask) {
+            return false;
+        }
+        let text = ask_key_from_value(ask);
+        active.clone().any(|task| task["id"].as_str().is_some_and(|id| text.contains(id)))
+    });
+    let Some(index) = linked.or_else(|| asks.iter().rposition(answered)) else {
         return;
     };
+    let ask = &mut asks[index];
     let text = ask_key_from_value(ask);
-    let task = snapshot.tasks.iter()
-        .filter(|task| matches!(task["status"].as_str(), Some("blocked" | "awaiting_merge" | "in_progress")))
-        .min_by_key(|task| (
-            !task["id"].as_str().is_some_and(|id| text.contains(id)),
-            task["status"] != "blocked",
-            task["status"] != "awaiting_merge",
-        ));
+    let task = active.min_by_key(|task| (
+        !task["id"].as_str().is_some_and(|id| text.contains(id)),
+        task["status"] != "blocked",
+        task["status"] != "awaiting_merge",
+    ));
     let blocker = snapshot.pending.iter().find(|row| {
         let kind = row["kind"].as_str().or_else(|| row["event_type"].as_str()).unwrap_or_default();
         matches!(kind.rsplit(':').next(), Some("blocker" | "blocked" | "task_blocked"))
@@ -390,11 +405,6 @@ fn preserve_active_objective(snapshot: &mut SessionEnd, inherited: &InheritedAsk
             _ => format!("Check progress on {id} with {owner}"),
         }
     } else {
-        if ask["status"] == "in_progress" {
-            let (status, next) = status_and_next_step(true, None, None);
-            ask["status"] = status.into();
-            ask["next_step"] = next.into();
-        }
         return;
     };
     ask["status"] = "in_progress".into();
@@ -2552,7 +2562,7 @@ fn continuity_blocker_keeps_replied_direction_active_until_idle() {
         "id": "h", "agent_id": "sup", "name": "owl", "reason": "automatic context clear",
         "registered_at": "2026-12-15T00:00:00Z", "tasks": [], "workers": [],
         "pending": [{"id": 15, "source": "fox", "kind": "peer_message:blocker", "prompt": "Build failed"}],
-        "operator_asks": [{"id": 7, "ask": "Ship the build", "status": "answered",
+        "operator_asks": [{"id": 7, "ask": "Ship the build for cas-1234", "status": "answered",
                            "answered_at": "2026-12-15T00:02:00Z"}]
     })).unwrap();
     let mut inherited = InheritedAskContext::default();
@@ -2562,8 +2572,11 @@ fn continuity_blocker_keeps_replied_direction_active_until_idle() {
 
     record_predecessor_asks(&mut inherited, std::mem::take(&mut snapshot.operator_asks), &None);
     snapshot.pending.clear();
+    snapshot.operator_asks.push(json!({"id": 8, "ask": "What time is it?", "status": "answered",
+                                       "answered_at": "2026-12-15T00:03:00Z"}));
     snapshot.tasks.push(json!({"id": "cas-1234", "status": "awaiting_merge", "assignee": "fox"}));
     preserve_active_objective(&mut snapshot, &inherited);
+    assert_eq!(snapshot.operator_asks[1]["status"], "answered");
     assert_eq!(snapshot.operator_asks[0]["next_step"], "Review fox's parked delivery for cas-1234 before merging");
     snapshot.tasks.clear();
     preserve_active_objective(&mut snapshot, &inherited);

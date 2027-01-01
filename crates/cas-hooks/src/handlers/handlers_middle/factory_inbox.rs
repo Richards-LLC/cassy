@@ -133,19 +133,31 @@ fn preserve_body(row: &QueuedPrompt) -> bool {
         || row.source == cas_notices::provenance::SUPERVISOR_STARTUP_SOURCE
         || row.source == crate::supervisor_auto_clear::SOURCE
         || crate::state_snapshot::fired_reminder(row)
+        || agent_mail_body(row).is_some_and(|body| body.chars().count() <= ORDINARY_MAIL_CHARS)
+}
+
+// Count what the sender wrote. Keep the routing header and kind stamp in
+// the actual render, where they identify the sender and how to reply.
+fn agent_mail_body(row: &QueuedPrompt) -> Option<&str> {
+    let prompt = row.prompt.trim();
+    match row.origin {
+        Some(cas_store::QueueOrigin::RegisteredAgent { .. }) => Some(
+            prompt.strip_suffix("\n<cas-message-kind kind=\"ask\"/>")
+                .or_else(|| prompt.strip_suffix("\n<cas-message-kind kind=\"answer\"/>"))
+                .unwrap_or(prompt),
+        ),
+        Some(cas_store::QueueOrigin::Daemon)
+            if crate::cloud::peer_mailbox::parse_envelope(prompt).is_some() =>
+        {
+            // peer_mailbox::render_prompt separates its header with a blank line.
+            Some(prompt.split_once("\n\n").map_or(prompt, |(_, body)| body))
+        }
+        _ => None,
+    }
 }
 
 fn needs_mail_preview(row: &QueuedPrompt) -> bool {
     !row.attachments.is_empty() || row.prompt.trim().chars().count() > ORDINARY_MAIL_CHARS
-}
-
-fn compact_wake(row: &QueuedPrompt) -> Option<String> {
-    if matches!(row.origin, Some(cas_store::QueueOrigin::RegisteredAgent { .. }))
-        && !needs_mail_preview(row)
-    {
-        return None;
-    }
-    crate::state_snapshot::wake(row)
 }
 
 fn compact_mail_body(row: &QueuedPrompt, budget: usize) -> String {
@@ -191,12 +203,10 @@ fn compact_mail_body(row: &QueuedPrompt, budget: usize) -> String {
                 "\nEvidence: artifact action=show id={}", artifact.artifact_id
             )),
         }
-    } else {
-        if let Some(task) = &task {
-            body.push_str(&format!(" · Task: {task}"));
-        }
-        body.push_str(&format!("\nFull message: coordination action=inbox_poll notification_id={}", row.id));
+    } else if let Some(task) = &task {
+        body.push_str(&format!(" · Task: {task}"));
     }
+    body.push_str(&format!("\nFull message: coordination action=inbox_poll notification_id={}", row.id));
     let preview = row.prompt.trim();
     let room = budget.saturating_sub(body.chars().count() + 2);
     if room > 0 && !preview.is_empty() {
@@ -692,11 +702,9 @@ fn surface_factory_inbox_with_transport_delivery(
                     continue;
                 }
                 if turn_prompt.is_some_and(|prompt| prompt.contains(&crate::state_snapshot::wake_line(&row)))
-                    && !first_body_required(&row)
-                    && !matches!(row.origin, Some(cas_store::QueueOrigin::RegisteredAgent { .. }))
+                    && !preserve_body(&row)
                     && !needs_mail_preview(&row)
                     && crate::cloud::peer_mailbox::parse_envelope(&row.prompt).is_none()
-                    && !crate::state_snapshot::fired_reminder(&row)
                 {
                     carried.push(row);
                     continue;
@@ -814,7 +822,7 @@ fn surface_factory_inbox_with_transport_delivery(
     for row in carried.iter().chain(rows.iter().filter(|row| {
         !preserve_body(row) && (
             needs_mail_preview(row)
-            || (compact && !polled_unacked.contains(&row.id) && compact_wake(row).is_some())
+            || (compact && !polled_unacked.contains(&row.id) && crate::state_snapshot::wake(row).is_some())
         )
     })) {
         for alias in &aliases {
@@ -1169,7 +1177,7 @@ fn render_rows(
         let preserve = preserve_body(row);
         let preview = needs_mail_preview(row);
         if compact && !preserve && !polled_unacked.contains(&row.id)
-            && let Some(wake) = compact_wake(row)
+            && let Some(wake) = crate::state_snapshot::wake(row)
         {
             out.push_str(&wake);
             out.push('\n');
@@ -1366,11 +1374,23 @@ mod tests {
         assert!(render_surfaced(&first).contains(&body));
         let mut row = first[0].clone();
         row.origin = Some(cas_store::QueueOrigin::RegisteredAgent { agent_id: "peer".into() });
-        row.kind = Some("peer_message:status".into());
+        row.kind = Some("agent_msg:ask".into());
+        row.prompt = cas_workflow::supervisor_message_wakes::attach_waking_kind(&body, "ask");
+        let compact = render_block(None, &[], std::slice::from_ref(&row), &[], None, true, &[]).unwrap();
+        assert!(compact.contains(&body));
+
+        let peer = serde_json::from_value(serde_json::json!({
+            "id": "pm-1", "project_id": "repo", "recipient_agent_id": "worker-1",
+            "sender_agent_id": "peer", "sender_name": "owl", "sender_machine_id": "other",
+            "body": body, "created_at": row.created_at.to_rfc3339(),
+        })).unwrap();
+        row.origin = Some(cas_store::QueueOrigin::Daemon);
+        row.kind = Some("peer_message:ask".into());
+        row.prompt = crate::cloud::peer_mailbox::render_prompt(&peer);
         let compact = render_block(None, &[], std::slice::from_ref(&row), &[], None, true, &[]).unwrap();
         assert!(compact.contains(&body));
         row.prompt.push('!');
-        let preview = render_surfaced(&[row]);
+        let preview = render_block(None, &[], &[row], &[], None, true, &[]).unwrap();
         assert!(preview.chars().count() <= 800);
         assert!(preview.contains(&format!("inbox_poll notification_id={}", first[0].id)));
 

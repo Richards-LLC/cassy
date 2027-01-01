@@ -109,7 +109,10 @@ pub struct AccountsArgs {
 
 #[derive(Subcommand, Debug, Clone)]
 pub enum AccountsCommand {
-    /// List Claude, Codex and Antigravity subscriptions, usage, resets and login findings
+    /// List Claude, Codex and Antigravity subscriptions and OpenCode profiles
+    ///
+    /// Subscriptions show usage, resets and login findings. OpenCode profiles show
+    /// whether each is set up and has a saved login on disk, not checked online.
     List,
     /// Permanently delete a named account (shared base items stay intact)
     #[command(after_help = MACOS_SHELL_NOTE)]
@@ -537,8 +540,59 @@ fn render_gateway_list(
             if accounts.len() == 1 { "" } else { "s" }
         ));
     }
-    out.push_str("\nFull values: cas accounts list --json\n");
     out
+}
+
+/// One profile `cas opencode` can start, from what is on disk. A saved login is
+/// never tried, so it says nothing about whether the provider accepts it.
+#[derive(serde::Serialize)]
+struct OpenCodeRow {
+    name: String,
+    settings_folder: std::path::PathBuf,
+    /// A settings file or a saved login is on disk.
+    configured: bool,
+    /// Factory agents read only the login file. `opencode auth login` can save
+    /// elsewhere, so `false` doesn't mean logged out.
+    agent_login_saved: bool,
+}
+
+fn opencode_rows(home: &Path) -> Result<Vec<OpenCodeRow>, String> {
+    Ok(super::opencode::launchable_profiles(home)
+        .map_err(|error| error.to_string())?
+        .into_iter()
+        .map(|profile| OpenCodeRow {
+            settings_folder: profile.config_dir(home),
+            configured: profile.configured(home),
+            agent_login_saved: profile.agent_login_saved(home),
+            name: profile.name,
+        })
+        .collect())
+}
+
+fn render_opencode(rows: &Result<Vec<OpenCodeRow>, String>, home: &Path) -> String {
+    let mut out = format!("\nOpenCode\n  {:<34} {:<12} {}\n", "PROFILE", "STATE", "LOGIN");
+    match rows {
+        Ok(rows) => {
+            for row in rows {
+                out.push_str(&format!(
+                    "  {:<34} {:<12} {}\n    folder: {}\n",
+                    cell(&row.name, 34),
+                    if row.configured { "configured" } else { "not set up" },
+                    if row.agent_login_saved { "saved, not checked" } else { "none for agents" },
+                    cell(&short_folder(&row.settings_folder, home), 64),
+                ));
+            }
+        }
+        Err(reason) => out.push_str(&crate::cloud::presence::wrap_line(&format!("  unavailable: {reason}"))),
+    }
+    out
+}
+
+fn short_folder(folder: &Path, home: &Path) -> String {
+    folder
+        .strip_prefix(home)
+        .map(|rest| format!("~/{}", rest.display()))
+        .unwrap_or_else(|_| folder.display().to_string())
 }
 
 fn render_list_with_gateway(
@@ -549,6 +603,7 @@ fn render_list_with_gateway(
     home: &std::path::Path,
 ) -> Result<String> {
     let gateway_enabled = gateway.is_some_and(|g| g.enabled);
+    let opencode = opencode_rows(home);
     if json {
         let agy_suppressed = gateway_enabled
             && gateway.is_some_and(|g| g.status == "ready")
@@ -563,14 +618,19 @@ fn render_list_with_gateway(
                 "reason": if agy_suppressed { None } else { antigravity.note.clone() },
             },
         });
+        doc["opencode"] = match &opencode {
+            Ok(profiles) => serde_json::json!({ "profiles": profiles, "reason": null }),
+            Err(reason) => serde_json::json!({ "profiles": [], "reason": reason }),
+        };
         if let Some(gateway) = gateway {
             doc["gateway"] = render_gateway_json(gateway);
         }
         return Ok(format!("{}\n", serde_json::to_string_pretty(&doc)?));
     }
     let now = chrono::Utc::now();
+    let footer = format!("{}\nFull values: cas accounts list --json\n", render_opencode(&opencode, home));
     if let Some(gateway) = gateway.filter(|g| g.enabled) {
-        return Ok(render_gateway_list(accounts, antigravity, gateway, now));
+        return Ok(render_gateway_list(accounts, antigravity, gateway, now) + &footer);
     }
     let flagged = accounts
         .iter()
@@ -608,12 +668,7 @@ fn render_list_with_gateway(
                 cell(a.plan.as_deref().unwrap_or("unknown"), 12),
                 login
             ));
-            let folder = a
-                .folder
-                .strip_prefix(home)
-                .map(|rest| format!("~/{}", rest.display()))
-                .unwrap_or_else(|_| a.folder.display().to_string());
-            out.push_str(&format!("    folder: {}\n", cell(&folder, 64)));
+            out.push_str(&format!("    folder: {}\n", cell(&short_folder(&a.folder, home), 64)));
             for name in ["5h", "weekly"] {
                 let w = a.windows.iter().find(|w| w.name == name);
                 if w.and_then(|w| w.resets_at)
@@ -670,7 +725,7 @@ fn render_list_with_gateway(
             out.push_str(&format!("  {line}\n"));
         }
     }
-    out.push_str("\nFull values: cas accounts list --json\n");
+    out.push_str(&footer);
     Ok(out)
 }
 

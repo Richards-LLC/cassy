@@ -73,7 +73,7 @@ fn command_clash(name: &str) -> Option<String> {
 }
 
 /// The profiles `cas opencode <name>` can open.
-fn launchable_profiles(home: &Path) -> Result<Vec<OpenCodeProfile>> {
+pub(crate) fn launchable_profiles(home: &Path) -> Result<Vec<OpenCodeProfile>> {
     let mut profiles = opencode_profiles(home).map_err(anyhow::Error::msg)?;
     profiles.retain(|profile| command_clash(&profile.name).is_none());
     Ok(profiles)

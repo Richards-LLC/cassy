@@ -97,7 +97,17 @@ impl OpenCodeProfile {
     pub fn configured(&self, home: &Path) -> bool {
         let config = self.config_dir(home);
         ["opencode.json", "opencode.jsonc"].iter().any(|file| config.join(file).is_file())
-            || self.auth_file(home).is_file()
+            || self.agent_login_saved(home)
+    }
+
+    /// Whether `auth.json` holds a login OpenCode would load. It is never tried,
+    /// so this doesn't say that the provider accepts it.
+    pub fn agent_login_saved(&self, home: &Path) -> bool {
+        std::fs::read(self.auth_file(home))
+            .ok()
+            .and_then(|raw| serde_json::from_slice::<serde_json::Value>(&raw).ok())
+            .and_then(|logins| Some(logins.as_object()?.values().any(is_login)))
+            .unwrap_or(false)
     }
 
     fn folder(&self, home: &Path, child: &str, variable: &str, default: &str) -> PathBuf {
@@ -167,6 +177,19 @@ pub(crate) fn agent_subfolder(root: Option<&Path>) -> String {
     format!("profile-{}", digest[..8].iter().map(|byte| format!("{byte:02x}")).collect::<String>())
 }
 
+/// The records OpenCode 2.7.0 loads from `auth.json`; it drops any other. An
+/// empty key or refresh token loads too, but signs in to nothing.
+fn is_login(record: &serde_json::Value) -> bool {
+    let text = |field: &str| record[field].as_str();
+    let filled = |field: &str| text(field).is_some_and(|value| !value.trim().is_empty());
+    match text("type") {
+        Some("api") => filled("key"),
+        Some("oauth") => filled("refresh") && text("access").is_some() && record["expires"].is_number(),
+        Some("wellknown") => filled("key") && filled("token"),
+        _ => false,
+    }
+}
+
 /// The named profile this process runs under.
 pub(crate) fn selected_root() -> Option<PathBuf> {
     std::env::var_os(ACCOUNT_ROOT_ENV).filter(|root| !root.is_empty()).map(PathBuf::from)
@@ -192,6 +215,32 @@ mod tests {
         assert!(!work.configured(home.path()));
         let error = resolve_opencode_profile(home.path(), "wrok").unwrap_err();
         assert!(["wrok", "main, alt@example.com, work", "cas opencode login wrok"].iter().all(|part| error.contains(part)), "{error}");
+    }
+
+    #[test]
+    fn only_a_record_opencode_would_load_counts_as_a_saved_login() {
+        let _env = crate::test_env_guard::TestEnvGuard::new();
+        let home = tempfile::tempdir().unwrap();
+        let profile = OpenCodeProfile::named(home.path(), "work");
+        let file = profile.auth_file(home.path());
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        for (saved, auth) in [
+            (false, ""),
+            (false, "{}"),
+            (false, r#"{"deepseek":{}}"#),
+            (false, r#"{"deepseek":{"type":"api"}}"#),
+            (false, r#"{"deepseek":{"type":"api","key":""}}"#),
+            (false, r#"{"deepseek":{"key":"k"}}"#),
+            (false, r#"{"openai":{"type":"oauth","refresh":"r"}}"#),
+            (false, r#"{"corp":{"type":"wellknown","key":"k"}}"#),
+            (true, r#"{"openai":{},"deepseek":{"type":"api","key":"k"}}"#),
+            (true, r#"{"openai":{"type":"oauth","refresh":"r","access":"a","expires":1}}"#),
+            (true, r#"{"corp":{"type":"wellknown","key":"k","token":"t"}}"#),
+        ] {
+            std::fs::write(&file, auth).unwrap();
+            assert_eq!(profile.agent_login_saved(home.path()), saved, "{auth}");
+            assert_eq!(profile.configured(home.path()), saved, "{auth}");
+        }
     }
 
     /// A mixed factory's daemon carries one variable; only OpenCode acts on it.

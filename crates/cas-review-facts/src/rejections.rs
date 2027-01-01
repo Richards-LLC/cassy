@@ -350,10 +350,12 @@ pub fn approach_ruling_owed(root: &Path, task_id: &str, returning: Option<&str>)
         if decided.is_some() && !scrapped {
             missing = ruling::unsupported(root, &task, returning.unwrap_or_default())?;
         }
+        // A note after the recorded rejection was checked against that version, and
+        // the repair it allows moves the candidate. One before it must name this one.
         !scrapped && (decided.is_some() && missing.is_empty()
             || noted.filter(|event| by_supervisor(event)).max_by_key(|event| (event.created_at, event.id))
                 .and_then(|event| event.metadata.as_ref()?["reviewed_candidate"].as_str())
-                .is_some_and(|reviewed| candidate.as_deref() == Some(reviewed)))
+                .is_some_and(|reviewed| !another || candidate.as_deref() == Some(reviewed)))
     };
     if ruled { return Ok(None); }
     let verdict = rejected.iter().max_by_key(|verdict| verdict.created_at);

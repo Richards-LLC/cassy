@@ -381,6 +381,7 @@ async fn a_second_outside_rejection_waits_for_a_ruling_on_the_approach_cas_1182(
     assert!(!waits());
     follow();
     assert_eq!(state().0, Some(third));
+    assert!(!waits(), "the repair the ruling allowed is not held again");
 
     // The operator's own reply answers the rejections before it, not the next one.
     let reply = || super::memory_lifecycle_regressions::policy_operator_message(f.dir.path(), &format!("yes, one more round on {id}"));

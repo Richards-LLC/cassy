@@ -1396,7 +1396,7 @@ fn plan_factory_launch(
         };
         let fallback_model = cas_factory::configured_factory_default_model(&sources)
             .map_err(|e| anyhow::anyhow!("Failed to resolve factory defaults: {e}"))?;
-        let opencode = cas_mux::OpenCodeAt { folder: project_root.to_path_buf(), path: None };
+        let opencode = cas_mux::OpenCodeAt { folder: project_root.to_path_buf(), path: None, profile: None };
         // A worker host starts no supervisor, so it needs no model for one.
         let mut spec = if worker_host.is_some() {
             resolve_supervisor_launch(&sources)?

@@ -253,7 +253,7 @@ describe("ConversationView (Pebble thread)", () => {
     onTestFinished(unregister);
     const history = new ConversationHistory();
     const view = new ConversationView(document, history, "sup"); document.body.replaceChildren(view.element);
-    history.reply({ ...reply(1, "answer", "Shot ready.\n\n![Home](/repo/home.png)\n\n![Before](/repo/a.png)\n![After](/repo/b.png)\n\n`/repo/shot.png`\n\n```html live Explorer\n<h1>Hi</h1>\n```"), device_persisted: false }, at(9, 44)); view.update();
+    history.reply({ ...reply(1, "answer", "Shot ready.\n\n![Home](/repo/home.png)\n\n![Home](/repo/home.png)\n\n![Before](/repo/a.png)\n![After](/repo/b.png)\n\n`/repo/shot.png`\n\n```html live Explorer\n<h1>Hi</h1>\n```"), device_persisted: false }, at(9, 44)); view.update();
     await vi.waitFor(() => expect(view.element.querySelector(".reply-file-card")).not.toBeNull());
     await vi.waitFor(() => expect(view.element.querySelector(".rich-live iframe")).not.toBeNull());
     const frame = view.element.querySelector(".rich-live iframe");
@@ -261,12 +261,12 @@ describe("ConversationView (Pebble thread)", () => {
     const bubble = view.element.querySelector(".bub")!;
     const images = [...view.element.querySelectorAll(".markdown-image, .image-compare")];
     const hides = () => [...view.element.querySelectorAll<HTMLButtonElement>(".media-window-toggle")].map(toggle => toggle.getAttribute("aria-label"));
-    expect(hides()).toEqual(["Hide Home", "Hide Before / After", "Hide shot.png", "Hide Explorer"]);
-    for (const toggle of view.element.querySelectorAll<HTMLButtonElement>(".media-window-toggle")) toggle.click();
+    expect(hides()).toEqual(["Hide Home", "Hide Home", "Hide Before / After", "Hide shot.png", "Hide Explorer"]);
+    for (const toggle of [...view.element.querySelectorAll<HTMLButtonElement>(".media-window-toggle")].slice(1)) toggle.click();
     history.markReplyPersisted(1); view.update();
-    expect(hides(), "a rebuilt turn keeps what its reader hid").toEqual(["Show Home", "Show Before / After", "Show shot.png", "Show Explorer"]);
+    expect(hides(), "a rebuilt turn keeps what its reader hid").toEqual(["Hide Home", "Show Home", "Show Before / After", "Show shot.png", "Show Explorer"]);
     expect(view.element.querySelector(".bub")).not.toBe(bubble);
-    expect([...view.element.querySelectorAll(".markdown-image, .image-compare")].map((node, index) => node === images[index])).toEqual([true, true, true, true]);
+    expect([...view.element.querySelectorAll(".markdown-image, .image-compare")].map((node, index) => node === images[index])).toEqual([true, true, true, true, true]);
     expect(view.element.querySelector(".bub")?.getAttribute("data-stored")).toBe("true");
     expect(view.element.querySelectorAll(".reply-file-card")).toHaveLength(1);
     expect(view.element.querySelector(".reply-file-card")).toBe(card);
@@ -629,7 +629,8 @@ describe("ConversationView (Pebble thread)", () => {
     expect([...table!.children].map(child => child.className)).toEqual(["evi-scroll", "evi-actions", "evi-status"]);
   });
   it.each(["answer", "status"] as const)("copies a %s table as original Markdown or spreadsheet CSV and recovers after a clipboard refusal", async (kind) => {
-    const markdown = '| item | note | result |\r\n| --- | --- | --- |\r\n| `a\\|b` | said "ready", now | **pass** |';
+    const markdown = '| item | note | result |\r\n| --- | --- | --- |\r\n| `a\\|b` | said "ready", now | **pass** |\r\n| /repo/out.xlsx | [Workbook](/repo/out.xlsx) | =1 |';
+    onTestFinished(registerReplyImageResolver(async reference => ({ ok: true, view: { artifact_id: reference, url: "https://machine.test/out.xlsx", name: "out.xlsx", mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", size_bytes: 2048 } })));
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
     onTestFinished(() => { Reflect.deleteProperty(navigator, "clipboard"); });
@@ -640,20 +641,22 @@ describe("ConversationView (Pebble thread)", () => {
     expect(view.element.querySelector(".coalesce")?.textContent).toContain("Checking evidence");
     expect([...view.element.querySelectorAll("thead th")].map(cell => cell.textContent)).toEqual(["item", "note", "result"]);
     const table = view.element.querySelector<HTMLElement>(".evi")!;
-    const buttons = [...table.querySelectorAll<HTMLButtonElement>("button")];
+    await vi.waitFor(() => expect(table.querySelectorAll(".reply-file-card")).toHaveLength(2));
+    const buttons = [...table.querySelectorAll<HTMLButtonElement>(".evi-actions button")];
+    const status = table.querySelector(".evi-status")!;
     buttons.find(button => button.textContent === "Copy Markdown")!.click();
-    await vi.waitFor(() => expect(table.querySelector('[role="status"]')?.textContent).toBeTruthy());
+    await vi.waitFor(() => expect(status.textContent).toEqual("Markdown copied"));
     expect(writeText).toHaveBeenLastCalledWith(markdown);
     const csv = buttons.find(button => button.textContent === "Copy CSV")!;
     csv.click();
-    await vi.waitFor(() => expect(table.querySelector('[role="status"]')?.textContent).toBeTruthy());
-    expect(writeText).toHaveBeenLastCalledWith('item,note,result\r\na|b,"said ""ready"", now",pass');
+    await vi.waitFor(() => expect(status.textContent).toEqual("CSV copied"));
+    expect(writeText).toHaveBeenLastCalledWith('item,note,result\r\na|b,"said ""ready"", now",pass\r\n/repo/out.xlsx,Workbook,\'=1');
     writeText.mockRejectedValueOnce(new Error("Permission denied"));
     csv.click();
-    await vi.waitFor(() => expect(table.querySelector('[role="status"]')?.textContent).toBeTruthy());
+    await vi.waitFor(() => expect(status.textContent).toContain("Copy failed"));
     expect(csv.disabled).toBe(false);
     csv.click();
-    await vi.waitFor(() => expect(table.querySelector('[role="status"]')?.textContent).toBeTruthy());
+    await vi.waitFor(() => expect(status.textContent).toEqual("CSV copied"));
     view.dispose();
   });
   it("clears copy success after its own timeout while preserving a later clipboard refusal (cas-4800)", async () => {

@@ -2,7 +2,7 @@ import { artifactRefusal, betweenDownloads, downloadArtifact, downloadFailure, t
 import { attachmentSize, attachmentTypeMark } from "./attachment-sheet";
 import type { ArtifactRef } from "./types";
 import { contactSheet, imageCompare } from "./image-compare";
-import { mediaWindow } from "./media-window";
+import { copyCollapsed, mediaWindow } from "./media-window";
 import { pairClips } from "./rich-attachment";
 import type { StageItem, StageSource } from "./stage";
 
@@ -388,6 +388,7 @@ export function hydrateReplyFiles(nodes: readonly HTMLElement[], resolve: (refer
               ? Promise.resolve(current) : view();
           };
           const preview: HTMLElement = card = inlineAttachment(name, file, fetchView, { gallery: () => replyStage(preview).items });
+          copyCollapsed(holder, preview);
           const opens = open = action("Open", `Open ${file.name}`);
           opens.onclick = () => {
             const { items, index } = replyStage(preview);
@@ -406,6 +407,7 @@ export function hydrateReplyFiles(nodes: readonly HTMLElement[], resolve: (refer
               if (state !== "waiting") return;
               // No machine to ask: the card leaves the reply until it is back, and Download all counts what is left.
               downloads.delete(preview);
+              copyCollapsed(preview, holder);
               preview.replaceWith(holder);
               offerDownloadAll(reply());
               wait(viewport.dataset.previewReason || NO_CONNECTION);

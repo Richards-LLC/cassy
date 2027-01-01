@@ -43,13 +43,20 @@ export function mediaWindow(media: HTMLElement, name: string, key: string): HTML
   return root;
 }
 
-/** A redrawn turn keeps what its reader hid. No click is sent: the thread reads one as the reader's own. */
+/** Carry the reader's choice through a redraw or a waiting placeholder without sending a scroll-changing click. */
+export function copyCollapsed(previous: HTMLElement, fresh: HTMLElement): void {
+  const collapsed = previous.hasAttribute("data-collapsed");
+  if (collapsed === fresh.hasAttribute("data-collapsed")) return;
+  fresh.toggleAttribute("data-collapsed", collapsed);
+  redraw.get(fresh)?.();
+}
+
 export function keepCollapsed(previous: ParentNode, fresh: ParentNode): void {
-  const hidden = [...previous.querySelectorAll<HTMLElement>(".media-window[data-collapsed][data-media-key]")].map(window => window.dataset.mediaKey);
-  for (const window of fresh.querySelectorAll<HTMLElement>(".media-window[data-media-key]:not([data-collapsed])")) {
-    const at = hidden.indexOf(window.dataset.mediaKey);
-    if (at < 0) continue;
-    hidden.splice(at, 1);
-    window.setAttribute("data-collapsed", ""); redraw.get(window)!();
+  // Match every occurrence in order, including visible copies of the same picture.
+  const selector = ".media-window[data-media-key]";
+  const windows = [...previous.querySelectorAll<HTMLElement>(selector)];
+  for (const window of fresh.querySelectorAll<HTMLElement>(selector)) {
+    const at = windows.findIndex(old => old.dataset.mediaKey === window.dataset.mediaKey);
+    if (at >= 0) copyCollapsed(windows.splice(at, 1)[0]!, window);
   }
 }

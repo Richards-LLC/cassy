@@ -7,7 +7,7 @@ import { machineMonogram } from "./machine-accent";
 import { providerAvatarMarkup } from "./provider-mark";
 import { appendInline, plainTextMarkdown, renderMarkdown } from "./markdown-renderer";
 import { hydrateReplyFences, hydrateReplyFiles, hydrateReplyImages } from "./reply-images";
-import { keepCollapsed } from "./media-window";
+import { copyCollapsed, keepCollapsed } from "./media-window";
 import { hydrateReplyLinks, parseReplyLink, replyLinksAnswer } from "./reply-links";
 import type { ProgressTask } from "./progress-model";
 import { syncReplyFold } from "./reply-fold";
@@ -1245,10 +1245,13 @@ export class ConversationView {
             const kept = nested[index];
             if (kept && kept.dataset.attachmentSignature === sheet.dataset.attachmentSignature) putInPlace(sheet, kept);
           });
-          const cards = [...previous.querySelectorAll<HTMLElement>(".reply-file-card")];
+          const cards = [...previous.querySelectorAll<HTMLElement>(".reply-file-card, .reply-file-pending")];
           for (const holder of bubble.querySelectorAll<HTMLElement>(".reply-file-pending")) {
             const kept = cards.findIndex((card) => card.dataset.filePath === holder.dataset.filePath);
-            if (kept >= 0) putInPlace(holder, cards.splice(kept, 1)[0]!);
+            if (kept < 0) continue;
+            const card = cards.splice(kept, 1)[0]!;
+            if (card.matches(".reply-file-pending")) copyCollapsed(card, holder);
+            else putInPlace(holder, card);
           }
           const pictures = [...previous.querySelectorAll<HTMLElement>(REPLY_IMAGES)];
           for (const image of images) {
@@ -1745,6 +1748,8 @@ export function renderBody(document: Document, reply: OperatorReply, context?: T
     }
     for (const cells of block.table.rows) body.append(row(cells, false));
     native.append(body); scroll.append(native);
+    // Capture formatted cell text before file cards replace paths and labels with controls.
+    const csv = tableCsv([...native.rows].map(row => [...row.cells].map(cell => cell.textContent ?? "")));
     for (const format of ["Markdown", "CSV"] as const) {
       const copy = document.createElement("button"); copy.type = "button"; copy.textContent = `Copy ${format}`;
       copy.addEventListener("click", () => {
@@ -1754,8 +1759,7 @@ export function renderBody(document: Document, reply: OperatorReply, context?: T
           try {
             const clipboard = document.defaultView?.navigator.clipboard;
             if (!clipboard?.writeText) throw new Error("Clipboard unavailable");
-            const text = format === "Markdown" ? block.source : tableCsv([...native.rows].map(row => [...row.cells].map(cell => cell.textContent ?? "")));
-            await clipboard.writeText(text);
+            await clipboard.writeText(format === "Markdown" ? block.source : csv);
             status.textContent = `${format} copied`;
             copyStatusTimer = setTimeout(() => { status.textContent = ""; }, 2000);
           } catch { status.textContent = "Copy failed. Select the table and copy manually, or try again."; }

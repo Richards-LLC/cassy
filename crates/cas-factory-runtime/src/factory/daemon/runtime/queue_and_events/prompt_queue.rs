@@ -51,17 +51,18 @@ impl FactoryDaemon {
         pane: &str,
         payload: &str,
         message_id: i64,
-    ) -> cas_mux::Result<cas_mux::InjectStart> {
+    ) -> cas_mux::Result<(cas_mux::InjectStart, &'static str)> {
         if self.app.mux.pane_steers_prompts_during_turn(pane) {
             tracing::info!(target: "cas::coordination", stage = "urgent_steer",
                 message_id, target_agent = %pane, "steering the active turn");
-            return self.app.mux.begin_inject(pane, payload);
+            return Ok((self.app.mux.begin_inject(pane, payload)?, "urgent steer"));
         }
         let settle = self.urgent_settle_duration(pane);
         tracing::info!(target: "cas::coordination", stage = "urgent_interrupt",
             message_id, target_agent = %pane, settle_ms = settle.as_millis() as u64,
             "urgent message: breaking turn then injecting");
-        self.app.mux.begin_interrupt_and_inject(pane, payload, settle, true).await
+        let start = self.app.mux.begin_interrupt_and_inject(pane, payload, settle, true).await?;
+        Ok((start, "urgent interrupt-and-inject"))
     }
 
     fn opencode_dialog_open(&self, pane_id: &str) -> bool {
@@ -1501,7 +1502,7 @@ impl FactoryDaemon {
                             Some(queued.id),
                         );
                         let started = if queued.urgent {
-                            self.begin_urgent_queue_inject(name, &payload, queued.id).await
+                            self.begin_urgent_queue_inject(name, &payload, queued.id).await.map(|(start, _)| start)
                         } else {
                             self.app.mux.begin_inject(name, &payload)
                         };
@@ -1786,7 +1787,7 @@ impl FactoryDaemon {
                         self.app.mux.pane_bytes_received(&pane_target).unwrap_or(0);
                     super::super::loop_watchdog::mark(super::super::loop_watchdog::Step::prompt_queue("prompt queue: urgent inject"));
                     match self.begin_urgent_queue_inject(&pane_target, &payload, queued.id).await {
-                        Ok(cas_mux::InjectStart::Started(ticket)) => {
+                        Ok((cas_mux::InjectStart::Started(ticket), wake_detail)) => {
                             self.urgent_injects.owners.insert(
                                 ticket,
                                 super::super::inject_commands::UrgentInject::Row {
@@ -1803,11 +1804,12 @@ impl FactoryDaemon {
                                         delivery_started_at_utc,
                                     }),
                                     bytes_at_inject,
+                                    wake_detail,
                                 },
                             );
                             continue;
                         }
-                        Ok(cas_mux::InjectStart::Deferred) => Ok(super::super::delivery::NudgeReport::not_attempted(
+                        Ok((cas_mux::InjectStart::Deferred, _)) => Ok(super::super::delivery::NudgeReport::not_attempted(
                             cas_mux::InjectOutcome::DeferredComposerDirty,
                             super::super::delivery::DeliveryChannel::Pty,
                             "urgent delivery retained until the operator composer is clean",

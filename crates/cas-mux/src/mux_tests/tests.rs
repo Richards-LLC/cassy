@@ -4000,6 +4000,28 @@ async fn operator_input_during_the_settle_is_held_until_the_payload_is_submitted
     assert!(payload < cr && cr < typed, "Esc, payload, CR, then the operator's keys: {written:?}");
 }
 
+#[tokio::test]
+async fn operator_key_between_steered_paste_and_submit_follows_the_cr() {
+    let mut mux = Mux::new(24, 80);
+    let (pane, recorded) = recording_pane("steer", SupervisorCli::Agy, true).await;
+    mux.add_pane(pane.with_transport(&crate::transport::AcpTransport));
+    let gate = crate::submit_gate::SubmitGate::new();
+    crate::submit_gate::hold_next_submit("steer", gate.clone());
+
+    let now = std::time::Instant::now();
+    assert!(matches!(mux.begin_inject_at("steer", "redirect", now).unwrap(), InjectStart::Started(_)));
+    mux.get("steer").unwrap().input_drained_for_test();
+    assert!(recorded.0.lock().unwrap().ends_with(b"redirect\x1b[201~"));
+    mux.send_input_to("steer", b"k").await.unwrap();
+    assert!(mux.advance_injects_at(now).await.is_empty());
+
+    gate.open();
+    let done = completed_injects_at(&mut mux, now).await;
+    assert_eq!(done[0].result.as_ref().unwrap(), &InjectOutcome::Delivered);
+    mux.get("steer").unwrap().input_drained_for_test();
+    assert!(recorded.0.lock().unwrap().ends_with(b"redirect\x1b[201~\rk"));
+}
+
 /// cas-786a6 review L3/L4: an inject whose pane closes, or is respawned
 /// under the same name, mid-settle fails; the new pane is never typed into.
 #[tokio::test]
@@ -4018,6 +4040,7 @@ async fn a_pane_closed_or_respawned_mid_settle_fails_its_inject() {
     pane.backdate_spawn_for_test(std::time::Duration::from_secs(1));
     mux.add_pane(pane);
     mux.begin_interrupt_and_inject("same", "old payload", floor, true).await.unwrap();
+    mux.send_input_to("same", b"old draft").await.unwrap();
     mux.remove_pane("same");
     let (respawned, recorded) = recording_pane("same", SupervisorCli::Claude, true).await;
     mux.add_pane(respawned);
@@ -4025,7 +4048,7 @@ async fn a_pane_closed_or_respawned_mid_settle_fails_its_inject() {
     assert_eq!(done.len(), 1);
     assert!(done[0].result.is_err(), "a respawned pane is a different pane");
     mux.get("same").unwrap().input_drained_for_test();
-    assert!(!String::from_utf8_lossy(&recorded.0.lock().unwrap()).contains("old payload"));
+    assert!(recorded.0.lock().unwrap().is_empty(), "neither the old payload nor its held input reaches the replacement");
 }
 
 /// cas-786a6 review round 2, M: a second urgent inject on a pane waits until

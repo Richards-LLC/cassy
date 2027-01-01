@@ -299,7 +299,9 @@ pub(super) fn normal_delivery_probe_targets_worker(pane: &str, target: &str, sup
 /// and whose wake is still unproven.
 #[derive(Debug, Clone)]
 pub struct UrgentWakeProbe {
-    /// Pane the interrupt was aimed at (already name-normalised).
+    /// Label of the urgent delivery that opened this probe.
+    pub wake_detail: &'static str,
+    /// Pane the delivery was aimed at (already name-normalised).
     pub pane: String,
     /// cas-1a54: the ROW's `target`, which is not always [`Self::pane`] — a row
     /// aimed at `supervisor` is injected into the generated supervisor pane
@@ -789,7 +791,7 @@ impl FactoryDaemon {
             return;
         }
         let now = std::time::Instant::now();
-        let verdicts: Vec<(i64, UrgentWakeOutcome, String, String)> = self
+        let verdicts: Vec<_> = self
             .urgent_wake_probes
             .iter()
             .map(|(row_id, probe)| {
@@ -803,11 +805,12 @@ impl FactoryDaemon {
                     ),
                     probe.pane.clone(),
                     probe.target.clone(),
+                    probe.wake_detail,
                 )
             })
             .collect();
 
-        for (row_id, outcome, pane, target) in verdicts {
+        for (row_id, outcome, pane, target, wake_detail) in verdicts {
             match urgent_probe_action(outcome) {
                 UrgentProbeAction::KeepProbing => {}
                 UrgentProbeAction::ConsumeRow => {
@@ -822,7 +825,7 @@ impl FactoryDaemon {
                             channel = "prompt_queue",
                             message_id = row_id,
                             target_agent = %pane,
-                            "cas-ac7e: pane reacted to the interrupt — urgent row consumed"
+                            "cas-ac7e: pane reacted to {wake_detail} — urgent row consumed"
                         );
                     }
                 }
@@ -838,11 +841,9 @@ impl FactoryDaemon {
                         &target,
                         super::super::prompt_queue_jobs::QueueStamp::PendingReason {
                             reason: cas_store::PendingReason::GatedNotReady,
-                            detail: Some(
-                                "urgent interrupt did not grant a turn — pane produced no output \
-                                 within the wake observation window"
-                                    .to_string(),
-                            ),
+                            detail: Some(format!(
+                                "{wake_detail} produced no pane output within the wake observation window"
+                            )),
                         },
                     );
                     tracing::warn!(
@@ -851,7 +852,7 @@ impl FactoryDaemon {
                         channel = "prompt_queue",
                         message_id = row_id,
                         target_agent = %pane,
-                        "cas-ac7e: urgent redirect produced no pane reaction — row stays pending"
+                        "cas-ac7e: {wake_detail} produced no pane reaction — row stays pending"
                     );
                 }
             }

@@ -323,8 +323,7 @@ pub struct Mux {
     /// Urgent injects waiting for their pane to settle (cas-786a6).
     pending_injects: Vec<PendingInject>,
     next_inject_ticket: u64,
-    /// Operator input held per pane from an urgent inject's turn break until
-    /// its payload is submitted, then delivered in order (review M3).
+    /// Operator input held while a tracked inject owns the pane, then replayed in order.
     held_input: std::sync::Mutex<HashMap<String, Vec<HeldInput>>>,
 }
 
@@ -750,6 +749,8 @@ impl Mux {
     /// Add a pane to the multiplexer
     pub fn add_pane(&mut self, pane: Pane) {
         let id = pane.id().to_string();
+        // Buffered keystrokes belong to the previous pane instance under this name.
+        self.held_input_lock().remove(&id);
         self.panes.insert(id.clone(), pane);
 
         // If no pane is focused, focus this one
@@ -1462,6 +1463,7 @@ impl Mux {
             return Ok(InjectStart::Deferred);
         }
         let receipt = pane.inject_prompt_tracked(prompt)?;
+        self.held_input_lock().entry(pane_id.to_string()).or_default();
         self.next_inject_ticket += 1;
         let ticket = InjectTicket(self.next_inject_ticket);
         self.pending_injects.push(PendingInject {
@@ -1748,7 +1750,7 @@ impl Mux {
         self.held_input_lock().contains_key(pane_id)
     }
 
-    /// Hold `input` for `pane_id` when its urgent inject is in progress.
+    /// Hold `input` for `pane_id` when its tracked inject is in progress.
     /// Returns the input back when it is not held.
     fn hold_input(
         &self,
@@ -1762,14 +1764,14 @@ impl Mux {
         let buffered: usize = queue.iter().map(HeldInput::len).sum();
         if buffered + input.len() > HELD_INPUT_CAP {
             return Ok(Err(Error::pty(
-                "pane input held while an urgent inject completes; held input is full",
+                "pane input held while an inject completes; held input is full",
             )));
         }
         queue.push(input);
         Ok(Ok(()))
     }
 
-    /// Deliver held operator input once its pane's urgent payload is typed
+    /// Deliver held operator input once its pane's payload is typed
     /// and submitted. Input for a pane that went away is dropped.
     async fn flush_held_input(&mut self) {
         let ready: Vec<String> = {

@@ -9,6 +9,8 @@
 
 #[path = "support/real_pty_serial.rs"]
 mod real_pty_serial;
+#[path = "../../cas-runtime/src/test_env_guard.rs"]
+mod test_env_guard;
 
 use cas_mux::{Effort, Mux, MuxConfig, SupervisorCli, WorkerSpec};
 use serde_json::{Value, json};
@@ -284,18 +286,17 @@ fn a_model_loaded_after_the_settings_were_written_runs_both_roles() {
 #[ignore = "runs a real opencode on two throwaway profiles"]
 fn a_chosen_profile_runs_the_supervisor_and_its_workers() {
     let _serial = real_pty_serial::lock();
-    let home = tempfile::tempdir().unwrap();
+    let mut env = test_env_guard::TestEnvGuard::temp_home();
     let servers = [ModelServer::start(&["shared"]), ModelServer::start(&["shared"])];
     let count = |server: &ModelServer| server.asked.lock().unwrap().len();
     for (name, server, other) in [("work", &servers[0], &servers[1]), ("play", &servers[1], &servers[0])] {
-        let root = home.path().join(format!(".opencode-{name}"));
+        let root = env.home().join(format!(".opencode-{name}"));
         std::fs::create_dir_all(root.join("config/opencode")).unwrap();
         std::fs::write(root.join("config/opencode/opencode.json"), json!({"provider": {"lab": {
             "npm": "@ai-sdk/openai-compatible",
             "options": {"baseURL": format!("http://127.0.0.1:{}/v1", server.port)},
         }}}).to_string()).unwrap();
-        // SAFETY: the lock above keeps every other live test out.
-        unsafe { std::env::set_var(cas_pty::opencode::ACCOUNT_ROOT_ENV, &root) };
+        env.set(cas_pty::opencode::ACCOUNT_ROOT_ENV, &root);
         let elsewhere = count(other);
         let mut factory = Factory::launch_on("lab/shared".into(), None, None);
         for pane in [LEAD, WORKERS[0], WORKERS[1]] {
@@ -306,7 +307,6 @@ fn a_chosen_profile_runs_the_supervisor_and_its_workers() {
         }
         assert_eq!(count(other), elsewhere, "{name} reached the other profile's server");
     }
-    unsafe { std::env::remove_var(cas_pty::opencode::ACCOUNT_ROOT_ENV) };
 }
 
 /// Needs no model of yours: the servers are stand-ins, OpenCode is real.

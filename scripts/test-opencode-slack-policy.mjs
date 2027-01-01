@@ -176,6 +176,26 @@ test('follows a new conversation opened on the pane, not one a subagent or a too
   await send('session.execution.succeeded', 'ses_new');
   await send('session.created', 'ses_own');
 });
+test('over ACP the recorded session is the one the server opened, never the launch id', async () => {
+  const sessions = join(root, '.cas/opencode/sessions');
+  Object.assign(process.env, { CAS_SESSION_ID: 'opencode-acp', CAS_OPENCODE_TRANSPORT: 'acp' });
+  const { default: overAcp } = await import('../crates/cas-mux/src/opencode_plugin/index.mjs?acp');
+  process.env.CAS_SESSION_ID = 'opencode-test';
+  delete process.env.CAS_OPENCODE_TRANSPORT;
+  const idle = async () => {};
+  const end = await overAcp.setup({
+    tool: { hook: idle }, session: { hook: idle }, model: { list: async () => ({ data: [] }) },
+    event: { subscribe: async function* () { await new Promise(() => {}); } },
+  });
+  const recorded = async () => JSON.parse(await readFile(join(sessions, 'opencode-acp.json'), 'utf8')).opencode_session_id;
+  assert.equal(await recorded(), null);
+  for (const opened of ['ses_first', 'ses_after_clear']) {
+    await writeFile(join(sessions, 'opencode-acp.acp-session'), opened);
+    for (let wait = 0; wait < 100 && await recorded() !== opened; wait++) await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(await recorded(), opened);
+  }
+  end();
+});
 test("a model pick switches this session to a loaded local model, and a refused one leaves it alone", async () => {
   const sessions = join(root, '.cas/opencode/sessions');
   const [request, answer] = ['request', 'answer'].map((kind) => join(sessions, `opencode-test.model-${kind}.json`));

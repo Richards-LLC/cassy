@@ -24,11 +24,17 @@ use crate::{Error, Result};
 pub trait HarnessTransport: Send + Sync {
     fn kind(&self) -> TransportKind;
 
+    /// Settle what the harness reads outside its launch, before the launch is built.
+    fn prepare_workdir(&self, cli: SupervisorCli, cwd: &Path, config_dir: Option<&str>) -> Result<()>;
+
     /// Turn a finished terminal launch into this transport's own.
     fn prepare(&self, cli: SupervisorCli, config: &mut PtyConfig) -> Result<()>;
 
     /// The bytes that put a prompt in the composer, without the submitting CR.
     fn prompt_bytes(&self, cli: SupervisorCli, text: &str) -> Vec<u8>;
+
+    /// The same for one of the harness's own slash commands.
+    fn command_bytes(&self, cli: SupervisorCli, line: &str) -> Vec<u8>;
 
     /// The same for the operator's own `!` line.
     fn shell_bytes(&self, cli: SupervisorCli, command: &str) -> Vec<u8>;
@@ -44,12 +50,20 @@ impl HarnessTransport for PtyTransport {
         TransportKind::Pty
     }
 
+    fn prepare_workdir(&self, cli: SupervisorCli, cwd: &Path, config_dir: Option<&str>) -> Result<()> {
+        cli.backend().prepare_workdir(cwd, config_dir)
+    }
+
     fn prepare(&self, _cli: SupervisorCli, _config: &mut PtyConfig) -> Result<()> {
         Ok(())
     }
 
     fn prompt_bytes(&self, cli: SupervisorCli, text: &str) -> Vec<u8> {
         crate::harness::injection_payload_bytes(cli, text)
+    }
+
+    fn command_bytes(&self, cli: SupervisorCli, line: &str) -> Vec<u8> {
+        self.prompt_bytes(cli, line)
     }
 
     fn shell_bytes(&self, cli: SupervisorCli, command: &str) -> Vec<u8> {
@@ -64,12 +78,26 @@ impl HarnessTransport for PtyTransport {
     }
 }
 
-/// The pane host reads one pasted block per prompt, and Ctrl+C or a lone Esc as cancel.
+/// The pane host reads a pasted block as a prompt, whatever it says, a typed `/`
+/// or `!` line as a command, and Ctrl+C or a lone Esc as cancel.
 pub struct AcpTransport;
+
+/// Ctrl+U: what goes in next never joins an older draft.
+const CLEAR_DRAFT: &[u8] = b"\x15";
+
+/// Text that cannot end its paste early.
+fn pasted(text: &str) -> Vec<u8> {
+    [PASTE_START, text.replace('\x1b', "").as_bytes(), PASTE_END].concat()
+}
 
 impl HarnessTransport for AcpTransport {
     fn kind(&self) -> TransportKind {
         TransportKind::Acp
+    }
+
+    /// [`AcpAdapter::launch`] prepares a folder of the agent's own instead.
+    fn prepare_workdir(&self, _cli: SupervisorCli, _cwd: &Path, _config_dir: Option<&str>) -> Result<()> {
+        Ok(())
     }
 
     fn prepare(&self, cli: SupervisorCli, config: &mut PtyConfig) -> Result<()> {
@@ -105,11 +133,15 @@ impl HarnessTransport for AcpTransport {
     }
 
     fn prompt_bytes(&self, _cli: SupervisorCli, text: &str) -> Vec<u8> {
-        [PASTE_START, text.as_bytes(), PASTE_END].concat()
+        [CLEAR_DRAFT, &pasted(text)].concat()
     }
 
-    fn shell_bytes(&self, cli: SupervisorCli, command: &str) -> Vec<u8> {
-        self.prompt_bytes(cli, &format!("!{command}"))
+    fn command_bytes(&self, _cli: SupervisorCli, line: &str) -> Vec<u8> {
+        [CLEAR_DRAFT, line.replace(char::is_control, " ").as_bytes()].concat()
+    }
+
+    fn shell_bytes(&self, _cli: SupervisorCli, command: &str) -> Vec<u8> {
+        [CLEAR_DRAFT, b"!", &pasted(command)].concat()
     }
 
     fn cancel_keys(&self, _cli: SupervisorCli) -> Vec<&'static [u8]> {

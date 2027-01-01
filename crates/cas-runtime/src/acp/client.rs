@@ -88,7 +88,7 @@ impl Client {
 
     /// Note the processes the server runs, while their parents still name them.
     pub fn track_helpers(&mut self) {
-        let table = processes();
+        let table = processes("ppid");
         let mut found = vec![self.child.id()];
         let mut at = 0;
         while let Some(&parent) = found.get(at) {
@@ -113,7 +113,7 @@ impl Client {
         }
         // The number may name another process by now, so its command has to match too.
         let own = std::path::Path::new(&self.name).file_name().unwrap_or_default().to_string_lossy().into_owned();
-        for (pid, _, command) in processes() {
+        for (pid, _, command) in processes("ppid") {
             if self.helpers.contains(&pid) && command.split_whitespace().next().is_some_and(|program| program.ends_with(&own)) {
                 // SAFETY: signals one process this client's server started.
                 unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
@@ -129,15 +129,37 @@ impl Client {
 /// Requests made with [`Client::ask`] stay below this id.
 const ASKED: u64 = 1000;
 
-/// Every process as (pid, parent, command line).
-fn processes() -> Vec<(u32, u32, String)> {
+/// Kill every process in these groups, including what outlived a group's leader.
+/// A group number may be reused, so only this process's own session counts.
+pub(super) fn end_groups(groups: &[u32]) {
+    // SAFETY: plain process queries and signals, limited to this session.
+    let (own, session) = unsafe { (libc::getsid(0), |pid: u32| libc::getsid(pid as libc::pid_t)) };
+    let mut leaderless = false;
+    for &group in groups {
+        if session(group) == own {
+            unsafe { libc::kill(-(group as libc::pid_t), libc::SIGKILL) };
+        } else {
+            leaderless = true;
+        }
+    }
+    if leaderless {
+        for (pid, group, _) in processes("pgid") {
+            if groups.contains(&group) && session(pid) == own {
+                unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
+            }
+        }
+    }
+}
+
+/// Every process as (pid, its `relation` column, command line).
+fn processes(relation: &str) -> Vec<(u32, u32, String)> {
     let limit = Duration::from_millis(500);
     let mut ps = Command::new("ps");
-    ps.args(["-A", "-o", "pid=,ppid=,args="]);
+    ps.args(["-A", "-o", &format!("pid=,{relation}=,args=")]);
     let Ok(output) = run_command(&mut ps, Deadline::after(limit), limit) else { return Vec::new() };
     String::from_utf8_lossy(&output.stdout).lines().filter_map(|line| {
         let (pid, rest) = line.trim_start().split_once(' ')?;
-        let (ppid, command) = rest.trim_start().split_once(' ')?;
-        Some((pid.parse().ok()?, ppid.parse().ok()?, command.trim().to_owned()))
+        let (related, command) = rest.trim_start().split_once(' ')?;
+        Some((pid.parse().ok()?, related.parse().ok()?, command.trim().to_owned()))
     }).collect()
 }

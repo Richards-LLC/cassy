@@ -510,7 +510,7 @@ fn remove_opencode_databases(policy: &impl ArtifactPolicy, root: &Path, agents: 
             if metadata.is_file() { bytes += metadata.len(); }
         }
         if SystemTime::now().duration_since(newest).unwrap_or_default() < OPENCODE_QUIET { continue; }
-        if apply { cas_pty::opencode::remove_agent_folder(root, name)?; }
+        if apply { fs::remove_dir_all(&path)?; }
         report.rows.push(Row { project: root.to_path_buf(), category: agents_folder.split('/').next().unwrap_or_default().into(), bytes,
             reclaimed_bytes: if apply { bytes } else { 0 },
             disposition: if apply { "reclaimed" } else { "reclaimable" }.into(), path });

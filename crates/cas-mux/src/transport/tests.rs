@@ -20,6 +20,12 @@ fn an_opted_in_harness_launches_its_acp_server_behind_the_pane_host() {
     std::fs::write(root.join("config.toml"), "[harness.antigravity]\ntransport = \"acp\"\n[harness.opencode]\ntransport = \"acp\"\n[harness.claude]\ntransport = \"acp\"\n").unwrap();
 
     let agy = configured(Some(&root), SupervisorCli::Agy).unwrap();
+    // The user's own Antigravity settings are neither read nor written.
+    let hooks = env.home().join(".gemini/config/hooks.json");
+    std::fs::create_dir_all(hooks.parent().unwrap()).unwrap();
+    std::fs::write(&hooks, "not json").unwrap();
+    assert!(PtyTransport.prepare_workdir(SupervisorCli::Agy, project.path(), None).is_err());
+    agy.prepare_workdir(SupervisorCli::Agy, project.path(), None).unwrap();
     let mut config = worker(SupervisorCli::Agy, &root, "gemini-4-neon-high");
     config.set_worker_startup_prompt("agy", "the brief");
     let brief = config.args.last().unwrap().clone();
@@ -32,6 +38,8 @@ fn an_opted_in_harness_launches_its_acp_server_behind_the_pane_host() {
     );
     assert!(line.ends_with(&expected), "{line}");
     assert_eq!(config.effective_command(), "agy");
+    assert_eq!(std::fs::read_to_string(&hooks).unwrap(), "not json");
+    assert!(!env.home().join(".gemini/config/mcp_config.json").exists());
     let read = |path: &str| serde_json::from_slice::<serde_json::Value>(&std::fs::read(dir.join(path)).unwrap()).unwrap();
     assert!(read("config/hooks.json")["cas"]["PreToolUse"].is_array());
     assert_eq!(read("config/mcp_config.json")["mcpServers"].as_object().unwrap().len(), 1);

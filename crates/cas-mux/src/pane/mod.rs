@@ -819,7 +819,8 @@ impl Pane {
         startup_prompt: Option<&str>,
         before_spawn: impl FnOnce(Option<&str>) -> std::io::Result<()>,
     ) -> Result<Self> {
-        cli.backend().prepare_workdir(&cwd, config_dir)?;
+        let transport = crate::transport::configured(cas_root.map(PathBuf::as_path), cli)?;
+        transport.prepare_workdir(cli, &cwd, config_dir)?;
         cli.backend().prepare_worker_catalog(&cwd);
         let mut config = Self::build_worker_config(
             name,
@@ -841,7 +842,6 @@ impl Pane {
         if let Some(prompt) = startup_prompt {
             config.set_worker_startup_prompt(cli.backend().name(), prompt);
         }
-        let transport = crate::transport::configured(cas_root.map(PathBuf::as_path), cli)?;
         transport.prepare(cli, &mut config)?;
         push_factory_session_env(&mut config, cli, factory_session);
         push_factory_lane_env(&mut config, lane);
@@ -928,7 +928,8 @@ impl Pane {
         factory_session: Option<&str>,
         require_gateway: bool,
     ) -> Result<(Self, bool)> {
-        cli.backend().prepare_workdir(&cwd, None)?;
+        let transport = crate::transport::configured(cas_root.map(PathBuf::as_path), cli)?;
+        transport.prepare_workdir(cli, &cwd, None)?;
         let mut config = Self::build_supervisor_config_with_gateway_requirement(
             name,
             cwd,
@@ -944,7 +945,6 @@ impl Pane {
         crate::gateway::ensure_served(&config, cli.backend().name())?;
         cli.backend().settle_launch(&mut config)?;
         let gateway_routed = crate::gateway::is_gateway_routed(&config);
-        let transport = crate::transport::configured(cas_root.map(PathBuf::as_path), cli)?;
         transport.prepare(cli, &mut config)?;
         push_factory_session_env(&mut config, cli, factory_session);
         record_runtime_capabilities(cli, &config);
@@ -1883,6 +1883,11 @@ impl Pane {
     /// L1: a queued write is not yet a written one).
     pub fn inject_prompt_tracked(&self, prompt: &str) -> Result<PayloadWrite> {
         self.inject_framed(self.transport.prompt_bytes(self.harness, prompt.trim()))
+    }
+
+    /// Submit one of the harness's own slash commands.
+    pub fn inject_command_tracked(&self, line: &str) -> Result<PayloadWrite> {
+        self.inject_framed(self.transport.command_bytes(self.harness, line.trim()))
     }
 
     /// Submit the operator's own `!` line in the harness's shell mode.

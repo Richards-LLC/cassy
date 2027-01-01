@@ -11,13 +11,15 @@ def send(**message):
 def say(text, message):
     send(method="session/update", params={"update": {"sessionUpdate": "agent_message_chunk", "messageId": message, "content": {"text": text}}})
 running = None
+opened = 0
 def later():
     time.sleep(0.3); say("WOKE", "m2")
 def think():
     while running: time.sleep(0.02); send(method="session/update", params={"update": {"sessionUpdate": "agent_thought_chunk", "content": {"text": "x"}}})
 for line in sys.stdin:
     m = json.loads(line); method, id = m.get("method"), m.get("id")
-    if method == "session/new": send(id=id, result={"sessionId": "ses_1"})
+    if method == "session/new":
+        opened += 1; time.sleep(0.2 * (opened - 1)); send(id=id, result={"sessionId": f"ses_{opened}"})
     elif method == "session/prompt":
         text = m["params"]["prompt"][0]["text"]
         if running: send(id=id, error={"message": "Session already has an active ACP prompt: ses_1"}); say("REFUSED SECOND PROMPT", "x")
@@ -27,7 +29,7 @@ for line in sys.stdin:
                 "options": [{"optionId": "once", "kind": "allow_once"}, {"optionId": "no", "kind": "reject_once"}]})
         elif text == "background": say("STARTED", "m1"); send(id=id, result={"stopReason": "end_turn"}); threading.Thread(target=later).start()
         elif text == "long": running = id; threading.Thread(target=think).start()
-        else: say("GOT " + text.replace("\n", "/"), str(id)); send(id=id, result={"stopReason": "end_turn"})
+        else: say("GOT " + text.replace("\n", "/") + " @" + m["params"]["sessionId"], str(id)); send(id=id, result={"stopReason": "end_turn"})
     elif method == "session/cancel": send(id=running, result={"stopReason": "cancelled"}); running = None
     elif method is None: assert m["result"]["outcome"]["optionId"] == "no"; send(id=running, result={"stopReason": "cancelled"}); running = None
     elif id is not None: send(id=id, result={})
@@ -61,9 +63,10 @@ impl Shown {
 }
 
 /// One live pane: a refusal reaches the model with its reason, a background
-/// reply shows after its turn, a prompt typed mid-turn waits, Esc cancels a
-/// model that is still writing, and
-/// the server is gone within the pane's stop limit.
+/// reply shows after its turn, a prompt typed mid-turn waits, and Esc cancels a
+/// model that is still writing along with the draft. Pasted text is never run,
+/// a cancel and the pane's end stop a `!` line, and a prompt typed right after
+/// `/clear` goes to the new conversation.
 #[test]
 fn the_pane_host_carries_refusals_background_replies_queued_prompts_and_cancel() {
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -88,7 +91,7 @@ fn the_pane_host_carries_refusals_background_replies_queued_prompts_and_cancel()
             host.open(None).unwrap();
             host.serve(&inbox).unwrap();
             let started = Instant::now();
-            host.client.take().unwrap().shut_down("ses_1");
+            host.shut_down();
             started.elapsed()
         });
         let key = |bytes: &[u8]| events.send(Event::Input(bytes.to_vec())).unwrap();
@@ -98,27 +101,51 @@ fn the_pane_host_carries_refusals_background_replies_queued_prompts_and_cancel()
         shown.wait_for("WOKE");
         key(b"long\r");
         key(b"next\r");
-        key(b"last\r");
+        key(b"last\rabandoned");
         shown.wait_for("esc interrupt");
         key(b"\x1b");
         shown.wait_for("GOT next//last");
-        events.send(Event::InputClosed).unwrap();
+        key(b"\x1b[200~!touch pasted\x1b[201~\r");
+        shown.wait_for("GOT !touch pasted @ses_1");
+        key(b"!sleep 300\r\x03");
+        shown.wait_for("The command was stopped before it finished.");
+        key(b"!sleep 300 & echo $! > left\r");
+        shown.wait_for("! sleep 300 & echo");
+        key(b"/rewind\r");
+        shown.wait_for("/rewind is not available over ACP");
+        key(b"/clear\rafter\r");
+        shown.wait_for("GOT after @ses_2");
+        key(b"/exit\r");
         assert!(running.join().unwrap() < Duration::from_secs(3));
     });
     let text = String::from_utf8_lossy(&shown.0.lock().unwrap()).into_owned();
-    assert!(!text.contains("REFUSED SECOND PROMPT"), "{text}");
-    assert_eq!(std::fs::read_to_string(bin.path().join("opencode/sessions/opencode-test.acp-session")).unwrap(), "ses_1");
+    assert!(!text.contains("REFUSED SECOND PROMPT") && !text.contains("GOT /"), "{text}");
+    assert!(!bin.path().join("pasted").exists());
+    let left: libc::pid_t = std::fs::read_to_string(bin.path().join("left")).unwrap().trim().parse().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    // SAFETY: signal 0 only asks whether the process exists.
+    while unsafe { libc::kill(left, 0) } == 0 {
+        assert!(Instant::now() < deadline, "a `!` line outlived its pane");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(std::fs::read_to_string(bin.path().join("opencode/sessions/opencode-test.acp-session")).unwrap(), "ses_2");
 }
 
 #[test]
-fn the_composer_reads_split_pastes_and_tells_esc_from_a_sequence() {
+fn the_composer_tells_prompts_from_commands_and_esc_from_a_sequence() {
     let mut composer = Composer::default();
     assert!(composer.feed(b"\x1b[20").is_empty());
     assert!(composer.feed(b"0~two\r\nlines\x1b[20").is_empty() && composer.rest().is_empty());
-    assert_eq!(composer.feed(b"1~\r"), [Key::Submit("two\r\nlines".into())]);
+    assert_eq!(composer.feed(b"1~\r"), [Key::Prompt("two\r\nlines".into())]);
     // An arrow key types nothing, and Backspace takes a whole character.
     assert!(composer.feed("é\x7fok\x1b[A".as_bytes()).is_empty());
     assert!(composer.feed(b"\x1b").is_empty());
     assert_eq!(composer.rest(), [Key::Cancel]);
-    assert_eq!(composer.feed(b"\r"), [Key::Submit("ok".into())]);
+    assert_eq!(composer.draft(), "", "a cancelled draft never joins the next prompt");
+
+    let (acp, cli) = (cas_mux::transport::of_kind(cas_mux::transport::TransportKind::Acp), cas_mux::SupervisorCli::OpenCode);
+    let mut sent = |bytes: Vec<u8>| { composer.feed(b"!stale "); composer.feed(&[&bytes[..], b"\r"].concat()) };
+    assert_eq!(sent(acp.prompt_bytes(cli, "!a\x1b[201~\r/exit")), [Key::Prompt("!a[201~\r/exit".into())]);
+    assert_eq!(sent(acp.command_bytes(cli, "/clear")), [Key::Command("/clear".into())]);
+    assert_eq!(sent(acp.shell_bytes(cli, "ls")), [Key::Command("!ls".into())]);
 }

@@ -57,7 +57,7 @@ function record(change, activity = true) {
     const state = readState();
     if (!state) return;
     const at = Date.now();
-    writeState({ ...state, last_event_at: at, ...(activity && { last_activity_at: at }), ...change(state, at) });
+    writeState({ ...state, last_event_at: at, ...(activity && { last_activity_at: at }), ...change(state, at), ...(OVER_ACP && { opencode_session_id: ownSession() || null }) });
   } catch (error) { console.error("Cassy could not record OpenCode activity:", error); }
 }
 
@@ -135,7 +135,15 @@ function followNewConversation({ type, data }) {
   record(() => ({ opencode_session_id: data.sessionID, liveness: "idle" }));
 }
 
+// The pane host opened its session, or another one after `/clear`.
+function followAcpSession() {
+  if (!OVER_ACP || (readState()?.opencode_session_id ?? "") === ownSession()) return;
+  waiting.clear();
+  record(() => ({ liveness: "idle", active_tool: null }));
+}
+
 function onEvent(event, models) {
+  followAcpSession();
   followNewConversation(event);
   if (event.data?.sessionID !== ownSession()) return;
   if (event.type === "session.model.selected") models.onSelected(event.data.model).catch((error) => console.error("Cassy could not keep the chosen OpenCode model:", error));
@@ -393,7 +401,7 @@ async function start(ctx) {
     transcribe("session_started");
     const at = Date.now();
     writeState({
-      schema_version: 1, cas_session_id: CAS_SESSION_ID, opencode_session_id: ownSession() || LAUNCH_SESSION, directory: DIRECTORY,
+      schema_version: 1, cas_session_id: CAS_SESSION_ID, opencode_session_id: ownSession() || (OVER_ACP ? null : LAUNCH_SESSION), directory: DIRECTORY,
       database: process.env.OPENCODE_DB || null, liveness: "idle", last_event_at: at, last_activity_at: at, active_tool: null, last_tool: null,
     });
   }
@@ -401,7 +409,7 @@ async function start(ctx) {
   const stop = new AbortController();
   const heartbeat = setInterval(() => record(() => ({}), false), HEARTBEAT_MS);
   const models = modelSwitcher(ctx);
-  const modelPoll = setInterval(() => void models.tick(), MODEL_POLL_MS);
+  const modelPoll = setInterval(() => { followAcpSession(); void models.tick(); }, MODEL_POLL_MS);
   // Once the event stream is gone the recorded state can no longer be
   // trusted, so the heartbeat stops with it and Cassy sees the signal expire.
   void (async () => {

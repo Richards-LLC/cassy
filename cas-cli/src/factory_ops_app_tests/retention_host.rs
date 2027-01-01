@@ -239,8 +239,8 @@ fn host_retention_removes_the_opencode_databases_of_agents_that_are_gone() {
     }
     let hours_ago = |hours: u64| SystemTime::now() - Duration::from_secs(hours * 3600);
     let old = hours_ago(25);
-    let database = |root: &Path, name: &str, written: SystemTime| {
-        let folder = root.join("opencode/agents").join(name);
+    let state = |agents: &str, root: &Path, name: &str, written: SystemTime| {
+        let folder = root.join(agents).join(name);
         fs::create_dir_all(&folder).unwrap();
         fs::write(folder.join("opencode.db"), "fake login").unwrap();
         for (path, modified) in [(folder.join("opencode.db"), written), (folder.clone(), old)] {
@@ -248,7 +248,10 @@ fn host_retention_removes_the_opencode_databases_of_agents_that_are_gone() {
         }
         folder
     };
+    let database = |root: &Path, name: &str, written: SystemTime| state("opencode/agents", root, name, written);
     let host = env.home().join(".cas");
+    // The same name ran under both harnesses; only its OpenCode folder is old.
+    let sibling = state("agy/agents", &root, "retired", hours_ago(1));
     let gone = [database(&root, "retired", old), database(&root, "unregistered", old), database(&host, "settings", old)];
     // A worker without a registration may still write, and the host may run a factory.
     let kept = [database(&root, "live", old), database(&root, "writing", hours_ago(23)), database(&host, "home-worker", old)];
@@ -258,5 +261,6 @@ fn host_retention_removes_the_opencode_databases_of_agents_that_are_gone() {
     let report = sweep(&root, true).unwrap();
     assert!(gone.iter().all(|folder| !folder.exists()), "{report:?}");
     assert!(kept.iter().all(|folder| folder.join("opencode.db").exists()), "{report:?}");
+    assert!(sibling.join("opencode.db").exists(), "{report:?}");
     assert_eq!(fs::metadata(root.join("opencode/agents")).unwrap().permissions().mode() & 0o777, 0o700);
 }

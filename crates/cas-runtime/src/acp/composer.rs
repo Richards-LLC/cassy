@@ -5,7 +5,10 @@ const PASTE_END: &[u8] = b"\x1b[201~";
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Key {
-    Submit(String),
+    /// Text for the model, whatever it says.
+    Prompt(String),
+    /// A line that starts with a typed `!` or `/`. Pasted text is never one.
+    Command(String),
     Cancel,
 }
 
@@ -15,11 +18,30 @@ pub(super) struct Composer {
     /// Input that may still be the start of a longer sequence.
     pending: Vec<u8>,
     pasting: bool,
+    /// The draft's first visible character was typed, not pasted.
+    typed: bool,
 }
 
 impl Composer {
     pub fn draft(&self) -> String {
         String::from_utf8_lossy(&self.draft).into_owned()
+    }
+
+    fn push(&mut self, byte: u8) {
+        if self.draft.trim_ascii().is_empty() {
+            self.typed = !self.pasting;
+        }
+        self.draft.push(byte);
+    }
+
+    fn submit(&mut self) -> Key {
+        let text = String::from_utf8_lossy(&std::mem::take(&mut self.draft)).trim().to_owned();
+        if self.typed && text.starts_with(['!', '/']) { Key::Command(text) } else { Key::Prompt(text) }
+    }
+
+    fn cancel(&mut self) -> Key {
+        self.draft.clear();
+        Key::Cancel
     }
 
     pub fn feed(&mut self, bytes: &[u8]) -> Vec<Key> {
@@ -36,7 +58,7 @@ impl Composer {
                 } else if PASTE_END.starts_with(rest) {
                     break;
                 } else {
-                    self.draft.push(byte);
+                    self.push(byte);
                     at += 1;
                 }
                 continue;
@@ -51,14 +73,14 @@ impl Composer {
                     // Nothing follows yet; `rest` decides after a pause.
                     None => break,
                 },
-                b'\r' => keys.push(Key::Submit(String::from_utf8_lossy(&std::mem::take(&mut self.draft)).into_owned())),
-                0x03 => keys.push(Key::Cancel),
+                b'\r' => keys.push(self.submit()),
+                0x03 => keys.push(self.cancel()),
                 // Ctrl+U
                 0x15 => self.draft.clear(),
                 0x7f | 0x08 => {
                     while self.draft.pop().is_some_and(|byte| byte & 0xc0 == 0x80) {}
                 }
-                b'\n' | b'\t' | 0x20.. => self.draft.push(byte),
+                b'\n' | b'\t' | 0x20.. => self.push(byte),
                 _ => {}
             }
             at += 1;
@@ -73,7 +95,7 @@ impl Composer {
             return Vec::new();
         }
         let lone = std::mem::take(&mut self.pending) == [0x1b];
-        lone.then_some(Key::Cancel).into_iter().collect()
+        lone.then(|| self.cancel()).into_iter().collect()
     }
 }
 

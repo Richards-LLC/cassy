@@ -264,8 +264,9 @@ pub fn reload_observation(root: &std::path::Path, session: &str, supervisor: &st
 impl FactoryDaemon {
     /// The command list every Welcome frame carries for this session's supervisor.
     pub(super) fn supervisor_command_entries(&self) -> Vec<SupervisorCommandEntry> {
-        let harness = self.app.mux.supervisor().map_or_else(|| self.app.harness_for(self.app.supervisor_name()), |pane| pane.harness());
-        Command::entries(harness)
+        let (harness, transport) = self.app.mux.supervisor().map_or_else(
+            || (self.app.harness_for(self.app.supervisor_name()), Default::default()), |pane| (pane.harness(), pane.transport_kind()));
+        Command::entries(harness, transport)
     }
 
     pub fn restore_supervisor_commands(&mut self) -> anyhow::Result<()> {
@@ -1111,7 +1112,7 @@ impl FactoryDaemon {
         // Unlike a queued command, no operator is waiting: a busy marker on the screen vetoes the reconnect.
         if idle != Some(true) || pane.has_exited() || !pane.ready_for_injection()
             || pane.is_composer_dirty() || self.app.mux.pane_inject_busy(pane.id()) || !pane_prompt(pane, false) { return; }
-        match pane.inject_prompt_tracked(text) {
+        match pane.inject_command_tracked(text) {
             Ok(_) => {
                 tracing::info!(%installed, "installed build is newer than the supervisor's Cassy MCP; reconnecting it at the turn boundary");
                 auto.attempted = Some(installed);
@@ -1243,7 +1244,7 @@ impl FactoryDaemon {
             return;
         }
         let Some(text) = text else { return };
-        let write = pane.inject_prompt_tracked(text);
+        let write = pane.inject_command_tracked(text);
         let record = self.supervisor_commands.records.get_mut(&owner).expect("queued command remains owned");
         match write {
             Ok(write) => {
@@ -1496,8 +1497,9 @@ impl FactoryDaemon {
     /// `incompatibility`), which nearly every release does.
     async fn admit_reload(&mut self, owner: Owner, confirmed: bool) -> anyhow::Result<ReloadAdmission> {
         use cas_mux::SupervisorCli::Claude;
-        let cli = self.app.mux.supervisor().ok_or_else(|| anyhow::anyhow!("The supervisor has not started."))?.harness();
-        anyhow::ensure!(cli == Claude || confirmed, "{} Confirm to continue.", Command::ReloadCassy.consequence(cli).unwrap_or_else(|| "This restarts the supervisor.".into()));
+        let (cli, transport) = self.app.mux.supervisor().map(|pane| (pane.harness(), pane.transport_kind()))
+            .ok_or_else(|| anyhow::anyhow!("The supervisor has not started."))?;
+        anyhow::ensure!(cli == Claude || confirmed, "{} Confirm to continue.", Command::ReloadCassy.consequence(cli, transport).unwrap_or_else(|| "This restarts the supervisor.".into()));
         let (root, session, supervisor) = (self.app.cas_dir().to_path_buf(), self.session_name.clone(), self.app.supervisor_name().to_owned());
         let (servers, installed) = tokio::task::spawn_blocking(move || {
             if cli == Claude { verify_claude_reload_version(&root, &session, &supervisor)?; }
@@ -1617,14 +1619,15 @@ impl FactoryDaemon {
             anyhow::ensure!((*command == Command::Shell) == shell_input.is_some(), "A ! command needs its text.");
             let pick = match &request { Request::Model { pick } => Some(pick.clone()), _ => None };
             anyhow::ensure!((*command == Command::Model) == pick.is_some(), "A model change needs a model or an effort.");
-            let harness = self.app.mux.supervisor().ok_or_else(|| anyhow::anyhow!("The supervisor has not started."))?.harness();
+            let (harness, transport) = self.app.mux.supervisor().map(|pane| (pane.harness(), pane.transport_kind()))
+                .ok_or_else(|| anyhow::anyhow!("The supervisor has not started."))?;
             let opencode_pick = pick.as_ref().filter(|_| harness == cas_mux::SupervisorCli::OpenCode)
                 .map(opencode_model).transpose().map_err(|reason| anyhow::anyhow!(reason))?;
             let model_text = match pick.as_ref().filter(|_| opencode_pick.is_none()) {
                 Some(pick) => Some(self.checked_model_line(pick.clone()).await?),
                 None => None,
             };
-            if let Some(reason) = command.unavailable(harness) { anyhow::bail!(reason); }
+            if let Some(reason) = command.unavailable(harness, transport) { anyhow::bail!(reason); }
             if matches!(*command, Command::Finish | Command::Standby) {
                 anyhow::ensure!(self.app.mux.supervisor().is_some_and(|pane| !pane.has_exited()), "The supervisor has ended.");
                 return self.queue_command(owner, *command, Vec::new(), None);
@@ -1665,7 +1668,7 @@ impl FactoryDaemon {
                     None
                 }
                 (None, Some(input)) => Some(pane.inject_shell_tracked(input.as_str())?),
-                (None, None) => Some(pane.inject_prompt_tracked(&text)?),
+                (None, None) => Some(pane.inject_command_tracked(&text)?),
             };
             let sent = write.clone().filter(|_| *command == Command::ReloadCassy).map(Sent::Key);
             if let Some(replaced) = &replaced { self.cancel_held(replaced, &format!(" by {}", slash(*command))); }

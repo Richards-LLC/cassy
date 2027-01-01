@@ -223,19 +223,18 @@ fn login(home: &Path, name: &str, args: &[OsString]) -> Result<()> {
         Err(reason) => anyhow::bail!(reason),
     };
     let login_args: Vec<_> = ["auth", "login"].into_iter().map(OsString::from).chain(args.iter().cloned()).collect();
-    let Some(root) = &profile.root else {
-        let mut command = opencode_command(None, &login_args, false)?;
-        OpenCodeProfile::main_env_remove().iter().for_each(|key| { command.env_remove(key); });
-        let status = command.status().context("could not run `opencode auth login`")?;
-        anyhow::ensure!(status.success(), "OpenCode login cancelled or failed");
-        return Ok(());
-    };
-    create_private_dir(root)?;
-    create_private_dir(&profile.config_dir(home))?;
-    let status = opencode_command(Some(root), &login_args, true)?.status().context("could not run `opencode auth login`")?;
-    // Nothing is removed here: the folder may hold settings or an older login.
-    anyhow::ensure!(status.success(), "OpenCode login cancelled or failed. The profile folder {} stays", root.display());
-    eprintln!("Signed in on profile {name}. Its settings go in {}", profile.config_dir(home).join("opencode.jsonc").display());
+    let mut command = opencode_command(profile.root.as_deref(), &login_args, true)?;
+    match &profile.root {
+        Some(root) => {
+            create_private_dir(root)?;
+            create_private_dir(&profile.config_dir(home))?;
+        }
+        None => OpenCodeProfile::main_env_remove().iter().for_each(|key| { command.env_remove(key); }),
+    }
+    let status = command.status().context("could not run `opencode auth login`")?;
+    // Nothing is removed on a cancel: the folder may hold settings or an older login.
+    anyhow::ensure!(status.success(), "OpenCode login on profile {name} was cancelled or failed");
+    eprintln!("Signed in on profile {name}. Its settings are in {}", profile.config_dir(home).display());
     eprintln!(
         "Plain OpenCode (`cas opencode --bare {name}`) uses this login. Factory agents don't see it: each has its own database, and takes logins only from {}",
         profile.auth_file(home).display()

@@ -25,7 +25,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::supervisor_continuity::{
-    clip_text, compact_directions, compact_operator_asks, compact_task_fields,
+    active_objective, clip_text, compact_directions, compact_operator_asks, compact_task_fields,
     encode_bounded_receipt, is_operator_approval, prune_inactive_workers_and_tasks,
 };
 use crate::worker_lifecycle::Application;
@@ -428,6 +428,7 @@ fn render(snapshot: &cas_store::SupervisorLaneSnapshot, at: DateTime<Utc>, press
         snapshot.reason,
         receipt.display(),
     );
+    out.push_str(&active_objective(&snapshot.operator_asks));
     if !unanswered_asks.is_empty() {
         section(&mut out, "Open operator asks (unanswered)", &unanswered_asks);
     }
@@ -633,6 +634,11 @@ mod tests {
         let mut snapshot: cas_store::SupervisorLaneSnapshot = serde_json::from_value(json!({
             "id": "h", "agent_id": "sup", "name": "heron", "reason": "automatic context clear",
             "registered_at": "2026-12-15T00:00:00Z", "pending": [],
+            "operator_asks": [
+                {"ask": "Ship the release", "answered_at": "2026-12-15T00:01:00Z", "status": "in_progress",
+                 "next_step": "Check progress on cas-respawned with owl"},
+                {"ask": "Old question", "answered_at": "2026-12-15T00:02:00Z", "status": "answered"}
+            ],
             "tasks": [
                 {"id": "cas-respawned", "status": "in_progress", "assignee": "owl", "title": "t", "notes": notes.join("\n")},
                 {"id": "cas-orphaned", "status": "in_progress", "assignee": "otter", "title": "t"},
@@ -651,6 +657,9 @@ mod tests {
         assert_eq!(snapshot.tasks[0]["notes"].as_str(), Some(kept.join("\n").as_str()));
 
         let content = render(&snapshot, Utc::now(), "", Path::new("receipt.json"), 0);
+        assert!(content.contains("Active objective (reply sent) — Ship the release"));
+        assert!(content.contains("Check progress on cas-respawned with owl"));
+        assert!(!content.contains("Old question") && !content.contains("Open operator asks"));
         let listed: Vec<&str> = content.lines().filter_map(|line| line.strip_prefix("- cas-respawned: ")).collect();
         assert_eq!(listed, [notes[0], notes[5], notes[3], notes[4]], "{content}");
     }

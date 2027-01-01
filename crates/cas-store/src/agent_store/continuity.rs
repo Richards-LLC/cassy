@@ -340,8 +340,65 @@ fn snapshot(
             }
         }
         handoff.pending.extend(inherited_receipts);
+        preserve_active_objective(&mut handoff, &inherited_asks);
     }
     Ok(Some((handoff, role, machine)))
+}
+
+/// Reply receipts still suppress repeat replies. Only the snapshot needs to
+/// distinguish an answer from completion of the work it describes.
+fn preserve_active_objective(snapshot: &mut SessionEnd, inherited: &InheritedAskContext) {
+    let asks = &mut snapshot.operator_asks;
+    // The resolver normally drops already answered requests on the next hop.
+    if !asks.iter().any(|ask| !ask["answered_at"].is_null())
+        && let Some(previous) = inherited.previously_answered_ids.values()
+            .filter(|ask| ask["status"] == "in_progress")
+            .max_by_key(|ask| ask["id"].as_i64())
+        && !asks.iter().any(|ask| ask_key_from_value(ask) == ask_key_from_value(previous))
+    {
+        asks.insert(0, previous.clone());
+    }
+    let Some(ask) = asks.iter_mut().rev().find(|ask| !ask["answered_at"].is_null()) else {
+        return;
+    };
+    let text = ask_key_from_value(ask);
+    let task = snapshot.tasks.iter()
+        .filter(|task| matches!(task["status"].as_str(), Some("blocked" | "awaiting_merge" | "in_progress")))
+        .min_by_key(|task| (
+            !task["id"].as_str().is_some_and(|id| text.contains(id)),
+            task["status"] != "blocked",
+            task["status"] != "awaiting_merge",
+        ));
+    let blocker = snapshot.pending.iter().find(|row| {
+        let kind = row["kind"].as_str().or_else(|| row["event_type"].as_str()).unwrap_or_default();
+        matches!(kind.rsplit(':').next(), Some("blocker" | "blocked" | "task_blocked"))
+            || row["prompt"].as_str().is_some_and(|body| body.trim_start().starts_with("<cas-blocker"))
+    });
+    let next = if let Some(row) = blocker {
+        let payload = row["payload"].as_str().and_then(|raw| serde_json::from_str::<Value>(raw).ok());
+        let data = payload.as_ref().unwrap_or(row);
+        let owner = ["source", "actor", "worker_name", "agent_name"].iter()
+            .find_map(|key| data[*key].as_str()).unwrap_or("supervisor");
+        let message = data["message"].as_str().or_else(|| row["prompt"].as_str()).unwrap_or_default();
+        format!("Resolve blocker #{} from {owner}: {}", row["id"], excerpt_ask(message))
+    } else if let Some(task) = task {
+        let id = task["id"].as_str().unwrap_or_default();
+        let owner = task["assignee"].as_str().unwrap_or("supervisor");
+        match task["status"].as_str() {
+            Some("blocked") => format!("Resolve the blocker on {id} with {owner}"),
+            Some("awaiting_merge") => format!("Review {owner}'s parked delivery for {id} before merging"),
+            _ => format!("Check progress on {id} with {owner}"),
+        }
+    } else {
+        if ask["status"] == "in_progress" {
+            let (status, next) = status_and_next_step(true, None, None);
+            ask["status"] = status.into();
+            ask["next_step"] = next.into();
+        }
+        return;
+    };
+    ask["status"] = "in_progress".into();
+    ask["next_step"] = next.into();
 }
 
 /// An open operator ask inherited from a claimed predecessor handoff and
@@ -2486,4 +2543,29 @@ impl SqliteAgentStore {
             .map(|(payload, reason)| decode(payload, reason))
             .collect()
     }
+}
+
+#[test]
+fn continuity_blocker_keeps_replied_direction_active_until_idle() {
+    use serde_json::json;
+    let mut snapshot: SessionEnd = serde_json::from_value(json!({
+        "id": "h", "agent_id": "sup", "name": "owl", "reason": "automatic context clear",
+        "registered_at": "2026-12-15T00:00:00Z", "tasks": [], "workers": [],
+        "pending": [{"id": 15, "source": "fox", "kind": "peer_message:blocker", "prompt": "Build failed"}],
+        "operator_asks": [{"id": 7, "ask": "Ship the build", "status": "answered",
+                           "answered_at": "2026-12-15T00:02:00Z"}]
+    })).unwrap();
+    let mut inherited = InheritedAskContext::default();
+    preserve_active_objective(&mut snapshot, &inherited);
+    assert_eq!(snapshot.operator_asks[0]["next_step"], "Resolve blocker #15 from fox: Build failed");
+    assert_eq!(snapshot.operator_asks[0]["status"], "in_progress");
+
+    record_predecessor_asks(&mut inherited, std::mem::take(&mut snapshot.operator_asks), &None);
+    snapshot.pending.clear();
+    snapshot.tasks.push(json!({"id": "cas-1234", "status": "awaiting_merge", "assignee": "fox"}));
+    preserve_active_objective(&mut snapshot, &inherited);
+    assert_eq!(snapshot.operator_asks[0]["next_step"], "Review fox's parked delivery for cas-1234 before merging");
+    snapshot.tasks.clear();
+    preserve_active_objective(&mut snapshot, &inherited);
+    assert_eq!(snapshot.operator_asks[0]["status"], "answered");
 }

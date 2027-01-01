@@ -898,30 +898,28 @@ fn render_snapshot(
             && agent.factory_session.as_deref() == Some(session)
             && agent.status != AgentStatus::Shutdown
     }) {
-        if agent.status == AgentStatus::Stale {
-            stalled += 1;
-        } else if all_tasks.iter().any(|task| {
+        let observed = match reads {
+            Reads::Live => crate::host::host().worker_activity(
+                root,
+                agent,
+                now,
+                cas_factory::agent_stall_threshold_secs(agent, stall_secs),
+            ),
+            Reads::Stored => WorkerActivity::AwaitingFirstPrompt,
+        };
+        let has_blocked_task = || all_tasks.iter().any(|task| {
             task.status == TaskStatus::Blocked
                 && cas_types::task_assignee_matches(task.assignee.as_deref(), &agent.id, &agent.name)
-        }) {
-            blocked += 1;
-        } else {
-            let observed = match reads {
-                Reads::Live => Some(crate::host::host().worker_activity(
-                    root,
-                    agent,
-                    now,
-                    cas_factory::agent_stall_threshold_secs(agent, stall_secs),
-                )),
-                Reads::Stored => None,
-            };
-            match observed {
-                Some(WorkerActivity::Executing) => executing += 1,
-                Some(WorkerActivity::Stalled) => stalled += 1,
-                Some(WorkerActivity::WaitingForInput) => idle += 1,
-                _ if agent.active_tasks > 0 => executing += 1,
-                _ => idle += 1,
-            }
+        });
+        // The registry row answers only when nothing was observed.
+        match observed {
+            WorkerActivity::Stalled => stalled += 1,
+            WorkerActivity::AwaitingFirstPrompt if agent.status == AgentStatus::Stale => stalled += 1,
+            _ if has_blocked_task() => blocked += 1,
+            WorkerActivity::Executing => executing += 1,
+            WorkerActivity::WaitingForInput => idle += 1,
+            WorkerActivity::AwaitingFirstPrompt if agent.active_tasks > 0 => executing += 1,
+            WorkerActivity::AwaitingFirstPrompt => idle += 1,
         }
     }
     let mut not_started: Vec<HeldStart> = failed_starts(root, session, &all_tasks)

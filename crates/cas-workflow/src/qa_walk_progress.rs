@@ -15,9 +15,6 @@ pub enum WorkerActivity {
     Executing,
     WaitingForInput,
     Stalled,
-    /// It looks stalled, but this process has no earlier CPU sample to tell a
-    /// long silent command from a stall.
-    Unconfirmed,
 }
 
 pub trait WalkHooks {

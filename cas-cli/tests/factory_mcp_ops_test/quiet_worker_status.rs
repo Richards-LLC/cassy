@@ -266,4 +266,44 @@ async fn status_separates_rejected_starts_from_a_busy_background_worker() {
     let after = at(8);
     assert_ne!(after.hash, later.hash);
     assert!(!after.attention.contains("cas-local"), "{}", after.attention);
+
+    // A leased worker whose turn ended in an error, on its first CPU sample.
+    use std::os::unix::process::CommandExt;
+    struct Harness(std::process::Child);
+    impl Drop for Harness {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let _harness = Harness(
+        std::process::Command::new("sleep").arg0("codex").arg("60").env("CAS_AGENT_NAME", "failed").spawn().unwrap(),
+    );
+    let clone = tempfile::tempdir().unwrap();
+    let sessions = account.path().join("sessions/2027/01/01");
+    std::fs::create_dir_all(&sessions).unwrap();
+    let failed = env.register_worker_in_session("failed", "fixture");
+    let rollout = [
+        serde_json::json!({"type": "session_meta", "payload": {"cwd": clone.path(), "originator": "codex-tui", "source": "cli"}}),
+        serde_json::json!({"timestamp": now, "type": "event_msg", "payload": {"type": "task_complete", "error": {"message": "stream disconnected"}}}),
+    ];
+    std::fs::write(
+        sessions.join(format!("rollout-2027-01-01T01-00-00-{failed}.jsonl")),
+        rollout.map(|record| format!("{record}\n")).concat(),
+    )
+    .unwrap();
+    let mut agent = env.agent_store().get(&failed).unwrap();
+    agent.active_tasks = 1;
+    agent.metadata.insert("worker_cli".into(), "codex".into());
+    agent.metadata.insert("worker_account_dir".into(), account.path().display().to_string());
+    agent.metadata.insert("clone_path".into(), clone.path().display().to_string());
+    env.agent_store().update(&agent).unwrap();
+    assert_eq!(env.agent_store().get(&failed).unwrap().active_tasks, 1);
+    let state = at(1);
+    assert!(state.text.contains("workers: 1 executing · 0 idle · 0 blocked · 1 stalled"), "{}", state.text);
+    let mut req = factory_req("worker_status");
+    req.summary = Some(true);
+    let summary = get_text(&env.service.factory_request(Parameters(req)).await.unwrap());
+    assert!(summary.contains("liveness: stalled | failed"), "{summary}");
+    assert!(summary.contains("liveness: executing | busy"), "{summary}");
 }

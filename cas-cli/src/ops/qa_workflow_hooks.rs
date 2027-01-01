@@ -39,9 +39,6 @@ impl WalkHooks for Host {
             Liveness::AwaitingFirstPrompt => WorkerActivity::AwaitingFirstPrompt,
             Liveness::Executing => WorkerActivity::Executing,
             Liveness::WaitingForInput => WorkerActivity::WaitingForInput,
-            Liveness::Stalled
-                if observed.evidence.contains("cpu unsampled")
-                    && !observed.evidence.contains("fatal provider error") => WorkerActivity::Unconfirmed,
             Liveness::Stalled | Liveness::Dead | Liveness::BudgetAborted => WorkerActivity::Stalled,
         }
     }

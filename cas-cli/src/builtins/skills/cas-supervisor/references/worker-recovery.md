@@ -50,7 +50,11 @@ Classify the failure before you retry. The same brief on the same cause fails th
 
 After a second rejection of the same delivery, attack the premise before another patch: write one sentence naming the assumption both attempts shared, and a test that fails if that assumption is false (adapted from pstack by Lauren Tan, MIT).
 
-Use the pre-merge rejection policy above for review repairs; cap other retries at two per task, then escalate. An automatic repair round never approves or publishes the delivery: it still needs an independent PASS on its corrected candidate. Before reassigning a dead worker's task, write the report it never sent:
+Use the pre-merge rejection policy above for review repairs; cap other retries at two per task, then escalate. An automatic repair round never approves or publishes the delivery: it still needs an independent PASS on its corrected candidate.
+
+A rejection can stand on warnings alone, for example when a criterion is NOT VERIFIED. Nothing repairs it automatically. Read the findings, then either return the delivery with `task action=request_changes`, or accept them on the same dispatch and the merge continues: `verification action=add task_id=<task-id> dispatch_id=<dispatch-id> status=approved summary="accept warnings: <why they do not block>"`. A rejection with a blocking finding refuses this.
+
+Before reassigning a dead worker's task, write the report it never sent:
 `task action=notes id=<task-id> note_type=blocker notes="BLOCKED <tip sha or none>: worker died (<failure mode>); landed: <commits or nothing>"`.
 
 ## Worker Failure Recovery

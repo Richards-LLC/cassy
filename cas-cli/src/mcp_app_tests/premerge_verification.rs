@@ -750,6 +750,42 @@ async fn repeat_approval_of_one_candidate_wakes_once_cas_7a05() {
     }
 }
 
+/// vdispatch-7711353976: three warnings and a NOT VERIFIED criterion dropped the
+/// queued merge, and no call could accept them.
+#[tokio::test]
+async fn supervisor_accepts_a_rejection_only_when_no_finding_blocks() {
+    for blocking in [false, true] {
+        let ApprovedTrainDelivery { _env, dir, root, core, task, source, dispatch, .. } = train_delivery("epic/train", None, None);
+        let add = |status: &str, summary: &str, issues: serde_json::Value| core.cas_verification_add(
+            rmcp::handler::server::wrapper::Parameters(serde_json::from_value(serde_json::json!({
+                "task_id": task.id, "dispatch_id": dispatch.id, "status": status, "summary": summary,
+                "coverage": r#"{"task goal":"findings"}"#, "issues": issues.to_string(),
+            })).unwrap()));
+        let mut finding = serde_json::json!({"file": "README.md", "line": 1, "category": "missing_validation",
+            "severity": "warning", "problem": "No capture shows the collapsed bar"});
+        if blocking {
+            finding["impact"] = "correctness".into();
+            finding["triage"] = serde_json::json!({"reach": "secondary", "repro": "open README.md: the heading is gone"});
+        }
+        let rejected = format!("{:?}", add("rejected", "AC1: NOT VERIFIED — no capture", serde_json::json!([finding])).await.unwrap());
+        let verdict = cas_store::get_verification_for_dispatch(&root, &dispatch.id).unwrap().unwrap();
+        assert!(verdict.is_rejected());
+        assert_eq!(verdict.rejects_on_warnings_only(), !blocking);
+        let call = format!("task_id={} dispatch_id={} status=approved summary=\"accept warnings: ", task.id, dispatch.id);
+        let notices = crate::store::open_prompt_queue_store(&root).unwrap().peek_all(10).unwrap();
+        assert_eq!(notices.iter().any(|notice| notice.prompt.contains(&call)), !blocking, "{rejected} {notices:?}");
+
+        let refused = add("approved", "accept warnings: ", serde_json::json!([])).await.unwrap_err();
+        assert_eq!(crate::gates::codes_in(&refused.message), ["G-155"]);
+        assert_eq!(refused.message.contains(&call), !blocking, "{}", refused.message);
+        let accepted = add("approved", "accept warnings: the release walk captures the bar", serde_json::json!([])).await;
+        assert_eq!(accepted.is_ok(), !blocking, "{accepted:?}");
+        assert_eq!(landed(dir.path(), &source, "epic/train"), !blocking, "{accepted:?}");
+        let history = core.open_verification_store().unwrap().get_for_task(&task.id).unwrap();
+        assert!(history.iter().any(|row| row.id == verdict.id && row.is_rejected()), "the rejection stays on record");
+    }
+}
+
 struct ApprovedTrainDelivery {
     _env: TestEnvGuard,
     dir: tempfile::TempDir,

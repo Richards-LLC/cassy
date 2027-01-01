@@ -471,11 +471,15 @@ fn enqueue_hold(
         owner,
         None,
     );
-    let answers: String = SqliteVerificationStore::open(root)?.get(verdict)?.summary.lines()
+    let rejection = SqliteVerificationStore::open(root)?.get(verdict)?;
+    let accept = rejection.dispatch_id.as_deref().filter(|_| rejection.rejects_on_warnings_only())
+        .map(|dispatch| format!("\n{}", crate::verdict::accept_rejection(Some(&rejection), task_id, dispatch)))
+        .unwrap_or_default();
+    let answers: String = rejection.summary.lines()
         .filter(|line| APPROACH_ANSWERS.iter().any(|answer| line.starts_with(answer)))
         .map(|line| format!("\n{line}")).collect();
     let detail = format!(
-        "{task_id} held after repeated verifier rejections.{}{answers}\n{owed}",
+        "{task_id} held after repeated verifier rejections.{}{answers}\n{owed}{accept}",
         common_failure(root, task_id)?,
     );
     crate::supervisor_notices::enqueue_keyed(

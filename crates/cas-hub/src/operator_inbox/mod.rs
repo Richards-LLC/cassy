@@ -229,6 +229,9 @@ fn generation(value: Position) -> Result<()> {
     Ok(())
 }
 
+/// The cloud's cap on the sealed bytes of one append.
+const MAX_APPEND_BYTES: usize = 1_048_576;
+
 /// Machine scope exposes append only, never feed replay or shared read state.
 pub struct MachineRelay<T> {
     transport: T,
@@ -255,7 +258,7 @@ impl<T: AuthenticatedTransport> MachineRelay<T> {
                 return Err(Failure::Protocol("duplicate batch identity"));
             }
         }
-        if total > 1_048_576 {
+        if total > MAX_APPEND_BYTES {
             return Err(Failure::Protocol("append bytes"));
         }
         let body = encode(json!({"wire_version":1,"events":events}))?;

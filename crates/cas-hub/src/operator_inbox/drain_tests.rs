@@ -360,6 +360,24 @@ async fn bound_turns_are_sealed_once_and_the_cloud_opens_them() {
 }
 
 #[tokio::test]
+async fn long_replies_upload_whole_and_an_oversized_one_never_blocks_the_rest() {
+    let rig = rig();
+    record(&rig.store, &"x".repeat(70_000));
+    // Together these exceed one 1 MiB append.
+    let long = "y".repeat(40_000);
+    for _ in 0..24 {
+        record(&rig.store, &long);
+    }
+    let report = rig.drain().await.unwrap();
+    assert_eq!((report.claimed, report.parked), (25, 1));
+    assert!(report.stored > 0 && report.retry > 0, "{report:?}");
+    assert_eq!(report.stored + report.retry, 24);
+    let state = rig.cloud.state.lock().unwrap();
+    assert_eq!(state.events.len(), report.stored);
+    assert!(state.events.values().all(|(_, _, _, plain)| plain["snapshot"]["prompt"] == long));
+}
+
+#[tokio::test]
 async fn a_lost_append_response_retries_the_same_bytes_without_duplicating() {
     let rig = rig();
     record(&rig.store, "kept once");

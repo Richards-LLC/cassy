@@ -26,7 +26,7 @@ use serde_json::{Value, json};
 
 use super::jws::{IssuerKeys, TYP_EPOCH_MANIFEST};
 use super::machine::{MachinePrincipal, MachineTransport};
-use super::{AppendOutcome, Failure, MachineRelay, Position, SealedEvent};
+use super::{AppendOutcome, Failure, MAX_APPEND_BYTES, MachineRelay, Position, SealedEvent};
 
 const BATCH: usize = 100;
 const LEASE_SECONDS: i64 = 60;
@@ -167,12 +167,13 @@ pub fn event_plaintext(claim: &OperatorCloudClaim) -> Result<Vec<u8>, DrainError
     .map_err(|_| DrainError::Store("plaintext encoding".into()))
 }
 
+/// `None` when the sealed event would exceed the cloud's per-event cap.
 fn seal_claim(
     claim: &OperatorCloudClaim,
     policy: &EpochPolicy,
-) -> Result<OperatorSealedBytes, DrainError> {
+) -> Result<Option<OperatorSealedBytes>, DrainError> {
     let plaintext = event_plaintext(claim)?;
-    let sealed = cas_operator_crypto::seal_event(
+    let sealed = match cas_operator_crypto::seal_event(
         &policy.public_key,
         &plaintext,
         &cas_operator_crypto::EventIds {
@@ -184,14 +185,17 @@ fn seal_claim(
             project_id: &claim.project_id,
             session_id: &claim.session_id,
         },
-    )
-    .map_err(|error| DrainError::Store(format!("seal: {error}")))?;
-    Ok(OperatorSealedBytes {
+    ) {
+        Ok(sealed) => sealed,
+        Err(cas_operator_crypto::CryptoError::TooLarge) => return Ok(None),
+        Err(error) => return Err(DrainError::Store(format!("seal: {error}"))),
+    };
+    Ok(Some(OperatorSealedBytes {
         feed_generation: policy.feed_generation.clone(),
         key_epoch: policy.epoch.clone(),
         ciphertext: URL_SAFE_NO_PAD.encode(&sealed.bytes),
         digest: sealed.digest,
-    })
+    }))
 }
 
 fn park_reason(code: &str) -> &'static str {
@@ -234,6 +238,7 @@ pub async fn drain_project(
         return Ok(report);
     }
     let mut batch: Vec<(OperatorCloudClaim, SealedEvent)> = Vec::new();
+    let mut batch_bytes = 0;
     for mut claim in claims {
         if claim.account_id != principal.account_id || claim.hub_id != principal.hub_id {
             // Pending rows keep their audience; a different machine identity
@@ -268,7 +273,22 @@ pub async fn drain_project(
                 continue;
             }
             None => {
-                let sealed = seal_claim(&claim, policy)?;
+                let Some(sealed) = seal_claim(&claim, policy)? else {
+                    // The local hub still serves this turn whole. Parking it
+                    // keeps one huge reply from blocking every later upload.
+                    tracing::warn!(event_id = %claim.event_id, "operator turn is too large for cloud history; it stays on this machine");
+                    store
+                        .settle_operator_cloud(
+                            &claim,
+                            &OperatorCloudSettlement::Park {
+                                reason: "event_too_large",
+                            },
+                            Utc::now(),
+                        )
+                        .map_err(store_error)?;
+                    report.parked += 1;
+                    continue;
+                };
                 if !store
                     .seal_operator_cloud(&claim, &sealed, Utc::now())
                     .map_err(store_error)?
@@ -280,6 +300,15 @@ pub async fn drain_project(
                 sealed
             }
         };
+        let sealed_bytes = sealed.ciphertext.len() * 3 / 4;
+        if batch_bytes + sealed_bytes > MAX_APPEND_BYTES {
+            store
+                .settle_operator_cloud(&claim, &OperatorCloudSettlement::Retry, Utc::now())
+                .map_err(store_error)?;
+            report.retry += 1;
+            continue;
+        }
+        batch_bytes += sealed_bytes;
         let epoch = sealed
             .key_epoch
             .parse::<u64>()

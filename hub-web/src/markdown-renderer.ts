@@ -47,10 +47,6 @@ function isBlockStart(line: string): boolean {
   return isFence(line) || HEADING.test(line) || QUOTE_LINE.test(line) || RULE.test(line) || listMarker(line) !== undefined;
 }
 
-export function hasBlockMarkdown(source: string): boolean {
-  return source.split(/\r\n?|\n/).some(isBlockStart);
-}
-
 function leadingPlainText(source: string): string | undefined {
   const match = LEAD.exec(source);
   return match && match[0] ? match[0] : undefined;
@@ -374,15 +370,6 @@ function renderList(document: Document, lines: string[], start: number, baseInde
 
 export function renderMarkdown(document: Document, source: string): HTMLElement[] {
   return pairReplyImages(renderBlocks(document, source, 0));
-}
-
-// Compact status lines never hydrate media, so ask the renderer whether the full turn would.
-export function hasReplyMedia(source: string): boolean {
-  // A template's document is inert, so remote images are not fetched here.
-  const inert = document.createElement("template").content.ownerDocument;
-  const probe = inert.createElement("div");
-  probe.append(...renderMarkdown(inert, source));
-  return probe.querySelector(".markdown-image, .reply-file-pending") !== null;
 }
 
 function renderBlocks(document: Document, source: string, quoteDepth: number): HTMLElement[] {

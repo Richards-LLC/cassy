@@ -60,30 +60,11 @@ Base URL: the fixture server playwright.config.ts starts on this checkout's own 
     - expect: A new operator turn says Ship with allowlist with a Sending… status.
     - expect: The pinned question is removed; fail if Fix in-train appears as the chosen answer.
 
-### 4. Conversation question
+### 4. Pairing entry
 
 **Seed:** `e2e/seed.spec.ts`
 
-#### 4.1. Collapsed gate updates expand and collapse without losing the pending ask
-
-**File:** `e2e/generated/conversation-ask-status-history.spec.ts`
-
-**Steps:**
-
-  1. From a fresh page, navigate to /?fixture=conversation-ask.
-    - expect: The gate progress appears as one condensed update with a Show full update button.
-    - expect: The pending question remains in the Waiting on you region.
-  2. Click Show full update.
-    - expect: The history shows both “Gate started · 0 of 14 targets” and “gate 11 of 14 targets green”.
-    - expect: The toggle becomes Show less and the pending question remains available.
-  3. Click Show less.
-    - expect: The gate progress is condensed again and Show full update returns; fail if the pending ask or blocker disappears.
-
-### 5. Pairing entry
-
-**Seed:** `e2e/seed.spec.ts`
-
-#### 5.1. Pairing entry exposes exact scopes and validates optional email
+#### 4.1. Pairing entry exposes exact scopes and validates optional email
 
 **File:** `e2e/generated/pairing-step-1-email-validation.spec.ts`
 
@@ -97,11 +78,11 @@ Base URL: the fixture server playwright.config.ts starts on this checkout's own 
   3. Replace the field with “<operator@example.com>”.
     - expect: The field value is valid and the Create pairing code control remains available; this fixture does not supply a relay response to assert a later step.
 
-### 6. Pairing entry
+### 5. Pairing entry
 
 **Seed:** `e2e/seed.spec.ts`
 
-#### 6.1. Escape dismisses the pairing modal
+#### 5.1. Escape dismisses the pairing modal
 
 **File:** `e2e/generated/pairing-step-1-escape.spec.ts`
 
@@ -112,11 +93,11 @@ Base URL: the fixture server playwright.config.ts starts on this checkout's own 
   2. Press Escape.
     - expect: The dialog closes and the conversation list and its Pair a machine control become accessible; fail if the modal remains open or traps focus.
 
-### 7. Failed connection
+### 6. Failed connection
 
 **Seed:** `e2e/seed.spec.ts`
 
-#### 7.1. Failed connection explains the third attempt and offers recovery controls
+#### 6.1. Failed connection explains the third attempt and offers recovery controls
 
 **File:** `e2e/generated/connection-failed-retry-actions.spec.ts`
 

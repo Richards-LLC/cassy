@@ -959,7 +959,6 @@ for (const variant of variants) {
         await report.evaluate(() => { (window as unknown as { kept: boolean }).kept = true; });
         hub.supervisorSays(PELICAN, `Later screenshot to inspect.\n\n\`${later.path}\``);
         await expect(log.getByText("Later screenshot to inspect.", { exact: true })).toBeAttached();
-        await expect(log.getByRole("button", { name: "Show all", exact: true })).toHaveCount(0);
         expect(await report.evaluate(() => (window as unknown as { kept?: boolean }).kept === true)).toBe(true);
         await firstCopy.evaluate(node => node.scrollIntoView({ block: "end" }));
         const card = log.locator(".reply-file-card").filter({ has: page.getByRole("button", { name: `Open ${later.name}`, exact: true }) });
@@ -1061,7 +1060,7 @@ for (const variant of variants) {
               await hub.up("atlas");
             }
             await expect(connection(page)).toHaveAttribute("data-phase", "live", { timeout: 30_000 });
-            await expect(log.getByTestId("coalesce")).toHaveText("Building the report");
+            await expect(log.getByText("Building the report", { exact: true })).toBeVisible();
             if (layout === "block") {
               await expect(turn.locator("strong")).toHaveText("Review bundle");
               await expect(turn.getByRole("listitem")).toHaveText("Ready for review");

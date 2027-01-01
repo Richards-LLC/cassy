@@ -1,8 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
 import { ConversationHistory, type ConversationEvent } from "./conversation-history";
-import { blockerEvidence, cellTone, clockLabel, coalesceText, dayLabel, foldsAsStatus, messageBlocks, shownTimes, stampLabel, tableCsv, STATUS_FOLD_LIMIT, statusAsks, threadModel, type ThreadGroup } from "./thread-model";
-import ROW_20812 from "./fixtures/hub-row-20812.txt?raw";
+import { blockerEvidence, cellTone, clockLabel, dayLabel, messageBlocks, shownTimes, stampLabel, tableCsv, threadModel, type ThreadGroup } from "./thread-model";
 import type { OperatorReply, OperatorTurnKind } from "./types";
 
 const NOW = new Date(2026, 8, 21, 10, 0).getTime();
@@ -78,89 +77,23 @@ describe("threadModel", () => {
     const [, group] = threadModel(history.events, { now: NOW }) as [unknown, ThreadGroup];
     expect(group.time).toBe("9:47 AM");
   });
-  it("coalesces consecutive status turns into one line that counts them and shows the latest", () => {
+  it("keeps every consecutive status as its own whole turn beside the answers", () => {
     const history = new ConversationHistory();
     history.reply(reply(1, "answer"), at(9, 47));
     history.reply(reply(2, "status", "Gate started"), at(9, 49));
-    history.reply(reply(3, "status", "4 of 14 green"), at(9, 51));
-    history.reply(reply(4, "status", "gate 11 of 14 targets green"), at(9, 55));
-    history.reply(reply(5, "answer", "No — unchanged."), at(9, 57));
+    history.reply(reply(3, "status", "4 of 14 green"), at(9, 50));
+    history.reply(reply(4, "answer", "No — unchanged."), at(9, 51));
     const items = threadModel(history.events, { now: NOW });
-    expect(items.map((item) => item.type)).toEqual(["day", "group", "coalesce", "group"]);
-    const line = items[2];
-    if (line.type !== "coalesce") throw new Error("expected coalesce");
-    expect(line.count).toBe(3); expect(line.latest).toBe("gate 11 of 14 targets green"); expect(line.time).toBe("9:55 AM");
-    const after = items[3] as ThreadGroup; expect(after.turns[0]).toMatchObject({ first: true, last: true });
+    expect(items.map((item) => item.type)).toEqual(["day", "group"]);
+    expect((items[1] as ThreadGroup).turns.map((turn) => turn.event.kind === "reply" && turn.event.value.message)).toEqual(["m1", "Gate started", "4 of 14 green", "No — unchanged."]);
   });
-  it("orders by time, not arrival: a turn stamped inside a status run splits it, one stamped after does not (cas-7294)", () => {
-    const run = (sheetAt: number) => {
-      const history = new ConversationHistory();
-      history.reply(reply(1, "status", "Gate started"), at(9, 49));
-      history.reply(reply(2, "status", "Gate 4 of 14"), at(9, 51));
-      history.reply(reply(3, "status", "Gate 8 of 14"), at(9, 53));
-      history.reply(reply(4, "status", "gate 11 of 14 targets green"), at(9, 55));
-      history.reply(reply(5, "answer", ""), sheetAt);
-      return threadModel(history.events, { now: NOW }).filter((item) => item.type === "coalesce").map((item) => item.type === "coalesce" ? item.count : 0);
-    };
-    expect(run(at(9, 52))).toEqual([2, 2]);
-    expect(run(at(9, 55))).toEqual([4]);
-  });
-  it("renders a lone status as its own quiet text without a count", () => {
-    const history = new ConversationHistory();
-    history.reply(reply(1, "status", "Rebasing"), at(9, 49));
-    const [, line] = threadModel(history.events, { now: NOW });
-    if (line?.type !== "coalesce") throw new Error("expected coalesce");
-    expect(coalesceText(line)).toBe("Rebasing");
-  });
-  it("does not fold the operator's real row 20812: a long waiting-on-you status reads as a supervisor turn", () => {
-    const history = new ConversationHistory();
-    history.submit("d", "sup", "Where are we on the QA pilot? What do you need from me?", at(13, 18));
-    history.reply(reply(20811, "status", "Gate 11 of 14 targets green"), at(13, 20));
-    history.reply(reply(20812, "status", ROW_20812.trim()), at(13, 24));
-    const items = threadModel(history.events, { now: NOW });
-    expect(items.map((item) => item.type)).toEqual(["day", "group", "coalesce", "group"]);
-    const line = items[2]; if (line?.type !== "coalesce") throw new Error("expected coalesce");
-    expect(line.count).toBe(1); expect(coalesceText(line)).toBe("Gate 11 of 14 targets green");
-    const turn = (items[3] as ThreadGroup).turns[0]!;
-    expect((items[3] as ThreadGroup).side).toBe("supervisor");
-    expect(turn.kind).toBe("status");
-    expect(turn.event.kind === "reply" && turn.event.value.message).toBe(ROW_20812.trim());
-    expect(ROW_20812.trim().length).toBeGreaterThan(STATUS_FOLD_LIMIT);
-    expect(statusAsks(ROW_20812)).toBe(true);
-  });
-  it("routes by length at the fold limit and by ask regardless of length", () => {
-    expect(foldsAsStatus("x".repeat(STATUS_FOLD_LIMIT))).toBe(true);
-    expect(foldsAsStatus("x".repeat(STATUS_FOLD_LIMIT + 1))).toBe(false);
-    expect(foldsAsStatus(`  ${"x".repeat(STATUS_FOLD_LIMIT)}\n`)).toBe(true);
-    for (const ask of ["WAITING ON YOU: say post", "Need your call on the lane split", "Ship it or hold?", "Gate green — over to you", "Needs your approval to merge"]) {
-      expect(foldsAsStatus(ask), ask).toBe(false);
-    }
-    for (const tick of ["Gate 11 of 14 targets green", "Rebasing", "fetching https://example.test/run?id=4 · 3 of 5", "Reading /repo/config.toml", "See [docs](https://example.test/doc.pdf)"]) {
-      expect(foldsAsStatus(tick), tick).toBe(true);
-    }
-    for (const block of ["> [!WARNING]\n> **Blocked:** the queue is red.", "## Blocked", "- first\n- second", "[Ship](reply:Ship)", "[Docs](task:cas-1234)", "[Cut](time:2026-12-10T15:30:00Z)"]) {
-      expect(foldsAsStatus(block), block).toBe(false);
-    }
-    expect(foldsAsStatus("**Merged.** Gate 11 of 14 green")).toBe(true);
-    for (const media of [
-      "![Plot](artifact:art-1)", "![Plot](plots/a.png)", "`/repo/one file.html`", "[Notes](file:///repo/notes.md#L2)",
-      "/repo/report.pdf", "**/repo/report.pdf**", "*/repo/report.pdf*", "~~/repo/report.pdf~~",
-      "[/repo/report.pdf](https://example.test)",
-      "![Preview [PDF]](plots/a.png)", "[Report [PDF]](file:///repo/report.pdf)",
-    ]) {
-      expect(foldsAsStatus(media), media).toBe(false);
-    }
-  });
-  it("questions and attachments split a status run and join the supervisor turns beside them", () => {
+  it("orders by time, not arrival: a turn stamped inside a status run lands inside it (cas-7294)", () => {
     const history = new ConversationHistory();
     history.reply(reply(1, "status", "Gate started"), at(9, 49));
-    history.reply(reply(2, "status", "Gate red on macOS — rerun or skip?"), at(9, 50));
-    history.reply(reply(3, "answer", "Details in the log."), at(9, 51));
-    history.reply({ ...reply(5, "status", "Report"), attachments: [{ artifact_id: "art-report", name: "report.pdf", mime: "application/pdf", size_bytes: 1024, sha256: "9f".repeat(32) }] }, at(9, 51));
-    history.reply(reply(4, "status", "Rerunning"), at(9, 52));
-    const items = threadModel(history.events, { now: NOW });
-    expect(items.map((item) => item.type)).toEqual(["day", "coalesce", "group", "coalesce"]);
-    expect((items[2] as ThreadGroup).turns.map((turn) => turn.kind)).toEqual(["status", "answer", "status"]);
+    history.reply(reply(2, "status", "Gate 4 of 14"), at(9, 52));
+    history.reply(reply(3, "answer", ""), at(9, 50));
+    const turns = threadModel(history.events, { now: NOW }).flatMap((item) => item.type === "group" ? item.turns.map((turn) => turn.key) : []);
+    expect(turns).toEqual(["reply:1", "reply:3", "reply:2"]);
   });
   it("leaves the working line out while the newest message still says Sending… (cas-71f4, journey F20)", () => {
     const history = new ConversationHistory();
@@ -327,7 +260,7 @@ describe("thread order is stable under a machine clock ahead, a reconnect and a 
     expect(order(visit)).toEqual(["reply:800", "reply:801", "send:1000", "reply:1001"]);
     expect(reload.preview()).toBe("On it.");
     expect(days(reload, later)).toEqual(["Today"]);
-    const times = threadModel(reload.events, { now: later }).flatMap((item) => item.type === "group" || item.type === "coalesce" ? [item.time ?? ""] : []);
+    const times = threadModel(reload.events, { now: later }).flatMap((item) => item.type === "group" ? [item.time ?? ""] : []);
     expect(times).toEqual([...times].sort());
   });
   it("my own message keeps its sent time and no hint when the machine's clock runs behind", () => {

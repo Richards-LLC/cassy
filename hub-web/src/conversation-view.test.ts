@@ -13,98 +13,6 @@ function reply(id: number, kind: OperatorTurnKind, message = `m${id}`, reply_to:
   return { notification_id: id, reply_to, message, summary: "", device_id: "d", kind };
 }
 
-describe("long supervisor reply disclosure", () => {
-  const long = ["The release is ready.", ...Array.from({ length: 9 }, (_, i) => `Evidence ${i + 1}: review the recorded result.`)].join("\n\n");
-  function mount(history: ConversationHistory) {
-    const view = new ConversationView(document, history, "sup");
-    document.body.replaceChildren(view.element);
-    onTestFinished(() => view.dispose());
-    view.update();
-    return view;
-  }
-  function bubble(view: ConversationView, id: number) {
-    return view.element.querySelector<HTMLElement>(`.conversation-turn[data-key="reply:${id}"]`)!;
-  }
-  function control(view: ConversationView, id: number) {
-    return bubble(view, id).querySelector<HTMLButtonElement>(".reply-fold-toggle");
-  }
-  function measuredBlocks() {
-    // jsdom has no layout: model 100px markdown blocks in a phone viewport.
-    vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(function (this: HTMLElement) {
-      return this.querySelectorAll("p").length * 100;
-    });
-    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-      const index = this.tagName === "P" ? [...this.parentElement!.children].indexOf(this) : 0;
-      return { top: index * 100, bottom: (index + 1) * 100, height: 100, left: 0, right: 350, width: 350, x: 0, y: index * 100, toJSON() {} };
-    });
-    localStorage.clear();
-    onTestFinished(() => { vi.restoreAllMocks(); localStorage.clear(); });
-  }
-
-  it("folds an older long reply, keeps its answer, and remembers expansion after remount", () => {
-    measuredBlocks();
-    const history = new ConversationHistory();
-    history.reply(reply(1, "answer", long), at(9, 0));
-    const view = mount(history);
-    expect(control(view, 1)).toBeNull();
-    history.reply(reply(3, "progress", "Checking the release notes."), at(9, 0));
-    view.update();
-    expect(control(view, 1), "a progress note leaves the newest answer open").toBeNull();
-    history.reply(reply(2, "answer", "The latest answer."), at(9, 1));
-    view.update();
-    const show = control(view, 1)!;
-    expect(show.textContent).toBe("Show all");
-    expect(show.getAttribute("aria-expanded")).toBe("false");
-    expect(document.getElementById(show.getAttribute("aria-controls")!)!.contains(bubble(view, 1).querySelector("p"))).toBe(true);
-    expect(bubble(view, 1).querySelector("p")!.hasAttribute("inert")).toBe(false);
-    expect(bubble(view, 1).querySelector("p:last-child")!.getAttribute("aria-hidden")).toBe("true");
-    expect(bubble(view, 2).querySelector(".reply-fold-content")).toBeNull();
-    show.click();
-    expect(show.getAttribute("aria-expanded")).toBe("true");
-    expect(bubble(view, 1).querySelector("[inert], [aria-hidden]")).toBeNull();
-    view.dispose();
-    const reloaded = mount(history);
-    expect(control(reloaded, 1)!.getAttribute("aria-expanded")).toBe("true");
-    expect(bubble(reloaded, 1).querySelector("[inert]")).toBeNull();
-    control(reloaded, 1)!.click();
-    expect(control(reloaded, 1)!.getAttribute("aria-expanded")).toBe("false");
-  });
-
-  it("folds the reply when only its embedded preview contains code or a warning", () => {
-    measuredBlocks();
-    const history = new ConversationHistory();
-    history.reply(reply(1, "answer", long), at(9, 0));
-    const view = mount(history);
-    const preview = document.createElement("div");
-    preview.innerHTML = '<div class="reply-markdown-document"><span data-file-path="/repo/report.html">report</span></div><div class="code-frame">Preview code</div><aside class="markdown-callout" data-kind="warning">Preview warning</aside><div class="evi">Preview evidence</div>';
-    bubble(view, 1).querySelector("p")!.append(preview);
-    history.reply(reply(2, "answer", "Latest."), at(9, 1));
-    view.update();
-    expect(control(view, 1)?.getAttribute("aria-expanded")).toBe("false");
-    expect(bubble(view, 1).contains(preview)).toBe(true);
-  });
-
-  it.each([
-    ["code", `${long}\n\n\`\`\`ts\nconst own = true;\n\`\`\``, "answer"],
-    ["table", `${long}\n\n| Check | State |\n| --- | --- |\n| CI | Passed |`, "answer"],
-    ["short", "A short answer.", "answer"],
-    ["warning", `> [!WARNING]\n> Check the deployment.\n\n${long}`, "answer"],
-    ["caution", `> [!CAUTION]\n> Check the deployment.\n\n${long}`, "answer"],
-    ["HTML file", `${long}\n\n\`/repo/report.html\``, "answer"],
-    ["pending decision", `${long}\n\n[Approve](reply:yes)`, "answer"],
-    ["ask", long, "ask"],
-    ["blocker", long, "blocker"],
-  ] as const)("leaves %s replies fully visible", (_name, message, kind) => {
-    measuredBlocks();
-    const history = new ConversationHistory();
-    history.reply(reply(1, kind, message), at(9, 0));
-    history.reply(reply(2, "answer", "Latest."), at(9, 1));
-    const view = mount(history);
-    expect(control(view, 1)).toBeNull();
-    expect(bubble(view, 1).querySelector(".reply-fold-content, [inert]")).toBeNull();
-  });
-});
-
 describe("ConversationView (Pebble thread)", () => {
   it("shows measured lifecycle phases, freezes unavailable clocks and keeps waiting still", () => {
     const history = new ConversationHistory();
@@ -414,14 +322,19 @@ describe("ConversationView (Pebble thread)", () => {
     expect(empty.hidden).toBe(true);
     expect(view.element.querySelector(".msgs")?.textContent).toContain("Ready.");
   });
-  it("coalesces status runs into one quiet line and shows the working indicator while executing", () => {
+  it("shows long older replies and every consecutive status whole, with nothing to expand, and the working indicator while executing", () => {
     const history = new ConversationHistory();
     let working = false;
     const view = new ConversationView(document, history, { supervisor: "sup", working: () => working }); document.body.replaceChildren(view.element);
-    history.reply(reply(1, "status", "Gate started"), at(9, 49)); history.reply(reply(2, "status", "gate 11 of 14"), at(9, 55)); view.update();
-    const line = view.element.querySelector<HTMLElement>(".coalesce");
-    expect(view.element.querySelectorAll(".coalesce")).toHaveLength(1);
-    expect(line?.textContent).toContain("gate 11 of 14"); expect(line?.dataset.count).toBe("2");
+    // jsdom has no layout: model content far taller than any phone viewport.
+    vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(50_000);
+    onTestFinished(() => { vi.restoreAllMocks(); });
+    const long = Array.from({ length: 200 }, (_, i) => `Evidence ${i + 1}: review the recorded result.`);
+    expect(long.join("\n\n").length).toBeGreaterThan(4_000);
+    history.reply(reply(1, "answer", long.join("\n\n")), at(9, 48));
+    history.reply(reply(2, "status", "Gate started"), at(9, 49)); history.reply(reply(3, "status", "gate 11 of 14"), at(9, 50)); view.update();
+    expect([...view.element.querySelectorAll(".bub")].map((bubble) => [...bubble.querySelectorAll("p")].map((p) => p.textContent))).toEqual([long, ["Gate started"], ["gate 11 of 14"]]);
+    expect(view.element.querySelector(".msgs :is(button, [inert], [aria-hidden='true']:not(time))")).toBeNull();
     expect(view.element.querySelector(".working")).toBeNull();
     working = true; view.refreshWorking();
     expect(view.element.querySelector(".msgs > :last-child .working")?.textContent).toContain("working");
@@ -439,47 +352,17 @@ describe("ConversationView (Pebble thread)", () => {
     expect(view.element.querySelector('.bub[data-kind="answer"]')!.closest(".turn")!.querySelector(".progress")).toBeNull();
     expect(history.awaitingReply()).toBe(true);
   });
-  it("renders the operator's real row 20812 as a full supervisor bubble, not the quiet status line", () => {
+  it("renders the operator's real row 20812 as a full supervisor bubble", () => {
     const history = new ConversationHistory();
     const view = new ConversationView(document, history, "sup"); document.body.replaceChildren(view.element);
     history.reply(reply(20811, "status", "Gate 11 of 14 targets green"), at(13, 20));
     history.reply(reply(20812, "status", ROW_20812.trim()), at(13, 24)); view.update();
-    const bubble = view.element.querySelector<HTMLElement>('.bub[data-kind="status"]');
+    const bubble = view.element.querySelector<HTMLElement>('.bub[data-key="reply:20812"]');
     expect(bubble).not.toBeNull();
     expect(bubble!.closest(".turn")?.className).toBe("turn sup");
     expect(bubble!.querySelector(".markdown-heading")?.textContent).toBe("Status 13:2xZ. WAITING ON YOU:");
     expect([...bubble!.querySelectorAll("ol.markdown-list > li")].map((li) => li.textContent?.slice(0, 13))).toEqual(["mockup shape ", '"post";', '"run it" — th']);
     expect(bubble!.textContent).toContain("IN FLIGHT: recall re-check, dev-pages cleanup PR. Nothing posted.");
-    expect(bubble!.closest(".coalesce")).toBeNull();
-    const quiet = view.element.querySelectorAll<HTMLElement>(".coalesce");
-    expect(quiet).toHaveLength(1);
-    expect(quiet[0]!.textContent).toBe("Gate 11 of 14 targets green");
-    expect(quiet[0]!.textContent).not.toContain("WAITING ON YOU");
-  });
-  it("offers Show full update on a folded run, opens every update, keeps it open across repaints, and closes again", () => {
-    const history = new ConversationHistory();
-    const view = new ConversationView(document, history, "sup"); document.body.replaceChildren(view.element);
-    history.reply(reply(1, "status", "Gate started"), at(9, 49)); history.reply(reply(2, "status", "gate 11 of 14"), at(9, 55)); view.update();
-    const line = view.element.querySelector<HTMLElement>(".coalesce")!;
-    const more = view.element.querySelector<HTMLButtonElement>(".coalesce-expand")!;
-    expect(more.hidden).toBe(false);
-    expect(more.textContent).toBeTruthy();
-    expect(more.getAttribute("aria-expanded")).toBe("false");
-    expect(more.getAttribute("aria-controls")).toBe(line.id);
-    expect(line.dataset.expanded).toBe("false");
-    more.click();
-    const open = view.element.querySelector<HTMLElement>(".coalesce")!;
-    expect(open.dataset.expanded).toBe("true");
-    expect([...open.querySelectorAll("p")].map((p) => p.textContent)).toEqual(["Gate started", "gate 11 of 14"]);
-    const less = view.element.querySelector<HTMLButtonElement>(".coalesce-expand")!;
-    expect(less.textContent).toBeTruthy(); expect(less.getAttribute("aria-expanded")).toBe("true");
-    expect(document.activeElement).toBe(less);
-    history.reply(reply(3, "status", "gate 12 of 14"), at(9, 57)); view.update();
-    expect([...view.element.querySelectorAll(".coalesce p")].map((p) => p.textContent)).toEqual(["Gate started", "gate 11 of 14", "gate 12 of 14"]);
-    view.element.querySelector<HTMLButtonElement>(".coalesce-expand")!.click();
-    const closed = view.element.querySelector<HTMLElement>(".coalesce")!;
-    expect(closed.dataset.expanded).toBe("false");
-    expect(closed.textContent).toContain("gate 12 of 14");
   });
   it("renders a short status's Markdown instead of showing its markers", () => {
     const history = new ConversationHistory();
@@ -488,18 +371,7 @@ describe("ConversationView (Pebble thread)", () => {
     history.reply(reply(2, "status", "**Merged.** Gate started"), at(9, 50)); history.reply(reply(3, "status", "**Rebased** `main`"), at(9, 51)); view.update();
     const callout = view.element.querySelector<HTMLElement>('.bub[data-kind="status"] .markdown-callout[data-kind="warning"]')!;
     expect(callout.querySelector("p:last-child strong")?.textContent).toBe("Blocked:");
-    const line = view.element.querySelector<HTMLElement>(".coalesce")!;
-    expect(line.textContent).toContain("Rebased main");
-    expect(line.querySelector("strong")?.textContent).toBe("Rebased");
-    expect(line.title).toBe("Merged. Gate started\nRebased main");
-    view.element.querySelector<HTMLButtonElement>(".coalesce-expand")!.click();
-    expect([...view.element.querySelectorAll(".coalesce p strong")].map((strong) => strong.textContent)).toEqual(["Merged.", "Rebased"]);
-  });
-  it("hides Show full update on a lone short status that nothing clamps", () => {
-    const history = new ConversationHistory();
-    const view = new ConversationView(document, history, "sup"); document.body.replaceChildren(view.element);
-    history.reply(reply(1, "status", "Rebasing"), at(9, 49)); view.update();
-    expect(view.element.querySelector<HTMLButtonElement>(".coalesce-expand")?.hidden).toBe(true);
+    expect([...view.element.querySelectorAll('.bub[data-kind="status"] > p')].map((p) => [p.textContent, p.querySelector("strong")?.textContent])).toEqual([["Merged. Gate started", "Merged."], ["Rebased main", "Rebased"]]);
   });
   it("keeps Loading earlier readable: aria-busy on the thread and the working mark while a page loads", () => {
     const history = new ConversationHistory();
@@ -633,7 +505,6 @@ describe("ConversationView (Pebble thread)", () => {
     const view = new ConversationView(document, history, "sup"); document.body.replaceChildren(view.element);
     history.reply(reply(0, "status", "Checking evidence"), at(9, 29));
     history.reply(reply(1, kind, markdown), at(9, 30)); view.update();
-    expect(view.element.querySelector(".coalesce")?.textContent).toContain("Checking evidence");
     expect([...view.element.querySelectorAll("thead th")].map(cell => cell.textContent)).toEqual(["item", "note", "result"]);
     const table = view.element.querySelector<HTMLElement>(".evi")!;
     const buttons = [...table.querySelectorAll<HTMLButtonElement>("button")];
@@ -857,7 +728,7 @@ describe("ConversationView (Pebble thread)", () => {
     history.reply(reply(3, "status", "gate 1 of 3"), at(12, 46)); history.reply(reply(4, "status", "gate 2 of 3"), at(12, 46));
     view.update();
     const groups = [...view.element.querySelectorAll<HTMLElement>('.msgs [role="group"]')];
-    expect(groups.map((group) => group.getAttribute("aria-label")?.replace(/(?:[A-Z][a-z]{2} \d{1,2}(?: \d{4})?, )?\d{1,2}:\d{2}\s[AP]M/, "<t>"))).toEqual(["You, <t>", "sup, <t>", "sup, status, <t>"]);
+    expect(groups.map((group) => group.getAttribute("aria-label")?.replace(/(?:[A-Z][a-z]{2} \d{1,2}(?: \d{4})?, )?\d{1,2}:\d{2}\s[AP]M/, "<t>"))).toEqual(["You, <t>", "sup, <t>"]);
     for (const time of view.element.querySelectorAll(".msgs time")) expect(time.getAttribute("aria-hidden")).toBe("true");
   });
   it("distinguishes queued acceptance from transport delivery across replay until the reply lands (F5, journey F4)", () => {

@@ -420,9 +420,9 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ### Testing
 
-No CI runs on a push, pull request or merge. For Rust changes, run the tests that
-cover the code you touched, for example
-`scripts/run-verified-tests.sh nextest run -p cas-hub -E 'test(machine_protocol_tests)'`.
+No CI runs on a push, pull request or merge. For Rust changes, fetch `origin/main`
+and run `python3 scripts/ci-test-impact.py lane --base-sha origin/main` from the
+repository root. Run the commands it prints on your final commit.
 See [build and test policy](cas-cli/docs/CONTRIBUTING.md#build-and-test-policy).
 
 ### Release and rollback

@@ -65,9 +65,10 @@ runs nothing; missing local receipts and upkeep warn. The landing run is the
 first full suite.
 
 <!-- cas-src:begin -->
-Cassy has no CI and no landing run, so nobody else runs these tests. On the final
-commit, run the unit tests of each crate you changed, the suites you edited and
-any text or snapshot test that covers your change, once each.
+On the final commit, `python3 scripts/ci-test-impact.py lane --base-sha origin/main`
+prints the set: the unit suites of the crates you changed, the suites you edited,
+and the text and snapshot tests. Run each printed command once. Cassy has no CI and
+no landing run, so nobody else runs them.
 <!-- cas-src:end -->
 
 Use `task action=close` with `reason="PASS <sha>: <proof>"` or `ISSUES <sha>`.

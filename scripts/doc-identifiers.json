@@ -27,6 +27,7 @@
     "docs/ci/install-path-proof.md",
     "docs/ci/release-fast-publication.md",
     "docs/ci/self-hosted-runner-pilot.md",
+    "docs/ci/test-impact.md",
     "docs/design/petrastella-design-language.md",
     "docs/factory/cas-src-factory-notes.md",
     "docs/factory/cas-src-worker-notes.md",

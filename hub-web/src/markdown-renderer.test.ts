@@ -228,6 +228,17 @@ describe("supervisor markdown subset", () => {
     expect(links[0]!.rel).toBe("noopener");
   });
 
+  it("reads a destination with its own balanced parentheses whole: as a link, a file, a picture and preview text", () => {
+    const root = document.createElement("div");
+    root.append(...renderMarkdown(document, "[wiki](https://example.com/a_(b)) [Check list](/repo/out/check-list(1).xlsx) ![Shot](/repo/shot(1).png) [odd](https://example.com/a_(b)"));
+    expect(root.querySelector("a.markdown-link")!.getAttribute("href")).toBe("https://example.com/a_(b)");
+    expect(root.querySelector<HTMLElement>(".reply-file-pending")!.dataset.filePath).toBe("/repo/out/check-list(1).xlsx");
+    expect(root.querySelector<HTMLElement>(".markdown-image")!.dataset.imageSource).toBe("![Shot](/repo/shot(1).png)");
+    expect(root.querySelectorAll("a.markdown-link")[1]!.getAttribute("href")).toBe("https://example.com/a_(b");
+    expect(root.textContent).not.toContain(".xlsx)");
+    expect(plainTextMarkdown("[wiki](https://example.com/a_(b)) done")).toBe("wiki done");
+  });
+
   it("sets a reply's headings below the page h1 and section h2", () => {
     const root = document.createElement("div");
     root.append(...renderMarkdown(document, "# One\n\n## Two\n\n### Three\n\n###### Six"));
@@ -268,7 +279,10 @@ describe("supervisor markdown subset", () => {
       ["config.json", "/repo/config.json"],
       ["Draft config", "/repo/config#draft.json"],
     ]);
-    expect(root.querySelector("a, .reply-file-pending")).toBeNull();
+    expect(root.querySelector("a")).toBeNull();
+    expect([...root.querySelectorAll<HTMLElement>(".reply-file-pending")].map(holder => [holder.dataset.fileLabel, holder.dataset.filePath])).toEqual([
+      ["state.json", "/home/user/.cas/footprint/state.json"], ["config.json", "/repo/config.json"], ["Draft config", "/repo/config#draft.json"],
+    ]);
     expect(root.textContent).toBe(`state.json main.rs other.rs config.json Draft config ${literal.join(" ")}`);
     expect(plainTextMarkdown(literal.join(" "))).toBe(literal.join(" "));
   });
@@ -543,4 +557,5 @@ it("draws every chart and deck example the supervisor's reply reference teaches"
     expect(drawn.querySelector(kind === "chart" ? "svg" : "li"), source).not.toBeNull();
   }
   expect(deckCard(document, examples[3]![1], "Deck", async () => undefined).querySelectorAll("li")).toHaveLength(5);
+  expect(() => deckCard(document, '[{"src":"/repo/out/plan.xlsx"}]', "Deck", async () => undefined)).toThrow();
 });

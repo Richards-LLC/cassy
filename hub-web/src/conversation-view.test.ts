@@ -7,6 +7,9 @@ import ROW_20812 from "./fixtures/hub-row-20812.txt?raw";
 import { livePhase } from "./live-phase";
 import type { CommandReceipt } from "./supervisor-commands";
 import { clockLabel } from "./thread-model";
+import { referencePath } from "./reply-images";
+import { installAttachmentSheet } from "./attachment-sheet";
+import { inlineAttachment } from "./rich-attachment";
 
 const at = (hh: number, mm: number) => new Date(2026, 8, 21, hh, mm).getTime();
 function reply(id: number, kind: OperatorTurnKind, message = `m${id}`, reply_to: number | null = null): OperatorReply {
@@ -248,27 +251,60 @@ describe("ConversationView (Pebble thread)", () => {
     expect(document.activeElement).toBe(link);
     expect(view.element.querySelector(".bub a")).toBe(link);
   });
-  it("keeps ready images and file cards in place when the device journal confirms the reply and the turn rebuilds", async () => {
+  it("keeps ready images and file cards in place, and every hidden media window hidden, when the device journal confirms the reply and the turn rebuilds", async () => {
     const unregister = registerReplyImageResolver(async (reference) => ({ ok: true, view: { artifact_id: reference, url: "https://machine.test/shot.png?t=1", name: "shot.png", mime: "image/png" } }));
     onTestFinished(unregister);
     const history = new ConversationHistory();
     const view = new ConversationView(document, history, "sup"); document.body.replaceChildren(view.element);
-    history.reply({ ...reply(1, "answer", "Shot ready.\n\n![Home](/repo/home.png)\n\n![Before](/repo/a.png)\n![After](/repo/b.png)\n\n`/repo/shot.png`\n\n```html live Explorer\n<h1>Hi</h1>\n```"), device_persisted: false }, at(9, 44)); view.update();
+    history.reply({ ...reply(1, "answer", "Shot ready.\n\n![Home](/repo/home.png)\n\n![Home](/repo/home.png)\n\n![Before](/repo/a.png)\n![After](/repo/b.png)\n\n`/repo/shot.png`\n\n```html live Explorer\n<h1>Hi</h1>\n```"), device_persisted: false }, at(9, 44)); view.update();
     await vi.waitFor(() => expect(view.element.querySelector(".reply-file-card")).not.toBeNull());
     await vi.waitFor(() => expect(view.element.querySelector(".rich-live iframe")).not.toBeNull());
     const frame = view.element.querySelector(".rich-live iframe");
     const card = view.element.querySelector(".reply-file-card")!;
     const bubble = view.element.querySelector(".bub")!;
     const images = [...view.element.querySelectorAll(".markdown-image, .image-compare")];
+    const hides = () => [...view.element.querySelectorAll<HTMLButtonElement>(".media-window-toggle")].map(toggle => toggle.getAttribute("aria-label"));
+    expect(hides()).toEqual(["Hide Home", "Hide Home", "Hide Before / After", "Hide shot.png", "Hide Explorer"]);
+    for (const toggle of [...view.element.querySelectorAll<HTMLButtonElement>(".media-window-toggle")].slice(1)) toggle.click();
     history.markReplyPersisted(1); view.update();
+    expect(hides(), "a rebuilt turn keeps what its reader hid").toEqual(["Hide Home", "Show Home", "Show Before / After", "Show shot.png", "Show Explorer"]);
     expect(view.element.querySelector(".bub")).not.toBe(bubble);
-    expect([...view.element.querySelectorAll(".markdown-image, .image-compare")].map((node, index) => node === images[index])).toEqual([true, true, true, true]);
+    expect([...view.element.querySelectorAll(".markdown-image, .image-compare")].map((node, index) => node === images[index])).toEqual([true, true, true, true, true]);
     expect(view.element.querySelector(".bub")?.getAttribute("data-stored")).toBe("true");
     expect(view.element.querySelectorAll(".reply-file-card")).toHaveLength(1);
     expect(view.element.querySelector(".reply-file-card")).toBe(card);
     expect(view.element.querySelector(".rich-live iframe")).toBe(frame);
     await Promise.resolve();
     expect(view.element.querySelector(".reply-file-pending")).toBeNull();
+  });
+  it("keeps a Markdown preview's picture and file placeholder separate from identical reply media on redraw", async () => {
+    const source = "![Home](/repo/home.png)\n\n/repo/report.pdf";
+    const read = vi.spyOn(globalThis, "fetch").mockImplementation(async url => String(url).endsWith("notes.md")
+      ? new Response(source) : new Promise<Response>(() => {}));
+    onTestFinished(() => read.mockRestore());
+    onTestFinished(registerReplyImageResolver(async reference => {
+      const name = referencePath(reference)!.split("/").pop()!;
+      const mime = name === "notes.md" ? "text/markdown" : name === "report.pdf" ? "application/pdf" : "image/png";
+      return { ok: true, view: { artifact_id: reference, name, mime, url: `https://machine.test/${name}` } };
+    }));
+    const history = new ConversationHistory();
+    const view = new ConversationView(document, history, "sup"); document.body.replaceChildren(view.element);
+    onTestFinished(() => view.dispose());
+    history.reply({ ...reply(1, "answer", `/repo/notes.md\n\n${source}`), device_persisted: false }, at(9, 44)); view.update();
+    const toggles = () => [...view.element.querySelectorAll<HTMLButtonElement>(".media-window-toggle")];
+    const labels = () => toggles().map(button => button.getAttribute("aria-label"));
+    await vi.waitFor(() => expect(labels()).toEqual(["Hide notes.md", "Hide Home", "Hide Home", "Hide report.pdf"]));
+    const pdf = view.element.querySelector(".reply-file-card[data-file-path='/repo/report.pdf']");
+    toggles()[1]!.click();
+    history.markReplyStoreFailed(1); view.update();
+    expect(labels()).toEqual(["Hide notes.md", "Show Home", "Hide Home", "Hide report.pdf"]);
+    toggles()[1]!.click(); toggles()[2]!.click(); toggles()[3]!.click();
+    history.markReplyPersisted(1); view.update();
+    await vi.waitFor(() => expect(toggles()).toHaveLength(4));
+    expect(labels()).toEqual(["Hide notes.md", "Hide Home", "Show Home", "Show report.pdf"]);
+    expect(view.element.querySelector(".reply-file-card[data-file-path='/repo/report.pdf']")).toBe(pdf);
+    toggles()[2]!.click(); toggles()[3]!.click();
+    expect(labels()).toEqual(["Hide notes.md", "Hide Home", "Hide Home", "Hide report.pdf"]);
   });
   it("never takes a live HTML frame off the page when the window shifts or its reply's links change", async () => {
     onTestFinished(registerReplyImageResolver(async (reference) => ({ ok: true, view: { artifact_id: reference, url: "https://machine.test/stage-live", name: "live", mime: "text/html" } })));
@@ -302,6 +338,29 @@ describe("ConversationView (Pebble thread)", () => {
     expect(removed.length).toBeGreaterThan(0);
     expect(removed.filter((node) => node.contains(frame))).toEqual([]);
     expect(frame.isConnected).toBe(true);
+  });
+  it("keeps a hidden picture independent of its twin and restores hidden sent media after cache eviction", () => {
+    onTestFinished(installAttachmentSheet((sheet, file) => inlineAttachment(sheet, file, async () => undefined)));
+    const history = new ConversationHistory();
+    const view = new ConversationView(document, history, "sup");
+    document.body.replaceChildren(view.element);
+    onTestFinished(() => view.dispose());
+    const picture = "![Home](/repo/home.png)";
+    for (let id = 1; id <= 160; id++) history.reply(reply(id, "answer", id === 160 ? picture + "\n\n" + picture : "Older"), at(9, 0) + id * 360_000);
+    history.submit("sent", "sup", "Attached file: /repo/art-one/sent.png", at(9, 0) + 161 * 360_000);
+    history.acknowledge({ client_ref: "sent", notification_id: 161, target: "sup", stamped: true });
+    view.update();
+    const toggles = () => [...view.element.querySelectorAll<HTMLButtonElement>(".media-window-toggle")];
+    const second = toggles()[1]!;
+    second.click();
+    const sent = toggles()[2]!;
+    sent.click();
+    for (const notificationId of [1, 41, 81, 121, 160]) {
+      view.element.dispatchEvent(new CustomEvent("conversation-reveal-turn", { detail: { history, notificationId } }));
+    }
+    expect(toggles()[1]).not.toBe(second);
+    expect(toggles()[2]).not.toBe(sent);
+    expect(toggles().map(button => button.textContent)).toEqual(["Hide", "Show", "Show"]);
   });
   it("opens a bounded tail and exposes cached older turns before fetching another page", () => {
     const history = new ConversationHistory();
@@ -579,6 +638,13 @@ describe("ConversationView (Pebble thread)", () => {
     expect(same!.querySelector(".reply-quote")).toBeNull();
     expect(view.element.querySelector(".earlier-session")).toBeNull();
   });
+  it("lets the reader hide pictures in evidence cells independently", () => {
+    const [table] = renderBody(document, reply(1, "answer", "| A | B |\n| --- | --- |\n| ![Before](/a.png) | ![After](/b.png) |"));
+    const toggles = table!.querySelectorAll<HTMLButtonElement>("td .media-window-toggle");
+    expect(toggles).toHaveLength(2);
+    toggles[1]!.click();
+    expect([...toggles].map(button => button.textContent)).toEqual(["Hide", "Show"]);
+  });
   it("renders a markdown table as an evidence table with toned cells", () => {
     const history = new ConversationHistory();
     const view = new ConversationView(document, history, "sup"); document.body.replaceChildren(view.element);
@@ -625,7 +691,8 @@ describe("ConversationView (Pebble thread)", () => {
     expect([...table!.children].map(child => child.className)).toEqual(["evi-scroll", "evi-actions", "evi-status"]);
   });
   it.each(["answer", "status"] as const)("copies a %s table as original Markdown or spreadsheet CSV and recovers after a clipboard refusal", async (kind) => {
-    const markdown = '| item | note | result |\r\n| --- | --- | --- |\r\n| `a\\|b` | said "ready", now | **pass** |';
+    const markdown = '| item | note | result |\r\n| --- | --- | --- |\r\n| `a\\|b` | said "ready", now | **pass** |\r\n| /repo/out.xlsx | [Workbook](/repo/out.xlsx) | =1 |';
+    onTestFinished(registerReplyImageResolver(async reference => ({ ok: true, view: { artifact_id: reference, url: "https://machine.test/out.xlsx", name: "out.xlsx", mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", size_bytes: 2048 } })));
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
     onTestFinished(() => { Reflect.deleteProperty(navigator, "clipboard"); });
@@ -636,20 +703,22 @@ describe("ConversationView (Pebble thread)", () => {
     expect(view.element.querySelector(".coalesce")?.textContent).toContain("Checking evidence");
     expect([...view.element.querySelectorAll("thead th")].map(cell => cell.textContent)).toEqual(["item", "note", "result"]);
     const table = view.element.querySelector<HTMLElement>(".evi")!;
-    const buttons = [...table.querySelectorAll<HTMLButtonElement>("button")];
+    await vi.waitFor(() => expect(table.querySelectorAll(".reply-file-card")).toHaveLength(2));
+    const buttons = [...table.querySelectorAll<HTMLButtonElement>(".evi-actions button")];
+    const status = table.querySelector(".evi-status")!;
     buttons.find(button => button.textContent === "Copy Markdown")!.click();
-    await vi.waitFor(() => expect(table.querySelector('[role="status"]')?.textContent).toBeTruthy());
+    await vi.waitFor(() => expect(status.textContent).toEqual("Markdown copied"));
     expect(writeText).toHaveBeenLastCalledWith(markdown);
     const csv = buttons.find(button => button.textContent === "Copy CSV")!;
     csv.click();
-    await vi.waitFor(() => expect(table.querySelector('[role="status"]')?.textContent).toBeTruthy());
-    expect(writeText).toHaveBeenLastCalledWith('item,note,result\r\na|b,"said ""ready"", now",pass');
+    await vi.waitFor(() => expect(status.textContent).toEqual("CSV copied"));
+    expect(writeText).toHaveBeenLastCalledWith('item,note,result\r\na|b,"said ""ready"", now",pass\r\n/repo/out.xlsx,Workbook,\'=1');
     writeText.mockRejectedValueOnce(new Error("Permission denied"));
     csv.click();
-    await vi.waitFor(() => expect(table.querySelector('[role="status"]')?.textContent).toBeTruthy());
+    await vi.waitFor(() => expect(status.textContent).toContain("Copy failed"));
     expect(csv.disabled).toBe(false);
     csv.click();
-    await vi.waitFor(() => expect(table.querySelector('[role="status"]')?.textContent).toBeTruthy());
+    await vi.waitFor(() => expect(status.textContent).toEqual("CSV copied"));
     view.dispose();
   });
   it("clears copy success after its own timeout while preserving a later clipboard refusal (cas-4800)", async () => {

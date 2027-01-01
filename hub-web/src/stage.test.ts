@@ -72,14 +72,14 @@ it("walks a turn by arrow keys and the filmstrip, says n / N, and Escape returns
   expect(scroller.scrollTop).toBe(120);
 });
 
-it("says a failure in the well with Try again, sends an item without a viewer to Open original, and opens the stored copy in a tab", async () => {
+it("says a failure in the well with Try again, sends an item without a viewer to Open original, opens the stored copy in a tab, and downloads the file itself", async () => {
   const { opener } = page();
   let refused = true;
   const tab = { opener: {} as unknown, document: { title: "", body: { textContent: "" } }, location: { href: "" }, close: vi.fn() };
   const open = vi.spyOn(window, "open").mockReturnValue(tab as unknown as Window);
   const original = vi.fn(async () => view("stored-copy"));
   openStage(opener, [
-    item("flaky.txt", { fetchView: async () => refused ? { ok: false, status: 404 } : view("flaky.txt"), fetchOriginal: original }),
+    item("flaky.txt", { fetchView: async () => refused ? { ok: false, status: 404 } : view("flaky.txt"), fetchOriginal: original, fetchDownload: async () => ({ ok: true, view: { artifact_id: "flaky.txt", url: "https://files.example/v1/sessions/s/artifacts/flaky.txt/content?t=ticket", name: "flaky.txt" } }) }),
     item("bundle.zip", { kind: undefined, file: { artifact_id: "bundle.zip", name: "bundle.zip", mime: "application/zip", size_bytes: 1, sha256: "" } }),
   ], 0);
   await vi.waitFor(() => expect(stage().dataset.state).toBe("failed"));
@@ -95,6 +95,15 @@ it("says a failure in the well with Try again, sends an item without a viewer to
   expect(open).toHaveBeenCalledWith("about:blank", "_blank");
   expect(tab.opener).toBeNull();
   expect(original).toHaveBeenCalledTimes(1);
+
+  const saved = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) { tab.location.href = `${this.download} from ${this.href}`; });
+  const read = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("the file itself"));
+  Object.assign(URL, { createObjectURL: () => "blob:the-file-itself", revokeObjectURL: () => {} });
+  [...stage().querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "Download")!.click();
+  await vi.waitFor(() => expect(saved).toHaveBeenCalledTimes(1));
+  expect(read.mock.calls.map(([url]) => url)).toEqual(["https://files.example/v1/sessions/s/artifacts/flaky.txt/content?t=ticket&download=1"]);
+  expect(tab.location.href).toBe("flaky.txt from blob:the-file-itself");
+  read.mockRestore();
 
   key("ArrowRight");
   await vi.waitFor(() => expect(stage().dataset.state).toBe("failed"));
@@ -176,7 +185,7 @@ it("plays a deck in order: each item's own title and caption, a progress rail, a
   openStage(opener, [
     item("before.png", { title: "The old header", caption: "It wrapped at 390 px." }),
     item("fence", { kind: "written", source: "flowchart LR", title: "How it merges" }),
-    item("after.png", { caption: "One line now." }),
+    item("https://pictures.example/after.png", { title: "after.png", caption: "One line now." }),
   ], 0, { deck: true });
   await ready();
   const steps = [...stage().querySelectorAll<HTMLButtonElement>(".stage-rail .stage-step")];
@@ -184,22 +193,36 @@ it("plays a deck in order: each item's own title and caption, a progress rail, a
   expect(stage().querySelector(".stage-filmstrip")).toBeNull();
   expect(steps.map(step => step.getAttribute("aria-label"))).toEqual(["The old header, 1 of 3", "How it merges, 2 of 3", "after.png, 3 of 3"]);
   expect([text(".stage-title"), text(".stage-caption"), text(".stage-position"), walked()]).toEqual(["The old header", "It wrapped at 390 px.", "1 / 3", ["now", "ahead", "ahead"]]);
-  const original = [...stage().querySelectorAll("button")].find(button => button.textContent === "Open original")!;
-  expect(original.hidden).toBe(false);
+  const [download, original] = ["Download", "Open original"].map(label => [...stage().querySelectorAll("button")].find(button => button.textContent === label)!);
+  expect([download!.hidden, original!.hidden]).toEqual([false, false]);
 
   key("ArrowRight"); await ready();
   expect([text(".stage-title"), text(".stage-caption"), text(".stage-viewport"), walked()]).toEqual(["How it merges", "", "drawn from flowchart LR", ["shown", "now", "ahead"]]);
-  expect(original.hidden).toBe(true);
+  expect([download!.hidden, original!.hidden]).toEqual([true, true]);
 
   const bar = stage().querySelector<HTMLElement>(".stage-deck")!;
   const touch = (type: string, x: number, target: Element = bar) => target.dispatchEvent(Object.assign(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: 10 }), { pointerId: 7, pointerType: "touch" }));
   touch("pointerdown", 200, steps[0]); touch("pointerup", 120, steps[0]); steps[0]!.click();
   await ready();
   expect([text(".stage-title"), text(".stage-caption"), walked()]).toEqual(["after.png", "One line now.", ["shown", "shown", "now"]]);
+  expect([download!.hidden, original!.hidden]).toEqual([true, false]);
   key("ArrowRight"); await ready();
   expect(text(".stage-position")).toBe("3 / 3");
   steps[0]!.click(); await ready();
   expect(text(".stage-title")).toBe("The old header");
+});
+
+it.each(["before", "after"])("downloads only the paired machine's %s side of a mixed comparison", async side => {
+  const machine = item("art-one", { fetchDownload: vi.fn(async () => undefined) });
+  const remote = item("https://pictures.example/shot.png", { fetchDownload: vi.fn(async () => undefined) });
+  const comparison = side === "before" ? { ...remote, before: machine } : { ...machine, before: remote };
+  openStage(page().opener, [comparison], 0);
+  await ready();
+  const download = [...stage().querySelectorAll("button")].find(button => button.textContent === "Download")!;
+  expect(download.hidden).toBe(false);
+  download.click();
+  expect(machine.fetchDownload).toHaveBeenCalledOnce();
+  expect(remote.fetchDownload).not.toHaveBeenCalled();
 });
 
 it("is the only full-size viewer: the image dialog and the file dialog it replaced are gone", () => {

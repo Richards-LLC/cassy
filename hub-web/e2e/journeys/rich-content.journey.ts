@@ -1,5 +1,8 @@
+import { once } from "node:events";
 import { mkdirSync, readFileSync } from "node:fs";
-import type { Locator, Page } from "@playwright/test";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import type { Download, Locator, Page } from "@playwright/test";
 import { PAGE_SANDBOX } from "./hub-double";
 import { test, expect, journeyPart } from "./journey";
 import { ATLAS, PELICAN } from "./world";
@@ -856,6 +859,7 @@ const REPORT_FILES = {
     });` },
   "data.json": { mime: "application/json", body: '{"colour":"rgb(47, 111, 222)","start":41}' },
 };
+type ServedFile = { path: string; name: string; mime: string; body: Buffer; id: string };
 const REPORT_PAPER = { light: "rgb(247, 244, 238)", dark: "rgb(21, 23, 29)" } as const;
 const REPORT_INK = { light: "rgb(27, 29, 35)", dark: "rgb(242, 240, 234)" } as const;
 
@@ -1082,6 +1086,101 @@ for (const variant of variants) {
           }
         }
       });
+    });
+    test(`HUB-J22 reply files download byte for byte, and a file with no viewer gets a card · ${variant.name}`, journeyPart, async ({ page, journey, baseURL }, testInfo) => {
+      const origin = new URL(baseURL!).origin;
+      await underHubPolicy(page, origin);
+      // A download is read from the machine over the network, so the browser asks for Local Network Access first,
+      // as it does for a paired machine. The operator has allowed it here; headless Chromium refuses the prompt.
+      await page.context().grantPermissions(["local-network-access"]);
+      const [pdf, workbook] = [
+        { path: "/Downloads/Report.pdf", name: "Report.pdf", mime: "application/pdf", body: readFileSync(new URL("../media/evidence.pdf", import.meta.url)) },
+        { path: "/repo/out/check-list.xlsx", name: "check-list.xlsx", mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", body: Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x00, 0xff, 0xfe, 0x0d, 0x0a, 0x80]) },
+      ].map(file => ({ ...file, id: `file-${Buffer.from(file.path).toString("base64url")}` })) as [ServedFile, ServedFile];
+      const published: ServedFile = { path: "", name: "Task list.csv", mime: "text/csv", body: Buffer.from("task,state\ncas-1,done\n"), id: "art-task-list" };
+      const outside = `file-${Buffer.from("/outside/plan.xlsx").toString("base64url")}`;
+      const served = [pdf, workbook, published];
+      // The machine is a real listener on another origin, as a paired machine is. Its PDF answers after the pause
+      // between two saves has passed, so Download all starts the workbook only once the PDF has arrived.
+      let ticket = "file-card-ticket";
+      const machine = createServer((request, response) => {
+        const asked = new URL(request.url!, "http://machine");
+        const file = served.find(file => decodeURIComponent(asked.pathname) === `/v1/sessions/${PELICAN}/artifacts/${file.id}/content`);
+        if (!file || asked.searchParams.get("t") !== ticket) { response.writeHead(file ? 401 : 404, { "access-control-allow-origin": "*" }).end(); return; }
+        setTimeout(() => response.writeHead(200, { "access-control-allow-origin": "*", "content-type": file.mime, ...(asked.searchParams.get("download") === "1" ? { "content-disposition": `attachment; filename="${file.name}"` } : {}) }).end(file.body), file === pdf ? 800 : 0);
+      });
+      machine.listen(0, "127.0.0.1"); await once(machine, "listening");
+      try {
+        const hub = await journey.hub({ machines: [ATLAS], paired: ["atlas"], baseUrls: { atlas: `http://127.0.0.1:${(machine.address() as AddressInfo).port}` } });
+        await page.route(`**/v1/sessions/${PELICAN}/artifacts/*/ticket`, route => {
+          const id = decodeURIComponent(new URL(route.request().url()).pathname.split("/")[5]!);
+          const file = served.find(file => file.id === id);
+          if (id === outside) return route.fulfill({ status: 403, json: { error: "outside_write_roots" } });
+          return file ? route.fulfill({ json: { ticket, expires_at: new Date(journeyNow() + 60_000).toISOString(), name: file.name, mime: file.mime, size_bytes: file.body.length } }) : route.fulfill({ status: 404, json: { error: "not_found" } });
+        });
+        for (const file of served) await page.route(`**/v1/sessions/${PELICAN}/artifacts/${file.id}/content?*`, route => new URL(route.request().url()).searchParams.get("download") === "1"
+          ? route.continue()
+          : route.fulfill({ contentType: file.mime.startsWith("text/") ? "text/plain; charset=utf-8" : file.mime, body: file.body }));
+        const saves = async (press: Locator, count = 1) => {
+          const landed: Download[] = [];
+          const collect = (download: Download) => { landed.push(download); };
+          page.on("download", collect);
+          await press.click();
+          await expect.poll(() => landed.length, { message: `${count} file(s) reach the device` }).toBe(count);
+          page.off("download", collect);
+          return Promise.all(landed.map(async download => `${download.suggestedFilename()} ${readFileSync(await download.path()).toString("hex")}`));
+        };
+        const original = (file: ServedFile) => `${file.name} ${file.body.toString("hex")}`;
+        const log = page.getByRole("log");
+        await journey.stage("Download a PDF and a workbook byte for byte: one by one, all at once, from the Stage and from a published sheet", async () => {
+          await journey.open(); await conversationRow(page).click();
+          await expect(connection(page)).toHaveAttribute("data-phase", "live");
+          await hub.socketOpen(PELICAN);
+          hub.supervisorSays(PELICAN, `Deliverables to send on.\n\n${pdf.path}\n\n[Check list](${workbook.path})\n\n\`/outside/plan.xlsx\``, { attachments: [{ artifact_id: published.id, name: published.name, mime: published.mime, size_bytes: published.body.length, sha256: "9f".repeat(32) }] });
+          const turn = log.getByTestId("conversation-turn").filter({ hasText: "Deliverables to send on." });
+          const card = turn.locator(".reply-file-deliverable");
+          await card.evaluate(node => node.scrollIntoView({ block: "center" }));
+          await expect(card).toContainText("check-list.xlsx");
+          await expect(card).toContainText("Check list · 10 B");
+          await expect(card.getByRole("button")).toHaveText(["Download", "Copy path"]);
+          await expect(turn.locator(".preview-note").filter({ hasText: "/outside/plan.xlsx" })).toContainText("Refused: ");
+          for (const button of await turn.getByRole("button", { name: /^(Download|Copy path)/ }).all()) expect((await button.boundingBox())!.height, "every file action is a 44px target").toBeGreaterThanOrEqual(44);
+
+          expect(await saves(turn.getByRole("button", { name: "Download Report.pdf", exact: true }))).toEqual([original(pdf)]);
+          expect(await saves(card.getByRole("button", { name: "Download check-list.xlsx", exact: true }))).toEqual([original(workbook)]);
+          const all = turn.getByRole("button", { name: "Download all (3)", exact: true });
+          expect(await saves(all, 3)).toEqual([original(pdf), original(workbook), original(published)]);
+          await expect(turn.getByText("3 downloads started.")).toBeVisible();
+          const preview = turn.locator(".reply-file-card commander-media-preview");
+          await turn.getByRole("button", { name: "Hide Report.pdf", exact: true }).click();
+          await expect(preview).toBeHidden();
+          expect(await saves(turn.getByRole("button", { name: "Download Report.pdf", exact: true })), "a hidden file still saves").toEqual([original(pdf)]);
+          expect(await saves(all, 3), "Download all counts hidden files").toEqual([original(pdf), original(workbook), original(published)]);
+          ticket = "ticket-after-the-hub-restarted";
+          hub.hold(PELICAN); hub.drop(PELICAN);
+          await expect(connection(page)).toHaveAttribute("data-phase", /^(?:backoff|resolving|dialing|auth|attaching|failed)$/);
+          hub.release(PELICAN);
+          await expect(connection(page)).toHaveAttribute("data-phase", "live", { timeout: 30_000 });
+          await expect(preview, "a reconnect leaves hidden media hidden").toBeHidden();
+          expect(await saves(all, 3), "a restarted hub hands over the same files").toEqual([original(pdf), original(workbook), original(published)]);
+          await turn.getByRole("button", { name: "Show Report.pdf", exact: true }).click();
+          await expect(preview).toBeVisible();
+          expect(await saves(log.getByRole("button", { name: "Download Task list.csv", exact: true }))).toEqual([original(published)]);
+          await all.evaluate(node => node.scrollIntoView({ block: "center" }));
+          expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "the cards fit the screen").toBe(true);
+          await page.screenshot({ animations: "disabled", path: testInfo.outputPath(`file-download-${variant.name}.png`) });
+          if (process.env.REPLY_FILE_QA) await page.screenshot({ animations: "disabled", path: `${process.env.REPLY_FILE_QA}/file-download-${variant.name}.png` });
+
+          await turn.getByRole("button", { name: "Open Report.pdf", exact: true }).click();
+          const viewer = page.getByRole("dialog", { name: "Report.pdf", exact: true });
+          await expect(viewer.getByRole("img", { name: /Report.pdf · Page 1 of/ })).toBeVisible();
+          expect(await saves(viewer.getByRole("button", { name: "Download", exact: true }))).toEqual([original(pdf)]);
+          expect(await viewer.evaluate(node => node.scrollWidth <= node.clientWidth), "the Stage head fits its three actions").toBe(true);
+          await page.screenshot({ animations: "disabled", path: testInfo.outputPath(`file-download-${variant.name}-stage.png`) });
+          if (process.env.REPLY_FILE_QA) await page.screenshot({ animations: "disabled", path: `${process.env.REPLY_FILE_QA}/file-download-${variant.name}-stage.png` });
+          await page.keyboard.press("Escape"); await expect(viewer).toBeHidden();
+        });
+      } finally { machine.closeAllConnections(); machine.close(); }
     });
   });
 }
@@ -1317,6 +1416,130 @@ for (const variant of variants) {
         await page.keyboard.press("Escape");
         await expect(page.locator("dialog.stage")).toBeHidden();
         expect(await fits(page)).toBe(true);
+      });
+    });
+  });
+}
+
+for (const variant of variants) {
+  test.describe(`media windows hide and show · ${variant.name}`, () => {
+    test.use({ viewport: { width: variant.width, height: variant.height }, colorScheme: variant.scheme });
+    test(`HUB-J22 every media window hides behind its bar and shows again · ${variant.name}`, journeyPart, async ({ page, journey, baseURL }, testInfo) => {
+      // Twelve windows, each hidden and shown, run past the default minute on a loaded host.
+      test.setTimeout(120_000);
+      const origin = new URL(baseURL!).origin;
+      await underHubPolicy(page, origin);
+      const media = (name: string) => readFileSync(new URL(`../media/${name}`, import.meta.url));
+      const WINDOW_PAGE = '<!doctype html><meta charset="utf-8"><h1>Window page</h1>';
+      const files = [
+        ...["home", "before", "after", "one", "two", "three", "shot"].map(name => ({ name: `${name}.png`, mime: "image/png", body: media("evidence.png") })),
+        { name: "report.pdf", mime: "application/pdf", body: media("evidence.pdf") },
+        { name: "notes.md", mime: "text/markdown", body: Buffer.from("# Notes ready") },
+        { name: "page.html", mime: "text/html", body: Buffer.from(WINDOW_PAGE) },
+        { name: "clip.webm", mime: "video/webm", body: media("evidence.webm") },
+        { name: "voice.wav", mime: "audio/wav", body: media("evidence.wav") },
+      ].map(file => ({ ...file, path: `/repo/${file.name}`, id: `file-${Buffer.from(`/repo/${file.name}`).toString("base64url")}` }));
+      const at = (name: string) => files.find(file => file.name === name)!;
+      const served = { mime: "text/html; charset=utf-8", body: WINDOW_PAGE };
+      const hub = await journey.hub({ machines: [ATLAS], paired: ["atlas"], baseUrls: { atlas: origin }, visualPages: { [at("page.html").id]: served, "art-window-page": served } });
+      await page.route(`**/v1/sessions/${PELICAN}/artifacts/*/ticket`, route => {
+        const id = decodeURIComponent(new URL(route.request().url()).pathname.split("/")[5]!);
+        const found = files.find(file => file.id === id);
+        return found ? route.fulfill({ json: { ticket: "window-ticket", expires_at: new Date(journeyNow() + 600_000).toISOString(), name: found.name, mime: found.mime } }) : route.fallback();
+      });
+      for (const file of files) await page.route(`**/v1/sessions/${PELICAN}/artifacts/${file.id}/content?*`, route => route.fulfill({ contentType: file.mime.startsWith("text/") ? "text/plain; charset=utf-8" : file.mime, body: file.body }));
+      await page.route(`${origin}/v1/sessions/${PELICAN}/artifacts/art-window-image/content?*`, route => route.fulfill({ contentType: "image/png", body: media("evidence.png") }));
+      // A clip or a sound is read in ranges as it plays; every other load is one request.
+      const streamed = [at("clip.webm").id, at("voice.wav").id];
+      const loads: string[] = [];
+      page.on("request", request => {
+        const path = new URL(request.url()).pathname;
+        if (/\/artifacts\/|\/v1\/pages\//.test(path) && !streamed.some(id => path.includes(id))) loads.push(`${request.method()} ${path}`);
+      });
+      const names = ["Home screen", "Before / After", "Images", "shot.png", "report.pdf", "notes.md", "page.html", "clip.webm", "voice.wav", "Explorer", "Attached shot.png", "Attached page.html"];
+      const log = page.getByRole("log");
+      const windows = log.locator(".media-window, .code-frame:has(.media-window-toggle)");
+      const toggles = log.locator(".media-window-toggle");
+      const toggleOf = (index: number) => windows.nth(index).locator(".media-window-toggle");
+      const mediaOf = (index: number) => windows.nth(index).locator(".markdown-image, commander-media-preview, .visual-frame, .code-frame-content").first();
+      const spoken = () => toggles.evaluateAll(nodes => nodes.map(node => node.getAttribute("aria-label")));
+      const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
+      const capture = (state: string) => page.screenshot({ animations: "disabled", path: testInfo.outputPath(`media-windows-${variant.width}-${variant.scheme}-${state}.png`) });
+
+      await journey.stage("A reply shows a picture, a comparison, a contact sheet, six file cards, a live page and two attachments", async () => {
+        await journey.open(); await conversationRow(page).click();
+        await expect(connection(page)).toHaveAttribute("data-phase", "live");
+        await hub.socketOpen(PELICAN);
+        await holdReplyStorage(page);
+        hub.supervisorSays(PELICAN, [
+          "Media to fold away.",
+          `![Home screen](${at("home.png").path})`,
+          "Then the change:",
+          `![Before: list](${at("before.png").path})`,
+          `![After: list](${at("after.png").path})`,
+          "Then every size:",
+          ["one", "two", "three"].map(size => `![Size ${size}](${at(`${size}.png`).path})`).join("\n"),
+          ...["shot.png", "report.pdf", "notes.md", "page.html", "clip.webm", "voice.wav"].map(name => at(name).path),
+          "```html live Explorer\n<h1>Live window</h1>\n```",
+        ].join("\n\n"), { attachments: [file("art-window-image", "Attached shot.png", "image/png"), file("art-window-page", "Attached page.html", "text/html")] });
+        await expect(toggles).toHaveCount(names.length);
+        expect(await spoken()).toEqual(names.map(name => `Hide ${name}`));
+        // Only reader input stops the thread following its newest message while media loads.
+        await readingThread(page).hover(); await page.mouse.wheel(0, -10_000);
+        for (let index = 0; index < names.length; index++) {
+          await windows.nth(index).scrollIntoViewIfNeeded();
+          await expect.poll(() => windows.nth(index).evaluate(node => {
+            const preview = node.querySelector("commander-media-preview");
+            return [...node.querySelectorAll<HTMLElement>(".markdown-image")].every(picture => picture.dataset.state === "ready")
+              && (!preview || preview.getAttribute("data-preview-state") === "ready")
+              && (!node.matches(".visual-page, .code-frame") || node.querySelector("iframe") !== null);
+          }), { message: `${names[index]} loads` }).toBe(true);
+        }
+        expect(await fits()).toBe(true);
+        await capture("shown");
+      });
+
+      await journey.stage("Hide each window from the keyboard, then show it again with nothing loaded twice", async () => {
+        const settled = loads.length;
+        for (let index = 0; index < names.length; index++) {
+          const toggle = toggleOf(index), shown = mediaOf(index), name = names[index]!;
+          await toggle.scrollIntoViewIfNeeded();
+          await expect(toggle).toHaveAttribute("aria-expanded", "true");
+          await expect(shown).toBeVisible();
+          await shown.evaluate(node => { (node as Element & { kept?: boolean }).kept = true; });
+          const size = (await toggle.boundingBox())!;
+          expect(size.height, `${name}: a touch target`).toBeGreaterThanOrEqual(44);
+          await toggle.focus(); await page.keyboard.press("Enter");
+          await expect(toggle).toHaveAttribute("aria-label", `Show ${name}`);
+          await expect(toggle).toHaveAttribute("aria-expanded", "false");
+          await expect(toggle).toHaveText("Show");
+          await expect(shown).toBeHidden();
+          await expect(toggle).toBeFocused();
+          await expect(toggle).toBeInViewport();
+          if (index < 3) expect((await windows.nth(index).boundingBox())!.height, `${name}: a hidden picture is one bar`).toBeLessThanOrEqual(size.height + 16);
+          expect(await fits()).toBe(true);
+          const folded = (await toggle.boundingBox())!;
+          await toggle.click();
+          await expect(toggle).toHaveAttribute("aria-label", `Hide ${name}`);
+          await expect(toggle).toHaveAttribute("aria-expanded", "true");
+          await expect(shown).toBeVisible();
+          expect(await shown.evaluate(node => (node as Element & { kept?: boolean }).kept === true), `${name}: the same media comes back`).toBe(true);
+          expect(Math.abs((await toggle.boundingBox())!.y - folded.y), `${name}: the button stays where it was pressed`).toBeLessThanOrEqual(1);
+        }
+        expect(loads.slice(settled), "Show loads nothing again").toEqual([]);
+      });
+
+      await journey.stage("A stored reply redraws with every window still hidden", async () => {
+        for (let index = 0; index < names.length; index++) await toggleOf(index).click();
+        await expect(log.locator('.media-window-toggle[aria-expanded="false"]')).toHaveCount(names.length);
+        await page.evaluate(() => (window as unknown as { releaseReplyStorage: () => void }).releaseReplyStorage());
+        await expect(log.locator(".conversation-turn", { has: page.locator(".reply-file-card") })).toHaveAttribute("data-stored", "true");
+        expect(await spoken()).toEqual(names.map(name => `Show ${name}`));
+        await expect(log.locator(".markdown-image, commander-media-preview, .visual-frame, .rich-live").filter({ visible: true })).toHaveCount(0);
+        expect(await fits()).toBe(true);
+        await capture("hidden");
+        await toggleOf(0).click();
+        await expect(mediaOf(0)).toBeVisible();
       });
     });
   });

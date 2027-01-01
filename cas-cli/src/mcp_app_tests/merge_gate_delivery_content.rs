@@ -588,16 +588,11 @@ fn reviewed_drop_ignores_regenerated_chunks_beside_dropped_source_cas_47c2c() {
 /// merge. worktree_merge keeps target dist, then regenerates it separately.
 #[test]
 fn delivery_evolution_accepts_worktree_merge_regenerated_dist_cas_c765() {
-    for (sync_tip, dropped_source, provenance) in [
-        (false, false, true),
-        (true, false, true),
-        (false, true, true),
-        (false, false, false),
-    ] {
+    let source = "hub-web/src/main.ts";
+    let dist = "hub-web/dist/app.js";
+    let build_delivery = || {
         let dir = init_factory_repo("worker");
         let p = dir.path();
-        let source = "hub-web/src/main.ts";
-        let dist = "hub-web/dist/app.js";
         std::fs::create_dir_all(p.join("hub-web/src")).unwrap();
         std::fs::create_dir_all(p.join("hub-web/dist")).unwrap();
         git(p, &["checkout", "main"]);
@@ -610,7 +605,17 @@ fn delivery_evolution_accepts_worktree_merge_regenerated_dist_cas_c765() {
             "base();\ndelivered();\n",
             "feat(cas-test1): source",
         );
-        let mut anchor = f2eb_commit(p, dist, "bundle(1);\n", "build(cas-test1): dist");
+        let anchor = f2eb_commit(p, dist, "bundle(1);\n", "build(cas-test1): dist");
+        (dir, anchor)
+    };
+    for (sync_tip, dropped_source, provenance) in [
+        (false, false, true),
+        (true, false, true),
+        (false, true, true),
+        (false, false, false),
+    ] {
+        let (dir, mut anchor) = build_delivery();
+        let p = dir.path();
         git(p, &["checkout", "main"]);
         f2eb_commit(p, "sibling.txt", "sibling\n", "sibling delivery");
         if sync_tip {
@@ -723,6 +728,38 @@ fn delivery_evolution_accepts_worktree_merge_regenerated_dist_cas_c765() {
                 MergeStateGateOutcome::Reject(_)
             ));
         }
+    }
+
+    // A handoff that resets its bundle can have the tested one restored by
+    // the landing merge itself, with no separate rebuild commit.
+    for (landed_source, landed_bundle, delivered) in [
+        ("base();\ndelivered();\n", "bundle(1);\n", true),
+        ("base();\n", "bundle(1);\n", false),
+        ("base();\ndelivered();\n", "bundle(unrelated);\n", false),
+        // The tested bundle was not built from this merged source.
+        ("base();\ndelivered();\nsibling();\n", "bundle(1);\n", false),
+    ] {
+        let (dir, _) = build_delivery();
+        let p = dir.path();
+        let anchor = f2eb_commit(p, dist, "bundle(0);\n", "drop generated hub-web/dist");
+        git(p, &["checkout", "main"]);
+        git(p, &["merge", "--no-ff", "--no-commit", "factory/worker"]);
+        std::fs::write(p.join(source), landed_source).unwrap();
+        std::fs::write(p.join(dist), landed_bundle).unwrap();
+        git(p, &["add", "hub-web"]);
+        git(p, &["commit", "-qm", "merge worker"]);
+        let mut task = worker_task("worker");
+        task.status = TaskStatus::AwaitingMerge;
+        task.deliverables.factory_branch_anchor = Some(anchor);
+        let outcome = run_factory_branch_merge_gate(&task, &base_req(&task.id), "main", p);
+        assert!(
+            matches!(
+                (delivered, &outcome),
+                (true, MergeStateGateOutcome::ProceedWithNote(_))
+                    | (false, MergeStateGateOutcome::Reject(_))
+            ),
+            "{landed_source:?} {landed_bundle:?}: {outcome:?}"
+        );
     }
 }
 

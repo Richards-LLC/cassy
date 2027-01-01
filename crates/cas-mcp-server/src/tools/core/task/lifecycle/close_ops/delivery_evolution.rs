@@ -52,7 +52,8 @@ fn text_once(repo: &Path, args: &[&str]) -> Result<String, String> {
 /// have no source in their immediate diff, so measure the source range from
 /// the integrating merge base instead. Commit text alone is insufficient:
 /// bind it to the direct merge parent, the generated-only diff, the final
-/// target path setters, and surviving source effects.
+/// target path setters, and surviving source effects. A landing merge that
+/// restores the lane's own tested bundle needs no separate rebuild commit.
 pub(super) fn worktree_regeneration_supersession(
     repo: &Path,
     anchor: &str,
@@ -114,25 +115,7 @@ pub(super) fn worktree_regeneration_supersession(
         if merge_parents.len() != 3 {
             continue;
         }
-        let changed = text(
-            repo,
-            &[
-                "diff",
-                "--name-only",
-                "--no-renames",
-                "-z",
-                merged,
-                sha,
-                "--",
-            ],
-        )
-        .ok()?;
-        if changed.is_empty()
-            || changed
-                .split('\0')
-                .filter(|p| !p.is_empty())
-                .any(|p| !p.starts_with("hub-web/dist/"))
-        {
+        if !dist_only_change(repo, merged, sha)? {
             continue;
         }
         rebuilds.push((
@@ -160,7 +143,7 @@ pub(super) fn worktree_regeneration_supersession(
         .ok()?;
         let setter = setter.trim();
         if !rebuilds.iter().any(|(sha, _, _)| sha == setter) {
-            return None;
+            rebuilds.push(landing_restoring_bundle(repo, &anchor, setter)?);
         }
         if !setters.iter().any(|sha| sha == setter) {
             setters.push(setter.to_string());
@@ -230,6 +213,48 @@ pub(super) fn worktree_regeneration_supersession(
         }
     }
     None
+}
+
+fn dist_only_change(repo: &Path, from: &str, to: &str) -> Option<bool> {
+    let changed = text(
+        repo,
+        &["diff", "--name-only", "--no-renames", "-z", from, to, "--"],
+    )
+    .ok()?;
+    Some(
+        !changed.is_empty()
+            && changed
+                .split_terminator('\0')
+                .all(|path| path.starts_with("hub-web/dist/")),
+    )
+}
+
+/// A handoff can reset dist to the target's bundle. Only its direct landing
+/// merge may restore the exact source and bundle from before that reset.
+fn landing_restoring_bundle(
+    repo: &Path,
+    anchor: &str,
+    setter: &str,
+) -> Option<(String, String, String)> {
+    let parents = text(repo, &["rev-list", "--parents", "-n", "1", setter]).ok()?;
+    let parents: Vec<_> = parents.split_whitespace().collect();
+    let [merge, first, second] = parents[..] else {
+        return None;
+    };
+    if second != anchor || super::git_commit_parent_count(repo, anchor) != 1 {
+        return None;
+    }
+    let before = format!("{anchor}^");
+    let tree = |commit: &str, path: &str| {
+        super::resolve_branch_sha(repo, &format!("{commit}:{path}"))
+    };
+    if !dist_only_change(repo, &before, anchor)?
+        || tree(anchor, "hub-web/dist")? != tree(first, "hub-web/dist")?
+        || tree(merge, "hub-web")? != tree(&before, "hub-web")?
+    {
+        return None;
+    }
+    Some((merge.to_string(), first.to_string(), second.to_string()))
 }
 
 fn span(field: &str) -> Option<(usize, usize)> {

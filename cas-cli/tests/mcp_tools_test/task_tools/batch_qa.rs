@@ -797,7 +797,7 @@ async fn orphaned_delivery_still_requires_its_approval_cas_5a22() {
     fx.record().await;
     std::fs::write(
         fx.repo.join(".cas/config.toml"),
-        "[project]\ncanonical_id='batch-project'\n[verification]\nenabled=true\n[qa]\nmode='batch'\n",
+        "[project]\ncanonical_id='batch-project'\n[verification]\nenabled=true\nadvisory_only=false\n[qa]\nmode='batch'\n",
     )
     .unwrap();
     let tasks = open_task_store(&fx.repo.join(".cas")).unwrap();

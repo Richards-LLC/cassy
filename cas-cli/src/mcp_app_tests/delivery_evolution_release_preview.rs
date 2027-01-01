@@ -18,7 +18,7 @@ fn release_preview_reuses_parallel_proofs_with_identical_outcomes_cas_b7be() {
         let root = crate::store::init_cas_dir(&repo).unwrap();
         env.set("CAS_ROOT", &root);
         env.set("CAS_CLONE_PATH", &repo);
-        std::fs::write(root.join("config.toml"), "[project]\ncanonical_id='b7be-fixture'\n").unwrap();
+        std::fs::write(root.join("config.toml"), "[project]\ncanonical_id='b7be-fixture'\n[verification]\nadvisory_only=false\n").unwrap();
         let git = |args: &[&str]| {
             let output = Command::new("git").arg("-C").arg(&repo).args(args).output().unwrap();
             assert!(output.status.success(), "{args:?}: {output:?}");

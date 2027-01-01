@@ -562,7 +562,8 @@ impl ReleaseClose {
         }
         let leaves: Vec<_> = descendants.iter().filter(|c| c.task_type != cas_types::TaskType::Epic && c.status != cas_types::TaskStatus::Cancelled).collect();
         if leaves.is_empty() { return Err("RELEASE_EMPTY_PARENT: no delivered descendants; operator disposition required".into()); }
-        let verification_on = crate::config::Config::load(&self.root).unwrap_or_default().verification_enabled();
+        let config = crate::config::Config::load(&self.root).map_err(|error| error.to_string())?;
+        let verification_on = config.verification_enabled() && !config.verification_advisory_only();
         let conn = read_connection(&self.root)?;
         // A closed no-code report or evidence-only child has no code delivery,
         // and the immutable inventory binds proof only for members still open
@@ -761,7 +762,7 @@ fn reconcile_members_with<E: DeliveryEvidence + ReviewEvidence + ?Sized, O: From
     let tasks = read_tasks(root)?;
     let receipts = read_receipts(root, &inventory.scope.project_id)?;
     let review = ReleaseClose::prepare(root, repo, inventory)?;
-    let verification_on = crate::config::Config::load(root).unwrap_or_default().verification_enabled();
+    let config = crate::config::Config::load(root).map_err(|error| error.to_string())?;
     let ids: std::collections::BTreeSet<_> = inventory.deliveries.iter().map(|d| d.task_id.clone())
         .chain(inventory.exceptions.iter().map(|e| e.task_id.clone()))
         .chain(inventory.scope.included_task_ids.iter().cloned())
@@ -812,7 +813,8 @@ fn reconcile_members_with<E: DeliveryEvidence + ReviewEvidence + ?Sized, O: From
             });
             let conn = read_connection(root)?;
             let no_review = no_local_review(&conn, &task.id)?;
-            let report = evidence.read_report(&conn, verification_on, &task)
+            let advisory = config.verification_advisory_only() && task.task_type != cas_types::TaskType::Epic;
+            let report = evidence.read_report(&conn, config.verification_enabled() && !advisory, &task)
                 .map_err(|_| "REVIEW_MISSING".to_string())?;
             if report.covered() && !report.approved() {
                 if write && !already_closed {
@@ -829,9 +831,6 @@ fn reconcile_members_with<E: DeliveryEvidence + ReviewEvidence + ?Sized, O: From
                 if ancestor(repo, anchor, &inventory.scope.final_release_sha) != Some(true) {
                     return Err("RELEASE_ANCHOR_NOT_SHIPPED".into());
                 }
-                let dispatch_approval = evidence.reviewed_delivery(
-                    root, repo, &task, anchor, &inventory.scope.final_release_sha)?;
-                legacy_approvals += usize::from(matches!(dispatch_approval, Some(DeliveryApproval::Legacy)));
                 if exempt && !task.deliverables.green_merge_commit.as_deref().is_some_and(|merge| {
                     ancestor(repo, anchor, merge) == Some(true)
                         && ancestor(repo, merge, &inventory.scope.final_release_sha) == Some(true)
@@ -845,6 +844,10 @@ fn reconcile_members_with<E: DeliveryEvidence + ReviewEvidence + ?Sized, O: From
                 }) {
                     return Err("LANE_CI_MISSING".into());
                 }
+                if advisory { continue; }
+                let dispatch_approval = evidence.reviewed_delivery(
+                    root, repo, &task, anchor, &inventory.scope.final_release_sha)?;
+                legacy_approvals += usize::from(matches!(dispatch_approval, Some(DeliveryApproval::Legacy)));
                 // cas-c8ae: verdict rows are machine-local. With none here, an
                 // approval of this exact delivery carried on the task row from
                 // the machine that reviewed it admits the member.

@@ -423,7 +423,7 @@ pub fn review_content(core: &CasCore, req: &VerificationAddRequest, dispatch: Op
         let task = core.open_task_store().map_err(|e| e.message.to_string())?
             .get(&req.task_id).map_err(|e| e.to_string())?;
         let checked = if core.coverage_unasked { Ok("not asked".into()) } else { review_coverage(&task, req.coverage.as_deref()) };
-        let rejected_before = !core.load_config().verification_advisory_only()
+        let rejected_before = !core.current_verification_config().verification_advisory_only()
             && crate::tools::core::task::repeat_review::rejected_before(&core.cas_root, &task.id, &dispatch.id)
             .map_err(|error| error.to_string())?;
         let approach = if rejected_before { review_approach(req.approach.as_deref()) } else { Ok(String::new()) };
@@ -460,7 +460,7 @@ impl CasCore {
         std::fs::create_dir_all(path.parent().expect("prompt directory"))
             .and_then(|()| std::fs::write(&path, &prompt))
             .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?;
-        if task.task_type != cas_types::TaskType::Epic && self.load_config().verification_advisory_only() {
+        if task.task_type != cas_types::TaskType::Epic && self.current_verification_config().verification_advisory_only() {
             let dispatch = self.advisory_dispatch(&task, &self.get_agent_id()?)?;
             return Ok(Self::success(format!(
                 "Independent advisory review for {id}: {}. Record findings with verification action=add task_id={id} dispatch_id={}.",
@@ -530,7 +530,7 @@ impl CasCore {
             data: None,
         })?;
 
-        let advisory = task.task_type != cas_types::TaskType::Epic && self.load_config().verification_advisory_only();
+        let advisory = task.task_type != cas_types::TaskType::Epic && self.current_verification_config().verification_advisory_only();
         if let Some(target) = task.deliverables.work_target.as_ref() {
             crate::tools::core::task::repo_context::resolve_repo_context(
                 &self.cas_root,

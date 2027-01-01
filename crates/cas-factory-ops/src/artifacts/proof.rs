@@ -1237,7 +1237,7 @@ impl PeerReviewer {
         let source = git(&["rev-parse", "HEAD"]);
         git(&["checkout", "-q", "main"]);
         let root = crate::store::init_cas_dir(&repo).unwrap();
-        std::fs::write(root.join("config.toml"), "[verification]\nenabled = true\n").unwrap();
+        std::fs::write(root.join("config.toml"), "[verification]\nenabled = true\nadvisory_only=false\n").unwrap();
         std::fs::write(root.join("cloud.json"),
             serde_json::json!({"endpoint": endpoint, "token": "test-token"}).to_string()).unwrap();
         task.status = cas_types::TaskStatus::AwaitingMerge;

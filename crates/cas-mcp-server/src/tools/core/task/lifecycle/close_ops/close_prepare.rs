@@ -288,7 +288,7 @@ impl CasCore {
                 Ok(receipt) => receipt,
                 Err(message) => return Ok(Self::tool_error(crate::gates::tag("G-24", message))),
             };
-        let config = self.load_config();
+        let config = self.current_verification_config();
         let advisory = config.verification_advisory_only() && task.task_type != TaskType::Epic;
         let verification_configured = config.verification_enabled() && !advisory;
         let policy = verification_policy(supervisor_harness_from_env(), worker_harness_from_env());

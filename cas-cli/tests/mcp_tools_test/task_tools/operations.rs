@@ -6894,7 +6894,7 @@ async fn transfer_then_close_parks_the_named_factory_branch_cas_1638() {
         let cas_dir = temp.path().join(".cas");
         std::fs::write(
             cas_dir.join("config.toml"),
-            "[verification]\nenabled = true\n",
+            "[verification]\nenabled = true\nadvisory_only=false\n",
         )
         .unwrap();
         let git = |args: &[&str]| {

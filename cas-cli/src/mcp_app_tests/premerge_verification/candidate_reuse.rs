@@ -305,6 +305,19 @@ async fn carried_review_uses_the_live_production_qa_candidate() {
     assert!(matches!(&merged, Ok(result) if result.is_error != Some(true)), "{merged:?}");
 }
 
+#[tokio::test]
+async fn advisory_merge_checks_the_production_candidate_even_with_zero_verifier_wait() {
+    let ProductionDelivery { _env, dir, root, core, task, .. } = production_delivery("index.html");
+    std::fs::write(root.join("config.toml"), "[project]\ncanonical_id='carry-production'\n[qa]\nvisual_gate='delivery'\n").unwrap();
+    cas_types::set_test_wait("candidate_preparation", Some(std::time::Duration::ZERO));
+    let merged = core.worktree_merge("factory/worker", false, Some(&task.id), true, Some(false), false, None).await;
+    cas_types::set_test_wait("candidate_preparation", None);
+    let held = merged.unwrap_err();
+    let candidate = core.build_verification_candidate_for_batch(&task, dir.path(), "factory/worker", "main").unwrap();
+    assert!(held.message.contains(&format!("PRODUCTION_BATCH_QA_REQUIRED candidate_sha={}", candidate.proof.head_commit)), "{held:?}");
+    assert!(cas_store::get_latest_verification_dispatch(&root, &task.id).unwrap().is_none());
+}
+
 #[test]
 fn finished_candidate_forecasts_the_production_walk_its_merge_will_need_cas_64a0() {
     for (file, rendered) in [("index.html", true), ("engine.rs", false)] {

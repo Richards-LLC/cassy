@@ -754,10 +754,9 @@ async fn repeat_approval_of_one_candidate_wakes_once_cas_7a05() {
 #[tokio::test]
 async fn advisory_verification_rejection_notifies_and_allows_merge() {
     let target = "epic/train";
-    let ApprovedTrainDelivery { _env, dir, root, task, source, dispatch, .. } = train_delivery(target, None, None);
+    let ApprovedTrainDelivery { _env, dir, root, core, task, source, dispatch, .. } = train_delivery(target, None, None);
+    assert!(!core.load_config().verification_advisory_only());
     std::fs::write(root.join("config.toml"), "[worktrees]\nenabled=true\n").unwrap();
-    let core = CasCore::with_daemon(root.clone(), None, None);
-    core.set_agent_id_for_testing(dispatch.owner_agent_id.clone());
     assert!(record_queued_merge(&root, &dispatch.id));
     assert!(core.prepare_premerge_verification(&task, dir.path(), "factory/worker", target).unwrap().is_none());
     let verdict = serde_json::json!({

@@ -277,7 +277,7 @@ fn delivery_repo(
     std::fs::write(
         cas_root.join("config.toml"),
         format!(
-            "{}[worktrees]\nenabled = false\n\n[factory]\nartifacts_root = {:?}\n{}",
+            "{}[verification]\nadvisory_only=false\n[worktrees]\nenabled = false\n\n[factory]\nartifacts_root = {:?}\n{}",
             if repo_selector.starts_with("project:") {
                 format!("[project]\ncanonical_id = \"github.com/org/{repo_host}\"\n")
             } else {
@@ -737,7 +737,7 @@ async fn premerge_record_then_merge(rows: &[(&str, &str, Option<&str>, bool)]) {
         std::fs::write(
             cas_root.join("config.toml"),
             // Per-task QA: these rows follow one delivery's own dispatch and verdict.
-            format!("[project]\ncanonical_id = \"github.com/org/{slug}\"\n[worktrees]\nenabled = false\n[qa]\nmode = \"per_task\"\n"),
+            format!("[project]\ncanonical_id = \"github.com/org/{slug}\"\n[worktrees]\nenabled = false\n[qa]\nmode = \"per_task\"\n[verification]\nadvisory_only=false\n"),
         )
         .expect("write config");
         let worker = slug.clone();
@@ -1552,7 +1552,7 @@ fn supervisor_merge_through_close_stays_under_stack_budget_cas_6a57() {
     env.set(cas::github_issue_attach::GH_BIN_ENV, ci_check_run::ci_concluded(&cas_root, "success"));
     std::fs::write(
         cas_root.join("config.toml"),
-        format!("[project]\ncanonical_id = \"github.com/org/{slug}\"\n[worktrees]\nenabled = false\n[verification]\nenabled = true\n"),
+        format!("[project]\ncanonical_id = \"github.com/org/{slug}\"\n[worktrees]\nenabled = false\n[verification]\nenabled = true\nadvisory_only=false\n"),
     )
     .expect("write config");
     let worker_id = format!("{slug}-worker-session");

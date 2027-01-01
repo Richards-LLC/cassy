@@ -906,7 +906,7 @@ pub fn claim_queued_merge(root: &Path, dispatch_id: &str, approving: bool) -> Me
 const RETIRED_BY_CONFLICT: &str = "now conflicts with the delivery";
 
 fn drop_queued_merge(core: &CasCore, dispatch: &VerificationDispatch) {
-    if core.load_config().verification_advisory_only() { return; }
+    if core.current_verification_config().verification_advisory_only() { return; }
     let retired_retry = original_candidate_for_dispatch(&core.cas_root, dispatch)
         .ok()
         .flatten()
@@ -2101,7 +2101,7 @@ impl CasCore {
                 }
             };
         }
-        if self.load_config().verification_advisory_only() && task.task_type != cas_types::TaskType::Epic {
+        if self.current_verification_config().verification_advisory_only() && task.task_type != cas_types::TaskType::Epic {
             let agents = self.open_agent_store()?.list(None).map_err(fail)?;
             let recipient = crate::supervisor_notices::resolve(&agents, Some(&dispatch.owner_agent_id), None);
             crate::supervisor_notices::enqueue_once(&self.cas_root, &recipient, "advisory_review_requested",
@@ -2134,8 +2134,14 @@ impl CasCore {
         } else {
             cas_types::VerificationProofBoundary::task()
         };
-        cas_store::create_verification_dispatch_bound(&self.cas_root, &task.id, &owner, &owner,
-            &boundary, chrono::Utc::now() + chrono::Duration::minutes(10), false).map_err(fail)
+        let report = require_report_verdict(&self.cas_root, true, task, task).map_err(fail)?
+            .retire_stale(&self.cas_root).map_err(fail)?;
+        let conn = cas_store::shared_db::open_writable(&self.cas_root.join("cas.db")).map_err(fail)?;
+        cas_store::shared_db::install_busy_handler(&conn).map_err(fail)?;
+        cas_store::create_verification_dispatch_reviewing_with_conn(
+            &conn, &task.id, &owner, &owner, &boundary, report.proof_to_record().as_deref(),
+            chrono::Utc::now() + chrono::Duration::minutes(10), false,
+        ).map_err(fail)
     }
 
     pub(super) fn advisory_verdict_notice(
@@ -2158,7 +2164,7 @@ impl CasCore {
         dispatch: &VerificationDispatch,
         status: VerificationStatus,
     ) -> Result<String, McpError> {
-        if self.load_config().verification_advisory_only() {
+        if self.current_verification_config().verification_advisory_only() {
             let verdict = cas_store::get_verification_for_dispatch(&self.cas_root, &dispatch.id).map_err(fail)?
                 .ok_or_else(|| fail("advisory verdict is missing"))?;
             return self.advisory_verdict_notice(dispatch, &verdict);
@@ -2423,7 +2429,8 @@ impl CasCore {
             crate::cloud::peer_mailbox::train_parks::authorize(&self.cas_root,&current,&actor).map_err(fail)?;
         }
         crate::cloud::peer_mailbox::train_parks::require_admitted(&self.cas_root,&current).map_err(fail)?;
-        if self.load_config().verification_advisory_only() { return Ok(None); }
+        let config = self.current_verification_config();
+        if config.verification_advisory_only() { return Ok(None); }
         // Every pre-merge review starts here, whoever moved the delivery.
         if let Some(owed) = crate::tools::core::task::repeat_review::approach_ruling_owed(&self.cas_root, &task.id, None).map_err(fail)? {
             return Err(owed);
@@ -2442,7 +2449,7 @@ impl CasCore {
             error.data = Some(serde_json::json!({"reason": "premerge_repair_requires_new_commit", "dispatch_id": receipt.dispatch_id}));
             return Err(error);
         }
-        if !self.load_config().verification_enabled() {
+        if !config.verification_enabled() {
             return Ok(None);
         }
         let report = require_report_verdict(&self.cas_root, true, &current, task)
@@ -2806,7 +2813,9 @@ impl CasCore {
         &self, task: &Task, repo: &Path, source: &str, target: &str,
     ) -> Result<Candidate, McpError> {
         let source_tip = git(repo, &["rev-parse", source]).map_err(fail)?;
-        self.build_verification_candidate(
+        // Production QA needs the built tree in this merge attempt. Only verifier
+        // preparation can detach and resume by dispatching a review.
+        self.build_verification_candidate_sync(
             task,
             repo,
             source,

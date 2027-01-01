@@ -276,7 +276,7 @@ impl CasCore {
                 }
                 self.retire_delivered_worker_cache(&parked);
                 let actor = self.get_agent_id().unwrap_or_else(|_| "unknown".into());
-                let config = self.load_config();
+                let config = self.current_verification_config();
                 if config.verification_enabled() && config.verification_advisory_only()
                     && parked.task_type != TaskType::Epic && parked.deliverables.factory_branch_anchor.is_some()
                 {

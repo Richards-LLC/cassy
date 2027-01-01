@@ -1103,10 +1103,11 @@ for (const variant of variants) {
       const served = [pdf, workbook, published];
       // The machine is a real listener on another origin, as a paired machine is. Its PDF answers after the pause
       // between two saves has passed, so Download all starts the workbook only once the PDF has arrived.
+      let ticket = "file-card-ticket";
       const machine = createServer((request, response) => {
         const asked = new URL(request.url!, "http://machine");
         const file = served.find(file => decodeURIComponent(asked.pathname) === `/v1/sessions/${PELICAN}/artifacts/${file.id}/content`);
-        if (!file || asked.searchParams.get("t") !== "file-card-ticket") { response.writeHead(404, { "access-control-allow-origin": "*" }).end(); return; }
+        if (!file || asked.searchParams.get("t") !== ticket) { response.writeHead(file ? 401 : 404, { "access-control-allow-origin": "*" }).end(); return; }
         setTimeout(() => response.writeHead(200, { "access-control-allow-origin": "*", "content-type": file.mime, ...(asked.searchParams.get("download") === "1" ? { "content-disposition": `attachment; filename="${file.name}"` } : {}) }).end(file.body), file === pdf ? 800 : 0);
       });
       machine.listen(0, "127.0.0.1"); await once(machine, "listening");
@@ -1116,7 +1117,7 @@ for (const variant of variants) {
           const id = decodeURIComponent(new URL(route.request().url()).pathname.split("/")[5]!);
           const file = served.find(file => file.id === id);
           if (id === outside) return route.fulfill({ status: 403, json: { error: "outside_write_roots" } });
-          return file ? route.fulfill({ json: { ticket: "file-card-ticket", expires_at: new Date(journeyNow() + 60_000).toISOString(), name: file.name, mime: file.mime, size_bytes: file.body.length } }) : route.fulfill({ status: 404, json: { error: "not_found" } });
+          return file ? route.fulfill({ json: { ticket, expires_at: new Date(journeyNow() + 60_000).toISOString(), name: file.name, mime: file.mime, size_bytes: file.body.length } }) : route.fulfill({ status: 404, json: { error: "not_found" } });
         });
         // Previews are answered here. A download goes on to the listener.
         for (const file of served) await page.route(`**/v1/sessions/${PELICAN}/artifacts/${file.id}/content?*`, route => new URL(route.request().url()).searchParams.get("download") === "1"
@@ -1157,6 +1158,13 @@ for (const variant of variants) {
           await expect(preview).toBeHidden();
           expect(await saves(turn.getByRole("button", { name: "Download Report.pdf", exact: true })), "a hidden file still saves").toEqual([original(pdf)]);
           expect(await saves(all, 2), "Download all counts hidden files").toEqual([original(pdf), original(workbook)]);
+          ticket = "ticket-after-the-hub-restarted";
+          hub.hold(PELICAN); hub.drop(PELICAN);
+          await expect(connection(page)).toHaveAttribute("data-phase", /^(?:backoff|resolving|dialing|auth|attaching|failed)$/);
+          hub.release(PELICAN);
+          await expect(connection(page)).toHaveAttribute("data-phase", "live", { timeout: 30_000 });
+          await expect(preview, "a reconnect leaves hidden media hidden").toBeHidden();
+          expect(await saves(all, 2), "a restarted hub hands over the same files").toEqual([original(pdf), original(workbook)]);
           await turn.getByRole("button", { name: "Show Report.pdf", exact: true }).click();
           await expect(preview).toBeVisible();
           expect(await saves(log.getByRole("button", { name: "Download Task list.csv", exact: true }))).toEqual([original(published)]);

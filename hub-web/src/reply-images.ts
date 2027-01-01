@@ -415,8 +415,8 @@ export function hydrateReplyFiles(nodes: readonly HTMLElement[], resolve: (refer
               wait(viewport.dataset.previewReason || NO_CONNECTION);
             };
           }
-          // What the reply called the file sits under its name; an HTML report's card is the name itself.
-          if (name.parentElement) name.after(sub); else card.append(sub);
+          const toggle = preview.querySelector(".media-window-toggle");
+          if (toggle) toggle.before(sub); else card.append(sub);
         } else {
           // A deliverable with no viewer: its name, its size and the way to save it.
           card = document.createElement("div"); card.classList.add("reply-file-deliverable");

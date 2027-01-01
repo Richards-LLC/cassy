@@ -425,6 +425,8 @@ registerReplyImageResolver((reference, context, page) => {
   });
   return entry.view;
 });
+/** A restarted hub honours none of its earlier tickets, whatever expiry they carry. */
+function forgetFileTickets(): void { replyImageViews.clear(); visualPageTickets.clear(); }
 const conversationHistories = new Map<string, ConversationHistory>();
 const workPicture = new WorkPicture({
   transport: (machineId) => connections.get(machineId),
@@ -953,6 +955,7 @@ function createConnection(machine: StoredMachine): HubConnectionSupervisor {
       if (state.phase === "live") lastLiveAt.set(machine.id, Date.now());
       if (state.phase === "live" && !wasLive) {
         clearTransientAttachmentNotes(document, machine.id);
+        forgetFileTickets();
         retryAttachmentPreviews(document, machine.id);
         retryReplyMedia();
       }
@@ -1015,6 +1018,7 @@ function createConnection(machine: StoredMachine): HubConnectionSupervisor {
         void restorePaneControlThenFlush(machine, session);
         if (!attachWasLive) {
           clearTransientAttachmentNotes(document, machine.id);
+          forgetFileTickets();
           retryAttachmentPreviews(document, machine.id);
           retryReplyMedia();
         }

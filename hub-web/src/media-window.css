@@ -1,6 +1,10 @@
 .media-window[data-media-key] { display: block; width: min(100%, 40rem); margin-block-start: var(--space-2); }
 .media-window-bar { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
 .media-window-bar > :first-child { flex: 1 1 auto; min-width: 0; }
+/* A reply file's label and size sit under its name, hidden or shown. */
+.media-window-bar:has(> .reply-file-sub:not(:empty)) { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--space-2); }
+.media-window-bar > .reply-file-sub { grid-column: 1; grid-row: 2; }
+.media-window-bar > .reply-file-sub:not(:empty) + .media-window-toggle { grid-column: 2; grid-row: 1 / span 2; }
 .media-window-label { overflow: hidden; font: var(--weight-medium) var(--fs-meta)/var(--line-ui) var(--font-ui); text-overflow: ellipsis; white-space: nowrap; }
 :root .btn.media-window-toggle { --btn-h: var(--rail-item-min); --btn-fg: currentColor; --btn-edge: color-mix(in srgb, currentColor 30%, transparent); flex: none; }
 :root .btn.media-window-toggle:hover { --btn-bg: color-mix(in srgb, currentColor 11%, transparent); }

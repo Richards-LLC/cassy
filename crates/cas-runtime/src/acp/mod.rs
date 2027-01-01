@@ -7,7 +7,7 @@ mod client;
 mod composer;
 mod screen;
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -54,8 +54,23 @@ enum Event {
     Shell { command: String, output: String },
 }
 
+/// At the capped delay this covers the full guard timeout.
+const MAX_PROMPT_RETRIES: u32 = 32;
+
+struct Prompt {
+    text: String,
+    order: u64,
+    retries: u32,
+}
+
+fn transient_prompt_refusal(reason: &str) -> bool {
+    let reason = reason.to_ascii_lowercase();
+    ["active acp prompt", "waiting for a permission or question answer", "running prompt is being cancelled",
+     "session is busy", "another prompt is in progress"].iter().any(|refusal| reason.contains(refusal))
+}
+
 enum Call {
-    Prompt(String),
+    Prompt(Prompt),
     Model(String),
     NewSession,
     /// The chosen model, set on a new session.
@@ -140,8 +155,17 @@ pub fn run(options: HostOptions) -> anyhow::Result<()> {
 struct Conversation {
     id: String,
     queued: VecDeque<String>,
+    // Refused prompts precede new input, in send order even when replies arrive out of order.
+    refused: BTreeMap<u64, Prompt>,
+    sent: u64,
     retry_at: Option<Instant>,
     offered: Option<HashSet<String>>,
+}
+
+impl Conversation {
+    fn has_pending(&self) -> bool {
+        !self.refused.is_empty() || !self.queued.is_empty()
+    }
 }
 
 struct Host {
@@ -209,7 +233,7 @@ impl Host {
 
     fn new_conversation(&mut self, id: &str) -> anyhow::Result<()> {
         self.adapter.session_opened(id)?;
-        if !self.session.queued.is_empty() {
+        if self.session.has_pending() {
             self.screen.line("Clear cancelled pending retries from the previous conversation.");
         }
         self.session = Conversation { id: id.to_owned(), ..Conversation::default() };
@@ -265,13 +289,10 @@ impl Host {
                 let keys = self.composer.rest();
                 self.keys(keys)?;
             }
+            self.retry_due(Instant::now())?;
             let event = match inbox.recv_timeout(TICK) {
                 Ok(event) => event,
                 Err(RecvTimeoutError::Timeout) => {
-                    if self.session.retry_at.is_some_and(|at| at <= Instant::now()) {
-                        self.session.retry_at = None;
-                        self.next_prompt()?;
-                    }
                     self.draw();
                     continue;
                 }
@@ -379,7 +400,7 @@ impl Host {
         }
         match name {
             "/clear" | "/new" => {
-                if self.session.queued.is_empty() {
+                if !self.session.has_pending() {
                     return self.clear();
                 }
                 self.clearing = true;
@@ -398,24 +419,37 @@ impl Host {
         }
     }
 
-    fn next_prompt(&mut self) -> anyhow::Result<()> {
-        while !self.session.queued.is_empty() && self.opening.is_none() && self.session.retry_at.is_none() && (self.adapter.prompts_during_turn() || !self.prompting()) {
-            // What arrived during a turn is answered together, not one turn each.
-            // A slash command is one only at the start of its own prompt.
-            let together = if self.adapter.prompts_during_turn() { 1 } else {
-                self.session.queued.iter().position(|text| text.starts_with('/')).unwrap_or(self.session.queued.len()).max(1)
-            };
-            let text = self.session.queued.drain(..together).collect::<Vec<_>>().join("\n\n");
-            self.screen.line("");
-            for line in text.lines() {
-                self.screen.line(&format!("│ {line}"));
-            }
-            self.screen.line("");
-            self.last_update = None;
-            let params = json!({"sessionId": self.session.id, "prompt": [{"type": "text", "text": text}]});
-            self.call("session/prompt", params, Call::Prompt(text))?;
+    fn retry_due(&mut self, now: Instant) -> anyhow::Result<()> {
+        if self.session.retry_at.is_some_and(|at| at <= now) {
+            self.session.retry_at = None;
+            self.next_prompt()?;
         }
-        if self.clearing && self.session.queued.is_empty() && !self.prompting() {
+        Ok(())
+    }
+
+    fn next_prompt(&mut self) -> anyhow::Result<()> {
+        while self.session.has_pending() && self.opening.is_none() && self.session.retry_at.is_none() && (self.adapter.prompts_during_turn() || !self.prompting()) {
+            let prompt = if let Some((_, refused)) = self.session.refused.pop_first() {
+                refused
+            } else {
+                // Batch fresh input for single-turn servers. Slash commands start their own prompt.
+                let together = if self.adapter.prompts_during_turn() { 1 } else {
+                    self.session.queued.iter().position(|text| text.starts_with('/')).unwrap_or(self.session.queued.len()).max(1)
+                };
+                let text = self.session.queued.drain(..together).collect::<Vec<_>>().join("\n\n");
+                self.screen.line("");
+                for line in text.lines() {
+                    self.screen.line(&format!("│ {line}"));
+                }
+                self.screen.line("");
+                self.session.sent += 1;
+                Prompt { text, order: self.session.sent, retries: 0 }
+            };
+            self.last_update = None;
+            let params = json!({"sessionId": self.session.id, "prompt": [{"type": "text", "text": prompt.text}]});
+            self.call("session/prompt", params, Call::Prompt(prompt))?;
+        }
+        if self.clearing && !self.session.has_pending() && !self.prompting() {
             self.clear()?;
         }
         Ok(())
@@ -506,16 +540,22 @@ impl Host {
     fn finished(&mut self, call: Call, message: &Value) -> anyhow::Result<()> {
         let error = message["error"]["message"].as_str();
         match call {
-            Call::Prompt(text) => {
-                // A turn no prompt of ours opened is still running.
-                if error.is_some_and(|error| error.contains("active ACP prompt")) {
-                    self.session.queued.push_front(text);
-                    self.session.retry_at = Some(Instant::now() + Duration::from_secs(1));
-                    return Ok(());
-                }
-                self.screen.end_stream();
-                if let Some(error) = error {
-                    self.screen.line(&format!("✗ {error}"));
+            Call::Prompt(mut prompt) => {
+                if let Some(failure) = message.get("error") {
+                    let detail = failure["data"]["message"].as_str().or(failure["data"].as_str());
+                    if [detail, error].into_iter().flatten().any(transient_prompt_refusal) && prompt.retries < MAX_PROMPT_RETRIES {
+                        prompt.retries += 1;
+                        self.session.retry_at = Some(Instant::now() + Duration::from_secs(u64::from(prompt.retries.min(5))));
+                        self.session.refused.insert(prompt.order, prompt);
+                        return Ok(());
+                    }
+                    let reason = detail.or(error).unwrap_or("unknown ACP error");
+                    self.screen.line(&format!("✗ ACP prompt failed (attempt {}): {reason}", prompt.retries + 1));
+                    for line in prompt.text.lines() {
+                        self.screen.line(&format!("│ {line}"));
+                    }
+                } else {
+                    self.screen.end_stream();
                 }
                 if self.prompting() {
                     return Ok(());

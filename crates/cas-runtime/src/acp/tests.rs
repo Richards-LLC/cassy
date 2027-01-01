@@ -11,6 +11,7 @@ def send(**message):
 def say(text, message):
     send(method="session/update", params={"update": {"sessionUpdate": "agent_message_chunk", "messageId": message, "content": {"text": text}}})
 running = None
+permission = False
 opened = 0
 held = None
 def later():
@@ -30,10 +31,16 @@ for line in sys.stdin:
         send(id=id, result={})
     elif method == "session/prompt":
         text = m["params"]["prompt"][0]["text"]
-        if running: send(id=id, error={"message": "Session already has an active ACP prompt: ses_1"}); say("REFUSED SECOND PROMPT", "x")
+        if permission:
+            send(id=id, error={"code": -32603, "message": "waiting for a permission or question answer"})
+        elif text in ("closed session", "always busy"):
+            detail = "session no longer exists" if text == "closed session" else "the running prompt is being cancelled"
+            send(id=id, error={"code": -32603, "message": "Internal error", "data": {"message": detail}})
+        elif running: send(id=id, error={"message": "Session already has an active ACP prompt: ses_1"}); say("REFUSED SECOND PROMPT", "x")
         elif text == "old question" and m["params"]["sessionId"] == "ses_1": held = id
         elif text == "write":
             running = id
+            permission = True
             send(id=0, method="session/request_permission", params={"sessionId": "ses_1", "toolCall": {"name": "write", "rawInput": {"path": "/outside"}},
                 "options": [{"optionId": "once", "kind": "allow_once"}, {"optionId": "no", "kind": "reject_once"}]})
         elif text == "background": say("STARTED", "m1"); send(id=id, result={"stopReason": "end_turn"}); threading.Thread(target=later).start()
@@ -42,7 +49,10 @@ for line in sys.stdin:
             if text == "/compact typed": send(method="session/update", params={"update": {"sessionUpdate": "available_commands_update", "availableCommands": [{"name": "compact"}]}})
             say("GOT " + text.replace("\n", "/") + " @" + m["params"]["sessionId"], str(id)); send(id=id, result={"stopReason": "end_turn"})
     elif method == "session/cancel": send(id=running, result={"stopReason": "cancelled"}); running = None
-    elif method is None: assert m["result"]["outcome"]["optionId"] == "no"; send(id=running, result={"stopReason": "cancelled"}); running = None
+    elif method is None:
+        allowed = m["result"]["outcome"]["optionId"] == "once"
+        send(id=running, result={"stopReason": "end_turn" if allowed else "cancelled"})
+        running = None; permission = False
     elif id is not None: send(id=id, result={})
 "#;
 
@@ -113,6 +123,76 @@ fn startup_and_discovered_commands_keep_typed_and_pasted_input_separate() {
         }
         host.shut_down();
     }
+}
+
+fn agy_host(cwd: &Path) -> (Host, Receiver<Event>, Shown) {
+    let shown = Shown::default();
+    let (events, inbox) = channel();
+    let harness = cas_mux::SupervisorCli::Agy;
+    let options = HostOptions { harness, model: None, effort: None, prompt: None,
+        command: ["python3", "-c", SERVER].map(String::from).to_vec() };
+    let mut host = Host::new(cas_mux::transport::adapter(harness).unwrap(), options, cwd.into(), Box::new(shown.clone()), events);
+    host.open(None).unwrap();
+    (host, inbox, shown)
+}
+
+fn receive(inbox: &Receiver<Event>) -> Value {
+    match inbox.recv_timeout(Duration::from_secs(10)).unwrap() {
+        Event::Wire(_, Wire::Message(message)) => message,
+        _ => panic!("expected ACP message"),
+    }
+}
+
+#[test]
+fn permission_wait_retries_prompts_in_send_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut host, inbox, shown) = agy_host(dir.path());
+    host.prompt("write".into()).unwrap();
+    let request = receive(&inbox);
+    assert_eq!(request["method"], "session/request_permission");
+    for text in ["first", "second"] {
+        host.prompt(text.into()).unwrap();
+    }
+    for _ in 0..2 {
+        let refusal = receive(&inbox);
+        assert_eq!(refusal["error"]["code"], -32603);
+        host.message(refusal).unwrap();
+    }
+    host.prompt("third".into()).unwrap();
+    let at = host.session.retry_at.expect("refused prompts should wait for retry");
+    host.retry_due(at - Duration::from_millis(1)).unwrap();
+    assert_eq!(host.calls.len(), 1, "only the tool's original prompt is in flight");
+    host.rule(&request["params"]["sessionId"], request["id"].clone(), &request["params"]["options"], None).unwrap();
+    host.message(receive(&inbox)).unwrap();
+    host.retry_due(at).unwrap();
+    while host.prompting() {
+        host.message(receive(&inbox)).unwrap();
+    }
+    host.shut_down();
+    let output = String::from_utf8(shown.0.lock().unwrap().clone()).unwrap();
+    let deliveries: Vec<_> = output.lines().filter(|line| line.starts_with("GOT ")).collect();
+    assert_eq!(deliveries, ["GOT first @ses_1", "GOT second @ses_1", "GOT third @ses_1"]);
+}
+
+#[test]
+fn permanent_and_exhausted_prompt_errors_report_the_failed_message() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut host, inbox, shown) = agy_host(dir.path());
+    for (text, reason, retries) in [
+        ("closed session", "session no longer exists", 0),
+        ("always busy", "the running prompt is being cancelled", MAX_PROMPT_RETRIES),
+    ] {
+        host.prompt(text.into()).unwrap();
+        for _ in 0..retries {
+            host.message(receive(&inbox)).unwrap();
+            host.retry_due(host.session.retry_at.expect("retry scheduled")).unwrap();
+        }
+        host.message(receive(&inbox)).unwrap();
+        assert!(!host.session.has_pending() && host.session.retry_at.is_none() && !host.prompting());
+        let output = String::from_utf8(std::mem::take(&mut *shown.0.lock().unwrap())).unwrap();
+        assert!(output.contains(&format!("ACP prompt failed (attempt {}): {reason}\r\n│ {text}", retries + 1)), "{output}");
+    }
+    host.shut_down();
 }
 
 /// One live pane: a refusal reaches the model with its reason, a background

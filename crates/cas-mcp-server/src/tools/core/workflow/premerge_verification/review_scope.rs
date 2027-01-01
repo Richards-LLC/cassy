@@ -482,7 +482,7 @@ pub fn repair_may_block(core: &CasCore, task: &Task, dispatch: &VerificationDisp
         let Some(proof) = earlier.repository else { return unbound(); };
         (previous.head, proof.head_commit, previous.files, previous.repair_artifacts)
     } else {
-        let Some(anchor) = repair_anchor(task).filter(|sha| sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit()))
+        let Some(anchor) = repair_anchor(task).filter(|sha| matches!(sha.len(), 40 | 64) && sha.bytes().all(|b| b.is_ascii_hexdigit()))
             else { return unbound(); };
         (anchor.to_owned(), anchor.to_owned(), Vec::new(), Vec::new())
     };

@@ -564,6 +564,7 @@ fn repair_review_blocks_only_repaired_code_or_regressions_cas_aa157() {
     let mut remote = Task::new("cas-remote".into(), task.title.clone());
     remote.status = task.status;
     remote.deliverables.delivery_cycle = 1;
+    remote.deliverables.factory_branch_anchor = Some(run(repo, &["rev-parse", "factory/worker"]));
     remote.deliverables.premerge_repair = Some(cas_types::PremergeRepair {
         dispatch_id: first.id.clone(), rejected_anchor: review["head"].as_str().unwrap().into(),
         repair_cycle: 1, acceptance: None,

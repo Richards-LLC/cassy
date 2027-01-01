@@ -608,6 +608,11 @@ describe("journal privacy and immutable replay", () => {
     expect(saved).toEqual(origin);
     const history = new ConversationHistory();
     const rows = (await reload.read(scope)).replies;
+    const legacy = { ...rows[0], scope };
+    reload.restore(history, saved, [legacy, rows[0]], []);
+    expect(history.events).toHaveLength(1);
+    expect(history.earlierSessions()).toHaveLength(0);
+    history.resetOrigin();
     const inbox = { kind: "reply" as const, session: session.name, hubId: scope.hub, sessionId: "s", projectId: "feed",
       databaseId: "original", notificationId: 43, message: "Inbox only", summary: "", replyTo: null, deviceId: scope.device,
       eventId: "e", sequence: "1", at: new Date(2_000).toISOString(), attachments: [] };

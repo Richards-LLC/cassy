@@ -317,7 +317,21 @@ export class ConversationHistory {
 
   earlierSessions(): EarlierSession[] {
     const earlier = new Map(this.others);
-    if (this.retained.size) earlier.set("", [...this.retained.values()].sort((a, b) => (a.at ?? 0) - (b.at ?? 0)));
+    if (this.retained.size) {
+      // An older tab can import a second copy without an origin. Hide only
+      // matching copies while the verified turn is visible. Never give the
+      // unverified record ownership of a live notification number.
+      const current = new Map(this.events.flatMap(event => event.kind === "reply"
+        ? [[event.value.notification_id, event.value] as const] : []));
+      const retained = [...this.retained.values()].filter(event => {
+        if (event.kind !== "reply") return true;
+        const reply = current.get(event.value.notification_id);
+        return !reply || reply.message !== replyText(event.value.message) || reply.kind !== (event.value.kind ?? "answer")
+          || reply.reply_to !== event.value.reply_to || reply.device_id !== event.value.device_id
+          || JSON.stringify(reply.attachments) !== JSON.stringify(event.value.attachments ?? []);
+      });
+      if (retained.length) earlier.set("", [...(earlier.get("") ?? []), ...retained].sort((a, b) => (a.at ?? 0) - (b.at ?? 0)));
+    }
     return [...earlier].map(([session, events]) => {
       const stamps = events.flatMap((event) => event.at !== undefined && Number.isFinite(event.at) ? [event.at] : []);
       return { session, events: [...events], ...(stamps.length ? { lastAt: Math.max(...stamps) } : {}) };

@@ -13,7 +13,7 @@
 - `ops/`, `scripts/` — service units, host installation, proof runners and release tooling (`scripts/release.sh`, `scripts/worker-run.sh`, `scripts/cleanup-merged-epics.sh`).
 - `.cargo/`, `.config/` — Cargo settings and nextest profiles.
 - `vendor/` — vendored `blake3` and `crossterm` via `[patch.crates-io]` in `Cargo.toml`, plus `ghostty` for `crates/ghostty_vt_sys/`.
-- `.claude/`, `.codex/`, `.githooks/`, `.github/` — harness projections, Git policy hooks and CI workflows.
+- `.claude/`, `.codex/`, `.githooks/`, `.github/` — harness projections, Git policy hooks and release workflows.
 - `Cargo.toml`, `package.json`, `rust-toolchain.toml`, `changelog.d/` — workspace roots and delivery changelog fragments.
 
 ## Workspace / packages (36 crates)
@@ -119,8 +119,6 @@
 
 - **Package checks:** each member’s `src/lib.rs` documents dependency rules and a scoped `cas factory worker-check` command. `cas-operator-crypto` uses `--test interop`.
 - **Extracted tests:** `cas-cli/src/cli/factory/tests/worker_names.rs`, `cas-cli/src/mcp_app_tests/premerge_verification/candidate_reuse.rs`, `crates/cas-mux/src/mux_tests/launch_options.rs`.
-- `scripts/check-ci-journeys-reuse.sh` checks both hosted Commander journey shards before CI reuses a run.
-- `scripts/ci_tiers/test-policy.py` and `scripts/check-ci-merge-queue-validation.sh` — hosted precheck suite verdicts and exact-tree receipt reuse.
 - `scripts/release_changelog.py` promotes unreleased changes and `changelog.d/` fragments into the dated release section.
 - **QA ownership:** `docs/qa/journeys.yaml` maps paths to journeys. `scripts/journeys-for-diff.py` selects them and `scripts/test-journey-selection.py` checks routing.
 - **Android QA:** `cas-cli/src/builtins/skills/cas-android-qa/SKILL.md` walks through emulator leases, evidence capture and release checks.
@@ -129,7 +127,8 @@
 - **Tests:** crate unit tests, `cas-cli/src/*_app_tests/`, and `cas-cli/tests/`; process env isolation uses `TestEnvGuard`. Browser tests use Vitest (`hub-web/src/`) and Playwright (`hub-web/e2e/`).
 - **Docs:** `cas-cli/docs/ARCHITECTURE.md`, `cas-cli/docs/CONTRIBUTING.md`, `docs/RELEASE_SLACK_RUBRIC.md`, `docs/release-notes/`, `docs/release-reports/`, `docs/qa/`, `docs/PRODUCT_OVERVIEW.md`.
 - **Generated docs:** `docs/product-overview.d/`, `docs/qa/bug-families/` (transient), `scripts/doc-fragments.py` — fragment lint and release-time compilation.
-- **Lints & CI:** `scripts/check-doc-identifiers.py`, `scripts/check-crate-architecture.py`, `scripts/check-test-shape.py`, `scripts/check-assignee-matching.py`, `scripts/ci-test-impact.py` (worker test order), `scripts/ci-queue-flakes.py` (Rust shard selection), `scripts/check-release-pr-admission.sh`, `scripts/find-release-prebuild.sh`, `.github/workflows/{ci,full-validation,release-prebuild,release}.yml`.
+- **Local checks:** `scripts/check-doc-identifiers.py`, `scripts/check-crate-architecture.py`, `scripts/check-test-shape.py`, `scripts/check-assignee-matching.py`, `scripts/ci-test-impact.py` (worker test order).
+- **Release:** `scripts/find-release-prebuild.sh`, `.github/workflows/{release-prebuild,release,install-path-proof}.yml`.
 - **Config:** `.mcp.json`, `.claude/settings.json`, `.codex/hooks.json`, `crates/cas-runtime/src/config/`, `hub-web/DESIGN.md`.
 
 ## Entrypoints

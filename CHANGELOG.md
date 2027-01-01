@@ -7,6 +7,17 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [5.48.1] - 2027-01-01
+
+### Changed — Factory
+
+- **Pre-merge verification is advisory by default** — Was: automated pre-merge
+  verification blocked merges and enforced G-172 repeat-rejection locks by
+  default. Now: `verification.advisory_only` defaults to `true`, reporting
+  findings as non-blocking supervisor notices while merges proceed, with
+  `cas config set verification.advisory_only false` available for strict
+  blocking.
+
 ## [5.48.0] - 2027-01-01
 
 ### Fixed — Commander

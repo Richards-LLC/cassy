@@ -5,7 +5,6 @@
 **Multi-agent coding factory with persistent memory.**
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![CI](https://github.com/Richards-LLC/cassy/actions/workflows/ci.yml/badge.svg)](https://github.com/Richards-LLC/cassy/actions)
 [![Latest Release](https://img.shields.io/github/v/release/Richards-LLC/cassy)](https://github.com/Richards-LLC/cassy/releases)
 
 [Factory](#factory) · [Context System](#context-system) · [Knowledge](#knowledge) · [Quick Start](#quick-start) · [Installation](#installation) · [Architecture](#architecture) · [Contributing](CONTRIBUTING.md)
@@ -421,11 +420,10 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ### Testing
 
-For Rust changes, fetch `origin/main` and run
-`python3 scripts/ci-test-impact.py lane --base-sha origin/main` from the repository
-root. Run the scoped commands it prints on your final commit. The merge queue
-runs full integration checks on the landing tree. See the
-[worker checks and CI policy](cas-cli/docs/CONTRIBUTING.md#worker-checks-targeted-tests-and-merge-queue-integration).
+No CI runs on a push, pull request or merge. For Rust changes, run the tests that
+cover the code you touched, for example
+`scripts/run-verified-tests.sh nextest run -p cas-hub -E 'test(machine_protocol_tests)'`.
+See [build and test policy](cas-cli/docs/CONTRIBUTING.md#build-and-test-policy).
 
 ### Release and rollback
 

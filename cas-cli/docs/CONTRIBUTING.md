@@ -20,7 +20,7 @@ retrying the close or merge that opened a dispatch starts one replacement. A nat
 parent's identity returns that evidence without recording a verdict, including
 `status=error`. A registered supervisor may record a verdict directly, with
 `supervisor_direct` provenance, only on mechanical evidence (counts, receipts,
-logs, CI results).
+logs).
 
 ## Selected-session stores and live phase freshness
 
@@ -186,10 +186,9 @@ doctor does not install dependencies or disable them.
 and refreshes an older push guard in `<worker-git-dir>/hooks-cas-guard`, retaining
 its existing project-hook chain and `--worktree` scope. Installing a new Cassy
 binary alone does not refresh already running workers. The supervisor must
-coordinate a safe spawn/reuse after the new runtime is active, then inspect the
-effective worker pre-push hook for delegation and prove a rejected push against
-a disposable remote. Existing 3.62 private guards may still enforce ownership
-while lacking the fast-row delegate; inspect them rather than assuming absence.
+coordinate a safe spawn/reuse after the new runtime is active, then prove a
+refused foreign push against a disposable remote. The guard enforces branch
+ownership and a project's `factory.worker_local_gate`; pushes run no Cassy checks.
 Do not copy those guards into the main checkout. A hook-install warning during
 spawn/reuse means enforcement is not proven.
 
@@ -221,12 +220,7 @@ task's `created_at`, so adding the label later does not reset its age. Closed
 reports count too. Reports belong to each ancestor epic through parent-child
 links; unrelated epics and non-epic tasks remain available.
 
-## Advisory merge-queue health
-
-See the [branch-protection health policy](../../docs/branch-protection/README.md#2-merge-queue)
-for setup, doctor and release-preflight diagnostics and manual repair.
-
-## Build, assembly and CI policy
+## Build and test policy
 
 Tool and CLI status text follows [Status words and their evidence](../../docs/status-words.md).
 Name cached or recorded state as such; a successful mutation does not establish
@@ -234,15 +228,12 @@ that its follow-up, release publication, or installation on another host complet
 
 ### Measure delivery time with `cas ledger ci`
 
-Run in the publishing clone with an up-to-date `origin/main`. For the original
-seven days after CI v2 rolled out, use the following window once it ends.
+Run in the publishing clone with an up-to-date `origin/main`. Start is inclusive
+and end exclusive. Without dates the command covers the trailing seven days.
 
 ```sh
 cas ledger ci --since 2026-12-17T21:19:06-05:00 --until 2026-12-24T21:19:06-05:00 --json
 ```
-
-Repeat with the next seven days for comparison. Start is inclusive and end
-exclusive. Without dates the command covers the trailing seven days.
 
 - `publication.all` and `publication.rust` report the share of timed deliveries
   strictly under 20 minutes (goal 90%) and nearest-rank p90. Check unknowns
@@ -261,35 +252,35 @@ exclusive. Without dates the command covers the trailing seven days.
   that, commit time places the unknown in a window. `publication.deliveries`
   shows the evidence. Unidentified first-parent merges such as release PRs
   appear in `publication.merges_without_task`. Direct commits are outside scope.
-- For the original CI v2 comparison keep using top-level `deliveries`, Rust
-  p50/p90, hosted minutes per landed delivery and red main runs. The legacy
-  estimate uses merge commit time and historical park refinement. Prebuilt
-  merges can understate waits and put a batch in a different window.
+- Hosted minutes and red main runs describe GitHub runs from before Cassy's CI
+  was removed.
 
-### Worker checks, targeted tests and merge-queue integration
+### Who runs which tests
 
-Receipts retain the tested commit, runner and identities. Park reads those
-receipts as advice; missing coverage never refuses. Fix or delete flaky tests
-instead of retrying them. No failing-first receipt or test-first execution note
-is required; never stage a red baseline for proof.
+This repository has no CI. No test or check runs on a push, pull request or merge,
+and no merge waits for one. The GitHub workflows that remain package, publish and
+prove releases.
 
-On receipt targets, keep running scoped checks before park. Cassy prepares a
-local review candidate and waits for any required approval before starting
-[full integration CI](../../docs/factory/cas-src-factory-notes.md#landing-candidates-on-receipt-targets).
-The merge still requires the complete suite on the exact landing tree.
+- **Before park**, run the tests that cover the code you touched, once, on the
+  final commit. Factory workers use the capped runner:
+  `cas factory worker-check --cas-root "$CAS_ROOT" -- nextest run -p <crate> -E 'test(<module::name>)'`.
+  Outside a factory, use `scripts/run-verified-tests.sh nextest run -p <crate> -E '<filter>'`,
+  which fails when a filter matches no tests.
+- **At review**, the reviewer reads those receipts. Receipts retain the tested
+  commit and identities. Park reads them as advice; missing coverage never refuses.
+- **For a change that crosses crates**, the supervisor chooses any wider run by hand.
+  `make -C cas-cli test-full` runs the full `cas` suite.
+
+Fix or delete flaky tests instead of retrying them. No failing-first receipt or
+test-first execution note is required; never stage a red baseline for proof.
 
 ### macOS worker sandbox
 
 If the macOS worker sandbox refuses a required fixture, the registered supervisor proves it at the
-clean delivery tip. If pre-push fast rows hit the sandbox, resolve the push base from the
-authoritative task-bound branch and live remote ref. The supervisor runs
-`bash scripts/release-gate.sh --fast-rows --base <base>` at that exact clean tip in the same Git
-common directory. Confirm the real receipt matches the tip and base and any required web proof
-exists. The worker then pushes its own ref explicitly with `git push origin <owned-branch>` (no
-`-u`). Do not copy receipts, bypass checks or weaken the sandbox.
+clean delivery tip. The worker then pushes its own ref explicitly with
+`git push origin <owned-branch>` (no `-u`). Do not weaken the sandbox.
 
-If the owner cannot authenticate Git inside its harness sandbox, fast-row proof does
-not solve that authentication failure. Use a normally registered, assigned worker
+If the owner cannot authenticate Git inside its harness sandbox, use a normally registered, assigned worker
 whose existing Git authentication works (the macOS Codex owner route has been
 exercised), with a separate task-bound branch and the original commits' authorship
 preserved. Keep the original branch intact. The new owner starts the task and
@@ -297,8 +288,7 @@ publishes its own branch through normal checks; supervisors never impersonate a
 worker or copy credentials. A dry-run proves authentication and hooks only, not
 publication. Commander reports push evidence only after park observes the exact
 branch and delivery SHA on live origin at park or anchor advance; missing or stale
-observations stay unreported. CI green uses confirmed source-SHA evidence for that
-current delivery, independently of its later merge commit.
+observations stay unreported.
 
 ### Build guard thresholds
 
@@ -321,14 +311,14 @@ Never silently adopt or delete an unknown cache to bypass the liveness check.
 
 Local sccache 0.10.0 does not produce cross-worktree Rust hits because absolute
 checkout paths remain in its cache keys (measured 0/45 hits even with
-`--remap-path-prefix`). Supervisor and CI builds keep sccache enabled for when
+`--remap-path-prefix`). Supervisor builds keep sccache enabled for when
 [upstream path normalization](https://github.com/mozilla/sccache/pull/2678)
 lands; hardlink seeding is the current cross-worktree mechanism. Capped worker
 builds reuse their private Cargo target without a compiler-cache daemon.
 
 ## Skill & Rule Sync
 
-Built-in skills ship to every project, so they carry no cas-src-only procedure. This repository's own factory guidance (release prebuild, worker build-cache refresh, the assembly gate command, cargo triage) lives in [docs/factory/cas-src-factory-notes.md](../../docs/factory/cas-src-factory-notes.md) and [docs/factory/cas-src-worker-notes.md](../../docs/factory/cas-src-worker-notes.md).
+Built-in skills ship to every project, so they carry no cas-src-only procedure. This repository's own factory guidance (release prebuild, worker build-cache refresh, cargo triage) lives in [docs/factory/cas-src-factory-notes.md](../../docs/factory/cas-src-factory-notes.md) and [docs/factory/cas-src-worker-notes.md](../../docs/factory/cas-src-worker-notes.md).
 
 ### Editing supervisor or worker guidance: the SessionStart budget is a hard constraint
 
@@ -399,7 +389,7 @@ A section removed from this file is owned by the code and tests below.
 | Project issue repository reads | `crates/cas-runtime/src/config/mod.rs`; `crates/cas-runtime/src/config/mod_tests.rs` |
 | Peer work awareness | `crates/cas-workflow/src/cloud/epic_split.rs`; `crates/cas-workflow/src/cloud/peers_detail.rs` |
 | Project capture configuration | `crates/cas-runtime/src/config/qa_capture.rs`; `cas-cli/src/cli/deliverable.rs` |
-| QA ledger preflight | `cas-cli/src/cli/release_precheck.rs`; `crates/cas-workflow/src/factory_ci_retry.rs` |
+| QA ledger preflight | `cas-cli/src/cli/qa_ledger.rs`; `crates/cas-factory-ops/src/qa_ledger.rs` |
 | Measured phase outcomes | `crates/cas-delivery/src/phase_outcome.rs`; `crates/cas-types/src/task.rs` |
 | Model evaluation close proof | `crates/cas-delivery/src/model_eval.rs` |
 | Verification timing | `crates/cas-mcp-server/src/tools/core/workflow/verification_tools.rs`; `crates/cas-types/src/verification.rs` |

@@ -4,7 +4,7 @@ Flag fire-and-forget work on serverless targets, such as `setImmediate` or a det
 ## Release train
 
 <!-- cas-src:begin -->
-Runtime releases use only skills/cas-cut-release/SKILL.md; it owns the mechanical gate, merge queue, publish receipt, Slack POSTED block and host verification. Slack goes through skills/violet/SKILL.md on every harness; route a worker to it rather than taking its draft back by hand.
+Runtime releases use only skills/cas-cut-release/SKILL.md; it owns the version PR, publish receipt, Slack POSTED block and host verification. Slack goes through skills/violet/SKILL.md on every harness; route a worker to it rather than taking its draft back by hand.
 <!-- cas-src:else -->
 Slack goes through skills/violet/SKILL.md on every harness; route a worker to it rather than taking its draft back by hand.
 <!-- cas-src:end -->

@@ -102,7 +102,7 @@ git diff <base>...factory/<worker> | git patch-id --stable
 
 A matching patch-id does not prove integration with the new base;
 <!-- cas-src:begin -->
-the merge queue run still does.
+running the tests for its changed base dependencies does.
 <!-- cas-src:else -->
 the final gate on the epic PR still does.
 <!-- cas-src:end -->
@@ -149,17 +149,14 @@ as a hotfix release.
 
 1. Verify every child is closed and merged with `factory action=epic_status id=<epic-id>`, then run the closeout once, in order: freeze scope; one full review; one batch fix; re-review only the fix diff; the [batch QA round](#batch-qa); enqueue (merge directly only without a queue). Fix tasks run only their touched tests; the final gate (step 3) is the one full-suite proof. Restart from a handoff only when your own context nears its limit, not at fixed phases.
 2. Hold the main merge until the assembled diff passes review and the final gate.
-   <!-- cas-src:begin -->
-   With a merge queue, enqueueing the reviewed PR is the hold.
-   <!-- cas-src:end -->
 3. Run the final assembled-tree gate:
    <!-- cas-src:begin -->
-   Cassy deliveries target main through the merge queue. Keep lane CI and pre-merge verification. The queue runs the full suite on each landing tree; `scripts/release.sh` prepares the version PR from green main. Workers run touched tests before park; batch QA owns the user-path walk.
+   Cassy has no CI and no merge queue: merge the reviewed tree without waiting for a run. Workers run touched tests before park, pre-merge verification reads those receipts, and batch QA owns the user-path walk. Choose a wider run by hand when a change crosses crates.
    <!-- cas-src:else -->
    the epic's single full-suite run on the tree that lands; skip it when CI already ran it. Workers run only the tests covering the lines they touched, before park. The full suite runs once on the landing tree: in the merge queue, else CI, else one supervisor run per epic. Read receipts; never rerun a passing check. Without check-runs on the exact default-branch SHA, run the project's full suite (the commands its CLAUDE.md or AGENTS.md names) on that SHA. A matching code tree reuses its durable PASS.
    <!-- cas-src:end -->
 4. Put every review, precheck and QA finding that needs worker action into one batch: a bounded epic-child fix-round task per worker, started together, each description carrying the finding, fix, acceptance criteria and proof command.
-5. After a failed queue run, pass `cas release precheck <full-sha>` at the fix tip before re-enqueueing the PR. Keep the complete test output and exit status.
+5. After a failed queue run, pass the failing tests at the fix tip before re-enqueueing the PR. Keep the complete test output and exit status.
 6. Once the gate passes, reclaim each lane's worktree with `factory action=worktree_merge id=<worker> task_id=<task-id> cleanup=true`. Queued landing integrates to base; merge locally only without a queue. If the tracked merge cannot act, ask the operator rather than use an untracked merge path.
 7. Start the [post-release check](reporting-and-routing.md#post-release-check) when a deployed product's merge lands; close the epic and post release notes once it is clean.
 8. Shut down the epic's workers by name: `factory action=shutdown_workers worker_names=<worker>[,<worker>...]`.

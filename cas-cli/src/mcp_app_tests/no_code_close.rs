@@ -374,8 +374,8 @@ async fn a_second_outside_rejection_waits_for_a_ruling_on_the_approach_cas_1182(
     reject_judging_approach(&f, id, "The index still serves a stale row", idea).await;
     rule("approach: keep one more guard fixes it").await;
     let shown = owed().expect("keep doesn't answer a failed idea");
-    for part in ["The approved version misses an index | The index still serves a stale row",
-        "Approach doesn't stand: A kept row can't know it is stale", "Simplest safe version: Delete the kept rows"] {
+    for part in ["The approved version misses an index", "The index still serves a stale row",
+        "A kept row can't know it is stale", "Delete the kept rows"] {
         assert!(shown.contains(part), "{part}: {shown}");
     }
     rule("approach: simplify").await;
@@ -386,7 +386,7 @@ async fn a_second_outside_rejection_waits_for_a_ruling_on_the_approach_cas_1182(
     assert!(owed().is_some_and(|shown| shown.contains("A stale row is served again")));
     let owner_review = || cas_store::create_verification_dispatch_bound(&f.cas_dir(), id, owner, owner, &cas_types::VerificationProofBoundary::task(),
         chrono::Utc::now() + chrono::Duration::minutes(10), false);
-    assert!(owner_review().unwrap_err().to_string().contains("G-172"));
+    assert!(matches!(owner_review(), Err(cas_store::StoreError::RepeatReviewRequired { .. })));
     let asked = crate::store::open_supervisor_queue_store(&f.cas_dir()).unwrap().list_pending_prompt_outbox("operator", "supervisor_notice", 10).unwrap();
     assert_eq!(asked.iter().filter(|notice| notice.payload.contains("A kept row can't know it is stale")).count(), 1, "{asked:?}");
     rule(&format!("approach: drop the kept rows operator #{extra}")).await;

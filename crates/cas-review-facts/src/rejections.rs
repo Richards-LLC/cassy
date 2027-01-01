@@ -347,8 +347,7 @@ pub fn approach_ruling_owed(root: &Path, task_id: &str, returning: Option<&str>)
     Ok(Some(repeat_review_refusal(task_id, verdict.map(|verdict| verdict.id.as_str()), count as u64, &rejected_sizes(root, task_id, another), &failure_history(root, task_id)?, failed, solo)))
 }
 
-/// What failed in each round since the last approval, oldest first, and what the
-/// newest review said about the approach. Empty before the second failure.
+/// Empty before the second failure since the last approval.
 pub fn failure_history(root: &Path, task_id: &str) -> anyhow::Result<String> {
     let verdicts = SqliteVerificationStore::open(root)?.get_for_task(task_id)?;
     let approved = verdicts.iter().filter(|verdict| verdict.status == cas_types::VerificationStatus::Approved)

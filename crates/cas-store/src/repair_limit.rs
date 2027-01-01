@@ -16,7 +16,6 @@ const MAX_FAILED_ROUNDS: usize = 3;
 pub const APPROACH_STANDS: &str = "Approach stands: ";
 pub const APPROACH_FAILED: &str = "Approach doesn't stand: ";
 
-/// Whether a rejection's reviewer answered that the approach doesn't stand.
 pub fn approach_failed(summary: &str) -> bool {
     summary.lines().find(|line| line.starts_with(APPROACH_STANDS) || line.starts_with(APPROACH_FAILED))
         .is_some_and(|line| line.starts_with(APPROACH_FAILED))
@@ -112,8 +111,6 @@ fn repair_limit_with_conn(conn: &Connection, task_id: &str, failing: bool, reaso
     }))
 }
 
-/// The messages a ruling cites: a line `approach: <ruling> operator #<message id>`,
-/// each with whether that ruling changes the approach.
 fn cited_messages(text: &str) -> Vec<(i64, bool)> {
     text.lines().filter_map(|line| {
         let line = line.trim().to_ascii_lowercase();

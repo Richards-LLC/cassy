@@ -76,19 +76,52 @@ pub fn registered_checkout_root(candidate: &Path, project_root: &Path) -> Option
         .filter_map(|path| Path::new(path).canonicalize().ok())
         .filter(|path| candidate.starts_with(path))
         .max_by_key(|path| path.components().count())?;
-    let toplevel = git(candidate.parent()?, &["rev-parse", "--show-toplevel"])?;
+    // A missing candidate still belongs to the checkout its directory is in.
+    let directory = candidate.ancestors().skip(1).find(|path| path.is_dir())?;
+    let toplevel = git(directory, &["rev-parse", "--show-toplevel"])?;
     let toplevel = Path::new(std::str::from_utf8(&toplevel).ok()?.trim())
         .canonicalize()
         .ok()?;
     (toplevel == checkout).then_some(checkout)
 }
 
+/// A refusal [`open_project_file`] explains to the operator. It depends only on
+/// the path, never on whether a file exists there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("file unavailable")]
+pub enum LocalFileRefusal {
+    OutsideWriteRoots,
+    PrivatePath,
+}
+
+/// The real location `written` names, even when nothing exists there: links are
+/// followed, dangling ones included, and missing components kept as written.
+fn real_location(written: &Path) -> Option<PathBuf> {
+    let mut path = written.to_path_buf();
+    // As many links as the kernel follows before it reports a loop.
+    'links: for _ in 0..40 {
+        for ancestor in path.ancestors() {
+            let rest = path.strip_prefix(ancestor).ok()?;
+            if let Ok(real) = ancestor.canonicalize() {
+                return Some(if rest.as_os_str().is_empty() { real } else { real.join(rest) });
+            }
+            if let Ok(target) = std::fs::read_link(ancestor) {
+                path = ancestor.parent()?.join(target).join(rest);
+                continue 'links;
+            }
+        }
+        return None;
+    }
+    None
+}
+
 /// The same grants as the write guard, without granting session transcripts.
+/// A path outside them, or private below them, fails with [`LocalFileRefusal`].
 /// With `within`, a canonical directory, the real target must also lie inside
 /// it, so a symlink cannot lead out of it to another admitted file.
 pub fn open_project_file(cas_root: &Path, written: &Path, within: Option<&Path>) -> anyhow::Result<(PathBuf, File)> {
     anyhow::ensure!(written.is_absolute() && written.components().all(|part| matches!(part, Component::RootDir | Component::Normal(_))), "file unavailable");
-    let resolved = written.canonicalize()?;
+    let resolved = real_location(written).ok_or_else(|| anyhow::anyhow!("file unavailable"))?;
     anyhow::ensure!(within.is_none_or(|directory| resolved.starts_with(directory)), "file unavailable");
     let project = cas_root.parent().ok_or_else(|| anyhow::anyhow!("file unavailable"))?.canonicalize()?;
     let config = crate::config::Config::load(cas_root)?;
@@ -101,21 +134,21 @@ pub fn open_project_file(cas_root: &Path, written: &Path, within: Option<&Path>)
         // An operator grant cannot widen the artifact namespace. Also check
         // the written path so an aliased project slice cannot escape the base.
         if resolved.starts_with(&base) || written.starts_with(&base) || written.starts_with(&artifacts) {
-            anyhow::ensure!(scoped.as_ref().is_some_and(|root| resolved.starts_with(root)), "file unavailable");
+            anyhow::ensure!(scoped.as_ref().is_some_and(|root| resolved.starts_with(root)), LocalFileRefusal::OutsideWriteRoots);
         }
     }
     roots.extend(scoped);
     let checkout = registered_checkout_root(&resolved, &project)
         .unwrap_or_else(|| project.clone());
     roots.push(checkout);
-    anyhow::ensure!(!resolved.components().any(|part| matches!(part, Component::Normal(name) if name == "transcripts" || name == "sessions")), "file unavailable");
     let base = roots.into_iter().filter_map(|root| root.canonicalize().ok())
         .filter(|root| resolved.starts_with(root)).max_by_key(|root| root.components().count())
-        .ok_or_else(|| anyhow::anyhow!("file unavailable"))?;
+        .ok_or(LocalFileRefusal::OutsideWriteRoots)?;
+    anyhow::ensure!(!resolved.components().any(|part| matches!(part, Component::Normal(name) if name == "transcripts" || name == "sessions")), LocalFileRefusal::PrivatePath);
     let relative = resolved.strip_prefix(&base)?;
     // Granted roots may themselves live under .cas (artifacts and worktrees).
     // Private components below the matched root are forbidden for every grant.
-    anyhow::ensure!(!relative.components().any(|part| matches!(part, Component::Normal(name) if name.to_str().is_some_and(|name| name.eq_ignore_ascii_case(".cas") || name.eq_ignore_ascii_case(".git")))), "file unavailable");
+    anyhow::ensure!(!relative.components().any(|part| matches!(part, Component::Normal(name) if name.to_str().is_some_and(|name| name.eq_ignore_ascii_case(".cas") || name.eq_ignore_ascii_case(".git")))), LocalFileRefusal::PrivatePath);
     let file = open_beneath(&base, relative)?;
     Ok((resolved, file))
 }

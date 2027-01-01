@@ -899,7 +899,8 @@ async fn media_tickets_bind_thread_pairing_and_stream_ranges() {
         (OPS_SESSION, "art-svg", StatusCode::OK),
         (OPS_SESSION, "art-stream", StatusCode::OK),
         (OPS_SESSION, "art-pdf", StatusCode::OK),
-        (OPS_SESSION, "art-html", StatusCode::NOT_FOUND),
+        // Its ticket only downloads; the media route never shows the page.
+        (OPS_SESSION, "art-html", StatusCode::OK),
         (OPS_SESSION, "art-large", StatusCode::NOT_FOUND),
         (OPS_SESSION, "art-missing", StatusCode::NOT_FOUND),
         (OPS_SESSION, "art-foreign", StatusCode::NOT_FOUND),
@@ -1005,6 +1006,14 @@ async fn media_tickets_bind_thread_pairing_and_stream_ranges() {
             assert_eq!(response.headers()["content-range"], if bytes.len() == 1 { "bytes 0-0/6" } else { "bytes 2-4/6" });
         }
         assert_eq!(to_bytes(response.into_body(), 64).await.unwrap(), bytes);
+    }
+    for id in ["art-html", "art-pdf"] {
+        let uri = format!("/v1/sessions/{OPS_SESSION}/artifacts/{id}/content?t={}&download=1", tickets[id]);
+        let response = f.app.clone().oneshot(Request::get(&uri).body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{id}");
+        assert_eq!(response.headers()["content-disposition"], format!("attachment; filename=\"{id}\"").as_str());
+        assert!(response.headers().get_all("content-security-policy").iter().any(|policy| policy == "default-src 'none'; sandbox"));
+        assert_eq!(to_bytes(response.into_body(), 64).await.unwrap(), &b"abcdef"[..]);
     }
     for (id, expected) in [("art-image", StatusCode::OK), ("art-foreign", StatusCode::NOT_FOUND),
         ("art-missing", StatusCode::NOT_FOUND), ("art-html", StatusCode::NOT_FOUND),

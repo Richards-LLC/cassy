@@ -352,6 +352,8 @@ impl SqlitePromptQueueStore {
     }
 
     /// Claim up to `max_events` due rows for `machine_id` under a lease.
+    /// A row that is backing off or leased holds back its session's later rows,
+    /// so a session reaches the cloud in order.
     pub fn claim_operator_cloud(
         &self,
         machine_id: &str,
@@ -375,8 +377,15 @@ impl SqlitePromptQueueStore {
                             c.feed_generation, c.key_epoch, c.ciphertext, c.digest, c.attempts
                      FROM operator_cloud_outbox c
                      JOIN operator_delivery_outbox o ON o.event_id = c.event_id
+                     LEFT JOIN (
+                         SELECT session_id, MIN(created_at) AS since FROM operator_cloud_outbox
+                         WHERE machine_id = ?1 AND receipt_kind IS NULL AND parked_reason IS NULL
+                           AND (retry_at_ms > ?2 OR lease_until_ms > ?2)
+                         GROUP BY session_id
+                     ) held ON held.session_id = c.session_id
                      WHERE c.machine_id = ?1 AND c.receipt_kind IS NULL AND c.parked_reason IS NULL
                        AND c.retry_at_ms <= ?2 AND (c.lease_until_ms IS NULL OR c.lease_until_ms <= ?2)
+                       AND (held.since IS NULL OR c.created_at < held.since)
                      ORDER BY c.created_at, c.event_id LIMIT ?3",
                 )?;
                 stmt.query_map(
@@ -449,6 +458,29 @@ impl SqlitePromptQueueStore {
                     now.timestamp_millis()
                 ],
             )? > 0)
+        })
+    }
+
+    /// Extend the leases of claimed rows before each append of a long upload.
+    /// A row another drain has since claimed keeps that drain's lease.
+    pub fn renew_operator_cloud<'a>(
+        &self,
+        claims: impl Iterator<Item = &'a OperatorCloudClaim> + Clone,
+        now: DateTime<Utc>,
+        lease_seconds: i64,
+    ) -> Result<()> {
+        let lease_until = now.timestamp_millis() + lease_seconds * 1000;
+        crate::shared_db::with_write_retry(|| {
+            let conn = crate::shared_db::lock_connection(&self.conn)?;
+            let tx = ImmediateTx::new(&conn)?;
+            for claim in claims.clone() {
+                tx.execute(
+                    "UPDATE operator_cloud_outbox SET lease_until_ms = ?1
+                     WHERE event_id = ?2 AND lease_token = ?3",
+                    params![lease_until, claim.event_id, claim.lease_token],
+                )?;
+            }
+            Ok(tx.commit()?)
         })
     }
 

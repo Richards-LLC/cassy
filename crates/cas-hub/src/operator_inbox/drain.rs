@@ -8,14 +8,16 @@
 //!    `upload_state = frozen` holds the lane; local recording continues.
 //! 2. Claim up to 100 rows under a lease. Seal unsealed rows to the epoch
 //!    public key **outside** any SQLite lock, then compare-and-set the bytes.
-//! 3. Append the batch (≤ 100 events, ≤ 1 MiB, 10 s) and settle every row
-//!    from its own receipt: `stored`/`duplicate`/`expired` end retry;
+//! 3. Append the sealed events in claim order, in bounded requests (≤ 100
+//!    events, ≤ 1 MiB, 10 s), and settle every row from its own receipts: `stored`/`duplicate`/`expired` end retry;
 //!    `epoch_retired` re-seals the same frozen payload under the new epoch
 //!    with the same `event_id`; other row refusals park with a closed reason.
 //!    A whole-request failure leaves the bytes for an identical retry.
 //!
 //! No step here moves a device cursor, marks anything read, or claims a
 //! device stored the event: a cloud receipt only means the cloud holds it.
+
+use std::collections::VecDeque;
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use cas_store::{
@@ -271,175 +273,22 @@ fn store_error(error: cas_store::StoreError) -> DrainError {
     DrainError::Store(error.to_string())
 }
 
-/// One bounded pass. Callers schedule it (the hub's drain loop) and back off
-/// on `Err`; per-row outcomes are already persisted when it returns.
-pub async fn drain_project(
-    store: &SqlitePromptQueueStore,
-    relay: &MachineRelay<MachineTransport>,
-    policy: &EpochPolicy,
-    principal: &MachinePrincipal,
-) -> Result<DrainReport, DrainError> {
-    let mut report = DrainReport::default();
-    if !policy.uploads_open {
-        report.frozen = true;
-        return Ok(report);
-    }
-    let claims = store
-        .claim_operator_cloud(&principal.machine_id, Utc::now(), BATCH, LEASE_SECONDS)
-        .map_err(store_error)?;
-    report.claimed = claims.len();
-    if claims.is_empty() {
-        return Ok(report);
-    }
-    let mut batch: Vec<(OperatorCloudClaim, Vec<SealedEvent>)> = Vec::new();
-    let mut batch_bytes = 0;
-    let mut batch_events = 0;
-    for mut claim in claims {
-        if claim.account_id != principal.account_id || claim.hub_id != principal.hub_id {
-            // Pending rows keep their audience; a different machine identity
-            // must not upload them.
-            store
-                .settle_operator_cloud(
-                    &claim,
-                    &OperatorCloudSettlement::Park {
-                        reason: "audience_changed",
-                    },
-                    Utc::now(),
-                )
-                .map_err(store_error)?;
-            report.parked += 1;
-            continue;
-        }
-        let sealed = match claim.sealed.clone() {
-            Some(sealed) if sealed.feed_generation == policy.feed_generation => sealed,
-            Some(_) => {
-                // Sealed under an older feed generation: the reset tombstoned
-                // that history; this event can never be appended there.
-                store
-                    .settle_operator_cloud(
-                        &claim,
-                        &OperatorCloudSettlement::Park {
-                            reason: "feed_generation_changed",
-                        },
-                        Utc::now(),
-                    )
-                    .map_err(store_error)?;
-                report.parked += 1;
-                continue;
-            }
-            None => {
-                let sealed = seal_claim(&claim, policy)?;
-                if !store
-                    .seal_operator_cloud(&claim, &sealed, Utc::now())
-                    .map_err(store_error)?
-                {
-                    continue; // lease lost to another drain
-                }
-                report.sealed += 1;
-                claim.sealed = Some(sealed.clone());
-                sealed
-            }
-        };
-        let sealed_bytes = sealed.ciphertext.len() * 3 / 4;
-        let sealed_events = sealed.ciphertext.split(PART_SEPARATOR).count();
-        if sealed_bytes > MAX_APPEND_BYTES {
-            tracing::warn!(event_id = %claim.event_id, "operator turn exceeds one cloud append; it stays on this machine");
-            store
-                .settle_operator_cloud(
-                    &claim,
-                    &OperatorCloudSettlement::Park {
-                        reason: "event_too_large",
-                    },
-                    Utc::now(),
-                )
-                .map_err(store_error)?;
-            report.parked += 1;
-            continue;
-        }
-        if batch_bytes + sealed_bytes > MAX_APPEND_BYTES || batch_events + sealed_events > BATCH {
-            store
-                .settle_operator_cloud(&claim, &OperatorCloudSettlement::Retry, Utc::now())
-                .map_err(store_error)?;
-            report.retry += 1;
-            continue;
-        }
-        batch_bytes += sealed_bytes;
-        batch_events += sealed_events;
-        let epoch = sealed
-            .key_epoch
-            .parse::<u64>()
-            .ok()
-            .and_then(|value| Position::new(value).ok())
-            .ok_or(DrainError::Store("stored key epoch".into()))?;
-        let events = sealed
-            .ciphertext
-            .split(PART_SEPARATOR)
-            .zip(sealed.digest.split(PART_SEPARATOR))
-            .enumerate()
-            .map(|(part, (ciphertext, digest))| SealedEvent {
-                event_id: if sealed_events == 1 {
-                    claim.event_id.clone()
-                } else {
-                    part_event_id(&claim.event_id, part, &sealed.key_epoch)
-                },
-                hub_id: claim.hub_id.clone(),
-                project_id: claim.project_id.clone(),
-                session_id: claim.session_id.clone(),
-                key_epoch: epoch,
-                ciphertext: ciphertext.to_owned(),
-                digest: digest.to_owned(),
-                attachment_ids: Vec::new(),
-            })
-            .collect();
-        batch.push((claim, events));
-    }
-    if batch.is_empty() {
-        return Ok(report);
-    }
-    let generation = policy
-        .feed_generation
-        .parse::<u64>()
-        .ok()
-        .and_then(|value| Position::new(value).ok())
-        .ok_or(DrainError::Policy("feed generation"))?;
-    let events: Vec<SealedEvent> = batch
-        .iter()
-        .flat_map(|(_, events)| events.clone())
-        .collect();
-    let receipt = match relay.append(generation, &events).await {
-        Ok(receipt) => receipt,
-        Err(failure) => {
-            for (claim, _) in &batch {
-                store
-                    .settle_operator_cloud(claim, &OperatorCloudSettlement::Retry, Utc::now())
-                    .map_err(store_error)?;
-                report.retry += 1;
-            }
-            if let Failure::Http { code, .. } = &failure
-                && matches!(
-                    code.as_str(),
-                    "grant_revoked" | "grant_expired" | "grant_unknown"
-                )
-            {
-                return Err(DrainError::GrantInvalid(code.clone()));
-            }
-            if matches!(&failure, Failure::Http { code, .. } if code == "uploads_frozen") {
-                report.frozen = true;
-                return Ok(report);
-            }
-            return Err(DrainError::Transport(failure));
-        }
-    };
-    let mut rows = receipt.rows.iter();
-    for (claim, events) in &batch {
-        let parts = &rows.as_slice()[..events.len()];
-        rows = rows.as_slice()[events.len()..].iter();
-        // One refused part leaves the turn unreadable, so it decides the row.
-        let row = parts
+/// A claimed turn whose sealed parts are in the current or an earlier append.
+struct SendingTurn {
+    claim: OperatorCloudClaim,
+    parts: usize,
+    outcomes: Vec<AppendOutcome>,
+}
+
+impl SendingTurn {
+    fn settlement(&self) -> OperatorCloudSettlement {
+        // One refused part leaves the turn unreadable, so it decides the turn.
+        let outcome = self
+            .outcomes
             .iter()
-            .find(|row| matches!(row.outcome, AppendOutcome::Rejected { .. }))
-            .unwrap_or(&parts[0]);
-        let settlement = match &row.outcome {
+            .find(|outcome| matches!(outcome, AppendOutcome::Rejected { .. }))
+            .unwrap_or(&self.outcomes[0]);
+        match outcome {
             AppendOutcome::Stored { sequence, .. } => OperatorCloudSettlement::Receipt {
                 kind: "stored",
                 sequence: sequence.value().to_string(),
@@ -466,18 +315,241 @@ pub async fn drain_project(
             AppendOutcome::Rejected { error, .. } => OperatorCloudSettlement::Park {
                 reason: park_reason(error),
             },
-        };
-        match &settlement {
-            OperatorCloudSettlement::Receipt { .. } => report.stored += 1,
-            OperatorCloudSettlement::Reseal => report.resealed += 1,
-            OperatorCloudSettlement::Park { .. } => report.parked += 1,
-            OperatorCloudSettlement::Retry => report.retry += 1,
         }
-        store
-            .settle_operator_cloud(claim, &settlement, Utc::now())
-            .map_err(store_error)?;
     }
-    Ok(report)
+}
+
+/// Claimed turns on their way to the cloud, oldest first.
+struct Upload<'a> {
+    store: &'a SqlitePromptQueueStore,
+    relay: &'a MachineRelay<MachineTransport>,
+    policy: &'a EpochPolicy,
+    principal: &'a MachinePrincipal,
+    generation: Position,
+    waiting: VecDeque<OperatorCloudClaim>,
+    sending: VecDeque<SendingTurn>,
+    batch: Vec<SealedEvent>,
+    batch_bytes: usize,
+    report: DrainReport,
+}
+
+impl Upload<'_> {
+    fn settle(
+        &mut self,
+        claim: &OperatorCloudClaim,
+        settlement: &OperatorCloudSettlement,
+    ) -> Result<(), DrainError> {
+        match settlement {
+            OperatorCloudSettlement::Receipt { .. } => self.report.stored += 1,
+            OperatorCloudSettlement::Reseal => self.report.resealed += 1,
+            OperatorCloudSettlement::Park { .. } => self.report.parked += 1,
+            OperatorCloudSettlement::Retry => self.report.retry += 1,
+        }
+        self.store
+            .settle_operator_cloud(claim, settlement, Utc::now())
+            .map_err(store_error)?;
+        Ok(())
+    }
+
+    /// Send every waiting turn's parts in claim order, one bounded append at
+    /// a time. Stops early when a turn must be sent again, so that no later
+    /// turn overtakes it.
+    async fn send(&mut self) -> Result<(), DrainError> {
+        while let Some(mut claim) = self.waiting.pop_front() {
+            if claim.account_id != self.principal.account_id
+                || claim.hub_id != self.principal.hub_id
+            {
+                // Pending rows keep their audience; a different machine
+                // identity must not upload them.
+                self.settle(
+                    &claim,
+                    &OperatorCloudSettlement::Park {
+                        reason: "audience_changed",
+                    },
+                )?;
+                continue;
+            }
+            let sealed = match claim.sealed.clone() {
+                Some(sealed) if sealed.feed_generation == self.policy.feed_generation => sealed,
+                Some(_) => {
+                    // Sealed under an older feed generation: the reset
+                    // tombstoned that history; this event can never be
+                    // appended there.
+                    self.settle(
+                        &claim,
+                        &OperatorCloudSettlement::Park {
+                            reason: "feed_generation_changed",
+                        },
+                    )?;
+                    continue;
+                }
+                None => {
+                    let sealed = seal_claim(&claim, self.policy)?;
+                    if !self
+                        .store
+                        .seal_operator_cloud(&claim, &sealed, Utc::now())
+                        .map_err(store_error)?
+                    {
+                        return Ok(()); // lease lost to another drain
+                    }
+                    self.report.sealed += 1;
+                    claim.sealed = Some(sealed.clone());
+                    sealed
+                }
+            };
+            let key_epoch = sealed
+                .key_epoch
+                .parse::<u64>()
+                .ok()
+                .and_then(|value| Position::new(value).ok())
+                .ok_or(DrainError::Store("stored key epoch".into()))?;
+            let parts = sealed.ciphertext.split(PART_SEPARATOR).count();
+            self.sending.push_back(SendingTurn {
+                claim: claim.clone(),
+                parts,
+                outcomes: Vec::with_capacity(parts),
+            });
+            for (part, (ciphertext, digest)) in sealed
+                .ciphertext
+                .split(PART_SEPARATOR)
+                .zip(sealed.digest.split(PART_SEPARATOR))
+                .enumerate()
+            {
+                let bytes = ciphertext.len() * 3 / 4;
+                // An epoch the cloud has retired refuses its own append, never
+                // just the older half of a mixed one.
+                let full = self.batch.len() == BATCH
+                    || self.batch_bytes + bytes > MAX_APPEND_BYTES
+                    || self
+                        .batch
+                        .last()
+                        .is_some_and(|last| last.key_epoch != key_epoch);
+                if full && !self.flush().await? {
+                    return Ok(());
+                }
+                self.batch_bytes += bytes;
+                self.batch.push(SealedEvent {
+                    event_id: if parts == 1 {
+                        claim.event_id.clone()
+                    } else {
+                        part_event_id(&claim.event_id, part, &sealed.key_epoch)
+                    },
+                    hub_id: claim.hub_id.clone(),
+                    project_id: claim.project_id.clone(),
+                    session_id: claim.session_id.clone(),
+                    key_epoch,
+                    ciphertext: ciphertext.to_owned(),
+                    digest: digest.to_owned(),
+                    attachment_ids: Vec::new(),
+                });
+            }
+        }
+        if !self.batch.is_empty() {
+            self.flush().await?;
+        }
+        Ok(())
+    }
+
+    /// Append the batch and settle each turn whose last part it carried.
+    /// `false` when one of them must be sent again.
+    async fn flush(&mut self) -> Result<bool, DrainError> {
+        let claims = self.sending.iter().map(|turn| &turn.claim);
+        self.store
+            .renew_operator_cloud(claims.chain(&self.waiting), Utc::now(), LEASE_SECONDS)
+            .map_err(store_error)?;
+        let receipt = self
+            .relay
+            .append(self.generation, &self.batch)
+            .await
+            .map_err(DrainError::Transport)?;
+        self.batch.clear();
+        self.batch_bytes = 0;
+        let mut in_order = true;
+        for row in receipt.rows {
+            let Some(turn) = self.sending.front_mut() else {
+                break;
+            };
+            turn.outcomes.push(row.outcome);
+            if turn.outcomes.len() < turn.parts {
+                continue;
+            }
+            let settlement = turn.settlement();
+            in_order &= !matches!(
+                settlement,
+                OperatorCloudSettlement::Reseal | OperatorCloudSettlement::Retry
+            );
+            if let Some(turn) = self.sending.pop_front() {
+                self.settle(&turn.claim, &settlement)?;
+            }
+        }
+        Ok(in_order)
+    }
+}
+
+/// One pass over at most [`BATCH`] turns. Callers schedule it (the hub's drain
+/// loop) and back off on `Err`; per-turn outcomes are already persisted when it
+/// returns.
+pub async fn drain_project(
+    store: &SqlitePromptQueueStore,
+    relay: &MachineRelay<MachineTransport>,
+    policy: &EpochPolicy,
+    principal: &MachinePrincipal,
+) -> Result<DrainReport, DrainError> {
+    if !policy.uploads_open {
+        return Ok(DrainReport {
+            frozen: true,
+            ..DrainReport::default()
+        });
+    }
+    let generation = policy
+        .feed_generation
+        .parse::<u64>()
+        .ok()
+        .and_then(|value| Position::new(value).ok())
+        .ok_or(DrainError::Policy("feed generation"))?;
+    let claims = store
+        .claim_operator_cloud(&principal.machine_id, Utc::now(), BATCH, LEASE_SECONDS)
+        .map_err(store_error)?;
+    let mut upload = Upload {
+        store,
+        relay,
+        policy,
+        principal,
+        generation,
+        report: DrainReport {
+            claimed: claims.len(),
+            ..DrainReport::default()
+        },
+        waiting: claims.into(),
+        sending: VecDeque::new(),
+        batch: Vec::new(),
+        batch_bytes: 0,
+    };
+    let sent = upload.send().await;
+    let unsent: Vec<OperatorCloudClaim> = std::mem::take(&mut upload.sending)
+        .into_iter()
+        .map(|turn| turn.claim)
+        .chain(std::mem::take(&mut upload.waiting))
+        .collect();
+    for claim in &unsent {
+        upload.settle(claim, &OperatorCloudSettlement::Retry)?;
+    }
+    match sent {
+        Err(DrainError::Transport(Failure::Http { code, .. }))
+            if matches!(
+                code.as_str(),
+                "grant_revoked" | "grant_expired" | "grant_unknown"
+            ) =>
+        {
+            Err(DrainError::GrantInvalid(code))
+        }
+        Err(DrainError::Transport(Failure::Http { code, .. })) if code == "uploads_frozen" => {
+            upload.report.frozen = true;
+            Ok(upload.report)
+        }
+        Err(error) => Err(error),
+        Ok(()) => Ok(upload.report),
+    }
 }
 
 #[cfg(test)]

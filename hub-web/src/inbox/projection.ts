@@ -166,7 +166,7 @@ export function inboxThreads(events: readonly InboxEvent[], hubId: string): Map<
     if (event.hubId !== hubId) continue;
     const turn = projectInboxEvent(event);
     if (!turn) continue;
-    const identity = turn.kind === "command" ? `c:${turn.commandId}` : `${turn.kind}:${turn.notificationId}`;
+    const identity = JSON.stringify([turn.projectId, turn.sessionId, turn.kind, turn.kind === "command" ? turn.commandId : turn.notificationId]);
     if (seen.has(identity)) continue;
     seen.add(identity);
     const list = threads.get(turn.session) ?? [];

@@ -137,9 +137,13 @@ describe("inbox projection", () => {
       event(reply),
       event(reply),
       event(hubTurn({ prompt_id: 10, target: "operator", prompt: "elsewhere", factory_session: "a" }), { hubId: "hub-2" }),
+      event(hubTurn({ prompt_id: 9, target: "operator", prompt: "another project's 9", factory_session: "c" }), { projectId: "p2", sessionId: "s_y" }),
+      event(hubTurn({ prompt_id: 12, source: "terminal", target: "terminal-history", prompt: "asked", factory_session: "a" })),
+      event(hubTurn({ prompt_id: 12, source: "terminal", target: "terminal-history", prompt: "asked elsewhere", factory_session: "c" }), { projectId: "p2", sessionId: "s_y" }),
     ];
     const threads = inboxThreads(events, "hub-1");
-    expect([...threads.keys()]).toEqual(["a", "b"]);
-    expect(threads.get("a")!.map((turn) => (turn.kind === "reply" ? turn.notificationId : 0))).toEqual([7, 9]);
+    expect([...threads.keys()]).toEqual(["a", "b", "c"]);
+    expect(threads.get("a")!.map((turn) => (turn.kind === "command" ? 0 : turn.notificationId))).toEqual([7, 9, 12]);
+    expect(threads.get("c")).toMatchObject([{ kind: "reply", message: "another project's 9" }, { kind: "message", text: "asked elsewhere" }]);
   });
 });

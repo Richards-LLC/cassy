@@ -367,63 +367,60 @@ async fn bound_turns_are_sealed_once_and_the_cloud_opens_them() {
 }
 
 #[tokio::test]
-async fn an_oversized_multibyte_reply_uploads_whole_though_the_epoch_retires_between_its_parts() {
+async fn a_reply_larger_than_one_append_arrives_whole_and_before_later_turns() {
     let rig = rig();
-    let long = "é界🙂\"\n".repeat(7_000);
-    assert!(long.len() > 64 * 1024);
+    let long = "é界🙂\"\n".repeat(70_000);
     record(&rig.store, &long);
-    let later = "y".repeat(40_000);
-    for _ in 0..24 {
-        record(&rig.store, &later);
-    }
+    record(&rig.store, "second");
     {
         let mut state = rig.cloud.state.lock().unwrap();
         state.lose_next_response = true;
-        state.rotate_at_head = Some(2);
+        state.rotate_at_head = Some(17);
     }
     assert!(rig.drain().await.is_err());
+    record(&rig.store, "third");
+    assert_eq!(
+        rig.drain().await.unwrap().claimed,
+        0,
+        "a new turn waits behind the one being retried"
+    );
+
     let database = rusqlite::Connection::open(rig._dir.path().join("cas.db")).unwrap();
-    for _ in 0..4 {
+    let retry_now = || {
         database
-            .execute(
-                "UPDATE operator_cloud_outbox SET retry_at_ms = 0 WHERE receipt_kind IS NULL",
-                [],
-            )
-            .unwrap();
-        rig.drain().await.unwrap();
-    }
-    assert_eq!(rig.store.operator_cloud_backlog().unwrap().delivered, 25);
+            .execute("UPDATE operator_cloud_outbox SET retry_at_ms = 0", [])
+            .unwrap()
+    };
+    retry_now();
+    let report = rig.drain().await.unwrap();
+    assert_eq!((report.resealed, report.stored), (1, 0));
+    retry_now();
+    assert_eq!(rig.drain().await.unwrap().stored, 3);
 
     let state = rig.cloud.state.lock().unwrap();
-    let (parts, whole): (Vec<_>, Vec<_>) = state
-        .events
-        .values()
-        .partition(|(_, _, _, plain)| plain["type"] == "cas.operator.turn.part");
-    assert_eq!(whole.len(), 24);
-    assert!(
-        whole
-            .iter()
-            .all(|(_, _, _, plain)| plain["snapshot"]["prompt"] == later)
-    );
-    assert_eq!(
-        parts.iter().filter(|(_, _, epoch, _)| *epoch == 1).count(),
-        2
-    );
-    let mut parts: Vec<_> = parts
-        .into_iter()
-        .filter(|(_, _, epoch, _)| *epoch == 2)
-        .map(|(_, _, _, plain)| plain)
-        .collect();
-    parts.sort_by_key(|plain| plain["part"].as_u64());
-    assert!(parts.len() > 2 && parts.iter().all(|plain| plain["parts"] == parts.len()));
+    let mut events: Vec<_> = state.events.values().collect();
+    events.sort_by_key(|(_, sequence, _, _)| *sequence);
+    let (stranded, current): (Vec<_>, Vec<_>) =
+        events.into_iter().partition(|(_, _, epoch, _)| *epoch == 1);
+    assert_eq!(stranded.len(), 17);
+    let (parts, later) = current.split_at(current.len() - 2);
+    assert_eq!(later[0].3["snapshot"]["prompt"], "second");
+    assert_eq!(later[1].3["snapshot"]["prompt"], "third");
     let joined: Vec<u8> = parts
         .iter()
-        .flat_map(|plain| {
+        .enumerate()
+        .flat_map(|(part, (_, _, _, plain))| {
+            assert_eq!(plain["type"], "cas.operator.turn.part");
+            assert_eq!(
+                (&plain["part"], &plain["parts"]),
+                (&json!(part), &json!(parts.len()))
+            );
             URL_SAFE_NO_PAD
                 .decode(plain["data"].as_str().unwrap())
                 .unwrap()
         })
         .collect();
+    assert!(joined.len() > super::MAX_APPEND_BYTES);
     let turn: Value = serde_json::from_slice(&joined).unwrap();
     assert_eq!(turn["type"], "cas.operator.turn");
     assert!(turn["snapshot"]["prompt"] == long);

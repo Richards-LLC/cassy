@@ -112,12 +112,22 @@ function isSafeLinkUrl(url: string): boolean {
   return /^https:\/\//i.test(url) && !/[\s<>]/.test(url);
 }
 
+/** Where a link or image destination closes: after `<…>`, or at the `)` that is not one of its own balanced pairs, as in `report(1).pdf`. */
+function destinationEnd(source: string, target: number): number {
+  const bracketEnd = source[target] === "<" ? source.indexOf(">)", target) : -1;
+  if (bracketEnd >= 0) return bracketEnd + 1;
+  for (let at = target, open = 0; at < source.length; at++) {
+    if (source[at] === "(") open++;
+    else if (source[at] === ")" && !open--) return at;
+  }
+  return source.indexOf(")", target);
+}
+
 function imageAt(source: string, index: number): { alt: string; reference: string | undefined; end: number } | undefined {
   if (!source.startsWith("![", index)) return undefined;
   const labelEnd = source.indexOf("](", index + 2), target = labelEnd + 2;
   if (labelEnd < 0) return undefined;
-  const bracketEnd = source[target] === "<" ? source.indexOf(">)", target) : -1;
-  const close = bracketEnd < 0 ? source.indexOf(")", target) : bracketEnd + 1;
+  const close = destinationEnd(source, target);
   if (close <= target) return undefined;
   return { alt: source.slice(index + 2, labelEnd).trim(), reference: imageReference(source.slice(target, close)), end: close + 1 };
 }
@@ -194,7 +204,7 @@ export function appendInline(document: Document, parent: HTMLElement, source: st
 
     if (source[index] === "[") {
       const labelEnd = source.indexOf("](", index + 1);
-      const urlEnd = labelEnd < 0 ? -1 : source.indexOf(")", labelEnd + 2);
+      const urlEnd = labelEnd < 0 ? -1 : destinationEnd(source, labelEnd + 2);
       if (labelEnd > index + 1 && urlEnd >= labelEnd + 2) {
         const label = source.slice(index + 1, labelEnd);
         const url = source.slice(labelEnd + 2, urlEnd);
@@ -303,7 +313,7 @@ function inlinePlainText(source: string): string {
     if (image?.reference) { output += image.alt || "Image"; index = image.end; continue; }
     if (source[index] === "[") {
       const labelEnd = source.indexOf("](", index + 1);
-      const urlEnd = labelEnd < 0 ? -1 : source.indexOf(")", labelEnd + 2);
+      const urlEnd = labelEnd < 0 ? -1 : destinationEnd(source, labelEnd + 2);
       if (labelEnd > index + 1 && urlEnd > labelEnd + 2) {
         const label = source.slice(index + 1, labelEnd);
         const url = source.slice(labelEnd + 2, urlEnd);

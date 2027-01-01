@@ -138,15 +138,28 @@ export function downloadUrl(url: string): string | undefined {
   }
 }
 
-export function triggerDownload(document: Document, url: string, name: string): void {
+/**
+ * Saves one file and answers its HTTP status. The machine's copy is read into this page before it is saved, so a
+ * refusal is an answer here instead of a page that replaces Commander, and one save cannot cancel another.
+ */
+async function saveFile(document: Document, url: string, name: string): Promise<number> {
   const link = document.createElement("a"), attachment = downloadUrl(url);
-  link.href = attachment ?? url; link.download = name; link.rel = "noopener";
-  // Only the machine's content URL answers as an attachment. Anything else opens beside Commander, never over it.
-  if (!attachment) link.target = "_blank";
+  link.download = name; link.rel = "noopener";
+  if (attachment) {
+    const response = await fetch(attachment, { credentials: "omit", referrerPolicy: "no-referrer", cache: "no-store" });
+    if (!response.ok) return response.status;
+    const saved = URL.createObjectURL(await response.blob());
+    link.href = saved;
+    setTimeout(() => URL.revokeObjectURL(saved), 60_000);
+  } else {
+    // Only the machine's content can be read here. Anything else opens beside Commander, never over it.
+    link.href = url; link.target = "_blank";
+  }
   link.click();
+  return 200;
 }
 
-/** On another machine's origin a download starts as a navigation, and the next one replaces it until the first has answered. */
+/** Some browsers drop a save that starts in the same moment as another. */
 export const betweenDownloads = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 400));
 
 export function downloadFailure(result: ArtifactViewResult): string {
@@ -160,6 +173,11 @@ export async function downloadArtifact(document: Document, fetchView: () => Prom
   } catch {
     result = { ok: false, status: 0 };
   }
-  if (result.ok) triggerDownload(document, result.view.url, result.view.name || name);
-  return result;
+  if (!result.ok) return result;
+  try {
+    const status = await saveFile(document, result.view.url, result.view.name || name);
+    return status === 200 ? result : { ok: false, status };
+  } catch {
+    return { ok: false, status: 0 };
+  }
 }

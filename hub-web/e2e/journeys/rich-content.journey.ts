@@ -1098,12 +1098,13 @@ for (const variant of variants) {
       const published: ServedFile = { path: "", name: "Task list.csv", mime: "text/csv", body: Buffer.from("task,state\ncas-1,done\n"), id: "art-task-list" };
       const outside = `file-${Buffer.from("/outside/plan.xlsx").toString("base64url")}`;
       const served = [pdf, workbook, published];
-      // Chromium only saves a file that a real answer marks as an attachment, so the machine's download answer comes from a real listener.
+      // The machine is a real listener on another origin, as a paired machine is. Its PDF answers after the pause
+      // between two saves has passed, so Download all starts the workbook only once the PDF has arrived.
       const machine = createServer((request, response) => {
         const asked = new URL(request.url!, "http://machine");
         const file = served.find(file => decodeURIComponent(asked.pathname) === `/v1/sessions/${PELICAN}/artifacts/${file.id}/content`);
-        if (!file || asked.searchParams.get("t") !== "file-card-ticket") { response.writeHead(404).end(); return; }
-        response.writeHead(200, { "content-type": file.mime, ...(asked.searchParams.get("download") === "1" ? { "content-disposition": `attachment; filename="${file.name}"` } : {}) }).end(file.body);
+        if (!file || asked.searchParams.get("t") !== "file-card-ticket") { response.writeHead(404, { "access-control-allow-origin": "*" }).end(); return; }
+        setTimeout(() => response.writeHead(200, { "access-control-allow-origin": "*", "content-type": file.mime, ...(asked.searchParams.get("download") === "1" ? { "content-disposition": `attachment; filename="${file.name}"` } : {}) }).end(file.body), file === pdf ? 800 : 0);
       });
       machine.listen(0, "127.0.0.1"); await once(machine, "listening");
       try {
@@ -1114,7 +1115,7 @@ for (const variant of variants) {
           if (id === outside) return route.fulfill({ status: 403, json: { error: "outside_write_roots" } });
           return file ? route.fulfill({ json: { ticket: "file-card-ticket", expires_at: new Date(journeyNow() + 60_000).toISOString(), name: file.name, mime: file.mime, size_bytes: file.body.length } }) : route.fulfill({ status: 404, json: { error: "not_found" } });
         });
-        // Previews are answered here. A download is a navigation to the machine, so it goes on to the listener.
+        // Previews are answered here. A download goes on to the listener.
         for (const file of served) await page.route(`**/v1/sessions/${PELICAN}/artifacts/${file.id}/content?*`, route => new URL(route.request().url()).searchParams.get("download") === "1"
           ? route.continue()
           : route.fulfill({ contentType: file.mime.startsWith("text/") ? "text/plain; charset=utf-8" : file.mime, body: file.body }));

@@ -97,9 +97,13 @@ it("says a failure in the well with Try again, sends an item without a viewer to
   expect(original).toHaveBeenCalledTimes(1);
 
   const saved = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) { tab.location.href = `${this.download} from ${this.href}`; });
+  const read = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("the file itself"));
+  Object.assign(URL, { createObjectURL: () => "blob:the-file-itself", revokeObjectURL: () => {} });
   [...stage().querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "Download")!.click();
   await vi.waitFor(() => expect(saved).toHaveBeenCalledTimes(1));
-  expect(tab.location.href).toBe("flaky.txt from https://files.example/v1/sessions/s/artifacts/flaky.txt/content?t=ticket&download=1");
+  expect(read.mock.calls.map(([url]) => url)).toEqual(["https://files.example/v1/sessions/s/artifacts/flaky.txt/content?t=ticket&download=1"]);
+  expect(tab.location.href).toBe("flaky.txt from blob:the-file-itself");
+  read.mockRestore();
 
   key("ArrowRight");
   await vi.waitFor(() => expect(stage().dataset.state).toBe("failed"));

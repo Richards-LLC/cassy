@@ -318,14 +318,15 @@ function offerDownloadAll(reply: HTMLElement | null | undefined): void {
   const status = row.querySelector("span") ?? document.createElement("span"); status.className = "preview-note"; status.setAttribute("role", "status");
   all.textContent = `Download all (${count})`;
   all.onclick = async () => {
-    const files = cards(); let failed = 0;
+    // The saves are taken now: a card that leaves the reply while this runs still gets its turn.
+    const saves = cards().map(card => downloads.get(card)!); let failed = 0;
     all.disabled = true;
-    for (const [at, card] of files.entries()) {
+    for (const [at, save] of saves.entries()) {
       if (at) await betweenDownloads();
-      status.textContent = `Downloading ${at + 1} of ${files.length}…`;
-      if (!(await downloads.get(card)!()).ok) failed += 1;
+      status.textContent = `Downloading ${at + 1} of ${saves.length}…`;
+      if (!(await save().catch(() => undefined))?.ok) failed += 1;
     }
-    status.textContent = failed ? `${failed} of ${files.length} didn't download. Each card says why.` : `${files.length} downloads started.`;
+    status.textContent = failed ? `${failed} of ${saves.length} didn't download. Each card says why.` : `${saves.length} downloads started.`;
     all.disabled = false;
   };
   row.append(all, status);
@@ -349,17 +350,26 @@ export function hydrateReplyFiles(nodes: readonly HTMLElement[], resolve: (refer
         if (!result?.ok || result.view.artifact_id !== reference || !result.view.name || !result.view.mime) { fallback(result?.ok ? undefined : artifactRefusal(result?.code)); return; }
         const file: ArtifactRef = { artifact_id: reference, name: result.view.name, mime: result.view.mime, size_bytes: 0, sha256: "" };
         const name = document.createElement("span"); name.className = "reply-file-name"; name.textContent = file.name;
+        // What the reply called the file, when that says more than its name, then its size.
+        const label = holder.dataset.fileLabel, size = typeof result.view.size_bytes === "number" ? attachmentSize(result.view.size_bytes) : "";
+        const sub = document.createElement("span"); sub.className = "reply-file-sub"; sub.textContent = [label && label !== file.name && label !== path ? label : "", size].filter(Boolean).join(" · ");
         const actions = document.createElement("span"); actions.className = "reply-file-actions";
-        const action = (label: string, spoken: string, primary = false) => {
-          const button = document.createElement("button"); button.type = "button"; button.className = primary ? "btn btn-primary" : "btn"; button.textContent = label; button.setAttribute("aria-label", spoken);
-          actions.append(button);
+        const action = (label: string, spoken: string) => {
+          const button = document.createElement("button"); button.type = "button"; button.className = "btn"; button.textContent = label; button.setAttribute("aria-label", spoken);
           return button;
         };
-        const failure = document.createElement("span"); failure.className = "preview-note"; failure.setAttribute("role", "status");
+        const note = () => { const said = document.createElement("span"); said.className = "preview-note"; said.setAttribute("role", "status"); return said; };
+        const unseen = note(), failure = note();
         const save = async () => {
           const saved = await downloadArtifact(document, () => resolve(reference), file.name);
           failure.textContent = saved.ok ? "" : downloadFailure(saved);
           return saved;
+        };
+        const download = action("Download", `Download ${file.name}`), copy = action("Copy path", `Copy path for ${file.name}`);
+        download.onclick = () => { void save(); };
+        copy.onclick = () => {
+          const clipboard = document.defaultView?.navigator.clipboard;
+          void (clipboard ? clipboard.writeText(path) : Promise.reject()).then(() => { copy.textContent = "Copied"; }, () => { copy.textContent = "Copy failed · retry"; });
         };
         let card: HTMLElement, open: HTMLButtonElement | undefined;
         // A redrawn bubble keeps the card it already shows, so this one may never be placed.
@@ -376,42 +386,43 @@ export function hydrateReplyFiles(nodes: readonly HTMLElement[], resolve: (refer
               ? Promise.resolve(current) : view();
           };
           const preview: HTMLElement = card = inlineAttachment(name, file, fetchView, { gallery: () => replyStage(preview).items });
-          register(openers, preview, () => ({ file, fetchView: view, fetchDownload: () => resolve(reference), thumb: preview.querySelector<HTMLImageElement>("commander-media-preview img")?.src }));
+          const opens = open = action("Open", `Open ${file.name}`);
+          opens.onclick = () => {
+            const { items, index } = replyStage(preview);
+            void import("./stage").then(({ openStage }) => openStage(opens, items, index)).catch(() => { opens.textContent = "Try Open again"; });
+          };
+          // A file the viewer cannot draw is not a Stage item.
+          register(openers, preview, () => opens.hidden ? undefined : { file, fetchView: view, fetchDownload: () => resolve(reference), thumb: preview.querySelector<HTMLImageElement>("commander-media-preview img")?.src });
           const viewport = preview.querySelector<HTMLElement & { previewStateChanged?: (state: string) => void }>("commander-media-preview");
           if (viewport) {
             const update = viewport.previewStateChanged;
             viewport.previewStateChanged = state => {
-              if (state !== "waiting" && state !== "failed") { update?.(state); return; }
-              // The card leaves the reply, and Download all counts what is left.
+              update?.(state);
+              // The machine can still hand over a file the viewer cannot draw: the card stays, says so, and saves it.
+              const failed = state === "failed";
+              opens.hidden = failed; download.classList.toggle("btn-primary", failed);
+              unseen.textContent = failed && !preview.querySelector('[aria-label="Preview status"]') ? viewport.dataset.previewReason || "Preview unavailable." : "";
+              if (state !== "waiting") return;
+              // No machine to ask: the card leaves the reply until it is back, and Download all counts what is left.
               downloads.delete(preview);
-              preview.replaceWith(state === "waiting" ? holder : unavailable(document, [file.name]));
+              preview.replaceWith(holder);
               offerDownloadAll(reply());
-              if (state === "waiting") wait(viewport.dataset.previewReason || NO_CONNECTION);
+              wait(viewport.dataset.previewReason || NO_CONNECTION);
             };
           }
-          open = action("Open", `Open ${file.name}`);
-          open.onclick = () => {
-            const { items, index } = replyStage(preview);
-            void import("./stage").then(({ openStage }) => openStage(open!, items, index)).catch(() => { open!.textContent = "Try Open again"; });
-          };
+          // What the reply called the file sits under its name; an HTML report's card is the name itself.
+          if (name.parentElement) name.after(sub); else card.append(sub);
         } else {
           // A deliverable with no viewer: its name, its size and the way to save it.
           card = document.createElement("div"); card.classList.add("reply-file-deliverable");
           const mark = document.createElement("span"); mark.className = "reply-file-mark"; mark.textContent = attachmentTypeMark(file.mime, file.name); mark.setAttribute("aria-hidden", "true");
-          const label = holder.dataset.fileLabel, size = typeof result.view.size_bytes === "number" ? attachmentSize(result.view.size_bytes) : "";
-          const sub = document.createElement("span"); sub.className = "reply-file-sub"; sub.textContent = [label && label !== file.name && label !== path ? label : "", size].filter(Boolean).join(" · ");
           const text = document.createElement("span"); text.className = "reply-file-text"; text.append(name, sub);
           card.append(mark, text);
+          download.classList.add("btn-primary");
         }
         card.classList.add("reply-file-card"); card.dataset.filePath = path;
-        const download = action("Download", `Download ${file.name}`, !open);
-        const copy = action("Copy path", `Copy path for ${file.name}`);
-        download.onclick = () => { void save(); };
-        copy.onclick = () => {
-          const clipboard = document.defaultView?.navigator.clipboard;
-          void (clipboard ? clipboard.writeText(path) : Promise.reject()).then(() => { copy.textContent = "Copied"; }, () => { copy.textContent = "Copy failed · retry"; });
-        };
-        card.append(actions, failure);
+        actions.append(...(open ? [open] : []), download, copy);
+        card.append(unseen, actions, failure);
         downloads.set(card, save);
         holder.replaceWith(card);
         offerDownloadAll(reply());

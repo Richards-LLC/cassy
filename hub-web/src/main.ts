@@ -1064,7 +1064,7 @@ function createConnection(machine: StoredMachine): HubConnectionSupervisor {
       cachedCatalogs.delete(machine.id);
       const changed = items.filter(item => {
         const prior = previous.get(item.name);
-        return item.database_id !== prior?.database_id || item.operator_feed_id !== prior?.operator_feed_id;
+        return !prior || item.database_id !== prior.database_id || item.operator_feed_id !== prior.operator_feed_id;
       });
       if (!conversationPersistenceBlocked.has(machine.id)) {
         catalogCache.save(machine.id, items);
@@ -3528,9 +3528,11 @@ const sendJournal = new CommanderJournal(window.indexedDB, async (scope: Deliver
   if (conversationPersistenceBlocked.has(scope.hub)) return undefined;
   const snapshot = await catalog.snapshot();
   const machine = snapshot.machines.find((item) => item.id === scope.hub && item.baseUrl === scope.baseUrl && item.deviceId === scope.device);
-  return machine && deliveryScope(machine, scope.session).accountState !== "unsupported" ? credentialFence(machine) : undefined;
+  if (!machine) return undefined;
+  const accepted = deliveryScope(machine, scope.session);
+  return accepted.accountState !== "unsupported" && scopeKey(accepted) === scopeKey(scope) ? credentialFence(machine) : undefined;
 });
-sendJournal.onPurge = async hub => {
+sendJournal.onRemoved = hub => {
   for (const key of [...conversationHistories.keys()]) if (key.startsWith(hub + ":")) {
     releaseThread(key);
     conversationHistories.delete(key);
@@ -3539,6 +3541,9 @@ sendJournal.onPurge = async hub => {
     persistedSends.delete(key);
   }
   restoredMachines.delete(hub);
+  if (selectedMachineId === hub) render();
+};
+sendJournal.onPurge = async hub => {
   await inboxStore.removeMachine(hub);
   if (operatorInbox) await (await operatorInbox).changed();
 };
@@ -3584,7 +3589,7 @@ sendJournal.onChange = () => {
       }
     }
     updateConversationViews(); renderConversationList();
-  }).catch(() => {  });
+  }).catch(() => toast("Could not restore saved conversations. Reload to retry.", { failure: true }));
 };
 
 const readmittedCredentials = new Set<string>();
@@ -3693,7 +3698,8 @@ async function flushDeviceReplyWrites(): Promise<void> {
       const snapshot = saved.some(Boolean) ? await catalog.snapshot().catch(() => undefined) : undefined;
       writes.forEach(({ scope, machine, session, reply, fence, done }, index) => {
         try {
-          if (scope.databaseId !== sessions.get(machine.id)?.find(item => item.name === session)?.database_id) return;
+          const owner = sessions.get(machine.id)?.find(item => item.name === session);
+          if (scope.databaseId !== owner?.database_id || scope.feedId !== owner?.operator_feed_id) return;
           if (!saved[index]) { markReplyNotKept(machine, session, reply); return; }
           const current = snapshot?.machines.find(item => item.id === machine.id && item.deviceId === machine.deviceId && item.baseUrl === machine.baseUrl);
           if (!current || current.credentialId !== fence.credentialId || credentialFence(current).generation !== fence.generation || conversationPersistenceBlocked.has(machine.id)) return;

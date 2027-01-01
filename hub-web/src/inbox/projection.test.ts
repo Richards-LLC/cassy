@@ -118,12 +118,23 @@ describe("inbox projection", () => {
     const events = [
       event(hubTurn({ prompt_id: 7, target: "operator", prompt: "first", factory_session: "a" })),
       event(hubTurn({ prompt_id: 8, target: "operator", prompt: "other", factory_session: "b" })),
-      event(reply),
-      event(reply),
+      event(reply, { eventId: "original" }),
+      event(reply, { eventId: "original" }),
+      event(hubTurn({ ...reply.snapshot, database_id: "other" })),
       event(hubTurn({ prompt_id: 10, target: "operator", prompt: "elsewhere", factory_session: "a" }), { hubId: "hub-2" }),
     ];
     const threads = inboxThreads(events, "hub-1");
     expect([...threads.keys()]).toEqual(["a", "b"]);
-    expect(threads.get("a")!.map((turn) => (turn.kind === "reply" ? turn.notificationId : 0))).toEqual([7, 9]);
+    expect(threads.get("a")!.map((turn) => (turn.kind === "reply" ? turn.notificationId : 0))).toEqual([7, 9, 9]);
+  });
+
+  it("restores a split UTF-8 turn only from a complete verified route", () => {
+    const prompt = "界".repeat(32_000) + " Last line.";
+    const bytes = new TextEncoder().encode(JSON.stringify({ database_id: "db", event_id: "original", factory_session: "s", prompt_id: 42, target: "operator", prompt }));
+    const parts = [0, 1, 2].map(index => event({ type: "cas.operator.part", v: 1, event_id: "original", index, count: 3,
+      bytes: Buffer.from(bytes.subarray(index * 32768, (index + 1) * 32768)).toString("base64url") },
+      { eventId: "original_part_0000000" + index }));
+    expect(inboxThreads([parts[0], { ...parts[1], verification: "unverified" }, parts[2]], "hub-1").size).toBe(0);
+    expect(inboxThreads([parts[2], parts[0], parts[1], parts[0]], "hub-1").get("s")).toMatchObject([{ message: prompt, eventId: "original", databaseId: "db" }]);
   });
 });

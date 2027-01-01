@@ -213,12 +213,12 @@ test("HUB-J4 a short status shows its callout and bold, not their markers", jour
       const callout = log.getByRole("complementary", { name: "Warning", exact: true });
       await expect(callout).toContainText("Blocked: the queue is red");
       await expect(callout.getByRole("strong").filter({ hasText: "Blocked:" })).toHaveText("Blocked:");
-      const line = log.getByTestId("coalesce");
+      const line = log.getByTestId("conversation-turn").filter({ hasText: "Merged." });
       await expect(line.getByRole("strong")).toHaveText("Merged.");
       await expect(log).not.toContainText("**");
       await expect(log).not.toContainText("[!WARNING]");
       const [bold, box] = await Promise.all([line.getByRole("strong").boundingBox(), line.boundingBox()]);
-      expect(box!.height).toBeLessThan(3 * 24 + 20);
+      expect(await line.evaluate(node => node.scrollHeight <= node.clientHeight + 1)).toBe(true);
       expect(bold!.y - box!.y).toBeLessThan(16);
       await log.getByRole("group").filter({ has: page.getByRole("complementary", { name: "Warning", exact: true }) }).screenshot({ path: testInfo.outputPath(`status-callout-${width}-${colorScheme}.png`) });
       await line.screenshot({ path: testInfo.outputPath(`status-bold-${width}-${colorScheme}.png`) });

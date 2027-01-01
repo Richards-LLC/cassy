@@ -2,7 +2,6 @@
 import { describe, expect, it } from "vitest";
 import { ConversationHistory, type ConversationEvent } from "./conversation-history";
 import { blockerEvidence, cellTone, clockLabel, dayLabel, messageBlocks, shownTimes, stampLabel, tableCsv, threadModel, type ThreadGroup } from "./thread-model";
-import ROW_20812 from "./fixtures/hub-row-20812.txt?raw";
 import type { OperatorReply, OperatorTurnKind } from "./types";
 
 const NOW = new Date(2026, 8, 21, 10, 0).getTime();

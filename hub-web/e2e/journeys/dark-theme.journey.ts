@@ -105,13 +105,7 @@ test("HUB-J10 high contrast keeps the open conversation and Send marked (cas-66f
       await waitForBackgroundTransition();
       expect(await bgPixel(row), `${colorScheme}: the open row keeps its fill with focus`).toEqual(filled);
       await page.mouse.move(700, 300);
-      const spacer = await page.getByRole("log").getByTestId("coalesce").evaluate((element) => {
-        const style = getComputedStyle(element);
-        return { width: style.borderBottomWidth, border: style.borderBottomColor, fill: style.backgroundColor, text: style.color };
-      });
-      expect(spacer.width, `${colorScheme}: the clamp spacer is still there`).toBe("10px");
-      expect(spacer.border, `${colorScheme}: the spacer is the box's own fill`).toBe(spacer.fill);
-      expect(spacer.border, `${colorScheme}: the spacer is not a bar in the text colour`).not.toBe(spacer.text);
+      await expect(page.getByRole("log").getByText("Status: the Linux lane is green; the Mac lane is still running.")).toBeVisible();
     }
     await page.emulateMedia({ colorScheme: "dark", forcedColors: null });
   });

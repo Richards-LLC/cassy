@@ -234,10 +234,6 @@ test(
         await expect(page.getByRole("log")).toContainText(message, {
           timeout: 15_000,
         });
-        const more = page
-          .getByRole("log")
-          .getByRole("button", { name: "Show full update", exact: true });
-        if (await more.isVisible()) await more.click();
         await expect(
           page.getByRole("log").getByText(message, { exact: true }),
         ).toHaveCount(1);

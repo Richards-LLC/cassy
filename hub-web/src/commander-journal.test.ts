@@ -491,7 +491,7 @@ describe("atomic Commander journal", () => {
       vi.useRealTimers(); vi.restoreAllMocks();
     }
   });
-  it("storage failure and oversized content authorize neither send nor application ACK", async () => {
+  it("failed storage withholds ACK and the send limit does not truncate replies", async () => {
     const a = new CommanderJournal(undefined, async () => fence, () => 1_000, false);
     expect(await a.reconcile(scope, [], [send("a")], fence)).toBe("not-saved");
     expect(a.storageFailure).toBeTruthy();
@@ -499,7 +499,9 @@ describe("atomic Commander journal", () => {
     expect(await a.persistReply(scope, reply, fence)).toBe(false);
     const { b } = journals();
     expect(await b.reconcile(scope, [], [{ ...send("a"), text: "x".repeat(65_000) }], fence)).toBe("too-long");
-    expect(await b.persistReply(scope, { ...reply, message: "x".repeat(65_000) }, fence)).toBe(false);
+    const message = "界".repeat(65_536) + " Final line.";
+    expect(await b.persistReply(scope, { ...reply, message }, fence)).toBe(true);
+    expect((await b.read(scope)).replies[0].reply.message).toBe(message);
   });
   it("legacy import is commit-once, converting on-wire state to unconfirmed", async () => {
     const { a, b } = journals();
@@ -514,11 +516,11 @@ describe("atomic Commander journal", () => {
   });
 });
 
-async function seedRows(factory: IDBFactory, rows: { sends?: unknown[]; replies?: unknown[] }) {
+async function seedRows(factory: IDBFactory, rows: { sends?: unknown[]; replies?: unknown[]; blocks?: unknown[] }) {
   const db = await new Promise<IDBDatabase>((resolve) => { const open = factory.open(DELIVERY_DB, 1); open.onsuccess = () => resolve(open.result); });
   await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(["sends", "replies"], "readwrite");
-    for (const name of ["sends", "replies"] as const) for (const row of rows[name] ?? []) tx.objectStore(name).put(row);
+    const tx = db.transaction(["sends", "replies", "blocks"], "readwrite");
+    for (const name of ["sends", "replies", "blocks"] as const) for (const row of rows[name] ?? []) tx.objectStore(name).put(row);
     tx.oncomplete = () => resolve(); tx.onabort = () => reject(tx.error);
   }); db.close();
 }
@@ -592,7 +594,40 @@ describe("journal privacy and immutable replay", () => {
     expect(rows.find(row => row.reply.notification_id === 9)).toMatchObject({ persistedAt: 1_000 });
     a.close(); reload.close();
   });
-  it("future account enrollment fails closed until the enrolled journal contract exists", async () => {
+  it("keeps verified history through legacy catalog refresh and consumes a rotated v1 purge before readmission", async () => {
+    const { a, db, make } = journals();
+    const machine = { id: scope.hub, baseUrl: scope.baseUrl, deviceId: scope.device, credentialId: fence.credentialId } as import("./types").StoredMachine;
+    const session = { name: scope.session, supervisor: "supervisor", workers: [], liveness: "live" as const, cloud_project_id: "canonical" };
+    const origin = { ...session, database_id: "original", operator_feed_id: "feed" };
+    await a.catalog(machine, [origin], true);
+    await a.persistReply(deliveryScope(machine, session.name, origin), reply, fence);
+    const other = { ...scope, hub: "unrelated" };
+    await a.persistReply(other, reply, fence);
+    const reload = make();
+    const [saved] = await reload.catalog(machine, [session], false);
+    expect(saved).toEqual(origin);
+    const history = new ConversationHistory();
+    const rows = (await reload.read(scope)).replies;
+    const inbox = { kind: "reply" as const, session: session.name, hubId: scope.hub, sessionId: "s", projectId: "feed",
+      databaseId: "original", notificationId: 43, message: "Inbox only", summary: "", replyTo: null, deviceId: scope.device,
+      eventId: "e", sequence: "1", at: new Date(2_000).toISOString(), attachments: [] };
+    reload.restore(history, { ...saved, operator_feed_id: undefined }, rows, [inbox, { ...inbox, databaseId: "other" }]);
+    expect(history.events).toHaveLength(0);
+    expect(history.earlierSessions()[0].events.map(row => row.kind === "reply" && row.value.message)).toEqual(["Reply", "Inbox only"]);
+    history.resetOrigin();
+    reload.restore(history, { ...origin, database_id: "replacement" }, rows, [inbox, { ...inbox, databaseId: undefined }]);
+    expect(history.events).toHaveLength(0);
+    expect(history.earlierSessions()[0].events).toHaveLength(1);
+    await seedRows(db, { blocks: [{ key: JSON.stringify(["revoked", scope.hub, "rotated"]), credentialId: "rotated" }] });
+    reload.onPurge = async () => { throw Error("inbox cleanup interrupted"); };
+    await expect(reload.read(scope)).rejects.toThrow("interrupted");
+    const retry = make();
+    retry.onPurge = vi.fn(async () => {});
+    expect((await retry.read(scope)).replies).toHaveLength(0);
+    expect(retry.onPurge).toHaveBeenCalledWith(scope.hub);
+    expect((await retry.read(other)).replies).toHaveLength(1);
+  });
+  it("incomplete account enrollment fails closed", async () => {
     const { a } = journals();
     const machine = { id: scope.hub, baseUrl: scope.baseUrl, deviceId: scope.device, accountEnrollment: { state: "enrolled", account_id: "next-account" } };
     const future = deliveryScope(machine as never, scope.session);

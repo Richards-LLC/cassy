@@ -1061,7 +1061,7 @@ for (const variant of variants) {
               await hub.up("atlas");
             }
             await expect(connection(page)).toHaveAttribute("data-phase", "live", { timeout: 30_000 });
-            await expect(log.getByTestId("coalesce")).toHaveText("Building the report");
+            await expect(log.getByText("Building the report", { exact: true })).toHaveText("Building the report");
             if (layout === "block") {
               await expect(turn.locator("strong")).toHaveText("Review bundle");
               await expect(turn.getByRole("listitem")).toHaveText("Ready for review");

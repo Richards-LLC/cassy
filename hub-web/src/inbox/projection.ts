@@ -56,7 +56,7 @@ export interface InboxQueuedCommand {
 
 export type InboxTurn = InboxMessage | InboxReply | InboxQueuedCommand;
 
-const TURN_KINDS = new Set(["answer", "status", "receipt", "ask", "blocker"]);
+const TURN_KINDS = new Set(["answer", "status", "receipt", "ask", "blocker", "progress"]);
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : null;

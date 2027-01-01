@@ -268,7 +268,7 @@ test("HUB-J3 reply application ACK follows real IndexedDB commit and replay dedu
     const put = IDBObjectStore.prototype.put;
     IDBObjectStore.prototype.put = function(this: IDBObjectStore, ...args: Parameters<IDBObjectStore["put"]>) {
       const tx = this.transaction;
-      if (this.name === "replies" && !tagged.has(tx)) {
+      if (this.name === "blocks" && args[0]?.reply && !tagged.has(tx)) {
         tagged.add(tx);
         tx.addEventListener("complete", () => events.push("reply-commit"));
       }
@@ -278,8 +278,8 @@ test("HUB-J3 reply application ACK follows real IndexedDB commit and replay dedu
     IDBDatabase.prototype.transaction = function(this: IDBDatabase, stores: string | string[], mode?: IDBTransactionMode, options?: IDBTransactionOptions) {
       const scope = typeof stores === "string" ? [stores] : [...stores];
       if (mode === "readwrite" && scope.includes("replies") && scope.includes("blocks")) {
-        const restoreRead = transact.call(this, "replies", "readwrite");
-        restoreRead.objectStore("replies").getAll();
+        const restoreRead = transact.call(this, "blocks", "readwrite");
+        restoreRead.objectStore("blocks").getAll();
         restoreRead.addEventListener("complete", () => events.push("restore-read"));
       }
       return transact.call(this, stores, mode, options);

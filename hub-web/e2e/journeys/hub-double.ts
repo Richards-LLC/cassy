@@ -30,6 +30,8 @@ export type Session = {
   last_activity_at?: string;
   last_activity?: string;
   cloud_project_id?: string;
+  database_id?: string;
+  operator_feed_id?: string;
   harness?: "claude" | "codex" | "grok" | "agy" | "opencode";
   model?: string;
   effort?: string;

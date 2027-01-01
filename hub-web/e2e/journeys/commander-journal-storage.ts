@@ -7,9 +7,10 @@ export async function journalRows(page: Page, store: "sends" | "replies") {
     request.onerror = () => reject(request.error);
     request.onsuccess = () => {
       const db = request.result;
-      const tx = db.transaction(store, "readonly");
-      const read = tx.objectStore(store).getAll();
-      tx.oncomplete = () => { db.close(); resolve(read.result); };
+      const name = store === "replies" ? "blocks" : store;
+      const tx = db.transaction(name, "readonly");
+      const read = tx.objectStore(name).getAll();
+      tx.oncomplete = () => { db.close(); resolve(read.result.filter(row => store === "sends" || row.reply)); };
       tx.onabort = () => { db.close(); reject(tx.error); };
     };
   }), store);

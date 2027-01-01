@@ -269,16 +269,13 @@ async fn status_separates_rejected_starts_from_a_busy_background_worker() {
 
     // A leased worker whose turn ended in an error, on its first CPU sample.
     use std::os::unix::process::CommandExt;
-    struct Harness(std::process::Child);
-    impl Drop for Harness {
-        fn drop(&mut self) {
-            let _ = self.0.kill();
-            let _ = self.0.wait();
-        }
-    }
-    let _harness = Harness(
-        std::process::Command::new("sleep").arg0("codex").arg("60").env("CAS_AGENT_NAME", "failed").spawn().unwrap(),
-    );
+    let _harness = std::process::Command::new("/bin/sh")
+        .arg0("codex")
+        .args(["-c", "read line"])
+        .env("CAS_AGENT_NAME", "failed")
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
     let clone = tempfile::tempdir().unwrap();
     let sessions = account.path().join("sessions/2027/01/01");
     std::fs::create_dir_all(&sessions).unwrap();

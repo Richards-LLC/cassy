@@ -1,6 +1,35 @@
 //! Supervisor-owned task actions: epic adoption, authority, cancel, request-changes and worktree resolution.
 use super::*;
 
+/// Include the local rejection in the synced decision. Keep verifier text on
+/// labelled lines so it cannot introduce task markers or supervisor commands.
+fn verifier_blockers(core: &CasCore, task_id: &str, reason: &str) -> Option<String> {
+    let verdicts = core.open_verification_store().ok()?.get_for_task(task_id).ok()?;
+    let verdict = verdicts.iter().find(|v| v.is_rejected())?;
+    let identity = match verdict.dispatch_id.as_deref() {
+        Some(dispatch) if reason.contains(dispatch) => return None,
+        Some(dispatch) => format!("dispatch_id={dispatch}"),
+        None => format!("verification_id={}", verdict.id),
+    };
+    let compact = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ")
+        .chars().take(400).collect::<String>();
+    let mut block = format!("\nVERIFIER_BLOCKERS {identity}");
+    for issue in verdict.issues.iter().filter(|issue| verdict.is_blocking_issue(issue)) {
+        let repro = issue.triage.repro.as_deref().unwrap_or(&issue.problem);
+        block.push_str(&format!("\n- {} | category={} | repro={}",
+            compact(&issue.location()), compact(&issue.category), compact(repro)));
+    }
+    if verdict.blocking_count() == 0 {
+        block.push_str(&format!("\n- {}", compact(&verdict.summary)));
+    }
+    if let Some(line) = verdict.summary.lines().find(|line| line.starts_with("Simplest safe version:"))
+        && !block.contains(&compact(line))
+    {
+        block.push_str(&format!("\n{}", compact(line)));
+    }
+    Some(block)
+}
+
 impl CasCore {
     /// Resolve the authority shared by every supervisor-owned non-delivery
     /// outcome. Callers map the typed failure into operation-specific text,
@@ -733,13 +762,14 @@ impl CasCore {
                 task.id, source_commits.join(", "), task.status
             )));
         }
+        let blockers = verifier_blockers(self, &task.id, &req.reason).unwrap_or_default();
         if already_reopened {
             super::super::super::repeat_review::refuse_past_limit(&self.cas_root, &task.id)?;
             let outcome = cas_store::record_changes_for_reopened_task(
                 &self.cas_root,
                 &task.id,
                 &supervisor_id,
-                &req.reason,
+                &format!("{}{blockers}", req.reason.trim()),
                 &source_commits,
             )
             .map_err(|error| {
@@ -840,7 +870,7 @@ impl CasCore {
                             format!("task request_changes could not record the class audit: {error}")))?;
                 }
                 cas_store::request_changes_for_reviewed_delivery(
-                    &self.cas_root, &task.id, &supervisor_id, reason, &source_commits, reviewed,
+                    &self.cas_root, &task.id, &supervisor_id, &format!("{reason}{blockers}"), &source_commits, reviewed,
                     observed_open.then_some(&task),
                 ).map_err(|error| super::super::super::repeat_review::transition_error(error))
             },

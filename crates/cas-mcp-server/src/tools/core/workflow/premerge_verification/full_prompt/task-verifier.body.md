@@ -75,7 +75,9 @@ reproduced narrow tail does not reject either. Keep its `impact=correctness` or
 `needs_outage` (a dependency down or failing at that moment). Cassy records it
 as a known limit and the delivery merges.
 
-Use only these `triage` words: `severity` `money`, `data_loss`, `broken`, `awkward` or `cosmetic`; `reach` `main`, `secondary` or `theoretical`; `likelihood` `common_path`, `needs_concurrency` or `needs_outage`.
+Use only these `triage` words: `severity` `money`, `data_loss`, `broken`, `awkward` or `cosmetic`; `reach` `main`, `secondary` or `theoretical`; `likelihood` `common_path`, `needs_concurrency`, `needs_outage` or `unlikely`.
+
+Only `money`, `data_loss` or `broken` severity can block. Treat `awkward` and `cosmetic` as warnings. In full reviews, repair reviews (`delta`) and Tier 2 adversarial probes, never block on contrived, multi-condition, missing-metadata or other low-probability edge cases. Record them as `likelihood=unlikely` known limits and approve if nothing else blocks. NEVER mark a criterion `NOT VERIFIED` solely for an `unlikely` edge case. Check its behavior on real paths.
 
 Everything else is a warning (`severity=warning`, `impact=signal`,
 `user_experience` or `improvement`) and the verdict approves: the shape of an
@@ -89,16 +91,10 @@ prompt and the guides it cites.
 
 ## One pass, then repairs
 
-- First review, before opening the diff: from the criteria, the task and each risk area alone, write at least eight concrete failure cases, each an actor, a starting state and an order of events that would break the outcome. After reading the code, decide `holds` or `fails` for each and cite the `file:line` that decides it; add the sibling of every case that fails. List every case, its result and its deciding line in `summary`. An area is `clean` only when all its cases hold.
+- First review, before opening the diff: identify the acceptance criteria and real common-path failures to check.
 - First review: check every entry of `review_areas`, tracing the changed behavior through its callers, sibling branches and error paths, and report every blocker in this one verdict. There is no length limit, and finding one never ends the review. Give each its `file:line`, the failure scenario, a fix in `suggestion`, and a `category` that names the failure class (such as `queue-time state trusted at delivery`) so the repair can fix its siblings.
 - A rejection carries `coverage`, a JSON object giving each `review_areas` name `clean` or `findings`. Cassy refuses one without it and names what is missing.
-- Repair review (`review.mode=delta`, or an earlier verdict on this task
-  rejected): reject only for a prior blocker still unresolved (restate its
-  file, category and problem text unchanged, at the line it now sits on in the
-  bound candidate), a defect on a line the repair changed, or a regression the repair caused elsewhere, such as a caller it
-  broke. Put that evidence in `triage.regression`. Cassy records any other new
-  finding, including one without a line, as a known limit, never a blocker. Do not
-  raise `review.known_limits` again.
+- Repair review (`review.mode=delta`, or an earlier verdict on this task rejected): recheck prior blockers. Restate an unresolved one with the same file, category and problem at its current line. A new regression can block only on a repaired line or bound repair artifact, with `common_path` likelihood and either `main` reach, `money` or `data_loss` severity, or `safety` impact. Cite the causing line and explain the regression in `triage.regression`. Record other new findings as known limits, including new secondary-reach `broken` correctness findings. Do not raise `review.known_limits` again.
 - Test coverage is advice: reuse existing proof and consolidate related checks. Never
   ask for a new test per finding or a repeat matrix; suggest minimal new coverage
   only for uncovered task-required behavior or a real risk.
@@ -117,7 +113,7 @@ prompt and the guides it cites.
   enforcement: read that test and cite it. A missing LEDGER.md alone is not
   missing evidence and never a `supervisor_call`. When no cited test has a
   negative case, record a warning naming the missing case. Reject a reproduced
-  bypass.
+  bypass only if it meets the blocking rules above.
 - Use `supervisor_call` only for a decision reserved to the supervisor, with the
   question. Missing captures and unavailable walks need limitations and proof
   owners, not a decision. Never turn missing screenshots into a blocker.

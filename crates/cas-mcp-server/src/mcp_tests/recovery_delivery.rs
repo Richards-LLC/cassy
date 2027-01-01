@@ -276,7 +276,11 @@ async fn request_changes_is_idempotent_on_auto_reopened_task_cas_6ef5() {
     verdict.agent_id = Some(supervisor.id.clone());
     verdict.issuer_agent_id = Some(supervisor.id.clone());
     verdict.dispatch_id = Some(dispatch.id.clone());
-    verdict.summary = "Missing backfill SQL".into();
+    verdict.summary = "Simplest safe version: backfill before migration\nMissing backfill SQL".into();
+    let mut blocker = cas_types::VerificationIssue::new("migrate.sql".into(), "backfill".into(), "Rows lost".into());
+    blocker.line = Some(17);
+    blocker.triage.repro = Some("upgrade a populated database".into());
+    verdict.add_issue(blocker);
     use cas_store::VerificationStore as _;
     {
         let mut conn = rusqlite::Connection::open(cas_dir.join("cas.db")).unwrap();
@@ -321,6 +325,9 @@ async fn request_changes_is_idempotent_on_auto_reopened_task_cas_6ef5() {
     assert_eq!(after_first.deliverables.delivery_cycle, cycle_before);
     assert_eq!(after_first.deliverables.premerge_repair, Some(repair_before.clone()));
     assert_eq!(after_first.notes.matches(reason1).count(), 1);
+    assert!(after_first.notes.contains(&format!("VERIFIER_BLOCKERS dispatch_id={}", dispatch.id)));
+    assert!(after_first.notes.contains("migrate.sql:17 | category=backfill | repro=upgrade a populated database"));
+    assert!(after_first.notes.contains("Simplest safe version: backfill before migration"));
     let prompts_after_first = crate::store::open_prompt_queue_store(&cas_dir).unwrap()
         .peek_all(50).unwrap().into_iter().filter(|p| p.target == worker.name).count();
     assert_eq!(prompts_after_first, 1);
@@ -343,7 +350,8 @@ async fn request_changes_is_idempotent_on_auto_reopened_task_cas_6ef5() {
     in_progress.description = "concurrently updated description".into();
     tasks.update(&in_progress).unwrap();
 
-    let reason2 = "Also verify idempotency for the review finding";
+    let reason2 = format!("Also verify idempotency for {}", dispatch.id);
+    let reason2 = reason2.as_str();
     let third = text(core.cas_task_request_changes(Parameters(crate::tools::TaskRequestChangesRequest {
         class_audit: None, id: task.id.clone(), reason: reason2.into(),
     })).await.expect("request_changes on auto-reopened InProgress must succeed"));
@@ -358,6 +366,7 @@ async fn request_changes_is_idempotent_on_auto_reopened_task_cas_6ef5() {
     assert_eq!(after_third.deliverables.delivery_cycle, cycle_before);
     assert_eq!(after_third.deliverables.premerge_repair, Some(repair_before.clone()));
     assert_eq!(after_third.notes.matches(reason2).count(), 1);
+    assert_eq!(after_third.notes.matches("VERIFIER_BLOCKERS").count(), 1);
     let lease_after = agents.get_lease(&task.id).unwrap().expect("active lease must be preserved");
     assert_eq!((lease_after.agent_id, lease_after.epoch), (worker.id.clone(), lease.epoch));
     assert_eq!(

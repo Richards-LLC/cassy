@@ -543,6 +543,13 @@ fn repair_review_blocks_only_repaired_code_or_regressions_cas_aa157() {
 
     let (first, review) = dispatch(&task);
     assert_eq!(review["reason"], "first_review");
+    let secondary = serde_json::json!({"severity":"broken", "reach":"secondary", "repro":"scan the merged pair"});
+    let mut rare = secondary.clone();
+    rare["likelihood"] = "rare_edge_case".into();
+    let (verdict, severities) = judge(&first, verified, &[
+        finding("src/detect.ts", 5, "correctness", "Legacy invoice lacks optional metadata", &rare)]);
+    assert_eq!((verdict.status, severities), (Approved, vec![Warning]));
+    assert!(cas_types::review_issue_is_known_limit(&verdict.issues[0]));
     let (verdict, severities) = judge(&first, verified, &[
         finding("src/detect.ts", 5, "correctness", "A paid order still counts as open", &likely),
         finding("src/service.ts", 25, "error_handling", "An unavailable mirror hides payments", &outage)]);
@@ -584,19 +591,35 @@ fn repair_review_blocks_only_repaired_code_or_regressions_cas_aa157() {
     assert!(verdict.summary.starts_with("Known limits: 2 finding(s)"), "{}", verdict.summary);
     let file_only = serde_json::json!({"file":"src/detect.ts", "category":"correctness", "severity":"blocking",
         "impact":"correctness", "problem":"Totals ignore credit notes", "triage":likely});
+    std::fs::create_dir_all(repo.join("docs/qa")).unwrap();
+    std::fs::write(repo.join("docs/qa/journeys.yaml"),
+        "main_journeys: [billing]\njourneys:\n- id: billing\n  status: live\n").unwrap();
+    let repaired = |triage: &serde_json::Value| finding("src/detect.ts", 32, "correctness", "The fallback drops the last order", triage);
+    let mut safety = repaired(&secondary);
+    safety["impact"] = "safety".into();
+    let mut loss = secondary.clone();
+    loss["severity"] = "data_loss".into();
+    let mut main = secondary.clone();
+    main["reach"] = "main".into();
+    main["journey"] = "billing".into();
     for (summary, issue, status, severity) in [
+        (verified, repaired(&secondary), Approved, Warning),
+        (verified, repaired(&main), Rejected, Blocking),
+        (verified, repaired(&loss), Rejected, Blocking),
+        (verified, safety, Rejected, Blocking),
         (verified, finding("src/detect.ts", 33, "correctness", "The mirror cache never expires", &likely), Approved, Warning),
         (verified, finding("src/detect.ts", 1, "correctness", "The header names the wrong owner", &likely), Approved, Warning),
         (verified, file_only, Approved, Warning),
-        (verified, finding("src/detect.ts", 7, "correctness", "A reopened invoice stays paid", &likely), Rejected, Blocking),
+        (verified, finding("src/detect.ts", 7, "correctness", "A reopened invoice stays paid", &secondary), Rejected, Blocking),
         (verified, finding("src/detect.ts", 20, "correctness", "A reopened invoice stays paid", &likely), Approved, Warning),
-        (verified, finding("src/detect.ts", 32, "correctness", "The fallback drops the last order", &likely), Rejected, Blocking),
-        (verified, finding("src/service.ts", 20, "correctness", "Report totals skip merged deals", &regression), Rejected, Blocking),
+        (verified, repaired(&regression), Rejected, Blocking),
+        (verified, finding("src/service.ts", 20, "correctness", "Report totals skip merged deals", &regression), Approved, Warning),
         ("AC1: NOT VERIFIED - totals still include paid orders",
             finding("src/service.ts", 20, "correctness", "Report totals skip merged deals", &likely), Rejected, Warning),
     ] {
         let (verdict, severities) = judge(&third, summary, &[issue.clone()]);
         assert_eq!((verdict.status, severities), (status, vec![severity]), "{issue}");
+        assert_eq!(cas_types::review_issue_is_known_limit(&verdict.issues[0]), severity == Warning);
     }
 }
 

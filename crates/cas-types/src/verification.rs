@@ -948,6 +948,8 @@ pub enum FindingLikelihood {
     CommonPath,
     NeedsConcurrency,
     NeedsOutage,
+    #[serde(alias = "unlikely_edge_case", alias = "rare_edge_case", alias = "rare", alias = "edge_case")]
+    Unlikely,
 }
 
 /// A missing runtime reproduction is theoretical, including old verdicts.
@@ -990,11 +992,6 @@ impl FindingTriage {
             }
         }
         replaced
-    }
-
-    /// A repair-round finding outside the repaired code needs this evidence.
-    pub fn is_regression(&self) -> bool {
-        self.regression.as_deref().is_some_and(|text| !text.trim().is_empty())
     }
 
     /// A reproduced finding on an undeclared journey cannot claim main reach;
@@ -1161,6 +1158,7 @@ pub fn review_issue_blocks_today(issue: &VerificationIssue) -> bool {
         && issue.impact.is_some_and(ReviewImpact::blocks)
         && issue.triage.reach != FindingReach::Theoretical
         && issue.triage.likelihood == FindingLikelihood::CommonPath
+        && matches!(issue.triage.severity, FindingSeverity::Money | FindingSeverity::DataLoss | FindingSeverity::Broken)
 }
 
 /// cas-aa157: a reproduced correctness or safety finding recorded without
@@ -1526,6 +1524,12 @@ mod tests {
         let issue = VerificationIssue::new("src/save.rs".into(), "correctness".into(), "Code-read finding".into());
         let value = serde_json::to_value(&issue).unwrap();
         assert_eq!(value["triage"]["reach"], "theoretical");
+        for word in ["unlikely", "unlikely_edge_case", "rare_edge_case", "rare", "edge_case"] {
+            let mut wire = serde_json::json!({"likelihood": word});
+            assert!(FindingTriage::replace_unknown_words(&mut wire, true).is_empty());
+            let triage: FindingTriage = serde_json::from_value(wire).unwrap();
+            assert_eq!(serde_json::to_value(triage).unwrap()["likelihood"], "unlikely");
+        }
         let mut wire = value;
         wire["triage"] = serde_json::json!({"severity":"money", "reach":"main", "journey":"save", "repro":"save charged twice"});
         let restored: VerificationIssue = serde_json::from_value(wire).unwrap();

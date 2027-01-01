@@ -1,4 +1,5 @@
 use super::*;
+use cas_types::{FindingLikelihood, FindingReach, FindingSeverity, ReviewImpact};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 struct Scope {
@@ -438,40 +439,31 @@ fn issue_matches_repair_artifact(
     })
 }
 
-/// cas-aa157: on a repair review, whether each finding may block. Lines are
-/// in the coordinates of the commit each review read (the bound candidate).
-/// A finding may block when:
-/// - its line was written by a repair commit since the prior reviewed head
-///   (blame of the current candidate; target commits merged in do not count);
-/// - it restates an unresolved prior blocker: same file, category and problem
-///   text, at that blocker's line carried into the current candidate;
-/// - or it carries `triage.regression` evidence.
-/// Every other finding, including one without a line, is a known limit. The
-/// scope is recorded on every route, so the next repair can be judged. A
-/// first review, a rewritten history or a missing prior scope keeps every
-/// finding.
+/// A repair can reopen a prior blocker or cause a serious common-path regression.
+/// Locate both in the bound candidate, excluding lines from unrelated target merges.
 pub fn repair_may_block(core: &CasCore, task: &Task, dispatch: &VerificationDispatch, issues: &[VerificationIssue])
     -> Result<Vec<bool>, String>
 {
     let parent = core.open_task_store().map_err(|e| e.message.to_string())?
         .get_parent_epic(&task.id).map_err(|e| e.to_string())?;
     let current = record(core, task, parent.as_ref(), dispatch)?;
-    let all = Ok(vec![true; issues.len()]);
-    if !task.notes.contains(cas_store::REQUEST_CHANGES_AUDIT_PREFIX) { return all; }
+    if !task.notes.contains(cas_store::REQUEST_CHANGES_AUDIT_PREFIX) { return Ok(vec![true; issues.len()]); }
     let history = reviewed_history(core, task, &dispatch.id)?;
-    let Some(prior) = history.first() else { return all; };
-    let Some(prior_dispatch) = prior.dispatch_id.as_deref() else { return all; };
-    let previous: Scope = match std::fs::read(path(&core.cas_root, prior_dispatch)) {
-        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| e.to_string())?,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return all,
-        Err(error) => return Err(error.to_string()),
-    };
-    let Some(current) = current else { return all; };
+    let Some(prior) = history.first() else { return Ok(vec![true; issues.len()]); };
+    let blockers: Vec<_> = prior.issues.iter().filter(|issue| prior.is_blocking_issue(issue)).collect();
+    let same_finding = |a: &VerificationIssue, b: &VerificationIssue| normalized(&a.file) == normalized(&b.file)
+        && a.category == b.category && a.problem.split_whitespace().eq(b.problem.split_whitespace());
+    // Without a comparable source boundary only exact restatements are identifiable.
+    let unbound = || Ok(issues.iter().map(|issue| blockers.iter().any(|old|
+        same_finding(old, issue) && old.line == issue.line)).collect());
+    let Some(prior_dispatch) = prior.dispatch_id.as_deref() else { return unbound(); };
+    let Some(previous) = read_recorded(&core.cas_root, prior_dispatch)? else { return unbound(); };
+    let Some(current) = current else { return unbound(); };
     let earlier = cas_store::get_verification_dispatch(&core.cas_root, prior_dispatch).map_err(|e| e.to_string())?;
-    let (Some(was), Some(now)) = (earlier.repository.as_ref(), dispatch.repository.as_ref()) else { return all; };
+    let (Some(was), Some(now)) = (earlier.repository.as_ref(), dispatch.repository.as_ref()) else { return unbound(); };
     let (was, now) = (was.head_commit.as_str(), now.head_commit.as_str());
     let repo = &current.repository;
-    if git(repo, &["merge-base", "--is-ancestor", &previous.head, &current.head]).is_err() { return all; }
+    if git(repo, &["merge-base", "--is-ancestor", &previous.head, &current.head]).is_err() { return unbound(); }
     let repairs: std::collections::BTreeSet<String> = git(repo, &["rev-list", current.head.as_str(),
         &format!("^{}", previous.head), &format!("^{}", current.base)])?.lines().map(str::to_owned).collect();
     let owned: std::collections::BTreeSet<&str> =
@@ -498,7 +490,6 @@ pub fn repair_may_block(core: &CasCore, task: &Task, dispatch: &VerificationDisp
     }
     // Each prior blocker's line carried into the current candidate.
     let mut moved = std::collections::BTreeMap::<&str, Vec<((usize, usize), (usize, usize))>>::new();
-    let blockers: Vec<&VerificationIssue> = prior.issues.iter().filter(|issue| prior.is_blocking_issue(issue)).collect();
     for issue in &blockers {
         let file = normalized(&issue.file);
         if !is_repo_relative_pathspec(file)
@@ -514,9 +505,7 @@ pub fn repair_may_block(core: &CasCore, task: &Task, dispatch: &VerificationDisp
     }
     Ok(issues.iter().map(|issue| {
         let file = normalized(&issue.file);
-        let restates = |earlier: &&VerificationIssue| normalized(&earlier.file) == file
-            && earlier.category == issue.category
-            && earlier.problem.split_whitespace().eq(issue.problem.split_whitespace())
+        let restates = |earlier: &&VerificationIssue| same_finding(earlier, issue)
             && match (earlier.line, issue.line) {
                 (None, None) => true,
                 (Some(was), Some(now)) => match move_line(moved.get(file).map_or(&[][..], Vec::as_slice), was as usize) {
@@ -525,10 +514,13 @@ pub fn repair_may_block(core: &CasCore, task: &Task, dispatch: &VerificationDisp
                 },
                 _ => false,
             };
-        issue.triage.is_regression()
-            || blockers.iter().any(restates)
-            || issue_matches_repair_artifact(issue, &current.repair_artifacts)
-            || issue.line.zip(repaired.get(file)).is_some_and(|(line, lines)| lines.contains(&(line as usize)))
+        let serious = issue.triage.reach == FindingReach::Main
+            || matches!(issue.triage.severity, FindingSeverity::Money | FindingSeverity::DataLoss)
+            || issue.impact == Some(ReviewImpact::Safety);
+        let touched = issue_matches_repair_artifact(issue, &current.repair_artifacts)
+            || issue.line.zip(repaired.get(file)).is_some_and(|(line, lines)| lines.contains(&(line as usize)));
+        blockers.iter().any(restates)
+            || (touched && serious && issue.triage.likelihood == FindingLikelihood::CommonPath)
     }).collect())
 }
 

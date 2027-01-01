@@ -57,6 +57,7 @@ pub(crate) struct MergedLane<'a> {
     pub repo: &'a std::path::Path,
     pub branch: &'a str,
     pub tip: &'a str,
+    pub target_before: Option<&'a str>,
 }
 
 tokio::task_local! {
@@ -415,22 +416,25 @@ impl CasCore {
         {
             return Ok(());
         }
-        self.park_observed_delivery(store, &task, lane.repo, merge_commit, lane.branch, lane.tip)
+        self.park_observed_delivery(store, &task, merge_commit, lane)
     }
 
     fn park_observed_delivery(
         &self,
         store: &dyn cas_store::TaskStore,
         task: &Task,
-        repo: &std::path::Path,
         merge_commit: &str,
-        branch: &str,
-        tip: &str,
+        lane: &MergedLane<'_>,
     ) -> Result<(), String> {
+        let MergedLane { repo, branch, tip, target_before } = *lane;
         let task_id = &task.id;
         let mut parked = task.clone();
         parked.status = TaskStatus::AwaitingMerge;
-        parked.deliverables.files_changed = Self::delivery_paths_at_target(repo, task, merge_commit, tip)?;
+        // For a fast-forward the original target is the exact delivery base.
+        // A separate integration merge still owns its resolved tree.
+        let target = target_before.filter(|base| merge_commit == tip && *base != tip)
+            .unwrap_or(merge_commit);
+        parked.deliverables.files_changed = Self::delivery_paths_at_target(repo, task, target, tip)?;
         if parked.deliverables.factory_branch_anchor.as_deref() != Some(tip) {
             parked.deliverables.retain_factory_branch_anchor_as_history();
             parked.deliverables.mint_or_append(tip);
@@ -1232,7 +1236,7 @@ impl crate::factory_delivery_wake::DeliveryReconciler for crate::CasCore {
         tip: &str,
     ) -> Result<(), String> {
         let repo = self.cas_root.parent().unwrap_or(&self.cas_root);
-        self.park_observed_delivery(writer, task, repo, landed, branch, tip)
+        self.park_observed_delivery(writer, task, landed, &MergedLane { repo, branch, tip, target_before: None })
     }
 
     fn close_contained(

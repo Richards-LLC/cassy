@@ -18,9 +18,22 @@ impl CasCore {
         if start == Some(tip) {
             return Ok(Vec::new());
         }
-        // A worker host or a merge observer can park after the target already
-        // contains the tip. Measure the integration range in that case.
-        let mut paths = crate::qa_evidence::delivery_range(repo, tip, target, start)
+        let delivery = &task.deliverables;
+        let receipt = [&delivery.merge_commit, &delivery.delivery_pr_merge_commit, &delivery.green_merge_commit]
+            .into_iter().flatten().any(|sha| commit_ids_match(sha, tip));
+        // A fast-forward can put the worker's sync merge on the target's
+        // first-parent chain. Its second parent was the incoming target.
+        let range = if !receipt
+            && let Some(incoming) = resolve_branch_sha(repo, &format!("{tip}^2"))
+            && crate::qa_evidence::receipt_on_first_parent(repo, tip, target) == Some(true)
+        {
+            let base = start.filter(|base| !git_commit_is_ancestor(repo, base, &incoming))
+                .unwrap_or(&incoming);
+            Some((base.to_owned(), tip.to_owned()))
+        } else {
+            crate::qa_evidence::delivery_range(repo, tip, target, start)
+        };
+        let mut paths = range
             .and_then(|(base, head)| crate::delivery_identity::changed_paths(repo, &base, &head))
             .ok_or_else(|| format!("could not measure delivery paths for {tip} against {target}"))?;
         paths.sort_unstable();

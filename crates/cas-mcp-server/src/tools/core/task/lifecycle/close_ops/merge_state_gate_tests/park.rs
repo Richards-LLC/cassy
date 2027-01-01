@@ -283,6 +283,27 @@ fn remote_only_target_needs_known_integration_cas_1cc7() {
     ));
 }
 
+#[test]
+fn fast_forwarded_worker_sync_excludes_incoming_target_files() {
+    let dir = init_factory_repo("worker");
+    let repo = dir.path();
+    let mut task = worker_task("worker");
+    commit_local(repo, "delivery.rs", "worker change");
+    git(repo, &["checkout", "-q", "main"]);
+    let before = commit_local(repo, "incoming.rs", "target change");
+    git(repo, &["checkout", "-q", "factory/worker"]);
+    git(repo, &["merge", "-q", "-m", "sync main", "main"]);
+    let sync = rev_parse_local(repo, "HEAD");
+    git(repo, &["checkout", "-q", "main"]);
+    git(repo, &["merge", "-q", "--ff-only", "factory/worker"]);
+    for target in [before.as_str(), "main"] {
+        assert_eq!(CasCore::delivery_paths_at_target(repo, &task, target, &sync).unwrap(), ["delivery.rs"]);
+    }
+    // A recorded integration receipt has the opposite parent roles.
+    task.deliverables.merge_commit = Some(sync.clone());
+    assert_eq!(CasCore::delivery_paths_at_target(repo, &task, "main", &sync).unwrap(), ["incoming.rs"]);
+}
+
 /// The serving 3.56 shape used this legacy counter as merge evidence.
 /// A missing local epic is Unknown, never an integrated delivery.
 #[test]

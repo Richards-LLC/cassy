@@ -64,10 +64,31 @@ pub enum OpenCodeCommand {
     Factory(FactoryCommands),
 }
 
-/// Whether `cas opencode <name>` is a command, which then wins over a profile.
-fn is_command(name: &str) -> bool {
-    OpenCodeArgs::augment_args(clap::Command::new("cas opencode")).find_subcommand(name).is_some()
+/// Why `name` can't be a profile: `cas opencode <name>` is a command, which wins
+/// even over a folder of that name.
+fn command_clash(name: &str) -> Option<String> {
+    OpenCodeArgs::augment_args(clap::Command::new("cas opencode"))
+        .find_subcommand(name)
+        .map(|_| format!("`cas opencode {name}` is a command, so {name:?} can't be a profile"))
 }
+
+/// The profiles `cas opencode <name>` can open.
+fn launchable_profiles(home: &Path) -> Result<Vec<OpenCodeProfile>> {
+    let mut profiles = opencode_profiles(home).map_err(anyhow::Error::msg)?;
+    profiles.retain(|profile| command_clash(&profile.name).is_none());
+    Ok(profiles)
+}
+
+fn refuse_command_name(name: &str) -> Result<()> {
+    match command_clash(name) {
+        Some(clash) => anyhow::bail!("{clash}. Pick another name, and rename ~/.opencode-{name} if you have one"),
+        None => Ok(()),
+    }
+}
+
+/// The profile [`apply_profile_env`] settled on, for [`execute`]. Unset when the
+/// operator chose none: the environment alone can't tell that from `main`.
+static SELECTED_PROFILE: std::sync::OnceLock<OpenCodeProfile> = std::sync::OnceLock::new();
 
 /// Launch factory with OpenCode as the supervisor (shortcut for `cas factory --supervisor-cli=opencode`)
 #[derive(Parser)]
@@ -125,14 +146,26 @@ pub fn apply_profile_env(args: &OpenCodeArgs) -> Result<()> {
     }
     let home = home()?;
     let profile = match args.profile() {
-        Some(name) => resolve_opencode_profile(&home, name).map_err(anyhow::Error::msg)?,
+        Some(name) => {
+            refuse_command_name(name)?;
+            resolve_opencode_profile(&home, name).map_err(|reason| {
+                // The reason lists every folder, these too.
+                let clashes: Vec<_> = opencode_profiles(&home).unwrap_or_default().iter()
+                    .filter_map(|profile| command_clash(&profile.name))
+                    .map(|clash| format!(". {clash}"))
+                    .collect();
+                anyhow::anyhow!("{reason}{}", clashes.concat())
+            })?
+        }
         None => {
-            let profiles = opencode_profiles(&home).map_err(anyhow::Error::msg)?;
+            let profiles = launchable_profiles(&home)?;
             if profiles.len() > 1 && std::io::stdin().is_terminal() && std::io::stdout().is_terminal() {
                 choose_profile(&home, profiles)?
             } else {
                 if let Some(root) = std::env::var_os(ACCOUNT_ROOT_ENV).filter(|root| !root.is_empty()) {
-                    eprintln!("OpenCode profile (from {ACCOUNT_ROOT_ENV}): {}", Path::new(&root).display());
+                    let root = std::path::PathBuf::from(root);
+                    eprintln!("OpenCode profile (from {ACCOUNT_ROOT_ENV}): {}", root.display());
+                    let _ = SELECTED_PROFILE.set(OpenCodeProfile { name: root.display().to_string(), root: Some(root) });
                 }
                 return Ok(());
             }
@@ -146,6 +179,7 @@ pub fn apply_profile_env(args: &OpenCodeArgs) -> Result<()> {
             None => OpenCodeProfile::main_env_remove().iter().for_each(|key| std::env::remove_var(key)),
         }
     }
+    let _ = SELECTED_PROFILE.set(profile);
     Ok(())
 }
 
@@ -175,7 +209,7 @@ pub fn execute(args: &OpenCodeArgs, cli: &Cli, cas_root: Option<&Path>) -> Resul
         return Ok(());
     }
     if args.bare {
-        return open_plain(args.passthrough_args());
+        return open_plain(SELECTED_PROFILE.get(), args.passthrough_args());
     }
     super::factory::execute(&args.factory_args(), cli, cas_root)
 }
@@ -191,8 +225,8 @@ fn profile_listing(home: &Path) -> Result<String> {
         if !profile.configured(home) {
             notes.push_str("  (no settings or agent login yet)");
         }
-        if is_command(&profile.name) {
-            notes.push_str(&format!("  (can't be launched: `cas opencode {}` is a command; rename the folder)", profile.name));
+        if let Some(clash) = command_clash(&profile.name) {
+            notes.push_str(&format!("  ({clash}; rename the folder)"));
         }
         output.push_str(&format!("  {}{notes}\n    {}\n", profile.name, profile.config_dir(home).display()));
     }
@@ -200,12 +234,12 @@ fn profile_listing(home: &Path) -> Result<String> {
     Ok(output)
 }
 
-/// `opencode` on the named profile in `root`, or on the user's own setup.
-/// A named profile gets a private server: OpenCode's shared one holds one port
-/// for the whole machine, and answers for the profile that started it.
-fn opencode_command(root: Option<&Path>, args: &[OsString]) -> Result<Command> {
+/// `opencode` on the chosen profile, or exactly as typed when none was chosen.
+/// A chosen one, `main` too, gets a private server: OpenCode's shared one holds
+/// one port for the whole machine, and answers for the profile that started it.
+fn opencode_command(profile: Option<&OpenCodeProfile>, args: &[OsString]) -> Result<Command> {
     let mut command = Command::new("opencode");
-    let Some(root) = root else {
+    let Some(profile) = profile else {
         command.args(args);
         return Ok(command);
     };
@@ -216,8 +250,13 @@ fn opencode_command(root: Option<&Path>, args: &[OsString]) -> Result<Command> {
         command.arg("--standalone");
     }
     command.args(rest);
-    command.envs(account_root_env(&root.to_string_lossy(), None, None).map_err(anyhow::Error::msg)?);
-    PROFILE_OVERRIDES.iter().for_each(|key| { command.env_remove(key); });
+    match &profile.root {
+        Some(root) => {
+            command.envs(account_root_env(&root.to_string_lossy(), None, None).map_err(anyhow::Error::msg)?);
+            PROFILE_OVERRIDES.iter().for_each(|key| { command.env_remove(key); });
+        }
+        None => OpenCodeProfile::main_env_remove().iter().for_each(|key| { command.env_remove(key); }),
+    }
     Ok(command)
 }
 
@@ -241,12 +280,11 @@ fn uses_shared_server(args: &[OsString]) -> bool {
     )
 }
 
-fn open_plain(args: &[OsString]) -> Result<()> {
-    let root = std::env::var_os(ACCOUNT_ROOT_ENV).filter(|root| !root.is_empty()).map(std::path::PathBuf::from);
-    if let Some(root) = root.as_deref().filter(|root| !root.is_dir()) {
+fn open_plain(profile: Option<&OpenCodeProfile>, args: &[OsString]) -> Result<()> {
+    if let Some(root) = profile.and_then(|profile| profile.root.as_deref()).filter(|root| !root.is_dir()) {
         anyhow::bail!("the OpenCode profile folder {} does not exist", root.display());
     }
-    let mut command = opencode_command(root.as_deref(), args)?;
+    let mut command = opencode_command(profile, args)?;
     #[cfg(unix)]
     {
         Err(command.exec()).context("could not run `opencode`")
@@ -260,20 +298,17 @@ fn open_plain(args: &[OsString]) -> Result<()> {
 }
 
 fn login(home: &Path, name: &str, args: &[OsString]) -> Result<()> {
+    refuse_command_name(name)?;
     let profile = match resolve_opencode_profile(home, name) {
         Ok(profile) => profile,
-        Err(_) if cas_pty::is_profile_name(name) && !is_command(name) => OpenCodeProfile::named(home, name),
-        Err(_) if is_command(name) => anyhow::bail!("`cas opencode {name}` is a command, so {name:?} can't be a profile. Pick another name"),
+        Err(_) if cas_pty::is_profile_name(name) => OpenCodeProfile::named(home, name),
         Err(reason) => anyhow::bail!(reason),
     };
     let login_args: Vec<_> = ["auth", "login"].into_iter().map(OsString::from).chain(args.iter().cloned()).collect();
-    let mut command = opencode_command(profile.root.as_deref(), &login_args)?;
-    match &profile.root {
-        Some(root) => {
-            create_private_dir(root)?;
-            create_private_dir(&profile.config_dir(home))?;
-        }
-        None => OpenCodeProfile::main_env_remove().iter().for_each(|key| { command.env_remove(key); }),
+    let mut command = opencode_command(Some(&profile), &login_args)?;
+    if let Some(root) = &profile.root {
+        create_private_dir(root)?;
+        create_private_dir(&profile.config_dir(home))?;
     }
     let status = command.status().context("could not run `opencode auth login`")?;
     // Nothing is removed on a cancel: the folder may hold settings or an older login.

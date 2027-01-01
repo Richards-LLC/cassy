@@ -150,17 +150,18 @@ fn test_opencode_profile_reaches_opencode_or_is_refused() {
     let stub = bin.path().join("opencode");
     std::fs::write(&stub, "#!/bin/sh\necho \"${OPENCODE_CONFIG_DIR:-unset} ${XDG_DATA_HOME:-unset} ${OPENCODE_DB-}${OPENCODE_CONFIG-}$*\"\n").unwrap();
     std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let opencode = |args: &[&str]| {
+    let opencode_from = |selected: &str, args: &[&str]| {
         let mut command = cas_cmd();
         command.current_dir(home.path()).env("HOME", home.path())
             .env("PATH", format!("{}:/usr/bin:/bin", bin.path().display()))
-            .env_remove("CAS_OPENCODE_ACCOUNT_DIR").env_remove("OPENCODE_CONFIG_DIR")
+            .env("CAS_OPENCODE_ACCOUNT_DIR", selected).env_remove("OPENCODE_CONFIG_DIR")
             .env_remove("XDG_DATA_HOME").env_remove("XDG_CONFIG_HOME")
             // Left over from another profile's shell.
             .env("OPENCODE_DB", "/play/opencode.db").env("OPENCODE_CONFIG", "/play/opencode.json")
             .arg("opencode").args(args);
         command.assert()
     };
+    let opencode = |args: &[&str]| opencode_from("", args);
 
     let root = home.path().join(".opencode-work");
     // OpenCode's shared server answers for the profile that started it.
@@ -174,10 +175,13 @@ fn test_opencode_profile_reaches_opencode_or_is_refused() {
     ] {
         opencode(args).success().stdout(predicate::str::contains(format!("{0}/config/opencode {0}/data {sent}\n", root.display())));
     }
-    opencode(&["--bare", "main", "models"]).success().stdout(predicate::str::contains("unset unset models\n"));
-    opencode(&["login", "main"]).success().stdout(predicate::str::contains("unset unset auth login\n"));
-    // Several profiles and no terminal: the user's own setup, without asking.
-    opencode(&["--bare"]).success().stdout(predicate::str::contains("unset unset"));
+    // A name beats the shell's selection, and the shell's beats none.
+    let work = root.to_str().unwrap();
+    opencode_from(work, &["--bare"]).success().stdout(predicate::str::contains(format!("{work}/config/opencode {work}/data --standalone\n")));
+    opencode_from(work, &["--bare", "main", "models"]).success().stdout(predicate::str::contains("unset unset models --standalone\n"));
+    opencode(&["login", "main"]).success().stdout(predicate::str::contains("unset unset auth login --standalone\n"));
+    // Several profiles, no terminal and none named: OpenCode as the shell has it.
+    opencode(&["--bare"]).success().stdout(predicate::str::contains("unset unset /play/opencode.db/play/opencode.json\n"));
     opencode(&["--list-profiles"]).success()
         .stdout(predicate::str::contains("main").and(predicate::str::contains(".opencode-work/config/opencode")));
     for launch in [&["wrok"][..], &["--bare", "wrok"]] {
@@ -189,8 +193,17 @@ fn test_opencode_profile_reaches_opencode_or_is_refused() {
         opencode(command).success().stdout(predicate::str::contains("Usage: cas opencode"));
     }
     opencode(&["sessions"]).success();
-    opencode(&["login", "doctor"]).failure().stderr(predicate::str::contains("is a command"));
+    let refused = || {
+        opencode(&["login", "doctor"]).failure()
+            .stdout(predicate::str::contains("auth login").not())
+            .stderr(predicate::str::contains("is a command"));
+    };
+    refused();
     assert!(!home.path().join(".opencode-doctor").exists());
+    // A folder left by another tool changes nothing.
+    std::fs::create_dir(home.path().join(".opencode-doctor")).unwrap();
+    refused();
+    opencode(&["--bare", "--", "doctor"]).failure().stderr(predicate::str::contains("is a command"));
 }
 
 /// Helper: run `cas default <provider>` with HOME pointed at a TempDir

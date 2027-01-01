@@ -3,6 +3,14 @@ use super::*;
 use cas_landing::repeat_review_refusal::VersionSize;
 use cas_review_facts::rejections::{grew_after_simplify, growth_warning};
 
+fn parked_paths(repo: &std::path::Path, target: &str, tip: &str) -> cas_store::Result<Vec<String>> {
+    let base = freshest_target_ref(repo, target);
+    crate::tools::core::workflow::premerge_verification::review_paths(repo, tip, &base)
+        .ok_or_else(|| cas_store::StoreError::Other(format!(
+            "could not measure delivery paths for {tip} against {base}"
+        )))
+}
+
 impl CasCore {
     // gate[G-87 close-after-merge integrity]: Task cancel supervisor authority (TASK CANCEL REJECTED)
     pub(super) fn cancellation_supervisor(&self) -> Result<cas_types::Agent, String> {
@@ -194,7 +202,7 @@ impl CasCore {
         merge_conflicted: bool,
         measured_branch: Option<String>,
         close_reason: Option<&str>,
-        park_source: ParkSource,
+        park_source: ParkSource<'_>,
     ) -> cas_store::Result<Option<(VersionSize, VersionSize)>> {
         let grew = factory_branch_anchor.as_deref()
             .and_then(|head| grew_after_simplify(&self.cas_root, task, head).ok().flatten());
@@ -208,7 +216,7 @@ impl CasCore {
         parked.deliverables.merge_conflicted = merge_conflicted;
         // gate-audit[park_source]: selector Measured absence selects a source-free owner review; it does not waive delivery validation or authority.
         match park_source {
-            ParkSource::Delivery if task.execution_note.as_deref() != Some("no-code")
+            ParkSource::Branch { .. } | ParkSource::Delivery if task.execution_note.as_deref() != Some("no-code")
                 || measured_branch.is_some() || factory_branch_anchor.is_some() => {
                 if let Some(tip) = factory_branch_anchor.as_deref() {
                     if let Some(previous) = parked.deliverables.factory_branch_anchor.as_ref()
@@ -225,9 +233,18 @@ impl CasCore {
                     task.assignee.as_deref(),
                 );
             }
-            ParkSource::Delivery | ParkSource::NoDelivery => {}
+            ParkSource::Branch { .. } | ParkSource::Delivery | ParkSource::NoDelivery => {}
         }
-        self.refresh_delivery_publication(task_store, &mut parked, None);
+        let repo = match park_source {
+            ParkSource::Branch { repo, target } => {
+                if let Some(tip) = factory_branch_anchor.as_deref() {
+                    parked.deliverables.files_changed = parked_paths(repo, target, tip)?;
+                }
+                Some(repo)
+            }
+            ParkSource::Delivery | ParkSource::NoDelivery => None,
+        };
+        self.refresh_delivery_publication(task_store, &mut parked, repo);
         // Parking precedes verification dispatch. Clear only this task's
         // pending flag so the next close attempt can create a fresh typed
         // dispatch after the merge gate succeeds.
@@ -576,6 +593,7 @@ impl CasCore {
         else {
             return Ok(());
         };
+        advanced.deliverables.files_changed = parked_paths(repo_path, parent_branch, factory_branch_anchor)?;
         self.refresh_delivery_publication(task_store, &mut advanced, Some(repo_path));
         match task_store.update_if_current(&advanced, task) {
             Err(error) => {

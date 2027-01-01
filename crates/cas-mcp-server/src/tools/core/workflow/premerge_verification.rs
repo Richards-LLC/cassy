@@ -1679,9 +1679,11 @@ impl Candidate {
 
 /// A live review covers the source's own changes against the captured base.
 /// A local branch may already contain code that hasn't been published.
-fn review_paths(repo: &Path, source: &str, base: &str) -> Option<Vec<String>> {
+pub(crate) fn review_paths(repo: &Path, source: &str, base: &str) -> Option<Vec<String>> {
     let common = git(repo, &["merge-base", base, source]).ok()?;
-    crate::delivery_identity::changed_paths(repo, &common, source)
+    let mut paths = crate::delivery_identity::changed_paths(repo, &common, source)?;
+    paths.sort_unstable();
+    Some(paths)
 }
 
 /// Dispatch and publication share the same exemptions. Mechanical and
@@ -2887,7 +2889,7 @@ impl CasCore {
                     "cached candidate identity does not match the requested proof",
                 ));
             }
-            return Ok(candidate);
+            return self.record_candidate(task, candidate);
         }
         std::fs::create_dir_all(&directory).map_err(|error| {
             fail(format!("could not create candidate directory {}: {error}", directory.display()))
@@ -2972,9 +2974,26 @@ impl CasCore {
             inherited_supervisor_call,
         };
         write_once(&manifest, &candidate).map_err(fail)?;
+        self.record_candidate(task, candidate)
+    }
+
+    fn record_candidate(&self, task: &Task, candidate: Candidate) -> Result<Candidate, McpError> {
+        // The merge result can differ from the parked source when the target moves.
+        let mut files = crate::delivery_identity::changed_paths(
+            &candidate.repository, &candidate.target_sha, &candidate.proof.head_commit,
+        ).ok_or_else(|| fail("could not measure the bound verification candidate diff"))?;
+        files.sort_unstable();
         let store = self.open_task_store()?;
         let mut current = store.get(&task.id).map_err(fail)?;
+        if current.is_terminal() || current.status != task.status
+            || current.deliverables.delivery_cycle != task.deliverables.delivery_cycle
+            || current.deliverables.factory_branch_anchor != task.deliverables.factory_branch_anchor
+            || current.deliverables.work_target != task.deliverables.work_target
+        {
+            return Err(fail("delivery changed during candidate preparation"));
+        }
         let expected = current.clone();
+        current.deliverables.files_changed = files;
         let marker = "PREMERGE CANDIDATE PREPARATION";
         if !current
             .notes
@@ -2989,6 +3008,10 @@ impl CasCore {
                 candidate.proof.head_commit,
                 candidate.tree
             ));
+        }
+        if current.notes != expected.notes
+            || current.deliverables.files_changed != expected.deliverables.files_changed
+        {
             store.update_if_current(&current, &expected).map_err(fail)?;
         }
         Ok(candidate)

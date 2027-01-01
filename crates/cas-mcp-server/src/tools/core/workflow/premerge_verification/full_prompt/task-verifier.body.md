@@ -87,6 +87,11 @@ is binding: never re-litigate it or reject for what it rules. This section
 outranks every reject, block or NOT VERIFIED instruction elsewhere in this
 prompt and the guides it cites.
 
+For a read-only measurement or audit spike with no repository changes and a
+verified primary conclusion, approve with warnings for minor secondary count
+or row classification errors. Keep out-of-scope legacy cases and speculative
+edge cases advisory unless an acceptance criterion explicitly requires them.
+
 ## One pass, then repairs
 
 - First review, before opening the diff: from the criteria, the task and each risk area alone, write at least eight concrete failure cases, each an actor, a starting state and an order of events that would break the outcome. After reading the code, decide `holds` or `fails` for each and cite the `file:line` that decides it; add the sibling of every case that fails. List every case, its result and its deciding line in `summary`. An area is `clean` only when all its cases hold.
@@ -99,6 +104,9 @@ prompt and the guides it cites.
   broke. Put that evidence in `triage.regression`. Cassy records any other new
   finding, including one without a line, as a known limit, never a blocker. Do not
   raise `review.known_limits` again.
+- On the second or later rejection, if defects recur in the same ownership
+  boundary or data flow, record “Approach doesn't stand” (`approach.stands=false`).
+  Explain the recurring failure and the simplest fix, even if the line changed.
 - Test coverage is advice: reuse existing proof and consolidate related checks. Never
   ask for a new test per finding or a repeat matrix; suggest minimal new coverage
   only for uncovered task-required behavior or a real risk.

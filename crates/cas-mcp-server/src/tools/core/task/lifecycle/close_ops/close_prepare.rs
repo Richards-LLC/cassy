@@ -1841,7 +1841,7 @@ impl CasCore {
                             false,
                             measured_branch.clone(),
                             req.reason.as_deref(),
-                            ParkSource::Delivery,
+                            ParkSource::Branch { repo: &close_project_root, target: &resolved_parent_branch },
                         ) {
                             Ok(grew) => grew,
                             Err(error) => return Ok(Self::tool_error(format!("PARK REFUSED: {error}"))),

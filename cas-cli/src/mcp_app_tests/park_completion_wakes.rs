@@ -43,8 +43,10 @@ fn parked_anchor_advance_replaces_completion_wakes_cas_f16b() {
     tasks.update(&task).unwrap();
     task = tasks.get(&task.id).unwrap();
     core.park_task_awaiting_merge(&tasks, &task, &task, &task, "MERGE REQUIRED", "delivery ready",
-        Some(first.clone()), false, Some(branch.clone()), None, ParkSource::Delivery).unwrap();
+        Some(first.clone()), false, Some(branch.clone()), None,
+        ParkSource::Branch { repo, target: "main" }).unwrap();
     let parked = tasks.get(&task.id).unwrap();
+    assert_eq!(parked.deliverables.files_changed, ["delivery.rs"]);
     assert_eq!(parked.deliverables.published_delivery.as_ref().unwrap().commit, first);
     let reminders = crate::store::open_reminder_store(&root).unwrap();
     assert_eq!(reminders.list_all_pending().unwrap().len(), 2);
@@ -59,6 +61,7 @@ fn parked_anchor_advance_replaces_completion_wakes_cas_f16b() {
     core.advance_awaiting_merge_anchor(&tasks, &parked, repo, "main", Some(&next)).unwrap();
     let advanced = tasks.get(&task.id).unwrap();
     assert_eq!(advanced.deliverables.factory_branch_anchor.as_deref(), Some(next.as_str()));
+    assert_eq!(advanced.deliverables.files_changed, ["correction.rs", "delivery.rs"]);
     assert_eq!(advanced.deliverables.published_delivery.as_ref().unwrap().commit, next);
     let history = reminders.list_for_task(&task.id).unwrap();
     let automatic: Vec<_> = history.iter().filter(|row| row.trigger_filter.as_ref()

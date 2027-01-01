@@ -36,7 +36,7 @@ pub fn repeat_review_refusal(task_id: &str, rejection_id: Option<&str>, count: u
         format!("No repair goes out and no new version parks until you reread four sources and decide. \
              Read your brief and the acceptance criteria (`{prefix}task action=show id={task_id} full=true`), \
              the worker's transcript (`{prefix}coordination action=peer_transcript peer=<worker> message=<regex>`) and the diff of {commit}. \
-             Re-derive the design from the source yourself; do not only forward the findings. \
+             Before writing repair directions, re-derive the design from the source yourself; do not only forward the findings. \
              To allow one repair, put these five lines in the request_changes reason or in a decision note. Cassy checks each citation:\n\
              approach: <keep|simplify> <why this repair will work>\n\
              brief \"<words from the description or design>\": <what you found>\n\

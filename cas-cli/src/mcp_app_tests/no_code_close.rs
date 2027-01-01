@@ -129,7 +129,7 @@ async fn reject_repeat_review_gh2373(f: &Fixture, id: &str, finding: &str) -> se
         chrono::Utc::now() + chrono::Duration::minutes(10), false,
     ).unwrap();
     let request = serde_json::json!({
-        "action":"add", "task_id":id, "dispatch_id":dispatch.id, "coverage":r#"{"task goal":"findings"}"#, "approach":r#"{"stands":true,"why":"One slip","simplest":"Delete the queue"}"#, "status":"rejected", "summary":finding,
+        "action":"add", "task_id":id, "dispatch_id":dispatch.id, "coverage":r#"{"task goal":"findings","criterion 1":"findings"}"#, "approach":r#"{"stands":true,"why":"One slip","simplest":"Delete the queue"}"#, "status":"rejected", "summary":finding,
     });
     let response = f.supervisor.verification(Parameters(serde_json::from_value(request.clone()).unwrap())).await.unwrap();
     assert_ne!(response.is_error, Some(true), "{response:?}");

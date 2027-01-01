@@ -566,7 +566,18 @@ async fn replay_premerge_rejection(transactional: bool) {
                 //     and D3 delta verdict checks must tolerate D2's absolute artifact path.
                 std::fs::remove_file(&sql_path).unwrap();
                 std::fs::remove_file(&other_path).unwrap();
-                decide("approach: simplify — replace SQL artifact with code fix in work.txt").await.unwrap();
+                let at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+                let account = root.join("worker-account");
+                std::fs::create_dir_all(account.join("projects/lane")).unwrap();
+                std::fs::write(account.join("projects/lane/worker.jsonl"), format!("{{\"type\":\"assistant\",\"timestamp\":\"{at}\"}}\n")).unwrap();
+                let agents = core.open_agent_store().unwrap();
+                let mut reviewed_worker = agents.get(&worker.id).unwrap();
+                reviewed_worker.cc_session_id = Some("worker".into());
+                reviewed_worker.metadata.insert("worker_account_dir".into(), account.display().to_string());
+                agents.update(&reviewed_worker).unwrap();
+                decide(&format!("approach: simplify — replace SQL artifact with code fix in work.txt\n\
+                    brief \"Review\": asked for one repair\ntask \"Review\": the repair is incomplete\n\
+                    transcript {at}: the worker published SQL instead\ndiff {source} work.txt \"delivery\": the code never changed")).await.unwrap();
                 run(repo, &["checkout", "-q", "factory/w"]);
                 let c2 = commit_file(repo, "work.txt", "delivery\nrepaired in c2\n", "replace abandoned sql artifact");
                 run(repo, &["checkout", "-q", "--detach", &c2]);

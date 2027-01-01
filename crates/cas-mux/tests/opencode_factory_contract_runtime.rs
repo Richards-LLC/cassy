@@ -9,6 +9,8 @@
 
 #[path = "support/real_pty_serial.rs"]
 mod real_pty_serial;
+#[path = "../../cas-runtime/src/test_env_guard.rs"]
+mod test_env_guard;
 
 use cas_mux::{Effort, Mux, MuxConfig, SupervisorCli, WorkerSpec};
 use serde_json::{Value, json};
@@ -27,7 +29,7 @@ fn git(folder: &Path, args: &[&str]) {
 }
 
 struct Factory {
-    root: tempfile::TempDir,
+    root: Arc<tempfile::TempDir>,
     mux: Mux,
     runtime: tokio::runtime::Runtime,
 }
@@ -48,6 +50,10 @@ impl Factory {
 
     /// Launch on `model`, with `settings` as the project's own `opencode.json`.
     fn launch_on(model: String, effort: Option<Effort>, settings: Option<Value>) -> Self {
+        Self::launch_in(Self::project(settings), model, effort)
+    }
+
+    fn project(settings: Option<Value>) -> Arc<tempfile::TempDir> {
         let root = tempfile::tempdir().unwrap();
         let project = root.path().join("project");
         let remote = root.path().join("remote.git");
@@ -75,7 +81,12 @@ impl Factory {
             let worktree = cas_root.join("worktrees").join(worker);
             git(&project, &["worktree", "add", "-q", "-b", &format!("factory/{worker}"), worktree.to_str().unwrap()]);
         }
+        Arc::new(root)
+    }
 
+    fn launch_in(root: Arc<tempfile::TempDir>, model: String, effort: Option<Effort>) -> Self {
+        let project = root.path().join("project");
+        let cas_root = project.join(".cas");
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let _inside = runtime.enter();
         let mut mux = Mux::factory(MuxConfig {
@@ -275,6 +286,41 @@ fn a_model_loaded_after_the_settings_were_written_runs_both_roles() {
     };
     let error = factory.mux.add_worker("late", factory.worktree(WORKERS[1]), Some(&cas_root), LEAD, None, Some(unloaded)).unwrap_err();
     assert!(error.to_string().contains("first-model"), "{error}");
+}
+
+/// Needs no model of yours: the servers are stand-ins, OpenCode is real. Both
+/// profiles give `lab/shared` an address of their own, so each request shows
+/// whose settings its agent runs on.
+#[test]
+#[ignore = "runs a real opencode on two throwaway profiles"]
+fn a_chosen_profile_runs_the_supervisor_and_its_workers() {
+    let _serial = real_pty_serial::lock();
+    let mut env = test_env_guard::TestEnvGuard::temp_home();
+    let servers = [ModelServer::start(&["shared"]), ModelServer::start(&["shared"])];
+    let count = |server: &ModelServer| server.asked.lock().unwrap().len();
+    // One project and the same agent names: the second profile must not open
+    // the first one's databases.
+    let project = Factory::project(None);
+    for (launch, (name, server, other)) in [("work", &servers[0], &servers[1]), ("play", &servers[1], &servers[0])].into_iter().enumerate() {
+        let root = env.home().join(format!(".opencode-{name}"));
+        std::fs::create_dir_all(root.join("config/opencode")).unwrap();
+        std::fs::write(root.join("config/opencode/opencode.json"), json!({"provider": {"lab": {
+            "npm": "@ai-sdk/openai-compatible",
+            "options": {"baseURL": format!("http://127.0.0.1:{}/v1", server.port)},
+        }}}).to_string()).unwrap();
+        env.set(cas_pty::opencode::ACCOUNT_ROOT_ENV, &root);
+        let elsewhere = count(other);
+        let mut factory = Factory::launch_in(project.clone(), "lab/shared".into(), None);
+        for pane in [LEAD, WORKERS[0], WORKERS[1]] {
+            let marker = format!("marker-{name}-{pane}");
+            factory.inject(pane, &format!("Answer READY to {marker}."));
+            factory.wait(pane, 60, |_| server.asked.lock().unwrap().iter().any(|(_, request)| request.contains(&marker)));
+            let own = std::fs::read_dir(factory.cas_root().join("opencode/agents").join(pane)).unwrap();
+            let databases = own.filter(|entry| entry.as_ref().unwrap().path().join("opencode.db").is_file()).count();
+            assert_eq!(databases, launch + 1, "{pane} has a database of its own on each profile");
+        }
+        assert_eq!(count(other), elsewhere, "{name} reached the other profile's server");
+    }
 }
 
 /// Needs no model of yours: the servers are stand-ins, OpenCode is real.

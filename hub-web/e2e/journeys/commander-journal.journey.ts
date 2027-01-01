@@ -424,9 +424,11 @@ test("HUB-J3 replacing a database keeps its read marks, dismissed asks and held 
   });
   await journey.stage("Reuse the name, session birth and local number on a different database", async () => {
     machine.sessions[0].database_id = "fedcba9876543210fedcba9876543210";
+    const requests = () => hub.historyRequests.filter(request => request.session === PELICAN).length;
+    const before = requests();
     await hub.up("atlas");
     await page.evaluate(() => window.dispatchEvent(new Event("online")));
-    await expect.poll(() => hub.hasSocket(PELICAN), { timeout: 20000 }).toBe(true);
+    await expect.poll(requests, { timeout: 20000 }).toBeGreaterThan(before);
     ask("Replacement question?");
     await expect(conversationRow(page, "cas-src").getByLabel("1 unread")).toBeVisible();
     await conversationRow(page, "cas-src").click();

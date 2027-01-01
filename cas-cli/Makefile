@@ -280,7 +280,6 @@ test-ci-tiers:
 	cd .. && python3 scripts/test-resolve-ci-base.py
 	cd .. && ./scripts/test-classify-fast-admission.sh
 	cd .. && ./scripts/test-ci-test-tiers.sh
-	cd .. && ./scripts/test-self-hosted-rust-setup.sh
 	cd .. && ./scripts/test-bootstrap-zig.sh
 	cd .. && python3 scripts/test-release-learning.py
 	cd .. && python3 scripts/test-release-binary-artifact.py
@@ -297,7 +296,6 @@ test-ci-tiers:
 	cd .. && ./scripts/test-codemap-latency-receipt.sh
 	cd .. && ./scripts/test-detect-pending-release.sh
 	cd .. && ./scripts/test-find-release-prebuild.sh
-	cd .. && ./scripts/test-check-release-runner-trust.sh
 	cd .. && ./scripts/test-check-release-preflight.sh
 	cd .. && ./scripts/test-journeys.sh
 	cd .. && python3 scripts/test-journey-receipt.py

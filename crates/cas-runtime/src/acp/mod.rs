@@ -139,6 +139,7 @@ struct Host {
     command: Vec<String>,
     screen: Screen,
     composer: Composer,
+    typed_at: Instant,
     events: Sender<Event>,
     client: Option<Client>,
     generation: u32,
@@ -165,6 +166,7 @@ impl Host {
             command: options.command,
             screen: Screen::new(adapter, out),
             composer: Composer::default(),
+            typed_at: Instant::now(),
             events,
             client: None,
             generation: 0,
@@ -216,11 +218,14 @@ impl Host {
             if STOP.load(Ordering::Relaxed) {
                 return Ok(());
             }
+            // By the keys' own clock: a model that is writing leaves no quiet tick.
+            if self.typed_at.elapsed() >= TICK {
+                let keys = self.composer.rest();
+                self.keys(keys)?;
+            }
             let event = match inbox.recv_timeout(TICK) {
                 Ok(event) => event,
                 Err(RecvTimeoutError::Timeout) => {
-                    let keys = self.composer.rest();
-                    self.keys(keys)?;
                     if self.retry_at.is_some_and(|at| at <= Instant::now()) {
                         self.retry_at = None;
                         self.next_prompt()?;
@@ -232,6 +237,7 @@ impl Host {
             };
             match event {
                 Event::Input(bytes) => {
+                    self.typed_at = Instant::now();
                     let keys = self.composer.feed(&bytes);
                     self.keys(keys)?;
                 }

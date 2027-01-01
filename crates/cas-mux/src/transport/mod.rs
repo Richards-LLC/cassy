@@ -64,7 +64,7 @@ impl HarnessTransport for PtyTransport {
     }
 }
 
-/// The pane host reads one pasted block per prompt and a lone Esc as cancel.
+/// The pane host reads one pasted block per prompt, and Ctrl+C or a lone Esc as cancel.
 pub struct AcpTransport;
 
 impl HarnessTransport for AcpTransport {
@@ -113,7 +113,8 @@ impl HarnessTransport for AcpTransport {
     }
 
     fn cancel_keys(&self, _cli: SupervisorCli) -> Vec<&'static [u8]> {
-        vec![b"\x1b"]
+        // Ctrl+C: unlike Esc, it never starts a longer sequence.
+        vec![b"\x03"]
     }
 }
 

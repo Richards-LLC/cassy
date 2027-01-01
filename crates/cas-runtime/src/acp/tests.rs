@@ -13,6 +13,8 @@ def say(text, message):
 running = None
 def later():
     time.sleep(0.3); say("WOKE", "m2")
+def think():
+    while running: time.sleep(0.02); send(method="session/update", params={"update": {"sessionUpdate": "agent_thought_chunk", "content": {"text": "x"}}})
 for line in sys.stdin:
     m = json.loads(line); method, id = m.get("method"), m.get("id")
     if method == "session/new": send(id=id, result={"sessionId": "ses_1"})
@@ -24,7 +26,7 @@ for line in sys.stdin:
             send(id=0, method="session/request_permission", params={"sessionId": "ses_1", "toolCall": {"name": "write", "rawInput": {"path": "/outside"}},
                 "options": [{"optionId": "once", "kind": "allow_once"}, {"optionId": "no", "kind": "reject_once"}]})
         elif text == "background": say("STARTED", "m1"); send(id=id, result={"stopReason": "end_turn"}); threading.Thread(target=later).start()
-        elif text == "long": running = id
+        elif text == "long": running = id; threading.Thread(target=think).start()
         else: say("GOT " + text.replace("\n", "/"), str(id)); send(id=id, result={"stopReason": "end_turn"})
     elif method == "session/cancel": send(id=running, result={"stopReason": "cancelled"}); running = None
     elif method is None: assert m["result"]["outcome"]["optionId"] == "no"; send(id=running, result={"stopReason": "cancelled"}); running = None
@@ -59,7 +61,8 @@ impl Shown {
 }
 
 /// One live pane: a refusal reaches the model with its reason, a background
-/// reply shows after its turn, a prompt typed mid-turn waits, Esc cancels, and
+/// reply shows after its turn, a prompt typed mid-turn waits, Esc cancels a
+/// model that is still writing, and
 /// the server is gone within the pane's stop limit.
 #[test]
 fn the_pane_host_carries_refusals_background_replies_queued_prompts_and_cancel() {

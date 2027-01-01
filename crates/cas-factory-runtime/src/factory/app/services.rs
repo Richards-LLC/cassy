@@ -40,7 +40,7 @@ pub trait Host: Send + Sync {
         worker: &str,
         cwd: &Path,
         supervisor: &str,
-    ) -> Option<SpawnAdoption>;
+    ) -> anyhow::Result<Option<SpawnAdoption>>;
 
     fn ci_pending(&self, root: &Path, branch: &str, target: &str, repo: &Path) -> bool;
     fn tag_ships_delivery(&self, repo: &Path, task: &Task, tag_sha: &str) -> bool;

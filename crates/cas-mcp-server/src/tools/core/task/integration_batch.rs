@@ -92,15 +92,16 @@ fn squash_content_survives(
     let origin = format!("origin/{target}");
     let target = if ancestor(repo, squash, &origin) { &origin } else { target };
     let Some(target) = revision(repo, target) else { return false; };
-    squash_content_survives_on_commit(repo, parent, squash, &target, squash_delta)
+    let Some(current) = tree_delta(repo, squash, &target) else { return false; };
+    squash_content_survives_on_commit(repo, parent, squash, &target, squash_delta, &current)
 }
 
 fn squash_content_survives_on_commit(
     repo: &Path, parent: &str, squash: &str, target: &str,
     squash_delta: &BTreeMap<Vec<u8>, (String, String)>,
+    current: &BTreeMap<Vec<u8>, (String, String)>,
 ) -> bool {
     let Some(before) = tree_delta(repo, squash, parent) else { return false; };
-    let Some(current) = tree_delta(repo, squash, target) else { return false; };
     for (path, (mode, blob)) in squash_delta {
         let Some((old_mode, old_blob)) = before.get(path) else { return false };
         let Some((now_mode, now_blob)) = current.get(path) else { continue };
@@ -250,17 +251,17 @@ fn build_retains_delta(
 ) -> bool {
     if head == build { return true; }
     let Some(changes) = tree_delta(repo, head, build) else { return false; };
-    let mut evolved = Vec::new();
+    let mut evolved = false;
     for path in delta.keys().filter(|path| changes.contains_key(*path)) {
         let Ok(path) = std::str::from_utf8(path) else { return false; };
         // Line ownership alone has no added lines to follow for a deletion.
         if !crate::delivery_identity::effect_stands(repo, base, head, build, path).unwrap_or(false) {
             return false;
         }
-        evolved.push(path.to_owned());
+        evolved = true;
     }
-    evolved.is_empty() || (ancestor(repo, head, build)
-        && squash_text_paths_survive(repo, base, head, build, &evolved))
+    !evolved || (ancestor(repo, head, build)
+        && squash_content_survives_on_commit(repo, base, head, build, delta, &changes))
 }
 
 /// The installed Cassy binary can only attest to its own source repository.
@@ -272,6 +273,32 @@ pub(crate) fn installed_build(repo: &Path) -> Option<(String, String)> {
     }
     let sha = revision(repo, &hash)?;
     sha.starts_with(&hash).then_some((version, sha))
+}
+
+fn epic_tip_survives(repo: &Path, target: &str, tip: &str, base: Option<&str>, build: &str) -> bool {
+    if !full_sha(tip) || !ancestor(repo, tip, target) || !ancestor(repo, tip, build) {
+        return false;
+    }
+    if let Some(base) = base {
+        return effect_survives(repo, Some(base), tip, build);
+    }
+    // A root-only epic ref carries no epic commits. Read the raw parent headers
+    // so a shallow boundary cannot masquerade as an empty branch.
+    if git(repo, &["cat-file", "commit", tip]).is_some_and(|raw|
+        raw.split(|byte| *byte == b'\n').nth(1).is_some_and(|line| line.starts_with(b"author ")))
+    {
+        return true;
+    }
+    let range = format!("{tip}..{target}");
+    let Some(merges) = git(repo, &["rev-list", "--first-parent", "--merges", "--parents",
+        "--max-parents=2", &range, "--"]) else { return false; };
+    String::from_utf8_lossy(&merges).lines().any(|line| {
+        let mut fields = line.split_whitespace();
+        let (Some(merge), Some(parent), Some(source)) = (fields.next(), fields.next(), fields.next())
+            else { return false; };
+        source == tip && ancestor(repo, merge, build)
+            && effect_survives(repo, Some(parent), merge, build)
+    })
 }
 
 /// Integration, landing identity and child content are independent requirements.
@@ -297,15 +324,9 @@ pub(crate) fn build_contains_epic(
     let has_landing = landings.iter().any(Option::is_some);
     if !has_landing {
         if branch.is_some() && source.is_none() { return false; }
+        let base = d.factory_branch_start.as_ref().map(|start| start.base_sha.as_str());
         for tip in [d.factory_branch_anchor.as_deref(), source.as_deref()].into_iter().flatten() {
-            if !full_sha(tip) || !ancestor(repo, tip, &target) || !ancestor(repo, tip, build) {
-                return false;
-            }
-            let base = d.factory_branch_start.as_ref().map(|start| start.base_sha.as_str());
-            if (base.is_some() || revision(repo, &format!("{tip}^1")).is_some())
-                && !effect_survives(repo, base, tip, build) {
-                return false;
-            }
+            if !epic_tip_survives(repo, &target, tip, base, build) { return false; }
         }
     }
     let mut proven = has_landing;

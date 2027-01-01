@@ -130,6 +130,68 @@ fn squash(repo: &Path, drop_path: Option<&str>) {
     git(repo, &["checkout", "-q", "factory/test-agent"]);
 }
 
+fn publication_fixture(env: &mut TestEnvGuard) -> (tempfile::TempDir, CasService) {
+    let (temp, _, supervisor, _) = fixture(env);
+    let repo = temp.path();
+    let tasks = open_task_store(&repo.join(".cas")).unwrap();
+    let mut child = tasks.get(TASK).unwrap();
+    child.status = TaskStatus::Closed;
+    tasks.update(&child).unwrap();
+    let mut epic = tasks.get("cas-be01").unwrap();
+    epic.branch = Some("batch/X".into());
+    tasks.update(&epic).unwrap();
+    git(repo, &["checkout", "-q", "batch/X"]);
+    (temp, CasService::new(supervisor, None))
+}
+
+async fn published_status(repo: &Path, service: &CasService, version: &str, build: &str) -> String {
+    git(repo, &["tag", version, build]);
+    let mut event = cas_store::NewQualityEvent::new(format!("release|{version}"), cas_store::QualityPayload::Release {
+        commit_to_main_minutes: None, main_to_published_minutes: None, ejections: 0, rescues: 0,
+    });
+    event.release_version = Some(version.into());
+    cas_store::record_quality_event(&repo.join(".cas"), &event).unwrap();
+    let req = serde_json::from_value(serde_json::json!({"action":"epic_status", "id":"cas-be01"})).unwrap();
+    extract_text(service.factory_request(Parameters(req)).await.unwrap())
+}
+
+#[tokio::test]
+async fn publication_rejects_stripped_executable_mode() {
+    let mut env = TestEnvGuard::temp_home();
+    let (temp, service) = publication_fixture(&mut env);
+    let repo = temp.path();
+    git(repo, &["config", "core.filemode", "false"]);
+    std::fs::write(repo.join("run"), "#!/bin/sh\nexit 0\n").unwrap();
+    git(repo, &["add", "--chmod=+x", "run"]);
+    git(repo, &["commit", "-qm", "add executable"]);
+    git(repo, &["checkout", "-q", "main"]);
+    git(repo, &["merge", "--no-ff", "-qm", "land epic", "batch/X"]);
+    let intact = published_status(repo, &service, "v1.0.0", "HEAD").await;
+    assert!(intact.contains("Published: confirmed v1.0.0"), "{intact}");
+    git(repo, &["update-index", "--chmod=-x", "run"]);
+    git(repo, &["commit", "-qm", "strip executable bit"]);
+    let stripped = published_status(repo, &service, "v1.0.1", "HEAD").await;
+    assert!(stripped.contains("Published: unknown"), "{stripped}");
+}
+
+#[tokio::test]
+async fn publication_requires_the_complete_ordinary_epic_range() {
+    let mut env = TestEnvGuard::temp_home();
+    let (temp, service) = publication_fixture(&mut env);
+    let repo = temp.path();
+    let earlier = commit(repo, "first.txt", "earlier epic work\n");
+    let tip = commit(repo, "last.txt", "final epic work\n");
+    git(repo, &["checkout", "-q", "main"]);
+    git(repo, &["merge", "--no-ff", "-qm", "land epic", "batch/X"]);
+    let unbounded = published_status(repo, &service, "v1.0.0", &tip).await;
+    assert!(unbounded.contains("Published: unknown"), "{unbounded}");
+    let landed = published_status(repo, &service, "v1.0.1", "HEAD").await;
+    assert!(landed.contains("Published: confirmed v1.0.1"), "{landed}");
+    git(repo, &["revert", "--no-edit", &earlier]);
+    let reverted = published_status(repo, &service, "v1.0.2", "HEAD").await;
+    assert!(reverted.contains("Published: unknown"), "{reverted}");
+}
+
 #[tokio::test]
 async fn cas_4b26f_matching_batch_squash_auto_closes() {
     let mut env = TestEnvGuard::temp_home();

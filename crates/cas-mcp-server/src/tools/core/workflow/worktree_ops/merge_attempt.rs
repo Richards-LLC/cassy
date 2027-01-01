@@ -918,7 +918,7 @@ impl CasCore {
                 && !(matches!(&branch_ci_state, BranchCiState::NoChecks { .. } | BranchCiState::CodeValidationUnconfirmed { .. })
                     && cas_landing::task_target::resolve_default_branch(&cwd).is_ok_and(|default|
                         cas_landing::ci_triggers::runs_no_ci(&cwd, &[&approval.candidate.source_sha, branch_ci_state.sha()],
-                            &worktree.branch, &worktree.parent_branch, &default, false)))
+                            &worktree.branch, &worktree.parent_branch, &default, cas_landing::ci_triggers::Landing::Ahead)))
             {
                 return Err(crate::gates::tag("G-108", format!(
                     "CODE CI REQUIRED: inherited approval needs green lane CI at {}. No merge was attempted.",

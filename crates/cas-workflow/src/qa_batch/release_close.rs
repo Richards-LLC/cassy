@@ -352,14 +352,14 @@ fn same_repo(repo: &Path, expected: &Path) -> bool {
     matches!((key(repo), key(expected)), (Some(a), Some(b)) if a == b)
 }
 
-/// The delivery never gets CI: nothing in its repository or on GitHub runs or
-/// requires any.
+/// A delivery of Cassy itself, which runs and requires no CI.
 fn runs_no_ci(repo: &Path, task: &Task, anchor: &str) -> bool {
     let start = task.deliverables.factory_branch_start.as_ref();
     let branch = task.deliverables.parked_branch.as_deref().or(start.map(|start| start.branch.as_str()));
     let target = task.deliverables.work_target.as_ref().or(start.map(|start| &start.work_target));
     let (Some(branch), Some(target), Ok(default)) = (branch, target, cas_landing::task_target::resolve_default_branch(repo)) else { return false };
-    cas_landing::ci_triggers::runs_no_ci(repo, &[anchor], branch, &target.target_branch, &default, false)
+    cas_landing::ci_triggers::runs_no_ci(repo, &[anchor], branch, &target.target_branch, &default,
+        cas_landing::ci_triggers::Landing::Ahead)
 }
 
 pub fn delivery_base(repo: &Path, anchor: &str, target: &str) -> Option<String> {

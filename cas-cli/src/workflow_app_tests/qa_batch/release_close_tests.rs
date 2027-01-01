@@ -343,7 +343,7 @@ fn deliberate_review_exemptions_require_green_lane_ci_cas_5a22() {
     git(&["init", "-q", "-b", "main"]);
     git(&["config", "user.name", "Fixture"]);
     git(&["config", "user.email", "fixture@example.test"]);
-    git(&["remote", "add", "origin", "https://github.com/example/exempt.git"]);
+    git(&["remote", "add", "origin", "https://github.com/Richards-LLC/cassy.git"]);
     std::fs::write(repo.join(".gitignore"), ".cas/\n").unwrap();
     git(&["add", ".gitignore"]);
     git(&["commit", "-qm", "base"]);
@@ -357,7 +357,7 @@ fn deliberate_review_exemptions_require_green_lane_ci_cas_5a22() {
     git(&["add", "docs/guide.md"]);
     git(&["commit", "-qm", "docs"]);
     let published = git(&["rev-parse", "HEAD"]);
-    // From here the repository only publishes, so a delivery never gets CI.
+    // From here Cassy only publishes, so a delivery never gets CI.
     std::fs::create_dir_all(repo.join(".github/workflows")).unwrap();
     std::fs::write(repo.join(".github/workflows/release.yml"), "on:\n  workflow_dispatch:\njobs: {}\n").unwrap();
     git(&["add", ".github"]);
@@ -379,21 +379,21 @@ fn deliberate_review_exemptions_require_green_lane_ci_cas_5a22() {
     let gh = root.join("gh-fixture");
     crate::test_paths::warm_stub(&gh, &format!(r#"#!/bin/sh
 if [ "$1 $2" = 'repo view' ]; then
-    printf '%s\n' '{{"nameWithOwner":"example/exempt"}}'
+    printf '%s\n' '{{"nameWithOwner":"Richards-LLC/cassy"}}'
     exit 0
 fi
 printf '%s\n' "$4" >> .cas/ci-requests.log
 case "$4" in
-repos/example/exempt/commits/{published}/check-runs) cat .cas/late-ci.json ;;
-repos/example/exempt/commits/{release}/check-runs) cat <<'JSON'
+repos/Richards-LLC/cassy/commits/{published}/check-runs) cat .cas/late-ci.json ;;
+repos/Richards-LLC/cassy/commits/{release}/check-runs) cat <<'JSON'
 {}
 JSON
 ;;
-repos/example/exempt/commits/{code}/check-runs|repos/example/exempt/commits/{without_ci}/check-runs|repos/example/exempt/commits/{external_red}/check-runs) printf '%s\n' '{{"check_runs":[]}}' ;;
-repos/example/exempt/commits/{without_ci}/status) printf '%s\n' '{{"statuses":[],"total_count":0}}' ;;
-repos/example/exempt/commits/{external_red}/status) printf '%s\n' '{{"statuses":[{{"context":"ci/external","state":"failure"}}],"total_count":1}}' ;;
-repos/example/exempt/branches/main/protection/required_status_checks) printf '%s\n' '{{"checks":[]}}' ;;
-repos/example/exempt/rules/branches/main) printf '%s\n' '[]' ;;
+repos/Richards-LLC/cassy/commits/{code}/check-runs|repos/Richards-LLC/cassy/commits/{without_ci}/check-runs|repos/Richards-LLC/cassy/commits/{external_red}/check-runs) printf '%s\n' '{{"check_runs":[]}}' ;;
+repos/Richards-LLC/cassy/commits/{without_ci}/status) printf '%s\n' '{{"statuses":[],"total_count":0}}' ;;
+repos/Richards-LLC/cassy/commits/{external_red}/status) printf '%s\n' '{{"statuses":[{{"context":"ci/external","state":"failure"}}],"total_count":1}}' ;;
+repos/Richards-LLC/cassy/branches/main/protection/required_status_checks) printf '%s\n' '{{"checks":[]}}' ;;
+repos/Richards-LLC/cassy/rules/branches/main) printf '%s\n' '[]' ;;
 *) exit 97 ;;
 esac
 "#, checks(Some("success"))));
@@ -459,7 +459,7 @@ esac
     }
     crate::rapid_response::disable(&root, tasks.as_ref(), &train.id, now + chrono::Duration::minutes(1)).unwrap();
     let scope = ReleaseScope {
-        project_id: "exempt".into(), repository: "example/exempt".into(), release_id: "v9.99.0".into(),
+        project_id: "exempt".into(), repository: "Richards-LLC/cassy".into(), release_id: "v9.99.0".into(),
         reviewed_sha: code, final_release_sha: release, promotion_pr: None, release_tag: None,
         constituent_epic_ids: vec![], included_task_ids: expected.keys().cloned().collect(),
         no_code_members: BTreeMap::new(), proof_refs: vec![],
@@ -493,8 +493,8 @@ esac
         assert_eq!(serde_json::to_value(tasks.get(&late_id).unwrap()).unwrap(), serde_json::to_value(&before).unwrap());
     }
     let requests = std::fs::read_to_string(root.join("ci-requests.log")).unwrap_or_default();
-    assert!(requests.lines().any(|endpoint| endpoint == format!("repos/example/exempt/commits/{published}/check-runs")));
-    assert!(!requests.lines().any(|endpoint| endpoint == format!("repos/example/exempt/commits/{}/check-runs", scope.final_release_sha)));
+    assert!(requests.lines().any(|endpoint| endpoint == format!("repos/Richards-LLC/cassy/commits/{published}/check-runs")));
+    assert!(!requests.lines().any(|endpoint| endpoint == format!("repos/Richards-LLC/cassy/commits/{}/check-runs", scope.final_release_sha)));
     let outcomes: BTreeMap<String, CassyMergeClose> =
         reconcile_members(&root, &repo, &inventory, true, &mut |_, _| Ok(())).unwrap();
     assert!(matches!(outcomes.get(&late_id), Some(CassyMergeClose::Closed { .. })));

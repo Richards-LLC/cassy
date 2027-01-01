@@ -63,9 +63,26 @@ fn matches_required(run: &Value, required: &RequiredCheck) -> bool {
             .is_none_or(|id| run.pointer("/app/id").and_then(Value::as_i64) == Some(id))
 }
 
-fn require_coverage(runs: &[Value], required: &[RequiredCheck]) -> Result<(), String> {
+/// Every required context passed on `sha`. GitHub holds a context that has both
+/// a check run and a commit status to both. A status names no app, so it cannot
+/// meet an app's requirement. `runs` hold no failed or unfinished check.
+fn require_contexts(
+    sha: &str,
+    runs: &[Value],
+    required: &[RequiredCheck],
+    canonical: &str,
+    binary: &Path,
+    cwd: &Path,
+) -> Result<(), String> {
+    if required.is_empty() { return Ok(()); }
+    let statuses = cas_landing::branch_ci::commit_statuses(sha, cwd, canonical, binary)
+        .ok_or_else(|| format!("commit statuses on exact SHA {sha} could not be read in full"))?;
     for check in required {
-        if !runs.iter().any(|run| matches_required(run, check)) {
+        let posted = statuses.iter().filter(|status| status.get("context").and_then(Value::as_str) == Some(check.context.as_str()))
+            .map(|status| status.get("state").and_then(Value::as_str) == Some("success")).collect::<Vec<_>>();
+        let proven = runs.iter().any(|run| matches_required(run, check))
+            || (!posted.is_empty() && check.app_id.is_none_or(|id| id <= 0));
+        if !proven || posted.contains(&false) {
             return Err(format!(
                 "necessary CI check {:?} (app {:?}) is missing or unsuccessful",
                 check.context, check.app_id
@@ -81,6 +98,7 @@ pub(crate) fn epic_tip_ci_proof(
     candidates: &[String],
     branch: &str,
     default: &str,
+    squash: Option<&str>,
     cwd: &Path,
 ) -> Result<String, String> {
     let binary = crate::github_repo::gh_binary();
@@ -96,7 +114,8 @@ pub(crate) fn epic_tip_ci_proof(
             .join(", ")
     };
     if let Some(landing) = candidates.first()
-        && cas_landing::ci_triggers::runs_no_ci(cwd, &[landing], branch, default, default, true)
+        && cas_landing::ci_triggers::runs_no_ci(cwd, &[landing], branch, default, default,
+            cas_landing::ci_triggers::Landing::Landed { squash })
     {
         return Ok(format!("the repository runs no CI on {landing} and requires no check, so containment is the proof"));
     }
@@ -124,20 +143,7 @@ fn exact_sha_ci_proof(
         sha,
         SkipPolicy::AcceptIntentionalSkips,
     )?;
-    let uncovered = required.iter().filter(|check| !target.iter().any(|run| matches_required(run, check))).collect::<Vec<_>>();
-    if !uncovered.is_empty() {
-        // An external service may answer a required context with a commit
-        // status. A status names no app, so it cannot meet an app's requirement.
-        let statuses = cas_landing::branch_ci::commit_statuses(sha, cwd, canonical, binary).unwrap_or_default();
-        for check in uncovered {
-            if check.app_id.is_some_and(|id| id > 0) || !statuses.iter().any(|status|
-                status.get("context").and_then(Value::as_str) == Some(check.context.as_str())
-                    && status.get("state").and_then(Value::as_str) == Some("success"))
-            {
-                require_coverage(&target, std::slice::from_ref(check))?;
-            }
-        }
-    }
+    require_contexts(sha, &target, required, canonical, binary, cwd)?;
     if !target.iter().any(|run| conclusion(run) == Some("success")) {
         return Err(format!("CI on {sha} has no successful post-merge check"));
     }
@@ -194,7 +200,7 @@ fn exact_sha_ci_proof(
         source,
         SkipPolicy::RejectSkipped,
     )?;
-    require_coverage(&proven, required)?;
+    require_contexts(source, &proven, required, canonical, binary, cwd)?;
     for skipped in required_skips {
         let app = skipped
             .pointer("/app/id")

@@ -252,7 +252,11 @@ pub(super) fn epic_build_proof_basis(
                 ));
             }
             let read = &candidates[..candidates.len().min(EPIC_CI_READS)];
-            let ci = crate::tools::core::workflow::epic_tip_ci_proof(read, task.branch.as_deref().unwrap_or(&default), &default, repo)
+            let ci = crate::tools::core::workflow::epic_tip_ci_proof(
+                read, task.branch.as_deref().unwrap_or(&default), &default,
+                // With a squash target, the tip is the authenticated landing.
+                squash_target.map(|_| tip), repo,
+            )
                 .map_err(|reason| {
                     let recorded = assembly_proof_line(&task.notes)
                         .and_then(|line| scoped_proof_receipt_field(&line, "head="))

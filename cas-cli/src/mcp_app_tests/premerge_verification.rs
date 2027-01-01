@@ -979,9 +979,10 @@ esac
     }
 }
 
-/// A one-line web change, approved, catches up with main and merges again. Where
-/// the repository only publishes, no check can ever appear on it, so the kept
-/// approval lands it. Configured CI, an external status or another forge holds it.
+/// A one-line web change, approved, catches up with main and merges again. In
+/// Cassy, which only publishes, no check can ever appear on it, so the kept
+/// approval lands it. Another repository, configured CI, an external status or
+/// another forge holds it.
 #[test]
 fn caught_up_approval_lands_without_ci_only_where_none_runs() {
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
@@ -991,11 +992,13 @@ fn caught_up_approval_lands_without_ci_only_where_none_runs() {
     let github = "git@github.com:org/verdict.git";
     let quiet = r#"{"statuses":[],"total_count":0}"#;
     let pending = r#"{"statuses":[{"context":"ci/external","state":"pending"}],"total_count":1}"#;
-    for (file, other, origin, statuses, lands) in [
-        ("install-path-proof.yml", install, github, quiet, true),
-        ("lane.yml", lane, github, quiet, false),
-        ("install-path-proof.yml", install, github, pending, false),
-        ("install-path-proof.yml", install, "https://gitlab.com/org/verdict.git", quiet, false),
+    let cassy = "Richards-LLC/cassy";
+    for (file, other, origin, repository, statuses, lands) in [
+        ("install-path-proof.yml", install, github, cassy, quiet, true),
+        ("install-path-proof.yml", install, github, "org/verdict", quiet, false),
+        ("lane.yml", lane, github, cassy, quiet, false),
+        ("install-path-proof.yml", install, github, cassy, pending, false),
+        ("install-path-proof.yml", install, "https://gitlab.com/org/verdict.git", cassy, quiet, false),
     ] {
         let ApprovedTrainDelivery { _env: mut env, dir, root, core, mut task, source, .. } =
             train_delivery_with_origin("main", None, Some("hub-web/src/app.ts"), TrainOrigin::Named);
@@ -1023,7 +1026,7 @@ case "$4" in
   */rules/branches/main) echo '[]' ;;
   *) exit 1 ;;
 esac
-"#.replace("STATUSES", statuses));
+"#.replace("STATUSES", statuses).replace("org/verdict", repository));
         env.set(crate::github_issue_attach::GH_BIN_ENV, &gh);
         let bare = repo.join(".git/origin.git");
         run(repo, &["config", &format!("url.{}.insteadOf", bare.display()), origin]);

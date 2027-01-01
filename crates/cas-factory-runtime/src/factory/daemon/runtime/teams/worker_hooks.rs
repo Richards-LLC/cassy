@@ -119,8 +119,6 @@ fi
 if [ \"$branch\" != \"$expected\" ] && ! own_task_branch \"$branch\" && ! release_cut_branch \"$branch\"; then
   if record_push_rejection \"<head:$branch>\" | grep -qx 'supervisor-proof-route'; then
     echo \"Cassy PUSH GUARD: have the assigned worker publish '$branch' from its own session. [H-40]\" >&2
-    echo 'If the worker sandbox blocks fast rows, run bash scripts/release-gate.sh --fast-rows --base <push-base> as the registered supervisor at the exact clean tip in the same Git common directory.' >&2
-    echo 'Confirm the matching receipt and any required web proof, then have the worker run git push origin <owned-branch>. See the macOS sandbox instructions in cas-cli/docs/CONTRIBUTING.md.' >&2
     exit 1
   fi
   echo \"Cassy PUSH GUARD: worker '$CAS_AGENT_NAME' cannot push from '$branch' — this is not your branch.\" >&2
@@ -164,13 +162,6 @@ while read local_ref local_sha remote_ref remote_sha; do
   refs=\"$refs$local_ref $local_sha $remote_ref $remote_sha
 \"
 done
-# cas-eac2 (operator D2): the repository's no-build fast rows run here, once,
-# and lane CI no longer repeats them for factory pushes. The gate reuses a
-# same-tip PASS receipt or runs the rows, and a missing tool fails the push.
-fast_rows=\"$(git rev-parse --show-toplevel 2>/dev/null)/scripts/fast-rows-pre-push.sh\"
-if [ -x \"$fast_rows\" ]; then
-  printf '%s' \"$refs\" | \"$fast_rows\" \"$@\" || exit 1
-fi
 # cas-fee3: the project's declared cheap local gate (lint + touched tests),
 # so failures stop here instead of costing a CI run. Unset means none.
 local_gate=\"$(cas config get factory.worker_local_gate 2>/dev/null)\" || local_gate=\"\"

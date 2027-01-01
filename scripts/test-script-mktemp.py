@@ -20,9 +20,7 @@ TMPDIR_TEMPLATE = re.compile(r"\$\{TMPDIR:-/tmp\}/[\w.-]*X{6,}")
 FIXED_LOCATION_TEMPLATES = {
     "scripts/check-operator-launch.sh": {"$scratch/job.XXXXXX"},
     "scripts/codemap-latency-receipt.sh": {"${TMPDIR:-/tmp}/codemap-latency.${temp_suffix}"},
-    "scripts/fast-rows-pre-push.sh": {"$receipts/$local_sha.logs.XXXXXX"},
     "scripts/hub-pin.sh": {"$lib_dir/.stage.XXXXXX"},
-    "scripts/install-cassy-actions-nextest.sh": {"${RUNNER_TEMP:?}/nextest.XXXXXX"},
     "scripts/release-gate.sh": {
         "$parent/.cas-release-gate-write.XXXXXX", "${archive_base}.XXXXXX", "${deep_base}.snap.XXXXXX",
     },

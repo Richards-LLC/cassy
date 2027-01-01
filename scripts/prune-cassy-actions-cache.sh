@@ -132,7 +132,9 @@ runner_job_state() {
                 LoadState) load_state="$value" ;;
             esac
         done <<< "$properties"
-        if [[ -z "$cgroup" && "$active_state" == inactive && "$load_state" == loaded ]]; then
+        # A slot without an installed unit has no listener.
+        if [[ -z "$cgroup" && "$active_state" == inactive &&
+              ( "$load_state" == loaded || "$load_state" == not-found ) ]]; then
             continue
         fi
         [[ "$cgroup" == /* ]] || return 2

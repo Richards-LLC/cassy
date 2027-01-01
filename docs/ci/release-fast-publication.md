@@ -166,10 +166,9 @@ without a second audit. macOS runs on `macos-26`, where `codesign --verify`
 checks the signature of the exact executable being published before its launch
 smoke. macOS is compile-checked and launch-tested; the suite runs on Linux.
 
-The Linux release build stays on hosted runners. The self-hosted CI slots share
-toolchain, registry, target and compiler caches with merge-queue jobs, so the
-published binary never builds there
-([runner pilot](self-hosted-runner-pilot.md)).
+The Linux release build runs on a soundwave slot when one picks up the probe
+within 90 seconds, and on hosted Linux otherwise
+([soundwave release runner slots](self-hosted-runner-pilot.md)).
 
 ### Why install on publish is a timer
 
@@ -194,11 +193,13 @@ request/cut metrics, which measured narrower spans.
 
 ## Self-hosted routing
 
-One lane. Hosted macOS compiles every dependency cold (Build step 30.7 min on
+Hosted macOS compiles every dependency cold (Build step 30.7 min on
 run 43486486286), so trusted macOS prebuilds run on the operator's Apple
 Silicon Mac (cas-195e). Its runner keeps a persistent `CARGO_TARGET_DIR`, so a
-release recompiles only what changed. Everything else, including the
-publishing job (the only one holding a `contents: write` token), stays hosted.
+release recompiles only what changed. The Linux route is described in
+[soundwave release runner slots](self-hosted-runner-pilot.md). Everything else,
+including the publishing job (the only one holding a `contents: write` token),
+stays hosted.
 
 - Trusted means a direct push to `main` or a dispatch on `main`.
   `macos-route` decides this before assignment, and the build job checks it

@@ -108,12 +108,7 @@ fn check(project: &Path) -> Option<Check> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => "Hooks directory is missing",
         Err(_) => "Hooks directory could not be inspected",
     };
-    let repair = if Path::new(&root).join(".githooks/pre-push").is_file() {
-        "restore the tracked hooks with the repository's hook installer (`scripts/install-git-hooks.sh` in Cassy's source)"
-    } else {
-        "restore the intended hooks with the project's documented installer"
-    };
     Some(warning(format!(
-        "{status} at {resolved}; core.hooksPath={configured}; checkout {root}. Run `git config --show-origin --show-scope --get core.hooksPath` in that checkout, then {repair}; factory workers need their own guards refreshed through spawn/reuse. Review authority before changing config"
+        "{status} at {resolved}; core.hooksPath={configured}; checkout {root}. Run `git config --show-origin --show-scope --get core.hooksPath` in that checkout, then restore the intended hooks with the project's documented installer; factory workers need their own guards refreshed through spawn/reuse. Review authority before changing config"
     )))
 }

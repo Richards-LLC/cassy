@@ -49,7 +49,7 @@ Environment=ACTIONS_RUNNER_HOOK_JOB_COMPLETED=/var/lib/cassy-actions/job-complet
 Environment=SCCACHE_SERVER_PORT=@SCCACHE_PORT@
 # 8G is 8,589,934,592 bytes; target+sccache is capped below 60,000,000,000.
 Environment=SCCACHE_CACHE_SIZE=8G
-# Keep the private server alive across idle merge-queue periods.
+# Keep the private server alive across idle periods between release builds.
 Environment=SCCACHE_IDLE_TIMEOUT=0
 # Cargo otherwise persists a failed sccache rustc probe in
 # CARGO_TARGET_DIR/.rustc_info.json and replays it in later jobs.

@@ -108,3 +108,51 @@ fn recurring_blocking_files_matches_only_two_distinct_rejections_with_blocking_f
         assert_eq!(recurring_blocking_files(temp.path(), task).unwrap()[0].rejection_count, 2);
     }
 }
+
+#[test]
+fn held_review_and_verdict_count_once_for_the_same_delivery_in_either_order() {
+    use cas_store::{EventStore, RepairLimit, SqliteAgentStore, SqliteEventStore};
+    use cas_types::{Agent, AgentRole, RepositoryProofBoundary, VerificationProofBoundary, VerificationProvenance};
+    use chrono::{Duration, Utc};
+
+    let dir = tempfile::TempDir::new().unwrap();
+    let root = dir.path();
+    let agents = SqliteAgentStore::open(root).unwrap();
+    agents.init().unwrap();
+    let owner = Agent::new_with_role("owner".into(), "supervisor".into(), AgentRole::Supervisor);
+    agents.register(&owner).unwrap();
+    let events = SqliteEventStore::open(root).unwrap();
+    let store = SqliteVerificationStore::open(root).unwrap();
+    let head = "a".repeat(40);
+    let other = "b".repeat(40);
+    for (id, offset, held_head, separated, expected) in [
+        ("before", -2, &head, false, 1),
+        ("after", 2, &head, false, 1),
+        ("tie", 0, &head, false, 1),
+        ("unrelated", -2, &other, false, 2),
+        ("returned", 2, &head, true, 2),
+    ] {
+        let proof = VerificationProofBoundary::task_at(RepositoryProofBoundary {
+            head_commit: head.clone(), state_digest: other.clone(), peer_premerge: None,
+            repository_root: ".".into(), worktree_root: ".".into(), target_branch: None, anchor_commits: vec![],
+        });
+        let dispatch = cas_store::create_verification_dispatch_bound(root, id, &owner.id, &owner.id,
+            &proof, Utc::now() + Duration::minutes(10), false).unwrap();
+        let mut verdict = Verification::new(format!("ver-{id}"), id.into());
+        verdict.status = VerificationStatus::Rejected;
+        verdict.provenance = VerificationProvenance::SupervisorDirect;
+        verdict.agent_id = Some(owner.id.clone());
+        verdict.issuer_agent_id = Some(owner.id.clone());
+        verdict.dispatch_id = Some(dispatch.id);
+        store.add(&verdict).unwrap();
+        let record = |seconds, held: bool| {
+            let mut event = Event::new(EventType::TaskNoteAdded, EventEntityType::Task, id, "Review")
+                .with_metadata(serde_json::json!({"supervisor_return":{"held":held,"rejection":held,"head":held_head}}));
+            event.created_at = verdict.created_at + Duration::seconds(seconds);
+            events.record(&event).unwrap();
+        };
+        if separated { record(1, false); }
+        record(offset, true);
+        assert_eq!(RepairLimit::rejected_heads(root, id).unwrap().len(), expected, "{id}");
+    }
+}

@@ -18,6 +18,8 @@ pub struct RepairLimit {
     pub rejection_id: Option<String>,
     pub count: u64,
     pub failed_at: DateTime<Utc>,
+    /// One entry per recorded failed round, oldest first.
+    pub rejected_heads: Vec<(DateTime<Utc>, Option<String>)>,
     pub operator: Option<i64>,
     pub repeated_blocker: bool,
     pub negative_approach: bool,
@@ -32,6 +34,18 @@ pub fn repair_limit(cas_dir: &Path, task_id: &str, failing: bool, reason: &str) 
 impl RepairLimit {
     /// Both holds use the same count, including returns later covered by a verdict.
     pub fn review_rounds(cas_dir: &Path, task_id: &str, failing: bool, reason: &str) -> Result<Option<Self>> {
+        Ok(Self::read(cas_dir, task_id, failing, reason)?.filter(|rounds| rounds.count >= 2))
+    }
+
+    pub fn rejected_heads(cas_dir: &Path, task_id: &str) -> Result<Vec<(DateTime<Utc>, Option<String>)>> {
+        Ok(Self::read(cas_dir, task_id, false, "")?.map(|rounds| rounds.rejected_heads).unwrap_or_default())
+    }
+
+    pub fn review_scope_path(root: &Path, dispatch: &str) -> std::path::PathBuf {
+        root.join("verification-scopes").join(format!("{dispatch}.json"))
+    }
+
+    fn read(cas_dir: &Path, task_id: &str, failing: bool, reason: &str) -> Result<Option<Self>> {
         let conn = crate::shared_db::shared_connection(&cas_dir.join("cas.db"))?;
         let conn = crate::shared_db::lock_connection(&conn)?;
         repair_limit_with_conn(&conn, task_id, failing, reason)
@@ -51,19 +65,35 @@ pub(crate) fn admit_round_with_conn(conn: &Connection, task_id: &str, reason: &s
     }
 }
 
+// A pre-merge scope identifies the source even when the repository proof
+// describes a synthetic integration commit.
+fn reviewed_head(conn: &Connection, dispatch: Option<&str>, proof: Option<&str>) -> Option<String> {
+    if let Some(root) = conn.path().and_then(|path| Path::new(path).parent())
+        && let Some(dispatch) = dispatch
+        && let Ok(bytes) = std::fs::read(RepairLimit::review_scope_path(root, dispatch))
+        && let Ok(scope) = serde_json::from_slice::<serde_json::Value>(&bytes)
+        && let Some(head) = scope["head"].as_str().filter(|s| !s.is_empty())
+    { return Some(head.to_owned()); }
+    let proof: cas_types::RepositoryProofBoundary = serde_json::from_str(proof?).ok()?;
+    proof.peer_premerge.map(|peer| peer.receipt.source_sha)
+        .or_else(|| proof.anchor_commits.last().cloned())
+        .or(Some(proof.head_commit)).filter(|head| !head.is_empty())
+}
+
 fn repair_limit_with_conn(conn: &Connection, task_id: &str, failing: bool, reason: &str) -> Result<Option<RepairLimit>> {
     let mut verdicts = Vec::new();
     if conn.table_exists(None, "verifications")? {
         let mut query = conn.prepare_cached(
-            "SELECT v.id, v.status, v.created_at, d.repository_proof, v.status_detail FROM verifications v
+            "SELECT v.id, v.status, v.created_at, d.repository_proof, v.status_detail, v.dispatch_id FROM verifications v
              LEFT JOIN verification_dispatches d ON d.id = v.dispatch_id
              WHERE v.task_id = ?1 AND v.status IN ('approved', 'rejected')")?;
         for row in query.query_map([task_id], |row| Ok((
             row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?,
-            row.get::<_, Option<String>>(3)?, row.get::<_, Option<String>>(4)?,
+            row.get::<_, Option<String>>(3)?, row.get::<_, Option<String>>(4)?, row.get::<_, Option<String>>(5)?,
         )))? {
-            let (id, status, at, proof, detail) = row?;
-            verdicts.push((id, status, time(&at)?, proof, cas_types::Verification::rejection_from_detail(detail.as_deref())));
+            let (id, status, at, proof, detail, dispatch) = row?;
+            let head = reviewed_head(conn, dispatch.as_deref(), proof.as_deref());
+            verdicts.push((id, status, time(&at)?, head, cas_types::Verification::rejection_from_detail(detail.as_deref())));
         }
     }
     let mut events: Vec<(DateTime<Utc>, serde_json::Value)> = Vec::new();
@@ -78,26 +108,35 @@ fn repair_limit_with_conn(conn: &Connection, task_id: &str, failing: bool, reaso
     }
     let approved = verdicts.iter().filter(|(_, status, ..)| status == "approved").map(|(_, _, at, ..)| *at).max();
     let rejected = || verdicts.iter().filter(|(_, status, at, ..)| status == "rejected" && Some(*at) > approved);
-    let failed: Vec<_> = events.iter().filter(|(at, event)| event["supervisor_return"]["rejection"] == true && Some(*at) > approved).collect();
+    let mut failed: Vec<_> = events.iter().filter(|(at, event)| event["supervisor_return"]["rejection"] == true && Some(*at) > approved).collect();
     let returns = || events.iter().filter(|(_, event)| event["supervisor_return"].is_object() && event["supervisor_return"]["held"] != true);
-    // Pair a held outside review with its first verdict. A decision note can
-    // be refused. Only a completed return or a different delivery separates them.
-    let mut covered = std::collections::HashSet::new();
-    for (held, event) in &failed {
+    // A held outside review and its verdict are one round in either order.
+    // Pair exact identities before task-only records, once per verdict.
+    failed.sort_by_key(|(at, event)| (event["supervisor_return"]["head"].as_str().is_none(), *at));
+    let mut unmatched: Vec<_> = rejected().map(|(_, _, at, head, _)| (*at, head.clone())).collect();
+    let mut rejected_heads = Vec::new();
+    for (at, event) in failed {
         let review = &event["supervisor_return"];
-        if review["held"] != true { continue; }
-        let Some((id, _, at, proof, _)) = rejected().filter(|(_, _, at, ..)| at > held)
-            .min_by_key(|(_, _, at, ..)| *at) else { continue };
-        if returns().any(|(returned, _)| returned > held && returned < at) { continue; }
-        if let (Some(head), Some(proof)) = (review["head"].as_str(), proof)
-            && !proof.contains(head) { continue; }
-        covered.insert(id);
+        let head = review["head"].as_str().filter(|s| !s.is_empty()).map(str::to_owned);
+        if review["held"] == true
+            && let Some((index, _)) = unmatched.iter().enumerate()
+                .filter(|(_, (time, candidate))| {
+                    (candidate.is_none() || head.is_none() || candidate == &head)
+                        && !returns().any(|(returned, _)| returned > at.min(time) && returned < at.max(time))
+                })
+                .min_by_key(|(_, (time, candidate))| (head.is_some() && candidate.is_none(), (*time - *at).abs()))
+        {
+            let (time, candidate) = unmatched.remove(index);
+            rejected_heads.push((time.max(*at), head.or(candidate)));
+        } else {
+            rejected_heads.push((*at, head));
+        }
     }
-    let failures: Vec<_> = failed.iter().map(|(at, _)| *at)
-        .chain(rejected().filter(|(id, ..)| !covered.contains(id)).map(|(_, _, at, ..)| *at)).collect();
-    let count = failures.len() + usize::from(failing);
-    if count < 2 { return Ok(None); }
-    let newest = failures.iter().max().copied();
+    rejected_heads.extend(unmatched);
+    rejected_heads.sort_by_key(|(at, _)| *at);
+    let count = rejected_heads.len() + usize::from(failing);
+    if count == 0 { return Ok(None); }
+    let newest = rejected_heads.last().map(|(at, _)| *at);
     let negative_approach = rejected().any(|(.., facts)| facts.stands == Some(false));
     let mut seen = std::collections::HashMap::new();
     let repeated_blocker = rejected().any(|(id, .., facts)| facts.blockers.iter().flatten()
@@ -124,7 +163,7 @@ fn repair_limit_with_conn(conn: &Connection, task_id: &str, failing: bool, reaso
     }
     Ok(Some(RepairLimit {
         rejection_id: rejected().max_by_key(|(_, _, at, ..)| *at).map(|(id, ..)| id.clone()),
-        count: count as u64, failed_at: newest.unwrap_or_else(Utc::now), operator, repeated_blocker, negative_approach,
+        count: count as u64, failed_at: newest.unwrap_or_else(Utc::now), rejected_heads, operator, repeated_blocker, negative_approach,
     }))
 }
 

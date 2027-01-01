@@ -185,6 +185,7 @@ async fn no_code_repeat_review_requires_the_delivered_reference() {
     report.status = TaskStatus::AwaitingMerge;
     report.execution_note = Some("no-code".into());
     report.external_ref = Some(PROOF.into());
+    report.deliverables.factory_branch_anchor = Some(git(f.dir.path(), &["rev-parse", "HEAD"]));
     f.put(&report);
     env.set("CAS_AGENT_ROLE", "supervisor");
     reject_repeat_review_gh2373(&f, id, "Missing totals").await;
@@ -407,6 +408,8 @@ async fn a_second_outside_rejection_waits_for_a_ruling_on_the_approach_cas_1182(
     assert!(crate::mcp::tools::core::task::repeat_review::settle(&f.cas_dir(), id).unwrap().is_none());
     follow();
     assert_eq!(state().0, Some(third));
+    assert!(cas_review_facts::rejections::approach_ruling_owed(&f.cas_dir(), id, None).unwrap().is_none(),
+        "the task-only verdict retains the outside review's head after the anchor advances");
 
     // The operator's own reply answers the rejections before it, not the next one.
     let reply = || super::memory_lifecycle_regressions::policy_operator_message(f.dir.path(), &format!("yes, one more round on {id}"));
@@ -492,7 +495,7 @@ async fn three_failed_rounds_stop_every_repair_until_the_operator_allows_one_cas
         let reason = match round % 5 {
             4 => format!("CI is red, round {round}"),
             0 => format!("approach: drop\nReview {round} found a lost row"),
-            3 => format!("Kept row conflicts with the one cas-0473 wrote, round {round}"),
+            3 => format!("Kept row conflicts with the one cas-0473 wrote, round {round}\napproach: drop"),
             2 => format!("Review {round} found a lost row"),
             _ => format!("approach: simplify\nReview {round} found a lost row"),
         };

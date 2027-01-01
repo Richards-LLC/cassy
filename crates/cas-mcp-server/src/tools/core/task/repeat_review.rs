@@ -143,7 +143,8 @@ fn admitted_transition<T>(
     let admission = admit_repair(root, task_id)?;
     let history = repair_brief(root, task_id).map_err(|e| McpError::new(ErrorCode::INTERNAL_ERROR, e.to_string(), None))?;
     let brief = format!("{}{}{history}", reason.trim(), admission.brief());
-    let outcome = transition(&brief, admission.reviewed())?;
+    // History is for the worker. Only the current ruling can authorize this return.
+    let outcome = transition(reason.trim(), admission.reviewed())?;
     let withdrawn = crate::factory_delivery_wake::task_context(root, task_id).map_err(|error| error.to_string())
         .and_then(|(repo, target)| crate::tools::core::workflow::withdraw(root, &repo, &target, task_id));
     if let Err(error) = withdrawn {
@@ -159,8 +160,8 @@ pub(crate) fn transition_error(error: StoreError) -> McpError {
 pub fn repair_parked(
     root: &Path, task_id: &str, owner: &str, reason: &str,
 ) -> Result<(RequestChangesOutcome, String), McpError> {
-    repair_transition(root, task_id, reason, |brief, reviewed| {
-        request_changes_for_reviewed_delivery(root, task_id, owner, brief, &[], reviewed, None)
+    repair_transition(root, task_id, reason, |current, reviewed| {
+        request_changes_for_reviewed_delivery(root, task_id, owner, current, &[], reviewed, None)
             .map_err(|error| transition_error(error))
     })
 }

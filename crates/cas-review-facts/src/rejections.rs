@@ -243,19 +243,7 @@ fn approach_ruling(text: &str) -> Option<String> {
 
 /// Where a review records the commit it covered.
 pub fn review_scope_path(root: &Path, dispatch: &str) -> PathBuf {
-    root.join("verification-scopes").join(format!("{dispatch}.json"))
-}
-
-fn rejected_heads(root: &Path, task_id: &str) -> anyhow::Result<Vec<(chrono::DateTime<chrono::Utc>, Option<String>)>> {
-    let head = |record: &serde_json::Value| record["head"].as_str().map(str::to_owned);
-    let reviewed = |dispatch: String| head(&serde_json::from_slice(&std::fs::read(review_scope_path(root, &dispatch)).ok()?).ok()?);
-    let history = History::read(root, task_id)?;
-    let mut heads: Vec<_> = history.rejected.into_iter()
-        .map(|verdict| (verdict.created_at, verdict.dispatch_id.and_then(reviewed)))
-        .chain(history.returns.into_iter().filter(|(_, returned)| returned["rejection"] == true)
-            .map(|(at, returned)| (at, head(&returned)))).collect();
-    heads.sort_by_key(|(at, _)| *at);
-    Ok(heads)
+    cas_store::RepairLimit::review_scope_path(root, dispatch)
 }
 
 fn version_size(root: &Path, task: &cas_types::Task, head: &str) -> Option<VersionSize> {
@@ -269,7 +257,7 @@ fn version_size(root: &Path, task: &cas_types::Task, head: &str) -> Option<Versi
 fn rejected_sizes(root: &Path, task_id: &str, include_parked: bool) -> Vec<VersionSize> {
     let Ok(task) = crate::store::open_task_store(root).and_then(|tasks| Ok(tasks.get(task_id)?)) else { return Vec::new() };
     let parked = task.deliverables.factory_branch_anchor.clone().filter(|_| include_parked);
-    let mut heads: Vec<_> = rejected_heads(root, task_id).unwrap_or_default().into_iter()
+    let mut heads: Vec<_> = cas_store::RepairLimit::rejected_heads(root, task_id).unwrap_or_default().into_iter()
         .filter_map(|(_, head)| head).chain(parked).collect();
     // A refused return and the verdict on the same version are one rejection.
     heads.dedup();
@@ -279,7 +267,7 @@ fn rejected_sizes(root: &Path, task_id: &str, include_parked: bool) -> Vec<Versi
 /// The rejected version and `head`, when `head` repairs it after `approach:
 /// simplify` and adds more lines.
 pub fn grew_after_simplify(root: &Path, task: &cas_types::Task, head: &str) -> anyhow::Result<Option<(VersionSize, VersionSize)>> {
-    let mut heads = rejected_heads(root, &task.id)?;
+    let mut heads = cas_store::RepairLimit::rejected_heads(root, &task.id)?;
     let Some((_, Some(rejected))) = heads.pop() else { return Ok(None) };
     let previous = heads.iter().rev().find(|(_, head)| head.as_ref() != Some(&rejected)).map(|(at, _)| *at);
     let ruling = task_events(root, &task.id)?.into_iter().filter(|event| Some(event.created_at) > previous)
@@ -353,14 +341,17 @@ fn cites_candidate(root: &Path, task: &cas_types::Task, head: Option<&str>, text
         || [head, Some(source), Some(worker)].into_iter().flatten().any(|s| s == correction || s == rationale)
     { return false; }
     let delivery = &task.deliverables;
-    let Some(head) = head else {
-        // A report has no commit or diff. Its recorded proof is the source.
+    let proof = delivery.no_delivery_close_intent.as_ref().and_then(|intent| intent.no_code_proof.as_deref());
+    let candidate = head.zip(delivery.factory_branch_start.as_ref())
+        .filter(|(head, start)| *head != start.base_sha && delivery.evidence_only.is_none()
+            && delivery.negative_result.is_none() && proof.is_none());
+    let Some((head, start)) = candidate else {
+        // A report may have an incidental checkout but its source is the recorded proof.
         return task.external_ref.as_deref() == Some(source)
-            || delivery.no_delivery_close_intent.as_ref().and_then(|intent| intent.no_code_proof.as_deref()) == Some(source)
+            || proof == Some(source)
             || delivery.evidence_only.as_ref().is_some_and(|e| e.artifact_path == source || e.reference == source)
             || delivery.negative_result.as_ref().is_some_and(|e| e.artifact_path == source || e.reference == source);
     };
-    let Some(start) = &delivery.factory_branch_start else { return false };
     if field("candidate:") != Some(head) { return false; }
     let Ok((repo, target)) = cas_workflow::factory_delivery_wake::task_context(root, &task.id) else { return false };
     cas_workflow::delivery_identity::DeliveryIdentity::measure(&repo, head, &target, Some(&start.base_sha))
@@ -410,8 +401,8 @@ pub fn approach_ruling_owed(root: &Path, task_id: &str, returning: Option<&str>)
     let solo = solo_session(crate::store::open_agent_store(root)?.as_ref(), &task)?.is_ok();
     // After a permitted push the anchor can move. The rejected candidate is
     // still the one the decision must cite until the next review.
-    let reviewed = if another { None } else { rejected_heads(root, task_id)?.pop().and_then(|(_, head)| head) };
-    let head = reviewed.as_deref().or(task.deliverables.factory_branch_anchor.as_deref());
+    let reviewed = if another { None } else { rounds.rejected_heads.last().and_then(|(_, head)| head.as_deref()) };
+    let head = reviewed.or(task.deliverables.factory_branch_anchor.as_deref());
     if let Some(text) = text {
         match approach_ruling(text).as_deref() {
             Some("drop") => detail.push_str("\nApproach dropped. Cancel this task instead of sending a repair."),

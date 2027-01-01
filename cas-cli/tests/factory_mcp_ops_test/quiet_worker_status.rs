@@ -218,7 +218,7 @@ async fn status_separates_rejected_starts_from_a_busy_background_worker() {
         .enqueue_with_session(
             "busy",
             "supervisor",
-            &cas::prompt_revalidation::attach_blocker_envelope("Need the key", "busy", None),
+            &cas_factory_ops::prompt_revalidation::attach_blocker_envelope("Need the key", "busy", None),
             "fixture",
         )
         .unwrap();

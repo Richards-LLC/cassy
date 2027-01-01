@@ -420,7 +420,7 @@ fn update_map<V: serde::Serialize + serde::de::DeserializeOwned, T>(
 ) -> anyhow::Result<T> {
     fs::create_dir_all(path.parent().unwrap())?;
     let lock = OpenOptions::new().create(true).truncate(false).write(true)
-        .open(path.with_added_extension("lock"))?;
+        .open(format!("{}.lock", path.display()))?;
     lock.lock_exclusive()?;
     let previous = match fs::read_to_string(path) {
         Ok(text) => text,

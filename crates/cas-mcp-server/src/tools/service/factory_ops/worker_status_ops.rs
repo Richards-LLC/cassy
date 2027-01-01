@@ -96,6 +96,13 @@ impl CasService {
             },
             Err(error) => binary_versions.push_str(&format!("\nTask queues unavailable: {error}")),
         }
+        // The supervisor's own state lines: one source, so the two never differ.
+        let attention = factory_session.as_deref().and_then(|session| {
+            use cas_workflow::factory_capacity_wait::{Application, FactoryCapacityHooks};
+            let supervisor = FactoryCapacityHooks::supervisor_name(&*Application, store.as_ref(), session)?;
+            Some(crate::state_snapshot::render(&self.inner.cas_root, session, &supervisor)
+                .map_or_else(|error| format!("Supervisor attention unavailable: {error}"), |state| state.attention))
+        }).map(|lines| format!("{lines}\n")).unwrap_or_default();
         let scoped_worker_count = scoped_workers.len();
         let compact = req.full != Some(true) && req.detail != Some(true) && req.summary != Some(true);
         if req.summary == Some(true) && req.full != Some(true) {
@@ -106,7 +113,7 @@ impl CasService {
                 scoped_worker_count,
                 outside_scope_worker_count,
             );
-            summary.push_str(&format!("\n{binary_versions}"));
+            summary.push_str(&format!("\n{attention}{binary_versions}"));
             let capacity = crate::factory_capacity_wait::render(&self.inner.cas_root,
                 factory_session.as_deref(), chrono::Utc::now());
             if !capacity.is_empty() { summary.push_str(&format!("\n{capacity}")); }
@@ -444,6 +451,7 @@ impl CasService {
             let capacity = crate::factory_capacity_wait::render(&self.inner.cas_root,
                 factory_session.as_deref(), chrono::Utc::now());
             if !capacity.is_empty() { msg.push_str(&format!("\n{capacity}\n")); }
+            msg.push_str(&format!("\n{attention}"));
             msg.push_str(&undelivered_section);
             msg.push_str(&spawn_section);
             msg.push_str(&died_section);
@@ -479,6 +487,7 @@ impl CasService {
             }
         }
         output.push_str(&daemon_health_section);
+        output.push_str(&attention);
         output.push_str(&undelivered_section);
         output.push_str(&idle_peer_hint);
         let urgent_len = output.len();

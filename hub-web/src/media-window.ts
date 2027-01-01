@@ -50,13 +50,3 @@ export function copyCollapsed(previous: HTMLElement, fresh: HTMLElement): void {
   fresh.toggleAttribute("data-collapsed", collapsed);
   redraw.get(fresh)?.();
 }
-
-export function keepCollapsed(previous: ParentNode, fresh: ParentNode): void {
-  // Match every occurrence in order, including visible copies of the same picture.
-  const selector = ".media-window[data-media-key]";
-  const windows = [...previous.querySelectorAll<HTMLElement>(selector)];
-  for (const window of fresh.querySelectorAll<HTMLElement>(selector)) {
-    const at = windows.findIndex(old => old.dataset.mediaKey === window.dataset.mediaKey);
-    if (at >= 0) copyCollapsed(windows.splice(at, 1)[0]!, window);
-  }
-}

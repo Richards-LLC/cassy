@@ -7,6 +7,7 @@ import ROW_20812 from "./fixtures/hub-row-20812.txt?raw";
 import { livePhase } from "./live-phase";
 import type { CommandReceipt } from "./supervisor-commands";
 import { clockLabel } from "./thread-model";
+import { referencePath } from "./reply-images";
 
 const at = (hh: number, mm: number) => new Date(2026, 8, 21, hh, mm).getTime();
 function reply(id: number, kind: OperatorTurnKind, message = `m${id}`, reply_to: number | null = null): OperatorReply {
@@ -273,6 +274,35 @@ describe("ConversationView (Pebble thread)", () => {
     expect(view.element.querySelector(".rich-live iframe")).toBe(frame);
     await Promise.resolve();
     expect(view.element.querySelector(".reply-file-pending")).toBeNull();
+  });
+  it("keeps a Markdown preview's picture and file placeholder separate from identical reply media on redraw", async () => {
+    const source = "![Home](/repo/home.png)\n\n/repo/report.pdf";
+    const read = vi.spyOn(globalThis, "fetch").mockImplementation(async url => String(url).endsWith("notes.md")
+      ? new Response(source) : new Promise<Response>(() => {}));
+    onTestFinished(() => read.mockRestore());
+    onTestFinished(registerReplyImageResolver(async reference => {
+      const name = referencePath(reference)!.split("/").pop()!;
+      const mime = name === "notes.md" ? "text/markdown" : name === "report.pdf" ? "application/pdf" : "image/png";
+      return { ok: true, view: { artifact_id: reference, name, mime, url: `https://machine.test/${name}` } };
+    }));
+    const history = new ConversationHistory();
+    const view = new ConversationView(document, history, "sup"); document.body.replaceChildren(view.element);
+    onTestFinished(() => view.dispose());
+    history.reply({ ...reply(1, "answer", `/repo/notes.md\n\n${source}`), device_persisted: false }, at(9, 44)); view.update();
+    const toggles = () => [...view.element.querySelectorAll<HTMLButtonElement>(".media-window-toggle")];
+    const labels = () => toggles().map(button => button.getAttribute("aria-label"));
+    await vi.waitFor(() => expect(labels()).toEqual(["Hide notes.md", "Hide Home", "Hide Home", "Hide report.pdf"]));
+    const pdf = view.element.querySelector(".reply-file-card[data-file-path='/repo/report.pdf']");
+    toggles()[1]!.click();
+    history.markReplyStoreFailed(1); view.update();
+    expect(labels()).toEqual(["Hide notes.md", "Show Home", "Hide Home", "Hide report.pdf"]);
+    toggles()[1]!.click(); toggles()[2]!.click(); toggles()[3]!.click();
+    history.markReplyPersisted(1); view.update();
+    await vi.waitFor(() => expect(toggles()).toHaveLength(4));
+    expect(labels()).toEqual(["Hide notes.md", "Hide Home", "Show Home", "Show report.pdf"]);
+    expect(view.element.querySelector(".reply-file-card[data-file-path='/repo/report.pdf']")).toBe(pdf);
+    toggles()[2]!.click(); toggles()[3]!.click();
+    expect(labels()).toEqual(["Hide notes.md", "Hide Home", "Hide Home", "Hide report.pdf"]);
   });
   it("never takes a live HTML frame off the page when the window shifts or its reply's links change", async () => {
     onTestFinished(registerReplyImageResolver(async (reference) => ({ ok: true, view: { artifact_id: reference, url: "https://machine.test/stage-live", name: "live", mime: "text/html" } })));

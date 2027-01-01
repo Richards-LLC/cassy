@@ -13,6 +13,11 @@ const pairs = new WeakMap<Element, StageItem>();
 const REPLY = ".reply-markdown-document, .conversation-turn";
 const OPENER = ".markdown-image, .reply-file-card, .code-frame";
 
+/** An embedded Markdown document owns its own media, even after its card moves to a new turn. */
+export function withinReply(reply: Element, selector: string): HTMLElement[] {
+  return [...reply.querySelectorAll<HTMLElement>(selector)].filter(node => node.closest(REPLY) === reply);
+}
+
 function openersOf(nodes: readonly HTMLElement[]): Openers {
   let openers = replyOpeners.get(nodes);
   if (!openers) replyOpeners.set(nodes, openers = new Map());
@@ -30,7 +35,7 @@ export function registerReplyOpener(node: HTMLElement, item: () => StageItem | u
 export function replyStage(pressed: HTMLElement): { items: StageItem[]; index: number } {
   const reply = pressed.closest(REPLY);
   const drawn = reply
-    ? [...reply.querySelectorAll<HTMLElement>(OPENER)].filter(node => drawnBy.has(node) && node.closest(REPLY) === reply)
+    ? withinReply(reply, OPENER).filter(node => drawnBy.has(node))
     : [...drawnBy.get(pressed)?.keys() ?? []].filter(node => node.isConnected)
       .sort((a, b) => a.compareDocumentPosition(b) & 4  ? -1 : 1);
   const items: StageItem[] = []; let index = 0;
@@ -311,9 +316,8 @@ const downloads = new WeakMap<HTMLElement, () => Promise<ArtifactViewResult>>();
 
 function offerDownloadAll(reply: HTMLElement | null | undefined): void {
   if (!reply) return;
-  const within = (selector: string) => [...reply.querySelectorAll<HTMLElement>(selector)].filter(node => node.closest(REPLY) === reply);
-  const cards = () => within(".reply-file-card").filter(card => downloads.has(card));
-  const drawn = within(".reply-file-all")[0], count = cards().length;
+  const cards = () => withinReply(reply, ".reply-file-card").filter(card => downloads.has(card));
+  const drawn = withinReply(reply, ".reply-file-all")[0], count = cards().length;
   if (count < 2) { drawn?.remove(); return; }
   const document = reply.ownerDocument;
   const row = drawn ?? document.createElement("div"); row.className = "reply-file-all";

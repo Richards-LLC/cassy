@@ -849,8 +849,8 @@ impl Pane {
         let session_id = cas_session_id_from_config(&config);
         before_spawn(session_id.as_deref())?;
         let pty = Pty::spawn(name, config)?;
-        let mut pane = Self::with_pty(name, PaneKind::Worker, pty, rows, cols, cli)?;
-        pane.set_transport(transport);
+        let pane = Self::with_pty(name, PaneKind::Worker, pty, rows, cols, cli)?
+            .with_transport(transport);
         if let Some(sid) = session_id {
             pane.set_harness_session_id(sid);
         }
@@ -950,8 +950,8 @@ impl Pane {
         record_runtime_capabilities(cli, &config);
         let session_id = cas_session_id_from_config(&config);
         let pty = Pty::spawn(name, config)?;
-        let mut pane = Self::with_pty(name, PaneKind::Supervisor, pty, rows, cols, cli)?;
-        pane.set_transport(transport);
+        let pane = Self::with_pty(name, PaneKind::Supervisor, pty, rows, cols, cli)?
+            .with_transport(transport);
         if let Some(sid) = session_id {
             pane.set_harness_session_id(sid);
         }
@@ -2267,8 +2267,20 @@ impl Pane {
         }
     }
 
+    /// Select the input protocol of the harness when attaching its PTY.
+    pub fn with_transport(mut self, transport: &'static dyn HarnessTransport) -> Self {
+        self.set_transport(transport);
+        self
+    }
+
     pub fn transport_kind(&self) -> TransportKind {
         self.transport.kind()
+    }
+
+    /// Whether a prompt can reach the active turn without cancelling it.
+    pub fn steers_prompts_during_turn(&self) -> bool {
+        self.transport.kind() == TransportKind::Acp
+            && crate::transport::adapter(self.harness).is_some_and(|a| a.prompts_during_turn())
     }
 
     /// Override the harness (tests and late-bound config only).

@@ -52,6 +52,17 @@ mod cases {
     }
 
     #[test]
+    fn mid_turn_steering_requires_a_capable_acp_pane() {
+        let mut pane = Pane::director("test", 24, 80).unwrap();
+        pane.set_harness(SupervisorCli::Agy);
+        assert!(!pane.steers_prompts_during_turn());
+        pane.set_transport(&crate::transport::AcpTransport);
+        assert!(pane.steers_prompts_during_turn());
+        pane.set_harness(SupervisorCli::OpenCode);
+        assert!(!pane.steers_prompts_during_turn());
+    }
+
+    #[test]
     fn test_pane_kind_as_str() {
         assert_eq!(PaneKind::Worker.as_str(), "worker");
         assert_eq!(PaneKind::Supervisor.as_str(), "supervisor");

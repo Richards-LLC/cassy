@@ -1895,38 +1895,71 @@ fn gh_2478_glob_lookup_has_a_literal_artifact_retry() {
     use crate::config::operator_policy::{
         OperatorWriteGrant, OperatorWriteMode, OperatorWritePolicy, OperatorWriteRoot, save_operator_policy,
     };
+    let grant = |task: &str, mode| OperatorWriteGrant {
+        task: task.into(),
+        path: roots[39].clone(),
+        modes: [mode].into(),
+        reason: "cleanup".into(),
+        granted_at: "2027-01-01T00:00:00Z".into(),
+        granted_by: None,
+    };
+    let create_edit = |path: &std::path::PathBuf| OperatorWriteRoot {
+        path: path.clone(),
+        modes: [OperatorWriteMode::Create, OperatorWriteMode::Edit].into(),
+    };
     let nested = roots[39].join("nested");
     std::fs::create_dir(&nested).unwrap();
     std::fs::write(cas_root.join("config.toml"), format!("[factory]\nwrite_roots = [{:?}]\n", roots[0])).unwrap();
     save_operator_policy(&cas_root, &OperatorWritePolicy {
-        roots: roots[1..].iter().chain([&nested]).map(|path| OperatorWriteRoot {
-            path: path.clone(),
-            modes: [OperatorWriteMode::Create, OperatorWriteMode::Edit].into(),
-        }).collect(),
-        grants: vec![OperatorWriteGrant {
-            task: task_id.into(),
-            path: roots[39].clone(),
-            modes: [OperatorWriteMode::Delete].into(),
-            reason: "cleanup".into(),
-            granted_at: "2027-01-01T00:00:00Z".into(),
-            granted_by: None,
-        }],
+        roots: roots[1..].iter().chain([&nested]).map(create_edit).collect(),
+        grants: vec![grant(task_id, OperatorWriteMode::Delete)],
     }).unwrap();
     let kept = roots[1].join("kept");
     std::fs::write(&kept, "x").unwrap();
     assert_ne!(decide(&format!("echo y > {}", kept.display()))["permissionDecision"], "deny");
     assert_ne!(decide(&format!("rm {}", nested.join("x").display()))["permissionDecision"], "deny");
-    let patch = tool_input("apply_patch", serde_json::json!({
-        "command": format!("*** Begin Patch\n*** Delete File: {}\n*** End Patch\n", kept.display()),
-    }), &worktree);
-    let patched = serde_json::to_value(handle_pre_tool_use(&patch, Some(&cas_root)).unwrap()).unwrap()
-        ["hookSpecificOutput"].clone();
-    for refused in [decide(&format!("rm {}", kept.display())), patched] {
+    let patch_delete = |path: &Path| {
+        let patch = tool_input("apply_patch", serde_json::json!({
+            "command": format!("*** Begin Patch\n*** Delete File: {}\n*** End Patch\n", path.display()),
+        }), &worktree);
+        serde_json::to_value(handle_pre_tool_use(&patch, Some(&cas_root)).unwrap()).unwrap()
+            ["hookSpecificOutput"].clone()
+    };
+    for refused in [decide(&format!("rm {}", kept.display())), patch_delete(&kept)] {
         assert_eq!(refused["permissionDecision"], "deny");
         let reason = refused["permissionDecisionReason"].as_str().unwrap();
         assert!(
             reason.contains(roots[0].to_str().unwrap())
                 && reason.contains("+38 ") && !reason.contains(roots[2].to_str().unwrap()),
+            "{reason}"
+        );
+    }
+
+    // A supervisor's `rm` may clear /tmp but its patch may not, so only the patch refusal counts
+    // a create/edit root there. Delete pooled from several grants is credited to none of them.
+    let second = "cas-b2fe";
+    crate::store::open_task_store(&cas_root).unwrap()
+        .add(&cas_types::Task::new(second.into(), "Second grant".into())).unwrap();
+    let tmp = tempfile::tempdir_in("/tmp").unwrap();
+    std::fs::write(cas_root.join("config.toml"), "").unwrap();
+    save_operator_policy(&cas_root, &OperatorWritePolicy {
+        roots: vec![create_edit(&tmp.path().to_path_buf())],
+        grants: vec![
+            grant(task_id, OperatorWriteMode::Create),
+            grant(second, OperatorWriteMode::Delete),
+            grant(task_id, OperatorWriteMode::Edit),
+        ],
+    }).unwrap();
+    env.set("CAS_AGENT_ROLE", "supervisor");
+    let outside = Path::new("/etc/cas-h29-absent");
+    for (refused, counted) in [(decide(&format!("rm {}", outside.display())), false), (patch_delete(outside), true)] {
+        assert_eq!(refused["permissionDecision"], "deny");
+        let reason = refused["permissionDecisionReason"].as_str().unwrap();
+        assert_eq!(crate::gates::codes_in(reason), ["H-29"]);
+        assert_eq!(reason.contains("+1 "), counted, "{reason}");
+        assert!(
+            reason.contains(roots[39].to_str().unwrap())
+                && !reason.contains(task_id) && !reason.contains(second),
             "{reason}"
         );
     }

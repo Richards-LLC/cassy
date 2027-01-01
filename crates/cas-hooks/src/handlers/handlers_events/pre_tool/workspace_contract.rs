@@ -1651,7 +1651,7 @@ pub(super) fn factory_workspace_contract_denial_with_roots(
     roots.extend(scratch.map(|root| format!("session scratch `{root}/`")));
     const DETAILS: &str = "Run `cas config get factory.write_roots`. Task grants are in `.cas/operator/write-policy.toml`.";
     // A deletion refusal lists only roots that permit deletion and counts the
-    // rest, leaving out any whose contents may be deleted under another root.
+    // rest, leaving out any whose contents the refusing tool may delete anyway.
     let deletion = rule.starts_with("deletion");
     let base_count = roots.len();
     let (listable, others): (Vec<_>, Vec<_>) = policy.effective_roots(task_ids).into_iter()
@@ -1659,11 +1659,18 @@ pub(super) fn factory_workspace_contract_denial_with_roots(
     roots.extend(listable.iter().map(|root| format!("operator root {root}")));
     let artifacts_root = configured_artifacts_root.map(str::to_owned);
     let without_delete = others.iter().filter(|root| {
-        let child = root.path.join("child");
-        policy.matching(&child, WriteMode::Delete, task_ids).is_none()
-            && factory_delete_violation(input, &artifacts_root, configured_scratch_root,
-                crate::harness_policy::is_supervisor(input), worktree_root,
-                &child.display().to_string()).is_some()
+        let child = root.path.join(".cas-delete-probe");
+        let command = if input.tool_name.as_deref() == Some("Bash") {
+            format!("rm {}", super::shell_quote_path(&child))
+        } else {
+            format!("*** Begin Patch\n*** Delete File: {}\n*** End Patch", child.display())
+        };
+        let probe = HookInput { tool_input: Some(serde_json::json!({ "command": command })), ..input.clone() };
+        matches!(
+            factory_write_decision(&probe, &artifacts_root, configured_scratch_root,
+                crate::harness_policy::is_supervisor(input), worktree_root, policy, task_ids),
+            FactoryWriteDecision::Denied(_)
+        )
     }).count();
     let heading = if deletion { "Allowed delete roots: " } else { "Allowed write roots: " };
     let mut listed = 0;

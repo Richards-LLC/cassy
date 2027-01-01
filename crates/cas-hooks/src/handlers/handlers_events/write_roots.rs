@@ -149,6 +149,7 @@ impl WritePolicy {
 
     /// The roots in effect with one entry per directory: entries for the same
     /// directory pool their modes, and roots that admit nothing are left out.
+    /// Modes pooled from different sources name no task.
     pub(crate) fn effective_roots(&self, task_ids: &HashSet<String>) -> Vec<WriteRoot> {
         let mut roots: Vec<WriteRoot> = Vec::new();
         for root in self.in_effect(task_ids) {
@@ -156,7 +157,9 @@ impl WritePolicy {
             match roots.iter_mut().find(|seen| seen.path == path) {
                 Some(seen) => {
                     seen.modes.extend(&root.modes);
-                    seen.task_id = seen.task_id.take().or_else(|| root.task_id.clone());
+                    if seen.task_id != root.task_id {
+                        seen.task_id = None;
+                    }
                 }
                 None => roots.push(WriteRoot { path, ..root.clone() }),
             }

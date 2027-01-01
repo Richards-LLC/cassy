@@ -138,7 +138,30 @@ async fn reject_repeat_review_gh2373(f: &Fixture, id: &str, finding: &str) -> se
     request
 }
 
+const PRIVATE: &str = "the worker's private words";
 
+/// `ruling` with a finding from each source about the version parked now.
+fn reviewed_ruling(f: &Fixture, id: &str, ruling: &str) -> String {
+    let agents = open_agent_store(&f.cas_dir()).unwrap();
+    let mut worker = agents.get("nocode-worker-session").unwrap();
+    let account = f.dir.path().join("worker-account");
+    worker.cc_session_id = Some("nocode-worker-session".into());
+    worker.metadata.insert("worker_account_dir".into(), account.display().to_string());
+    agents.update(&worker).unwrap();
+    let at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    std::fs::create_dir_all(account.join("projects/lane")).unwrap();
+    std::fs::write(account.join("projects/lane/nocode-worker-session.jsonl"), format!("{}\n",
+        serde_json::json!({"type":"assistant", "timestamp":at, "message":{"role":"assistant", "content":PRIVATE}}))).unwrap();
+    let mut task = f.task(id);
+    task.description = "Keep every row a pull leaves behind".into();
+    task.acceptance_criteria = "No newer row is ever overwritten".into();
+    f.put(&task);
+    let head = task.deliverables.factory_branch_anchor.unwrap();
+    format!("{ruling}\nbrief \"every row a pull leaves\": asked for rows, not a queue\n\
+        transcript {at}: the worker never tried two pulls\n\
+        diff {} feature.rs \"pub fn feature() {{}}\": the change has no ordering check\n\
+        task \"newer row is ever overwritten\": this criterion still fails", &head[..12])
+}
 
 #[tokio::test]
 async fn repeat_review_admits_repair_without_published_table_cas_09b9() {
@@ -174,7 +197,7 @@ async fn repeat_review_admits_repair_without_published_table_cas_09b9() {
     assert_eq!(parked.work_target.as_ref(), Some(&work_target));
     assert_eq!(parked.work_target_pinned, original.work_target_pinned);
     call(&f.supervisor, serde_json::json!({
-        "action":"request_changes", "id":id, "reason":"approach: keep both mismatches are slips\nCorrect the mismatches",
+        "action":"request_changes", "id":id, "reason":reviewed_ruling(&f, id, "approach: keep both mismatches are slips\nCorrect the mismatches"),
     })).await;
     let returned = f.task(id);
     assert_eq!(returned.status, TaskStatus::Open);
@@ -318,12 +341,44 @@ async fn a_second_outside_rejection_waits_for_a_ruling_on_the_approach_cas_1182(
     assert_eq!(crate::gates::codes_in(&refused), ["G-172"], "{refused}");
     assert_eq!(state(), held);
 
-    // The ruling releases the same push, and nothing announces a hold again.
+    // Only the supervisor's ruling on this version, with a finding from each
+    // source, releases the same push. Nothing announces a hold again.
+    let complete = reviewed_ruling(&f, id, "approach: simplify retry only the failed rows");
+    let waits = || crate::mcp::tools::core::task::repeat_review::settle(&f.cas_dir(), id).unwrap().is_some();
+    let note = async |core: &CasCore, text: String| core.cas_task_notes(Parameters(crate::mcp::tools::TaskNotesRequest {
+        id: id.into(), note_type: "decision".into(), note: text, reason: None, supervisor_override: None,
+    })).await;
+    note(&f.worker.inner, complete.clone()).await.unwrap();
+    assert!(waits(), "a worker does not rule on its own delivery");
     env.set("CAS_AGENT_ROLE", "supervisor");
-    supervisor.cas_task_notes(Parameters(crate::mcp::tools::TaskNotesRequest {
-        id: id.into(), note_type: "decision".into(), note: "approach: simplify".into(), reason: None, supervisor_override: None,
-    })).await.unwrap();
-    assert!(crate::mcp::tools::core::task::repeat_review::settle(&f.cas_dir(), id).unwrap().is_none());
+    let without = |source: &str| complete.lines().filter(|line| !line.starts_with(source)).collect::<Vec<_>>().join("\n");
+    let parked = &f.task(id).deliverables.factory_branch_anchor.unwrap()[..12];
+    let first_version = git(&checkout, &["log", "--format=%H", "--grep", "implement transition"]);
+    for (source, text) in [
+        ("brief", without("brief")), ("transcript", without("transcript")), ("diff", without("diff")), ("task", without("task")),
+        ("diff", complete.replace(parked, &first_version[..12])),
+        ("diff", complete.replace("pub fn feature() {}", "pub fn elsewhere() {}")),
+        ("transcript", complete.replace("transcript 2", "transcript 1")),
+        ("task", complete.replace("this criterion still fails", "ok")),
+        ("approach", complete.replace(" retry only the failed rows", "")),
+        ("brief", "approach: keep I read the brief, transcript, diff and task".into()),
+    ] {
+        let refused = note(&supervisor, text.clone()).await.unwrap_err();
+        assert_eq!(crate::gates::codes_in(&refused.message), ["G-172"], "{refused}");
+        let problems = refused.message.rsplit_once("does not count yet: ").unwrap().1;
+        assert!(problems.contains(&format!("{source}: ")), "{source}: {problems}");
+        assert!(!refused.message.contains(PRIVATE), "{refused}");
+        assert!(request(format!("{text}\nSecond review: fix the rows")).await.is_err(), "{text}");
+        assert!(waits(), "{text}");
+    }
+    note(&supervisor, complete.replace("approach: simplify", "approach: drop")).await.unwrap();
+    assert!(waits(), "scrapped work stays stopped");
+    let restarted = f.supervisor.task(Parameters(serde_json::from_value(
+        serde_json::json!({"action":"update", "id":id, "status":"in_progress"})).unwrap())).await.unwrap_err();
+    assert_eq!(crate::gates::codes_in(&restarted.message), ["G-172"], "{restarted}");
+    assert_eq!(state(), held);
+    note(&supervisor, complete).await.unwrap();
+    assert!(!waits());
     follow();
     assert_eq!(state().0, Some(third));
 
@@ -362,7 +417,7 @@ async fn a_second_outside_rejection_waits_for_a_ruling_on_the_approach_cas_1182(
     CasCore::with_daemon(f.cas_dir(), None, None).open_verification_store().unwrap().add(&approved).unwrap();
     reject_repeat_review_gh2373(&f, id, "The approved version misses an index").await;
     assert!(held());
-    rule("approach: keep the index is one line").await;
+    rule(&reviewed_ruling(&f, id, "approach: keep the index is one line")).await;
     assert!(!held(), "keep on the first rejection after an approval");
 }
 
@@ -418,7 +473,7 @@ async fn three_failed_rounds_stop_every_repair_until_the_operator_allows_one_cas
             _ => format!("approach: simplify\nReview {round} found a lost row"),
         };
         if round == 2 {
-            request(serde_json::json!({"action":"notes", "id":id, "note_type":"decision", "notes":"approach: simplify"})).await.unwrap();
+            request(serde_json::json!({"action":"notes", "id":id, "note_type":"decision", "notes":reviewed_ruling(&f, id, "approach: simplify to one list")})).await.unwrap();
         }
         match send_back(&reason).await {
             Ok(_) => {

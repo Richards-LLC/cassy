@@ -238,7 +238,7 @@ impl CasCore {
             let verdict = crate::model_eval::record_note(&self.cas_root, task_store.as_ref(), &req.id, &outcome_kind, &req.note)
                 .map_err(|error| Self::error(ErrorCode::INVALID_PARAMS, error.to_string()))?;
             crate::tools::service::mutation_receipt::task_terminal_committed(&req.id);
-            if let Err(error) = self.record_task_note_activity(&req.id, &outcome_kind, &req.note, None) {
+            if let Err(error) = self.record_task_note_activity(&req.id, &outcome_kind, &req.note, None, None) {
                 tracing::warn!(%error, "could not record model evaluation activity");
             }
             return Ok(Self::success(format!("Added {outcome_kind} note to task {}: {verdict}", req.id)));
@@ -251,12 +251,15 @@ impl CasCore {
             crate::phase_outcome::record_note(&self.cas_root, task_store.as_ref(), &req.id, &outcome_kind, &req.note)
                 .map_err(|error| Self::error(ErrorCode::INVALID_PARAMS, error.to_string()))?;
             crate::tools::service::mutation_receipt::task_terminal_committed(&req.id);
-            if let Err(error) = self.record_task_note_activity(&req.id, &outcome_kind, &req.note, None) {
+            if let Err(error) = self.record_task_note_activity(&req.id, &outcome_kind, &req.note, None, None) {
                 tracing::warn!(%error, "could not record phase outcome activity");
             }
             return Ok(Self::success(format!("Added {outcome_kind} note to task {}", req.id)));
         }
 
+        let reviewed_candidate = if outcome_kind == "decision" && self.resolve_live_supervisor_authority().is_ok() {
+            super::repeat_review::review_ruling(&self.cas_root, &req.id, &req.note)?
+        } else { None };
         let proof_note = matches!(
             req.note_type.to_ascii_lowercase().as_str(),
             "platform_proof" | "loaded_proof"
@@ -327,6 +330,7 @@ impl CasCore {
             &req.note_type,
             &req.note,
             override_accepted.then_some(req.reason.as_deref().unwrap_or_default()),
+            reviewed_candidate.as_deref(),
         ) {
             tracing::warn!(
                 task_id = %req.id,
@@ -352,6 +356,7 @@ impl CasCore {
         note_type: &str,
         note: &str,
         supervisor_override_reason: Option<&str>,
+        reviewed_candidate: Option<&str>,
     ) -> anyhow::Result<()> {
         use cas_types::{Event, EventEntityType, EventType};
 
@@ -376,6 +381,7 @@ impl CasCore {
             .then(|| self.resolve_live_supervisor_authority().ok()).flatten();
         if supervisor.is_some() {
             metadata["supervisor_decision"] = serde_json::json!(note);
+            metadata["reviewed_candidate"] = serde_json::json!(reviewed_candidate);
             let criteria = crate::store::open_task_store(&self.cas_root)?.get(task_id)?.acceptance_criteria;
             metadata["acceptance"] = serde_json::json!(cas_types::acceptance_digest(&criteria));
         } else if note_type.eq_ignore_ascii_case("decision") {

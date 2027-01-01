@@ -13,7 +13,7 @@ use crate::error::CasError;
 use crate::store::{AgentStore, detect::open_sqlite_agent_store};
 
 pub use cas_landing::repair_hold::{is_repair_hold, mismatch_brief};
-pub use cas_review_facts::rejections::{refuse_past_limit, require_review, settle};
+pub use cas_review_facts::rejections::{refuse_past_limit, refuse_unruled, require_review, review_ruling, settle};
 pub(crate) use cas_review_facts::rejections::{RepairAdmission, admit_repair, approach_ruling_owed, supervisor_returns};
 use cas_review_facts::rejections::{
     APPROACH_ANSWERS, ask_operator, fails_delivery, outside_factory,

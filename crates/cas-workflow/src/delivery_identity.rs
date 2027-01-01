@@ -103,6 +103,15 @@ impl DeliveryIdentity {
         Some((usize::try_from(added).ok()?, self.paths.len()))
     }
 
+    /// The lines the delivery adds to or removes from one of its paths, or Git's
+    /// own description of a change that has none.
+    pub fn changed_lines(&self, path: &str) -> Option<String> {
+        if !self.paths.iter().any(|changed| changed == path) { return None; }
+        let diff = git(&self.repo, &["diff", "--no-renames", "--no-ext-diff", "--no-color", "-U0", &self.base, &self.source, "--", &format!(":(literal,top){path}")])?;
+        let Some(hunks) = diff.find("\n@@") else { return Some(diff) };
+        Some(diff[hunks..].lines().filter_map(|line| line.strip_prefix(['+', '-'])).collect::<Vec<_>>().join("\n"))
+    }
+
     /// One hash over every rendered-surface file in the tree that merging the
     /// source into the target produces. `None` when they do not merge cleanly.
     pub fn surface_fingerprint(&self, qa: &crate::config::QaConfig) -> Option<String> {

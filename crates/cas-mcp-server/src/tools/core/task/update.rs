@@ -744,6 +744,7 @@ impl CasCore {
             || status_reentry && req.status.as_deref().and_then(|value| value.parse().ok()) == Some(TaskStatus::InProgress)
         {
             super::repeat_review::refuse_past_limit(&self.cas_root, &task.id)?;
+            super::repeat_review::refuse_unruled(&self.cas_root, &task.id)?;
         }
         let repair_review = if assignment_changes || status_reentry || proof_scope_fix {
             super::repeat_review::admit_repair(&self.cas_root, &task.id)?

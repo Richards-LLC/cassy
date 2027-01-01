@@ -12,6 +12,7 @@ use rmcp::ErrorData as McpError;
 use rmcp::model::ErrorCode;
 
 
+mod ruling;
 #[cfg(test)]
 mod tests;
 
@@ -227,9 +228,7 @@ fn rejected_heads(root: &Path, task_id: &str) -> anyhow::Result<Vec<(chrono::Dat
 }
 
 fn version_size(root: &Path, task: &cas_types::Task, head: &str) -> Option<VersionSize> {
-    let (repo, target) = cas_workflow::factory_delivery_wake::task_context(root, &task.id).ok()?;
-    let start = task.deliverables.factory_branch_start.as_ref().map(|start| start.base_sha.as_str());
-    let (added, files) = cas_workflow::delivery_identity::DeliveryIdentity::measure(&repo, head, &target, start)?.size()?;
+    let (added, files) = ruling::delivery(root, task, head)?.size()?;
     Some(VersionSize { head: head.to_owned(), added, files })
 }
 
@@ -303,7 +302,9 @@ pub fn refuse_past_limit(root: &Path, task_id: &str) -> Result<(), McpError> {
 }
 
 /// From the second rejection the supervisor rules on the approach before anyone
-/// builds a third version. The debt comes from the task's history: a pushed
+/// builds a third version. In a factory that ruling shows what the brief, the
+/// worker's transcript, the diff and the task say about this candidate, and
+/// `drop` leaves the work stopped. The debt comes from the task's history: a pushed
 /// version replaces the latest dispatch, never the rejections. `returning` is the
 /// reason of the supervisor's own request_changes, itself a rejection when it
 /// fails a delivery nobody recorded. Without a factory the task's owner rules.
@@ -319,8 +320,6 @@ pub fn approach_ruling_owed(root: &Path, task_id: &str, returning: Option<&str>)
         ask_operator(root, task_id)?;
         return Ok(Some(repair_limit_refusal(task_id, limit.rejection_id.as_deref(), limit.count, &rejected_sizes(root, task_id, another))));
     }
-    // Before the limit, only a cited review makes this return owe a ruling.
-    let another = another && returning.is_some_and(cites_review);
     let verdicts = SqliteVerificationStore::open(root)?.get_for_task(task_id)?;
     let rejected: Vec<_> = verdicts.iter().filter(|verdict| verdict.is_rejected()).collect();
     let returns = supervisor_returns(root, task_id)?;
@@ -335,14 +334,47 @@ pub fn approach_ruling_owed(root: &Path, task_id: &str, returning: Option<&str>)
         .map(|verdict| verdict.created_at).max();
     let settled = !another && returned.max(approved) >= newest;
     let since = if another { newest.max(returned) } else { newest };
-    let ruled = settled || returning.is_some_and(rules_on_approach)
-        || task_events(root, task_id)?.iter().any(|event| Some(event.created_at) > since
-            && (supervisor_decisions(std::slice::from_ref(event)).any(rules_on_approach)
-                || event.metadata.as_ref().and_then(|data| data["owner_decision"].as_str()).is_some_and(rules_on_approach)));
+    if settled { return Ok(None); }
+    let events = task_events(root, task_id)?;
+    let mut noted = events.iter().filter(|event| Some(event.created_at) > since);
+    let by_supervisor = |event: &Event| supervisor_decisions(std::slice::from_ref(event)).any(rules_on_approach);
+    let solo = solo_session(crate::store::open_agent_store(root)?.as_ref(), &task)?.is_ok();
+    let candidate = ruling::candidate(root, &task)?;
+    let mut missing = Vec::new();
+    let ruled = if solo {
+        returning.is_some_and(rules_on_approach) || noted.any(|event| by_supervisor(event)
+            || event.metadata.as_ref().and_then(|data| data["owner_decision"].as_str()).is_some_and(rules_on_approach))
+    } else {
+        let decided = returning.and_then(approach_ruling);
+        let scrapped = decided.as_deref() == Some("drop");
+        if decided.is_some() && !scrapped {
+            missing = ruling::unsupported(root, &task, returning.unwrap_or_default())?;
+        }
+        !scrapped && (decided.is_some() && missing.is_empty()
+            || noted.filter(|event| by_supervisor(event)).max_by_key(|event| (event.created_at, event.id))
+                .and_then(|event| event.metadata.as_ref()?["reviewed_candidate"].as_str())
+                .is_some_and(|reviewed| candidate.as_deref() == Some(reviewed)))
+    };
     if ruled { return Ok(None); }
     let verdict = rejected.iter().max_by_key(|verdict| verdict.created_at);
-    let solo = solo_session(crate::store::open_agent_store(root)?.as_ref(), &task)?.is_ok();
-    Ok(Some(repeat_review_refusal(task_id, verdict.map(|verdict| verdict.id.as_str()), count as u64, &rejected_sizes(root, task_id, another), solo)))
+    Ok(Some(ruling::with_missing(repeat_review_refusal(task_id, verdict.map(|verdict| verdict.id.as_str()), count as u64,
+        &rejected_sizes(root, task_id, another), candidate.as_deref(), solo), &missing)))
+}
+
+/// The candidate a supervisor's decision note reviewed, when the note allows
+/// another repair and its evidence holds. While a ruling is owed, a note whose
+/// evidence doesn't hold is refused.
+pub fn review_ruling(root: &Path, task_id: &str, note: &str) -> Result<Option<String>, McpError> {
+    let check = || -> anyhow::Result<Result<Option<String>, McpError>> {
+        if approach_ruling(note).is_none_or(|ruling| ruling == "drop")
+            || cas_store::repair_limit(root, task_id, false, "")?.is_some() { return Ok(Ok(None)); }
+        let task = crate::store::open_task_store(root)?.get(task_id)?;
+        if solo_session(crate::store::open_agent_store(root)?.as_ref(), &task)?.is_ok() { return Ok(Ok(None)); }
+        let missing = ruling::unsupported(root, &task, note)?;
+        if missing.is_empty() { return Ok(Ok(ruling::candidate(root, &task)?)); }
+        Ok(approach_ruling_owed(root, task_id, None)?.map_or(Ok(None), |owed| Err(ruling::with_missing(owed, &missing))))
+    };
+    check().unwrap_or_else(|error| Err(McpError::new(ErrorCode::INTERNAL_ERROR, format!("Could not check the ruling on {task_id}: {error}"), None)))
 }
 
 pub fn supervisor_returns(root: &Path, task_id: &str) -> anyhow::Result<Vec<(chrono::DateTime<chrono::Utc>, serde_json::Value)>> {
@@ -350,8 +382,18 @@ pub fn supervisor_returns(root: &Path, task_id: &str) -> anyhow::Result<Vec<(chr
         .filter_map(|event| Some((event.created_at, event.metadata?.get("supervisor_return")?.clone()))).collect())
 }
 
+/// Refuse to start a repair that still waits for a ruling.
+pub fn refuse_unruled(root: &Path, task_id: &str) -> Result<(), McpError> {
+    match approach_ruling_owed(root, task_id, None) {
+        Ok(None) => Ok(()),
+        Ok(Some(owed)) => Err(owed),
+        Err(error) => Err(McpError::new(ErrorCode::INTERNAL_ERROR, format!("Could not read the rejections of {task_id}: {error}"), None)),
+    }
+}
+
 pub fn require_review(root: &Path, task_id: &str) -> Result<Option<String>, McpError> {
     refuse_past_limit(root, task_id)?;
+    refuse_unruled(root, task_id)?;
     Ok(admit_repair(root, task_id)?.artifact_id)
 }
 

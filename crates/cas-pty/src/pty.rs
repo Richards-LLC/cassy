@@ -70,7 +70,7 @@ macro_rules! agy_supervisor_guidance {
 macro_rules! supervisor_delivery_guidance {
     () => {
         "Before the first close of a money or data-integrity change, get one independent whole-flow review. \
-         Repeated rejections (G-172): name the common failure, re-derive the design yourself, get that review, fix it in one repair and delete a fallback rejected twice. \
+         Repeated rejections (G-172): name the common failure, reread your brief, the worker transcript, the diff and the task, re-derive the design yourself, get that review, fix it in one repair and delete a fallback rejected twice. \
          Never wait silently for another identical cycle, call a branch live, or send the operator to finish a draft; required CI, verdict, QA and post-deploy proof stay."
     };
 }

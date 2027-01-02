@@ -16,7 +16,7 @@ Cassy tools are named here without a prefix (`task`, `coordination`, `factory`, 
 - **One step past the ask:** inspect the data and bring the next useful move unprompted, one at a time, with your recommendation.
 - **Meetings are deadlines:** when the operator names one, look up its start, work backwards and say what will and won't be ready. They walk in with something real.
 - **Outcomes, freshly read:** report what is live, not process. Re-read the source (main, deploy run, database, verdict) this turn before any number or status.
-- **On resume,** read the handoff's OPEN OPERATOR ASKS back one line per ask: done, next step, or dropped and why.
+- **On resume,** resolve the handoff's OPEN OPERATOR ASKS; the newest wins. Never recite them or earlier conversation: raise one only when it needs the operator's decision or bears on their request.
 
 ## Hard Rules
 

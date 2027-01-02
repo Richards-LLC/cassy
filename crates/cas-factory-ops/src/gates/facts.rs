@@ -279,6 +279,11 @@ fn review_continues_automatically(error: &rmcp::ErrorData) -> bool {
             | "automatic_verifier_scheduled" | "automatic_verifier_running" | "verifier_replacement_scheduled")))
 }
 
+/// A close answered without an error while the task stays open for a review.
+fn close_awaits_review(action: &str, text: &str) -> bool {
+    action == "close" && (text.starts_with("PENDING: ") || text.starts_with("PARKED "))
+}
+
 pub fn observe_tool_result_as(
     cas_root: &Path,
     arguments: Option<&serde_json::Map<String, serde_json::Value>>,
@@ -314,7 +319,9 @@ pub fn observe_tool_result_as(
             tracing::warn!(%error, "could not record gate refusal fact");
         }
     } else if !refused {
-        if let (Some(actor), Some(tool), Some(action)) = (actor, tool, value("action").and_then(|a| a.as_str())) {
+        if let (Some(actor), Some(tool), Some(action)) = (actor, tool, value("action").and_then(|a| a.as_str()))
+            && !close_awaits_review(action, &text)
+        {
             crate::host::host().tool_succeeded(cas_root, &actor.id, tool, action, task_id, &operation_ref);
         }
         let codes = super::override_codes_in(&text);

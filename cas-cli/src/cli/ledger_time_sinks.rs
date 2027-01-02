@@ -1839,13 +1839,13 @@ mod tests {
         env.set("CAS_ROOT", &root);
         crate::install_factory_ops_host();
         let actor = crate::agent_model::AgentModel::from_agent(&Agent::new("worker".into(), "worker".into()));
-        let call = |tool: &str, args: Value, refused: Option<&'static str>| {
-            let result = match refused {
-                Some(code) => CallToolResult::error(vec![ContentBlock::text(crate::gates::tag(code, "fixture"))]),
-                None => CallToolResult::success(vec![ContentBlock::text("done")]),
-            };
+        let answer = |tool: &str, args: Value, result: CallToolResult| {
             crate::gates::facts::observe_tool_result_as(&root, args.as_object(), &Ok(result), Some(&actor), Some(tool));
         };
+        let call = |tool: &str, args: Value, refused: Option<&'static str>| answer(tool, args, match refused {
+            Some(code) => CallToolResult::error(vec![ContentBlock::text(crate::gates::tag(code, "fixture"))]),
+            None => CallToolResult::success(vec![ContentBlock::text("done")]),
+        });
         let message = |target: &str| json!({"action":"message","target":target,"message":"private body"});
         let db = Connection::open(root.join("cas.db")).unwrap();
         let counts = |code: &str| {
@@ -1860,12 +1860,25 @@ mod tests {
         call("coordination", message("beta"), None);
         call("task", json!({"action":"close","id":"cas-2"}), None);
         assert_eq!(counts("G-61"), (0, 0, 1), "another target's message says nothing about this one");
-        assert_eq!(counts("G-68"), (0, 0, 1));
+        for waiting in ["PENDING: task cas-1 is not closed yet.", "PARKED cas-1; awaiting the train owner's review."] {
+            answer("task", json!({"action":"close","id":"cas-1"}), CallToolResult::success(vec![ContentBlock::text(waiting)]));
+        }
+        assert_eq!(counts("G-68"), (0, 0, 1), "a close that awaits review has not closed the task");
 
         call("coordination", message("alpha"), None);
         call("task", json!({"action":"close","task_id":"cas-1","reason":"second"}), None);
         assert_eq!(counts("G-61"), (0, 1, 0), "a later message to the same target may be a different message");
         assert_eq!(counts("G-68"), (1, 0, 0));
+
+        for (code, action, later) in [
+            ("G-05", "show", json!({"action":"show","id":"cas-1","offset":0})),
+            ("G-52", "get", json!({"action":"get","id":"cas-1"})),
+            ("G-53", "claim", json!({"action":"claim","id":"cas-1"})),
+        ] {
+            call("task", json!({"action":action,"id":"cas-1","offset":9000}), Some(code));
+            call("task", later, None);
+            assert_eq!(counts(code), (0, 1, 0), "a later {action} may have read another page or won no lease");
+        }
 
         // A refusal stored before calls were told apart can only be an estimate.
         call("coordination", message("alpha"), Some("G-116"));

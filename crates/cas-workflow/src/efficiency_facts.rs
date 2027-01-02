@@ -25,14 +25,15 @@ fn record(db: &Connection, kind: &str, key: &str, at: DateTime<Utc>, payload: Va
 }
 
 /// Whether the recorded context alone proves that a success repeated the refused
-/// operation: the task ID names everything these actions do. Any other link (a later
-/// message, note or update, or a call without a task) is an estimate.
+/// operation: these actions succeed only when the named task is in the requested state.
+/// Any other link is an estimate, including show and get, whose page is not recorded, and
+/// claim, which also answers success when another agent holds the lease.
 pub fn confirms_recovery(tool: &str, action: &str, task: Option<&str>) -> bool {
     tool == "task"
         && task.is_some()
         && matches!(
             action,
-            "start" | "close" | "cancel" | "reopen" | "delete" | "claim" | "release" | "reset" | "show" | "get"
+            "start" | "close" | "cancel" | "reopen" | "delete" | "release" | "reset"
         )
 }
 

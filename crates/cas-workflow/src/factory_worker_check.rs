@@ -2035,14 +2035,15 @@ pub fn execute_at_with_scope_and_environment(cas_root: &Path, args: &[String], c
             continue;
         };
         require_current_binding()?;
-        // Before this run claims any other run's offer.
-        require_current_claim()?;
         crate::factory_target_cache::parked::resume(&cas_root, &repo)?;
         report_disabled_admission(&cas_root, &snapshot);
         let position = crate::factory_capacity_wait::suspend(&cas_root, &repo).unwrap_or_else(|error| {
             tracing::warn!(%error, "capacity wait clear failed; continuing admitted build");
             None
         });
+        // Before this run claims any other run's offer, and with its own queue
+        // place given up, so a refusal holds nobody back.
+        require_current_claim()?;
         let mut admission = Some(admission);
         if let Some(waiter) = waiter.as_mut() {
             if let Some(candidate) = launch.batch(waiter, &mut admission, &ready)? {

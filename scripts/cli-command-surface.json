@@ -21,6 +21,10 @@
     },
     "agy": {
       "subcommands": {
+        "acp-host": {
+          "args": true,
+          "hidden": true
+        },
         "activity": {},
         "agents": {},
         "approve": {
@@ -300,6 +304,10 @@
     "doctor": {},
     "factory": {
       "subcommands": {
+        "acp-host": {
+          "args": true,
+          "hidden": true
+        },
         "activity": {},
         "agents": {},
         "approve": {
@@ -518,6 +526,10 @@
     },
     "grok": {
       "subcommands": {
+        "acp-host": {
+          "args": true,
+          "hidden": true
+        },
         "activity": {},
         "agents": {},
         "approve": {
@@ -869,6 +881,10 @@
     "opencode": {
       "args": true,
       "subcommands": {
+        "acp-host": {
+          "args": true,
+          "hidden": true
+        },
         "activity": {},
         "agents": {},
         "approve": {

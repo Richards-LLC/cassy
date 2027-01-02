@@ -253,7 +253,7 @@ async fn refused_team_close(given_up: bool, team_only: bool) -> (
     task.description = "edited after the refusal".into();
     writer.update(&task).unwrap();
     if given_up {
-        rig.queue.park_revision_conflicts(EntityType::Task, &task.id, Some(super::pull_rig::PullRig::TEAM), 5).unwrap();
+        rig.queue.park_revision_conflicts(EntityType::Task, &task.id, Some(super::pull_rig::PullRig::TEAM), 5, Some("closed")).unwrap();
         rig.queue.set_metadata(&rig.position_key(), "2026-12-01T00:00:00Z").unwrap();
         assert_eq!(rig.queue.retry_failed(5).unwrap(), 2);
     }

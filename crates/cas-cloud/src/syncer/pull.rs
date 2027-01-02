@@ -465,6 +465,8 @@ impl CloudSyncer {
     /// body, never with the old serialized queue entry. Unsafe skips remain
     /// visible conflicts; they do not silently consume the retry budget.
     /// `refused`: the pulled scope refused an upload on the stored base.
+    /// `replay_park`: that upload was a park, which this pull settled.
+    /// `asked_in`: see [`crate::SyncQueue::park_revision_conflicts`].
     #[allow(clippy::too_many_arguments)]
     fn settle_pulled_revision(
         &self,
@@ -474,6 +476,8 @@ impl CloudSyncer {
         outcome: &Result<UpsertResult, CasError>,
         can_reconcile_skip: bool,
         refused: bool,
+        replay_park: bool,
+        asked_in: Option<&str>,
         read_payload: impl FnMut(Option<&str>) -> Result<String, CasError>,
         result: &mut SyncResult,
     ) {
@@ -495,10 +499,11 @@ impl CloudSyncer {
         let team = self.pulled_team();
         let settled = if settlement {
             self.queue.reconcile_pulled_revision(
-                entity, id, team.as_deref(), revision, self.config.max_retries, base, read_payload,
+                entity, id, team.as_deref(), revision, self.config.max_retries, base, replay_park,
+                read_payload,
             )
         } else {
-            self.queue.park_revision_conflicts(entity, id, team.as_deref(), self.config.max_retries)
+            self.queue.park_revision_conflicts(entity, id, team.as_deref(), self.config.max_retries, asked_in)
                 .map(|count| {
                     if count > 0 {
                         result.errors.push(revision_reconciliation_required(entity.as_str(), id));
@@ -778,6 +783,7 @@ impl CloudSyncer {
         let (everything, had_position) = decided.unwrap_or_default();
         // Get last pull timestamp
         let since = if everything { None } else { self.queue.get_metadata("last_pull_at")? };
+        let asked = if since.is_none() { self.queue.refused_task_statuses(None)? } else { Default::default() };
 
         let mut params = Vec::new();
         if let Some(since) = &since {
@@ -817,6 +823,7 @@ impl CloudSyncer {
             strategy: None,
             sync_id: &task_sync_id,
             source: "personal_pull",
+            asked: &asked,
         };
         if everything && body.pulled_at.is_some() {
             self.queue.delete_metadata("last_pull_at")?;
@@ -847,7 +854,7 @@ impl CloudSyncer {
         // personal pulls enforce this invariant at their tail.
         self.reassert_quarantine();
 
-        self.report_task_revision_conflicts(None, current_project_id, &mut result);
+        self.report_task_revision_conflicts(None, current_project_id, &asked, &mut result);
 
         // Process rules
         for raw_rule in body.rules.unwrap_or_default() {
@@ -1669,6 +1676,7 @@ impl CloudSyncer {
         }
         let (everything, reconsider) = decided.unwrap_or_default();
         let since = if everything { None } else { self.queue.get_metadata(&since_key)? };
+        let asked = if since.is_none() { self.queue.refused_task_statuses(Some(team_id))? } else { Default::default() };
 
         let mut pull_url = format!(
             "{}/api/teams/{}/sync/pull",
@@ -1752,6 +1760,7 @@ impl CloudSyncer {
             strategy: Some(strategy),
             sync_id: &task_sync_id,
             source: "team_pull",
+            asked: &asked,
         };
         if everything && body.pulled_at.is_some() {
             self.queue.delete_metadata(&since_key)?;
@@ -1823,7 +1832,7 @@ impl CloudSyncer {
         for conflict in self.take_conflict_log() {
             result.record_conflict_detail(conflict);
         }
-        self.report_task_revision_conflicts(Some(team_id), project_id, &mut result);
+        self.report_task_revision_conflicts(Some(team_id), project_id, &asked, &mut result);
         if let Err(error) = self.report_guarded_peer_closes(task_store, &mut result) {
             result
                 .errors
@@ -1911,6 +1920,8 @@ impl CloudSyncer {
                 EntityType::Entry, &remote_entry_id, entry_revision, &entry_outcome,
                 ours && !result.memory_fold_conflicts.contains(&remote_entry_id),
                 rebase,
+                false,
+                None,
                 |_| saved_entry_payload(store, &remote_entry_id),
                 result,
             );
@@ -1989,7 +2000,7 @@ impl CloudSyncer {
             .revision_conflicts(EntityType::Entry, Some(team_id), project_id, max_retries)?
         {
             if let Err(error) =
-                self.queue.park_revision_conflicts(EntityType::Entry, &id, Some(team_id), max_retries)
+                self.queue.park_revision_conflicts(EntityType::Entry, &id, Some(team_id), max_retries, None)
             {
                 result.errors.push(unsaved_row_error("Entry", &id, &error));
                 continue;

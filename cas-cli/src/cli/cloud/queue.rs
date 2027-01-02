@@ -482,6 +482,12 @@ pub(super) fn execute_queue(args: &CloudQueueArgs, cli: &Cli, cas_root: &Path) -
                         if let Some(reason) = &item.last_reason {
                             fmt.write_raw(&format!("      {}\n", crate::cloud::syncer::push_reason_hint(reason)))?;
                         }
+                    }
+                    if item.last_reason.as_deref() == Some("revision_conflict")
+                        || item.last_outcome.as_deref() == Some("reconciliation_required")
+                    {
+                        fmt.write_raw("      Recover, do not retry first: cas cloud pull --full; then inspect cas cloud queue --verbose and cas cloud conflicts --json; then cas cloud sync\n")?;
+                    } else if item.retry_count >= max_retries {
                         fmt.write_raw(&format!("      After repair: cas cloud queue --retry --ids {}; cas cloud pull; cas cloud push\n", item.id))?;
                     }
                 }

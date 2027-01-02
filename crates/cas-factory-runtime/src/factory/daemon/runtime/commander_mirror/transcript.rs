@@ -75,11 +75,11 @@ fn commander_markers(text: &str) -> Vec<i64> {
     }).filter(|id| seen.insert(*id)).collect()
 }
 
-/// Each message a Codex input row delivers, in order: a Commander question's id, or `None` for
-/// worker notices and other input. Hook context without a block delivers none. Hooks record the ones that
-/// waited as one `[incoming messages]` block (factory_inbox::render_rows), each
-/// under a header naming its id. The block runs in id order and a body can only
-/// quote older messages, so a quoted header never exceeds the ones before it.
+/// Each message a Codex input row delivers: a Commander question's id, or `None` for a worker
+/// notice or other input. Hook context without a block delivers none. Hooks record the ones that
+/// waited as one `[incoming messages]` block (factory_inbox::render_block): operator questions
+/// first, in id order, then other mail in any id order, then a digest line. A body can quote an
+/// operator header, but only an older one, so its id never exceeds the ones before it.
 /// A message typed into the pane carries one envelope, on top.
 fn codex_deliveries(row: &Value) -> Vec<Option<i64>> {
     let Some(text) = text_blocks(row, "/payload/content", "input_text") else { return Vec::new() };
@@ -89,13 +89,21 @@ fn codex_deliveries(row: &Value) -> Vec<Option<i64>> {
         let mut newest = 0;
         let mut lines = text.lines().skip_while(|line| *line != "[incoming messages]").peekable();
         while let Some(line) = lines.next() {
+            if line.starts_with("[digest] ") {
+                deliveries.push(None);
+            }
             let Some((sender, id)) = line.strip_prefix("--- ").and_then(|line| line.strip_suffix(" ---"))
                 .and_then(|header| header.rsplit_once("message ")) else { continue };
             let digits: String = id.chars().take_while(char::is_ascii_digit).collect();
-            let Some(id) = digits.parse::<i64>().ok().filter(|id| *id > newest) else { continue };
-            newest = id;
-            deliveries.push((sender.contains("from commander:")
-                && lines.peek().is_some_and(|next| next.starts_with(&format!("[cas #{id} operator ")))).then_some(id));
+            let Ok(id) = digits.parse::<i64>() else { continue };
+            let operator = sender.contains("from commander:")
+                && lines.peek().is_some_and(|next| next.starts_with(&format!("[cas #{id} operator ")));
+            if !operator {
+                deliveries.push(None);
+            } else if id > newest {
+                deliveries.push(Some(id));
+            }
+            newest = newest.max(id);
         }
     }
     if typed && !text.starts_with("[incoming messages]") {
@@ -108,20 +116,19 @@ fn codex_deliveries(row: &Value) -> Vec<Option<i64>> {
 
 /// Only the next assistant step after an operator envelope can answer it mid-turn. Codex writes
 /// each waiting message as its own row, followed by a hook-context row, and a question a tool hook
-/// delivers goes before that tool's output. A later notice ends the search: the step may be about
-/// the notice, so the turn's final answer settles the questions before it.
+/// delivers goes before that tool's output. A row carrying any notice ends the search: the step may
+/// be about the notice, so the turn's final answer settles that row's questions and earlier ones.
 pub(super) fn codex_commentary_questions(before: &[Value]) -> Vec<i64> {
     let mut ids = Vec::new();
-    'rows: for row in before.iter().rev() {
+    for row in before.iter().rev() {
         let kind = row.pointer("/payload/type").and_then(Value::as_str);
         match row["type"].as_str() {
             Some("response_item") if matches!(kind, Some("reasoning" | "function_call_output" | "custom_tool_call_output")) => continue,
             Some("response_item") if kind == Some("message")
                 && matches!(row.pointer("/payload/role").and_then(Value::as_str), Some("user" | "developer")) => {
-                for delivery in codex_deliveries(row).into_iter().rev() {
-                    let Some(id) = delivery else { break 'rows };
-                    ids.push(id);
-                }
+                let deliveries = codex_deliveries(row);
+                if deliveries.contains(&None) { break }
+                ids.extend(deliveries.into_iter().flatten());
             }
             Some("response_item") => break,
             Some("event_msg") if matches!(kind, Some("task_started" | "turn_started" | "task_complete" | "turn_completed")) => break,

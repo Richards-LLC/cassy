@@ -107,22 +107,27 @@ fn codex_commander_ids(row: &Value) -> Vec<i64> {
     ids
 }
 
-/// Only the next assistant step after an operator envelope can answer it mid-turn.
+/// Only the next assistant step after an operator envelope can answer it mid-turn. Codex writes
+/// each waiting message as its own row, followed by a hook-context row, so every input row since
+/// the previous step counts.
 pub(super) fn codex_commentary_questions(before: &[Value]) -> Vec<i64> {
+    let mut ids = Vec::new();
     for row in before.iter().rev() {
         let kind = row.pointer("/payload/type").and_then(Value::as_str);
         match row["type"].as_str() {
             Some("response_item") if kind == Some("reasoning") => continue,
             Some("response_item") if kind == Some("message")
                 && matches!(row.pointer("/payload/role").and_then(Value::as_str), Some("user" | "developer")) => {
-                return codex_commander_ids(row);
+                ids.extend(codex_commander_ids(row));
             }
             Some("response_item") => break,
             Some("event_msg") if matches!(kind, Some("task_started" | "turn_started" | "task_complete" | "turn_completed")) => break,
             _ => {}
         }
     }
-    Vec::new()
+    ids.sort_unstable();
+    ids.dedup();
+    ids
 }
 
 pub(super) fn transcript_tail(path: &Path) -> std::io::Result<Vec<Value>> {

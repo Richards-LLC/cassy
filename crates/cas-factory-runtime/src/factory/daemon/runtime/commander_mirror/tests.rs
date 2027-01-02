@@ -1688,11 +1688,25 @@ fn codex_answers_the_verified_question_before_the_turn_ends() {
     let earlier = ask("phone", "Which suite?");
     let tablet = ask("tablet", "When will it ship?");
     let latest = ask("phone", "Any failures?");
+    let fresh = ask("phone", "Is it merged?");
     let row = queue.queued_prompt(id).unwrap().unwrap();
     let envelope = cas_notices::provenance::first_message_provenance(&row);
     let operator = super::super::delivery::attribute_for_pty(&row.source, &format!("{URGENT_TOOL_CALL_NOTICE}{envelope}"));
+    let steered = |id: i64| {
+        let row = queue.queued_prompt(id).unwrap().unwrap();
+        super::super::delivery::attribute_for_pty(&row.source, &cas_notices::provenance::first_message_provenance(&row))
+    };
     let at = Utc::now();
     let input = |text: &str| codex_turn_at("work", text, "", at).remove(1);
+    // Codex records hook context, often empty, after every steered message.
+    let hook = |text: &str| {
+        let mut row = input(text);
+        row["payload"]["role"] = "developer".into();
+        row
+    };
+    let notice = "[incoming messages]\n\n--- from supervisor-notice:1 (message 900) ---\n[cas #900 agent-authored 2s first]\n\nBuild finished.\n";
+    let tool = || serde_json::json!({"timestamp":at,"type":"response_item",
+        "payload":{"type":"function_call_output","output":"ok"}});
     let note = |id: &str, text: &str| serde_json::json!({"timestamp":at,"type":"response_item",
         "payload":{"type":"message","id":id,"role":"assistant","phase":"commentary",
             "content":[{"type":"output_text","text":text}]}});
@@ -1702,18 +1716,23 @@ fn codex_answers_the_verified_question_before_the_turn_ends() {
         codex_turn_at("work", "", "", at).remove(0),
         input(&format!("Message from worker: Build finished. Earlier question:\n{envelope}")),
         note("worker-note", "Reviewing the worker result."),
-        input(&operator), note("operator-answer", "Three passed."),
-        input(&codex_incoming_questions(&queue, &[id, earlier, tablet, latest])),
+        input(&operator), hook(""), note("operator-answer", "Three passed."),
+        input(&codex_incoming_questions(&queue, &[id, earlier])), hook(notice),
+        input(&steered(tablet)), hook(""), input(&steered(latest)), hook(""),
         note("combined-answer", "The runtime suite passed without failures."),
         input("Message from CI: build finished"), note("ci-note", "No action needed."),
+        input(&steered(fresh)), hook(""), tool(), hook(notice),
+        note("notice-note", "Reading the build notice."),
     ] { writeln!(file, "{entry}").unwrap(); }
 
     for _ in 0..2 {
         scan_supervisor_replies(&root, temp.path(), "factory-1", &queue, &agents, &mut MirrorScanState::default());
     }
     let rows = queue.conversation_history("factory-1", "phone", None, 50).unwrap();
-    let replies: Vec<_> = rows.iter().filter(|r| r.target == "operator").collect();
-    assert_eq!(replies.len(), 3, "CI acknowledgement is silent and replay is idempotent");
+    let mut replies: Vec<_> = rows.iter().filter(|r| r.target == "operator").collect();
+    assert_eq!(replies.len(), 4, "CI acknowledgement is silent and replay is idempotent");
+    assert_eq!(replies.remove(0).kind.as_deref(), Some("progress"));
+    assert!(!queue.supervisor_answered("factory-1", fresh).unwrap(), "a note about later work answers nothing");
     let combined: crate::factory::OperatorReplyPayload = serde_json::from_str(&replies[0].prompt).unwrap();
     assert_eq!((combined.reply_to, combined.answered_ids), (Some(latest), vec![earlier]));
     assert_eq!(replies[0].recipient_device_id.as_deref(), Some("phone"));

@@ -72,7 +72,7 @@ ls docs/brainstorms/ 2>/dev/null
 If a recent matching `*-requirements.md` file exists, or the user references prior work:
 
 - Read the document
-- Confirm with the user (one question, `AskUserQuestion`): "Found an existing requirements doc for [topic]. Continue from this, or start fresh?"
+- Ask one question in your reply, then end the turn: "Found an existing requirements doc for [topic]. Continue from this, or start fresh?"
 - If resuming, summarize the current state, continue from existing decisions and outstanding questions, and update the existing document instead of duplicating it.
 
 #### 0.2 Assess Whether Brainstorming Is Even Needed

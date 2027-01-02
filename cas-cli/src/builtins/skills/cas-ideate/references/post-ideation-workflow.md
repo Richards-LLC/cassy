@@ -148,7 +148,7 @@ focus: <optional focus hint>
 
 ## Phase 6: Refine or Hand Off
 
-After presenting the results, ask (`AskUserQuestion`) what should happen next.
+After presenting the results, ask in the same reply what should happen next, then end the turn.
 
 **Options:**
 

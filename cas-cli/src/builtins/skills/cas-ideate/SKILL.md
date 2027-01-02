@@ -59,7 +59,7 @@ A prior ideation doc is relevant when:
 - The path or subsystem overlaps the requested focus
 - The request is open-ended and there's an obvious recent open ideation doc
 
-If a relevant doc exists, ask (via `AskUserQuestion`): "Found an existing ideation doc for [topic]. Continue from it, or start fresh?"
+If a relevant doc exists, ask in your reply, then end the turn: "Found an existing ideation doc for [topic]. Continue from it, or start fresh?"
 
 If continuing:
 

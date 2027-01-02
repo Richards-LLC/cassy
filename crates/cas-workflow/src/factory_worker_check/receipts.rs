@@ -237,9 +237,10 @@ impl<'a> PassingTests<'a> {
                 package: package.clone().unwrap_or_default(), harness: test.harness.clone(),
                 workspace: test.workspace.clone(),
                 filter: test.filter.clone(), count: test.count,
-                log_sha256: passing_run_digest(&test.filter, &passing_run, test.workspace.as_deref()), passing_run,
+                log_sha256: passing_run_digest(&test.filter, &passing_run, test.workspace.as_deref(), test.batch.as_ref()), passing_run,
                 stability: test.stability.as_ref().and_then(|proof| serde_json::to_value(proof).ok()),
                 widened: test.widened.as_ref().and_then(|proof| serde_json::to_value(proof).ok()),
+                batch: test.batch.as_ref().and_then(|batch| serde_json::to_value(batch).ok()),
             })
         }).collect()
     }
@@ -276,6 +277,7 @@ impl<'a> PassingTests<'a> {
                 }
                 let Ok(stability) = synced.stability.clone().map(serde_json::from_value::<stability::Proof>).transpose() else { continue };
                 let Ok(widened) = synced.widened.clone().map(serde_json::from_value::<widened::Proof>).transpose() else { continue };
+                let Ok(batch) = synced.batch.clone().map(serde_json::from_value::<batch::Evidence>).transpose() else { continue };
                 let adapter = synced.package.is_empty();
                 let admissible = synced.head == self.head
                     && valid_git_oid(&synced.head)
@@ -289,7 +291,7 @@ impl<'a> PassingTests<'a> {
                     && stability.as_ref().is_none_or(stability::valid)
                     && widened.as_ref().is_none_or(widened::valid)
                     && synced.harness.as_deref().is_none_or(valid_package)
-                    && passing_run_digest(&synced.filter, &synced.passing_run, synced.workspace.as_deref()) == synced.log_sha256
+                    && passing_run_digest(&synced.filter, &synced.passing_run, synced.workspace.as_deref(), batch.as_ref()) == synced.log_sha256
                     && if adapter { stability.is_some() || widened.is_some() } else {
                         passing_run_proves((self.repo, &synced.tested_head), &synced.passing_run, &synced.package,
                             synced.harness.as_deref(), &synced.filter, synced.count, stability.as_ref()).is_ok()
@@ -320,6 +322,7 @@ impl<'a> PassingTests<'a> {
                         selected_log: None,
                         host_path_opt_out: None,
                         supervisor_recorded: None,
+                        batch,
                     }));
                 }
             }
@@ -357,11 +360,12 @@ impl<'a> PassingTests<'a> {
                 let head = self.head;
                 let summary = test.selection_summary(package.as_deref());
                 let package = package.as_deref().unwrap_or("stability");
+                let tested = batch::tested_commit(test.batch.as_ref(), receipt_head);
                 let rebind = (receipt_head != head)
                     .then(|| format!(" rebound from {receipt_head} to {head}"))
                     .unwrap_or_default();
                 format!(
-                    "test: PASS {receipt_head} {package} {summary} {}{}{rebind}",
+                    "test: PASS {tested} {package} {summary} {}{}{rebind}",
                     test.count, test.path_note()
                 )
             }).collect::<Vec<_>>();
@@ -1141,6 +1145,7 @@ fn record_rust_target_pass_for_tests(
         no_default_features: false,
         target: None,
         ran: None,
+        batch: None,
         head: head.to_string(),
         repo,
         packages: vec![package.to_string()],
@@ -1157,6 +1162,7 @@ fn record_rust_target_pass_for_tests(
             selected_log: None,
             host_path_opt_out: None,
             supervisor_recorded: None,
+            batch: None,
         }),
     };
     std::fs::write(

@@ -918,6 +918,7 @@ mod tests {
             no_default_features: false,
             target: None,
             ran: None,
+            batch: None,
             test: Some(crate::factory_worker_check::TestReceipt {
                 filter: String::new(),
                 harness: None,
@@ -935,6 +936,7 @@ mod tests {
                 selected_log: None,
                 host_path_opt_out: None,
                 supervisor_recorded: None,
+                batch: None,
             }),
         }).unwrap()).unwrap();
         let refusals = park_refusals(&root, git_repo.path(), &task, &changed, &head, "main", None);

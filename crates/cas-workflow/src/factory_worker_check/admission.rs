@@ -46,6 +46,11 @@ impl Drop for QueuedRun {
     }
 }
 
+/// The detached run this thread produces, when it may queue.
+pub(super) fn queued_run() -> Option<String> {
+    QUEUED_RUN.with(|queued| queued.borrow().as_ref().map(|(_, run)| run.clone()))
+}
+
 /// Retry `attempt` while it refuses for capacity and a queued run's worker is
 /// still there to receive its completion. Each refusal refreshes the durable
 /// capacity wait, which keeps the run's priority position and escalation.

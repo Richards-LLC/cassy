@@ -362,12 +362,12 @@ fn persist(cas_root: &Path, repo: &Path, head: &str, mut proof: Proof) -> Result
     let path = test_receipt_path(cas_root, repo, head, &selection);
     let receipt = CheckReceipt {
         no_default_features: false, target: None,
-        workspace: None, ran: None,
+        workspace: None, ran: None, batch: None,
         head: head.into(), repo: repo.to_path_buf(), packages: Vec::new(),
         test: Some(TestReceipt { filter: selection.filter, harness: None,
             workspace: None, ran: None, requested: None,
             count: proof.tests.len() as u64, stability: Some(proof), widened: None, selected_log: None,
-            host_path_opt_out: None, supervisor_recorded: None }),
+            host_path_opt_out: None, supervisor_recorded: None, batch: None }),
     };
     std::fs::create_dir_all(path.parent().context("receipt directory")?)?;
     let mut file = tempfile::NamedTempFile::new_in(path.parent().context("receipt directory")?)?;

@@ -17,7 +17,9 @@ pub mod stability;
 pub mod widened;
 pub mod javascript;
 mod admission;
+pub mod batch;
 mod lane_lock;
+mod launch;
 mod receipts;
 mod selection;
 
@@ -30,6 +32,7 @@ pub trait WorkerCheckHooks {
 
 pub use admission::*;
 pub use lane_lock::*;
+use launch::{Launch, Segment};
 pub use receipts::*;
 pub use selection::*;
 
@@ -98,13 +101,14 @@ pub fn worker_group_has_live_members(group: libc::pid_t) -> bool {
 }
 
 #[cfg(unix)]
-fn wait_for_worker_command(child: &mut std::process::Child) -> Result<std::process::ExitStatus> {
+fn wait_for_worker_command(child: &mut std::process::Child, stopped: &mut bool) -> Result<std::process::ExitStatus> {
     use std::time::{Duration, Instant};
 
     let group = child.id() as libc::pid_t;
     loop {
         let signum = WORKER_WAIT_SIGNAL.swap(0, Ordering::Relaxed);
         if signum != 0 {
+            *stopped = true;
             // The group leader remains unreaped through both signals, so its
             // PGID cannot be reused while its Python supervisor clears Cargo.
             unsafe { libc::killpg(group, signum) };
@@ -146,23 +150,28 @@ pub struct CheckReceipt {
     /// The exact `Selection` executed for a compile check; absent on test and legacy receipts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ran: Option<Selection>,
+    /// How a batch covered this compile check; test receipts carry their own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub batch: Option<batch::Evidence>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub test: Option<TestReceipt>,
 }
 
 impl CheckReceipt {
     fn check_note(&self) -> String {
+        let tested = batch::tested_commit(self.batch.as_ref(), &self.head);
+        let batch = self.batch.as_ref().map(batch::Evidence::note).unwrap_or_default();
         if let Some(Selection::Check { package, target, no_default_features, workspace }) = &self.ran {
             return format!(
-                "check: PASS {} packages={package} target={} no_default_features={no_default_features}{}",
-                self.head,
+                "check: PASS {} packages={package} target={} no_default_features={no_default_features}{}{batch}",
+                tested,
                 target.as_arg(),
                 workspace_note(workspace.as_deref()),
             );
         }
         let target = self.target.as_deref().map(|target| format!(" target={target}")).unwrap_or_default();
-        format!("check: PASS {} packages={}{target} no_default_features={}{}",
-            self.head, self.packages.join(","), self.no_default_features, workspace_note(self.workspace.as_deref()))
+        format!("check: PASS {} packages={}{target} no_default_features={}{}{batch}",
+            tested, self.packages.join(","), self.no_default_features, workspace_note(self.workspace.as_deref()))
     }
 }
 
@@ -189,6 +198,8 @@ pub struct TestReceipt {
     pub host_path_opt_out: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub supervisor_recorded: Option<SupervisorRecordedProof>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub batch: Option<batch::Evidence>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -286,6 +297,9 @@ impl TestReceipt {
             if proof.inherited > 0 {
                 note.push_str(&format!(" [{}; {}]", proof.totals(self.count), proof.reason));
             }
+        }
+        if let Some(batch) = &self.batch {
+            note.push_str(&batch.note());
         }
         note
     }
@@ -399,12 +413,17 @@ fn passing_run_lines(log: &str) -> String {
 /// cas-289b: whether carried run lines prove `count` passing tests, each of
 /// `package` (and `harness`) and selected by `filter`.
 /// cas-289b: digest of a carried run bound to the filter that minted it.
-fn passing_run_digest(filter: &str, passing_run: &str, workspace: Option<&Path>) -> String {
+/// A batch's candidate is bound too: a copy that lost it is no isolated pass.
+fn passing_run_digest(filter: &str, passing_run: &str, workspace: Option<&Path>, batch: Option<&batch::Evidence>) -> String {
     let mut digest = Sha256::new();
     digest.update(format!("{filter}\n{passing_run}"));
     if let Some(workspace) = workspace {
         digest.update(b"\0");
         digest.update(workspace.as_os_str().as_encoded_bytes());
+    }
+    if let Some(candidate) = batch.and_then(|batch| batch.candidate.as_ref()) {
+        digest.update(b"\0batch\0");
+        digest.update(&candidate.commit);
     }
     hex::encode(digest.finalize())
 }
@@ -936,6 +955,7 @@ pub fn record_supervisor_test(
         no_default_features: false, target: None,
         workspace: None,
         ran: None,
+        batch: None,
         head: evidence.head,
         repo,
         packages: vec![test.package],
@@ -951,6 +971,7 @@ pub fn record_supervisor_test(
             selected_log: Some(provenance.log_path.clone()),
             host_path_opt_out: None,
             supervisor_recorded: Some(provenance),
+            batch: None,
         }),
     };
     let proof = record.test.as_ref().expect("test receipt");
@@ -1599,6 +1620,10 @@ pub fn execute_verifier_at(
 /// Prefer the active task's declared integration target, never the pushed
 /// worker branch's upstream (which would erase the task diff after a push).
 fn proof_diff_base(cas_root: &Path, repo: &Path, configured: Option<&str>) -> Result<String> {
+    diff_base(repo, proof_target(cas_root, configured)?.as_deref())
+}
+
+fn proof_target(cas_root: &Path, configured: Option<&str>) -> Result<Option<String>> {
     let mut target = configured.map(str::to_string);
     if let Ok(session) = std::env::var("CAS_SESSION_ID") {
         let agents = crate::store::open_agent_store(cas_root)?;
@@ -1613,7 +1638,7 @@ fn proof_diff_base(cas_root: &Path, repo: &Path, configured: Option<&str>) -> Re
             }
         }
     }
-    diff_base(repo, target.as_deref())
+    Ok(target)
 }
 
 pub fn diff_base(repo: &Path, target: Option<&str>) -> Result<String> {
@@ -1649,6 +1674,18 @@ fn with_classification_progress<T>(interval: std::time::Duration, package: &str,
         let _ = heartbeat.join();
         result
     })
+}
+
+fn batch_waiter(cas_root: &Path, repo: &Path, head: &str, config: &crate::config::FactoryConfig, cargo: &Path,
+    invocation: &ParsedInvocation) -> Result<Option<batch::Waiter>>
+{
+    let selections = match invocation {
+        ParsedInvocation::Check(check) => vec![check.clone()],
+        ParsedInvocation::Tests(tests) if tests.iter().all(|test| test.filter().is_some()) => tests.clone(),
+        ParsedInvocation::Tests(_) => return Ok(None),
+    };
+    let Some(target) = proof_target(cas_root, config.epic_base_branch.as_deref())? else { return Ok(None) };
+    batch::Waiter::new(cas_root, repo, head, &target, cargo, selections)
 }
 
 /// The verified-test runner's exit status for a selection that ran no test.
@@ -1726,10 +1763,22 @@ pub fn execute_at_with_scope_and_environment(cas_root: &Path, args: &[String], c
         Some(binding) => diff_base(&repo, Some(&binding.branch_start.work_target.target_branch)),
         None => proof_diff_base(&cas_root, &repo, configured),
     };
+    // Only an ordinary queued run of a worker's whole-repository workspace can
+    // share a build; its own test inputs, host PATH or live run keep it alone.
+    let ordinary = cross_repo.is_none() && workspace == repo && repo.starts_with(&canonical_worktree_root)
+        && isolated_test_env.is_none() && test_env.is_empty()
+        && std::env::var_os(HOST_PATH_OPT_OUT).is_none() && std::env::var_os("CAS_HEADFUL_E2E").is_none();
+    let mut waiter = if ordinary && queued_run().is_some() {
+        batch_waiter(&cas_root, &repo, &head, &config, cargo, &invocation).unwrap_or_else(|error| {
+            tracing::warn!(%error, "worker check cannot be batched");
+            None
+        })
+    } else { None };
     let base = if testing {
         admit(&queue_command(&cas_root, original_args, isolated_test_env, test_env), || {
+            if waiter.as_ref().is_some_and(batch::Waiter::claimed) { return Ok(()); }
             require_current_binding()?;
-            capacity_preflight(&cas_root, &repo, &config, &slots, target_dir)
+            batch::offer_while_waiting(waiter.as_ref(), capacity_preflight(&cas_root, &repo, &config, &slots, target_dir))
         })?;
         Some(proof_base(config.epic_base_branch.as_deref())?)
     } else { None };
@@ -1877,245 +1926,111 @@ pub fn execute_at_with_scope_and_environment(cas_root: &Path, args: &[String], c
         && run.ran.filter().is_some_and(|filter| filter.contains("factory_tui_headful"))) {
         println!("Live headful: NOT EXERCISED (CAS_HEADFUL_E2E=1 not set)");
     }
-    let (admission, slot, snapshot) = admit(&queue_command(&cas_root, original_args, isolated_test_env, test_env), || {
-        let admission = lock_file(&slots.join(cas_types::factory_scratch::ADMISSION_LOCK_FILE))?;
-        admission.lock_exclusive()?;
-        require_current_binding()?;
-        let snapshot = inspect_build(&cas_root, &config, &repo, Some(target_dir));
-        let violations = snapshot.violations();
-        if !violations.is_empty() {
-            return Err(violation_refusal(&cas_root, &repo, &snapshot, &violations));
-        }
-        // OS locks close the snapshot-to-spawn race, even when the soft guard's
-        // environment override is set. No force/disable option bypasses the cap.
-        let available_slots = available_slot_count(&slots, config.max_concurrent_builders)?;
-        match crate::factory_capacity_wait::priority_refusal(
-            &cas_root,
-            &repo,
-            chrono::Utc::now(),
-            available_slots,
-        ) {
-            Ok(Some(cause)) => {
-                return Err(recorded_refusal(&cas_root, &repo, &cause, crate::factory_capacity_wait::CapacityKind::PriorityQueue));
-            }
-            Ok(None) => {}
-            Err(error) => {
-                tracing::warn!(
-                    %error,
-                    checkout = %repo.display(),
-                    "capacity priority lookup failed; continuing build admission"
-                );
-            }
-        }
-        match acquire_slot(&slots, config.max_concurrent_builders) {
-            Ok(slot) => Ok((admission, slot, snapshot)),
-            Err(error) => match error.downcast_ref::<CapacityRefusal>() {
-                Some(refusal) => Err(recorded_refusal(&cas_root, &repo, &refusal.0, crate::factory_capacity_wait::CapacityKind::Other)),
-                None => Err(error),
-            },
-        }
-    })?;
-    require_current_binding()?;
-    crate::factory_target_cache::parked::resume(&cas_root, &repo)?;
-    report_disabled_admission(&cas_root, &snapshot);
-    if let Err(error) = crate::factory_capacity_wait::admitted(&cas_root, &repo) {
-        tracing::warn!(%error, "capacity wait clear failed; continuing admitted build");
-    }
-    // A parked target may contain proof logs but no debug artifacts. Seed only
-    // missing children from the published immutable baseline under the lane lock.
-    if let Err(error) = Application.seed_worker_target_from_baseline(cache_store, &repo) {
-        tracing::warn!(%error, "worker target re-seed skipped; Cargo will rebuild privately");
-    }
-    if let Err(error) = crate::factory_review_scratch::seed_target_from_worker(&cas_root, &repo) {
-        tracing::warn!(%error, "review worker seed skipped; Cargo will rebuild privately");
-    }
-    #[cfg(unix)]
-    let target_lease = crate::factory_target_cache::owner::acquire(cache_store, &repo)?;
-    #[cfg(unix)]
-    discard_shared_fingerprints(target_dir)?;
-    if let Some(reason) = &host_path_opt_out {
-        println!("Worker test PATH: host opt-out: {reason}");
-    }
-    #[cfg(unix)]
-    let test_path = if testing && host_path_opt_out.is_none() {
-        Some(isolated_test_path(cargo, cwd, &slots)?)
-    } else { None };
-    #[cfg(unix)]
-    let private_cargo = test_path.as_ref().map(|(bin, _)| bin.path().join("cargo"));
-    #[cfg(unix)]
-    let cargo = private_cargo.as_deref().unwrap_or(cargo);
-    let mut command = if let Some(first) = runs.first() {
-        // Embed the shared zero-test guard so projects need no cas-src scripts.
-        let verified = include_str!("../../../scripts/run-verified-tests.sh");
-        let mut command = if grouped {
-            let mut group = Command::new("python3");
-            group.arg("-c").arg(include_str!("../../../scripts/worker-proof-group.py"))
-                .arg(verified).arg(cargo).arg(&first.count).arg(first.log.path());
-            group
-        } else {
-            let mut plain = Command::new("bash");
-            plain.arg("-c").arg(verified).arg("worker-verified-tests");
-            plain
-        };
-        if cassy_workspace {
-            // Ignore archive roots that would redirect tests to another tree.
-            command.env("CAS_TEST_WORKSPACE_ROOT", &workspace)
-                .env("NEXTEST_WORKSPACE_ROOT", &workspace);
-        }
-        // Match CI's caller environment at the test boundary. Admission and
-        // lease handling still use the worker's own environment.
-        for (key, _) in std::env::vars_os() {
-            let name = key.as_encoded_bytes();
-            if name.starts_with(b"CAS_FACTORY_")
-                || matches!(
-                    name,
-                    b"CAS_SESSION_ID"
-                        | b"CAS_AGENT_ID"
-                        | b"CAS_AGENT_NAME"
-                        | b"CAS_AGENT_ROLE"
-                        | b"CAS_SUPERVISOR_NAME"
-                        | b"CAS_ROOT"
-                        | b"CAS_CLONE_PATH"
-                )
-            {
-                command.env_remove(key);
-            }
-        }
-        command
-            .env("VERIFIED_TEST_REPO_ROOT", &workspace)
-            .env("VERIFIED_TEST_COUNT_FILE", &first.count)
-            .env("VERIFIED_TEST_LOG", first.log.path())
-            .env("CARGO", cargo);
-        command.env("CAS_WORKER_NEXTEST_DISCOVERY_TIMEOUT_SECS", "120");
-        command.env("CAS_WORKER_REDACT_NAMES", SECRET_ENV_NAMES);
-        command
-    } else {
-        let mut command = Command::new(cargo);
-        command.args(check.as_ref().expect("compile selection").cargo_args());
-        // cas-edeb: a nested check must not reuse an outer test's lease runner.
-        if let Some(variable) = crate::factory_target_cache::owner::host_runner_env() {
-            command.env_remove(variable);
-        }
-        command
+    let launch = Launch {
+        cas_root: &cas_root, cache_store, config: &config, slots: &slots, cargo, scope_runner,
+        cassy_workspace, testing, grouped_script: grouped, live_headful, isolated_test_env, test_env,
+        host_path_opt_out: host_path_opt_out.as_deref(),
     };
-    strip_secret_env(&mut command, if live_headful { &HEADFUL_CREDENTIALS } else { &[] });
-    #[cfg(unix)]
-    if testing
-        && target_lease.is_none()
-        && let Some(variable) = crate::factory_target_cache::owner::host_runner_env()
-    {
-        // Managed review checkouts have no lease-aware runner to replace this value.
-        command.env_remove(variable);
-    }
-    #[cfg(unix)]
-    if let Some((_, path)) = &test_path {
-        command.env("PATH", path);
-    }
-    for (index, run) in runs.iter().enumerate() {
-        if index > 0 {
-            command.arg("--and").arg(&run.count).arg(run.log.path());
-        }
-        command.args(run.ran.cargo_args());
-        if cassy_workspace || !owned_identities.is_empty() {
-            command.args(["--status-level", "pass"]);
-        }
-        if live_headful {
-            command.args(["--success-output", "immediate"]);
-        }
-        if !run.owned.is_empty() || run.widened.is_some() || run.withdraw_crate_scope {
-            command.args(["--retries", "0"]);
-        }
-    }
-    command
-        .current_dir(&workspace)
-        .env("CARGO_TARGET_DIR", target_dir)
-        .env("RUSTC_WRAPPER", "")
-        .env("RUSTC_WORKSPACE_WRAPPER", "");
-    // A separate short namespace leaves room for Unix socket fixture names.
-    let temporary = crate::factory_scratch::prepare_test_tmp(&cas_root, &repo)?;
-    for key in ["TMPDIR", "TMP", "TEMP"] {
-        command.env(key, &temporary);
-    }
-    #[cfg(unix)]
-    {
-        use cas_mux::worker_sandbox::{SANDBOX_ENV, SCCACHE_DIR_ENV, SHADOW, sccache_dir};
-        let sandboxed = cfg!(target_os = "macos") && std::env::var(SANDBOX_ENV).as_deref() == Ok(SHADOW);
-        let private_cache = sandboxed.then(|| sccache_dir(&temporary)).flatten().filter(|dir| {
-            std::env::var_os(SCCACHE_DIR_ENV).as_deref() == Some(dir.as_os_str())
-        });
-        command.env_remove(SCCACHE_DIR_ENV);
-        if (!sandboxed || private_cache.is_some())
-            && crate::factory_target_cache::owner::slot_key(target_dir).is_some()
-            && let Some(cache) = worker_sccache()
-        {
-            let wrapper_dir = if let Some(dir) = private_cache.as_deref() {
-                std::fs::create_dir_all(dir)?;
-                command.env(SCCACHE_DIR_ENV, dir);
-                dir
-            } else {
-                &slots
+    let ready = || {
+        require_unchanged_head(&repo, &head)?;
+        require_current_binding()
+    };
+    let mut elapsed_ms = 0;
+    // `Ok` holds the batch candidate that passed for this run, if one did.
+    let outcome: std::result::Result<Option<batch::Candidate>, std::process::ExitStatus> = loop {
+        let admitted = admit(&queue_command(&cas_root, original_args, isolated_test_env, test_env), || {
+            let admission = lock_file(&slots.join(cas_types::factory_scratch::ADMISSION_LOCK_FILE))?;
+            admission.lock_exclusive()?;
+            require_current_binding()?;
+            // Builders claim under this lock, so a claim cannot race admission.
+            if waiter.as_ref().is_some_and(batch::Waiter::claimed) { return Ok(None); }
+            let attempt = || {
+                let snapshot = inspect_build(&cas_root, &config, &repo, Some(target_dir));
+                let violations = snapshot.violations();
+                if !violations.is_empty() {
+                    return Err(violation_refusal(&cas_root, &repo, &snapshot, &violations));
+                }
+                // OS locks close the snapshot-to-spawn race, even when the soft guard's
+                // environment override is set. No force/disable option bypasses the cap.
+                let available_slots = available_slot_count(&slots, config.max_concurrent_builders)?;
+                match crate::factory_capacity_wait::priority_refusal(
+                    &cas_root,
+                    &repo,
+                    chrono::Utc::now(),
+                    available_slots,
+                ) {
+                    Ok(Some(cause)) => {
+                        return Err(recorded_refusal(&cas_root, &repo, &cause, crate::factory_capacity_wait::CapacityKind::PriorityQueue));
+                    }
+                    Ok(None) => {}
+                    Err(error) => {
+                        tracing::warn!(
+                            %error,
+                            checkout = %repo.display(),
+                            "capacity priority lookup failed; continuing build admission"
+                        );
+                    }
+                }
+                match acquire_slot(&slots, config.max_concurrent_builders) {
+                    Ok(slot) => Ok((slot, snapshot)),
+                    Err(error) => match error.downcast_ref::<CapacityRefusal>() {
+                        Some(refusal) => Err(recorded_refusal(&cas_root, &repo, &refusal.0, crate::factory_capacity_wait::CapacityKind::Other)),
+                        None => Err(error),
+                    },
+                }
             };
-            command.env("RUSTC_WRAPPER", crate::factory_target_cache::owner::write_sccache_wrapper(wrapper_dir)?)
-                .env("CAS_WORKER_SCCACHE", cache)
-                .env("SCCACHE_IGNORE_SERVER_IO_ERROR", "1");
+            let (slot, snapshot) = batch::offer_while_waiting(waiter.as_ref(), attempt())?;
+            Ok(Some((admission, slot, snapshot)))
+        })?;
+        let shareable = runs.iter().all(|run| run.widened.is_none());
+        let Some((admission, slot, snapshot)) = admitted else {
+            if !shareable {
+                // This run must test its whole crate, which the batch does not.
+                waiter = None;
+            } else if let Some(candidate) = waiter.as_mut().and_then(|waiter| waiter.wait().transpose()).transpose()? {
+                break Ok(Some(candidate));
+            }
+            continue;
+        };
+        require_current_binding()?;
+        crate::factory_target_cache::parked::resume(&cas_root, &repo)?;
+        report_disabled_admission(&cas_root, &snapshot);
+        if let Err(error) = crate::factory_capacity_wait::admitted(&cas_root, &repo) {
+            tracing::warn!(%error, "capacity wait clear failed; continuing admitted build");
         }
-    }
-    for spec in test_env {
-        let (key, value) = test_environment_spec(spec).expect("validated test environment");
-        match value {
-            Some(value) => { command.env(key, value); }
-            None => { command.env_remove(key); }
-        }
-    }
-    // Bootstrap/admission keep their inherited identity. Only the final
-    // Cargo/test child receives this private configuration directory.
-    if let Some(directory) = isolated_test_env {
-        command.env("XDG_CONFIG_HOME", directory);
-        println!("Worker test environment: provider credentials removed; private XDG_CONFIG_HOME");
-    }
-    let scope_directory = tempfile::tempdir_in(&slots)?;
-    let high = crate::factory_build_memory::memory_high(
-        config.worker_memory_high_gib,
-        config.max_concurrent_builders,
-        &std::fs::read_to_string("/proc/meminfo").unwrap_or_default(),
-    );
-    let mut command = crate::factory_build_memory::scope_command(
-        command, scope_runner, high, &scope_directory.path().join("started"),
-    );
-    #[cfg(unix)]
-    if let Some(lease) = &target_lease {
-        lease.inherit(&mut command);
-        // cas-4ad0: test binaries start through a runner that closes the
-        // inherited lease, so a test's leaked child cannot hold the worktree.
-        if testing
-            && let Some(variable) = crate::factory_target_cache::owner::host_runner_env()
+        let mut admission = Some(admission);
+        if let Some(waiter) = waiter.as_mut()
+            && let Some(candidate) = launch.batch(waiter, shareable, &mut admission, &ready)?
         {
-            let runner = crate::factory_target_cache::owner::write_release_runner(&slots)?;
-            command.env(variable, runner);
+            break Ok(Some(candidate));
+        }
+        let segments = match &check {
+            Some(check) => vec![Segment { ran: check.clone(), log: None, count: None, pass_lines: false, no_retries: false }],
+            None => runs.iter().map(|run| Segment {
+                ran: run.ran.clone(),
+                log: Some(run.log.path().to_path_buf()),
+                count: Some(run.count.to_path_buf()),
+                pass_lines: cassy_workspace || !owned_identities.is_empty(),
+                no_retries: !run.owned.is_empty() || run.widened.is_some() || run.withdraw_crate_scope,
+            }).collect(),
+        };
+        let finished = launch.run(&repo, &workspace, cwd, target_dir, &segments, &mut admission, &ready)?;
+        drop(slot);
+        crate::factory_target_cache::parked::hold_live_size(&repo);
+        elapsed_ms = finished.elapsed_ms;
+        break if finished.status.success() { Ok(None) } else { Err(finished.status) };
+    };
+    let candidate = outcome.as_ref().ok().and_then(Option::as_ref);
+    if let Some(candidate) = candidate {
+        elapsed_ms = candidate.elapsed_ms.into();
+        for run in &mut runs {
+            use std::io::Write;
+            let (count, log) = batch::member_log(candidate, &run.ran)?;
+            run.log.write_all(log.as_bytes())?;
+            std::fs::write(&run.count, count.to_string())?;
         }
     }
-    #[cfg(unix)]
-    {
-        command.process_group(0);
-    }
-    #[cfg(unix)]
-    let worker_signals = WorkerWaitSignals::install()?;
-    require_unchanged_head(&repo, &head)?;
-    require_current_binding()?;
-    let started = std::time::Instant::now();
-    let mut child = command
-        .spawn()
-        .context("start capped worker Cargo command")?;
-    FileExt::unlock(&admission)?;
-    drop(admission);
-    #[cfg(unix)]
-    let status = wait_for_worker_command(&mut child)?;
-    #[cfg(not(unix))]
-    let status = child.wait()?;
-    #[cfg(unix)]
-    drop(worker_signals);
-    drop(slot);
-    crate::factory_target_cache::parked::hold_live_size(&repo);
+    let evidence = batch::evidence(candidate, waiter.as_ref());
     let inputs = require_unchanged_head(&repo, &head).and_then(|()| {
         require_current_binding()?;
         if grouped {
@@ -2126,7 +2041,7 @@ pub fn execute_at_with_scope_and_environment(cas_root: &Path, args: &[String], c
         }
         Ok(())
     });
-    if inputs.is_err() || !status.success() {
+    if inputs.is_err() || outcome.is_err() {
         for run in runs {
             if inputs.is_ok() && !grouped {
                 stability::rust::restore_passing(&cas_root, &repo, &head, &run.owned, run.prior, run.log.path())?;
@@ -2134,6 +2049,7 @@ pub fn execute_at_with_scope_and_environment(cas_root: &Path, args: &[String], c
             run.log.keep()?;
         }
         inputs?;
+        let status = outcome.expect_err("a failed run has a status");
         if testing && status.code() == Some(ZERO_SELECTION_STATUS) {
             bail!(crate::gates::tag("G-61", format!("test: ZERO {head}: the selection ran no test; no PASS receipt recorded")));
         }
@@ -2158,6 +2074,7 @@ pub fn execute_at_with_scope_and_environment(cas_root: &Path, args: &[String], c
             packages: vec![package.clone()],
             workspace: workspace.clone(),
             ran: Some(ran),
+            batch: evidence.clone(),
             test: None,
         }));
     }
@@ -2175,7 +2092,7 @@ pub fn execute_at_with_scope_and_environment(cas_root: &Path, args: &[String], c
             proven &= crate_run_proves((&repo, &head), &log, run.ran.package(), fallback_harness, &owned_identities);
         }
         let proof = (!run.owned.is_empty()).then(|| changed_proof(
-            run.owned.into_iter().map(|test| test.identity).collect(), started.elapsed().as_millis()));
+            run.owned.into_iter().map(|test| test.identity).collect(), elapsed_ms));
         if let Some(filter) = run.ran.filter() {
             if (cassy_workspace || proof.is_some())
                 && let Err(cause) = passing_run_proves(
@@ -2209,6 +2126,7 @@ pub fn execute_at_with_scope_and_environment(cas_root: &Path, args: &[String], c
             packages: vec![package],
             workspace: None,
             ran: None,
+            batch: None,
             test: Some(TestReceipt {
                 filter,
                 harness,
@@ -2221,6 +2139,7 @@ pub fn execute_at_with_scope_and_environment(cas_root: &Path, args: &[String], c
                 selected_log: Some(selected_log),
                 host_path_opt_out: host_path_opt_out.clone(),
                 supervisor_recorded: None,
+                batch: evidence.clone(),
             }),
         }));
     }
@@ -2237,7 +2156,8 @@ pub fn execute_at_with_scope_and_environment(cas_root: &Path, args: &[String], c
     for (_, record) in records {
         if let Some(test) = record.test.as_ref() {
             println!(
-                "test: PASS {head} {} {} {}{}",
+                "test: PASS {} {} {} {}{}",
+                batch::tested_commit(test.batch.as_ref(), &head),
                 record.packages[0],
                 test.selection_summary(Some(&record.packages[0])),
                 test.count,

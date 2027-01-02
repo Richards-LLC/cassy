@@ -435,6 +435,7 @@ fn receipt_is_bound_to_worktree_and_exact_commit() {
         no_default_features: false,
         target: None,
         ran: None,
+        batch: None,
         head: head.clone(),
         repo: repo.clone(),
         packages: vec!["cas".into()],

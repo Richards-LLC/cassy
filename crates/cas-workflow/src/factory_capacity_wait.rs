@@ -451,6 +451,20 @@ pub fn admitted(root: &Path, repo: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Take a checkout's wait out of the queue while a batch builds its change.
+pub fn suspend(root: &Path, repo: &Path) -> Result<Option<CapacityWait>> {
+    let wait = entries(root)?.into_iter().map(|(_, wait)| wait).find(|wait| wait.checkout == repo);
+    admitted(root, repo)?;
+    Ok(wait)
+}
+
+/// Put a suspended wait back with its original queue time.
+pub fn resume(root: &Path, mut wait: CapacityWait) -> Result<()> {
+    wait.next_retry = Utc::now() + Duration::seconds(RETRY_SECONDS);
+    let _lock = lock(root)?;
+    write(root, &wait)
+}
+
 /// Read-only view, including stale-lease rejection, shared by the director's
 /// idle relay (cas-f767), status and tests.
 pub fn view(root: &Path, worker: &str, now: DateTime<Utc>) -> Result<Option<CapacityWait>> {

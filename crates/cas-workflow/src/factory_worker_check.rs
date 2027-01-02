@@ -283,6 +283,9 @@ impl TestReceipt {
                 note.push_str(&format!(" [widened from: {}: {}]", requested.display_selection(), proof.reason));
             }
             note.push_str(&format!(" [widened: {:?}; runner={}; passes=1]", proof.scope, proof.runner));
+            if proof.inherited > 0 {
+                note.push_str(&format!(" [{}; {}]", proof.totals(self.count), proof.reason));
+            }
         }
         note
     }
@@ -1779,7 +1782,7 @@ pub fn execute_at_with_scope_and_environment(cas_root: &Path, args: &[String], c
             (
                 requested.clone(),
                 None,
-                Some(widened::Proof { runner: "nextest".into(), scope: scope.clone(), reason, configs: Default::default() }),
+                Some(widened::Proof { runner: "nextest".into(), scope: scope.clone(), reason, configs: Default::default(), inherited: 0 }),
                 true,
             )
         } else if cassy_workspace {
@@ -1799,7 +1802,7 @@ pub fn execute_at_with_scope_and_environment(cas_root: &Path, args: &[String], c
                 (
                     requested.widen(),
                     Some(requested.clone()),
-                    Some(widened::Proof { runner: "nextest".into(), scope: scope.clone(), reason, configs: Default::default() }),
+                    Some(widened::Proof { runner: "nextest".into(), scope: scope.clone(), reason, configs: Default::default(), inherited: 0 }),
                     true,
                 )
             }

@@ -471,7 +471,7 @@ fn playwright_helper_runs_through_its_importing_specs_gh2146() {
         Some(("playwright", vec![partial.into(), history.into(), summary.into(), pair.into()])));
     let command = widened::commands(Path::new("/cas"), &repo, &[helper.into()], &scopes, &Default::default());
     assert_eq!(command, [format!("cas factory worker-check --cas-root /cas -- playwright {helper}")]);
-    assert!(widened::valid(&widened::Proof { runner: "playwright".into(), scope: scopes[0].clone(), reason: String::new(), configs: Default::default() }));
+    assert!(widened::valid(&widened::Proof { runner: "playwright".into(), scope: scopes[0].clone(), reason: String::new(), configs: Default::default(), inherited: 0 }));
 
     // Park's receipt matcher (receipt_scope.rs reads it): a helper is covered
     // only when every importing spec ran at the tip under the config that
@@ -536,6 +536,34 @@ fn playwright_helper_runs_through_its_importing_specs_gh2146() {
     assert_eq!(widened::commands(Path::new("/cas"), &repo, &[runtime.into()], &scopes, &Default::default()),
         [format!("cas factory worker-check --cas-root /cas -- vitest related --run {runtime}")]);
     assert!(related_tests(&repo, "src/shared.ts").is_none());
+
+    // A test failing identically at the base and here is inherited, never passed
+    // (cas-6354956b). The replay checks out the base, so its runner is tracked.
+    let commit_broken = |broken: &str| {
+        std::fs::write(repo.join("broken.json"), broken).unwrap();
+        git(&["add", "-f", "broken.json", "node_modules/.bin/playwright"]);
+        git(&["commit", "--quiet", "-m", "broken"]);
+    };
+    commit_broken(r#"{"reads":"boom","b":"boom"}"#);
+    commit_broken(r#"{"reads":"boom","b":"boom","sums":"new"}"#);
+    exec(&["playwright", history]).unwrap();
+    exec(&["playwright", partial]).unwrap();
+    let error = exec(&["playwright", summary]).unwrap_err();
+    assert!(format!("{error:#}").contains("delivery failure"), "{error:#}");
+    let head = super::super::clean_head(&repo).unwrap();
+    let local = super::super::PassingTests::new(cas.path(), &repo, &head);
+    let peer = tempfile::tempdir().unwrap();
+    let portable = local.portable();
+    let synced = super::super::PassingTests::new(peer.path(), &repo, &head).with_synced(&portable);
+    for passing in [&local, &synced] {
+        let receipts = passing.receipts();
+        for (spec, totals) in [(history, "0 passed tests, 1 inherited failures"), (partial, "1 passed tests, 1 inherited failures")] {
+            assert!(receipts.iter().any(|receipt| receipt.starts_with(&format!("test: PASS {head}")) && receipt.contains(spec)
+                && receipt.contains(totals) && receipt.contains("WEB_BASE_ATTRIBUTION")), "{spec}: {receipts:#?}");
+            assert!(widened::missing(passing, &[Scope::File(spec.into())], &Default::default()).is_empty(), "{spec}");
+        }
+        assert_eq!(widened::missing(passing, &[Scope::File(summary.into())], &Default::default()), [Scope::File(summary.into())]);
+    }
 }
 
 /// GH #2200: a workflow change and the `node:test` CI guard that reads it
@@ -793,6 +821,10 @@ const startTime = new Date().toISOString(), result = { workerIndex: 0, parallelI
   stdout: [], stderr: [], retry: 0, startTime, annotations: [], attachments: [] };
 const test = { timeout: 30000, annotations: [], expectedStatus: 'passed', projectId: '', projectName: '',
   results: listing ? [] : [result], status: listing ? 'skipped' : 'expected' };
+// A `broken.json` beside the config maps a failing test's title to its error message.
+const brokenFile = path.join(path.dirname(config), 'broken.json'), broken = !listing && fs.existsSync(brokenFile) ? JSON.parse(fs.readFileSync(brokenFile, 'utf8')) : {};
+const failing = listed.flatMap(specsOf).filter((spec) => broken[spec.title]).length * repeats;
+const outcome = (title) => broken[title] ? { ...test, status: 'unexpected', results: [{ ...result, status: 'failed', errors: [{ message: broken[title] }] }] } : test;
 const specCount = listed.reduce((sum, file) => sum + specsOf(file).length, 0);
 // With a `.record-runs` marker beside the config, each executed test's title is appended once per repeat to `.ran`.
 if (!listing && fs.existsSync(path.join(path.dirname(config), '.record-runs')))
@@ -807,17 +839,17 @@ const report = {
     updateSnapshots: 'default', updateSourceMethod: 'patch', version: '1.65.1', workers, webServer: null },
   suites: listed.map((file, index) => {
     const relative = path.relative(root, file);
-    return { title: relative, file: relative, column: 0, line: 0, specs: specsOf(file).map((spec, n) => ({ title: spec.title, ok: true, tags: spec.tags.map((tag) => tag.slice(1)),
-      tests: Array(repeats).fill(test), id: `spec-${index}-${n}`, file: relative, line: spec.line, column: 1 })) };
+    return { title: relative, file: relative, column: 0, line: 0, specs: specsOf(file).map((spec, n) => ({ title: spec.title, ok: !broken[spec.title], tags: spec.tags.map((tag) => tag.slice(1)),
+      tests: Array(repeats).fill(outcome(spec.title)), id: `spec-${index}-${n}`, file: relative, line: spec.line, column: 1 })) };
   }),
   errors: listed.length ? [] : [{ message: noTests, stack: noTests }],
-  stats: { startTime, duration: 1, expected: listing ? 0 : specCount * repeats, skipped: listing ? specCount : 0, unexpected: 0, flaky: 0 },
+  stats: { startTime, duration: 1, expected: listing ? 0 : specCount * repeats - failing, skipped: listing ? specCount : 0, unexpected: failing, flaky: 0 },
 };
 if (listing && fs.existsSync(path.join(path.dirname(config), '.count-listings'))) fs.appendFileSync(path.join(path.dirname(config), '.listings'), `${config}\n`);
 // The JSON reporter writes to PLAYWRIGHT_JSON_OUTPUT_FILE when it is set and to stdout otherwise.
 if (process.env.PLAYWRIGHT_JSON_OUTPUT_FILE) fs.writeFileSync(process.env.PLAYWRIGHT_JSON_OUTPUT_FILE, JSON.stringify(report));
 else console.log(JSON.stringify(report));
-process.exit(listed.length ? 0 : 1);
+process.exit(listed.length && !failing ? 0 : 1);
 "#;
 
 /// GH #2294: Commander journeys import `test` from their local `./journey`

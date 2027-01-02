@@ -69,6 +69,11 @@ async fn never_merge_workflow_proof_closes_without_foreign_delivery_cas_3d72() {
 
     task.execution_note = Some("no-code".into());
     task.external_ref = Some(PROOF.into());
+    task.deliverables.files_changed = vec!["product.rs".into()];
+    f.put(&task);
+    let refused = call(&f.supervisor, request.clone()).await;
+    assert!(refused.contains("recorded product delivery"), "{refused}");
+    task.deliverables.files_changed = vec![".github/workflows/proof.yml".into()];
     f.put(&task);
     let mut contaminated = request.clone();
     contaminated["evidence_only_reference"] =
@@ -86,6 +91,7 @@ async fn never_merge_workflow_proof_closes_without_foreign_delivery_cas_3d72() {
     assert_eq!(evidence.base_sha, evidence.commit_sha);
     assert!(evidence.reference.starts_with("never-merge:branch:"));
     assert!(closed.deliverables.factory_branch_anchor.is_none());
+    assert!(closed.deliverables.files_changed.is_empty());
     assert_eq!(closed.assignee.as_deref(), Some(WORKER));
     assert!(closed.notes.contains(&proof_tip), "{}", closed.notes);
     assert!(closed.notes.contains(&stale_anchor), "{}", closed.notes);

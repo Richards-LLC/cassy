@@ -96,6 +96,7 @@ use close_proofs::{
 };
 mod task_actions;
 mod awaiting_merge_ops;
+pub(crate) use awaiting_merge_ops::record_delivery_boundary;
 pub mod commit_identity;
 pub use commit_identity::{commit_is_task_attributable, message_references_task, task_commit_identity};
 pub(crate) use commit_identity::{classify_commit_receipt, clean_tree_receipt, CleanTreeReceipt, message_claims_other_task, ReceiptProvenance, task_commit_identity_in_repo, TaskCommitIdentity, UncommittedEntry};

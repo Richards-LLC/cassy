@@ -52,12 +52,20 @@ Everything else is a warning (`severity=warning`, `impact=signal`, `user_experie
 - missing or ambiguous proof, deferred evidence, and the wording of a criterion or close reason;
 - the shape of a test.
 
+For a read-only measurement or audit spike with no repository changes and a
+verified primary conclusion, approve with warnings for minor secondary count
+or row classification errors. Keep out-of-scope legacy cases and speculative
+edge cases advisory unless an acceptance criterion explicitly requires them.
+
 ## One pass, then repairs
 
 - First review, before opening the diff: identify the acceptance criteria and real common-path failures to check.
 - First review: check every entry of `review_areas`, tracing the changed behavior through its callers, sibling branches and error paths, and report every blocker in this one verdict. There is no length limit, and finding one never ends the review. Give each its `file:line`, the failure scenario, a fix in `suggestion`, and a `category` that names the failure class (such as `queue-time state trusted at delivery`) so the repair can fix its siblings.
 - A rejection carries `coverage`, a JSON object giving each `review_areas` name `clean` or `findings`. Cassy refuses one without it and names what is missing.
 - Repair review (`review.mode=delta`, or an earlier verdict on this task rejected): recheck prior blockers. Restate an unresolved one with the same file, category and problem at its current line. A new regression can block only on a repaired line or bound repair artifact, with `common_path` likelihood and either `main` reach, `money` or `data_loss` severity, or `safety` impact. Cite the causing line and explain the regression in `triage.regression`. Record other new findings as known limits, including new secondary-reach `broken` correctness findings. Do not raise `review.known_limits` again.
+- On the second or later rejection, if defects recur in the same ownership
+  boundary or data flow, record “Approach doesn't stand” (`approach.stands=false`).
+  Explain the recurring failure and the simplest fix, even if the line changed.
 - Test coverage is advice: reuse existing proof and consolidate related checks. Never ask for a new test per finding or a repeat matrix; suggest minimal new coverage only for uncovered task-required behavior or a real risk.
 
 Do not look for style, design, simplicity, plan-fit or ruling-fit findings; the release batch quality review owns them. A supervisor decision (`supervisor_decisions`) is binding: judge the delivery against it and never reject for what it rules.

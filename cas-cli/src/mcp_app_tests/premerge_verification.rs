@@ -2070,6 +2070,7 @@ fn verifier_leaves_visual_evidence_to_the_production_walk_its_gate_demands_cas_a
         let context = input.lines()
             .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
             .find(|value| value.get("qa").is_some()).unwrap();
+        assert_eq!(context["task"]["deliverables"]["files_changed"], serde_json::json!(["index.html", "work.txt"]));
         assert_eq!(context["qa"]["rendered_surface"], owned.map_or(serde_json::Value::Null, |_| true.into()), "{name}");
         assert_eq!(context["qa"]["visual_evidence_present"], false, "{name}");
         assert_eq!(context["qa"]["production_walk_owns_visual_evidence"], owned.unwrap_or(false), "{name}");
@@ -2083,18 +2084,20 @@ async fn rejection_of_a_superseded_tip_redispatches_cas_fb3b() {
         let repo = dir.path();
         let candidate = core.build_verification_candidate_sync(&task, repo, "factory/w", "main",
             context_digest(&root, &task).unwrap(), None).unwrap();
+        let tasks = core.open_task_store().unwrap();
+        assert_eq!(tasks.get(&task.id).unwrap().deliverables.files_changed, ["work.txt"]);
         let dispatch = cas_store::create_verification_dispatch_bound(&root, &task.id, "candidate-owner", "candidate-owner",
             &cas_types::VerificationProofBoundary::task_at(candidate.proof.clone()),
             chrono::Utc::now() + chrono::Duration::minutes(10), false).unwrap();
         run(repo, &["checkout", "-q", "factory/w"]);
         let moved = if superseded {
-            commit_file(repo, "work.txt", "fixed\n", "fix")
+            run(repo, &["rm", "-q", "work.txt"]);
+            commit_file(repo, "fix.txt", "fixed\n", "fix")
         } else {
             run(repo, &["commit", "--allow-empty", "-qm", "sync"]);
             run(repo, &["rev-parse", "HEAD"])
         };
         run(repo, &["checkout", "-q", "main"]);
-        let tasks = core.open_task_store().unwrap();
         let mut parked = tasks.get(&task.id).unwrap();
         parked.deliverables.factory_branch_anchor = Some(moved.clone());
         tasks.update(&parked).unwrap();
@@ -2109,6 +2112,7 @@ async fn rejection_of_a_superseded_tip_redispatches_cas_fb3b() {
         let latest = cas_store::get_latest_verification_dispatch(&root, &task.id).unwrap().unwrap();
         assert_eq!(latest.id != dispatch.id, superseded, "{name}");
         if superseded {
+            assert_eq!(tasks.get(&task.id).unwrap().deliverables.files_changed, ["fix.txt"]);
             assert_eq!(candidate_for_dispatch(&root, &latest).unwrap().unwrap().source_sha, moved);
         }
     }

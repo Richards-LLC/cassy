@@ -2335,6 +2335,38 @@ mod tests {
     }
 
     #[test]
+    fn same_route_edit_folds_the_legacy_unkeyed_team_upsert_and_keeps_its_conflict() {
+        let (temp, store) = create_team_store(None);
+        let queue = SyncQueue::open(temp.path()).unwrap();
+        let mut task = Task::new("p-task-legacy-edit".to_string(), "edit me".to_string());
+        let local = crate::cloud::resolve_canonical_id(temp.path()).unwrap();
+        task.origin_project = Some(local.clone());
+        store.add(&task).unwrap();
+        queue.clear().unwrap();
+        queue.record_revision(EntityType::Task, &task.id, 4).unwrap();
+        let stale = serde_json::to_string(&task).unwrap();
+        queue
+            .enqueue_for_team(EntityType::Task, &task.id, SyncOperation::Upsert, Some(&stale), TEST_TEAM)
+            .unwrap();
+        let legacy = queue.pending_for_team(TEST_TEAM, 10, 5).unwrap().remove(0);
+        assert_eq!(legacy.project_id, None);
+        queue.record_row_outcome(legacy.id, "reconciliation_required", Some("revision_conflict")).unwrap();
+        queue.park_failed(legacy.id, "revision_reconciliation_required", 5).unwrap();
+
+        task.notes = "fresh note".to_string();
+        store.update(&task).unwrap();
+
+        let rows: Vec<_> = queue.list_all(10).unwrap().into_iter()
+            .filter(|row| row.team_id.as_deref() == Some(TEST_TEAM)).collect();
+        assert_eq!(rows.len(), 1, "the legacy row must not stay beside the routed one");
+        assert_eq!(rows[0].project_id.as_deref(), Some(local.as_str()));
+        assert!(rows[0].payload.as_deref().unwrap().contains("fresh note"));
+        assert_eq!(rows[0].last_reason.as_deref(), Some("revision_conflict"));
+        assert_eq!(rows[0].last_outcome.as_deref(), Some("reconciliation_required"));
+        assert_eq!(queue.revision(EntityType::Task, &task.id).unwrap(), Some(4));
+    }
+
+    #[test]
     fn task_origin_project_move_later_edit_queues_no_foreign_upsert() {
         let (temp, store) = create_team_store(None);
         let queue = SyncQueue::open(temp.path()).unwrap();

@@ -41,7 +41,7 @@ pub fn handle_session_start(
     // after context building (cas-ae09). None for non-factory sessions.
     let mut factory_session_title: Option<String> = None;
     let mut registration_role_warning: Option<String> = None;
-    let mut lane_handoff = String::new();
+    let mut lane_handoff = crate::supervisor_continuity::StartupMail::default();
 
     // Record session start for analytics and register agent
     if let Some(cas_root) = cas_root {
@@ -283,15 +283,11 @@ pub fn handle_session_start(
     // gate[N-55 notice]: Supervisor lane handoff
     // cas-516f: a large predecessor lane used to ride protected and push the
     // payload past the harness inline cap. Over budget it degrades to counts
-    // plus the receipt paths that hold every row.
-    if !lane_handoff.is_empty() {
-        let compact = crate::supervisor_continuity::compact_startup(&lane_handoff);
-        assembler.prepend_degradable_with_priority(
-            "Supervisor handoff",
-            lane_handoff,
-            compact,
-            DegradationPriority::FactoryInbox,
-        );
+    // plus the receipt paths that hold every row, then to the paths alone.
+    if !lane_handoff.text.is_empty() {
+        let compact = crate::supervisor_continuity::compact_startup(&lane_handoff.text);
+        let pointer = crate::supervisor_continuity::startup_pointer(&lane_handoff.text);
+        assembler.prepend_supervisor_handoff(lane_handoff.text.clone(), compact, pointer);
     }
 
     // gate[N-57 notice]: Agent role mismatch
@@ -620,6 +616,10 @@ pub fn handle_session_start(
     let context = cas_store::project_hold::notice(cas_root)
         .map(|hold| format!("## Project hold\n{hold}\n\n{context}"))
         .unwrap_or(context);
+
+    if let Err(error) = lane_handoff.confirm_shown(cas_root, &context) {
+        eprintln!("cas: Supervisor handoff shown but not recorded: {error}");
+    }
 
     let output = if context.is_empty() {
         HookOutput::empty()

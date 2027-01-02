@@ -1339,6 +1339,73 @@ async fn late_verdict_cannot_change_close_or_startup_recovery_cas_c8023() {
     }
 }
 
+/// A Codex supervisor whose protected guidance alone was over budget lost both
+/// its handoff and recovery receipts, yet the queue recorded them as read.
+#[tokio::test]
+async fn codex_startup_confirms_only_the_receipts_it_shows() {
+    use cas_store::SurfacingSource::HookSurfaced;
+    use crate::hooks::{HookInput, handle_session_end, handle_session_start, handle_user_prompt_submit};
+
+    for (case, guidance, hold) in [("fits", 0, 0), ("over budget", 9_500, 0), ("past the shown head", 9_500, 2_500)] {
+        let mut env = TestEnvGuard::temp_home();
+        let (fixture, _, _tasks) = parked_for(&mut env, "develop").await;
+        let repo = fixture.dir.path();
+        merge_into(repo, "develop", BRANCH, "Merge parked delivery");
+        let root = repo.join(".cas");
+        let mut ending = Agent::new_with_role("ending-id".into(), "ending".into(), AgentRole::Supervisor);
+        ending.machine_id = Some(Agent::get_or_generate_machine_id());
+        ending.factory_session = Some("old-factory".into());
+        open_agent_store(&root).unwrap().register(&ending).unwrap();
+        handle_session_end(&HookInput { session_id: ending.id.clone(),
+            reason: Some("prompt_input_exit".into()), ..Default::default() }, Some(&root)).unwrap();
+        if guidance > 0 {
+            use std::io::Write as _;
+            let mut config = std::fs::OpenOptions::new().append(true).open(root.join("config.toml")).unwrap();
+            write!(config, "\n[staging]\nlarge_artifact_dir = \"/mnt/{}\"\n", "g".repeat(guidance)).unwrap();
+        }
+        if hold > 0 {
+            let path = root.join(cas_store::project_hold::STATE_FILE);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, serde_json::json!({"active": {"reason": "h".repeat(hold), "operator": "Fixture",
+                "set_at": "2027-01-02T14:00:00Z"}, "history": []}).to_string()).unwrap();
+        }
+        for (key, value) in [("CAS_AGENT_ROLE", "supervisor"), ("CAS_AGENT_NAME", "successor"),
+            ("CAS_FACTORY_SESSION", "new-factory"), ("CAS_HOOK_HARNESS", "codex")] {
+            env.set(key, value);
+        }
+        let input = HookInput { session_id: "successor-id".into(), cwd: repo.display().to_string(),
+            source: Some("startup".into()), ..Default::default() };
+        let context = |output: cas_core::hooks::HookOutput| serde_json::to_value(output).unwrap()
+            .pointer("/hookSpecificOutput/additionalContext").and_then(|text| text.as_str()).unwrap_or_default().to_owned();
+        let startup = context(handle_session_start(&input, Some(&root)).unwrap());
+        let turn = context(handle_user_prompt_submit(&input, Some(&root)).unwrap());
+
+        let db = rusqlite::Connection::open(root.join("cas.db")).unwrap();
+        let queue = crate::store::open_prompt_queue_store(&root).unwrap();
+        for (source, label) in [("supervisor-handoff", "Receipt: "), ("integrated-delivery-recovery", "Recovery receipt: ")] {
+            let row = db.query_row("SELECT id, prompt FROM prompt_queue WHERE source = ?1 AND target = 'successor'",
+                [source], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)));
+            if hold > 0 && source == "integrated-delivery-recovery" {
+                assert!(row.is_err(), "a hold defers recovery");
+                continue;
+            }
+            let (id, body) = row.unwrap();
+            let receipt = body.lines().find(|line| line.starts_with(label)).unwrap();
+            assert!(std::path::Path::new(receipt.strip_prefix(label).unwrap()).is_file());
+            let shown = [&startup[..startup.floor_char_boundary(2_000)], &turn].map(|text| text.contains(receipt));
+            if case == "fits" {
+                assert!(startup.contains(&body) && !shown[1], "{case}: {startup}");
+            } else {
+                assert_eq!(shown, [hold == 0, hold > 0], "{case} {source}: {startup}\n---\n{turn}");
+            }
+            assert_eq!(queue.recipient_receipt(id, "successor").unwrap(), Some(HookSurfaced), "{case}");
+        }
+        assert_eq!(startup.starts_with("## Project hold"), hold > 0);
+        let again = context(handle_session_start(&input, Some(&root)).unwrap());
+        assert!(!again.contains("Supervisor handoff from") && !again.contains("Recovery receipt"), "{case}: {again}");
+    }
+}
+
 #[tokio::test]
 async fn merged_supervisor_close_with_expired_delivery_budget_refuses_cas_c129() {
     use crate::mcp::tools::service::mutation_receipt;

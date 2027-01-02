@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::io::Write as _;
 use std::path::Path;
 
-use cas_store::{AgentStore, NotificationPriority, QueueOrigin, SqliteAgentStore};
+use cas_store::{AgentStore, NotificationPriority, QueueOrigin, SqliteAgentStore, SurfacingSource};
 use cas_types::{Agent, AgentRole};
 use serde_json::Value;
 
@@ -129,6 +129,64 @@ pub fn compact_startup(text: &str) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// Smallest useful form of a startup message: what it is and where its receipt
+/// is. SessionStart keeps this even when its protected guidance alone is over
+/// budget.
+pub fn startup_pointer(text: &str) -> String {
+    let mut lines = vec!["Details omitted to fit. Read each receipt below before acting."];
+    lines.extend(text.lines().filter(|line| {
+        ["Supervisor handoff from ", "Integrated deliver", EARLIER_RECEIPT]
+            .iter()
+            .any(|prefix| line.starts_with(prefix))
+            || receipt_path(line).is_some()
+    }));
+    lines.join("\n")
+}
+
+fn receipt_path(text: &str) -> Option<&str> {
+    text.lines().find_map(|line| {
+        line.strip_prefix("Receipt: ").or_else(|| line.strip_prefix("Recovery receipt: "))
+    })
+}
+
+/// Harnesses inline about 10 KB of SessionStart context. Past that, Codex cuts
+/// the middle and Claude shows a 2 KB preview, so only the head is sure to show.
+const INLINE_CONTEXT_BYTES: usize = 10_000;
+const OVERSIZE_HEAD_BYTES: usize = 2_000;
+
+/// Unread succession mail for one SessionStart. Nothing is marked read until
+/// [`Self::confirm_shown`] sees the final context.
+#[derive(Default)]
+pub struct StartupMail {
+    pub text: String,
+    recipient: String,
+    factory_session: Option<String>,
+    /// Queue id and the text that proves the row was shown.
+    rows: Vec<(i64, String)>,
+}
+
+impl StartupMail {
+    /// Record a receipt for each row `context` shows. A row that was left out
+    /// stays pending for the recipient's next turn or startup.
+    pub fn confirm_shown(&self, root: &Path, context: &str) -> anyhow::Result<()> {
+        let shown = if context.len() > INLINE_CONTEXT_BYTES {
+            &context[..context.floor_char_boundary(OVERSIZE_HEAD_BYTES)]
+        } else {
+            context
+        };
+        let ids: Vec<i64> = self.rows.iter()
+            .filter(|(_, proof)| shown.contains(proof.as_str()))
+            .map(|(id, _)| *id)
+            .collect();
+        if !ids.is_empty() {
+            crate::store::open_prompt_queue_store(root)?.surface_wake_named_for_recipient(
+                &self.recipient, self.factory_session.as_deref(), &ids,
+            )?;
+        }
+        Ok(())
+    }
 }
 
 pub(crate) fn clip_text(text: &str, limit: usize) -> String {
@@ -785,11 +843,11 @@ pub fn bounded_recovery(root: &Path, agent_id: &str, budget: std::time::Duration
     )))
 }
 
-pub fn startup_context(root: &Path, id: &str) -> anyhow::Result<String> {
+pub fn startup_context(root: &Path, id: &str) -> anyhow::Result<StartupMail> {
     startup_context_within(root, id, RECOVERY_BUDGET)
 }
 
-pub fn startup_context_within(root: &Path, id: &str, budget: std::time::Duration) -> anyhow::Result<String> {
+pub fn startup_context_within(root: &Path, id: &str, budget: std::time::Duration) -> anyhow::Result<StartupMail> {
     let agents = crate::store::open_agent_store(root)?;
     let agent = agents.get(id)?;
     resume(root, &agent)?;
@@ -816,34 +874,40 @@ pub fn startup_context_within(root: &Path, id: &str, budget: std::time::Duration
             Err(timed_out) => inline = Some(timed_out),
         }
     }
-    // GH #2519: claims queue oldest first and the drain is id-ordered, so a
-    // single surfaced row was the stalest receipt. Lead with the newest exit;
-    // earlier unread receipts stay as pointers to their complete JSON.
-    let mut messages = queue
-        .surface_unseen_from_sources_for_recipient(
-            &agent.name,
-            agent.factory_session.as_deref(),
-            &[SOURCE],
-            usize::MAX,
-        )?;
+    let mut unread = Vec::new();
+    for row in queue.peek_unseen_for_recipient(&agent.name, agent.factory_session.as_deref(), usize::MAX)? {
+        // A transport that already holds the row delivers it itself.
+        if [SOURCE, RECOVERY_SOURCE].contains(&row.source.as_str())
+            && matches!(queue.recipient_receipt(row.id, &agent.name)?, None | Some(SurfacingSource::TransportDelivered))
+            && !queue.teams_body_fallback_claimed(row.id, &agent.name)?
+        {
+            unread.push(row);
+        }
+    }
+    // GH #2519: claims queue oldest first, so a single surfaced row was the
+    // stalest receipt. Lead with the newest exit; earlier unread receipts stay
+    // as pointers to their complete JSON.
+    let (mut messages, recovery): (Vec<_>, Vec<_>) = unread.into_iter().partition(|row| row.source == SOURCE);
     messages.sort_by_key(|row| std::cmp::Reverse(row.id));
+    let rows = messages.iter().chain(recovery.iter().take(usize::from(!held)))
+        .map(|row| {
+            let proof = receipt_path(&row.prompt).or_else(|| row.prompt.lines().next());
+            (row.id, proof.unwrap_or_default().to_owned())
+        })
+        .collect();
     for row in messages.iter_mut().skip(1) {
-        row.prompt = format!(
-            "{EARLIER_RECEIPT}{}",
-            row.prompt.lines().find_map(|line| line.strip_prefix("Receipt: ")).unwrap_or_default()
-        );
+        row.prompt = format!("{EARLIER_RECEIPT}{}", receipt_path(&row.prompt).unwrap_or_default());
     }
     if !held {
-        messages.extend(queue.surface_unseen_from_sources_for_recipient(
-            &agent.name, agent.factory_session.as_deref(), &[RECOVERY_SOURCE], 1,
-        )?);
+        messages.extend(recovery.into_iter().take(1));
     }
-    Ok(messages
+    let text = messages
         .into_iter()
         .map(|row| row.prompt)
         .chain(inline)
         .collect::<Vec<_>>()
-        .join("\n"))
+        .join("\n");
+    Ok(StartupMail { text, recipient: agent.name, factory_session: agent.factory_session, rows })
 }
 
 /// Local-only history for worker_status and peers, independent of Cloud.

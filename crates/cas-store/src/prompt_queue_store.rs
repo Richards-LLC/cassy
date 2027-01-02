@@ -4781,6 +4781,9 @@ impl SqlitePromptQueueStore {
         let Some(notice) = Self::abandoned_sender_notice_in_tx(tx, prompt_id)? else {
             return Ok(());
         };
+        if notice.historical_broadcast {
+            return Self::insert_historical_broadcasts_in_tx(tx, &[notice]);
+        }
         if let Some(content) = notice.recovery_content.as_deref() {
             return Self::insert_abandonment_recovery_in_tx(tx, &notice, content);
         }
@@ -4848,6 +4851,7 @@ impl SqlitePromptQueueStore {
             reason = receipt.expiry_detail().to_owned();
         }
         let source = sender.clone();
+        let sent_in = session.clone();
         let mut inherited = false;
         if origin_kind.as_deref() == Some("registered_agent") {
             (sender, session, inherited) = Self::abandonment_recipient_in_tx(
@@ -4878,6 +4882,11 @@ impl SqlitePromptQueueStore {
                     summary.as_deref().unwrap_or("(none)")
                 )
             });
+        let historical_broadcast = inherited
+            && target.eq_ignore_ascii_case("all_workers")
+            && sent_in.is_some()
+            && sent_in != session
+            && split_quiet_marker(&prompt).0;
         Ok(Some(AbandonedSenderNotice {
             sender,
             session,
@@ -4885,6 +4894,7 @@ impl SqlitePromptQueueStore {
             target,
             reason,
             recovery_content,
+            historical_broadcast,
         }))
     }
 
@@ -5011,6 +5021,9 @@ impl SqlitePromptQueueStore {
         }
         for ((sender, session), mut notices) in recoveries {
             notices.sort_by_key(|notice| notice.prompt_id);
+            let (history, notices): (Vec<_>, Vec<_>) =
+                notices.into_iter().partition(|notice| notice.historical_broadcast);
+            Self::insert_historical_broadcasts_in_tx(tx, &history)?;
             let mut references = Vec::new();
             for (index, notice) in notices.iter().enumerate() {
                 if index < 3 {
@@ -5182,6 +5195,45 @@ impl SqlitePromptQueueStore {
             params![notice.sender, body, Utc::now().to_rfc3339(), notice.session,
                 format!("Undelivered message {} to {}", notice.prompt_id, notice.target),
                 format!("delivery-abandoned-recovery:{}", notice.prompt_id)],
+        )?;
+        Ok(())
+    }
+
+    /// One digest-only index for a recipient's expired quiet broadcasts from
+    /// another session. Each original stays readable through its own card.
+    fn insert_historical_broadcasts_in_tx(
+        tx: &Connection,
+        notices: &[AbandonedSenderNotice],
+    ) -> Result<()> {
+        let Some(first) = notices.first() else {
+            return Ok(());
+        };
+        let mut references = Vec::new();
+        for notice in notices {
+            let reference_id = Self::insert_recovery_reference_in_tx(tx, notice)?;
+            references.push(format!(
+                "notification_id={reference_id} (original #{})",
+                notice.prompt_id
+            ));
+        }
+        let ids = notices
+            .iter()
+            .map(|notice| notice.prompt_id.to_string())
+            .collect::<Vec<_>>()
+            .join(",");
+        let summary = format!(
+            "{} expired quiet broadcast{} from an earlier session (history): original {ids}",
+            notices.len(),
+            if notices.len() == 1 { "" } else { "s" },
+        );
+        tx.execute(
+            "INSERT OR IGNORE INTO prompt_queue
+                (source, target, prompt, created_at, factory_session, summary, priority, urgent, origin_kind, dedupe_key, kind)
+             VALUES ('delivery-watchdog', ?, ?, ?, ?, ?, 1, 0, 'daemon', ?, ?)",
+            params![first.sender,
+                format!("{summary}. Not instructions for this session. Read a complete original with inbox_poll and its reference:\n{}", references.join("\n")),
+                Utc::now().to_rfc3339(), first.session, summary,
+                format!("delivery-abandoned-recovery:history:{ids}"), NOTICE_DIGEST_KIND],
         )?;
         Ok(())
     }
@@ -5509,6 +5561,9 @@ struct AbandonedSenderNotice {
     target: String,
     reason: String,
     recovery_content: Option<String>,
+    /// A retired session's quiet broadcast: history for the successor, named
+    /// by reference and never replayed inline as an instruction.
+    historical_broadcast: bool,
 }
 
 /// Options for [`SqlitePromptQueueStore::atomic_stage_stamp`].

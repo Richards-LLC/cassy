@@ -810,6 +810,24 @@ async fn test_overlap_blocks_duplicate_insert() {
         expected.sort_unstable();
         assert_eq!(ids, expected, "{scope}");
     }
+
+    let title = "relay socket backlog overflow";
+    let mut request = json!({
+        "action": "remember", "mode": "autofix", "title": title, "tags": "relay,backlog,socket",
+        "content": frontmatter_memory(
+            title, "cas-hub", "relay backlog overflows in cas-hub/src/relay.rs when a socket stalls",
+        ),
+    });
+    let shared_id = created_id(remember(request.clone()).await.unwrap());
+    request["importance"] = json!(0.9);
+    let merged = remember(request.clone()).await.unwrap().structured_content.unwrap();
+    assert_eq!(merged["status"], "merged");
+    request["personal"] = json!(true);
+    request["importance"] = json!(0.1);
+    let private_id = created_id(remember(request).await.unwrap());
+    assert_eq!(store.get(&private_id).unwrap().share, Some(cas_types::ShareScope::Private));
+    let shared = store.get(&shared_id).unwrap();
+    assert_eq!((shared.share, shared.importance), (None, 0.9), "a private memory never merges into a shared one");
 }
 
 #[tokio::test]

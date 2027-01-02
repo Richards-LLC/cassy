@@ -1938,6 +1938,21 @@ fn cas_fd42_concurrent_dependency_delete_wins_over_healing() {
 }
 
 #[test]
+fn healing_a_dependency_never_copies_another_teams_task_gh_3000() {
+    let (_temp, queue) = create_test_queue();
+    let task = |id: &str| crate::types::Task::new(id.into(), id.into());
+    let tasks = [task("child"), task("parent")];
+    queue.record_pulled_row_team(EntityType::Task, "parent", "team-a").unwrap();
+    let staged = queue
+        .stage_healed_dependency("child:parent:blocks", "{}", &tasks, &tasks, Some("team-b"), "p", None, 5)
+        .unwrap();
+    assert!(!staged);
+    let rows = queue.list_all(10).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].last_reason.as_deref(), Some("dependency_endpoint_foreign"));
+}
+
+#[test]
 fn cas_fd42_concurrent_dependency_edit_with_stale_verdict_wins() {
     let (_temp,queue)=create_test_queue();
     let tasks=[crate::types::Task::new("child".into(),"child".into()),crate::types::Task::new("parent".into(),"parent".into())];

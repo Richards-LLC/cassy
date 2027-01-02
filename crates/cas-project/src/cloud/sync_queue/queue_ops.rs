@@ -135,6 +135,47 @@ pub(super) fn remove_legacy_team_upsert_row(
     Ok(())
 }
 
+/// Remove the legacy team upsert. `Some` when Cloud had refused it on a stale
+/// revision, with its recorded outcome: only a pull settles that refusal, so
+/// the caller hands it to [`keep_revision_conflict`] on the row that replaces it.
+pub(super) fn take_legacy_revision_conflict(
+    conn: &Connection,
+    entity_type: EntityType,
+    entity_id: &str,
+    team_id: &str,
+) -> Result<Option<Option<String>>, CasError> {
+    let conflict = conn
+        .query_row(
+            "SELECT last_outcome FROM sync_queue
+             WHERE entity_type = ?1 AND entity_id = ?2 AND operation = 'upsert'
+               AND team_id = ?3 AND project_id IS NULL AND last_reason = 'revision_conflict'",
+            params![entity_type.as_str(), entity_id, team_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    remove_legacy_team_upsert_row(conn, entity_type, entity_id, team_id)?;
+    Ok(conflict)
+}
+
+/// Mark a routed row with the refusal its legacy twin carried. A refusal the
+/// routed row already holds is its own and stays.
+pub(super) fn keep_revision_conflict(
+    conn: &Connection,
+    entity_type: EntityType,
+    entity_id: &str,
+    team_id: &str,
+    project_id: Option<&str>,
+    outcome: Option<&str>,
+) -> Result<(), CasError> {
+    conn.execute(
+        "UPDATE sync_queue SET last_reason = 'revision_conflict', last_outcome = ?5
+         WHERE entity_type = ?1 AND entity_id = ?2 AND team_id = ?3 AND project_id IS ?4
+           AND last_reason IS NOT 'revision_conflict'",
+        params![entity_type.as_str(), entity_id, team_id, project_id, outcome],
+    )?;
+    Ok(())
+}
+
 impl SyncQueue {
     /// Provenance for a queued project entity. The stored row wins over a
     /// potentially stale payload; older payloads can still use their own

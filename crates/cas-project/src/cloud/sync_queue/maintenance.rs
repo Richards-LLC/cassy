@@ -1,8 +1,17 @@
 use chrono::{Duration, Utc};
 use rusqlite::params;
 
-use crate::cloud::sync_queue::SyncQueue;
+use cas_store::{SqliteRuleStore, SqliteSkillStore, SqliteStore, SqliteTaskStore, StoreError};
+use rusqlite::Connection;
+use serde::Serialize;
+
+use crate::cloud::sync_queue::{EntityType, SyncQueue};
 use crate::error::CasError;
+use crate::store::load_canonical_sync_payload;
+use crate::store::share_policy::{
+    eligible_for_team_entry, eligible_for_team_rule, eligible_for_team_skill,
+};
+use crate::types::{Scope, Skill};
 
 const MAX_AUTOMATIC_NETWORK_REARMS: i32 = 1;
 
@@ -67,7 +76,146 @@ pub fn recording_client_version() -> &'static str {
     cas_types::CAS_VERSION
 }
 
+/// One queued upsert as [`SyncQueue::rebuild_payloads`] found it. Safe to
+/// print: it contains no queued payload.
+#[derive(Debug, Serialize)]
+pub struct QueueRebuildRow {
+    pub id: i64,
+    pub entity_type: EntityType,
+    pub entity_id: String,
+    pub status: QueueRebuildStatus,
+    /// Why a row was skipped.
+    pub reason: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum QueueRebuildStatus {
+    /// The queued text equals the local row.
+    Current,
+    /// The queued text differs from the local row; a dry run left it.
+    Stale,
+    /// The queued text was replaced with the local row.
+    Refreshed,
+    /// The row was left as it is; see its reason.
+    Skipped,
+}
+
+/// The text an ordinary save would queue for this row now, or why there is none.
+fn stored_payload(
+    conn: &Connection,
+    entity_type: EntityType,
+    id: &str,
+    scope: Scope,
+    for_team: bool,
+) -> Result<String, String> {
+    let read = || -> Result<(String, bool), StoreError> {
+        Ok(match entity_type {
+            EntityType::Entry => {
+                let (_, entry) = SqliteStore::stored_entry(conn, id)?
+                    .ok_or_else(|| StoreError::EntryNotFound(id.to_string()))?;
+                (serde_json::to_string(&entry)?, eligible_for_team_entry(&entry))
+            }
+            EntityType::Rule => {
+                let rule = SqliteRuleStore::get_on(conn, id)?;
+                (serde_json::to_string(&rule)?, eligible_for_team_rule(&rule))
+            }
+            EntityType::Skill => {
+                let skill = Skill { scope, ..SqliteSkillStore::get_on(conn, id)? };
+                (serde_json::to_string(&skill)?, eligible_for_team_skill(&skill))
+            }
+            EntityType::Task => {
+                let task = SqliteTaskStore::stored_task(conn, id)?;
+                let wire =
+                    load_canonical_sync_payload(task, scope == Scope::Global, Some(""), false)?;
+                (wire.payload, wire.current_team_id.is_some())
+            }
+            other => return Err(StoreError::Other(format!("{other} rows are not rebuilt"))),
+        })
+    };
+    match read() {
+        // The local row may have become private since it was queued.
+        Ok((_, false)) if for_team => Err("no longer shared with the team".to_string()),
+        Ok((payload, _)) => Ok(payload),
+        Err(
+            StoreError::EntryNotFound(_)
+            | StoreError::RuleNotFound(_)
+            | StoreError::TaskNotFound(_)
+            | StoreError::NotFound(_),
+        ) => Err("missing in the local store".to_string()),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
 impl SyncQueue {
+    /// Replace the text of queued task, memory, rule and skill upserts (all of
+    /// them when `ids` is empty) with the local rows. Nothing else of a queue
+    /// row changes, and `sync_revisions` is not touched: only a pull settles a
+    /// refused revision. The write lock keeps a concurrent save from queueing
+    /// newer text between the read and the update.
+    pub fn rebuild_payloads(
+        &self,
+        ids: &[i64],
+        dry_run: bool,
+    ) -> Result<Vec<QueueRebuildRow>, CasError> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction_with_behavior(if dry_run {
+            rusqlite::TransactionBehavior::Deferred
+        } else {
+            rusqlite::TransactionBehavior::Immediate
+        })?;
+        let queued = {
+            let mut stmt = tx.prepare(
+                "SELECT id, entity_type, entity_id, payload, COALESCE(team_id, '') != ''
+                 FROM sync_queue
+                 WHERE operation = 'upsert' AND entity_type IN ('task', 'entry', 'rule', 'skill')
+                 ORDER BY id",
+            )?;
+            stmt.query_map([], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                    row.get::<_, bool>(4)?,
+                ))
+            })?
+            .collect::<Result<Vec<_>, _>>()?
+        };
+        let mut rows = Vec::new();
+        for (id, kind, entity_id, queued_payload, for_team) in queued {
+            let Some(entity_type) = EntityType::parse(&kind) else { continue };
+            if !ids.is_empty() && !ids.contains(&id) {
+                continue;
+            }
+            let json = |raw: &str| serde_json::from_str::<serde_json::Value>(raw).ok();
+            let queued_json = queued_payload.as_deref().and_then(json);
+            // Tasks and skills store no scope; the queued text is its authority.
+            let scope = match queued_json.as_ref().and_then(|body| body.get("scope")?.as_str()) {
+                Some("global") => Scope::Global,
+                _ => Scope::Project,
+            };
+            let (status, reason) =
+                match stored_payload(&tx, entity_type, &entity_id, scope, for_team) {
+                    Err(reason) => (QueueRebuildStatus::Skipped, Some(reason)),
+                    Ok(payload) if queued_json.is_some() && queued_json == json(&payload) => {
+                        (QueueRebuildStatus::Current, None)
+                    }
+                    Ok(_) if dry_run => (QueueRebuildStatus::Stale, None),
+                    Ok(payload) => {
+                        tx.execute(
+                            "UPDATE sync_queue SET payload = ?2 WHERE id = ?1",
+                            params![id, payload],
+                        )?;
+                        (QueueRebuildStatus::Refreshed, None)
+                    }
+                };
+            rows.push(QueueRebuildRow { id, entity_type, entity_id, status, reason });
+        }
+        tx.commit()?;
+        Ok(rows)
+    }
+
     /// Count policy rejections, not verified duplicate deliveries. Status,
     /// doctor and sync show this routing mismatch without authorizing cleanup.
     pub fn team_owned_personal_rejection_count(&self) -> Result<usize, CasError> {

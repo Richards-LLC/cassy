@@ -292,6 +292,85 @@ fn cas_cb74_retry_queue_ids_preserves_neighbors_and_diagnostics() {
 }
 
 #[test]
+fn queue_rebuild_refreshes_stale_text_and_keeps_revision_guards() {
+    use crate::cloud::{EntityType, SyncOperation};
+    use clap::Parser;
+    let temp = TempDir::new().unwrap();
+    let root = crate::store::init_cas_dir(temp.path()).unwrap();
+    crate::cloud::set_canonical_id_in_config_toml(&root, "rebuild").unwrap();
+    let tasks = crate::store::open_task_store_local(&root).unwrap();
+    let queue = SyncQueue::open(&root).unwrap();
+    queue.init().unwrap();
+    for id in ["cas-conflict", "cas-other", "cas-gone"] {
+        let mut task = crate::types::Task::new(id.into(), id.into());
+        task.origin_project = Some("rebuild".into());
+        task.notes = "old note".into();
+        tasks.add(&task).unwrap();
+        queue.enqueue_for_team(EntityType::Task, id, SyncOperation::Upsert,
+            Some(&serde_json::to_string(&task).unwrap()), "team-1").unwrap();
+        task.notes = "fresh note".into();
+        tasks.update(&task).unwrap();
+    }
+    tasks.delete("cas-gone").unwrap();
+    // Shared when it was queued, private now: its new text must not reach the team.
+    let entries = crate::store::open_store_local(&root).unwrap();
+    let mut entry = crate::types::Entry::new("private".into(), "shared text".into());
+    entry.origin_project = Some("rebuild".into());
+    queue.enqueue_for_team(EntityType::Entry, "private", SyncOperation::Upsert,
+        Some(&serde_json::to_string(&entry).unwrap()), "team-1").unwrap();
+    entry.content = "secret text".into();
+    entry.share = Some(crate::types::ShareScope::Private);
+    entries.add(&entry).unwrap();
+
+    let snapshot = || queue.list_all(10).unwrap().into_iter()
+        .map(|row| (row.entity_id.clone(), row)).collect::<std::collections::BTreeMap<_, _>>();
+    let conflict = snapshot()["cas-conflict"].id;
+    queue.record_revision(EntityType::Task, "cas-conflict", 7).unwrap();
+    queue.record_row_outcome(conflict, "reconciliation_required", Some("revision_conflict")).unwrap();
+    queue.park_failed(conflict, "revision_reconciliation_required", 5).unwrap();
+    let before = snapshot();
+    let without_text = |row: &crate::cloud::QueuedSync| {
+        let mut row = serde_json::to_value(row).unwrap();
+        row.as_object_mut().unwrap().remove("payload");
+        row
+    };
+    let run = |args: &[&str]| -> serde_json::Value {
+        let args = CloudQueueArgs::try_parse_from([&["queue", "--rebuild"], args].concat()).unwrap();
+        let mut out = Vec::new();
+        super::queue::execute_queue_rebuild(&queue, &args, true, &mut out).unwrap();
+        serde_json::from_slice(&out).unwrap()
+    };
+
+    let preview = run(&["--dry-run"]);
+    assert_eq!((&preview["stale"], &preview["skipped"]), (&2.into(), &2.into()), "{preview}");
+    for (id, row) in &snapshot() {
+        assert_eq!(row.payload, before[id].payload, "a dry run must not write");
+    }
+
+    let applied = run(&["--ids", &format!("{conflict},9999")]);
+    assert_eq!(applied["refreshed"], 1, "{applied}");
+    assert_eq!(applied["unmatched_ids"], serde_json::json!([9999]));
+    let after = snapshot();
+    assert!(after["cas-conflict"].payload.as_deref().unwrap().contains("fresh note"));
+    assert_eq!(after["cas-other"].payload, before["cas-other"].payload, "not selected");
+
+    let all = run(&[]);
+    assert_eq!((&all["refreshed"], &all["current"]), (&1.into(), &1.into()), "{all}");
+    let after = snapshot();
+    assert!(after["cas-other"].payload.as_deref().unwrap().contains("fresh note"));
+    assert_eq!(after["cas-gone"].payload, before["cas-gone"].payload);
+    assert_eq!(after["private"].payload, before["private"].payload);
+    for (id, row) in &after {
+        assert_eq!(without_text(row), without_text(&before[id]), "only the text may change");
+    }
+    assert_eq!(queue.revision(EntityType::Task, "cas-conflict").unwrap(), Some(7));
+
+    for other in [&["--retry"][..], &["--clear"], &["--prune", "1"]] {
+        assert!(CloudQueueArgs::try_parse_from([&["queue", "--rebuild"], other].concat()).is_err());
+    }
+}
+
+#[test]
 fn cas_8095_queue_purge_flag_is_targeted_and_mutually_exclusive() {
     use clap::Parser;
     let args = CloudQueueArgs::try_parse_from(["queue", "--purge-team-owned"]).unwrap();

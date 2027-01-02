@@ -356,8 +356,8 @@ pub struct CloudUnlinkArgs {
 }
 
 #[derive(Parser)]
-#[command(group(clap::ArgGroup::new("purge").args(["purge_team_owned", "purge_pull_echoes"])))]
-#[command(group(clap::ArgGroup::new("selected_action").args(["purge_team_owned", "purge_pull_echoes", "retry"])))]
+#[command(group(clap::ArgGroup::new("previewable").args(["purge_team_owned", "purge_pull_echoes", "rebuild"])))]
+#[command(group(clap::ArgGroup::new("selected_action").args(["purge_team_owned", "purge_pull_echoes", "retry", "rebuild"])))]
 pub struct CloudQueueArgs {
     #[command(subcommand)]
     pub command: Option<CloudQueueCommand>,
@@ -369,10 +369,14 @@ pub struct CloudQueueArgs {
     /// own rows (cas-abad). Reads the team snapshot; never changes task data.
     #[arg(long, conflicts_with_all = ["prune", "clear", "retry"])]
     pub purge_pull_echoes: bool,
-    /// Preview IDs and eligibility without deleting queue rows.
-    #[arg(long, requires = "purge")]
+    /// Refresh queued task, memory, rule and skill uploads from the local
+    /// store. Retry counts, errors and revision conflicts stay as they are.
+    #[arg(long, conflicts_with_all = ["prune", "clear", "retry"])]
+    pub rebuild: bool,
+    /// Preview the selected rows without changing the queue.
+    #[arg(long, requires = "previewable")]
     pub dry_run: bool,
-    /// Exact queue IDs to retry, or personal queue IDs to inspect or clean up.
+    /// Exact queue IDs to retry or rebuild, or personal queue IDs to inspect or clean up.
     #[arg(long, value_delimiter = ',', requires = "selected_action")]
     pub ids: Vec<i64>,
     /// Show detailed list of queued items

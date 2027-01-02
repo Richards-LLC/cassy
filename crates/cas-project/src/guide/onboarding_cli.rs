@@ -125,6 +125,10 @@ impl<'a> Hitchhiker<'a> {
         if let Some(home) = dirs::home_dir() {
             command.env("HOME", home);
         }
+        // Hitchhiker needs scratch space, and a sandboxed session may only write to this folder.
+        if let Some(dir) = std::env::var_os("TMPDIR") {
+            command.env("TMPDIR", dir);
+        }
         command
     }
 

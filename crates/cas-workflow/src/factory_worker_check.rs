@@ -878,8 +878,7 @@ pub fn record_supervisor_test(
     // cas-763f: as for a worker rerun, any recording of changed tests
     // withdraws overlapping stability proof until this evidence passes.
     let config = crate::config::Config::load(&root)?.factory();
-    let target = task.deliverables.work_target.as_ref()
-        .map(|work| work.target_branch.clone()).or(config.epic_base_branch);
+    let target = landing_target(&root, &task, config.epic_base_branch)?;
     let (owned, _) = stability::rust::selected_inputs(&repo, &diff_base(&repo, target.as_deref())?, &evidence.head, &ran, package_dir.as_deref())?;
     let identities = owned.iter().map(|test| test.identity.clone()).collect::<Vec<_>>();
     let withdrawn = stability::invalidate(&root, &repo, &evidence.head, &identities)?;
@@ -1622,7 +1621,18 @@ pub fn execute_verifier_at(
     execute_at_with_scope(cas_root, args, &checkout.path, cargo, scope_runner, None)
 }
 
-/// Prefer the active task's declared integration target, never the pushed
+/// The branch `task` lands on as its close resolves it, the live parent epic's
+/// lane and explicit pins included. A task that names none uses `configured`.
+fn landing_target(cas_root: &Path, task: &cas_types::Task, configured: Option<String>) -> Result<Option<String>> {
+    if task.deliverables.work_target.is_none() && task.worktree_id.is_none()
+        && crate::store::open_task_store(cas_root)?.get_parent_epic(&task.id)?.is_none()
+    {
+        return Ok(configured);
+    }
+    Ok(Some(crate::factory_delivery_wake::task_context(cas_root, &task.id)?.1))
+}
+
+/// Prefer the active task's integration target, never the pushed
 /// worker branch's upstream (which would erase the task diff after a push).
 fn proof_diff_base(cas_root: &Path, repo: &Path, configured: Option<&str>) -> Result<String> {
     let mut target = configured.map(str::to_string);
@@ -1633,7 +1643,7 @@ fn proof_diff_base(cas_root: &Path, repo: &Path, configured: Option<&str>) -> Re
             for lease in agents.list_agent_leases(&agent.id)? {
                 let task = tasks.get(&lease.task_id)?;
                 if task.status == crate::types::TaskStatus::InProgress {
-                    target = task.deliverables.work_target.map(|work| work.target_branch).or(target);
+                    target = landing_target(cas_root, &task, target)?;
                     break;
                 }
             }
@@ -1677,14 +1687,14 @@ fn with_classification_progress<T>(interval: std::time::Duration, package: &str,
     })
 }
 
-fn batch_waiter(cas_root: &Path, repo: &Path, head: &str, cargo: &Path, invocation: &ParsedInvocation) -> Result<Option<batch::Waiter>>
+fn batch_waiter(claim: &batch::Claim, head: &str, cargo: &Path, invocation: &ParsedInvocation) -> Result<Option<batch::Waiter>>
 {
     let selections = match invocation {
         ParsedInvocation::Check(check) => vec![check.clone()],
         ParsedInvocation::Tests(tests) if tests.iter().all(|test| test.filter().is_some()) => tests.clone(),
         ParsedInvocation::Tests(_) => return Ok(None),
     };
-    batch::Waiter::new(cas_root, repo, head, cargo, selections)
+    batch::Waiter::new(claim, head, cargo, selections)
 }
 
 /// The verified-test runner's exit status for a selection that ran no test.
@@ -1748,6 +1758,8 @@ pub fn execute_at_with_scope_and_environment(cas_root: &Path, args: &[String], c
         Ok(())
     };
     require_current_binding()?;
+    let claim = batch::Claim::of_queued_run(&cas_root, &repo)?;
+    let require_current_claim = || claim.as_ref().map_or(Ok(()), batch::Claim::require_current);
     let head = clean_head(&repo)?;
     let workspace = cargo_workspace(&repo, cwd, manifest, cargo)?;
     let workspace_id = nested_workspace(&repo, &workspace);
@@ -1767,8 +1779,8 @@ pub fn execute_at_with_scope_and_environment(cas_root: &Path, args: &[String], c
     let ordinary = cross_repo.is_none() && workspace == repo && repo.starts_with(&canonical_worktree_root)
         && isolated_test_env.is_none() && test_env.is_empty()
         && std::env::var_os(HOST_PATH_OPT_OUT).is_none() && std::env::var_os("CAS_HEADFUL_E2E").is_none();
-    let mut waiter = if ordinary && queued_run().is_some() {
-        batch_waiter(&cas_root, &repo, &head, cargo, &invocation).unwrap_or_else(|error| {
+    let mut waiter = if let Some(claim) = claim.as_ref().filter(|_| ordinary) {
+        batch_waiter(claim, &head, cargo, &invocation).unwrap_or_else(|error| {
             tracing::warn!(%error, "worker check cannot be batched");
             None
         })
@@ -1932,7 +1944,8 @@ pub fn execute_at_with_scope_and_environment(cas_root: &Path, args: &[String], c
     };
     let ready = || {
         require_unchanged_head(&repo, &head)?;
-        require_current_binding()
+        require_current_binding()?;
+        require_current_claim()
     };
     // Take this run's results from a passing candidate, if they prove it: a
     // change merged beside it may have renamed or removed a test it selected.
@@ -1959,6 +1972,10 @@ pub fn execute_at_with_scope_and_environment(cas_root: &Path, args: &[String], c
         }
         Ok(())
     };
+    if runs.iter().any(|run| run.widened.is_some()) {
+        // This run must test its whole crate, which a batch does not.
+        waiter = None;
+    }
     let mut elapsed_ms = 0;
     // `Ok` holds the batch candidate that passed for this run, if one did.
     let outcome: std::result::Result<Option<batch::Candidate>, std::process::ExitStatus> = loop {
@@ -2006,12 +2023,8 @@ pub fn execute_at_with_scope_and_environment(cas_root: &Path, args: &[String], c
             let (slot, snapshot) = batch::offer_while_waiting(waiter.as_ref(), attempt())?;
             Ok(Some((admission, slot, snapshot)))
         })?;
-        let shareable = runs.iter().all(|run| run.widened.is_none());
         let Some((admission, slot, snapshot)) = admitted else {
-            if !shareable {
-                // This run must test its whole crate, which the batch does not.
-                waiter = None;
-            } else if let Some(waiter) = waiter.as_mut()
+            if let Some(waiter) = waiter.as_mut()
                 && let Some(candidate) = waiter.wait()?
             {
                 match from_batch(&candidate, &mut runs) {
@@ -2028,9 +2041,12 @@ pub fn execute_at_with_scope_and_environment(cas_root: &Path, args: &[String], c
             tracing::warn!(%error, "capacity wait clear failed; continuing admitted build");
             None
         });
+        // Before this run claims any other run's offer, and with its own queue
+        // place given up, so a refusal holds nobody back.
+        require_current_claim()?;
         let mut admission = Some(admission);
         if let Some(waiter) = waiter.as_mut() {
-            if let Some(candidate) = launch.batch(waiter, shareable, &mut admission, &ready)? {
+            if let Some(candidate) = launch.batch(waiter, &mut admission, &ready)? {
                 match from_batch(&candidate, &mut runs) {
                     Ok(()) => break Ok(Some(candidate)),
                     Err(cause) => waiter.run_alone(&candidate, &cause),
@@ -2069,7 +2085,7 @@ pub fn execute_at_with_scope_and_environment(cas_root: &Path, args: &[String], c
     let evidence = batch::evidence(candidate, waiter.as_ref());
     let inputs = require_unchanged_head(&repo, &head).and_then(|()| {
         require_current_binding()?;
-        if let Some(waiter) = waiter.as_ref().filter(|_| candidate.is_some()) { waiter.require_current()?; }
+        require_current_claim()?;
         if grouped {
             let current = crate::config::Config::load(&cas_root)?.factory();
             if Some(proof_base(current.epic_base_branch.as_deref())?) != base {

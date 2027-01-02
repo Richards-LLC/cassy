@@ -100,8 +100,9 @@ impl RetainedInventory {
             return String::new();
         }
         let mut out = format!(
-            "\nRetained worker worktrees with local work: {}\n",
-            self.entries.len()
+            "\nRetained worker worktrees with local work: {}{}\n",
+            self.entries.len(),
+            if self.is_partial() { " (partial)" } else { "" },
         );
         for entry in &self.entries {
             out.push_str(&format!("  - {}\n", entry.summary()));

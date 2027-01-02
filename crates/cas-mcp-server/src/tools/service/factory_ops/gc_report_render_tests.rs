@@ -10,6 +10,8 @@ fn cleanup_summary_bounds_inventory_and_keeps_largest_items() {
     let status = serde_json::json!({"dry_run": true, "caches": ["all original data"]});
     let full = format!("Factory GC cleanup complete.\n\nStale agents marked: 0\n\nDurable task artifacts: root=/{} closed-task candidates=0 stray inventory=1000 mode=review-only\n{artifacts}\n\nCargo target caches: mode=dry-run\n{items}\nTARGET_CACHE_STATUS_JSON={status}\n", "é/".repeat(100));
     let summary = render_gc_report_response(&full, GcReportView::Summary);
+    // Repeating a cleanup for details would mutate again.
+    assert!(!summary.contains("gc cleanup --full") && !summary.contains("gc cleanup --json"), "{summary}");
 
     assert!(summary.is_ascii() && summary.lines().all(|line| line.len() <= 79));
     assert!(summary.lines().count() < 40, "inventory must stay bounded");
@@ -91,6 +93,47 @@ fn summary_bounds_inventory_and_preserves_opt_in_machine_status() {
     assert!(summary.contains("Note: these are not auto-deleted."));
 
     assert!(summary.len() < 1_500);
+    assert!(!summary.contains("Inventory incomplete"), "complete scans carry no warning: {summary}");
+    // The deadline follows several entries that each carry recovery advice.
+    let entries = (0..6).map(|index| format!(
+        "  - worker-{index} task=cas-{index} dirty=1 path=/fixture/{index}\n    Recovery (owner): review/commit dirty files, then git -C /fixture/{index} push origin HEAD\n"
+    )).collect::<String>();
+    let partial = format!(
+        "{report}\nRetained worker worktrees with local work: 6 (partial)\n{entries}  Inventory incomplete: deadline reached; remaining worker checkouts were not inspected\n{}",
+        "\n\nExtra inventory:\n  - /tmp/cache\n".repeat(200),
+    );
+    let partial = render_gc_report_response(&partial, GcReportView::Summary);
+    let words = partial.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(partial.len() < 1_500, "{partial}");
+    assert!(words.contains("- Retained worker worktrees with local work: Inventory incomplete: deadline reached; remaining worker checkouts were not inspected"), "{partial}");
+    assert!(words.contains("Retry (read-only): cas factory gc report --full"), "{partial}");
+    // A limit on the fourth-ranked temp root falls outside the three samples.
+    let root = |index: u64, bytes, truncated| crate::temp_hygiene::StaleTempRoot {
+        path: format!("/tmp/cas-fixture-{index}").into(),
+        prefix: "cas-",
+        age: std::time::Duration::from_secs(7_200),
+        bytes,
+        truncated,
+    };
+    for (fourth, unsized_roots, limit) in [
+        (root(4, Some(1), true), 0, Some("1 root(s) cut short, 0 not sized")),
+        (root(4, None, false), 1, Some("0 root(s) cut short, 1 not sized")),
+        (root(4, Some(1), false), 0, None),
+    ] {
+        let inventory = crate::temp_hygiene::TempRootInventory {
+            dir: "/tmp".into(),
+            roots: vec![root(1, Some(9), false), root(2, Some(8), false), root(3, Some(7), false), fourth],
+            total_bytes: 24,
+            unsized_roots,
+            ..Default::default()
+        };
+        let summary = render_gc_report_response(&format!("{report}{}", inventory.render()), GcReportView::Summary);
+        let words = summary.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert_eq!(words.contains("[WARN] Inventory incomplete"), limit.is_some(), "{summary}");
+        if let Some(limit) = limit {
+            assert!(words.contains(&format!("Measured bytes: >=24 (partial inventory: {limit})")), "{summary}");
+        }
+    }
     let many = format!("{report}{}", "\n\nExtra inventory:\n  - /tmp/α🧪\n".repeat(200));
     assert!(render_gc_report_response(&many, GcReportView::Summary).len() < 1_500);
     // The size cap can cut at any column; its marker must not widen a line.

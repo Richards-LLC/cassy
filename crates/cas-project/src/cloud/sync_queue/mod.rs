@@ -49,6 +49,7 @@ pub use quarantine::{
     PULL_ID_COLLISION, QUARANTINE_TASK, QUARANTINED_ROW_STATEMENTS, QuarantinedRow, is_task_id_clash,
 };
 pub use revisions::{SYNC_REVISION_STATEMENTS, parse_wire_revision, wire_revision};
+pub use maintenance::{QueueRebuildRow, QueueRebuildStatus};
 pub use revisions::{PulledBase, TaskRows};
 pub use team_delivery::TeamOwnedCleanupRow;
 pub use team_backfill::TeamBackfillRow;
@@ -122,6 +123,8 @@ impl SyncQueue {
             cas_dir: cas_dir.to_path_buf(),
         };
         empty.init()?;
+        // Queue queries look up the local status of a queued task.
+        empty.conn.lock().unwrap().execute_batch("CREATE TABLE IF NOT EXISTS tasks (id TEXT, status TEXT)")?;
         Ok(empty)
     }
 
@@ -160,6 +163,14 @@ impl SyncQueue {
             )
             .optional()?
             .map(|origin| origin.unwrap_or_else(|| "unknown".to_string())))
+    }
+
+    fn has_queue_table(conn: &Connection) -> Result<bool, CasError> {
+        Ok(conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sync_queue')",
+            [],
+            |row| row.get(0),
+        )?)
     }
 
     /// Initialize the sync queue tables

@@ -363,6 +363,8 @@ impl CloudSyncer {
             strategy,
             sync_id: "preview",
             source: if team_id.is_some() { "team_pull" } else { "personal_pull" },
+            // Only a pull records which refused tasks it asked about.
+            asked: &Default::default(),
         };
         self.preview_tasks(body.tasks.unwrap_or_default(), &pull, &*stores.tasks, &mut preview)?;
         let dependencies = body.task_dependencies.unwrap_or_default();

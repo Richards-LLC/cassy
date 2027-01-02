@@ -283,6 +283,36 @@ fn remote_only_target_needs_known_integration_cas_1cc7() {
     ));
 }
 
+#[test]
+fn recorded_boundary_outlives_a_fast_forward_cas_a618() {
+    let dir = init_factory_repo("worker");
+    let repo = dir.path();
+    let mut task = worker_task("worker");
+    commit_local(repo, "delivery.rs", "worker change");
+    git(repo, &["checkout", "-q", "main"]);
+    let before = commit_local(repo, "incoming.rs", "target change");
+    git(repo, &["checkout", "-q", "factory/worker"]);
+    git(repo, &["merge", "-q", "-m", "sync main", "main"]);
+    let tip = rev_parse_local(repo, "HEAD");
+    let record = |task: &mut Task, before: Option<&str>| record_delivery_boundary(
+        repo, task, "main", &rev_parse_local(repo, "main"), before, &tip,
+    );
+    record(&mut task, None).unwrap();
+    let parked = task.deliverables.clone();
+    assert_eq!(parked.files_changed, ["delivery.rs"]);
+
+    git(repo, &["checkout", "-q", "main"]);
+    git(repo, &["merge", "-q", "--ff-only", "factory/worker"]);
+    git(repo, &["reflog", "expire", "--expire=all", "--all"]);
+    record(&mut task, None).unwrap();
+    assert_eq!(task.deliverables, parked);
+
+    task.deliverables.delivery_boundary = None;
+    assert!(record(&mut task, None).unwrap_err().contains("could not measure"));
+    record(&mut task, Some(&before)).unwrap();
+    assert_eq!(task.deliverables, parked);
+}
+
 /// The serving 3.56 shape used this legacy counter as merge evidence.
 /// A missing local epic is Unknown, never an integrated delivery.
 #[test]

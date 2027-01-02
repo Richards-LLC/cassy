@@ -32,19 +32,23 @@ fn parked_anchor_advance_replaces_completion_wakes_cas_f16b() {
     let (core, tasks, _, mut task) = close_relay_fixture_cas_3a82(&root);
     let branch = crate::factory_isolation::worker_task_branch("relay-worker", &task.id);
     git(repo, &["checkout", "-qb", &branch]);
+    let partial = commit_local(repo, "partial.rs", "part of delivery");
     let first = commit_local(repo, "delivery.rs", "first delivery");
     let origin = dir.path().join("origin.git");
     git(repo, &["init", "--bare", "-q", origin.to_str().unwrap()]);
     git(repo, &["remote", "add", "origin", origin.to_str().unwrap()]);
     git(repo, &["push", "-q", "origin", "main", &branch]);
+    git(repo, &["update-ref", "refs/heads/main", &partial]);
     task.deliverables.work_target = Some(cas_types::WorkTarget {
         repo_selector: "project:fixture".into(), target_branch: "main".into(),
     });
     tasks.update(&task).unwrap();
     task = tasks.get(&task.id).unwrap();
     core.park_task_awaiting_merge(&tasks, &task, &task, &task, "MERGE REQUIRED", "delivery ready",
-        Some(first.clone()), false, Some(branch.clone()), None, ParkSource::Delivery).unwrap();
+        Some(first.clone()), false, Some(branch.clone()), None,
+        ParkSource::Branch { repo, target: "main" }).unwrap();
     let parked = tasks.get(&task.id).unwrap();
+    assert_eq!(parked.deliverables.files_changed, ["delivery.rs", "partial.rs"]);
     assert_eq!(parked.deliverables.published_delivery.as_ref().unwrap().commit, first);
     let reminders = crate::store::open_reminder_store(&root).unwrap();
     assert_eq!(reminders.list_all_pending().unwrap().len(), 2);
@@ -59,6 +63,7 @@ fn parked_anchor_advance_replaces_completion_wakes_cas_f16b() {
     core.advance_awaiting_merge_anchor(&tasks, &parked, repo, "main", Some(&next)).unwrap();
     let advanced = tasks.get(&task.id).unwrap();
     assert_eq!(advanced.deliverables.factory_branch_anchor.as_deref(), Some(next.as_str()));
+    assert_eq!(advanced.deliverables.files_changed, ["correction.rs", "delivery.rs", "partial.rs"]);
     assert_eq!(advanced.deliverables.published_delivery.as_ref().unwrap().commit, next);
     let history = reminders.list_for_task(&task.id).unwrap();
     let automatic: Vec<_> = history.iter().filter(|row| row.trigger_filter.as_ref()
@@ -88,6 +93,7 @@ fn parked_anchor_advance_replaces_completion_wakes_cas_f16b() {
     core.advance_awaiting_merge_anchor(&tasks, &local, repo, "main", Some(&local_tip)).unwrap();
     let local = tasks.get(&task.id).unwrap();
     assert_eq!(local.deliverables.factory_branch_anchor.as_deref(), Some(local_tip.as_str()));
+    assert_eq!(local.deliverables.files_changed, ["correction.rs", "delivery.rs", "local.rs", "unknown.rs"]);
     assert!(local.deliverables.published_delivery.is_none());
 }
 #[test]

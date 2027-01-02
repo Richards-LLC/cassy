@@ -181,6 +181,9 @@ pub(super) struct TaskPull<'a> {
     pub strategy: Option<ConflictResolution>,
     pub sync_id: &'a str,
     pub source: &'static str,
+    /// Refused tasks and their status when this pull asked for a full
+    /// inventory. Empty in an incremental pull.
+    pub asked: &'a std::collections::HashMap<String, String>,
 }
 
 /// What a pull does with a task row that exists locally. Deciding it writes nothing, so a
@@ -1330,7 +1333,8 @@ impl CloudSyncer {
         pull: &TaskPull,
         result: &mut SyncResult,
     ) -> Result<Option<UpsertResult>, CasError> {
-        let TaskPull { sync_id, source, .. } = *pull;
+        let TaskPull { sync_id, source, asked, .. } = *pull;
+        let asked_in = asked.get(&remote.id).map(String::as_str);
         let pulled_team = self.pulled_team();
         if revision.is_none() && !matches!(outcome, Ok(UpsertResult::Updated)) { return Ok(None) }
         let local = store.get(&remote.id)?;
@@ -1355,6 +1359,7 @@ impl CloudSyncer {
             if !matches!(written, UpsertResult::Updated) {
                 self.queue.park_revision_conflicts(
                     EntityType::Task, &remote.id, pulled_team.as_deref(), self.config.max_retries,
+                    asked_in,
                 )?;
                 result.errors.push(revision_reconciliation_required(EntityType::Task.as_str(), &remote.id));
                 return Ok(None);
@@ -1373,6 +1378,7 @@ impl CloudSyncer {
         let team_id = crate::store::share_policy::resolve_team_id(&self.cloud_config);
         self.settle_pulled_revision(
             EntityType::Task, &remote.id, revision, outcome, can_reconcile, refused,
+            replay_park, asked_in,
             |previous_payload| {
                 // Scope is stored in the intent/queued wire body, not in the
                 // task table. Preserve that authority when loading canonical state.
@@ -1395,6 +1401,7 @@ impl CloudSyncer {
         &self,
         team_id: Option<&str>,
         project_id: &str,
+        asked: &std::collections::HashMap<String, String>,
         result: &mut SyncResult,
     ) {
         let conflicts = match self.queue.revision_conflicts(
@@ -1409,7 +1416,9 @@ impl CloudSyncer {
         };
         for (id, _) in conflicts {
             if let Err(error) =
-                self.queue.park_revision_conflicts(EntityType::Task, &id, team_id, self.config.max_retries)
+                self.queue.park_revision_conflicts(
+                    EntityType::Task, &id, team_id, self.config.max_retries, asked.get(&id).map(String::as_str),
+                )
             {
                 let line = unsaved_row_error("Task", &id, &error);
                 if !result.errors.contains(&line) { result.errors.push(line); }

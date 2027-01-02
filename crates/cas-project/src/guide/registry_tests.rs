@@ -221,6 +221,9 @@ fn a_pasted_credential_is_refused_without_being_repeated_or_written() {
     pasted["strings"][0]["value"] = format!("https://api.example.com/hook?t={TOKEN}").into();
     let refused = guide.save(cassy.path(), read.revision.as_deref(), &parse_project(&pasted.to_string()).unwrap()).unwrap_err();
     assert_eq!(refused, GuideError::Secret { field: "strings[0].value".into() });
+    pasted["strings"][0]["value"] = "https://api.example.com/hook?api-key=s3cret".into();
+    let by_name = guide.save(cassy.path(), read.revision.as_deref(), &parse_project(&pasted.to_string()).unwrap());
+    assert_eq!(by_name, Err(refused.clone()));
     pasted["scope"] = TOKEN.into();
     pasted["deploy_key"] = TOKEN.into();
     let misplaced = parse_project(&pasted.to_string()).unwrap_err();
@@ -326,4 +329,311 @@ fn hitchhiker_gets_only_its_own_projects_private_token() {
 
     chmod(&stub, 0o775);
     assert_eq!(run_refusal(None), RunRefusal::UnsafeProgram);
+}
+
+#[cfg(unix)]
+#[test]
+fn onboarding_is_revision_checked_and_verifies_the_selected_hub_after_sync() {
+    use crate::guide::{Caller, OnboardMode::{Apply, Preview}, OnboardStatus, TokenStore};
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let person = Caller::default();
+    let (_dir, guide) = checkout();
+    let hub = guide.dir();
+    let registry = hub.join(FILE);
+    let initial = serde_yaml::from_str::<Json>(REGISTRY).unwrap();
+    fs::write(&registry, initial.to_string()).unwrap();
+    let cassy = project("cas-src", "Richards-LLC/cassy");
+    let fresh = project("fresh-key", "Acme/Fresh_App");
+    let cli = env.home().join(".local/bin/hitchhiker");
+    fs::create_dir_all(cli.parent().unwrap()).unwrap();
+    fs::write(&cli, include_bytes!("fixtures/hitchhiker")).unwrap();
+    fs::set_permissions(&cli, fs::Permissions::from_mode(0o700)).unwrap();
+    env.set("PATH", "/usr/bin:/bin");
+    assert!(Command::new(&cli).arg("init-fixture").current_dir(hub).env_clear()
+        .env("PATH", "/usr/bin:/bin").status().unwrap().success());
+    let git = |args: &[&str]| {
+        let output = crate::store::known_repos::local_git_probe(hub)
+            .env("GIT_ALLOW_PROTOCOL", "file").args(args).output().unwrap();
+        assert!(output.status.success(), "{args:?}");
+        output.stdout
+    };
+    env.set("OP_SERVICE_ACCOUNT_TOKEN", TOKEN);
+    env.set("SSH_AUTH_SOCK", "/fixture/agent");
+    let probe = crate::store::known_repos::local_git_probe(cassy.path())
+        .args(["-c", "alias.check-env=!test -z \"$OP_SERVICE_ACCOUNT_TOKEN$SSH_AUTH_SOCK\"", "check-env"])
+        .status().unwrap();
+    assert!(probe.success());
+    fs::write(hub.join("expect-host-ssh"), "").unwrap();
+    env.set("HITCHHIKER_HUB", hub);
+    env.remove("HITCHHIKER_BIN");
+    let mut env = env.enter_dir(cassy.path());
+    let configured = Guide::configured().unwrap();
+    assert_eq!(configured, guide);
+    let onboard = |edit: Option<&Project>, mode| configured.onboard(&person, cassy.path(), edit, mode);
+    let (other_dir, _) = checkout();
+    env.set("HITCHHIKER_HUB", other_dir.path());
+    assert!(matches!(onboard(None, Preview), Err(GuideError::Conflict { .. })));
+    env.set("HITCHHIKER_HUB", hub);
+    env.set("HITCHHIKER_BIN", "hitchhiker");
+    assert!(matches!(onboard(None, Preview), Err(GuideError::Unsafe { .. })));
+    env.remove("HITCHHIKER_BIN");
+    for (marker, status) in [("old-cli", OnboardStatus::Unsupported), ("auth-required", OnboardStatus::AuthRequired)] {
+        fs::write(hub.join(marker), "").unwrap();
+        let offline = onboard(None, Preview).unwrap();
+        assert_eq!(offline.status, status);
+        assert_eq!(offline.capabilities, ["preview"]);
+        assert_eq!(offline.entry.project.docs.len(), 1);
+        assert!(onboard(None, Apply { revision: Some("not-current"), evidence: "", sync: true }).is_err());
+        fs::remove_file(hub.join(marker)).unwrap();
+    }
+    let workflows = cassy.path().join(".github/workflows");
+    fs::create_dir_all(&workflows).unwrap();
+    let unsafe_name = workflows.join(format!("{TOKEN}.yml"));
+    fs::write(&unsafe_name, "name: deploy").unwrap();
+    let stage = || assert!(Command::new("git").args(["add", "-A", ".github"]).status().unwrap().success());
+    stage();
+    let error = onboard(None, Preview).unwrap_err();
+    assert!(matches!(error, GuideError::Secret { .. }));
+    assert!(!error.to_string().contains(TOKEN));
+    let workflow = workflows.join("deploy.yml");
+    fs::rename(unsafe_name, &workflow).unwrap();
+    stage();
+    let plan = onboard(None, Preview).unwrap();
+    assert_eq!(plan.infra.as_ref().unwrap().services[0].vendor_name, "Neon");
+    assert_eq!(plan.status, OnboardStatus::Preview);
+    assert_eq!(plan.capabilities, ["preview", "apply", "sync"]);
+    assert_ne!(plan.revision, plan.entry.revision);
+    assert!(plan.vaults.iter().all(|v| v.state == "unverified"));
+    assert!(!serde_json::json!(plan).to_string().contains(TOKEN));
+    for field in ["primary_owner", "backup_owner", "procedures", "infra", "ci_deploy.targets"] {
+        assert!(plan.missing.iter().any(|name| name == field));
+    }
+    let mut edit = plan.entry.project;
+    every_field(&mut edit);
+    edit.rehearsal_status = RehearsalStatus::Unverified;
+    let doc = cassy.path().join("apps/web/README.md");
+    let procedure = cassy.path().join("docs/ship.md");
+    fs::create_dir_all(doc.parent().unwrap()).unwrap();
+    fs::create_dir_all(procedure.parent().unwrap()).unwrap();
+    fs::write(&doc, "Read me").unwrap();
+    edit.docs[1].url = "apps/web/README.md".into();
+    let mut placeholder = edit.clone();
+    placeholder.procedures[0].summary.clear();
+    placeholder.procedures[0].doc_url = Some("TBD".into());
+    placeholder.procedures[0].steps = vec![" ".into(), "unknown".into()];
+    assert!(onboard(Some(&placeholder), Preview).unwrap().missing.iter().any(|name| name == "procedures"));
+    edit.procedures[0].doc_url = Some("docs/ship.md".into());
+    let broken = onboard(Some(&edit), Preview).unwrap();
+    assert!(broken.entry.drift.iter().any(|finding| finding.subject == "Cut a release"));
+    fs::write(&procedure, "Ship").unwrap();
+    let changed = onboard(Some(&edit), Preview).unwrap();
+    assert!(changed.changed.iter().any(|field| field == "procedures"));
+    assert!(!changed.entry.drift.iter().any(|finding| finding.subject == "Cut a release"));
+    assert_ne!(broken.evidence, changed.evidence);
+    let apply = |revision, sync| onboard(Some(&edit), Apply { revision, evidence: &changed.evidence, sync });
+    fs::write(&workflow, "name: new deploy").unwrap();
+    assert_eq!(apply(changed.revision.as_deref(), true), Err(GuideError::Stale));
+    fs::write(&workflow, "name: deploy").unwrap();
+    fs::remove_file(&doc).unwrap();
+    assert_eq!(apply(changed.revision.as_deref(), true), Err(GuideError::Stale));
+    fs::write(&doc, "Read me").unwrap();
+    assert_eq!(apply(None, true), Err(GuideError::Stale));
+    assert_eq!(text(&guide), initial.to_string());
+    assert!(!hub.join("guide/infra").exists());
+
+    let mut unsafe_record = initial.clone();
+    unsafe_record["projects"][0]["x_runbook_owner"] = TOKEN.into();
+    let unsafe_input = unsafe_record.to_string();
+    fs::write(&registry, &unsafe_input).unwrap();
+    let error = onboard(Some(&edit), Preview).unwrap_err();
+    assert!(matches!(error, GuideError::Secret { .. }));
+    assert!(!error.to_string().contains(TOKEN));
+    assert_eq!(text(&guide), unsafe_input);
+
+    let mut concurrent = initial.clone();
+    concurrent["projects"][0]["x_runbook_owner"] = "changed outside Cassy".into();
+    fs::write(&registry, concurrent.to_string()).unwrap();
+    assert_eq!(apply(plan.revision.as_deref(), true), Err(GuideError::Stale));
+    assert_eq!(text(&guide), concurrent.to_string());
+    let current = onboard(Some(&edit), Preview).unwrap();
+    env.set("HITCHHIKER_BIN", &cli);
+    for marker in ["dirty", "queued", "staged", "wrong-upstream"] {
+        fs::write(hub.join(marker), "").unwrap();
+        assert!(matches!(apply(current.revision.as_deref(), true), Err(GuideError::Conflict { .. })));
+        assert_eq!(text(&guide), concurrent.to_string());
+        fs::remove_file(hub.join(marker)).unwrap();
+    }
+    // Only an approved apply checks the vaults, with this project's saved token and never the ambient one.
+    let store = TokenStore::configured().unwrap();
+    let token = store.set("sa-ps-cassy-dev", "cassy-token".as_bytes()).unwrap();
+    store.set("sa-ps-roambench-dev", "roambench-token".as_bytes()).unwrap();
+    fs::set_permissions(&token, fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(matches!(apply(current.revision.as_deref(), false), Err(GuideError::Unsafe { .. })));
+    assert_eq!(text(&guide), concurrent.to_string());
+    fs::set_permissions(&token, fs::Permissions::from_mode(0o600)).unwrap();
+    assert!(onboard(Some(&edit), Preview).unwrap().vaults.iter().all(|vault| vault.state == "unverified"));
+    let local = apply(current.revision.as_deref(), false).unwrap();
+    assert_eq!([&local.vaults[0].state, &local.vaults[1].state], ["no_access", "missing"]);
+    assert_eq!(local.status, OnboardStatus::LocalOnly);
+    assert_eq!(guide.show("cassy").unwrap().project, edit);
+    let saved: Json = serde_yaml::from_str(&text(&guide)).unwrap();
+    assert_eq!(saved["projects"][1], initial["projects"][1]);
+    assert_eq!(saved["projects"][0]["x_runbook_owner"], "changed outside Cassy");
+    assert_eq!(saved["projects"][0]["docs"][0]["x_checked_by"], "kept");
+    assert_eq!(local.infra, plan.infra);
+    assert_ne!(local.evidence, plan.evidence);
+    let retry_local = Apply { revision: local.revision.as_deref(), evidence: &local.evidence, sync: true };
+    fs::remove_file(&procedure).unwrap();
+    assert_eq!(onboard(None, retry_local), Err(GuideError::Stale));
+    fs::write(&procedure, "Ship").unwrap();
+    let raw = text(&guide);
+    fs::write(&registry, raw.replace("x_runbook_owner", TOKEN)).unwrap();
+    let error = onboard(None, retry_local).unwrap_err();
+    assert!(matches!(error, GuideError::Secret { .. }));
+    assert!(!error.to_string().contains(TOKEN));
+    fs::write(&registry, &raw).unwrap();
+    fs::write(&workflow, "name: different").unwrap();
+    assert_eq!(onboard(None, retry_local), Err(GuideError::Stale));
+    fs::write(&workflow, "name: deploy").unwrap();
+    let snapshot = hub.join("guide/infra/cassy.json");
+    let original = fs::read_to_string(&snapshot).unwrap();
+    let mut unsafe_snapshot: Json = serde_json::from_str(&original).unwrap();
+    unsafe_snapshot["metadata"] = TOKEN.into();
+    fs::write(&snapshot, unsafe_snapshot.to_string()).unwrap();
+    assert!(matches!(onboard(None, Preview), Err(GuideError::Secret { .. })));
+    assert!(matches!(onboard(None, retry_local), Err(GuideError::Secret { .. })));
+    fs::write(&snapshot, original.replace("Neon", "Other")).unwrap();
+    assert_eq!(onboard(None, retry_local), Err(GuideError::Stale));
+    fs::write(&snapshot, original).unwrap();
+    assert!(!hub.join("remote.json").exists());
+    assert!(!local.missing.iter().any(|field| field == "infra"));
+
+    let draft = guide.onboard(&person, fresh.path(), None, Preview).unwrap();
+    let create = Apply { revision: None, evidence: &draft.evidence, sync: true };
+    assert!(draft.revision.is_none() && draft.missing.iter().any(|field| field == "docs"));
+    let config = fresh.path().join(".cas/config.toml");
+    let pin = fs::read_to_string(&config).unwrap();
+    fs::write(&config, pin.replace("fresh-key", "another-key")).unwrap();
+    assert_eq!(guide.onboard(&person, fresh.path(), None, create), Err(GuideError::Stale));
+    assert_eq!(text(&guide), raw);
+    assert!(!hub.join("guide/infra/fresh-app.json").exists());
+    fs::write(&config, pin).unwrap();
+    // Same branch and identical starting commit, different destination.
+    git(&["clone", "-q", "--bare", ".git/fixture.git", ".git/other.git"]);
+    let other_tip = || git(&["--git-dir=.git/other.git", "rev-parse", "refs/heads/main"]);
+    let start = git(&["rev-parse", "refs/remotes/origin/main"]);
+    assert_eq!(other_tip(), start);
+    git(&["remote", "set-url", "origin", ".git/other.git"]);
+    assert_eq!(guide.onboard(&person, fresh.path(), None, create), Err(GuideError::Stale));
+    assert_eq!(text(&guide), raw);
+    git(&["remote", "set-url", "origin", ".git/fixture.git"]);
+    git(&["branch", "-m", "different"]);
+    assert_eq!(guide.onboard(&person, fresh.path(), None, create), Err(GuideError::Stale));
+    git(&["branch", "-m", "main"]);
+    fs::write(hub.join("sync-fails"), "").unwrap();
+    let failed = guide.onboard(&person, fresh.path(), Some(&draft.entry.project), create).unwrap();
+    assert_eq!(failed.status, OnboardStatus::SyncFailed);
+    assert!(failed.recovery.is_some());
+    assert_eq!(guide.onboard(&person, fresh.path(), None, create), Err(GuideError::Stale));
+    fs::remove_file(hub.join("sync-fails")).unwrap();
+    let retry = Apply { revision: failed.revision.as_deref(), evidence: &failed.evidence, sync: true };
+    fs::write(hub.join("wrong-upstream"), "").unwrap();
+    assert!(matches!(guide.onboard(&person, fresh.path(), None, retry), Err(GuideError::Conflict { .. })));
+    assert!(!hub.join("remote.json").exists());
+    fs::remove_file(hub.join("wrong-upstream")).unwrap();
+    git(&["remote", "set-url", "origin", ".git/other.git"]);
+    assert_eq!(guide.onboard(&person, fresh.path(), None, retry), Err(GuideError::Stale));
+    assert_eq!(other_tip(), start);
+    git(&["remote", "set-url", "origin", ".git/fixture.git"]);
+    git(&["config", "remote.origin.pushurl", ".git/other.git"]);
+    assert_eq!(guide.onboard(&person, fresh.path(), None, retry), Err(GuideError::Stale));
+    assert!(!hub.join("remote.json").exists());
+    git(&["config", "--unset", "remote.origin.pushurl"]);
+    fs::write(hub.join("omit-snapshot"), "").unwrap();
+    let incomplete = guide.onboard(&person, fresh.path(), None, retry).unwrap();
+    assert_eq!(incomplete.status, OnboardStatus::SyncFailed);
+    assert_eq!(incomplete.revision, failed.revision);
+    fs::remove_file(hub.join("omit-snapshot")).unwrap();
+    let synced = guide.onboard(&person, fresh.path(), None, retry).unwrap();
+    assert_eq!(synced.status, OnboardStatus::Synced);
+    assert!(synced.vaults.iter().all(|vault| vault.state == "unverified"));
+    let bytes = text(&guide);
+    assert_eq!(guide.onboard(&person, fresh.path(), None, retry).unwrap().status, OnboardStatus::Synced);
+    assert_eq!(text(&guide), bytes);
+    assert_eq!(fs::read_to_string(hub.join("remote.json")).unwrap(), bytes);
+    assert_eq!(guide.list(None).unwrap().len(), 3);
+    assert_eq!(guide.show("fresh-key").unwrap().project, draft.entry.project);
+    assert!(onboarding_cli::inventory(hub, "fresh-app").unwrap().is_some());
+    let tracking = git(&["rev-parse", "refs/remotes/origin/main"]);
+    git(&["--git-dir=.git/fixture.git", "update-ref", "-d", "refs/heads/main"]);
+    assert_eq!(git(&["rev-parse", "refs/remotes/origin/main"]), tracking);
+    assert_eq!(guide.onboard(&person, fresh.path(), None, retry).unwrap().status, OnboardStatus::SyncFailed);
+    assert!(git(&["ls-remote", "--refs", "origin", "refs/heads/main"]).is_empty());
+
+    // Nothing may run for a worker, or while the remote's effective URL holds a credential.
+    let calls = hub.join("calls");
+    fs::write(&calls, "").unwrap();
+    let refused = |caller: &Caller, mode| {
+        let error = guide.onboard(caller, fresh.path(), None, mode).unwrap_err();
+        assert!(matches!(error, GuideError::Unsafe { .. } | GuideError::UntrustedRoot { .. }), "{error}");
+        assert!(!format!("{error:?}").contains("s3cret"), "{error}");
+        assert_eq!(fs::read_to_string(&calls).unwrap(), "");
+        assert_eq!(text(&guide), bytes);
+    };
+    let good = git(&["config", "--get", "remote.origin.url"]);
+    for (key, value) in [
+        ("remote.origin.url", "https://user:s3cret@git.invalid/hub.git"),
+        ("remote.origin.url", "https://git.invalid/hub.git?api-key=s3cret"),
+        ("remote.origin.pushurl", "https://git.invalid/hub.git?auth=s3cret"),
+        ("remote.other.url", "https://s3cret@git.invalid/hub.git"),
+        ("url.https://s3cret@git.invalid/.insteadOf", ".git/"),
+    ] {
+        git(&["config", key, value]);
+        refused(&person, Preview);
+        refused(&person, retry);
+        git(&["config", "--unset", key]);
+        git(&["config", "remote.origin.url", std::str::from_utf8(&good).unwrap().trim()]);
+    }
+    // A bare-URL upstream is not a listed remote. Sharing must stop before the status call that would fetch it.
+    git(&["config", "branch.main.remote", "https://s3cret@git.invalid/hub.git"]);
+    assert!(guide.onboard(&person, fresh.path(), None, retry).is_err());
+    assert!(!fs::read_to_string(&calls).unwrap().contains("sync"));
+    git(&["config", "branch.main.remote", "origin"]);
+
+    // An agent may onboard only its own project, even beside a new project that drafts the same slug.
+    fs::write(&calls, "").unwrap();
+    let namesake = project("namesake-key", "Someone/Fresh_App");
+    let supervisor = |root: Option<&Path>| Caller { project_root: root.map(Into::into), agent: true, worker: false };
+    for other in [Some(cassy.path()), Some(namesake.path()), None] {
+        refused(&supervisor(other), Preview);
+        refused(&supervisor(other), retry);
+    }
+    refused(&Caller { worker: true, ..supervisor(Some(fresh.path())) }, Preview);
+    guide.onboard(&supervisor(Some(fresh.path())), fresh.path(), None, Preview).unwrap();
+    assert!(fs::read_to_string(&calls).unwrap().starts_with("capabilities"));
+    fs::write(&calls, "").unwrap();
+    env.set("CAS_AGENT_ROLE", "supervisor");
+    refused(&person, Preview);
+    env.set("CAS_AGENT_ROLE", "worker");
+    refused(&person, Preview);
+    refused(&person, retry);
+}
+
+#[test]
+fn a_git_remote_url_may_name_an_ssh_login_but_never_a_credential() {
+    for url in [
+        "https://user:s3cret@host/hub.git", "https://s3cret@host/hub.git", "HTTPS://s3cret@host/hub.git",
+        "ssh://git:s3cret@host/hub.git", "ssh://git%3As3cret@host/hub.git", "git:s3cret@host:hub.git",
+        &format!("ssh://{TOKEN}@host/hub.git"), "https://host/hub.git?token=s3cret",
+        "https://host/hub.git?api-key=s3cret", "ssh://git@host/hub.git?auth=s3cret", "git@host:hub.git?x=s3cret",
+        "https://host/hub.git#s3cret", "https::https://host/s3cret", "ext::helper --pass s3cret",
+    ] {
+        assert!(onboarding_cli::has_credential(url), "{url}");
+    }
+    for url in ["https://host/hub.git", "git@host:team/hub.git", "ssh://git@host:22/hub.git", "ssh://git@[::1]/hub.git", "/srv/a@b/hub.git", "file:///srv/a@b/hub.git"] {
+        assert!(!onboarding_cli::has_credential(url), "{url}");
+    }
 }

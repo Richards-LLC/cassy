@@ -53,7 +53,7 @@ export interface LaunchRequest { target: LaunchTarget; supervisor_cli: Superviso
 
 export interface GatewayRouteOption { available: boolean; reason?: string; preselected: WorkerRoute; clients: string[]; supervisor_clients?: string[] }
 
-export interface LaunchProfile { name: string; logged_in: boolean; is_default: boolean; recommendation?: string; exclusion?: string; usage?: string; windows?: AccountWindow[]; usage_observed_at?: string | null; usage_source?: UsageSource; usage_last_read_at?: string }
+export interface LaunchProfile { models?: LaunchModel[]; detail?: string; name: string; logged_in: boolean; is_default: boolean; recommendation?: string; exclusion?: string; usage?: string; windows?: AccountWindow[]; usage_observed_at?: string | null; usage_source?: UsageSource; usage_last_read_at?: string }
 
 export interface LaunchModel { id: string; checked: boolean; local?: boolean; reason?: string }
 
@@ -144,6 +144,7 @@ export function launchRefusal(result: { status: number; code?: string }, context
     case "not_logged_in":
       return { seat: 2, text: `${profile ?? `${name}'s default account`} is signed out on ${machine}. Sign it in, or use another account.`, actions: ["sign-in", "use-account"] };
     case "invalid_profile":
+      if (context.cli === "opencode") return { seat: 2, text: `Choose an available OpenCode profile and model on ${machine}.`, actions: ["use-supervisor"] };
       return { seat: 2, text: `That ${name} account isn't on ${machine} any more. Use another account.`, actions: ["use-account", "accounts"] };
     case "cli_missing":
       return { seat: 2, text: `${name} isn't installed where ${machine} can find it.`, actions: ["use-supervisor"] };
@@ -157,6 +158,8 @@ export function launchRefusal(result: { status: number; code?: string }, context
       return { seat: 2, text: `Choose a model for ${name} first.`, actions: ["use-supervisor"] };
     case NO_MODEL:
       return { seat: 2, text: `No ${name} model can start on ${machine} right now. The list below says why.`, actions: ["use-supervisor"] };
+    case "session_conflict":
+      return { seat: 2, text: `${context.project ?? "That project"} already has a session with another supervisor, profile or model. Open or stop it first.`, actions: ["use-supervisor"] };
     case "invalid_model": case "model_unavailable":
       return { seat: 2, text: `That ${name} model can't start on ${machine} right now. The list below says why.`, actions: ["use-supervisor"] };
     case "gateway_unavailable":
@@ -215,7 +218,7 @@ export interface LaunchHost {
   machines(): LaunchMachine[];
   currentMachineId(): string | undefined;
   projects(machineId: string, signal: AbortSignal): Promise<ProjectCatalog>;
-  profiles(machineId: string, signal: AbortSignal, target?: LaunchTarget): Promise<LaunchProfiles>;
+  profiles(machineId: string, signal: AbortSignal, target?: LaunchTarget, profile?: string): Promise<LaunchProfiles>;
   browse(machineId: string, rootId: string, path: string, signal: AbortSignal): Promise<BrowseListing>;
   launch(machineId: string, request: LaunchRequest): Promise<LaunchResult>;
   reportLaunchTiming(machineId: string, timing: LaunchTiming): void;
@@ -357,6 +360,7 @@ export class LaunchSheet {
   private projectMissing = false;
   private refusal: Refused | undefined;
   private profilesGeneration = 0;
+  private loadingProfile?: string;
   private profilesLoad: Promise<void> = Promise.resolve();
   private loads = new AbortController();
   private launchGeneration = 0;
@@ -446,7 +450,12 @@ export class LaunchSheet {
         case "allow": void this.grant(); return;
         case "browse": this.browse(true); return;
         case "known": this.browse(false); return;
-        case "retry-accounts": void this.loadProfiles(machineId); return;
+        case "retry-accounts": {
+          const profile = this.cli === "opencode" && this.chosenAccount();
+          if (profile) void this.loadModels(machineId, profile);
+          else void this.loadProfiles(machineId);
+          return;
+        }
         case "sign-in": case "accounts": case "start-gateway": this.host.openAccounts(machineId); return;
         case "check-machine": case "pair-again": this.host.openPairing(machineId); return;
         case "use-account": this.accounts[this.cli] = control.dataset.account!; this.clearRefusal(2); this.renderStep2(); return;
@@ -459,7 +468,16 @@ export class LaunchSheet {
     dialog.addEventListener("change", (event) => {
       const target = event.target as HTMLInputElement;
       if (target.name === "launch-cli") { this.setCli(target.value as SupervisorCli); return; }
-      if (target.name === "launch-account") { this.accounts[this.cli] = target.value; this.clearRefusal(2); this.renderStep2(); return; }
+      if (target.name === "launch-account") {
+        this.accounts[this.cli] = target.value;
+        this.clearRefusal(2);
+        if (this.cli === "opencode") {
+          this.model = undefined;
+          if (!this.models() && this.machineId) { void this.loadModels(this.machineId, target.value); return; }
+        }
+        this.renderStep2();
+        return;
+      }
       if (target.name === "launch-model") { this.model = target.value; this.clearRefusal(2); this.renderStep2(); return; }
       if (target.name === "launch-route") { this.setRoute(target.value as WorkerRoute); return; }
       if (target.name === "launch-project" || target.name === "launch-folder") this.choose(target);
@@ -548,6 +566,8 @@ export class LaunchSheet {
     const signal = this.loads.signal;
     const selection = this.selection;
     if (!afterRefusal) this.signedOut.clear();
+    this.model = undefined;
+    this.loadingProfile = undefined;
     this.profiles = { status: "loading" };
     this.renderStep2();
     let recommended = selection?.recommended;
@@ -563,6 +583,38 @@ export class LaunchSheet {
       this.profiles = { status: "failed" };
     }
     this.settleCli(SUPERVISOR_CLIS.find((entry) => entry.id === recommended)?.id ?? defaultSupervisorCli(this.machine()));
+    const selected = this.accounts.opencode;
+    if (selected && this.openCodeProfiles().some((p) => p.name === selected && !p.is_default && !p.models)) {
+      return this.loadModels(machineId, selected);
+    }
+    this.renderStep2();
+  }
+
+  private async loadModels(machineId: string, name: string): Promise<void> {
+    const generation = ++this.profilesGeneration;
+    const signal = this.loads.signal;
+    this.model = undefined;
+    this.loadingProfile = name;
+    this.renderStep2();
+    let entry: LaunchProfiles["opencode"];
+    let gone = false;
+    try {
+      entry = (await this.host.profiles(machineId, signal, this.selection?.target, name)).opencode;
+    } catch (error) { gone = (error as { code?: string }).code === "invalid_profile"; }
+    if (signal.aborted || generation !== this.profilesGeneration || this.profiles.status !== "ready") return;
+    this.loadingProfile = undefined;
+    if (gone || entry?.installed === false) {
+      delete this.accounts.opencode;
+      return this.loadProfiles(machineId, true);
+    }
+    const known = this.openCodeProfiles();
+    if (entry?.models) this.profiles.data.opencode = entry;
+    else if (entry?.profiles.length) {
+      this.profiles.data.opencode = { ...entry, profiles: entry.profiles.map((row) => row.name === name ? row : { ...known.find((old) => old.name === row.name), ...row }) };
+    } else {
+      const row = known.find((profile) => profile.name === name);
+      if (row) { row.models = undefined; row.detail = entry?.detail; }
+    }
     this.renderStep2();
   }
 
@@ -588,7 +640,15 @@ export class LaunchSheet {
     return state.entry.profiles.filter((profile) => !profile.exclusion?.startsWith("duplicate of ") && (carried || (profile.logged_in && !this.signedOut.has(`${this.cli}:${profile.name}`))));
   }
 
+  private openCodeProfiles(): LaunchProfile[] {
+    return this.profiles.status === "ready" ? this.profiles.data.opencode?.profiles ?? [] : [];
+  }
+
   private chosenAccount(): string | undefined {
+    if (this.cli === "opencode") {
+      const profiles = this.openCodeProfiles();
+      return (profiles.find((p) => p.name === this.accounts.opencode) ?? profiles.find((p) => p.is_default) ?? profiles[0])?.name;
+    }
     const offered = this.offered();
     const explicit = this.accounts[this.cli];
     if (offered.some((profile) => profile.name === explicit)) return explicit;
@@ -599,23 +659,37 @@ export class LaunchSheet {
   }
 
   private chosenModel(): string | undefined {
-    return this.models().find((model) => model.id === this.model && !model.reason)?.id;
+    return this.models()?.find((model) => model.id === this.model && model.checked && !model.reason)?.id;
   }
 
-  private models(): LaunchModel[] {
-    return (this.cli === "opencode" && this.profiles.status === "ready" && this.profiles.data.opencode?.models) || [];
+  private models(): LaunchModel[] | undefined {
+    if (this.cli !== "opencode" || this.profiles.status !== "ready") return undefined;
+    const profiles = this.openCodeProfiles();
+    const chosen = this.chosenAccount();
+    if (chosen && chosen === this.loadingProfile) return undefined;
+    return profiles.length ? profiles.find((p) => p.name === chosen)?.models : this.profiles.data.opencode?.models;
+  }
+
+  private profileMarkup(): string {
+    const profiles = this.openCodeProfiles();
+    if (!profiles.length) return "";
+    const chosen = this.chosenAccount();
+    const rows = profiles.map((p) => optionMarkup(`name="launch-account" value="${escapeHtml(p.name)}"`, escapeHtml(p.name), p.is_default ? "Default" : "", p.name === chosen)).join("");
+    return `<p class="launch-k" id="launch-profile-k">Profile</p><div class="launch-list" role="radiogroup" aria-labelledby="launch-profile-k">${rows}</div>`;
   }
 
   private modelsMarkup(): string {
     const machine = escapeHtml(this.label());
     const head = '<p class="launch-k" id="launch-model-k">Model</p>';
-    if (this.profiles.status === "loading" || this.profiles.status === "idle") return `${head}<p class="launch-aside"><span>Finding OpenCode's models on ${machine}…</span></p>`;
+    if (this.profiles.status === "loading" || this.profiles.status === "idle" || (this.loadingProfile && this.loadingProfile === this.chosenAccount())) return `${head}<p class="launch-aside"><span>Finding OpenCode's models on ${machine}…</span></p>`;
     const again = quiet("retry-accounts", "Try again");
+    const models = this.models();
     const entry = this.profiles.status === "ready" ? this.profiles.data.opencode : undefined;
-    if (!entry?.models) return `${head}<div class="launch-note"><p>${machine} couldn't list OpenCode's models.</p>${entry?.detail ? `<p>${proseMarkup(entry.detail)}</p>` : ""}<p class="launch-acts">${again}</p></div>`;
+    const detail = entry?.profiles.find((profile) => profile.name === this.chosenAccount())?.detail ?? entry?.detail;
+    if (!models) return `${head}<div class="launch-note"><p>${machine} couldn't list OpenCode's models.</p>${detail ? `<p>${proseMarkup(detail)}</p>` : ""}<p class="launch-acts">${again}</p></div>`;
     const chosen = this.chosenModel();
-    const unchecked = entry.models.filter((model) => !model.checked);
-    const rows = entry.models.filter((model) => model.checked).map((model) => model.reason
+    const unchecked = models.filter((model) => !model.checked);
+    const rows = models.filter((model) => model.checked).map((model) => model.reason
       ? `<div class="launch-opt launch-opt-out"><span class="launch-opt-t"><span class="launch-opt-n">${escapeHtml(model.id)}</span><span class="launch-opt-m">${proseMarkup(model.reason)}</span></span>${again}</div>`
       : optionMarkup(`name="launch-model" value="${escapeHtml(model.id)}"`, escapeHtml(model.id), model.local ? `Loaded on ${machine}` : "Checked with Cassy", model.id === chosen)).join("");
     return `${head}<div class="launch-list" role="radiogroup" aria-labelledby="launch-model-k" aria-required="true">${rows || `<p class="launch-empty">OpenCode on ${machine} lists no model Cassy can start.</p>`}${unchecked.length
@@ -917,7 +991,7 @@ export class LaunchSheet {
     const machine = escapeHtml(this.label());
     const name = escapeHtml(supervisorCliLabel(this.cli));
     body.dataset.state = state.kind;
-    if (this.cli === "opencode" && this.usable()) { body.dataset.state = "models"; this.fill(body, this.modelsMarkup()); }
+    if (this.cli === "opencode" && this.usable()) { body.dataset.state = "models"; this.fill(body, this.profileMarkup() + this.modelsMarkup()); }
     else if (state.kind === "hidden") this.fill(body, "");
     else if (state.kind === "loading") this.fill(body, `<div class="launch-list" aria-hidden="true">${'<div class="launch-skeleton"><i></i><i></i></div>'.repeat(3)}</div><p class="launch-aside"><span>Finding accounts on ${machine}. Starting now uses its default account.</span></p>`);
     else if (state.kind === "unavailable") this.fill(body, `<div class="launch-note"><p>${escapeHtml(state.message)}</p><p class="launch-acts">${quiet("retry-accounts", "Try again")}${state.signIn ? quiet("sign-in", "Sign in") : ""}</p></div>`);
@@ -1043,7 +1117,7 @@ export class LaunchSheet {
       (models ?? this.dialog!.querySelector<HTMLElement>(`${seat} .launch-acts button`) ?? this.$("#launch-title")).focus();
     };
     if (selection.routed === undefined) { refuse({ status: 0, code: ROUTE_UNKNOWN }); return; }
-    if (cli === "opencode" && !model) { refuse({ status: 0, code: this.models().some((entry) => !entry.reason) ? MODEL_MISSING : NO_MODEL }); return; }
+    if (cli === "opencode" && !model) { refuse({ status: 0, code: this.models()?.some((entry) => entry.checked && !entry.reason) ? MODEL_MISSING : NO_MODEL }); return; }
     this.refusal = undefined;
     this.showStarting(selection.name, machine.label, `${supervisorCliLabel(cli)}${profile ?? model ? ` · ${profile ?? model}` : ""}${this.carried() ? ", through the home gateway" : ""}`, routing);
     let result: LaunchResult;
@@ -1063,7 +1137,12 @@ export class LaunchSheet {
         return;
       }
       refuse(result);
-      if (result.code === "invalid_profile" || result.code === "not_logged_in" || result.code === "gateway_unavailable" || result.code === "model_unavailable" || result.code === "invalid_model") void this.loadProfiles(machine.id, true);
+      if (result.code === "model_unavailable" || result.code === "invalid_model") {
+        if (cli === "opencode" && profile) void this.loadModels(machine.id, profile);
+        else void this.loadProfiles(machine.id, true);
+      } else if (result.code === "invalid_profile" || result.code === "not_logged_in" || result.code === "gateway_unavailable") {
+        void this.loadProfiles(machine.id, true);
+      }
       return;
     }
     countUsage("session.launch");

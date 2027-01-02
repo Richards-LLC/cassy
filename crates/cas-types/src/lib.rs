@@ -135,7 +135,7 @@ pub use sort::{
 };
 pub use spec::{Spec, SpecStatus, SpecType};
 pub use task::{
-    PublishedDelivery, MergeCiAdmission, NoDeliveryCloseIntent, PremergeRepair, acceptance_digest, PortablePremergeApproval, PortableTestReceipt,
+    DeliveryBoundary, PublishedDelivery, MergeCiAdmission, NoDeliveryCloseIntent, PremergeRepair, acceptance_digest, PortablePremergeApproval, PortableTestReceipt,
     AuthorizedMergeSource, DeliveryMode, EpicBranchOrigin, FactoryBranchStart, IntegrationBatchEvidence, EvidenceOnlyEvidence, NegativeResultEvidence, PreCloseHookEvidence, Priority, QaWalkCadence,
     TASK_EXECUTION_STATE_MAX_BYTES, TRACKING_ONLY_EPIC_LABEL, SourceClaimOverride, SplitTakeoverAuthorization, Task, TaskAnsweredBlocker, TaskBlockedHold, TaskCloseRefusal, TaskMergeHold, TaskDeliverables, TaskDepth, TaskDoor, TaskRisk,
     TaskStatus, TaskTerminalOutcome, TaskType, WorkTarget, merge_task_execution_state_patch,

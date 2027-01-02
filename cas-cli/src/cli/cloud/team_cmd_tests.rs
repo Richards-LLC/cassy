@@ -377,6 +377,127 @@ fn cas_cb74_retry_queue_ids_preserves_neighbors_and_diagnostics() {
 }
 
 #[test]
+fn queue_rebuild_refreshes_stale_text_and_keeps_revision_guards() {
+    use crate::cloud::{EntityType, SyncOperation};
+    use clap::Parser;
+    let temp = TempDir::new().unwrap();
+    let root = crate::store::init_cas_dir(temp.path()).unwrap();
+    crate::cloud::set_canonical_id_in_config_toml(&root, "rebuild").unwrap();
+    let mut config = crate::cloud::CloudConfig::default();
+    config.set_team("team-1", "team-1");
+    config.save_to_cas_dir(&root).unwrap();
+    let tasks = crate::store::open_task_store_local(&root).unwrap();
+    let queue = SyncQueue::open(&root).unwrap();
+    queue.init().unwrap();
+    for id in ["cas-conflict", "cas-other", "cas-gone"] {
+        let mut task = crate::types::Task::new(id.into(), id.into());
+        task.origin_project = Some("rebuild".into());
+        task.notes = "old note".into();
+        tasks.add(&task).unwrap();
+        queue.enqueue_for_team(EntityType::Task, id, SyncOperation::Upsert,
+            Some(&serde_json::to_string(&task).unwrap()), "team-1").unwrap();
+        task.notes = "fresh note".into();
+        tasks.update(&task).unwrap();
+    }
+    tasks.delete("cas-gone").unwrap();
+    // Shared when it was queued, private now: its new text must not reach the team.
+    let entries = crate::store::open_store_local(&root).unwrap();
+    let mut entry = crate::types::Entry::new("private".into(), "shared text".into());
+    entry.origin_project = Some("rebuild".into());
+    queue.enqueue_for_team(EntityType::Entry, "private", SyncOperation::Upsert,
+        Some(&serde_json::to_string(&entry).unwrap()), "team-1").unwrap();
+    entry.content = "secret text".into();
+    entry.share = Some(crate::types::ShareScope::Private);
+    entries.add(&entry).unwrap();
+    // Neither a team this project left nor a held rule may receive new text.
+    let mut task = tasks.get("cas-other").unwrap();
+    task.id = "cas-old-team".into();
+    tasks.add(&task).unwrap();
+    queue.enqueue_for_team(EntityType::Task, &task.id, SyncOperation::Upsert,
+        Some(r#"{"scope":"project"}"#), "team-0").unwrap();
+    let mut rule = crate::types::Rule::new("rule-held".into(), "queued rule".into());
+    rule.origin_project = Some("rebuild".into());
+    queue.enqueue_for_team(EntityType::Rule, &rule.id, SyncOperation::Upsert,
+        Some(&serde_json::to_string(&rule).unwrap()), "team-1").unwrap();
+    rule.content = "held edit".into();
+    crate::store::open_rule_store_local(&root).unwrap().add(&rule).unwrap();
+    let receipt = crate::store::SyncingRuleStore::receipt_path(temp.path(), &rule.id);
+    std::fs::create_dir_all(receipt.parent().unwrap()).unwrap();
+    std::fs::write(&receipt, r#"["held",""]"#).unwrap();
+
+    let snapshot = || queue.list_all(10).unwrap().into_iter()
+        .map(|row| (row.entity_id.clone(), row)).collect::<std::collections::BTreeMap<_, _>>();
+    let conflict = snapshot()["cas-conflict"].id;
+    queue.record_revision(EntityType::Task, "cas-conflict", 7).unwrap();
+    queue.record_row_outcome(conflict, "reconciliation_required", Some("revision_conflict")).unwrap();
+    queue.park_failed(conflict, "revision_reconciliation_required", 5).unwrap();
+    let before = snapshot();
+    let without_text = |row: &crate::cloud::QueuedSync| {
+        let mut row = serde_json::to_value(row).unwrap();
+        row.as_object_mut().unwrap().remove("payload");
+        row
+    };
+    let run = |args: &[&str]| -> serde_json::Value {
+        let args = CloudQueueArgs::try_parse_from([&["queue", "--rebuild"], args].concat()).unwrap();
+        let mut out = Vec::new();
+        super::queue::execute_queue_rebuild(&queue, &args, true, &mut out).unwrap();
+        serde_json::from_slice(&out).unwrap()
+    };
+
+    let preview = run(&["--dry-run"]);
+    assert_eq!((&preview["stale"], &preview["skipped"]), (&2.into(), &4.into()), "{preview}");
+    for (id, row) in &snapshot() {
+        assert_eq!(row.payload, before[id].payload, "a dry run must not write");
+    }
+
+    let applied = run(&["--ids", &format!("{conflict},9999")]);
+    assert_eq!(applied["refreshed"], 1, "{applied}");
+    assert_eq!(applied["unmatched_ids"], serde_json::json!([9999]));
+    let after = snapshot();
+    assert!(after["cas-conflict"].payload.as_deref().unwrap().contains("fresh note"));
+    assert_eq!(after["cas-other"].payload, before["cas-other"].payload, "not selected");
+
+    let all = run(&[]);
+    assert_eq!((&all["refreshed"], &all["current"]), (&1.into(), &1.into()), "{all}");
+    let after = snapshot();
+    assert!(after["cas-other"].payload.as_deref().unwrap().contains("fresh note"));
+    assert_eq!(after["cas-gone"].payload, before["cas-gone"].payload);
+    for id in ["private", "cas-old-team", "rule-held"] {
+        assert_eq!(after[id].payload, before[id].payload, "{id}");
+    }
+    let args = CloudQueueArgs::try_parse_from(["queue", "--rebuild", "--dry-run"]).unwrap();
+    let mut text = Vec::new();
+    super::queue::execute_queue_rebuild(&queue, &args, false, &mut text).unwrap();
+    let text = String::from_utf8(text).unwrap();
+    assert!(text.contains(&format!("{conflict} current: task cas-conflict")), "{text}");
+    for (id, row) in &after {
+        assert_eq!(without_text(row), without_text(&before[id]), "only the text may change");
+    }
+    assert_eq!(queue.revision(EntityType::Task, "cas-conflict").unwrap(), Some(7));
+
+    for other in [&["--retry"][..], &["--clear"], &["--prune", "1"]] {
+        assert!(CloudQueueArgs::try_parse_from([&["queue", "--rebuild"], other].concat()).is_err());
+    }
+}
+
+#[test]
+fn queue_previews_do_not_initialize_the_queue() {
+    use clap::Parser;
+    let temp = TempDir::new().unwrap();
+    let root = crate::store::init_cas_dir(temp.path()).unwrap();
+    let conn = rusqlite::Connection::open(root.join("cas.db")).unwrap();
+    conn.execute_batch("DROP TABLE IF EXISTS sync_queue").unwrap();
+    let count = || conn.query_row("SELECT COUNT(*) FROM sqlite_master WHERE name = 'sync_queue'",
+        [], |row| row.get::<_, i64>(0)).unwrap();
+    let cli = crate::cli::try_parse_from_with_wordmark(["cas", "--json", "cloud", "queue"]).unwrap();
+    for flag in ["--rebuild", "--purge-team-owned"] {
+        let args = CloudQueueArgs::try_parse_from(["queue", flag, "--dry-run"]).unwrap();
+        execute_queue(&args, &cli, &root).unwrap();
+        assert_eq!(count(), 0, "{flag}");
+    }
+}
+
+#[test]
 fn cas_8095_queue_purge_flag_is_targeted_and_mutually_exclusive() {
     use clap::Parser;
     let args = CloudQueueArgs::try_parse_from(["queue", "--purge-team-owned"]).unwrap();

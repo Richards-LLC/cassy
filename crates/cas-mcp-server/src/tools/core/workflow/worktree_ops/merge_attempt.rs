@@ -1086,6 +1086,7 @@ impl CasCore {
         let mut reconcile_note = String::new();
         let mut pushed_source_note = String::new();
         let mut unpublished_merge_base = None;
+        let mut publication_base = None;
         let mut early_target_push = None;
         let mut production_batch_checked = false;
         let mut merge_commit = {
@@ -1420,6 +1421,7 @@ impl CasCore {
                 let publication_source = parked_source_tip.as_deref().unwrap_or(&worktree.branch).to_string();
                 let delivery_checkout = source_worktree_live.then(|| worktree.path.clone());
                 let mut publish = |head: &str, base: &str| {
+                    publication_base = Some(base.to_owned());
                     match proven_landing.as_ref().map(|landing| &landing.proven.receipt) {
                         Some(receipt) => receipt.admit_landing(&cwd, head, base)
                             .map_err(|mismatch| crate::worktree::GitError::CommandFailed(receipt.explain(&mismatch)))?,
@@ -1850,6 +1852,7 @@ impl CasCore {
                         repo: &cwd,
                         branch: &worktree.branch,
                         tip,
+                        target_before: publication_base.as_deref().or(unpublished_merge_base.as_deref()),
                     }
                 });
                 let outcome = crate::async_runtime::heap_future(|| {

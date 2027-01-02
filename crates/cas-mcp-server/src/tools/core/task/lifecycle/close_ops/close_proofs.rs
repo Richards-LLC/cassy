@@ -363,6 +363,7 @@ pub(crate) fn retire_no_code_delivery_scope(
     delivery.handoff_branches.clear();
     delivery.authorized_merge_sources.clear();
     delivery.files_changed.clear();
+    delivery.delivery_boundary = None;
     delivery.commit_hash = None;
     delivery.merge_commit = None;
     delivery.delivery_pr_number = None;

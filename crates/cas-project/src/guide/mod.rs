@@ -13,3 +13,4 @@ pub use op_token::{TokenError, TokenStore};
 pub use registered::registered_root;
 pub use registry::{Guide, is_env_op_contract};
 pub(crate) use registry::checkout_identity;
+pub use registry::onboarding::{Infra, InfraService, OnboardMode, OnboardStatus, Onboarding, VaultStatus};

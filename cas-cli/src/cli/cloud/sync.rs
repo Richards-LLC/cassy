@@ -5,7 +5,7 @@ use std::path::Path;
 
 use anyhow::Context;
 
-use crate::cli::Cli;
+use crate::cli::{Cli, JsonReportedFailure};
 use crate::cloud::{
     BackfillOutcome, CloudConfig, CloudSyncer, CloudSyncerConfig, FetchTeamsOutcome, SyncQueue,
     fetch_and_cache_teams, maybe_apply_team_backfill, maybe_mark_personal_scope_notice,
@@ -78,6 +78,25 @@ pub fn check_canonical_id_rehome(
             }
         }
     }
+}
+
+/// Turn a rehome refusal into the command's failure, so push and sync report it
+/// the same way: one JSON document on `json_out` when the caller asked for
+/// JSON, the message on stderr from the shared error path, and a non-zero exit.
+fn refuse_unconfirmed_rehome(
+    queue: &SyncQueue,
+    project_id: &str,
+    rehome: bool,
+    json_out: Option<&mut dyn io::Write>,
+) -> anyhow::Result<()> {
+    let Err(message) = check_canonical_id_rehome(queue, project_id, rehome) else {
+        return Ok(());
+    };
+    let Some(out) = json_out else {
+        anyhow::bail!(message);
+    };
+    writeln!(out, "{}", serde_json::json!({"status": "error", "message": message}))?;
+    Err(JsonReportedFailure(anyhow::anyhow!(message)).into())
 }
 
 /// Personal `cloud push` deliberately does not send the team endpoint. Make
@@ -237,23 +256,9 @@ pub(super) fn execute_push_with_output(
         ));
     }
 
-    if let Err(msg) = check_canonical_id_rehome(&queue, &project_id, args.rehome) {
-        if emit_output && cli.json {
-            println!("{}", serde_json::json!({"status": "error", "message": msg}));
-        } else if emit_output {
-            let mut err = io::stderr();
-            let mut fmt = Formatter::stderr(&mut err, ActiveTheme::default());
-            let error_color = fmt.theme().palette.status_error;
-            fmt.write_colored("  \u{2717} ", error_color)?;
-            fmt.write_raw(&msg)?;
-            fmt.newline()?;
-        }
-        return Ok(SyncSummary::push(
-            &crate::cloud::SyncResult::default(),
-            scope,
-            team_backlog,
-        ));
-    }
+    let mut stdout = io::stdout();
+    let json_out = (emit_output && cli.json).then_some(&mut stdout as &mut dyn io::Write);
+    refuse_unconfirmed_rehome(&queue, &project_id, args.rehome, json_out)?;
 
     let result = match args.max_batches {
         Some(max_batches) => syncer.push_scoped_with_max_batches(scope, max_batches)?,
@@ -394,7 +399,7 @@ pub(crate) fn execute_sync_with_output(
     args: &CloudSyncArgs,
     cli: &Cli,
     cas_root: &Path,
-    output: Option<&mut dyn io::Write>,
+    mut output: Option<&mut dyn io::Write>,
 ) -> anyhow::Result<Vec<SyncSummary>> {
     let emit_output = output.is_some();
     // A busy background sync must do no cloud work, including discovery and
@@ -506,6 +511,19 @@ pub(crate) fn execute_sync_with_output(
     let cloud_config = CloudConfig::load_from_cas_dir_inheriting_user_credentials(cas_root)?;
     let team_id = cloud_config.active_team_id();
     let team_linked = team_id.is_some();
+    // Memory, reconciled tasks and knowledge send project rows too, so a
+    // refused rehome stops the round before any of them. A team-linked sync
+    // never runs the guarded personal push.
+    if !args.dry_run && !team_linked && !cloud_config.team_only {
+        let queue = SyncQueue::open(cas_root)?;
+        queue.init()?;
+        let project_id = crate::cloud::resolve_canonical_id_for_sync(cas_root)?;
+        let json_out = match output.as_mut() {
+            Some(out) if cli.json => Some(&mut **out as &mut dyn io::Write),
+            _ => None,
+        };
+        refuse_unconfirmed_rehome(&queue, &project_id, args.rehome, json_out)?;
+    }
     let (memory_pulled, memory_pushed) = if !args.dry_run {
         let registration = ensure_team_project_registration_with_output(
             &cloud_config,

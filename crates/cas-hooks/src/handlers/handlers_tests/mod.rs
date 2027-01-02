@@ -3,6 +3,7 @@ mod basic;
 mod browser_tier_guard;
 mod factory_auto_approve;
 mod formatter_scope_guard;
+mod git_trust_guard;
 mod message_display;
 mod permission_request_factory;
 mod preferences_context;

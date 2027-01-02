@@ -310,15 +310,16 @@ exec '{real}' "$@""#, root = root.display(), exe = std::env::current_exe().unwra
     // output, a member's share or the candidate's full log.
     open_agent_store(&root).unwrap().register(&cas_types::Agent::new_with_role(
         "supervisor-id".into(), "supervisor".into(), cas_types::AgentRole::Supervisor)).unwrap();
+    let first = checkout("first");
     env.set("CAS_SESSION_ID", "supervisor-id");
-    assert_eq!(factory.log("one").matches("Summary [").count(), 1);
-    for log in [root.join("one.log"), receipt(&one, "test(a::)").selected_log.unwrap(), candidate.ran[0].log.clone().unwrap()] {
+    assert_eq!(factory.log("first").matches("Summary [").count(), 1);
+    for log in [root.join("first.log"), receipt(&first, "test(first)").selected_log.unwrap(), lane.ran[0].log.clone().unwrap()] {
         let request = temp.path().join("request.json");
-        std::fs::write(&request, serde_json::json!({"head": fixture_head(&one), "repo": one, "log_path": log, "exit_code": 0,
-            "cargo_args": ["nextest", "run", "-p", "fixture", "--lib", "-E", "test(a::)"]}).to_string()).unwrap();
-        let refusal = record_supervisor_test_from_cli(&root, "cas-one", &request).unwrap_err().to_string();
+        std::fs::write(&request, serde_json::json!({"head": fixture_head(&first), "repo": first, "log_path": log, "exit_code": 0,
+            "cargo_args": ["nextest", "run", "-p", "fixture", "--lib", "-E", "test(first)"]}).to_string()).unwrap();
+        let refusal = record_supervisor_test_from_cli(&root, "cas-first", &request).unwrap_err().to_string();
         assert!(refusal.contains("is from a batch candidate"), "{}: {refusal}", log.display());
-        assert!(PassingTests::new(&root, &one, &fixture_head(&one)).receipts().iter()
+        assert!(PassingTests::new(&root, &first, &fixture_head(&first)).receipts().iter()
             .all(|line| !line.starts_with("test: PASS") || line.starts_with("test: PASS in batch candidate")));
     }
 }

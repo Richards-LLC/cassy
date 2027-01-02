@@ -12,4 +12,4 @@ Read cas-playwright-tests before planning. Use its Faith contract as the accepta
 2. Explore the real semantic controls and supported state seams. Build independent scenarios from seeded data, including the primary path and relevant recovery cases.
 3. For each scenario, name its user-visible promise, starting fixture/auth state, ordered actions, independent expected values, final outcome assertion and a meaningful sabotage control. A click/request is not the promised result.
 4. Keep required data failures visible; optional lanes need declared reasons. Retain the evidence required for journey success and failure, with no copy/style pins or hidden skips.
-5. Save the plan with planner_save_plan, including the seed path and named affected selection. Hand it to the generator for execution and then review the title against its final assertion.
+5. Save the plan with planner_save_plan, including the seed path and named affected selection. Hand it to the generator. An independent checker, not you or the generator, accepts the result.

@@ -1847,6 +1847,96 @@ async fn task_notes_reject_forged_compaction_without_mutation() {
     assert_eq!(after.updated_at, before.updated_at);
 }
 
+/// cas-033a: at each cap a worker message is queued as written; one over it is
+/// queued as a fitting preview whose path holds the exact text. Without an own
+/// task or a contained directory, nothing is queued or stored.
+#[cfg(unix)]
+#[tokio::test(flavor = "current_thread")]
+async fn worker_over_cap_message_attaches_to_its_own_task_or_sends_nothing_cas_033a() {
+    let mut env = TestEnvGuard::temp_home();
+    let (temp, core) = setup_cas_as(&mut env, AgentRole::Worker);
+    let cas_root = temp.path().join(".cas");
+    let artifacts = temp.path().join("artifacts");
+    std::fs::write(
+        cas_root.join("config.toml"),
+        format!(
+            "[factory]\nmessage_max_chars = 400\nmessage_max_chars_escalation = 450\nartifacts_root = \"{}\"\n",
+            artifacts.display()
+        ),
+    )
+    .expect("write test factory config");
+
+    let agents = open_agent_store(&cas_root).expect("agent store");
+    let mut worker = agents.list(None).unwrap().into_iter().find(|agent| agent.name == "test-agent").unwrap();
+    worker.factory_session = Some("factory-a".to_string());
+    agents.update(&worker).expect("join the factory session");
+    let mut supervisor = Agent::new_with_role("supervisor-id".into(), "supervisor".into(), AgentRole::Supervisor);
+    supervisor.factory_session = Some("factory-a".to_string());
+    agents.register(&supervisor).expect("register supervisor");
+    let tasks = cas::store::open_task_store(&cas_root).expect("task store");
+    for (id, assignee) in [("cas-0001", "test-agent"), ("cas-0002", "worker-b")] {
+        let mut task = Task::new(id.to_string(), "evidence".to_string());
+        task.status = cas::types::TaskStatus::InProgress;
+        task.assignee = Some(assignee.to_string());
+        tasks.add(&task).expect("add task");
+    }
+
+    let service = CasService::new(core, None);
+    let send = async |task_id: Option<&str>, blocker: bool, body: &str| {
+        let request = serde_json::from_value::<cas_mcp::CoordinationRequest>(serde_json::json!({
+            "action": "message", "target": "supervisor", "task_id": task_id,
+            "blocker": blocker, "summary": "synthetic evidence", "message": body,
+        }))
+        .expect("worker message request");
+        service.coordination(Parameters(request)).await
+    };
+    let prompts = || {
+        cas::store::open_prompt_queue_store(&cas_root)
+            .expect("prompt queue")
+            .poll_all(10)
+            .expect("queued messages")
+            .into_iter()
+            .map(|row| row.prompt)
+            .collect::<Vec<_>>()
+    };
+    let project = cas::config::project_factory_artifacts_root(&cas_root, &artifacts);
+    let own = project.join("cas-0001");
+    let body = |seed: &str, length: usize| -> String {
+        format!("{seed} <cas-tag> ").chars().chain("évidence ".chars().cycle()).take(length).collect()
+    };
+
+    send(Some("cas-0002"), false, &body("foreign", 401)).await.expect_err("another worker's task");
+    let outside = tempfile::tempdir().expect("outside directory");
+    std::fs::create_dir_all(&project).unwrap();
+    std::os::unix::fs::symlink(outside.path(), &own).unwrap();
+    send(Some("cas-0001"), false, &body("escape", 401)).await.expect_err("storage leaves the task");
+    std::fs::remove_file(&own).unwrap();
+    assert!(prompts().is_empty(), "a refused message is not queued");
+    assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 0);
+    assert!(!project.join("cas-0002").exists());
+
+    // The second pair omits task_id, as nearly half of refused messages did.
+    for (task_id, blocker, limit) in [(Some("cas-0001"), false, 400), (None, true, 450)] {
+        let exact = body(&format!("exact {limit}"), limit);
+        send(task_id, blocker, &exact).await.expect("a message at the cap");
+        assert!(!own.exists(), "a message at the cap needs no attachment");
+        let inline = exact.replace("<cas-", "&lt;cas-");
+        assert!(prompts().iter().any(|prompt| prompt.contains(&inline)));
+
+        let over = body(&format!("over {limit}"), limit + 1);
+        send(task_id, blocker, &over).await.expect("an over-cap worker message");
+        let files: Vec<_> = std::fs::read_dir(&own).unwrap().map(|entry| entry.unwrap().path()).collect();
+        assert_eq!(files.len(), 1, "{files:?}");
+        assert_eq!(std::fs::read_to_string(&files[0]).unwrap(), over);
+        let rows = prompts();
+        let prompt = rows.iter().find(|prompt| prompt.starts_with(&format!("over {limit} &lt;cas-"))).expect("preview");
+        let pointer = format!("{}]", files[0].display());
+        let end = prompt.find(&pointer).expect("the preview names the attachment") + pointer.len();
+        assert!(prompt[..end].chars().count() <= limit, "{prompt}");
+        std::fs::remove_dir_all(&own).unwrap();
+    }
+}
+
 /// cas-033a: a worker note over the cap keeps its whole text as a file of the
 /// worker's own task; anything else over the cap changes nothing.
 #[tokio::test]

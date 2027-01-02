@@ -1,7 +1,50 @@
 # Hitchhiker's Guide project directory
 
-Cassy reads and writes the `projects.yaml` in your Hitchhiker's Guide checkout.
-There is no second copy: the CLI, MCP and Commander all use that file.
+Cassy uses your Hitchhiker's Guide checkout for the CLI, MCP and Commander.
+
+## Onboard the current project
+
+From a registered Cassy checkout, run `cas guide onboard` or call the `guide`
+MCP tool with `{"action":"onboard"}`. This previews the project without saving.
+Supervisors can onboard only their own project, and workers cannot onboard.
+
+Review `entry.project`, `changed`, `missing` and the infrastructure summary in
+`infra`. Fill in owners, documentation, procedures and deployment details in
+`entry.project`. Use vault names only and keep credentials in 1Password. When
+`missing` includes `infra`, the inventory has yet to be saved. `capabilities`
+lists the available operations.
+
+A preview never uses the project's 1Password token. Applying uses the one saved
+with `cas guide token set` to check `vaults`, without changing them. With no
+saved token, the vaults stay `unverified`.
+
+In MCP, send the whole result back as `plan` with only `entry.project` edited.
+Call `onboard` again to preview changes and review the updated link findings.
+Use this latest result as `plan`. After approval, add `apply: true`
+to **save and sync the project and its infrastructure snapshot**. For a local
+save, also pass `local_only: true`. No file is needed.
+
+The CLI accepts the same plan as a file or on standard input with `-`.
+
+```bash
+cas guide onboard > plan.json
+$EDITOR plan.json
+cas guide onboard plan.json > reviewed.json
+cat reviewed.json
+cas guide onboard reviewed.json --apply    # after approval to share
+```
+
+For local approval only, use `--apply --local-only`. Keep `evidence` and both
+revisions intact. A null top-level `revision` permits creation only. If the
+checkout scan, inventory or registry entry changes, start from a fresh preview
+and reapply your edits.
+
+Only `synced` confirms sharing. A `local_only` result stays on this machine.
+If sync fails after saving, the CLI exits nonzero and MCP sets `isError`.
+Follow `recovery`. To retry sharing after approval, pass the entire
+`sync_failed` or `local_only` result back as the plan with `--apply` or
+`apply: true`. It contains the saved revision. For `unsupported` or
+`auth_required`, follow `recovery` and preview again before applying.
 
 ## Set up a machine once
 
@@ -11,7 +54,7 @@ cas guide setup ~/path/to/hitchhikers_ps
 
 `CAS_GUIDE_DIR` overrides the saved checkout for one process.
 
-## Add an existing Cassy project
+## Add a local entry by project key
 
 ```bash
 cas guide preview <project-key> > entry.json   # omit the key for the current project
@@ -63,11 +106,10 @@ overrides it). Only the `hitchhiker` process receives the token, so keep
 `OP_SERVICE_ACCOUNT_TOKEN` out of your shell. Commands that do not use 1Password,
 such as `sync`, run without a saved token.
 
-## Sync
+## Local saves
 
-A save changes only that entry in `projects.yaml`. Cassy never commits, pulls or
-pushes the Guide checkout. Pull before editing, then review, commit and push the
-change there so other machines and offline Guide builds get it.
+The `save` command and MCP action edit only the local entry in `projects.yaml`.
+Use `onboard` from the project checkout to review and approve sharing.
 
 ## Check for drift
 

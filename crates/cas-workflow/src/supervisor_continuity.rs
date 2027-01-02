@@ -131,30 +131,16 @@ pub fn compact_startup(text: &str) -> String {
         .join("\n")
 }
 
-/// Smallest useful form of a startup message: what it is and where its receipt
-/// is. SessionStart keeps this even when its protected guidance alone is over
-/// budget.
-pub fn startup_pointer(text: &str) -> String {
-    let mut lines = vec!["Details omitted to fit. Read each receipt below before acting."];
-    lines.extend(text.lines().filter(|line| {
-        ["Supervisor handoff from ", "Integrated deliver", EARLIER_RECEIPT]
-            .iter()
-            .any(|prefix| line.starts_with(prefix))
-            || receipt_path(line).is_some()
-    }));
-    lines.join("\n")
-}
-
 fn receipt_path(text: &str) -> Option<&str> {
     text.lines().find_map(|line| {
         line.strip_prefix("Receipt: ").or_else(|| line.strip_prefix("Recovery receipt: "))
     })
 }
 
-/// Harnesses inline about 10 KB of SessionStart context. Past that, Codex cuts
-/// the middle and Claude shows a 2 KB preview, so only the head is sure to show.
-const INLINE_CONTEXT_BYTES: usize = 10_000;
-const OVERSIZE_HEAD_BYTES: usize = 2_000;
+/// Bound on [`StartupMail::pointer`]. Past about 10 KB of SessionStart context,
+/// Codex cuts the middle and Claude shows a 2 KB preview, so the pointer and any
+/// project hold above it must fit that head.
+const POINTER_BYTES: usize = 1_500;
 
 /// Unread succession mail for one SessionStart. Nothing is marked read until
 /// [`Self::confirm_shown`] sees the final context.
@@ -163,22 +149,48 @@ pub struct StartupMail {
     pub text: String,
     recipient: String,
     factory_session: Option<String>,
-    /// Queue id and the text that proves the row was shown.
-    rows: Vec<(i64, String)>,
+    /// A line that has no queue row, such as a recovery timeout.
+    notice: Option<String>,
+    /// Newest handoff, recovery, then earlier handoffs.
+    rows: Vec<StartupRow>,
+}
+
+struct StartupRow {
+    id: i64,
+    /// The text that proves the row was shown: its receipt path or first line.
+    proof: String,
+    pointer: String,
 }
 
 impl StartupMail {
+    /// Smallest useful form: what each row is and where its receipt is.
+    /// SessionStart keeps this even when its protected guidance alone is over
+    /// budget. A row that does not fit is only counted, so it stays pending.
+    pub fn pointer(&self) -> String {
+        let mut text = String::from("Details omitted to fit. Read each receipt below before acting.");
+        for line in &self.notice {
+            text.push_str(&format!("\n{}", line.trim_end()));
+        }
+        let mut waiting = 0;
+        for row in &self.rows {
+            if text.len() + row.pointer.len() < POINTER_BYTES {
+                text.push_str(&format!("\n{}", row.pointer));
+            } else {
+                waiting += 1;
+            }
+        }
+        if waiting > 0 {
+            text.push_str(&format!("\n{waiting} more unread: delivered on a later turn."));
+        }
+        text
+    }
+
     /// Record a receipt for each row `context` shows. A row that was left out
     /// stays pending for the recipient's next turn or startup.
     pub fn confirm_shown(&self, root: &Path, context: &str) -> anyhow::Result<()> {
-        let shown = if context.len() > INLINE_CONTEXT_BYTES {
-            &context[..context.floor_char_boundary(OVERSIZE_HEAD_BYTES)]
-        } else {
-            context
-        };
         let ids: Vec<i64> = self.rows.iter()
-            .filter(|(_, proof)| shown.contains(proof.as_str()))
-            .map(|(id, _)| *id)
+            .filter(|row| context.contains(&row.proof))
+            .map(|row| row.id)
             .collect();
         if !ids.is_empty() {
             crate::store::open_prompt_queue_store(root)?.surface_wake_named_for_recipient(
@@ -887,27 +899,34 @@ pub fn startup_context_within(root: &Path, id: &str, budget: std::time::Duration
     // GH #2519: claims queue oldest first, so a single surfaced row was the
     // stalest receipt. Lead with the newest exit; earlier unread receipts stay
     // as pointers to their complete JSON.
-    let (mut messages, recovery): (Vec<_>, Vec<_>) = unread.into_iter().partition(|row| row.source == SOURCE);
+    let (mut messages, mut recovery): (Vec<_>, Vec<_>) = unread.into_iter().partition(|row| row.source == SOURCE);
     messages.sort_by_key(|row| std::cmp::Reverse(row.id));
-    let rows = messages.iter().chain(recovery.iter().take(usize::from(!held)))
-        .map(|row| {
-            let proof = receipt_path(&row.prompt).or_else(|| row.prompt.lines().next());
-            (row.id, proof.unwrap_or_default().to_owned())
+    recovery.truncate(usize::from(!held));
+    let earlier = |prompt: &str| format!("{EARLIER_RECEIPT}{}", receipt_path(prompt).unwrap_or_default());
+    let rows = messages.iter().take(1).chain(&recovery).chain(messages.iter().skip(1))
+        .enumerate()
+        .map(|(index, row)| {
+            let title = row.prompt.lines().next().unwrap_or_default();
+            let path = receipt_path(&row.prompt);
+            let pointer = match path {
+                Some(_) if index > 0 && row.source == SOURCE => earlier(&row.prompt),
+                Some(path) => format!("{title}\nReceipt: {path}"),
+                None => title.to_owned(),
+            };
+            StartupRow { id: row.id, proof: path.unwrap_or(title).to_owned(), pointer }
         })
         .collect();
     for row in messages.iter_mut().skip(1) {
-        row.prompt = format!("{EARLIER_RECEIPT}{}", receipt_path(&row.prompt).unwrap_or_default());
-    }
-    if !held {
-        messages.extend(recovery.into_iter().take(1));
+        row.prompt = earlier(&row.prompt);
     }
     let text = messages
         .into_iter()
+        .chain(recovery)
         .map(|row| row.prompt)
-        .chain(inline)
+        .chain(inline.clone())
         .collect::<Vec<_>>()
         .join("\n");
-    Ok(StartupMail { text, recipient: agent.name, factory_session: agent.factory_session, rows })
+    Ok(StartupMail { text, recipient: agent.name, factory_session: agent.factory_session, notice: inline, rows })
 }
 
 /// Local-only history for worker_status and peers, independent of Cloud.

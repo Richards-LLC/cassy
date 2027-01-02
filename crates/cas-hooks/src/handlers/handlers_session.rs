@@ -286,7 +286,7 @@ pub fn handle_session_start(
     // plus the receipt paths that hold every row, then to the paths alone.
     if !lane_handoff.text.is_empty() {
         let compact = crate::supervisor_continuity::compact_startup(&lane_handoff.text);
-        let pointer = crate::supervisor_continuity::startup_pointer(&lane_handoff.text);
+        let pointer = lane_handoff.pointer();
         assembler.prepend_supervisor_handoff(lane_handoff.text.clone(), compact, pointer);
     }
 

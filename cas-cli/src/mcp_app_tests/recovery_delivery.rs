@@ -1392,12 +1392,14 @@ async fn codex_startup_confirms_only_the_receipts_it_shows() {
         assert_eq!(rows.len(), predecessors + usize::from(!held), "{case}: a hold defers recovery only");
         assert_eq!(startup.starts_with("## Project hold"), held);
         let again = context(handle_session_start(&input, Some(&root)).unwrap());
+        // Past 10 KB a harness is sure to show only the head.
         let head = if startup.len() > 10_000 { &startup[..startup.floor_char_boundary(2_000)] } else { &startup };
         let mut late = 0;
         for (id, body) in &rows {
             let path = body.lines().find_map(|line| line.split_once("eceipt: ")).unwrap().1;
             assert!(std::path::Path::new(path).is_file());
-            let shown = [head, turn.as_str(), again.as_str()].map(|text| text.contains(path));
+            let shown = [&startup, &turn, &again].map(|text| text.contains(path));
+            assert_eq!(head.contains(path), shown[0], "{case}: {path} printed past the head: {startup}");
             assert!(shown.iter().filter(|shown| **shown).count() <= 1, "{case}: {path} repeated {shown:?}");
             assert_eq!(queue.recipient_receipt(*id, "successor").unwrap().is_some(), shown.contains(&true), "{case}: {path} {shown:?}");
             assert!(predecessors > 1 || shown[0], "{case}: {path} missing from {startup}");

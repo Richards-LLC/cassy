@@ -101,6 +101,12 @@ fn supervisor_git_trust_changes_are_refused_and_leave_the_repository_alone() {
         "GIT_SSL_NO_VERIFY=1 git fetch origin",
         "export GIT_SSL_NO_VERIFY=true; git fetch origin",
         "timeout 20 env HTTPS_PROXY=http://127.0.0.1:8080 git fetch origin",
+        "NO_PROXY=example.invalid git fetch origin",
+        "no_proxy='*' bash -c 'git ls-remote origin'",
+        "https_proxy=http://127.0.0.1:8080 bash <<'EOF'\ngit fetch origin\nEOF",
+        "export No_Proxy=example.invalid && git -C . pull",
+        "env -u HTTPS_PROXY git push origin HEAD",
+        "unset https_proxy; git fetch origin",
         "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.sslVerify GIT_CONFIG_VALUE_0=false git fetch",
         "printf '[http]\\n\\tsslVerify = false\\n' >> .git/config",
     ] {
@@ -140,12 +146,15 @@ fn supervisor_git_reads_and_ordinary_work_still_run() {
         "git switch -q -c epic/fixture && git commit -q --allow-empty -m 'never run git remote set-url or http.sslVerify false'",
         "git log --oneline | grep -c 'git remote set-url'",
         "cat .git/config > copy.txt",
+        // A proxy for another command, or beside Git that only reads.
+        "HTTPS_PROXY=http://127.0.0.1:8080 true; git remote get-url origin",
+        "export NO_PROXY=localhost; true && git remote -v",
     ] {
         let output = attempt(repo, "shell", "command", command).unwrap_or_else(|reason| panic!("{command}: {reason}"));
         assert!(output.status.success(), "{command}: {output:?}");
     }
     // Judged only: these need a network.
-    for command in ["git fetch origin --prune", "git push -u origin epic/fixture", "git remote set-head origin -a", "HTTPS_PROXY=http://127.0.0.1:8080 curl -I https://example.invalid"] {
+    for command in ["git fetch origin --prune", "git push -u origin epic/fixture", "git remote set-head origin -a", "HTTPS_PROXY=http://127.0.0.1:8080 NO_PROXY=localhost curl -I https://example.invalid; git fetch origin"] {
         assert_eq!(refusal(repo, "shell", json!({"command": command})), None, "{command}");
     }
 }

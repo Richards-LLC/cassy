@@ -5,9 +5,9 @@
 //! quoted text and ordinary fetches, merges and pushes pass.
 use super::*;
 
-/// Git subcommands that connect to a remote, for the proxy variables that other
-/// programs read too.
-const NETWORK: &[&str] = &["fetch", "pull", "push", "clone", "ls-remote", "remote", "submodule"];
+/// Proxy variables other programs read too, so a change counts only when Git
+/// then connects with it. `no_proxy` exempts a host from the proxy.
+const PROXY_VARIABLES: &[&str] = &["http_proxy", "https_proxy", "all_proxy", "no_proxy"];
 
 // gate[H-59 pre-tool]: Supervisor Git remote or trust change
 pub(super) fn supervisor_git_trust_denial(input: &HookInput) -> Option<String> {
@@ -50,16 +50,63 @@ fn trust_change(command: &str, depth: usize) -> Option<String> {
     if scan.unread.iter().any(|payload| payload.contains("git")) {
         return Some(format!("runs {NESTED_TOO_DEEP}"));
     }
-    // `$GIT remote …` is judged as Git: no other program takes these arguments.
-    let git = || scan.commands.iter().filter(|(name, _)| name == "git" || name.contains('$')).map(|(_, args)| args);
-    let connects = git().any(|args| git_subcommand_index(args).is_some_and(|at| NETWORK.contains(&args[at].as_str())));
     scan.assignments()
         .iter()
-        .find_map(|word| assignment_change(word, connects))
-        .or_else(|| git().find_map(|args| git_change(args, depth)))
+        .find_map(|word| assignment_change(word))
+        .or_else(|| proxy_change(&scan, depth))
+        .or_else(|| git_commands(&scan).find_map(|args| git_change(args, depth)))
 }
 
-fn assignment_change(word: &str, connects: bool) -> Option<String> {
+/// Every Git invocation's arguments. `$GIT remote …` is judged as Git: no other
+/// program takes these arguments.
+fn git_commands(scan: &ShellInvocationScan) -> impl Iterator<Item = &[String]> {
+    scan.commands.iter().filter(|(name, _)| name == "git" || name.contains('$')).map(|(_, args)| args.as_slice())
+}
+
+/// Whether any Git invocation in `scan` talks to a remote.
+fn connects(scan: &ShellInvocationScan) -> bool {
+    git_commands(scan).any(|args| {
+        let Some(at) = git_subcommand_index(args) else { return false };
+        let action = args[at + 1..].iter().find(|word| !word.starts_with('-')).map(String::as_str);
+        match args[at].as_str() {
+            "fetch" | "pull" | "push" | "clone" | "ls-remote" => true,
+            "remote" => matches!(action, Some("show" | "update" | "prune" | "set-head")),
+            "submodule" => matches!(action, Some("add" | "update")),
+            _ => false,
+        }
+    })
+}
+
+/// A proxy variable set or unset for a Git invocation that connects. In front
+/// of a command it reaches only that command; exported, assigned alone or
+/// `unset`, it can reach any other in the line.
+fn proxy_change(scan: &ShellInvocationScan, depth: usize) -> Option<String> {
+    scan.statements.iter().find_map(|words| {
+        let command = unwrapped_command_index(words).filter(|&index| {
+            !matches!(shell_word_basename(&words[index]), "export" | "declare" | "typeset" | "local" | "readonly" | "unset")
+        });
+        let name = words[..command.unwrap_or(words.len())].iter().find_map(|word| {
+            // `NAME=value`, or the operand of `unset` and `env -u`.
+            let word = word.strip_prefix("--unset=").or_else(|| word.strip_prefix("-u")).unwrap_or(word);
+            let name = word.split('=').next()?;
+            PROXY_VARIABLES.contains(&name.to_ascii_lowercase().as_str()).then_some(name)
+        })?;
+        let reaches_git = match command {
+            Some(index) => {
+                let mut own = ShellInvocationScan { arguments_only: true, ..Default::default() };
+                collect_shell_invocations(&shell_words_as_command(&words[index..]), depth, &mut own);
+                // A shell with no `-c` payload reads its commands elsewhere in the line.
+                let reads_script = matches!(shell_word_basename(&words[index]), "sh" | "bash" | "zsh" | "dash" | "ksh")
+                    && shell_command_payload(&words[index + 1..]).is_none();
+                connects(if reads_script { scan } else { &own })
+            }
+            None => connects(scan),
+        };
+        reaches_git.then(|| format!("changes {name} for Git"))
+    })
+}
+
+fn assignment_change(word: &str) -> Option<String> {
     let (name, value) = word.split_once('=')?;
     let changes = match name {
         "GIT_SSL_NO_VERIFY" | "GIT_SSL_CAINFO" | "GIT_SSL_CAPATH" | "GIT_PROXY_COMMAND" => true,
@@ -71,7 +118,7 @@ fn assignment_change(word: &str, connects: bool) -> Option<String> {
                 })
         }
         _ if name.starts_with("GIT_CONFIG_KEY_") => trusted_key(value, None),
-        _ => connects && matches!(name.to_ascii_lowercase().as_str(), "http_proxy" | "https_proxy" | "all_proxy"),
+        _ => false,
     };
     changes.then(|| format!("sets {name} for Git"))
 }

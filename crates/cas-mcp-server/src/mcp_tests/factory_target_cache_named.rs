@@ -118,6 +118,19 @@ async fn named_consent_mcp_route_is_narrow_and_dry_by_default() {
             "incomplete consent reclaimed cache"
         );
     }
+    // JSON carries both the summary and the full text of the named preview.
+    let mut preview = request(false, Some(true));
+    preview.as_object_mut().unwrap().remove("full");
+    preview["json"] = true.into();
+    let preview = service
+        .factory_request(Parameters(serde_json::from_value(preview).unwrap()))
+        .await
+        .unwrap();
+    let preview = format!("{preview:?}");
+    assert!(preview.contains("same reclaim_unknown_target with dry_run=true full=true"), "{preview}");
+    for broader in ["gc_cleanup force=true", "gc cleanup --full", "gc cleanup --json"] {
+        assert!(!preview.contains(broader), "named preview suggests {broader}: {preview}");
+    }
     let mut incompatible = request(true, Some(false));
     incompatible["artifacts"] = true.into();
     assert!(

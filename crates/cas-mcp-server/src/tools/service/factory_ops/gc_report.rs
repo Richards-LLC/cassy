@@ -35,9 +35,9 @@ pub(super) fn cleanup_target_cache_report(
 
 pub(super) fn render_target_cache_report(report: &crate::factory_target_cache::TargetCacheReport) -> String {
     let mut output = format!(
-        "\n\nCargo target caches: mode={} candidates={} bytes={} selected_bytes={} reclaimed_bytes={}",
+        "\n\nCargo target caches: mode={} candidates={} bytes={} selected_bytes={} reclaimed_bytes={} incomplete={}",
         if report.dry_run { "dry-run" } else { "cleanup" }, report.caches.len(),
-        report.candidate_bytes, report.selected_bytes, report.reclaimed_bytes,
+        report.candidate_bytes, report.selected_bytes, report.reclaimed_bytes, !report.inventory_complete,
     );
     for cache in &report.caches {
         output.push_str(&format!("\n  - {} bytes={} scan_ms={} state={:?} reason={}",
@@ -222,6 +222,15 @@ pub(super) fn summarize_gc_report(full_report: &str, detail: &str, cleanup: bool
     } else {
         format!("[INFO] GC review: {category_count} inventory categories\nReview cleanup tiers: cas factory gc cleanup --help\n\n")
     };
+    // Limits lead the summary: section samples and the size cap can drop them.
+    let limits = gc_report_limits(detail);
+    if !limits.is_empty() {
+        summary.push_str("[WARN] Inventory incomplete: counts are minimums\n");
+        for limit in limits {
+            summary.push_str(&format!("- {limit}\n"));
+        }
+        summary.push_str("Retry (read-only): cas factory gc report --full\n\n");
+    }
     if !metrics.is_empty() {
         for line in metrics.lines() {
             if !gc_report_is_machine_status_line(line) {
@@ -312,13 +321,51 @@ pub(super) fn summarize_gc_report(full_report: &str, detail: &str, cleanup: bool
             summary.push_str(&format!("  Sample: {}\n", gc_report_short_line(&item)));
         }
     }
-    let action = if cleanup { "cleanup" } else { "report" };
-    let pages = if cleanup { "" } else { "MCP pages: factory action=gc_report limit=100 offset=0\n" };
+    // Every hint is read-only: repeating a cleanup command would mutate again.
+    let details = if full_report.starts_with("Named ") {
+        "Details: same reclaim_unknown_target with dry_run=true full=true\nJSON: same reclaim_unknown_target with dry_run=true json=true"
+    } else {
+        "Details: cas factory gc report --full\nJSON: cas factory gc report --json\nMCP pages: factory action=gc_report limit=100 offset=0"
+    };
     summary.push_str(&format!(
-        "\nDetails: cas factory gc {action} --full\nJSON: cas factory gc {action} --json\n{pages}Report: {} bytes; full text and status are opt-in.\n",
+        "\n{details}\nReport: {} bytes; full text and status are opt-in.\n",
         full_report.len(),
     ));
     gc_report_fit_human(&summary)
+}
+
+/// One line per section whose producer could not finish its scan. The last
+/// match wins: inventory-wide limits follow the per-entry ones.
+fn gc_report_limits(detail: &str) -> Vec<String> {
+    const MARKERS: [&str; 7] = [
+        "inventory incomplete",
+        "partial inventory",
+        "inventory complete: false",
+        " incomplete=true",
+        "inventory unavailable",
+        "invalid inventory",
+        ": unavailable (",
+    ];
+    detail
+        .split("\n\n")
+        .filter_map(|section| {
+            let section = section.trim_matches('\n');
+            let line = section.lines().rfind(|line| {
+                let lower = line.to_ascii_lowercase();
+                !gc_report_is_machine_status_line(line)
+                    && MARKERS.iter().any(|marker| lower.contains(marker))
+            })?;
+            // Indented lines rely on their heading to say what was scanned.
+            let text = if line.starts_with(' ') {
+                let heading = section.lines().next().unwrap_or_default();
+                let label = heading.split(':').next().unwrap_or_default();
+                format!("{}: {}", gc_report_category_label(label), line.trim_start())
+            } else {
+                line.to_owned()
+            };
+            Some(gc_report_short_line(&text))
+        })
+        .collect()
 }
 
 /// A shared, destination-independent preview: printable ASCII, hanging

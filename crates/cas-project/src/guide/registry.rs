@@ -676,7 +676,16 @@ fn secret_field(project: &impl serde::Serialize, is_secret: impl Fn(&str) -> boo
 }
 
 fn is_credential(text: &str) -> bool {
-    looks_like_secret(text) || cas_core::secrets::first_secret(text).is_some()
+    looks_like_secret(text) || cas_core::secrets::first_secret(text).is_some() || has_secret_param(text)
+}
+
+/// Query parameters the Guide's own test does not name, so a link such as `?api-key=` is never saved or shared.
+fn has_secret_param(text: &str) -> bool {
+    use std::sync::LazyLock;
+    static PARAM: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r"(?i)[?&](?:[a-z0-9_-]*(?:api[-_]?key|access[-_]?key|secret[-_]?key)|auth|authorization|pass|passwd|pwd|credentials?|sig)=([^&#\s]+)").unwrap()
+    });
+    PARAM.captures_iter(text).any(|found| !found[1].starts_with("op://"))
 }
 
 /// The Guide's env_op.rs grammar, requiring at least one project pointer.

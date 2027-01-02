@@ -1,5 +1,5 @@
 //! The process boundary for onboarding: fixed `hitchhiker project` and `sync` calls with a cleared environment.
-//! It never loads a 1Password token; `hitchhiker.rs` runs the commands that need one.
+//! Only an approved apply's read-only vault check gets a 1Password token, and only the project's own.
 use std::io::{Seek, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
@@ -14,7 +14,7 @@ use crate::store::known_repos::local_git_probe;
 
 pub(super) const AUTH: GuideError = GuideError::Unsafe { reason: "Hitchhiker requires authorized noninteractive access. Check host authentication and preview again" };
 pub(super) const UNVERIFIED: GuideError = GuideError::Io { reason: "could not be verified after apply. Preview again before retrying" };
-const CREDENTIAL_URL: GuideError = GuideError::Unsafe { reason: "its Git remote URL contains a sign-in or token. Remove it from the URL, use SSH or a Git credential helper, and try again" };
+const CREDENTIAL_URL: GuideError = GuideError::Unsafe { reason: "a Git remote URL holds a sign-in or query that may be a credential. Use a plain HTTPS or SSH address with a Git credential helper, and try again" };
 const BAD_PLAN: GuideError = GuideError::Io { reason: "could not be previewed. Check Hitchhiker and the configured hub" };
 const CONFLICT: GuideError = GuideError::Conflict { reason: "sharing was refused. Check the Guide branch, upstream and pending changes, then preview again" };
 
@@ -33,8 +33,8 @@ pub(super) struct Applied {
 #[derive(PartialEq, Serialize)]
 pub(super) struct Destination {
     branch: String,
-    fetch: Vec<u8>,
-    push: Vec<u8>,
+    fetch: Vec<String>,
+    push: Vec<String>,
 }
 
 fn git(hub: &Path, args: &[&str]) -> Option<Vec<u8>> {
@@ -44,20 +44,31 @@ fn git(hub: &Path, args: &[&str]) -> Option<Vec<u8>> {
 }
 
 impl Destination {
-    /// The hub's branch and effective origin. Local Git only, so a credential in either URL is refused before
-    /// Hitchhiker or the network sees it. The URLs are checked first, because a detached HEAD has no destination.
+    /// The hub's branch and effective origin. Local Git only, so a credential in any remote's URL is refused before
+    /// Hitchhiker or the network sees it. Every remote counts, because a plain `git fetch` may contact any of them.
     pub fn read(hub: &Path) -> Result<Option<Self>, GuideError> {
         if !hub.join(".git").exists() {
             return Ok(None);
         }
-        let fetch = git(hub, &["remote", "get-url", "--all", "origin"]);
-        let push = git(hub, &["remote", "get-url", "--push", "--all", "origin"]);
-        if [&fetch, &push].into_iter().flatten().any(|urls| String::from_utf8_lossy(urls).lines().any(has_credential)) {
-            return Err(CREDENTIAL_URL);
+        let Some(remotes) = git(hub, &["remote", "-v"]) else { return Ok(None) };
+        let (mut fetch, mut push) = (Vec::new(), Vec::new());
+        for line in String::from_utf8_lossy(&remotes).lines() {
+            let (name, url) = line.split_once('\t').unwrap_or(("", line));
+            let (url, kind) = url.rsplit_once(" (").unwrap_or((url, ""));
+            if has_credential(url) {
+                return Err(CREDENTIAL_URL);
+            }
+            if name == "origin" {
+                if kind.starts_with("fetch") { &mut fetch } else { &mut push }.push(url.to_owned());
+            }
         }
         let branch = git(hub, &["symbolic-ref", "--quiet", "HEAD"])
             .and_then(|head| Some(std::str::from_utf8(&head).ok()?.trim_end().strip_prefix("refs/heads/")?.to_owned()));
-        Ok(branch.zip(fetch).zip(push).map(|((branch, fetch), push)| Self { branch, fetch, push }))
+        let Some(branch) = branch else { return Ok(None) };
+        // Hitchhiker's status fetches the branch's upstream, which can be a bare URL that `git remote` never lists.
+        let upstream = git(hub, &["config", "--get", &format!("branch.{branch}.remote")]);
+        let origin = upstream.is_some_and(|name| name.trim_ascii_end() == b"origin");
+        Ok(origin.then_some(Self { branch, fetch, push }))
     }
 
     fn unchanged(&self, hub: &Path) -> bool {
@@ -65,13 +76,19 @@ impl Destination {
     }
 }
 
-/// An SSH login name such as `git@` is not a credential. Over any other transport a user name can itself be the token.
+/// Only a plain address passes. An SSH login name such as `git@` is not a credential, but over any other transport a
+/// user name can itself be the token. A query, a fragment or a `helper::` address can carry one under any name.
 pub(super) fn has_credential(url: &str) -> bool {
+    if super::is_credential(url) {
+        return true;
+    }
+    let helper = url.split_once("::").is_some_and(|(name, _)| name.bytes().all(|b| b.is_ascii_alphanumeric() || b"+-.".contains(&b)));
     let (scheme, rest) = url.split_once("://").unwrap_or(("ssh", url));
     let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    let login = authority.rsplit_once('@').map(|(login, _)| login);
+    let local = scheme.eq_ignore_ascii_case("file") || !url.contains("://") && !authority.contains(':');
     let ssh = ["ssh", "git+ssh", "ssh+git"].iter().any(|name| scheme.eq_ignore_ascii_case(name));
-    super::is_credential(url) || login.is_some_and(|login| !ssh || login.contains([':', '%']))
+    let login = authority.rsplit_once('@').map(|(login, _)| login);
+    helper || !local && (rest.contains(['?', '#']) || login.is_some_and(|login| !ssh || login.contains([':', '%'])))
 }
 
 pub(super) struct Hitchhiker<'a> {
@@ -169,10 +186,14 @@ impl<'a> Hitchhiker<'a> {
         command
     }
 
-    pub fn plan(&self, slug: &str, root: &Path, input: &[u8], create: bool) -> Result<Plan, GuideError> {
+    /// With the project's own 1Password token, also asks whether its vaults exist. Without one they stay unverified.
+    pub fn plan(&self, slug: &str, root: &Path, input: &[u8], create: bool, token: Option<&str>) -> Result<Plan, GuideError> {
         let mut command = self.project("plan", slug, root);
         if create {
             command.arg("--create-only");
+        }
+        if let Some(token) = token {
+            command.arg("--check-vaults").env("OP_SERVICE_ACCOUNT_TOKEN", token);
         }
         let result = self.run(&mut command, Some(input)).ok_or(BAD_PLAN)?;
         if !result.status.success() {
@@ -279,7 +300,7 @@ impl<'a> Hitchhiker<'a> {
     /// Both the initial publish and a sync-only retry must target the origin we read back.
     fn status(&self) -> Option<Status> {
         let target = self.destination.as_ref()?;
-        if target.fetch != target.push || target.fetch.trim_ascii().is_empty() || target.fetch.trim_ascii().contains(&b'\n') {
+        if target.fetch.len() != 1 || target.fetch != target.push {
             return None;
         }
         let mut command = self.command(&["sync", "status", "--json", "--hub"]);

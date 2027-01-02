@@ -3,6 +3,7 @@ use cas_runtime::harness_policy::role_name_from_env;
 use serde::{Deserialize, Serialize};
 
 use super::*;
+use crate::guide::{Caller, TokenError, TokenStore};
 use super::onboarding_cli::{AUTH, Destination, Hitchhiker, UNVERIFIED, inventory};
 
 #[derive(Debug, Clone, Copy)]
@@ -58,11 +59,14 @@ pub struct Onboarding {
     pub recovery: Option<String>,
 }
 
+const UNUSABLE_TOKEN: GuideError = GuideError::Unsafe { reason: "this project's saved 1Password token is not usable. Save it again with `cas guide token set`" };
 const UNSUPPORTED: &str = "install Hitchhiker with project onboarding support and preview again";
 
 impl Guide {
-    pub fn onboard(&self, root: &Path, edit: Option<&Project>, mode: OnboardMode<'_>) -> Result<Onboarding, GuideError> {
-        if !matches!(role_name_from_env().as_deref(), None | Some("supervisor")) {
+    /// Previews or applies the entry of `root`. A person may name any project; an agent must be that project's supervisor.
+    pub fn onboard(&self, caller: &Caller, root: &Path, edit: Option<&Project>, mode: OnboardMode<'_>) -> Result<Onboarding, GuideError> {
+        let role = role_name_from_env();
+        if caller.worker || !matches!(role.as_deref(), None | Some("supervisor")) {
             return Err(GuideError::Unsafe { reason: "only a supervisor or a person can onboard a project; ask the supervisor to run this" });
         }
         if Self::hub_from_env()?.is_some_and(|hub| hub != *self) {
@@ -71,6 +75,13 @@ impl Guide {
         let id = identity(root)?;
         let loaded = self.load()?;
         let index = target(&loaded.projects, &id)?;
+        if caller.agent || role.is_some() {
+            const OTHER: GuideError = GuideError::UntrustedRoot { reason: "a supervisor can only onboard its own project" };
+            let own = identity(caller.project_root.as_deref().ok_or(OTHER)?)?;
+            if own.key != id.key && (index.is_none() || target(&loaded.projects, &own)? != index) {
+                return Err(OTHER);
+            }
+        }
         let key = id.key.clone();
         let entry = Self::observed(root, id, &loaded, index, edit)?;
         if let Some(field) = secret_field(&entry, is_credential) {
@@ -116,7 +127,15 @@ impl Guide {
         };
         let slug = &result.entry.project.slug;
         let input = serde_json::to_vec(&input).map_err(|_| UNWRITABLE)?;
-        let plan = match cli.plan(slug, &root, &input, index.is_none()) {
+        // A new project has no service account yet, so a missing token leaves its vaults unverified.
+        let token = match mode {
+            OnboardMode::Preview => None,
+            OnboardMode::Apply { .. } => match TokenStore::configured().and_then(|store| store.load(&result.entry.project.service_account)) {
+                Err(TokenError::Missing { .. }) => None,
+                token => Some(token.map_err(|_| UNUSABLE_TOKEN)?),
+            },
+        };
+        let plan = match cli.plan(slug, &root, &input, index.is_none(), token.as_deref()) {
             Err(AUTH) if matches!(mode, OnboardMode::Preview) => {
                 result.status = OnboardStatus::AuthRequired;
                 result.recovery = Some(AUTH.to_string());
@@ -145,7 +164,7 @@ impl Guide {
         if !cli.validate() {
             return Err(UNVERIFIED);
         }
-        let after = cli.plan(slug, &root, &input, false).map_err(|_| UNVERIFIED)?;
+        let after = cli.plan(slug, &root, &input, false, None).map_err(|_| UNVERIFIED)?;
         let reread = self.preview(&root).map_err(|_| UNVERIFIED)?;
         if !after.changed.is_empty() || after.revision.as_deref() != Some(&applied.revision) || reread.state != State::Linked
             || reread.project != result.entry.project || secret_field(&reread, is_credential).is_some() {

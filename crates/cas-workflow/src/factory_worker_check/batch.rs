@@ -11,7 +11,7 @@ use super::*;
 use crate::factory_capacity_wait::{BoundLease, CapacityWait};
 use crate::factory_review_scratch::Checkout;
 
-/// Starts a line in every batch log, so none passes for an isolated run's.
+/// Starts a line in every log a batch leaves.
 const LOG_MARK: &str = "worker-check batch candidate ";
 const CLAIM_POLL: std::time::Duration = std::time::Duration::from_millis(200);
 
@@ -51,7 +51,11 @@ pub struct FailedCandidate {
     pub target: String,
     pub base: String,
     pub members: Vec<Member>,
+    /// Only the selections whose command started.
     pub ran: Vec<Ran>,
+    /// Planned selections an earlier failure kept from starting.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub not_run: Vec<Selection>,
     pub status: String,
     /// Each test its logs report as not passing; empty for a failed build.
     pub failures: Vec<String>,
@@ -92,8 +96,10 @@ pub(super) fn proves_for(evidence: Option<&Evidence>, head: &str, target: Option
             && target.is_none_or(|target| name(target) == name(&candidate.target)))
 }
 
-/// Whether a saved log came from a batch rather than one tip's own run.
-pub(super) fn is_batch_log(log: &str) -> bool { log.lines().any(|line| line.starts_with(LOG_MARK)) }
+/// Whether a saved log holds batch output rather than one tip's own run. Every
+/// log a batch touches names its candidate this way: candidate and member
+/// logs, the builder's own output and each receipt line.
+pub(super) fn is_batch_log(log: &str) -> bool { log.contains("batch candidate") }
 
 fn failures(ran: &[Ran]) -> Vec<String> {
     let line = regex::Regex::new(r"(?m)^ *(?:FAIL|TIMEOUT|ABORT|SIG[A-Z0-9]+|LEAK-FAIL) +\[[^\]]*\] +(?:\( *[0-9]+/ *[0-9]+\) +)?(\S+) +(\S+)$")
@@ -115,7 +121,9 @@ impl Evidence {
         }
         for failed in &self.failed {
             let tests = if failed.failures.is_empty() { String::new() } else { format!(" failing=\"{}\"", failed.failures.join(", ")) };
-            note.push_str(&format!(" [split from failed batch {}: target={} base={} members={} ({}){tests}{}]",
+            let not_run = failed.not_run.iter()
+                .map(|selection| format!(" not_run=\"{} {}\"", selection.package(), selection.display_selection())).collect::<String>();
+            note.push_str(&format!(" [split from failed batch {}: target={} base={} members={} ({}){tests}{}{not_run}]",
                 failed.commit, failed.target, failed.base, names(&failed.members), failed.status, ran_note(&failed.ran)));
         }
         note
@@ -253,11 +261,34 @@ impl Drop for Waiter {
     }
 }
 
-/// The branch a task's delivery merges into.
+/// The claim and integration target one run was queued under.
+#[derive(Clone)]
+pub(super) struct Claim {
+    root: PathBuf,
+    checkout: PathBuf,
+    lease: BoundLease,
+    target: String,
+}
+
+impl Claim {
+    fn current(&self) -> bool {
+        crate::factory_capacity_wait::bound_lease(&self.root, &self.checkout).as_ref() == Some(&self.lease)
+            && integration_target(&self.root, &self.lease.task_id).is_ok_and(|target| target.as_ref() == Some(&self.target))
+    }
+
+    /// A queued run's result counts only under this claim, whether a batch or
+    /// its own build produced it.
+    pub(super) fn require_current(&self) -> Result<()> {
+        if !self.current() {
+            bail!("Worker check refused: the task's lease or integration target changed after this run was queued; submit a new check");
+        }
+        Ok(())
+    }
+}
+
 fn integration_target(root: &Path, task: &str) -> Result<Option<String>> {
     let configured = crate::config::Config::load(root)?.factory().epic_base_branch;
-    Ok(crate::store::open_task_store(root)?.get(task)?.deliverables.work_target
-        .map(|work| work.target_branch).or(configured))
+    landing_target(root, &crate::store::open_task_store(root)?.get(task)?, configured)
 }
 
 /// The inherited variables a build or test can see, without what the runner
@@ -338,18 +369,13 @@ impl Waiter {
         }))
     }
 
-    /// A batch result counts only under the claim and target it was queued for.
-    pub(super) fn require_current(&self) -> Result<()> {
-        if !self.bound(&self.own) {
-            bail!("Worker check refused: the task's lease or integration target changed while its batch ran; submit a new check");
-        }
-        Ok(())
-    }
+    pub(super) fn claim(&self) -> Claim { self.claim_of(&self.own) }
 
-    fn bound(&self, offer: &Offer) -> bool {
-        let root = &self.offers.root;
-        crate::factory_capacity_wait::bound_lease(root, &offer.checkout).as_ref() == Some(&offer.lease)
-            && integration_target(root, &offer.lease.task_id).is_ok_and(|target| target.as_ref() == Some(&self.target))
+    fn claim_of(&self, offer: &Offer) -> Claim {
+        Claim {
+            root: self.offers.root.clone(), checkout: offer.checkout.clone(),
+            lease: offer.lease.clone(), target: self.target.clone(),
+        }
     }
 
     /// The candidate passed without proving this run's own selection, so this
@@ -358,7 +384,7 @@ impl Waiter {
         println!("worker-check: batch candidate {} does not prove this run ({cause:#}); testing it alone", candidate.commit);
         self.own.failed.push(FailedCandidate {
             commit: candidate.commit.clone(), target: candidate.target.clone(), base: candidate.base.clone(),
-            members: candidate.members.clone(), ran: candidate.ran.clone(),
+            members: candidate.members.clone(), ran: candidate.ran.clone(), not_run: Vec::new(),
             status: format!("{} was not proven: {cause:#}", self.own.lease.task_id), failures: Vec::new(),
         });
         self.own.group = Some(uuid::Uuid::new_v4().to_string());
@@ -409,14 +435,13 @@ impl Waiter {
 
     /// This run now holds a builder slot. Claim what can share its build;
     /// nothing here waits for a run that is not already queued.
-    pub(super) fn lead(&mut self, shareable: bool) -> Result<Option<Batch>> {
+    pub(super) fn lead(&mut self) -> Result<Option<Batch>> {
         let lock = self.offers.lock()?;
         if let Some(stored) = self.offers.read(&self.own.run) {
             self.own.group = stored.group;
             self.own.failed = stored.failed;
         }
         self.offers.remove(&self.own.run);
-        if !shareable { return Ok(None); }
         let mut others = Vec::new();
         for entry in std::fs::read_dir(&self.offers.directory)?.flatten() {
             let Ok(other) = std::fs::read(entry.path()).map_err(anyhow::Error::from)
@@ -445,7 +470,7 @@ impl Waiter {
             && other.units.iter().all(|unit| self.own.units.contains(unit))
             && crate::factory_worker_runs::owner_current(root, &other.run)
             && crate::factory_worker_runs::load(root, &other.run).is_ok_and(|run| run.repo == other.checkout)
-            && self.bound(other)
+            && self.claim_of(other).current()
             && clean_head(&other.checkout).is_ok_and(|head| head == other.head)
     }
 
@@ -602,12 +627,12 @@ impl Batch {
 
     /// Halve a failed group. The builder keeps its slot for its own half; the
     /// other half queues again and can only batch with itself.
-    pub(super) fn split(mut self, waiter: &mut Waiter, status: String, ran: Vec<Ran>) -> Result<Option<Batch>> {
+    pub(super) fn split(mut self, waiter: &mut Waiter, status: String, ran: Vec<Ran>, not_run: Vec<Selection>) -> Result<Option<Batch>> {
         println!("worker-check: batch candidate {} failed ({status}); splitting {} changes to isolate the failure",
             self.commit, self.members.len());
         let failed = FailedCandidate {
             commit: self.commit.clone(), target: self.target.clone(), base: self.base.clone(),
-            members: self.described(), failures: failures(&ran), ran, status,
+            members: self.described(), failures: failures(&ran), ran, not_run, status,
         };
         let half = self.members.len().div_ceil(2);
         let groups = [uuid::Uuid::new_v4().to_string(), uuid::Uuid::new_v4().to_string()];

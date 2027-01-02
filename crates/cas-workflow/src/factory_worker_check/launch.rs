@@ -40,11 +40,11 @@ impl Launch<'_> {
     /// Build and run the queued changes this run can share a build with.
     /// `None` means this run builds alone, in the slot it already holds; if
     /// `admission` is gone by then, a build has run since it was measured.
-    pub(super) fn batch(&self, waiter: &mut batch::Waiter, shareable: bool, admission: &mut Option<File>,
+    pub(super) fn batch(&self, waiter: &mut batch::Waiter, admission: &mut Option<File>,
         ready: &dyn Fn() -> Result<()>) -> Result<Option<batch::Candidate>>
     {
         // A batch saves work; failing to form one must not fail this run.
-        let mut next = waiter.lead(shareable).unwrap_or_else(|error| {
+        let mut next = waiter.lead().unwrap_or_else(|error| {
             println!("worker-check: building alone; no batch could be formed: {error:#}");
             None
         });
@@ -66,7 +66,9 @@ impl Launch<'_> {
             for ran in batch.selections() {
                 let (mut log, mut count) = (None, None);
                 if self.testing {
-                    let file = tempfile::Builder::new().prefix("selected-tests-").suffix(".log").tempfile_in(&logs)?.keep()?.1;
+                    // The verified-test guard creates this file when its
+                    // command starts; no file means the command never ran.
+                    let file = logs.join(format!("selected-tests-{}.log", uuid::Uuid::new_v4()));
                     println!("Batch test log: {}", file.display());
                     log = Some(file);
                     let path = tempfile::NamedTempFile::new_in(self.slots)?.into_temp_path();
@@ -77,16 +79,19 @@ impl Launch<'_> {
             }
             let finished = self.run(&repo, &repo, &repo, &target_dir, &segments, admission, ready)?;
             crate::factory_target_cache::parked::hold_live_size(&repo);
+            let (started, not_run): (Vec<_>, Vec<_>) = segments.into_iter()
+                .partition(|segment| segment.log.as_ref().is_none_or(|log| log.exists()));
+            let ran = started.into_iter().map(|segment| batch.ran(segment.ran, segment.log)).collect::<Result<Vec<_>>>()?;
+            let not_run = not_run.into_iter().map(|segment| segment.ran).collect();
             if finished.stopped {
                 bail!("the batch builder was stopped ({}); its other runs queue again", finished.status);
             }
             let unchanged = require_unchanged_head(&repo, &batch.commit);
-            let ran = segments.into_iter().map(|segment| batch.ran(segment.ran, segment.log)).collect::<Result<Vec<_>>>()?;
             if finished.status.success() && unchanged.is_ok() {
                 return batch.pass(ran, finished.elapsed_ms as u64).map(Some);
             }
             let status = unchanged.err().map_or_else(|| finished.status.to_string(), |error| format!("{error:#}"));
-            next = batch.split(waiter, status, ran).unwrap_or_else(|error| {
+            next = batch.split(waiter, status, ran, not_run).unwrap_or_else(|error| {
                 println!("worker-check: building alone; the failed batch could not be split further: {error:#}");
                 None
             });

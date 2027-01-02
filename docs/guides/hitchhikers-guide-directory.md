@@ -123,7 +123,7 @@ cas guide env inject                      # or write them to a new .env
   Any other vault, malformed line or plain secret is refused by line number,
   before `op` starts.
 - `check` exits nonzero until `.env.op` is valid and Git ignores the `.env`
-  beside it. `ready` means the saved token reads every vault the file uses, so
+  beside it. `ready` means the file is valid and the saved token reads every vault it uses, so
   `op` needs no prompt. Otherwise `fix` says what to do.
 - `add-pointer` uses `hitchhiker`, which also adds the env rules to `.gitignore`.
 - `inject` writes `.env`, or `--to .env.<name>`. Git must ignore the file, and it

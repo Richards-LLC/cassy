@@ -257,7 +257,7 @@ fn version_size(root: &Path, task: &cas_types::Task, head: &str) -> Option<Versi
 /// A size that can't be read is left out.
 fn rejected_sizes(root: &Path, task_id: &str, include_parked: bool) -> Vec<VersionSize> {
     let Ok(task) = crate::store::open_task_store(root).and_then(|tasks| Ok(tasks.get(task_id)?)) else { return Vec::new() };
-    let parked = task.deliverables.factory_branch_anchor.clone().filter(|_| include_parked);
+    let parked = include_parked.then(|| delivered_head(root, &task).ok().flatten()).flatten();
     let mut heads: Vec<_> = cas_store::RepairLimit::rejected_heads(root, task_id).unwrap_or_default().into_iter()
         .filter_map(|(_, head)| head).chain(parked).collect();
     // A refused return and the verdict on the same version are one rejection.
@@ -294,6 +294,14 @@ pub fn growth_warning(grew: &Option<(VersionSize, VersionSize)>) -> String {
 /// round the operator allowed, every return counts.
 const FREE_RETURNS: usize = 2;
 
+/// The version a return judges. An epic records no anchor; its dispatch holds the head.
+pub fn delivered_head(root: &Path, task: &cas_types::Task) -> anyhow::Result<Option<String>> {
+    match &task.deliverables.factory_branch_anchor {
+        Some(anchor) => Ok(Some(anchor.clone())),
+        None => Ok(cas_store::RepairLimit::dispatched_head(root, &task.id)?),
+    }
+}
+
 /// Whether returning the parked delivery for `reason` is a failed round that
 /// neither a verdict nor an earlier refused return has recorded.
 pub fn unrecorded_failure(root: &Path, task: &cas_types::Task, reason: &str) -> anyhow::Result<bool> {
@@ -306,8 +314,9 @@ pub fn unrecorded_failure(root: &Path, task: &cas_types::Task, reason: &str) -> 
         if free < FREE_RETURNS { return Ok(false); }
     }
     let returned = returns.iter().filter(|(_, returned)| returned["held"] != true).map(|(at, _)| *at).max();
+    let head = delivered_head(root, task)?;
     Ok(!returns.iter().any(|(at, held)| held["held"] == true && Some(*at) > returned
-        && held["head"].as_str() == task.deliverables.factory_branch_anchor.as_deref()))
+        && held["head"].as_str() == head.as_deref()))
 }
 
 /// Refuse to start another round of a task at the limit on failed rounds.
@@ -323,8 +332,10 @@ pub fn refuse_past_limit(root: &Path, task_id: &str) -> Result<(), McpError> {
     }
 }
 
+/// A supervisor-owned epic has no worker, so its owner answers for it.
 fn delivery_worker(task: &cas_types::Task) -> Option<&str> {
-    task.deliverables.factory_branch_start.as_ref().map(|start| start.assignee.as_str()).or(task.assignee.as_deref())
+    task.deliverables.factory_branch_start.as_ref().map(|start| start.assignee.as_str())
+        .or(task.assignee.as_deref()).or(task.epic_verification_owner.as_deref())
 }
 
 /// Each field occupies its own line. Compare the whole path, including spaces.
@@ -343,20 +354,21 @@ fn cites_candidate(root: &Path, task: &cas_types::Task, head: Option<&str>, text
     { return false; }
     let delivery = &task.deliverables;
     let proof = delivery.no_delivery_close_intent.as_ref().and_then(|intent| intent.no_code_proof.as_deref());
-    let candidate = head.zip(delivery.factory_branch_start.as_ref())
-        .filter(|(head, start)| *head != start.base_sha && delivery.evidence_only.is_none()
-            && delivery.negative_result.is_none() && proof.is_none());
-    let Some((head, start)) = candidate else {
-        // A report may have an incidental checkout but its source is the recorded proof.
-        return task.external_ref.as_deref() == Some(source)
-            || proof == Some(source)
-            || delivery.evidence_only.as_ref().is_some_and(|e| e.artifact_path == source || e.reference == source)
-            || delivery.negative_result.as_ref().is_some_and(|e| e.artifact_path == source || e.reference == source);
-    };
-    if field("candidate:") != Some(head) { return false; }
-    let Ok((repo, target)) = cas_workflow::factory_delivery_wake::task_context(root, &task.id) else { return false };
-    cas_workflow::delivery_identity::DeliveryIdentity::measure(&repo, head, &target, Some(&start.base_sha))
-        .is_some_and(|delivery| delivery.paths.iter().any(|path| path == source))
+    // An epic binds its assembled head without a worker's branch start.
+    let base = delivery.factory_branch_start.as_ref().map(|start| start.base_sha.as_str());
+    let report = delivery.evidence_only.is_some() || delivery.negative_result.is_some() || proof.is_some()
+        || base.is_none() && task.execution_note.as_deref() == Some("no-code");
+    if let Some(head) = head.filter(|head| !report && base != Some(*head)) {
+        let Ok((repo, target)) = cas_workflow::factory_delivery_wake::task_context(root, &task.id) else { return false };
+        return field("candidate:") == Some(head)
+            && cas_workflow::delivery_identity::DeliveryIdentity::measure(&repo, head, &target, base)
+                .is_some_and(|delivery| delivery.paths.iter().any(|path| path == source));
+    }
+    // A report may have an incidental checkout but its source is the recorded proof.
+    task.external_ref.as_deref() == Some(source)
+        || proof == Some(source)
+        || delivery.evidence_only.as_ref().is_some_and(|e| e.artifact_path == source || e.reference == source)
+        || delivery.negative_result.as_ref().is_some_and(|e| e.artifact_path == source || e.reference == source)
 }
 
 /// From the second rejection the supervisor rules on the approach before anyone
@@ -404,7 +416,8 @@ pub fn approach_ruling_owed(root: &Path, task_id: &str, returning: Option<&str>)
     // After a permitted push the anchor can move. The rejected candidate is
     // still the one the decision must cite until the next review.
     let reviewed = if another { None } else { rounds.rejected_heads.last().and_then(|(_, head)| head.as_deref()) };
-    let head = reviewed.or(task.deliverables.factory_branch_anchor.as_deref());
+    let delivered = delivered_head(root, &task)?;
+    let head = reviewed.or(delivered.as_deref());
     if let Some(text) = text {
         match approach_ruling(text).as_deref() {
             Some("drop") => detail.push_str("\nApproach dropped. Cancel this task instead of sending a repair."),

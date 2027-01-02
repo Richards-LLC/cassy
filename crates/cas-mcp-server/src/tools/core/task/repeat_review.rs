@@ -16,7 +16,7 @@ pub use cas_landing::repair_hold::{is_repair_hold, mismatch_brief};
 pub use cas_review_facts::rejections::{refuse_past_limit, require_review, settle};
 pub(crate) use cas_review_facts::rejections::{RepairAdmission, admit_repair, approach_ruling_owed, supervisor_returns};
 use cas_review_facts::rejections::{
-    APPROACH_ANSWERS, ask_operator, fails_delivery, outside_factory,
+    APPROACH_ANSWERS, ask_operator, delivered_head, fails_delivery, outside_factory,
     solo_session, unrecorded_failure, repair_brief, verified_review_artifact,
 };
 #[cfg(any(test, feature = "test-support"))]
@@ -76,7 +76,7 @@ fn record_return(
     crate::store::open_event_store(root)?.record(&Event::new(
         EventType::TaskNoteAdded, EventEntityType::Task, &task.id, format!("Delivery returned by the supervisor: {}", task.id),
     ).with_session(supervisor_id).with_metadata(serde_json::json!({
-        "supervisor_return":{"reason":reason, "head":task.deliverables.factory_branch_anchor, "rejection":rejection, "held":held, "free":!rejection && !fails_delivery(reason), "operator":operator}})))?;
+        "supervisor_return":{"reason":reason, "head":delivered_head(root, task)?, "rejection":rejection, "held":held, "free":!rejection && !fails_delivery(reason), "operator":operator}})))?;
     Ok(())
 }
 

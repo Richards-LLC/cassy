@@ -41,6 +41,17 @@ impl RepairLimit {
         Ok(Self::read(cas_dir, task_id, false, "")?.map(|rounds| rounds.rejected_heads).unwrap_or_default())
     }
 
+    /// The head under review in the task's latest dispatch, as its verdict will record it.
+    pub fn dispatched_head(cas_dir: &Path, task_id: &str) -> Result<Option<String>> {
+        let conn = crate::shared_db::shared_connection(&cas_dir.join("cas.db"))?;
+        let conn = crate::shared_db::lock_connection(&conn)?;
+        if !conn.table_exists(None, "verification_dispatches")? { return Ok(None); }
+        let latest: Option<(String, Option<String>)> = conn.query_row(
+            "SELECT id, repository_proof FROM verification_dispatches WHERE task_id = ?1
+             ORDER BY requested_at DESC, id DESC LIMIT 1", [task_id], |row| Ok((row.get(0)?, row.get(1)?))).optional()?;
+        Ok(latest.and_then(|(id, proof)| reviewed_head(&conn, Some(&id), proof.as_deref())))
+    }
+
     pub fn review_scope_path(root: &Path, dispatch: &str) -> std::path::PathBuf {
         root.join("verification-scopes").join(format!("{dispatch}.json"))
     }

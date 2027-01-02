@@ -236,6 +236,55 @@ async fn no_code_repeat_review_requires_the_delivered_reference() {
     assert_eq!(f.task(id).status, TaskStatus::Open);
 }
 
+/// The second rejection is a recorded verdict, or the supervisor's own return
+/// while that review is still open.
+#[tokio::test]
+async fn a_twice_rejected_supervisor_epic_is_released_by_a_ruling_on_its_bound_head() {
+    use cas_types::{RepositoryProofBoundary, Verification, VerificationProofBoundary, VerificationProvenance, VerificationStatus};
+    let mut env = TestEnvGuard::temp_home();
+    let owner = "nocode-supervisor-session";
+    for second_recorded in [true, false] {
+        let f = fixture(&mut env, "main");
+        let id = "cas-6bad-epic";
+        let mut epic = assigned(id, TaskType::Epic, "main");
+        epic.status = TaskStatus::AwaitingMerge;
+        epic.assignee = None;
+        epic.epic_verification_owner = Some(owner.into());
+        f.put(&epic);
+        let first = f.foreign_tip.clone();
+        let head = git(f.dir.path(), &["commit-tree", &format!("{first}^{{tree}}"), "-p", &first, "-m", "repair"]);
+        for (round, head, recorded) in [(1, &first, true), (2, &head, second_recorded)] {
+            let repo = f.dir.path().display().to_string();
+            let proof = VerificationProofBoundary::task_at(RepositoryProofBoundary {
+                head_commit: head.clone(), state_digest: "b".repeat(64), peer_premerge: None,
+                repository_root: repo.clone(), worktree_root: repo, target_branch: Some("main".into()), anchor_commits: vec![],
+            });
+            let dispatch = cas_store::create_verification_dispatch_bound(&f.cas_dir(), id, owner, owner,
+                &proof, chrono::Utc::now() + chrono::Duration::minutes(10), false).unwrap();
+            if !recorded { continue; }
+            let mut verdict = Verification::new(format!("ver-epic-{round}"), id.into());
+            verdict.status = VerificationStatus::Rejected;
+            verdict.provenance = VerificationProvenance::SupervisorDirect;
+            verdict.agent_id = Some(owner.into());
+            verdict.issuer_agent_id = Some(owner.into());
+            verdict.dispatch_id = Some(dispatch.id.clone());
+            crate::mcp::test_fixtures::premerge_verification::record_supervisor_rejection(&f.cas_dir(), &verdict, &dispatch);
+        }
+        env.set("CAS_AGENT_ROLE", "supervisor");
+        let request = |reason: String| f.supervisor.task(Parameters(serde_json::from_value(serde_json::json!({
+            "action":"request_changes", "id":id, "reason":reason,
+        })).unwrap()));
+        let held = request("The review found a stale claim".into()).await.unwrap_err();
+        assert!(held.message.contains(&format!("candidate: {head}\nworker: {owner}")), "{held}");
+        let rule = |candidate: &str, source: &str| format!("approach: simplify\ncandidate: {candidate}\nworker: {owner}\nsource: {source}\ncorrection: guard the claim\nrationale: one owner per row");
+        for invalid in [rule(&"c".repeat(40), "other.rs"), rule(&head, "unrelated.rs")] {
+            request(invalid).await.unwrap_err();
+        }
+        request(rule(&head, "other.rs")).await.unwrap();
+        assert_eq!(f.task(id).status, TaskStatus::Open);
+    }
+}
+
 #[tokio::test]
 async fn repeat_review_admits_repair_without_published_table_cas_09b9() {
     let mut env = TestEnvGuard::temp_home();

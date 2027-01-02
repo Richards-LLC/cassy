@@ -853,6 +853,49 @@ fn lint_still_catches_genuine_commented_out_code() {
 }
 
 #[test]
+fn lint_ignores_prose_and_literal_macro_examples_but_flags_real_calls() {
+    let examples = r###"fn render_template() {
+    // The cas:full_name tag goes through `super::md::emit_cas_full_name_tag`
+    // so a value containing literal `-->` / CR / LF is sanitized before it
+    // can corrupt the surrounding <!-- keep github-repo --> markers.
+    // Plain string substitutions (OWNER / REPO / FULL_NAME) appear inside
+    // markdown table cells where backtick-quoting is sufficient; if the
+    // future RepoRef::from_owner_slash_repo loosens, revisit.
+    let inline = "todo!() and dbg!(x)"; // not unimplemented!()
+    /* dbg!(
+       todo!() */
+    let fixture = r#"
+fn stub() { unimplemented!() }
+    "#;
+}
+"###;
+    let calls = "fn real() {\n    \
+        let url = \"// todo!()\"; dbg!(url);\n    \
+        assert!(ready, \"dbg!()\", todo!());\n    \
+        /* note */ unimplemented!(\"later\")\n}\n";
+
+    let dir = init_repo_with_diffs(&[("examples.rs", examples), ("calls.rs", calls)]);
+    git_dc5d(dir.path(), &["checkout", "-b", "task"]);
+    commit_all_dc5d(dir.path(), "examples and calls");
+    std::fs::remove_file(dir.path().join("examples.rs")).unwrap();
+
+    let LightweightLintOutcome::Fail(message) =
+        run_lightweight_structural_lint_with_scope(dir.path(), Some("main"))
+    else {
+        panic!("executable macros must fail lint");
+    };
+    assert!(!message.contains("examples.rs"), "{message}");
+    assert!(message.contains("found 3 violation(s)"), "{message}");
+    for finding in [
+        "calls.rs line +2: `dbg!()`",
+        "calls.rs line +3: `todo!()`",
+        "calls.rs line +4: `unimplemented!()`",
+    ] {
+        assert!(message.contains(finding), "missing {finding}: {message}");
+    }
+}
+
+#[test]
 fn comment_run_classifier_separates_code_from_prose() {
     let code: Vec<String> = COMMENTED_OUT_CODE_6
         .lines()

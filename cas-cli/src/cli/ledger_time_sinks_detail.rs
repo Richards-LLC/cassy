@@ -35,9 +35,9 @@ pub(super) fn build(
     root: &Path,
     db: &Connection,
     events: &[QualityEvent],
+    project_events: &[QualityEvent],
     window: Span,
-    agents: &[Agent],
-    identities: &[Agent],
+    (agents, identities): (&[Agent], &[Agent]),
     waterfall: &Measure<Waterfall>,
 ) -> Detail {
     let delivery_waterfall = measured(delivery::build(root, db, window));
@@ -49,7 +49,7 @@ pub(super) fn build(
         ci_load: measured(ci_load(root, window)),
         review_deliveries: measured(review_deliveries(db, events, window)),
         peer_action: measured(peer_action(db, events, window)),
-        model_cost: measured(model_cost(db, events, window, waterfall)),
+        model_cost: measured(model_cost(db, project_events, window, waterfall)),
     }
 }
 
@@ -1179,7 +1179,7 @@ fn model_cost(
         shipped_fixes_by_model: BTreeMap::new(),
         by_shipped_fix: fixed.iter().cloned().map(|task| (task, BTreeMap::new())).collect(),
         turns_without_model_identity: 0,
-        coverage: "Model-minutes are completed-turn minutes; a turn is attributed to the phase that fully contains it, and shipped fixes count every retained turn of a bug that reached main or a release in the window. Costs are lower bounds when turns lack task attribution.",
+        coverage: "Retained turns from every synced machine of this project; cloud turns that arrive without spend are not stored. Model-minutes are completed-turn minutes; a turn is attributed to the phase that fully contains it, and shipped fixes count every retained turn of a bug that reached main or a release in the window. Costs are lower bounds when turns lack task attribution.",
     };
     for event in events {
         let QualityPayload::Turn { spend, .. } = &event.payload else {
@@ -1380,7 +1380,7 @@ pub(super) fn render(out: &mut String, detail: &Detail) {
         out,
         "  Model cost: {}",
         detail.model_cost.render(|m| format!(
-            "by model {}; by phase {}; {} shipped fixes: {}; {} turns without model identity",
+            "by model {}; by phase {}; {} shipped fixes ({} without turns): {}; {} turns without model identity. {}",
             spend(&m.by_model),
             m.by_phase
                 .iter()
@@ -1388,8 +1388,10 @@ pub(super) fn render(out: &mut String, detail: &Detail) {
                 .collect::<Vec<_>>()
                 .join("; "),
             m.shipped_fix_tasks,
+            m.by_shipped_fix.values().filter(|models| models.is_empty()).count(),
             spend(&m.shipped_fixes_by_model),
-            m.turns_without_model_identity
+            m.turns_without_model_identity,
+            m.coverage
         ))
     );
 }

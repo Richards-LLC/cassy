@@ -1093,6 +1093,7 @@ dependencies = [
  "anyhow",
  "axum",
  "base64 0.22.1",
+ "cas-core",
  "cas-delivery",
  "cas-factory",
  "cas-factory-ops",

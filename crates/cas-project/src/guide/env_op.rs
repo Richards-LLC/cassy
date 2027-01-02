@@ -112,13 +112,16 @@ impl EnvOp {
     }
 
     /// `op` with only this project's token. Every other 1Password setting is dropped, including those that
-    /// pick another account or turn off masking.
+    /// pick another account or turn off masking. So is every variable with a pointer, because `op run` would
+    /// resolve it unchecked.
     fn op(&self, guide: &Guide, store: &TokenStore, caller: &Caller) -> anyhow::Result<Command> {
         anyhow::ensure!(!caller.worker, RunRefusal::Worker);
         let mut command = Command::new(installed(guide, caller, "op").ok_or(RunRefusal::NoOp)?);
         let token = store.load(&self.project.service_account)?;
-        for (name, _) in std::env::vars_os().filter(|(name, _)| name.to_string_lossy().starts_with("OP_")) {
-            command.env_remove(name);
+        for (name, value) in std::env::vars_os() {
+            if name.to_string_lossy().starts_with("OP_") || value.to_string_lossy().to_ascii_lowercase().contains("op://") {
+                command.env_remove(name);
+            }
         }
         command.env(TOKEN, token);
         Ok(command)
@@ -211,10 +214,6 @@ impl EnvOp {
     pub fn run(&self, guide: &Guide, store: &TokenStore, caller: &Caller, args: &[OsString]) -> anyhow::Result<(Command, tempfile::NamedTempFile)> {
         let (pointers, _) = self.pointers()?;
         let mut command = self.op(guide, store, caller)?;
-        // `op run` also resolves pointers it finds in its own environment, which nobody checked.
-        for (name, _) in std::env::vars_os().filter(|(_, value)| value.to_string_lossy().to_ascii_lowercase().contains("op://")) {
-            command.env_remove(name);
-        }
         // The command gets the secrets in the file, not the token that reads the whole vault.
         command.arg("run").arg("--env-file").arg(pointers.path()).args(["--", "/usr/bin/env", "-u", TOKEN, "--"]).args(args);
         Ok((command, pointers))

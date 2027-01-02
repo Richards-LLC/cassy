@@ -732,9 +732,11 @@ pub fn opencode_mirrors_prompts_notes_answers_and_failures_but_no_interrupted_tu
     assert_eq!(terminal_inputs(&values, cli).into_iter().map(|input| input.key).collect::<Vec<_>>(), ["msg_2", "msg_3"]);
 }
 
-/// Rows agy 1.6.7 wrote: the reply to a background task's wake used to be dropped.
+/// Rows agy 1.6.7 wrote: the reply to a background task's wake used to be dropped, and hook
+/// context inside a user turn used to restart it for the observer and the turn scorer.
 #[test]
 pub fn agy_mirrors_the_reply_to_a_background_wake() {
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let row = |step: u32, kind: &str, source: &str, content: &str| serde_json::json!({"step_index":step,"source":source,"type":kind,
         "status":"DONE","created_at":format!("2027-01-01T04:52:{step:02}Z"),"content":content});
     let progress = |step, content: &str, status: &str| {
@@ -762,6 +764,34 @@ pub fn agy_mirrors_the_reply_to_a_background_wake() {
     let turns = completed_turns(&values, cli);
     assert_eq!(turns.iter().map(|turn| (turn.key.as_str(), turn.text.as_str(), turn.prompt.is_some())).collect::<Vec<_>>(),
         [("7@2027-01-01T04:52:07Z", "STARTED", true), ("13@2027-01-01T04:52:13Z", "The output was BGDONE.", false)]);
+
+    let (temp, root, queue) = terminal_session(vec![]);
+    std::fs::write(root.join("config.toml"), "[factory]\ncommander_mirror_enabled = false\n").unwrap();
+    let mut agent = SqliteAgentStore::open(&root).unwrap().get("supervisor-id").unwrap();
+    agent.cc_session_id = Some("agy-session".into());
+    agent.metadata.insert("supervisor_cli".into(), "agy".into());
+    let state_dir = cas_pty::agy_state_dir().unwrap();
+    cas_pty::record_agy_conversation_in(&state_dir, "agy-session", "conv").unwrap();
+    let transcript = state_dir.join("brain/conv/.system_generated/logs/transcript.jsonl");
+    std::fs::create_dir_all(transcript.parent().unwrap()).unwrap();
+    let observe = |rows: usize| {
+        std::fs::write(&transcript, values[..rows].iter().map(|row| format!("{row}\n")).collect::<String>()).unwrap();
+        let seen = cas_observe::harness_observation::latest_turn_observations(&transcript, cli);
+        [seen.wake, seen.completion].map(|seen| seen.map(|seen| seen.at.timestamp() % 60))
+    };
+    assert_eq!([2, 6, 7, 8].map(observe),
+        [[Some(7), None], [Some(7), Some(12)], [Some(13), None], [Some(13), Some(14)]]);
+
+    scan_supervisor_replies(&root, temp.path(), "factory-1", &queue, &[agent], &mut MirrorScanState::default());
+    let scored: Vec<_> = cas_store::quality_events_after(&root, 0, 20).unwrap().into_iter()
+        .filter(|event| event.payload.kind() == "turn")
+        .map(|event| {
+            let turn = serde_json::to_value(&event.payload).unwrap();
+            let started = event.occurred_at.timestamp() % 60 - (turn["minutes"].as_f64().unwrap() * 60.0).round() as i64;
+            (started, turn["woken_by"].as_str().unwrap().to_owned(), turn["notice_kind"].as_str().unwrap().to_owned())
+        }).collect();
+    assert_eq!(scored, [(7, "terminal".to_owned(), "terminal_input".to_owned()),
+        (13, "supervisor".to_owned(), "harness_notification".to_owned())]);
 }
 
 #[test]

@@ -33,6 +33,36 @@ pub struct StoreChoiceArgs {
     pub store: Option<StoreChoice>,
 }
 
+/// The store `CAS_ROOT` names, or `None` when it is unset or `--store here`
+/// sets it aside. Discovery skips a `CAS_ROOT` that is not a directory and uses
+/// the working directory; a guarded write must refuse instead of retargeting.
+pub(super) fn explicit_root(
+    command: &str,
+    choice: Option<StoreChoice>,
+) -> anyhow::Result<Option<PathBuf>> {
+    if choice == Some(StoreChoice::Here) {
+        return Ok(None);
+    }
+    let Some(root) = cas_core::env_overlay::var_os("CAS_ROOT").map(PathBuf::from) else {
+        return Ok(None);
+    };
+    if root.is_dir() {
+        return Ok(Some(root));
+    }
+    let here = std::env::current_dir()
+        .ok()
+        .and_then(|cwd| find_cas_root_ignoring_env(&cwd).ok())
+        .map(|store| {
+            format!("\nOr write this directory's store, {}: {command} … --store here", store.display())
+        })
+        .unwrap_or_default();
+    anyhow::bail!(
+        "`{command}` not run: CAS_ROOT is set to \"{}\", which is not a directory.\n\
+         Nothing was written. Point CAS_ROOT at an existing store.{here}",
+        root.display(),
+    )
+}
+
 pub(super) fn write_root(
     command: &str,
     choice: Option<StoreChoice>,
@@ -41,11 +71,12 @@ pub(super) fn write_root(
         return Ok(Some(find_cas_root_ignoring_env(&std::env::current_dir()?)?));
     }
 
-    let resolved = find_cas_root().ok();
+    let Some(env_root) = explicit_root(command, choice)? else {
+        return Ok(find_cas_root().ok());
+    };
     match (choice, root_conflict()) {
         (None, Some(conflict)) => anyhow::bail!(refusal(command, &conflict)),
-        (Some(StoreChoice::CasRoot), Some(conflict)) => Ok(Some(conflict.env_root)),
-        _ => Ok(resolved),
+        _ => Ok(Some(env_root)),
     }
 }
 

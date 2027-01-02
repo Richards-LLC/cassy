@@ -3327,6 +3327,84 @@ fn cloud_project_set_here_refuses_without_a_local_store() {
     );
 }
 
+/// A worker whose scratch setup failed ran `cas cloud project set` with
+/// CAS_ROOT naming a missing directory; discovery fell through to the worktree's
+/// parent project and rewrote its live config. An explicit root that is not a
+/// directory now refuses before anything, startup logs included, is written.
+#[test]
+fn guarded_writes_refuse_an_unresolvable_cas_root_from_a_worktree() {
+    let temp = TempDir::new().unwrap();
+    let parent = temp.path().join("parent");
+    let store = parent.join(".cas");
+    std::fs::create_dir(&parent).unwrap();
+    cas_cmd(temp.path()).current_dir(&parent).args(["init", "--yes"]).assert().success();
+    cas::cloud::CloudConfig {
+        endpoint: "http://127.0.0.1:1".into(),
+        token: Some("fixture-token".into()),
+        ..Default::default()
+    }
+    .save_to(&store.join("cloud.json"))
+    .unwrap();
+    let worktree = store.join("worktrees/fixture");
+    for args in [
+        vec!["init", "-q"],
+        vec!["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "fixture"],
+        vec!["worktree", "add", "-q", worktree.to_str().unwrap()],
+    ] {
+        let status = std::process::Command::new("git").args(&args).current_dir(&parent).status().unwrap();
+        assert!(status.success(), "git {args:?}");
+    }
+    let not_a_directory = temp.path().join("file");
+    std::fs::write(&not_a_directory, "").unwrap();
+    let empty_directory = temp.path().join("empty");
+    std::fs::create_dir(&empty_directory).unwrap();
+
+    // Every file in the project: config, database (and so its queue) and logs.
+    let snapshot = || {
+        walkdir::WalkDir::new(&parent)
+            .into_iter()
+            .map(Result::unwrap)
+            .filter(|entry| entry.file_type().is_file())
+            .map(|entry| (entry.path().to_path_buf(), std::fs::read(entry.path()).unwrap()))
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    let run = |cas_root: Option<&std::path::Path>, args: &[&str]| {
+        let mut command = cas_cmd(temp.path());
+        command.current_dir(&worktree).args(args);
+        if let Some(root) = cas_root {
+            command.env("CAS_ROOT", root);
+        }
+        command.assert()
+    };
+    let set = ["cloud", "project", "set", "retargeted"];
+    let set_cas_root = ["cloud", "project", "set", "retargeted", "--store", "cas-root"];
+    let before = snapshot();
+    for root in [temp.path().join("missing"), "".into(), not_a_directory] {
+        for args in [&set[..], &set_cas_root, &["config", "set", "sync.min_helpful", "7"]] {
+            run(Some(&root), args)
+                .failure()
+                .stderr(predicate::str::contains(format!("CAS_ROOT is set to \"{}\"", root.display())));
+            assert!(snapshot() == before, "{args:?} with CAS_ROOT={root:?} changed the parent project");
+        }
+    }
+    let config = || std::fs::read(store.join("config.toml")).unwrap();
+    let original = config();
+    run(Some(&empty_directory), &set).failure();
+    assert_eq!(config(), original, "an empty directory is not the parent's store");
+
+    // A valid root, an unset one and an explicit `here` still write.
+    let missing = temp.path().join("missing");
+    for (root, args) in [
+        (Some(store.as_path()), ["cloud", "project", "set", "valid-root"].as_slice()),
+        (None, &["cloud", "project", "set", "unset-root"]),
+        (Some(missing.as_path()), &["cloud", "project", "set", "here-root", "--store", "here"]),
+    ] {
+        run(root, args).success();
+        let written: toml::Value = toml::from_str(std::str::from_utf8(&config()).unwrap()).unwrap();
+        assert_eq!(written["project"]["canonical_id"].as_str(), Some(args[3]));
+    }
+}
+
 /// The other half of the honesty contract: when there is nothing to
 /// disambiguate — CAS_ROOT pointing at the very store the working directory
 /// would have resolved on its own — there must be no notice at all. A banner

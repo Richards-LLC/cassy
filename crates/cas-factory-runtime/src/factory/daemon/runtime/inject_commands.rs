@@ -77,7 +77,8 @@ pub enum UrgentInject {
     /// A direct urgent queue row; its wake probe opens once it is typed.
     Row {
         delivery: Box<DirectDelivery>,
-        /// The pane's output counter before the turn break (cas-ac7e).
+        wake_detail: &'static str,
+        /// The pane's output counter before the urgent delivery (cas-ac7e).
         bytes_at_inject: u64,
     },
     /// One worker of an urgent all-workers broadcast.
@@ -244,6 +245,7 @@ impl FactoryDaemon {
                 UrgentInject::Row {
                     mut delivery,
                     bytes_at_inject,
+                    wake_detail,
                 } => {
                     let report = result.map(|outcome| match outcome {
                         cas_mux::InjectOutcome::Delivered => {
@@ -253,6 +255,7 @@ impl FactoryDaemon {
                                     pane: delivery.pane_target.clone(),
                                     target: delivery.queued.target.clone(),
                                     bytes_at_inject,
+                                    wake_detail,
                                     injected_at: std::time::Instant::now(),
                                 },
                             );
@@ -261,7 +264,7 @@ impl FactoryDaemon {
                                 outcome,
                                 channel: super::delivery::DeliveryChannel::Pty,
                                 wake: cas_store::WakeAttempt::Fired,
-                                wake_detail: Some("urgent interrupt-and-inject".to_string()),
+                                wake_detail: Some(wake_detail.to_string()),
                             }
                         }
                         cas_mux::InjectOutcome::DeferredComposerDirty => NudgeReport::not_attempted(

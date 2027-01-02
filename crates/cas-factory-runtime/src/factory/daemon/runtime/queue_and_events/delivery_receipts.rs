@@ -425,10 +425,10 @@ impl FactoryDaemon {
                 self.app.cas_dir(),
                 queued.id,
                 &queued.target,
-                super::super::prompt_queue_jobs::QueueStamp::PendingReason { reason: cas_store::PendingReason::GatedNotReady, detail: (Some(
-                    "urgent redirect typed into the pane; awaiting evidence the \
-                     interrupt granted a turn",
-                )).map(|detail| detail.to_string()) },
+                super::super::prompt_queue_jobs::QueueStamp::PendingReason {
+                    reason: cas_store::PendingReason::GatedNotReady,
+                    detail: Some("urgent redirect typed into the pane; awaiting pane output".into()),
+                },
             );
             self.lifecycle_redelivery_attempts
                 .entry(queued.id)

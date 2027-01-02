@@ -771,7 +771,7 @@ pub async fn urgent_acp_queue_steers_per_recipient_and_preserves_drafts() {
             daemon.app.adopt_worker_pane_for_test(pane);
             super::provisioning_tests::await_ready_fixture_pane(&mut daemon, name).await;
         }
-        enqueue_urgent_to(&cas_dir, target, "ACP-URGENT");
+        let urgent_id = enqueue_urgent_to(&cas_dir, target, "ACP-URGENT");
         let output = passes_per_pane(&mut daemon, Duration::from_secs(8), |echoed| {
             echoed.get(WORKER).is_some_and(|text| text.contains("ACP-URGENT"))
                 && (target == WORKER || echoed.get(OTHER).is_some_and(|text| text.contains("ACP-URGENT")))
@@ -783,10 +783,12 @@ pub async fn urgent_acp_queue_steers_per_recipient_and_preserves_drafts() {
             assert!(interrupted.find('\x03').zip(interrupted.find("ACP-URGENT"))
                 .is_some_and(|(cancel, prompt)| cancel < prompt), "{output:?}");
         } else {
+            let queue = open_prompt_queue_store(&cas_dir).unwrap();
+            let report = queue.message_delivery_report(urgent_id).unwrap().unwrap();
+            assert_eq!(report.wake_attempt_detail.as_deref(), Some("urgent steer"));
             let pane = daemon.app.mux.get(WORKER).unwrap();
             pane.deliver_user_input(b"draft", UserInputKind::KeyStream).await.unwrap();
             let id = enqueue_urgent_to(&cas_dir, target, "ACP-DRAFT");
-            let queue = open_prompt_queue_store(&cas_dir).unwrap();
             let held = passes_until(&mut daemon, Duration::from_secs(5), |_| {
                 queue.message_delivery_report(id).unwrap().is_some_and(|report|
                     report.holding_detail.as_deref() == Some(super::queue_and_events::COMPOSER_HOLD_DETAIL))

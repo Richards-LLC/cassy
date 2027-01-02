@@ -672,3 +672,51 @@ fn named_reclaim_takes_retired_slot_of_deleted_checkout_cas_a0a4() {
     let report = named();
     assert!(!target.exists(), "retired output reclaimed by name: {:?}", report.caches);
 }
+
+/// GitHub #3019: at 87% used, project A (93%) keeps its retired slot warm while
+/// project B (85%) is refused. B's admission must clear A's slot.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn admission_reclaims_retired_slot_of_project_with_higher_watermark_cas_5d897194() {
+    use cas_store::KnownRepoStore;
+    let (_env, temp, root, target, mut task, _) = retired_abandoned_slot();
+    let root_b = crate::store::init_cas_dir(&temp.path().canonicalize().unwrap().join("project-b")).unwrap();
+    for (cas, high) in [(&root, 93), (&root_b, 85)] {
+        fs::write(cas.join("config.toml"), format!(
+            "[factory]\nartifacts_root = {:?}\ntarget_cache_high_watermark_percent = {high}\ntarget_cache_min_idle_secs = 60\n",
+            temp.path().join("artifacts"),
+        )).unwrap();
+    }
+    crate::store::known_repos::ensure_host_schema().unwrap();
+    let registry = crate::store::known_repos::open_host_known_repo_store().unwrap();
+    for cas in [&root, &root_b] { registry.upsert(cas.parent().unwrap()).unwrap(); }
+
+    let gib = 1_u64 << 30;
+    let disk = |path: &Path, policy| capacity_status_with(path, policy, |_| {
+        let available = if target.exists() { 120 } else { 260 } * gib;
+        Ok(crate::fs_space::FsSpace { total_bytes: 926 * gib, available_bytes: available, free_bytes: available })
+    });
+    let config = |cas: &Path| crate::config::Config::load(cas).unwrap().factory();
+    let admit = || {
+        let _ = fs::remove_file(root_b.join("build-guard-admission-gc.json"));
+        crate::factory_build_guard::evaluate(32, Some(0.0), 0, 1, 4)
+            .with_disk_probe(&root_b, &config(&root_b), None, disk)
+    };
+
+    let report = reclaim_scratch_for_admission(&root, TargetCachePolicy::from(config(&root)), disk).unwrap();
+    assert_eq!(report.caches[0].disposition, CacheDisposition::Retained, "below its owner's watermark: {report:?}");
+
+    let tasks = crate::store::open_task_store(&root).unwrap();
+    task.status = cas_types::TaskStatus::InProgress;
+    tasks.update(&task).unwrap();
+    let refusal = admit().refusal_message();
+    assert!(target.exists(), "a reopened task keeps its slot");
+    let named = format!("in project {} at {}", root.parent().unwrap().display(), target.display());
+    assert!(refusal.contains(&named), "{refusal}");
+
+    task.status = cas_types::TaskStatus::Closed;
+    tasks.update(&task).unwrap();
+    let admitted = admit();
+    assert!(!target.exists(), "{}", admitted.refusal_message());
+    assert!(admitted.violations().is_empty(), "{:?}", admitted.violations());
+}

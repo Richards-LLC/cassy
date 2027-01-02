@@ -830,14 +830,15 @@ pub enum FactoryCommands {
 pub enum FactoryGcCommands {
     /// Show the same factory GC report as the coordination gc_report action.
     Report,
-    /// Inspect open files host-wide and reclaim one retired target (macOS only).
-    /// Requires terminal confirmation and may cause macOS privacy prompts.
+    /// Inspect open files host-wide and reclaim retired targets (macOS only).
+    /// Run in the project that owns them. Repeat --target to reclaim several
+    /// after one terminal confirmation. May cause macOS privacy prompts.
     #[cfg(target_os = "macos")]
     DeepReclaim {
         #[arg(required_unless_present = "target", conflicts_with = "target")]
         worker: Option<String>,
         #[arg(long, value_name = "ABSOLUTE_PATH", required_unless_present = "worker")]
-        target: Option<std::path::PathBuf>,
+        target: Vec<std::path::PathBuf>,
     },
     /// Run the same cleanup as coordination gc_cleanup.
     ///

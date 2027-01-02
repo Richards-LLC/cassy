@@ -300,6 +300,63 @@ pub fn reclaim_scratch_for_admission(
     Ok(report)
 }
 
+/// Reclaim other registered projects' retired slots on the filesystem that
+/// refuses this project's admission, until `relieved`. The requester's lower
+/// watermarks apply; each owner's idle window, retention, locks, process and
+/// task guards still decide what may go.
+pub fn reclaim_sibling_slots(
+    cas_root: &Path,
+    filesystem: &Path,
+    policy: TargetCachePolicy,
+    probe: impl Fn(&Path, TargetCachePolicy) -> io::Result<FilesystemCapacity>,
+    relieved: impl Fn() -> bool,
+) -> Vec<(PathBuf, TargetCacheReport)> {
+    let mut reports = Vec::new();
+    for sibling in sibling_slot_roots(cas_root, filesystem) {
+        if relieved() { break; }
+        let attempt = crate::config::Config::load(&sibling).map_err(io::Error::other).and_then(|config| {
+            let mut owner = TargetCachePolicy::from(config.factory());
+            owner.high_watermark_percent = owner.high_watermark_percent.min(policy.high_watermark_percent);
+            owner.low_watermark_percent = owner.low_watermark_percent.min(policy.low_watermark_percent);
+            reclaim_scratch_for_admission(&sibling, owner, |path, owner| {
+                crate::factory_scratch::ensure_same_filesystem(path, filesystem).map_err(io::Error::other)?;
+                // The requester is already refused, whatever this owner reserves.
+                Ok(FilesystemCapacity { pressure: true, ..probe(path, owner)? })
+            })
+        });
+        match attempt {
+            Ok(report) => reports.push((sibling, report)),
+            Err(error) => tracing::warn!(%error, project = %sibling.display(), "sibling slot reclaim deferred"),
+        }
+    }
+    reports
+}
+
+/// Registered stores, other than `cas_root`, with build slots on `filesystem`.
+/// An unregistered requester, such as a scratch or test store, has none.
+fn sibling_slot_roots(cas_root: &Path, filesystem: &Path) -> Vec<PathBuf> {
+    use crate::store::known_repos::{host_cas_dir, open_host_known_repo_store, privacy_protected};
+    use cas_store::KnownRepoStore;
+    let Ok(own) = cas_root.canonicalize() else { return Vec::new() };
+    if !host_cas_dir().join("cas.db").is_file() { return Vec::new(); }
+    let roots: std::collections::BTreeSet<PathBuf> = open_host_known_repo_store().ok()
+        .and_then(|store| store.list().ok())
+        .into_iter().flatten()
+        .map(|repo| repo.path.join(".cas"))
+        .filter(|root| *root == own || !privacy_protected(&root.join("config.toml")))
+        .filter_map(|root| root.canonicalize().ok())
+        .collect();
+    if !roots.contains(&own) { return Vec::new(); }
+    #[cfg(unix)]
+    return roots.into_iter().filter(|root| {
+        let slots = owner::slot_directory(root);
+        *root != own && !privacy_protected(&slots) && slots.is_dir()
+            && crate::factory_scratch::ensure_same_filesystem(&slots, filesystem).is_ok()
+    }).collect();
+    #[cfg(not(unix))]
+    { let _ = filesystem; Vec::new() }
+}
+
 /// cas-49163: a worker target unbuilt this long is idle for [`reclaim_idle`],
 /// even when the configured pressure-time window is longer.
 const IDLE_RECLAIM_SECS: u64 = 30 * 60;

@@ -50,6 +50,17 @@ worktree observed in the OS process table (cwd, command line, or open target
 file), recent writes, and the configured newest-cache retention count. It
 rechecks liveness, recency, and containment immediately before each mutation.
 
+Watermarks are per project, but the disk is shared. When a project's own cleanup
+leaves its build admission refused, Cassy also reclaims retired slots of the other
+registered projects on that filesystem, using the lower of the two projects'
+watermarks. Each owner's idle window, locks, process and task checks still apply.
+If the disk still refuses, G-135 names the largest kept caches with their size,
+reason, owning project and path.
+
+On macOS, `cas factory gc deep-reclaim --target <absolute-path>` reclaims a named
+target. Run it in a terminal, in the project that owns the target. Repeat
+`--target` to reclaim several after one confirmation.
+
 Eligible paths are exact, non-symlink `target/` children of the repository root
 or a known factory worktree, plus the configured project's exact
 `<scratch_root>/<project-key>/targets/<worker>` paths. Scratch cleanup holds

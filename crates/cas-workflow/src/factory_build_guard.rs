@@ -61,15 +61,22 @@ fn admission_gc_cooling_down(cas_root: &Path, disk: &FilesystemCapacity) -> Opti
     cooling.then_some(attempt)
 }
 
-/// The largest caches a cleanup kept, each with its size and reason.
-fn largest_holders(report: &crate::factory_target_cache::TargetCacheReport) -> Vec<String> {
-    let mut kept: Vec<_> = report.caches.iter().filter(|cache| cache.bytes > 0).collect();
-    kept.sort_by_key(|cache| std::cmp::Reverse(cache.bytes));
-    kept.into_iter().take(REFUSAL_RECLAIMABLE_DIRS).map(|cache| format!(
-        "{} {:.1}GiB ({})",
+/// The largest caches a cleanup kept, each with its size, reason, owning
+/// project and path.
+fn largest_holders(reports: &[(PathBuf, crate::factory_target_cache::TargetCacheReport)]) -> Vec<String> {
+    let mut kept: Vec<_> = reports.iter()
+        .flat_map(|(root, report)| report.caches.iter().map(move |cache| (root, cache)))
+        .filter(|(_, cache)| cache.bytes > 0
+            && cache.disposition != crate::factory_target_cache::CacheDisposition::Reclaimed)
+        .collect();
+    kept.sort_by_key(|(_, cache)| std::cmp::Reverse(cache.bytes));
+    kept.into_iter().take(REFUSAL_RECLAIMABLE_DIRS).map(|(root, cache)| format!(
+        "{} {:.1}GiB ({}) in project {} at {}",
         cache.worktree.file_name().unwrap_or(cache.worktree.as_os_str()).to_string_lossy(),
         cache.bytes as f64 / 1024_f64.powi(3),
         cache.reason,
+        root.parent().unwrap_or(root).display(),
+        cache.path.display(),
     )).collect()
 }
 
@@ -229,7 +236,9 @@ impl BuildGuardSnapshot {
         }
     }
 
-    fn with_disk_probe(
+    /// Measure the disk with `probe` and, when it refuses this admission, run
+    /// the scratch GC here and then on the other projects sharing the disk.
+    pub fn with_disk_probe(
         mut self,
         cas_root: &Path,
         config: &FactoryConfig,
@@ -272,7 +281,7 @@ impl BuildGuardSnapshot {
         } else if pressured.is_some() {
             // One attempt per admission, with the same provenance, quiet-window,
             // warm retention and nonblocking destructive locks as manual GC.
-            let reclaimed = match crate::factory_target_cache::reclaim_scratch_for_admission(
+            let own = crate::factory_target_cache::reclaim_scratch_for_admission(
                 cas_root,
                 policy,
                 |path, policy| {
@@ -287,33 +296,34 @@ impl BuildGuardSnapshot {
                     }
                     probe(path, policy)
                 },
-            ) {
-                Ok(report) => {
-                    eprintln!(
-                        "Build guard scratch GC: reclaimed {} bytes from {} target(s); warm, live and unverifiable targets retained",
-                        report.reclaimed_bytes,
-                        report
-                            .caches
-                            .iter()
-                            .filter(|cache| cache.disposition
-                                == crate::factory_target_cache::CacheDisposition::Reclaimed)
-                            .count(),
-                    );
-                    if report.reclaimed_bytes == 0 {
-                        self.holders = largest_holders(&report);
-                    }
-                    Some(report.reclaimed_bytes)
-                }
-                Err(error) => {
-                    eprintln!("Build guard scratch GC deferred: {error}");
-                    None
-                }
-            };
+            );
+            let completed = own.is_ok();
+            let mut reports = Vec::new();
+            match own {
+                Ok(report) => reports.push((cas_root.to_path_buf(), report)),
+                Err(error) => eprintln!("Build guard scratch GC deferred: {error}"),
+            }
+            // The disk is shared: another project's retired slots can hold it
+            // above this project's watermark while below their owner's.
+            reports.extend(crate::factory_target_cache::reclaim_sibling_slots(
+                cas_root, existing, policy, &probe,
+                || measure().is_ok_and(|disk| !disk_pressure(&disk, lanes)),
+            ));
+            let reclaimed: u64 = reports.iter().map(|(_, report)| report.reclaimed_bytes).sum();
+            eprintln!(
+                "Build guard scratch GC: reclaimed {reclaimed} bytes from {} target(s) in {} project(s); warm, live and unverifiable targets retained",
+                reports.iter().flat_map(|(_, report)| &report.caches)
+                    .filter(|cache| cache.disposition
+                        == crate::factory_target_cache::CacheDisposition::Reclaimed)
+                    .count(),
+                reports.len(),
+            );
+            self.holders = largest_holders(&reports);
             // Even a partial cleanup or competing GC may have freed capacity.
             // Never credit planned/logical bytes as actual filesystem headroom.
             self.disk = Some(measure());
             // A deferred GC is retried; only a completed attempt starts the cooldown.
-            if let (Some(reclaimed), Some(Ok(disk))) = (reclaimed, &self.disk) {
+            if let (true, Some(Ok(disk))) = (completed, &self.disk) {
                 record_admission_gc(cas_root, reclaimed, &self.holders, disk);
             }
         }
@@ -387,7 +397,7 @@ impl BuildGuardSnapshot {
                             if self.holders.is_empty() {
                                 String::new()
                             } else {
-                                format!(". Cleanup freed nothing; largest holders: {}", self.holders.join(", "))
+                                format!(". Cleanup did not free enough; largest kept caches: {}", self.holders.join(", "))
                             },
                         ));
                     }

@@ -23,7 +23,7 @@ pub(super) fn execute(
         }
         #[cfg(target_os = "macos")]
         FactoryGcCommands::DeepReclaim { worker, target } => {
-            return deep_reclaim(cas_root, worker.as_deref(), target.as_deref());
+            return deep_reclaim(cas_root, worker.as_deref(), target);
         }
         FactoryGcCommands::Cleanup {
             force,
@@ -76,13 +76,15 @@ pub(super) fn execute(
 }
 
 #[cfg(target_os = "macos")]
-fn deep_reclaim(cas_root: &Path, worker: Option<&str>, target: Option<&Path>) -> Result<()> {
+fn deep_reclaim(cas_root: &Path, worker: Option<&str>, targets: &[std::path::PathBuf]) -> Result<()> {
     use std::io::IsTerminal;
 
-    let label = match (worker, target) {
-        (Some(worker), None) => format!("{worker:?}"),
-        (None, Some(target)) if target.is_absolute() => format!("{target:?}"),
-        _ => bail!("deep reclaim requires one worker name or one exact absolute target path"),
+    let label = match (worker, targets) {
+        (Some(worker), []) => format!("{worker:?}"),
+        (None, [_, ..]) if targets.iter().all(|target| target.is_absolute()) => {
+            targets.iter().map(|target| format!("{target:?}")).collect::<Vec<_>>().join(", ")
+        }
+        _ => bail!("deep reclaim requires one worker name or exact absolute target paths"),
     };
     let stdin = std::io::stdin();
     if !stdin.is_terminal() {
@@ -99,15 +101,21 @@ fn deep_reclaim(cas_root: &Path, worker: Option<&str>, target: Option<&Path>) ->
         if !crate::factory_target_cache::retirement::deep_reclaim(cas_root, worker)? {
             bail!("retained target for {worker:?}; inspect the factory log for the reason and size");
         }
-    } else if let Some(target) = target {
-        let report = crate::factory_target_cache::deep_reclaim_target(cas_root, target)?;
-        if let Some(record) = report.caches.first() {
-            if record.disposition != crate::factory_target_cache::CacheDisposition::Reclaimed {
-                bail!("retained {label} ({} bytes): {}", record.bytes, record.reason);
-            }
-        } else {
-            bail!("{}", report.remediation);
+    }
+    // One refusal must not strand the rest of an approved batch.
+    let mut kept = Vec::new();
+    for target in targets {
+        match crate::factory_target_cache::deep_reclaim_target(cas_root, target) {
+            Ok(report) => match report.caches.first() {
+                Some(record) if record.disposition == crate::factory_target_cache::CacheDisposition::Reclaimed => {}
+                Some(record) => kept.push(format!("retained {target:?} ({} bytes): {}", record.bytes, record.reason)),
+                None => kept.push(report.remediation),
+            },
+            Err(error) => kept.push(format!("retained {target:?}: {error}")),
         }
+    }
+    if !kept.is_empty() {
+        bail!("{}", kept.join("\n"));
     }
     eprintln!("Target cleanup completed for {label}.");
     Ok(())
@@ -148,6 +156,18 @@ mod tests {
     use super::*;
     use clap::Parser;
     use std::time::Duration;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn named_recovery_command_parses_and_batches_targets_cas_5d897194() {
+        let command = format!("{} --target /b",
+            crate::factory_target_cache::TERMINAL_RECLAIM_COMMAND.replace("<absolute-path>", "/a"));
+        let cli = crate::cli::Cli::try_parse_from(command.split(' ')).unwrap();
+        let Some(crate::cli::Commands::Factory(args)) = cli.command else { panic!("not a factory command") };
+        let Some(super::super::FactoryCommands::Gc { command: FactoryGcCommands::DeepReclaim { worker, target }, .. }) = args.command
+            else { panic!("not deep-reclaim") };
+        assert_eq!((worker, target), (None, vec!["/a".into(), "/b".into()]));
+    }
 
     #[test]
     fn gc_cleanup_reclaims_expired_host_artifacts_cas_f1b7() {

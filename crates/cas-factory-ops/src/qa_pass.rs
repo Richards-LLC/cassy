@@ -1055,7 +1055,7 @@ pub fn split_qa_issues(issues_json: Option<&str>) -> Result<(Vec<PreExistingIssu
             }
             let mut triage: cas_types::FindingTriage = item.get("triage").cloned()
                 .map(|mut triage| {
-                    for replaced in cas_types::FindingTriage::replace_unknown_words(&mut triage, false) {
+                    for replaced in cas_types::FindingTriage::replace_unknown_words(&mut triage) {
                         tracing::warn!(%replaced, "Unknown triage word in a QA finding");
                     }
                     triage

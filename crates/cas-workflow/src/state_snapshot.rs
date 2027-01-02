@@ -1267,21 +1267,37 @@ pub fn wake_line(row: &cas_store::QueuedPrompt) -> String {
 }
 
 fn notice_wake_line(kind: &str, detail: &str, id: i64) -> String {
-    let task = crate::prompt_revalidation::first_task_id_token(detail);
+    let (task, outcome) = if kind == "advisory_verification" {
+        let (task, verdict) = advisory_verdict(detail);
+        (task, verdict.unwrap_or_else(|| format!("run inbox_poll notification_id={id}")))
+    } else {
+        let outcome = detail.strip_prefix("Task ").and_then(|rest| rest.split_once(": ")).map_or(detail, |(_, outcome)| outcome);
+        let end = [". ", "; "].into_iter().filter_map(|stop| outcome.find(stop)).min().unwrap_or(outcome.len());
+        (crate::prompt_revalidation::first_task_id_token(detail), outcome[..end].trim_end_matches('.').to_string())
+    };
     let head = match &task {
         Some(task) => format!("wake: {} {}", short(kind, 25), short(task, 35)),
         None => format!("wake: {}", short(kind, 25)),
     };
     let tail = format!(" (msg {id}) · state below");
-    let outcome = detail.strip_prefix("Task ").and_then(|rest| rest.split_once(": ")).map_or(detail, |(_, outcome)| outcome);
-    let end = [". ", "; "].into_iter().filter_map(|stop| outcome.find(stop)).min().unwrap_or(outcome.len());
     let room = 120usize.saturating_sub(head.chars().count() + tail.chars().count() + 3);
-    let clause = short(outcome[..end].trim_end_matches('.'), room);
+    let clause = short(&outcome, room);
     if clause.is_empty() {
         format!("{head}{tail}")
     } else {
         format!("{head} · {clause}{tail}")
     }
+}
+
+fn advisory_verdict(detail: &str) -> (Option<String>, Option<String>) {
+    let header = detail.lines().next().unwrap_or_default();
+    let Some((task, rest)) = header.strip_prefix("Advisory review for ").and_then(|rest| rest.split_once(" (")) else {
+        return (None, None);
+    };
+    let verdict = rest.split_once("): ").map(|(_, status)| status).filter(|status| {
+        status.parse::<cas_types::VerificationStatus>().is_ok_and(|known| known.to_string() == *status)
+    });
+    (crate::prompt_revalidation::first_task_id_token(task), verdict.map(str::to_string))
 }
 
 /// The hook omits a body whose wake was typed, so the wake itself says what to do: a detached

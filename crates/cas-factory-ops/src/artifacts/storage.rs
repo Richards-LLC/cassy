@@ -250,7 +250,8 @@ pub(super) fn read_local_verified_text(
     None
 }
 
-pub(super) fn persist_fetched_bytes(
+/// Write one file atomically into the task's own artifact directory.
+pub fn persist_task_bytes(
     roots: &PublishRoots,
     file_name: &str,
     bytes: &[u8],

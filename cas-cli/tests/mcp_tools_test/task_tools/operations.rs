@@ -1847,30 +1847,60 @@ async fn task_notes_reject_forged_compaction_without_mutation() {
     assert_eq!(after.updated_at, before.updated_at);
 }
 
+/// cas-033a: a worker note over the cap keeps its whole text as a file of the
+/// worker's own task; anything else over the cap changes nothing.
 #[tokio::test]
-async fn task_note_cap_rejects_without_mutating_the_task() {
+async fn task_note_over_cap_attaches_to_the_workers_own_task_or_records_nothing() {
     let mut test_env = TestEnvGuard::temp_home();
-    let (temp, core) = setup_cas(&mut test_env);
+    let (temp, core) = setup_cas_as(&mut test_env, AgentRole::Worker);
     let cas_dir = temp.path().join(".cas");
-    std::fs::write(&cas_dir.join("config.toml"), "[factory]\nnote_max_chars = 7\n")
-        .expect("write test factory config");
+    let artifacts = temp.path().join("artifacts");
+    std::fs::write(
+        cas_dir.join("config.toml"),
+        format!("[factory]\nnote_max_chars = 400\nartifacts_root = \"{}\"\n", artifacts.display()),
+    )
+    .expect("write test factory config");
 
     let task_store = open_task_store(&cas_dir).expect("open task store");
-    let task = Task::new("cas-note-cap".to_string(), "note cap task".to_string());
-    task_store.add(&task).expect("add note cap task");
-
-    let error = core
-        .cas_task_notes(Parameters(TaskNotesRequest {
-            id: task.id.clone(),
-            note: "12345678".to_string(),
-            note_type: "progress".to_string(),
+    for (id, assignee) in [("cas-note-own", "test-agent"), ("cas-note-other", "someone-else")] {
+        let mut task = Task::new(id.to_string(), "note cap task".to_string());
+        task.assignee = Some(assignee.to_string());
+        task_store.add(&task).expect("add note cap task");
+    }
+    let add = async |id: &str, note_type: &str, note: &str| {
+        core.cas_task_notes(Parameters(TaskNotesRequest {
+            id: id.to_string(),
+            note: note.to_string(),
+            note_type: note_type.to_string(),
             supervisor_override: None,
             reason: None,
         }))
         .await
-        .expect_err("over-cap task note must be rejected");
+    };
+    let notes = |id: &str| task_store.get(id).expect("read task").notes;
+    let exact: String = "synthetic évidence ".chars().cycle().take(400).collect();
+    let over = format!("{exact}!");
 
-    assert_eq!(task_store.get(&task.id).expect("read unchanged task").notes, "");
+    add("cas-note-other", "progress", &over).await.expect_err("another worker's task");
+    add("cas-note-own", "platform_proof", &over).await.expect_err("a parsed proof is never cut");
+    std::fs::write(&artifacts, "not a directory").unwrap();
+    add("cas-note-own", "progress", &over).await.expect_err("attachment storage failed");
+    std::fs::remove_file(&artifacts).unwrap();
+    assert_eq!((notes("cas-note-own"), notes("cas-note-other")), (String::new(), String::new()));
+
+    add("cas-note-own", "progress", &exact).await.expect("a note at the cap");
+    assert!(notes("cas-note-own").ends_with(&exact));
+    assert!(!artifacts.exists(), "a note at the cap needs no attachment");
+
+    add("cas-note-own", "discovery", &over).await.expect("an over-cap worker note");
+    let directory = cas::config::project_factory_artifacts_root(&cas_dir, &artifacts).join("cas-note-own");
+    let files: Vec<_> = std::fs::read_dir(directory).unwrap().map(|entry| entry.unwrap().path()).collect();
+    assert_eq!(files.len(), 1, "{files:?}");
+    assert_eq!(std::fs::read_to_string(&files[0]).unwrap(), over);
+    let recorded = notes("cas-note-own");
+    let preview = recorded.split_once("DISCOVERY ").expect("discovery note").1;
+    assert!(preview.chars().count() <= 400, "{preview}");
+    assert!(preview.ends_with(&format!("{}]", files[0].display())), "{preview}");
 }
 
 #[tokio::test]

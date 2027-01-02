@@ -382,52 +382,106 @@ async fn message_requires_a_non_empty_summary() {
         .expect_err("blank summary must be rejected");
 }
 
+/// cas-033a: at each cap a worker message is queued as written; one over it is
+/// queued as a fitting preview whose path holds the exact text. Without an own
+/// task or a contained directory, nothing is queued or stored.
+#[cfg(unix)]
 #[tokio::test(flavor = "current_thread")]
-async fn message_cap_rejects_before_queueing() {
-    let _env = TestEnvGuard::temp_home();
+async fn worker_over_cap_message_attaches_to_its_own_task_or_sends_nothing_cas_033a() {
+    let mut env = TestEnvGuard::temp_home();
+    env.set("CAS_AGENT_ROLE", "worker");
     let temp = tempfile::tempdir().expect("temporary Cassy root");
     let cas_root = temp.path().join(".cas");
     std::fs::create_dir_all(&cas_root).expect("Cassy root");
+    let artifacts = temp.path().join("artifacts");
     std::fs::write(
         cas_root.join("config.toml"),
-        "[factory]\nmessage_max_chars = 5\n",
+        format!(
+            "[factory]\nmessage_max_chars = 400\nmessage_max_chars_escalation = 450\nartifacts_root = \"{}\"\n",
+            artifacts.display()
+        ),
     )
     .expect("write test factory config");
 
     let agents = crate::store::open_agent_store(&cas_root).expect("agent store");
     agents.init().expect("agent store init");
-    let mut worker = Agent::new("worker-id".to_string(), "worker-a".to_string());
-    worker.role = AgentRole::Worker;
-    agents.register(&worker).expect("register worker");
-    let mut supervisor = Agent::new("supervisor-id".to_string(), "supervisor".to_string());
-    supervisor.role = AgentRole::Supervisor;
-    agents.register(&supervisor).expect("register supervisor");
+    for (id, name, role) in [
+        ("worker-id", "worker-a", AgentRole::Worker),
+        ("supervisor-id", "supervisor", AgentRole::Supervisor),
+    ] {
+        let mut agent = Agent::new(id.to_string(), name.to_string());
+        agent.role = role;
+        agent.factory_session = Some("factory-a".to_string());
+        agents.register(&agent).expect("register agent");
+    }
+    let tasks = crate::store::open_task_store(&cas_root).expect("task store");
+    tasks.init().expect("task store init");
+    for (id, assignee) in [("cas-0001", "worker-a"), ("cas-0002", "worker-b")] {
+        let mut task = Task::new(id.to_string(), "evidence".to_string());
+        task.status = TaskStatus::InProgress;
+        task.assignee = Some(assignee.to_string());
+        tasks.add(&task).expect("add task");
+    }
 
     let core = crate::server::CasCore::with_daemon(cas_root.clone(), None, None);
-    core.set_agent_id_for_testing(worker.id);
+    core.set_agent_id_for_testing("worker-id".to_string());
     #[cfg(feature = "mcp-proxy")]
     let service = CasService::new(core, None);
     #[cfg(not(feature = "mcp-proxy"))]
     let service = CasService::new(core);
+    let send = async |task_id: Option<&str>, blocker: bool, body: &str| {
+        let request = serde_json::from_value(serde_json::json!({
+            "action": "message", "target": "supervisor", "task_id": task_id,
+            "blocker": blocker, "summary": "synthetic evidence", "message": body,
+        }))
+        .expect("worker message request");
+        service.message_send(request).await
+    };
+    let prompts = || {
+        crate::store::open_prompt_queue_store(&cas_root)
+            .expect("prompt queue")
+            .poll_all(10)
+            .expect("queued messages")
+            .into_iter()
+            .map(|row| row.prompt)
+            .collect::<Vec<_>>()
+    };
+    let project = crate::config::project_factory_artifacts_root(&cas_root, &artifacts);
+    let own = project.join("cas-0001");
+    let body = |seed: &str, length: usize| -> String {
+        format!("{seed} <cas-tag> ").chars().chain("évidence ".chars().cycle()).take(length).collect()
+    };
 
-    let request: AgentRequest = serde_json::from_value(serde_json::json!({
-        "action": "message",
-        "target": "supervisor",
-        "task_id": "cas-449b",
-        "summary": "short summary",
-        "message": "123456",
-    }))
-    .expect("over-cap message request");
-    let error = service
-        .message_send(request)
-        .await
-        .expect_err("over-cap message must be rejected");
+    send(Some("cas-0002"), false, &body("foreign", 401)).await.expect_err("another worker's task");
+    let outside = tempfile::tempdir().expect("outside directory");
+    std::fs::create_dir_all(&project).unwrap();
+    std::os::unix::fs::symlink(outside.path(), &own).unwrap();
+    send(Some("cas-0001"), false, &body("escape", 401)).await.expect_err("storage leaves the task");
+    std::fs::remove_file(&own).unwrap();
+    assert!(prompts().is_empty(), "a refused message is not queued");
+    assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 0);
+    assert!(!project.join("cas-0002").exists());
 
-    let rows = crate::store::open_prompt_queue_store(&cas_root)
-        .expect("prompt queue")
-        .poll_all(10)
-        .expect("queued messages");
-    assert!(rows.is_empty(), "rejected message must not be queued: {rows:?}");
+    // The second pair omits task_id, as nearly half of refused messages did.
+    for (task_id, blocker, limit) in [(Some("cas-0001"), false, 400), (None, true, 450)] {
+        let exact = body(&format!("exact {limit}"), limit);
+        send(task_id, blocker, &exact).await.expect("a message at the cap");
+        assert!(!own.exists(), "a message at the cap needs no attachment");
+        let inline = exact.replace("<cas-", "&lt;cas-");
+        assert!(prompts().iter().any(|prompt| prompt.contains(&inline)));
+
+        let over = body(&format!("over {limit}"), limit + 1);
+        send(task_id, blocker, &over).await.expect("an over-cap worker message");
+        let files: Vec<_> = std::fs::read_dir(&own).unwrap().map(|entry| entry.unwrap().path()).collect();
+        assert_eq!(files.len(), 1, "{files:?}");
+        assert_eq!(std::fs::read_to_string(&files[0]).unwrap(), over);
+        let rows = prompts();
+        let prompt = rows.iter().find(|prompt| prompt.starts_with(&format!("over {limit} &lt;cas-"))).expect("preview");
+        let pointer = format!("{}]", files[0].display());
+        let end = prompt.find(&pointer).expect("the preview names the attachment") + pointer.len();
+        assert!(prompt[..end].chars().count() <= limit, "{prompt}");
+        std::fs::remove_dir_all(&own).unwrap();
+    }
 }
 
 /// cas-6ee6 (GH #1006 item 1): a supervisor ruling over the cap is

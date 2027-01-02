@@ -21,6 +21,7 @@ impl CasService {
     pub(in crate::tools::service) async fn owned_message_send(
         &self, sender: &cas_types::Agent, target: &str, summary: &str, message: &str,
         reply: Option<i64>, urgent: bool, kind: Option<&str>, blocker: bool, attachment: Option<&str>,
+        over_cap_refusal: Option<&str>,
     ) -> Result<Option<CallToolResult>, McpError> {
         if ["operator", "all_workers", "director", "owner"].iter().any(|reserved| target.eq_ignore_ascii_case(reserved))
             || (sender.role != cas_types::AgentRole::Worker && target.eq_ignore_ascii_case("supervisor"))
@@ -31,6 +32,7 @@ impl CasService {
             .map_err(|e| Self::error(ErrorCode::INTERNAL_ERROR, e.to_string()))?
             .map_err(|e| Self::error(ErrorCode::INVALID_REQUEST, e))?;
         let Some((recipient, label)) = route else { return Ok(None) };
+        if let Some(refusal) = over_cap_refusal { return Err(Self::error(ErrorCode::INVALID_PARAMS, refusal)); }
         if urgent { return Err(Self::error(ErrorCode::INVALID_REQUEST, "Direct cross-machine train mail cannot interrupt a pane")); }
         let body = self.peer_body(message, attachment).await?;
         let body = peer_mailbox::attach_message_intent(&body, kind.or(reply.map(|_| "answer")), blocker)
@@ -65,6 +67,7 @@ impl CasService {
     pub(in crate::tools::service) async fn worker_peer_message_send(
         &self, sender: &cas_types::Agent, target: &str, summary: &str, message: &str,
         in_reply_to: Option<i64>, escalation: bool, kind: Option<&str>, attachment: Option<&str>,
+        over_cap_refusal: Option<&str>,
     ) -> Result<Option<CallToolResult>, McpError> {
         if LOCAL_TARGETS.iter().any(|local| target.eq_ignore_ascii_case(local))
             || target.starts_with("supervisor:") || target.starts_with("commander:")
@@ -90,9 +93,11 @@ impl CasService {
         let body = peer_mailbox::attach_message_intent(&body, intent, false)
             .map_err(|e| Self::error(ErrorCode::INVALID_PARAMS, e))?;
         let (sender, target, summary) = (sender.clone(), target.to_string(), summary.to_string());
+        let over_cap_refusal = over_cap_refusal.map(str::to_string);
         let sent = crate::tools::service::mutation_receipt::spawn_blocking(move || -> Result<Option<(String, peer_mailbox::SendReceipt)>, String> {
             let directory = peer_mailbox::WorkerDirectory::load(&root, &sender.id)?;
             let Some(to) = directory.resolve(&target)? else { return Ok(None) };
+            if let Some(refusal) = over_cap_refusal { return Err(refusal); }
             if !directory.matches_local(&sender) { return Err("worker sender registration is not live or does not match Cloud identity".into()); }
             directory.pair(&sender.id, &to.agent_id)?;
             let queue = crate::store::open_prompt_queue_store(&root).map_err(|e| e.to_string())?;
@@ -147,7 +152,7 @@ impl CasService {
             return Ok(None);
         }
         if let Some(sent) = self.owned_message_send(sender, target, summary, message, in_reply_to,
-            urgent, kind, blocker, attachment).await? { return Ok(Some(sent)); }
+            urgent, kind, blocker, attachment, None).await? { return Ok(Some(sent)); }
         let cas_root = self.inner.cas_root.clone();
         let qualified = target.contains('@');
         let explicit_account_peer = target

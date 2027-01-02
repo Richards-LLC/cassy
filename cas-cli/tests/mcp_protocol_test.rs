@@ -2135,7 +2135,9 @@ fn guide_entry_saved_in_the_cli_is_read_and_edited_over_mcp() {
     let entry = |args: &[&str]| serde_json::from_slice::<Value>(&run(args)).unwrap();
 
     run(&["init", "--yes", "--no-integrations"]);
-    let mut client = McpTestClient::spawn_command(command());
+    let mut server = command();
+    server.env("CAS_SESSION_ID", "guide-caller");
+    let mut client = McpTestClient::spawn_command(server);
     client.initialize();
     let token = format!("ghp_{}", "a1B2c3D4e5F6".repeat(3));
     for key in ["apply", "local_only", token.as_str()] {
@@ -2216,7 +2218,39 @@ fn guide_entry_saved_in_the_cli_is_read_and_edited_over_mcp() {
         std::fs::create_dir_all(workflow.parent().unwrap()).unwrap();
         std::fs::write(&workflow, "name: Deploy").unwrap();
         assert!(Command::new("git").arg("add").arg(&workflow).current_dir(&project).status().unwrap().success());
+        let mut refused_as = |caller: &str| {
+            for request in [json!({"action":"onboard"}), json!({"action":"onboard", "plan":{}, "apply":true})] {
+                let refused = guide_tool(request);
+                assert_eq!(refused["isError"], true, "{caller}");
+                assert_eq!(refused["structuredContent"]["kind"], "unsafe", "{caller}: {refused}");
+            }
+        };
+        refused_as("unregistered");
+        let agents = cas::store::open_agent_store(&project.join(".cas")).unwrap();
+        let mut agent = cas::types::Agent::new("guide-caller".into(), "guide-caller".into());
+        agents.register(&agent).unwrap();
+        use cas::types::AgentRole::{Director, Standard, Supervisor, Worker};
+        for role in [Standard, Director, Worker] {
+            agent.role = role;
+            agents.update(&agent).unwrap();
+            refused_as(&format!("{role:?}"));
+        }
+        agent.role = Supervisor;
+        agents.update(&agent).unwrap();
+        let shell = |role: Option<&str>| {
+            let mut cli = command();
+            cli.args(["--json", "guide", "onboard"]).env("CAS_AGENT_ID", "guide-caller");
+            if let Some(role) = role {
+                cli.env("CAS_AGENT_ROLE", role);
+            }
+            let output = cli.output().unwrap();
+            (output.status.success(), serde_json::from_slice::<Value>(&output.stdout).unwrap())
+        };
+        let (allowed, refusal) = shell(None);
+        assert!(!allowed);
+        assert_eq!(refusal["kind"], "unsafe");
         let mut plan = entry(&["guide", "onboard"]);
+        assert_eq!(shell(Some("supervisor")), (true, plan.clone()));
         assert_eq!(plan, guide_tool(json!({"action":"onboard"}))["structuredContent"]);
         assert_eq!(plan["status"], "preview");
         assert!(plan["capabilities"].as_array().unwrap().contains(&json!("sync")));

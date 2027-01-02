@@ -6,7 +6,8 @@ Cassy uses your Hitchhiker's Guide checkout for the CLI, MCP and Commander.
 
 From a registered Cassy checkout, run `cas guide onboard` or call the `guide`
 MCP tool with `{"action":"onboard"}`. This previews the project without saving.
-Supervisors can onboard only their own project, and workers cannot onboard.
+You can run the command yourself. An agent must be a supervisor, and over MCP a
+registered one, and can onboard only its own project.
 
 Review `entry.project`, `changed`, `missing` and the infrastructure summary in
 `infra`. Fill in owners, documentation, procedures and deployment details in

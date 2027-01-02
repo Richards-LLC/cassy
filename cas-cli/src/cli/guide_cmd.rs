@@ -193,7 +193,7 @@ fn run(cmd: &GuideCommands) -> Result<Value> {
         GuideCommands::Show { project } => guide_ops::show(project)?,
         GuideCommands::Onboard { plan, apply, local_only } => {
             let plan = plan.as_deref().map(read_document).transpose()?;
-            guide_ops::onboard(&caller(), &current_project()?, plan.as_ref(), *apply, *local_only)?
+            guide_ops::onboard(&caller(), crate::harness_policy::is_supervisor_from_env(), &current_project()?, plan.as_ref(), *apply, *local_only)?
         }
         GuideCommands::Preview { project } => {
             let root = match project {

@@ -33,7 +33,11 @@ fn read_revision(document: &Value) -> Result<Option<&str>, GuideError> {
     }
 }
 
-pub fn onboard(caller: &Caller, root: &Path, plan: Option<&Value>, apply: bool, local_only: bool) -> Result<Value, GuideError> {
+/// `supervisor` is the caller's proven role. An agent without it is refused, whatever else is unknown about it.
+pub fn onboard(caller: &Caller, supervisor: bool, root: &Path, plan: Option<&Value>, apply: bool, local_only: bool) -> Result<Value, GuideError> {
+    if caller.agent && !supervisor {
+        return Err(GuideError::Unsafe { reason: "an agent must be a registered supervisor to onboard its project; ask the supervisor to run this" });
+    }
     if local_only && !apply {
         return Err(invalid("local_only", "only applies when saving an approved plan"));
     }
@@ -127,15 +131,13 @@ impl CasService {
 
     pub(super) async fn guide_onboard(&self, req: GuideRequest) -> Result<CallToolResult, McpError> {
         let current = self.inner.cas_root.parent().unwrap_or(&self.inner.cas_root).to_path_buf();
-        // Only agents call MCP. A registered worker stays a worker even when the server's environment names no role.
-        let env = Caller::from_env(Some(current.clone()));
-        let worker = env.worker || self.server_caller().is_some_and(|agent| agent.role == crate::types::AgentRole::Worker);
-        let caller = Caller { agent: true, worker, ..env };
+        let caller = Caller { agent: true, ..Caller::from_env(Some(current.clone())) };
+        let supervisor = self.server_caller().is_some_and(|agent| agent.role == crate::types::AgentRole::Supervisor);
         answered(move || {
             if req.project.is_some() || req.entry.is_some() || req.scope.is_some() {
                 return Err(invalid("plan", "onboard uses the current project. Pass edits in plan.entry.project"));
             }
-            onboard(&caller, &current, req.plan.as_ref(), req.apply.unwrap_or_default(), req.local_only.unwrap_or_default())
+            onboard(&caller, supervisor, &current, req.plan.as_ref(), req.apply.unwrap_or_default(), req.local_only.unwrap_or_default())
         }).await
     }
 

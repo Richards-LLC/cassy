@@ -201,11 +201,22 @@ pub(super) fn execute_queue(args: &CloudQueueArgs, cli: &Cli, cas_root: &Path) -
         })();
         return execute_queue_migrate_to_team(cas_root, cli.json, apply, team_rows.as_ref().map(|(t, d)| (t.as_slice(), d.as_slice())), &mut io::stdout());
     }
-    let queue = SyncQueue::open(cas_root)?;
-    queue.init()?;
+    let queue = if args.dry_run {
+        SyncQueue::open_read_only(cas_root)?
+    } else {
+        let queue = SyncQueue::open(cas_root)?;
+        queue.init()?;
+        queue
+    };
 
     if args.purge_team_owned || args.purge_pull_echoes {
-        let config = CloudConfig::load_from_cas_dir_inheriting_user_credentials(cas_root)?;
+        let config = if args.dry_run {
+            let mut config = CloudConfig::load_from_cas_dir(cas_root)?;
+            if let Ok(user) = CloudConfig::load_user() { config.inherit_credentials_from(&user); }
+            config
+        } else {
+            CloudConfig::load_from_cas_dir_inheriting_user_credentials(cas_root)?
+        };
         let team_id = config.active_team_id().unwrap_or_default();
         let project_id = crate::cloud::resolve_canonical_id_for_sync(cas_root).unwrap_or_default();
         let (flag, reason) = if args.purge_pull_echoes {
@@ -219,7 +230,7 @@ pub(super) fn execute_queue(args: &CloudQueueArgs, cli: &Cli, cas_root: &Path) -
             }
             // Read-only: the team's current rows for this project.
             let syncer = crate::cloud::CloudSyncer::new_for_project(
-                std::sync::Arc::new(SyncQueue::open(cas_root)?),
+                std::sync::Arc::new(if args.dry_run { SyncQueue::open_read_only(cas_root)? } else { SyncQueue::open(cas_root)? }),
                 config.clone(),
                 crate::cloud::CloudSyncerConfig::default(),
                 project_id.clone(),
@@ -503,8 +514,8 @@ pub(super) fn execute_queue_rebuild(queue: &SyncQueue, args: &CloudQueueArgs, js
     } else {
         writeln!(out, "Rebuilt: {refreshed} refreshed, {current} current, {skipped} skipped")?;
     }
-    // Current rows need no attention; --json lists them.
-    let shown: Vec<_> = rows.iter().filter(|row| row.status != QueueRebuildStatus::Current).collect();
+    let mut shown: Vec<_> = rows.iter().collect();
+    shown.sort_by_key(|row| row.status == QueueRebuildStatus::Current);
     for row in shown.iter().take(args.limit) {
         let status = match row.status {
             QueueRebuildStatus::Current => "current",

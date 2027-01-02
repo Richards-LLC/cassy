@@ -298,6 +298,9 @@ fn queue_rebuild_refreshes_stale_text_and_keeps_revision_guards() {
     let temp = TempDir::new().unwrap();
     let root = crate::store::init_cas_dir(temp.path()).unwrap();
     crate::cloud::set_canonical_id_in_config_toml(&root, "rebuild").unwrap();
+    let mut config = crate::cloud::CloudConfig::default();
+    config.set_team("team-1", "team-1");
+    config.save_to_cas_dir(&root).unwrap();
     let tasks = crate::store::open_task_store_local(&root).unwrap();
     let queue = SyncQueue::open(&root).unwrap();
     queue.init().unwrap();
@@ -321,6 +324,21 @@ fn queue_rebuild_refreshes_stale_text_and_keeps_revision_guards() {
     entry.content = "secret text".into();
     entry.share = Some(crate::types::ShareScope::Private);
     entries.add(&entry).unwrap();
+    // Neither a team this project left nor a held rule may receive new text.
+    let mut task = tasks.get("cas-other").unwrap();
+    task.id = "cas-old-team".into();
+    tasks.add(&task).unwrap();
+    queue.enqueue_for_team(EntityType::Task, &task.id, SyncOperation::Upsert,
+        Some(r#"{"scope":"project"}"#), "team-0").unwrap();
+    let mut rule = crate::types::Rule::new("rule-held".into(), "queued rule".into());
+    rule.origin_project = Some("rebuild".into());
+    queue.enqueue_for_team(EntityType::Rule, &rule.id, SyncOperation::Upsert,
+        Some(&serde_json::to_string(&rule).unwrap()), "team-1").unwrap();
+    rule.content = "held edit".into();
+    crate::store::open_rule_store_local(&root).unwrap().add(&rule).unwrap();
+    let receipt = crate::store::SyncingRuleStore::receipt_path(temp.path(), &rule.id);
+    std::fs::create_dir_all(receipt.parent().unwrap()).unwrap();
+    std::fs::write(&receipt, r#"["held",""]"#).unwrap();
 
     let snapshot = || queue.list_all(10).unwrap().into_iter()
         .map(|row| (row.entity_id.clone(), row)).collect::<std::collections::BTreeMap<_, _>>();
@@ -342,7 +360,7 @@ fn queue_rebuild_refreshes_stale_text_and_keeps_revision_guards() {
     };
 
     let preview = run(&["--dry-run"]);
-    assert_eq!((&preview["stale"], &preview["skipped"]), (&2.into(), &2.into()), "{preview}");
+    assert_eq!((&preview["stale"], &preview["skipped"]), (&2.into(), &4.into()), "{preview}");
     for (id, row) in &snapshot() {
         assert_eq!(row.payload, before[id].payload, "a dry run must not write");
     }
@@ -359,7 +377,14 @@ fn queue_rebuild_refreshes_stale_text_and_keeps_revision_guards() {
     let after = snapshot();
     assert!(after["cas-other"].payload.as_deref().unwrap().contains("fresh note"));
     assert_eq!(after["cas-gone"].payload, before["cas-gone"].payload);
-    assert_eq!(after["private"].payload, before["private"].payload);
+    for id in ["private", "cas-old-team", "rule-held"] {
+        assert_eq!(after[id].payload, before[id].payload, "{id}");
+    }
+    let args = CloudQueueArgs::try_parse_from(["queue", "--rebuild", "--dry-run"]).unwrap();
+    let mut text = Vec::new();
+    super::queue::execute_queue_rebuild(&queue, &args, false, &mut text).unwrap();
+    let text = String::from_utf8(text).unwrap();
+    assert!(text.contains(&format!("{conflict} current: task cas-conflict")), "{text}");
     for (id, row) in &after {
         assert_eq!(without_text(row), without_text(&before[id]), "only the text may change");
     }
@@ -367,6 +392,23 @@ fn queue_rebuild_refreshes_stale_text_and_keeps_revision_guards() {
 
     for other in [&["--retry"][..], &["--clear"], &["--prune", "1"]] {
         assert!(CloudQueueArgs::try_parse_from([&["queue", "--rebuild"], other].concat()).is_err());
+    }
+}
+
+#[test]
+fn queue_previews_do_not_initialize_the_queue() {
+    use clap::Parser;
+    let temp = TempDir::new().unwrap();
+    let root = crate::store::init_cas_dir(temp.path()).unwrap();
+    let conn = rusqlite::Connection::open(root.join("cas.db")).unwrap();
+    conn.execute_batch("DROP TABLE IF EXISTS sync_queue").unwrap();
+    let count = || conn.query_row("SELECT COUNT(*) FROM sqlite_master WHERE name = 'sync_queue'",
+        [], |row| row.get::<_, i64>(0)).unwrap();
+    let cli = crate::cli::try_parse_from_with_wordmark(["cas", "--json", "cloud", "queue"]).unwrap();
+    for flag in ["--rebuild", "--purge-team-owned"] {
+        let args = CloudQueueArgs::try_parse_from(["queue", flag, "--dry-run"]).unwrap();
+        execute_queue(&args, &cli, &root).unwrap();
+        assert_eq!(count(), 0, "{flag}");
     }
 }
 

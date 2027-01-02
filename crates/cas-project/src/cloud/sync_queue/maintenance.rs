@@ -1,3 +1,6 @@
+use std::collections::HashSet;
+use std::path::Path;
+
 use chrono::{Duration, Utc};
 use rusqlite::params;
 
@@ -5,12 +8,15 @@ use cas_store::{SqliteRuleStore, SqliteSkillStore, SqliteStore, SqliteTaskStore,
 use rusqlite::Connection;
 use serde::Serialize;
 
+use crate::cloud::CloudConfig;
 use crate::cloud::sync_queue::{EntityType, SyncQueue};
 use crate::error::CasError;
-use crate::store::load_canonical_sync_payload;
+use crate::store::foreign_project_guard::ForeignProjectGuard;
 use crate::store::share_policy::{
     eligible_for_team_entry, eligible_for_team_rule, eligible_for_team_skill,
+    origin_is_foreign_or_unknown,
 };
+use crate::store::{SyncingRuleStore, load_canonical_sync_payload};
 use crate::types::{Scope, Skill};
 
 const MAX_AUTOMATIC_NETWORK_REARMS: i32 = 1;
@@ -101,23 +107,64 @@ pub enum QueueRebuildStatus {
     Skipped,
 }
 
+/// What an ordinary save may upload from this project now.
+struct UploadPolicy {
+    active_team: Option<String>,
+    local_project: Option<String>,
+    rule_guard: ForeignProjectGuard,
+    held_rules: HashSet<String>,
+}
+
+impl UploadPolicy {
+    fn load(conn: &Connection, cas_dir: &Path) -> Result<Self, CasError> {
+        let project_root = cas_dir.parent().unwrap_or(cas_dir);
+        let rules = conn
+            .prepare("SELECT DISTINCT entity_id FROM sync_queue WHERE entity_type = 'rule'")?
+            .query_map([], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Self {
+            active_team: CloudConfig::load_from_cas_dir(cas_dir)?.active_team_id(),
+            local_project: crate::cloud::resolve_canonical_id(cas_dir),
+            rule_guard: ForeignProjectGuard::for_project_root(project_root),
+            held_rules: rules
+                .into_iter()
+                .filter(|id| SyncingRuleStore::is_held(project_root, id))
+                .collect(),
+        })
+    }
+}
+
 /// The text an ordinary save would queue for this row now, or why there is none.
 fn stored_payload(
     conn: &Connection,
+    policy: &UploadPolicy,
     entity_type: EntityType,
     id: &str,
     scope: Scope,
-    for_team: bool,
+    team: &str,
 ) -> Result<String, String> {
+    if !team.is_empty() && policy.active_team.as_deref() != Some(team) {
+        return Err("queued for a team this project no longer uploads to".to_string());
+    }
+    if entity_type == EntityType::Rule && policy.held_rules.contains(id) {
+        return Err("rule is on hold".to_string());
+    }
+    let refused = |reason: &str| Err(StoreError::Other(reason.to_string()));
     let read = || -> Result<(String, bool), StoreError> {
         Ok(match entity_type {
             EntityType::Entry => {
                 let (_, entry) = SqliteStore::stored_entry(conn, id)?
                     .ok_or_else(|| StoreError::EntryNotFound(id.to_string()))?;
+                if entry.tags.iter().any(|tag| tag == "user-prompt") {
+                    return refused("prompt captures stay local");
+                }
                 (serde_json::to_string(&entry)?, eligible_for_team_entry(&entry))
             }
             EntityType::Rule => {
                 let rule = SqliteRuleStore::get_on(conn, id)?;
+                if policy.rule_guard.check_rule(&rule.content, &rule.tags).is_some() {
+                    return refused("rule names another project");
+                }
                 (serde_json::to_string(&rule)?, eligible_for_team_rule(&rule))
             }
             EntityType::Skill => {
@@ -130,13 +177,24 @@ fn stored_payload(
                     load_canonical_sync_payload(task, scope == Scope::Global, Some(""), false)?;
                 (wire.payload, wire.current_team_id.is_some())
             }
-            other => return Err(StoreError::Other(format!("{other} rows are not rebuilt"))),
+            other => return refused(&format!("{other} rows are not rebuilt")),
         })
     };
     match read() {
-        // The local row may have become private since it was queued.
-        Ok((_, false)) if for_team => Err("no longer shared with the team".to_string()),
-        Ok((payload, _)) => Ok(payload),
+        Ok((_, false)) if !team.is_empty() => Err("no longer shared with the team".to_string()),
+        Ok((payload, _)) => {
+            let body: serde_json::Value =
+                serde_json::from_str(&payload).map_err(|error| error.to_string())?;
+            if body["scope"] != "global"
+                && origin_is_foreign_or_unknown(
+                    body["origin_project"].as_str(),
+                    policy.local_project.as_deref(),
+                )
+            {
+                return Err("owned by another project".to_string());
+            }
+            Ok(payload)
+        }
         Err(
             StoreError::EntryNotFound(_)
             | StoreError::RuleNotFound(_)
@@ -151,14 +209,17 @@ impl SyncQueue {
     /// Replace the text of queued task, memory, rule and skill upserts (all of
     /// them when `ids` is empty) with the local rows. Nothing else of a queue
     /// row changes, and `sync_revisions` is not touched: only a pull settles a
-    /// refused revision. The write lock keeps a concurrent save from queueing
-    /// newer text between the read and the update.
+    /// refused revision. Rows an ordinary save would not upload now are skipped.
     pub fn rebuild_payloads(
         &self,
         ids: &[i64],
         dry_run: bool,
     ) -> Result<Vec<QueueRebuildRow>, CasError> {
         let mut conn = self.conn.lock().unwrap();
+        if !Self::has_queue_table(&conn)? {
+            return Ok(Vec::new());
+        }
+        let policy = UploadPolicy::load(&conn, &self.cas_dir)?;
         let tx = conn.transaction_with_behavior(if dry_run {
             rusqlite::TransactionBehavior::Deferred
         } else {
@@ -166,7 +227,7 @@ impl SyncQueue {
         })?;
         let queued = {
             let mut stmt = tx.prepare(
-                "SELECT id, entity_type, entity_id, payload, COALESCE(team_id, '') != ''
+                "SELECT id, entity_type, entity_id, payload, COALESCE(team_id, '')
                  FROM sync_queue
                  WHERE operation = 'upsert' AND entity_type IN ('task', 'entry', 'rule', 'skill')
                  ORDER BY id",
@@ -177,26 +238,25 @@ impl SyncQueue {
                     row.get::<_, String>(1)?,
                     row.get::<_, String>(2)?,
                     row.get::<_, Option<String>>(3)?,
-                    row.get::<_, bool>(4)?,
+                    row.get::<_, String>(4)?,
                 ))
             })?
             .collect::<Result<Vec<_>, _>>()?
         };
         let mut rows = Vec::new();
-        for (id, kind, entity_id, queued_payload, for_team) in queued {
+        for (id, kind, entity_id, queued_payload, team) in queued {
             let Some(entity_type) = EntityType::parse(&kind) else { continue };
             if !ids.is_empty() && !ids.contains(&id) {
                 continue;
             }
             let json = |raw: &str| serde_json::from_str::<serde_json::Value>(raw).ok();
             let queued_json = queued_payload.as_deref().and_then(json);
-            // Tasks and skills store no scope; the queued text is its authority.
             let scope = match queued_json.as_ref().and_then(|body| body.get("scope")?.as_str()) {
                 Some("global") => Scope::Global,
                 _ => Scope::Project,
             };
             let (status, reason) =
-                match stored_payload(&tx, entity_type, &entity_id, scope, for_team) {
+                match stored_payload(&tx, &policy, entity_type, &entity_id, scope, &team) {
                     Err(reason) => (QueueRebuildStatus::Skipped, Some(reason)),
                     Ok(payload) if queued_json.is_some() && queued_json == json(&payload) => {
                         (QueueRebuildStatus::Current, None)

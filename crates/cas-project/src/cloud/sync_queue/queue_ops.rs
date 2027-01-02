@@ -135,9 +135,6 @@ pub(super) fn remove_legacy_team_upsert_row(
     Ok(())
 }
 
-/// Remove the legacy team upsert. `Some` when Cloud had refused it on a stale
-/// revision, with its recorded outcome: only a pull settles that refusal, so
-/// the caller hands it to [`keep_revision_conflict`] on the row that replaces it.
 pub(super) fn take_legacy_revision_conflict(
     conn: &Connection,
     entity_type: EntityType,
@@ -157,8 +154,6 @@ pub(super) fn take_legacy_revision_conflict(
     Ok(conflict)
 }
 
-/// Mark a routed row with the refusal its legacy twin carried. A refusal the
-/// routed row already holds is its own and stays.
 pub(super) fn keep_revision_conflict(
     conn: &Connection,
     entity_type: EntityType,

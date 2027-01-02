@@ -867,9 +867,6 @@ impl SyncQueue {
             .as_deref()
             .map(|team_id| (team_id, intent.previous_project_id.as_deref()));
         let current_route = current_team_id.map(|team_id| (team_id, current_project_id));
-        // A team row from before project-keyed identities (NULL project) is the
-        // same upload as the routed row written below. Left beside it, it stays
-        // frozen with old text, so fold it in on every routed write.
         let legacy_conflict = match current_route {
             Some((team_id, Some(_))) if authored_here => {
                 take_legacy_revision_conflict(&tx, EntityType::Task, &intent.entity_id, team_id)?

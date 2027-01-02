@@ -142,6 +142,14 @@ impl SyncQueue {
             .map(|origin| origin.unwrap_or_else(|| "unknown".to_string())))
     }
 
+    fn has_queue_table(conn: &Connection) -> Result<bool, CasError> {
+        Ok(conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sync_queue')",
+            [],
+            |row| row.get(0),
+        )?)
+    }
+
     /// Initialize the sync queue tables
     pub fn init(&self) -> Result<(), CasError> {
         let conn = self.conn.lock().unwrap();

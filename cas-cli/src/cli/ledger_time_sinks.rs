@@ -230,8 +230,8 @@ pub(super) fn build(
     db: &Connection,
     mut events: Vec<QualityEvent>,
     agents: &[Agent],
-    since: Time,
-    until: Time,
+    roles: &BTreeMap<String, AgentRole>,
+    (since, until): Span,
 ) -> Result<TimeSinks> {
     // Import stores this project's synced rows under the empty project key. Cost
     // views count all of them; timing views join this host's agents and leases,
@@ -256,11 +256,7 @@ pub(super) fn build(
             ..
         } = &event.payload
         {
-            match agents
-                .iter()
-                .find(|a| Some(&a.id) == event.actor.as_ref())
-                .map(|a| a.role)
-            {
+            match event.actor.as_ref().and_then(|id| roles.get(id)) {
                 Some(AgentRole::Supervisor) => {
                     supervisor.turns += 1;
                     supervisor.no_op += usize::from(*no_op);
@@ -310,7 +306,7 @@ pub(super) fn build(
         missing_duration,
     };
     let phase_waterfall = measured(waterfall(db, &events, (since, until)));
-    let detail = detail::build(root, db, &events, &project_events, (since, until), agents, &phase_waterfall);
+    let detail = detail::build(root, db, &events, &project_events, (since, until), (agents, roles), &phase_waterfall);
     let mut out = TimeSinks {
         phase_waterfall,
         worker_minutes: measured(workers(db, &events, agents, (since, until))),

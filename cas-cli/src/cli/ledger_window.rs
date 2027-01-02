@@ -1,9 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 
 use anyhow::{Result, ensure};
-use cas_store::{FrictionSource, QualityPayload, SqliteAgentStore};
+use cas_store::{EventStore, FrictionSource, QualityEvent, QualityPayload, SqliteAgentStore};
+use cas_types::{Agent, AgentRole, AgentStatus, EventType};
 use chrono::{DateTime, Utc};
 use rusqlite::Connection;
 use serde::Serialize;
@@ -86,6 +88,10 @@ pub(super) fn build(root: &Path, since: DateTime<Utc>, until: DateTime<Utc>) -> 
         .filter(|row| row.occurred_at >= since && row.occurred_at < until)
         .collect();
     let mut ledger = aggregate("window".into(), false, Some(since), Some(until), &events);
+    let conn = Arc::new(Mutex::new(db));
+    ledger.wake_classification_missing_inputs = super::missing_wake_reasons(&conn, &events);
+    let retired = retired_agents(&conn);
+    let db = conn.lock().map_err(|_| anyhow::anyhow!("scorecard database lock poisoned"))?;
     ledger.inbox_notices_by_kind = super::inbox_notices_by_kind(&db, Some(since), Some(until), true)?;
     ledger.slips = super::slips::compute(&history, super::slips::read(root), root.parent().unwrap_or(root),
         |at| at >= since && at < until);
@@ -110,10 +116,12 @@ pub(super) fn build(root: &Path, since: DateTime<Utc>, until: DateTime<Utc>) -> 
     } else {
         Ok(Vec::new())
     };
-    let (wakes, time_sinks) = match agents {
-        Ok(agents) => (
-            measured(wakes(&agents, &db, since, until)),
-            measured(super::time_sinks::build(root, &db, history, &agents, since, until)),
+    let known = agents.map_err(anyhow::Error::from)
+        .and_then(|agents| Ok((registrations(&db, &agents, retired?)?, agents)));
+    let (wakes, time_sinks) = match known {
+        Ok((registrations, agents)) => (
+            measured(wakes(&registrations, &turn_harnesses(&history), &db, since, until)),
+            measured(super::time_sinks::build(root, &db, history, &agents, &roles(&registrations), (since, until))),
         ),
         Err(error) => (unknown(error.to_string()), unknown(error.to_string())),
     };
@@ -161,7 +169,97 @@ fn refusals(db: &Connection, since: DateTime<Utc>, until: DateTime<Utc>, merges:
     Ok(found)
 }
 
-fn wakes(agents: &[cas_types::Agent], db: &Connection, since: DateTime<Utc>, until: DateTime<Utc>) -> Result<BTreeMap<String, WakeLatency>> {
+/// Identities kept by retirement events; `last_heartbeat` holds the retirement time.
+fn retired_agents(conn: &Arc<Mutex<Connection>>) -> Result<Vec<Agent>> {
+    {
+        let db = conn.lock().map_err(|_| anyhow::anyhow!("scorecard database lock poisoned"))?;
+        if !db.table_exists(None, "events")? { return Ok(Vec::new()) }
+    }
+    Ok(cas_store::SqliteEventStore::with_connection(Arc::clone(conn))
+        .list_by_type(EventType::AgentShutdown, i64::MAX as usize)?.iter()
+        .filter_map(|event| {
+            let mut agent = crate::ui::factory::daemon::runtime::retired_identity(event)?;
+            agent.last_heartbeat = event.created_at;
+            Some(agent)
+        }).collect())
+}
+
+/// One registration of an agent and when it ended; `None` while it still runs.
+struct Registration {
+    name: String,
+    role: AgentRole,
+    ended_at: Option<DateTime<Utc>>,
+    harness: Option<String>,
+}
+type Registrations = BTreeMap<(String, DateTime<Utc>), Registration>;
+
+/// Every retained registration, from the agent store, retirements and session ends.
+/// A session end is the real end: the registry row and retirement event come later.
+fn registrations(db: &Connection, agents: &[Agent], retired: Vec<Agent>) -> Result<Registrations> {
+    let mut found = Registrations::new();
+    for agent in retired {
+        found.insert((agent.id, agent.registered_at), Registration {
+            name: agent.name, role: agent.role, ended_at: Some(agent.last_heartbeat), harness: None,
+        });
+    }
+    if db.table_exists(None, "agent_session_ends")? {
+        let mut stmt = db.prepare("SELECT agent_id,registered_at,role,ended_at,json_extract(payload,'$.name') FROM agent_session_ends")?;
+        for row in stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?,
+            r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?)))? {
+            let (id, started, role, ended, name) = row?;
+            let (Some(started), Some(ended), Ok(role)) = (super::parse_time(&started), super::parse_time(&ended), role.parse())
+                else { anyhow::bail!("unreadable session end for agent {id}") };
+            found.insert((id, started), Registration { name, role, ended_at: Some(ended), harness: None });
+        }
+    }
+    for agent in agents {
+        let running = matches!(agent.status, AgentStatus::Active | AgentStatus::Idle);
+        let key = (agent.id.clone(), agent.registered_at);
+        let ended_at = found.get(&key).and_then(|r| r.ended_at).filter(|_| !running);
+        found.insert(key, Registration {
+            name: agent.name.clone(), role: agent.role, ended_at,
+            harness: crate::agent_model::AgentModel::from_agent(agent).harness,
+        });
+    }
+    Ok(found)
+}
+
+/// The role of every agent ID whose registrations all agree on one.
+fn roles(registrations: &Registrations) -> BTreeMap<String, AgentRole> {
+    let mut found = BTreeMap::<&String, Vec<AgentRole>>::new();
+    for ((id, _), registration) in registrations {
+        found.entry(id).or_default().push(registration.role);
+    }
+    found.into_iter().filter(|(_, roles)| roles.iter().all(|role| *role == roles[0]))
+        .map(|(id, roles)| (id.clone(), roles[0])).collect()
+}
+
+/// Harnesses each local actor's turns recorded; a retirement event keeps none.
+fn turn_harnesses(history: &[QualityEvent]) -> BTreeMap<&str, BTreeSet<&str>> {
+    let mut found = BTreeMap::<_, BTreeSet<_>>::new();
+    for event in history.iter().filter(|e| e.project_id.is_empty()) {
+        if let (Some(actor), QualityPayload::Turn { spend: Some(spend), .. }) = (&event.actor, &event.payload)
+            && let Some(harness) = &spend.harness {
+            found.entry(actor.as_str()).or_default().insert(harness.as_str());
+        }
+    }
+    found
+}
+
+/// The harness of the one supervisor registered under `recipient` at `at`.
+/// None when nobody was, when several were, or when its harness is unproven.
+fn recipient_harness(recipient: &str, at: DateTime<Utc>, registrations: &Registrations, harnesses: &BTreeMap<&str, BTreeSet<&str>>) -> Option<String> {
+    let mut alive = registrations.iter().filter(|((id, started), r)| r.role == AgentRole::Supervisor
+        && (r.name == recipient || id == recipient) && *started <= at && r.ended_at.is_none_or(|ended| at < ended));
+    let ((id, _), registration) = alive.next()?;
+    if alive.next().is_some() { return None }
+    registration.harness.clone().or_else(|| {
+        let recorded = harnesses.get(id.as_str()).filter(|found| found.len() == 1)?;
+        recorded.first().map(|harness| harness.to_string())
+    })
+}
+
+fn wakes(registrations: &Registrations, harnesses: &BTreeMap<&str, BTreeSet<&str>>, db: &Connection, since: DateTime<Utc>, until: DateTime<Utc>) -> Result<BTreeMap<String, WakeLatency>> {
     let mut stmt = db.prepare("SELECT recipient,created_at,injected_at,started_at FROM supervisor_message_wakes
         WHERE julianday(created_at)>=julianday(?1) AND julianday(created_at)<julianday(?2)")?;
     let mut samples = BTreeMap::<String, (usize, Vec<f64>, Vec<f64>, usize, usize)>::new();
@@ -170,9 +268,8 @@ fn wakes(agents: &[cas_types::Agent], db: &Connection, since: DateTime<Utc>, unt
         let (recipient, created, injected, started) = row?;
         let created = super::parse_time(&created);
         let injected = super::parse_time(&injected);
-        let harness = agents.iter().filter(|a| (a.name == recipient || a.id == recipient)
-            && injected.is_some_and(|at| a.registered_at <= at)).max_by_key(|a| a.registered_at)
-            .and_then(|a| crate::agent_model::AgentModel::from_agent(a).harness).unwrap_or_else(|| "unknown".into());
+        let harness = injected.and_then(|at| recipient_harness(&recipient, at, registrations, harnesses))
+            .unwrap_or_else(|| "unknown".into());
         let sample = samples.entry(harness).or_default();
         sample.0 += 1;
         let elapsed = |end: Option<DateTime<Utc>>| created.zip(end).filter(|(a, b)| b >= a)
@@ -237,10 +334,88 @@ mod tests {
     use crate::issue_reconcile::{IssueAction, IssueOutcome};
     use crate::qa_batch::ReleaseScope;
     use crate::release_reconcile::ReleaseReconcileReceipt;
-    use cas_types::{Agent, AgentRole};
     use chrono::Duration;
     use clap::Parser;
     use serde_json::json;
+
+    #[test]
+    fn window_matches_the_release_wake_verdict_and_attributes_retired_supervisors() {
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
+        let temp = tempfile::tempdir().unwrap();
+        let root = crate::store::init_cas_dir(temp.path()).unwrap();
+        let agents = crate::store::open_agent_store(&root).unwrap();
+        let now = Utc::now();
+        let (since, until) = (now - Duration::hours(1), now + Duration::hours(1));
+        let db = Connection::open(root.join("cas.db")).unwrap();
+        db.execute_batch("CREATE TABLE IF NOT EXISTS supervisor_message_wakes (lead_id INTEGER PRIMARY KEY, recipient TEXT, created_at TEXT, injected_at TEXT, started_at TEXT);").unwrap();
+        let register = |id: &str, name: &str, role, harness: &str, machine: &str| {
+            let mut agent = Agent::new_with_role(id.into(), name.into(), role);
+            agent.factory_session = Some("factory".into());
+            agent.machine_id = Some(machine.into());
+            agent.metadata.insert("supervisor_cli".into(), harness.into());
+            agents.register(&agent).unwrap();
+        };
+        let wake = |recipient: &str| {
+            db.execute("INSERT INTO supervisor_message_wakes(recipient,created_at,injected_at) VALUES (?1,?2,?2)",
+                rusqlite::params![recipient, Utc::now().to_rfc3339()]).unwrap();
+        };
+        let lead = AgentRole::Supervisor;
+        // A restart keeps the predecessor's row as shutdown; the replacement took the wake.
+        register("kept-1", "kept", lead, "claude", "here");
+        register("kept-2", "kept", lead, "codex", "here");
+        wake("kept");
+        agents.unregister("kept-2").unwrap();
+        // The same restart, but the predecessor's row was purged only after the wake.
+        register("purged-1", "purged", lead, "claude", "here");
+        register("purged-2", "purged", lead, "codex", "here");
+        wake("purged");
+        agents.unregister("purged-2").unwrap();
+        agents.unregister("purged-1").unwrap();
+        // Two supervisors answered to one name when the wake arrived; one still runs.
+        register("twin-1", "twin", lead, "claude", "here");
+        register("twin-2", "twin", lead, "codex", "there");
+        wake("twin");
+        agents.unregister("twin-2").unwrap();
+        // This ID came back in another role, so its turns prove neither.
+        register("reused", "reused", lead, "codex", "here");
+        agents.unregister("reused").unwrap();
+        register("reused", "reused", AgentRole::Worker, "codex", "here");
+
+        let emit = |key: &str, actor: &str, harness: &str, notice: Option<&str>, supersedes: Option<String>| {
+            let mut event = cas_store::NewQualityEvent::new(key, serde_json::from_value(json!({
+                "kind": "turn", "woken_by": "daemon", "notice_kind": notice, "supersedes": supersedes, "actions": ["answer"],
+                "no_op": false, "input_tokens": 1, "output_tokens": 1, "minutes": 1.0, "spend": {"harness": harness},
+            })).unwrap());
+            event.actor = Some(actor.into());
+            event.occurred_at = now;
+            crate::quality_ledger::emit_checked(&root, &event).unwrap();
+            cas_store::quality_events_between(&root, None, None).unwrap().into_iter().max_by_key(|e| e.seq).unwrap().id
+        };
+        let notice = Some("ci_completed");
+        let replaced = emit("replaced", "kept-2", "codex", None, None);
+        emit("replacement", "kept-2", "codex", notice, Some(replaced));
+        emit("missing", "kept-2", "codex", None, None);
+        emit("purged-1", "purged-1", "claude", notice, None);
+        emit("purged-2", "purged-2", "codex", notice, None);
+        emit("twin-2", "twin-2", "codex", notice, None);
+        emit("reused", "reused", "codex", notice, None);
+
+        let mut release = super::super::build_report(&root, temp.path(), None).unwrap();
+        release.health = health::assess(&release);
+        let release = serde_json::to_value(&release).unwrap();
+        let window = serde_json::to_value(build(&root, since, until).unwrap()).unwrap();
+        let wake_health = |report: &Value| report["health"].as_array().unwrap().iter()
+            .find(|h| h["sensor"] == "wake_classification").cloned().unwrap();
+        assert_eq!(window["wake_classification_missing_inputs"], json!({"notice_kind_not_recovered_from_retained_inputs": 1}));
+        assert_eq!(window["wake_classification_missing_inputs"], release["wake_classification_missing_inputs"]);
+        assert_eq!(wake_health(&window)["state"], "broken");
+        assert_eq!(wake_health(&window), wake_health(&release));
+        let supervisor = &window["efficiency"]["time_sinks"]["supervisor"];
+        assert_eq!((&supervisor["turns"], &supervisor["unknown_actor_turns"]), (&json!(5), &json!(1)));
+        let wakes = &window["efficiency"]["supervisor_wakes_by_harness"];
+        let by_harness: BTreeMap<_, _> = wakes.as_object().unwrap().iter().map(|(h, w)| (h.as_str(), w["wakes"].as_u64().unwrap())).collect();
+        assert_eq!(by_harness, BTreeMap::from([("codex", 2), ("unknown", 1)]));
+    }
 
     #[test]
     fn scorecard_window_reads_recorded_rows_and_preserves_missing_measurements() {

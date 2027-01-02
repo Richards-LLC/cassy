@@ -1030,27 +1030,7 @@ fn build_report(cas_root: &Path, repo: &Path, release: Option<&str>) -> Result<L
         |at| from.is_none_or(|from| at > from) && to.is_none_or(|to| at <= to));
     report.scorers = scorers::score(cas_root, &report);
     report.sensors = sensors::local(cas_root, report.from, report.to);
-    let actors = cas_store::SqliteAgentStore::with_connection(Arc::clone(&conn)).list(None).ok();
-    let retirements = cas_store::SqliteEventStore::with_connection(Arc::clone(&conn));
-    // The replay rebuilds an actor from the agent store or its retirement event.
-    let retained = |actor: Option<&str>| actor.is_some_and(|id| {
-        actors.as_deref().is_some_and(|rows| rows.iter().any(|a| a.id == id))
-            || crate::ui::factory::daemon::runtime::retired_agent(&retirements, id).is_some()
-    });
-    let superseded: std::collections::BTreeSet<_> = events.iter().filter_map(|e| match &e.payload {
-        QualityPayload::Turn { supersedes, .. } => supersedes.as_ref().map(|id| (e.project_id.clone(), id.clone())), _ => None,
-    }).collect();
-    let has_kind = |kind: &Option<String>| kind.as_ref().is_some_and(|k| k != "unknown" && !k.bytes().all(|b| b.is_ascii_digit()));
-    let noticing: std::collections::BTreeSet<_> = events.iter().filter(|e| !superseded.contains(&(e.project_id.clone(), e.id.clone())))
-        .filter(|e| matches!(&e.payload, QualityPayload::Turn { notice_kind, .. } if has_kind(notice_kind)))
-        .map(|e| e.project_id.clone()).collect();
-    for e in &events {
-        if superseded.contains(&(e.project_id.clone(), e.id.clone())) { continue }
-        if matches!(&e.payload, QualityPayload::Turn { notice_kind, .. } if !has_kind(notice_kind)) {
-            let reason = wake_gap_reason(e, retained(e.actor.as_deref()), noticing.contains(&e.project_id));
-            *report.wake_classification_missing_inputs.entry(reason.into()).or_default() += 1;
-        }
-    }
+    report.wake_classification_missing_inputs = missing_wake_reasons(&conn, &events);
     let published_at = releases.iter()
         .find(|event| published && event.release_version.as_deref() == Some(report.release.as_str()))
         .map(|event| event.occurred_at);
@@ -1069,6 +1049,33 @@ fn build_report(cas_root: &Path, repo: &Path, release: Option<&str>) -> Result<L
         Err(reason) => unknown(reason),
     };
     Ok(report)
+}
+
+/// Why each wake without a notice kind lacks one. Every report classifies its turns here.
+fn missing_wake_reasons(conn: &Arc<Mutex<rusqlite::Connection>>, events: &[&QualityEvent]) -> BTreeMap<String, usize> {
+    let actors = cas_store::SqliteAgentStore::with_connection(Arc::clone(conn)).list(None).ok();
+    let retirements = cas_store::SqliteEventStore::with_connection(Arc::clone(conn));
+    // The replay rebuilds an actor from the agent store or its retirement event.
+    let retained = |actor: Option<&str>| actor.is_some_and(|id| {
+        actors.as_deref().is_some_and(|rows| rows.iter().any(|a| a.id == id))
+            || crate::ui::factory::daemon::runtime::retired_agent(&retirements, id).is_some()
+    });
+    let superseded: std::collections::BTreeSet<_> = events.iter().filter_map(|e| match &e.payload {
+        QualityPayload::Turn { supersedes, .. } => supersedes.as_ref().map(|id| (e.project_id.clone(), id.clone())), _ => None,
+    }).collect();
+    let has_kind = |kind: &Option<String>| kind.as_ref().is_some_and(|k| k != "unknown" && !k.bytes().all(|b| b.is_ascii_digit()));
+    let noticing: std::collections::BTreeSet<_> = events.iter().filter(|e| !superseded.contains(&(e.project_id.clone(), e.id.clone())))
+        .filter(|e| matches!(&e.payload, QualityPayload::Turn { notice_kind, .. } if has_kind(notice_kind)))
+        .map(|e| e.project_id.clone()).collect();
+    let mut missing = BTreeMap::new();
+    for e in events {
+        if superseded.contains(&(e.project_id.clone(), e.id.clone())) { continue }
+        if matches!(&e.payload, QualityPayload::Turn { notice_kind, .. } if !has_kind(notice_kind)) {
+            let reason = wake_gap_reason(e, retained(e.actor.as_deref()), noticing.contains(&e.project_id));
+            *missing.entry(reason.into()).or_default() += 1;
+        }
+    }
+    missing
 }
 
 fn inbox_notices_by_kind(

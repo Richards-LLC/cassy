@@ -413,13 +413,15 @@ async fn review_reports_focused_test_evidence_cas_b0e7aadc() {
         env.set("CAS_AGENT_ROLE", "supervisor");
         let filter = "test(=gear::turns)";
         let log = root.join("nextest.log");
-        for (exit_code, summary) in [(100, "1 test run: 0 passed, 1 failed"), (0, "0 tests run: 0 passed")] {
+        for (exit_code, summary) in [(100, "1 test run: 0 passed, 1 failed"), (0, "0 tests run: 0 passed"),
+            (0, "1 test run: 1 passed, 0 skipped\nworker-check batch candidate c0: members=one@a1")] {
             fs::write(&log, format!("Summary [0.01s] {summary}, 0 skipped\n")).unwrap();
             let recorded = crate::factory_worker_check::record_supervisor_test(&core, ID, &serde_json::json!({
                 "head": head, "repo": lane, "log_path": log, "exit_code": exit_code,
                 "cargo_args": ["nextest", "run", "-p", "widget", "--lib", "-E", filter],
             }).to_string());
             assert!(recorded.is_err(), "exit {exit_code}: {recorded:?}");
+            assert!(!summary.contains("batch") || recorded.unwrap_err().to_string().contains("from a batch candidate"));
         }
         if with_pass {
             crate::factory_worker_check::record_passing_test_for_tests(&root, lane, &head, "widget", filter);

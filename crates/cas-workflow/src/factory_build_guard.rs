@@ -657,6 +657,14 @@ pub fn inspect_build(cas_root: &Path, config: &FactoryConfig, worker: bool, targ
     inspect_task(cas_root, config, 1, None, true, !worker, target_dir)
 }
 
+/// [`inspect_build`] for a second checkout of a run that already holds its
+/// builder slot. That slot is the requested builder, so it is not also live.
+pub fn inspect_held_build(cas_root: &Path, config: &FactoryConfig, worker: bool, target_dir: Option<&Path>) -> BuildGuardSnapshot {
+    let mut snapshot = inspect_build(cas_root, config, worker, target_dir);
+    snapshot.live_cargo_workers = live_cargo_workers_besides(cas_root, 1);
+    snapshot
+}
+
 // gate-audit[build_guard_disabled_override]: bypass G-135 The operator disables soft capacity admission; successful spawn/build producer emits the tag after admission.
 // gate-audit[honor_override]: selector Narrows the operator bypass: a worker's capped build passes false, so it never skips host-pressure admission (cas-23114).
 // gate-audit[reclaim]: selector Controls capacity measurement cleanup, never authorizes an over-capacity build.
@@ -937,6 +945,11 @@ fn proc_cargo_worker_count(_cas_root: &Path) -> usize {
 }
 
 pub(crate) fn live_cargo_worker_count(cas_root: &Path) -> usize {
+    live_cargo_workers_besides(cas_root, 0)
+}
+
+/// Live builders other than the `held` slots the caller itself occupies.
+fn live_cargo_workers_besides(cas_root: &Path, held: usize) -> usize {
     use fs2::FileExt;
     // OS slot locks are the portable source of live capped builders. Empty
     // lock files survive a run; only an occupied lock reserves target growth.
@@ -960,7 +973,7 @@ pub(crate) fn live_cargo_worker_count(cas_root: &Path) -> usize {
                 })
         })
         .count();
-    occupied.max(proc_cargo_worker_count(cas_root))
+    occupied.saturating_sub(held).max(proc_cargo_worker_count(cas_root))
 }
 
 #[cfg(test)]

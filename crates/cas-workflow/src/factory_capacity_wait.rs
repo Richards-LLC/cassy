@@ -309,6 +309,22 @@ fn binding(root: &Path, repo: &Path, now: DateTime<Utc>) -> Result<Option<Capaci
     }
 }
 
+/// The live lease a run in `repo` works under. A reassigned or reclaimed task
+/// gets another epoch, so equality means the same claim.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BoundLease {
+    pub task_id: String,
+    worker_id: String,
+    epoch: u64,
+    session: Option<String>,
+}
+
+pub fn bound_lease(root: &Path, repo: &Path) -> Option<BoundLease> {
+    binding(root, repo, Utc::now()).ok().flatten().map(|wait| BoundLease {
+        task_id: wait.task_id, worker_id: wait.worker_id, epoch: wait.lease_epoch, session: wait.session,
+    })
+}
+
 /// The one in-progress task the live worker owning `repo` holds, if any.
 /// Worker-check files a failed run's evidence under it (GH #2172).
 pub fn bound_task(root: &Path, repo: &Path) -> Option<String> {
@@ -449,6 +465,20 @@ pub fn admitted(root: &Path, repo: &Path) -> Result<()> {
         if pressure.len() != before { write_pressure(root, &pressure)?; }
     }
     Ok(())
+}
+
+/// Take a checkout's wait out of the queue while a batch builds its change.
+pub fn suspend(root: &Path, repo: &Path) -> Result<Option<CapacityWait>> {
+    let wait = entries(root)?.into_iter().map(|(_, wait)| wait).find(|wait| wait.checkout == repo);
+    admitted(root, repo)?;
+    Ok(wait)
+}
+
+/// Put a suspended wait back with its original queue time.
+pub fn resume(root: &Path, mut wait: CapacityWait) -> Result<()> {
+    wait.next_retry = Utc::now() + Duration::seconds(RETRY_SECONDS);
+    let _lock = lock(root)?;
+    write(root, &wait)
 }
 
 /// Read-only view, including stale-lease rejection, shared by the director's

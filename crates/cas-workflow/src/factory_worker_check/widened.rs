@@ -303,10 +303,10 @@ pub fn record(cas_root: &Path, repo: &Path, head: &str, proof: Proof, count: u64
     let selection = TargetedTest { package: proof.runner.clone(), harness: None, filter: format!("test(widened_{key})") };
     let path = test_receipt_path(cas_root, &repo.canonicalize()?, head, &selection);
     let receipt = CheckReceipt { head: head.into(), repo: repo.canonicalize()?, packages: Vec::new(),
-        no_default_features: false, target: None, workspace: None, ran: None,
+        no_default_features: false, target: None, workspace: None, ran: None, batch: None,
         test: Some(TestReceipt { filter: selection.filter, harness: None, count, stability: None,
             workspace: None, ran: None, requested: None,
-            widened: Some(proof), selected_log: None, host_path_opt_out: None, supervisor_recorded: None }) };
+            widened: Some(proof), selected_log: None, host_path_opt_out: None, supervisor_recorded: None, batch: None }) };
     std::fs::create_dir_all(path.parent().context("widened receipt directory")?)?;
     std::fs::write(path, serde_json::to_vec(&receipt)?)?;
     Ok(())

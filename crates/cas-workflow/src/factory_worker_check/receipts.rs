@@ -28,6 +28,11 @@ pub fn check_receipt_path(cas_root: &Path, repo: &Path, head: &str, no_default_f
 /// Close imports every valid compile configuration, without substituting it
 /// for test proof. Missing legacy configuration means Cargo's default features.
 pub fn passing_receipt(cas_root: &Path, repo: &Path, head: &str) -> Option<String> {
+    passing_receipt_against(cas_root, repo, head, None)
+}
+
+/// [`passing_receipt`] for a delivery bound for `target`.
+pub fn passing_receipt_against(cas_root: &Path, repo: &Path, head: &str, target: Option<&str>) -> Option<String> {
     let repo = repo.canonicalize().ok()?;
     let base = receipt_path(cas_root, &repo, head);
     let mut receipts: Vec<_> = std::fs::read_dir(base.parent()?).ok()?.flatten().filter_map(|entry| {
@@ -53,6 +58,7 @@ pub fn passing_receipt(cas_root: &Path, repo: &Path, head: &str) -> Option<Strin
         };
         (receipt.test.is_none() && receipt.repo == repo && receipt.head == head
             && receipt.workspace.as_deref().is_none_or(relative_cargo_path)
+            && batch::proves_for(receipt.batch.as_ref(), head, target)
             && selection_ok
             && !receipt.packages.is_empty() && receipt.packages.iter().all(|package| valid_package(package)))
             .then(|| receipt.check_note())
@@ -237,9 +243,10 @@ impl<'a> PassingTests<'a> {
                 package: package.clone().unwrap_or_default(), harness: test.harness.clone(),
                 workspace: test.workspace.clone(),
                 filter: test.filter.clone(), count: test.count,
-                log_sha256: passing_run_digest(&test.filter, &passing_run, test.workspace.as_deref()), passing_run,
+                log_sha256: passing_run_digest(&test.filter, &passing_run, test.workspace.as_deref(), test.batch.as_ref()), passing_run,
                 stability: test.stability.as_ref().and_then(|proof| serde_json::to_value(proof).ok()),
                 widened: test.widened.as_ref().and_then(|proof| serde_json::to_value(proof).ok()),
+                batch: test.batch.as_ref().and_then(|batch| serde_json::to_value(batch).ok()),
             })
         }).collect()
     }
@@ -276,8 +283,10 @@ impl<'a> PassingTests<'a> {
                 }
                 let Ok(stability) = synced.stability.clone().map(serde_json::from_value::<stability::Proof>).transpose() else { continue };
                 let Ok(widened) = synced.widened.clone().map(serde_json::from_value::<widened::Proof>).transpose() else { continue };
+                let Ok(batch) = synced.batch.clone().map(serde_json::from_value::<batch::Evidence>).transpose() else { continue };
                 let adapter = synced.package.is_empty();
                 let admissible = synced.head == self.head
+                    && batch::proves_for(batch.as_ref(), &synced.tested_head, self.target)
                     && valid_git_oid(&synced.head)
                     && valid_git_oid(&synced.tested_head)
                     && portable_inputs_unchanged(self.repo, &synced.tested_head, &synced.head, self.target,
@@ -289,7 +298,7 @@ impl<'a> PassingTests<'a> {
                     && stability.as_ref().is_none_or(stability::valid)
                     && widened.as_ref().is_none_or(widened::valid)
                     && synced.harness.as_deref().is_none_or(valid_package)
-                    && passing_run_digest(&synced.filter, &synced.passing_run, synced.workspace.as_deref()) == synced.log_sha256
+                    && passing_run_digest(&synced.filter, &synced.passing_run, synced.workspace.as_deref(), batch.as_ref()) == synced.log_sha256
                     && if adapter { stability.is_some() || widened.is_some() } else {
                         passing_run_proves((self.repo, &synced.tested_head), &synced.passing_run, &synced.package,
                             synced.harness.as_deref(), &synced.filter, synced.count, stability.as_ref()).is_ok()
@@ -320,6 +329,7 @@ impl<'a> PassingTests<'a> {
                         selected_log: None,
                         host_path_opt_out: None,
                         supervisor_recorded: None,
+                        batch,
                     }));
                 }
             }
@@ -357,11 +367,12 @@ impl<'a> PassingTests<'a> {
                 let head = self.head;
                 let summary = test.selection_summary(package.as_deref());
                 let package = package.as_deref().unwrap_or("stability");
+                let tested = batch::tested_commit(test.batch.as_ref(), receipt_head);
                 let rebind = (receipt_head != head)
                     .then(|| format!(" rebound from {receipt_head} to {head}"))
                     .unwrap_or_default();
                 format!(
-                    "test: PASS {receipt_head} {package} {summary} {}{}{rebind}",
+                    "test: PASS {tested} {package} {summary} {}{}{rebind}",
                     test.count, test.path_note()
                 )
             }).collect::<Vec<_>>();
@@ -436,6 +447,8 @@ pub fn passing_test_records(
         else {
             continue;
         };
+        // A candidate proves a change only on the target it was merged for.
+        if !batch::proves_for(test.batch.as_ref(), &receipt_head, target) { continue; }
         // GH #2378: another checkout's pass counts only at this exact head.
         if checkout != repo && receipt_head != head {
             continue;
@@ -1141,6 +1154,7 @@ fn record_rust_target_pass_for_tests(
         no_default_features: false,
         target: None,
         ran: None,
+        batch: None,
         head: head.to_string(),
         repo,
         packages: vec![package.to_string()],
@@ -1157,6 +1171,7 @@ fn record_rust_target_pass_for_tests(
             selected_log: None,
             host_path_opt_out: None,
             supervisor_recorded: None,
+            batch: None,
         }),
     };
     std::fs::write(

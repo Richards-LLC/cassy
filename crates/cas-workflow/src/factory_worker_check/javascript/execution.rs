@@ -675,7 +675,7 @@ pub(super) fn run_scoped_javascript(command: Command, high: u64, marker: &Path, 
         .spawn()
         .context("start JavaScript stability command")?;
     #[cfg(unix)]
-    let status = worker_check::wait_for_worker_command(&mut child)?;
+    let status = worker_check::wait_for_worker_command(&mut child, &mut false)?;
     #[cfg(not(unix))]
     let status = child.wait()?;
     Ok(status)

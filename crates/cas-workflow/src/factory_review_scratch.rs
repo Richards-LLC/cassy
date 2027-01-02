@@ -18,6 +18,7 @@ pub trait ReviewScratchHooks {
         cas: &Path,
         source: &Path,
         checkout: &Path,
+        lane_held: bool,
     ) -> Result<Option<(String, u64, u64)>>;
 }
 
@@ -264,12 +265,53 @@ pub fn create(
     dispatch_id: Option<&str>,
     head: &str,
 ) -> Result<Checkout> {
-    create_inner(cas, repo, task_id, dispatch_id, head, false)
+    create_inner(cas, repo, task_id, dispatch_id, head, Kind::Review)
 }
 
 /// Candidate preparation shares the review checkout's ownership, lease and GC.
 pub fn create_candidate(cas: &Path, repo: &Path, task_id: &str, head: &str) -> Result<Checkout> {
-    create_inner(cas, repo, task_id, None, head, true)
+    create_inner(cas, repo, task_id, None, head, Kind::Candidate)
+}
+
+/// Directory name of a task's batch checkout.
+const BATCH: &str = "batch";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind { Review, Candidate, Batch }
+
+/// A checkout for a worker-check batch candidate. Any idle batch checkout of
+/// this repository moves to the new candidate, so Cargo rebuilds only what
+/// differs from the last one. Only the runner writes here, which is why this
+/// resets the source and a review checkout never does.
+pub fn create_batch(cas: &Path, repo: &Path, task_id: &str, head: &str) -> Result<Checkout> {
+    let cas = cas.canonicalize().map_err(|error| path_error(cas, error))?;
+    let common = |repo: &Path| git(repo, &["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+    let wanted = common(repo)?;
+    for directory in entries(&base(&cas)).into_iter().map(|task| task.join(BATCH)) {
+        let path = directory.join("repo");
+        if !path.is_dir() || safe_path(&path).is_err() { continue; }
+        let Ok(lock) = lease(&directory, false) else { continue };
+        let Ok(mut record) = owner(&cas, &directory) else { continue };
+        // The reset below is destructive: require the recorded, detached root
+        // of a worktree of this repository, never a directory Git resolves to
+        // an enclosing checkout.
+        let root = git(&path, &["rev-parse", "--path-format=absolute", "--show-toplevel"]).ok().map(PathBuf::from);
+        if !is_managed_checkout(&cas, &path)
+            || root.and_then(|root| root.canonicalize().ok()) != path.canonicalize().ok()
+            || git(&path, &["symbolic-ref", "--quiet", "HEAD"]).is_ok()
+            || common(&path).ok().as_ref() != Some(&wanted)
+        {
+            continue;
+        }
+        git(&path, &["checkout", "--quiet", "--force", "--detach", head])?;
+        git(&path, &["clean", "-fdq"])?;
+        inherit_worker_rustflags(&task_repository(&cas, &record.task_id)?, &directory)?;
+        record.head = head.into();
+        record.last_used_at = Some(Utc::now());
+        write_owner(&directory, &record)?;
+        return Ok(Checkout { path, _lease: lock });
+    }
+    create_inner(&cas, repo, task_id, None, head, Kind::Batch)
 }
 
 fn task_repository(cas: &Path, task_id: &str) -> Result<PathBuf> {
@@ -282,7 +324,7 @@ fn task_repository(cas: &Path, task_id: &str) -> Result<PathBuf> {
     }
 }
 
-fn create_inner(cas: &Path, repo: &Path, task_id: &str, dispatch_id: Option<&str>, head: &str, candidate: bool) -> Result<Checkout> {
+fn create_inner(cas: &Path, repo: &Path, task_id: &str, dispatch_id: Option<&str>, head: &str, kind: Kind) -> Result<Checkout> {
     let cas = cas.canonicalize().map_err(|error| path_error(cas, error))?;
     ensure!(component(task_id), "invalid scratch task id");
     crate::store::open_task_store(&cas)?.get(task_id)?;
@@ -319,7 +361,10 @@ fn create_inner(cas: &Path, repo: &Path, task_id: &str, dispatch_id: Option<&str
     let parent = base(&cas).join(task_id);
     private_dir(&parent)?;
     // Repeated admission refusals must not multiply full source checkouts.
-    let directory = parent.join(format!("{run}-{head}"));
+    let directory = match kind {
+        Kind::Batch => parent.join(BATCH),
+        Kind::Review | Kind::Candidate => parent.join(format!("{run}-{head}")),
+    };
     safe_path(&directory)?;
     let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
@@ -369,7 +414,7 @@ fn create_inner(cas: &Path, repo: &Path, task_id: &str, dispatch_id: Option<&str
             "review checkout has source changes; preserve them before retrying"
         );
     } else {
-        if candidate {
+        if kind != Kind::Review {
             git(repo, &["worktree", "add", "--detach", "--no-checkout", path.to_str().context("non-UTF-8 scratch path")?, head])?;
             git(&path, &["reset", "--hard", head])?;
         } else {
@@ -543,7 +588,7 @@ pub fn seed_target_from_worker(cas: &Path, checkout: &Path) -> Result<()> {
             .map(PathBuf::from)
             .unwrap_or_else(|| crate::config::worktree_root_for_cas_root(cas).join(&worker.name));
         if let Some((snapshot, files, bytes)) =
-            Application.seed_review_target_from_worker(cas, &source, checkout)?
+            Application.seed_review_target_from_worker(cas, &source, checkout, false)?
         {
             tracing::info!(source=%snapshot, files=files, bytes=bytes, "review target seeded from assigned worker");
         }
@@ -577,10 +622,13 @@ fn eligible(cas: &Path, directory: &Path, record: &Owner) -> Result<()> {
 /// supersede neither, so the newest checkout per task is always retained.
 fn superseded(cas: &Path, directory: &Path, record: &Owner) -> bool {
     let used = |owner: &Owner| owner.last_used_at.unwrap_or(owner.created_at);
+    // A batch checkout is a build cache, not a newer walk of this task.
+    let batch = |path: &Path| path.file_name() == Some(std::ffi::OsStr::new(BATCH));
+    if batch(directory) { return false; }
     directory.parent().is_some_and(|task| {
         entries(task)
             .into_iter()
-            .filter(|sibling| sibling.as_path() != directory)
+            .filter(|sibling| sibling.as_path() != directory && !batch(sibling))
             .filter_map(|sibling| owner(cas, &sibling).ok())
             .any(|sibling| used(&sibling) > used(record))
     })

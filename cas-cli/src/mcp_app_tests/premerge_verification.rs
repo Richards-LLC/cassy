@@ -942,6 +942,33 @@ fn record_approval(root: &Path, dispatch: &VerificationDispatch, approver: &str)
     record_supervisor_rejection(root, &verdict, dispatch);
 }
 
+/// The open review rejects the delivery, the worker commits a repair, and a
+/// second review opens on the repaired tip. A later review compares its scope
+/// with the last rejection; an approval alone gives it nothing to compare.
+fn reject_then_repair(delivery: &mut ApprovedTrainDelivery) {
+    let ApprovedTrainDelivery { dir, root, core, task, source, candidate, dispatch, .. } = delivery;
+    let tasks = core.open_task_store().unwrap();
+    let parent = tasks.get_parent_epic(&task.id).unwrap();
+    review_scope::inputs(core, task, parent.as_ref(), dispatch).unwrap();
+    let owner = dispatch.owner_agent_id.clone();
+    let mut verdict = Verification::new(format!("ver-rejected-{}", dispatch.id), task.id.clone());
+    verdict.status = VerificationStatus::Rejected;
+    verdict.provenance = VerificationProvenance::SupervisorDirect;
+    verdict.agent_id = Some(owner.clone());
+    verdict.issuer_agent_id = Some(owner.clone());
+    verdict.dispatch_id = Some(dispatch.id.clone());
+    verdict.issues.push(cas_types::VerificationIssue::new("README.md".into(), "correctness".into(), "Missing repair note".into()));
+    record_supervisor_rejection(root, &verdict, dispatch);
+    *source = commit_file(&root.join("worktrees/worker"), "REPAIR.md", "repaired\n", "repair");
+    task.deliverables.factory_branch_anchor = Some(source.clone());
+    tasks.update(task).unwrap();
+    *candidate = core.build_verification_candidate_sync(task, dir.path(), "factory/worker", "main",
+        context_digest(root, task).unwrap(), None).unwrap();
+    *dispatch = cas_store::create_verification_dispatch_bound(root, &task.id, &owner, &owner,
+        &cas_types::VerificationProofBoundary::task_at(candidate.proof.clone()),
+        chrono::Utc::now() + chrono::Duration::minutes(10), false).unwrap();
+}
+
 /// Replay a queued approval against the real merge handler, Git origin and retry queue.
 #[test]
 fn queued_approval_obeys_merge_gates_cas_775e() {
@@ -1139,7 +1166,10 @@ fn approved_delivery_carries_only_across_disjoint_main_commits_cas_4045() {
         ("conflict", AtTargetLock, Retired(CONFLICT)), ("broken", Queued, Held), ("broken", AtTargetLock, Held),
     ] {
         let case = format!("{edit} lands {lands:?}");
-        let delivery = train_delivery("main", None, edit.starts_with("taken").then_some("CHANGES.md"));
+        let mut delivery = train_delivery("main", None, edit.starts_with("taken").then_some("CHANGES.md"));
+        if matches!(expect, Retired(PATCH)) {
+            reject_then_repair(&mut delivery);
+        }
         if lands != BeforeVerdict {
             record_approval(&delivery.root, &delivery.dispatch, &delivery.dispatch.owner_agent_id);
         }
@@ -1242,11 +1272,10 @@ fn approved_delivery_carries_only_across_disjoint_main_commits_cas_4045() {
             assert!(outcome.contains(&format!("Review {} replaced it", latest.id)), "{outcome}");
             let fresh = original_candidate_for_dispatch(&root, &latest).unwrap().unwrap();
             assert_eq!(fresh.target_sha, moved);
-            let mut repaired = task.clone();
-            repaired.notes.push_str(cas_store::REQUEST_CHANGES_AUDIT_PREFIX);
-            let review = review_scope::inputs(&core, &repaired, parent.as_ref(), &latest).unwrap();
+            let review = review_scope::inputs(&core, &task, parent.as_ref(), &latest).unwrap();
             assert_eq!(review["mode"], "full");
             assert_eq!(review["reason"], "target_scope_changed", "GH #2930 keeps an overlapping advance full");
+            assert_eq!(review["prior_blocking_findings"][0]["problem"], "Missing repair note", "{case}: {review}");
             }
             Carries => {
             assert!(outcome.contains("the merge continued automatically"), "{case}: {outcome}");

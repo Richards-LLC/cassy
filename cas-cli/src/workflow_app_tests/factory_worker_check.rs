@@ -11,6 +11,7 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 pub(super) use cas_workflow::test_fixtures::factory_worker_check::*;
 
+mod batch;
 mod capacity;
 
 #[cfg(unix)]

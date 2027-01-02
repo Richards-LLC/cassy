@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::io::Write as _;
 use std::path::Path;
 
-use cas_store::{AgentStore, NotificationPriority, QueueOrigin, SqliteAgentStore};
+use cas_store::{AgentStore, NotificationPriority, QueueOrigin, SqliteAgentStore, SurfacingSource};
 use cas_types::{Agent, AgentRole};
 use serde_json::Value;
 
@@ -129,6 +129,76 @@ pub fn compact_startup(text: &str) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+fn receipt_path(text: &str) -> Option<&str> {
+    text.lines().find_map(|line| {
+        line.strip_prefix("Receipt: ").or_else(|| line.strip_prefix("Recovery receipt: "))
+    })
+}
+
+/// Bound on [`StartupMail::pointer`]. Past about 10 KB of SessionStart context,
+/// Codex cuts the middle and Claude shows a 2 KB preview, so the pointer and any
+/// project hold above it must fit that head.
+const POINTER_BYTES: usize = 1_500;
+
+/// Unread succession mail for one SessionStart. Nothing is marked read until
+/// [`Self::confirm_shown`] sees the final context.
+#[derive(Default)]
+pub struct StartupMail {
+    pub text: String,
+    recipient: String,
+    factory_session: Option<String>,
+    /// A line that has no queue row, such as a recovery timeout.
+    notice: Option<String>,
+    /// Newest handoff, recovery, then earlier handoffs.
+    rows: Vec<StartupRow>,
+}
+
+struct StartupRow {
+    id: i64,
+    /// The text that proves the row was shown: its receipt path or first line.
+    proof: String,
+    pointer: String,
+}
+
+impl StartupMail {
+    /// Smallest useful form: what each row is and where its receipt is.
+    /// SessionStart keeps this even when its protected guidance alone is over
+    /// budget. A row that does not fit is only counted, so it stays pending.
+    pub fn pointer(&self) -> String {
+        let mut text = String::from("Details omitted to fit. Read each receipt below before acting.");
+        for line in &self.notice {
+            text.push_str(&format!("\n{}", line.trim_end()));
+        }
+        let mut waiting = 0;
+        for row in &self.rows {
+            if text.len() + row.pointer.len() < POINTER_BYTES {
+                text.push_str(&format!("\n{}", row.pointer));
+            } else {
+                waiting += 1;
+            }
+        }
+        if waiting > 0 {
+            text.push_str(&format!("\n{waiting} more unread: delivered on a later turn."));
+        }
+        text
+    }
+
+    /// Record a receipt for each row `context` shows. A row that was left out
+    /// stays pending for the recipient's next turn or startup.
+    pub fn confirm_shown(&self, root: &Path, context: &str) -> anyhow::Result<()> {
+        let ids: Vec<i64> = self.rows.iter()
+            .filter(|row| context.contains(&row.proof))
+            .map(|row| row.id)
+            .collect();
+        if !ids.is_empty() {
+            crate::store::open_prompt_queue_store(root)?.surface_wake_named_for_recipient(
+                &self.recipient, self.factory_session.as_deref(), &ids,
+            )?;
+        }
+        Ok(())
+    }
 }
 
 pub(crate) fn clip_text(text: &str, limit: usize) -> String {
@@ -785,11 +855,11 @@ pub fn bounded_recovery(root: &Path, agent_id: &str, budget: std::time::Duration
     )))
 }
 
-pub fn startup_context(root: &Path, id: &str) -> anyhow::Result<String> {
+pub fn startup_context(root: &Path, id: &str) -> anyhow::Result<StartupMail> {
     startup_context_within(root, id, RECOVERY_BUDGET)
 }
 
-pub fn startup_context_within(root: &Path, id: &str, budget: std::time::Duration) -> anyhow::Result<String> {
+pub fn startup_context_within(root: &Path, id: &str, budget: std::time::Duration) -> anyhow::Result<StartupMail> {
     let agents = crate::store::open_agent_store(root)?;
     let agent = agents.get(id)?;
     resume(root, &agent)?;
@@ -816,34 +886,47 @@ pub fn startup_context_within(root: &Path, id: &str, budget: std::time::Duration
             Err(timed_out) => inline = Some(timed_out),
         }
     }
-    // GH #2519: claims queue oldest first and the drain is id-ordered, so a
-    // single surfaced row was the stalest receipt. Lead with the newest exit;
-    // earlier unread receipts stay as pointers to their complete JSON.
-    let mut messages = queue
-        .surface_unseen_from_sources_for_recipient(
-            &agent.name,
-            agent.factory_session.as_deref(),
-            &[SOURCE],
-            usize::MAX,
-        )?;
+    let mut unread = Vec::new();
+    for row in queue.peek_unseen_for_recipient(&agent.name, agent.factory_session.as_deref(), usize::MAX)? {
+        // A transport that already holds the row delivers it itself.
+        if [SOURCE, RECOVERY_SOURCE].contains(&row.source.as_str())
+            && matches!(queue.recipient_receipt(row.id, &agent.name)?, None | Some(SurfacingSource::TransportDelivered))
+            && !queue.teams_body_fallback_claimed(row.id, &agent.name)?
+        {
+            unread.push(row);
+        }
+    }
+    // GH #2519: claims queue oldest first, so a single surfaced row was the
+    // stalest receipt. Lead with the newest exit; earlier unread receipts stay
+    // as pointers to their complete JSON.
+    let (mut messages, mut recovery): (Vec<_>, Vec<_>) = unread.into_iter().partition(|row| row.source == SOURCE);
     messages.sort_by_key(|row| std::cmp::Reverse(row.id));
+    recovery.truncate(usize::from(!held));
+    let earlier = |prompt: &str| format!("{EARLIER_RECEIPT}{}", receipt_path(prompt).unwrap_or_default());
+    let rows = messages.iter().take(1).chain(&recovery).chain(messages.iter().skip(1))
+        .enumerate()
+        .map(|(index, row)| {
+            let title = row.prompt.lines().next().unwrap_or_default();
+            let path = receipt_path(&row.prompt);
+            let pointer = match path {
+                Some(_) if index > 0 && row.source == SOURCE => earlier(&row.prompt),
+                Some(path) => format!("{title}\nReceipt: {path}"),
+                None => title.to_owned(),
+            };
+            StartupRow { id: row.id, proof: path.unwrap_or(title).to_owned(), pointer }
+        })
+        .collect();
     for row in messages.iter_mut().skip(1) {
-        row.prompt = format!(
-            "{EARLIER_RECEIPT}{}",
-            row.prompt.lines().find_map(|line| line.strip_prefix("Receipt: ")).unwrap_or_default()
-        );
+        row.prompt = earlier(&row.prompt);
     }
-    if !held {
-        messages.extend(queue.surface_unseen_from_sources_for_recipient(
-            &agent.name, agent.factory_session.as_deref(), &[RECOVERY_SOURCE], 1,
-        )?);
-    }
-    Ok(messages
+    let text = messages
         .into_iter()
+        .chain(recovery)
         .map(|row| row.prompt)
-        .chain(inline)
+        .chain(inline.clone())
         .collect::<Vec<_>>()
-        .join("\n"))
+        .join("\n");
+    Ok(StartupMail { text, recipient: agent.name, factory_session: agent.factory_session, notice: inline, rows })
 }
 
 /// Local-only history for worker_status and peers, independent of Cloud.

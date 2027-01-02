@@ -1,12 +1,10 @@
 use super::{DiffEntry, added_diff_entries, freshest_target_ref, git_merge_base};
 use crate::bounded_process::Command;
+use cas_code::comments;
 use regex::Regex;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::LazyLock;
-
-const SLASH_STYLE: &[&str] = &["rs", "ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"];
-const HASH_STYLE: &[&str] = &["py", "sh", "bash", "zsh"];
 
 const KEEP: &[&str] = &[
     r"^safety:",
@@ -14,6 +12,12 @@ const KEEP: &[&str] = &[
     r"^(?:copyright|licen[sc]e[ds]?|spdx-license-identifier)\b",
     r"^prettier-ignore\b",
     r"^gate(?:-audit)?\[",
+    r"^@(?:vitest|jest)-environment\b",
+    r"^@ts-check\b",
+    r"^<reference\b",
+    r"^/// script\b",
+    r"^-\*-.*coding",
+    r"^shellcheck (?:shell|source)=",
     r"https?://",
     r"\brfc ?\d+\b",
 ];
@@ -25,52 +29,11 @@ static KEEP_RE: LazyLock<Regex> =
 static PRODUCT_TEXT_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(PRODUCT_TEXT_DERIVE).unwrap());
 
-#[derive(Clone, Copy)]
-enum Style {
-    Slash,
-    Hash,
-}
-
-fn style(path: &str) -> Option<Style> {
-    let extension = path.rsplit_once('.')?.1;
-    if SLASH_STYLE.contains(&extension) {
-        Some(Style::Slash)
-    } else if HASH_STYLE.contains(&extension) {
-        Some(Style::Hash)
-    } else {
-        None
-    }
-}
-
-fn block_body(line: &str) -> String {
-    line.trim_start_matches('/')
-        .trim_start_matches('*')
-        .trim_end_matches('/')
-        .trim_end_matches('*')
+fn body(line: &str) -> String {
+    line.trim_start_matches(['/', '*', '!', '#'])
+        .trim_end_matches(['/', '*'])
         .trim()
         .to_string()
-}
-
-fn comment_body(line: &str, style: Style, in_block: &mut bool) -> Option<String> {
-    match style {
-        Style::Hash => (line.starts_with('#') && !line.starts_with("#!"))
-            .then(|| line.trim_start_matches('#').trim().to_string()),
-        Style::Slash if *in_block => {
-            *in_block = !line.contains("*/");
-            Some(block_body(line))
-        }
-        Style::Slash if line.starts_with("//") => Some(
-            line.trim_start_matches('/')
-                .trim_start_matches('!')
-                .trim()
-                .to_string(),
-        ),
-        Style::Slash if line.starts_with("/*") => {
-            *in_block = !line.contains("*/");
-            Some(block_body(line))
-        }
-        Style::Slash => None,
-    }
 }
 
 struct Run {
@@ -95,20 +58,16 @@ impl Run {
     }
 }
 
-fn runs(diff_text: &str) -> Vec<Run> {
+fn runs(diff_text: &str, blobs: &mut Blobs<'_>) -> Vec<Run> {
     let mut found: Vec<Run> = Vec::new();
-    let mut in_block = false;
     for entry in added_diff_entries(diff_text) {
         let DiffEntry::Added(added) = entry else {
-            in_block = false;
             continue;
         };
+        if !blobs.comment_lines(&added.path).contains(&added.file_line) {
+            continue;
+        }
         let line = added.content.trim();
-        let Some(body) =
-            style(&added.path).and_then(|style| comment_body(line, style, &mut in_block))
-        else {
-            continue;
-        };
         let doc = added.is_rust_file
             && ((line.starts_with("///") && !line.starts_with("////")) || line.starts_with("//!"));
         let extends = found
@@ -117,14 +76,14 @@ fn runs(diff_text: &str) -> Vec<Run> {
         if extends {
             let run = found.last_mut().expect("extends names a run");
             run.last = added.file_line;
-            run.bodies.push(body);
+            run.bodies.push(body(line));
             run.doc |= doc;
         } else {
             found.push(Run {
                 path: added.path,
                 first: added.file_line,
                 last: added.file_line,
-                bodies: vec![body],
+                bodies: vec![body(line)],
                 doc,
             });
         }
@@ -136,6 +95,7 @@ struct Blobs<'a> {
     repo: &'a Path,
     head: &'a str,
     files: HashMap<String, String>,
+    comments: HashMap<String, BTreeSet<usize>>,
 }
 
 impl Blobs<'_> {
@@ -146,6 +106,18 @@ impl Blobs<'_> {
                 .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
                 .unwrap_or_default()
         })
+    }
+
+    fn comment_lines(&mut self, path: &str) -> &BTreeSet<usize> {
+        if !self.comments.contains_key(path) {
+            let lines = if comments::supports(path) {
+                comments::comment_lines(path, self.text(path))
+            } else {
+                BTreeSet::new()
+            };
+            self.comments.insert(path.to_string(), lines);
+        }
+        &self.comments[path]
     }
 }
 
@@ -173,8 +145,9 @@ fn advisory(repo: &Path, head: &str, diff_text: &str) -> Option<String> {
         repo,
         head,
         files: HashMap::new(),
+        comments: HashMap::new(),
     };
-    let flagged: Vec<Run> = runs(diff_text)
+    let flagged: Vec<Run> = runs(diff_text, &mut blobs)
         .into_iter()
         .filter(|run| !kept(run, &mut blobs))
         .collect();
@@ -190,7 +163,7 @@ fn advisory(repo: &Path, head: &str, diff_text: &str) -> Option<String> {
     Some(crate::gates::tag(
         "G-176",
         format!(
-            "Advisory: the delivery adds {count} comment line(s) outside the cas-no-comments keep list.\n{list}\n\nNext: delete each one, or reshape the code so it needs none. Keep one only when a keep entry names it: SAFETY, license header, public API doc, framework product text, issue or RFC link, style-only lint suppression."
+            "Advisory: the delivery adds {count} comment line(s) outside the cas-no-comments keep list.\n{list}\n\nNext: review each listed line. Delete narration, or reshape the code so it needs none. Keep a line that a keep entry covers: SAFETY, license header, public API doc, framework product text, machine-read directive, external constraint, issue or RFC link, style-only lint suppression. When unsure, leave it and name it in the close note."
         ),
     ))
 }
@@ -221,7 +194,7 @@ fn delivery_diff(repo: &Path, target: &str, head: &str) -> Option<String> {
         "--unified=0",
         "--no-color",
         "--no-ext-diff",
-        "--no-renames",
+        "--find-renames",
         base.as_str(),
         head,
         "--",

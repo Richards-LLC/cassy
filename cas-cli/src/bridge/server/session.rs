@@ -747,14 +747,14 @@ fn project_deliveries<T: Clone>(
                     .or(child.deliverables.delivery_pr_merge_commit.as_deref())
                     .or_else(|| {
                         // Factory integration records the actual merge in its
-                        // green admission receipt rather than merge_commit.
+                        // admission receipt rather than merge_commit. Landing,
+                        // not CI admission, decides whether its time counts.
                         let delivery = &child.deliverables;
                         let commit = delivery.green_merge_commit.as_deref()?;
                         let child_target = delivery.work_target.as_ref()
                             .map(|target| target.target_branch.as_str())
                             .unwrap_or(target);
-                        (delivery.merge_ci_admission == Some(cas_types::MergeCiAdmission::Green)
-                            && tips.is_some_and(|tips| (services.commit_landed)(repo, tips, commit, child_target)))
+                        tips.is_some_and(|tips| (services.commit_landed)(repo, tips, commit, child_target))
                             .then_some(commit)
                     })
                     .and_then(|commit| (services.commit_time)(repo, commit))
@@ -1412,6 +1412,26 @@ mod focused_epic_tests {
         let (parked, first_read) = measure();
         assert!(first_read.contains(&pending), "parked staffing keeps its place ahead of history: {first_read}");
         assert_eq!(task(&parked, "cas-landed")["delivery_state"], "merged", "{parked:#}");
+        // Advisory integration records only its admission receipt. A receipt
+        // on another branch gives no time, and a PR time still wins.
+        let landed_at = chrono::DateTime::parse_from_rfc3339(&git(&["show", "-s", "--format=%cI", &landed])).unwrap();
+        let pr_at = chrono::Utc::now() - chrono::Duration::hours(2);
+        for (receipt, pr_merged_at, per_hour, last) in [
+            (&landed, None, 1, Some(landed_at.to_utc())),
+            (&pending, None, 0, None),
+            (&landed, Some(pr_at), 0, Some(pr_at)),
+        ] {
+            let mut child = store.get("cas-landed").unwrap();
+            child.deliverables.merge_commit = None;
+            child.deliverables.green_merge_commit = Some(receipt.clone());
+            child.deliverables.merge_ci_admission = Some(cas_types::MergeCiAdmission::Advisory);
+            child.deliverables.delivery_pr_merged_at = pr_merged_at;
+            store.update(&child).unwrap();
+            let progress = epic_row(&measure().0)["progress"].clone();
+            assert_eq!(progress["merged"], 1);
+            assert_eq!(progress["merges_per_hour"], per_hour, "{progress}");
+            assert_eq!(progress["last_merged_at"], serde_json::json!(last.map(|at| at.to_rfc3339())));
+        }
         // Read-only live verdicts cannot authorize a close-gate decision.
         let gate = BridgeServerHost::collect_epic_branch_statuses_with_options(
             &store.get_subtasks(&epic.id).unwrap(),

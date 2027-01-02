@@ -348,7 +348,7 @@ fn a_retired_alias_counts_once_under_its_successor_cas_722b() {
 
     let counts = facts::summarize(&store, before).unwrap();
     assert!(!counts.contains_key("C-07"));
-    assert_eq!(counts["H-38"], facts::Counts { refused: 2, overridden: 1, false_positive: 0, shadowed: 0 });
+    assert_eq!(counts["H-38"], facts::Counts { refused: 2, allowed: 0, overridden: 1, false_positive: 0, shadowed: 0 });
 }
 
 #[test]

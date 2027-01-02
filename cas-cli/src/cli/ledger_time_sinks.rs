@@ -529,6 +529,9 @@ fn recoveries(
         let metadata: Value = payload
             .and_then(|p| serde_json::from_str(&p).ok())
             .unwrap_or_default();
+        if crate::gates::facts::was_allowed(&metadata) {
+            continue;
+        }
         if !seen.insert((
             code.clone(),
             metadata["fact_id"].as_str().unwrap_or(&id).to_string(),
@@ -1318,6 +1321,15 @@ mod tests {
             .unwrap()
             .pop()
             .unwrap();
+        crate::gates::facts::record_allowed(
+            events.as_ref(),
+            &["H-05"],
+            Some(&task.id),
+            &worker.id,
+            "claude",
+            "warned",
+        )
+        .unwrap();
         crate::efficiency_facts::tool_succeeded(
             &root,
             "wrong-actor",
@@ -1611,6 +1623,7 @@ mod tests {
             15.0
         );
         assert_eq!(s["refusal_recovery_by_code"]["G-61"]["recovered"], 1);
+        assert!(s["refusal_recovery_by_code"]["H-05"].is_null(), "an allowed warning has nothing to recover");
         assert_eq!(
             s["peer_latency"]["cloud_created_to_admitted_minutes"]["total"],
             13.0

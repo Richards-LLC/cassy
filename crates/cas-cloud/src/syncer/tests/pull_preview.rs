@@ -209,8 +209,10 @@ async fn a_preview_shows_the_open_conflicts_and_edits_behind_the_position() {
         }
         let edge = crate::types::Dependency::new("waiting".into(), "end".into(), Default::default());
         edited.add_dependency(&edge).unwrap();
-        rig.sql("UPDATE sync_queue SET last_reason = 'revision_conflict', retry_count = 99,
-                 last_outcome = 'reconciliation_required' WHERE entity_id = 'parked'");
+        // As a pull leaves a conflict that a full inventory did not settle.
+        rig.sql("UPDATE sync_queue SET last_reason = 'revision_conflict' WHERE entity_id = 'parked'");
+        let (team_id, retries) = (team.then_some(PullRig::TEAM), rig.syncer.config.max_retries);
+        rig.queue.park_revision_conflicts(EntityType::Task, "parked", team_id, retries, Some("open")).unwrap();
         let closed = task("guarded", TaskStatus::Closed);
         let guard = json!({"local": rig.tasks.get("guarded").unwrap(), "rejected_remote": closed, "reason": "delivery_lifecycle_event"});
         rig.queue.record_conflict("task", "guarded", &guard.to_string(), "local", "task_lifecycle_guard", None, None).unwrap();

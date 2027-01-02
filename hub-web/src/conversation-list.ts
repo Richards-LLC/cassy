@@ -53,6 +53,7 @@ export interface ConversationRow {
   machineOff?: boolean;
   reloadReceipt?: CommandReceipt;
   queuedReloadReason?: string;
+  queuedReloadRequiresRestart?: boolean;
   reloadPending?: boolean;
   reloadUnavailable?: string;
   reloadCommand?: CommandEntry;
@@ -388,12 +389,12 @@ export class ConversationList {
         const direct = control.querySelector<HTMLButtonElement>('[data-reload-cassy="direct"]')!;
         const confirm = control.querySelector<HTMLButtonElement>('[data-reload-cassy="confirm"]')!;
         const automatic = !pending && row.queuedReloadReason;
-        const runNow = canReloadNow(receipt) || Boolean(automatic);
+        const runNow = canReloadNow(receipt) || Boolean(automatic && !row.queuedReloadRequiresRestart);
         direct.hidden = !showReload && !runNow;
         confirm.hidden = !confirming;
         control.classList.toggle("confirming", confirming);
         direct.textContent = runNow ? "Reload now" : confirming ? "Cancel" : "Reload Cassy";
-        direct.disabled = direct.hidden || Boolean(unavailable || (pending && !runNow));
+        direct.disabled = direct.hidden || Boolean(unavailable || ((pending || automatic) && !runNow));
         confirm.disabled = !confirming;
         direct.onclick = () => {
           if (runNow) { reload(row); return; }

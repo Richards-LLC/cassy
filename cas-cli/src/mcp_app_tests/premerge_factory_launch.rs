@@ -105,6 +105,7 @@ fn factory_review_starts_outside_worker_userns_cas_343d() {
                     session_name: session.clone(),
                     state: SessionState {
                         queued_reload_reason: None,
+                        queued_reload_requires_restart: false,
                         focused_pane: None,
                         panes: vec![],
                         epic_id: None,

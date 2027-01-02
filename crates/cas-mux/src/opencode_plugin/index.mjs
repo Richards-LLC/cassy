@@ -408,11 +408,14 @@ async function start(ctx) {
 
   mkdirSync(STATE_DIR, { recursive: true });
   // A plugin reload mid-turn keeps what is already recorded.
-  if (!readState()) {
+  const existing = readState();
+  if (existing) {
+    writeState({ ...existing, reload_supported: true });
+  } else {
     transcribe("session_started");
     const at = Date.now();
     writeState({
-      schema_version: 1, cas_session_id: CAS_SESSION_ID, opencode_session_id: ownSession() || (OVER_ACP ? null : LAUNCH_SESSION), directory: DIRECTORY,
+      schema_version: 1, reload_supported: true, cas_session_id: CAS_SESSION_ID, opencode_session_id: ownSession() || (OVER_ACP ? null : LAUNCH_SESSION), directory: DIRECTORY,
       database: process.env.OPENCODE_DB || null, liveness: "idle", last_event_at: at, last_activity_at: at, active_tool: null, last_tool: null,
     });
   }

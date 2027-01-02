@@ -55,6 +55,7 @@ async fn reload_cassy_requires_a_replacement_live_registry_pid_and_version() {
             let state_path = cas_mux::opencode_session_state_path(&cas, own);
             let request = state_path.with_extension("reload-request.json");
             let mut state = cas_mux::OpenCodeSessionState::new(own, root.path().to_string_lossy());
+            state.reload_supported = true;
             state.liveness = cas_mux::OpenCodeLiveness::Busy;
             state.last_event_at = Utc::now().timestamp_millis() as u64;
             cas_mux::persist_opencode_session_state(&state_path, &state).unwrap();

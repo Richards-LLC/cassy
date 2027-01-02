@@ -64,6 +64,7 @@ async fn h1_real_daemon_connector_transforms_welcome_preserves_output_and_one_up
         session_name: "factory-a".into(),
         state: SessionState {
             queued_reload_reason: None,
+            queued_reload_requires_restart: false,
             focused_pane: Some("worker-1".into()),
             panes: vec![PaneInfo {
                 id: "worker-1".into(),

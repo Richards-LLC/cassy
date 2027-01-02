@@ -161,6 +161,7 @@ mod tests {
             session_name: "s".into(),
             state: SessionState {
                 queued_reload_reason: None,
+                queued_reload_requires_restart: false,
                 focused_pane: Some("worker-1".into()),
                 panes: vec![
                     pane("supervisor", PaneKind::Supervisor),
@@ -216,6 +217,7 @@ mod tests {
         gate.admit(proxy_frame(DaemonMessage::StateUpdate {
             state: SessionState {
                 queued_reload_reason: None,
+                queued_reload_requires_restart: false,
                 focused_pane: None,
                 panes: vec![pane("supervisor", PaneKind::Supervisor)],
                 epic_id: None,

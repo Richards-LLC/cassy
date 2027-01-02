@@ -369,6 +369,7 @@ async fn verifier_launch_survives_its_requester_exiting_cas_5f88() {
                 session_name: "provision-test".into(),
                 state: crate::ui::factory::SessionState {
                     queued_reload_reason: None,
+                    queued_reload_requires_restart: false,
                     focused_pane: None, panes: vec![], epic_id: None, epic_title: None, cols: 80, rows: 24,
                 },
                 scrollback: None,

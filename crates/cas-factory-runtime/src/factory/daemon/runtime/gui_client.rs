@@ -675,6 +675,7 @@ impl FactoryDaemon {
         }
 
         SessionState {
+            queued_reload_requires_restart: self.supervisor_commands.auto_reload.waiting.is_some() && self.supervisor_commands.auto_reload.waiting_for_restart,
             queued_reload_reason: self.supervisor_commands.auto_reload.waiting.map(str::to_owned),
             focused_pane: focused,
             panes,

@@ -105,7 +105,8 @@ after(async () => {
 
 test('reconnect removes only cas and restores its tools in the same conversation', async () => {
   const request = join(root, '.cas/opencode/sessions/opencode-test.reload-request.json');
-  const session = (await state()).opencode_session_id;
+  const { opencode_session_id: session, reload_supported } = await state();
+  assert.equal(reload_supported, true);
   await writeFile(request, JSON.stringify(Date.now() + 10000));
   for (let n = 0; n < 100 && reloads.length < 2; n++) await new Promise(resolve => setTimeout(resolve, 25));
   assert.deepEqual(reloads, [['other'], ['cas', 'other']]);

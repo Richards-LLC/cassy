@@ -469,6 +469,7 @@ mod tests {
             session_name: "factory-a".into(),
             state: SessionState {
                 queued_reload_reason: None,
+                queued_reload_requires_restart: false,
                 focused_pane: Some("active".into()),
                 panes: vec![PaneInfo {
                     id: "active".into(),
@@ -530,6 +531,7 @@ mod tests {
             session_name: "factory-a".into(),
             state: SessionState {
                 queued_reload_reason: None,
+                queued_reload_requires_restart: false,
                 focused_pane: Some("supervisor".into()),
                 panes: vec![PaneInfo {
                     id: "supervisor".into(),

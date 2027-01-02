@@ -44,6 +44,9 @@ it("offers Reload now on the card while the automatic reconnect waits for a draf
   expect(direct.textContent).toBe("Reload now");
   direct.click();
   expect(reload).toHaveBeenCalledWith(expect.objectContaining(row));
+  const legacy = render({ ...row, queuedReloadRequiresRestart: true });
+  expect(legacy.direct.parentElement?.textContent).toContain(row.queuedReloadReason);
+  expect(legacy.direct.disabled).toBe(true);
 });
 
 it("honors the older hub's reload flag when version strings match", () => {

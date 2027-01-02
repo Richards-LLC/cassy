@@ -113,6 +113,7 @@ export interface PaneInfo {
 
 export interface SessionState {
   queued_reload_reason?: string;
+  queued_reload_requires_restart?: boolean;
   focused_pane?: string;
   panes: PaneInfo[];
   epic_id?: string;

@@ -1,5 +1,6 @@
 //! The Hitchhiker's Guide project directory: one `projects.yaml` behind the CLI, MCP and Commander.
 
+mod env_op;
 mod hitchhiker;
 mod model;
 mod op_token;
@@ -7,6 +8,7 @@ mod registered;
 mod registry;
 pub mod scan;
 
+pub use env_op::{EnvCheck, EnvOp, EnvRefusal};
 pub use hitchhiker::{Caller, RunRefusal, hitchhiker, service_account};
 pub use model::*;
 pub use op_token::{TokenError, TokenStore};

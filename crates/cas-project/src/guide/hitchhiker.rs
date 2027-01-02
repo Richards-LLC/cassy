@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use super::{Guide, GuideError, Project, TokenError, TokenStore, registered_root};
 use crate::bounded_process::Command;
 
-const TOKEN: &str = "OP_SERVICE_ACCOUNT_TOKEN";
+pub(super) const TOKEN: &str = "OP_SERVICE_ACCOUNT_TOKEN";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum RunRefusal {
@@ -19,6 +19,8 @@ pub enum RunRefusal {
     UnsafeProgram,
     #[error("no safe hitchhiker program is installed in ~/.local/bin, ~/.cargo/bin or the system folders; install it or set HITCHHIKER_BIN")]
     NoProgram,
+    #[error("no safe 1Password CLI (`op`) is installed in ~/.local/bin, ~/.cargo/bin or the system folders; install it")]
+    NoOp,
 }
 
 /// Who is asking, and from which project.
@@ -40,7 +42,7 @@ impl Caller {
 }
 
 /// The Guide entry of `project`, a slug or key, or of the caller's own project. A project with no entry yet gets its draft.
-fn entry(guide: &Guide, caller: &Caller, project: Option<&str>) -> Result<Project, GuideError> {
+pub(super) fn entry(guide: &Guide, caller: &Caller, project: Option<&str>) -> Result<Project, GuideError> {
     let root = match project.map(|id| (id, guide.show(id))) {
         Some((id, Err(GuideError::UnknownProject))) => registered_root(id)?,
         Some((_, saved)) => return Ok(saved?.project),
@@ -74,7 +76,10 @@ pub fn hitchhiker(guide: &Guide, store: &TokenStore, caller: &Caller, project: O
         token => Some(token?),
     };
 
-    let mut command = Command::new(trusted_program(guide, caller)?);
+    let mut command = Command::new(match std::env::var_os("HITCHHIKER_BIN").filter(|path| !path.is_empty()) {
+        Some(path) => trusted(guide, caller, Path::new(&path)).ok_or(RunRefusal::UnsafeProgram)?,
+        None => installed(guide, caller, "hitchhiker").ok_or(RunRefusal::NoProgram)?,
+    });
     command.env("HITCHHIKER_HUB", guide.dir()).env("GIT_TERMINAL_PROMPT", "0");
     for name in [TOKEN, "OP_CONNECT_HOST", "OP_CONNECT_TOKEN"] {
         command.env_remove(name);
@@ -103,21 +108,19 @@ fn uses_1password(args: &[OsString]) -> bool {
     matches!(words.as_slice(), ["secrets" | "project" | "setup", ..] | ["env", "plan" | "generate", ..])
 }
 
-/// `HITCHHIKER_BIN`, else the first safe install in the usual folders. `PATH` is never searched, because a
-/// checkout can add itself there.
-fn trusted_program(guide: &Guide, caller: &Caller) -> Result<PathBuf, RunRefusal> {
+/// The real path of a program that only its owner can change, outside the project and the Guide checkout.
+fn trusted(guide: &Guide, caller: &Caller, path: &Path) -> Option<PathBuf> {
     let project = caller.project_root.as_ref().and_then(|root| root.canonicalize().ok());
-    let trusted = |path: &Path| -> Option<PathBuf> {
-        let path = path.is_absolute().then(|| path.canonicalize().ok()).flatten()?;
-        let meta = path.metadata().ok()?;
-        let mode = meta.permissions().mode();
-        let outside = !path.starts_with(guide.dir()) && !project.as_ref().is_some_and(|root| path.starts_with(root));
-        (meta.is_file() && mode & 0o111 != 0 && mode & 0o022 == 0 && outside).then_some(path)
-    };
-    if let Some(path) = std::env::var_os("HITCHHIKER_BIN").filter(|path| !path.is_empty()) {
-        return trusted(Path::new(&path)).ok_or(RunRefusal::UnsafeProgram);
-    }
+    let path = path.is_absolute().then(|| path.canonicalize().ok()).flatten()?;
+    let meta = path.metadata().ok()?;
+    let mode = meta.permissions().mode();
+    let outside = !path.starts_with(guide.dir()) && !project.as_ref().is_some_and(|root| path.starts_with(root));
+    (meta.is_file() && mode & 0o111 != 0 && mode & 0o022 == 0 && outside).then_some(path)
+}
+
+/// The first safe install in the usual folders. `PATH` is never searched, because a checkout can add itself there.
+pub(super) fn installed(guide: &Guide, caller: &Caller, name: &str) -> Option<PathBuf> {
     let home = dirs::home_dir().unwrap_or_default();
     let folders = [home.join(".local/bin"), home.join(".cargo/bin"), "/opt/homebrew/bin".into(), "/usr/local/bin".into(), "/usr/bin".into()];
-    folders.iter().find_map(|folder| trusted(&folder.join("hitchhiker"))).ok_or(RunRefusal::NoProgram)
+    folders.iter().find_map(|folder| trusted(guide, caller, &folder.join(name)))
 }

@@ -691,12 +691,18 @@ fn has_secret_param(text: &str) -> bool {
 /// The Guide's env_op.rs grammar, requiring at least one project pointer.
 /// Comments and non-secret literals must pass the same screen as Guide entries.
 pub fn is_env_op_contract(text: &str) -> bool {
+    env_op_entries(text, None).is_ok()
+}
+
+/// The `KEY=VALUE` pairs of a safe `.env.op`, without its comments, or every problem by line. With `vaults`,
+/// a pointer to any other vault is a problem.
+pub(super) fn env_op_entries<'a>(text: &'a str, vaults: Option<&[&str]>) -> Result<Vec<(&'a str, &'a str)>, Vec<Issue>> {
     use regex::Regex;
     use std::sync::LazyLock;
 
     static KEY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-zA-Z_][a-zA-Z0-9_]*$").unwrap());
     static POINTER: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"^op://ps-[a-z0-9-]+-(dev|prod)/[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$").unwrap()
+        Regex::new(r"^op://(ps-[a-z0-9-]+-(?:dev|prod))/[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$").unwrap()
     });
     // The Guide matches these markers anywhere in an assignment key. A
     // commented-out assignment or an inline comment is still visible to Read.
@@ -704,37 +710,50 @@ pub fn is_env_op_contract(text: &str) -> bool {
         Regex::new(r"(?i)(KEY|SECRET|TOKEN|PASS|PRIVATE|CREDENTIAL|DATABASE_URL|DSN|AUTH)[a-z0-9_]*\s*[:=]").unwrap()
     });
 
-    if text.contains('\0') {
-        return false;
-    }
+    const SECRET: &str = "looks like it contains a secret; use an op:// pointer";
+    let mut entries = Vec::new();
     let mut has_pointer = false;
-    for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
+    let mut read = |line: &'a str| -> Result<(), &'static str> {
         // Header detection is anchored at the start of the value or comment.
         if let Some((_, comment)) = line.split_once('#')
             && (is_credential(comment.trim())
                 || comment.split_once('=').is_some_and(|(_, value)| is_credential(value.trim())))
         {
-            return false;
+            return Err(SECRET);
         }
         if !line.starts_with('#') {
-            let Some((key, value)) = line.split_once('=') else { return false };
-            let value = value.trim();
-            if !KEY.is_match(key.trim()) || is_credential(value) {
-                return false;
+            let (key, value) = line.split_once('=').ok_or("is not KEY=VALUE")?;
+            let (key, value) = (key.trim(), value.trim());
+            if !KEY.is_match(key) {
+                return Err("is not KEY=VALUE");
             }
-            if POINTER.is_match(value) {
+            if is_credential(value) {
+                return Err(SECRET);
+            }
+            entries.push((key, value));
+            if let Some(pointer) = POINTER.captures(value) {
                 has_pointer = true;
-                continue;
+                let allowed = vaults.is_none_or(|vaults| vaults.contains(&&pointer[1]));
+                return if allowed { Ok(()) } else { Err("points to a vault that is not this project's") };
             }
             if value.to_ascii_lowercase().contains("op://") {
-                return false;
+                return Err("is not op://<project vault>/<item>/<field>");
             }
         }
-        if SECRET_ASSIGNMENT.is_match(line) || is_credential(line) {
-            return false;
+        if SECRET_ASSIGNMENT.is_match(line) || is_credential(line) { Err(SECRET) } else { Ok(()) }
+    };
+    let mut issues = Vec::new();
+    for (n, line) in text.lines().map(str::trim).enumerate().filter(|(_, line)| !line.is_empty()) {
+        if let Err(problem) = read(line) {
+            issues.push(Issue { field: format!("line {}", n + 1), problem });
         }
     }
-    has_pointer
+    if text.contains('\0') {
+        issues.push(Issue { field: ".env.op".into(), problem: "is not text" });
+    } else if issues.is_empty() && !has_pointer {
+        issues.push(Issue { field: ".env.op".into(), problem: "has no op:// pointer" });
+    }
+    if issues.is_empty() { Ok(entries) } else { Err(issues) }
 }
 
 /// The Guide's credential test: a known token format, a private key, a secret query parameter or a URL with a password.

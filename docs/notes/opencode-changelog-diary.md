@@ -238,6 +238,7 @@ tool calls according to OpenCode's catalog. "Terms" is OpenCode's own published 
 
 | OpenCode version | Headline | Cassy verdict | Pointer |
 | --- | --- | --- | --- |
+| 2027-01-01 check | Messages to a busy supervisor, and reloads, on 2.7.0 (not a release) | 🔧 [#3056](https://github.com/Richards-LLC/cassy/issues/3056)–[#3059](https://github.com/Richards-LLC/cassy/issues/3059) | this doc |
 | 2.6.7 | `run` no longer hangs on queued prompts · mini shell output fixes | ✅ | [release](https://github.com/anomalyco/opencode/releases/tag/v2.6.7) |
 | 2.6.5–2.6.6 | Desktop and Web work | ⏭ | this doc |
 | 2.6.4 | Shell tools get non-interactive defaults · long output cut in the middle | 👀 | [release](https://github.com/anomalyco/opencode/releases/tag/v2.6.4) |
@@ -258,6 +259,26 @@ tool calls according to OpenCode's catalog. "Terms" is OpenCode's own published 
 ## Entries
 
 All entries reviewed 2026-12-22. Dates are release dates.
+
+### 2027-01-01 — messages to a busy supervisor, checked on installed 2.7.0 (not a release entry)
+
+Full results, limits and sources: [the harness communication spike](../spikes/2027-01-01-harness-communication.md). Labels: **[M]** measured, **[D]** documented or read in source, **[I]** inferred. Releases after 2.6.7 are not
+triaged here.
+
+- **A message joins at the next step and never interrupts a tool or a generation.** **[D, M]** → ✅
+- **On a local model, re-reading prompts costs more than writing:** 7,353 s against 5,210 s over 477 requests. Four slots
+  share one 131,072-token cache with `--cache-ram 0`. **[M]** Parallel sessions probably push each other out **[I]**. → 🔧 fix the
+  server's cache settings first (not tested yet), then measure again, #3059.
+- **Over ACP a second `session/prompt` is refused, but `_session/steering` is accepted.** **[M]** It is also in 2.6.4 and
+  2.6.7 **[D]**. → 🔧 #3057, before ACP becomes the default.
+- **A shell call moves to the background after 120 s, or the model's own timeout of up to 600 s.** **[D]** A plugin can
+  shorten that in `execute.before`; 15 s gave a real status answer in 6–9 s. **[M]** → 🔧 #3058.
+- **The background parameter is `background`, not `run_in_background`.** **[D]** → 🔧 Cassy's guard text names the wrong one.
+- **`POST /api/session/:id/background` frees a turn on demand** (0.02 s with a mock model). **[M]** → 🔧 #3058.
+- **A Cassy reload or supervisor restart loses the conversation,** and a replaced `cas serve` has every call refused.
+  **[M]** → 🔧 #3056.
+- **OpenCode has its own list of thinking levels (variants).** **[D]** → 🔧
+  [#3054](https://github.com/Richards-LLC/cassy/issues/3054), Commander does not offer them yet.
 
 ### 2.6.7 — `run` hang fix · mini output
 

@@ -204,6 +204,7 @@ behave the same on 1.0.112 or predate it, so they are not 1.0.116 regressions.
 
 | Grok version | Headline | Cassy verdict | Pointer |
 | --- | --- | --- | --- |
+| 2027-01-01 check | Messages to a busy supervisor on 1.0.122, partial (not a release) | 👀 not planned | this doc |
 | 1.0.117–1.0.118 (alpha, not installed) | Dock fix · `/sessions` picker · `/side` alias · Ctrl+B background fix | ⏭ | this doc |
 | 1.0.116 (installed) | "Open sidebar by default" setting · terminal and theme fixes | ✅ / ⏭ | this doc |
 | 1.0.115 | Windows updater and launcher fixes · sidebar rows | ⏭ | this doc |
@@ -330,6 +331,21 @@ behave the same on 1.0.112 or predate it, so they are not 1.0.116 regressions.
 ---
 
 ## Entries
+
+### 2027-01-01 — messages to a busy supervisor, checked on installed 1.0.122 (not a release entry)
+
+Full results, limits and sources: [the harness communication spike](../spikes/2027-01-01-harness-communication.md). Labels: **[M]** measured, **[D]** documented or read in source, **[I]** inferred. Releases after 1.0.118 are not
+triaged here.
+
+Stopped early. The saved login returned 401, so every **[M]** below used a scripted stand-in for the model, one run per case.
+
+- **A message waits for the end of the turn by default.** `GROK_FOLLOW_UP_BEHAVIOR=steer` delivers it after the current
+  tool call. **[M]** → 👀 Cassy does not set it **[D]**.
+- **Ctrl+B after a steered message frees a foreground command:** handed over in 1.2 s, same turn. **[M]** → 👀
+- **Grok moves a foreground command to the background after 30 s;** `block_until_ms: 0` starts it there. **[M]** → 👀
+  Cassy's foreground guard skips Grok **[D]**.
+- **`grok agent stdio` speaks ACP v1.** A second prompt is queued; `_x.ai/interject` joins the running turn. **[M]** → 👀
+  Cassy has no Grok adapter **[D]**. The call was found in the binary, not in the docs read.
 
 ### 1.0.117–1.0.118 (alpha, not installed) — dock fix · `/sessions` picker
 

@@ -173,6 +173,7 @@ When a new `agy` ships (about one release every day or two):
 
 | Antigravity CLI version | Headline | Cassy verdict | Pointer |
 | --- | --- | --- | --- |
+| 2027-01-01 check | Messages to a busy supervisor on 1.6.7 (not a release) | 🔧 [#3050](https://github.com/Richards-LLC/cassy/issues/3050) | this doc |
 | 1.6.2 | **Global MCP tools vanished with many global skills: fixed** · `ask` beats `allow` · 16 tool calls at once · `-p` hang fixed | 🔧 / 👀 | [release](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.6.2) |
 | 1.6.1 | Quota menus in the TUI · `read_file` drops line numbers · `-p` stops holding pipes open | 👀 / ✅ | [release](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.6.1) |
 | 1.6.0 | **Shared local server (`agy server`, `--no-server`)** · Agent View · subagents non-interactive | 🔧 / ✅ | [release](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.6.0) |
@@ -216,6 +217,22 @@ When a new `agy` ships (about one release every day or two):
 
 Entries for 1.5.26–1.6.2 were reviewed 2026-12-22 against the release bodies and Cassy's code;
 1.5.25 and older on 2026-12-07 from the release bodies alone. Dates are UTC publication dates.
+
+### 2027-01-01 — messages to a busy supervisor, checked on installed 1.6.7 (not a release entry)
+
+Full results, limits and sources: [the harness communication spike](../spikes/2027-01-01-harness-communication.md). Labels: **[M]** measured, **[D]** documented or read in source, **[I]** inferred. Releases after 1.6.2 are not
+triaged here.
+
+- **The terminal holds a message to the end of the turn by default.** `"queuedMessages": "send-immediately"`, Alt+M or
+  ACP delivers it at the next model step: 8–10 s against about 172 s. **[M]** → 🟢 Cassy sets it by default on `main`
+  after v5.48.2 and keeps an existing choice.
+- **`agy acp` refuses a prompt with error -32603 while a permission request is open.** **[M]** → 🟢 Cassy retries it on
+  `main` after v5.48.2; before that the message could be lost.
+- **ACP cancel killed a background command that survived Esc on the terminal** (one run each). **[M]** → 🔧 do not cancel
+  to deliver an urgent message.
+- **Commands move to the background after 10 s at most, and finishing wakes an idle agent.** **[M]** → ✅
+- **A steered message reaches the `PreInvocation` hook with an `invocationNum` above 0.** **[M]** → 🟢 marked as seen on
+  `main` after v5.48.2. ACP itself sends no signal when a steered message is read **[D]**.
 
 ### 1.6.2 — MCP tools with many skills · `ask` beats `allow` · parallel tool calls
 

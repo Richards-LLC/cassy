@@ -61,6 +61,7 @@ When a new Claude Code version ships:
 
 | CC version | Headline | Cassy verdict | Pointer |
 | ------------ | ---------- | ------------- | --------- |
+| 2027-01-01 check | Messages to a busy supervisor on 2.1.358 (not a release) | 🔧 [#3060](https://github.com/Richards-LLC/cassy/issues/3060) | this doc |
 | 2.1.355 (installed) | Bug-fix rollup | ⏭ n/a | this doc |
 | 2.1.354 | Opus 5.6 and Sonnet 5.6 defaults · effort starts at medium · `claude -p` exit fixes | 🟢 / ✅ | this doc |
 | 2.1.353 | MCP skills GA · `x-api-key` change behind a proxy · HTTP MCP reconnect fixes | 🟢 / ✅ | this doc |
@@ -248,6 +249,21 @@ When a new Claude Code version ships:
 ---
 
 ## Entries
+
+### 2027-01-01 — messages to a busy supervisor, checked on installed 2.1.358 (not a release entry)
+
+Full results, limits and sources: [the harness communication spike](../spikes/2027-01-01-harness-communication.md). Labels: **[M]** measured, **[D]** documented or read in source, **[I]** inferred. Releases after 2.1.355 are not
+triaged here.
+
+- **A message waits for the running tool, then joins the same turn.** 161.0 s behind a 3-minute foreground
+  command, 1.4 s with the command in the background. **[M]** → 🔧 long questions should go to a background agent.
+- **Send-now (Ctrl+X Ctrl+S) moves the running command to the background:** 2.9 s, and the job kept running. Sent
+  while Claude is writing, it cuts the reply short. **[M]** → 🔧 send it only while a tool runs.
+- **The transcript stamps a queued message with the time it was queued,** not when the model read it (0.4 s against
+  159.5 s). **[M]** → 👀 "seen" times read from it are too early.
+- **Finished background commands and subagents wake an idle agent.** **[M]** → ✅
+- **`/btw` replies never reach the transcript.** **[M]** → 👀 Commander cannot mirror them **[I]**.
+- **No ACP mode found in the program.** **[M]** The adapter delivers at the next tool boundary **[D]**. → ✅ stay on the terminal.
 
 ### 2026-12-22 — installed 2.1.355 live check (not a release entry)
 

@@ -111,6 +111,7 @@ The load-bearing surface, all in `crates/cas-pty/src/pty.rs::PtyConfig::codex` u
 
 | Codex version | Headline | Cassy verdict | Pointer |
 | --- | --- | --- | --- |
+| 2027-01-01 check | Messages to a busy supervisor on 0.179.0 (not a release) | 🔧 wording, [#3060](https://github.com/Richards-LLC/cassy/issues/3060) | this doc |
 | 2026-12-22 re-check | Touchpoints against installed 0.179.0 (not a release) | 🔧 four actions | this doc |
 | 0.179.0 (installed) | Separate approval for unsandboxed retries · MCP HTTP recovery · `codex exec --no-subagents` | ✅ | [release](https://github.com/openai/codex/releases/tag/rust-v0.179.0) |
 | 0.178.0 | GPT-6.3 Astra default · exec resume and goals · MCP child cleanup | ✅ / 👀 cleanup | [release](https://github.com/openai/codex/releases/tag/rust-v0.178.0) |
@@ -174,6 +175,20 @@ The load-bearing surface, all in `crates/cas-pty/src/pty.rs::PtyConfig::codex` u
 ---
 
 ## Entries
+
+### 2027-01-01 — messages to a busy supervisor, checked on installed 0.179.0 (not a release entry)
+
+Full results, limits and sources: [the harness communication spike](../spikes/2027-01-01-harness-communication.md). Labels: **[M]** measured, **[D]** documented or read in source, **[I]** inferred. Releases after 0.179.0 are not
+triaged here.
+
+- **A message reaches the running turn in 1.2 s at the median,** even during a shell command. **[M]** → ✅
+- **Cassy's prompt holds the answer to the end of the turn.** With the wording changed, the first answer fell from
+  137–138 s to 2.4–2.8 s. **[M]** → 🔧 `crates/cas-pty/src/pty.rs` and `crates/cas-notices/src/provenance.rs`.
+- **An idle Codex is not woken when a background command or subagent ends.** `wake_on_agent_messages` exists, but is
+  off and under development. **[M]** → 🔧 Cassy needs a process-exit event.
+- **Cassy's own tool calls hold a message until they return:** 50 s behind `spawn_workers`, 32 s behind
+  `epic_status`. `wait_agent` ends early instead. **[M]** → 👀
+- **No ACP mode in the program.** **[M]** The adapter is a layer over the app server **[D]**. → ✅ stay on the terminal.
 
 ### 2026-12-22 — touchpoint re-check against installed 0.179.0 (not a release entry)
 

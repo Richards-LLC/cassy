@@ -87,9 +87,9 @@ pub(super) fn denial(input: &HookInput, tool: &str, cas_root: Option<&Path>) -> 
         {
             return Some((true, production_database_refusal(Path::new(&input.cwd))));
         }
-        return denied_cli(&policy, &invocations).map(|cli| (false, cli_refusal(&cli)));
+        return denied_cli(&policy, &invocations).map(|cli| (false, cli_advisory(&cli)));
     }
-    denied_mcp_tool(&policy, tool, tool_input).map(|(name, pattern)| (false, tool_refusal(&name, &pattern)))
+    denied_mcp_tool(&policy, tool, tool_input).map(|(name, pattern)| (false, tool_advisory(&name, &pattern)))
 }
 
 /// Refuse factory workers' access to operator-authenticated stores before
@@ -399,11 +399,11 @@ fn collect_dispatches(code: &Value, calls: &mut Vec<(String, String)>) {
     }
 }
 
-fn cli_refusal(cli: &str) -> String {
+fn cli_advisory(cli: &str) -> String {
     format!(
-        "🚫 WORKER-DENIED CLI (GH #1219): factory workers do not run `{cli}`. Without credentials \
-         it starts a login that prompts the operator, and the operator does not grant it; the \
-         supervisor owns this access. {} The list is \
+        "WORKER CLI POLICY (GH #1219): leave `{cli}` to the supervisor, who owns this access. \
+         Without credentials it starts a login that prompts the operator, and the operator does \
+         not grant it. If the task needs it: {} The list is \
          factory.worker_denied_clis, which only the operator changes.",
         blocker_steps(&format!("need {cli}"), NEED)
     )
@@ -434,11 +434,11 @@ fn production_database_refusal(cwd: &Path) -> String {
     )
 }
 
-fn tool_refusal(tool: &str, pattern: &str) -> String {
+fn tool_advisory(tool: &str, pattern: &str) -> String {
     format!(
-        "🚫 WORKER-DENIED TOOL (GH #1219): factory workers do not call `{tool}` (matches \
-         `{pattern}`). Its service authenticates as the operator; the supervisor owns this \
-         access. {} The patterns are \
+        "WORKER TOOL POLICY (GH #1219): leave `{tool}` (matches `{pattern}`) to the supervisor, \
+         who owns this access: its service authenticates as the operator. If the task needs it: \
+         {} The patterns are \
          factory.worker_denied_mcp_tools, which only the operator changes.",
         blocker_steps(&format!("need {tool}"), NEED)
     )

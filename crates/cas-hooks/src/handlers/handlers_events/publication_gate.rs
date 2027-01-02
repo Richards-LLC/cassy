@@ -74,7 +74,7 @@ pub fn denial_with_overrides(tool: &str, input: Option<&Value>, cas_root: Option
             continue;
         }
         return Some(format!(
-            "PUBLICATION BLOCKED (verification_pending): this Violet post shares a deliverable \
+            "PUBLICATION NOT CLEARED (verification_pending): this Violet post shares a deliverable \
              (kind=file or file_external, a thread reply with files, or deliverable=true) while epic {epic} still has open verification:\n  - {list}\n\n\
              Wait for those tasks to close, then post. Only the operator can \
              authorize an earlier share: record their words on the epic with \
@@ -284,7 +284,7 @@ fn post_release_denial(posts: &[Value], root: &Path, accepted_override_codes: &m
         let epic = explicit_epic(&post, store.as_ref())
             .or_else(cas_sessions::epic_focus::preferred_epic_id_from_session_metadata);
         let Some(epic) = epic.and_then(|id| store.get(&id).ok()) else {
-            return Some("RELEASE NOTES BLOCKED (post_release_pending): name epic_id (or task_id) so Cassy can check its post-release receipt.".into());
+            return Some("RELEASE NOTES NOT CLEARED (post_release_pending): name epic_id (or task_id) so Cassy can check its post-release receipt.".into());
         };
         if let Some(reason) = crate::qa_post_release::gate_with_overrides(root, &epic, true, accepted_override_codes) {
             return Some(reason);

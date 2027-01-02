@@ -543,8 +543,10 @@ fn refuse(input: &HookInput, cas_root: Option<&Path>, reason: String, warnings: 
     if let Some(root) = cas_root {
         record_demoted(Some(input), root, &reason);
     }
-    let heading = reason.lines().find(|line| !line.trim().is_empty()).unwrap_or_default();
-    warnings.push(format!("Warning only, the call proceeds: {heading} {}", codes.iter().map(|code| format!("[{code}]")).collect::<Vec<_>>().join(" ")));
+    // Blocking callers share these reasons, so drop the 🚫 and say outright that nothing was refused.
+    let heading = reason.lines().find(|line| !line.trim().is_empty()).unwrap_or_default()
+        .trim_start_matches(|c: char| !c.is_ascii_graphic());
+    warnings.push(format!("Warning only, the call proceeds: Cassy did not refuse it, so no retry is needed. Advice: {heading} {}", codes.iter().map(|code| format!("[{code}]")).collect::<Vec<_>>().join(" ")));
     None
 }
 
@@ -1312,7 +1314,7 @@ fn handle_pre_tool_use_checked(
         reap_stranded_native_send_message_copies();
     }
 
-    // WORKTREE MERGE JAIL: Block all tools except the worktree merge when pending
+    // WORKTREE MERGE PENDING: warn on every tool except the worktree merge when pending
     //
     // 1. `factory action=worktree_merge` (any harness prefix), or a
     //    Task/Agent spawn of a project-defined `worktree-merger` agent —
@@ -1373,10 +1375,10 @@ fn handle_pre_tool_use_checked(
                         let task_list = task_ids.join(", ");
 
                         if let Some(denial) = refuse(input, Some(cas_root), crate::gates::tag("H-30", format!(
-                                "🔒 WORKTREE MERGE JAIL: Task(s) {task_list} require worktree merge before you can continue.\n\n\
+                                "WORKTREE MERGE PENDING: Task(s) {task_list} still need their worktree merged.\n\n\
                             Merge and clean up each task's worktree with \
                             `{prefix}factory action=worktree_merge id=<worktree branch> task_id=<task-id> cleanup=true` \
-                            (the close rejection names the branch). That call is allowed through the jail and releases it; \
+                            (the close rejection names the branch); \
                             then retry `{prefix}task action=close id=<task-id>`.",
                                 prefix = crate::harness_policy::own_tool_prefix()
                             )), warnings) {

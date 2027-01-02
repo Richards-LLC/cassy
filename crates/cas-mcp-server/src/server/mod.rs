@@ -338,7 +338,7 @@ impl CasCore {
     }
 
     /// Get skill store (cached)
-    pub(crate) fn open_skill_store(&self) -> Result<Arc<dyn SkillStore>, McpError> {
+    pub fn open_skill_store(&self) -> Result<Arc<dyn SkillStore>, McpError> {
         Self::cached_or_init(&self.cached_skill_store, || {
             open_skill_store(&self.cas_root).map_err(|e| McpError {
                 code: ErrorCode::INTERNAL_ERROR,

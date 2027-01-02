@@ -20,26 +20,29 @@ pub(super) fn execute_pull_preview(
     let previews = preview_pull(args, cas_root)?;
     let errors: usize = previews.iter().map(|preview| preview.errors.len()).sum();
     if cli.json {
-        println!(
-            "{}",
-            serde_json::json!({
-                "status": if errors == 0 { "ok" } else { "partial" },
-                "dry_run": true,
-                "full": args.full,
-                "only": args.only(),
-                "scopes": previews,
-            })
-        );
+        println!("{}", report(args, &previews));
     } else {
-        for preview in &previews {
-            print!("{}", render(preview));
-        }
+        print!("{}", render(&previews));
     }
     anyhow::ensure!(errors == 0, "Pull preview incomplete: {errors} error(s)");
     Ok(())
 }
 
-/// One preview per request that the pull makes: personal, team, or both.
+pub(super) fn report(args: &CloudPullArgs, previews: &[PullPreview]) -> serde_json::Value {
+    let complete = previews.iter().all(|preview| preview.errors.is_empty());
+    serde_json::json!({
+        "status": if complete { "ok" } else { "partial" },
+        "dry_run": true,
+        "full": args.full,
+        "only": args.only(),
+        "independent_snapshots": previews.len() > 1,
+        "scopes": previews,
+    })
+}
+
+/// One preview per request that the pull makes: personal, team, or both. Each
+/// is compared with the rows here now, while a pull of both scopes compares the
+/// team's rows with what the personal ones left.
 pub(super) fn preview_pull(args: &CloudPullArgs, cas_root: &Path) -> anyhow::Result<Vec<PullPreview>> {
     let config = CloudConfig::load_from_cas_dir_inheriting_user_credentials(cas_root)?;
     config.validate_team_only().map_err(anyhow::Error::msg)?;
@@ -71,7 +74,19 @@ pub(super) fn preview_pull(args: &CloudPullArgs, cas_root: &Path) -> anyhow::Res
         .collect()
 }
 
-pub(super) fn render(preview: &PullPreview) -> String {
+pub(super) fn render(previews: &[PullPreview]) -> String {
+    let mut out = String::new();
+    if previews.len() > 1 {
+        out.push_str(
+            "Each scope below is an independent snapshot, compared with the rows here now.\n\
+             A pull applies the personal rows first, so a row in both can end differently.\n",
+        );
+    }
+    out.extend(previews.iter().map(render_scope));
+    out
+}
+
+fn render_scope(preview: &PullPreview) -> String {
     use std::fmt::Write;
 
     let side = |copy: &PullPreviewCopy| {

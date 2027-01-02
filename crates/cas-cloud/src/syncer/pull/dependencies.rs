@@ -148,7 +148,7 @@ pub(super) fn dependency_changes(
     created: &BTreeSet<String>,
     errors: &mut Vec<String>,
 ) -> Result<Vec<DependencyChange>, CasError> {
-    use super::PullOutcome::{CreateLocal, DeleteLocal, KeepLocal};
+    use super::PullOutcome::{CreateLocal, DeleteLocal, KeepLocal, OverwriteLocal};
     for raw in raw_dependencies {
         if task_dependency_matches_project(raw, current_project_id)
             && let Err(error) = serde_json::from_value::<TaskDependencyRecord>(raw.clone())
@@ -165,15 +165,18 @@ pub(super) fn dependency_changes(
     };
     let mut changes = Vec::new();
     for (id, edge) in remote.live {
-        if local.contains_key(&id) {
+        let here = local.get(&id).cloned();
+        if here.as_ref().is_some_and(|here| here.created_at == edge.created_at) {
             continue;
         }
-        let (outcome, reason) = if exists(&edge.from_id)? && exists(&edge.to_id)? {
-            (CreateLocal, "not_present")
-        } else {
+        let (outcome, reason) = if !exists(&edge.from_id)? || !exists(&edge.to_id)? {
             (KeepLocal, "dependency_task_missing")
+        } else if here.is_some() {
+            (OverwriteLocal, "cloud_wins")
+        } else {
+            (CreateLocal, "not_present")
         };
-        changes.push(DependencyChange { id, local: None, at: edge.created_at, outcome, reason });
+        changes.push(DependencyChange { id, local: here, at: edge.created_at, outcome, reason });
     }
     for (id, at) in remote.deleted {
         let Some(edge) = local.remove(&id) else { continue };

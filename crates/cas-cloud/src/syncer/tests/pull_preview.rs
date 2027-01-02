@@ -142,7 +142,7 @@ async fn a_preview_names_each_outcome_and_writes_nothing() {
 }
 
 /// Two differences that no field of the row carries: the revision of any kind
-/// and the clock of an entry. A row that was just pulled has neither.
+/// and the clock of an entry, whichever side is later.
 #[tokio::test]
 async fn a_preview_reports_a_difference_in_only_the_revision_or_the_entry_clock() {
     for team in [false, true] {
@@ -168,15 +168,22 @@ async fn a_preview_reports_a_difference_in_only_the_revision_or_the_entry_clock(
         };
         rig.answer([rows("3", at), rows("3", at), rows("4", Utc::now() + Duration::hours(1))]);
         assert_eq!(rig.pull().errors, Vec::<String>::new());
-        let same = rig.preview();
-        assert!(same.rows.is_empty() && same.unchanged == 3, "team={team} {same:?}");
+        // A pull gives an entry it creates the time it was saved here.
+        let saved = at.to_rfc3339();
+        rig.sql(&format!("UPDATE entries SET updated_at = '{saved}', changed_at = '{saved}' WHERE id = 'revised'"));
+        let later_here = rig.preview();
+        assert_eq!(later_here.unchanged, 2, "team={team} {later_here:?}");
+        let [row] = &later_here.rows[..] else { panic!("team={team} {later_here:?}") };
+        assert_eq!((&*row.entity_id, row.outcome, row.queued_edit), ("touched", KeepLocal, false));
+        assert_eq!(row.changed_fields, ["updated_at"]);
+        let clock = |side: &Option<crate::syncer::PullPreviewCopy>| side.as_ref().unwrap().updated_at.unwrap();
+        assert!(clock(&row.local) > at && clock(&row.remote) == at, "{row:?}");
 
         let preview = rig.preview();
         let seen: Vec<_> = preview.rows.iter()
             .map(|row| (&*row.entity_id, row.changed_fields.join(",")))
             .collect();
-        // `revised` was also saved here later than in Cloud.
-        let expected = [("revised", "revision,updated_at"), ("touched", "updated_at"), ("task", "revision")];
+        let expected = [("revised", "revision"), ("touched", "updated_at"), ("task", "revision")];
         assert_eq!(seen, expected.map(|(id, fields)| (id, fields.to_owned())), "team={team}");
     }
 }
@@ -241,6 +248,23 @@ async fn a_preview_shows_the_open_conflicts_and_edits_behind_the_position() {
             ("waiting", "unsent_edit_kept", true, Some(Some(7))),
             ("waiting:end:blocks", "unsent_edit_kept", true, None),
         ], "team={team}");
+
+        // Cloud holds the edge with another time, and a pull replaces ours.
+        let wire = |at: chrono::DateTime<Utc>| json!({
+            "tasks": [cloud("parked"), cloud("waiting")],
+            "task_dependencies": [{
+                "from_id": "waiting", "to_id": "end", "dep_type": "blocks", "created_at": at,
+                "project_id": PullRig::PROJECT, "origin_project": PullRig::PROJECT,
+            }],
+        });
+        for (at, outcome) in [(old, OverwriteLocal), (edge.created_at, KeepLocal)] {
+            rig.answer([wire(at)]);
+            let preview = rig.preview();
+            let row = preview.rows.iter().find(|row| row.entity_type == "task_dependency").unwrap();
+            assert_eq!((row.outcome, row.queued_edit), (outcome, true), "team={team}");
+            let clocks = [&row.local, &row.remote].map(|side| side.as_ref().unwrap().updated_at.unwrap());
+            assert_eq!(clocks, [edge.created_at, at], "team={team}");
+        }
 
         // Cloud deletes the edge whose upload still waits.
         let later = Utc::now() + Duration::hours(1);

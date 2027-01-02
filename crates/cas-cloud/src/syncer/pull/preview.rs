@@ -240,12 +240,7 @@ impl PullPreview {
             _ => Vec::new(),
         };
         self.compared.insert((kind, id.clone()));
-        // The entry a pull creates gets the time it was saved here, which is
-        // later than Cloud's. A local edit would also change a field.
-        let saved_later = kind == "entry"
-            && changed_fields == ["updated_at"]
-            && planned.outcome == PullOutcome::KeepLocal;
-        let same = local.is_some() && remote.is_some() && (changed_fields.is_empty() || saved_later);
+        let same = local.is_some() && remote.is_some() && changed_fields.is_empty();
         if same && !queued_edit && !planned.always {
             self.unchanged += 1;
             return Ok(());

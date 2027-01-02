@@ -185,7 +185,10 @@ async fn filtered_and_dry_run_pulls_leave_every_pull_position() {
                 assert_eq!(ids, ["cas-filtered"]);
             }
             let everything = super::pull_preview::preview_pull(&args(&["--dry-run"]), &root).unwrap();
-            let text: String = everything.iter().map(super::pull_preview::render).collect();
+            let text = super::pull_preview::render(&everything);
+            assert_eq!(text.contains("independent snapshot"), !team_only, "{text}");
+            let report = super::pull_preview::report(&args(&["--dry-run"]), &everything);
+            assert_eq!(report["independent_snapshots"], !team_only);
             assert_eq!(text.contains("event 77: create_local"), !team_only, "{text}");
             assert!(files() == before, "a dry run must not write");
 

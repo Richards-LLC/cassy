@@ -100,9 +100,35 @@ pub fn hold_decision_after_park(notes: &str) -> bool {
     held
 }
 
+/// Whether a decision entry holds the work itself. "Child cas-x held at worker
+/// cap" says one child waits for a free slot, so that phrase holds nothing. The
+/// rest of such an entry still holds on any [`decision_holds_merge`] word, or
+/// on a plain pause, which must not be lost along with the phrase's "held".
+fn decision_holds_work(entry: &str) -> bool {
+    let words = words_lowercase(entry);
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    let mut rest = Vec::new();
+    let mut at = 0;
+    while at < words.len() {
+        at += match &words[at..] {
+            ["child", "cas", _, "held", "at", "worker", "cap" | "capacity", ..] => 7,
+            ["child", "cas", _, "is", "held", "at", "worker", "cap" | "capacity", ..] => 8,
+            _ => {
+                rest.push(words[at]);
+                1
+            }
+        };
+    }
+    decision_holds_merge(&rest.join(" "))
+        || rest.len() < words.len()
+            && rest.iter().any(|word| {
+                matches!(*word, "pause" | "pauses" | "paused" | "pausing" | "suspend" | "suspended" | "freeze" | "frozen")
+            })
+}
+
 /// cas-979c: whether a task's notes leave it waiting on someone's decision.
 /// A blocker note starts the wait, and so does a decision that holds the work
-/// ([`decision_holds_merge`], the hold test parked deliveries use). Only a
+/// ([`decision_holds_work`]). Only a
 /// decision that lifts the hold ends it ([`decision_lifts_hold`]). Every other
 /// entry (progress, discovery, question and proof notes, gate snapshots, a
 /// ruling-style decision) neither starts nor ends it: bookkeeping around an
@@ -119,7 +145,7 @@ pub fn notes_await_decision(notes: &str) -> bool {
         } else if body.starts_with(DECISION_NOTE_MARKER) {
             if decision_lifts_hold(entry) {
                 awaiting = false;
-            } else if decision_holds_merge(entry) {
+            } else if decision_holds_work(entry) {
                 awaiting = true;
             }
         }

@@ -189,11 +189,41 @@ impl OpenCodeAt {
         Ok(settings.local_selection(deadline))
     }
 
-    /// The local models beside every `provider/model` the settings define and
-    /// leave on, from one settings listing.
-    pub fn configured_models(&self) -> Result<(Vec<LocalModel>, BTreeSet<String>), String> {
+    /// The local models a supervisor launched from here could name, each with
+    /// what would stop it, beside the `known` and configured ones OpenCode lists.
+    pub fn launch_models(&self, mut known: BTreeSet<String>) -> Result<(Vec<LocalModel>, BTreeSet<String>), String> {
         let settings = with_fresh_database(&self.config("settings", None)?, |config, _| settings_in_force(config, PROBE_BUDGET))?;
-        Ok((settings.local_selection(None).models, settings.defined_models()))
+        known.extend(settings.defined_models());
+        let offered = self.offered(known)?;
+        let mut models = settings.local_selection(None).models;
+        for model in &mut models {
+            let Some((provider, id)) = model.selector.split_once('/') else { continue };
+            if let (_, Some(selected)) = settings.variants(provider, id) {
+                let target = settings.target(&model.selector, Some(selected));
+                if target != settings.target(&model.selector, None) {
+                    model.local = target.is_ok();
+                    model.problem = target.and_then(|target| check_local_server(&target, SERVER_TIMEOUT)).err();
+                }
+            }
+            if model.problem.is_none() && settings.defines(provider, id) && !offered.contains(&model.selector) {
+                model.problem = Some(not_offered(&model.selector));
+            }
+        }
+        Ok((models, offered))
+    }
+
+    /// Whether [`settle_opencode_launch`] would accept the local `model` now. A
+    /// supervisor starts at the effort the settings select for it. One that the
+    /// settings don't define is added at launch, so OpenCode need not list it.
+    pub fn check_local_launch(&self, model: &str, supervisor: bool) -> Result<(), String> {
+        let settings = with_fresh_database(&self.config("settings", Some(model))?, |config, _| settings_in_force(config, PROBE_BUDGET))?;
+        let (provider, id) = model.split_once('/').unwrap_or((model, ""));
+        let variant = settings.variants(provider, id).1.filter(|_| supervisor);
+        check_local_server(&settings.target(model, variant)?, SERVER_TIMEOUT)?;
+        if settings.defines(provider, id) && self.offered([model.to_string()].into())?.is_empty() {
+            return Err(not_offered(model));
+        }
+        Ok(())
     }
 
     /// Which of the `known` models a launch from here could name. OpenCode's
@@ -281,6 +311,10 @@ fn settings_in_force(config: &PtyConfig, budget: Duration) -> Result<Settings, S
         return Err("OpenCode stopped with an error before it listed its settings. Check its settings file; an `opencode` wrapper may also refuse this model's provider".to_string());
     }
     Settings::parse(&output.stdout)
+}
+
+fn not_offered(model: &str) -> String {
+    format!("OpenCode does not offer the model {model}, and would run another in its place. Check this profile's enabled models.")
 }
 
 /// The models OpenCode offers `config`.
@@ -395,9 +429,7 @@ fn settled_settings(config: &PtyConfig) -> Result<(usize, String, Option<String>
     }
     let listed = listed_models(config)?;
     if !listed.contains(&model) {
-        return Err(format!(
-            "OpenCode does not offer the model {model}, and would run another in its place. Check this profile's enabled models."
-        ));
+        return Err(not_offered(&model));
     }
     for other in listed.iter().filter(|other| **other != model) {
         let (provider, id) = other.split_once('/').expect("listed models carry a provider");

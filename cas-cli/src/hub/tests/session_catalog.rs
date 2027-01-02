@@ -1067,7 +1067,7 @@ case "$*" in
       if [ -f "$OPENCODE_CONFIG_DIR/disabled" ]; then
         echo '[{"info":{"providers":{"local":{"settings":{"baseURL":"ENDPOINT/v1"},"models":{"gpt-6.3-astra":{"disabled":true},"alias":{"disabled":true,"modelID":"grok-4.7"}}}}}}]'
       else
-        echo '[{"info":{"providers":{"local":{"settings":{"baseURL":"ENDPOINT/v1"},"models":{"custom model":{"modelID":"gpt-6.3-astra"},"gpt-6.3-astra":{},"monkey-7b":{"modelID":"gpt-6.3-astra"},"tokenizer-v2":{"modelID":"gpt-6.3-astra"},"author-chat":{"modelID":"gpt-6.3-astra"},"disk-helper":{"modelID":"gpt-6.3-astra"}}}}}}]'
+        echo '[{"info":{"providers":{"local":{"settings":{"baseURL":"ENDPOINT/v1"},"models":{"custom model":{"modelID":"gpt-6.3-astra"},"gpt-6.3-astra":{},"monkey-7b":{"modelID":"gpt-6.3-astra"},"tokenizer-v2":{"modelID":"gpt-6.3-astra"},"author-chat":{"modelID":"gpt-6.3-astra"},"disk-helper":{"modelID":"gpt-6.3-astra"},"unlisted-alias":{"modelID":"gpt-6.3-astra"},"cold-effort":{"modelID":"gpt-6.3-astra","variants":[{"id":"high","settings":{"baseURL":"http://127.0.0.1:1/v1"}}]}}}},"model":{"providerID":"local","model":"cold-effort","variant":"high"}}}]'
       fi
     else
       : > "$HOME/home-hit"
@@ -1075,7 +1075,7 @@ case "$*" in
     fi ;;
   models*)
     echo 'local/stderr-hidden' >&2
-    printf 'local/gpt-6.3-astra\nlocal/custom model\nwarning /raw-secret\nauth/hidden\nlocal/refresh_token:hidden\nlocal/x-api-key:hidden\nlocal/prefix-sk-hidden\nhttps://example.invalid/hidden\n' ;;
+    printf 'local/gpt-6.3-astra\nlocal/custom model\nlocal/monkey-7b\nlocal/tokenizer-v2\nlocal/author-chat\nlocal/disk-helper\nlocal/cold-effort\nwarning /raw-secret\nauth/hidden\nlocal/refresh_token:hidden\nlocal/x-api-key:hidden\nlocal/prefix-sk-hidden\nhttps://example.invalid/hidden\n' ;;
   auth*) echo '[]' ;;
   --version) echo '2.7.0' ;;
 esac
@@ -1109,6 +1109,15 @@ esac
         assert!(!catalog.to_string().contains(private), "{catalog}");
     }
 
+    let refused = ["local/unlisted-alias", "local/cold-effort"];
+    for id in refused {
+        assert!(models.iter().any(|row| row["id"] == id && row["reason"].is_string()), "{id}: {profiles}");
+        let (_, body) = fixture.call("POST", "/v1/sessions", Some(serde_json::json!({
+            "target": target, "supervisor_cli": "opencode", "routing": "gateway", "profile": "work", "model": id,
+        }))).await;
+        assert_eq!(body["error"], "model_unavailable", "{id}: {body}");
+    }
+
     std::fs::write(settings.join("disabled"), "").unwrap();
     for (profile, selection, code) in [
         (None, model, "invalid_profile"),
@@ -1133,11 +1142,18 @@ esac
     let key = cas_pty::opencode::ACCOUNT_ROOT_ENV;
     assert!(launch.set.iter().any(|(k, v)| k == key && v == account.as_os_str()));
     env.set(key, &account);
-    let mut config = cas_pty::PtyConfig::opencode(
-        "boss", "supervisor", repo.clone(), None, None, None, Some(model), None, None,
-    );
-    config.env.push(("PATH".to_string(), format!("{}:/usr/bin:/bin", bin.display())));
-    cas_pty::settle_opencode_launch(&mut config).unwrap();
+    let settle = |model: &str| {
+        let mut config = cas_pty::PtyConfig::opencode(
+            "boss", "supervisor", repo.clone(), None, None, None, Some(model), None, None,
+        );
+        config.env.push(("PATH".to_string(), format!("{}:/usr/bin:/bin", bin.display())));
+        cas_pty::settle_opencode_launch(&mut config).map(|()| config)
+    };
+    for id in refused {
+        assert!(settle(id).is_err(), "startup accepted {id}");
+    }
+    settle("local/monkey-7b").unwrap();
+    let config = settle(model).unwrap();
     let (_, inline) = config.env.iter().rev().find(|(k, _)| k == "OPENCODE_CONFIG_CONTENT").unwrap();
     let settled: serde_json::Value = serde_json::from_str(inline).unwrap();
     assert_eq!(settled["providers"]["local"]["models"]["custom model"]["disabled"], true);

@@ -237,27 +237,35 @@ pub fn require_supported_selector(
 /// Whether a launch from `at` can run `selector` now: a local model's address
 /// and server, or a hosted one's receipt and its key or login.
 pub fn preflight_opencode_model(selector: &str, at: &OpenCodeAt) -> Result<(), String> {
-    preflight_model(selector, at, || Ok(at.offered([selector.to_string()].into())?.contains(selector)))
+    preflight_selector(selector, at, false)
 }
 
-fn preflight_model(
+/// The same for a supervisor, which starts at the effort the settings select.
+pub fn preflight_opencode_supervisor(selector: &str, at: &OpenCodeAt) -> Result<(), String> {
+    preflight_selector(selector, at, true)
+}
+
+fn preflight_selector(selector: &str, at: &OpenCodeAt, supervisor: bool) -> Result<(), String> {
+    if opencode_route_for_selector(selector)? == ServingRoute::Local {
+        return at.check_local_launch(selector, supervisor);
+    }
+    preflight_hosted(selector, at, || Ok(at.offered([selector.to_string()].into())?.contains(selector)))
+}
+
+fn preflight_hosted(
     selector: &str,
     at: &OpenCodeAt,
     offered: impl FnOnce() -> Result<bool, String>,
 ) -> Result<(), String> {
     let claim = require_supported_selector(selector, at, None)?;
-    let identity = &claim.serving_identity;
     match claim.route {
-        ServingRoute::Local => preflight_local_endpoint(&identity.endpoint, &identity.model, MODEL_PREFLIGHT_TIMEOUT),
-        ServingRoute::HostedLogin => {
-            at.check_deepseek_login()?;
-            if offered()? {
-                Ok(())
-            } else {
-                Err(format!("OpenCode does not offer {selector}. Check that it is enabled in your OpenCode settings"))
-            }
-        }
-        _ => preflight_hosted_from_env(selector, MODEL_PREFLIGHT_TIMEOUT).map(|_| ()),
+        ServingRoute::HostedLogin => at.check_deepseek_login()?,
+        _ => preflight_hosted_from_env(selector, MODEL_PREFLIGHT_TIMEOUT).map(drop)?,
+    }
+    if offered()? {
+        Ok(())
+    } else {
+        Err(format!("OpenCode does not offer {selector}. Check that it is enabled in your OpenCode settings"))
     }
 }
 
@@ -288,18 +296,17 @@ pub fn opencode_launch_models(at: &OpenCodeAt) -> Result<Vec<OpenCodeLaunchModel
         .filter_map(|receipt| receipt.serving_identity.as_ref())
         .map(|identity| format!("{}/{}", identity.provider, identity.model))
         .collect();
-    let (local, defined) = at.configured_models()?;
+    let (local, offered) = at.launch_models(checked.clone())?;
     let mut models: Vec<OpenCodeLaunchModel> = local.into_iter()
         .map(|model| OpenCodeLaunchModel { id: model.selector, checked: true, local: model.local, reason: model.problem })
         .collect();
-    let offered = at.offered(checked.iter().cloned().chain(defined).collect())?;
     let missing = (!offered.contains(cas_pty::DEEPSEEK_MODEL)).then(|| cas_pty::DEEPSEEK_MODEL.to_string());
     let others: Vec<String> = offered.iter().cloned().chain(missing)
         .filter(|id| !models.iter().any(|model| model.id == *id)).collect();
     models.extend(others.into_iter().map(|id| {
         let checked = checked.contains(&id);
         let reason = if checked {
-            preflight_model(&id, at, || Ok(offered.contains(&id))).err()
+            preflight_hosted(&id, at, || Ok(offered.contains(&id))).err()
         } else {
             Some("Not checked with Cassy yet".to_string())
         };

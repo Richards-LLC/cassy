@@ -889,7 +889,7 @@ fn launch_session_blocking(
         }
     };
     if let (Some(model), Some(profile)) = (model, opencode)
-        && let Err(reason) = cas_delivery::opencode_preflight::preflight_opencode_model(
+        && let Err(reason) = cas_delivery::opencode_preflight::preflight_opencode_supervisor(
             model,
             &opencode_at(&environment, root.clone(), Some(profile)),
         )

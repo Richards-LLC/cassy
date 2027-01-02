@@ -255,7 +255,7 @@ fn execute_selection(
         tempfile::tempdir()?
     };
     let outcome = (|| -> Result<()> {
-    for (path, selected) in by_file {
+    for (index, (path, selected)) in by_file.into_iter().enumerate() {
         // One config path: the caller's own `--config` wins over the
         // discovered runner config (cas-1468); never pass both.
         let (package, discovered) = if let Some((worker_check::widened::Scope::Package(directory), _, _)) = widened {
@@ -328,7 +328,9 @@ fn execute_selection(
         };
         let selected: Vec<_> = selected.into_iter().cloned().collect();
         let run = |iteration| -> Result<(Exit, Value)> {
-            let report = reports.path().join(format!("report-{iteration}.json"));
+            // Each spec is its own Playwright launch, and a launch clears its
+            // `--output`: a shared path keeps only the last spec's evidence.
+            let report = reports.path().join(format!("report-{}.json", if runner == "playwright" { index } else { iteration }));
             if runner == "vitest" {
                 match std::fs::remove_file(&report) {
                     Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
@@ -375,7 +377,7 @@ fn execute_selection(
                         .arg(&report);
                 }
                 "playwright" => {
-                    let output = reports.path().join("playwright-output");
+                    let output = reports.path().join("playwright-output").join(index.to_string());
                     command
                         .arg("test")
                         .args(&config)

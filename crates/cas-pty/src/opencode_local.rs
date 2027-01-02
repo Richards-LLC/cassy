@@ -43,6 +43,10 @@ pub struct LocalTarget {
 pub struct LocalModel {
     /// `provider/model`, as OpenCode takes it.
     pub selector: String,
+    /// Variant IDs in declaration order.
+    pub variants: Vec<String>,
+    /// The configured selection, or the reasoning effort in the base model settings.
+    pub default_variant: Option<String>,
     /// Every address its requests could use is this machine's.
     pub local: bool,
     /// Why it can't run now.
@@ -90,12 +94,37 @@ impl Settings {
     }
 
     /// What each document says of `provider`, the winning one first.
-    fn provider(&self, provider: &str) -> impl Iterator<Item = &Value> {
+    fn provider(&self, provider: &str) -> impl DoubleEndedIterator<Item = &Value> {
         self.0.iter().rev().map(move |source| &source["info"]["providers"][provider])
     }
 
-    fn model(&self, provider: &str, id: &str) -> impl Iterator<Item = &Value> {
+    fn model(&self, provider: &str, id: &str) -> impl DoubleEndedIterator<Item = &Value> {
         self.provider(provider).map(move |entry| &entry["models"][id]).filter(|model| model.is_object())
+    }
+
+    /// Declared choices and the variant selected by the user's model setting.
+    pub(crate) fn variants(&self, provider: &str, id: &str) -> (Vec<String>, Option<&str>) {
+        let mut variants = Vec::new();
+        for model in self.model(provider, id).rev() {
+            for variant in model["variants"].as_array().into_iter().flatten().filter_map(|v| v["id"].as_str()) {
+                if !variants.iter().any(|v| v == variant) {
+                    variants.push(variant.to_owned());
+                }
+            }
+        }
+        let selection = self.0.iter().rev().find_map(|source| source["info"].get("model"));
+        let default_variant = selection.and_then(|model| {
+            if model["providerID"] == provider && model["model"] == id {
+                model["variant"].as_str()
+            } else {
+                model.as_str()?.strip_prefix(&format!("{provider}/{id}"))?.strip_prefix('#')
+            }
+        }).filter(|v| variants.iter().any(|id| id == *v));
+        (variants, default_variant)
+    }
+
+    pub(crate) fn base_effort(&self, provider: &str, id: &str) -> Option<&str> {
+        self.model(provider, id).find_map(|model| model["settings"]["reasoningEffort"].as_str())
     }
 
     /// Whether the settings define this model, rather than only its provider.
@@ -224,8 +253,10 @@ impl Settings {
                 }
                 let selector = format!("{provider}/{id}");
                 let target = self.target(&selector, None);
+                let (variants, selected) = self.variants(provider, id);
+                let default_variant = selected.or_else(|| self.base_effort(provider, id)).map(str::to_owned);
                 found.push(LocalModel {
-                    selector,
+                    selector, variants, default_variant,
                     local: target.is_ok(),
                     problem: target.and_then(|target| require_served(&target, ask(&target.endpoint)?)).err(),
                 });
@@ -257,7 +288,7 @@ impl Settings {
                 if covered.insert(model.id.clone()) {
                     let selector = format!("{provider}/{}", model.id);
                     let problem = self.target(&selector, None).err();
-                    found.push(LocalModel { selector, local: problem.is_none(), problem });
+                    found.push(LocalModel { selector, local: problem.is_none(), problem, variants: Vec::new(), default_variant: None });
                 }
             }
             if found.len() == earlier {

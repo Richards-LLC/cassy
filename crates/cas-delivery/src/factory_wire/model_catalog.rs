@@ -14,6 +14,8 @@ pub struct ModelOption {
     #[serde(skip)]
     pub group: String,
     pub efforts: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_effort: Option<String>,
     pub speeds: Vec<ModelSpeed>,
 }
 

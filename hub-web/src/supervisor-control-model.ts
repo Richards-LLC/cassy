@@ -1,8 +1,8 @@
 import { namedReadings } from "./account-meters";
 import type { SessionUsage } from "./types";
 
-export interface ModelPick { id?: string; effort?: string; speed?: string }
-export interface ModelOption { id: string; label: string; efforts: string[]; speeds: { id: string; label: string }[] }
+export interface ModelPick { id?: string; variant?: string; effort?: string; speed?: string }
+export interface ModelOption { id: string; label: string; efforts: string[]; default_effort?: string; speeds: { id: string; label: string }[] }
 export interface SessionModels {
   session: string;
   harness: string;

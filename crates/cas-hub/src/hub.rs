@@ -1149,7 +1149,10 @@ pub fn project_session(session: &SessionInfo, hooks: &HubRuntimeHooks) -> HubSes
     let account_email = account.as_ref().zip(home.as_deref()).and_then(|(account, home)| {
         session_account::provider(account.cli)?.login_email(home, account.selector.as_deref()?)
     });
-    let account_key = account.as_ref().zip(home.as_deref()).and_then(|(account, home)| session_account::key(account.cli, home, selector));
+    let account_key = account.as_ref().zip(home.as_deref()).and_then(|(account, home)| match &account.opencode {
+        Some((root, id)) => session_account::opencode_key(home, root, &session.metadata.supervisor.name, id),
+        None => session_account::key(account.cli, home, selector),
+    });
     let usage = account.as_ref().zip(home.as_deref()).filter(|_| session.is_running)
         .and_then(|(account, home)| match &account.opencode {
             Some((root, id)) => Some(session_account::opencode(root, id)),

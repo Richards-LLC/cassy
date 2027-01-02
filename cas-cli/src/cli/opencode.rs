@@ -416,6 +416,8 @@ mod tests {
         let model = |selector: &str, problem: Option<&str>| LocalModel {
             selector: selector.into(),
             local: true,
+            variants: vec![],
+            default_variant: None,
             problem: problem.map(String::from),
         };
         let pick = |configured: Option<&str>, models: &[LocalModel]| {

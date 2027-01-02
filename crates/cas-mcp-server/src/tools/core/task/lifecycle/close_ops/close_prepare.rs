@@ -2,6 +2,40 @@ use super::*;
 use cas_review_facts::rejections::{grew_after_simplify, growth_warning};
 
 impl CasCore {
+    /// Mark a close held only on a review Cassy runs and then finishes from the
+    /// close intent saved with this dispatch. Without both, the caller still
+    /// owes an action and the refusal stands. `launched` covers the moment
+    /// between the verifier's start and its claim. A review stopped on a
+    /// question is not running: its answer is the action owed.
+    pub(super) fn mark_pending_close(
+        &self, task_id: &str, dispatch_id: &str, launched: bool, only_review_owed: bool, mut held: CallToolResult,
+    ) -> CallToolResult {
+        use crate::tools::core::workflow::premerge_verification::{automatic, open_question, question_route};
+        let Ok(dispatch) = cas_store::get_verification_dispatch(&self.cas_root, dispatch_id) else { return held };
+        match open_question(&self.cas_root, &dispatch) {
+            Ok(None) => {}
+            Ok(Some(question)) => {
+                held.content.push(rmcp::model::ContentBlock::text(question_route(&dispatch, &question)));
+                return held;
+            }
+            Err(error) => {
+                tracing::warn!(%task_id, %dispatch_id, %error, "a held close could not read its review's question");
+                return held;
+            }
+        }
+        let running = launched || (dispatch.state == cas_types::VerificationDispatchState::Claimed
+            && automatic::owns(&self.cas_root, &dispatch));
+        let resumes = self.open_task_store().ok().and_then(|store| store.get(task_id).ok())
+            .and_then(|task| task.deliverables.no_delivery_close_intent)
+            .is_some_and(|intent| intent.dispatch_id == dispatch_id);
+        if running && resumes && only_review_owed {
+            held.structured_content = Some(serde_json::json!({
+                "state": gate_text::PENDING_CLOSE, "task_id": task_id, "dispatch_id": dispatch_id,
+            }));
+        }
+        held
+    }
+
     pub async fn cas_task_close(
         &self,
         params: Parameters<TaskCloseRequest>,
@@ -561,11 +595,13 @@ impl CasCore {
                             .as_ref()
                             .map(|proof| format!(" Bound head: {}.", proof.head_commit))
                             .unwrap_or_default();
-                        return Ok(Self::tool_error(gate_preflight::refusal_reply(gate_refusals, crate::gates::tag("G-34", format!(
+                        let only_review_owed = gate_refusals.is_empty();
+                        let held = Self::tool_error(gate_preflight::refusal_reply(gate_refusals, crate::gates::tag("G-34", format!(
                             "⚠️ VERIFICATION REQUIRED\n\nTask {} cannot close until exact pending dispatch {} records its capability-bound verifier or registered supervisor-direct verdict.{} If the bound worker or verifier is unavailable, a registered supervisor can recover without them: {} action=add task_id={} dispatch_id={} status=approved summary=\"...\", then the supervisor must retry ordinary task close; never ask the worker to re-close. {}",
                             req.id, dispatch.id, bound_head, sup_ver, req.id, dispatch.id,
                             crate::cloud::peer_mailbox::verification_answers::RECOVERY
-                        )))));
+                        ))));
+                        return Ok(self.mark_pending_close(&req.id, &dispatch.id, false, only_review_owed, held));
                     }
                 }
                 Ok(Some(dispatch))

@@ -12,6 +12,7 @@
 //! - free text from the caller (a close reason) is never re-fenced.
 
 use cas_notices::close_recovery::SUPERVISOR_CLOSE_RECOVERY;
+use rmcp::model::CallToolResult;
 use sha2::Digest as _;
 
 /// Persist a full routine receipt under its content hash and return a compact
@@ -289,6 +290,25 @@ pub(crate) fn worker_dispatch_gate(gate: &WorkerDispatchGate<'_>) -> String {
          dispatch {dispatch_id}, owned by {owner}, deadline {deadline}. \
          {context}{handoff}\n\n{SUPERVISOR_CLOSE_RECOVERY} {WORKER_CLOSE_OWNERSHIP}"
     )
+}
+
+/// Structured state of a close that only awaits Cassy's own review.
+pub(crate) const PENDING_CLOSE: &str = "pending_review";
+
+/// The caller's answer to a close that Cassy finishes itself. Every in-process
+/// caller keeps the refusal: to them the task is still held open.
+pub(crate) fn answer_pending_close(held: CallToolResult) -> CallToolResult {
+    let Some(data) = held.structured_content.clone().filter(|data| data["state"] == PENDING_CLOSE) else {
+        return held;
+    };
+    let text = format!(
+        "PENDING: task {} is not closed yet. Cassy's automatic verifier is reviewing dispatch {}; its approval closes the task, \
+         and a failed review or a verdict needing attention wakes the supervisor. Do not retry the close or spawn another verifier.",
+        data["task_id"].as_str().unwrap_or_default(), data["dispatch_id"].as_str().unwrap_or_default(),
+    );
+    let mut answer = CallToolResult::success(vec![rmcp::model::ContentBlock::text(text)]);
+    answer.structured_content = Some(data);
+    answer
 }
 
 /// A worker's close that found another requester's dispatch already pending.

@@ -25,6 +25,27 @@ fn gates_audit_refuses_an_uncoded_refusal_and_accepts_a_coded_one() {
     }).unwrap().join().unwrap_or_else(|panic| std::panic::resume_unwind(panic));
 }
 
+/// A merge hold that Cassy's own review continues is pending, not refused; one
+/// that still needs an action is.
+#[test]
+fn a_merge_hold_its_own_review_continues_is_not_a_refusal_fact() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = SqliteEventStore::open(dir.path()).unwrap();
+    store.init().unwrap();
+    let before = Utc::now() - chrono::Duration::seconds(1);
+    for (data, refused) in [
+        (serde_json::json!({"reason":"candidate_preparation_pending"}), 0),
+        (serde_json::json!({"reason":"automatic_verifier_scheduled","production_batch_qa":null}), 0),
+        (serde_json::json!({"reason":"automatic_verifier_scheduled","production_batch_qa":"staff its walk"}), 1),
+        (serde_json::json!({"reason":"manual_verifier_pending"}), 2),
+        (serde_json::json!({"reason":"tests_not_run"}), 3),
+    ] {
+        facts::observe_tool_result(dir.path(), None,
+            &Err(rmcp::ErrorData::invalid_params(tag("G-104", "merge held"), Some(data.clone()))));
+        assert_eq!(facts::summarize(&store, before).unwrap().get("G-104").map_or(0, |counts| counts.refused), refused, "{data}");
+    }
+}
+
 /// A refusal, its override and a declared false positive are counted under
 /// the refused code; a refusal with no code is counted as uncoded.
 #[test]

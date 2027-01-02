@@ -958,12 +958,22 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
         if status == "supervisor_call" {
             let question = cas_store::get_verification_for_dispatch(&root, &dispatch.id)
                 .unwrap().unwrap().summary;
+            let repeated_merge = || {
+                let held = core.prepare_premerge_verification(&task, repo, "factory/worker", "epic/train").unwrap_err();
+                assert_eq!(queued_dispatch(&held), Some(dispatch.id.as_str()), "{held:?}");
+                (held.data.as_ref().unwrap()["reason"].as_str().unwrap().to_owned(), held.message.to_string())
+            };
+            let (reason, text) = repeated_merge();
+            assert_eq!(reason, "manual_verifier_pending", "a stopped review is not running: {text}");
+            assert!(text.contains(&question) && text.contains(&format!("dispatch_id={} status=supervisor_call", dispatch.id)), "{text}");
             let answer = "Scope reviewed: preserve drafts and use the existing scoped receipt.";
             std::fs::write(&response_path, serde_json::json!({
                 "status":"approved", "summary":"Independent verdict after scope answer",
                 "confidence":0.95, "files_reviewed":"README.md", "issues":"[]",
             }).to_string()).unwrap();
-            env.set("CAS_TEST_VERIFIER_STATUS", "approved");
+            // The gated mode holds the resumed review open until "go".
+            std::fs::remove_file(&gate).unwrap();
+            env.set("CAS_TEST_VERIFIER_STATUS", "no_code");
             let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
             let request = serde_json::from_value(serde_json::json!({
                 "task_id":task.id, "dispatch_id":dispatch.id,
@@ -975,6 +985,8 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
             let resumed = cas_store::get_verification_dispatch(&root, &dispatch.id).unwrap();
             assert_eq!(resumed.id, dispatch.id);
             assert_ne!(resumed.verifier_agent_id, claimed.verifier_agent_id);
+            assert_eq!(repeated_merge().0, "automatic_verifier_running", "the answer is not another question");
+            std::fs::write(&gate, "go").unwrap();
             for _ in 0..600 {
                 if settled() { break; }
                 std::thread::sleep(std::time::Duration::from_millis(50));
@@ -1038,8 +1050,8 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
             dispatch.id, candidate.proof.head_commit
         );
     }
-    for case in ["approved", "foreign-train", "rejected", "candidate-lane"] {
-        let status = if case == "rejected" { "rejected" } else { "approved" };
+    for case in ["approved", "foreign-train", "rejected", "candidate-lane", "question"] {
+        let status = match case { "rejected" => "rejected", "question" => "supervisor_call", _ => "approved" };
         let dir = tempfile::tempdir().unwrap();
         let repo = dir.path();
         self::run(repo, &["init", "-q", "-b", "main"]);
@@ -1153,17 +1165,29 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
             task.id.clone(), train.id.clone(), cas_types::DependencyType::ParentChild,
         )).unwrap();
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-        let request = serde_json::from_value(serde_json::json!({
-            "id": task.id, "reason": "External artifact published; no source changes",
-        })).unwrap();
-        let close = runtime.block_on(crate::async_runtime::heap_future(|| {
-            core.cas_task_close(rmcp::handler::server::wrapper::Parameters(request))
-        })).unwrap();
-        assert_eq!(close.is_error, Some(true), "initial close must await review: {close:?}");
+        let service = crate::mcp::tools::service::CasService::new(core.clone(), #[cfg(feature = "mcp-proxy")] None);
+        let close_task = || {
+            let request = serde_json::from_value(serde_json::json!({
+                "action": "close", "id": task.id, "reason": "External artifact published; no source changes",
+            })).unwrap();
+            runtime.block_on(crate::async_runtime::heap_future(|| {
+                service.task(rmcp::handler::server::wrapper::Parameters(request))
+            })).unwrap()
+        };
+        let pending = |close: &rmcp::model::CallToolResult, dispatch: &str| {
+            let data = close.structured_content.clone().unwrap_or_default();
+            assert_ne!(close.is_error, Some(true), "an automatic review is pending, not refused: {close:?}");
+            assert_eq!((data["state"].as_str(), data["dispatch_id"].as_str()), (Some("pending_review"), Some(dispatch)), "{close:?}");
+            assert_ne!(core.open_task_store().unwrap().get(&task.id).unwrap().status, cas_types::TaskStatus::Closed);
+        };
+        let close = close_task();
         let dispatch = cas_store::get_latest_verification_dispatch(&root, &task.id).unwrap()
             .unwrap_or_else(|| panic!("real close did not dispatch: {close:?}"));
+        pending(&close, &dispatch.id);
         assert_eq!(claim.recv_timeout(std::time::Duration::from_secs(5)).unwrap(), dispatch.id);
-        let dispatch = cas_store::get_verification_dispatch(&root, &dispatch.id).unwrap();
+        // A repeated close joins the running review.
+        pending(&close_task(), &dispatch.id);
+        let dispatch = cas_store::get_latest_verification_dispatch(&root, &task.id).unwrap().unwrap();
         assert_eq!(dispatch.requester_agent_id, worker.id);
         assert_eq!(dispatch.owner_agent_id, owner.id);
         if let Some(head) = candidate_head {
@@ -1174,10 +1198,12 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
         assert_ne!(dispatch.verifier_agent_id.as_deref(), Some(worker.id.as_str()));
         assert_ne!(dispatch.verifier_agent_id.as_deref(), Some(owner.id.as_str()));
         let wait = crate::mcp::tools::core::task::block_hold::verification_wait_note(&dispatch.id);
-        let blocked = runtime.block_on(core.cas_task_update(rmcp::handler::server::wrapper::Parameters(
-            serde_json::from_value(serde_json::json!({"id": task.id, "status": "blocked", "notes": wait})).unwrap(),
-        ))).unwrap();
-        assert_ne!(blocked.is_error, Some(true), "{blocked:?}");
+        if case != "question" {
+            let blocked = runtime.block_on(core.cas_task_update(rmcp::handler::server::wrapper::Parameters(
+                serde_json::from_value(serde_json::json!({"id": task.id, "status": "blocked", "notes": wait})).unwrap(),
+            ))).unwrap();
+            assert_ne!(blocked.is_error, Some(true), "{blocked:?}");
+        }
         std::fs::write(&gate, "go").unwrap();
         broker.join().unwrap();
         let prompts = crate::store::open_prompt_queue_store(&root).unwrap().peek_all(10).unwrap();
@@ -1198,6 +1224,13 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
             1,
             "{status}: {prompts:?}"
         );
+        if case == "question" {
+            let held = close_task();
+            let text = held.content.iter().filter_map(|block| block.as_text()).map(|block| block.text.as_str()).collect::<String>();
+            assert_eq!(held.is_error, Some(true), "a review stopped on a question is not pending: {held:?}");
+            assert!(text.contains(&verdict.summary) && text.contains(&format!("dispatch_id={} status=supervisor_call", dispatch.id)), "{text}");
+            assert_eq!(cas_store::get_latest_verification_dispatch(&root, &task.id).unwrap().unwrap().id, dispatch.id);
+        }
         eprintln!("NO_CODE_CLOSE case={case} status={status} dispatch={} verifier={:?} verdict={}",
             dispatch.id, verdict.agent_id, verdict.id);
     }

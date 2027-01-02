@@ -256,6 +256,15 @@ pub fn observe_tool_result(
     observe_tool_result_as(cas_root, arguments, result, None, None);
 }
 
+/// A merge hold whose review Cassy runs and then continues is answered as a
+/// pending merge, so it is not a refusal. A hold that still needs someone's
+/// action stays counted.
+fn review_continues_automatically(error: &rmcp::ErrorData) -> bool {
+    error.data.as_ref().is_some_and(|data| data["production_batch_qa"].is_null()
+        && matches!(data["reason"].as_str(), Some("candidate_preparation_pending"
+            | "automatic_verifier_scheduled" | "automatic_verifier_running" | "verifier_replacement_scheduled")))
+}
+
 pub fn observe_tool_result_as(
     cas_root: &Path,
     arguments: Option<&serde_json::Map<String, serde_json::Value>>,
@@ -264,6 +273,7 @@ pub fn observe_tool_result_as(
     tool: Option<&str>,
 ) {
     let (refused, text) = match result {
+        Err(error) if review_continues_automatically(error) => return,
         Err(error) => (true, error.message.to_string()),
         Ok(answer) => (answer.is_error == Some(true), answer.content.iter().filter_map(|content| {
             match content {

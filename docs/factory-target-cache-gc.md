@@ -53,7 +53,8 @@ rechecks liveness, recency, and containment immediately before each mutation.
 Watermarks are per project, but the disk is shared. When a project's own cleanup
 leaves its build admission refused, Cassy also reclaims retired slots of the other
 registered projects on that filesystem, using the lower of the two projects'
-watermarks. Each owner's idle window, locks, process and task checks still apply.
+watermarks. Each owner's idle window, locks, process and task checks still apply,
+and its review scratch is left alone.
 If the disk still refuses, G-135 names the largest kept caches with their size,
 reason, owning project and path.
 

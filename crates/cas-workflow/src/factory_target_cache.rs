@@ -286,7 +286,23 @@ pub fn reclaim_scratch_for_admission(
     probe: impl Fn(&Path, TargetCachePolicy) -> io::Result<FilesystemCapacity>,
 ) -> io::Result<TargetCacheReport> {
     let review_bytes = crate::factory_review_scratch::reclaim_targets(cas_root, None);
+    let mut report = reclaim_worker_targets(cas_root, policy, probe, false)?;
+    report.reclaimed_bytes = report.reclaimed_bytes.saturating_add(review_bytes);
+    Ok(report)
+}
+
+/// The worker-target half of [`reclaim_scratch_for_admission`]; `slots_only`
+/// leaves every target outside the project's build slots alone.
+fn reclaim_worker_targets(
+    cas_root: &Path,
+    policy: TargetCachePolicy,
+    probe: impl Fn(&Path, TargetCachePolicy) -> io::Result<FilesystemCapacity>,
+    slots_only: bool,
+) -> io::Result<TargetCacheReport> {
     let mut report = inspect_scoped_with_probe(cas_root, policy, &[], &[], false, true, &probe, None, None)?;
+    if slots_only {
+        report.caches.retain(|cache| slot_path(&cache.path));
+    }
     cleanup_selected_with_capacity(
         cas_root,
         &mut report,
@@ -296,14 +312,13 @@ pub fn reclaim_scratch_for_admission(
         Path::new("/proc"),
         Some(&probe),
     )?;
-    report.reclaimed_bytes = report.reclaimed_bytes.saturating_add(review_bytes);
     Ok(report)
 }
 
 /// Reclaim other registered projects' retired slots on the filesystem that
 /// refuses this project's admission, until `relieved`. The requester's lower
 /// watermarks apply; each owner's idle window, retention, locks, process and
-/// task guards still decide what may go.
+/// task guards still decide what may go. Their review scratch is not touched.
 pub fn reclaim_sibling_slots(
     cas_root: &Path,
     filesystem: &Path,
@@ -318,11 +333,11 @@ pub fn reclaim_sibling_slots(
             let mut owner = TargetCachePolicy::from(config.factory());
             owner.high_watermark_percent = owner.high_watermark_percent.min(policy.high_watermark_percent);
             owner.low_watermark_percent = owner.low_watermark_percent.min(policy.low_watermark_percent);
-            reclaim_scratch_for_admission(&sibling, owner, |path, owner| {
+            reclaim_worker_targets(&sibling, owner, |path, owner| {
                 crate::factory_scratch::ensure_same_filesystem(path, filesystem).map_err(io::Error::other)?;
                 // The requester is already refused, whatever this owner reserves.
                 Ok(FilesystemCapacity { pressure: true, ..probe(path, owner)? })
-            })
+            }, true)
         });
         match attempt {
             Ok(report) => reports.push((sibling, report)),

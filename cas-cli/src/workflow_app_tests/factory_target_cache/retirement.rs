@@ -716,7 +716,18 @@ fn admission_reclaims_retired_slot_of_project_with_higher_watermark_cas_5d897194
 
     task.status = cas_types::TaskStatus::Closed;
     tasks.update(&task).unwrap();
+    let project = root.parent().unwrap();
+    let head = crate::bounded_process::Command::new("git").args(["rev-parse", "HEAD"])
+        .current_dir(project).output().unwrap();
+    let walk = crate::factory_review_scratch::create_candidate(
+        &root, project, &task.id, String::from_utf8(head.stdout).unwrap().trim()).unwrap();
+    let review = walk.path.join("target/debug/output");
+    fs::create_dir_all(review.parent().unwrap()).unwrap();
+    fs::write(&review, b"review output").unwrap();
+    drop(walk);
     let admitted = admit();
     assert!(!target.exists(), "{}", admitted.refusal_message());
     assert!(admitted.violations().is_empty(), "{:?}", admitted.violations());
+    assert!(review.exists(), "project A's review scratch is not B's to clear");
+    assert!(crate::factory_review_scratch::reclaim_targets(&root, None) > 0, "its owner can still clear it");
 }

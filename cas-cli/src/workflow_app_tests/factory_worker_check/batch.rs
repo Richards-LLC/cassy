@@ -126,24 +126,25 @@ fn queued_runs_share_one_build_and_isolate_failures_cas_947bb796() {
         serde_json::from_slice::<CheckReceipt>(&std::fs::read(path).unwrap()).unwrap().test.unwrap()
     };
 
-    // Three compatible changes, one that conflicts, one whose test
+    // Three compatible changes, one whose filter matches nothing, one that conflicts, one whose test
     // configuration differs and one that moved after it queued.
     let one = factory.worker("one", &[("src/a.rs", "#[test] fn shared_one() {}\n#[test] fn extra() {}\n")]);
     let two = factory.worker("two", &[("src/b.rs", "#[test] fn shared_two() {}\n")]);
     let three = factory.worker("three", &[("src/c.rs", "#[test] fn third() {}\n")]);
+    let unmatched = factory.worker("unmatched", &[("src/d.rs", "#[test] fn present() {}\n")]);
     let conflict = factory.worker("conflict", &[("src/a.rs", "#[test] fn clashing() {}\n")]);
     let config = factory.worker("config", &[(".config/nextest.toml", "[profile.default]\nretries = 1\n"), ("src/d.rs", "#[test] fn configured() {}\n")]);
     let moved = factory.worker("moved", &[("src/d.rs", "#[test] fn moved() {}\n")]);
-    let builds = factory.queue(&[("one", "test(a::)"), ("two", "test(shared_two)"), ("three", "test(=c::third)"),
+    let builds = factory.queue(&[("one", "test(a::)"), ("two", "test(shared_two)"), ("three", "test(=c::third)"), ("unmatched", "test(absent)"),
         ("conflict", "test(clashing)"), ("config", "test(configured)"), ("moved", "test(moved)")], || {
             std::fs::write(moved.join("src/d.rs"), "#[test] fn moved() { let _later = 1; }\n").unwrap();
             fixture_commit_as(&moved, "moved after queueing");
         });
-    assert_eq!(builds.len(), 3, "one build for three changes, then one each for the two that cannot share: {builds:#?}\n{}", factory.log("one"));
-    assert!(builds[0].contains("(test(a::)) | (test(shared_two)) | (test(=c::third))"), "{}", builds[0]);
+    assert_eq!(builds.len(), 3, "one build for four changes, then one each for the two that cannot share: {builds:#?}\n{}", factory.log("one"));
+    assert!(builds[0].contains("(test(a::)) | (test(shared_two)) | (test(=c::third)) | (test(absent))"), "{}", builds[0]);
     let candidate = receipt(&one, "test(a::)").batch.unwrap().candidate.unwrap();
     assert_eq!(candidate.members.iter().map(|member| (member.task.as_str(), member.head.clone())).collect::<Vec<_>>(),
-        [("cas-one", fixture_head(&one)), ("cas-two", fixture_head(&two)), ("cas-three", fixture_head(&three))]);
+        [("cas-one", fixture_head(&one)), ("cas-two", fixture_head(&two)), ("cas-three", fixture_head(&three)), ("cas-unmatched", fixture_head(&unmatched))]);
     assert_eq!(candidate.base, git(&factory.project, &["rev-parse", "main"]).unwrap());
     for (name, repo, filter, count) in [("one", &one, "test(a::)", 2), ("two", &two, "test(shared_two)", 1), ("three", &three, "test(=c::third)", 1)] {
         let head = fixture_head(repo);
@@ -164,6 +165,8 @@ fn queued_runs_share_one_build_and_isolate_failures_cas_947bb796() {
         assert!(receipt(repo, filter).batch.is_none(), "{filter} ran alone at its own tip");
     }
     assert_eq!(factory.exit("moved"), Some(1));
+    assert_eq!(factory.exit("unmatched"), Some(1), "others passing proves nothing for a filter that ran no test");
+    assert!(PassingTests::new(&root, &unmatched, &fixture_head(&unmatched)).receipts().is_empty());
 
     // `raises` and `expects` pass alone and fail together; `broken` fails by
     // itself; `calm` is unrelated.

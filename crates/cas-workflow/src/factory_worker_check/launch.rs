@@ -50,7 +50,10 @@ impl Launch<'_> {
         while let Some(batch) = next.take() {
             let repo = batch.repo().to_path_buf();
             let target_dir = crate::factory_scratch::worker_target_dir(&repo);
-            let violations = inspect_build(self.cas_root, self.config, &repo, Some(&target_dir)).violations();
+            // Admission already passed for this slot; only the batch checkout's
+            // own disk and fresh memory are still unknown.
+            let violations = crate::factory_build_guard::inspect_held_build(self.cas_root, self.config, true, Some(&target_dir))
+                .admission_violations(true);
             if admission.is_some() && !violations.is_empty() {
                 println!("worker-check: building alone; the batch checkout has no capacity: {}", violations.join("; "));
                 return Ok(None);

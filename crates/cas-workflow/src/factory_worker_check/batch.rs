@@ -11,7 +11,6 @@ use super::*;
 use crate::factory_capacity_wait::CapacityWait;
 use crate::factory_review_scratch::Checkout;
 
-const MAX_BATCH: usize = 8;
 const CLAIM_POLL: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// One change in a candidate.
@@ -339,7 +338,6 @@ impl Waiter {
             }
         }
         others.sort_by_key(|offer| offer.since);
-        others.truncate(MAX_BATCH - 1);
         for other in &mut others {
             other.wait = crate::factory_capacity_wait::suspend(&self.offers.root, &other.checkout)?;
             other.state = State::Claimed { pid: self.own.pid, start: self.own.start, by: self.own.worker.clone() };

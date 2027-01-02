@@ -7,6 +7,14 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [5.48.5] - 2027-01-02
+
+### Fixed — OpenCode supervisors
+
+- **Reachable during long commands** — Was: an OpenCode supervisor ran a three-minute command in the foreground and answered "status?" about 163 seconds later. Now: a foreground command moves to the background after 15 seconds, the supervisor answers at its next step, and OpenCode wakes it when the command ends. Its instructions now say to start long commands with `background: true`, hand reading to a subagent and end the turn.
+- **Guard warnings reach the model** — Was: OpenCode dropped every warning from a guard that lets the call run, and the long-foreground warning named Claude's `run_in_background`. Now: the warning arrives with the tool's result and names OpenCode's `background: true`.
+- **One compaction request on a local model** — Was: OpenCode wrote its compaction summary ahead of time, a second large request on the supervisor's own local server. Now: a supervisor on a locally served model turns that off; automatic compaction stays on, and hosted models are unchanged.
+
 ## [5.48.4] - 2027-01-02
 
 ### Changed — Factory supervisors

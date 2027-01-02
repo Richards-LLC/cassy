@@ -15,14 +15,19 @@ fn child() {
     // environment their tests inherit is the same.
     let argv = std::env::var("CAS_947B_ARGV").unwrap_or_else(|_| std::fs::read_to_string(root.join(format!("argv.{}", std::process::id()))).unwrap());
     let argv: Vec<String> = argv.lines().map(str::to_owned).collect();
-    let args = argv[argv.iter().position(|arg| arg == "--").unwrap() + 1..].to_vec();
+    let (options, args) = argv.split_at(argv.iter().position(|arg| arg == "--").unwrap());
+    let args = &args[1..];
+    let option = |name: &str| options.iter().position(|arg| arg == name).map(|at| options[at + 1].clone());
+    let isolated = option("--isolated-test-env").map(PathBuf::from);
+    let test_env: Vec<String> = option("--test-env").into_iter().collect();
     if std::env::var("CAS_947B_CHILD").as_deref() == Ok("launch") {
-        execute_detached_with(&root.join("cas-stand-in"), &root, &args, None, &[]).unwrap();
+        execute_detached_with(&root.join("cas-stand-in"), &root, args, isolated.as_deref(), &test_env).unwrap();
         return;
     }
     let id = &argv[argv.iter().position(|arg| arg == "--completion-id").unwrap() + 1];
     let cwd = std::env::current_dir().unwrap();
-    let result = crate::factory_worker_runs::monitor(&root, id, || execute_at(&root, &args, &cwd, &root.join("counting-cargo")));
+    let result = crate::factory_worker_runs::monitor(&root, id, ||
+        execute_at_with_scope_and_environment(&root, args, &cwd, &root.join("counting-cargo"), None, isolated.as_deref(), &test_env));
     if let Err(error) = &result { println!("{error:#}"); }
     std::process::exit(i32::from(result.is_err()));
 }
@@ -75,7 +80,12 @@ impl Factory {
         };
         for (name, filter) in runs {
             let output = File::create(self.root.join(format!("{name}.log"))).unwrap();
-            let argv = ["--", "nextest", "run", "-p", "fixture", "--lib", "-E", filter].join("\n");
+            let option = match *name {
+                "reclaim_env" => "--test-env\n-CI\n".to_owned(),
+                "reclaim_isolated" => format!("--isolated-test-env\n{}\n", self.root.display()),
+                _ => String::new(),
+            };
+            let argv = option + &["--", "nextest", "run", "-p", "fixture", "--lib", "-E", filter].join("\n");
             let status = Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", NAME, "--nocapture", "--test-threads=1"])
                 .current_dir(self.root.join("worktrees").join(name))
@@ -257,8 +267,10 @@ exec '{real}' "$@""#, root = root.display(), exe = std::env::current_exe().unwra
         && line.contains(" not_run=\"extra --lib test(later)\"") && !line.contains(" ran=\"extra")), "{reviewed:#?}");
 
     // A claim replaced during a run's own build, after a split or from the
-    // start, publishes nothing. One replaced while queued claims no peer.
-    for (name, file) in [("reclaim_split", "src/a.rs"), ("reclaim_solo", "src/a.rs"), ("lapsed", "src/a.rs"), ("waits", "src/b.rs")] {
+    // start, publishes nothing, even when its own test environment keeps it
+    // from sharing a build. One replaced while queued claims no peer.
+    for (name, file) in [("reclaim_split", "src/a.rs"), ("reclaim_solo", "src/a.rs"), ("reclaim_env", "src/a.rs"),
+        ("reclaim_isolated", "src/a.rs"), ("lapsed", "src/a.rs"), ("waits", "src/b.rs")] {
         factory.worker(name, &[(file, &format!("#[test] fn {name}() {{}}\n"))]);
     }
     factory.worker("fails", &[("src/b.rs", "#[test] fn fails() { panic!() }\n")]);
@@ -274,6 +286,9 @@ exec '{real}' "$@""#, root = root.display(), exe = std::env::current_exe().unwra
     refused("reclaim_split");
     assert_eq!(factory.queue(&[("reclaim_solo", "test(reclaim_solo)")], || {}).len(), 1);
     refused("reclaim_solo");
+    assert_eq!(factory.queue(&[("reclaim_env", "test(reclaim_env)"), ("reclaim_isolated", "test(reclaim_isolated)")], || {}).len(), 2);
+    refused("reclaim_env");
+    refused("reclaim_isolated");
     assert_eq!(factory.queue(&[("lapsed", "test(lapsed)"), ("waits", "test(waits)")], || reclaim(&root, "lapsed")).len(), 1);
     refused("lapsed");
     assert!(receipt(&checkout("waits"), "test(waits)").batch.is_none());

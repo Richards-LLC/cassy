@@ -1687,14 +1687,14 @@ fn with_classification_progress<T>(interval: std::time::Duration, package: &str,
     })
 }
 
-fn batch_waiter(cas_root: &Path, repo: &Path, head: &str, cargo: &Path, invocation: &ParsedInvocation) -> Result<Option<batch::Waiter>>
+fn batch_waiter(claim: &batch::Claim, head: &str, cargo: &Path, invocation: &ParsedInvocation) -> Result<Option<batch::Waiter>>
 {
     let selections = match invocation {
         ParsedInvocation::Check(check) => vec![check.clone()],
         ParsedInvocation::Tests(tests) if tests.iter().all(|test| test.filter().is_some()) => tests.clone(),
         ParsedInvocation::Tests(_) => return Ok(None),
     };
-    batch::Waiter::new(cas_root, repo, head, cargo, selections)
+    batch::Waiter::new(claim, head, cargo, selections)
 }
 
 /// The verified-test runner's exit status for a selection that ran no test.
@@ -1758,6 +1758,8 @@ pub fn execute_at_with_scope_and_environment(cas_root: &Path, args: &[String], c
         Ok(())
     };
     require_current_binding()?;
+    let claim = batch::Claim::of_queued_run(&cas_root, &repo)?;
+    let require_current_claim = || claim.as_ref().map_or(Ok(()), batch::Claim::require_current);
     let head = clean_head(&repo)?;
     let workspace = cargo_workspace(&repo, cwd, manifest, cargo)?;
     let workspace_id = nested_workspace(&repo, &workspace);
@@ -1777,14 +1779,12 @@ pub fn execute_at_with_scope_and_environment(cas_root: &Path, args: &[String], c
     let ordinary = cross_repo.is_none() && workspace == repo && repo.starts_with(&canonical_worktree_root)
         && isolated_test_env.is_none() && test_env.is_empty()
         && std::env::var_os(HOST_PATH_OPT_OUT).is_none() && std::env::var_os("CAS_HEADFUL_E2E").is_none();
-    let mut waiter = if ordinary && queued_run().is_some() {
-        batch_waiter(&cas_root, &repo, &head, cargo, &invocation).unwrap_or_else(|error| {
+    let mut waiter = if let Some(claim) = claim.as_ref().filter(|_| ordinary) {
+        batch_waiter(claim, &head, cargo, &invocation).unwrap_or_else(|error| {
             tracing::warn!(%error, "worker check cannot be batched");
             None
         })
     } else { None };
-    let claim = waiter.as_ref().map(batch::Waiter::claim);
-    let require_current_claim = || claim.as_ref().map_or(Ok(()), batch::Claim::require_current);
     let base = if testing {
         admit(&queue_command(&cas_root, original_args, isolated_test_env, test_env), || {
             if waiter.as_ref().is_some_and(batch::Waiter::claimed) { return Ok(()); }

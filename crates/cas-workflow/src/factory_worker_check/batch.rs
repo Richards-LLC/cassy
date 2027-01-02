@@ -261,19 +261,27 @@ impl Drop for Waiter {
     }
 }
 
-/// The claim and integration target one run was queued under.
-#[derive(Clone)]
+/// The claim and integration target one run was queued under, whether or not
+/// it can share a build.
 pub(super) struct Claim {
     root: PathBuf,
     checkout: PathBuf,
     lease: BoundLease,
-    target: String,
+    target: Option<String>,
 }
 
 impl Claim {
+    /// `None` for a foreground run, or a worker holding no task.
+    pub(super) fn of_queued_run(root: &Path, repo: &Path) -> Result<Option<Self>> {
+        if queued_run().is_none() { return Ok(None); }
+        let Some(lease) = crate::factory_capacity_wait::bound_lease(root, repo)? else { return Ok(None) };
+        let target = integration_target(root, &lease.task_id)?;
+        Ok(Some(Self { root: root.to_path_buf(), checkout: repo.to_path_buf(), lease, target }))
+    }
+
     fn current(&self) -> bool {
-        crate::factory_capacity_wait::bound_lease(&self.root, &self.checkout).as_ref() == Some(&self.lease)
-            && integration_target(&self.root, &self.lease.task_id).is_ok_and(|target| target.as_ref() == Some(&self.target))
+        crate::factory_capacity_wait::bound_lease(&self.root, &self.checkout).is_ok_and(|lease| lease.as_ref() == Some(&self.lease))
+            && integration_target(&self.root, &self.lease.task_id).is_ok_and(|target| target == self.target)
     }
 
     /// A queued run's result counts only under this claim, whether a batch or
@@ -344,11 +352,10 @@ fn compatibility(repo: &Path, head: &str, target: &str, cargo: &Path) -> Result<
 
 impl Waiter {
     /// `None` leaves the run exactly as an unbatched one.
-    pub(super) fn new(root: &Path, repo: &Path, head: &str, cargo: &Path, selections: Vec<Selection>) -> Result<Option<Self>> {
-        let Some(run) = queued_run() else { return Ok(None) };
+    pub(super) fn new(claim: &Claim, head: &str, cargo: &Path, selections: Vec<Selection>) -> Result<Option<Self>> {
+        let (Some(run), Some(target)) = (queued_run(), claim.target.clone()) else { return Ok(None) };
+        let (root, repo) = (claim.root.as_path(), claim.checkout.as_path());
         let owner = crate::factory_worker_runs::load(root, &run)?;
-        let Some(lease) = crate::factory_capacity_wait::bound_lease(root, repo) else { return Ok(None) };
-        let Some(target) = integration_target(root, &lease.task_id)? else { return Ok(None) };
         let units = selections.iter().map(|selection| {
             let features = package_manifest(repo, selection.package())?.1.get("features")
                 .map(toml::Value::to_string).unwrap_or_default();
@@ -360,7 +367,7 @@ impl Waiter {
             offers: Offers { root: root.to_path_buf(), directory },
             own: Offer {
                 run, pid, start: cas_runtime::server_signals::read_pid_starttime(pid),
-                checkout: repo.to_path_buf(), head: head.to_owned(), lease, worker: owner.worker,
+                checkout: repo.to_path_buf(), head: head.to_owned(), lease: claim.lease.clone(), worker: owner.worker,
                 key: compatibility(repo, head, &target, cargo)?,
                 selections, units, since: chrono::Utc::now(), group: None, failed: Vec::new(),
                 state: State::Waiting, wait: None,
@@ -369,12 +376,10 @@ impl Waiter {
         }))
     }
 
-    pub(super) fn claim(&self) -> Claim { self.claim_of(&self.own) }
-
     fn claim_of(&self, offer: &Offer) -> Claim {
         Claim {
             root: self.offers.root.clone(), checkout: offer.checkout.clone(),
-            lease: offer.lease.clone(), target: self.target.clone(),
+            lease: offer.lease.clone(), target: Some(self.target.clone()),
         }
     }
 

@@ -1,7 +1,7 @@
 # Release Slack Rubric
 
 **This is a hard rule. Runtime releases and harness-diary updates each have a
-mandatory #cas-internal publication workflow. They are separate duties.**
+mandatory #cassy-internal publication workflow. They are separate duties.**
 
 <!-- release-lint:begin -->
 User-thread words the lint refuses (whole words/phrases, case-insensitive):
@@ -43,7 +43,7 @@ measured failure. Never mark `POSTED` without returned message IDs and permalink
 
 ## Runtime releases: two top-level posts
 
-After a release is pushed + tagged, post to **#cas-internal** (pass the name `cas-internal`; Violet rejects the channel ID). Always **two distinct top-level posts** (not threaded replies) — one per audience:
+After a release is pushed + tagged, post to **#cassy-internal** (pass the name `cassy-internal`; Violet rejects the channel ID). Always **two distinct top-level posts** (not threaded replies) — one per audience:
 
 1. **User-perspective post**
 2. **Dev-perspective post**
@@ -247,7 +247,7 @@ Slack mrkdwn only:
 ## Harness-diary updates: one parent + three replies
 
 After any update to the Claude, Codex, or Grok changelog diary merges to `main`,
-publish one thread in **#cas-internal** (`C0B44GUKDK2`):
+publish one thread in **#cassy-internal** (`C0B44GUKDK2`):
 
 1. **One top-level parent** — summarize the cross-harness sweep and lead with why
    the changes matter to Cassy users and maintainers.

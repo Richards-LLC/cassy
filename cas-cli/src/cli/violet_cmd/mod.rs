@@ -65,7 +65,7 @@ pub enum VioletCommand {
 
 #[derive(Args, Debug, Clone)]
 pub struct PostArgs {
-    /// Channel name, for example cas-internal (one leading # is accepted)
+    /// Channel name, for example cassy-internal (one leading # is accepted)
     #[arg(long)]
     pub channel: String,
     /// Check the epic's post-release receipt before announcing this release
@@ -108,7 +108,7 @@ pub struct ReactArgs {
 
 #[derive(Args, Debug, Clone)]
 pub struct ThreadArgs {
-    /// Channel name, for example cas-internal (one leading # is accepted)
+    /// Channel name, for example cassy-internal (one leading # is accepted)
     #[arg(long)]
     pub channel: String,
     /// Check the epic's post-release receipt before announcing this release
@@ -135,7 +135,7 @@ pub struct ThreadArgs {
 
 #[derive(Args, Debug, Clone)]
 pub struct ReadArgs {
-    /// Channel name, for example cas-internal (one leading # is accepted)
+    /// Channel name, for example cassy-internal (one leading # is accepted)
     #[arg(long)]
     pub channel: String,
     /// RFC 3339 time; messages at or after it (required for a channel read)

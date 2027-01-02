@@ -1,6 +1,6 @@
 # Slack draft — Cassy vX.Y.Z runtime release
 
-Channel: #cas-internal (C0B44GUKDK2)
+Channel: #cassy-internal (C0B44GUKDK2)
 
 **Status:** Draft. Do not post until the tagged GitHub workflow publishes both
 assets and `release-published-receipt.sh --write-draft` has replaced both
@@ -48,7 +48,7 @@ Live on production — **Dev** — {{DEV_IMPACT_PUNCH}}
 
 ## POSTED
 
-Channel: `#cas-internal` (`C0B44GUKDK2`).
+Channel: `#cassy-internal` (`C0B44GUKDK2`).
 
 Posted at: <Eastern 12-hour time, e.g. 9:45 AM ET>.
 

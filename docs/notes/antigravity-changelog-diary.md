@@ -32,7 +32,7 @@ When a new `agy` ships (about one release every day or two):
 5. Add a newest-first entry + index row. File a Cassy task only when work is actually required.
 6. **Version gap matters:** keep **validated receipt** vs **locally installed** vs **latest**
    honest.
-7. After the diary update merges, the shared **#cas-internal** harness thread follows
+7. After the diary update merges, the shared **#cassy-internal** harness thread follows
    [the release Slack rubric](../RELEASE_SLACK_RUBRIC.md).
 
 **Verdict legend:** ✅ no action · 🟢 already covered or settled by Cassy's code · 👀 watch

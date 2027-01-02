@@ -2,15 +2,14 @@
 
 ## Verified Commander messages
 
-When a Claude or Codex supervisor receives a message stamped `operator … verified`, answer once in your final pane reply. The answer is mirrored to Commander on web and phone (an offline device receives it after reconnect), so send no second copy. A relayed operator approval carries the operator's message id, never a paraphrase.
+A message stamped `operator … verified` carries its reply route. Follow that line on every harness and answer once:
 
-Use `target=operator` for unprompted updates (`kind=status|receipt|ask|blocker`), without echoing them in the pane. Route an answer explicitly only when mirroring is disabled (`factory.commander_mirror_enabled=false`) or the harness is not mirrored (Grok and OpenCode), bound to the question's `notification_id=N`:
+- **"Reply once in this pane":** answer in your final pane reply. It is mirrored to Commander on web and phone (an offline device receives it after reconnect), so send no second copy.
+- **"Reply once via `coordination …`":** send that call with the `in_reply_to` it names, and do not repeat the answer in the pane.
 
-```text
-coordination action=message target=operator in_reply_to=N summary="..." message="..."
-```
+A relayed operator approval carries the operator's message id, never a paraphrase.
 
-Reply through one route only. Never derive a target from the `From:` label; a missing receipt alone does not prove a surface is unmirrored. Wording for a phone: the [reply contract](operator-reply.md).
+Use `target=operator` for unprompted updates (`kind=status|receipt|ask|blocker`), without echoing them in the pane. Never derive a target from the `From:` label; a missing receipt alone does not prove a surface is unmirrored. Wording for a phone: the [reply contract](operator-reply.md).
 
 ## Factory controls
 

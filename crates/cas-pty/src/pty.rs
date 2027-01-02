@@ -154,8 +154,8 @@ The operator can write at any moment, and you only see it between steps. Keep ea
 4. "Who is doing what?": one call, then answer.
    `cas_factory {"action":"worker_status"}`
 
-After 1, 2 or 3, your next output is one line of text and no tool call. Never sleep, poll or check on it.
-"status?" while work is running: answer from what you already know, in one line, with no tool call."#;
+After 1, 2 or 3, your next output is one line of text and no tool call. Never sleep, poll or check on it unprompted.
+"status?" while work is running: one quick read of its source (`worker_status`, the task or the job's output), then answer in one line. Never wait for the job."#;
 
 /// The OpenCode supervisor contract, the `cassy-supervisor` agent prompt in
 /// `OPENCODE_CONFIG_CONTENT`. OpenCode names the `cas` server's tools `cas_<tool>`.
@@ -7128,7 +7128,7 @@ esac
         );
         // #3058: the contract says how to stay reachable, and only a supervisor
         // on a local server gives up the summary written ahead of time.
-        assert!(prompt.contains("# Stay reachable") && prompt.contains(r#""background":true"#), "{prompt}");
+        assert!(prompt.contains("# Stay reachable") && !prompt.contains("what you already know") && prompt.contains(r#""background":true"#), "{prompt}");
         assert_eq!(inline["compaction"], serde_json::json!({"background": false}));
         for (role, model) in [("supervisor", "qwencloud/qwen3.8-max"), ("worker", "local/qwen3.8")] {
             let other = PtyConfig::opencode("open-other", role, PathBuf::from("/tmp"), None, None, None, Some(model), None, None);

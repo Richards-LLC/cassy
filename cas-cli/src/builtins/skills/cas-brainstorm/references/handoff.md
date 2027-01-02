@@ -9,7 +9,7 @@ metadata:
 
 If the requirements document has any items under `Resolve Before Planning`:
 
-- **By default**: Ask the blocking questions now, one at a time, using `AskUserQuestion`. Do not present handoff options yet.
+- **By default**: Ask the blocking questions now, one per reply, ending the turn after each. Do not present handoff options yet.
 - **If the user explicitly wants to proceed anyway**: First convert each remaining item into an explicit decision, assumption, or `Deferred to Planning` question. Only then present handoff options.
 - **If the user chooses to pause instead**: Present the handoff as paused/blocked rather than complete.
 - **Do NOT offer "Proceed to planning" or "Proceed directly to work"** while `Resolve Before Planning` remains non-empty.

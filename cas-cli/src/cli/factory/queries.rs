@@ -419,7 +419,7 @@ pub(super) fn execute_status(
 
     let queue = open_prompt_queue_store(&cas_root)?;
     let pending = queue.pending_count()?;
-    let peek = queue.peek_all(10)?;
+    let peek = queue.peek_pending(10)?;
     let prompt_queue_peek: Vec<QueuedPromptJson> = peek
         .into_iter()
         .map(|p| QueuedPromptJson {

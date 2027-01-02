@@ -107,6 +107,35 @@ overrides it). Only the `hitchhiker` process receives the token, so keep
 `OP_SERVICE_ACCOUNT_TOKEN` out of your shell. Commands that do not use 1Password,
 such as `sync`, run without a saved token.
 
+## Use the project's secrets
+
+`.env.op` holds `op://<vault>/<item>/<field>` pointers instead of secrets. From
+the project's checkout or one of its worktrees:
+
+```bash
+cas guide env check                       # problems in .env.op, and whether op is ready
+cas guide env add-pointer API_KEY op://ps-<slug>-dev/<item>/<field>
+cas guide env run -- npm run dev          # secrets go only to this command
+cas guide env inject                      # or write them to a new .env
+```
+
+- Pointers may use only the project's dev and prod vaults and `ps-shared-dev`.
+  Any other vault, malformed line or plain secret is refused by line number,
+  before `op` starts.
+- `check` exits nonzero until `.env.op` is valid and Git ignores the `.env`
+  beside it. `ready` means the saved token reads every vault the file uses, so
+  `op` needs no prompt. Otherwise `fix` says what to do.
+- `add-pointer` uses `hitchhiker`, which also adds the env rules to `.gitignore`.
+- `inject` writes `.env`, or `--to .env.<name>`. Git must ignore the file, and it
+  must not exist yet. If a value has quotes, line breaks or `$`, use `run`. It
+  needs a version of `op` whose `inject` has `--strict`.
+- `run` removes the 1Password token from the command's environment. `op` hides
+  secrets in the command's output, but not ones the command encodes or splits.
+
+All four take `--file <path>` for another `.env.op`, relative to the checkout.
+They use the token saved with `cas guide token set`, never the 1Password app.
+Workers can only run `check`, which then reports `ready: false`.
+
 ## Show or change one secret yourself
 
 A person can read or change one field in the current project's dev or prod vault.

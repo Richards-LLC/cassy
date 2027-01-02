@@ -16,7 +16,7 @@ use serde_json::value::RawValue;
 use zeroize::Zeroizing;
 
 use super::hitchhiker::{MACHINE_CREDENTIALS, installed};
-use super::{Caller, Guide, GuideError};
+use super::{Caller, Guide, GuideError, RunRefusal};
 use crate::bounded_process::Command;
 
 const VALUE_LIMIT: usize = 64 * 1024;
@@ -67,7 +67,7 @@ pub fn secret_item(
     let entry = guide.preview(root)?;
     ensure!(entry.revision.is_some(), "this project has no saved Guide entry, so it has no vaults yet; run `cas guide onboard` first");
     let vault = if prod { entry.project.vaults.prod } else { entry.project.vaults.dev };
-    let program = installed(guide, caller, "op").context("no safe 1Password CLI (op) is installed in the usual program folders")?;
+    let program = installed(guide, caller, "op").ok_or(RunRefusal::NoOp)?;
     let op = |args: &[&str]| {
         let mut command = Command::new(&program);
         command.args(args).stderr(Stdio::null());

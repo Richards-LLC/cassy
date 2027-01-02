@@ -38,7 +38,8 @@ export function runVerified(runner, args, { spawn = spawnSync, cwd = process.cwd
     args.push(runner === 'vitest' ? '--maxWorkers=2' : `--workers=${workers}`);
     const nativeArgs = runner === 'vitest'
       ? ['run', ...args, '--reporter=default', '--reporter=json', `--outputFile=${report}`]
-      : ['test', ...args, '--reporter=list,json'];
+      // Failures only on the console; the JSON report keeps every result.
+      : ['test', ...args, '--reporter=failures,json'];
     // cas-a1b0: no host-memory wrapper. It stopped CI journeys on the shared
     // runner (cas-f632) and made release scripts Commander inputs (cas-a677).
     const result = spawn(process.execPath, [resolve(cwd, `node_modules/${runner === 'vitest' ? 'vitest/vitest.mjs' : '@playwright/test/cli.js'}`), ...nativeArgs], {

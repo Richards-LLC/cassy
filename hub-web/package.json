@@ -23,7 +23,7 @@
     "journeys:responsive": "node scripts/run-verified-tests.mjs playwright --config playwright.responsive.config.ts"
   },
   "devDependencies": {
-    "@playwright/test": "1.65.1",
+    "@playwright/test": "1.66.1",
     "@types/node": "^24.2.1",
     "ajv": "8.20.0",
     "ajv-formats": "3.0.1",

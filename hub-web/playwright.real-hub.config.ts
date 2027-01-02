@@ -10,7 +10,7 @@ export default defineConfig({
   timeout: 180_000,
   expect: { timeout: 15_000 },
   outputDir: process.env.JOURNEY_OUTPUT ?? "e2e/.results/real-hub",
-  reporter: "list",
+  reporter: "failures",
   use: {
     baseURL: `http://127.0.0.1:${port}`,
     channel: "chromium",

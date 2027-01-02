@@ -228,8 +228,13 @@ fn send(mut command: Command, item: &[u8]) -> Result<()> {
         .stdout(Stdio::null())
         .spawn()
         .context("the 1Password CLI could not start; nothing was written")?;
+    // The CLI runs with the default SIGPIPE, which would end Cassy here, without an answer, if `op` stopped reading.
+    // SAFETY: ignoring a signal installs no handler, and the earlier setting is put back below.
+    let sigpipe = unsafe { libc::signal(libc::SIGPIPE, libc::SIG_IGN) };
     let sent = child.stdin.take().is_some_and(|mut input| input.write_all(item).is_ok());
     let saved = child.wait().is_ok_and(|status| status.success());
+    // SAFETY: `sigpipe` is the setting that signal returned above.
+    unsafe { libc::signal(libc::SIGPIPE, sigpipe) };
     ensure!(sent && saved, "1Password did not confirm the write, so check the item in 1Password before trying again");
     Ok(())
 }

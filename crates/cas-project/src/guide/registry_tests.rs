@@ -658,7 +658,8 @@ case "$1 $2" in
 "read "*) printf 'old-secret\033[2J' ;;
 "item list") echo '[{"id":"itm1","title":"api"},{"id":"itm2","title":"twin"},{"id":"itm3","title":"twin"}]' ;;
 "item get") cat item ;;
-*) cat > written
+*) [ ! -e deaf ] || exit 0
+   cat > written
    [ /dev/fd/1 -ef /dev/null ] && [ /dev/fd/2 -ef /dev/null ] && echo discarded >> calls
    [ ! -e fail ] ;;
 esac
@@ -775,6 +776,15 @@ esac
         let error = person(action, item, &[typed, ("to cancel.", "y")]).0.unwrap_err();
         assert!(error.contains("did not confirm the write") && !error.contains("secret"), "{error}");
     }
+    // `op` stops reading an item larger than the pipe, under the signal setting the CLI runs with.
+    std::fs::write(home.join("deaf"), "").unwrap();
+    std::fs::write(home.join("item"), item.replace("kept", &"k".repeat(200_000))).unwrap();
+    // SAFETY: this restores the default action and installs no handler.
+    unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
+    let error = person(Rotate, "api", &[typed, ("to cancel.", "y")]).0.unwrap_err();
+    // SAFETY: as above; Rust programs start with the signal ignored.
+    unsafe { libc::signal(libc::SIGPIPE, libc::SIG_IGN) };
+    assert!(error.contains("did not confirm the write"), "{error}");
     for unsafe_item in [
         item.replace("API_CREDENTIAL", "LOGIN"),
         item.replace("\"version\"", "\"files\":[],\"version\""),

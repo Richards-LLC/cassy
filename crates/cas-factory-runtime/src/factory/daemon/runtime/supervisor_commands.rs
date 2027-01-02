@@ -687,6 +687,7 @@ fn model_outcome(cli: cas_mux::SupervisorCli, before: &str, current: &str, outpu
 /// list and the list's own id is typed, so no caller text reaches the pane.
 fn model_line(cli: cas_mux::SupervisorCli, pick: &ModelPick, models: &[ModelOption]) -> Result<String, String> {
     use cas_mux::SupervisorCli::{Agy, Claude, Codex, Grok};
+    if pick.variant.is_some() { return Err("Only OpenCode accepts a named variant.".into()); }
     let effort = pick.effort.map(ModelEffort::as_str);
     let speed = pick.speed.map(ModelSpeed::as_str);
     let name = cli.display_name();
@@ -727,28 +728,39 @@ fn model_line(cli: cas_mux::SupervisorCli, pick: &ModelPick, models: &[ModelOpti
 
 /// The `provider/model` an OpenCode pick asks its plugin for. The plugin alone can see the address
 /// this session would use, so it checks that the model is local and loaded.
-fn opencode_model(pick: &ModelPick) -> Result<String, String> {
-    if pick.effort.is_some() || pick.speed.is_some() { return Err("An OpenCode change is a model alone.".into()); }
+fn opencode_model(pick: &ModelPick) -> Result<(String, Option<String>), String> {
+    if pick.speed.is_some() { return Err("OpenCode does not offer a speed setting.".into()); }
+    if pick.variant.is_some() && pick.effort.is_some() { return Err("Choose one OpenCode reasoning level.".into()); }
+    let variant = pick.variant.as_deref().or(pick.effort.map(ModelEffort::as_str));
+    if variant.is_some_and(|v| v.is_empty() || v.len() > 1024 || v.trim() != v || v.chars().any(char::is_control)) {
+        return Err("Invalid OpenCode variant.".into());
+    }
     // A server's own name for a model may hold spaces.
     pick.id.as_deref().filter(|id| id.len() <= 1024 && id.trim() == *id && !id.chars().any(char::is_control)
         && id.split_once('/').is_some_and(|(provider, model)| !provider.is_empty() && !model.is_empty()))
-        .map(str::to_owned).ok_or_else(|| "An OpenCode change needs a provider/model.".into())
+        .map(|id| (id.to_owned(), variant.map(str::to_owned))).ok_or_else(|| "An OpenCode change needs a provider/model.".into())
 }
 
 /// What the plugin last answered, beside the model Cassy has on record for that session.
-struct OpenCodeReading { answer: Option<cas_mux::OpenCodeModelAnswer>, recorded: Option<String> }
+struct OpenCodeReading { answer: Option<cas_mux::OpenCodeModelAnswer>, recorded: Option<String>, recorded_effort: Option<String> }
 
 /// `None` until the supervisor's session is registered.
 fn read_opencode_answer(root: &std::path::Path, session: &str, supervisor: &str) -> Option<OpenCodeReading> {
     let agent = registered_supervisor(root, session, supervisor)?;
     let recorded = agent.metadata.get("supervisor_model").cloned();
-    Some(OpenCodeReading { answer: cas_mux::opencode_model_answer(root, &agent.cc_session_id.unwrap_or(agent.id)), recorded })
+    let recorded_effort = agent.metadata.get("supervisor_effort").cloned();
+    Some(OpenCodeReading { recorded_effort, answer: cas_mux::opencode_model_answer(root, &agent.cc_session_id.unwrap_or(agent.id)), recorded })
 }
 
-fn opencode_model_outcome(answer: Option<&cas_mux::OpenCodeModelAnswer>, id: &str, waited: Duration) -> Option<(Phase, String)> {
+fn opencode_model_outcome(answer: Option<&cas_mux::OpenCodeModelAnswer>, id: &str, variant: Option<&str>, waited: Duration) -> Option<(Phase, String)> {
     let clean = |text: &str| super::work_events::redact(text).chars().take(240).collect::<String>();
     match answer.filter(|answer| answer.id == id) {
-        Some(answer) if answer.switched => Some((Phase::Observed, format!("OpenCode switched this session to {}.", clean(&answer.model)))),
+        Some(answer) if answer.switched && variant.is_some() && answer.active_variant.as_deref() != variant =>
+            Some((Phase::Unconfirmed, "OpenCode did not confirm the requested reasoning level.".into())),
+        Some(answer) if answer.switched => {
+            let level = answer.active_variant.as_deref().map(|v| format!(" · {}", clean(v))).unwrap_or_default();
+            Some((Phase::Observed, format!("OpenCode switched this session to {}{level}.", clean(&answer.model))))
+        }
         Some(answer) => Some((Phase::Rejected, format!("OpenCode kept its model: {}.", clean(&answer.detail)))),
         None if waited > OPENCODE_MODEL_DEADLINE => Some((Phase::Unconfirmed,
             "OpenCode did not confirm the model change. Check the model it shows in Raw output before picking again.".into())),
@@ -1183,21 +1195,23 @@ impl FactoryDaemon {
         if let Some(reading) = read_opencode_answer(self.app.cas_dir(), &self.session_name, self.app.supervisor_name()) { self.apply_opencode_reading(reading); }
     }
 
-    fn apply_opencode_reading(&mut self, OpenCodeReading { answer, recorded }: OpenCodeReading) {
+    fn apply_opencode_reading(&mut self, OpenCodeReading { answer, recorded, recorded_effort }: OpenCodeReading) {
         self.supervisor_commands.opencode_answer_read = true;
         // The plugin names the model it holds the session to, whatever became of the latest pick.
-        if let Some(active) = answer.as_ref().and_then(|answer| answer.active.as_deref()) {
-            if recorded.as_deref() != Some(active) {
-                record_supervisor_model(self.app.cas_dir(), &self.session_name, self.app.supervisor_name(), Some(active), None);
+        if let Some(answer) = &answer && let Some(active) = answer.active.as_deref() {
+            let level = answer.active_variant.as_deref();
+            if recorded.as_deref() != Some(active) || recorded_effort.as_deref() != level {
+                record_supervisor_model(self.app.cas_dir(), &self.session_name, self.app.supervisor_name(), Some(active), level);
             }
-            if self.app.mux.supervisor_launch().is_some_and(|launch| launch.model.as_deref() != Some(active)) {
-                self.app.mux.set_supervisor_model(Some(active), None);
+            if self.app.mux.supervisor_launch().is_some_and(|launch| launch.model.as_deref() != Some(active) || launch.effort.as_deref() != level) {
+                self.app.mux.set_supervisor_model(Some(active), level);
             }
         }
         let mut settled = false;
         for record in self.supervisor_commands.records.values_mut().filter(|record| record.receipt.command == Command::Model) {
             let id = format!("{}/{}", record.receipt.device_id, record.receipt.client_ref);
-            let Some((phase, detail)) = opencode_model_outcome(answer.as_ref(), &id, record.started.elapsed()) else { continue };
+            let variant = record.model_pick.as_ref().and_then(|pick| pick.variant.as_deref().or(pick.effort.map(ModelEffort::as_str)));
+            let Some((phase, detail)) = opencode_model_outcome(answer.as_ref(), &id, variant, record.started.elapsed()) else { continue };
             // A receipt that says nothing was confirmed changes only for the plugin's own answer.
             if record.receipt.phase != Phase::Submitted && (record.receipt.phase != Phase::Unconfirmed || phase == Phase::Unconfirmed) { continue; }
             record.receipt.phase = phase;
@@ -1738,11 +1752,11 @@ impl FactoryDaemon {
             let saved = serde_json::to_value(SavedRecord { receipt: receipt.clone(), at: Utc::now(), before: before.clone(), before_command: before.clone(), reload_before: reload_before.first().copied(), birth: current_birth(), panel: false })?;
             anyhow::ensure!(durable::write(self.app.cas_dir(), &self.session_name, self.app.supervisor_name(), &saved, durable::Write::Reserve)?, "Command reference is already recorded; read its receipt before retrying.");
             let write = match (&opencode_pick, &shell_input) {
-                (Some(model), _) => {
+                (Some((model, variant)), _) => {
                     let root = self.app.cas_dir();
                     let agent = opencode_session(root, &self.session_name, self.app.supervisor_name()).ok_or_else(|| anyhow::anyhow!("The supervisor's OpenCode session is not registered yet."))?;
                     let expires_at = (Utc::now() + OPENCODE_REQUEST_TTL).timestamp_millis().max(0) as u64;
-                    cas_mux::request_opencode_model(root, &agent, &cas_mux::OpenCodeModelRequest { id: format!("{device}/{client_ref}"), model: model.clone(), expires_at })?;
+                    cas_mux::request_opencode_model(root, &agent, &cas_mux::OpenCodeModelRequest { id: format!("{device}/{client_ref}"), model: model.clone(), variant: variant.clone(), expires_at })?;
                     None
                 }
                 (None, Some(input)) => Some(pane.inject_shell_tracked(input.as_str())?),

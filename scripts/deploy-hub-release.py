@@ -161,6 +161,40 @@ def source_dist(repo, tag, scratch):
     return sha, tree, dist, snapshot
 
 
+def retain_previous_chunks(repo, tag, dist, snapshot):
+    # A release that was current until this week can itself be much older.
+    tags = command(["git", "-C", str(repo), "tag", "--list", "v[0-9]*",
+                    "--sort=-version:refname", "--format=%(refname:short) %(creatordate:unix)"])
+    cutoff = datetime.now(timezone.utc).timestamp() - 7 * 86400
+    previous = 0
+    newer_date = None
+    for line in tags.splitlines():
+        name, date = line.split()
+        if name == tag:
+            newer_date = int(date)
+            continue
+        if newer_date is None or not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", name):
+            continue
+        if previous == 20 or newer_date < cutoff:
+            break
+        previous += 1
+        newer_date = int(date)
+        listing = command(["git", "-C", str(repo), "ls-tree", name + ":hub-web/dist"])
+        for entry in listing.splitlines():
+            metadata, filename = entry.split("\t", 1)
+            if filename in snapshot or not re.fullmatch(r"chunk-[A-Za-z0-9_-]+-[A-Za-z0-9_-]{8}\.(js|css)", filename):
+                continue
+            mode, kind, oid = metadata.split()
+            if kind != "blob" or mode not in ("100644", "100755"):
+                continue
+            data = subprocess.run(["git", "-C", str(repo), "cat-file", "blob", oid],
+                                  check=True, capture_output=True).stdout
+            path = dist / filename
+            path.write_bytes(data)
+            path.chmod(int(mode, 8) & 0o777)
+            snapshot[filename] = (data, mode)
+
+
 def live_snapshot(vercel, deployment):
     entries = vercel.api("/v6/deployments/" + deployment["id"] + "/files")
     candidates = []
@@ -373,6 +407,8 @@ def main(argv=None):
         with tempfile.TemporaryDirectory(prefix="hub-release-") as tmp:
             scratch = Path(tmp)
             sha, tree, dist, snapshot = source_dist(args.repo, args.tag, scratch)
+            retain_previous_chunks(args.repo, args.tag, dist, snapshot)
+            deployed_tree = git_tree(snapshot)
             csp = release_csp(args.repo, args.tag)
             # One verifier run, against the assembled root/Commander pair,
             # including releases whose live tree turns out to be unchanged.
@@ -384,14 +420,14 @@ def main(argv=None):
             old = live_snapshot(vercel, previous)
             previous_tree = git_tree(old)
             receipt = {"tag": args.tag, "source_sha": sha, "dist_tree": tree,
-                       "previous_dist_tree": previous_tree, "previous_deployment_id": previous["id"],
+                       "deployed_dist_tree": deployed_tree, "previous_dist_tree": previous_tree, "previous_deployment_id": previous["id"],
                        "deployment_id": previous["id"], "immutable_url": previous["origin"],
                        "app_js_md5": hashlib.md5(snapshot["app.js"][0]).hexdigest(),
                        "app_css_md5": hashlib.md5(snapshot["app.css"][0]).hexdigest(),
                        "csp": csp, "status": "failed"}
             # A tailnet-list change alone (same dist tree) must still deploy.
             live_csp = fetch(ORIGIN + "/", with_csp=True)[1]
-            if previous_tree == tree and live_csp == csp:
+            if previous_tree == deployed_tree and live_csp == csp:
                 verify_origin(ORIGIN, snapshot, csp=csp)
                 receipt["status"] = "unchanged"
             else:

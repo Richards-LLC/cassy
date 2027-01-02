@@ -44,7 +44,7 @@ const catalog = { edits: [], models: [], agents: [], session: { providerID: 'loc
 const offeredModels = () => catalog.models.filter((model) => model.enabled).map((model) => `${model.providerID}/${model.id}`);
 function rebuild() {
   const settings = { local: { baseURL: 'http://127.0.0.1:9/v1' }, hosted: { baseURL: 'https://models.example/v1' } };
-  catalog.models = [['local', 'stand-in'], ['local', 'second'], ['local', 'embed'], ['hosted', 'big']].map(([providerID, id]) => ({ providerID, id, type: id === 'embed' ? 'embedding' : 'chat', enabled: id === 'stand-in', variants: [], limit: { context: 100000, output: 8000 } }));
+  catalog.models = [['local', 'stand-in'], ['local', 'second'], ['local', 'embed'], ['hosted', 'big']].map(([providerID, id]) => ({ providerID, id, type: id === 'embed' ? 'embedding' : 'chat', enabled: id === 'stand-in', variants: id === 'second' ? [{ id: 'medium', settings: { baseURL: 'http://localhost:10/v1', reasoningEffort: 'medium' } }] : [], limit: { context: 100000, output: 8000 } }));
   catalog.agents = [{ id: 'title', model: { providerID: 'local', id: 'stand-in', variant: 'high' } }, { id: 'plan' }];
   const find = (providerID, id) => catalog.models.find((model) => model.providerID === providerID && model.id === id);
   const editors = {
@@ -239,9 +239,9 @@ test("a model pick switches this session to a loaded local model, and a refused 
   const asked = [];
   mock.method(globalThis, 'fetch', async (url) => { asked.push(url); return Response.json({ data: loaded.map((id) => ({ id, max_model_len: 32768 })) }); });
   let picks = 0;
-  const pick = async (model, expires_at = Date.now() + 5_000) => {
+  const pick = async (model, expires_at = Date.now() + 5_000, variant) => {
     const id = `pick-${picks += 1}`;
-    await writeFile(`${request}.new`, JSON.stringify({ id, model, expires_at }));
+    await writeFile(`${request}.new`, JSON.stringify({ id, model, variant, expires_at }));
     await rename(`${request}.new`, request);
     for (;;) {
       const seen = await readFile(answer, 'utf8').then(JSON.parse, () => null);
@@ -281,6 +281,17 @@ test("a model pick switches this session to a loaded local model, and a refused 
   await send('session.model.selected', 'ses_own', { model: catalog.session });
   assert.equal(catalog.session.id, 'second');
 
+  const variant = (model, level) => pick(model, undefined, level);
+  assert.match((await variant('local/second', 'unknown')).detail, /does not offer/);
+  assert.match((await variant('local/org/Third Model', 'medium')).detail, /does not offer/);
+  assert.equal(catalog.session.variant, undefined);
+  assert.equal((await variant('local/second', 'medium')).active_variant, 'medium');
+  assert.equal(asked.at(-1), 'http://localhost:10/v1/models');
+  assert.equal(catalog.session.variant, 'medium');
+  catalog.session = { providerID: 'local', id: 'second' };
+  await send('session.model.selected', 'ses_own', { model: catalog.session });
+  assert.equal(catalog.session.variant, 'medium');
+  assert.equal((await variant('local/second', 'default')).active_variant, 'default');
   assert.equal((await pick('local/org/Third Model')).switched, true);
   assert.deepEqual(offeredModels(), ['local/org/Third Model']);
   assert.equal(catalog.models.find((model) => model.id === 'org/Third Model').limit.context, 32768);

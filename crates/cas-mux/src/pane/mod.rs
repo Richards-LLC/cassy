@@ -1887,20 +1887,26 @@ impl Pane {
     /// payload's bytes were written to the PTY, or failed (cas-786a6 review
     /// L1: a queued write is not yet a written one).
     pub fn inject_prompt_tracked(&self, prompt: &str) -> Result<PayloadWrite> {
-        self.inject_framed(self.transport.prompt_bytes(self.harness, prompt.trim()))
+        self.inject_prompt_with_tool_check(prompt, None)
+    }
+
+    pub(crate) fn inject_prompt_with_tool_check(
+        &self, prompt: &str, operator_tool_check: Option<Box<dyn FnOnce() -> bool + Send>>,
+    ) -> Result<PayloadWrite> {
+        self.inject_framed(self.transport.prompt_bytes(self.harness, prompt.trim()), operator_tool_check)
     }
 
     /// Submit one of the harness's own slash commands.
     pub fn inject_command_tracked(&self, line: &str) -> Result<PayloadWrite> {
-        self.inject_framed(self.transport.command_bytes(self.harness, line.trim()))
+        self.inject_framed(self.transport.command_bytes(self.harness, line.trim()), None)
     }
 
     /// Submit the operator's own `!` line in the harness's shell mode.
     pub fn inject_shell_tracked(&self, command: &str) -> Result<PayloadWrite> {
-        self.inject_framed(self.transport.shell_bytes(self.harness, command.trim()))
+        self.inject_framed(self.transport.shell_bytes(self.harness, command.trim()), None)
     }
 
-    fn inject_framed(&self, framed: Vec<u8>) -> Result<PayloadWrite> {
+    fn inject_framed(&self, framed: Vec<u8>, operator_tool_check: Option<Box<dyn FnOnce() -> bool + Send>>) -> Result<PayloadWrite> {
         match &self.backend {
             PaneBackend::Pty(pty) => {
                 let receipt = PayloadWrite::default();
@@ -1937,6 +1943,7 @@ impl Pane {
                 // boundedly, in this detached task.
                 let gate = crate::submit_gate::take(&self.id);
                 let submitted = receipt.clone();
+                let tool_submit = self.harness.backend().submit_during_tool();
                 tokio::spawn(async move {
                     tokio::time::sleep(std::time::Duration::from_millis(settle_ms)).await;
                     if let Some(gate) = gate
@@ -1966,8 +1973,13 @@ impl Pane {
                     // cas-786a6 review H1: a control write, taken past the
                     // buffer cap, so a full buffer never strands the payload
                     // unsubmitted.
+                    // A tool can finish during paste settling or the provenance gate. Check
+                    // at submit, off the daemon loop. Unknown evidence keeps the normal CR.
+                    let submit = if let Some(check) = operator_tool_check
+                        && tokio::task::spawn_blocking(check).await.unwrap_or(false)
+                    { tool_submit } else { b"\r" };
                     let queued = input.write_control_then(
-                        b"\r",
+                        submit,
                         Some(Box::new(move |result| match result {
                             Ok(()) => {
                                 submit_pending.store(false, std::sync::atomic::Ordering::Release);

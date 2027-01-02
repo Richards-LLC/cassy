@@ -52,23 +52,26 @@ pub(super) fn text_blocks(value: &Value, path: &str, block_type: &str) -> Option
     (!text.trim().is_empty()).then_some(text)
 }
 
+/// Codex's PTY channel frames the first line with sender attribution.
+fn strip_pty_attribution(text: &str) -> &str {
+    text.strip_prefix("Message from ")
+        .and_then(|framed| framed.split_once(": "))
+        .filter(|(sender, _)| !sender.contains('\n'))
+        .map_or(text, |(_, body)| body)
+}
+
 /// The provenance marker is only a hint. The queue row is independently
 /// checked for a hub-stamped paired-device origin before using its reply_to.
+fn commander_marker(line: &str) -> Option<i64> {
+    let marker = line.strip_prefix("[cas #")?;
+    let (id, _) = marker.split_once(" operator ")?;
+    id.bytes().all(|b| b.is_ascii_digit()).then(|| id.parse().ok()).flatten()
+}
+
 fn commander_markers(text: &str) -> Vec<i64> {
     let mut seen = HashSet::new();
     text.lines().enumerate().filter_map(|(index, line)| {
-        // Codex's PTY channel frames the first line with sender attribution.
-        // Only unwrap that outer line; quoted/relayed wrappers in the body
-        // cannot turn older markers into fresh reply bindings.
-        let line = if index == 0 {
-            line.strip_prefix("Message from ")
-                .and_then(|framed| framed.split_once(": ").map(|(_, body)| body))
-                .unwrap_or(line)
-        } else { line };
-        let marker = line.strip_prefix("[cas #")?;
-        let digits: String = marker.chars().take_while(char::is_ascii_digit).collect();
-        marker[digits.len()..].starts_with(" operator ")
-            .then(|| digits.parse::<i64>().ok()).flatten()
+        commander_marker(if index == 0 { strip_pty_attribution(line) } else { line })
     }).filter(|id| seen.insert(*id)).collect()
 }
 
@@ -97,27 +100,29 @@ fn codex_commander_ids(row: &Value) -> Vec<i64> {
         }
     }
     if typed && !text.starts_with("[incoming messages]") {
-        ids.extend(commander_markers(text.lines().next().unwrap_or_default()));
+        let body = strip_pty_attribution(&text);
+        let body = body.strip_prefix(super::super::queue_and_events::URGENT_TOOL_CALL_NOTICE).unwrap_or(body);
+        ids.extend(body.lines().next().and_then(commander_marker));
     }
     ids
 }
 
 /// Only the next assistant step after an operator envelope can answer it mid-turn.
-pub(super) fn codex_commentary_question(before: &[Value]) -> Option<i64> {
+pub(super) fn codex_commentary_questions(before: &[Value]) -> Vec<i64> {
     for row in before.iter().rev() {
         let kind = row.pointer("/payload/type").and_then(Value::as_str);
         match row["type"].as_str() {
             Some("response_item") if kind == Some("reasoning") => continue,
-            Some("response_item") => {
-                return (kind == Some("message")
-                    && matches!(row.pointer("/payload/role").and_then(Value::as_str), Some("user" | "developer")))
-                    .then(|| codex_commander_ids(row).pop()).flatten();
+            Some("response_item") if kind == Some("message")
+                && matches!(row.pointer("/payload/role").and_then(Value::as_str), Some("user" | "developer")) => {
+                return codex_commander_ids(row);
             }
+            Some("response_item") => break,
             Some("event_msg") if matches!(kind, Some("task_started" | "turn_started" | "task_complete" | "turn_completed")) => break,
             _ => {}
         }
     }
-    None
+    Vec::new()
 }
 
 pub(super) fn transcript_tail(path: &Path) -> std::io::Result<Vec<Value>> {

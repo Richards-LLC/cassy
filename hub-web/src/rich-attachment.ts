@@ -1,6 +1,7 @@
 import type { ArtifactViewResult } from "./artifact-open";
 import type { ArtifactRef } from "./types";
 import { setHtml, trustedHtml } from "./html";
+import { viewerFailure, VIEWER_OFFLINE } from "./viewer-chunk";
 import { mediaBar } from "./media-window";
 import type { StageItem } from "./stage";
 
@@ -17,7 +18,6 @@ function installPreview(document: Document): Promise<void> {
   return import("./rich-media").then(({ installMediaPreviews }) => installMediaPreviews(document));
 }
 
-const CHUNK_FAILED = "The preview didn't load. It tries again when the connection is back.";
 const BROKEN_IMAGE = '<svg class="rich-broken-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M13 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M3 16l5-5 3 3"/><path d="M21 4l-6 6 3 3-5 5"/><circle cx="8.5" cy="8.5" r="1.3"/></svg>';
 const INLINE_IMAGE_MIME = /^image\/(png|jpeg|gif|webp|avif|svg\+xml)$/;
 const INLINE_MIME = /^(image\/(png|jpeg|gif|webp|avif|svg\+xml)|video\/(mp4|webm|ogg)|audio\/(mpeg|mp4|ogg|opus|wav|webm)|application\/pdf)$/;
@@ -52,11 +52,11 @@ export function inlineAttachment(sheet: HTMLElement, file: ArtifactRef, fetchVie
   const document = sheet.ownerDocument;
   const card = sheet.querySelector<HTMLElement>("a.sheet") ?? sheet;
   const note = document.createElement("span"); note.className = "preview-note"; note.setAttribute("role", "status"); note.setAttribute("aria-label", "Preview status");
-  let viewerUnavailable = false, previewReason = "";
+  let viewerUnavailable = "", previewReason = "";
   const updateNote = () => {
     const label = card.dataset.label ?? file.name;
     const previousLabel = `${label}. ${note.textContent}`;
-    const message = viewerUnavailable ? "The viewer didn't open. Try again." : previewReason;
+    const message = viewerUnavailable || previewReason;
     if (message) {
       if (note.textContent !== message) note.textContent = message;
       const host = image && previewReason && !viewerUnavailable ? viewport : card.querySelector(".ftext");
@@ -85,9 +85,9 @@ export function inlineAttachment(sheet: HTMLElement, file: ArtifactRef, fetchVie
     void import("./stage").then(({ openStage }) => {
       if (!sheet.isConnected) return;
       openStage(card, items, Math.max(0, at));
-      viewerUnavailable = false; updateNote();
-    }).catch(() => {
-      viewerUnavailable = true; updateNote();
+      viewerUnavailable = ""; updateNote();
+    }).catch(async error => {
+      viewerUnavailable = await viewerFailure(document, error); updateNote();
     });
   });
   if (page) return sheet;
@@ -105,9 +105,11 @@ export function inlineAttachment(sheet: HTMLElement, file: ArtifactRef, fetchVie
   }
   viewport.setAttribute("aria-label", `${file.name} preview`);
   const label = document.createElement("p"); label.textContent = "Loading preview…"; viewport.append(label);
-  const chunkFailed = () => {
-    viewport.dataset.previewReason = CHUNK_FAILED; viewport.dataset.previewState = "waiting";
-    viewport.previewStateChanged?.("waiting");
+  const chunkFailed = async (error: unknown) => {
+    const reason = await viewerFailure(document, error);
+    const state = reason === VIEWER_OFFLINE ? "waiting" : "failed";
+    viewport.dataset.previewReason = reason; viewport.dataset.previewState = state;
+    viewport.previewStateChanged?.(state);
   };
   void installPreview(document).catch(chunkFailed);
   if (mime.startsWith("video/")) void import("./stage-video").catch(() => {});
@@ -124,7 +126,7 @@ export function inlineAttachment(sheet: HTMLElement, file: ArtifactRef, fetchVie
     try {
       const { loadMedia } = await import("./rich-media");
       await loadMedia(viewport, file, fetchView, options.explain);
-    } catch { chunkFailed(); }
+    } catch (error) { await chunkFailed(error); }
   };
   if (image) {
     // The picture fills its sheet, so the bar names it: a card's own name moves up there, a link's stays in the link.
@@ -140,6 +142,6 @@ export function retryAttachmentPreviews(root: ParentNode, machineId: string): vo
   for (const preview of root.querySelectorAll<Preview>("commander-media-preview")) {
     if (preview.machineId !== machineId) continue;
     if (preview.retryPreview) preview.retryPreview();
-    else void installPreview(preview.ownerDocument).catch(() => {  });
+    else void installPreview(preview.ownerDocument).catch(() => {});
   }
 }

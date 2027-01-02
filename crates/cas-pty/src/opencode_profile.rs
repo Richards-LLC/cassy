@@ -77,6 +77,15 @@ pub fn is_profile_name(name: &str) -> bool {
 }
 
 impl OpenCodeProfile {
+    /// Recover the launch profile from the directory of an agent's private database.
+    pub fn from_agent_subfolder(home: &Path, folder: &str) -> Option<Self> {
+        if folder == MAIN_PROFILE {
+            return Some(Self { name: MAIN_PROFILE.into(), root: None });
+        }
+        opencode_profiles(home).ok()?.into_iter()
+            .find(|profile| agent_subfolder(profile.root.as_deref()) == folder)
+    }
+
     /// The profile `name` would have, whether or not its folder exists yet.
     pub fn named(home: &Path, name: &str) -> Self {
         Self { name: name.to_string(), root: Some(home.join(format!("{NAMED_PREFIX}{name}"))) }

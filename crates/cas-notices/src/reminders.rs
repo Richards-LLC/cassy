@@ -8,6 +8,38 @@ pub const EXTERNAL_TAG_EXISTS_EVENT: &str = "tag_exists";
 /// cas-0f05: fires once every GitHub Actions run for a commit has completed.
 pub const EXTERNAL_CI_COMPLETED_EVENT: &str = "ci_completed";
 
+pub const PROCESS_EXIT_EVENT: &str = "process_exit";
+
+/// The process present when the reminder was armed. A missing start time means
+/// the PID had already exited, so even immediate PID reuse cannot delay the wake.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct WatchedProcess {
+    pub pid: u32,
+    start_time: Option<u64>,
+}
+
+impl WatchedProcess {
+    pub fn from_filter(filter: Option<&serde_json::Value>) -> Result<Self, &'static str> {
+        let pid = filter.and_then(serde_json::Value::as_object)
+            .filter(|fields| fields.len() == 1)
+            .and_then(|fields| fields.get("pid")?.as_i64())
+            .filter(|pid| (1..=i64::from(i32::MAX)).contains(pid))
+            .ok_or("process_exit requires remind_filter with one positive OS pid, e.g. {\"pid\":12345}")? as u32;
+        let start_time = cas_runtime::process_liveness::read_pid_starttime(pid);
+        if start_time.is_none() && cas_runtime::process_liveness::pid_alive(pid) {
+            return Err("could not identify the running process by its start time");
+        }
+        Ok(Self { pid, start_time })
+    }
+
+    pub fn exited(&self) -> bool {
+        use cas_runtime::process_liveness::{pid_alive, read_pid_starttime};
+        self.start_time.is_none_or(|start| {
+            !pid_alive(self.pid) || read_pid_starttime(self.pid).is_some_and(|current| current != start)
+        })
+    }
+}
+
 /// Select the first usable alias, shared by reminder creation and execution.
 /// A present but empty or malformed preferred key must not hide a valid alias.
 pub fn external_filter_string(

@@ -209,6 +209,31 @@ class DeployTests(unittest.TestCase):
         self.sleeps.append(seconds)
         self.clock += seconds
 
+    def test_deploy_retains_only_previous_hashed_chunks_and_current_files_win(self):
+        dist = self.repo / "hub-web/dist"
+        retained = {"chunk-viewer-Ab12_cd3.js": b"old viewer", "chunk-stage-Ab12_cd3.css": b"old styles"}
+        shared = "chunk-shared-ZZ12_cd3.js"
+        for name, data in {**retained, shared: b"previous", "obsolete.js": b"previous"}.items():
+            (dist / name).write_bytes(data)
+        self.git("add", ".")
+        self.git("commit", "-qm", "previous release chunks")
+        self.git("tag", "v9.99.3")
+
+        for name in [*retained, "obsolete.js"]:
+            (dist / name).unlink()
+        current = {shared: b"current", "index.html": b"new index", "app.js": b"new js", "app.css": b"new css"}
+        for name, data in current.items():
+            (dist / name).write_bytes(data)
+        self.git("add", ".")
+        self.git("commit", "-qm", "current Commander release")
+        self.git("tag", "v9.99.4")
+        self.new.update({**retained, **current})
+
+        # The deploy double compares the entire staged site to self.new.
+        self.assertEqual(self.deploy("v9.99.4"), 0)
+        self.assertEqual(self.assets[-1]["status"], "deployed")
+        self.assertNotEqual(self.assets[-1]["deployed_dist_tree"], self.assets[-1]["dist_tree"])
+
     def test_unchanged_live_tree_skips_upload_and_dry_runs_send_nothing(self):
         self.assertEqual(self.deploy("dryrun-v9.99.2-123", "--dry-run"), 0)
         self.assertEqual(self.calls, [])

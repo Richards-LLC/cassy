@@ -542,7 +542,7 @@ pub async fn native_dispatch_refuses_busy_and_foreign_callers_and_recovers_a_clo
     std::fs::write(root.path().join("models_cache.json"), serde_json::json!({"models":[
         {"slug":"gpt-6.1-sol","display_name":"GPT-6.1-Sol","visibility":"list","supported_reasoning_levels":[{"effort":"high"},{"effort":"xhigh"}]},
     ]}).to_string()).unwrap();
-    let pick = |id: &str, effort| Request::Model { pick: ModelPick { id: Some(id.into()), effort, speed: None } };
+    let pick = |id: &str, effort| Request::Model { pick: ModelPick { variant: None, id: Some(id.into()), effort, speed: None } };
     for unlisted in [pick("not-a-model", None), pick("gpt-6.1-sol", Some(ModelEffort::Low))] {
         assert!(codex.dispatch_supervisor_command(unlisted, "cmd-unlisted".into(), owner.clone()).await.is_err());
     }
@@ -1081,7 +1081,7 @@ pub async fn claude_gateway_picker(account: &std::path::Path) -> (tempfile::Temp
     agent.metadata.insert("supervisor_transport".into(), "gateway".into());
     store.update(&agent).unwrap();
     (project, async move |id: &str| {
-        daemon.checked_model_line(ModelPick { id: Some(id.into()), effort: None, speed: None }).await
+        daemon.checked_model_line(ModelPick { variant: None, id: Some(id.into()), effort: None, speed: None }).await
     })
 }
 
@@ -1089,12 +1089,12 @@ pub async fn claude_gateway_picker(account: &std::path::Path) -> (tempfile::Temp
 pub fn a_model_pick_types_only_what_the_served_list_holds_in_each_harness_own_form() {
     use cas_mux::SupervisorCli::{Agy, Claude, Codex, Grok, OpenCode};
     let model = |id: &str, efforts: &[&str], speeds: &[&str]| ModelOption {
-        id: id.into(), label: id.into(), group: String::new(),
+        id: id.into(), label: id.into(), group: String::new(), default_effort: None,
         efforts: efforts.iter().map(|effort| (*effort).to_owned()).collect(),
         speeds: speeds.iter().map(|speed| crate::factory::model_catalog::ModelSpeed { id: (*speed).to_owned(), label: (*speed).to_owned() }).collect(),
     };
     let list = [model("alpha", &["low", "high"], &["standard", "priority"]), model("beta", &[], &[])];
-    let pick = |id: Option<&str>, effort: Option<ModelEffort>, speed: Option<ModelSpeed>| ModelPick { id: id.map(str::to_owned), effort, speed };
+    let pick = |id: Option<&str>, effort: Option<ModelEffort>, speed: Option<ModelSpeed>| ModelPick { variant: None, id: id.map(str::to_owned), effort, speed };
     let (low, high, priority) = (Some(ModelEffort::Low), Some(ModelEffort::High), Some(ModelSpeed::Priority));
     for (cli, picked, typed) in [
         (Claude, pick(Some("alpha"), None, None), "/model alpha"),
@@ -1253,12 +1253,12 @@ pub async fn supervisor_model_switches_persist_across_restart_for_all_harnesses_
             "\x1bc\x1b[19;1H›",
             vec![
                 (
-                    ModelPick { id: Some("gpt-6.3-astra".into()), effort: Some(ModelEffort::Xhigh), speed: None },
+                    ModelPick { variant: None, id: Some("gpt-6.3-astra".into()), effort: Some(ModelEffort::Xhigh), speed: None },
                     "\x1bc\x1b[19;1H■ Model 'gpt-6.3-astra' is unavailable.\r\n›",
                     false,
                 ),
                 (
-                    ModelPick { id: Some("gpt-6.3-astra".into()), effort: Some(ModelEffort::Xhigh), speed: None },
+                    ModelPick { variant: None, id: Some("gpt-6.3-astra".into()), effort: Some(ModelEffort::Xhigh), speed: None },
                     "\x1bc\x1b[19;1H• Model changed to gpt-6.3-astra xhigh for this session only\r\n›",
                     true,
                 ),
@@ -1272,12 +1272,12 @@ pub async fn supervisor_model_switches_persist_across_restart_for_all_harnesses_
             "\x1bc\x1b[19;1H❯",
             vec![
                 (
-                    ModelPick { id: Some("claude-fable-5-2".into()), effort: None, speed: None },
+                    ModelPick { variant: None, id: Some("claude-fable-5-2".into()), effort: None, speed: None },
                     "\x1bc\x1b[19;1HSet model to Fable 5.2 and saved\r\n❯",
                     true,
                 ),
                 (
-                    ModelPick { id: None, effort: Some(ModelEffort::Medium), speed: None },
+                    ModelPick { variant: None, id: None, effort: Some(ModelEffort::Medium), speed: None },
                     "\x1bc\x1b[19;1HSet effort level to medium\r\n❯",
                     true,
                 ),
@@ -1290,7 +1290,7 @@ pub async fn supervisor_model_switches_persist_across_restart_for_all_harnesses_
             ("grok-4.5", "high"),
             "\x1bc\x1b[19;1H╭──╮\r\n│ ❯ │\r\n╰──╯",
             vec![(
-                ModelPick { id: Some("grok-4.6".into()), effort: Some(ModelEffort::Low), speed: None },
+                ModelPick { variant: None, id: Some("grok-4.6".into()), effort: Some(ModelEffort::Low), speed: None },
                 "\x1bc\x1b[19;1HSwitched to Grok 4.6 (low effort)\r\n╭──╮\r\n│ ❯ │\r\n╰──╯",
                 true,
             )],
@@ -1302,7 +1302,7 @@ pub async fn supervisor_model_switches_persist_across_restart_for_all_harnesses_
             ("gemini-4-neon-xhigh", "xhigh"),
             "\x1bc\x1b[19;1H──\r\n>\r\n──",
             vec![(
-                ModelPick { id: Some("gemini-4-hydrogen".into()), effort: Some(ModelEffort::Medium), speed: None },
+                ModelPick { variant: None, id: Some("gemini-4-hydrogen".into()), effort: Some(ModelEffort::Medium), speed: None },
                 "\x1bc\x1b[19;1HModel set to Gemini 4 Hydrogen (Medium)\r\n──\r\n>\r\n──",
                 true,
             )],
@@ -1455,7 +1455,7 @@ pub async fn an_opencode_pick_goes_to_its_plugin_and_only_a_switch_changes_the_r
     });
     daemon.app.mux.get_mut(&name).unwrap().feed("\x1bc  ┃\r\n  ┃\r\n  ┃  Cassy-Supervisor auto · studio model-a\r\n  ╹▀▀▀▀▀▀▀▀▀▀▀▀\r\n  shift+tab agents".as_bytes()).unwrap();
     let owner = MessageAttribution { operator_verified: true, device_id: Some("phone".into()), ..Default::default() };
-    let pick = |id: &str| Request::Model { pick: ModelPick { id: Some(id.into()), effort: None, speed: None } };
+    let pick = |id: &str| Request::Model { pick: ModelPick { variant: None, id: Some(id.into()), effort: None, speed: None } };
     let request = cas_mux::opencode_model_request_path(&cas, "single-sup");
     let launch = |daemon: &FactoryDaemon| daemon.app.mux.supervisor_launch().map(|launch| (launch.model.clone(), launch.effort.clone())).unwrap();
 
@@ -1479,20 +1479,25 @@ models = ["studio/model-c", "bench/org/Model B"]
     assert!(refused.to_string().contains("llm.supervisor.model=\"studio/unlisted\""), "{refused}");
     assert!(!request.exists());
 
-    for (client_ref, model, detail, phase, recorded) in [
-        ("stale", "studio/model-c", "studio/model-c is no longer loaded", Phase::Rejected, ("studio/model-a", Some("high"))),
+    for (client_ref, model, variant, detail, phase, recorded) in [
+        ("stale", "studio/model-c", None, "studio/model-c is no longer loaded", Phase::Rejected, ("studio/model-a", Some("high"))),
         // The browser reloads here and never asks again.
-        ("moved", "bench/org/Model B", "", Phase::Observed, ("bench/org/Model B", None)),
+        ("moved", "bench/org/Model B", None, "", Phase::Observed, ("bench/org/Model B", None)),
+        ("level", "bench/org/Model B", Some("medium"), "", Phase::Observed, ("bench/org/Model B", Some("medium"))),
+        ("reset", "bench/org/Model B", Some("default"), "", Phase::Observed, ("bench/org/Model B", Some("default"))),
     ] {
         quiet_for(&mut daemon, &name, COMMAND_SETTLE);
-        daemon.dispatch_supervisor_command(pick(model), client_ref.into(), owner.clone()).await.unwrap();
+        let mut request_pick = pick(model);
+        if let Request::Model { pick } = &mut request_pick { pick.variant = variant.map(str::to_owned); }
+        daemon.dispatch_supervisor_command(request_pick, client_ref.into(), owner.clone()).await.unwrap();
         let asked: cas_mux::OpenCodeModelRequest = serde_json::from_slice(&std::fs::read(&request).unwrap()).unwrap();
+        assert_eq!(asked.variant.as_deref(), variant);
         assert_eq!((asked.id.as_str(), asked.model.as_str()), (format!("phone/{client_ref}").as_str(), model));
         let settle = |answered: DaemonMessage| match answered { DaemonMessage::SupervisorCommandReceipt { receipt } => receipt, other => panic!("{other:?}") };
         // Until the plugin answers this request, an earlier answer proves nothing.
         let waiting = settle(daemon.dispatch_supervisor_command(Request::Status, client_ref.into(), owner.clone()).await.unwrap());
         assert_eq!(waiting.phase, Phase::Submitted);
-        let answer = cas_mux::OpenCodeModelAnswer { id: asked.id, model: model.into(), switched: detail.is_empty(), detail: detail.into(), active: detail.is_empty().then(|| model.into()) };
+        let answer = cas_mux::OpenCodeModelAnswer { id: asked.id, model: model.into(), switched: detail.is_empty(), detail: detail.into(), active: detail.is_empty().then(|| model.into()), active_variant: variant.map(str::to_owned) };
         std::fs::write(cas_mux::opencode_model_answer_path(&cas, "single-sup"), serde_json::to_vec(&answer).unwrap()).unwrap();
         if client_ref == "moved" {
             tokio::time::timeout(Duration::from_secs(10), async {
@@ -1505,10 +1510,12 @@ models = ["studio/model-c", "bench/org/Model B"]
         }
         let receipt = settle(daemon.dispatch_supervisor_command(Request::Status, client_ref.into(), owner.clone()).await.unwrap());
         assert!(receipt.phase == phase && receipt.detail.contains(model), "{receipt:?}");
+        if let Some(level) = variant { assert!(receipt.detail.contains(level)); }
         assert_eq!(launch(&daemon), (Some(recorded.0.to_owned()), recorded.1.map(str::to_owned)));
     }
     let store = crate::store::open_agent_store(&cas).unwrap();
     assert_eq!(store.get("single-sup").unwrap().metadata.get("supervisor_model").map(String::as_str), Some("bench/org/Model B"));
+    assert_eq!(store.get("single-sup").unwrap().metadata.get("supervisor_effort").map(String::as_str), Some("default"));
     assert!(std::fs::read(root.path().join("input")).unwrap().is_empty(), "nothing is typed into OpenCode");
     daemon.app.mux.remove_pane(&name);
 }

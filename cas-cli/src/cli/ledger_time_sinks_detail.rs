@@ -37,14 +37,15 @@ pub(super) fn build(
     events: &[QualityEvent],
     window: Span,
     agents: &[Agent],
+    identities: &[Agent],
     waterfall: &Measure<Waterfall>,
 ) -> Detail {
     let delivery_waterfall = measured(delivery::build(root, db, window));
     Detail {
-        phase_boundaries: measured(boundaries(db, events, window, agents, &delivery_waterfall)),
+        phase_boundaries: measured(boundaries(db, events, window, identities, &delivery_waterfall)),
         delivery_waterfall,
         worker_states: measured(worker_states(root, db, events, window, agents)),
-        reminders: measured(reminders(db, events, window, agents)),
+        reminders: measured(reminders(db, events, window, identities)),
         ci_load: measured(ci_load(root, window)),
         review_deliveries: measured(review_deliveries(db, events, window)),
         peer_action: measured(peer_action(db, events, window)),

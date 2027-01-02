@@ -2046,10 +2046,15 @@ fn codex_rollout_launched_as(path: &Path, harness_session: &str) -> bool {
 /// session and harness session.
 pub fn retired_agent(events: &dyn cas_store::EventStore, id: &str) -> Option<Agent> {
     let retired = events.list_for_entity(cas_types::EventEntityType::Agent, id, 64).ok()?.into_iter()
-        .find(|event| event.event_type == cas_types::EventType::AgentShutdown)?
-        .metadata?.get("retired_agent")?.clone();
+        .find(|event| event.event_type == cas_types::EventType::AgentShutdown)?;
+    retired_identity(&retired)
+}
+
+/// The identity one retirement event recorded, or None when it predates them.
+pub fn retired_identity(event: &cas_types::Event) -> Option<Agent> {
+    let retired = event.metadata.as_ref()?.get("retired_agent")?;
     let field = |key: &str| retired.get(key).and_then(Value::as_str);
-    let mut agent = Agent::new_with_role(id.to_owned(), field("name")?.to_owned(), field("role")?.parse().ok()?);
+    let mut agent = Agent::new_with_role(event.entity_id.clone(), field("name")?.to_owned(), field("role")?.parse().ok()?);
     agent.status = cas_types::AgentStatus::Shutdown;
     agent.factory_session = field("factory_session").map(str::to_owned);
     agent.cc_session_id = field("cc_session_id").map(str::to_owned);

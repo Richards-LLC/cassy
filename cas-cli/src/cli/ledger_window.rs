@@ -1,9 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 
 use anyhow::{Result, ensure};
-use cas_store::{FrictionSource, QualityPayload, SqliteAgentStore};
+use cas_store::{EventStore, FrictionSource, QualityEvent, QualityPayload, SqliteAgentStore};
+use cas_types::{Agent, AgentRole, EventType};
 use chrono::{DateTime, Utc};
 use rusqlite::Connection;
 use serde::Serialize;
@@ -86,6 +88,10 @@ pub(super) fn build(root: &Path, since: DateTime<Utc>, until: DateTime<Utc>) -> 
         .filter(|row| row.occurred_at >= since && row.occurred_at < until)
         .collect();
     let mut ledger = aggregate("window".into(), false, Some(since), Some(until), &events);
+    let conn = Arc::new(Mutex::new(db));
+    ledger.wake_classification_missing_inputs = super::missing_wake_reasons(&conn, &events);
+    let retired = retired_agents(&conn);
+    let db = conn.lock().map_err(|_| anyhow::anyhow!("scorecard database lock poisoned"))?;
     ledger.inbox_notices_by_kind = super::inbox_notices_by_kind(&db, Some(since), Some(until), true)?;
     ledger.slips = super::slips::compute(&history, super::slips::read(root), root.parent().unwrap_or(root),
         |at| at >= since && at < until);
@@ -112,8 +118,8 @@ pub(super) fn build(root: &Path, since: DateTime<Utc>, until: DateTime<Utc>) -> 
     };
     let (wakes, time_sinks) = match agents {
         Ok(agents) => (
-            measured(wakes(&agents, &db, since, until)),
-            measured(super::time_sinks::build(root, &db, history, &agents, since, until)),
+            measured(wakes(&agents, &retired, &turn_harnesses(&history), &db, since, until)),
+            measured(super::time_sinks::build(root, &db, history, &agents, &identities(&agents, &retired), (since, until))),
         ),
         Err(error) => (unknown(error.to_string()), unknown(error.to_string())),
     };
@@ -161,7 +167,53 @@ fn refusals(db: &Connection, since: DateTime<Utc>, until: DateTime<Utc>, merges:
     Ok(found)
 }
 
-fn wakes(agents: &[cas_types::Agent], db: &Connection, since: DateTime<Utc>, until: DateTime<Utc>) -> Result<BTreeMap<String, WakeLatency>> {
+/// Identities kept by retirement events; `last_heartbeat` holds the retirement time.
+fn retired_agents(conn: &Arc<Mutex<Connection>>) -> Vec<Agent> {
+    cas_store::SqliteEventStore::with_connection(Arc::clone(conn))
+        .list_by_type(EventType::AgentShutdown, i64::MAX as usize).unwrap_or_default().iter()
+        .filter_map(|event| {
+            let mut agent = crate::ui::factory::daemon::runtime::retired_identity(event)?;
+            agent.last_heartbeat = event.created_at;
+            Some(agent)
+        }).collect()
+}
+
+/// Live agents plus retired ones whose retirements all record the same role.
+fn identities(live: &[Agent], retired: &[Agent]) -> Vec<Agent> {
+    let mut by_id = BTreeMap::<&str, Vec<&Agent>>::new();
+    for agent in retired {
+        by_id.entry(&agent.id).or_default().push(agent);
+    }
+    let known: BTreeSet<_> = live.iter().map(|a| a.id.as_str()).collect();
+    live.iter().chain(by_id.into_iter()
+        .filter(|(id, rows)| !known.contains(id) && rows.iter().all(|a| a.role == rows[0].role))
+        .map(|(_, rows)| rows[0])).cloned().collect()
+}
+
+/// Harnesses each local actor's turns recorded; a retirement event keeps none.
+fn turn_harnesses(history: &[QualityEvent]) -> BTreeMap<&str, BTreeSet<&str>> {
+    let mut found = BTreeMap::<_, BTreeSet<_>>::new();
+    for event in history.iter().filter(|e| e.project_id.is_empty()) {
+        if let (Some(actor), QualityPayload::Turn { spend: Some(spend), .. }) = (&event.actor, &event.payload)
+            && let Some(harness) = &spend.harness {
+            found.entry(actor.as_str()).or_default().insert(harness.as_str());
+        }
+    }
+    found
+}
+
+/// The retired supervisor alive at `at`. One supervisor can reconnect under several
+/// IDs, so its session identifies it; two sessions or two harnesses stay unknown.
+fn retired_harness(recipient: &str, at: DateTime<Utc>, retired: &[Agent], harnesses: &BTreeMap<&str, BTreeSet<&str>>) -> Option<String> {
+    let alive: Vec<_> = retired.iter().filter(|a| a.role == AgentRole::Supervisor
+        && (a.name == recipient || a.id == recipient) && a.registered_at <= at && at <= a.last_heartbeat).collect();
+    let first = alive.first()?;
+    let same = alive.iter().all(|a| a.id == first.id || (a.factory_session.is_some() && a.factory_session == first.factory_session));
+    let found: BTreeSet<_> = alive.iter().filter_map(|a| harnesses.get(a.id.as_str())).flatten().collect();
+    (same && found.len() == 1).then(|| found.first().map(|h| h.to_string())).flatten()
+}
+
+fn wakes(agents: &[Agent], retired: &[Agent], harnesses: &BTreeMap<&str, BTreeSet<&str>>, db: &Connection, since: DateTime<Utc>, until: DateTime<Utc>) -> Result<BTreeMap<String, WakeLatency>> {
     let mut stmt = db.prepare("SELECT recipient,created_at,injected_at,started_at FROM supervisor_message_wakes
         WHERE julianday(created_at)>=julianday(?1) AND julianday(created_at)<julianday(?2)")?;
     let mut samples = BTreeMap::<String, (usize, Vec<f64>, Vec<f64>, usize, usize)>::new();
@@ -170,9 +222,12 @@ fn wakes(agents: &[cas_types::Agent], db: &Connection, since: DateTime<Utc>, unt
         let (recipient, created, injected, started) = row?;
         let created = super::parse_time(&created);
         let injected = super::parse_time(&injected);
-        let harness = agents.iter().filter(|a| (a.name == recipient || a.id == recipient)
-            && injected.is_some_and(|at| a.registered_at <= at)).max_by_key(|a| a.registered_at)
-            .and_then(|a| crate::agent_model::AgentModel::from_agent(a).harness).unwrap_or_else(|| "unknown".into());
+        let live = agents.iter().filter(|a| (a.name == recipient || a.id == recipient)
+            && injected.is_some_and(|at| a.registered_at <= at)).max_by_key(|a| a.registered_at);
+        let harness = match live {
+            Some(agent) => crate::agent_model::AgentModel::from_agent(agent).harness,
+            None => injected.and_then(|at| retired_harness(&recipient, at, retired, harnesses)),
+        }.unwrap_or_else(|| "unknown".into());
         let sample = samples.entry(harness).or_default();
         sample.0 += 1;
         let elapsed = |end: Option<DateTime<Utc>>| created.zip(end).filter(|(a, b)| b >= a)
@@ -237,10 +292,71 @@ mod tests {
     use crate::issue_reconcile::{IssueAction, IssueOutcome};
     use crate::qa_batch::ReleaseScope;
     use crate::release_reconcile::ReleaseReconcileReceipt;
-    use cas_types::{Agent, AgentRole};
     use chrono::Duration;
     use clap::Parser;
     use serde_json::json;
+
+    #[test]
+    fn window_matches_the_release_wake_verdict_and_attributes_retired_supervisors() {
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
+        let temp = tempfile::tempdir().unwrap();
+        let root = crate::store::init_cas_dir(temp.path()).unwrap();
+        let agents = crate::store::open_agent_store(&root).unwrap();
+        let now = Utc::now();
+        let (since, until) = (now - Duration::hours(1), now + Duration::hours(1));
+        let retire = |id: &str, name: &str, role, session: &str| {
+            let mut agent = Agent::new_with_role(id.into(), name.into(), role);
+            agent.registered_at = since;
+            agent.factory_session = Some(session.into());
+            agents.register(&agent).unwrap();
+            agents.unregister(id).unwrap();
+        };
+        // One supervisor reconnected under a second ID; "twin" ran in two sessions at once.
+        retire("lead-1", "lead", AgentRole::Supervisor, "one");
+        retire("lead-2", "lead", AgentRole::Supervisor, "one");
+        retire("twin-1", "twin", AgentRole::Supervisor, "one");
+        retire("twin-2", "twin", AgentRole::Supervisor, "two");
+        // This ID retired once in each role, so neither role is provable.
+        retire("reused", "reused", AgentRole::Supervisor, "one");
+        retire("reused", "reused", AgentRole::Worker, "two");
+        let emit = |key: &str, actor: &str, notice: Option<&str>, supersedes: Option<String>| {
+            let mut event = cas_store::NewQualityEvent::new(key, serde_json::from_value(json!({
+                "kind": "turn", "woken_by": "daemon", "notice_kind": notice, "supersedes": supersedes, "actions": [],
+                "no_op": false, "input_tokens": 1, "output_tokens": 1, "minutes": 1.0, "spend": {"harness": "codex"},
+            })).unwrap());
+            event.actor = Some(actor.into());
+            event.occurred_at = now;
+            crate::quality_ledger::emit_checked(&root, &event).unwrap();
+            cas_store::quality_events_between(&root, None, None).unwrap().into_iter().max_by_key(|e| e.seq).unwrap().id
+        };
+        let replaced = emit("replaced", "lead-1", None, None);
+        emit("replacement", "lead-1", Some("ci_completed"), Some(replaced));
+        emit("missing", "lead-1", None, None);
+        emit("second-id", "lead-2", Some("ci_completed"), None);
+        emit("twin", "twin-1", Some("ci_completed"), None);
+        emit("reused", "reused", Some("ci_completed"), None);
+        let db = Connection::open(root.join("cas.db")).unwrap();
+        db.execute_batch("CREATE TABLE IF NOT EXISTS supervisor_message_wakes (lead_id INTEGER PRIMARY KEY, recipient TEXT, created_at TEXT, injected_at TEXT, started_at TEXT);").unwrap();
+        for (id, recipient) in [(1, "lead"), (2, "twin")] {
+            db.execute("INSERT INTO supervisor_message_wakes(lead_id,recipient,created_at,injected_at) VALUES (?1,?2,?3,?3)",
+                rusqlite::params![id, recipient, (now - Duration::minutes(1)).to_rfc3339()]).unwrap();
+        }
+
+        let mut release = super::super::build_report(&root, temp.path(), None).unwrap();
+        release.health = health::assess(&release);
+        let release = serde_json::to_value(&release).unwrap();
+        let window = serde_json::to_value(build(&root, since, until).unwrap()).unwrap();
+        let wake_health = |report: &Value| report["health"].as_array().unwrap().iter()
+            .find(|h| h["sensor"] == "wake_classification").cloned().unwrap();
+        assert_eq!(window["wake_classification_missing_inputs"], json!({"notice_kind_not_recovered_from_retained_inputs": 1}));
+        assert_eq!(window["wake_classification_missing_inputs"], release["wake_classification_missing_inputs"]);
+        assert_eq!(wake_health(&window)["state"], "broken");
+        assert_eq!(wake_health(&window), wake_health(&release));
+        let supervisor = &window["efficiency"]["time_sinks"]["supervisor"];
+        assert_eq!((&supervisor["turns"], &supervisor["unknown_actor_turns"]), (&json!(4), &json!(1)));
+        let wakes = &window["efficiency"]["supervisor_wakes_by_harness"];
+        assert_eq!((&wakes["codex"]["wakes"], &wakes["unknown"]["wakes"]), (&json!(1), &json!(1)));
+    }
 
     #[test]
     fn scorecard_window_reads_recorded_rows_and_preserves_missing_measurements() {

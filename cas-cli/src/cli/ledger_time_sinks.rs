@@ -228,8 +228,8 @@ pub(super) fn build(
     db: &Connection,
     mut events: Vec<QualityEvent>,
     agents: &[Agent],
-    since: Time,
-    until: Time,
+    identities: &[Agent],
+    (since, until): Span,
 ) -> Result<TimeSinks> {
     let canonical = crate::cloud::canonical_id_from_config_toml(root);
     events.retain(|e| e.occurred_at < until && (!e.from_cloud || canonical.as_ref() == Some(&e.project_id)));
@@ -245,7 +245,7 @@ pub(super) fn build(
             ..
         } = &event.payload
         {
-            match agents
+            match identities
                 .iter()
                 .find(|a| Some(&a.id) == event.actor.as_ref())
                 .map(|a| a.role)
@@ -299,7 +299,7 @@ pub(super) fn build(
         missing_duration,
     };
     let phase_waterfall = measured(waterfall(db, &events, (since, until)));
-    let detail = detail::build(root, db, &events, (since, until), agents, &phase_waterfall);
+    let detail = detail::build(root, db, &events, (since, until), agents, identities, &phase_waterfall);
     let mut out = TimeSinks {
         phase_waterfall,
         worker_minutes: measured(workers(db, &events, agents, (since, until))),

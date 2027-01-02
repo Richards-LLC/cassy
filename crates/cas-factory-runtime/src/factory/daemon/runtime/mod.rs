@@ -9,7 +9,7 @@ mod client_input;
 pub mod commander_mirror;
 mod quality_turns;
 mod provider_refusal;
-pub use quality_turns::{backfill_quality_turns, retired_agent};
+pub use quality_turns::{backfill_quality_turns, retired_agent, retired_identity};
 pub use commander_mirror::MirrorScanState;
 pub mod delivery;
 pub mod director_refresh;

@@ -103,3 +103,21 @@ export function planSupervisorSend(context: SupervisorSendContext): SupervisorSe
   }
   return { kind: "send" };
 }
+
+/** The newest composer draft still on its way into each conversation's journal. */
+export class SubmittingDrafts {
+  private readonly newest = new Map<string, { readonly draft: string }>();
+
+  /**
+   * The composer keeps its draft until the journal accepts it, so Enter pressed
+   * again meanwhile is the same message: `undefined` means do not send it.
+   * Otherwise returns the callback that ends this submission.
+   */
+  begin(thread: string, text: string, fileIds: readonly string[]): (() => void) | undefined {
+    const draft = JSON.stringify([text.trim(), fileIds]);
+    if (this.newest.get(thread)?.draft === draft) return undefined;
+    const submission = { draft };
+    this.newest.set(thread, submission);
+    return () => { if (this.newest.get(thread) === submission) this.newest.delete(thread); };
+  }
+}

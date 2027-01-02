@@ -95,7 +95,7 @@ import { announce, announceTo, openModalDialog, type AnnounceOptions } from "./l
 import { runFleetOperation } from "./fleet-ops-request";
 import { detectSpeechInput, focusAfterDictation, SpeechDictationController, type SpeechInputCapability, type SpeechInputState } from "./speech-input";
 import { clearStoredSelection, forgetMachine, loadStoredSelection, pairedSessionToOpen, restorableSession, saveStoredSelection, selectionAfterPairing, selectSelection, type SelectionState, type SelectionStorage, type SessionSelection } from "./session-selection";
-import { planSupervisorSend, sendBlockTone, sendsOnEnter, supervisorMessage, supervisorTarget } from "./supervisor-message";
+import { planSupervisorSend, sendBlockTone, sendsOnEnter, SubmittingDrafts, supervisorMessage, supervisorTarget } from "./supervisor-message";
 import { fieldMarkup } from "./field";
 import { bindForm, fieldFeedback, isComposingKey } from "./form-submit";
 import { readablePanes } from "./worker-visibility";
@@ -476,6 +476,7 @@ const reloadForHubBuild = (() => {
 })();
 const pendingSubmissions = new Set<string>();
 const submissionTurns = new Map<string, Promise<void>>();
+const submittingDrafts = new SubmittingDrafts();
 function conversationHistory(key: string, session?: string): ConversationHistory {
   let history = conversationHistories.get(key);
   if (!history) {
@@ -4181,6 +4182,8 @@ async function submitSupervisorMessage(quick?: { text: string; replyTo?: number;
   const supervisor = machine && session ? supervisorTarget(sessions.get(machine.id)?.find((item) => item.name === session)) : undefined;
   if (!machine || !session || !supervisor) return;
   const submissionKey = sessionKey(machine.id, session);
+  const settleDraft = quick ? () => {} : submittingDrafts.begin(submissionKey, originalText, uploads?.fileIds() ?? []);
+  if (!settleDraft) return;
   const previousTurn = submissionTurns.get(submissionKey);
   let endTurn!: () => void;
   const turn = new Promise<void>(resolve => { endTurn = resolve; });
@@ -4191,6 +4194,8 @@ async function submitSupervisorMessage(quick?: { text: string; replyTo?: number;
     released = true;
     if (submissionTurns.get(submissionKey) === turn) submissionTurns.delete(submissionKey);
     pendingSubmissions.delete(submissionKey);
+    // Attached files stay in the composer until delivery returns, so that draft settles in finally.
+    if (!hasAttachments) settleDraft();
     endTurn();
   };
   await previousTurn;
@@ -4228,6 +4233,7 @@ async function submitSupervisorMessage(quick?: { text: string; replyTo?: number;
       showComposerStatus(error instanceof Error ? error.message : "Files were not sent. Try again.", "error");
     }
   } finally {
+    settleDraft();
     release();
   }
 }

@@ -7,6 +7,28 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [5.48.4] - 2027-01-02
+
+### Changed — Factory supervisors
+
+- **Replies during long work** — Claude and Antigravity supervisors answer before lengthy research. Claude can receive operator messages during a running tool, and Codex supervisors can wake when a background process exits.
+
+### Fixed — Factory mux
+
+- **Held input and urgent-steer delivery** — Was: `Mux::begin_inject_at` skipped input locking and urgent steers logged interrupt telemetry. Now: injection holds operator input with stale-lock cleanup on same-name respawn, and delivery receipts record `"urgent steer"`.
+
+### Fixed — Commander
+
+- **Stage deck and code Reload recovery** — Was: opening an image deck or code block in Stage after a Commander update showed retry text instead of Reload. Now: expired deck and code Stage imports route through the same draft-preserving Reload recovery as inline images.
+
+### Added — Commander
+
+- **OpenCode reasoning levels** — Pick a configured level for a running local model. Commander shows the level OpenCode confirms, and later sessions keep their saved default.
+
+### Fixed — Factory
+
+- **OpenCode supervisor reloads** — Reload Cassy reconnects the MCP server in the current conversation. After an update, Commander shows why a reconnect is queued and offers Reload now. An older plugin upgrades at the next idle prompt. Restarting the supervisor resumes its conversation on both terminal and ACP.
+
 ## [5.48.3] - 2027-01-01
 
 ### Fixed — Commander

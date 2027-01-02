@@ -4051,24 +4051,36 @@ async fn cas_e5de_prior_session_death_relays_advertise_only_usable_actions() {
         queue.mark_suppressed(prompt, Some("supervisor gone")).expect("suppress relay");
         (id, prompt)
     };
-    let (finished, _) = death("cas-finished", TaskStatus::Closed, "prior-sup", "prior-session");
+    let (finished, finished_prompt) = death("cas-finished", TaskStatus::Closed, "prior-sup", "prior-session");
     let (unfinished, unfinished_prompt) =
         death("cas-unfinished", TaskStatus::Open, "prior-sup", "prior-session");
     let (current, current_prompt) =
         death("cas-current", TaskStatus::Open, "current-sup", "current-session");
 
     let ack_hint = |id: i64| format!("message_ack notification_id={id}`");
-    for detail in [false, true] {
+    let acked = |prompt| queue.queued_prompt(prompt).unwrap().unwrap().acked_at.is_some();
+    for (aged, detail) in [(false, false), (false, true), (true, false), (true, true), (true, false)] {
+        if aged {
+            rusqlite::Connection::open(env.cas_root.join("cas.db"))
+                .unwrap()
+                .execute(
+                    "UPDATE prompt_queue SET created_at = ?1",
+                    [(chrono::Utc::now() - chrono::Duration::days(2)).to_rfc3339()],
+                )
+                .unwrap();
+        }
         let mut request = factory_req("worker_status");
         request.detail = Some(detail);
         let text = get_text(
             &env.service.factory_request(Parameters(request)).await.expect("worker_status"),
         );
-        assert!(!text.contains(&format!("worker-{finished}")), "detail={detail}: {text}");
-        assert!(text.contains("cas-unfinished"), "detail={detail}: {text}");
-        assert!(!text.contains(&ack_hint(unfinished)), "detail={detail}: {text}");
-        assert!(text.contains(&ack_hint(current)), "detail={detail}: {text}");
+        assert!(!text.contains(&format!("worker-{finished}")), "aged={aged} detail={detail}: {text}");
+        assert!(text.contains("cas-unfinished"), "aged={aged} detail={detail}: {text}");
+        assert!(!text.contains(&ack_hint(unfinished)), "aged={aged} detail={detail}: {text}");
+        assert!(text.contains(&ack_hint(current)), "aged={aged} detail={detail}: {text}");
     }
+
+    assert!(acked(finished_prompt), "a finished death from an ended session still reconciles");
 
     let acknowledge = |id: i64| {
         let mut request = coord_req("message_ack");
@@ -4077,7 +4089,6 @@ async fn cas_e5de_prior_session_death_relays_advertise_only_usable_actions() {
     };
     assert!(acknowledge(unfinished).await.is_err(), "another session's relay stays refused");
     acknowledge(current).await.expect("the advertised acknowledgement works");
-    let acked = |prompt| queue.queued_prompt(prompt).unwrap().unwrap().acked_at.is_some();
     assert!(!acked(unfinished_prompt));
     assert!(acked(current_prompt));
 }

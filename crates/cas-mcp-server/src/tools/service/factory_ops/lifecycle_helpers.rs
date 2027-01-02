@@ -301,6 +301,22 @@ pub(super) fn format_undelivered_relay_detail_at(
                 format!(", then clear it: {}", acks.join(", "))
             }
         ));
+        const STALE_TASKS: usize = 10;
+        let mut tasks = stale
+            .iter()
+            .filter_map(|row| unfinished_death_tasks(row, reader))
+            .flatten()
+            .collect::<Vec<_>>();
+        tasks.sort();
+        tasks.dedup();
+        if !tasks.is_empty() {
+            let more = tasks.len().saturating_sub(STALE_TASKS);
+            tasks.truncate(STALE_TASKS);
+            if more > 0 {
+                tasks.push(format!("and {more} more"));
+            }
+            out.push_str(&format!("    unfinished: {}\n", tasks.join(", ")));
+        }
     }
     out.push_str(
         "  These lanes may still be waiting on you. Open each task directly \

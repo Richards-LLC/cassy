@@ -319,10 +319,10 @@ pub struct BoundLease {
     session: Option<String>,
 }
 
-pub fn bound_lease(root: &Path, repo: &Path) -> Option<BoundLease> {
-    binding(root, repo, Utc::now()).ok().flatten().map(|wait| BoundLease {
+pub fn bound_lease(root: &Path, repo: &Path) -> Result<Option<BoundLease>> {
+    Ok(binding(root, repo, Utc::now())?.map(|wait| BoundLease {
         task_id: wait.task_id, worker_id: wait.worker_id, epoch: wait.lease_epoch, session: wait.session,
-    })
+    }))
 }
 
 /// The one in-progress task the live worker owning `repo` holds, if any.

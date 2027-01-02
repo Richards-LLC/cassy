@@ -8,6 +8,7 @@ use crate::PtyConfig;
 use crate::codex_hook_warning::{ProbeOutput, executable_in, probe_in};
 use crate::opencode_profile::OpenCodeProfile;
 use crate::opencode_local::{LocalModel, LocalSelection, LocalTarget, SERVER_TIMEOUT, Settings, check_local_server, hosted_route};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -114,9 +115,13 @@ fn check_opencode_flags(config: &PtyConfig) -> Result<(), String> {
     }
     let version = probe(config, Some(&["--version"]), PROBE_BUDGET).map_or_else(
         |_| "of unknown version".to_string(),
-        |output| output.stdout.trim().trim_start_matches("opencode ").to_string(),
+        |output| {
+            let version = output.stdout.trim().trim_start_matches("opencode ").trim_start_matches('v');
+            let numbered = version.split('.').count() == 3 && version.split('.').all(|part| part.parse::<u32>().is_ok());
+            if numbered { version.to_string() } else { "of unknown version".to_string() }
+        },
     );
-    let refused: Vec<&str> = refused.into_iter().filter(|flag| *flag != FLAG_CHECK).collect();
+    let refused: Vec<&str> = refused.into_iter().filter(|flag| config.args.iter().any(|arg| arg == flag)).collect();
     let problem = if refused.is_empty() {
         "does not check its launch flags the way OpenCode 2.x does".to_string()
     } else {
@@ -184,9 +189,19 @@ impl OpenCodeAt {
         Ok(settings.local_selection(deadline))
     }
 
-    /// Every model a new launch from here could name, as `provider/model`.
-    pub fn models(&self) -> Result<Vec<String>, String> {
-        with_fresh_database(&self.config("model-list", None)?, |config, _| listed_models(config))
+    /// The local models beside every `provider/model` the settings define and
+    /// leave on, from one settings listing.
+    pub fn configured_models(&self) -> Result<(Vec<LocalModel>, BTreeSet<String>), String> {
+        let settings = with_fresh_database(&self.config("settings", None)?, |config, _| settings_in_force(config, PROBE_BUDGET))?;
+        Ok((settings.local_selection(None).models, settings.defined_models()))
+    }
+
+    /// Which of the `known` models a launch from here could name. OpenCode's
+    /// listing is free text that can carry diagnostics, so it only confirms a
+    /// name that is already known.
+    pub fn offered(&self, known: BTreeSet<String>) -> Result<BTreeSet<String>, String> {
+        let listed = with_fresh_database(&self.config("model-list", None)?, |config, _| listed_models(config))?;
+        Ok(known.into_iter().filter(|model| listed.contains(model)).collect())
     }
 
     /// Check the DeepSeek API login that OpenCode imports for a new worker.
@@ -283,10 +298,9 @@ fn listed_models(config: &PtyConfig) -> Result<Vec<String>, String> {
     }
     let output = probe(&listing, Some(&["models", "--standalone"]), PROBE_BUDGET)?;
     if !output.success {
-        let reason = output.stderr.lines().map(str::trim).rfind(|line| !line.is_empty());
-        return Err(format!("OpenCode could not list its models: {}", reason.unwrap_or("no reason given")));
+        return Err("OpenCode could not list its models. Check the profile settings and try again.".into());
     }
-    Ok(output.stdout.lines().map(str::trim).filter(|line| line.contains('/')).map(str::to_string).collect())
+    Ok(output.stdout.lines().filter(|line| line.contains('/')).map(str::to_string).collect())
 }
 
 /// Make the launch run the model it names, or say why it cannot.
@@ -381,9 +395,8 @@ fn settled_settings(config: &PtyConfig) -> Result<(usize, String, Option<String>
     }
     let listed = listed_models(config)?;
     if !listed.contains(&model) {
-        let available = if listed.is_empty() { "none".to_string() } else { listed.join(", ") };
         return Err(format!(
-            "OpenCode does not offer the model {model}, and would run another in its place. Available from that provider: {available}"
+            "OpenCode does not offer the model {model}, and would run another in its place. Check this profile's enabled models."
         ));
     }
     for other in listed.iter().filter(|other| **other != model) {
@@ -640,7 +653,7 @@ exit $code
         let gone = settle_at(&moved, Some("local/qwen3.8"), "").unwrap_err();
         assert!(gone.contains(&emptied.to_string()), "{gone}");
         let wrong = settle(Some("qwencloud/nope"), "").unwrap_err();
-        assert!(["qwencloud/nope", "opencode/free"].iter().all(|part| wrong.contains(part)), "{wrong}");
+        assert!(wrong.contains("qwencloud/nope") && !wrong.contains("opencode/free"), "{wrong}");
         let missing = settle(None, "").unwrap_err();
         assert!(missing.contains("provider/model"), "{missing}");
 

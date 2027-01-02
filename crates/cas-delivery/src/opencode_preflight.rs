@@ -237,7 +237,7 @@ pub fn require_supported_selector(
 /// Whether a launch from `at` can run `selector` now: a local model's address
 /// and server, or a hosted one's receipt and its key or login.
 pub fn preflight_opencode_model(selector: &str, at: &OpenCodeAt) -> Result<(), String> {
-    preflight_model(selector, at, || Ok(at.models()?.iter().any(|model| model == selector)))
+    preflight_model(selector, at, || Ok(at.offered([selector.to_string()].into())?.contains(selector)))
 }
 
 fn preflight_model(
@@ -276,26 +276,28 @@ pub struct OpenCodeLaunchModel {
 }
 
 /// Every model a launch from `at` could name, the startable ones first: what the
-/// local servers answer for now, then what else OpenCode lists.
+/// local servers answer for now, then the checked and configured models OpenCode
+/// also lists.
 /// DeepSeek's checked model is there without a login too, with what is missing.
 pub fn opencode_launch_models(at: &OpenCodeAt) -> Result<Vec<OpenCodeLaunchModel>, String> {
     at.check_install()?;
     let receipts = cas_pty::harness_conformance_receipts().map_err(|error| error.to_string())?;
-    let checked = |id: &str| {
-        receipts.iter().filter(|receipt| receipt.harness == cas_pty::Harness::OpenCode && receipt.validates_pin())
-            .filter(|receipt| receipt.route != Some(ServingRoute::Local))
-            .filter_map(|receipt| receipt.serving_identity.as_ref())
-            .any(|identity| id.split_once('/') == Some((identity.provider.as_str(), identity.model.as_str())))
-    };
-    let mut models: Vec<OpenCodeLaunchModel> = at.local_models()?.into_iter()
+    let checked: std::collections::BTreeSet<String> = receipts.iter()
+        .filter(|receipt| receipt.harness == cas_pty::Harness::OpenCode && receipt.validates_pin())
+        .filter(|receipt| receipt.route != Some(ServingRoute::Local))
+        .filter_map(|receipt| receipt.serving_identity.as_ref())
+        .map(|identity| format!("{}/{}", identity.provider, identity.model))
+        .collect();
+    let (local, defined) = at.configured_models()?;
+    let mut models: Vec<OpenCodeLaunchModel> = local.into_iter()
         .map(|model| OpenCodeLaunchModel { id: model.selector, checked: true, local: model.local, reason: model.problem })
         .collect();
-    let offered = at.models()?;
-    let missing = (!offered.iter().any(|id| id == cas_pty::DEEPSEEK_MODEL)).then(|| cas_pty::DEEPSEEK_MODEL.to_string());
+    let offered = at.offered(checked.iter().cloned().chain(defined).collect())?;
+    let missing = (!offered.contains(cas_pty::DEEPSEEK_MODEL)).then(|| cas_pty::DEEPSEEK_MODEL.to_string());
     let others: Vec<String> = offered.iter().cloned().chain(missing)
         .filter(|id| !models.iter().any(|model| model.id == *id)).collect();
     models.extend(others.into_iter().map(|id| {
-        let checked = checked(&id);
+        let checked = checked.contains(&id);
         let reason = if checked {
             preflight_model(&id, at, || Ok(offered.contains(&id))).err()
         } else {
@@ -1114,10 +1116,10 @@ case "$*" in
     if [ -f opencode.json ]; then
       cat opencode.json
     else
-      echo '[{"info":{"providers":{"local-qwen4":{"settings":{"baseURL":"http://127.0.0.1:1/v1"},"models":{"qwen4-35b":{}}},"lmstudio":{"settings":{"baseURL":"http://127.0.0.1:PORT/v1"}}}}}]'
+      echo '[{"info":{"providers":{"local-qwen4":{"settings":{"baseURL":"http://127.0.0.1:1/v1"},"models":{"qwen4-35b":{}}},"lmstudio":{"settings":{"baseURL":"http://127.0.0.1:PORT/v1"}},"deepseek":{"models":{"flash":{},"unlisted":{}}}}}}]'
     fi ;;
   models*)
-    printf 'local-qwen4/qwen4-35b\ndeepseek/deepseek-flash\ndeepseek/flash\n' ;;
+    printf 'local-qwen4/qwen4-35b\ndeepseek/deepseek-flash\ndeepseek/flash\nlocal/refresh_token:sk-private\n' ;;
   'auth list --format json --standalone')
     test -n "$(find "${OPENCODE_DB%/*}" -prune -perm 700 -print)"
     if [ -s "$OPENCODE_DB" ]; then

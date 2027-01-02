@@ -1053,4 +1053,93 @@ async fn launch_profiles_and_sessions_enforce_gateway_skip_local_probes_and_bala
         .await;
     assert_eq!(direct_status, StatusCode::UNPROCESSABLE_ENTITY, "{direct_body}");
     assert_eq!(direct_body["error"], "gateway_unavailable", "{direct_body}");
+
+    let account = home.join(".opencode-work");
+    let settings = account.join("config/opencode");
+    std::fs::create_dir_all(&settings).unwrap();
+    std::fs::write(settings.join("opencode.json"), "{}").unwrap();
+    let script = r#"#!/bin/sh
+case "$*" in
+  *--cassy-flag-check*) echo "  Unrecognized flag: --cassy-flag-check in command opencode" >&2; exit 1 ;;
+  debug*)
+    if [ "$OPENCODE_CONFIG_DIR" = "$HOME/.opencode-work/config/opencode" ]; then
+      : > "$HOME/work-hit"
+      if [ -f "$OPENCODE_CONFIG_DIR/disabled" ]; then
+        echo '[{"info":{"providers":{"local":{"settings":{"baseURL":"ENDPOINT/v1"},"models":{"gpt-6.3-astra":{"disabled":true},"alias":{"disabled":true,"modelID":"grok-4.7"}}}}}}]'
+      else
+        echo '[{"info":{"providers":{"local":{"settings":{"baseURL":"ENDPOINT/v1"},"models":{"custom model":{},"gpt-6.3-astra":{},"monkey-7b":{"modelID":"gpt-6.3-astra"},"tokenizer-v2":{"modelID":"gpt-6.3-astra"},"author-chat":{"modelID":"gpt-6.3-astra"},"disk-helper":{"modelID":"gpt-6.3-astra"}}}}}}]'
+      fi
+    else
+      : > "$HOME/home-hit"
+      exit 1
+    fi ;;
+  models*)
+    echo 'local/stderr-hidden' >&2
+    printf 'local/gpt-6.3-astra\nlocal/custom model\nwarning /raw-secret\nauth/hidden\nlocal/refresh_token:hidden\nlocal/x-api-key:hidden\nlocal/prefix-sk-hidden\nhttps://example.invalid/hidden\n' ;;
+  auth*) echo '[]' ;;
+  --version) echo '2.7.0' ;;
+esac
+"#;
+    crate::test_paths::warm_stub(&bin.join("opencode"), &script.replace("ENDPOINT", &endpoint));
+    let (status, catalog) = fixture.call("GET", &format!("/v1/launch/profiles?{query}"), None).await;
+    assert_eq!(status, StatusCode::OK, "{catalog}");
+    let profiles = &catalog["opencode"]["profiles"];
+    assert_eq!(profiles[0]["name"], "main");
+    assert_eq!(profiles[0]["error"], "cli_probe_failed");
+    assert_eq!(profiles[1]["name"], "work");
+    assert!(profiles[1].get("models").is_none() && profiles[1].get("error").is_none());
+    assert!(!home.join("work-hit").exists());
+    let home_hit = home.join("home-hit");
+    std::fs::remove_file(&home_hit).unwrap();
+
+    let url = format!("/v1/launch/profiles?{query}&opencode_profile=");
+    let (status, body) = fixture.call("GET", &format!("{url}missing"), None).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["error"], "invalid_profile");
+    let (status, catalog) = fixture.call("GET", &format!("{url}work"), None).await;
+    assert_eq!(status, StatusCode::OK, "{catalog}");
+    let profiles = &catalog["opencode"]["profiles"];
+    let models = profiles[1]["models"].as_array().unwrap();
+    let model = "local/gpt-6.3-astra";
+    for alias in [model, "local/monkey-7b", "local/tokenizer-v2", "local/author-chat", "local/disk-helper", "local/custom model"] {
+        assert!(models.iter().any(|row| row["id"] == alias && row["checked"] == true
+            && row["local"] == true && row["reason"].is_null()), "{alias}: {profiles}");
+    }
+    for private in ["raw-secret", "hidden"] {
+        assert!(!catalog.to_string().contains(private), "{catalog}");
+    }
+
+    std::fs::write(settings.join("disabled"), "").unwrap();
+    for (profile, selection, code) in [
+        (None, model, "invalid_profile"),
+        (Some("missing"), model, "invalid_profile"),
+        (Some("work"), "local/not-loaded", "model_unavailable"),
+        (Some("work"), model, "model_unavailable"),
+        (Some("work"), "local/grok-4.7", "model_unavailable"),
+    ] {
+        let (status, body) = fixture.call("POST", "/v1/sessions", Some(serde_json::json!({
+            "target": target, "supervisor_cli": "opencode", "routing": "gateway",
+            "workers": 1, "profile": profile, "model": selection,
+        }))).await;
+        assert!(status.is_client_error(), "{body}");
+        assert_eq!(body["error"], code, "{body}");
+        assert!(!body.to_string().contains("hidden"), "{body}");
+    }
+
+    std::fs::remove_file(settings.join("disabled")).unwrap();
+    let launch = crate::hub::launch_env::resolve_for_launch(
+        cas_mux::SupervisorCli::OpenCode, Some("work"), Some(&repo.join(".cas")), false,
+    ).unwrap();
+    let key = cas_pty::opencode::ACCOUNT_ROOT_ENV;
+    assert!(launch.set.iter().any(|(k, v)| k == key && v == account.as_os_str()));
+    env.set(key, &account);
+    let mut config = cas_pty::PtyConfig::opencode(
+        "boss", "supervisor", repo.clone(), None, None, None, Some(model), None, None,
+    );
+    config.env.push(("PATH".to_string(), format!("{}:/usr/bin:/bin", bin.display())));
+    cas_pty::settle_opencode_launch(&mut config).unwrap();
+    let (_, inline) = config.env.iter().rev().find(|(k, _)| k == "OPENCODE_CONFIG_CONTENT").unwrap();
+    let settled: serde_json::Value = serde_json::from_str(inline).unwrap();
+    assert_eq!(settled["providers"]["local"]["models"]["custom model"]["disabled"], true);
+    assert!(!home_hit.exists(), "the named launch probed the home provider");
 }

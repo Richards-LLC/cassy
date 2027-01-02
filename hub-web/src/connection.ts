@@ -804,9 +804,11 @@ export class HubConnectionSupervisor {
     await this.request("POST", "/v1/accounts/operations", change);
   }
 
-  async launchProfiles(signal?: AbortSignal, target?: LaunchTarget): Promise<LaunchProfiles> {
-    const query = target ? `?${new URLSearchParams({ target: JSON.stringify(target) })}` : "";
-    return this.request("GET", `/v1/launch/profiles${query}`, undefined, signal);
+  async launchProfiles(signal?: AbortSignal, target?: LaunchTarget, profile?: string): Promise<LaunchProfiles> {
+    const query = new URLSearchParams();
+    if (target) query.set("target", JSON.stringify(target));
+    if (profile !== undefined) query.set("opencode_profile", profile);
+    return this.request("GET", `/v1/launch/profiles${query.size ? "?" + query : ""}`, undefined, signal);
   }
 
   async browseProjects(root: string, path: string, signal?: AbortSignal): Promise<BrowseListing> {

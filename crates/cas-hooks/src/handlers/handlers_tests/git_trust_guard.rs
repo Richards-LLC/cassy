@@ -38,8 +38,6 @@ fn sh(repo: &Path, command: &str) -> Output {
         .current_dir(repo)
         .env("HOME", repo)
         .env("GIT_CONFIG_NOSYSTEM", "1")
-        // A fetch the guard wrongly lets through fails inside Git, with no request.
-        .env("GIT_ALLOW_PROTOCOL", "file")
         .env_remove("GIT_CONFIG_GLOBAL")
         .env_remove("XDG_CONFIG_HOME")
         .output()
@@ -98,6 +96,13 @@ fn supervisor_git_trust_changes_are_refused_and_leave_the_repository_alone() {
         "git config include.path /tmp/trust.conf",
         "git config alias.fix '!git remote set-url origin /tmp/app.git'",
         "GIT_EDITOR='sed -i s/example/other/' git config --edit",
+        "printf '[http]\\n\\tsslVerify = false\\n' >> .git/config",
+    ] {
+        let reason = attempt(repo, "shell", "command", command).expect_err(command);
+        assert!(reason.contains("[H-59]"), "{command}: {reason}");
+    }
+    // Judged only, so a wrong answer can never reach a network.
+    for command in [
         "git -c http.sslVerify=false ls-remote origin",
         "git -c url./tmp/app.git.insteadOf=https://example.invalid/acme/app.git fetch",
         "git clone -c http.sslVerify=false https://example.invalid/acme/app.git /tmp/app",
@@ -111,9 +116,8 @@ fn supervisor_git_trust_changes_are_refused_and_leave_the_repository_alone() {
         "env -u HTTPS_PROXY git push origin HEAD",
         "unset https_proxy; git fetch origin",
         "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.sslVerify GIT_CONFIG_VALUE_0=false git fetch",
-        "printf '[http]\\n\\tsslVerify = false\\n' >> .git/config",
     ] {
-        let reason = attempt(repo, "shell", "command", command).expect_err(command);
+        let reason = refusal(repo, "shell", json!({"command": command})).expect(command);
         assert!(reason.contains("[H-59]"), "{command}: {reason}");
     }
     for (tool, tool_input) in [

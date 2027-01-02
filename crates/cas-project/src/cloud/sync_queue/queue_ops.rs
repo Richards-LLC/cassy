@@ -66,6 +66,7 @@ pub(super) fn insert_task_upsert_if_absent(
     team_id: &str,
     project_id: &str,
 ) -> Result<(), CasError> {
+    let now = Utc::now().to_rfc3339();
     conn.execute(
         r#"INSERT INTO sync_queue
             (entity_type, entity_id, operation, payload, team_id, project_id, created_at, retry_count)
@@ -80,10 +81,10 @@ pub(super) fn insert_task_upsert_if_absent(
             payload,
             team_id,
             project_id,
-            Utc::now().to_rfc3339(),
+            now,
         ],
     )?;
-    Ok(())
+    record_row_team(conn, EntityType::Task, entity_id, team_id, Some(&now))
 }
 
 pub(super) fn enqueue_team_move_rows(

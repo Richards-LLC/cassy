@@ -216,7 +216,9 @@ impl SyncQueue {
         if apply {
             for (row, decision) in rows.iter().zip(&decisions) {
                 if decision.eligible {
-                    tx.execute("INSERT INTO sync_queue(entity_type,entity_id,operation,payload,team_id,project_id,created_at,retry_count) VALUES(?1,?2,'upsert',?3,?4,?5,?6,0)",rusqlite::params![row.entity_type.as_str(),row.entity_id,row.payload,team,row.project_id,chrono::Utc::now().to_rfc3339()])?;
+                    let now = chrono::Utc::now().to_rfc3339();
+                    tx.execute("INSERT INTO sync_queue(entity_type,entity_id,operation,payload,team_id,project_id,created_at,retry_count) VALUES(?1,?2,'upsert',?3,?4,?5,?6,0)",rusqlite::params![row.entity_type.as_str(),row.entity_id,row.payload,team,row.project_id,now])?;
+                    super::row_teams::record_row_team(&tx, row.entity_type, &row.entity_id, team, Some(&now))?;
                 }
             }
         }

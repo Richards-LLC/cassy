@@ -5,7 +5,8 @@
 //! tips into a private candidate and runs the union of their selections there
 //! once. Each claimed runner then writes its own receipt and sends its own
 //! completion, so ownership, freshness and wakes stay with that runner. A
-//! failed candidate is halved until each affected run is alone.
+//! failed candidate is split until each affected run is alone: the one change
+//! its log points at apart from the rest, or else in halves.
 
 use super::*;
 use crate::factory_capacity_wait::{BoundLease, CapacityWait};
@@ -95,15 +96,45 @@ pub(super) fn proves_for(evidence: Option<&Evidence>, head: &str, target: Option
 /// Whether a saved log came from a batch rather than one tip's own run.
 pub(super) fn is_batch_log(log: &str) -> bool { log.lines().any(|line| line.starts_with(LOG_MARK)) }
 
+/// Each readable log of a candidate, without its colours.
+fn plain_logs(ran: &[Ran]) -> Vec<String> {
+    let ansi = regex::Regex::new(r"\x1b\[[0-9;]*[A-Za-z]").expect("ANSI pattern");
+    ran.iter().filter_map(|ran| std::fs::read_to_string(ran.log.as_ref()?).ok())
+        .map(|log| ansi.replace_all(&log, "").into_owned()).collect()
+}
+
 fn failures(ran: &[Ran]) -> Vec<String> {
     let line = regex::Regex::new(r"(?m)^ *(?:FAIL|TIMEOUT|ABORT|SIG[A-Z0-9]+|LEAK-FAIL) +\[[^\]]*\] +(?:\( *[0-9]+/ *[0-9]+\) +)?(\S+) +(\S+)$")
         .expect("failed test line");
-    let ansi = regex::Regex::new(r"\x1b\[[0-9;]*[A-Za-z]").expect("ANSI pattern");
     let mut names = std::collections::BTreeSet::new();
-    for log in ran.iter().filter_map(|ran| std::fs::read_to_string(ran.log.as_ref()?).ok()) {
-        names.extend(line.captures_iter(&ansi.replace_all(&log, "")).map(|row| format!("{} {}", &row[1], &row[2])));
+    for log in plain_logs(ran) {
+        names.extend(line.captures_iter(&log).map(|row| format!("{} {}", &row[1], &row[2])));
     }
     names.into_iter().collect()
+}
+
+/// The source files a failed build's errors point at, or `None` if any error
+/// names no file.
+fn error_files(ran: &[Ran]) -> Option<std::collections::BTreeSet<String>> {
+    // Cargo and nextest close a failed run with these; they add no cause.
+    const SUMMARIES: [&str; 3] = ["error: could not compile ", "error: command `", "error: test run failed"];
+    let place = regex::Regex::new(r"^ *--> (.+):[0-9]+:[0-9]+$").expect("diagnostic location");
+    let mut files = std::collections::BTreeSet::new();
+    for log in plain_logs(ran) {
+        let mut lines = log.lines();
+        while let Some(line) = lines.next() {
+            if !line.starts_with("error") || SUMMARIES.iter().any(|summary| line.starts_with(summary)) { continue; }
+            let location = lines.by_ref().take_while(|line| !line.is_empty()).find_map(|line| place.captures(line))?;
+            files.insert(location[1].to_owned());
+        }
+    }
+    Some(files)
+}
+
+/// The binary name nextest prints for a selection's tests.
+fn binary(selection: &Selection) -> Option<String> {
+    let (name, _) = package_selector(selection.package())?;
+    Some(selection.harness().map_or_else(|| name.to_owned(), |harness| format!("{name}::{harness}")))
 }
 
 impl Evidence {
@@ -600,8 +631,33 @@ impl Batch {
         Ok(candidate)
     }
 
-    /// Halve a failed group. The builder keeps its slot for its own half; the
-    /// other half queues again and can only batch with itself.
+    /// The one member every failure points at: the only one that selected each
+    /// failing test and changed each file that did not compile. This only
+    /// orders the retries. An interaction can point at a change that is fine.
+    fn suspect(&self, failed: &FailedCandidate) -> Option<usize> {
+        // Two members split the same way whichever is the suspect.
+        if self.members.len() == 2 { return None; }
+        let mut suspect = None;
+        let mut agree = |points: &dyn Fn(&Offer) -> bool| {
+            let mut named = (0..self.members.len()).filter(|index| points(&self.members[*index]));
+            let index = named.next()?;
+            (named.next().is_none() && *suspect.get_or_insert(index) == index).then_some(())
+        };
+        for failure in &failed.failures {
+            let (owner, test) = failure.split_once(' ')?;
+            agree(&|offer| offer.selections.iter().any(|selection| binary(selection).as_deref() == Some(owner)
+                && selection.filter().is_some_and(|filter| stability::rust::filter_matches(filter, test))))?;
+        }
+        for file in error_files(&failed.ran)? {
+            agree(&|offer| git(&offer.checkout, &["diff", "--name-only", &format!("{}...{}", self.base, offer.head), "--", &file])
+                .is_ok_and(|changed| !changed.is_empty()))?;
+        }
+        suspect
+    }
+
+    /// Split a failed group in two: the suspect and the rest, or halves. The
+    /// builder keeps its slot for its own part; the other part queues again
+    /// and can only batch with itself.
     pub(super) fn split(mut self, waiter: &mut Waiter, status: String, ran: Vec<Ran>) -> Result<Option<Batch>> {
         println!("worker-check: batch candidate {} failed ({status}); splitting {} changes to isolate the failure",
             self.commit, self.members.len());
@@ -609,16 +665,22 @@ impl Batch {
             commit: self.commit.clone(), target: self.target.clone(), base: self.base.clone(),
             members: self.described(), failures: failures(&ran), ran, status,
         };
+        let suspect = self.suspect(&failed);
+        if let Some(index) = suspect {
+            println!("worker-check: the log points at {}; retrying it apart from the rest", self.members[index].lease.task_id);
+        }
         let half = self.members.len().div_ceil(2);
         let groups = [uuid::Uuid::new_v4().to_string(), uuid::Uuid::new_v4().to_string()];
         for (index, offer) in self.members.iter_mut().enumerate() {
             offer.failed.push(failed.clone());
-            offer.group = Some(groups[usize::from(index >= half)].clone());
+            let second = suspect.map_or(index >= half, |suspect| index == suspect);
+            offer.group = Some(groups[usize::from(second)].clone());
         }
         waiter.own.failed = self.members[0].failed.clone();
         waiter.own.group = self.members[0].group.clone();
-        let kept = self.members.drain(1..half).collect();
-        // Releases the other half and the candidate checkout.
+        let (kept, others): (Vec<_>, Vec<_>) = self.members.drain(1..).partition(|offer| offer.group == waiter.own.group);
+        self.members.extend(others);
+        // Releases the other part and the candidate checkout.
         drop(self);
         waiter.form(kept)
     }
@@ -636,8 +698,7 @@ pub(super) fn member_log(candidate: &Candidate, selection: &Selection) -> Result
     if hex::encode(Sha256::digest(log.as_bytes())) != *hash {
         bail!("batch log {} changed after the run", path.display());
     }
-    let (name, _) = package_selector(selection.package()).context("unreadable package selector")?;
-    let binary = selection.harness().map_or_else(|| name.to_owned(), |harness| format!("{name}::{harness}"));
+    let binary = binary(selection).context("unreadable package selector")?;
     let run = passing_run_lines(&log);
     let lines = run.lines().filter(|line| pass_rows(line).first()
         .is_some_and(|(owner, test)| *owner == binary && stability::rust::filter_matches(filter, test)))

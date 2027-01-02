@@ -221,4 +221,44 @@ fn queued_runs_share_one_build_and_isolate_failures_cas_947bb796() {
     assert!(factory.wakes("expects")[0].contains(&format!("split from failed batch {}", alone.failed[0].commit)));
     assert!(PassingTests::new(&root, &broken, &fixture_head(&broken)).receipts().is_empty());
     assert!(factory.log("broken").contains("own failure"), "the failure is reported from its own build");
+
+    // When the log points at one change, in any position, it builds apart and
+    // the other two share the third build: a failing test, a compile error,
+    // and a test that fails only beside `lifts`, which then passes alone.
+    for (names, suspect, code, failing) in [
+        (["left", "fails", "right"], 1, 1, vec!["fixture b::own"]),
+        (["unbuildable", "near", "far"], 0, 1, vec![]),
+        (["lifts", "quiet", "relies"], 2, 0, vec!["fixture c::own"]),
+    ] {
+        let repos = names.iter().zip(["a", "b", "c"]).map(|(name, module)| {
+            let body = match *name {
+                "fails" => "#[test] fn own() { panic!(\"own failure\"); }\n",
+                "unbuildable" => "#[test] fn own() { let _: u32 = \"x\"; }\n",
+                "relies" => "#[test] fn own() { assert_eq!(crate::limit(), 1); }\n",
+                _ => "#[test] fn own() {}\n",
+            };
+            let path = format!("src/{module}.rs");
+            let mut files = vec![(path.as_str(), body)];
+            if *name == "lifts" {
+                files.push(("src/lib.rs", "pub fn limit() -> u32 { 2 }\n#[cfg(test)] mod a;\n#[cfg(test)] mod b;\n#[cfg(test)] mod c;\n#[cfg(test)] mod d;\n"));
+            }
+            (factory.worker(name, &files), format!("test({module}::own)"))
+        }).collect::<Vec<_>>();
+        let runs = names.iter().zip(&repos).map(|(name, (_, filter))| (*name, filter.as_str())).collect::<Vec<_>>();
+        let builds = factory.queue(&runs, || {});
+        assert_eq!(builds.len(), 3, "all together, the suspect, and the other two: {builds:#?}\n{}", factory.log(names[0]));
+        for (index, name) in names.iter().enumerate() {
+            let expected = if index == suspect { code } else { 0 };
+            assert_eq!((factory.exit(name), factory.wakes(name).len()), (Some(expected), 1), "{name}: {}", factory.log(name));
+            let (repo, filter) = &repos[index];
+            if expected == 1 {
+                assert!(PassingTests::new(&root, repo, &fixture_head(repo)).receipts().is_empty());
+                continue;
+            }
+            let evidence = receipt(repo, filter).batch.unwrap();
+            assert_eq!(evidence.candidate.map(|candidate| candidate.members.len()), (index != suspect).then_some(2), "{name}");
+            assert_eq!((evidence.failed.len(), evidence.failed[0].members.len()), (1, 3), "{name} keeps the failed combination");
+            assert_eq!(evidence.failed[0].failures, failing, "{name}");
+        }
+    }
 }

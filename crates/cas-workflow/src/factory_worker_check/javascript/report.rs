@@ -382,7 +382,10 @@ pub(super) fn validate_report_with_inherited(
         bail!(crate::gates::tag("G-61", format!("{runner} ran {} outside the required specs", ran.path)));
     }
     // Jest/Vitest count executed rows, not distinct names (GH #2166, #2246).
-    Ok((if runner == "playwright" { results.len() } else { results.values().sum() }, inactive))
+    // A Playwright test that failed in any project did not pass.
+    Ok((if runner == "playwright" {
+        results.keys().filter(|ran| !inherited.iter().any(|(failed, _)| failed == *ran)).count()
+    } else { results.values().sum() }, inactive))
 }
 
 fn report_path(repo: &Path, path: &str) -> Result<String> {

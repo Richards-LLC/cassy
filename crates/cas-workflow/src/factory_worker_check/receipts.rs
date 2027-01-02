@@ -283,7 +283,7 @@ impl<'a> PassingTests<'a> {
                     && portable_inputs_unchanged(self.repo, &synced.tested_head, &synced.head, self.target,
                         stability.as_ref(), widened.as_ref())
                     && named_filter(&synced.filter)
-                    && synced.count > 0
+                    && widened.as_ref().map_or(synced.count > 0, |proof| proof.executed(synced.count))
                     && (adapter || package_selector(&synced.package).is_some())
                     && synced.workspace.as_deref().is_none_or(|path| !adapter && relative_cargo_path(path))
                     && stability.as_ref().is_none_or(stability::valid)
@@ -562,7 +562,7 @@ pub(super) fn read_passing_test_record(
         || record.no_default_features
         || record.workspace.is_some()
         || !test.workspace.as_deref().is_none_or(relative_cargo_path)
-        || test.count == 0
+        || !test.widened.as_ref().filter(|proof| widened::valid(proof)).map_or(test.count > 0, |proof| proof.executed(test.count))
         || test
             .harness
             .as_ref()

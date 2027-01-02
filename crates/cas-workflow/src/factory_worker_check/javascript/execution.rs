@@ -243,6 +243,7 @@ fn execute_selection(
     let mut count = 0;
     let mut inactive = BTreeSet::new();
     let mut attribution_notes = Vec::new();
+    let mut inherited_failures = BTreeSet::new();
     // GH #2172: a Playwright run writes its reports under the task's artifact
     // directory; a failure keeps them so the traces it printed stay readable,
     // and (GH #2304) a pass keeps the captures it wrote.
@@ -456,6 +457,7 @@ fn execute_selection(
                     &executable, &config, &report, &environment, high)
                     .map_err(|error| anyhow::anyhow!(crate::gates::tag("G-61", format!("{error:#}"))))?;
                 attribution_notes.push(note);
+                inherited_failures.extend(inherited.iter().map(|(test, _)| test.clone()));
                 inherited
             };
             validate_report_with_inherited(runner, repo, &report, &selected, 1, &inherited, None,
@@ -523,14 +525,17 @@ fn execute_selection(
         inactive: inactive.into_iter().collect(),
     };
     if let Some((scope, _, cause)) = widened {
-        worker_check::widened::record(cas_root, repo, head, worker_check::widened::Proof { runner: runner.into(), scope: scope.clone(), reason: format!("widened:{cause} {}", attribution_notes.join("; ")), configs }, count as u64)?;
-        println!("widened: PASS {head} {scope:?} {count} passed tests; passes=1");
+        let proof = worker_check::widened::Proof { runner: runner.into(), scope: scope.clone(), reason: format!("widened:{cause} {}", attribution_notes.join("; ")), configs,
+            inherited: inherited_failures.len() as u64 };
+        let totals = proof.totals(count as u64);
+        worker_check::widened::record(cas_root, repo, head, proof, count as u64)?;
+        println!("widened: PASS {head} {scope:?} {totals}; passes=1");
     } else {
         worker_check::stability::record(cas_root, repo, head, proof.clone())?;
         for (spec, (config, count)) in covered {
             worker_check::widened::record(cas_root, repo, head, worker_check::widened::Proof {
                 runner: runner.into(), scope: worker_check::widened::Scope::File(spec.clone()),
-                reason: "stability:every test of the spec".into(), configs: BTreeMap::from([(spec, config)]),
+                reason: "stability:every test of the spec".into(), configs: BTreeMap::from([(spec, config)]), inherited: 0,
             }, count)?;
         }
     }

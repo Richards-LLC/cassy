@@ -802,6 +802,36 @@ fn peer_answer_woken_by_its_wake_line_surfaces_its_body() {
 }
 
 #[test]
+fn codex_director_wake_carries_its_action_and_leaves_the_notice_readable() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut env = env(temp.path());
+    env.set("CAS_FACTORY_SUPERVISOR_CLI", "codex");
+    let root = crate::store::init_cas_dir(temp.path()).unwrap();
+    let queue = crate::store::open_prompt_queue_store(&root).unwrap();
+    let body = "Detached job 194ae509 exited (observed 2027-01-02T17:43:28+00:00) with EXIT 1. Log: /w/target/worker-check.log\n\
+        liveness: waiting_for_input (turn_duration 549s ago)\n\
+        Worker zealous-owl-79 is idle while task cas-1d525f97 (Target the failing spec) is still in_progress.\n\
+        Next action: message zealous-owl-79 or reassign cas-1d525f97.";
+    let id = queue
+        .enqueue_urgent_with_outcome("director", "snapshot-supervisor", body, Some("snapshot-factory"),
+            Some("Director prompt"), None, false, Some(&QueueOrigin::Daemon))
+        .unwrap()
+        .id();
+    let line = wake_line(&queue.queued_prompt(id).unwrap().unwrap());
+    assert_eq!(line, format!(
+        "wake: director · EXIT 1 · message zealous-owl-79 or reassign cas-1d525f97 (msg {id}) · state below"
+    ));
+
+    let mut hook = input("UserPromptSubmit");
+    hook.user_prompt = Some(line);
+    let surfaced = surface_factory_inbox(Some(&root), &hook).unwrap_or_default();
+    assert!(!surfaced.contains("Worker zealous-owl-79 is idle"), "{surfaced}");
+    let read = queue.poll_named_for_recipient("snapshot-supervisor", Some("snapshot-factory"), &[id]).unwrap();
+    assert_eq!(read.len(), 1);
+    assert_eq!(read[0].prompt, body);
+}
+
+#[test]
 fn an_automatic_merge_hold_stays_in_state_and_the_inbox_while_a_refusal_wakes() {
     let temp = tempfile::tempdir().unwrap();
     let _env = env(temp.path());

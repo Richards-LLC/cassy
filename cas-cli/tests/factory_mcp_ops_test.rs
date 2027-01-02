@@ -10380,6 +10380,85 @@ async fn message_status_reports_an_expired_commander_mirror_as_suppressed() {
     assert_eq!(report.get("delivered_at"), Some(&serde_json::Value::Null));
 }
 
+/// Delivery, acknowledgement and administrative retirement are three facts.
+/// The text and the JSON must tell the same one.
+#[tokio::test]
+async fn message_status_separates_delivery_acknowledgement_and_retirement() {
+    let env = FactoryTestEnv::new();
+    env.register_worker_with_id("test-agent-id", "swift-fox", Some("live"));
+    let queue = env.prompt_queue();
+    let reply = || {
+        let id = queue.enqueue_with_session("supervisor", "operator", "reply", "live").unwrap();
+        queue.stamp_recipient_device(id, "phone").unwrap();
+        id
+    };
+    let other_device = reply();
+    queue.record_operator_reply_persisted(other_device, "live", "desktop").unwrap();
+    let saved = reply();
+    queue.record_operator_reply_persisted(saved, "live", "phone").unwrap();
+    let acknowledged = reply();
+    queue.record_operator_reply_persisted(acknowledged, "live", "phone").unwrap();
+    queue.ack(acknowledged).unwrap();
+
+    let past = (chrono::Utc::now() - chrono::Duration::hours(1)).to_rfc3339();
+    let expired = queue
+        .enqueue_with_session(
+            "verification-dispatch:vd-test",
+            "supervisor",
+            &format!(
+                "<cas-verification-dispatch dispatch_id=\"vd-test\" task_id=\"cas-test\" \
+                 owner=\"supervisor-id\" deadline=\"{past}\">VERIFY</cas-verification-dispatch>"
+            ),
+            "live",
+        )
+        .unwrap();
+    assert!(queue.surface_unseen_for_recipient("supervisor", Some("live"), 10).unwrap().is_empty());
+
+    let ended = queue
+        .enqueue_with_session("lifecycle-wake:ci-red-run:factory/x:abc", "supervisor", "CI FAILED", "gone")
+        .unwrap();
+    queue.mark_undelivered_lifecycle_relay(ended, Some("expired")).unwrap();
+    rusqlite::Connection::open(env.cas_root.join("cas.db"))
+        .unwrap()
+        .execute(
+            "UPDATE prompt_queue SET created_at = ?1 WHERE id = ?2",
+            rusqlite::params![(chrono::Utc::now() - chrono::Duration::days(2)).to_rfc3339(), ended],
+        )
+        .unwrap();
+    assert_eq!(queue.reconcile_ended_session_lifecycle_relays().unwrap(), 1);
+
+    // id, still waiting, delivered, acknowledged, retired by
+    for (id, waiting, delivered, confirmed, retired) in [
+        (other_device, true, false, false, None),
+        (saved, false, true, false, None),
+        (acknowledged, false, true, true, None),
+        (expired, false, false, false, Some("relay_expired")),
+        (ended, false, false, false, Some("session_ended_reconciled")),
+    ] {
+        let mut request = coord_msg("message_status", "swift-fox", "unused", None);
+        request.notification_id = Some(id);
+        let text = get_text(&env.service.coordination(Parameters(request)).await.unwrap());
+        let json: serde_json::Value =
+            serde_json::from_str(&text[text.find("\n{").unwrap() + 1..]).unwrap();
+        assert_eq!(json["undelivered_after_secs"].is_number(), waiting, "{text}");
+        assert_eq!(text.contains("undelivered_after: n/a"), !waiting, "{text}");
+        assert_eq!(text.contains("escalate if"), waiting, "{text}");
+        assert_eq!(json["delivered_at"].is_string(), delivered, "{text}");
+        assert_eq!(json["confirmed_at"].is_string(), confirmed, "{text}");
+        assert_eq!(json["legacy_status"] == "Confirmed", confirmed, "{text}");
+        assert_eq!(json["stage"] == "confirmed", confirmed, "{text}");
+        assert_eq!(text.contains("recipient: RECEIVED"), confirmed, "{text}");
+        assert_eq!(json["retired_via"].as_str(), retired, "{text}");
+        assert!(
+            text.starts_with(&format!("Message {id} status: {}\n", json["status"].as_str().unwrap())),
+            "{text}"
+        );
+        if let Some(via) = retired {
+            assert!(text.contains(&format!("retired this message ({via}")), "{text}");
+        }
+    }
+}
+
 #[tokio::test]
 async fn cas_1ba0_message_status_distinguishes_held_inbox_from_composer_retry() {
     let env = FactoryTestEnv::new();

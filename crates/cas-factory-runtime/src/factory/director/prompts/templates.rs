@@ -261,7 +261,7 @@ pub fn generate_prompt_at(
                          This is a worker-lifecycle idle signal, not a task completion.\n\
                          Check live state: `{supervisor_prefix}task action=show id={}`\n\
                          If close was rejected, resolve the rejection before acting on the task as closed.\n\
-                         Next action: message {worker} with its next step, or reassign {}.",
+                         Next action: message {worker} or reassign {}.",
                         task.task_id, task.task_title, task.task_status, rejection, task.task_id, task.task_id
                     )
                 };

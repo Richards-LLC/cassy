@@ -2318,7 +2318,8 @@ async fn same_epic_workers_exchange_contracts_with_quiet_supervisor_copies_cas_c
     assert_eq!(inbox(&b).iter().filter(|r| r.target == "worker-b").count(), 1);
     // pin: count copies of this caller-authored payload, not unrelated replies.
     assert_eq!(inbox(&b).iter().filter(|r| r.target == "sup-b" && r.prompt.contains("notice API uses stable train IDs")).count(), 1);
-    for flags in [json!({"urgent":true}), json!({"blocker":true}), json!({"merge_request":true}), json!({"kind":"status"}), json!({"kind":"secret"})] {
+    // The last case is over the cap: a peer machine cannot open a local attachment.
+    for flags in [json!({"urgent":true}), json!({"blocker":true}), json!({"merge_request":true}), json!({"kind":"status"}), json!({"kind":"secret"}), json!({"message":"x".repeat(1201)})] {
         let before = mailbox.lock().unwrap().len();
         let mut request = json!({"action":"message", "target":"worker-b@machine-beta", "summary":"forbidden", "message":"cannot escalate a peer"});
         request.as_object_mut().unwrap().extend(flags.as_object().unwrap().clone());

@@ -50,6 +50,7 @@ cat >"${stub}" <<'EOF'
 echo '    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.01s'
 echo '    Starting 2 tests across 1 binary (0 skipped)'
 sleep 0.4
+echo "child umask $(umask)"
 echo '------------'
 echo '     Summary [   0.012s] 2 tests run: 2 passed, 0 skipped'
 EOF
@@ -98,9 +99,13 @@ else
 fi
 
 count_file="${tmpdir}/count"
+private_log="${tmpdir}/private.log"
 expect pass - 'embedded guard exports count in supplied worktree' \
     env CARGO="${stub}" VERIFIED_TEST_REPO_ROOT="${tmpdir}" VERIFIED_TEST_COUNT_FILE="${count_file}" \
-    bash -c "$(cat "${guard}")" worker-verified-tests nextest run -p cas --lib -E 'test(module)'
+    VERIFIED_TEST_LOG="${private_log}" CAS_WORKER_NEXTEST_DISCOVERY_TIMEOUT_SECS=60 \
+    bash -c "umask 0002; $(cat "${guard}")" worker-verified-tests nextest run -p cas --lib -E 'test(module)'
+expect pass '-rw-------' 'new log is private to its owner under umask 0002' ls -l "${private_log}"
+expect pass 'child umask 0002' 'private log keeps test output and the child umask' cat "${private_log}"
 expect pass '2' 'count export contains guarded nonzero count' cat "${count_file}"
 
 stub="$(make_stub zero-cargo 0 <<'EOF'

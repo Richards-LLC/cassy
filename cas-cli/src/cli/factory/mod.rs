@@ -39,7 +39,10 @@ use cas_factory::spec_resolver::{ConfigSources, resolve_supervisor_spec};
 use cas_factory::spec_resolver::resolve_specs;
 use std::io::IsTerminal;
 
-pub use args::{AttachArgs, FactoryArgs, FactoryCommands, FactoryGcCommands, KillAllArgs, KillArgs};
+pub use args::{
+    AttachArgs, DaemonArgs, FactoryArgs, FactoryCommands, FactoryGcCommands, KillAllArgs, KillArgs,
+    MessageArgs, ProbeCommArgs,
+};
 pub use lifecycle::{execute_kill, execute_kill_all};
 pub(crate) use lifecycle::{EndSessionOutcome, end_supervisor_session};
 #[cfg(test)]
@@ -805,7 +808,7 @@ pub fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&std::path::Path>
                 cas_root: sub_cas_root,
             } => execute_unified_preflight(cli, sub_cas_root.as_deref().or(cas_root)),
             FactoryCommands::Gc { command } => gc::execute(command, cli, cas_root),
-            FactoryCommands::Daemon {
+            FactoryCommands::Daemon(DaemonArgs {
                 session,
                 cwd,
                 workers,
@@ -823,7 +826,7 @@ pub fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&std::path::Path>
                 worker_names,
                 worker_spec_jsons,
                 supervisor_spec_json,
-            } => daemon::execute_daemon(
+            }) => daemon::execute_daemon(
                 session,
                 cwd,
                 *workers,
@@ -904,7 +907,7 @@ pub fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&std::path::Path>
                 session,
                 project_dir,
             } => queries::execute_targets(cli, session.as_deref(), project_dir.as_deref()),
-            FactoryCommands::Message {
+            FactoryCommands::Message(MessageArgs {
                 session,
                 project_dir,
                 target,
@@ -916,7 +919,7 @@ pub fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&std::path::Path>
                 wait_ack,
                 timeout_ms,
                 cas_root,
-            } => queries::execute_message(
+            }) => queries::execute_message(
                 cli,
                 session.as_deref(),
                 project_dir.as_deref(),
@@ -931,7 +934,7 @@ pub fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&std::path::Path>
                 cas_root.as_deref(),
             ),
             FactoryCommands::Parity { jsonl } => parity::execute_parity(jsonl.clone()),
-            FactoryCommands::ProbeComm {
+            FactoryCommands::ProbeComm(ProbeCommArgs {
                 jsonl,
                 cas_root: sub_cas_root,
                 artifact_root,
@@ -947,7 +950,7 @@ pub fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&std::path::Path>
                 reaction_p95_slo_ms,
                 inject_transport_failure,
                 inject_slo_failure,
-            } => probe_comm::execute_probe_comm(
+            }) => probe_comm::execute_probe_comm(
                 jsonl.clone(),
                 sub_cas_root.clone(),
                 artifact_root.clone(),

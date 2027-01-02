@@ -222,6 +222,21 @@ fn replay_of_2026_12_22_respects_start_links_then_fills_approved_slots() {
         assert_eq!(limited.waits.len(), ids.len() - slots);
         assert_eq!(limited.waits.iter().filter(|(_, on, _)| on == "capacity").count(), 5 - slots);
     }
+    // 2027-01-02: an approval on the epic said one child waited for a worker
+    // slot, and every other child was refused. Only a real pause parks the epic.
+    for (note, starts) in [
+        ("Approved for immediate delivery. Child cas-6fc9dea2 held at worker cap. Assign on next available slot.", true),
+        ("Operator: pause this epic. Child cas-6fc9dea2 held at worker cap.", false),
+        ("Child cas-6fc9dea2 held at worker cap. Assign on next available slot.", false),
+        ("Operator: pause lifted.", true),
+        ("Operator holds this epic while child cas-6fc9dea2 is held at worker cap.", false),
+        ("Hold lifted.", true),
+    ] {
+        store.append_note(&epic.id, &format!("[2027-01-02 12:54] ✅ DECISION {note}")).unwrap();
+        let advice = plan(1, &["cas-delivery-4"]);
+        assert_eq!(advice.start.len() == 1, starts, "{note}: {:?}", advice.waits);
+        assert!(starts || advice.waits[0].1 == epic.id, "{note}: {:?}", advice.waits);
+    }
     let now = chrono::Utc::now();
     cas_store::insert_epic_split(&cas, &cas_store::EpicSplit {
         id: "split-1".into(), epic_id: epic.id, local_agent_id: "local".into(), peer_agent_id: "peer".into(),

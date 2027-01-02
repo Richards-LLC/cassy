@@ -92,6 +92,8 @@ fn guide_token_is_read_from_stdin_and_reaches_only_a_supervisors_hitchhiker() {
 #[test]
 fn guide_env_hands_only_project_pointers_to_op_and_secrets_only_to_ignored_files() {
     const CANARY: &str = "sk_live_canary0123456789abcdef";
+    // A secret the caller pastes as an argument. The canary itself only ever comes from op or a file.
+    const PASTED: &str = "sk_live_pasted0123456789abcdef";
     let fixture = Fixture::new();
     let (home, project) = (fixture.temp.path().join("home"), &fixture.project);
     let tmp = fixture.temp.path().join("tmp");
@@ -124,7 +126,7 @@ esac
         cmd.env("TMPDIR", &tmp).env("OP_RUN_NO_MASKING", "true").env("AMBIENT", "op://Private/login/password");
         let output = cmd.output().unwrap();
         let text = format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
-        assert!(!text.contains("canary") && !text.contains("fixture-token"), "{args:?} showed a secret");
+        assert!(!text.contains("canary") && !text.contains("pasted") && !text.contains("fixture-token"), "{args:?} showed a secret");
         (output.status.code(), text)
     };
     let refused = |args: &[&str], why: &str| {
@@ -136,8 +138,8 @@ esac
 
     // The pointer file: made by hitchhiker, for this project's vaults only.
     refused(&["env", "add-pointer", "API_KEY", "op://Private/api/key"], "line 1");
-    refused(&["env", "add-pointer", "API_KEY", CANARY], "line 1");
-    assert_eq!(run("supervisor", &["env", "add-pointer", "API_KEY", "=", CANARY]).0, Some(2));
+    refused(&["env", "add-pointer", "API_KEY", PASTED], "line 1");
+    assert_eq!(run("supervisor", &["env", "add-pointer", "API_KEY", "=", PASTED]).0, Some(2));
     assert!(!project.join(".env.op").exists());
     refused(&["env", "check"], "does not exist");
     Command::from_std(fixture.process("supervisor", &["token", "set"])).write_stdin("fixture-token\n").assert().success();
@@ -150,6 +152,10 @@ esac
         ("A=op://ps-other-dev/api/key", "not this project's"),
         ("A=op://ps-acme-dev/key", "not op://<project vault>"),
         (&format!("API_KEY={CANARY}"), "looks like it contains a secret"),
+        ("MYSQL_PWD=canary", "looks like it contains a secret"),
+        ("DB_PW=canary", "looks like it contains a secret"),
+        ("A=op:/ps-acme-dev/api/key", "not op://<project vault>"),
+        ("A=\"op//ps-acme-dev/api/key\"", "not op://<project vault>"),
         ("A=$OP_SERVICE_ACCOUNT_TOKEN", "op could expand"),
         ("A=${NONE:-op:}//ps-other-dev/api/key", "op could expand"),
     ] {
@@ -194,6 +200,11 @@ esac
     assert_eq!(code, Some(0));
     assert_eq!((&report["ready"], &report["env_ignored"]), (&true.into(), &true.into()), "{report}");
     assert_eq!(report["vaults"], serde_json::json!(["ps-acme-dev"]));
+
+    put(".env.op", "API_KEY=op://ps-acme-dev/api/key\nA=op://Private/api/key\n");
+    let (code, text) = run("supervisor", &["env", "check"]);
+    let report: serde_json::Value = serde_json::from_str(text.split_inclusive("\n}").next().unwrap()).unwrap();
+    assert_eq!((code, &report["ready"], &report["fix"]), (Some(1), &false.into(), &"correct the listed issues".into()), "{report}");
 
     let argv = std::fs::read_to_string(home.join("op-argv")).unwrap();
     assert!(!argv.contains("canary") && !argv.contains("fixture-token"), "{argv}");

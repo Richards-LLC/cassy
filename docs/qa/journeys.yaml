@@ -1937,8 +1937,8 @@ bug_families:
     tasks: [cas-25e1]
     journeys: [FACTORY-SUPERVISE]
   supervisor-startup-over-budget:
-    title: A large predecessor handoff and integrated-delivery list no longer push the supervisor SessionStart past the inline cap; overflow is reached by receipt path
-    tasks: [cas-516f]
+    title: A large predecessor handoff and integrated-delivery list no longer push the supervisor SessionStart past the inline cap; overflow is reached by receipt path, and a receipt counts as read only when the startup shows it
+    tasks: [cas-516f, cas-87cd2e43]
     journeys: [FACTORY-SUPERVISE]
   verifier-launch-store-contention:
     title: Verifier startup waits outside client input and retains its exact dispatch through contention

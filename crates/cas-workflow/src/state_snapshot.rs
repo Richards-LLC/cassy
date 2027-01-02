@@ -1248,6 +1248,9 @@ pub fn wake_line(row: &cas_store::QueuedPrompt) -> String {
     {
         return notice_wake_line(kind, detail, row.id);
     }
+    if row.origin == Some(cas_store::QueueOrigin::Daemon) && row.source == "director" {
+        return director_wake_line(&row.prompt, row.id);
+    }
     let worker_action = crate::prompt_revalidation::parse_worker_action_envelope(&row.prompt);
     let kind = match row.kind.as_deref() {
         Some(kind) => kind.split_once(":[").map_or(kind, |(kind, _)| kind),
@@ -1279,6 +1282,30 @@ fn notice_wake_line(kind: &str, detail: &str, id: i64) -> String {
     } else {
         format!("{head} · {clause}{tail}")
     }
+}
+
+/// The hook omits a body whose wake was typed, so the wake itself says what to do: a detached
+/// job's exit status, then the notice's next action or, without one, its first statement.
+fn director_wake_line(prompt: &str, id: i64) -> String {
+    let job = prompt
+        .strip_prefix("Detached job ")
+        .and_then(|rest| rest.split_once(") with ")?.1.split_once(". Log: "))
+        .map(|(status, _)| format!("{} · ", short(status, 25)))
+        .unwrap_or_default();
+    let action = prompt
+        .lines()
+        .find_map(|line| line.strip_prefix("Next action: "))
+        .or_else(|| {
+            prompt.lines().find(|line| {
+                !["Detached job ", "liveness: ", "OWNERSHIP: "].iter().any(|skip| line.starts_with(skip))
+                    && !line.trim().is_empty()
+            })
+        })
+        .unwrap_or_default();
+    let head = format!("wake: director · {job}");
+    let tail = format!(" (msg {id}) · state below");
+    let room = 120usize.saturating_sub(head.chars().count() + tail.chars().count());
+    format!("{head}{}{tail}", short(action.trim_end_matches('.'), room))
 }
 
 pub fn fired_reminder(row: &cas_store::QueuedPrompt) -> bool {

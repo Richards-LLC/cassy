@@ -2273,6 +2273,15 @@ impl ConfirmationSource {
         }
     }
 
+    /// Whether Cassy itself stamped `acked_at` to retire a relay from replay.
+    /// That says nothing about delivery or reading.
+    fn is_administrative(raw: Option<&str>) -> bool {
+        matches!(
+            raw,
+            Some("terminal_task_reconciled" | "session_ended_reconciled" | "relay_expired")
+        )
+    }
+
     /// Whether this confirmation is the recipient's own claim about this
     /// message, rather than an inference from unrelated activity.
     ///
@@ -2410,6 +2419,13 @@ pub struct MessageDeliveryReport {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub commander_receipt: Option<CommanderReceipt>,
     pub confirmed_at: Option<DateTime<Utc>>,
+    /// When Cassy retired this relay from replay itself (its task closed, its
+    /// session ended or it expired). Never a delivery or read receipt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retired_at: Option<DateTime<Utc>>,
+    /// Which administrative path set `retired_at`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retired_via: Option<String>,
     /// Later recipient activity inferred from a reply. Unlike `confirmed_at`,
     /// this is not evidence that this specific message reached that turn.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -9288,11 +9304,13 @@ impl PromptQueueStore for SqlitePromptQueueStore {
         // messages: retiring a queue row is never evidence of delivery.
         let conn = crate::shared_db::lock_connection(&self.conn)?;
         let result = conn.query_row(
-            "SELECT processed_at, acked_at, highest_stage FROM prompt_queue WHERE id = ?",
+            "SELECT processed_at, acked_at, highest_stage, acked_via FROM prompt_queue WHERE id = ?",
             params![prompt_id],
             |row| {
                 let processed_at: Option<String> = row.get(0)?;
-                let acked_at: Option<String> = row.get(1)?;
+                let acked_via: Option<String> = row.get(3)?;
+                let acked_at: Option<String> = row.get::<_, Option<String>>(1)?
+                    .filter(|_| !ConfirmationSource::is_administrative(acked_via.as_deref()));
                 let stage: Option<String> = row.get(2)?;
                 Ok((processed_at, acked_at, stage))
             },
@@ -9448,7 +9466,13 @@ impl PromptQueueStore for SqlitePromptQueueStore {
             "transport_delivered_at",
             id,
         )?;
-        let confirmed_at = Self::optional_datetime(acked_at_s.as_deref(), "acked_at", id)?;
+        let acked_at = Self::optional_datetime(acked_at_s.as_deref(), "acked_at", id)?;
+        let (confirmed_at, retired_at) =
+            if ConfirmationSource::is_administrative(acked_via_s.as_deref()) {
+                (None, acked_at)
+            } else {
+                (acked_at, None)
+            };
         let assumed_seen_at = Self::optional_datetime(
             assumed_seen_at_s.as_deref(),
             "assumed_seen_at",
@@ -9504,7 +9528,7 @@ impl PromptQueueStore for SqlitePromptQueueStore {
             // relay without erasing its handoff history. Report its durable
             // expiry reason instead of claiming it is still awaiting an ack.
             DeliveryStage::Delivered | DeliveryStage::AssumedSeen | DeliveryStage::Confirmed
-                if confirmed_at.is_some() && stored_pending == Some(PendingReason::SupersededStale) =>
+                if acked_at.is_some() && stored_pending == Some(PendingReason::SupersededStale) =>
             {
                 (stored_pending, stored_detail)
             }
@@ -9607,6 +9631,8 @@ impl PromptQueueStore for SqlitePromptQueueStore {
             recipient_transport_device_id,
             commander_receipt,
             confirmed_at,
+            retired_at,
+            retired_via: acked_via_s.clone().filter(|_| retired_at.is_some()),
             assumed_seen_at,
             confirmation_source: ConfirmationSource::from_column(
                 acked_via_s.as_deref(),
@@ -11708,7 +11734,9 @@ mod tests {
                     assert!(rows.is_empty(), "stale {kind} {case} leaked (repeat={repeat})");
                     let report = store.message_delivery_report(id).unwrap().unwrap();
                     assert_eq!(report.pending_reason, Some(PendingReason::SupersededStale));
-                    assert!(report.confirmed_at.is_some(), "expiry must retire replay eligibility");
+                    assert!(report.retired_at.is_some(), "expiry must retire replay eligibility");
+                    assert!(report.confirmed_at.is_none(), "expiry is not an acknowledgement");
+                    assert_ne!(store.message_status(id).unwrap(), Some(MessageStatus::Confirmed));
                     assert!(report.pending_detail.as_deref().is_some_and(|detail| !detail.is_empty()));
                     assert_eq!(store.recipient_receipt(id, "supervisor").unwrap(),
                         (repeat && case != "deadline").then_some(SurfacingSource::InboxPoll), "expiry must not fabricate a recipient receipt");
@@ -11799,7 +11827,8 @@ mod tests {
                 let report = store.message_delivery_report(id).unwrap().unwrap();
                 assert_eq!(report.pending_reason, Some(PendingReason::SupersededStale), "{path}");
                 assert!(report.pending_detail.as_deref().is_some_and(|detail| detail.contains(&task.id)), "{path}");
-                assert!(report.confirmed_at.is_some(), "resolved forensic row must be acknowledged: {path}");
+                assert!(report.retired_at.is_some(), "resolved forensic row must be retired: {path}");
+                assert!(report.confirmed_at.is_none(), "retirement is not an acknowledgement: {path}");
                 assert_eq!(store.recipient_receipt(id, "supervisor").unwrap(),
                     (path == "poll_repeat").then_some(SurfacingSource::InboxPoll),
                     "withholding must not fabricate a fresh hook/poll receipt: {path}");
@@ -17697,6 +17726,11 @@ mod tests {
         }
         let kept = store.queued_prompt(ended_terminal).unwrap().unwrap();
         assert!(kept.acked_at.is_some(), "the forensic row is kept, only reconciled");
+        let report = store.message_delivery_report(ended_terminal).unwrap().unwrap();
+        assert_eq!(report.retired_via.as_deref(), Some("session_ended_reconciled"));
+        assert!(report.confirmed_at.is_none() && report.delivered_at.is_none(), "{report:?}");
+        assert!(report.stage.is_terminal_non_delivery(), "{report:?}");
+        assert_eq!(report.confirmation_source, ConfirmationSource::Unconfirmed);
         assert_eq!(store.reconcile_lifecycle_relays().unwrap(), 0, "once, and nothing else due");
 
         let tasks = SqliteTaskStore::open(temp.path()).unwrap();

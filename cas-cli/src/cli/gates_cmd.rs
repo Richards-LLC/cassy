@@ -15,7 +15,7 @@ pub enum GatesCommands {
     List,
     /// Reserve the next free gate code for a task in the Cassy store and print it
     Next(NextArgs),
-    /// Refusals, overrides and false positives per code since a release tag
+    /// Refusals, allowed warnings, overrides and false positives per code since a release tag
     Report(ReportArgs),
     /// Audit the source tree for refusals and bypasses that carry no registered code
     Audit(AuditArgs),
@@ -194,20 +194,21 @@ fn report(cas_root: &Path, since: &str, json: bool) -> anyhow::Result<()> {
         return Ok(());
     }
     println!("Gate facts since {since} ({})", start.to_rfc3339());
-    println!("{:<8} {:>8} {:>10} {:>14} {:>9}  title", "code", "refused", "overridden", "false positive", "shadowed");
+    println!("{:<8} {:>8} {:>8} {:>10} {:>14} {:>9}  title", "code", "refused", "allowed", "overridden", "false positive", "shadowed");
     let mut total = facts::Counts::default();
     for (code, n) in &counts {
         let title = crate::gates::find(code).map_or(
             if code == UNCODED { "refusal without a registered code" } else { "(not in this registry)" },
             |row| row.title,
         );
-        println!("{code:<8} {:>8} {:>10} {:>14} {:>9}  {title}", n.refused, n.overridden, n.false_positive, n.shadowed);
+        println!("{code:<8} {:>8} {:>8} {:>10} {:>14} {:>9}  {title}", n.refused, n.allowed, n.overridden, n.false_positive, n.shadowed);
         total.refused += n.refused;
+        total.allowed += n.allowed;
         total.overridden += n.overridden;
         total.false_positive += n.false_positive;
         total.shadowed += n.shadowed;
     }
-    println!("{:<8} {:>8} {:>10} {:>14} {:>9}  across {} codes", "total", total.refused, total.overridden, total.false_positive, total.shadowed, counts.len());
+    println!("{:<8} {:>8} {:>8} {:>10} {:>14} {:>9}  across {} codes", "total", total.refused, total.allowed, total.overridden, total.false_positive, total.shadowed, counts.len());
     Ok(())
 }
 

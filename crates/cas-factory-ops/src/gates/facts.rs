@@ -94,7 +94,14 @@ pub fn codes_named(text: &str) -> Vec<&'static str> {
     codes
 }
 
-/// A demoted guard's refusal: counted like any refusal, `outcome: allowed` marks that the call proceeded.
+/// Whether a stored `gate_refused` fact is a warning whose call proceeded.
+/// A row without an outcome predates the field or records a refusal.
+pub fn was_allowed(metadata: &serde_json::Value) -> bool {
+    metadata["outcome"] == "allowed"
+}
+
+/// A demoted guard's warning. It is stored beside the refusals, and
+/// `outcome: allowed` marks that the call proceeded; see [`was_allowed`].
 pub fn record_allowed(
     store: &dyn EventStore,
     codes: &[&str],
@@ -111,12 +118,12 @@ pub fn record_allowed(
     record_with(store, EventType::GateRefused, codes, task_id, heading, None, extra)
 }
 
-/// Codes of the latest recorded refusal of `task_id`.
+/// Codes of the latest recorded refusal of `task_id`, ignoring allowed warnings.
 pub fn last_refused_codes(store: &dyn EventStore, task_id: &str) -> Result<Vec<String>> {
     let latest = store
         .list_by_type(EventType::GateRefused, OVERRIDE_LOOKBACK)?
         .into_iter()
-        .find(|event| task_of(event).as_deref() == Some(task_id));
+        .find(|event| task_of(event).as_deref() == Some(task_id) && !event.metadata.as_ref().is_some_and(was_allowed));
     Ok(latest
         .and_then(|event| event.metadata)
         .and_then(|metadata| metadata.get("codes").cloned())
@@ -180,6 +187,8 @@ fn task_of(event: &Event) -> Option<String> {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
 pub struct Counts {
     pub refused: u64,
+    /// Warnings of a demoted guard; the call proceeded.
+    pub allowed: u64,
     pub overridden: u64,
     pub false_positive: u64,
     /// Would-deny of a text guard in sandbox shadow mode (cas-3751a).
@@ -210,6 +219,7 @@ pub fn summarize(store: &dyn EventStore, since: DateTime<Utc>) -> Result<BTreeMa
             }
             let entry = counts.entry(code.to_string()).or_default();
             match kind {
+                EventType::GateRefused if event.metadata.as_ref().is_some_and(was_allowed) => entry.allowed += 1,
                 EventType::GateRefused => entry.refused += 1,
                 EventType::GateOverridden => entry.overridden += 1,
                 EventType::GateShadowed => entry.shadowed += 1,

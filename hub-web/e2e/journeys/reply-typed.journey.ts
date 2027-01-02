@@ -1,5 +1,6 @@
 import { test, expect, journeyPart } from "./journey";
 import { ATLAS, PELICAN } from "./world";
+import { journalRows } from "./commander-journal-storage";
 import type { Page } from "@playwright/test";
 
 const conversationRow = (page: Page) => page.getByRole("navigation", { name: "Choose a supervisor" }).getByRole("button", { name: /^cas-src on / });
@@ -29,6 +30,55 @@ test("HUB-J5 recall sent messages with Up and Down and return to my empty draft 
       await composer.press(key);
       await expect(composer).toHaveValue(text);
     }
+  });
+});
+
+test("HUB-J5 Enter repeated while kept messages restore sends one message (cas-0dc9e7ea)", journeyPart, async ({ page, journey }) => {
+  const hub = await journey.hub({ machines: [ATLAS], paired: ["atlas"] });
+  const composer = page.getByRole("textbox", { name: "Your message" });
+  const sent = () => hub.sends.map(send => send.text);
+  const kept = async () => (await journalRows(page, "sends")).flatMap(row => row.send ? [row.send.text] : []);
+  // Holding the journal's write lock from before the app boots leaves its restore waiting.
+  const releaseRestore = () => page.evaluate(() => { (window as unknown as { releaseJournal: boolean }).releaseJournal = true; });
+  await journey.stage("Reload with the restore of kept messages held open", async () => {
+    await journey.open();
+    await conversationRow(page).click();
+    await expect.poll(() => page.evaluate(async () => (await indexedDB.databases()).some(db => db.name === "cas-commander-delivery-v2"))).toBe(true);
+    await page.addInitScript(() => {
+      const open = indexedDB.open("cas-commander-delivery-v2");
+      open.onsuccess = () => {
+        const store = open.result.transaction([...open.result.objectStoreNames], "readwrite").objectStore("sends");
+        const hold = () => {
+          if ((window as unknown as { releaseJournal?: boolean }).releaseJournal) { open.result.close(); return; }
+          store.count().onsuccess = hold;
+        };
+        hold();
+      };
+    });
+    await page.reload();
+    await conversationRow(page).click();
+    await expect(composer).toBeEditable();
+  });
+  await journey.stage("Three Enters on one draft, then an edited draft", async () => {
+    await composer.fill("Run the gate once.");
+    for (let press = 0; press < 3; press += 1) await composer.press("Enter");
+    await expect(composer).toHaveValue("Run the gate once.");
+    expect(sent()).toEqual([]);
+    await composer.fill("Then tell me the result.");
+    await releaseRestore();
+    await expect.poll(sent).toEqual(["Run the gate once."]);
+    expect(await kept()).toEqual(["Run the gate once."]);
+    hub.deliverLatest(PELICAN);
+    await expect(turn(page, "Run the gate once.")).toHaveAttribute("data-state", "delivered");
+    await expect(composer).toHaveValue("Then tell me the result.");
+  });
+  await journey.stage("Sending the same words again on purpose is a new message", async () => {
+    await composer.fill("Run the gate once.");
+    await composer.press("Enter");
+    await expect.poll(sent).toEqual(["Run the gate once.", "Run the gate once."]);
+    expect(new Set(hub.sends.map(send => send.client_ref)).size).toBe(2);
+    await expect(composer).toHaveValue("");
+    await expect(turns(page)).toHaveCount(2);
   });
 });
 

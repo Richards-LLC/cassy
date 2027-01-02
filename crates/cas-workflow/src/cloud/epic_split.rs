@@ -1015,7 +1015,6 @@ pub fn propose(
         share_label(theirs),
         split.expires_at.format("%H:%M UTC"),
     );
-    let unpublished = publish_rows(cas_root, &split);
     let delivery = match sent(peer_mailbox::send_to_peer(
         cas_root,
         &caller.id,
@@ -1049,87 +1048,20 @@ pub fn propose(
     if let Some(note) = redirect {
         out.push_str(&format!("\n{note}"));
     }
-    if !unpublished.is_empty() {
-        out.push_str(&format!(
-            "\n⚠️  Not confirmed in Cassy Cloud: {}. {} can accept once they sync; to push them now, run `cas cloud push`.",
-            unpublished.join(", "),
-            peer.name,
-        ));
-    }
     for warning in warnings {
         out.push_str(&format!("\n⚠️  {warning}"));
     }
     Ok(out)
 }
 
-/// Every task row a split names: its epic, then both shares.
-fn named_rows(split: &EpicSplit) -> Vec<&String> {
-    let mut rows = vec![&split.epic_id];
-    // A standalone task is its own epic.
-    rows.extend(split.mine.iter().chain(&split.theirs).filter(|id| **id != split.epic_id));
-    rows
-}
-
-/// Push only the rows `split` names, so the peer can resolve the proposal
-/// (GH #3001). Returns those that could not be confirmed, with the cause.
-fn publish_rows(cas_root: &Path, split: &EpicSplit) -> Vec<String> {
-    named_rows(split)
-        .into_iter()
-        .filter_map(|id| match crate::cloud::syncer::publish_task(cas_root, id) {
-            Ok(Some(result)) => result.errors.first().map(|error| format!("{id} ({error})")),
-            Ok(None) => Some(format!("{id} (another sync is running)")),
-            Err(error) => Some(format!("{id} ({error})")),
-        })
-        .collect()
-}
-
-/// Fetch the rows `split` names that this database lacks. Mail can arrive
-/// before the task sync, and a share is never accepted without its rows.
-fn require_rows(
-    tasks: &dyn cas_store::TaskStore,
-    split: &EpicSplit,
-    fetch_row: &dyn Fn(&str) -> Result<bool, String>,
-) -> Result<(), String> {
-    let mut missing = Vec::new();
-    for id in named_rows(split) {
-        match tasks.get(id) {
-            Ok(_) => continue,
-            Err(cas_store::StoreError::TaskNotFound(_)) => {}
-            Err(error) => return Err(error.to_string()),
-        }
-        match fetch_row(id) {
-            Ok(true) if tasks.get(id).is_ok() => {}
-            Ok(true) => missing.push(format!("{id} (in Cassy Cloud, but not saved here)")),
-            Ok(false) => missing.push(format!("{id} (sync pending: not in Cassy Cloud yet)")),
-            Err(error) => missing.push(format!("{id} (could not be fetched: {error})")),
-        }
-    }
-    if missing.is_empty() {
-        return Ok(());
-    }
-    Err(format!(
-        "epic split {} not accepted, and nothing claimed. Task rows missing here: {}.\n\
-         For rows not in Cloud, ask {}@{} to run `cas cloud push`. Then accept again before {}: \
-         factory action=epic_split id={} decision=accept",
-        split.id,
-        missing.join(", "),
-        split.peer_name,
-        split.peer_machine,
-        split.expires_at.format("%H:%M UTC"),
-        split.id,
-    ))
-}
-
 /// Answer incoming proposal `id`: accept (claiming only this side's share)
-/// or reject. `fetch_row` saves one missing task row from Cassy Cloud and
-/// returns whether Cloud has it.
+/// or reject.
 pub fn answer(
     cas_root: &Path,
     caller: &Caller,
     id: &str,
     accept: bool,
     reason: Option<&str>,
-    fetch_row: &dyn Fn(&str) -> Result<bool, String>,
 ) -> Result<String, String> {
     let store_error = |error: cas_store::StoreError| format!("epic split store: {error}");
     let split = get_epic_split(cas_root, id)
@@ -1203,7 +1135,6 @@ pub fn answer(
 
     let tasks = crate::store::open_task_store(cas_root)
         .map_err(|error| format!("could not open the task store: {error}"))?;
-    require_rows(tasks.as_ref(), &split, fetch_row)?;
     for task_id in split.mine.iter().chain(&split.theirs) {
         let task = tasks.get(task_id).map_err(|error| error.to_string())?;
         validate_slack_share_issuer(cas_root, &task, &split.peer_agent_id)?;

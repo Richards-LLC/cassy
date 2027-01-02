@@ -40,8 +40,6 @@ pub(super) struct State {
     pub team_projects: BTreeMap<String, (String, Vec<String>)>,
     pub locks: BTreeMap<String, Value>,
     pub messages: Vec<Value>,
-    /// Task rows pushed to `/api/sync/push`, by id.
-    pub tasks: BTreeMap<String, Value>,
     /// Seconds the fake's clock runs ahead of real time ([`FakeCloud::advance_clock`]).
     pub clock_offset_secs: i64,
     /// Answers to give instead of serving: (method, path fragment, status,
@@ -69,12 +67,9 @@ impl FakeCloud {
         let (thread_server, thread_state) = (Arc::clone(&server), Arc::clone(&state));
         std::thread::spawn(move || {
             for mut request in thread_server.incoming_requests() {
-                let mut body = Vec::new();
-                let _ = request.as_reader().read_to_end(&mut body);
-                // Sync pushes are gzipped.
-                let body: Value = serde_json::from_slice(&body)
-                    .or_else(|_| serde_json::from_reader(flate2::read::GzDecoder::new(&body[..])))
-                    .unwrap_or(Value::Null);
+                let mut body = String::new();
+                let _ = request.as_reader().read_to_string(&mut body);
+                let body: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
                 let mut state = thread_state.lock().unwrap();
                 let method = request.method().as_str().to_string();
                 let url = request.url().to_string();
@@ -319,16 +314,6 @@ fn handle(state: &mut State, method: &str, url: &str, body: &Value, user: &str) 
         (_, ["api", "agents", "tasks", key, action]) => {
             claim_route(state, method, key, action, body, user)
         }
-        ("POST", ["api", "sync", "push"]) => {
-            let rows = body["tasks"].as_array().cloned().unwrap_or_default();
-            let pushed = rows.len();
-            state.tasks.extend(rows.into_iter().map(|row| (row["id"].as_str().unwrap().to_string(), row)));
-            (200, json!({"synced": {"tasks": {"inserted": pushed, "updated": 0, "skipped": 0}}}))
-        }
-        ("GET", ["api", "sync", "task", id]) => match state.tasks.get(*id) {
-            Some(task) => (200, task.clone()),
-            None => (404, json!({"error": "Task not found"})),
-        },
         ("POST", ["api", "peer-messages"]) => send(state, body),
         ("POST", ["api", "peer-messages", "claim"]) => claim_messages(state, body),
         ("POST", ["api", "peer-messages", "ack"]) => ack(state, body),

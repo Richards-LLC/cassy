@@ -889,39 +889,13 @@ impl CloudSyncer {
             .restore_task_qa(root, store, &local, remote, &proofs.qa_receipts)
     }
 
-    /// Apply Cloud's copy of a task when Cloud has it parked. Returns Cloud's
-    /// status, or `None` when Cloud has no such task.
     pub fn pull_task_park(
         &self,
         store: &dyn TaskStore,
         task_id: &str,
     ) -> Result<Option<TaskStatus>, CasError> {
-        self.pull_one_task(store, task_id, "refresh parked task", "merge_task_pull", |status| {
-            status == TaskStatus::AwaitingMerge
-        })
-    }
-
-    /// Save Cloud's copy of a task this store does not have, whatever its
-    /// status. Returns whether Cloud has it.
-    pub fn pull_missing_task(
-        &self,
-        store: &dyn TaskStore,
-        task_id: &str,
-    ) -> Result<bool, CasError> {
-        self.pull_one_task(store, task_id, "fetch missing task", "missing_task_pull", |_| true)
-            .map(|status| status.is_some())
-    }
-
-    fn pull_one_task(
-        &self,
-        store: &dyn TaskStore,
-        task_id: &str,
-        operation: &str,
-        source: &str,
-        applies: impl Fn(TaskStatus) -> bool,
-    ) -> Result<Option<TaskStatus>, CasError> {
         let root = self.queue.cas_dir();
-        crate::store::detect::guard_implicit_worktree_write(root, operation)?;
+        crate::store::detect::guard_implicit_worktree_write(root, "refresh parked task")?;
         let project = self.personal_push_project_id()?;
         let team = self.cloud_config.active_team_id();
         self.cloud_config.validate_team_only().map_err(CasError::Other)?;
@@ -965,7 +939,7 @@ impl CloudSyncer {
         if self.park_task_id_clash(store, &raw, &task, &project)? {
             return Err(CasError::Other(format!("Cloud holds a different task under {task_id}")));
         }
-        if !applies(task.status) {
+        if task.status != TaskStatus::AwaitingMerge {
             return Ok(Some(task.status));
         }
         let provenance = take_rendered_provenance(&mut task.notes, rendered);
@@ -975,7 +949,7 @@ impl CloudSyncer {
         self.begin_pull(self.cloud_config.active_team_id().as_deref());
         self.save_with_provenance(store, task_id, provenance.as_deref(), |store| {
             self.upsert_task_with_owner_preference(
-                store, task.clone(), true, strategy, &sync_id, source,
+                store, task.clone(), true, strategy, &sync_id, "merge_task_pull",
             )
         })?;
         self.restore_task_proofs(Some(root), store, &task, true, &proofs)?;

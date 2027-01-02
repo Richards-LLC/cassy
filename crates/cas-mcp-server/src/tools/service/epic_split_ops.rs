@@ -16,24 +16,6 @@
 use crate::cloud::epic_split::{self, Caller};
 use crate::tools::service::imports::*;
 
-/// Save one task row this database lacks from Cassy Cloud. Returns whether
-/// Cloud has it.
-fn fetch_missing_task(
-    cas_root: &std::path::Path,
-    task_id: &str,
-) -> Result<bool, crate::error::CasError> {
-    use crate::cloud::{CloudConfig, CloudSyncer, CloudSyncerConfig, SyncQueue};
-
-    let config = CloudConfig::load_from_cas_dir(cas_root)?;
-    let queue = SyncQueue::open(cas_root)?;
-    queue.init()?;
-    let syncer = CloudSyncer::new(std::sync::Arc::new(queue), config, CloudSyncerConfig {
-        timeout: std::time::Duration::from_secs(5),
-        ..Default::default()
-    });
-    syncer.pull_missing_task(crate::store::open_task_store_local(cas_root)?.as_ref(), task_id)
-}
-
 impl CasService {
     pub(super) async fn factory_epic_split(
         &self,
@@ -75,13 +57,10 @@ impl CasService {
         let ttl_secs = req.ttl_secs;
 
         let outcome = tokio::task::spawn_blocking(move || -> Result<String, String> {
-            let fetch_row = |task_id: &str| {
-                fetch_missing_task(&cas_root, task_id).map_err(|error| error.to_string())
-            };
             match (decision.as_deref(), id) {
                 (Some(decision), Some(id)) => match decision {
-                    "accept" => epic_split::answer(&cas_root, &caller, &id, true, reason.as_deref(), &fetch_row),
-                    "reject" => epic_split::answer(&cas_root, &caller, &id, false, reason.as_deref(), &fetch_row),
+                    "accept" => epic_split::answer(&cas_root, &caller, &id, true, reason.as_deref()),
+                    "reject" => epic_split::answer(&cas_root, &caller, &id, false, reason.as_deref()),
                     "cancel" => epic_split::cancel(&cas_root, &caller, &id, reason.as_deref()),
                     "release" => match task_id.as_deref() {
                         Some(task_id) => epic_split::release_moved_child(&cas_root, &caller, &id, task_id),

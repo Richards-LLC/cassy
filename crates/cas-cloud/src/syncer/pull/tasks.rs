@@ -10,7 +10,7 @@ use super::scope::{
 };
 use super::{TaskProofs, record_parked_pull_row, revision_reconciliation_required, unsaved_row_error};
 use crate::syncer::{
-    CloudSyncer, ConflictAction, ConflictResolution, SyncResult, TaskStatusTransition, UpsertResult,
+    CloudSyncer, ConflictAction, ConflictResolution, KeptRevisions, SyncResult, TaskStatusTransition, UpsertResult,
 };
 use crate::{EntityType, PULL_ID_COLLISION, is_task_id_clash};
 use crate::error::CasError;
@@ -34,7 +34,7 @@ pub(super) fn task_wire_is_owner(raw: &serde_json::Value) -> bool {
     })
 }
 
-fn task_wire_updated_at(raw: &serde_json::Value) -> Option<DateTime<Utc>> {
+pub(super) fn task_wire_updated_at(raw: &serde_json::Value) -> Option<DateTime<Utc>> {
     raw.get("updated_at")
         .or_else(|| raw.get("updatedAt"))
         .and_then(serde_json::Value::as_str)
@@ -181,6 +181,34 @@ pub(super) struct TaskPull<'a> {
     pub strategy: Option<ConflictResolution>,
     pub sync_id: &'a str,
     pub source: &'static str,
+}
+
+/// What a pull does with a task row that exists locally. Deciding it writes nothing, so a
+/// preview and the pull that follows share the decision.
+pub(super) enum TaskPlan {
+    Keep { skipped: &'static str, journal: KeptTask },
+    Replace { row: Box<Task>, winner: &'static str, strategy: &'static str },
+    /// A parked local task takes only the peer's target correction.
+    CorrectPark(Box<Task>),
+}
+
+/// What the conflict journal records about a kept local task.
+pub(super) enum KeptTask {
+    Nothing,
+    Lifecycle,
+    DeliveryRegression,
+    NotOwner,
+    UnsentEdit(KeptRevisions),
+}
+
+impl TaskPlan {
+    fn keep(skipped: &'static str, journal: KeptTask) -> Self {
+        Self::Keep { skipped, journal }
+    }
+
+    fn replace(row: Task, winner: &'static str, strategy: &'static str) -> Self {
+        Self::Replace { row: Box::new(row), winner, strategy }
+    }
 }
 
 /// Merge append-only task-note blocks without allowing a whole-row conflict
@@ -604,6 +632,61 @@ fn has_explicit_remote_reopen_except(local: &Task, remote: &Task, correction: Op
     })
 }
 
+/// Whether both rows are tasks of this project.
+fn both_owned(local: &Task, remote: &Task, project_id: &str) -> bool {
+    [local, remote].into_iter().all(|task| {
+        task.origin_project.as_deref().is_some_and(|origin| project_ids_match(origin, project_id))
+    })
+}
+
+/// Whether `remote` is another task of this project under `local`'s id.
+pub(super) fn is_other_task(local: &Task, remote: &Task, project_id: &str) -> bool {
+    both_owned(local, remote, project_id)
+        && is_task_id_clash((&local.title, local.created_at), (&remote.title, remote.created_at))
+}
+
+/// Whether a pull that kept `local` may also settle its Cloud revision.
+///
+/// GH #2318: a delivery regression is a settled local-wins decision,
+/// like a lifecycle timestamp. Without it a parked or closed local row
+/// never adopts the cloud revision that rejected its push.
+pub(super) fn can_settle_task(
+    local: &Task,
+    remote: &Task,
+    incoming_is_owner: bool,
+    skipped: &str,
+) -> bool {
+    incoming_is_owner
+        && local.origin_project.as_deref().zip(remote.origin_project.as_deref())
+            .is_some_and(|(local, remote)| project_ids_match(local, remote))
+        && matches!(skipped, "local_conflict" | "lifecycle_timestamp" | "delivery_lifecycle_event")
+}
+
+/// The row that settling a kept `local` task saves, if it changes, and whether
+/// that is Cloud's outcome. `refused`: Cloud refused this task's upload.
+pub(super) fn settled_task(local: &Task, remote: &Task, refused: bool) -> Option<(Task, bool)> {
+    let replay_park = refused && local.status == TaskStatus::AwaitingMerge;
+    let adopts_remote = replay_park
+        && !matches!(remote.status, TaskStatus::Open | TaskStatus::InProgress);
+    // The one exception to the conflict rule: when Cloud refused a park,
+    // Cloud's text wins and the replaced local copy goes to `cas cloud
+    // conflicts`. A park moves the task's clock like a text edit, so the
+    // two cannot be told apart, and a lead's edit must survive the park.
+    let mut merged = if replay_park { remote.clone() } else { local.clone() };
+    if replay_park && !adopts_remote {
+        merged.status = local.status;
+        merged.branch = local.branch.clone();
+        merged.pending_verification = local.pending_verification;
+        merged.pending_worktree_merge = local.pending_worktree_merge;
+        merged.deliverables.factory_branch_anchor = local.deliverables.factory_branch_anchor.clone();
+        merged.deliverables.parked_branch = local.deliverables.parked_branch.clone();
+        merged.deliverables.parked_close_reason = local.deliverables.parked_close_reason.clone();
+        merged.deliverables.delivery_cycle = local.deliverables.delivery_cycle;
+    }
+    merged.notes = merge_task_notes(&local.notes, &remote.notes);
+    (replay_park || merged.notes != local.notes).then_some((merged, adopts_remote))
+}
+
 fn append_imported_park_provenance(task: &mut Task, sync_id: &str, source: &str) {
     if task.status != cas_types::TaskStatus::AwaitingMerge { return }
     let note = format!("[{}] [CAS_SYNC_STATUS] sync_id={sync_id} source={source} prior_status=not_present applied_status=awaiting_merge observer_machine={} observed_at={}",
@@ -968,10 +1051,9 @@ impl CloudSyncer {
         remote: &Task,
         current_project_id: &str,
     ) -> Result<bool, CasError> {
-        let owned = |task: &Task| {
-            task.origin_project.as_deref().is_some_and(|origin| project_ids_match(origin, current_project_id))
-        };
-        let Some(local) = local_task(task_store, &remote.id)?.filter(|local| owned(local) && owned(remote)) else {
+        let Some(local) = local_task(task_store, &remote.id)?
+            .filter(|local| both_owned(local, remote, current_project_id))
+        else {
             return Ok(false);
         };
         if is_task_id_clash((&local.title, local.created_at), (&remote.title, remote.created_at)) {
@@ -1051,6 +1133,7 @@ impl CloudSyncer {
         Ok(())
     }
 
+    #[cfg(test)]
     fn upsert_owner_task(
         &self,
         store: &dyn TaskStore,
@@ -1058,32 +1141,71 @@ impl CloudSyncer {
         sync_id: &str,
         source: &str,
     ) -> Result<UpsertResult, CasError> {
-        match store.get(&task.id) {
-            Ok(local) => {
-                if rejects_delivery_regression(&local, &task) {
-                    self.record_delivery_regression_conflict(&local, &task)?;
-                    return Ok(UpsertResult::Skipped("delivery_lifecycle_event"));
-                }
-                if !local.lifecycle_matches(&task) && task.updated_at <= local.updated_at {
-                    self.record_task_lifecycle_conflict(&local, &task, "lifecycle_timestamp")?;
-                    return Ok(UpsertResult::Skipped("lifecycle_timestamp"));
-                }
-                let notes_differ = local.notes != task.notes;
-                let mut merged = task;
-                if notes_differ {
-                    merged.notes = merge_task_notes(&local.notes, &merged.notes);
-                }
-                append_sync_status_provenance(&mut merged, &local, sync_id, source);
-                self.apply_task_from_sync(store, &merged, &local, "owner", "owner_wins")
-            }
-            Err(cas_store::StoreError::TaskNotFound(_)) => {
-                let mut task = task;
-                append_imported_park_provenance(&mut task, sync_id, source);
-                store.add(&task)?;
-                Ok(UpsertResult::Created)
-            }
-            Err(e) => Err(e.into()),
+        self.save_planned(store, task, sync_id, source, |local, task| {
+            Ok(self.plan_owner_task(local, task, sync_id, source))
+        })
+    }
+
+    fn plan_owner_task(
+        &self,
+        local: &Task,
+        task: &Task,
+        sync_id: &str,
+        source: &str,
+    ) -> TaskPlan {
+        if rejects_delivery_regression(local, task) {
+            return TaskPlan::keep("delivery_lifecycle_event", KeptTask::DeliveryRegression);
         }
+        if !local.lifecycle_matches(task) && task.updated_at <= local.updated_at {
+            return TaskPlan::keep("lifecycle_timestamp", KeptTask::Lifecycle);
+        }
+        let mut merged = task.clone();
+        if local.notes != task.notes {
+            merged.notes = merge_task_notes(&local.notes, &merged.notes);
+        }
+        append_sync_status_provenance(&mut merged, local, sync_id, source);
+        TaskPlan::replace(merged, "owner", "owner_wins")
+    }
+
+    /// Create a pulled `task`, or carry out what `plan` decides for it against
+    /// the local one.
+    fn save_planned(
+        &self,
+        store: &dyn TaskStore,
+        mut task: Task,
+        sync_id: &str,
+        source: &str,
+        plan: impl FnOnce(&Task, &Task) -> Result<TaskPlan, CasError>,
+    ) -> Result<UpsertResult, CasError> {
+        let Some(local) = local_task(store, &task.id)? else {
+            append_imported_park_provenance(&mut task, sync_id, source);
+            store.add(&task)?;
+            return Ok(UpsertResult::Created);
+        };
+        let (skipped, journal) = match plan(&local, &task)? {
+            TaskPlan::Keep { skipped, journal } => (skipped, journal),
+            TaskPlan::Replace { row, winner, strategy } => {
+                return self.apply_task_from_sync(store, &row, &local, winner, strategy);
+            }
+            TaskPlan::CorrectPark(projected) => {
+                return self.apply_correction_to_local_park(store, &local, &task, *projected);
+            }
+        };
+        match journal {
+            KeptTask::Nothing => {}
+            KeptTask::Lifecycle => self.record_task_lifecycle_conflict(&local, &task, skipped)?,
+            KeptTask::DeliveryRegression => self.record_delivery_regression_conflict(&local, &task)?,
+            KeptTask::NotOwner => {
+                let discarded = serde_json::to_value(&task).map_err(|error| {
+                    CasError::Other(format!("Could not serialize owner sync conflict: {error}"))
+                })?;
+                self.record_owner_conflict_value(&task.id, &discarded)?;
+            }
+            KeptTask::UnsentEdit(revisions) => {
+                self.journal_unsent_edit(EntityType::Task, &task.id, &task, revisions)?;
+            }
+        }
+        Ok(UpsertResult::Skipped(skipped))
     }
 
     /// Apply owner identity before the ordinary timestamp/strategy resolver.
@@ -1101,94 +1223,98 @@ impl CloudSyncer {
         sync_id: &str,
         source: &str,
     ) -> Result<UpsertResult, CasError> {
-        if let Some(local) = local_task(store, &task.id)? {
-            let origins_differ = match (
-                local.origin_project.as_deref(),
-                task.origin_project.as_deref(),
-            ) {
-                (Some(local), Some(incoming)) => !project_ids_match(local, incoming),
-                (None, None) => false,
-                _ => true,
-            };
-            if incoming_is_owner && !origins_differ
-                && let Some(mut projected) = parked_retarget_projection(&local, &task)
-            {
-                if let Some(row) = self.queue.kept_parked_retarget(&local.id)? {
-                    let kept: TaskLifecycleConflict = serde_json::from_str(&row)?;
-                    if local.lifecycle_matches(&kept.local)
-                        && task.lifecycle_matches(&kept.rejected_remote)
-                    {
-                        return Ok(UpsertResult::Skipped("parked_retarget_kept_local"));
-                    }
-                }
-                if strategy == Some(ConflictResolution::LocalWins) {
-                    self.record_task_lifecycle_conflict(&local, &task, "parked_retarget_local_wins")?;
-                    return Ok(UpsertResult::Skipped("parked_retarget_local_wins"));
-                }
-                if local.status == TaskStatus::Open
-                    && let Err(error) = self
-                        .pull_hooks
-                        .verify_live_parked_source(self.queue.cas_dir(), &projected)
+        self.save_planned(store, task, sync_id, source, |local, task| {
+            self.plan_task(local, task, incoming_is_owner, strategy, sync_id, source)
+        })
+    }
+
+    /// Decide what [`Self::upsert_task_with_owner_preference`] does.
+    pub(super) fn plan_task(
+        &self,
+        local: &Task,
+        task: &Task,
+        incoming_is_owner: bool,
+        strategy: Option<ConflictResolution>,
+        sync_id: &str,
+        source: &str,
+    ) -> Result<TaskPlan, CasError> {
+        let origins_differ = match (
+            local.origin_project.as_deref(),
+            task.origin_project.as_deref(),
+        ) {
+            (Some(local), Some(incoming)) => !project_ids_match(local, incoming),
+            (None, None) => false,
+            _ => true,
+        };
+        if incoming_is_owner && !origins_differ
+            && let Some(mut projected) = parked_retarget_projection(local, task)
+        {
+            if let Some(row) = self.queue.kept_parked_retarget(&local.id)? {
+                let kept: TaskLifecycleConflict = serde_json::from_str(&row)?;
+                if local.lifecycle_matches(&kept.local)
+                    && task.lifecycle_matches(&kept.rejected_remote)
                 {
-                    tracing::warn!(task_id = %local.id, %error, "Peer park source could not be confirmed");
-                    self.record_task_lifecycle_conflict(&local, &task, "parked_retarget_source_unconfirmed")?;
-                    return Ok(UpsertResult::Skipped("parked_retarget_source_unconfirmed"));
+                    return Ok(TaskPlan::keep("parked_retarget_kept_local", KeptTask::Nothing));
                 }
-                append_sync_status_provenance(&mut projected, &local, sync_id, source);
-                if local.status == TaskStatus::AwaitingMerge {
-                    return self.apply_correction_to_local_park(store, &local, &task, projected);
-                }
-                return self.apply_task_from_sync(store, &projected, &local, "merged", "parked_retarget");
             }
-            if local.status == TaskStatus::AwaitingMerge
-                && incoming_is_owner && !origins_differ
-                && !peer_close_ends_local_park(&local, &task)
-                && self.queue.task_has_revision_conflict(&task.id, self.pulled_team().as_deref())?
-                && (task.deliverables.delivery_cycle > local.deliverables.delivery_cycle
-                    || has_explicit_remote_reopen(&local, &task)
-                    || (task.deliverables.factory_branch_anchor != local.deliverables.factory_branch_anchor
-                        && (task.deliverables.factory_branch_anchor.is_some()
-                            || !matches!(task.status, TaskStatus::Open | TaskStatus::InProgress))))
+            if strategy == Some(ConflictResolution::LocalWins) {
+                return Ok(TaskPlan::keep("parked_retarget_local_wins", KeptTask::Lifecycle));
+            }
+            if local.status == TaskStatus::Open
+                && let Err(error) = self
+                    .pull_hooks
+                    .verify_live_parked_source(self.queue.cas_dir(), &projected)
             {
-                self.record_task_lifecycle_conflict(&local, &task, "revision_lifecycle_conflict")?;
-                return Ok(UpsertResult::Skipped("revision_lifecycle_conflict"));
+                tracing::warn!(task_id = %local.id, %error, "Peer park source could not be confirmed");
+                return Ok(TaskPlan::keep("parked_retarget_source_unconfirmed", KeptTask::Lifecycle));
             }
-            if incoming_is_owner && !origins_differ
-                && strategy != Some(ConflictResolution::LocalWins)
-                && let Some(mut projected) = receipted_park_projection(&local, &task)
-            {
-                append_sync_status_provenance(&mut projected, &local, sync_id, source);
-                return self.apply_task_from_sync(store, &projected, &local,
-                    "merged", "receipted_park");
+            append_sync_status_provenance(&mut projected, local, sync_id, source);
+            if local.status == TaskStatus::AwaitingMerge {
+                return Ok(TaskPlan::CorrectPark(Box::new(projected)));
             }
-            if incoming_is_owner && !origins_differ
-                && strategy != Some(ConflictResolution::LocalWins)
-                && let Some(mut projected) = receipted_terminal_projection(&local, &task)
-            {
-                append_sync_status_provenance(&mut projected, &local, sync_id, source);
-                return self.apply_task_from_sync(store, &projected, &local,
-                    "merged", "receipted_terminal");
+            return Ok(TaskPlan::replace(projected, "merged", "parked_retarget"));
+        }
+        if local.status == TaskStatus::AwaitingMerge
+            && incoming_is_owner && !origins_differ
+            && !peer_close_ends_local_park(local, task)
+            && self.queue.task_has_revision_conflict(&task.id, self.pulled_team().as_deref())?
+            && (task.deliverables.delivery_cycle > local.deliverables.delivery_cycle
+                || has_explicit_remote_reopen(local, task)
+                || (task.deliverables.factory_branch_anchor != local.deliverables.factory_branch_anchor
+                    && (task.deliverables.factory_branch_anchor.is_some()
+                        || !matches!(task.status, TaskStatus::Open | TaskStatus::InProgress))))
+        {
+            return Ok(TaskPlan::keep("revision_lifecycle_conflict", KeptTask::Lifecycle));
+        }
+        if incoming_is_owner && !origins_differ
+            && strategy != Some(ConflictResolution::LocalWins)
+            && let Some(mut projected) = receipted_park_projection(local, task)
+        {
+            append_sync_status_provenance(&mut projected, local, sync_id, source);
+            return Ok(TaskPlan::replace(projected, "merged", "receipted_park"));
+        }
+        if incoming_is_owner && !origins_differ
+            && strategy != Some(ConflictResolution::LocalWins)
+            && let Some(mut projected) = receipted_terminal_projection(local, task)
+        {
+            append_sync_status_provenance(&mut projected, local, sync_id, source);
+            return Ok(TaskPlan::replace(projected, "merged", "receipted_terminal"));
+        }
+        if incoming_is_owner && origins_differ {
+            return Ok(self.plan_owner_task(local, task, sync_id, source));
+        }
+        if !incoming_is_owner && origins_differ && local.origin_project.is_some() {
+            // Preserve the existing terminal guard's conflict strategy and
+            // audit shape for an active row attempting to reopen a close.
+            if local.is_terminal() && !task.is_terminal() {
+                return self.plan_task_by_strategy(
+                    local, task, strategy.unwrap_or_default(), sync_id, source,
+                );
             }
-            if incoming_is_owner && origins_differ {
-                return self.upsert_owner_task(store, task, sync_id, source);
-            }
-            if !incoming_is_owner && origins_differ && local.origin_project.is_some() {
-                // Preserve the existing terminal guard's conflict strategy and
-                // audit shape for an active row attempting to reopen a close.
-                if local.is_terminal() && !task.is_terminal() {
-                    return self.upsert_task_with_strategy(
-                        store, task, strategy.unwrap_or_default(), sync_id, source,
-                    );
-                }
-                let discarded = serde_json::to_value(&task).map_err(|error| {
-                    CasError::Other(format!("Could not serialize owner sync conflict: {error}"))
-                })?;
-                self.record_owner_conflict_value(&task.id, &discarded)?;
-                return Ok(UpsertResult::Skipped("local_conflict"));
-            }
+            return Ok(TaskPlan::keep("local_conflict", KeptTask::NotOwner));
         }
 
-        self.upsert_task_with_strategy(store, task, strategy.unwrap_or_default(), sync_id, source)
+        self.plan_task_by_strategy(local, task, strategy.unwrap_or_default(), sync_id, source)
     }
 
     /// Returns `Updated` when settlement wrote the local row, so the pull
@@ -1208,15 +1334,8 @@ impl CloudSyncer {
         let pulled_team = self.pulled_team();
         if revision.is_none() && !matches!(outcome, Ok(UpsertResult::Updated)) { return Ok(None) }
         let local = store.get(&remote.id)?;
-        // GH #2318: a delivery regression is a settled local-wins decision,
-        // like a lifecycle timestamp. Without it a parked or closed local row
-        // never adopts the cloud revision that rejected its push.
-        let can_reconcile = incoming_is_owner
-            && local.origin_project.as_deref().zip(remote.origin_project.as_deref())
-                .is_some_and(|(local, remote)| project_ids_match(local, remote))
-            && matches!(outcome, Ok(UpsertResult::Skipped(
-                "local_conflict" | "lifecycle_timestamp" | "delivery_lifecycle_event"
-            )));
+        let can_reconcile = matches!(outcome, Ok(UpsertResult::Skipped(skipped))
+            if can_settle_task(&local, remote, incoming_is_owner, skipped));
         // A store veto may represent an in-flight delivery, live execution or
         // a concurrent mutation. It is not a settled local-wins decision and
         // must stay an explicit conflict until that authority permits a pull.
@@ -1224,49 +1343,29 @@ impl CloudSyncer {
             && self.queue.task_has_revision_conflict(&remote.id, pulled_team.as_deref())?;
         let replay_park = refused && local.status == TaskStatus::AwaitingMerge;
         let mut applied = None;
-        if can_reconcile {
-            let adopts_remote = replay_park
-                && !matches!(remote.status, TaskStatus::Open | TaskStatus::InProgress);
-            // The one exception to the conflict rule: when Cloud refused a park,
-            // Cloud's text wins and the replaced local copy goes to `cas cloud
-            // conflicts`. A park moves the task's clock like a text edit, so the
-            // two cannot be told apart, and a lead's edit must survive the park.
-            let mut merged = if replay_park { remote.clone() } else { local.clone() };
-            if replay_park && !adopts_remote {
-                merged.status = local.status;
-                merged.branch = local.branch.clone();
-                merged.pending_verification = local.pending_verification;
-                merged.pending_worktree_merge = local.pending_worktree_merge;
-                merged.deliverables.factory_branch_anchor = local.deliverables.factory_branch_anchor.clone();
-                merged.deliverables.parked_branch = local.deliverables.parked_branch.clone();
-                merged.deliverables.parked_close_reason = local.deliverables.parked_close_reason.clone();
-                merged.deliverables.delivery_cycle = local.deliverables.delivery_cycle;
+        if can_reconcile && let Some((mut merged, adopts_remote)) = settled_task(&local, remote, refused) {
+            if merged.status != local.status {
+                append_sync_status_provenance(&mut merged, &local, sync_id, source);
             }
-            merged.notes = merge_task_notes(&local.notes, &remote.notes);
-            if replay_park || merged.notes != local.notes {
-                if merged.status != local.status {
-                    append_sync_status_provenance(&mut merged, &local, sync_id, source);
-                }
-                let written = self.apply_task_from_sync(
-                    store, &merged, &local,
-                    if adopts_remote { "remote" } else { "merged" },
-                    "revision_settlement",
+            let written = self.apply_task_from_sync(
+                store, &merged, &local,
+                if adopts_remote { "remote" } else { "merged" },
+                "revision_settlement",
+            )?;
+            if !matches!(written, UpsertResult::Updated) {
+                self.queue.park_revision_conflicts(
+                    EntityType::Task, &remote.id, pulled_team.as_deref(), self.config.max_retries,
                 )?;
-                if !matches!(written, UpsertResult::Updated) {
-                    self.queue.park_revision_conflicts(
-                        EntityType::Task, &remote.id, pulled_team.as_deref(), self.config.max_retries,
-                    )?;
-                    result.errors.push(revision_reconciliation_required(EntityType::Task.as_str(), &remote.id));
-                    return Ok(None);
-                }
-                if adopts_remote {
-                    result.conflicts_resolved += 1;
-                    result.conflicts_resolved_remote += 1;
-                } else {
-                    result.record_local_conflict();
-                }
-                applied = Some(UpsertResult::Updated);
+                result.errors.push(revision_reconciliation_required(EntityType::Task.as_str(), &remote.id));
+                return Ok(None);
             }
+            if adopts_remote {
+                result.conflicts_resolved += 1;
+                result.conflicts_resolved_remote += 1;
+            } else {
+                result.record_local_conflict();
+            }
+            applied = Some(UpsertResult::Updated);
         }
         // A settled park took Cloud's text, so that counts as replaced.
         let replaced = Ok(UpsertResult::Updated);
@@ -1594,6 +1693,7 @@ impl CloudSyncer {
         }
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     fn upsert_task_with_strategy(
         &self,
         store: &dyn TaskStore,
@@ -1602,59 +1702,47 @@ impl CloudSyncer {
         sync_id: &str,
         source: &str,
     ) -> Result<UpsertResult, CasError> {
-        match store.get(&task.id) {
-            Ok(local) => {
-                if rejects_delivery_regression(&local, &task) {
-                    self.record_delivery_regression_conflict(&local, &task)?;
-                    return Ok(UpsertResult::Skipped("delivery_lifecycle_event"));
-                }
-                if !local.lifecycle_matches(&task) && task.updated_at <= local.updated_at {
-                    self.record_task_lifecycle_conflict(&local, &task, "lifecycle_timestamp")?;
-                    return Ok(UpsertResult::Skipped("lifecycle_timestamp"));
-                }
-                let action = self.resolve_conflict(
-                    EntityType::Task,
-                    &task.id,
-                    local.updated_at,
-                    task.updated_at,
-                    &task,
-                    false,
-                    strategy,
-                )?;
+        self.save_planned(store, task, sync_id, source, |local, task| {
+            self.plan_task_by_strategy(local, task, strategy, sync_id, source)
+        })
+    }
 
-                match action {
-                    ConflictAction::UseRemote => {
-                        let notes_differ = local.notes != task.notes;
-                        let mut merged = task;
-                        if notes_differ {
-                            merged.notes = merge_task_notes(&local.notes, &merged.notes);
-                        }
-                        append_sync_status_provenance(&mut merged, &local, sync_id, source);
-                        self.apply_task_from_sync(
-                            store,
-                            &merged,
-                            &local,
-                            if notes_differ { "merged" } else { "remote" },
-                            if notes_differ {
-                                "notes_union"
-                            } else {
-                                strategy.as_str()
-                            },
-                        )
-                    }
-                    ConflictAction::UseLocal | ConflictAction::Skip => {
-                        Ok(UpsertResult::Skipped("local_conflict"))
-                    }
+    fn plan_task_by_strategy(
+        &self,
+        local: &Task,
+        task: &Task,
+        strategy: ConflictResolution,
+        sync_id: &str,
+        source: &str,
+    ) -> Result<TaskPlan, CasError> {
+        if rejects_delivery_regression(local, task) {
+            return Ok(TaskPlan::keep("delivery_lifecycle_event", KeptTask::DeliveryRegression));
+        }
+        if !local.lifecycle_matches(task) && task.updated_at <= local.updated_at {
+            return Ok(TaskPlan::keep("lifecycle_timestamp", KeptTask::Lifecycle));
+        }
+        let (action, unsent) = self.decide_conflict(
+            EntityType::Task, &task.id, local.updated_at, task.updated_at, false, strategy,
+        )?;
+        Ok(match action {
+            ConflictAction::UseRemote => {
+                let notes_differ = local.notes != task.notes;
+                let mut merged = task.clone();
+                if notes_differ {
+                    merged.notes = merge_task_notes(&local.notes, &merged.notes);
+                }
+                append_sync_status_provenance(&mut merged, local, sync_id, source);
+                if notes_differ {
+                    TaskPlan::replace(merged, "merged", "notes_union")
+                } else {
+                    TaskPlan::replace(merged, "remote", strategy.as_str())
                 }
             }
-            Err(cas_store::StoreError::TaskNotFound(_)) => {
-                let mut task = task;
-                append_imported_park_provenance(&mut task, sync_id, source);
-                store.add(&task)?;
-                Ok(UpsertResult::Created)
-            }
-            Err(e) => Err(e.into()),
-        }
+            ConflictAction::UseLocal | ConflictAction::Skip => TaskPlan::keep(
+                "local_conflict",
+                unsent.map_or(KeptTask::Nothing, KeptTask::UnsentEdit),
+            ),
+        })
     }
 }
 

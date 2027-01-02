@@ -3,6 +3,7 @@
 mod dependencies;
 use super::task_fixtures as fixtures;
 mod project_scope;
+mod pull_preview;
 pub(super) mod pull_rig;
 mod push;
 mod queued_edits;

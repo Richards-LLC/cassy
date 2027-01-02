@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
@@ -127,6 +127,37 @@ fn local_dependency_map(
         .into_iter()
         .map(|dependency| (dependency_entity_id(&dependency), dependency))
         .collect())
+}
+
+/// What the pulled edges would change here: the edges a pull adds, and the
+/// local ones it deletes with the time Cloud deleted them. `created` are the
+/// tasks that the same pull adds first.
+#[allow(clippy::type_complexity)]
+pub(super) fn dependency_changes(
+    raw_dependencies: &[serde_json::Value],
+    task_store: &dyn TaskStore,
+    current_project_id: &str,
+    created: &BTreeSet<String>,
+) -> Result<(Vec<(String, Dependency)>, Vec<(String, Dependency, DateTime<Utc>)>), CasError> {
+    let remote = remote_dependency_state(raw_dependencies, current_project_id);
+    let mut local = local_dependency_map(task_store)?;
+    let exists = |id: &str| -> Result<bool, CasError> {
+        Ok(created.contains(id) || local_task(task_store, id)?.is_some())
+    };
+    let mut added = Vec::new();
+    for (id, edge) in remote.live {
+        if !local.contains_key(&id) && exists(&edge.from_id)? && exists(&edge.to_id)? {
+            added.push((id, edge));
+        }
+    }
+    let deleted = remote
+        .deleted
+        .into_iter()
+        .filter_map(|(id, at)| Some((local.remove(&id)?, id, at)))
+        .filter(|(edge, _, at)| edge.created_at <= *at)
+        .map(|(edge, id, at)| (id, edge, at))
+        .collect();
+    Ok((added, deleted))
 }
 
 fn apply_task_dependencies(

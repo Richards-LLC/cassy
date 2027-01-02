@@ -5,7 +5,7 @@ use std::sync::Arc;
 use super::pull_rig::PullRig;
 use crate::EntityType;
 use crate::store::*;
-use crate::syncer::UNSENT_EDIT_KEPT;
+use crate::syncer::{PullOutcome, UNSENT_EDIT_KEPT};
 use crate::types::{Entry, Rule, Scope, Skill, Task, TaskStatus};
 
 /// The local edit, relative to the upload queue.
@@ -136,7 +136,8 @@ async fn pull_then_push(
             "pulled_at": "2026-12-01T12:10:00Z",
         })
     };
-    rig.answer(if again { vec![answer(0), answer(1)] } else { vec![answer(0)] });
+    // The preview below takes the first answer.
+    rig.answer(if again { vec![answer(0), answer(0), answer(1)] } else { vec![answer(0)] });
     for (id, kind) in IDS {
         if let Some(base) = base { rig.queue.record_revision(kind, id, base).unwrap(); }
     }
@@ -171,6 +172,18 @@ async fn pull_then_push(
     }
 
     let mut wrong = if edit == Delivered { rig.push().errors } else { Vec::new() };
+    let preview = rig.preview();
+    wrong.extend(preview.errors);
+    for (id, kind) in IDS {
+        let cloud_wins = cloud_wins && (time != Same || kind == EntityType::Rule);
+        let row = preview.rows.iter().find(|row| row.entity_id == id).unwrap();
+        if (row.outcome == PullOutcome::OverwriteLocal) != cloud_wins {
+            wrong.push(format!("{id} is previewed as {:?}", row.outcome));
+        }
+        if row.queued_edit != matches!(edit, Waiting | GivenUp) {
+            wrong.push(format!("{id} is previewed with queued_edit={}", row.queued_edit));
+        }
+    }
     wrong.extend(rig.pull().errors);
     if again { wrong.extend(rig.pull().errors); }
     let kept = [

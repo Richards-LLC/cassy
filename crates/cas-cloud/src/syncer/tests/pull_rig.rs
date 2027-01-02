@@ -229,6 +229,54 @@ impl PullRig {
         self.try_pull().unwrap()
     }
 
+    /// Preview the next pull on a queue that cannot be written.
+    pub fn preview(&self) -> crate::syncer::PullPreview {
+        use crate::store::*;
+        let root = &self.root;
+        let syncer = crate::syncer::CloudSyncer::new_with_pull_hooks(
+            Arc::new(SyncQueue::open_for_preview(root).unwrap()),
+            self.syncer.cloud_config.clone(),
+            self.syncer.config.clone(),
+            Some((Self::PROJECT.into(), root)),
+            &(),
+        );
+        syncer
+            .preview_pull(self.team.then_some(Self::TEAM), &crate::syncer::PullStores {
+                entries: &*open_store_local(root).unwrap(),
+                tasks: &*self.tasks,
+                rules: &*open_rule_store_local(root).unwrap(),
+                skills: &*open_skill_store_local(root).unwrap(),
+                specs: &*open_spec_store(root).unwrap(),
+                prompts: &*open_prompt_store(root).unwrap(),
+                file_changes: &*open_file_change_store(root).unwrap(),
+                commit_links: &*open_commit_link_store(root).unwrap(),
+            })
+            .unwrap()
+    }
+
+    /// Every row of every table, to show that nothing was written.
+    pub fn contents(&self) -> Vec<String> {
+        let db = rusqlite::Connection::open(self.root.join("cas.db")).unwrap();
+        let tables: Vec<String> = db
+            .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        let mut contents = Vec::new();
+        for table in tables {
+            let mut rows = db.prepare(&format!("SELECT * FROM \"{table}\"")).unwrap();
+            let columns = rows.column_count();
+            let mut rows = rows.query([]).unwrap();
+            while let Some(row) = rows.next().unwrap() {
+                let cells: Vec<_> = (0..columns).map(|i| row.get_ref(i).unwrap()).collect();
+                contents.push(format!("{table}: {cells:?}"));
+            }
+        }
+        contents
+    }
+
     pub fn try_pull(&self) -> Result<SyncResult, crate::error::CasError> {
         use crate::store::*;
         let root = &self.root;

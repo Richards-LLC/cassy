@@ -126,6 +126,84 @@ async fn cas_8095_team_only_enqueue_and_standalone_push_pull_make_zero_personal_
     server.verify().await;
 }
 
+/// GH #3086: `--full` with a filter clears no pull position, and a dry run
+/// reads a store that has never synced without creating its sync tables.
+#[tokio::test]
+async fn filtered_and_dry_run_pulls_leave_every_pull_position() {
+    use clap::Parser;
+    assert!(CloudPullArgs::try_parse_from(["pull", "--tasks-only", "--entries-only"]).is_err());
+    let team = "550e8400-e29b-41d4-a716-446655440000";
+    for team_only in [false, true] {
+        let server = MockServer::start().await;
+        let project = "cli-filtered-pull";
+        let row = |mut row: serde_json::Value| {
+            row["origin_project"] = project.into();
+            row["project_id"] = project.into();
+            row
+        };
+        let task = crate::types::Task::new("cas-filtered".into(), "from Cloud".into());
+        let entry = crate::types::Entry::new("p-filtered".into(), "from Cloud".into());
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "tasks": [row(serde_json::to_value(&task).unwrap())],
+                "entries": [row(serde_json::to_value(&entry).unwrap())],
+                "pulled_at": "2026-12-02T00:00:00Z",
+            })))
+            .mount(&server)
+            .await;
+        let temp = TempDir::new().unwrap();
+        let root = crate::store::init_cas_dir(temp.path()).unwrap();
+        crate::cloud::set_canonical_id_in_config_toml(&root, project).unwrap();
+        let mut config = crate::config::Config::load(&root).unwrap();
+        config.set("cloud.team_only", &team_only.to_string()).unwrap();
+        config.save(&root).unwrap();
+        let mut cloud = CloudConfig::default();
+        cloud.endpoint = server.uri();
+        cloud.token = Some("synthetic-test-token".into());
+        cloud.set_team(team, "fixture-team");
+        cloud.save_to_cas_dir(&root).unwrap();
+        tokio::task::spawn_blocking(move || {
+            let args = |flags: &[&str]| {
+                CloudPullArgs::try_parse_from([&["pull"], flags].concat()).unwrap()
+            };
+            let preview = args(&["--dry-run", "--full", "--tasks-only"]);
+            let scopes = super::pull_preview::preview_pull(&preview, &root).unwrap();
+            assert_eq!(scopes.len(), if team_only { 1 } else { 2 });
+            for scope in &scopes {
+                assert!(scope.since.is_none() && scope.errors.is_empty(), "{scope:?}");
+                let ids: Vec<_> = scope.rows.iter().map(|row| &*row.entity_id).collect();
+                assert_eq!(ids, ["cas-filtered"]);
+            }
+            let tables = || -> i64 {
+                rusqlite::Connection::open(root.join("cas.db")).unwrap().query_row(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE name IN ('sync_queue', 'sync_metadata')",
+                    [], |row| row.get(0),
+                ).unwrap()
+            };
+            assert_eq!(tables(), 0, "a dry run must not create the sync tables");
+
+            let queue = SyncQueue::open(&root).unwrap();
+            queue.init().unwrap();
+            let team_position = format!("last_team_pull_at_{team}_{project}");
+            let positions = ["last_pull_at", "last_knowledge_pull_at", &team_position];
+            for key in positions {
+                queue.set_metadata(key, "2026-12-01T00:00:00Z").unwrap();
+            }
+            let cli = crate::cli::try_parse_from_with_wordmark(["cas", "--json", "cloud", "pull"]).unwrap();
+            let summary = execute_pull_with_output(
+                &args(&["--full", "--entries-only"]), &cli, &root, false).unwrap();
+            require_complete_pull(&summary).unwrap();
+            for key in positions {
+                assert_eq!(queue.get_metadata(key).unwrap().as_deref(), Some("2026-12-01T00:00:00Z"), "{key}");
+            }
+            assert!(crate::store::open_store_local(&root).unwrap().get("p-filtered").is_ok());
+            assert!(crate::store::open_task_store_local(&root).unwrap().get("cas-filtered").is_err());
+        })
+        .await
+        .unwrap();
+    }
+}
+
 #[tokio::test]
 async fn sync_reports_a_held_knowledge_round_as_deferred_cas_2c75() {
     use clap::Parser;

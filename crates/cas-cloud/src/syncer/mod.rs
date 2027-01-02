@@ -21,6 +21,7 @@ pub use knowledge::{
 };
 pub mod pull;
 pub use pull::{
+    PullOutcome, PullPreview, PullPreviewCopy, PullPreviewRow, PullStores,
     SyncWarningSummary, collect_sync_warnings, entity_matches_project,
     contains_proposal_provenance_marker, record_pulled_accepted_proposal,
     render_task_proposal_provenance, take_rendered_provenance,
@@ -402,6 +403,9 @@ impl ConflictResolution {
 /// Journal strategy of a newer Cloud copy that lost to an edit not sent yet.
 pub const UNSENT_EDIT_KEPT: &str = "unsent_edit_kept";
 
+/// The local and the Cloud revision of a row whose unsent edit was kept.
+type KeptRevisions = (Option<i64>, Option<i64>);
+
 /// Action to take after conflict resolution
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -491,6 +495,29 @@ pub struct CloudSyncerConfig {
     pub max_payload_bytes: usize,
     /// Default conflict resolution strategy for team sync
     pub team_conflict_resolution: ConflictResolution,
+    /// Pull this collection only. The pull position covers every collection, so
+    /// such a pull reads it but never moves or clears it.
+    pub pull_only: Option<PullOnly>,
+    /// Ask for every row, whatever the pull position, and leave that position.
+    pub pull_full: bool,
+}
+
+/// The collection that `cas cloud pull --tasks-only` or `--entries-only` asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PullOnly {
+    Tasks,
+    Entries,
+}
+
+impl PullOnly {
+    /// The collection's name on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Tasks => "tasks",
+            Self::Entries => "entries",
+        }
+    }
 }
 
 impl Default for CloudSyncerConfig {
@@ -502,6 +529,8 @@ impl Default for CloudSyncerConfig {
             batch_size: 50,
             max_payload_bytes: 4 * 1024 * 1024,
             team_conflict_resolution: ConflictResolution::KeepRecent,
+            pull_only: None,
+            pull_full: false,
         }
     }
 }
@@ -705,25 +734,47 @@ impl CloudSyncer {
         &self.queue
     }
 
-    /// Resolve a pulled row against the local one: the only place that decides
-    /// it, for tasks, rules, skills and entries of either scope. The rule is on
-    /// [`Self::resolve_conflict_with_revisions`]. `remote_differs` says that the
-    /// two rows differ although their times may be equal.
-    ///
-    /// A Cloud copy that loses to an unsent edit goes to the conflict journal
-    /// when it is later than the edit, or newer than what this machine last
-    /// saw: the next push replaces it on Cloud.
+    /// Resolve a pulled row against the local one and journal a Cloud copy that
+    /// loses to an unsent edit; see [`Self::decide_conflict`].
     #[allow(clippy::too_many_arguments)]
     fn resolve_conflict<T: Serialize>(
         &self,
         entity: EntityType,
         entity_id: &str,
-        mut local_time: chrono::DateTime<chrono::Utc>,
+        local_time: chrono::DateTime<chrono::Utc>,
         remote_time: chrono::DateTime<chrono::Utc>,
         remote: &T,
         remote_differs: bool,
         strategy: ConflictResolution,
     ) -> Result<ConflictAction, CasError> {
+        let (action, unsent) = self.decide_conflict(
+            entity, entity_id, local_time, remote_time, remote_differs, strategy,
+        )?;
+        if let Some(revisions) = unsent {
+            self.journal_unsent_edit(entity, entity_id, remote, revisions)?;
+        }
+        Ok(action)
+    }
+
+    /// Decide between a pulled row and the local one, without writing: the only
+    /// place that decides it, for tasks, rules, skills and entries of either
+    /// scope. The rule is on [`Self::resolve_conflict_with_revisions`].
+    /// `remote_differs` says that the two rows differ although their times may
+    /// be equal.
+    ///
+    /// A Cloud copy that loses to an unsent edit goes to the conflict journal
+    /// when it is later than the edit, or newer than what this machine last
+    /// saw: the next push replaces it on Cloud. The revisions to journal it
+    /// with are returned.
+    fn decide_conflict(
+        &self,
+        entity: EntityType,
+        entity_id: &str,
+        mut local_time: chrono::DateTime<chrono::Utc>,
+        remote_time: chrono::DateTime<chrono::Utc>,
+        remote_differs: bool,
+        strategy: ConflictResolution,
+    ) -> Result<(ConflictAction, Option<KeptRevisions>), CasError> {
         let keep_recent = strategy == ConflictResolution::KeepRecent;
         let local_revision = match self.queue.revision(entity, entity_id) {
             Ok(revision) => revision,
@@ -752,16 +803,23 @@ impl CloudSyncer {
             entity.as_str(), entity_id, local_time, remote_time, local_revision, remote_revision,
             waiting.is_some(), remote_differs, strategy,
         );
-        if waiting.is_some() && action != ConflictAction::UseRemote
-            && (remote_revision > local_revision || remote_time > local_time)
-        {
-            let rejected = serde_json::json!({ "rejected_remote": remote, "reason": UNSENT_EDIT_KEPT });
-            self.queue.record_conflict(
-                entity.as_str(), entity_id, &rejected.to_string(), "local", UNSENT_EDIT_KEPT,
-                local_revision, remote_revision,
-            )?;
-        }
-        Ok(action)
+        let replaces_newer = waiting.is_some() && action != ConflictAction::UseRemote
+            && (remote_revision > local_revision || remote_time > local_time);
+        Ok((action, replaces_newer.then_some((local_revision, remote_revision))))
+    }
+
+    fn journal_unsent_edit<T: Serialize>(
+        &self,
+        entity: EntityType,
+        entity_id: &str,
+        remote: &T,
+        (local_revision, remote_revision): KeptRevisions,
+    ) -> Result<(), CasError> {
+        let rejected = serde_json::json!({ "rejected_remote": remote, "reason": UNSENT_EDIT_KEPT });
+        self.queue.record_conflict(
+            entity.as_str(), entity_id, &rejected.to_string(), "local", UNSENT_EDIT_KEPT,
+            local_revision, remote_revision,
+        )
     }
 
     /// Stage the server revision carried by a row about to be applied.
@@ -891,7 +949,7 @@ enum UpsertResult {
 /// Entities are kept as raw JSON values so that per-entity project filtering can be applied
 /// before deserialization. This lets us reject entities from foreign projects even if the
 /// strongly-typed structs don't carry a `project_canonical_id` field.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 struct PullResponse {
     #[serde(default)]
     entries: Option<Vec<serde_json::Value>>,
@@ -935,10 +993,26 @@ struct PullResponse {
     pulled_at: Option<String>,
 }
 
+impl PullResponse {
+    /// Drop what a filtered pull did not ask for, in case Cloud sent it
+    /// anyway, and the position, which such a pull must not move.
+    fn keep_only(&mut self, only: PullOnly) {
+        let (tasks, entries) = (self.tasks.take(), self.entries.take());
+        *self = Self {
+            team_owned_project: self.team_owned_project.take(),
+            ..Default::default()
+        };
+        match only {
+            PullOnly::Tasks => self.tasks = tasks,
+            PullOnly::Entries => self.entries = entries,
+        }
+    }
+}
+
 /// Response from team pull endpoint
 ///
 /// Entities are kept as raw JSON values for the same reason as `PullResponse`.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 struct TeamPullResponse {
     #[serde(default)]
     entries: Option<Vec<serde_json::Value>>,
@@ -955,6 +1029,19 @@ struct TeamPullResponse {
     team_id: Option<String>,
     #[allow(dead_code)]
     status: Option<String>,
+}
+
+impl TeamPullResponse {
+    /// Drop what a filtered pull did not ask for, in case Cloud sent it
+    /// anyway, and the position, which such a pull must not move.
+    fn keep_only(&mut self, only: PullOnly) {
+        let (tasks, entries) = (self.tasks.take(), self.entries.take());
+        *self = Self::default();
+        match only {
+            PullOnly::Tasks => self.tasks = tasks,
+            PullOnly::Entries => self.entries = entries,
+        }
+    }
 }
 
 /// Response from team projects endpoint

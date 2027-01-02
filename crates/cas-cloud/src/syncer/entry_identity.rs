@@ -79,7 +79,7 @@ fn recovery_id_taken(local: &Entry, incoming: &Entry) -> bool {
     recovery && different_birth
 }
 
-fn existing_entry(store: &dyn Store, id: &str) -> Result<Option<Entry>, CasError> {
+pub(super) fn existing_entry(store: &dyn Store, id: &str) -> Result<Option<Entry>, CasError> {
     match store.get(id) {
         Ok(entry) => Ok(Some(entry)),
         Err(cas_store::StoreError::EntryNotFound(_)) => match store.get_archived(id) {
@@ -89,6 +89,26 @@ fn existing_entry(store: &dyn Store, id: &str) -> Result<Option<Entry>, CasError
         },
         Err(error) => Err(error.into()),
     }
+}
+
+/// Why `local` stays when `incoming` contests its Cloud key.
+pub(super) fn fold_conflict(local: &Entry, incoming: &Entry) -> Option<&'static str> {
+    if recovery_id_taken(local, incoming) {
+        Some("recovery_id_occupied")
+    } else if cloud_fold_id(&incoming.id) && !same_memory(local, incoming) {
+        Some("fold_conflict")
+    } else {
+        None
+    }
+}
+
+/// The local memory that holds `incoming`'s legacy counter id but is an
+/// independent one, so that `incoming` is saved under its recovery id.
+pub(super) fn other_memory(store: &dyn Store, incoming: &Entry) -> Result<Option<Entry>, CasError> {
+    if !legacy_counter_id(&incoming.id) {
+        return Ok(None);
+    }
+    Ok(existing_entry(store, &incoming.id)?.filter(|local| !same_memory(local, incoming)))
 }
 
 /// The saved entry, active or archived, as a push sends it.
@@ -112,13 +132,7 @@ impl CloudSyncer {
         remote_updated_at: DateTime<Utc>,
         warnings: &mut Vec<String>,
     ) -> Result<bool, CasError> {
-        let reason = if recovery_id_taken(local, incoming) {
-            "recovery_id_occupied"
-        } else if cloud_fold_id(&incoming.id) && !same_memory(local, incoming) {
-            "fold_conflict"
-        } else {
-            return Ok(false);
-        };
+        let Some(reason) = fold_conflict(local, incoming) else { return Ok(false) };
         let journal = serde_json::to_string(&serde_json::json!({
             "local": local, "incoming": incoming,
             "remote_updated_at": remote_updated_at, "reason": reason,
@@ -158,15 +172,9 @@ impl CloudSyncer {
         team_id: Option<&str>,
         row_origin: Option<&str>,
     ) -> Result<Entry, CasError> {
-        if !legacy_counter_id(&incoming.id) {
-            return Ok(incoming);
-        }
-        let Some(local) = existing_entry(store, &incoming.id)? else {
+        let Some(local) = other_memory(store, &incoming)? else {
             return Ok(incoming);
         };
-        if same_memory(&local, &incoming) {
-            return Ok(incoming);
-        }
         let source_id = incoming.id.clone();
         incoming.id = recovery_id(&incoming);
         let recovered = existing_entry(store, &incoming.id)?;

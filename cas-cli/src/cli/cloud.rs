@@ -9,7 +9,7 @@ use std::path::Path;
 use clap::{Args, Parser, Subcommand};
 
 use crate::cli::Cli;
-use crate::cloud::CloudConfig;
+use crate::cloud::{CloudConfig, CloudSyncerConfig, PullOnly};
 use crate::store::{
     open_commit_link_store, open_event_store, open_file_change_store, open_prompt_store,
     open_rule_store_local, open_skill_store_local, open_spec_store, open_store_local,
@@ -20,6 +20,7 @@ use crate::ui::theme::ActiveTheme;
 
 mod knowledge;
 pub(crate) mod pull_hooks;
+mod pull_preview;
 mod purge;
 mod queue;
 mod status;
@@ -249,17 +250,53 @@ pub struct CloudPushArgs {
 
 #[derive(Parser)]
 pub struct CloudPullArgs {
-    /// Pull only entries
-    #[arg(long)]
+    /// Pull only entries. The saved pull position stays, so the next
+    /// unfiltered pull still fetches everything else.
+    #[arg(long, conflicts_with = "tasks_only")]
     pub entries_only: bool,
 
-    /// Pull only tasks
-    #[arg(long)]
+    /// Pull only tasks, without their dependencies. The saved pull position
+    /// stays, so the next unfiltered pull still fetches everything else.
+    #[arg(long, conflicts_with = "entries_only")]
     pub tasks_only: bool,
 
     /// Pull all data (ignore last sync time)
     #[arg(long)]
     pub full: bool,
+
+    /// Compare local rows with Cloud and show what a pull would do with each
+    /// one, without changing anything here
+    #[arg(long)]
+    pub dry_run: bool,
+}
+
+impl CloudPullArgs {
+    /// An unfiltered pull.
+    fn everything(full: bool) -> Self {
+        Self { entries_only: false, tasks_only: false, full, dry_run: false }
+    }
+
+    fn only(&self) -> Option<PullOnly> {
+        if self.tasks_only {
+            Some(PullOnly::Tasks)
+        } else if self.entries_only {
+            Some(PullOnly::Entries)
+        } else {
+            None
+        }
+    }
+}
+
+/// The syncer settings of a pull. A filtered `--full` asks for every row but
+/// leaves the saved position, which covers the other collections too; an
+/// unfiltered one clears it instead.
+fn pull_config(args: &CloudPullArgs) -> CloudSyncerConfig {
+    let pull_only = args.only();
+    CloudSyncerConfig {
+        pull_only,
+        pull_full: args.full && pull_only.is_some(),
+        ..Default::default()
+    }
 }
 
 #[derive(Parser)]
@@ -461,6 +498,9 @@ pub fn execute(cmd: &CloudCommands, cli: &Cli, cas_root: &Path) -> anyhow::Resul
         CloudCommands::Queue(args) => execute_queue(args, cli, cas_root),
         CloudCommands::Conflicts(args) => execute_conflicts(args, cli, cas_root),
         CloudCommands::Push(args) => execute_push(args, cli, cas_root).map(|_| ()),
+        CloudCommands::Pull(args) if args.dry_run => {
+            pull_preview::execute_pull_preview(args, cli, cas_root)
+        }
         CloudCommands::Pull(args) => require_complete_pull(&execute_pull(args, cli, cas_root)?),
         CloudCommands::Sync(args) => execute_sync(args, cli, cas_root),
         CloudCommands::Team(cmd) => execute_team(cmd, cli, cas_root),
@@ -513,7 +553,7 @@ fn execute_pull_with_output(
 ) -> anyhow::Result<SyncSummary> {
     use std::sync::Arc;
 
-    use crate::cloud::{CloudSyncer, CloudSyncerConfig, SyncQueue};
+    use crate::cloud::{CloudSyncer, SyncQueue};
 
     let config = CloudConfig::load_from_cas_dir_inheriting_user_credentials(cas_root)?;
     config.validate_team_only().map_err(anyhow::Error::msg)?;
@@ -521,7 +561,7 @@ fn execute_pull_with_output(
         anyhow::bail!("Not logged in. Run 'cas login' first");
     }
     if config.team_only {
-        return execute_team_only_pull_with_output(args.full, cli, cas_root, emit_output);
+        return execute_team_only_pull_with_output(args, cli, cas_root, emit_output);
     }
 
     let store = open_store_local(cas_root)?;
@@ -554,7 +594,7 @@ fn execute_pull_with_output(
 
         let project_id = crate::cloud::resolve_canonical_id_for_sync(cas_root)
             .map_err(|error| anyhow::anyhow!(error.to_string()))?;
-        if args.full {
+        if args.full && args.only().is_none() {
             queue.delete_metadata("last_pull_at")?;
             queue.delete_metadata("last_knowledge_pull_at")?;
             queue.delete_metadata("knowledge_empty_pull_streak")?;
@@ -566,7 +606,7 @@ fn execute_pull_with_output(
         let syncer = CloudSyncer::new_for_project(
             Arc::new(queue),
             config.clone(),
-            CloudSyncerConfig::default(),
+            pull_config(args),
             project_id,
             cas_root,
         );
@@ -582,13 +622,6 @@ fn execute_pull_with_output(
             file_change_store.as_ref(),
             commit_link_store.as_ref(),
         )?;
-
-        // The `--entries-only` / `--tasks-only` flags previously gated the
-        // client-side imports of those two kinds. CloudSyncer::pull does not
-        // take filter arguments; preserving these as no-ops keeps the CLI
-        // contract stable for callers that pass them. The flags will become
-        // semantically meaningful again if syncer-level filtering is added.
-        let _ = (args.entries_only, args.tasks_only);
 
         let entries_count = pull_result.pulled_entries;
         let tasks_count = pull_result.pulled_tasks;
@@ -610,7 +643,7 @@ fn execute_pull_with_output(
         // line. JSON keeps its historical separate wrapper below.
         let team_output = emit_output && cli.json;
         if let Some(team_summary) =
-            execute_team_pull_with_output(&config, cas_root, cli, team_output)?
+            execute_team_pull_with_output(&config, cas_root, cli, pull_config(args), team_output)?
         {
             summary.merge_team_summary(&team_summary);
         }
@@ -656,7 +689,7 @@ fn execute_pull_with_output(
 }
 
 fn execute_team_only_pull_with_output(
-    full: bool,
+    args: &CloudPullArgs,
     cli: &Cli,
     cas_root: &Path,
     emit_output: bool,
@@ -665,7 +698,7 @@ fn execute_team_only_pull_with_output(
     if config.token.is_none() {
         anyhow::bail!("Not logged in. Run 'cas login' first");
     }
-    if full {
+    if args.full && args.only().is_none() {
         let queue = crate::cloud::SyncQueue::open(cas_root)?;
         queue.init()?;
         queue.delete_metadata("last_knowledge_pull_at")?;
@@ -679,7 +712,7 @@ fn execute_team_only_pull_with_output(
 
     let mut summary = SyncSummary::pull(&crate::cloud::SyncResult::default(), true);
     if let Some(team_summary) =
-        execute_team_pull_with_output(&config, cas_root, cli, emit_output && cli.json)?
+        execute_team_pull_with_output(&config, cas_root, cli, pull_config(args), emit_output && cli.json)?
     {
         summary.merge_team_summary(&team_summary);
     }
@@ -714,13 +747,14 @@ pub fn execute_team_pull(
     cas_root: &Path,
     cli: &Cli,
 ) -> anyhow::Result<()> {
-    execute_team_pull_with_output(cloud_config, cas_root, cli, true).map(|_| ())
+    execute_team_pull_with_output(cloud_config, cas_root, cli, CloudSyncerConfig::default(), true).map(|_| ())
 }
 
 fn execute_team_pull_with_output(
     cloud_config: &CloudConfig,
     cas_root: &Path,
     cli: &Cli,
+    syncer_config: CloudSyncerConfig,
     emit_output: bool,
 ) -> anyhow::Result<Option<SyncSummary>> {
     let Some(team_id) = cloud_config.active_team_id() else {
@@ -844,7 +878,7 @@ fn execute_team_pull_with_output(
     let syncer = crate::cloud::CloudSyncer::new_for_project(
         std::sync::Arc::new(queue),
         cloud_config.clone(),
-        crate::cloud::CloudSyncerConfig::default(),
+        syncer_config,
         project_id.clone(),
         cas_root,
     );

@@ -416,7 +416,7 @@ pub use sqlite::memory_revisions::{
 };
 pub use task_store::{
     FIXY_DRAFT_HOLD, MERGE_CI_RETRY_DIR, SqliteTaskStore, TASK_SCHEMA, clear_pending_verification_with_conn,
-    retire_merge_ci_retry,
+    retire_merge_ci_retry, sync_write_refused,
 };
 pub use version_store::{
     RULE_AND_SKILL_VERSIONS_SCHEMA_STATEMENTS, RULE_VERSIONS_SCHEMA_STATEMENTS, RuleVersion,

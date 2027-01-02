@@ -2,8 +2,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use cas_store::{
-    RequestChangesOutcome, SqliteVerificationStore,
-    StoreError, VerificationStore, request_changes_for_reviewed_delivery,
+    RequestChangesOutcome,
+    StoreError, request_changes_for_reviewed_delivery,
 };
 use cas_types::{Event, EventEntityType, EventType};
 use rmcp::ErrorData as McpError;
@@ -16,8 +16,8 @@ pub use cas_landing::repair_hold::{is_repair_hold, mismatch_brief};
 pub use cas_review_facts::rejections::{refuse_past_limit, require_review, settle};
 pub(crate) use cas_review_facts::rejections::{RepairAdmission, admit_repair, approach_ruling_owed, supervisor_returns};
 use cas_review_facts::rejections::{
-    APPROACH_ANSWERS, ask_operator, fails_delivery, outside_factory,
-    solo_session, unrecorded_failure, unrecorded_rejections, verified_review_artifact,
+    APPROACH_ANSWERS, ask_operator, delivered_head, fails_delivery, outside_factory,
+    solo_session, unrecorded_failure, repair_brief, verified_review_artifact,
 };
 #[cfg(any(test, feature = "test-support"))]
 use cas_review_facts::rejections::REVIEW_NOTE;
@@ -63,13 +63,7 @@ pub(crate) fn holds_pushed_version(root: &Path, task: &cas_types::Task) -> anyho
     Ok(true)
 }
 
-/// Whether an earlier round than `dispatch` already rejected this task: a
-/// recorded verdict, or a delivery the supervisor returned without one.
-pub(crate) fn rejected_before(root: &Path, task_id: &str, dispatch: &str) -> anyhow::Result<bool> {
-    Ok(SqliteVerificationStore::open(root)?.get_for_task(task_id)?.iter()
-        .any(|verdict| verdict.is_rejected() && verdict.dispatch_id.as_deref() != Some(dispatch))
-        || unrecorded_rejections(root, task_id)? > 0)
-}
+pub(crate) use cas_review_facts::rejections::rejected_before;
 
 /// Record a supervisor's own `request_changes`. Outside reviews reject this way
 /// without a verdict, and cas-4b3a2 took seven that nothing counted. `rejection`
@@ -82,7 +76,7 @@ fn record_return(
     crate::store::open_event_store(root)?.record(&Event::new(
         EventType::TaskNoteAdded, EventEntityType::Task, &task.id, format!("Delivery returned by the supervisor: {}", task.id),
     ).with_session(supervisor_id).with_metadata(serde_json::json!({
-        "supervisor_return":{"reason":reason, "head":task.deliverables.factory_branch_anchor, "rejection":rejection, "held":held, "free":!rejection && !fails_delivery(reason), "operator":operator}})))?;
+        "supervisor_return":{"reason":reason, "head":delivered_head(root, task)?, "rejection":rejection, "held":held, "free":!rejection && !fails_delivery(reason), "operator":operator}})))?;
     Ok(())
 }
 
@@ -147,8 +141,10 @@ fn admitted_transition<T>(
     transition: impl FnOnce(&str, Option<&str>) -> Result<T, McpError>,
 ) -> Result<(T, String), McpError> {
     let admission = admit_repair(root, task_id)?;
-    let brief = format!("{}{}", reason.trim(), admission.brief());
-    let outcome = transition(&brief, admission.reviewed())?;
+    let history = repair_brief(root, task_id).map_err(|e| McpError::new(ErrorCode::INTERNAL_ERROR, e.to_string(), None))?;
+    let brief = format!("{}{}{history}", reason.trim(), admission.brief());
+    // History is for the worker. Only the current ruling can authorize this return.
+    let outcome = transition(reason.trim(), admission.reviewed())?;
     let withdrawn = crate::factory_delivery_wake::task_context(root, task_id).map_err(|error| error.to_string())
         .and_then(|(repo, target)| crate::tools::core::workflow::withdraw(root, &repo, &target, task_id));
     if let Err(error) = withdrawn {
@@ -164,8 +160,8 @@ pub(crate) fn transition_error(error: StoreError) -> McpError {
 pub fn repair_parked(
     root: &Path, task_id: &str, owner: &str, reason: &str,
 ) -> Result<(RequestChangesOutcome, String), McpError> {
-    repair_transition(root, task_id, reason, |brief, reviewed| {
-        request_changes_for_reviewed_delivery(root, task_id, owner, brief, &[], reviewed, None)
+    repair_transition(root, task_id, reason, |current, reviewed| {
+        request_changes_for_reviewed_delivery(root, task_id, owner, current, &[], reviewed, None)
             .map_err(|error| transition_error(error))
     })
 }

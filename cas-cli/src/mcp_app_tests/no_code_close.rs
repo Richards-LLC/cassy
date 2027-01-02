@@ -149,8 +149,9 @@ async fn retired_assignee_keeps_required_verification_cas_8826() {
 
 async fn park_for_repeat_review_gh2373(f: &Fixture, id: &str, target: &str) {
     let (checkout, lane) = issue_delivery(f, id, target);
-    std::fs::write(checkout.join("feature.rs"), "pub fn feature() {}\n").unwrap();
-    git(&checkout, &["add", "feature.rs"]);
+    let file = if id == "cas-2373" { "feature file.rs" } else { "feature.rs" };
+    std::fs::write(checkout.join(file), "pub fn feature() {}\n").unwrap();
+    git(&checkout, &["add", file]);
     git(&checkout, &["commit", "-qm", &format!("feat({id}): implement transition")]);
     git(&checkout, &["push", "-q", "origin", &lane]);
     let response = call(&f.worker, serde_json::json!({
@@ -159,23 +160,130 @@ async fn park_for_repeat_review_gh2373(f: &Fixture, id: &str, target: &str) {
     assert_eq!(f.task(id).status, TaskStatus::AwaitingMerge, "{response}");
 }
 
-async fn reject_repeat_review_gh2373(f: &Fixture, id: &str, finding: &str) -> serde_json::Value {
+fn ruling(f: &Fixture, id: &str, approach: &str, source: &str) -> String {
+    let head = f.task(id).deliverables.factory_branch_anchor.unwrap();
+    format!("approach: {approach}\ncandidate: {head}\nworker: {WORKER}\nsource: {source}\ncorrection: guard the transition\nrationale: avoid stale claims")
+}
+
+async fn reject_repeat_review_gh2373(f: &Fixture, id: &str, finding: &str) {
+    reject_with_approach(f, id, finding, true).await;
+}
+
+async fn reject_with_approach(f: &Fixture, id: &str, finding: &str, stands: bool) {
     let owner = "nocode-supervisor-session";
     let dispatch = cas_store::create_verification_dispatch_bound(
         &f.cas_dir(), id, owner, owner, &cas_types::VerificationProofBoundary::task(),
         chrono::Utc::now() + chrono::Duration::minutes(10), false,
     ).unwrap();
     let request = serde_json::json!({
-        "action":"add", "task_id":id, "dispatch_id":dispatch.id, "coverage":r#"{"task goal":"findings"}"#, "approach":r#"{"stands":true,"why":"One slip","simplest":"Delete the queue"}"#, "status":"rejected", "summary":finding,
+        "action":"add", "task_id":id, "dispatch_id":dispatch.id, "coverage":r#"{"task goal":"findings"}"#, "status":"rejected",
+        "summary":format!("AC1: NOT VERIFIED - {finding}"), "approach":serde_json::json!({"stands":stands,"why":"Queue ownership","simplest":"Delete the queue"}).to_string(),
+        "issues":serde_json::json!([{"file":"feature.rs", "category":"correctness", "severity":"blocking",
+            "impact":"correctness", "problem":finding, "triage":{"severity":"data_loss","reach":"secondary","repro":"run overlapping claims"}}]).to_string(),
     });
     let response = f.supervisor.verification(Parameters(serde_json::from_value(request.clone()).unwrap())).await.unwrap();
     assert_ne!(response.is_error, Some(true), "{response:?}");
     let verdict = cas_store::get_verification_for_dispatch(&f.cas_dir(), &dispatch.id).unwrap().unwrap();
     assert_eq!(verdict.status, cas_types::VerificationStatus::Rejected);
-    request
+    assert_eq!(verdict.rejection.stands, Some(stands));
 }
 
+#[tokio::test]
+async fn keep_refused_for_repeat_blocker_or_negative_verdict() {
+    let mut env = TestEnvGuard::temp_home();
+    let target = "epic/keep-fixture";
+    for (stands, second, cause) in [
+        (true, "Lost row", "blocking finding recurred"),
+        (false, "Stale claim", "reviewer rejected the approach"),
+    ] {
+        let f = fixture(&mut env, target);
+        let id = "cas-keep";
+        env.set("CAS_AGENT_ROLE", "worker");
+        park_for_repeat_review_gh2373(&f, id, target).await;
+        env.set("CAS_AGENT_ROLE", "supervisor");
+        reject_repeat_review_gh2373(&f, id, "Lost row").await;
+        reject_with_approach(&f, id, second, stands).await;
+        let request = |choice| f.supervisor.task(Parameters(serde_json::from_value(serde_json::json!({
+            "action":"request_changes", "id":id, "reason":ruling(&f, id, choice, "feature.rs"),
+        })).unwrap()));
+        let held = request("keep the queue is needed").await.unwrap_err();
+        assert!(held.message.contains(cause) && held.message.contains("Lost row"), "{held}");
+        request("simplify").await.unwrap();
+        assert_eq!(f.task(id).status, TaskStatus::Open);
+    }
+}
 
+#[tokio::test]
+async fn no_code_repeat_review_requires_the_delivered_reference() {
+    let mut env = TestEnvGuard::temp_home();
+    let f = fixture(&mut env, "main");
+    let id = "cas-6bad";
+    let mut report = assigned(id, TaskType::Chore, "main");
+    report.status = TaskStatus::AwaitingMerge;
+    report.execution_note = Some("no-code".into());
+    report.external_ref = Some(PROOF.into());
+    report.deliverables.factory_branch_anchor = Some(git(f.dir.path(), &["rev-parse", "HEAD"]));
+    f.put(&report);
+    env.set("CAS_AGENT_ROLE", "supervisor");
+    reject_repeat_review_gh2373(&f, id, "Missing totals").await;
+    reject_repeat_review_gh2373(&f, id, "Missing units").await;
+    let rule = |source: &str| f.supervisor.task(Parameters(serde_json::from_value(serde_json::json!({
+        "action":"request_changes", "id":id,
+        "reason":format!("approach: simplify\nworker: {WORKER}\nsource: {source}\ncorrection: label the columns\nrationale: disambiguate units"),
+    })).unwrap()));
+    assert!(rule("unrelated report").await.unwrap_err().message.contains("external reference"));
+    rule(PROOF).await.unwrap();
+    assert_eq!(f.task(id).status, TaskStatus::Open);
+}
+
+/// The second rejection is a recorded verdict, or the supervisor's own return
+/// while that review is still open.
+#[tokio::test]
+async fn a_twice_rejected_supervisor_epic_is_released_by_a_ruling_on_its_bound_head() {
+    use cas_types::{RepositoryProofBoundary, Verification, VerificationProofBoundary, VerificationProvenance, VerificationStatus};
+    let mut env = TestEnvGuard::temp_home();
+    let owner = "nocode-supervisor-session";
+    for second_recorded in [true, false] {
+        let f = fixture(&mut env, "main");
+        let id = "cas-6bad-epic";
+        let mut epic = assigned(id, TaskType::Epic, "main");
+        epic.status = TaskStatus::AwaitingMerge;
+        epic.assignee = None;
+        epic.epic_verification_owner = Some(owner.into());
+        f.put(&epic);
+        let first = f.foreign_tip.clone();
+        let head = git(f.dir.path(), &["commit-tree", &format!("{first}^{{tree}}"), "-p", &first, "-m", "repair"]);
+        for (round, head, recorded) in [(1, &first, true), (2, &head, second_recorded)] {
+            let repo = f.dir.path().display().to_string();
+            let proof = VerificationProofBoundary::task_at(RepositoryProofBoundary {
+                head_commit: head.clone(), state_digest: "b".repeat(64), peer_premerge: None,
+                repository_root: repo.clone(), worktree_root: repo, target_branch: Some("main".into()), anchor_commits: vec![],
+            });
+            let dispatch = cas_store::create_verification_dispatch_bound(&f.cas_dir(), id, owner, owner,
+                &proof, chrono::Utc::now() + chrono::Duration::minutes(10), false).unwrap();
+            if !recorded { continue; }
+            let mut verdict = Verification::new(format!("ver-epic-{round}"), id.into());
+            verdict.status = VerificationStatus::Rejected;
+            verdict.provenance = VerificationProvenance::SupervisorDirect;
+            verdict.agent_id = Some(owner.into());
+            verdict.issuer_agent_id = Some(owner.into());
+            verdict.dispatch_id = Some(dispatch.id.clone());
+            crate::mcp::test_fixtures::premerge_verification::record_supervisor_rejection(&f.cas_dir(), &verdict, &dispatch);
+        }
+        env.set("CAS_AGENT_ROLE", "supervisor");
+        let request = |reason: String| f.supervisor.task(Parameters(serde_json::from_value(serde_json::json!({
+            "action":"request_changes", "id":id, "reason":reason,
+        })).unwrap()));
+        let held = request("The review found a stale claim".into()).await.unwrap_err();
+        assert!(held.message.contains(&format!("candidate: {head}\nworker: {owner}")), "{held}");
+        let rule = |candidate: &str, source: &str| format!("approach: simplify\ncandidate: {candidate}\nworker: {owner}\nsource: {source}\ncorrection: guard the claim\nrationale: one owner per row");
+        for invalid in [rule(&"c".repeat(40), "other.rs"), rule(&head, "unrelated.rs")] {
+            request(invalid).await.unwrap_err();
+        }
+        request(rule(&head, "other.rs")).await.unwrap();
+        assert_eq!(f.task(id).status, TaskStatus::Open);
+    }
+}
 
 #[tokio::test]
 async fn repeat_review_admits_repair_without_published_table_cas_09b9() {
@@ -210,9 +318,27 @@ async fn repeat_review_admits_repair_without_published_table_cas_09b9() {
     assert_eq!(parked.factory_branch_start.as_ref(), Some(&start));
     assert_eq!(parked.work_target.as_ref(), Some(&work_target));
     assert_eq!(parked.work_target_pinned, original.work_target_pinned);
-    call(&f.supervisor, serde_json::json!({
-        "action":"request_changes", "id":id, "reason":"approach: keep both mismatches are slips\nCorrect the mismatches",
-    })).await;
+    let keep = ruling(&f, id, "keep both mismatches are slips", "feature file.rs");
+    env.set("CAS_AGENT_ROLE", "worker");
+    call(&f.worker, serde_json::json!({"action":"notes", "id":id, "note_type":"decision", "notes":keep})).await;
+    assert!(cas_review_facts::rejections::approach_ruling_owed(&f.cas_dir(), id, None).unwrap().is_some());
+    env.set("CAS_AGENT_ROLE", "supervisor");
+    let request = |reason: &str| f.supervisor.task(Parameters(serde_json::from_value(serde_json::json!({
+        "action":"request_changes", "id":id, "reason":reason,
+    })).unwrap()));
+    for invalid in [
+        keep.replace(&source_tip, &start.base_sha),
+        keep.replace("feature file.rs", "file.rs"),
+        keep.replace(WORKER, "other-worker"),
+        keep.replace("avoid stale claims", "guard the transition"),
+        keep.replace("avoid stale claims", ""),
+        ruling(&f, id, "drop", "feature file.rs"),
+    ] {
+        let refused = request(&invalid).await.unwrap_err();
+        assert!(refused.message.contains("abort transition") && refused.message.contains("stale queue"), "{refused}");
+        assert_eq!(f.task(id).status, TaskStatus::AwaitingMerge);
+    }
+    request(&keep).await.unwrap();
     let returned = f.task(id);
     assert_eq!(returned.status, TaskStatus::Open);
     assert_eq!(returned.deliverables.work_target.as_ref(), Some(&work_target));
@@ -314,6 +440,7 @@ async fn a_second_outside_rejection_waits_for_a_ruling_on_the_approach_cas_1182(
     env.set("CAS_AGENT_ROLE", "supervisor");
     let held = request(second.into()).await.unwrap_err();
     assert_eq!(crate::gates::codes_in(&held.message), ["G-172"], "{held}");
+    assert!(held.message.contains(first) && held.message.contains(second), "{held}");
     assert_eq!(f.task(id).status, TaskStatus::AwaitingMerge);
 
     // The second review sees the first rejection, what repaired it, and the two questions.
@@ -325,6 +452,10 @@ async fn a_second_outside_rejection_waits_for_a_ruling_on_the_approach_cas_1182(
     assert_eq!(earlier[0]["summary"], first);
     assert!(earlier[0]["repair"].as_str().unwrap().contains("retry only the failed rows"), "{earlier:?}");
     assert!(prompt.contains(crate::mcp::tools::core::workflow::premerge_verification::automatic::APPROACH_REVIEW));
+
+    // A refused decision cannot turn the verdict for this delivery into round three.
+    call(&f.supervisor, serde_json::json!({"action":"notes", "id":id, "note_type":"decision", "notes":"approach: simplify"})).await;
+    assert!(cas_review_facts::rejections::approach_ruling_owed(&f.cas_dir(), id, None).unwrap().is_some());
 
     // Once recorded, that rejection holds the next version whoever moves it:
     // the daemon following the push, the supervisor's merge or the worker's close.
@@ -358,11 +489,13 @@ async fn a_second_outside_rejection_waits_for_a_ruling_on_the_approach_cas_1182(
     // The ruling releases the same push, and nothing announces a hold again.
     env.set("CAS_AGENT_ROLE", "supervisor");
     supervisor.cas_task_notes(Parameters(crate::mcp::tools::TaskNotesRequest {
-        id: id.into(), note_type: "decision".into(), note: "approach: simplify".into(), reason: None, supervisor_override: None,
+        id: id.into(), note_type: "decision".into(), note: ruling(&f, id, "simplify", "feature.rs"), reason: None, supervisor_override: None,
     })).await.unwrap();
     assert!(crate::mcp::tools::core::task::repeat_review::settle(&f.cas_dir(), id).unwrap().is_none());
     follow();
     assert_eq!(state().0, Some(third));
+    assert!(cas_review_facts::rejections::approach_ruling_owed(&f.cas_dir(), id, None).unwrap().is_none(),
+        "the task-only verdict retains the outside review's head after the anchor advances");
 
     // The operator's own reply answers the rejections before it, not the next one.
     let reply = || super::memory_lifecycle_regressions::policy_operator_message(f.dir.path(), &format!("yes, one more round on {id}"));
@@ -398,9 +531,7 @@ async fn a_second_outside_rejection_waits_for_a_ruling_on_the_approach_cas_1182(
     approved.status = cas_types::VerificationStatus::Approved;
     CasCore::with_daemon(f.cas_dir(), None, None).open_verification_store().unwrap().add(&approved).unwrap();
     reject_repeat_review_gh2373(&f, id, "The approved version misses an index").await;
-    assert!(held());
-    rule("approach: keep the index is one line").await;
-    assert!(!held(), "keep on the first rejection after an approval");
+    assert!(!held(), "first rejection after an approval needs no ruling");
 }
 
 #[tokio::test]
@@ -443,19 +574,19 @@ async fn three_failed_rounds_stop_every_repair_until_the_operator_allows_one_cas
     };
 
     env.set("CAS_AGENT_ROLE", "supervisor");
-    reject_repeat_review_gh2373(&f, id, "The kept row overwrites a newer one").await;
+    reject_with_approach(&f, id, "The kept row overwrites a newer one", false).await;
     let mut repairs = 0;
     for round in 1..=52 {
         env.set("CAS_AGENT_ROLE", "supervisor");
         let reason = match round % 5 {
             4 => format!("CI is red, round {round}"),
             0 => format!("approach: drop\nReview {round} found a lost row"),
-            3 => format!("Kept row conflicts with the one cas-0473 wrote, round {round}"),
+            3 => format!("Kept row conflicts with the one cas-0473 wrote, round {round}\napproach: drop"),
             2 => format!("Review {round} found a lost row"),
             _ => format!("approach: simplify\nReview {round} found a lost row"),
         };
         if round == 2 {
-            request(serde_json::json!({"action":"notes", "id":id, "note_type":"decision", "notes":"approach: simplify"})).await.unwrap();
+            request(serde_json::json!({"action":"notes", "id":id, "note_type":"decision", "notes":ruling(&f, id, "simplify", "feature.rs")})).await.unwrap();
         }
         match send_back(&reason).await {
             Ok(_) => {
@@ -534,6 +665,10 @@ async fn three_failed_rounds_stop_every_repair_until_the_operator_allows_one_cas
         assert!(send_back(&format!("approach: simplify operator #{}", says(other))).await.is_err(), "{other}");
     }
     let allowed = format!("approach: simplify operator #{}\nReview found a lost row", says(&format!("one more round on {id}")));
+    let keep = allowed.replace("simplify", "keep the queue");
+    note(&keep).await;
+    assert!(review().is_err(), "an operator citation cannot override a negative approach verdict");
+    assert!(send_back(&keep).await.unwrap_err().message.contains("Cannot keep this approach"));
     send_back(&allowed).await.unwrap();
     env.set("CAS_AGENT_ROLE", "worker");
     repair(53).await;

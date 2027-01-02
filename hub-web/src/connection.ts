@@ -14,7 +14,7 @@ import { dpopHeaders } from "./dpop";
 import { uploadRequest } from "./upload-transport";
 import { localNetworkAccessHelp } from "./local-network-access";
 import type { BroadcastPreview, BroadcastRecipient, BroadcastSend } from "./broadcast-panel";
-import type { GuideDirectory, GuideEntry, GuideSave, GuideScope } from "./guide-model";
+import type { GuideDirectory, GuideEntry, GuideOnboard, GuidePlan, GuideSave, GuideScope } from "./guide-model";
 import type { ArtifactView, ArtifactViewResult } from "./artifact-open";
 import { SessionLaunchGrantError } from "./session-launch-access";
 import type { BrowseListing, LaunchProfiles, LaunchRequest, LaunchTiming, LaunchResult, LaunchTarget, ProjectCatalog } from "./launch-session";
@@ -893,8 +893,8 @@ export class HubConnectionSupervisor {
     return this.request("GET", `/v1/guide/project?${new URLSearchParams({ key })}`, undefined, signal);
   }
 
-  async guidePreview(key: string, signal: AbortSignal): Promise<GuideEntry> {
-    return this.request("GET", `/v1/guide/preview?${new URLSearchParams({ key })}`, undefined, signal);
+  async onboardGuideProject(body: GuideOnboard, signal: AbortSignal): Promise<GuidePlan> {
+    return this.request("POST", "/v1/guide/save", body, signal, 60_000);
   }
 
   async saveGuideProject(body: GuideSave): Promise<GuideEntry> {

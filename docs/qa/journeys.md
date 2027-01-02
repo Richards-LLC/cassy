@@ -1049,15 +1049,17 @@ The opt-in `hub-web/playwright.rich-content-hub.config.ts` repeats this named jo
 1. Open the project directory — the sheet lists the machine's projects with owners and scope
 2. Read a project's deploy targets, rollback and runbooks — the entry shows owners, copyable values, iOS and Android targets, rollback, the audit date, procedures and vault names
 3. Import a project Cassy already knows — choosing one reads its repository and opens a review form with what was found; nothing is saved
-4. Review what was found, name the owners and add it — one save carries the whole entry with no base revision; the entry opens with its deploy targets
-5. Change the backup owner — Edit, Save; the save carries the revision the entry was read at
-6. Copy the repository URL — the button says Copied and the clipboard holds the URL
-7. Filter to internal, then client — each chip asks the machine for that scope
-8. After a reload the entry shows drift — a card lists what changed in the checkout since the entry was saved
+4. Review the proposed shared entry without saving — the machine names the project, changes, missing details and what will be shared
+5. Keep the local changes when sync fails — the sheet reports failure and keeps the draft
+6. Review again and confirm verified sync — the retry carries the sharing revision and opens the verified entry
+7. Change the backup owner locally — the local save carries the directory revision and confirms nothing was shared
+8. Copy the repository URL — the button says Copied and the clipboard holds the URL
+9. Filter to internal, then client — each chip asks the machine for that scope
+10. After a reload the entry shows drift — a card lists what changed in the checkout since the entry was saved
 
 #### Expected experience
 
-- Nothing is written until Add to directory or Save; closing is refused while a draft has edits.
+- Only explicit confirmation shares a record. Save locally remains available without sync capability.
 - The sheet fits its viewport at both widths.
 
 #### Edge paths

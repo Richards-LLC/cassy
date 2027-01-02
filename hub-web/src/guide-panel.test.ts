@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { HubRequestError } from "./connection";
-import type { GuideEntry, GuideProject } from "./guide-model";
+import type { GuideEntry, GuidePlan, GuideProject } from "./guide-model";
 import { GUIDE_SETUP_COMMAND, GuideSheet, type GuideHost } from "./guide-panel";
 import type { Scope } from "./types";
 
@@ -16,6 +16,8 @@ const SCAN: GuideEntry["scan"] = { repo: "Richards-LLC/ozer-health", workflows: 
 // What the hub sends: a linked project with a checkout on the machine carries its scan; one without has scan null and no drift.
 const entry = (project: GuideProject = OZER, revision = "r1", scan: GuideEntry["scan"] = SCAN): GuideEntry => ({ revision, state: "linked", project, scan, scan_error: null, drift: [] });
 
+const plan = (item = entry()): GuidePlan => ({ entry: item, revision: "shared-1", evidence: "checkout-1", capabilities: ["preview", "apply", "sync"], infra: { sources: [], services: [] }, status: "preview", changed: [], missing: ["backup_owner"], vaults: [], recovery: null });
+
 beforeAll(() => {
   HTMLDialogElement.prototype.showModal = function() { this.setAttribute("open", ""); };
   HTMLDialogElement.prototype.close = function() { this.removeAttribute("open"); this.dispatchEvent(new Event("close")); };
@@ -28,7 +30,7 @@ function setup(overrides: Partial<GuideHost> = {}, scopes: Scope[] = [...CONTROL
     machines: () => [machine],
     list: vi.fn(async () => ({ projects: [entry()], importable: [] })),
     project: vi.fn(async () => entry()),
-    preview: vi.fn(async () => entry()),
+    onboard: vi.fn(async () => plan()),
     save: vi.fn(async (_machine, body) => entry(body.project, "r2")),
     allowEditing: vi.fn(async () => { machine.scopes = [...machine.scopes, "factory-operate"]; }),
     copy: vi.fn(async () => {}),
@@ -79,11 +81,51 @@ it("offers edit only with the editing permission and a checkout on the machine",
   expect(document.querySelector('[data-testid="guide-drift-clear"]')).toBeNull();
 });
 
+it.each(["unsupported", "auth_required"] as const)("keeps local editing available when sharing is %s", async status => {
+  const host = setup({ onboard: vi.fn(async () => ({ ...plan(), status, capabilities: ["preview"], revision: null, recovery: "Check Hitchhiker on atlas" })) });
+  await editOzer();
+  expect($(".guide-callout").textContent).toContain("Check Hitchhiker on atlas");
+  expect(document.querySelector('[data-act="review"]')).toBeNull();
+  type("backup_owner", "Priya N");
+  submit();
+  await vi.waitFor(() => expect($(".guide-notice").textContent).toContain("Nothing shared"));
+  expect(host.save).toHaveBeenCalledWith("atlas", expect.objectContaining({ base_revision: "r1" }));
+});
+
+it.each(["revision", "evidence"])("stops review when only the shared %s changed", async key => {
+  const onboard = vi.fn<GuideHost["onboard"]>().mockResolvedValueOnce(plan())
+    .mockResolvedValue({ ...plan(), [key]: "changed" });
+  const host = setup({ onboard });
+  await editOzer();
+  type("backup_owner", "Priya N");
+  $('[data-act="review"]').click();
+  await vi.waitFor(() => expect($(".guide-notice").textContent).toContain("Review the changes again"));
+  expect($<HTMLInputElement>('[name="backup_owner"]').value).toBe("Priya N");
+  expect(document.querySelector('[data-act="sync"]')).toBeNull();
+  expect(host.save).not.toHaveBeenCalled();
+});
+
+it("names why a sync was refused and keeps the edit", async () => {
+  const reason = "this project's saved 1Password token is not usable";
+  const onboard = vi.fn<GuideHost["onboard"]>(async (_machine, body) => {
+    if (body.action === "preview") return plan(entry(body.project ?? OZER));
+    throw new HubRequestError("POST /v1/guide/save failed (503)", 503, "unsafe", undefined, { error: "unsafe", reason });
+  });
+  setup({ onboard });
+  await editOzer();
+  type("backup_owner", "Priya N");
+  $('[data-act="review"]').click();
+  (await shown('[data-act="sync"]')).click();
+  await vi.waitFor(() => expect($(".guide-notice").textContent).toContain(reason));
+  expect($(".guide-notice").textContent).not.toContain("synced");
+  expect($<HTMLInputElement>('[name="backup_owner"]').value).toBe("Priya N");
+});
+
 it("keeps the operator's edit and brings in the machine's when a save is stale", async () => {
   const fresh = entry({ ...OZER, backup_owner: "Sam K", slack_channel: "ozer-ops" }, "r2");
   const save = vi.fn<GuideHost["save"]>().mockRejectedValueOnce(new HubRequestError("POST /v1/guide/save failed (409)", 409, "stale")).mockImplementation(async (_machine, body) => entry(body.project, "r3"));
-  const project = vi.fn<GuideHost["project"]>().mockResolvedValueOnce(entry()).mockResolvedValue(fresh);
-  setup({ save, project });
+  const onboard = vi.fn<GuideHost["onboard"]>().mockResolvedValueOnce(plan()).mockResolvedValue(plan(fresh));
+  setup({ save, onboard });
   await editOzer();
   type("backup_owner", "Priya N");
   submit();
@@ -97,7 +139,14 @@ it("keeps the operator's edit and brings in the machine's when a save is stale",
 
 it("holds a save until required fields and link addresses are filled in", async () => {
   // A hand-edited directory can hold an address with no scheme: it reads as text, and the form asks for a real one.
-  const host = setup({ project: vi.fn(async () => entry({ ...OZER, docs: [{ title: "Runbook", url: "docs.example/runbook", link_status: "verified" }] })) });
+  const item = entry({ ...OZER, docs: [{ title: "Runbook", url: "docs.example/runbook", link_status: "verified" }] });
+  const onboard = vi.fn<GuideHost["onboard"]>(async (_, body) => {
+    if (!body.project) return plan(item);
+    const edited = entry(body.project);
+    edited.drift = [{ kind: "link_broken", subject: "Runbook", message: "runbook.md is missing", evidence: "runbook.md" }];
+    return { ...plan(edited), evidence: "edited-link" };
+  });
+  const host = setup({ project: vi.fn(async () => item), onboard });
   await editOzer(async () => expect((await shown(".guide-item-link")).querySelector("a")).toBeNull());
   type("backup_owner", "   ");
   submit();
@@ -108,16 +157,22 @@ it("holds a save until required fields and link addresses are filled in", async 
   expect(host.save).not.toHaveBeenCalled();
 
   type("backup_owner", "Priya N");
-  type("docs[0].url", "https://docs.example/runbook-2");
+  const url = "https://github.com/Richards-LLC/ozer-health/blob/main/runbook.md";
+  type("docs[0].url", url);
+  $('[data-act="review"]').click();
+  expect((await shown('[data-testid="guide-drift"]')).textContent).toContain("runbook.md is missing");
+  $('[data-act="revise"]').click();
   submit();
   await vi.waitFor(() => expect(host.save).toHaveBeenCalledTimes(1));
-  expect(vi.mocked(host.save).mock.calls[0]![1]).toMatchObject({ project: { backup_owner: "Priya N", docs: [{ url: "https://docs.example/runbook-2" }] } });
+  expect(vi.mocked(host.save).mock.calls[0]![1]).toMatchObject({ project: { backup_owner: "Priya N", docs: [{ url }] } });
 });
 
 it("clears a rejected credential and never repeats it", async () => {
   const secret = ["sk", "live", "NotARealKeyButShapedLikeOne"].join("_"); // assembled so secret scanners do not match the fixture
   const save = vi.fn<GuideHost["save"]>().mockRejectedValueOnce(new HubRequestError("POST /v1/guide/save failed (422)", 422, "secret", undefined, { error: "secret", field: "strings[0].value" })).mockImplementation(async (_machine, body) => entry(body.project, "r2"));
-  setup({ save });
+  const onboard = vi.fn<GuideHost["onboard"]>().mockResolvedValueOnce(plan())
+    .mockRejectedValue(new HubRequestError("POST /v1/guide/save failed (422)", 422, "secret", undefined, { error: "secret", field: "checkout evidence" }));
+  setup({ save, onboard });
   await editOzer();
   type("strings[0].value", secret);
   submit();
@@ -127,7 +182,10 @@ it("clears a rejected credential and never repeats it", async () => {
   expect(field.getAttribute("aria-invalid")).toBe("true");
   expect(document.body.innerHTML).not.toContain(secret);
   type("strings[0].value", "https://staging.ozer.example"); // the cleared value is required, so the save waits for its replacement
+  $('[data-act="review"]').click();
+  await vi.waitFor(() => expect($(".guide-notice").textContent).toContain("Your edits are still here"));
   submit();
   await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+  expect(save.mock.calls[1]![1].project).toEqual(OZER);
   expect(JSON.stringify(save.mock.calls[1])).not.toContain(secret);
 });

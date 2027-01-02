@@ -86,6 +86,7 @@ fn cas_8405_all_mcp_boolean_parameters_accept_string_forms() {
         SystemRequest,
         VerificationRequest,
         ArtifactRequest,
+        GuideRequest,
         KnowledgeRequest,
         TeamRequest,
         FactoryRequest,

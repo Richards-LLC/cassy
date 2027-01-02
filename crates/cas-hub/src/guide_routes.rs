@@ -2,7 +2,8 @@
 //! the checkout. Guide rules, redaction and validation live in `cas_project::guide`.
 use super::*;
 use axum::body::Bytes;
-use cas_project::guide::{Entry, Guide, GuideError, ProjectScope, parse_project, registered_root};
+use cas_core::env_overlay::HookEnvironment;
+use cas_project::guide::{Caller, Entry, Guide, GuideError, OnboardMode, OnboardStatus, ProjectScope, parse_project, registered_root};
 use cas_project::store::registered_projects::keyed_projects;
 
 const SAVE_ENDPOINT: &str = "/v1/guide/save";
@@ -151,12 +152,31 @@ pub(super) async fn preview<R: SessionReadModel>(
     .await
 }
 
+// Keep the local save wire format separate from explicit sharing consent.
+// A missing or empty update revision must never turn an update into a create.
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SaveRequest {
-    project_key: String,
-    base_revision: Option<String>,
-    project: serde_json::Value,
+#[serde(untagged, deny_unknown_fields)]
+enum SaveRequest {
+    Local {
+        project_key: String,
+        #[serde(deserialize_with = "Deserialize::deserialize")]
+        base_revision: Option<String>,
+        project: serde_json::Value,
+    },
+    Onboard {
+        project_key: String,
+        action: Action,
+        project: Option<serde_json::Value>,
+        evidence: Option<String>,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+enum Action {
+    Preview,
+    CreateAndSync,
+    UpdateAndSync { revision: String },
 }
 
 pub(super) async fn save<R: SessionReadModel>(
@@ -178,21 +198,50 @@ pub(super) async fn save<R: SessionReadModel>(
     };
     // Serde's error text can quote the input, so it never reaches the client.
     let Ok(request) = serde_json::from_slice::<SaveRequest>(&body) else {
-        return with_cors(launch_error(StatusCode::BAD_REQUEST, "invalid_request", "Send project_key, base_revision and project."), &headers);
+        return with_cors(launch_error(StatusCode::BAD_REQUEST, "invalid_request", "Send a Guide preview, local save or explicit sync request."), &headers);
     };
     let _lock = state.operations.lock().await;
     let result = tokio::task::spawn_blocking(move || {
-        let root = registered_root(&request.project_key)?;
+        let (key, action) = match &request {
+            SaveRequest::Local { project_key, .. } => (project_key, "guide:save"),
+            SaveRequest::Onboard { project_key, action: Action::Preview, .. } => (project_key, "guide:preview"),
+            SaveRequest::Onboard { project_key, .. } => (project_key, "guide:sync"),
+        };
+        let root = registered_root(key)?;
         let audit = |outcome| {
-            auth.audit_operation(&context, outcome, "guide:save", Scope::FactoryOperate, "", Some(request.project_key.clone()), chrono::Utc::now())
+            auth.audit_operation(&context, outcome, action, Scope::FactoryOperate, "", Some(key.clone()), chrono::Utc::now())
         };
         auth.ensure_active_context(&context, chrono::Utc::now())?;
         audit("requested")?;
-        let saved = parse_project(&request.project.to_string()).and_then(|project| {
-            Guide::configured()?.save(&root, request.base_revision.as_deref(), &project)
-        });
-        audit(if saved.is_ok() { "allowed" } else { "failed" })?;
-        Ok(saved?)
+        let saved = (|| {
+            let guide = Guide::configured()?;
+            match &request {
+                SaveRequest::Local { base_revision, project, .. } => {
+                    let edit = parse_project(&project.to_string())?;
+                    let entry = guide.save(&root, base_revision.as_deref(), &edit)?;
+                    Ok((serde_json::json!(entry), true))
+                }
+                SaveRequest::Onboard { action, project, evidence, .. } => {
+                    let edit = project.as_ref().map(|value| parse_project(&value.to_string())).transpose()?;
+                    let mode = match (action, edit.as_ref(), evidence.as_deref().filter(|v| !v.trim().is_empty())) {
+                        (Action::Preview, _, _) => OnboardMode::Preview,
+                        (Action::CreateAndSync, Some(_), Some(evidence)) => OnboardMode::Apply { revision: None, sync: true, evidence },
+                        (Action::UpdateAndSync { revision }, Some(_), Some(evidence)) if !revision.trim().is_empty() => {
+                            OnboardMode::Apply { revision: Some(revision), sync: true, evidence }
+                        }
+                        _ => return Err(GuideError::Conflict { reason: "sync needs the reviewed project and checkout evidence, and updates need a revision" }),
+                    };
+                    // `authorize` proved an operator's paired device, so the caller is a person. A hub
+                    // restarted from an agent's pane inherits that agent's identity, which is not the caller's.
+                    let _person = std::sync::Arc::new(HookEnvironment::new().without_prefix("CAS_AGENT_")).scope();
+                    let plan = guide.onboard(&Caller::default(), &root, edit.as_ref(), mode)?;
+                    let allowed = matches!(action, Action::Preview) || plan.status == OnboardStatus::Synced;
+                    Ok((serde_json::json!(plan), allowed))
+                }
+            }
+        })();
+        audit(if matches!(saved, Ok((_, true))) { "allowed" } else { "failed" })?;
+        Ok(saved?.0)
     })
     .await;
     with_cors(respond(result), &headers)

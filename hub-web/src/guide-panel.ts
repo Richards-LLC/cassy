@@ -2,7 +2,7 @@ import "./guide-panel.css";
 import { AuthenticationError, HubRequestError } from "./connection";
 import { fieldMarkup } from "./field";
 import { bindForm, fieldFeedback } from "./form-submit";
-import { changedFields, forSave, rowsAt, setAt, valueAt, type GuideDirectory, type GuideEntry, type GuideImportable, type GuideProject, type GuideSave, type GuideScan, type GuideScope } from "./guide-model";
+import { changedFields, forSave, rowsAt, setAt, valueAt, type GuideDirectory, type GuideEntry, type GuideImportable, type GuideOnboard, type GuidePlan, type GuideProject, type GuideSave, type GuideScan, type GuideScope } from "./guide-model";
 import { html, setHtml, type SafeHtml } from "./html";
 import { bindModal, dismissModal, openModal } from "./modal";
 import { FACTORY_OPERATE_CAPABILITY, FACTORY_OPERATE_SCOPE, canEnableFactoryOperate, scopeGrantCommand } from "./pairing-scopes";
@@ -13,7 +13,7 @@ export interface GuideHost {
   machines(): GuideMachine[];
   list(machineId: string, scope: GuideScope | undefined, signal: AbortSignal): Promise<GuideDirectory>;
   project(machineId: string, key: string, signal: AbortSignal): Promise<GuideEntry>;
-  preview(machineId: string, key: string, signal: AbortSignal): Promise<GuideEntry>;
+  onboard(machineId: string, body: GuideOnboard, signal: AbortSignal): Promise<GuidePlan>;
   save(machineId: string, body: GuideSave): Promise<GuideEntry>;
   allowEditing(machineId: string): Promise<void>;
   copy(text: string): Promise<void>;
@@ -28,7 +28,8 @@ type View =
   | { kind: "list" }
   | { kind: "import"; failure?: string }
   | { kind: "entry"; key: string; entry?: GuideEntry; failure?: string }
-  | { kind: "edit"; key: string; entry: GuideEntry; draft: GuideProject; back: View; saving?: boolean };
+  | { kind: "edit"; machineId: string; key: string; plan: GuidePlan; draft: GuideProject; back: View; review?: GuidePlan; saving?: boolean };
+type Editor = Extract<View, { kind: "edit" }>;
 type Choices = readonly (readonly [string, string])[];
 
 export const GUIDE_SETUP_COMMAND = "cas guide setup /path/to/hitchhikers_ps";
@@ -40,6 +41,8 @@ const LINK_STATUSES: Choices = [["unverified", "Unverified"], ["verified", "Veri
 const SCAN_KINDS: Choices = [...PLATFORMS, ["backend", "API"], ["package", "Package"]];
 const VERIFIED: Choices = [["false", "Not verified"], ["true", "Verified"]];
 const FIELD_NAMES: Record<string, string> = {
+  slug: "Directory slug", cassy_project_id: "Cassy project", vaults: "Vault names", service_account: "Service account",
+  infra: "Infrastructure", "ci_deploy.targets": "Deploy targets", "ci_deploy.rollback": "Rollback",
   name: "Name", scope: "Scope", repo: "GitHub repository", classification: "Guide classification", classification_reason: "Classification reason",
   primary_owner: "Primary owner", backup_owner: "Backup owner", slack_channel: "Slack channel", rehearsal_status: "Holiday rehearsal",
   env_files: "Env files", docs: "Documents", strings: "Copyable values", ci_deploy: "CI and deploy", procedures: "Procedures",
@@ -129,7 +132,47 @@ function entryMarkup(entry: GuideEntry): SafeHtml {
     ${section("Guide record", undefined, html`<dl class="guide-facts">${fact("Classification", named(CLASSIFICATIONS, project.classification), false, false)}${fact("Reason", project.classification_reason)}${fact("Directory slug", project.slug, true)}${fact("Cassy project", project.cassy_project_id, true)}</dl>`)}`;
 }
 
-function formMarkup(entry: GuideEntry, project: GuideProject, machine: GuideMachine): SafeHtml {
+function syncAction(plan: GuidePlan): Exclude<GuideOnboard["action"], "preview"> | undefined {
+  if (plan.status !== "preview" || !plan.infra || !plan.evidence?.trim() || !plan.capabilities?.includes("apply") || !plan.capabilities.includes("sync")) return;
+  if (plan.revision === null && plan.entry.state === "new") return "create_and_sync";
+  if (plan.revision?.trim()) return { update_and_sync: { revision: plan.revision } };
+}
+
+function planMarkup(plan: GuidePlan, key: string, machine: GuideMachine, review: boolean): SafeHtml {
+  const fields = (names: string[]) => names.map(name => FIELD_NAMES[name] ?? name).join(", ");
+  const { project, state } = plan.entry;
+  const unavailable = plan.status === "auth_required" ? "Sign in to Hitchhiker to share."
+    : plan.status === "unsupported" ? "This version of Hitchhiker cannot sync projects."
+    : plan.status === "sync_failed" ? "Check the Guide remote, then choose Review sync to retry."
+    : !syncAction(plan) ? "Sync unavailable. Check the project again." : "";
+  return html`<div class="guide-callout">
+    <p><strong>${machine.label}</strong> · <code>${key}</code></p>
+    ${review && html`<p>Sync will share the entire project record and its infrastructure snapshot through the Hitchhiker’s Guide. It includes vault names and leaves vaults and permissions unchanged.</p>`}
+    ${!review && !unavailable && html`<p>Save locally to keep changes on this machine. Review before sharing.</p>`}
+    ${unavailable && html`<p><strong>${unavailable}</strong> ${plan.status !== "sync_failed" && plan.recovery}</p>`}
+  </div>
+  <dl class="guide-facts">
+    ${fact(review ? "Changes" : "Initial changes", state === "new" ? `New entry · ${project.slug}` : fields(plan.changed) || "No field changes", false, false)}
+    ${review && fact("Owners", `${project.primary_owner} · backup ${project.backup_owner}`, false, false)}
+    ${fact(review ? "Missing details" : "Initially missing", fields(plan.missing) || "None", false, false)}
+    ${plan.infra && fact(plan.missing.includes("infra") ? "Proposed inventory" : "Saved inventory", plan.infra.services.map(service => `${service.vendor_name} · ${service.category}`).join(", ") || "No services detected", false, false)}
+    ${plan.infra && fact("Inventory sources", plan.infra.sources.join(", ") || "None", true, false)}
+    ${plan.vaults.map(vault => fact(vault.name, vault.state.replaceAll("_", " "), false, false))}
+  </dl>`;
+}
+
+function reviewMarkup(view: Editor, plan: GuidePlan, machine: GuideMachine): SafeHtml {
+  const project = plan.entry.project;
+  const retry = view.plan.status === "sync_failed" && plan.changed.length === 0;
+  return html`<div class="guide-view-head"><h3 class="guide-view-title" tabindex="-1" data-focus="title">Review ${project.name}</h3><span class="status-chip">${named(SCOPES, project.scope) || "Scope not set"}</span></div>
+    ${planMarkup(plan, view.key, machine, true)}
+    ${Boolean(plan.entry.drift?.length || plan.entry.scan_error) && driftMarkup(plan.entry, machine)}
+    <details class="guide-evidence"><summary>Full project record</summary>${entryMarkup(plan.entry)}</details>
+    <div class="dialog-actions"><button type="button" class="btn btn-secondary" data-act="revise">Back to edit</button><button type="button" class="btn btn-primary primary" data-act="sync">${plan.revision === null ? "Create and sync" : retry ? "Retry sync" : "Update and sync"}</button></div>`;
+}
+
+function formMarkup(view: Editor, machine: GuideMachine): SafeHtml {
+  const { draft: project, plan } = view, entry = plan.entry;
   const text = (path: string, label: string, kind: "prose" | "person" | "identifier" | "url", options: { required?: boolean; optional?: boolean; hint?: string; lines?: number; as?: "lines" | "null" } = {}) => {
     const value = valueAt(project, path);
     return fieldMarkup({ kind, id: fieldId(path), name: path, label, enter: options.lines ? "enter" : "next", value: Array.isArray(value) ? value.join("\n") : typeof value === "string" ? value : "", required: options.required, optional: options.optional, hint: options.hint, lines: options.lines, attrs: options.as ? { "data-as": options.as } : undefined });
@@ -140,6 +183,7 @@ function formMarkup(entry: GuideEntry, project: GuideProject, machine: GuideMach
     return html`<fieldset class="guide-row"><legend>${legend}</legend>${fields(`${path}[${index}]`)}<button type="button" class="btn btn-quiet btn-sm btn-destructive guide-row-remove" data-remove="${path}" data-index="${index}">Remove<span class="sr-only"> ${legend}</span></button></fieldset>`;
   })}<button type="button" class="btn btn-secondary btn-sm" data-add="${path}">Add ${noun}</button></div>`;
   return html`<form class="guide-form" data-testid="guide-form">
+    ${planMarkup(plan, view.key, machine, false)}
     ${evidenceMarkup(entry.scan, entry.scan_error, machine, entry.state === "new")}
     <section class="guide-section"><h4 class="guide-eyebrow">Project</h4><div class="guide-fields">${text("name", "Name", "prose", { required: true })}${pick("scope", "Scope", [["", "Not set"], ...SCOPES], "null")}${text("repo", "GitHub repository", "identifier", { optional: true, hint: "Owner and name, such as Richards-LLC/cassy.", as: "null" })}${pick("classification", "Guide classification", CLASSIFICATIONS)}${text("classification_reason", "Classification reason", "prose")}</div></section>
     <section class="guide-section"><h4 class="guide-eyebrow">People</h4><div class="guide-fields">${text("primary_owner", "Primary owner", "person", { required: true })}${text("backup_owner", "Backup owner", "person", { required: true })}${text("slack_channel", "Slack channel", "identifier", { optional: true, as: "null" })}${pick("rehearsal_status", "Holiday rehearsal", [["unverified", "Not verified"], ["verified", "Verified"]])}</div></section>
@@ -149,7 +193,7 @@ function formMarkup(entry: GuideEntry, project: GuideProject, machine: GuideMach
     <section class="guide-section"><h4 class="guide-eyebrow">Procedures</h4>${rows("procedures", "procedure", row => row.title, at => html`<div class="guide-fields">${text(`${at}.title`, "Title", "prose", { required: true })}${pick(`${at}.verified`, "Rehearsed", VERIFIED, "bool")}${text(`${at}.summary`, "Summary", "prose", { optional: true })}${text(`${at}.doc_url`, "Document link", "url", { optional: true, as: "null" })}${text(`${at}.steps`, "Steps", "prose", { optional: true, lines: 4, hint: "One step per line.", as: "lines" })}</div>`)}</section>
     <section class="guide-section"><h4 class="guide-eyebrow">Documents</h4>${rows("docs", "document", row => row.title, at => html`<div class="guide-fields">${text(`${at}.title`, "Title", "prose", { required: true })}${pick(`${at}.link_status`, "Link", LINK_STATUSES)}${text(`${at}.url`, "Link address", "url", { required: true })}</div>`)}</section>
     <section class="guide-section"><h4 class="guide-eyebrow">Vault conventions</h4><div class="guide-fields">${text("env_files", "Env files", "identifier", { lines: 2, hint: "One file per line. Names only.", as: "lines" })}</div><dl class="guide-facts">${fact("Dev vault", project.vaults.dev, true)}${fact("Prod vault", project.vaults.prod, true)}${fact("Service account", project.service_account, true)}${fact("Directory slug", project.slug, true)}</dl><p class="guide-quiet">The vault contract assigns these names from the slug, so they are not edited here.</p></section>
-    <div class="dialog-actions"><button type="button" class="btn btn-secondary" data-act="cancel">Cancel</button><button type="submit" class="btn btn-primary primary">${entry.state === "new" ? "Add to directory" : entry.state === "unlinked" ? "Link and save" : "Save"}</button></div>
+    <div class="dialog-actions"><button type="button" class="btn btn-quiet" data-act="cancel">Cancel</button><button type="submit" class="btn btn-secondary">Save locally</button>${(syncAction(plan) || plan.status === "sync_failed") && html`<button type="button" class="btn btn-primary primary" data-act="review">Review sync</button>`}</div>
   </form>`;
 }
 
@@ -181,7 +225,9 @@ export class GuideSheet {
     dialog.setAttribute("aria-labelledby", "guide-title");
     setHtml(dialog, html`<header class="guide-heading"><div><h2 id="guide-title">Project directory</h2><p>Owners, copyable values, deploy paths and runbooks for each project, kept in the Hitchhiker's Guide.</p></div><button type="button" class="btn btn-quiet btn-icon btn-lg" data-act="close" aria-label="Close project directory" autofocus>×</button></header><p class="guide-notice" role="status" aria-label="Project directory notice"></p><div class="guide-body"></div>`);
     bindModal(dialog, { beforeDismiss: () => {
-      if (this.view.kind !== "edit" || !this.dirty) return true;
+      if (this.view.kind !== "edit") return true;
+      if (this.view.saving) return false;
+      if (!this.dirty) return true;
       this.notice("Save or cancel your edits before closing.", true);
       return false;
     } });
@@ -231,12 +277,15 @@ export class GuideSheet {
     if (view.kind === "list" || !machine) setHtml(body, this.listMarkup(machine));
     else if (view.kind === "import") setHtml(body, this.importMarkup(machine, view));
     else if (view.kind === "entry") setHtml(body, this.entryView(machine, view));
+    else if (view.review) setHtml(body, reviewMarkup(view, view.review, machine));
     else {
-      setHtml(body, html`<div class="guide-view-head"><h3 class="guide-view-title" tabindex="-1" data-focus="title">${view.entry.state === "new" ? `Import ${view.draft.name}` : `Edit ${view.entry.project.name}`}</h3></div><p class="guide-quiet">${view.entry.state === "new" ? `Review what goes into the directory on ${machine.label}. Nothing is saved until you add it.` : view.entry.state === "unlinked" ? `Saving links this entry to its Cassy project on ${machine.label}.` : `Saved to projects.yaml in the Guide checkout on ${machine.label}. Nothing is committed or pushed.`}</p>${formMarkup(view.entry, view.draft, machine)}`);
+      const entry = view.plan.entry;
+      setHtml(body, html`<div class="guide-view-head"><h3 class="guide-view-title" tabindex="-1" data-focus="title">${entry.state === "new" ? "Import" : entry.state === "unlinked" ? "Link" : "Edit"} ${entry.project.name}</h3></div>${formMarkup(view, machine)}`);
       const form = body.querySelector<HTMLFormElement>("form")!;
-      bindForm(form, () => { void this.save(); });
+      bindForm(form, () => { void this.save("local"); });
     }
     if (view.kind === "list" && machine) this.renderRows(machine);
+    body.inert = false;
     if (focus) body.scrollTop = 0;
     if (held) this.marked("focus", held)?.focus();
   }
@@ -321,7 +370,7 @@ export class GuideSheet {
   private clicked(event: Event): void {
     const target = event.target as Element;
     const button = target.closest<HTMLButtonElement>("button");
-    if (!button || button.disabled) return;
+    if (!button || button.disabled || (this.view.kind === "edit" && this.view.saving)) return;
     const machine = this.machine();
     const { act, copy, open, preview, scope, add, remove } = button.dataset;
     if (act === "close") dismissModal(this.dialog!);
@@ -333,9 +382,11 @@ export class GuideSheet {
     else if (act === "import") { this.view = { kind: "import" }; this.render("title"); }
     else if (act === "back") this.backToList();
     else if (open) void this.openEntry(machine, open);
-    else if (preview) void this.beginImport(machine, preview);
+    else if (preview) void this.beginEdit(machine, preview);
     else if (act === "refresh" && this.view.kind === "entry") void this.openEntry(machine, this.view.key, this.view.entry);
-    else if (act === "edit" && this.view.kind === "entry" && this.view.entry) void this.beginEdit(machine, this.view.entry);
+    else if (act === "edit" && this.view.kind === "entry" && this.view.entry) void this.beginEdit(machine, this.editKey(machine, this.view.entry));
+    else if (act === "review" || act === "sync") void this.save(act);
+    else if (act === "revise" && this.view.kind === "edit") { this.view.review = undefined; this.render("title"); }
     else if (act === "cancel" && this.view.kind === "edit") { this.dirty = false; this.notice(""); this.view = this.view.back; this.render("title"); }
     else if (add && this.view.kind === "edit") { const rows = rowsAt(this.view.draft, add); rows.push(BLANK_ROWS[add]!()); this.dirty = true; this.render(); this.marked("rows", add)?.querySelector<HTMLElement>(`:scope > fieldset:nth-of-type(${rows.length}) .field-control`)?.focus(); }
     else if (remove && this.view.kind === "edit") { rowsAt(this.view.draft, remove).splice(Number(button.dataset.index), 1); this.dirty = true; this.render(); this.marked("add", remove)?.focus(); }
@@ -381,6 +432,7 @@ export class GuideSheet {
   }
 
   private async openEntry(machine: GuideMachine, key: string, shown?: GuideEntry): Promise<void> {
+    if (this.view.kind === "entry") this.notice("");
     const view: View = this.view = { kind: "entry", key, entry: shown };
     this.render(shown ? undefined : "title");
     try {
@@ -393,42 +445,24 @@ export class GuideSheet {
     if (this.view === view) this.render();
   }
 
-  private async beginImport(machine: GuideMachine, projectKey: string): Promise<void> {
+  private async beginEdit(machine: GuideMachine, key?: string): Promise<void> {
     const from = this.view;
-    if (from.kind !== "import") return;
+    if ((from.kind !== "import" && from.kind !== "entry") || !key || !this.canEdit(machine)) return;
     from.failure = undefined;
     this.notice(`Reading the repository on ${machine.label}…`);
     try {
-      const entry = await this.host.preview(machine.id, projectKey, this.loads.signal);
+      const plan = await this.host.onboard(machine.id, { project_key: key, action: "preview" }, this.loads.signal);
       if (this.view !== from) return;
       this.notice("");
-      this.edit(projectKey, entry, from);
+      this.dirty = plan.entry.state !== "linked";
+      this.view = { kind: "edit", machineId: machine.id, key, plan, draft: structuredClone(plan.entry.project), back: from };
+      this.render("title");
     } catch (error) {
       if (this.loads.signal.aborted || this.view !== from) return;
       this.notice("");
       from.failure = this.readFailure(error, machine);
-      this.render(`preview:${projectKey}`);
+      this.render(from.kind === "import" ? `preview:${key}` : "edit");
     }
-  }
-
-  private async beginEdit(machine: GuideMachine, entry: GuideEntry): Promise<void> {
-    const from = this.view, key = this.editKey(machine, entry);
-    if (from.kind !== "entry" || !key || !this.canEdit(machine)) return;
-    if (entry.state === "linked") { this.edit(key, entry, from); return; }
-    try {
-      const preview = await this.host.preview(machine.id, key, this.loads.signal);
-      if (this.view === from) this.edit(key, preview, from);
-    } catch (error) {
-      if (this.loads.signal.aborted || this.view !== from) return;
-      from.failure = this.readFailure(error, machine);
-      this.render("edit");
-    }
-  }
-
-  private edit(key: string, entry: GuideEntry, back: View): void {
-    this.dirty = entry.state !== "linked";
-    this.view = { kind: "edit", key, entry, draft: structuredClone(entry.project), back };
-    this.render("title");
   }
 
   /** The control a hub field path names; a line of a list field resolves to its textarea. */
@@ -455,52 +489,100 @@ export class GuideSheet {
     return unmet.length;
   }
 
-  private async save(): Promise<void> {
+  private async save(operation: "local" | "review" | "sync"): Promise<void> {
     const view = this.view, machine = this.machine();
-    if (view.kind !== "edit" || view.saving || !machine) return;
+    if (view.kind !== "edit" || view.saving || Boolean(view.review) !== (operation === "sync")) return;
+    if (!machine || machine.id !== view.machineId || !this.canEdit(machine)) {
+      this.notice("Your editing connection is unavailable. Your edits are still here.", true);
+      return;
+    }
     const unmet = this.unmet();
     if (unmet) { this.notice(`Not saved. ${counted(unmet, "field")} ${unmet === 1 ? "needs" : "need"} another look.`, true); return; }
     view.saving = true;
-    const submit = this.body.querySelector<HTMLButtonElement>("button[type='submit']")!;
-    submit.disabled = true;
-    this.notice("Saving…");
+    this.body.inert = true;
+    this.notice(operation === "review" ? "Checking changes…" : operation === "sync" ? "Saving and checking sync…" : "Saving locally…");
+    const project_key = view.key;
     try {
-      const saved = await this.host.save(machine.id, { project_key: view.key, base_revision: view.entry.revision, project: forSave(view.draft) });
+      let saved: GuideEntry;
+      if (operation === "review") {
+        const plan = await this.host.onboard(machine.id, { project_key, action: "preview", project: forSave(view.draft) }, this.loads.signal);
+        if (!syncAction(plan)) {
+          this.notice(`Sharing unavailable. ${plan.recovery ?? "Check this project again."} Your edits are still here.`, true);
+          return;
+        }
+        // Editing a link changes the observations in the proposed review, even on the same checkout.
+        const editedLinks = changedFields(view.plan.entry.project, view.draft).some(key => key === "docs" || key === "procedures");
+        if (plan.entry.revision !== view.plan.entry.revision || plan.revision !== view.plan.revision || (!editedLinks && plan.evidence !== view.plan.evidence)) {
+          await this.stale(view, machine);
+          return;
+        }
+        view.review = plan;
+        this.notice("");
+        this.render("title");
+        return;
+      }
+      if (view.review) {
+        const action = syncAction(view.review);
+        if (!action) return;
+        const result = await this.host.onboard(machine.id, { project_key, action, project: view.review.entry.project, evidence: view.review.evidence }, this.loads.signal);
+        if (result.status !== "synced") {
+          view.review = undefined;
+          if (result.status === "sync_failed" || result.status === "local_only") {
+            view.plan = result;
+            view.back = { kind: "entry", key: entryKey(result.entry), entry: result.entry };
+            this.reload();
+            this.notice(`Saved locally on ${machine.label}. ${result.status === "sync_failed" ? "Sync failed." : "Sharing was not confirmed."}`, true);
+          } else this.notice(`Sync unconfirmed. ${result.recovery ?? "Check the entry before retrying."}`, true);
+          this.render("title");
+          return;
+        }
+        saved = result.entry;
+        this.notice(`${saved.project.name} synced. Hitchhiker verified the shared entry.`);
+      } else {
+        saved = await this.host.save(machine.id, { project_key, base_revision: view.plan.entry.revision, project: forSave(view.draft) });
+        this.notice(`${saved.project.name} saved locally on ${machine.label}. Nothing shared.`);
+      }
       this.dirty = false;
-      this.notice(`${saved.project.name} is saved in the directory on ${machine.label}.`);
       this.reload();
       void this.openEntry(machine, entryKey(saved), saved);
       this.render("title");
     } catch (error) {
-      view.saving = false;
-      submit.disabled = false;
+      if (view.review) { view.review = undefined; this.render("title"); }
+      this.body.inert = false;
       await this.refused(view, machine, error);
+    } finally {
+      this.body.inert = false;
+      view.saving = false;
     }
   }
 
-  private async refused(view: Extract<View, { kind: "edit" }>, machine: GuideMachine, error: unknown): Promise<void> {
+  private async stale(view: Editor, machine: GuideMachine): Promise<void> {
+    let fresh: GuidePlan;
+    try { fresh = await this.host.onboard(machine.id, { project_key: view.key, action: "preview" }, this.loads.signal); }
+    catch { this.notice(`Not saved. This entry changed on ${machine.label} and the current copy could not be read. Your edits are still here.`, true); return; }
+    const before = view.plan.entry.project;
+    const theirs = changedFields(before, fresh.entry.project), mine = changedFields(before, view.draft);
+    const draft = view.draft as unknown as Record<string, unknown>, current = fresh.entry.project as unknown as Record<string, unknown>;
+    for (const key of theirs) if (!mine.includes(key)) draft[key] = current[key];
+    const both = theirs.filter(key => mine.includes(key)).map(key => FIELD_NAMES[key] ?? key);
+    view.plan = fresh;
+    this.render("title");
+    this.notice(`Not saved. The entry or checkout changed on ${machine.label}. ${both.length ? `You both changed ${both.join(", ")}. Saving replaces the value on ${machine.label} with your edit.` : "Your edits are still here."} Review the changes again.`, true);
+  }
+
+  private async refused(view: Editor, machine: GuideMachine, error: unknown): Promise<void> {
     const code = hubCode(error), body = error instanceof HubRequestError ? error.body : undefined;
-    if (code === "stale") {
-      let fresh: GuideEntry;
-      try { fresh = await (view.entry.state === "linked" ? this.host.project(machine.id, view.key, this.loads.signal) : this.host.preview(machine.id, view.key, this.loads.signal)); }
-      catch { this.notice(`Not saved. This entry changed on ${machine.label} and the current copy could not be read. Your edits are still here; try saving again.`, true); return; }
-      const theirs = changedFields(view.entry.project, fresh.project), mine = changedFields(view.entry.project, view.draft);
-      const draft = view.draft as unknown as Record<string, unknown>, current = fresh.project as unknown as Record<string, unknown>;
-      for (const key of theirs) if (!mine.includes(key)) draft[key] = current[key];
-      const both = theirs.filter(key => mine.includes(key)).map(key => FIELD_NAMES[key] ?? key);
-      view.entry = fresh;
-      this.render("title");
-      this.notice(`Not saved. This entry changed on ${machine.label} while you were editing, and those changes are now in the form. ${both.length ? `You both changed ${both.join(", ")}: your edit is kept, and saving replaces the value on ${machine.label}.` : "Your edits are still here."} Save again when it reads right.`, true);
-      return;
-    }
+    if (code === "stale") return this.stale(view, machine);
     if (code === "secret" && typeof body?.field === "string") {
       const found = this.control(body.field), what = typeof body.what === "string" ? body.what : "a credential";
-      if (found?.line !== undefined) (valueAt(view.draft, found.control.name) as string[]).splice(found.line, 1);
-      else setAt(view.draft, body.field, found?.control.dataset.as === "null" ? null : "");
-      if (found) {
-        found.control.value = found.line === undefined ? "" : (valueAt(view.draft, found.control.name) as string[]).join("\n");
-        fieldFeedback(found.control).show(`Cleared: that looked like ${what}. The directory holds names and references only; keep the secret in 1Password.`);
+      if (!found) {
+        this.notice("Not saved. Check the repository and Guide record for a possible credential. Your edits are still here.", true);
+        return;
       }
+      if (found.line !== undefined) (valueAt(view.draft, found.control.name) as string[]).splice(found.line, 1);
+      else setAt(view.draft, body.field, found.control.dataset.as === "null" ? null : "");
+      found.control.value = found.line === undefined ? "" : (valueAt(view.draft, found.control.name) as string[]).join("\n");
+      fieldFeedback(found.control).show(`Cleared: that looked like ${what}. The directory holds names and references only; keep the secret in 1Password.`);
       this.notice(`Not saved. One value looked like ${what} and was cleared.`, true);
       return;
     }
@@ -518,11 +600,11 @@ export class GuideSheet {
       this.notice(error.kind === "scope-mismatch" ? `Not saved. This pairing is read-only on ${machine.label}: editing needs the ${FACTORY_OPERATE_CAPABILITY} permission.` : `Not saved. ${machine.label} does not accept this browser's pairing.`, true);
       return;
     }
+    const reason = typeof body?.reason === "string" ? body.reason : undefined;
     if (error instanceof HubRequestError && error.status < 500) {
-      const reason = typeof body?.reason === "string" ? body.reason : error.detail;
-      this.notice(`Not saved. ${machine.label} refused${reason ? `: ${reason}` : " the change"}.`, true);
+      this.notice(`Not saved. ${machine.label} refused${reason ?? error.detail ? `: ${reason ?? error.detail}` : " the change"}.`, true);
       return;
     }
-    this.notice(`Could not confirm the save on ${machine.label}. Your edits are still here; check the entry before saving again.`, true);
+    this.notice(`Could not confirm the save on ${machine.label}${reason ? `: ${reason}` : ""}. Your edits are still here; check the entry before saving again.`, true);
   }
 }

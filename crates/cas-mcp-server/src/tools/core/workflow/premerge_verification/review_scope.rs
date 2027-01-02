@@ -67,7 +67,7 @@ pub(super) fn earlier_reviews(core: &CasCore, task: &Task, dispatch: &str, revie
             .and_then(|bytes| serde_json::from_slice(&bytes).ok());
         let findings: Vec<_> = verdict.issues.iter().filter(|issue| verdict.is_blocking_issue(issue)).collect();
         (verdict.created_at, scope.map(|scope| scope.head), serde_json::json!({
-            "verdict":verdict.id, "status":verdict.status, "summary":verdict.summary, "findings":findings}))
+            "verdict":verdict.id, "status":verdict.status, "approach_stands":verdict.rejection.stands, "summary":verdict.summary, "findings":findings}))
     }).collect();
     for (at, returned) in crate::tools::core::task::repeat_review::supervisor_returns(&core.cas_root, &task.id).map_err(|e| e.to_string())? {
         // A refused return judged the version still parked, not an earlier one.
@@ -476,9 +476,32 @@ fn issue_matches_repair_artifact(
     })
 }
 
+/// Whether `issue` restates a prior blocker. The identity taken before redaction
+/// decides it, because two findings can share one redacted text. The prompt shows
+/// the redacted text, so a copy of it restates too, and inherits the identity
+/// when only one prior blocker reads that way.
+fn restates_blocker(prior: Option<&cas_types::Verification>, blockers: &[(usize, &VerificationIssue)],
+    issue: &mut VerificationIssue, same_line: impl Fn(Option<u32>, Option<u32>) -> bool) -> bool
+{
+    let key = issue.blocker_key();
+    let mut copied = std::collections::BTreeSet::new();
+    let mut restates = false;
+    for &(index, earlier) in blockers {
+        if normalized(&earlier.file) != normalized(&issue.file) || !same_line(earlier.line, issue.line) { continue; }
+        let prior_key = prior.and_then(|v| v.rejection.blockers.get(index)).and_then(Option::as_ref);
+        if prior_key == Some(&key) { return true; }
+        if earlier.category == issue.category && earlier.problem.split_whitespace().eq(issue.problem.split_whitespace()) {
+            restates = true;
+            copied.extend(prior_key);
+        }
+    }
+    if copied.len() == 1 { issue.prior_blocker = copied.pop_first().cloned(); }
+    restates
+}
+
 /// A repair can reopen a prior blocker or cause a serious common-path regression.
 /// Locate both in the bound candidate, excluding lines from unrelated target merges.
-pub fn repair_may_block(core: &CasCore, task: &Task, dispatch: &VerificationDispatch, issues: &[VerificationIssue])
+pub fn repair_may_block(core: &CasCore, task: &Task, dispatch: &VerificationDispatch, issues: &mut [VerificationIssue])
     -> Result<Vec<bool>, String>
 {
     let parent = core.open_task_store().map_err(|e| e.message.to_string())?
@@ -487,12 +510,10 @@ pub fn repair_may_block(core: &CasCore, task: &Task, dispatch: &VerificationDisp
     let history = reviewed_history(core, task, &dispatch.id)?;
     let prior = history.iter().find(|v| v.is_rejected());
     if prior.is_none() && !portable_repair(task) { return Ok(vec![true; issues.len()]); }
-    let blockers: Vec<_> = prior.into_iter().flat_map(|v| v.issues.iter().filter(|issue| v.is_blocking_issue(issue))).collect();
-    let same_finding = |a: &VerificationIssue, b: &VerificationIssue| normalized(&a.file) == normalized(&b.file)
-        && a.category == b.category && a.problem.split_whitespace().eq(b.problem.split_whitespace());
+    let blockers: Vec<_> = prior.into_iter().flat_map(|v| v.issues.iter().enumerate().filter(|(_, issue)| v.is_blocking_issue(issue))).collect();
     // Without a comparable source boundary only exact restatements are identifiable.
-    let unbound = || Ok(issues.iter().map(|issue| blockers.iter().any(|old|
-        same_finding(old, issue) && old.line == issue.line)).collect());
+    let mut unbound = || Ok(issues.iter_mut()
+        .map(|issue| restates_blocker(prior, &blockers, issue, |was, now| was == now)).collect());
     let Some(current) = current else { return unbound(); };
     let Some(now) = dispatch.repository.as_ref().map(|proof| proof.head_commit.as_str()) else { return unbound(); };
     let (previous_head, was, previous_files, previous_artifacts) = if let Some(id) = prior.and_then(|v| v.dispatch_id.as_deref()) {
@@ -533,7 +554,7 @@ pub fn repair_may_block(core: &CasCore, task: &Task, dispatch: &VerificationDisp
     }
     // Each prior blocker's line carried into the current candidate.
     let mut moved = std::collections::BTreeMap::<&str, Vec<((usize, usize), (usize, usize))>>::new();
-    for issue in &blockers {
+    for (_, issue) in &blockers {
         let file = normalized(&issue.file);
         if !is_repo_relative_pathspec(file)
             || issue.line.is_none()
@@ -546,23 +567,22 @@ pub fn repair_may_block(core: &CasCore, task: &Task, dispatch: &VerificationDisp
             "--no-renames", "--no-ext-diff", "--no-textconv", &was, now, "--", file])?;
         moved.insert(file, hunks.lines().filter_map(hunk_sides).collect());
     }
-    Ok(issues.iter().map(|issue| {
-        let file = normalized(&issue.file);
-        let restates = |earlier: &&VerificationIssue| same_finding(earlier, issue)
-            && match (earlier.line, issue.line) {
-                (None, None) => true,
-                (Some(was), Some(now)) => match move_line(moved.get(file).map_or(&[][..], Vec::as_slice), was as usize) {
-                    Moved::To(line) => line == now as usize,
-                    Moved::Rewritten(start, end) => (start..end).contains(&(now as usize)),
-                },
-                _ => false,
-            };
+    Ok(issues.iter_mut().map(|issue| {
+        let file = normalized(&issue.file).to_owned();
+        let restates = restates_blocker(prior, &blockers, issue, |was, now| match (was, now) {
+            (None, None) => true,
+            (Some(was), Some(now)) => match move_line(moved.get(file.as_str()).map_or(&[][..], Vec::as_slice), was as usize) {
+                Moved::To(line) => line == now as usize,
+                Moved::Rewritten(start, end) => (start..end).contains(&(now as usize)),
+            },
+            _ => false,
+        });
         let serious = issue.triage.reach == FindingReach::Main
             || matches!(issue.triage.severity, FindingSeverity::Money | FindingSeverity::DataLoss)
             || issue.impact == Some(ReviewImpact::Safety);
         let touched = issue_matches_repair_artifact(issue, &current.repair_artifacts)
-            || issue.line.zip(repaired.get(file)).is_some_and(|(line, lines)| lines.contains(&(line as usize)));
-        blockers.iter().any(restates)
+            || issue.line.zip(repaired.get(file.as_str())).is_some_and(|(line, lines)| lines.contains(&(line as usize)));
+        restates
             || (touched && serious && issue.triage.likelihood == FindingLikelihood::CommonPath)
     }).collect())
 }

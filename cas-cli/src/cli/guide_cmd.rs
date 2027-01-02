@@ -2,7 +2,7 @@
 
 use std::ffi::OsString;
 use std::io::{IsTerminal, Read};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use cas_project::guide::{Caller, Guide, GuideError, TokenError, TokenStore, hitchhiker, registered_root, service_account};
@@ -30,12 +30,23 @@ pub enum GuideCommands {
         /// Cassy project key or Guide slug
         project: String,
     },
+    /// Preview this project's Guide entry. Only a synced result confirms sharing.
+    Onboard {
+        /// Whole JSON plan from onboard, or - for stdin. Edit only entry.project and keep evidence and revisions.
+        plan: Option<PathBuf>,
+        /// Save and share the approved project and its infrastructure snapshot through Guide sync
+        #[arg(long)]
+        apply: bool,
+        /// With --apply, save locally without sharing
+        #[arg(long)]
+        local_only: bool,
+    },
     /// Print the entry an existing Cassy project would get, without saving it
     Preview {
         /// Registered Cassy project key (default: the current project)
         project: Option<String>,
     },
-    /// Add or update an entry from edited `show` or `preview` JSON
+    /// Save edited show or preview JSON locally without syncing
     Save {
         /// JSON file, or - for standard input
         file: PathBuf,
@@ -98,6 +109,9 @@ pub fn execute(cmd: &GuideCommands, json: bool) -> Result<()> {
         }
         _ => println!("{value:#}"),
     }
+    if guide_ops::sync_failed(&value) {
+        return Err(JsonReportedFailure(anyhow::anyhow!("Guide sync failed. Check recovery before retrying.")).into());
+    }
     Ok(())
 }
 
@@ -158,28 +172,37 @@ fn refused(refusal: &GuideError, json: bool) -> anyhow::Error {
     JsonReportedFailure(error).into()
 }
 
+fn current_project() -> Result<PathBuf> {
+    Ok(crate::store::find_cas_root()?.parent().context("the Cassy store has no project folder")?.to_path_buf())
+}
+
+fn read_document(file: &Path) -> Result<Value> {
+    let mut text = String::new();
+    if file.as_os_str() == "-" {
+        std::io::stdin().read_to_string(&mut text)?;
+    } else {
+        text = std::fs::read_to_string(file).context("could not read the Guide file")?;
+    }
+    serde_json::from_str(&text).ok().context("the Guide document is not valid JSON")
+}
+
 fn run(cmd: &GuideCommands) -> Result<Value> {
     Ok(match cmd {
         GuideCommands::Setup { checkout } => json!({"guide": Guide::remember(&std::path::absolute(checkout)?)?.dir()}),
         GuideCommands::List { scope } => guide_ops::list(scope.as_deref())?,
         GuideCommands::Show { project } => guide_ops::show(project)?,
+        GuideCommands::Onboard { plan, apply, local_only } => {
+            let plan = plan.as_deref().map(read_document).transpose()?;
+            guide_ops::onboard(&caller(), crate::harness_policy::is_supervisor_from_env(), &current_project()?, plan.as_ref(), *apply, *local_only)?
+        }
         GuideCommands::Preview { project } => {
             let root = match project {
                 Some(key) => registered_root(key)?,
-                None => crate::store::find_cas_root()?.parent().context("the Cassy store has no project folder")?.to_path_buf(),
+                None => current_project()?,
             };
             guide_ops::preview(&root)?
         }
-        GuideCommands::Save { file, project } => {
-            let mut text = String::new();
-            if file.as_os_str() == "-" {
-                std::io::stdin().read_to_string(&mut text)?;
-            } else {
-                text = std::fs::read_to_string(file).context("could not read the entry file")?;
-            }
-            let entry = serde_json::from_str(&text).ok().context("the entry is not valid JSON")?;
-            guide_ops::save(project.as_deref(), &entry)?
-        }
+        GuideCommands::Save { file, project } => guide_ops::save(project.as_deref(), &read_document(file)?)?,
         GuideCommands::Token(cmd) => token(cmd)?,
         GuideCommands::Exec { .. } => unreachable!("execute runs hitchhiker itself"),
     })

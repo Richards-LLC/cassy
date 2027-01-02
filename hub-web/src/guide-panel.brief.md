@@ -26,11 +26,11 @@ No raw YAML or JSON editor, no secret fields, no 1Password or deploy controls an
 
 ## Interface direction
 
-`GET /v1/guide/projects`, `GET /v1/guide/project`, `GET /v1/guide/preview` and `POST /v1/guide/save` on each paired machine. Viewing needs `machine:read`; importing and editing need `factory:operate`, offered through the existing grant. A save sends the whole project with the revision that was read; a stale save keeps the draft and names what changed on the machine.
+`GET /v1/guide/projects` and `GET /v1/guide/project` need machine read access. The editor uses `POST /v1/guide/save` with factory operate access. A local save carries the local revision. Preview sends the registered project key and optionally the edited entry. Sharing requires a separate create or update action after reviewing the record and infrastructure inventory. Both actions carry the reviewed checkout evidence. Updates also carry the opaque revision from that preview. A failed sync keeps the draft and only verified sharing gets a success notice.
 
 ## Acceptance and proof
 
-HUB-J31 walks import, a backup-owner edit, a copied URL, the internal and client filters and drift after a reload at 1280 light and 390 dark through the hub protocol double. guide-panel.test.ts covers the refusals: not set up, read-only pairing, stale save and a rejected credential that is never echoed. The real hub routes and the registry round trip are proven by the Rust tests of their own tasks.
+HUB-J31 walks a failed import sync, a verified retry, a local backup-owner edit, a copied URL, filters and drift at 1280 light and 390 dark through the hub protocol double. The panel tests cover permissions, missing capabilities, stale saves and rejected credentials. The paired-device route test checks authorization, audit and a disposable Guide checkout.
 
 ## Critique
 

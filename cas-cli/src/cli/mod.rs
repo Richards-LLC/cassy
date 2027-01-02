@@ -539,7 +539,7 @@ pub enum Commands {
     #[command(subcommand)]
     Theme(theme_cmd::ThemeCommands),
 
-    /// The Hitchhiker's Guide project directory, and `hitchhiker` with a project's 1Password token
+    /// Onboard this project, edit the Hitchhiker's Guide directory, or run `hitchhiker` with a project's 1Password token
     #[command(subcommand)]
     Guide(guide_cmd::GuideCommands),
 }

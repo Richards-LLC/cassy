@@ -1421,7 +1421,7 @@ function openGuide(): void {
     machines: () => [...machines.values()].map(machine => ({ id: machine.id, label: machine.label, scopes: machine.scopes })),
     list: (machineId, scope, signal) => launchConnection(machineId).guideProjects(scope, signal),
     project: (machineId, key, signal) => launchConnection(machineId).guideProject(key, signal),
-    preview: (machineId, key, signal) => launchConnection(machineId).guidePreview(key, signal),
+    onboard: (machineId, body, signal) => launchConnection(machineId).onboardGuideProject(body, signal),
     save: (machineId, body) => launchConnection(machineId).saveGuideProject(body),
     allowEditing: machineId => launchConnection(machineId).enableFactoryOperate(),
     copy: text => navigator.clipboard.writeText(text),

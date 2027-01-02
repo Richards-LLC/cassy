@@ -25,6 +25,7 @@ Read the relevant section when you reach its phase. For a reference unavailable 
 | Run an assigned QA pass | [cas-qa-craft](../cas-qa-craft/SKILL.md). Close with `verification action=qa_record`. |
 | Resolve VERIFICATION REQUIRED, MERGE REQUIRED or a blocker | [Recovery](references/recovery.md), including [Blockers and review waits](references/recovery.md#blockers-and-review-waits) |
 | Reuse, rebase or recover a checkout | [Queued successor and branch reuse](references/recovery.md#queued-successor-and-branch-reuse). For conflicts, use [cas-resolving-merge-conflicts](../cas-resolving-merge-conflicts/SKILL.md). |
+| Hit low disk, a build out of space or a disk-usage question | [cas-disk-space](../cas-disk-space/SKILL.md) |
 | Reach 80% context or receive a compaction warning | [Checkpoint](references/recovery.md#checkpoint) |
 | Produce human-facing output | [DESIGN.md first](../design-spec/references/design-md-first.md) |
 | Read evidence or coordinate with peers | [Worker details](references/details.md) |

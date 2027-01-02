@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+"""Controlled HHG boundary for Guide roundtrips. Only JSON-compatible fixture registries."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+args = sys.argv[1:]
+hub = Path.cwd()
+registry = hub / "projects.yaml"
+
+
+def git(*args):
+    return subprocess.check_output(["git", "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid",
+                                    *args], text=True, env={"PATH": "/usr/bin:/bin", "GIT_ALLOW_PROTOCOL": "file"}).strip()
+
+
+if args == ["init-fixture"]:
+    assert registry.is_file()
+    if not Path(".git").exists():
+        git("init", "-q")
+    assert not git("remote") and not git("for-each-ref") and not git("ls-files")
+    git("symbolic-ref", "HEAD", "refs/heads/main")
+    git("init", "-q", "--bare", "-b", "main", ".git/fixture.git")
+    git("remote", "add", "origin", ".git/fixture.git")
+    git("add", "projects.yaml")
+    git("commit", "-qm", "Initial registry")
+    git("push", "-qu", "origin", "main")
+    sys.exit(0)
+
+
+assert args.pop(0) == "--non-interactive"
+if Path("calls").exists():
+    with Path("calls").open("a") as calls:
+        print(*args, file=calls)
+assert Path(os.environ["HITCHHIKER_HUB"]) == hub
+if Path("expect-host-ssh").exists():
+    network = "--sync-push" in args or "--sync-only" in args or args[:2] == ["sync", "status"]
+    assert os.environ.get("SSH_AUTH_SOCK") == ("/fixture/agent" if network else None)
+assert not any(k.startswith("OP_") or k.endswith("_TOKEN") for k in os.environ)
+assert not any("ghp_" in arg or "ops_" in arg for arg in args)
+
+
+def reply(exit_code=0, **fields):
+    print(json.dumps(fields), file=sys.stderr if exit_code else sys.stdout)
+    sys.exit(exit_code)
+
+
+def revision(project):
+    if project is not None:
+        return "sha256:" + hashlib.sha256(json.dumps(project, sort_keys=True).encode()).hexdigest()
+
+
+if args == ["capabilities", "--json"]:
+    if Path("old-cli").exists():
+        sys.exit(1)
+    reply(version="0.4.3", schema_version=1, hub_env="HITCHHIKER_HUB",
+          features=["opaque_project_revision", "create_only", "noninteractive_secrets_guard", "scoped_sync_push"])
+
+data = json.loads(registry.read_text())
+if args == ["validate", str(registry)]:
+    assert len({p["slug"] for p in data["projects"]}) == len(data["projects"])
+    sys.exit(0)
+
+report = dict(sources=["Cargo.lock"], services=[dict(vendor_name="Neon", category="database")])
+if args[0] == "infra":
+    assert args[2:] == ["--json"] and (Path(args[1]) / ".cas").is_dir()
+    reply(slug=Path(args[1]).name, **report)
+assert args[args.index("--hub") + 1] == str(hub) and "--json" in args
+if args[:2] == ["sync", "status"]:
+    reply(is_git_repo=True, branch="main", upstream="other/main" if Path("wrong-upstream").exists() else "origin/main", state="synced", last_synced_at="2026-12-28T00:00:00Z",
+          ahead=int(Path("queued").exists()), behind=0, dirty_other_files=["untracked-file"],
+          dirty_hub_files=["guide/infra/another.json"] if Path("dirty").exists() else [])
+
+assert args[0] == "project" and args[1] in ("plan", "apply")
+slug = args[2]
+retry = "--sync-only" in args
+if not retry:
+    checkout = Path(args[args.index("--checkout") + 1])
+    assert checkout.is_absolute() and (checkout / ".cas").is_dir() and checkout != hub
+assert not any(arg.startswith(("--check", "--vault", "--seed", "--share")) and arg != "--checkout" for arg in args)
+if Path("auth-required").exists():
+    reply(5, code="op_token_required")
+
+old = next((p for p in data["projects"] if p["slug"] == slug), None)
+before = revision(old)
+patch = {}
+if "--input-json" in args:
+    assert args[args.index("--input-json") + 1] == "-"
+    patch = json.load(sys.stdin)
+project = dict(old or {
+    "slug": slug, "vaults": {"dev": f"ps-{slug}-dev", "prod": f"ps-{slug}-prod"},
+    "service_account": f"sa-ps-{slug}-dev", "rehearsal_status": "unverified",
+})
+assert not patch.keys() & {"vaults", "service_account", "rehearsal_status", "slug"}
+project.update(patch)
+changed = [k for k in project if old is None or old.get(k) != project[k]]
+if args[1] == "plan":
+    states = {"dev": "no_access", "prod": "missing"} if Path("vault-states").exists() else {}
+    vaults = {k: dict(name=v, state=states.get(k, "unchecked"), recorded_id=None, groups=[])
+              for k, v in project["vaults"].items() if k in ("dev", "prod")}
+    reply(schema_version=1, slug=slug, exists=old is not None, revision=before, changed_fields=changed,
+          would_create=old is None, vaults=vaults, valid=True)
+
+push = "--sync-push" in args or retry
+if retry:
+    assert "--input-json" not in args and "--save-infra" not in args
+if push and any(Path(name).exists() for name in ("dirty", "queued", "staged")):
+    reply(6, code="sync_conflict", saved_locally=False)
+if "--create-only" in args:
+    if old is not None:
+        reply(4, code="already_exists")
+elif before is None or args[args.index("--expected-revision") + 1] != before:
+    reply(3, code="stale_revision")
+if old is None:
+    data["projects"].append(project)
+else:
+    old.update(project)
+if changed:
+    registry.write_text(json.dumps(data))
+if "--save-infra" in args:
+    path = Path("guide/infra") / (slug + ".json")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(dict(schema_version=1, slug=slug, report=dict(slug=slug, **report))))
+if push and Path("sync-fails").exists():
+    print("remote: pre-receive hook declined", file=sys.stderr)
+    reply(6, code="sync_conflict", saved_locally=True, synced=False, revision_before=before, revision_after=revision(project))
+if push:
+    git("add", "projects.yaml")
+    if not Path("omit-snapshot").exists():
+        git("add", f"guide/infra/{slug}.json")
+    # HHG skips the push when nothing changed, even with a stale tracking ref.
+    if git("diff", "--cached", "--name-only"):
+        git("commit", "-qm", "Fixture")
+        git("push", "-q", "origin", "main")
+        Path("remote.json").write_text(git("show", "origin/main:projects.yaml"))
+reply(schema_version=1, slug=slug, revision_before=before, revision_after=revision(project),
+      changed_fields=changed, infra_snapshot_saved="--save-infra" in args, sync="synced" if push else "skipped")

@@ -6,7 +6,6 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use cas_runtime::fs_stamp::{atomic_write, atomic_write_if_unchanged};
-use cas_runtime::git_evidence::git_origin_url;
 use serde::Deserialize;
 use serde_json::Value as Json;
 use serde_yaml::{Mapping, Value as Yaml};
@@ -15,10 +14,14 @@ use sha2::{Digest, Sha256};
 use super::model::*;
 use super::scan::{self, Files, Link, Scan, ScanError, TargetKind, TargetStatus};
 use crate::cloud::config::{
-    CanonicalIdSource, canonical_project_id, normalize_git_remote_url, normalized_git_remote_for_push,
-    resolve_canonical_id_with_source,
+    canonical_id_from_cas_root, canonical_id_from_config_toml, canonical_project_id, normalize_git_remote_url,
 };
 use crate::store::known_repos::host_cas_dir;
+
+#[path = "onboarding_cli.rs"]
+mod onboarding_cli;
+#[path = "onboarding.rs"]
+pub(crate) mod onboarding;
 
 const FILE: &str = "projects.yaml";
 const SETTING: &str = "guide-dir";
@@ -68,16 +71,26 @@ struct Identity {
 }
 
 impl Guide {
-    /// `CAS_GUIDE_DIR` when set, otherwise the checkout saved by [`Guide::remember`].
+    /// Prefer `CAS_GUIDE_DIR`, then the saved checkout, then Hitchhiker’s configured hub.
     pub fn configured() -> Result<Self, GuideError> {
-        Self::resolve(std::env::var_os("CAS_GUIDE_DIR"), &host_cas_dir())
+        match Self::resolve(std::env::var_os("CAS_GUIDE_DIR"), &host_cas_dir()) {
+            Err(GuideError::NotConfigured) => Self::hub_from_env()?.ok_or(GuideError::NotConfigured),
+            result => result,
+        }
+    }
+
+    fn hub_from_env() -> Result<Option<Self>, GuideError> {
+        std::env::var_os("HITCHHIKER_HUB").filter(|dir| !dir.is_empty()).map(|dir| Self::at(Path::new(&dir))).transpose()
     }
 
     fn resolve(env: Option<OsString>, host: &Path) -> Result<Self, GuideError> {
         if let Some(dir) = env.filter(|dir| !dir.is_empty()) {
             return Self::at(Path::new(&dir));
         }
-        let saved = std::fs::read_to_string(host.join(SETTING)).map_err(|_| GuideError::NotConfigured)?;
+        let saved = std::fs::read_to_string(host.join(SETTING)).map_err(|error| match error.kind() {
+            std::io::ErrorKind::NotFound => GuideError::NotConfigured,
+            _ => GuideError::Unsafe { reason: "the saved Guide checkout setting could not be read" },
+        })?;
         Self::at(Path::new(saved.trim()))
     }
 
@@ -128,8 +141,13 @@ impl Guide {
     pub fn preview(&self, project_root: &Path) -> Result<Entry, GuideError> {
         let id = identity(project_root)?;
         let loaded = self.load()?;
+        let index = target(&loaded.projects, &id)?;
+        Self::observed(project_root, id, &loaded, index, None)
+    }
+
+    fn observed(project_root: &Path, id: Identity, loaded: &Loaded, index: Option<usize>, edit: Option<&Project>) -> Result<Entry, GuideError> {
         let scanned = scan::scan(project_root);
-        let (mut entry, baseline) = match target(&loaded.projects, &id)? {
+        let (mut entry, baseline) = match index {
             Some(i) => (on_disk(loaded.raw(i), &loaded.projects[i]), baseline(loaded.raw(i))),
             None => (
                 Entry {
@@ -144,6 +162,12 @@ impl Guide {
             ),
         };
         entry.project.cassy_project_id.get_or_insert(id.key);
+        if let Some(edit) = edit {
+            if edit.slug != entry.project.slug || edit.cassy_project_id != entry.project.cassy_project_id || edit.repo != entry.project.repo {
+                return Err(GuideError::Conflict { reason: "the slug, repository and Cassy project ID must match the preview" });
+            }
+            entry.project = edit.clone();
+        }
         observe(&mut entry, project_root, scanned, baseline.as_ref());
         Ok(entry)
     }
@@ -260,9 +284,10 @@ fn identity(root: &Path) -> Result<Identity, GuideError> {
     if !root.is_absolute() || !cas_root.is_dir() {
         return Err(GuideError::UntrustedRoot { reason: "it is not a Cassy project root" });
     }
-    let (key, origin) = checkout_identity(&cas_root)
+    let remote = scan::origin(root).and_then(|url| normalize_git_remote_url(&url));
+    let (key, origin) = identity_keys(&cas_root, remote.as_deref())
         .ok_or(GuideError::UntrustedRoot { reason: "it has no registered project key that is safe to store" })?;
-    let repo = git_origin_url(&cas_root).and_then(|url| normalize_git_remote_url(&url)).and_then(|origin| {
+    let repo = remote.and_then(|origin| {
         let origin = bare(&origin);
         let (host, repo) = origin.trim_end_matches('/').trim_end_matches(".git").split_once('/')?;
         (host.eq_ignore_ascii_case("github.com") && repo.matches('/').count() == 1 && !is_credential(repo)).then(|| repo.to_owned())
@@ -273,10 +298,16 @@ fn identity(root: &Path) -> Result<Identity, GuideError> {
 /// A checkout's registered key and normalized origin, for every Guide surface. URL user info, queries and
 /// fragments are dropped; a path hash or a key that still looks like a credential is no identity.
 pub(crate) fn checkout_identity(cas_root: &Path) -> Option<(String, Option<String>)> {
+    let remote = scan::origin(cas_root.parent()?).and_then(|url| normalize_git_remote_url(&url));
+    identity_keys(cas_root, remote.as_deref())
+}
+
+fn identity_keys(cas_root: &Path, remote: Option<&str>) -> Option<(String, Option<String>)> {
     let safe = |id: String| canonical_project_id(&bare(&id)).filter(|id| !id.contains('@') && !is_credential(id));
-    let (key, source) = resolve_canonical_id_with_source(cas_root)?;
-    let key = (source != CanonicalIdSource::PathHash).then_some(key).and_then(safe)?;
-    Some((key, normalized_git_remote_for_push(cas_root).and_then(safe)))
+    let origin = remote.and_then(canonical_project_id);
+    let key = canonical_id_from_config_toml(cas_root).or_else(|| origin.clone())
+        .or_else(|| canonical_id_from_cas_root(cas_root)).and_then(safe)?;
+    Some((key, origin.and_then(safe)))
 }
 
 fn bare(id: &str) -> String {
@@ -562,8 +593,15 @@ fn check(registry: &Registry) -> Vec<Issue> {
             flag(format!("vault_convention.{field}"), "does not match the vault contract");
         }
     }
+    issues.extend(check_projects(&registry.projects));
+    issues
+}
+
+fn check_projects(projects: &[Project]) -> Vec<Issue> {
+    let mut issues = Vec::new();
+    let mut flag = |field: String, problem: &'static str| issues.push(Issue { field, problem });
     let mut slugs = HashSet::new();
-    for (i, project) in registry.projects.iter().enumerate() {
+    for (i, project) in projects.iter().enumerate() {
         let at = |field: &str| format!("projects[{i}].{field}");
         let slug = &project.slug;
         let kebab = slug.split('-').all(|word| !word.is_empty() && word.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()));
@@ -621,13 +659,14 @@ fn check(registry: &Registry) -> Vec<Issue> {
     issues
 }
 
-/// Position of the first text in the entry that `is_secret` accepts, never the text.
-fn secret_field(project: &Project, is_secret: impl Fn(&str) -> bool) -> Option<String> {
+/// Position of the first secret. Never put the secret itself in an error path.
+fn secret_field(project: &impl serde::Serialize, is_secret: impl Fn(&str) -> bool) -> Option<String> {
     fn find(value: &Json, path: String, is_secret: &dyn Fn(&str) -> bool) -> Option<String> {
         match value {
             Json::String(text) => is_secret(text).then_some(path),
             Json::Array(items) => items.iter().enumerate().find_map(|(i, item)| find(item, format!("{path}[{i}]"), is_secret)),
             Json::Object(fields) => fields.iter().find_map(|(name, item)| {
+                if is_secret(name) { return Some(path.clone()); }
                 find(item, if path.is_empty() { name.clone() } else { format!("{path}.{name}") }, is_secret)
             }),
             _ => None,

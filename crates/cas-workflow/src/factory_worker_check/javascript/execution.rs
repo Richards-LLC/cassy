@@ -256,6 +256,7 @@ fn execute_selection(
     } else {
         tempfile::tempdir()?
     };
+    let whole_package = matches!(widened, Some((worker_check::widened::Scope::Package(_), _, _)));
     let outcome = (|| -> Result<()> {
     for (index, (path, selected)) in by_file.into_iter().enumerate() {
         attempt = None;
@@ -298,8 +299,8 @@ fn execute_selection(
             if runner != "playwright" {
                 bail!("declared stability identities require native Playwright discovery");
             }
-            let (report, log) = (reports.path().join("discovery.json"), reports.path().join("discovery.log"));
-            attempt = Some(Attempt { path, config: used_config.clone(), report: report.clone(), log: log.clone() });
+            let (report, log) = (reports.path().join(format!("discovery-{index}.json")), reports.path().join(format!("discovery-{index}.log")));
+            attempt = Some(Attempt { path, whole_package, config: used_config.clone(), report: report.clone(), log: log.clone() });
             let mut command = Command::new(&executable);
             command
                 .envs(environment.iter().copied())
@@ -335,7 +336,7 @@ fn execute_selection(
         // they stay in this file, and a failure names it.
         let log = (runner == "playwright").then(|| reports.path().join(format!("report-{index}.log")));
         if let Some(log) = &log {
-            attempt = Some(Attempt { path, config: used_config.clone(), report: log.with_extension("json"), log: log.clone() });
+            attempt = Some(Attempt { path, whole_package, config: used_config.clone(), report: log.with_extension("json"), log: log.clone() });
         }
         let run = |iteration| -> Result<(Exit, Value)> {
             // Each spec is its own Playwright launch, and a launch clears its
@@ -426,7 +427,7 @@ fn execute_selection(
                     _ => { command.args(["--testNamePattern", &pattern]); }
                 }
             }
-            if !matches!(widened, Some((worker_check::widened::Scope::Package(_), _, _))) {
+            if !whole_package {
                 if runner == "jest" {
                     command.arg(if matches!(widened, Some((worker_check::widened::Scope::Related(_), _, _))) {
                         "--findRelatedTests"
@@ -562,6 +563,8 @@ fn execute_selection(
 /// One Playwright launch, for the guide its failure prints.
 struct Attempt<'a> {
     path: &'a str,
+    /// The launch ran every spec of the package that owns `path`.
+    whole_package: bool,
     config: Option<PathBuf>,
     report: PathBuf,
     log: PathBuf,
@@ -580,8 +583,8 @@ impl Attempt<'_> {
             if self.log.is_file() { lines.push(format!("Run log: {}", self.log.display())); }
         }
         if report.is_some() { lines.push(format!("Full report: {}", self.report.display())); }
-        // A package run names its manifest; its failing spec is the narrower replay.
-        let spec = if super::package_manifest(self.path) { failure.spec.as_deref().unwrap_or(self.path) } else { self.path };
+        // A package run names the input that chose it; its failing spec is the narrower replay.
+        let spec = if self.whole_package { failure.spec.as_deref().unwrap_or(self.path) } else { self.path };
         let mut args = vec!["playwright".to_string()];
         if let Some(config) = self.config.as_deref().and_then(|config| config.strip_prefix(repo).ok()).and_then(Path::to_str) {
             args.extend(["--config".into(), config.into()]);

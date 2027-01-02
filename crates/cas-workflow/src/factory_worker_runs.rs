@@ -2,8 +2,10 @@
 //! A detached command queues for build admission and wakes its worker once.
 //! Queue acceptance is idempotent; an interrupted notification retries on the
 //! daemon's existing reminder scan, without changing the command's exit status.
+use std::collections::{BTreeMap, HashSet};
 use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use anyhow::{Result, bail};
 use chrono::{DateTime, Utc};
@@ -85,6 +87,26 @@ pub fn load(root: &Path, id: &str) -> Result<Run> {
     Ok(serde_json::from_slice(&std::fs::read(path(root, id)?)?)?)
 }
 pub fn entries(root: &Path) -> Result<Vec<Run>> {
+    entries_except(root, &HashSet::new())
+}
+
+/// Runs a daemon scan may still have to finish or announce. A run that is
+/// finished and announced never changes again, so each record is read only
+/// until it settles: a project keeps thousands of them (#3012).
+fn unsettled(root: &Path) -> Result<Vec<Run>> {
+    static SETTLED: Mutex<BTreeMap<PathBuf, HashSet<PathBuf>>> = Mutex::new(BTreeMap::new());
+    let mut settled = SETTLED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let settled = settled.entry(root.to_path_buf()).or_default();
+    let (done, open): (Vec<_>, Vec<_>) = entries_except(root, settled)?
+        .into_iter()
+        .partition(|run| run.finished_at.is_some() && run.notified);
+    for run in done {
+        settled.insert(path(root, &run.id)?);
+    }
+    Ok(open)
+}
+
+fn entries_except(root: &Path, skip: &HashSet<PathBuf>) -> Result<Vec<Run>> {
     let files = match std::fs::read_dir(directory(root)) {
         Ok(files) => files,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -93,7 +115,7 @@ pub fn entries(root: &Path) -> Result<Vec<Run>> {
     let mut runs = Vec::new();
     for entry in files {
         let file = entry?.path();
-        if file.extension().is_some_and(|ext| ext == "json") {
+        if file.extension().is_some_and(|ext| ext == "json") && !skip.contains(&file) {
             match std::fs::read(&file)
                 .map_err(anyhow::Error::from)
                 .and_then(|bytes| Ok(serde_json::from_slice::<Run>(&bytes)?))
@@ -570,23 +592,8 @@ pub fn monitor(root: &Path, id: &str, execute: impl FnOnce() -> Result<()>) -> R
 
 pub fn reconcile(root: &Path, session: Option<&str>, now: DateTime<Utc>) -> Result<()> {
     use std::io::{Read, Seek, SeekFrom};
-    // A directory unchanged since a pass found every run finished and
-    // notified has nothing left to reconcile.
-    type Settled = std::collections::HashMap<PathBuf, crate::fs_stamp::Stamp>;
-    static SETTLED: std::sync::Mutex<Option<Settled>> = std::sync::Mutex::new(None);
-    let settled = || SETTLED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let stamp = crate::fs_stamp::settled(&directory(root));
-    if stamp.is_some() && settled().get_or_insert_default().get(root) == stamp.as_ref() {
-        return Ok(());
-    }
     let _lock = lock(root)?;
-    let runs = entries(root)?;
-    let idle = runs.iter().all(|run| run.finished_at.is_some() && run.notified);
-    match stamp.filter(|_| idle) {
-        Some(stamp) => settled().get_or_insert_default().insert(root.to_path_buf(), stamp),
-        None => settled().get_or_insert_default().remove(root),
-    };
-    for mut run in runs {
+    for mut run in unsettled(root)? {
         if session.is_some() && run.session.as_deref() != session {
             continue;
         }
@@ -726,6 +733,28 @@ mod tests {
             std::io::ErrorKind::PermissionDenied,
         );
         std::fs::remove_file(path(&root, &foreign_id).unwrap()).unwrap();
+    }
+
+    /// #3012: one abandoned run made every daemon scan reread all 6,015 kept records.
+    #[test]
+    fn a_scan_rereads_only_runs_that_can_still_change() {
+        let (_env, root, repo, log) = fixture();
+        let now = Utc::now();
+        let mut ids = Vec::new();
+        for _ in 0..3 {
+            ids.push(register(&root, &repo, &log, now).unwrap().unwrap());
+        }
+        finish(&root, &ids[0], 0, now).unwrap();
+        finish(&root, &ids[1], 0, now).unwrap();
+        assert_eq!(unsettled(&root).unwrap().len(), 1);
+        // A settled record is not opened again, so its later contents are unseen.
+        let mut settled = load(&root, &ids[0]).unwrap();
+        settled.notified = false;
+        save(&root, &settled).unwrap();
+        let open: Vec<_> = unsettled(&root).unwrap().into_iter().map(|run| run.id).collect();
+        assert_eq!(open, [ids[2].clone()]);
+        finish(&root, &ids[2], 0, now).unwrap();
+        assert!(unsettled(&root).unwrap().is_empty());
     }
 
     #[test]

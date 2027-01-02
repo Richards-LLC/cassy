@@ -7,6 +7,17 @@ use cas_types::{Agent, AgentRole, Task, TaskStatus};
 use chrono::{Duration, Utc};
 use std::path::PathBuf;
 
+/// Scans until the background inventory arrives and a pass reports it.
+fn reconcile_measured(root: &std::path::Path, session: &str, now: chrono::DateTime<Utc>) -> usize {
+    let started = std::time::Instant::now();
+    loop {
+        let notified = reconcile(root, Some(session), now).unwrap();
+        if notified > 0 { return notified; }
+        assert!(started.elapsed() < std::time::Duration::from_secs(30), "no inventory arrived");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
 #[test]
 fn capacity_notices_aggregate_disk_and_silence_priority_queue_cas_ed71() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -51,7 +62,7 @@ fn capacity_notices_aggregate_disk_and_silence_priority_queue_cas_ed71() {
     for repo in &repos {
         record_refusal_with_kind(&root, repo, "disk_fixture", CapacityKind::Disk, later).unwrap();
     }
-    let inventory = |bytes| Ok(ReclaimableCaches { caches: vec![(PathBuf::from("/fixture/retired-cache"), bytes)], complete: true, ..Default::default() });
+    let inventory = |bytes| Ok(Some(ReclaimableCaches { caches: vec![(PathBuf::from("/fixture/retired-cache"), bytes)], complete: true, ..Default::default() }));
     assert_eq!(reconcile_with_inventory(&root, Some("capacity-session"), later, || inventory(10)).unwrap(), 1);
     assert_eq!(notices.pending_count("capacity-lead").unwrap(), 1);
     let prompts = open_prompt_queue_store(&root).unwrap().peek_all(100).unwrap();
@@ -80,7 +91,7 @@ fn capacity_notices_aggregate_disk_and_silence_priority_queue_cas_ed71() {
     assert_eq!(notices.pending_count("capacity-lead").unwrap(), 4);
     // Walk the production read-only inventory too: this fixture has no
     // target caches, so its complete zero-byte snapshot is a real change.
-    assert_eq!(reconcile(&root, Some("capacity-session"), later + Duration::minutes(25)).unwrap(), 1);
+    assert_eq!(reconcile_measured(&root, "capacity-session", later + Duration::minutes(25)), 1);
     assert_eq!(notices.pending_count("capacity-lead").unwrap(), 5);
     // Admission can finish an episode between daemon scans. An identical
     // worker set in a fresh wait must still get its new episode notice.
@@ -113,7 +124,7 @@ fn disk_wait_with_nothing_building_escalates_early_cas_9d54() {
     agents.try_claim(&task.id, "waiter", 7200, Some("working")).unwrap();
     let now = Utc::now();
     record_refusal_with_kind(&root, &repo, "disk_fixture", CapacityKind::Disk, now).unwrap();
-    let notices = |minutes| reconcile_with_inventory(&root, None, now + Duration::minutes(minutes), || Ok(Default::default())).unwrap();
+    let notices = |minutes| reconcile_with_inventory(&root, None, now + Duration::minutes(minutes), || Ok(Some(Default::default()))).unwrap();
 
     let builder = std::fs::File::create(root.join("worker-check-slots/slot-0.lock")).unwrap();
     builder.lock_exclusive().unwrap();
@@ -177,7 +188,35 @@ fn disk_notice_counts_review_scratch_in_the_reclaimable_total_cas_7a37() {
     drop(walk);
 
     let later = now + Duration::minutes(25);
-    assert_eq!(reconcile(&root, Some("scratch-session"), later).unwrap(), 1);
+    assert_eq!(reconcile_measured(&root, "scratch-session", later), 1);
     let notice = read_pressure(&root).unwrap().into_values().next().expect("pressure episode");
     assert_eq!(notice.reclaimable_bytes, Some(11));
+}
+
+/// #3012: on Jan 2 a disk wait re-measured the caches on every reminder scan
+/// and held the daemon's store writer for 595 of 600 seconds.
+#[test]
+fn a_slow_disk_inventory_never_holds_the_scan_that_needs_it() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static SCANS: AtomicUsize = AtomicUsize::new(0);
+    let temp = tempfile::tempdir().unwrap();
+    let slow = |_: &std::path::Path| {
+        SCANS.fetch_add(1, Ordering::SeqCst);
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        Ok(ReclaimableCaches { complete: true, ..Default::default() })
+    };
+    let started = std::time::Instant::now();
+    let mut longest = std::time::Duration::ZERO;
+    let measured = loop {
+        let pass = std::time::Instant::now();
+        let answer = background_inventory(temp.path(), slow).unwrap();
+        longest = longest.max(pass.elapsed());
+        if let Some(inventory) = answer { break inventory; }
+        assert!(started.elapsed() < std::time::Duration::from_secs(30), "no inventory arrived");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    assert!(measured.complete);
+    assert!(longest < std::time::Duration::from_secs(1), "a scan waited {longest:?}");
+    assert!(background_inventory(temp.path(), slow).unwrap().is_some());
+    assert_eq!(SCANS.load(Ordering::SeqCst), 1, "scans share one measurement");
 }

@@ -38,7 +38,7 @@ pub enum CapacityKind {
 }
 
 /// The reclaimable disk a pressure notice reports.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct ReclaimableCaches {
     pub caches: Vec<(PathBuf, u64)>,
     /// cas-7a37: bytes the guarded review-scratch inventory could free now.
@@ -568,15 +568,56 @@ pub fn assistance_queued(
 /// Runs on the daemon's existing background reminder-scan lane, even with no
 /// retry or database change. Existing idempotent outbox owns crash recovery.
 pub fn reconcile(root: &Path, session: Option<&str>, now: DateTime<Utc>) -> Result<usize> {
-    reconcile_with_inventory(root, session, now, || reclaimable_caches(root))
+    reconcile_with_inventory(root, session, now, || background_inventory(root, reclaimable_caches))
+}
+
+/// How long one reclaimable-disk inventory answers later scans.
+const INVENTORY_REFRESH: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// The latest inventory of `root`, measured on its own thread. The scan walks
+/// target caches for up to two seconds and [`reconcile`] runs on the daemon's
+/// store writer, so it answers `None` until a recent measurement is ready
+/// (#3012).
+pub fn background_inventory(
+    root: &Path,
+    measure: fn(&Path) -> Result<ReclaimableCaches>,
+) -> Result<Option<ReclaimableCaches>> {
+    type Measured = Option<(std::time::Instant, ReclaimableCaches)>;
+    // An entry without a measurement has a scan in progress.
+    static INVENTORIES: std::sync::Mutex<BTreeMap<PathBuf, Measured>> = std::sync::Mutex::new(BTreeMap::new());
+    let inventories = || INVENTORIES.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    match inventories().entry(root.to_path_buf()) {
+        std::collections::btree_map::Entry::Occupied(entry) => match entry.get() {
+            Some((at, inventory)) if at.elapsed() < INVENTORY_REFRESH => return Ok(Some(inventory.clone())),
+            None => return Ok(None),
+            Some(_) => { entry.into_mut().take(); }
+        },
+        std::collections::btree_map::Entry::Vacant(entry) => { entry.insert(None); }
+    }
+    let scanned = root.to_path_buf();
+    let started = std::thread::Builder::new().name("reclaimable-inventory".into()).spawn(move || {
+        let inventory = std::panic::catch_unwind(|| measure(&scanned))
+            .unwrap_or_else(|_| Err(anyhow::anyhow!("inventory panicked")))
+            .unwrap_or_else(|error| {
+                tracing::warn!(%error, "reclaimable disk inventory failed; reporting it as incomplete");
+                ReclaimableCaches::default()
+            });
+        inventories().insert(scanned, Some((std::time::Instant::now(), inventory)));
+    });
+    if let Err(error) = started {
+        inventories().remove(root);
+        return Err(error.into());
+    }
+    Ok(None)
 }
 
 /// [`reconcile`] with the reclaimable-disk inventory supplied by the caller.
+/// Without one yet, the disk notice waits for a later scan.
 pub fn reconcile_with_inventory(
     root: &Path,
     session: Option<&str>,
     now: DateTime<Utc>,
-    inventory: impl FnOnce() -> Result<ReclaimableCaches>,
+    inventory: impl FnOnce() -> Result<Option<ReclaimableCaches>>,
 ) -> Result<usize> {
     if !directory(root).exists() {
         return Ok(0);
@@ -639,7 +680,7 @@ pub fn reconcile_with_inventory(
     if !waited(deadline.num_seconds()) {
         return Ok(notified);
     }
-    let inventory = inventory()?;
+    let Some(inventory) = inventory()? else { return Ok(notified) };
     let reclaimable_bytes = inventory.complete.then(|| inventory.caches.iter()
         .fold(inventory.review_scratch_bytes, |total, (_, bytes)| total.saturating_add(*bytes)));
     let agents = open_agent_store(root)?.list(None)?;

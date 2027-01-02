@@ -123,9 +123,8 @@ fn parse_verification_issues(issues_json: &str) -> Result<Vec<VerificationIssue>
                 return refuse("severity", value, "`blocking`, `warning`, or `high`");
             }
         }
-        let blocking = object.get("severity").and_then(serde_json::Value::as_str) != Some("warning");
         if let Some(triage) = object.get_mut("triage") {
-            for replaced in cas_types::FindingTriage::replace_unknown_words(triage, blocking) {
+            for replaced in cas_types::FindingTriage::replace_unknown_words(triage) {
                 tracing::warn!(item = index, %replaced, "Unknown triage word in a review finding");
             }
             if serde_json::from_value::<cas_types::FindingTriage>(triage.clone()).is_err() {
@@ -155,8 +154,50 @@ fn strip_quoted_spans(line: &str) -> String {
     kept + rest
 }
 
+/// Whether the text after a verdict word ends the verdict.
+fn ends_verdict(after: &str) -> bool {
+    let after = after.trim_start_matches('*');
+    let spaced = after.trim_start();
+    after.is_empty()
+        || after.starts_with('—')
+        || after.starts_with('–')
+        || (after.starts_with(':') && !after.starts_with("::"))
+        || after.strip_prefix('.').is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
+        || (spaced.len() < after.len() && ["—", "–", "- ", "--"].iter().any(|dash| spaced.starts_with(dash)))
+}
+
+/// Whether NOT VERIFIED between `before` and `after` judges a criterion. Prose
+/// such as "the speedup is NOT VERIFIED because" is a remark, and a missing
+/// measurement is advice (verifier-evidence-gate.md).
+fn judges_criterion(before: &str, after: &str) -> bool {
+    let words = |text: &str| text.split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|word| !word.is_empty()).map(str::to_ascii_lowercase).collect::<Vec<_>>();
+    let names_one = |word: &String| word.starts_with("criteri") || word == "required"
+        || word.strip_prefix("ac").is_some_and(|number| number.chars().all(|c| c.is_ascii_digit()));
+    let before = before.trim_end_matches(|c: char| c == '*' || c.is_whitespace());
+    let line = words(before);
+    let clause = words(before.rsplit(". ").next().unwrap_or(before).rsplit(';').next().unwrap_or(before));
+    let last = clause.last().map(String::as_str);
+    let numbered = before.trim_start_matches(|c: char| "-*# ".contains(c)).split_once(['.', ')'])
+        .is_some_and(|(number, rest)| !number.is_empty() && number.chars().all(|c| c.is_ascii_digit()) && !rest.starts_with(|c: char| c.is_ascii_digit()));
+    let named = clause.iter().any(names_one)
+        || line.iter().take(2).any(|word| word == "criteria")
+        || (!before.contains("VERIFIED") && (numbered || line.first().is_some_and(names_one)));
+    let opens = !before.ends_with(|c: char| c.is_alphanumeric() || c == ',');
+    if !named && !before.ends_with(['.', ';']) && matches!(last, Some("measurement" | "measurements")) {
+        return false;
+    }
+    if opens {
+        return true;
+    }
+    if matches!(clause.first().map(String::as_str), Some("no" | "none")) {
+        return false;
+    }
+    named || (ends_verdict(after) && !matches!(last, Some("is" | "are" | "was" | "were" | "remain" | "remains" | "stay" | "stays")))
+}
+
 /// task-verifier writes one acceptance criterion per summary line (G-172).
-/// Any standalone NOT VERIFIED fails a criterion. A concluding VERIFIED
+/// A NOT VERIFIED that judges a criterion fails it. A concluding VERIFIED
 /// verdict ends the line, so later prose mentions do not count.
 fn marks_criterion_not_verified(summary: &str) -> bool {
     let ident = |c: char| c.is_ascii_alphanumeric() || c == '_';
@@ -169,21 +210,15 @@ fn marks_criterion_not_verified(summary: &str) -> bool {
             let qualified = after.starts_with("::")
                 || after.strip_prefix('.').is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_alphanumeric()));
             let negated = before.trim_end_matches(|c: char| c == '*' || c.is_whitespace())
-                .strip_suffix("NOT").is_some_and(|word| !word.ends_with(ident));
-            if negated && !qualified {
-                return true;
+                .strip_suffix("NOT").filter(|word| !word.ends_with(ident));
+            if let Some(subject) = negated.filter(|_| !qualified) {
+                if judges_criterion(subject, after) {
+                    return true;
+                }
+                continue;
             }
             let before = before.trim_end_matches('*');
-            let after = after.trim_start_matches('*');
-            let spaced = after.trim_start();
-            let concludes = (before.is_empty() || before.ends_with(char::is_whitespace))
-                && (after.is_empty()
-                    || after.starts_with('—')
-                    || after.starts_with('–')
-                    || (after.starts_with(':') && !after.starts_with("::"))
-                    || after.strip_prefix('.').is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
-                    || (spaced.len() < after.len() && ["—", "–", "- ", "--"].iter().any(|dash| spaced.starts_with(dash))));
-            if concludes {
+            if (before.is_empty() || before.ends_with(char::is_whitespace)) && ends_verdict(after) {
                 return false;
             }
         }

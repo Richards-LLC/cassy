@@ -234,7 +234,7 @@ async fn test_shape_findings_warn_and_only_correctness_rejects_cas_a368c() {
         "likelihood":"often", "repro":"call lint()"}));
     rows.push((verified, vec![blocker.clone(), blocker, minor], Rejected, 2, vec![Blocking, Blocking, Warning]));
     rows.push((verified, vec![unknown], Rejected, 1, vec![Blocking]));
-    rows.push((verified, vec![code_read(Some("correctness"), "critical", "checkout")], Rejected, 0, vec![Warning]));
+    rows.push((verified, vec![code_read(Some("correctness"), "critical", "checkout")], Approved, 0, vec![Warning]));
     // G-172: identifiers, labels and chained criteria cannot hide a NOT VERIFIED verdict.
     for summary in [
         "AC2 EMAIL_VERIFIED gate: NOT VERIFIED — the flag is never set",
@@ -244,11 +244,28 @@ async fn test_shape_findings_warn_and_only_correctness_rejects_cas_a368c() {
         "AC2 VERIFIED badge — NOT VERIFIED",
         "AC1 VERIFIED; AC2 NOT VERIFIED",
         "AC2: `NOT VERIFIED — the closing backtick is missing",
+        "Criterion 3 NOT VERIFIED due to a missing call site",
+        "The 60-second acceptance criterion is NOT VERIFIED.",
+        "1. The native receipt is NOT VERIFIED because no run exists",
+        "- Commander data decisions NOT VERIFIED: the session has no field",
+        "The exact speedup is NOT VERIFIED because no baseline exists; AC2 NOT VERIFIED",
+        "Acceptance criteria: reproduction VERIFIED by the fixture; amendment binding NOT VERIFIED because any decision qualifies",
     ] {
         rows.push((summary, vec![broken.clone()], Rejected, 0, vec![Warning]));
     }
     for summary in [quoted, "AC1: VERIFIED — the report displays NOT VERIFIED for incomplete work"] {
         rows.push((summary, vec![broken.clone(), code_read(None, "broken", "stripe-replay")], Approved, 0, vec![Warning, Blocking]));
+    }
+    // Remarks from recorded verdicts: they judge no criterion, so warnings approve.
+    for summary in [
+        "The exact speedup is NOT VERIFIED because the original same-input baseline receipt is absent.",
+        "Remaining platform risk: macOS NOT VERIFIED, the supervisor owns the smoke run",
+        "Measurement NOT VERIFIED — No paired baseline and treatment for the 44px checks",
+        "The repair keeps the line before the actual NOT VERIFIED verdict",
+        "No acceptance criterion is NOT VERIFIED.",
+    ] {
+        rows.push((summary, vec![broken.clone()], Approved, 0, vec![Warning]));
+        rows.push((summary, vec![correctness.clone()], Rejected, 1, vec![Blocking]));
     }
     for (summary, issues, expected, blocking, severities) in rows {
         let (dir, core, task, dispatch) = fixture(&mut env);

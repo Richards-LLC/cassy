@@ -974,15 +974,15 @@ fn is_common_path(likelihood: &FindingLikelihood) -> bool {
 impl FindingTriage {
     /// Replace unknown severity, reach and likelihood words, so one odd word
     /// cannot refuse a whole verdict (cas-6443). The replacements keep a
-    /// reproduced blocker blocking, and a blocker of unknown severity keeps the
-    /// money/data-loss exception. Returns each replacement for the caller's log.
-    pub fn replace_unknown_words(triage: &mut serde_json::Value, blocking: bool) -> Vec<String> {
+    /// reproduced blocker blocking and never claim money or data loss the
+    /// reviewer did not state. Returns each replacement for the caller's log.
+    pub fn replace_unknown_words(triage: &mut serde_json::Value) -> Vec<String> {
         fn known<T: serde::de::DeserializeOwned>(word: &serde_json::Value) -> bool {
             T::deserialize(word).is_ok()
         }
         let mut replaced = Vec::new();
         for (field, is_known, fallback) in [
-            ("severity", known::<FindingSeverity> as fn(&serde_json::Value) -> bool, if blocking { "data_loss" } else { "broken" }),
+            ("severity", known::<FindingSeverity> as fn(&serde_json::Value) -> bool, "broken"),
             ("reach", known::<FindingReach>, "secondary"),
             ("likelihood", known::<FindingLikelihood>, "common_path"),
         ] {
@@ -1576,10 +1576,17 @@ mod tests {
         assert_eq!(value["triage"]["reach"], "theoretical");
         for word in ["unlikely", "unlikely_edge_case", "rare_edge_case", "rare", "edge_case"] {
             let mut wire = serde_json::json!({"likelihood": word});
-            assert!(FindingTriage::replace_unknown_words(&mut wire, true).is_empty());
+            assert!(FindingTriage::replace_unknown_words(&mut wire).is_empty());
             let triage: FindingTriage = serde_json::from_value(wire).unwrap();
             assert_eq!(serde_json::to_value(triage).unwrap()["likelihood"], "unlikely");
         }
+        let mut odd = serde_json::json!({"severity":"critical"});
+        assert_eq!(FindingTriage::replace_unknown_words(&mut odd).len(), 1);
+        assert_eq!(odd["severity"], "broken", "an unknown word is not evidence of data loss");
+        let mut old = value.clone();
+        for field in ["triage", "impact"] { old.as_object_mut().unwrap().remove(field); }
+        let old: VerificationIssue = serde_json::from_value(old).unwrap();
+        assert_eq!((&old.triage, review_issue_blocks_today(&old)), (&FindingTriage::default(), false));
         let mut wire = value;
         wire["triage"] = serde_json::json!({"severity":"money", "reach":"main", "journey":"save", "repro":"save charged twice"});
         let restored: VerificationIssue = serde_json::from_value(wire).unwrap();

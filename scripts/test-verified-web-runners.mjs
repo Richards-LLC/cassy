@@ -43,5 +43,28 @@ try {
       passed++;
     }
   }
+  // A failing run: a short console with the diagnosis and evidence path, and
+  // every result, passing ones included, in the JSON the consumers read.
+  writeFileSync(join(scratch, 'proof.spec.js'), `import { test, expect } from '@playwright/test';
+    test('quiet ' + 'pass', () => {}); // split so the code frame cannot match
+    test('broken sum', async ({}, info) => { await info.attach('evidence', { body: 'kept', contentType: 'text/plain' }); expect(2+2).toBe(5); });`);
+  const cwd = join(isolated, 'failing');
+  mkdirSync(cwd); symlinkSync(join(hub, 'node_modules'), join(cwd, 'node_modules'));
+  const count = join(scratch, 'failing.count');
+  const failed = spawnSync(process.execPath, [join(hub, 'scripts/run-verified-tests.mjs'), 'playwright', '--config', join(scratch, 'playwright.config.mjs')],
+    { cwd, encoding: 'utf8', env: { ...baseEnv, VERIFIED_TEST_COUNT_FILE: count } });
+  const output = failed.stdout + failed.stderr;
+  assert.equal(failed.status, 1, output);
+  assert.equal(existsSync(count), false);
+  assert.match(output, /broken sum/);
+  assert.match(output, /Expected: 5/);
+  assert.doesNotMatch(output, /quiet pass/);
+  const report = JSON.parse(readFileSync(join(cwd, 'e2e/.results/report.json'), 'utf8'));
+  assert.deepEqual([report.stats.expected, report.stats.unexpected], [1, 1]);
+  const specs = report.suites.flatMap(suite => suite.specs);
+  assert.deepEqual(specs.map(spec => [spec.title, spec.ok]), [['quiet pass', true], ['broken sum', false]]);
+  assert.ok(specs[1].tests[0].results[0].attachments.some(attachment => attachment.name === 'evidence'));
+  console.log('PASS native playwright failure is concise and fully reported');
+  passed++;
 } finally { rmSync(scratch, { recursive: true, force: true }); rmSync(isolated, { recursive: true, force: true }); }
 console.log(`native web runner fixtures: ${passed} passed`);

@@ -8,7 +8,8 @@ pub(super) const VERIFICATION_DISPATCH_TIMEOUT_SECS: i64 = 600;
 
 /// The measured source of a park, after its ordinary close gates ran.
 #[derive(Clone, Copy)]
-pub enum ParkSource {
+pub enum ParkSource<'a> {
+    Branch { repo: &'a std::path::Path, target: &'a str },
     Delivery,
     NoDelivery,
 }

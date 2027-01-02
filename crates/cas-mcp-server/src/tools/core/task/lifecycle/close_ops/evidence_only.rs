@@ -104,7 +104,7 @@ fn measure_workflow_proof(repo: &Path, task: &Task, target: &str, branch: &str) 
     let delivery = &task.deliverables;
     if task.execution_note.as_deref().is_some_and(|note| note != "no-code")
         || delivery.integration_batch.is_some()
-        || !delivery.files_changed.is_empty()
+        || delivery.files_changed.iter().any(|path| !workflow_path(path))
         || delivery.commit_hash.is_some()
         || delivery.merge_commit.is_some()
         || delivery.delivery_pr_merge_commit.is_some()

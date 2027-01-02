@@ -1,7 +1,67 @@
 //! Parking at AwaitingMerge, anchor advances and direct-update close guards.
 use super::*;
+use crate::tools::core::workflow::premerge_verification::{git, review_target_for_mode};
+use crate::git_evidence::git_merge_base;
 use cas_landing::repeat_review_refusal::VersionSize;
 use cas_review_facts::rejections::{grew_after_simplify, growth_warning};
+
+/// The commit a landed delivery forked from: the newest target state known to
+/// predate the landing, never the parent order of the delivered tip.
+fn landed_fork(
+    repo: &std::path::Path, task: &Task, target: &str, landed: &str, before: Option<&str>, tip: &str,
+) -> Option<String> {
+    let start = task.deliverables.factory_branch_start.as_ref().map(|start| start.base_sha.as_str());
+    if start == Some(tip) {
+        return Some(tip.to_string());
+    }
+    let fork = |state: &str| (!git_commit_is_ancestor(repo, tip, state))
+        .then(|| git_merge_base(repo, state, tip)).flatten();
+    let integrated = || crate::qa_evidence::delivery_range(repo, tip, landed, start)
+        .filter(|(_, merge)| merge != tip)
+        .and_then(|(base, _)| fork(&base));
+    let moved = || {
+        let refs = [format!("refs/remotes/origin/{target}"), format!("refs/heads/{target}")];
+        let published = task.delivery_mode != cas_types::DeliveryMode::LocalMerge;
+        let name = refs.iter().skip(usize::from(!published))
+            .find(|name| resolve_branch_sha(repo, name).is_some())?;
+        git(repo, &["rev-list", "--walk-reflogs", "--max-count=500", name]).ok()?
+            .lines().find_map(&fork)
+    };
+    before.and_then(&fork).or_else(integrated).or_else(moved)
+        .or_else(|| start.filter(|start| git_commit_is_ancestor(repo, start, tip)).map(str::to_string))
+        .or_else(|| resolve_branch_sha(repo, &format!("{tip}^2")).is_none()
+            .then(|| resolve_branch_sha(repo, &format!("{tip}^1"))).flatten())
+}
+
+/// Measure what `tip` delivers to `target` and record the fork it was measured
+/// from, so a later measurement after the target absorbed `tip` still holds.
+pub(crate) fn record_delivery_boundary(
+    repo: &std::path::Path, task: &mut Task, target: &str, target_head: &str, before: Option<&str>, tip: &str,
+) -> Result<(), String> {
+    let recorded = || task.deliverables.delivery_boundary.as_ref()
+        .filter(|known| known.target_branch == target && known.tip == tip)
+        .map(|known| known.base.clone());
+    let base = if git_commit_is_ancestor(repo, tip, target_head) {
+        recorded().or_else(|| landed_fork(repo, task, target, target_head, before, tip))
+    } else {
+        git_merge_base(repo, target_head, tip)
+    };
+    let (base, mut paths) = base
+        .and_then(|base| crate::delivery_identity::changed_paths(repo, &base, tip).map(|paths| (base, paths)))
+        .ok_or_else(|| format!("could not measure delivery paths for {tip} against {target}"))?;
+    paths.sort_unstable();
+    task.deliverables.files_changed = paths;
+    task.deliverables.delivery_boundary = Some(cas_types::DeliveryBoundary {
+        target_branch: target.to_string(), base, tip: tip.to_string(),
+    });
+    Ok(())
+}
+
+fn record_parked_boundary(repo: &std::path::Path, task: &mut Task, target: &str, tip: &str) -> cas_store::Result<()> {
+    review_target_for_mode(repo, target, task.delivery_mode)
+        .and_then(|head| record_delivery_boundary(repo, task, target, &head, None, tip))
+        .map_err(cas_store::StoreError::Other)
+}
 
 impl CasCore {
     // gate[G-87 close-after-merge integrity]: Task cancel supervisor authority (TASK CANCEL REJECTED)
@@ -194,7 +254,7 @@ impl CasCore {
         merge_conflicted: bool,
         measured_branch: Option<String>,
         close_reason: Option<&str>,
-        park_source: ParkSource,
+        park_source: ParkSource<'_>,
     ) -> cas_store::Result<Option<(VersionSize, VersionSize)>> {
         let grew = factory_branch_anchor.as_deref()
             .and_then(|head| grew_after_simplify(&self.cas_root, task, head).ok().flatten());
@@ -208,7 +268,7 @@ impl CasCore {
         parked.deliverables.merge_conflicted = merge_conflicted;
         // gate-audit[park_source]: selector Measured absence selects a source-free owner review; it does not waive delivery validation or authority.
         match park_source {
-            ParkSource::Delivery if task.execution_note.as_deref() != Some("no-code")
+            ParkSource::Branch { .. } | ParkSource::Delivery if task.execution_note.as_deref() != Some("no-code")
                 || measured_branch.is_some() || factory_branch_anchor.is_some() => {
                 if let Some(tip) = factory_branch_anchor.as_deref() {
                     if let Some(previous) = parked.deliverables.factory_branch_anchor.as_ref()
@@ -225,9 +285,18 @@ impl CasCore {
                     task.assignee.as_deref(),
                 );
             }
-            ParkSource::Delivery | ParkSource::NoDelivery => {}
+            ParkSource::Branch { .. } | ParkSource::Delivery | ParkSource::NoDelivery => {}
         }
-        self.refresh_delivery_publication(task_store, &mut parked, None);
+        let repo = match park_source {
+            ParkSource::Branch { repo, target } => {
+                if let Some(tip) = parked.deliverables.factory_branch_anchor.clone() {
+                    record_parked_boundary(repo, &mut parked, target, &tip)?;
+                }
+                Some(repo)
+            }
+            ParkSource::Delivery | ParkSource::NoDelivery => None,
+        };
+        self.refresh_delivery_publication(task_store, &mut parked, repo);
         // Parking precedes verification dispatch. Clear only this task's
         // pending flag so the next close attempt can create a fresh typed
         // dispatch after the merge gate succeeds.
@@ -592,6 +661,7 @@ impl CasCore {
         else {
             return Ok(());
         };
+        record_parked_boundary(repo_path, &mut advanced, parent_branch, factory_branch_anchor)?;
         self.refresh_delivery_publication(task_store, &mut advanced, Some(repo_path));
         match task_store.update_if_current(&advanced, task) {
             Err(error) => {

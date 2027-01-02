@@ -57,6 +57,7 @@ pub(crate) struct MergedLane<'a> {
     pub repo: &'a std::path::Path,
     pub branch: &'a str,
     pub tip: &'a str,
+    pub target_before: Option<&'a str>,
 }
 
 tokio::task_local! {
@@ -415,20 +416,22 @@ impl CasCore {
         {
             return Ok(());
         }
-        self.park_observed_delivery(store, &task, merge_commit, lane.branch, lane.tip)
+        self.park_observed_delivery(store, &task, merge_commit, lane)
     }
 
-    pub(crate) fn park_observed_delivery(
+    fn park_observed_delivery(
         &self,
         store: &dyn cas_store::TaskStore,
         task: &Task,
         merge_commit: &str,
-        branch: &str,
-        tip: &str,
+        lane: &MergedLane<'_>,
     ) -> Result<(), String> {
+        let MergedLane { repo, branch, tip, target_before } = *lane;
         let task_id = &task.id;
         let mut parked = task.clone();
         parked.status = TaskStatus::AwaitingMerge;
+        let target = super::review_tier::recorded_target(task).unwrap_or(merge_commit);
+        super::close_ops::record_delivery_boundary(repo, &mut parked, target, merge_commit, target_before, tip)?;
         if parked.deliverables.factory_branch_anchor.as_deref() != Some(tip) {
             parked.deliverables.retain_factory_branch_anchor_as_history();
             parked.deliverables.mint_or_append(tip);
@@ -1229,7 +1232,8 @@ impl crate::factory_delivery_wake::DeliveryReconciler for crate::CasCore {
         branch: &str,
         tip: &str,
     ) -> Result<(), String> {
-        crate::CasCore::park_observed_delivery(self, writer, task, landed, branch, tip)
+        let repo = self.cas_root.parent().unwrap_or(&self.cas_root);
+        self.park_observed_delivery(writer, task, landed, &MergedLane { repo, branch, tip, target_before: None })
     }
 
     fn close_contained(

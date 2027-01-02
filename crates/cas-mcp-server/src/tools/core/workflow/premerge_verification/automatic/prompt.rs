@@ -111,6 +111,10 @@ fn compose(core: &CasCore, task: &Task, dispatch: &VerificationDispatch, indepen
         }
         None => committed.into_iter().map(|artifact| (artifact.id, artifact.sha256)).collect(),
     };
+    let candidate = if independent { None } else { candidate_for_dispatch(&core.cas_root, dispatch)? };
+    if let Some(candidate) = &candidate {
+        reviewed.deliverables.files_changed = candidate.changed_paths()?;
+    }
     let task = &reviewed;
     let mut artifacts = Vec::new();
     let mut fetched_ids = std::collections::BTreeSet::new();
@@ -138,7 +142,6 @@ fn compose(core: &CasCore, task: &Task, dispatch: &VerificationDispatch, indepen
             "frame_review_evidence":frame_review_evidence,
         }));
     }
-    let candidate = if independent { None } else { candidate_for_dispatch(&core.cas_root, dispatch)? };
     let mut review = if independent { super::super::review_scope::independent(core, task, parent.as_ref())? }
         else { super::super::review_scope::inputs(core, task, parent.as_ref(), dispatch)? };
     let bound_repair_artifacts = if independent {

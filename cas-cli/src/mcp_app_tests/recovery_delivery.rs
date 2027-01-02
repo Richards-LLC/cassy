@@ -1493,7 +1493,42 @@ async fn reconcile_closes_landed_open_start_only_delivery() {
     let parked = tasks.get(TASK).unwrap();
     assert_eq!(parked.deliverables.factory_branch_anchor.as_deref(), Some(f.final_tip.as_str()));
     assert_eq!(parked.deliverables.parked_branch.as_deref(), Some(BRANCH));
+    assert_eq!(parked.deliverables.files_changed, ["service.py"]);
     approve_dispatched(&supervisor, tasks.as_ref(), &git(repo, &["rev-parse", "main"])).await;
+}
+
+#[tokio::test]
+async fn reconcile_measures_a_fast_forwarded_merge_tip_from_the_prior_target_cas_a618() {
+    for (merged, files) in [("main", vec!["service.py"]), ("topic", vec!["service.py", "topic.txt"])] {
+        let mut env = TestEnvGuard::temp_home();
+        let (f, supervisor, tasks) = parked_for(&mut env, "main").await;
+        let repo = f.dir.path();
+        let root = repo.join(".cas");
+        let mut task = start_on_lane(tasks.as_ref(), &git(repo, &["rev-parse", "main"]));
+        task.status = TaskStatus::Open;
+        tasks.update(&task).unwrap();
+        open_agent_store(&root).unwrap().release_lease_for_task(TASK, "fixture reset").unwrap();
+
+        if merged == "main" {
+            commit_file(repo, "incoming.txt", "chore: other delivery");
+            git(repo, &["update-ref", "refs/remotes/origin/main", "main"]);
+        } else {
+            git(&f.worker_path, &["checkout", "-q", "-b", "topic"]);
+            commit_file(&f.worker_path, "topic.txt", "fix(cas-c6e1-fixture): topic part");
+            git(&f.worker_path, &["checkout", "-q", BRANCH]);
+        }
+        git(&f.worker_path, &["merge", "-q", "--no-ff", merged, "-m", "merge for cas-c6e1-fixture"]);
+        let tip = git(&f.worker_path, &["rev-parse", "HEAD"]);
+        git(repo, &["update-ref", &format!("refs/remotes/origin/{BRANCH}"), &tip]);
+        git(repo, &["merge", "-q", "--ff-only", &tip]);
+        git(repo, &["update-ref", "refs/remotes/origin/main", "main"]);
+
+        crate::factory_delivery_wake::reconcile_contained(&supervisor.cas_root, "reconcile-fixture").await.unwrap();
+        let parked = tasks.get(TASK).unwrap();
+        assert_eq!(parked.deliverables.factory_branch_anchor.as_deref(), Some(tip.as_str()), "{merged}");
+        assert_eq!(parked.deliverables.files_changed, files, "{merged}");
+        assert_eq!(parked.deliverables.delivery_boundary.unwrap().tip, tip, "{merged}");
+    }
 }
 
 #[tokio::test]

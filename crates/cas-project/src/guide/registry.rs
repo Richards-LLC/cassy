@@ -704,10 +704,12 @@ pub(super) fn env_op_entries<'a>(text: &'a str, vaults: Option<&[&str]>) -> Resu
     static POINTER: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"^op://(ps-[a-z0-9-]+-(?:dev|prod))/[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$").unwrap()
     });
-    // The Guide matches these markers anywhere in an assignment key. A
+    // A mistyped scheme such as `op:/` would otherwise pass as a literal and reach the command unresolved.
+    static POINTER_LIKE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?i)op://|^["']?\s*op\s*(?::|//)"#).unwrap());
+    // The Guide matches these markers, except PWD and _PW, anywhere in an assignment key. A
     // commented-out assignment or an inline comment is still visible to Read.
     static SECRET_ASSIGNMENT: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)(KEY|SECRET|TOKEN|PASS|PRIVATE|CREDENTIAL|DATABASE_URL|DSN|AUTH)[a-z0-9_]*\s*[:=]").unwrap()
+        Regex::new(r"(?i)(?:(?:KEY|SECRET|TOKEN|PASS|PWD|PRIVATE|CREDENTIAL|DATABASE_URL|DSN|AUTH)[a-z0-9_]*|_PW)\s*[:=]").unwrap()
     });
 
     const SECRET: &str = "looks like it contains a secret; use an op:// pointer";
@@ -736,7 +738,7 @@ pub(super) fn env_op_entries<'a>(text: &'a str, vaults: Option<&[&str]>) -> Resu
                 let allowed = vaults.is_none_or(|vaults| vaults.contains(&&pointer[1]));
                 return if allowed { Ok(()) } else { Err("points to a vault that is not this project's") };
             }
-            if value.to_ascii_lowercase().contains("op://") {
+            if POINTER_LIKE.is_match(value) {
                 return Err("is not op://<project vault>/<item>/<field>");
             }
             let bare = ['"', '\''].iter().find_map(|quote| value.strip_prefix(*quote)?.strip_suffix(*quote)).unwrap_or(value);

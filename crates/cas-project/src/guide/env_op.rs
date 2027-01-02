@@ -52,7 +52,7 @@ pub struct EnvCheck {
     /// Git ignores the `.env` beside the file.
     pub env_ignored: bool,
     pub op_installed: bool,
-    /// The saved token reads every vault the file uses, so `op` needs no prompt.
+    /// The file is valid and the saved token reads every vault it uses, so `op` needs no prompt.
     pub ready: bool,
     /// This project's vaults that the saved token reads.
     pub vaults: Vec<String>,
@@ -135,10 +135,14 @@ impl EnvOp {
             Err(error) => (Vec::new(), Some(error.to_string())),
         };
         if fix.is_none() {
-            let mut used = entries.iter().flatten().filter_map(|(_, value)| value.strip_prefix("op://")?.split('/').next());
-            fix = used
-                .find(|vault| !vaults.iter().any(|name| name == vault))
-                .map(|vault| format!("the saved token cannot read {vault}; give {} access to it", self.project.service_account));
+            fix = match &entries {
+                Err(_) => Some("correct the listed issues".into()),
+                Ok(entries) => entries
+                    .iter()
+                    .filter_map(|(_, value)| value.strip_prefix("op://")?.split('/').next())
+                    .find(|vault| !vaults.iter().any(|name| name == vault))
+                    .map(|vault| format!("the saved token cannot read {vault}; give {} access to it", self.project.service_account)),
+            };
         }
         EnvCheck {
             file: self.path.clone(),

@@ -640,7 +640,7 @@ checksum = "1e748733b7cbc798e1434b6ac524f0c1ff2ab456fe201501e6497c8417a4fc33"
 
 [[package]]
 name = "cas"
-version = "5.48.5"
+version = "5.49.0"
 dependencies = [
  "anyhow",
  "assert_cmd",
@@ -802,7 +802,7 @@ dependencies = [
 
 [[package]]
 name = "cas-core"
-version = "5.48.5"
+version = "5.49.0"
 dependencies = [
  "cas-store",
  "cas-types",
@@ -1164,7 +1164,7 @@ dependencies = [
 
 [[package]]
 name = "cas-mcp"
-version = "5.48.5"
+version = "5.49.0"
 dependencies = [
  "cas-store",
  "chrono",
@@ -1514,7 +1514,7 @@ dependencies = [
 
 [[package]]
 name = "cas-search"
-version = "5.48.5"
+version = "5.49.0"
 dependencies = [
  "cas-code",
  "cas-store",
@@ -1559,7 +1559,7 @@ dependencies = [
 
 [[package]]
 name = "cas-store"
-version = "5.48.5"
+version = "5.49.0"
 dependencies = [
  "blake3",
  "cas-code",
@@ -1593,7 +1593,7 @@ dependencies = [
 
 [[package]]
 name = "cas-types"
-version = "5.48.5"
+version = "5.49.0"
 dependencies = [
  "chrono",
  "glob",

@@ -7,6 +7,87 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [5.49.0] - 2027-01-02
+
+### Fixed — Cloud sync
+
+- **Legacy team queue cleanup and `cas cloud queue --rebuild`** — Was: legacy
+  team task rows without a `project_id` could stall or duplicate queued uploads
+  with no safe rebuild command. Now: legacy team rows fold into routed edits
+  automatically, and `cas cloud queue --rebuild [--ids] [--dry-run]` previews or
+  rebuilds upload payloads from current local state.
+- **A refused task upload recovers from the task as it is now** — Was: once
+  Cloud refused an upload, pulls judged the task by its old queued text, so a
+  task closed here after the refusal, or still active, stayed parked with
+  `revision_reconciliation_required`. Now: a later pull reads the whole Cloud
+  copy once, rebuilds the upload from the local task and sends it. A task that
+  still cannot be settled is read again only after its local status changes.
+- **`cas cloud queue --verbose` gives safe steps for a revision conflict** —
+  Was: it said to retry first, which could resend old text. Now: it says to run
+  `cas cloud pull --full`, inspect, and then `cas cloud sync`. Other failures
+  keep the retry step.
+- **Enforced pull collection filters and read-only `--dry-run` preview** — Was:
+  `cas cloud pull --tasks-only` and `--entries-only` were silent no-ops and pull
+  had no read-only preview before updating local storage. Now: filtered pulls
+  request and apply only the selected collection without advancing global
+  watermarks, and `cas cloud pull --dry-run` previews diffs, clock differences,
+  and planned conflict outcomes in text or JSON without writing SQLite.
+
+### Added — Commander
+
+- **OpenCode profile and validated model selection** — Was: launching OpenCode
+  from Commander could probe the default profile instead of a named profile or
+  offer a configured local alias that startup refused. Now: Commander discovers
+  named OpenCode profiles independently, confirms configured aliases against the
+  effective server and CLI listing before advertising them, and isolates each
+  profile's settings on launch.
+- **Share a project from the project directory** — Was: Commander could only
+  save a Guide entry on the machine. Now: it previews the proposed entry and
+  its missing details, shares it only after an explicit confirmation, and says
+  synced only once the shared entry is verified. A failed sync keeps the edits.
+
+### Fixed — Review and verification
+
+- **Evidence-bound second-rejection rulings and pre-redaction repeat detection** —
+  Was: redacted repeat blockers could collide across distinct routes or tokens,
+  and second-rejection rulings could clear without citing exact delivered
+  evidence or fail on supervisor-owned epics. Now: repeat-blocker fingerprints
+  compute before redaction, second-rejection rulings require evidence bound to
+  the rejected delivery, and supervisor-owned epics cite their bound dispatch
+  head cleanly.
+- **Persisted delivery boundaries and calibrated review prompts** — Was: parked
+  or recovered deliveries could lose their exact changed-file list, forcing
+  reviews to infer scope. Now: deliveries record their changed-file boundary
+  before landing and review prompts use exact scope with calibrated severity
+  guidance.
+
+### Fixed — MCP proxy
+
+- **Machine supervisor-only routes kept beside project allowlists** — Was:
+  configuring a project MCP proxy allowlist dropped machine-level
+  supervisor-only routes. Now: machine supervisor-only routes remain available
+  alongside a project allowlist.
+
+### Added — Hitchhiker's Guide
+
+- **Guide onboarding from CLI and MCP** — Was: onboarding a project into
+  Hitchhiker's Guide was unavailable from the CLI or MCP and lacked a
+  non-mutating preview path. Now: `cas guide onboard` and supervisor-gated MCP
+  `guide action=onboard` preview missing details without writes, require explicit
+  confirmation to save locally or sync, and report local vs verified synced
+  status separately.
+- **Authenticated Guide onboarding service** — Was: onboarding a project into
+  Hitchhiker's Guide had no authenticated service enforcing caller project
+  boundaries, vault checks, or credential-free Git remotes. Now: `Guide::onboard`
+  scopes writes to the caller's own project, checks vaults with an isolated
+  1Password token on apply, and refuses credential-bearing Git URLs.
+
+### Changed — Release tooling
+
+- **Default release channel set to `#cassy-internal`** — Was: release defaults
+  could still reference an older Slack channel name. Now: release announcements
+  and helpers default to `cassy-internal`.
+
 ## [5.48.5] - 2027-01-02
 
 ### Fixed — OpenCode supervisors

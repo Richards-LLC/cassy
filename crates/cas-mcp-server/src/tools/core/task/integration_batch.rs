@@ -303,6 +303,8 @@ fn epic_tip_survives(repo: &Path, target: &str, tip: &str, base: Option<&str>, b
 
 /// Integration, landing identity and child content are independent requirements.
 /// A newer destination tip never substitutes for the commit of the observed build.
+// gate-audit[evidence_only]: selector Skips a child closed without code in a read-only epic containment report; no refusal is waived and code children still need proof.
+// gate-audit[negative_result]: selector Skips a child closed on a measured negative result in a read-only epic containment report; no refusal is waived and code children still need proof.
 pub(crate) fn build_contains_epic(
     repo: &Path, epic: &Task, children: &[Task], destination: &str,
     squash: Option<&str>, build: &str,

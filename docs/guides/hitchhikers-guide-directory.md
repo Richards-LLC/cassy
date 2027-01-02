@@ -136,6 +136,27 @@ All four take `--file <path>` for another `.env.op`, relative to the checkout.
 They use the token saved with `cas guide token set`, never the 1Password app.
 Workers can only run `check`, which then reports `ready: false`.
 
+## Show or change one secret yourself
+
+A person can read or change one field in the current project's dev or prod vault.
+Sign in to the 1Password CLI first, then use your own terminal:
+
+```bash
+cas guide secret reveal <item> <field> --vault dev   # shown until you press a key
+cas guide secret create <item> <field> --vault dev   # new item with one hidden value
+cas guide secret rotate <item> <field> --vault prod  # replaces one value, keeps the rest
+```
+
+`create` and `rotate` ask for the value without showing it. Press Ctrl-D to finish
+it, then `y` to confirm the write. The project needs a saved Guide entry, and no
+other vault can be named. Agents are refused, and so is a shell with
+`OP_SERVICE_ACCOUNT_TOKEN`, `OP_CONNECT_HOST` or `OP_CONNECT_TOKEN` set. Rotate
+Login items and items with files in the 1Password app, because the CLI could drop
+their passkey or files.
+
+If a write fails with "1Password did not confirm the write", check the item in
+1Password before you try again.
+
 ## Local saves
 
 The `save` command and MCP action edit only the local entry in `projects.yaml`.

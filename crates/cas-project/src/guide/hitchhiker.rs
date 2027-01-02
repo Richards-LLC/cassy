@@ -8,6 +8,8 @@ use super::{Guide, GuideError, Project, TokenError, TokenStore, registered_root}
 use crate::bounded_process::Command;
 
 pub(super) const TOKEN: &str = "OP_SERVICE_ACCOUNT_TOKEN";
+/// What lets `op` act as a machine instead of the person signed in.
+pub(super) const MACHINE_CREDENTIALS: [&str; 3] = [TOKEN, "OP_CONNECT_HOST", "OP_CONNECT_TOKEN"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum RunRefusal {
@@ -81,7 +83,7 @@ pub fn hitchhiker(guide: &Guide, store: &TokenStore, caller: &Caller, project: O
         None => installed(guide, caller, "hitchhiker").ok_or(RunRefusal::NoProgram)?,
     });
     command.env("HITCHHIKER_HUB", guide.dir()).env("GIT_TERMINAL_PROMPT", "0");
-    for name in [TOKEN, "OP_CONNECT_HOST", "OP_CONNECT_TOKEN"] {
+    for name in MACHINE_CREDENTIALS {
         command.env_remove(name);
     }
     if let Some(token) = token {

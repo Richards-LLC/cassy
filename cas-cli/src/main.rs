@@ -180,9 +180,11 @@ fn main() -> ExitCode {
             record_arg_error(&e);
 
             // Clap repeats the rejected argument, which here may be a mistyped secret.
-            let hidden = loggable_args().last().is_some_and(|arg| arg == HIDDEN_ARGS);
-            if hidden && e.use_stderr() {
-                eprintln!("error: the `cas guide env` arguments are not valid; see `cas guide env --help`");
+            if let [.., group, last] = loggable_args().as_slice()
+                && last == HIDDEN_ARGS
+                && e.use_stderr()
+            {
+                eprintln!("error: the `cas guide {group}` arguments are not valid; see `cas guide {group} --help`");
                 return ExitCode::from(2);
             }
 
@@ -495,13 +497,13 @@ fn init_logging(cli: &cli::Cli) {
 
 const HIDDEN_ARGS: &str = "<arguments hidden>";
 
-/// This process's arguments for logs and telemetry, without those of `cas guide env`, which may be a mistyped secret.
+/// This process's arguments for logs and telemetry, without those of `cas guide env` and `cas guide secret`, which may be a mistyped secret.
 fn loggable_args() -> Vec<String> {
     let mut args: Vec<String> = std::env::args_os().skip(1).map(|arg| arg.to_string_lossy().into_owned()).collect();
     if let Some(guide) = args.iter().position(|arg| arg == "guide")
-        && let Some(env) = args[guide..].iter().position(|arg| arg == "env")
+        && let Some(group) = args[guide..].iter().position(|arg| arg == "env" || arg == "secret")
     {
-        args.truncate(guide + env + 1);
+        args.truncate(guide + group + 1);
         args.push(HIDDEN_ARGS.into());
     }
     args

@@ -116,9 +116,12 @@ fn openclaw_cli_bridge_smoke() {
     // Ensure it's actually queued in the prompt queue store.
     let cas_root = project.path().join(".cas");
     let queue = open_prompt_queue_store(&cas_root).unwrap();
-    assert!(queue.pending_count().unwrap() >= 1);
+    let acked = queue.enqueue("supervisor-x", "worker-a", "done").unwrap();
+    queue.ack(acked).unwrap();
+    let unread = queue.enqueue("supervisor-x", "worker-a", "unread").unwrap();
 
-    // Aggregated status should surface the pending queue count.
+    // Status counts and lists the same undelivered rows; the acknowledged
+    // direct message is complete and appears in neither.
     let out = cas_cmd(project.path(), home.path())
         .args(["factory", "status", "--json", "--session", session_name])
         .output()
@@ -126,5 +129,12 @@ fn openclaw_cli_bridge_smoke() {
     assert!(out.status.success());
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(v["schema_version"], 1);
-    assert!(v["prompt_queue_pending"].as_u64().unwrap() >= 1);
+    let listed: Vec<_> = v["prompt_queue_peek"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["id"].as_i64().unwrap())
+        .collect();
+    assert_eq!(listed, vec![message_id, unread]);
+    assert_eq!(v["prompt_queue_pending"], 2);
 }

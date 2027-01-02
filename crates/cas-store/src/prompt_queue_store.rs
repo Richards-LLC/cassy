@@ -3341,6 +3341,9 @@ pub trait PromptQueueStore: Send + Sync {
     /// Peek at pending prompts without marking as processed
     fn peek_all(&self, limit: usize) -> Result<Vec<QueuedPrompt>>;
 
+    /// The rows [`PromptQueueStore::pending_count`] counts, in delivery order.
+    fn peek_pending(&self, limit: usize) -> Result<Vec<QueuedPrompt>>;
+
     /// Resolve daemon QA rejection notices from the task's current assignee
     /// before roster-based selection. Returns changed rows for daemon cache eviction.
     fn refresh_qa_rejection_targets(&self, factory_session: &str, prompt_id: Option<i64>) -> Result<Vec<i64>>;
@@ -8689,6 +8692,18 @@ impl PromptQueueStore for SqlitePromptQueueStore {
             .collect::<std::result::Result<Vec<_>, _>>()?;
 
         Ok(prompts)
+    }
+
+    fn peek_pending(&self, limit: usize) -> Result<Vec<QueuedPrompt>> {
+        let conn = crate::shared_db::lock_connection(&self.conn)?;
+        let sql = format!(
+            "SELECT id, source, target, prompt, created_at, processed_at, summary, priority, acked_at, urgent, factory_session, origin_agent_id, origin_kind, operator_label, operator_device_id, operator_device_label, operator_scopes, operator_verified
+             FROM prompt_queue
+             WHERE processed_at IS NULL {NOT_ALREADY_CONSUMED_SQL} {NOT_NOTICE_DIGEST_SQL}
+             ORDER BY priority ASC, id ASC
+             LIMIT ?"
+        );
+        Self::query_lane(&conn, &sql, &[Box::new(limit as i64)])
     }
 
     fn refresh_qa_rejection_targets(

@@ -1343,30 +1343,34 @@ async fn late_verdict_cannot_change_close_or_startup_recovery_cas_c8023() {
 /// its handoff and recovery receipts, yet the queue recorded them as read.
 #[tokio::test]
 async fn codex_startup_confirms_only_the_receipts_it_shows() {
-    use cas_store::SurfacingSource::HookSurfaced;
     use crate::hooks::{HookInput, handle_session_end, handle_session_start, handle_user_prompt_submit};
 
-    for (case, guidance, hold) in [("fits", 0, 0), ("over budget", 9_500, 0), ("past the shown head", 9_500, 2_500)] {
+    for (case, guidance, predecessors, held) in [
+        ("fits", 0, 1, false), ("over budget", 9_500, 1, false),
+        ("held", 9_500, 1, true), ("past the shown head", 9_500, 20, false),
+    ] {
         let mut env = TestEnvGuard::temp_home();
         let (fixture, _, _tasks) = parked_for(&mut env, "develop").await;
         let repo = fixture.dir.path();
         merge_into(repo, "develop", BRANCH, "Merge parked delivery");
         let root = repo.join(".cas");
-        let mut ending = Agent::new_with_role("ending-id".into(), "ending".into(), AgentRole::Supervisor);
-        ending.machine_id = Some(Agent::get_or_generate_machine_id());
-        ending.factory_session = Some("old-factory".into());
-        open_agent_store(&root).unwrap().register(&ending).unwrap();
-        handle_session_end(&HookInput { session_id: ending.id.clone(),
-            reason: Some("prompt_input_exit".into()), ..Default::default() }, Some(&root)).unwrap();
+        for index in 0..predecessors {
+            let mut ending = Agent::new_with_role(format!("ending-{index}"), format!("ending-{index}"), AgentRole::Supervisor);
+            ending.machine_id = Some(Agent::get_or_generate_machine_id());
+            ending.factory_session = Some("old-factory".into());
+            open_agent_store(&root).unwrap().register(&ending).unwrap();
+            handle_session_end(&HookInput { session_id: ending.id.clone(),
+                reason: Some("prompt_input_exit".into()), ..Default::default() }, Some(&root)).unwrap();
+        }
         if guidance > 0 {
             use std::io::Write as _;
             let mut config = std::fs::OpenOptions::new().append(true).open(root.join("config.toml")).unwrap();
             write!(config, "\n[staging]\nlarge_artifact_dir = \"/mnt/{}\"\n", "g".repeat(guidance)).unwrap();
         }
-        if hold > 0 {
+        if held {
             let path = root.join(cas_store::project_hold::STATE_FILE);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(path, serde_json::json!({"active": {"reason": "h".repeat(hold), "operator": "Fixture",
+            std::fs::write(path, serde_json::json!({"active": {"reason": "Review the plan", "operator": "Fixture",
                 "set_at": "2027-01-02T14:00:00Z"}, "history": []}).to_string()).unwrap();
         }
         for (key, value) in [("CAS_AGENT_ROLE", "supervisor"), ("CAS_AGENT_NAME", "successor"),
@@ -1382,27 +1386,25 @@ async fn codex_startup_confirms_only_the_receipts_it_shows() {
 
         let db = rusqlite::Connection::open(root.join("cas.db")).unwrap();
         let queue = crate::store::open_prompt_queue_store(&root).unwrap();
-        for (source, label) in [("supervisor-handoff", "Receipt: "), ("integrated-delivery-recovery", "Recovery receipt: ")] {
-            let row = db.query_row("SELECT id, prompt FROM prompt_queue WHERE source = ?1 AND target = 'successor'",
-                [source], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)));
-            if hold > 0 && source == "integrated-delivery-recovery" {
-                assert!(row.is_err(), "a hold defers recovery");
-                continue;
-            }
-            let (id, body) = row.unwrap();
-            let receipt = body.lines().find(|line| line.starts_with(label)).unwrap();
-            assert!(std::path::Path::new(receipt.strip_prefix(label).unwrap()).is_file());
-            let shown = [&startup[..startup.floor_char_boundary(2_000)], &turn].map(|text| text.contains(receipt));
-            if case == "fits" {
-                assert!(startup.contains(&body) && !shown[1], "{case}: {startup}");
-            } else {
-                assert_eq!(shown, [hold == 0, hold > 0], "{case} {source}: {startup}\n---\n{turn}");
-            }
-            assert_eq!(queue.recipient_receipt(id, "successor").unwrap(), Some(HookSurfaced), "{case}");
-        }
-        assert_eq!(startup.starts_with("## Project hold"), hold > 0);
+        let rows: Vec<(i64, String)> = db.prepare("SELECT id, prompt FROM prompt_queue WHERE target = 'successor'
+            AND source IN ('supervisor-handoff', 'integrated-delivery-recovery')").unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?))).unwrap().map(Result::unwrap).collect();
+        assert_eq!(rows.len(), predecessors + usize::from(!held), "{case}: a hold defers recovery only");
+        assert_eq!(startup.starts_with("## Project hold"), held);
         let again = context(handle_session_start(&input, Some(&root)).unwrap());
-        assert!(!again.contains("Supervisor handoff from") && !again.contains("Recovery receipt"), "{case}: {again}");
+        let head = if startup.len() > 10_000 { &startup[..startup.floor_char_boundary(2_000)] } else { &startup };
+        let mut late = 0;
+        for (id, body) in &rows {
+            let path = body.lines().find_map(|line| line.split_once("eceipt: ")).unwrap().1;
+            assert!(std::path::Path::new(path).is_file());
+            let shown = [head, turn.as_str(), again.as_str()].map(|text| text.contains(path));
+            assert!(shown.iter().filter(|shown| **shown).count() <= 1, "{case}: {path} repeated {shown:?}");
+            assert_eq!(queue.recipient_receipt(*id, "successor").unwrap().is_some(), shown.contains(&true), "{case}: {path} {shown:?}");
+            assert!(predecessors > 1 || shown[0], "{case}: {path} missing from {startup}");
+            assert!(guidance > 0 || startup.contains(body.trim_end()), "{case}: {startup}");
+            late += usize::from(shown[1]);
+        }
+        assert_eq!(late > 0, predecessors > 1, "{case}: only omitted receipts wait for the next turn: {turn}");
     }
 }
 

@@ -309,6 +309,22 @@ fn binding(root: &Path, repo: &Path, now: DateTime<Utc>) -> Result<Option<Capaci
     }
 }
 
+/// The live lease a run in `repo` works under. A reassigned or reclaimed task
+/// gets another epoch, so equality means the same claim.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BoundLease {
+    pub task_id: String,
+    worker_id: String,
+    epoch: u64,
+    session: Option<String>,
+}
+
+pub fn bound_lease(root: &Path, repo: &Path) -> Option<BoundLease> {
+    binding(root, repo, Utc::now()).ok().flatten().map(|wait| BoundLease {
+        task_id: wait.task_id, worker_id: wait.worker_id, epoch: wait.lease_epoch, session: wait.session,
+    })
+}
+
 /// The one in-progress task the live worker owning `repo` holds, if any.
 /// Worker-check files a failed run's evidence under it (GH #2172).
 pub fn bound_task(root: &Path, repo: &Path) -> Option<String> {

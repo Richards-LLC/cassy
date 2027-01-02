@@ -28,6 +28,11 @@ pub fn check_receipt_path(cas_root: &Path, repo: &Path, head: &str, no_default_f
 /// Close imports every valid compile configuration, without substituting it
 /// for test proof. Missing legacy configuration means Cargo's default features.
 pub fn passing_receipt(cas_root: &Path, repo: &Path, head: &str) -> Option<String> {
+    passing_receipt_against(cas_root, repo, head, None)
+}
+
+/// [`passing_receipt`] for a delivery bound for `target`.
+pub fn passing_receipt_against(cas_root: &Path, repo: &Path, head: &str, target: Option<&str>) -> Option<String> {
     let repo = repo.canonicalize().ok()?;
     let base = receipt_path(cas_root, &repo, head);
     let mut receipts: Vec<_> = std::fs::read_dir(base.parent()?).ok()?.flatten().filter_map(|entry| {
@@ -53,6 +58,7 @@ pub fn passing_receipt(cas_root: &Path, repo: &Path, head: &str) -> Option<Strin
         };
         (receipt.test.is_none() && receipt.repo == repo && receipt.head == head
             && receipt.workspace.as_deref().is_none_or(relative_cargo_path)
+            && batch::proves_for(receipt.batch.as_ref(), head, target)
             && selection_ok
             && !receipt.packages.is_empty() && receipt.packages.iter().all(|package| valid_package(package)))
             .then(|| receipt.check_note())
@@ -280,6 +286,7 @@ impl<'a> PassingTests<'a> {
                 let Ok(batch) = synced.batch.clone().map(serde_json::from_value::<batch::Evidence>).transpose() else { continue };
                 let adapter = synced.package.is_empty();
                 let admissible = synced.head == self.head
+                    && batch::proves_for(batch.as_ref(), &synced.tested_head, self.target)
                     && valid_git_oid(&synced.head)
                     && valid_git_oid(&synced.tested_head)
                     && portable_inputs_unchanged(self.repo, &synced.tested_head, &synced.head, self.target,
@@ -440,6 +447,8 @@ pub fn passing_test_records(
         else {
             continue;
         };
+        // A candidate proves a change only on the target it was merged for.
+        if !batch::proves_for(test.batch.as_ref(), &receipt_head, target) { continue; }
         // GH #2378: another checkout's pass counts only at this exact head.
         if checkout != repo && receipt_head != head {
             continue;

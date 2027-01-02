@@ -150,13 +150,14 @@ pub fn invalidated(passing: &PassingTests<'_>, tests: &[Identity]) -> Vec<(Strin
 
 /// Snapshot only evidence the normal park consumer accepts at this tip.
 /// Admission still invalidates it before launching a possibly failing child.
-pub(super) fn prior(passing: &PassingTests<'_>, tests: &[Identity]) -> Vec<Proof> {
+pub(super) fn prior(passing: &PassingTests<'_>, tests: &[Identity]) -> Vec<(Proof, Option<batch::Evidence>)> {
     if tests.is_empty() { return Vec::new(); }
-    passing.records().iter().filter_map(|(_, _, test)| test.stability.as_ref())
-        .filter(|proof| proof.runner == "nextest" && valid(proof))
-        .cloned().filter_map(|mut proof| {
+    passing.records().iter().filter_map(|(_, _, test)| Some((test.stability.as_ref()?, &test.batch)))
+        .filter(|(proof, _)| proof.runner == "nextest" && valid(proof))
+        .filter_map(|(proof, batch)| {
+            let mut proof = proof.clone();
             proof.tests.retain(|test| tests.contains(test));
-            (!proof.tests.is_empty()).then_some(proof)
+            (!proof.tests.is_empty()).then(|| (proof, batch.clone()))
         }).collect()
 }
 
@@ -329,7 +330,7 @@ pub fn invalidate(cas_root: &Path, repo: &Path, head: &str, tests: &[Identity]) 
     let mut withdrawn = Vec::new();
     if tests.is_empty() { return Ok(withdrawn); }
     for (path, record) in records(cas_root, repo, head)? {
-        let Some(proof) = record.test.and_then(|test| test.stability) else { continue };
+        let Some((proof, batch)) = record.test.and_then(|test| Some((test.stability?, test.batch))) else { continue };
         if !proof.tests.iter().chain(&proof.inactive).any(|test| tests.contains(test)) { continue; }
         let bytes = std::fs::read(&path)?;
         std::fs::remove_file(&path)?;
@@ -337,7 +338,7 @@ pub fn invalidate(cas_root: &Path, repo: &Path, head: &str, tests: &[Identity]) 
         let mut kept = proof;
         kept.tests.retain(|test| !tests.contains(test));
         kept.inactive.retain(|test| !tests.contains(test));
-        if valid(&kept) { withdrawn.push(persist(cas_root, &record.repo, &record.head, kept)?); }
+        if valid(&kept) { withdrawn.push(persist(cas_root, &record.repo, &record.head, kept, batch)?); }
     }
     Ok(withdrawn)
 }
@@ -345,18 +346,25 @@ pub fn invalidate(cas_root: &Path, repo: &Path, head: &str, tests: &[Identity]) 
 /// Non-Rust adapters use the same envelope without claiming Rust crate proof.
 /// The caller holds the worker lane and capped admission through execution.
 pub fn record(cas_root: &Path, repo: &Path, head: &str, proof: Proof) -> Result<()> {
+    record_with_batch(cas_root, repo, head, proof, None)
+}
+
+/// [`record`] for a proof a batch candidate produced, which stays one.
+pub(super) fn record_with_batch(cas_root: &Path, repo: &Path, head: &str, proof: Proof, batch: Option<batch::Evidence>) -> Result<()> {
     if clean_head(repo)? != head || !valid(&proof) {
         bail!("STABILITY_PROOF_INVALID: clean exact tip and nonempty passing test identities required");
     }
-    persist(cas_root, &repo.canonicalize()?, head, proof)?;
+    persist(cas_root, &repo.canonicalize()?, head, proof, batch)?;
     Ok(())
 }
 
 /// Writes the receipt; returns its path and the bytes it replaced.
-fn persist(cas_root: &Path, repo: &Path, head: &str, mut proof: Proof) -> Result<(PathBuf, Option<Vec<u8>>)> {
+fn persist(cas_root: &Path, repo: &Path, head: &str, mut proof: Proof, batch: Option<batch::Evidence>) -> Result<(PathBuf, Option<Vec<u8>>)> {
     proof.tests.sort();
     proof.tests.dedup();
-    let key = hex::encode(Sha256::digest(serde_json::to_vec(&proof.tests)?));
+    let mut identity = serde_json::to_vec(&proof.tests)?;
+    if let Some(batch) = &batch { identity.extend(serde_json::to_vec(batch)?); }
+    let key = hex::encode(Sha256::digest(identity));
     let selection = TargetedTest { package: proof.runner.clone(), harness: None,
         filter: format!("test(stability_{key})") };
     let path = test_receipt_path(cas_root, repo, head, &selection);
@@ -367,7 +375,7 @@ fn persist(cas_root: &Path, repo: &Path, head: &str, mut proof: Proof) -> Result
         test: Some(TestReceipt { filter: selection.filter, harness: None,
             workspace: None, ran: None, requested: None,
             count: proof.tests.len() as u64, stability: Some(proof), widened: None, selected_log: None,
-            host_path_opt_out: None, supervisor_recorded: None, batch: None }),
+            host_path_opt_out: None, supervisor_recorded: None, batch }),
     };
     std::fs::create_dir_all(path.parent().context("receipt directory")?)?;
     let mut file = tempfile::NamedTempFile::new_in(path.parent().context("receipt directory")?)?;

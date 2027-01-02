@@ -8,7 +8,10 @@ const NAME: &str = "workflow_app_tests::factory_worker_check::batch::queued_runs
 /// The detached session's `cas factory worker-check --completion-id <id> -- <args>`.
 fn child() {
     let root = PathBuf::from(std::env::var("CAS_947B_ROOT").unwrap());
-    let argv: Vec<String> = std::env::var("CAS_947B_ARGV").unwrap().lines().map(str::to_owned).collect();
+    // The stand-in keeps argv in a file: runs share a build only when the
+    // environment their tests inherit is the same.
+    let argv = std::env::var("CAS_947B_ARGV").unwrap_or_else(|_| std::fs::read_to_string(root.join(format!("argv.{}", std::process::id()))).unwrap());
+    let argv: Vec<String> = argv.lines().map(str::to_owned).collect();
     let args = argv[argv.iter().position(|arg| arg == "--").unwrap() + 1..].to_vec();
     if std::env::var("CAS_947B_CHILD").as_deref() == Ok("launch") {
         execute_detached_with(&root.join("cas-stand-in"), &root, &args, None, &[]).unwrap();
@@ -67,6 +70,7 @@ impl Factory {
                 .args(["--exact", NAME, "--nocapture", "--test-threads=1"])
                 .current_dir(self.root.join("worktrees").join(name))
                 .env("CAS_947B_CHILD", "launch").env("CAS_947B_ROOT", &self.root).env("CAS_947B_ARGV", argv)
+                .envs((*name == "gated").then_some(("CAS_947B_GATE", "1")))
                 .stdout(output.try_clone().unwrap()).stderr(output).status().unwrap();
             assert!(status.success(), "{}", self.log(name));
             wait("run queues", &|| crate::factory_capacity_wait::view(&self.root, &format!("{name}-id"), chrono::Utc::now()).unwrap().is_some());
@@ -117,8 +121,8 @@ fn queued_runs_share_one_build_and_isolate_failures_cas_947bb796() {
     let real = std::env::split_paths(&std::env::var_os("PATH").unwrap()).map(|dir| dir.join("cargo")).find(|path| executable(path)).unwrap();
     fake_cargo(&root.join("counting-cargo"), &format!("echo \"$*\" >> '{}'\nexec '{}' \"$@\"", root.join("builds").display(), real.display()));
     fake_cargo(&root.join("cas-stand-in"), &format!(
-        "CAS_947B_ARGV=$(printf '%s\\n' \"$@\") CAS_947B_CHILD=produce exec '{}' --exact {NAME} --nocapture --test-threads=1",
-        std::env::current_exe().unwrap().display()));
+        "printf '%s\\n' \"$@\" > '{}'/argv.$$; unset CAS_947B_ARGV; CAS_947B_CHILD=produce exec '{}' --exact {NAME} --nocapture --test-threads=1",
+        root.display(), std::env::current_exe().unwrap().display()));
     let factory = Factory { root: root.clone(), project };
     let receipt = |repo: &Path, filter: &str| -> TestReceipt {
         let args = ["nextest", "run", "-p", "fixture", "--lib", "-E", filter].map(str::to_owned);
@@ -127,20 +131,22 @@ fn queued_runs_share_one_build_and_isolate_failures_cas_947bb796() {
     };
 
     // Three compatible changes, one whose filter matches nothing, one that conflicts, one whose test
-    // configuration differs and one that moved after it queued.
+    // configuration differs, one whose inherited environment does and one
+    // that moved after it queued.
     let one = factory.worker("one", &[("src/a.rs", "#[test] fn shared_one() {}\n#[test] fn extra() {}\n")]);
     let two = factory.worker("two", &[("src/b.rs", "#[test] fn shared_two() {}\n")]);
     let three = factory.worker("three", &[("src/c.rs", "#[test] fn third() {}\n")]);
     let unmatched = factory.worker("unmatched", &[("src/d.rs", "#[test] fn present() {}\n")]);
     let conflict = factory.worker("conflict", &[("src/a.rs", "#[test] fn clashing() {}\n")]);
     let config = factory.worker("config", &[(".config/nextest.toml", "[profile.default]\nretries = 1\n"), ("src/d.rs", "#[test] fn configured() {}\n")]);
+    let gated = factory.worker("gated", &[("src/d.rs", "#[test] fn gated() { assert!(std::env::var_os(\"CAS_947B_GATE\").is_some()); }\n")]);
     let moved = factory.worker("moved", &[("src/d.rs", "#[test] fn moved() {}\n")]);
     let builds = factory.queue(&[("one", "test(a::)"), ("two", "test(shared_two)"), ("three", "test(=c::third)"), ("unmatched", "test(absent)"),
-        ("conflict", "test(clashing)"), ("config", "test(configured)"), ("moved", "test(moved)")], || {
+        ("conflict", "test(clashing)"), ("config", "test(configured)"), ("gated", "test(gated)"), ("moved", "test(moved)")], || {
             std::fs::write(moved.join("src/d.rs"), "#[test] fn moved() { let _later = 1; }\n").unwrap();
             fixture_commit_as(&moved, "moved after queueing");
         });
-    assert_eq!(builds.len(), 3, "one build for four changes, then one each for the two that cannot share: {builds:#?}\n{}", factory.log("one"));
+    assert_eq!(builds.len(), 5, "one build for four changes, then one each for the unmatched filter and the three that cannot share: {builds:#?}\n{}", factory.log("one"));
     assert!(builds[0].contains("(test(a::)) | (test(shared_two)) | (test(=c::third)) | (test(absent))"), "{}", builds[0]);
     let candidate = receipt(&one, "test(a::)").batch.unwrap().candidate.unwrap();
     assert_eq!(candidate.members.iter().map(|member| (member.task.as_str(), member.head.clone())).collect::<Vec<_>>(),
@@ -158,15 +164,36 @@ fn queued_runs_share_one_build_and_isolate_failures_cas_947bb796() {
         let mut synced = passing.portable();
         let elsewhere = temp.path().join("elsewhere");
         assert!(PassingTests::new(&elsewhere, repo, &head).with_synced(&synced).receipts()[0].starts_with(&told));
+        assert!(PassingTests::new(&root, repo, &head).with_target("main").receipts()[0].starts_with(&told));
+        assert!(PassingTests::new(&root, repo, &head).with_target("release").receipts().is_empty(), "the candidate was merged for main");
+        assert!(PassingTests::new(&elsewhere, repo, &head).with_target("release").with_synced(&synced).receipts().is_empty());
         synced[0].batch = None;
         assert!(PassingTests::new(&elsewhere, repo, &head).with_synced(&synced).receipts().is_empty(), "a copy without its candidate proves nothing");
     }
-    for (repo, filter) in [(&conflict, "test(clashing)"), (&config, "test(configured)")] {
+    for (repo, filter) in [(&conflict, "test(clashing)"), (&config, "test(configured)"), (&gated, "test(gated)")] {
         assert!(receipt(repo, filter).batch.is_none(), "{filter} ran alone at its own tip");
     }
     assert_eq!(factory.exit("moved"), Some(1));
     assert_eq!(factory.exit("unmatched"), Some(1), "others passing proves nothing for a filter that ran no test");
     assert!(PassingTests::new(&root, &unmatched, &fixture_head(&unmatched)).receipts().is_empty());
+
+    // A rerun withdraws one of two changed tests; the other keeps its batch.
+    let head = fixture_head(&one);
+    let proven = receipt(&one, "test(a::)").stability.unwrap().tests;
+    assert_eq!(proven.len(), 2);
+    crate::factory_worker_check::stability::invalidate(&root, &one, &head, &proven[..1]).unwrap();
+    let kept = PassingTests::new(&root, &one, &head).receipts();
+    assert!(kept.len() == 1 && kept[0].starts_with(&format!("test: PASS in batch candidate {}", candidate.commit)), "{kept:#?}");
+
+    // `keeps` passes alone, but `drops` unlinks the module its test is in.
+    let keeps = factory.worker("keeps", &[("src/a.rs", "#[test] fn kept() {}\n")]);
+    let drops = factory.worker("drops", &[("src/lib.rs", "pub fn limit() -> u32 { 1 }\n#[cfg(test)] mod b;\n#[cfg(test)] mod c;\n#[cfg(test)] mod d;\n"),
+        ("src/b.rs", "#[test] fn dropping() {}\n")]);
+    let builds = factory.queue(&[("keeps", "test(kept)"), ("drops", "test(dropping)")], || {});
+    assert_eq!(builds.len(), 2, "one shared build, then the run it did not prove: {builds:#?}\n{}", factory.log("keeps"));
+    assert!(receipt(&drops, "test(dropping)").batch.unwrap().candidate.is_some());
+    let alone = receipt(&keeps, "test(kept)").batch.unwrap();
+    assert!(alone.candidate.is_none() && alone.failed[0].status.contains("cas-keeps was not proven"), "{alone:?}");
 
     // `raises` and `expects` pass alone and fail together; `broken` fails by
     // itself; `calm` is unrelated.
@@ -187,6 +214,10 @@ fn queued_runs_share_one_build_and_isolate_failures_cas_947bb796() {
     let alone = receipt(&expects, "test(expected)").batch.unwrap();
     assert!(alone.candidate.is_none(), "{alone:?}");
     assert!(alone.failed[0].members.iter().any(|member| member.task == "cas-raises"), "the failed combination stays on record");
+    let together = &alone.failed[0];
+    assert_eq!((together.failures.clone(), together.base.clone()),
+        (vec!["fixture c::expected".to_owned(), "fixture d::broken".to_owned()], candidate.base.clone()));
+    assert!(together.ran[0].selection.display_selection().contains("test(raised)"), "{:?}", together.ran);
     assert!(factory.wakes("expects")[0].contains(&format!("split from failed batch {}", alone.failed[0].commit)));
     assert!(PassingTests::new(&root, &broken, &fixture_head(&broken)).receipts().is_empty());
     assert!(factory.log("broken").contains("own failure"), "the failure is reported from its own build");

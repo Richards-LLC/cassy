@@ -292,7 +292,17 @@ pub fn create_batch(cas: &Path, repo: &Path, task_id: &str, head: &str) -> Resul
         if !path.is_dir() || safe_path(&path).is_err() { continue; }
         let Ok(lock) = lease(&directory, false) else { continue };
         let Ok(mut record) = owner(&cas, &directory) else { continue };
-        if common(&path).ok().as_ref() != Some(&wanted) { continue; }
+        // The reset below is destructive: require the recorded, detached root
+        // of a worktree of this repository, never a directory Git resolves to
+        // an enclosing checkout.
+        let root = git(&path, &["rev-parse", "--path-format=absolute", "--show-toplevel"]).ok().map(PathBuf::from);
+        if !is_managed_checkout(&cas, &path)
+            || root.and_then(|root| root.canonicalize().ok()) != path.canonicalize().ok()
+            || git(&path, &["symbolic-ref", "--quiet", "HEAD"]).is_ok()
+            || common(&path).ok().as_ref() != Some(&wanted)
+        {
+            continue;
+        }
         git(&path, &["checkout", "--quiet", "--force", "--detach", head])?;
         git(&path, &["clean", "-fdq"])?;
         inherit_worker_rustflags(&task_repository(&cas, &record.task_id)?, &directory)?;

@@ -413,7 +413,7 @@ fn passing_run_lines(log: &str) -> String {
 /// cas-289b: whether carried run lines prove `count` passing tests, each of
 /// `package` (and `harness`) and selected by `filter`.
 /// cas-289b: digest of a carried run bound to the filter that minted it.
-/// A batch's candidate is bound too: a copy that lost it is no isolated pass.
+/// Batch evidence is bound too: a copy that lost it is no isolated pass.
 fn passing_run_digest(filter: &str, passing_run: &str, workspace: Option<&Path>, batch: Option<&batch::Evidence>) -> String {
     let mut digest = Sha256::new();
     digest.update(format!("{filter}\n{passing_run}"));
@@ -421,9 +421,9 @@ fn passing_run_digest(filter: &str, passing_run: &str, workspace: Option<&Path>,
         digest.update(b"\0");
         digest.update(workspace.as_os_str().as_encoded_bytes());
     }
-    if let Some(candidate) = batch.and_then(|batch| batch.candidate.as_ref()) {
+    if let Some(batch) = batch {
         digest.update(b"\0batch\0");
-        digest.update(&candidate.commit);
+        digest.update(serde_json::to_vec(batch).expect("serialize batch evidence"));
     }
     hex::encode(digest.finalize())
 }
@@ -1018,6 +1018,9 @@ fn read_selected_log(path: &Path) -> Result<(PathBuf, Vec<u8>, String, u64)> {
     let log = std::str::from_utf8(&bytes).context("supervisor log must be UTF-8")?;
     let ansi = regex::Regex::new(r"\x1b\[[0-9;]*[A-Za-z]")?;
     let log = ansi.replace_all(log, "").into_owned();
+    if batch::is_batch_log(&log) {
+        bail!("supervisor log is from a batch candidate, not a run of this tip; worker-check already recorded what it proves");
+    }
     let count = passing_summary_count(&log).map_err(|error| anyhow::anyhow!("supervisor {error}"))?;
     Ok((log_path, bytes, log, count))
 }
@@ -1335,19 +1338,21 @@ const HEADFUL_CREDENTIALS: [&str; 3] =
 /// Cargo, rustc, sccache and the server sccache starts never need the
 /// caller's secrets, and a failing sccache prints its whole environment.
 fn strip_secret_env(command: &mut Command, keep: &[&str]) {
+    for (key, value) in std::env::vars_os() {
+        if is_secret_env(&key, &value) && !keep.contains(&key.to_string_lossy().to_ascii_uppercase().as_str()) {
+            command.env_remove(key);
+        }
+    }
+}
+
+fn is_secret_env(key: &std::ffi::OsStr, value: &std::ffi::OsStr) -> bool {
     static NAMES: std::sync::LazyLock<regex::Regex> =
         std::sync::LazyLock::new(|| regex::Regex::new(SECRET_ENV_NAMES).expect("valid secret name pattern"));
     static VALUES: std::sync::LazyLock<regex::Regex> =
         std::sync::LazyLock::new(|| regex::Regex::new(SECRET_ENV_VALUES).expect("valid secret value pattern"));
-    for (key, value) in std::env::vars_os() {
-        let name = key.to_string_lossy().to_ascii_uppercase();
-        // A *_FILE variable names a path, not the secret itself.
-        let secret = NAMES.is_match(&name) && !name.ends_with("_FILE")
-            || VALUES.is_match(&value.to_string_lossy());
-        if secret && !keep.contains(&name.as_str()) {
-            command.env_remove(key);
-        }
-    }
+    let name = key.to_string_lossy().to_ascii_uppercase();
+    // A *_FILE variable names a path, not the secret itself.
+    NAMES.is_match(&name) && !name.ends_with("_FILE") || VALUES.is_match(&value.to_string_lossy())
 }
 
 /// Literal child-only test inputs; admission identity, tool selection and build
@@ -1620,10 +1625,6 @@ pub fn execute_verifier_at(
 /// Prefer the active task's declared integration target, never the pushed
 /// worker branch's upstream (which would erase the task diff after a push).
 fn proof_diff_base(cas_root: &Path, repo: &Path, configured: Option<&str>) -> Result<String> {
-    diff_base(repo, proof_target(cas_root, configured)?.as_deref())
-}
-
-fn proof_target(cas_root: &Path, configured: Option<&str>) -> Result<Option<String>> {
     let mut target = configured.map(str::to_string);
     if let Ok(session) = std::env::var("CAS_SESSION_ID") {
         let agents = crate::store::open_agent_store(cas_root)?;
@@ -1638,7 +1639,7 @@ fn proof_target(cas_root: &Path, configured: Option<&str>) -> Result<Option<Stri
             }
         }
     }
-    Ok(target)
+    diff_base(repo, target.as_deref())
 }
 
 pub fn diff_base(repo: &Path, target: Option<&str>) -> Result<String> {
@@ -1676,16 +1677,14 @@ fn with_classification_progress<T>(interval: std::time::Duration, package: &str,
     })
 }
 
-fn batch_waiter(cas_root: &Path, repo: &Path, head: &str, config: &crate::config::FactoryConfig, cargo: &Path,
-    invocation: &ParsedInvocation) -> Result<Option<batch::Waiter>>
+fn batch_waiter(cas_root: &Path, repo: &Path, head: &str, cargo: &Path, invocation: &ParsedInvocation) -> Result<Option<batch::Waiter>>
 {
     let selections = match invocation {
         ParsedInvocation::Check(check) => vec![check.clone()],
         ParsedInvocation::Tests(tests) if tests.iter().all(|test| test.filter().is_some()) => tests.clone(),
         ParsedInvocation::Tests(_) => return Ok(None),
     };
-    let Some(target) = proof_target(cas_root, config.epic_base_branch.as_deref())? else { return Ok(None) };
-    batch::Waiter::new(cas_root, repo, head, &target, cargo, selections)
+    batch::Waiter::new(cas_root, repo, head, cargo, selections)
 }
 
 /// The verified-test runner's exit status for a selection that ran no test.
@@ -1695,7 +1694,7 @@ struct TestRun {
     ran: Selection,
     requested: Option<Selection>,
     owned: Vec<stability::rust::Test>,
-    prior: Vec<stability::Proof>,
+    prior: Vec<(stability::Proof, Option<batch::Evidence>)>,
     widened: Option<widened::Proof>,
     withdraw_crate_scope: bool,
     ran_receipt: PathBuf,
@@ -1769,7 +1768,7 @@ pub fn execute_at_with_scope_and_environment(cas_root: &Path, args: &[String], c
         && isolated_test_env.is_none() && test_env.is_empty()
         && std::env::var_os(HOST_PATH_OPT_OUT).is_none() && std::env::var_os("CAS_HEADFUL_E2E").is_none();
     let mut waiter = if ordinary && queued_run().is_some() {
-        batch_waiter(&cas_root, &repo, &head, &config, cargo, &invocation).unwrap_or_else(|error| {
+        batch_waiter(&cas_root, &repo, &head, cargo, &invocation).unwrap_or_else(|error| {
             tracing::warn!(%error, "worker check cannot be batched");
             None
         })
@@ -1935,6 +1934,31 @@ pub fn execute_at_with_scope_and_environment(cas_root: &Path, args: &[String], c
         require_unchanged_head(&repo, &head)?;
         require_current_binding()
     };
+    // Take this run's results from a passing candidate, if they prove it: a
+    // change merged beside it may have renamed or removed a test it selected.
+    let from_batch = |candidate: &batch::Candidate, runs: &mut [TestRun]| -> Result<()> {
+        let mut results = Vec::new();
+        for run in runs.iter() {
+            let (count, log) = batch::member_log(candidate, &run.ran)?;
+            if count == 0 { bail!("{} ran no test there", run.ran.display_selection()); }
+            let proof = (!run.owned.is_empty()).then(|| changed_proof(
+                run.owned.iter().map(|test| test.identity.clone()).collect(), candidate.elapsed_ms.into()));
+            let filter = run.ran.filter().context("a batched test has a filter")?;
+            if cassy_workspace || proof.is_some() {
+                passing_run_proves((&repo, &head), &passing_run_lines(&log), run.ran.package(), run.ran.harness(),
+                    filter, count, proof.as_ref())?;
+            }
+            let empty = unmatched_filter_terms(filter, &log);
+            if !empty.is_empty() { bail!("{} ran no test there", empty.join(", ")); }
+            results.push((count, log));
+        }
+        for (run, (count, log)) in runs.iter_mut().zip(results) {
+            use std::io::Write;
+            run.log.write_all(log.as_bytes())?;
+            std::fs::write(&run.count, count.to_string())?;
+        }
+        Ok(())
+    };
     let mut elapsed_ms = 0;
     // `Ok` holds the batch candidate that passed for this run, if one did.
     let outcome: std::result::Result<Option<batch::Candidate>, std::process::ExitStatus> = loop {
@@ -1987,22 +2011,42 @@ pub fn execute_at_with_scope_and_environment(cas_root: &Path, args: &[String], c
             if !shareable {
                 // This run must test its whole crate, which the batch does not.
                 waiter = None;
-            } else if let Some(candidate) = waiter.as_mut().and_then(|waiter| waiter.wait().transpose()).transpose()? {
-                break Ok(Some(candidate));
+            } else if let Some(waiter) = waiter.as_mut()
+                && let Some(candidate) = waiter.wait()?
+            {
+                match from_batch(&candidate, &mut runs) {
+                    Ok(()) => break Ok(Some(candidate)),
+                    Err(cause) => waiter.run_alone(&candidate, &cause),
+                }
             }
             continue;
         };
         require_current_binding()?;
         crate::factory_target_cache::parked::resume(&cas_root, &repo)?;
         report_disabled_admission(&cas_root, &snapshot);
-        if let Err(error) = crate::factory_capacity_wait::admitted(&cas_root, &repo) {
+        let position = crate::factory_capacity_wait::suspend(&cas_root, &repo).unwrap_or_else(|error| {
             tracing::warn!(%error, "capacity wait clear failed; continuing admitted build");
-        }
+            None
+        });
         let mut admission = Some(admission);
-        if let Some(waiter) = waiter.as_mut()
-            && let Some(candidate) = launch.batch(waiter, shareable, &mut admission, &ready)?
-        {
-            break Ok(Some(candidate));
+        if let Some(waiter) = waiter.as_mut() {
+            if let Some(candidate) = launch.batch(waiter, shareable, &mut admission, &ready)? {
+                match from_batch(&candidate, &mut runs) {
+                    Ok(()) => break Ok(Some(candidate)),
+                    Err(cause) => waiter.run_alone(&candidate, &cause),
+                }
+            }
+            if admission.is_none() {
+                // A build ran in this slot since admission measured the host.
+                let violations = crate::factory_build_guard::inspect_held_build(&cas_root, &config, true, Some(target_dir))
+                    .admission_violations(true);
+                if !violations.is_empty() {
+                    println!("worker-check: queueing again after the batch: {}", violations.join("; "));
+                    drop(slot);
+                    if let Some(position) = position { crate::factory_capacity_wait::resume(&cas_root, position)?; }
+                    continue;
+                }
+            }
         }
         let segments = match &check {
             Some(check) => vec![Segment { ran: check.clone(), log: None, count: None, pass_lines: false, no_retries: false }],
@@ -2021,18 +2065,11 @@ pub fn execute_at_with_scope_and_environment(cas_root: &Path, args: &[String], c
         break if finished.status.success() { Ok(None) } else { Err(finished.status) };
     };
     let candidate = outcome.as_ref().ok().and_then(Option::as_ref);
-    if let Some(candidate) = candidate {
-        elapsed_ms = candidate.elapsed_ms.into();
-        for run in &mut runs {
-            use std::io::Write;
-            let (count, log) = batch::member_log(candidate, &run.ran)?;
-            run.log.write_all(log.as_bytes())?;
-            std::fs::write(&run.count, count.to_string())?;
-        }
-    }
+    if let Some(candidate) = candidate { elapsed_ms = candidate.elapsed_ms.into(); }
     let evidence = batch::evidence(candidate, waiter.as_ref());
     let inputs = require_unchanged_head(&repo, &head).and_then(|()| {
         require_current_binding()?;
+        if let Some(waiter) = waiter.as_ref().filter(|_| candidate.is_some()) { waiter.require_current()?; }
         if grouped {
             let current = crate::config::Config::load(&cas_root)?.factory();
             if Some(proof_base(current.epic_base_branch.as_deref())?) != base {

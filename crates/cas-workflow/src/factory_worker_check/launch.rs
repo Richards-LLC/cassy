@@ -38,7 +38,8 @@ pub(super) struct Launch<'a> {
 
 impl Launch<'_> {
     /// Build and run the queued changes this run can share a build with.
-    /// `None` means this run builds alone, in the slot it already holds.
+    /// `None` means this run builds alone, in the slot it already holds; if
+    /// `admission` is gone by then, a build has run since it was measured.
     pub(super) fn batch(&self, waiter: &mut batch::Waiter, shareable: bool, admission: &mut Option<File>,
         ready: &dyn Fn() -> Result<()>) -> Result<Option<batch::Candidate>>
     {
@@ -54,8 +55,8 @@ impl Launch<'_> {
             // own disk and fresh memory are still unknown.
             let violations = crate::factory_build_guard::inspect_held_build(self.cas_root, self.config, true, Some(&target_dir))
                 .admission_violations(true);
-            if admission.is_some() && !violations.is_empty() {
-                println!("worker-check: building alone; the batch checkout has no capacity: {}", violations.join("; "));
+            if !violations.is_empty() {
+                println!("worker-check: not building this batch; its checkout has no capacity: {}", violations.join("; "));
                 return Ok(None);
             }
             let logs = receipt_path(self.cas_root, &repo, &batch.commit).parent().context("receipt directory")?.join("logs");
@@ -80,17 +81,15 @@ impl Launch<'_> {
                 bail!("the batch builder was stopped ({}); its other runs queue again", finished.status);
             }
             let unchanged = require_unchanged_head(&repo, &batch.commit);
+            let ran = segments.into_iter().map(|segment| batch.ran(segment.ran, segment.log)).collect::<Result<Vec<_>>>()?;
             if finished.status.success() && unchanged.is_ok() {
-                let ran = segments.into_iter().map(|segment| {
-                    let log_sha256 = segment.log.as_ref().map(std::fs::read).transpose()?
-                        .map(|bytes| hex::encode(Sha256::digest(&bytes)));
-                    Ok(batch::Ran { selection: segment.ran, log: segment.log, log_sha256 })
-                }).collect::<Result<Vec<_>>>()?;
                 return batch.pass(ran, finished.elapsed_ms as u64).map(Some);
             }
             let status = unchanged.err().map_or_else(|| finished.status.to_string(), |error| format!("{error:#}"));
-            let logs = segments.into_iter().filter_map(|segment| segment.log).collect();
-            next = batch.split(waiter, status, logs)?;
+            next = batch.split(waiter, status, ran).unwrap_or_else(|error| {
+                println!("worker-check: building alone; the failed batch could not be split further: {error:#}");
+                None
+            });
         }
         Ok(None)
     }

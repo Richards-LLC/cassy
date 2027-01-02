@@ -770,7 +770,7 @@ pub fn selected_inputs(repo: &Path, base: &str, head: &str, selection: &Selectio
 /// A broader selection can fail without breaking an owned test's existing
 /// streak. Restore only stability, never a PASS for that failed selection.
 pub fn restore_passing(cas_root: &Path, repo: &Path, head: &str,
-    tests: &[Test], prior: Vec<Proof>, log: &Path) -> Result<()> {
+    tests: &[Test], prior: Vec<(Proof, Option<crate::factory_worker_check::batch::Evidence>)>, log: &Path) -> Result<()> {
     if prior.is_empty() || clean_head(repo).ok().as_deref() != Some(head) { return Ok(()); }
     let ansi = regex::Regex::new(r"\x1b\[[0-9;]*[A-Za-z]")?;
     let summary = regex::Regex::new(r"(?m)^ *Summary +\[[^\r\n]*\] +[0-9]+ tests? run:")?;
@@ -798,9 +798,9 @@ pub fn restore_passing(cas_root: &Path, repo: &Path, head: &str,
             rows.len() == 1 && &rows[0][1] == "PASS"
         });
     }
-    for mut proof in prior {
+    for (mut proof, batch) in prior {
         proof.tests.retain(|test| passing.contains(test));
-        if !proof.tests.is_empty() { super::record(cas_root, repo, head, proof)?; }
+        if !proof.tests.is_empty() { super::record_with_batch(cas_root, repo, head, proof, batch)?; }
     }
     Ok(())
 }

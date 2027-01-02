@@ -1289,7 +1289,8 @@ impl CasCore {
                     .map(|line| (epic.id.clone(), line))
             });
             if let Some(receipt) = delivered_tip.as_deref().and_then(|head| {
-                crate::factory_worker_check::passing_receipt(&self.cas_root, receipt_repo, head)
+                crate::factory_worker_check::passing_receipt_against(&self.cas_root, receipt_repo, head,
+                    declared_repo_context.as_ref().map(|context| context.target_branch.as_str()))
             }) && !task.notes.contains(&receipt)
             {
                 let ts = chrono::Utc::now().format("%Y-%m-%d %H:%M");

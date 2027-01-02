@@ -2264,6 +2264,8 @@ async fn merge_held_on_the_daemon_verdict_is_queued_not_refused_cas_e5de() {
             std::time::Duration::from_secs(5), std::time::Duration::ZERO, hold).await
             .expect("a queued merge answers with a receipt, not a G-104 refusal");
         service.tool_work.wait_idle().await;
+        let text = &answer.content[0].as_text().unwrap().text;
+        assert_eq!(text.contains("No automatic verifier is reviewing"), reason == "manual_verifier_pending", "{text}");
         answers.push(answer.structured_content.unwrap());
     }
     for data in &answers {
@@ -2286,8 +2288,10 @@ async fn merge_held_on_the_daemon_verdict_is_queued_not_refused_cas_e5de() {
             error.data = Some(serde_json::json!({"reason":"candidate_preparation_pending"}));
             Err::<rmcp::model::CallToolResult, McpError>(error)
         };
-        let _ = service.call_with_deadline_and_grace("factory", arguments.as_object(),
-            std::time::Duration::from_secs(5), std::time::Duration::ZERO, preparing).await;
+        let pending = service.call_with_deadline_and_grace("factory", arguments.as_object(),
+            std::time::Duration::from_secs(5), std::time::Duration::ZERO, preparing).await
+            .expect("background preparation answers pending, not a G-104 refusal").structured_content.unwrap();
+        assert_eq!((&pending["state"], &pending["mutation_outcome"]), (&"pending".into(), &"NOT_COMMITTED".into()), "{pending}");
         service.tool_work.wait_idle().await;
         assert_eq!(held_allows_trunk(&root, "cas-e5de"), allow_trunk, "a hold before any dispatch exists keeps the latest call's allow_trunk");
     }

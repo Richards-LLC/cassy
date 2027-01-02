@@ -1153,17 +1153,29 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
             task.id.clone(), train.id.clone(), cas_types::DependencyType::ParentChild,
         )).unwrap();
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-        let request = serde_json::from_value(serde_json::json!({
-            "id": task.id, "reason": "External artifact published; no source changes",
-        })).unwrap();
-        let close = runtime.block_on(crate::async_runtime::heap_future(|| {
-            core.cas_task_close(rmcp::handler::server::wrapper::Parameters(request))
-        })).unwrap();
-        assert_eq!(close.is_error, Some(true), "initial close must await review: {close:?}");
+        let service = crate::mcp::tools::service::CasService::new(core.clone(), #[cfg(feature = "mcp-proxy")] None);
+        let close_task = || {
+            let request = serde_json::from_value(serde_json::json!({
+                "action": "close", "id": task.id, "reason": "External artifact published; no source changes",
+            })).unwrap();
+            runtime.block_on(crate::async_runtime::heap_future(|| {
+                service.task(rmcp::handler::server::wrapper::Parameters(request))
+            })).unwrap()
+        };
+        let pending = |close: &rmcp::model::CallToolResult, dispatch: &str| {
+            let data = close.structured_content.clone().unwrap_or_default();
+            assert_ne!(close.is_error, Some(true), "an automatic review is pending, not refused: {close:?}");
+            assert_eq!((data["state"].as_str(), data["dispatch_id"].as_str()), (Some("pending_review"), Some(dispatch)), "{close:?}");
+            assert_ne!(core.open_task_store().unwrap().get(&task.id).unwrap().status, cas_types::TaskStatus::Closed);
+        };
+        let close = close_task();
         let dispatch = cas_store::get_latest_verification_dispatch(&root, &task.id).unwrap()
             .unwrap_or_else(|| panic!("real close did not dispatch: {close:?}"));
+        pending(&close, &dispatch.id);
         assert_eq!(claim.recv_timeout(std::time::Duration::from_secs(5)).unwrap(), dispatch.id);
-        let dispatch = cas_store::get_verification_dispatch(&root, &dispatch.id).unwrap();
+        // A repeated close joins the running review.
+        pending(&close_task(), &dispatch.id);
+        let dispatch = cas_store::get_latest_verification_dispatch(&root, &task.id).unwrap().unwrap();
         assert_eq!(dispatch.requester_agent_id, worker.id);
         assert_eq!(dispatch.owner_agent_id, owner.id);
         if let Some(head) = candidate_head {

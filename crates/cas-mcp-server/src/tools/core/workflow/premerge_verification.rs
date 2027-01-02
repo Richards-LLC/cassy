@@ -2642,16 +2642,20 @@ impl CasCore {
                     dispatch.state,
                     cas_types::VerificationDispatchState::Pending | cas_types::VerificationDispatchState::Claimed
                 ) {
-                    let automatic_hold = dispatch.state == cas_types::VerificationDispatchState::Claimed
-                        && automatic::owns(&self.cas_root, dispatch);
-                    let (reason, holder) = if automatic_hold {
+                    // The handoff above may have found the dispatch claimed meanwhile.
+                    let current = cas_store::get_verification_dispatch(&self.cas_root, &dispatch.id).map_err(fail)?;
+                    let unclaimed = current.state == cas_types::VerificationDispatchState::Pending;
+                    let route = if unclaimed { format!(" {}", direct_verdict(dispatch)) } else { route };
+                    let (reason, holder) = if !unclaimed && automatic::owns(&self.cas_root, &current) {
                         ("automatic_verifier_running", "The automatic verifier is reviewing")
+                    } else if unclaimed {
+                        ("manual_verifier_pending", "No verifier has claimed")
                     } else {
                         ("manual_verifier_pending", "A verifier holds")
                     };
                     let mut error = premerge_verification_refusal(format!(
                         "task {}: merge held on verification dispatch {} ({:?}). {holder} this exact candidate. Approval continues the merge automatically; verdicts needing attention wake you. Do not spawn another verifier{}{route}",
-                        task.id, dispatch.id, dispatch.state, if route.is_empty() { "" } else { "." }
+                        task.id, dispatch.id, current.state, if route.is_empty() { "" } else { "." }
                     ));
                     error.data = Some(serde_json::json!({
                         "reason": reason, "dispatch_id": dispatch.id,

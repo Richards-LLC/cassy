@@ -52,6 +52,7 @@ pub use revisions::{SYNC_REVISION_STATEMENTS, parse_wire_revision, wire_revision
 pub use revisions::{PulledBase, TaskRows};
 pub use team_delivery::TeamOwnedCleanupRow;
 pub use team_backfill::TeamBackfillRow;
+pub use stats::WaitingEdit;
 pub use types::{
     EntityType, PendingByType, QueueHealth, QueueStats, QueuedSync, SyncConflictRecord,
     SyncOperation,

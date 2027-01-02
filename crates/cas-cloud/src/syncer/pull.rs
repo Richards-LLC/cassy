@@ -21,7 +21,7 @@ mod preview;
 mod scope;
 mod tasks;
 
-pub use preview::{PullOutcome, PullPreview, PullPreviewCopy, PullPreviewRow, PullStores};
+pub use preview::{PullOutcome, PullPreview, PullPreviewCopy, PullPreviewRow};
 pub use scope::{
     SyncWarningSummary, collect_sync_warnings, contains_proposal_provenance_marker,
     deserialize_pulled_entity, entity_matches_project, record_pulled_accepted_proposal,

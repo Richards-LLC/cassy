@@ -129,35 +129,77 @@ fn local_dependency_map(
         .collect())
 }
 
-/// What the pulled edges would change here: the edges a pull adds, and the
-/// local ones it deletes with the time Cloud deleted them. `created` are the
-/// tasks that the same pull adds first.
-#[allow(clippy::type_complexity)]
+/// What a pull does with one edge that differs here.
+pub(super) struct DependencyChange {
+    pub id: String,
+    pub local: Option<Dependency>,
+    /// When Cloud's edge was created or deleted.
+    pub at: DateTime<Utc>,
+    pub outcome: super::PullOutcome,
+    pub reason: &'static str,
+}
+
+/// What the pulled edges would change here. `created` are the tasks that the
+/// same pull adds first. A row that cannot be read goes to `errors`.
 pub(super) fn dependency_changes(
     raw_dependencies: &[serde_json::Value],
     task_store: &dyn TaskStore,
     current_project_id: &str,
     created: &BTreeSet<String>,
-) -> Result<(Vec<(String, Dependency)>, Vec<(String, Dependency, DateTime<Utc>)>), CasError> {
+    errors: &mut Vec<String>,
+) -> Result<Vec<DependencyChange>, CasError> {
+    use super::PullOutcome::{CreateLocal, DeleteLocal, KeepLocal};
+    for raw in raw_dependencies {
+        if task_dependency_matches_project(raw, current_project_id)
+            && let Err(error) = serde_json::from_value::<TaskDependencyRecord>(raw.clone())
+        {
+            errors.push(format!(
+                "task dependency deserialize error (id={}): {error}", pull_wire_id(raw)
+            ));
+        }
+    }
     let remote = remote_dependency_state(raw_dependencies, current_project_id);
     let mut local = local_dependency_map(task_store)?;
     let exists = |id: &str| -> Result<bool, CasError> {
         Ok(created.contains(id) || local_task(task_store, id)?.is_some())
     };
-    let mut added = Vec::new();
+    let mut changes = Vec::new();
     for (id, edge) in remote.live {
-        if !local.contains_key(&id) && exists(&edge.from_id)? && exists(&edge.to_id)? {
-            added.push((id, edge));
+        if local.contains_key(&id) {
+            continue;
         }
+        let (outcome, reason) = if exists(&edge.from_id)? && exists(&edge.to_id)? {
+            (CreateLocal, "not_present")
+        } else {
+            (KeepLocal, "dependency_task_missing")
+        };
+        changes.push(DependencyChange { id, local: None, at: edge.created_at, outcome, reason });
     }
-    let deleted = remote
-        .deleted
-        .into_iter()
-        .filter_map(|(id, at)| Some((local.remove(&id)?, id, at)))
-        .filter(|(edge, _, at)| edge.created_at <= *at)
-        .map(|(edge, id, at)| (id, edge, at))
-        .collect();
-    Ok((added, deleted))
+    for (id, at) in remote.deleted {
+        let Some(edge) = local.remove(&id) else { continue };
+        let (outcome, reason) = if edge.created_at <= at {
+            (DeleteLocal, "deleted_in_cloud")
+        } else {
+            (KeepLocal, "recreated_after_delete")
+        };
+        changes.push(DependencyChange { id, local: Some(edge), at, outcome, reason });
+    }
+    Ok(changes)
+}
+
+/// Both sides of one edge: when it was created here, and when Cloud created or
+/// deleted it.
+pub(super) fn dependency_sides(
+    raw_dependencies: &[serde_json::Value],
+    task_store: &dyn TaskStore,
+    current_project_id: &str,
+) -> Result<impl Fn(&str) -> (Option<DateTime<Utc>>, Option<DateTime<Utc>>), CasError> {
+    let remote = remote_dependency_state(raw_dependencies, current_project_id);
+    let local = local_dependency_map(task_store)?;
+    Ok(move |id: &str| {
+        let cloud = remote.live.get(id).map(|edge| edge.created_at);
+        (local.get(id).map(|edge| edge.created_at), cloud.or_else(|| remote.deleted.get(id).copied()))
+    })
 }
 
 fn apply_task_dependencies(

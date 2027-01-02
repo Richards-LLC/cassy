@@ -4,14 +4,14 @@
 //! functions a pull decides with. Nothing here writes: the queue may be open
 //! read-only.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use super::dependencies::dependency_changes;
+use super::dependencies::{dependency_changes, dependency_sides};
 use super::scope::{
     deserialize_pulled_entity, entity_matches_project, project_ids_match, pull_scope_rejection,
     pull_wire_id, render_task_proposal_provenance, row_origin_project, take_rendered_provenance,
@@ -22,9 +22,8 @@ use super::tasks::{
 };
 use super::{pulled_entry_updated_at, quarantine_reconsidered_key, rule_time, team_pull_watermark_key};
 use crate::error::CasError;
-use crate::store::{
-    CommitLinkStore, FileChangeStore, PromptStore, RuleStore, SkillStore, SpecStore, Store, TaskStore,
-};
+use crate::store::{ReadOnlyStores, RuleStore, SkillStore, Store, TaskStore};
+use crate::sync_queue::WaitingEdit;
 use crate::syncer::entry_identity::{existing_entry, fold_conflict, other_memory, recovery_id};
 use crate::syncer::{
     CloudSyncer, ConflictAction, ConflictResolution, KeptRevisions, PullOnly, PullResponse,
@@ -32,18 +31,6 @@ use crate::syncer::{
 };
 use crate::types::{CommitLink, Entry, Event, FileChange, Prompt, Rule, Skill, Spec, Task, TaskStatus};
 use crate::{EntityType, PULL_ID_COLLISION};
-
-/// The local stores a pull compares Cloud's rows with.
-pub struct PullStores<'a> {
-    pub entries: &'a dyn Store,
-    pub tasks: &'a dyn TaskStore,
-    pub rules: &'a dyn RuleStore,
-    pub skills: &'a dyn SkillStore,
-    pub specs: &'a dyn SpecStore,
-    pub prompts: &'a dyn PromptStore,
-    pub file_changes: &'a dyn FileChangeStore,
-    pub commit_links: &'a dyn CommitLinkStore,
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -92,10 +79,12 @@ pub struct PullPreviewRow {
     pub entity_id: String,
     /// `None` when the row does not exist here.
     pub local: Option<PullPreviewCopy>,
-    pub remote: PullPreviewCopy,
+    /// `None` when Cloud returned no such row.
+    pub remote: Option<PullPreviewCopy>,
     /// The fields whose values differ. No contents are included.
     pub changed_fields: Vec<String>,
-    /// A local edit that Cloud has not received, also one whose upload failed.
+    /// A local edit or deletion that Cloud has not received, also one whose
+    /// upload failed.
     pub queued_edit: bool,
     pub outcome: PullOutcome,
     /// The rule that decided it, as `cas cloud conflicts` names it.
@@ -112,32 +101,46 @@ pub struct PullPreview {
     /// The position Cloud was asked to start from; `None` when it was asked
     /// for every row.
     pub since: Option<String>,
-    /// Rows that differ, and rows with a queued edit.
+    /// Rows that differ, and rows with a queued edit or an open conflict, also
+    /// when Cloud has nothing new for them.
     pub rows: Vec<PullPreviewRow>,
     /// Rows that are the same on both sides.
     pub unchanged: usize,
     pub errors: Vec<String>,
+    #[serde(skip)]
+    waiting: Vec<WaitingEdit>,
+    /// The rows compared so far, by kind and id.
+    #[serde(skip)]
+    compared: BTreeSet<(&'static str, String)>,
 }
+
+/// One side of a row: its fields, and what the report shows of it.
+type Side = (Value, PullPreviewCopy);
 
 /// A row before the two sides are compared.
 struct Compared {
     kind: &'static str,
-    /// `None` for the kinds that have no upload queue of their own.
-    queued_as: Option<EntityType>,
     id: String,
-    local: Option<(Value, PullPreviewCopy)>,
-    remote: (Value, PullPreviewCopy),
+    local: Option<Side>,
+    remote: Option<Side>,
 }
 
 struct Planned {
     outcome: PullOutcome,
     reason: String,
     notes_merged: bool,
+    /// Report the row also when both sides are the same.
+    always: bool,
 }
 
 impl Planned {
     fn new(outcome: PullOutcome, reason: impl Into<String>) -> Self {
-        Self { outcome, reason: reason.into(), notes_merged: outcome == PullOutcome::UnionNotes }
+        Self { outcome, reason: reason.into(), notes_merged: outcome == PullOutcome::UnionNotes, always: false }
+    }
+
+    /// A row that is refused or unresolved: whatever is here stays.
+    fn held(reason: impl Into<String>) -> Self {
+        Self { always: true, ..Self::new(PullOutcome::KeepLocal, reason) }
     }
 
     fn create() -> Self {
@@ -162,48 +165,97 @@ fn task_copy(task: &Task) -> PullPreviewCopy {
     PullPreviewCopy { status: Some(task.status.to_string()), ..clock(task.updated_at) }
 }
 
-fn changed_fields(local: &Value, remote: &Value) -> Vec<String> {
-    let (Some(local), Some(remote)) = (local.as_object(), remote.as_object()) else {
-        return Vec::new();
-    };
-    let names: BTreeSet<&String> = local.keys().chain(remote.keys()).collect();
-    names
-        .into_iter()
-        .filter(|name| {
-            local.get(*name).unwrap_or(&Value::Null) != remote.get(*name).unwrap_or(&Value::Null)
-        })
-        .cloned()
-        .collect()
+/// Also compares the clocks and known revisions, which are not fields of every
+/// kind: an entry carries neither.
+fn changed_fields((local, here): &Side, (remote, there): &Side) -> Vec<String> {
+    let mut changed = BTreeSet::new();
+    if let (Some(local), Some(remote)) = (local.as_object(), remote.as_object()) {
+        let value = |side: &serde_json::Map<String, Value>, name: &str| side.get(name).cloned().unwrap_or_default();
+        changed.extend(
+            local.keys().chain(remote.keys()).filter(|name| value(local, name) != value(remote, name)).cloned(),
+        );
+    }
+    if here.updated_at.zip(there.updated_at).is_some_and(|(here, there)| here != there) {
+        changed.insert("updated_at".to_owned());
+    }
+    if here.revision.zip(there.revision).is_some_and(|(here, there)| here != there) {
+        changed.insert("revision".to_owned());
+    }
+    changed.into_iter().collect()
+}
+
+fn local_rule(store: &dyn RuleStore, id: &str) -> Result<Option<Rule>, CasError> {
+    match store.get(id) {
+        Ok(rule) => Ok(Some(rule)),
+        Err(cas_store::StoreError::RuleNotFound(_)) => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn local_skill(store: &dyn SkillStore, id: &str) -> Result<Option<Skill>, CasError> {
+    match store.get(id) {
+        Ok(skill) => Ok(Some(skill)),
+        Err(cas_store::StoreError::SkillNotFound(_) | cas_store::StoreError::NotFound(_)) => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// The local side of a row that Cloud sent nothing for.
+fn local_side(stores: &ReadOnlyStores, kind: &str, id: &str) -> Result<Option<Side>, CasError> {
+    Ok(match kind {
+        "entry" => match existing_entry(&*stores.entries, id)? {
+            Some(entry) => {
+                Some((serde_json::to_value(&entry)?, clock(stores.entries.conflict_timestamp(&entry)?)))
+            }
+            None => None,
+        },
+        "task" => match local_task(&*stores.tasks, id)? {
+            Some(task) => Some((serde_json::to_value(&task)?, task_copy(&task))),
+            None => None,
+        },
+        "rule" => match local_rule(&*stores.rules, id)? {
+            Some(rule) => Some((serde_json::to_value(&rule)?, clock(rule_time(&rule)))),
+            None => None,
+        },
+        _ => match local_skill(&*stores.skills, id)? {
+            Some(skill) => Some((serde_json::to_value(&skill)?, clock(skill.updated_at))),
+            None => None,
+        },
+    })
 }
 
 impl PullPreview {
+    fn is_waiting(&self, kind: &str, id: &str) -> bool {
+        self.waiting.iter().any(|edit| edit.entity_type == kind && edit.entity_id == id)
+    }
+
     fn add(&mut self, syncer: &CloudSyncer, row: Compared, planned: Planned) -> Result<(), CasError> {
-        let Compared { kind, queued_as, id, local, remote: (remote_value, remote) } = row;
-        let queued_edit = match queued_as {
-            Some(entity) => {
-                syncer.queue.waiting_since(entity, &id, syncer.pulled_team().as_deref())?.is_some()
-            }
-            None => false,
+        let Compared { kind, id, mut local, remote } = row;
+        if let (Some((_, copy)), Some(entity)) = (&mut local, EntityType::parse(kind)) {
+            copy.revision = syncer.queue.revision(entity, &id)?;
+        }
+        let queued_edit = self.is_waiting(kind, &id);
+        let changed_fields = match (&local, &remote) {
+            (Some(local), Some(remote)) => changed_fields(local, remote),
+            _ => Vec::new(),
         };
-        let (changed, local) = match local {
-            Some((value, mut copy)) => {
-                if let Some(entity) = queued_as {
-                    copy.revision = syncer.queue.revision(entity, &id)?;
-                }
-                (changed_fields(&value, &remote_value), Some(copy))
-            }
-            None => (Vec::new(), None),
-        };
-        if local.is_some() && changed.is_empty() && !queued_edit {
+        self.compared.insert((kind, id.clone()));
+        // The entry a pull creates gets the time it was saved here, which is
+        // later than Cloud's. A local edit would also change a field.
+        let saved_later = kind == "entry"
+            && changed_fields == ["updated_at"]
+            && planned.outcome == PullOutcome::KeepLocal;
+        let same = local.is_some() && remote.is_some() && (changed_fields.is_empty() || saved_later);
+        if same && !queued_edit && !planned.always {
             self.unchanged += 1;
             return Ok(());
         }
         self.rows.push(PullPreviewRow {
             entity_type: kind,
             entity_id: id,
-            local,
-            remote,
-            changed_fields: changed,
+            local: local.map(|(_, copy)| copy),
+            remote: remote.map(|(_, copy)| copy),
+            changed_fields,
             queued_edit,
             outcome: planned.outcome,
             reason: planned.reason,
@@ -241,7 +293,9 @@ impl PullPreview {
                 }
             };
             let added = plan(row, origin.as_deref()).and_then(|(mut row, planned)| {
-                row.remote.1.revision = revision;
+                if let Some((_, copy)) = &mut row.remote {
+                    copy.revision = revision;
+                }
                 self.add(syncer, row, planned)
             });
             if let Err(error) = added {
@@ -261,7 +315,7 @@ impl CloudSyncer {
     pub fn preview_pull(
         &self,
         team_id: Option<&str>,
-        stores: &PullStores,
+        stores: &ReadOnlyStores,
     ) -> Result<PullPreview, CasError> {
         self.clear_conflict_log();
         self.begin_pull(team_id);
@@ -295,30 +349,27 @@ impl CloudSyncer {
             rows: Vec::new(),
             unchanged: 0,
             errors: Vec::new(),
+            waiting: self.queue.waiting_edits(team_id)?,
+            compared: BTreeSet::new(),
         };
         if body.team_owned_project.is_some() {
             return Ok(preview);
         }
         let strategy = team_id.map(|_| self.config.team_conflict_resolution);
 
-        self.preview_entries(body.entries.unwrap_or_default(), team_id, project_id, stores.entries, &mut preview)?;
+        self.preview_entries(body.entries.unwrap_or_default(), team_id, project_id, &*stores.entries, &mut preview)?;
         let pull = TaskPull {
             project_id,
             strategy,
             sync_id: "preview",
             source: if team_id.is_some() { "team_pull" } else { "personal_pull" },
         };
-        self.preview_tasks(body.tasks.unwrap_or_default(), &pull, stores.tasks, &mut preview)?;
-        self.preview_dependencies(
-            &body.task_dependencies.unwrap_or_default(), project_id, stores.tasks, &mut preview,
-        )?;
+        self.preview_tasks(body.tasks.unwrap_or_default(), &pull, &*stores.tasks, &mut preview)?;
+        let dependencies = body.task_dependencies.unwrap_or_default();
+        self.preview_dependencies(&dependencies, project_id, &*stores.tasks, &mut preview)?;
 
         preview.add_each(self, body.rules, "rule", project_id, |rule: Rule, origin| {
-            let local = match stores.rules.get(&rule.id) {
-                Ok(local) => Some(local),
-                Err(cas_store::StoreError::RuleNotFound(_)) => None,
-                Err(error) => return Err(error.into()),
-            };
+            let local = local_rule(&*stores.rules, &rule.id)?;
             let remote = (serde_json::to_value(&rule)?, clock(rule_time(&rule)));
             let (local, planned) = match local {
                 None => (None, Planned::create()),
@@ -336,14 +387,10 @@ impl CloudSyncer {
                     (Some((value, clock(rule_time(&local)))), planned)
                 }
             };
-            Ok((Compared { kind: "rule", queued_as: Some(EntityType::Rule), id: rule.id, local, remote }, planned))
+            Ok((Compared { kind: "rule", id: rule.id, local, remote: Some(remote) }, planned))
         });
         preview.add_each(self, body.skills, "skill", project_id, |skill: Skill, _| {
-            let local = match stores.skills.get(&skill.id) {
-                Ok(local) => Some(local),
-                Err(cas_store::StoreError::SkillNotFound(_) | cas_store::StoreError::NotFound(_)) => None,
-                Err(error) => return Err(error.into()),
-            };
+            let local = local_skill(&*stores.skills, &skill.id)?;
             let strategy = strategy.unwrap_or_default();
             let planned = match &local {
                 None => Planned::create(),
@@ -356,7 +403,7 @@ impl CloudSyncer {
                 None => None,
             };
             let remote = (serde_json::to_value(&skill)?, clock(skill.updated_at));
-            Ok((Compared { kind: "skill", queued_as: Some(EntityType::Skill), id: skill.id, local, remote }, planned))
+            Ok((Compared { kind: "skill", id: skill.id, local, remote: Some(remote) }, planned))
         });
         preview.add_each(self, body.specs, "spec", project_id, |spec: Spec, _| {
             let local = match stores.specs.get(&spec.id) {
@@ -376,7 +423,7 @@ impl CloudSyncer {
                 None => None,
             };
             let remote = (serde_json::to_value(&spec)?, clock(spec.updated_at));
-            Ok((Compared { kind: "spec", queued_as: None, id: spec.id, local, remote }, planned))
+            Ok((Compared { kind: "spec", id: spec.id, local, remote: Some(remote) }, planned))
         });
 
         // These kinds are only ever added: a row that exists here stays.
@@ -396,7 +443,7 @@ impl CloudSyncer {
                 None => None,
             };
             let remote = (serde_json::to_value(&remote)?, clock(at(&remote)));
-            Ok((Compared { kind, queued_as: None, id, local, remote }, planned))
+            Ok((Compared { kind, id, local, remote: Some(remote) }, planned))
         }
         preview.add_each(self, body.prompts, "prompt", project_id, |row: Prompt, _| {
             added("prompt", row.id.clone(), stores.prompts.get(&row.id)?, row, |row| row.timestamp)
@@ -412,6 +459,7 @@ impl CloudSyncer {
         preview.add_each(self, body.events, "event", project_id, |row: Event, _| {
             added("event", row.id.to_string(), None, row, |row| row.created_at)
         });
+        self.preview_outstanding(team_id, project_id, dependencies, stores, &mut preview)?;
         Ok(preview)
     }
 
@@ -492,13 +540,11 @@ impl CloudSyncer {
             }
         };
         let copy = PullPreviewCopy { revision, ..clock(updated_at) };
-        let remote = (serde_json::to_value(&remote)?, copy, remote.id);
         preview.add(self, Compared {
             kind: "entry",
-            queued_as: Some(EntityType::Entry),
-            id: remote.2,
             local,
-            remote: (remote.0, remote.1),
+            remote: Some((serde_json::to_value(&remote)?, copy)),
+            id: remote.id,
         }, planned)
     }
 
@@ -520,7 +566,11 @@ impl CloudSyncer {
         }
         if pull.strategy.is_some() {
             // The pull settles duplicate ids the same way, before it applies any.
-            rows = select_owner_task_rows(rows).0;
+            let (owned, discarded) = select_owner_task_rows(rows);
+            rows = owned;
+            for (_, raw) in &discarded {
+                self.preview_rejected_task(raw, "owner_wins", store, preview)?;
+            }
         }
         let db = cas_store::shared_db::open_read_only(&self.queue.db_path())?;
         for raw in rows {
@@ -541,39 +591,21 @@ impl CloudSyncer {
         preview: &mut PullPreview,
     ) -> Result<(), CasError> {
         let id = pull_wire_id(raw).into_owned();
-        let local = local_task(store, &id)?;
-        let typed = serde_json::from_value::<Task>(raw.clone()).ok();
-        let (changed, local) = match &local {
-            Some(local) => {
-                let changed = match &typed {
-                    Some(remote) => {
-                        changed_fields(&serde_json::to_value(local)?, &serde_json::to_value(remote)?)
-                    }
-                    None => Vec::new(),
-                };
-                let revision = self.queue.revision(EntityType::Task, &id)?;
-                (changed, Some(PullPreviewCopy { revision, ..task_copy(local) }))
-            }
-            None => (Vec::new(), None),
+        let local = match local_task(store, &id)? {
+            Some(local) => Some((serde_json::to_value(&local)?, task_copy(&local))),
+            None => None,
         };
-        let queued_edit =
-            self.queue.waiting_since(EntityType::Task, &id, self.pulled_team().as_deref())?.is_some();
-        preview.rows.push(PullPreviewRow {
-            entity_type: "task",
-            entity_id: id,
-            local,
-            remote: PullPreviewCopy {
-                status: raw.get("status").and_then(Value::as_str).map(str::to_owned),
-                updated_at: task_wire_updated_at(raw),
-                revision: crate::wire_revision(raw),
-            },
-            changed_fields: changed,
-            queued_edit,
-            outcome: PullOutcome::KeepLocal,
-            reason: reason.to_owned(),
-            notes_merged: false,
-        });
-        Ok(())
+        // An unreadable row still has the values that the report shows.
+        let fields = match serde_json::from_value::<Task>(raw.clone()) {
+            Ok(task) => serde_json::to_value(&task)?,
+            Err(_) => Value::Null,
+        };
+        let remote = Some((fields, PullPreviewCopy {
+            status: raw.get("status").and_then(Value::as_str).map(str::to_owned),
+            updated_at: task_wire_updated_at(raw),
+            revision: crate::wire_revision(raw),
+        }));
+        preview.add(self, Compared { kind: "task", id, local, remote }, Planned::held(reason))
     }
 
     fn preview_task(
@@ -593,16 +625,13 @@ impl CloudSyncer {
         let wire_is_owner = pull.strategy.is_some() && task_wire_is_owner(&raw);
         let revision = crate::wire_revision(&raw);
         self.note_incoming_revision(EntityType::Task, &pull_wire_id(&raw), &raw);
-        let rendered = render_task_proposal_provenance(&mut raw);
-        let mut remote: Task = match deserialize_pulled_entity(raw.clone(), "task") {
+        let remote = match self.wire_task(&mut raw) {
             Ok(task) => task,
             Err(error) => {
                 preview.errors.push(error);
                 return self.preview_rejected_task(&raw, "pull_deserialize", store, preview);
             }
         };
-        take_rendered_provenance(&mut remote.notes, rendered);
-        self.pull_hooks.take_task_proofs(&mut remote);
         let Some(origin) = remote.origin_project.as_deref() else {
             return self.preview_rejected_task(&raw, "pull_missing_origin", store, preview);
         };
@@ -624,8 +653,7 @@ impl CloudSyncer {
         let copy = PullPreviewCopy { revision, ..task_copy(&remote) };
         preview.add(self, Compared {
             kind: "task",
-            queued_as: Some(EntityType::Task),
-            remote: (serde_json::to_value(&remote)?, copy),
+            remote: Some((serde_json::to_value(&remote)?, copy)),
             id: remote.id,
             local,
         }, planned)
@@ -713,24 +741,151 @@ impl CloudSyncer {
             .filter(|row| row.entity_type == "task" && row.outcome == PullOutcome::CreateLocal)
             .map(|row| row.entity_id.clone())
             .collect();
-        let (added, deleted) = dependency_changes(raw_dependencies, store, project_id, &created)?;
-        let row = |id, local, at, outcome, reason: &str| PullPreviewRow {
-            entity_type: EntityType::TaskDependency.as_str(),
-            entity_id: id,
-            local,
-            remote: clock(at),
-            changed_fields: Vec::new(),
-            queued_edit: false,
-            outcome,
-            reason: reason.to_owned(),
-            notes_merged: false,
+        let changes =
+            dependency_changes(raw_dependencies, store, project_id, &created, &mut preview.errors)?;
+        for change in changes {
+            let local = change.local.map(|edge| (Value::Null, clock(edge.created_at)));
+            preview.add(self, Compared {
+                kind: "task_dependency",
+                id: change.id,
+                local,
+                remote: Some((Value::Null, clock(change.at))),
+            }, Planned { always: true, ..Planned::new(change.outcome, change.reason) })?;
+        }
+        Ok(())
+    }
+
+    /// The task as a pull saves it.
+    fn wire_task(&self, raw: &mut Value) -> Result<Task, String> {
+        let rendered = render_task_proposal_provenance(raw);
+        let mut task: Task = deserialize_pulled_entity(raw.clone(), "task")?;
+        take_rendered_provenance(&mut task.notes, rendered);
+        self.pull_hooks.take_task_proofs(&mut task);
+        Ok(task)
+    }
+
+    /// Cloud's side of a row that the pull itself is not sent.
+    fn wire_side(&self, mut raw: Value, kind: &str) -> Result<Side, String> {
+        fn fields(row: &impl Serialize) -> Result<Value, String> {
+            serde_json::to_value(row).map_err(|error| error.to_string())
+        }
+        let revision = crate::wire_revision(&raw);
+        let (fields, copy) = match kind {
+            "entry" => {
+                let updated_at = pulled_entry_updated_at(&raw);
+                let entry: Entry = deserialize_pulled_entity(raw, kind)?;
+                let at = updated_at.unwrap_or_else(|| entry.last_accessed.unwrap_or(entry.created));
+                (fields(&entry)?, clock(at))
+            }
+            "task" => {
+                let task = self.wire_task(&mut raw)?;
+                (fields(&task)?, task_copy(&task))
+            }
+            "rule" => {
+                let rule: Rule = deserialize_pulled_entity(raw, kind)?;
+                (fields(&rule)?, clock(rule_time(&rule)))
+            }
+            _ => {
+                let skill: Skill = deserialize_pulled_entity(raw, kind)?;
+                (fields(&skill)?, clock(skill.updated_at))
+            }
         };
-        preview.rows.extend(added.into_iter().map(|(id, edge)| {
-            row(id, None, edge.created_at, PullOutcome::CreateLocal, "not_present")
-        }));
-        preview.rows.extend(deleted.into_iter().map(|(id, edge, at)| {
-            row(id, Some(clock(edge.created_at)), at, PullOutcome::DeleteLocal, "deleted_in_cloud")
-        }));
+        Ok((fields, PullPreviewCopy { revision, ..copy }))
+    }
+
+    /// The rows with an unsent edit or an open conflict that Cloud's answer did
+    /// not mention: an incremental pull is sent only what changed there. The
+    /// pull leaves them as they are. One read of the collection shows Cloud's
+    /// side of them.
+    fn preview_outstanding(
+        &self,
+        team_id: Option<&str>,
+        project_id: &str,
+        dependencies: Vec<Value>,
+        stores: &ReadOnlyStores,
+        preview: &mut PullPreview,
+    ) -> Result<(), CasError> {
+        let mut dependencies = Some(dependencies);
+        for (kind, collection) in [
+            ("entry", "entries"), ("task", "tasks"), ("rule", "rules"), ("skill", "skills"),
+            ("task_dependency", "task_dependencies"),
+        ] {
+            if self.config.pull_only.is_some_and(|only| only.as_str() != collection) {
+                continue;
+            }
+            let mut reasons = BTreeMap::new();
+            for edit in &preview.waiting {
+                // A team-only project has no personal pull to show these in.
+                let pulled = edit.team_id == team_id.unwrap_or_default()
+                    || (edit.team_id.is_empty() && self.cloud_config.team_only);
+                let ours = edit.project_id.as_deref().is_none_or(|id| project_ids_match(id, project_id));
+                if edit.entity_type == kind && pulled && ours {
+                    let refused = edit.reason.as_deref() == Some("revision_conflict");
+                    let reason = if refused { "revision_conflict" } else { UNSENT_EDIT_KEPT };
+                    reasons.insert(edit.entity_id.clone(), reason.to_owned());
+                }
+            }
+            // Cloud's row as the guard refused it, for a scope that lacks it.
+            let mut guarded = BTreeMap::new();
+            if kind == "task" {
+                for close in self.guarded_peer_closes(&*stores.tasks)? {
+                    match close {
+                        Ok((id, guard)) => {
+                            reasons.insert(id.clone(), guard.reason);
+                            guarded.insert(id, guard.rejected_remote);
+                        }
+                        Err(error) => preview.errors.push(error),
+                    }
+                }
+            }
+            reasons.retain(|id, _| !preview.compared.contains(&(kind, id.clone())));
+            if reasons.is_empty() {
+                continue;
+            }
+            // Without a position, Cloud's answer already held every row.
+            let mut rows = match &preview.since {
+                Some(_) => self
+                    .fetch_collection_snapshot(team_id, project_id, collection, None)
+                    .unwrap_or_else(|error| {
+                        preview.errors.push(format!("Could not read Cloud's side of the waiting {collection}: {error}"));
+                        Vec::new()
+                    }),
+                None => Vec::new(),
+            };
+            if kind == "task_dependency" {
+                if preview.since.is_none() {
+                    rows = dependencies.take().unwrap_or_default();
+                }
+                let sides = dependency_sides(&rows, &*stores.tasks, project_id)?;
+                for (id, reason) in reasons {
+                    let (local, remote) = sides(&id);
+                    let side = |at| (Value::Null, clock(at));
+                    let row = Compared { kind, id, local: local.map(side), remote: remote.map(side) };
+                    preview.add(self, row, Planned::held(reason))?;
+                }
+                continue;
+            }
+            let mut cloud: BTreeMap<String, Value> = rows
+                .into_iter()
+                .filter(|raw| entity_matches_project(raw, project_id, kind))
+                .map(|raw| (pull_wire_id(&raw).into_owned(), raw))
+                .collect();
+            for (id, reason) in reasons {
+                let remote = match (cloud.remove(&id), guarded.remove(&id)) {
+                    (Some(raw), _) => match self.wire_side(raw, kind) {
+                        Ok(side) => Some(side),
+                        Err(error) => {
+                            preview.errors.push(error);
+                            None
+                        }
+                    },
+                    (None, Some(task)) => Some((serde_json::to_value(&task)?, task_copy(&task))),
+                    (None, None) => None,
+                };
+                let local = local_side(stores, kind, &id)?;
+                preview.add(self, Compared { kind, id, local, remote }, Planned::held(reason))?;
+            }
+        }
         Ok(())
     }
 }

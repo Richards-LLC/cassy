@@ -1539,13 +1539,31 @@ impl CloudSyncer {
         task_store: &dyn TaskStore,
         result: &mut SyncResult,
     ) -> Result<(), CasError> {
+        for guarded in self.guarded_peer_closes(task_store)? {
+            result.errors.push(match guarded {
+                Ok((id, guard)) => format!(
+                    "Task {}: remote {} skipped; local awaiting_merge\n      Guard: {}\n      Inspect: cas cloud conflicts --json",
+                    id, guard.rejected_remote.status, guard.reason,
+                ),
+                Err(error) => error,
+            });
+        }
+        Ok(())
+    }
+
+    /// The peer closes that still wait on an unchanged local delivery, and an
+    /// error for each journal row that cannot be read.
+    #[allow(clippy::type_complexity)]
+    pub(super) fn guarded_peer_closes(
+        &self,
+        task_store: &dyn TaskStore,
+    ) -> Result<Vec<Result<(String, TaskLifecycleConflict), String>>, CasError> {
+        let mut guarded = Vec::new();
         for (id, row) in self.queue.latest_task_lifecycle_conflicts()? {
             let guard: TaskLifecycleConflict = match serde_json::from_str(&row) {
                 Ok(guard) => guard,
                 Err(error) => {
-                    result
-                        .errors
-                        .push(format!("Task {id}: lifecycle guard journal error: {error}"));
+                    guarded.push(Err(format!("Task {id}: lifecycle guard journal error: {error}")));
                     continue;
                 }
             };
@@ -1560,13 +1578,10 @@ impl CloudSyncer {
                 Err(error) => return Err(error.into()),
             };
             if current.lifecycle_matches(&guard.local) {
-                result.errors.push(format!(
-                    "Task {}: remote {} skipped; local awaiting_merge\n      Guard: {}\n      Inspect: cas cloud conflicts --json",
-                    id, guard.rejected_remote.status, guard.reason,
-                ));
+                guarded.push(Ok((id, guard)));
             }
         }
-        Ok(())
+        Ok(guarded)
     }
 
     fn record_terminal_regression_conflict(

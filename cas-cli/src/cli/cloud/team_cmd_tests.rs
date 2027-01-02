@@ -127,7 +127,7 @@ async fn cas_8095_team_only_enqueue_and_standalone_push_pull_make_zero_personal_
 }
 
 /// GH #3086: `--full` with a filter clears no pull position, and a dry run
-/// reads a store that has never synced without creating its sync tables.
+/// writes nothing to a new store, whose optional tables do not exist yet.
 #[tokio::test]
 async fn filtered_and_dry_run_pulls_leave_every_pull_position() {
     use clap::Parser;
@@ -143,10 +143,17 @@ async fn filtered_and_dry_run_pulls_leave_every_pull_position() {
         };
         let task = crate::types::Task::new("cas-filtered".into(), "from Cloud".into());
         let entry = crate::types::Entry::new("p-filtered".into(), "from Cloud".into());
+        let mut event = crate::types::Event::new(
+            crate::types::EventType::TaskCreated, crate::types::EventEntityType::Task,
+            "cas-filtered", "from Cloud",
+        );
+        event.id = 77;
+        let event = row(serde_json::to_value(&event).unwrap());
         Mock::given(method("GET"))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
                 "tasks": [row(serde_json::to_value(&task).unwrap())],
                 "entries": [row(serde_json::to_value(&entry).unwrap())],
+                "events": [event],
                 "pulled_at": "2026-12-02T00:00:00Z",
             })))
             .mount(&server)
@@ -166,6 +173,9 @@ async fn filtered_and_dry_run_pulls_leave_every_pull_position() {
             let args = |flags: &[&str]| {
                 CloudPullArgs::try_parse_from([&["pull"], flags].concat()).unwrap()
             };
+            // SQLite appends every write, also one to the schema, to the log.
+            let files = || ["cas.db", "cas.db-wal"].map(|file| std::fs::read(root.join(file)).unwrap_or_default());
+            let before = files();
             let preview = args(&["--dry-run", "--full", "--tasks-only"]);
             let scopes = super::pull_preview::preview_pull(&preview, &root).unwrap();
             assert_eq!(scopes.len(), if team_only { 1 } else { 2 });
@@ -174,13 +184,10 @@ async fn filtered_and_dry_run_pulls_leave_every_pull_position() {
                 let ids: Vec<_> = scope.rows.iter().map(|row| &*row.entity_id).collect();
                 assert_eq!(ids, ["cas-filtered"]);
             }
-            let tables = || -> i64 {
-                rusqlite::Connection::open(root.join("cas.db")).unwrap().query_row(
-                    "SELECT COUNT(*) FROM sqlite_master WHERE name IN ('sync_queue', 'sync_metadata')",
-                    [], |row| row.get(0),
-                ).unwrap()
-            };
-            assert_eq!(tables(), 0, "a dry run must not create the sync tables");
+            let everything = super::pull_preview::preview_pull(&args(&["--dry-run"]), &root).unwrap();
+            let text: String = everything.iter().map(super::pull_preview::render).collect();
+            assert_eq!(text.contains("event 77: create_local"), !team_only, "{text}");
+            assert!(files() == before, "a dry run must not write");
 
             let queue = SyncQueue::open(&root).unwrap();
             queue.init().unwrap();

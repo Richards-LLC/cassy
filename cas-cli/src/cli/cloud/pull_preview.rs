@@ -7,13 +7,10 @@ use std::sync::Arc;
 use super::{CloudPullArgs, pull_config};
 use crate::cli::Cli;
 use crate::cloud::{
-    CloudConfig, CloudSyncer, PullPreview, PullPreviewCopy, PullStores, SyncQueue,
+    CloudConfig, CloudSyncer, PullPreview, PullPreviewCopy, SyncQueue,
     resolve_canonical_id_for_sync,
 };
-use crate::store::{
-    open_commit_link_store, open_file_change_store, open_prompt_store, open_rule_store_local,
-    open_skill_store_local, open_spec_store, open_store_local, open_task_store_local,
-};
+use crate::store::open_read_only_stores;
 
 pub(super) fn execute_pull_preview(
     args: &CloudPullArgs,
@@ -58,21 +55,7 @@ pub(super) fn preview_pull(args: &CloudPullArgs, cas_root: &Path) -> anyhow::Res
     }
     scopes.extend(team_id.as_deref().map(Some));
 
-    let (entries, tasks) = (open_store_local(cas_root)?, open_task_store_local(cas_root)?);
-    let (rules, skills) = (open_rule_store_local(cas_root)?, open_skill_store_local(cas_root)?);
-    let (specs, prompts) = (open_spec_store(cas_root)?, open_prompt_store(cas_root)?);
-    let file_changes = open_file_change_store(cas_root)?;
-    let commit_links = open_commit_link_store(cas_root)?;
-    let stores = PullStores {
-        entries: &*entries,
-        tasks: &*tasks,
-        rules: &*rules,
-        skills: &*skills,
-        specs: &*specs,
-        prompts: &*prompts,
-        file_changes: &*file_changes,
-        commit_links: &*commit_links,
-    };
+    let stores = open_read_only_stores(cas_root)?;
     let mut syncer_config = pull_config(args);
     syncer_config.pull_full = args.full;
     let syncer = CloudSyncer::new_for_project(
@@ -88,7 +71,7 @@ pub(super) fn preview_pull(args: &CloudPullArgs, cas_root: &Path) -> anyhow::Res
         .collect()
 }
 
-fn render(preview: &PullPreview) -> String {
+pub(super) fn render(preview: &PullPreview) -> String {
     use std::fmt::Write;
 
     let side = |copy: &PullPreviewCopy| {
@@ -110,19 +93,16 @@ fn render(preview: &PullPreview) -> String {
     let mut totals = BTreeMap::new();
     for row in &preview.rows {
         *totals.entry(row.outcome).or_insert(0usize) += 1;
-        // An event has only one side and no conflict to read.
-        if row.entity_type == "event" {
-            continue;
-        }
         let local = row.local.as_ref().map_or("none".to_owned(), side);
+        let cloud = row.remote.as_ref().map_or("no such row returned".to_owned(), side);
         let _ = writeln!(out, "  {} {}: {} ({})", row.entity_type, row.entity_id, row.outcome.as_str(), row.reason);
         let _ = writeln!(out, "      local: {local}");
-        let _ = writeln!(out, "      cloud: {}", side(&row.remote));
+        let _ = writeln!(out, "      cloud: {cloud}");
         if !row.changed_fields.is_empty() {
             let _ = writeln!(out, "      differs: {}", row.changed_fields.join(", "));
         }
         if row.queued_edit {
-            let _ = writeln!(out, "      a local edit is waiting to be uploaded");
+            let _ = writeln!(out, "      a local change is waiting to be uploaded");
         }
         if row.notes_merged {
             let _ = writeln!(out, "      the notes of both sides are kept");

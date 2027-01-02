@@ -21,7 +21,7 @@ pub use knowledge::{
 };
 pub mod pull;
 pub use pull::{
-    PullOutcome, PullPreview, PullPreviewCopy, PullPreviewRow, PullStores,
+    PullOutcome, PullPreview, PullPreviewCopy, PullPreviewRow,
     SyncWarningSummary, collect_sync_warnings, entity_matches_project,
     contains_proposal_provenance_marker, record_pulled_accepted_proposal,
     render_task_proposal_provenance, take_rendered_provenance,

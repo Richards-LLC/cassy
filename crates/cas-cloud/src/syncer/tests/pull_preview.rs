@@ -140,3 +140,117 @@ async fn a_preview_names_each_outcome_and_writes_nothing() {
         }
     }
 }
+
+/// Two differences that no field of the row carries: the revision of any kind
+/// and the clock of an entry. A row that was just pulled has neither.
+#[tokio::test]
+async fn a_preview_reports_a_difference_in_only_the_revision_or_the_entry_clock() {
+    for team in [false, true] {
+        let rig = PullRig::new(team, &()).await;
+        let at = Utc::now() - Duration::days(1);
+        let mut task = Task::new("task".into(), "task".into());
+        (task.created_at, task.updated_at) = (at, at);
+        let rows = |revision: &str, clock: chrono::DateTime<Utc>| {
+            let mut task = PullRig::owned(&task);
+            task["revision"] = json!(revision);
+            let entry = |id: &str, revision: &str, clock| {
+                let mut entry = Entry::new(id.into(), "text".into());
+                entry.created = at;
+                let mut entry = PullRig::owned(entry);
+                (entry["revision"], entry["updated_at"]) = (json!(revision), json!(clock));
+                entry
+            };
+            json!({
+                "tasks": [task],
+                "entries": [entry("revised", revision, at), entry("touched", "3", clock)],
+                "pulled_at": POSITION,
+            })
+        };
+        rig.answer([rows("3", at), rows("3", at), rows("4", Utc::now() + Duration::hours(1))]);
+        assert_eq!(rig.pull().errors, Vec::<String>::new());
+        let same = rig.preview();
+        assert!(same.rows.is_empty() && same.unchanged == 3, "team={team} {same:?}");
+
+        let preview = rig.preview();
+        let seen: Vec<_> = preview.rows.iter()
+            .map(|row| (&*row.entity_id, row.changed_fields.join(",")))
+            .collect();
+        // `revised` was also saved here later than in Cloud.
+        let expected = [("revised", "revision,updated_at"), ("touched", "updated_at"), ("task", "revision")];
+        assert_eq!(seen, expected.map(|(id, fields)| (id, fields.to_owned())), "team={team}");
+    }
+}
+
+/// The pull position has passed the Cloud rows of these local changes, so the
+/// pull is sent none of them. They are what the operator is looking for.
+#[tokio::test]
+async fn a_preview_shows_the_open_conflicts_and_edits_behind_the_position() {
+    for team in [false, true] {
+        let rig = PullRig::new(team, &()).await;
+        rig.queue.set_metadata(&rig.position_key(), POSITION).unwrap();
+        let old = Utc::now() - Duration::days(2);
+        let task = |id: &str, status| {
+            let mut task = Task::new(id.into(), id.into());
+            (task.created_at, task.updated_at, task.status) = (old, old, status);
+            task.origin_project = Some(PullRig::PROJECT.into());
+            task
+        };
+        let edited = SyncingTaskStore::new(rig.tasks.clone(), rig.queue.clone())
+            .with_cloud_config(rig.cloud_config());
+        for id in ["parked", "waiting", "end"] {
+            rig.tasks.add(&task(id, TaskStatus::Open)).unwrap();
+        }
+        let parked = task("guarded", TaskStatus::AwaitingMerge);
+        rig.tasks.add(&parked).unwrap();
+        for id in ["parked", "waiting"] {
+            let mut mine = rig.tasks.get(id).unwrap();
+            mine.title = "my edit".into();
+            edited.update(&mine).unwrap();
+        }
+        let edge = crate::types::Dependency::new("waiting".into(), "end".into(), Default::default());
+        edited.add_dependency(&edge).unwrap();
+        rig.sql("UPDATE sync_queue SET last_reason = 'revision_conflict', retry_count = 99,
+                 last_outcome = 'reconciliation_required' WHERE entity_id = 'parked'");
+        let closed = task("guarded", TaskStatus::Closed);
+        let guard = json!({"local": rig.tasks.get("guarded").unwrap(), "rejected_remote": closed, "reason": "delivery_lifecycle_event"});
+        rig.queue.record_conflict("task", "guarded", &guard.to_string(), "local", "task_lifecycle_guard", None, None).unwrap();
+
+        let cloud = |id: &str| {
+            let mut row = PullRig::owned(task(id, TaskStatus::Open));
+            row["revision"] = json!("7");
+            row
+        };
+        let nothing = json!({"tasks": [], "task_dependencies": [], "pulled_at": POSITION});
+        let snapshot = json!({"tasks": [cloud("parked"), cloud("waiting")], "task_dependencies": []});
+        rig.answer([nothing, snapshot]);
+        let before = rig.contents();
+        let preview = rig.preview();
+        assert_eq!(rig.contents(), before, "team={team}");
+        assert_eq!(preview.errors, Vec::<String>::new());
+        let mut seen: Vec<_> = preview.rows.iter().map(|row| {
+            assert_eq!(row.outcome, KeepLocal);
+            let revision = row.remote.as_ref().map(|cloud| cloud.revision);
+            (&*row.entity_id, &*row.reason, row.queued_edit, revision)
+        }).collect();
+        seen.sort();
+        assert_eq!(seen, [
+            ("guarded", "delivery_lifecycle_event", false, Some(None)),
+            ("parked", "revision_conflict", true, Some(Some(7))),
+            ("waiting", "unsent_edit_kept", true, Some(Some(7))),
+            ("waiting:end:blocks", "unsent_edit_kept", true, None),
+        ], "team={team}");
+
+        // Cloud deletes the edge whose upload still waits.
+        let later = Utc::now() + Duration::hours(1);
+        rig.answer([json!({
+            "tasks": [cloud("parked"), cloud("waiting")],
+            "task_dependencies": [{
+                "from_id": "waiting", "to_id": "end", "dep_type": "blocks", "deleted": true,
+                "deleted_at": later, "project_id": PullRig::PROJECT, "origin_project": PullRig::PROJECT,
+            }],
+        })]);
+        let preview = rig.preview();
+        let row = preview.rows.iter().find(|row| row.entity_type == "task_dependency").unwrap();
+        assert_eq!((row.outcome, row.queued_edit), (DeleteLocal, true), "team={team}");
+    }
+}

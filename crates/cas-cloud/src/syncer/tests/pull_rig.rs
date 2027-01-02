@@ -231,27 +231,15 @@ impl PullRig {
 
     /// Preview the next pull on a queue that cannot be written.
     pub fn preview(&self) -> crate::syncer::PullPreview {
-        use crate::store::*;
-        let root = &self.root;
         let syncer = crate::syncer::CloudSyncer::new_with_pull_hooks(
-            Arc::new(SyncQueue::open_for_preview(root).unwrap()),
+            Arc::new(SyncQueue::open_for_preview(&self.root).unwrap()),
             self.syncer.cloud_config.clone(),
             self.syncer.config.clone(),
-            Some((Self::PROJECT.into(), root)),
+            Some((Self::PROJECT.into(), &self.root)),
             &(),
         );
-        syncer
-            .preview_pull(self.team.then_some(Self::TEAM), &crate::syncer::PullStores {
-                entries: &*open_store_local(root).unwrap(),
-                tasks: &*self.tasks,
-                rules: &*open_rule_store_local(root).unwrap(),
-                skills: &*open_skill_store_local(root).unwrap(),
-                specs: &*open_spec_store(root).unwrap(),
-                prompts: &*open_prompt_store(root).unwrap(),
-                file_changes: &*open_file_change_store(root).unwrap(),
-                commit_links: &*open_commit_link_store(root).unwrap(),
-            })
-            .unwrap()
+        let stores = crate::store::open_read_only_stores(&self.root).unwrap();
+        syncer.preview_pull(self.team.then_some(Self::TEAM), &stores).unwrap()
     }
 
     /// Every row of every table, to show that nothing was written.
@@ -264,7 +252,13 @@ impl PullRig {
             .unwrap()
             .map(Result::unwrap)
             .collect();
-        let mut contents = Vec::new();
+        let mut contents: Vec<String> = db
+            .prepare("SELECT type || ' ' || name || ' ' || COALESCE(sql, '') FROM sqlite_master ORDER BY 1")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
         for table in tables {
             let mut rows = db.prepare(&format!("SELECT * FROM \"{table}\"")).unwrap();
             let columns = rows.column_count();

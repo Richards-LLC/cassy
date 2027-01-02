@@ -151,12 +151,6 @@ impl SyncingRuleStore {
         }
     }
 
-    pub(crate) fn is_held(project_root: &Path, id: &str) -> bool {
-        std::fs::read(Self::receipt_path(project_root, id)).ok()
-            .and_then(|bytes| serde_json::from_slice::<(String, PathBuf)>(&bytes).ok())
-            .is_some_and(|(state, _)| state == "held")
-    }
-
     fn receipt(&self, id: &str) -> Option<String> {
         let root = self.project_root.as_deref().filter(|p| !p.as_os_str().is_empty())?;
         let bytes = std::fs::read(Self::receipt_path(root, id)).ok()?;

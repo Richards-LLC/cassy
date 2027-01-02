@@ -173,6 +173,7 @@ fn existing_split_proposal_remains_an_actionable_peer_ask_cas_1f25() {
         epic: "cas-epic".into(),
         proposer_takes: vec!["cas-mine".into()],
         peer_takes: vec!["cas-yours".into()],
+        start_gates: Some(vec![]),
         expires_at: Some(chrono::Utc::now() + chrono::Duration::minutes(30)),
         at: chrono::Utc::now(),
         reason: None,

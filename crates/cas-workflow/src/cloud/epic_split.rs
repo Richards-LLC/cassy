@@ -37,6 +37,7 @@ use cas_runtime::agent_liveness::{
 use cas_store::{
     EpicSplit, SplitDirection, SplitState, decide_epic_split, get_epic_split, insert_epic_split,
     list_epic_splits, decide_epic_split_by, finish_epic_split_work,
+    get_epic_split_start_gates, insert_epic_split_start_gates,
     list_epic_split_child_releases, mark_epic_split_child_released,
     pending_epic_split_work,
 };
@@ -105,6 +106,9 @@ mod wire {
         pub epic: String,
         pub proposer_takes: Vec<String>,
         pub peer_takes: Vec<String>,
+        /// Every `(task, prerequisite)` start gate the proposer knows on both
+        /// shares. `None` when the sender did not say.
+        pub start_gates: Option<Vec<(String, String)>>,
         /// When an unanswered proposal lapses.
         pub expires_at: Option<DateTime<Utc>>,
         /// When the sender wrote it.
@@ -124,6 +128,10 @@ mod wire {
             attribute("epic", &self.epic);
             attribute("proposer_takes", &self.proposer_takes.join(","));
             attribute("peer_takes", &self.peer_takes.join(","));
+            if let Some(gates) = &self.start_gates {
+                let gates: Vec<String> = gates.iter().map(|(task, gate)| format!("{task}>{gate}")).collect();
+                attribute("start_gates", &gates.join(","));
+            }
             if let Some(expires_at) = self.expires_at {
                 attribute("expires_at", &expires_at.to_rfc3339());
             }
@@ -164,6 +172,13 @@ mod wire {
                 epic: attributes.get("epic").cloned().unwrap_or_default(),
                 proposer_takes: ids(attributes.get("proposer_takes")),
                 peer_takes: ids(attributes.get("peer_takes")),
+                // A malformed list is no evidence, not an empty list.
+                start_gates: attributes.get("start_gates").and_then(|gates| {
+                    parse_ids(gates)
+                        .iter()
+                        .map(|gate| gate.split_once('>').map(|(task, gate)| (task.to_string(), gate.to_string())))
+                        .collect()
+                }),
                 expires_at: time(attributes.get("expires_at")),
                 at: time(attributes.get("at"))?,
                 reason: attributes.get("reason").filter(|r| !r.is_empty()).cloned(),
@@ -412,6 +427,11 @@ pub fn ingest(
                 "proposal id {} is already recorded for another peer",
                 line.id
             )));
+        }
+        // Before the split: a redelivery after a crash between the two writes
+        // must not leave a split without its evidence.
+        if let Some(gates) = &line.start_gates {
+            insert_epic_split_start_gates(cas_root, &line.id, gates).map_err(store_error)?;
         }
         insert_epic_split(
             cas_root,
@@ -673,7 +693,7 @@ pub fn reconcile(cas_root: &Path, session: &str, now: DateTime<Utc>) -> Result<(
             if split.expiry_notice_pending {
                 let line = SplitMessage {
                     kind: SplitKind::Expired, id: split.id.clone(), epic: split.epic_id.clone(),
-                    proposer_takes: vec![], peer_takes: vec![], expires_at: Some(split.expires_at),
+                    proposer_takes: vec![], peer_takes: vec![], start_gates: None, expires_at: Some(split.expires_at),
                     at: split.decided_at.ok_or("expiry has no decision time")?,
                     reason: split.reason.clone(),
                 };
@@ -914,6 +934,7 @@ pub fn propose(
         validate_slack_share_issuer(cas_root, &task, &caller.id)?;
     }
     let all: Vec<String> = mine.iter().chain(theirs).cloned().collect();
+    let gates = start_gates(tasks.as_ref(), &all)?;
     if let Some((split, child)) = overlapping(cas_root, &all, None)? {
         return Err(overlap_refusal(cas_root, &split, &child));
     }
@@ -998,6 +1019,7 @@ pub fn propose(
         epic: epic_id.to_string(),
         proposer_takes: mine.to_vec(),
         peer_takes: theirs.to_vec(),
+        start_gates: Some(gates),
         expires_at: Some(split.expires_at),
         at: now,
         reason: None,
@@ -1054,6 +1076,91 @@ pub fn propose(
     Ok(out)
 }
 
+/// The `(task, prerequisite)` start gates recorded here on `ids`.
+fn start_gates(tasks: &dyn cas_store::TaskStore, ids: &[String]) -> Result<Vec<(String, String)>, String> {
+    let mut gates = Vec::new();
+    for id in ids {
+        let dependencies = tasks.get_dependencies(id)
+            .map_err(|error| format!("could not read the dependencies of {id}: {error}"))?;
+        gates.extend(dependencies.into_iter()
+            .filter(|dep| dep.dep_type == DependencyType::RequiresStart)
+            .map(|dep| (dep.from_id, dep.to_id)));
+    }
+    Ok(gates)
+}
+
+/// Refuse a split while its tasks, their links to its epic or their start
+/// gates have not synced. The taker of a child must know every gate on it:
+/// this side for `mine`, the proposer for `theirs`.
+fn require_synced(
+    cas_root: &Path,
+    tasks: &dyn cas_store::TaskStore,
+    split: &EpicSplit,
+) -> Result<(), String> {
+    let named = get_epic_split_start_gates(cas_root, &split.id)
+        .map_err(|error| format!("epic split store: {error}"))?
+        .ok_or_else(|| format!(
+            "epic split {} is still pending, and nothing was claimed: the proposal does not list its tasks' start gates. \
+             Ask {}@{} to update Cassy, cancel it and propose again.",
+            split.id, split.peer_name, split.peer_machine,
+        ))?;
+    let mut missing: Vec<String> = Vec::new();
+    let present = |id: &String| match tasks.get(id) {
+        Ok(_) => Ok(true),
+        Err(cas_store::StoreError::TaskNotFound(_)) => Ok(false),
+        Err(error) => Err(error.to_string()),
+    };
+    if !present(&split.epic_id)? {
+        missing.push(split.epic_id.clone());
+    }
+    for id in split.mine.iter().chain(&split.theirs).filter(|id| **id != split.epic_id) {
+        if !present(id)? {
+            missing.push(id.clone());
+            continue;
+        }
+        let linked = tasks.get_dependencies(id).map_err(|error| error.to_string())?
+            .iter().any(|dep| dep.dep_type == DependencyType::ParentChild && dep.to_id == split.epic_id);
+        if !linked {
+            missing.push(format!("{id} (link to {})", split.epic_id));
+        }
+    }
+    let here = start_gates(tasks, &split.mine)?;
+    for gate in named.iter().filter(|(task, _)| split.mine.contains(task)) {
+        if !here.contains(gate) {
+            missing.push(format!("{} (start gate {})", gate.0, gate.1));
+        }
+        if !present(&gate.1)? && !missing.contains(&gate.1) {
+            missing.push(gate.1.clone());
+        }
+    }
+    let unknown_to_peer: Vec<String> = start_gates(tasks, &split.theirs)?
+        .into_iter()
+        .filter(|gate| !named.contains(gate))
+        .map(|(task, gate)| format!("{task} (start gate {gate})"))
+        .collect();
+    if missing.is_empty() && unknown_to_peer.is_empty() {
+        return Ok(());
+    }
+    let peer = format!("{}@{}", split.peer_name, split.peer_machine);
+    let mut out = format!("epic split {} is still pending, and nothing was claimed.", split.id);
+    if !missing.is_empty() {
+        out.push_str(&format!(
+            "\nSync pending here for {}. Ask {peer} to run `cas cloud sync`, run it here too, then accept again before {}: \
+             factory action=epic_split id={} decision=accept",
+            missing.join(", "),
+            split.expires_at.format("%H:%M UTC"),
+            split.id,
+        ));
+    }
+    if !unknown_to_peer.is_empty() {
+        out.push_str(&format!(
+            "\nThe proposal does not name {}. Run `cas cloud sync` here, then ask {peer} to run it, cancel this split and propose again.",
+            unknown_to_peer.join(", "),
+        ));
+    }
+    Err(out)
+}
+
 /// Answer incoming proposal `id`: accept (claiming only this side's share)
 /// or reject.
 pub fn answer(
@@ -1093,6 +1200,7 @@ pub fn answer(
         epic: split.epic_id.clone(),
         proposer_takes: split.theirs.clone(),
         peer_takes: split.mine.clone(),
+        start_gates: None,
         expires_at: Some(split.expires_at),
         at: now,
         reason: reason.map(str::to_string),
@@ -1135,6 +1243,7 @@ pub fn answer(
 
     let tasks = crate::store::open_task_store(cas_root)
         .map_err(|error| format!("could not open the task store: {error}"))?;
+    require_synced(cas_root, tasks.as_ref(), &split)?;
     for task_id in split.mine.iter().chain(&split.theirs) {
         let task = tasks.get(task_id).map_err(|error| error.to_string())?;
         validate_slack_share_issuer(cas_root, &task, &split.peer_agent_id)?;
@@ -1318,6 +1427,7 @@ pub fn cancel(
         epic: split.epic_id.clone(),
         proposer_takes: Vec::new(),
         peer_takes: Vec::new(),
+        start_gates: None,
         expires_at: None,
         at: now,
         reason: cancellation_reason.map(str::to_string),
@@ -1986,6 +2096,7 @@ mod tests {
             epic: "cas-e1".into(),
             proposer_takes: vec!["cas-1".into(), "cas-2".into()],
             peer_takes: vec!["cas-3".into()],
+            start_gates: Some(vec![("cas-3".into(), "cas-1".into())]),
             expires_at: Some(Utc::now()),
             at: Utc::now(),
             reason: Some("needs \"quotes\" <and> 100%".into()),
@@ -1995,6 +2106,7 @@ mod tests {
         assert_eq!(parsed.id, line.id);
         assert_eq!(parsed.proposer_takes, line.proposer_takes);
         assert_eq!(parsed.peer_takes, line.peer_takes);
+        assert_eq!(parsed.start_gates, line.start_gates);
         assert_eq!(parsed.reason, line.reason);
         assert_eq!(parsed.kind, SplitKind::Proposal);
         assert!(SplitMessage::parse(&format!("hello\n{rendered}")).is_none());
@@ -2063,6 +2175,7 @@ mod tests {
             epic: "cas-e1".into(),
             proposer_takes: vec![],
             peer_takes: vec![],
+            start_gates: None,
             expires_at: None,
             at: Utc::now(),
             reason: None,
@@ -2079,6 +2192,7 @@ mod tests {
             epic: "cas-e1".into(),
             proposer_takes: vec!["cas-2".into()],
             peer_takes: vec!["cas-1".into()],
+            start_gates: None,
             expires_at: Some(now + chrono::Duration::minutes(5)),
             at: now,
             reason: None,

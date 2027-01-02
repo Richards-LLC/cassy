@@ -40,6 +40,9 @@ pub(super) struct State {
     pub team_projects: BTreeMap<String, (String, Vec<String>)>,
     pub locks: BTreeMap<String, Value>,
     pub messages: Vec<Value>,
+    /// Task and dependency rows pushed to `/api/sync/push`.
+    pub tasks: Vec<Value>,
+    pub task_dependencies: Vec<Value>,
     /// Seconds the fake's clock runs ahead of real time ([`FakeCloud::advance_clock`]).
     pub clock_offset_secs: i64,
     /// Answers to give instead of serving: (method, path fragment, status,
@@ -67,9 +70,12 @@ impl FakeCloud {
         let (thread_server, thread_state) = (Arc::clone(&server), Arc::clone(&state));
         std::thread::spawn(move || {
             for mut request in thread_server.incoming_requests() {
-                let mut body = String::new();
-                let _ = request.as_reader().read_to_string(&mut body);
-                let body: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+                let mut body = Vec::new();
+                let _ = request.as_reader().read_to_end(&mut body);
+                // Sync pushes are gzipped.
+                let body: Value = serde_json::from_slice(&body)
+                    .or_else(|_| serde_json::from_reader(flate2::read::GzDecoder::new(&body[..])))
+                    .unwrap_or(Value::Null);
                 let mut state = thread_state.lock().unwrap();
                 let method = request.method().as_str().to_string();
                 let url = request.url().to_string();
@@ -314,6 +320,23 @@ fn handle(state: &mut State, method: &str, url: &str, body: &Value, user: &str) 
         (_, ["api", "agents", "tasks", key, action]) => {
             claim_route(state, method, key, action, body, user)
         }
+        ("POST", ["api", "sync", "push"]) => {
+            let mut synced = serde_json::Map::new();
+            for (kind, rows) in body.as_object().into_iter().flatten() {
+                let Some(rows) = rows.as_array() else { continue };
+                match kind.as_str() {
+                    "tasks" => state.tasks.extend(rows.iter().cloned()),
+                    "task_dependencies" => state.task_dependencies.extend(rows.iter().cloned()),
+                    _ => {}
+                }
+                synced.insert(kind.clone(), json!({"inserted": rows.len(), "updated": 0, "skipped": 0}));
+            }
+            (200, json!({"synced": synced}))
+        }
+        ("GET", ["api", "sync", "pull"]) => (
+            200,
+            json!({"tasks": state.tasks, "task_dependencies": state.task_dependencies, "pulled_at": stamp(state.now())}),
+        ),
         ("POST", ["api", "peer-messages"]) => send(state, body),
         ("POST", ["api", "peer-messages", "claim"]) => claim_messages(state, body),
         ("POST", ["api", "peer-messages", "ack"]) => ack(state, body),

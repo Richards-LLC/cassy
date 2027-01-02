@@ -1,3 +1,4 @@
+use super::formatting::delivery_wait;
 use super::{
     recipient_receipt_narrative, recipient_transport_warning, recipient_verdict,
     wake_attempt_narrative,
@@ -68,10 +69,14 @@ impl CasService {
                 let hook_surfaced_at = r.wake_observed_at;
                 enrich_report_from_harness_artifact(&self.inner.cas_root, &mut r);
                 let now = chrono::Utc::now();
-                let undelivered_after_secs = if r.confirmed_at.is_none() {
-                    Some((now - r.enqueued_at).num_seconds().max(0))
+                let (undelivered_after_secs, undelivered_line) = delivery_wait(&r, now);
+                let headline_status = if matches!(
+                    r.stage,
+                    cas_store::DeliveryStage::Suppressed | cas_store::DeliveryStage::Dropped
+                ) {
+                    r.stage.to_string()
                 } else {
-                    None
+                    r.legacy_status.to_string()
                 };
 
                 let mut json_value = serde_json::to_value(&r).unwrap_or_else(|_| {
@@ -82,6 +87,7 @@ impl CasService {
                     })
                 });
                 if let Some(obj) = json_value.as_object_mut() {
+                    obj.insert("status".to_string(), headline_status.clone().into());
                     obj.insert(
                         "undelivered_after_secs".to_string(),
                         match undelivered_after_secs {
@@ -100,23 +106,6 @@ impl CasService {
                     .pending_reason
                     .map(|p| p.to_string())
                     .unwrap_or_else(|| "none".into());
-                let undelivered_line = match undelivered_after_secs {
-                    Some(secs) => format!(
-                        "undelivered_after: {secs}s (not yet confirmed received — \
-                         transport handoff succeeding is not the same as the recipient \
-                         reading it; escalate if this is climbing and the target is idle)\n"
-                    ),
-                    None => format!(
-                        "undelivered_after: n/a (confirmation_source: {}{})\n",
-                        r.confirmation_source,
-                        if r.confirmation_source.is_recipient_claim() {
-                            " — the recipient's own claim about this message"
-                        } else {
-                            " — Cassy inferred this from later activity; the recipient never \
-                             claimed to have read THIS message"
-                        }
-                    ),
-                };
                 let transport_line = recipient_transport_warning(
                     r.stage,
                     &r.target,
@@ -195,11 +184,6 @@ impl CasService {
                         )
                     }
                     _ => String::new(),
-                };
-                let headline_status = if r.stage == cas_store::DeliveryStage::Suppressed {
-                    r.stage.to_string()
-                } else {
-                    r.legacy_status.to_string()
                 };
                 Ok(Self::success(format!(
                     "Message {notification_id} status: {headline_status}\n\

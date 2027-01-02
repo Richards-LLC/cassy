@@ -2014,8 +2014,8 @@ fn failed_javascript_reports_outlive_worker_check_cas_7b09() {
         assert_eq!(kept.len(), 1, "{message}");
         assert!(message.contains(&kept[0].display().to_string()), "{message}");
         if runner == "playwright" {
-            assert_eq!(std::fs::read(kept[0].join("playwright-output/retry-fails-chromium/trace.zip")).unwrap(), b"trace");
-            assert_eq!(std::fs::read(kept[0].join("playwright-output/journeys/receipt-owner.json")).unwrap(), b"journeys");
+            assert_eq!(std::fs::read(kept[0].join("playwright-output/0/retry-fails-chromium/trace.zip")).unwrap(), b"trace");
+            assert_eq!(std::fs::read(kept[0].join("playwright-output/0/journeys/receipt-owner.json")).unwrap(), b"journeys");
             assert_eq!(std::fs::read(repo.path().join("e2e/.results/journeys/receipt-owner.json")).unwrap(), b"desktop-light");
         } else {
             let temporary = std::fs::read_to_string(repo.path().join("source-report.txt")).unwrap();
@@ -2032,6 +2032,7 @@ fn failed_javascript_reports_outlive_worker_check_cas_7b09() {
 
 /// GH #2304: a passing capped journey run printed its stability PASS and then
 /// deleted the frames and traces it wrote, so no QA ledger could cite them.
+/// cas-c00b4764: each launch clears its `--output`, so a second spec erased the first's.
 #[cfg(unix)]
 #[test]
 fn passing_playwright_captures_outlive_worker_check_gh2304() {
@@ -2054,8 +2055,12 @@ fn passing_playwright_captures_outlive_worker_check_gh2304() {
     git(&["init", "--quiet"]);
     write("package.json", "{}");
     write("playwright.config.js", "module.exports = { testDir: 'e2e' };");
-    write("e2e/journey.spec.ts", "import { test } from '@playwright/test';\ntest('captures', async () => {});\n");
-    // The passing stand-in writes a frame and a trace under `--output`, as a journey project does.
+    let specs = ["first.spec.ts", "second.spec.ts"];
+    for spec in specs {
+        write(&format!("e2e/{spec}"), "import { test } from '@playwright/test';\ntest('captures', async () => {});\n");
+    }
+    // The passing stand-in clears `--output`, as each Playwright launch does, then writes
+    // a trace and a frame naming its spec (the last argument) there, as a journey project does.
     let scratch = tempfile::tempdir().unwrap();
     let stand_in = scratch.path().join("stand-in.js");
     std::fs::write(&stand_in, STAND_IN_PLAYWRIGHT).unwrap();
@@ -2063,7 +2068,7 @@ fn passing_playwright_captures_outlive_worker_check_gh2304() {
     std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
     std::fs::write(&bin, format!(
         "#!/bin/sh\nout=; prev=\nfor arg in \"$@\"; do [ \"$prev\" = --output ] && out=$arg; prev=$arg; done\n\
-             [ -n \"$out\" ] && mkdir -p \"$out/captures-chromium\" && printf frame > \"$out/captures-chromium/frame.png\" && printf trace > \"$out/captures-chromium/trace.zip\"\n\
+             [ -n \"$out\" ] && rm -rf \"$out\" && mkdir -p \"$out/captures-chromium\" && printf %s \"$prev\" > \"$out/captures-chromium/frame.png\" && printf trace > \"$out/captures-chromium/trace.zip\"\n\
              exec node {} \"$@\"\n", stand_in.display())).unwrap();
     std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
     write(".gitignore", "node_modules/\n");
@@ -2074,11 +2079,18 @@ fn passing_playwright_captures_outlive_worker_check_gh2304() {
     let artifacts = tempfile::tempdir().unwrap();
     std::fs::write(cas_root.path().join("config.toml"), format!("[factory]\nartifacts_root = {:?}\n", artifacts.path().display().to_string())).unwrap();
 
-    execute_tests(cas_root.path(), repo.path(), &head, "playwright", None, &[id("e2e/journey.spec.ts", "captures")], None, &[]).unwrap();
+    execute_tests(cas_root.path(), repo.path(), &head, "playwright", None, &specs.map(|spec| id(&format!("e2e/{spec}"), "captures")), None, &[]).unwrap();
     let kept: Vec<PathBuf> = walkdir::WalkDir::new(artifacts.path()).into_iter().filter_map(Result::ok)
-        .filter(|entry| entry.file_name() == "frame.png").map(|entry| entry.into_path()).collect();
+        .filter(|entry| entry.file_name() == "report-0.json").map(|entry| entry.path().parent().unwrap().to_path_buf()).collect();
     assert_eq!(kept.len(), 1, "{kept:?}");
-    assert_eq!(std::fs::read(kept[0].with_file_name("trace.zip")).unwrap(), b"trace");
+    for (index, spec) in specs.iter().enumerate() {
+        let report: Value = serde_json::from_slice(&std::fs::read(kept[0].join(format!("report-{index}.json"))).unwrap()).unwrap();
+        assert_eq!(report["suites"][0]["file"], *spec);
+        let captures = kept[0].join(format!("playwright-output/{index}/captures-chromium"));
+        let frame = std::fs::read_to_string(captures.join("frame.png")).unwrap();
+        assert!(frame.ends_with(&regex::escape(spec)), "{frame}");
+        assert_eq!(std::fs::read(captures.join("trace.zip")).unwrap(), b"trace");
+    }
     // Contained: nothing leaked into the checkout.
     assert_eq!(git(&["status", "--porcelain"]), "");
 }

@@ -552,6 +552,9 @@ pub(crate) async fn run_worker_operation(
             if let Some(task_id) = task_id {
                 fields["task_id"] = serde_json::Value::String(task_id);
             }
+            // An operator's own spawn clears the supervisor's repeated-refusal stop.
+            cas_workflow::state_snapshot::clear_refusal_history(cas_dir, factory_session)
+                .map_err(|error| OperationError::Failed(error.to_string()))?;
             service.factory_spawn_workers_in(&ctx, request(fields)?).await
         }
         WorkerOperation::Hold { worker, hold } => {

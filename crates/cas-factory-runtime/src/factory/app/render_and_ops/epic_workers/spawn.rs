@@ -1,5 +1,5 @@
 use super::spawn_base::{
-    EpicBasePublication, checkout_ref_for_spawn_base_observed, ensure_local_spawn_parent,
+    EpicBasePublication, checkout_ref_for_spawn_base_observed, ensure_local_spawn_parent, unverified_lane_refusal,
     epic_base_refresh_refusal, epic_has_no_task_deliveries, full_sha, lane_behind_trunk_notice,
     merge_parent_into_spawn_base, ref_exists, refuse_conflicting_divergence,
     refresh_epic_base_from_parent, short_sha, stale_legacy_slug_notice, stale_spawn_base_notice,
@@ -293,9 +293,7 @@ impl WorkerSpawnContext {
                         .and_then(|epic| epic.deliverables.epic_branch_origin.as_ref());
                     if !ref_exists(&repo_root, &parent_branch) && !existing_remote {
                         if let Err(error) = &observation.remote {
-                            anyhow::bail!(
-                                "EPIC BRANCH UNVERIFIED: '{parent_branch}' cannot be prepared because origin could not be verified: {error}; no lane was recreated"
-                            );
+                            anyhow::bail!("{}", unverified_lane_refusal(&parent_branch, error));
                         }
                         anyhow::bail!(
                             "{}", crate::worktree::GitOperations::missing_epic_branch_message(

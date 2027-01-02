@@ -250,7 +250,7 @@ fn dead_epic_target_moves_to_trunk_or_is_listed_apart_cas_3798() {
             task.id
         };
         let target = |id: &str| tasks.get(id).unwrap().deliverables.work_target.unwrap().target_branch;
-        let preflight = |fixture: &Fixture, id: &str| preflight_spawn_base(&fixture.root, &fixture.repo, Some(id), None);
+        let preflight = |fixture: &Fixture, id: &str| preflight_spawn_base(&fixture.root, &fixture.repo, Some(id), None, false);
 
         let behind = pin("cas-behind");
         fixture.advance_parent();
@@ -501,5 +501,77 @@ fn worker_starts_on_the_spawn_merge_of_a_diverged_epic_cas_35b30() {
             assert_eq!(git(&f.repo, &["rev-parse", "epic/round2"]), epic);
             assert_eq!(git(&f.origin, &["rev-parse", "epic/round2"]), epic);
         }
+    });
+}
+
+/// GH #3084: a supervisor kept relaunching against an origin that could not be fetched.
+#[test]
+fn repeated_origin_refusal_stops_launches_until_fixed_or_cleared_gh3084() {
+    use crate::ui::factory::daemon::runtime::queue_and_events::report_provision_failure;
+    use cas_types::{Agent, AgentRole, Task, WorkTarget};
+    use rmcp::handler::server::wrapper::Parameters;
+
+    const SESSION: &str = "bfa1-round2";
+    with_fixture_env(&[("CAS_AGENT_ROLE", "supervisor"), ("CAS_FACTORY_BUILD_GUARD", "off")], |f| {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let tasks = open_task_store_cached(&f.root).unwrap();
+        for id in ["cas-first", "cas-second"] {
+            let mut task = Task::new(id.into(), format!("Work on main: {id}"));
+            task.deliverables.work_target = Some(WorkTarget {
+                repo_selector: "project:bfa1-round2".into(), target_branch: "main".into(),
+            });
+            tasks.add(&task).unwrap();
+        }
+        let mut supervisor = Agent::new_with_role("gh3084-supervisor".into(), "supervisor".into(), AgentRole::Supervisor);
+        supervisor.factory_session = Some(SESSION.into());
+        crate::store::open_agent_store(&f.root).unwrap().register(&supervisor).unwrap();
+        let core = crate::mcp::CasCore::with_daemon(f.root.clone(), None, None);
+        core.set_agent_id_for_testing(supervisor.id);
+        #[cfg(feature = "mcp-proxy")]
+        let service = crate::mcp::tools::CasService::new(core, None);
+        #[cfg(not(feature = "mcp-proxy"))]
+        let service = crate::mcp::tools::CasService::new(core);
+        let call = |request: serde_json::Value| {
+            runtime.block_on(service.factory(Parameters(serde_json::from_value(request).unwrap())))
+                .map(|reply| reply.content[0].as_text().unwrap().text.clone())
+                .map_err(|error| error.message.to_string())
+        };
+        let spawn = |id: &str| call(serde_json::json!({
+            "action": "spawn_workers", "task_id": id, "cli": "grok", "isolate": true,
+        }));
+        let queue = crate::store::open_spawn_queue_store(&f.root).unwrap();
+        let launches = || queue.poll(SESSION, 10).unwrap();
+
+        f.offline();
+        for id in ["cas-first", "cas-second"] {
+            spawn(id).unwrap();
+            let request = launches().pop().unwrap();
+            let refusal = f.app.prepare_worker_spawn(Some("round2-worker"), true, Some(id)).err().unwrap().to_string();
+            report_provision_failure(&f.root, SESSION, "supervisor", Some(request.id), "round2-worker", None, &refusal);
+        }
+        let stopped = spawn("cas-first").unwrap_err();
+        assert!(stopped.contains("fetch from origin for 'main' failed") && stopped.contains("STOP: refused 3 times"), "{stopped}");
+        let staffed = call(serde_json::json!({"action": "staff_ready", "task_ids": ["cas-second"]})).unwrap();
+        assert!(staffed.contains("cas-second refused") && staffed.contains("STOP: refused 4 times"), "{staffed}");
+        assert!(launches().is_empty());
+
+        // Work on another lane does not meet the cause.
+        spawn("cas-round2-child").unwrap();
+        assert_eq!(launches().len(), 1);
+
+        git(&f.repo, &["remote", "set-url", "origin", f.origin.to_str().unwrap()]);
+        spawn("cas-first").unwrap();
+        assert_eq!(launches().len(), 1, "a repaired origin starts work again");
+
+        f.offline();
+        assert!(spawn("cas-first").unwrap_err().contains("STOP"));
+        // The fixture has no provider login, so only the clearance is under test.
+        let _ = runtime.block_on(crate::ops::fleet::run_worker_operation(
+            &f.root, SESSION,
+            crate::ops::fleet::WorkerOperation::Spawn { count: 1, task_id: Some("cas-second".into()) },
+        ));
+        launches();
+        spawn("cas-first").unwrap();
+        assert_eq!(launches().len(), 1, "the operator cleared the stop");
     });
 }

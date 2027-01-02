@@ -647,8 +647,6 @@ pub(super) fn stale_spawn_base_notice(
     ))
 }
 
-/// Cheap, read-only checks shared by the MCP enqueue path. Provisioning still
-/// fetches and checks again, since refs may change after a request is queued.
 /// Resolve the same repository the provisioner will use, before choosing names.
 pub fn spawn_worktree_repo_root(
     cas_dir: &std::path::Path,
@@ -659,11 +657,16 @@ pub fn spawn_worktree_repo_root(
     resolve_spawn_worktree_repo(cas_dir, session_repo_root, base.work_target()).map_err(|error| error.to_string())
 }
 
+/// Cheap, read-only checks shared by the MCP enqueue path. Provisioning still
+/// fetches and checks again, since refs may change after a request is queued.
+/// `verify_origin` runs the provisioner's origin checks here too, so a base it
+/// keeps refusing is refused before another launch is queued (GH #3084).
 pub fn preflight_spawn_base(
     cas_dir: &std::path::Path,
     session_repo_root: &std::path::Path,
     task_id: Option<&str>,
     focused_epic_branch: Option<&str>,
+    verify_origin: bool,
 ) -> Result<Option<String>, String> {
     let retargeted = settle_pinned_target(cas_dir, session_repo_root, task_id)?;
     let task_base = task_id
@@ -707,8 +710,17 @@ pub fn preflight_spawn_base(
     let notice = (!notice.is_empty()).then(|| notice.join("\n"));
     // Managed lanes have a separate reconciliation/publication policy. Their
     // provisioner can preserve unpublished work instead of refusing divergence.
-    if base.starts_with("epic/") && recorded_epic.is_some() {
+    if base.starts_with("epic/")
+        && let Some(epic) = &recorded_epic
+    {
+        if verify_origin {
+            verify_managed_lane(&repo, &base, epic)?;
+        }
         return Ok(notice);
+    }
+    if verify_origin {
+        ensure_local_spawn_parent(&repo, &base)?;
+        prefer_fresher_base_ref_observed(&repo, &base, true)?;
     }
     let remote = format!("origin/{base}");
     if git.has_origin_remote()
@@ -726,6 +738,37 @@ pub fn preflight_spawn_base(
         ));
     }
     Ok(notice)
+}
+
+/// The refusals provisioning raises for a managed lane, without publishing or
+/// refreshing the lane itself.
+fn verify_managed_lane(repo: &std::path::Path, lane: &str, epic: &cas_types::Task) -> Result<(), String> {
+    let git = crate::worktree::GitOperations::new(repo.to_path_buf());
+    let parent = epic.deliverables.work_target.as_ref()
+        .map(|target| target.target_branch.trim())
+        .filter(|parent| !parent.is_empty() && *parent != lane);
+    // Also fetches the parent compared below.
+    let observation = git.observe_epic_publication(lane, parent);
+    if !ref_exists(repo, lane) {
+        match &observation.remote {
+            Ok(Some(true)) => {}
+            Err(error) => return Err(unverified_lane_refusal(lane, error)),
+            Ok(_) => return Err(crate::worktree::GitOperations::missing_epic_branch_message(
+                lane, epic.deliverables.epic_branch_origin.as_ref(), observation.previous_remote,
+            )),
+        }
+    }
+    if let Some(parent) = parent
+        && let Some(parent_ref) = git.shared_parent_ref(parent).map_err(|error| epic_base_refresh_refusal(&error))?
+        && ref_exists(repo, lane)
+    {
+        refuse_conflicting_divergence(repo, lane, &parent_ref).map_err(|error| epic_base_refresh_refusal(&error))?;
+    }
+    Ok(())
+}
+
+pub(super) fn unverified_lane_refusal(lane: &str, error: &impl std::fmt::Display) -> String {
+    format!("EPIC BRANCH UNVERIFIED: '{lane}' cannot be prepared because origin could not be verified: {error}; no lane was recreated")
 }
 
 pub(super) fn lane_behind_trunk_notice(

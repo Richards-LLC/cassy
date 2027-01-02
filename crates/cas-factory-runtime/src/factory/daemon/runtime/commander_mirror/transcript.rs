@@ -75,15 +75,16 @@ fn commander_markers(text: &str) -> Vec<i64> {
     }).filter(|id| seen.insert(*id)).collect()
 }
 
-/// The Commander questions a Codex message delivers. Hooks record the ones that
+/// Each message a Codex input row delivers, in order: a Commander question's id, or `None` for
+/// worker notices and other input. Hook context without a block delivers none. Hooks record the ones that
 /// waited as one `[incoming messages]` block (factory_inbox::render_rows), each
 /// under a header naming its id. The block runs in id order and a body can only
 /// quote older messages, so a quoted header never exceeds the ones before it.
 /// A message typed into the pane carries one envelope, on top.
-fn codex_commander_ids(row: &Value) -> Vec<i64> {
+fn codex_deliveries(row: &Value) -> Vec<Option<i64>> {
     let Some(text) = text_blocks(row, "/payload/content", "input_text") else { return Vec::new() };
     let typed = row.pointer("/payload/role").and_then(Value::as_str) == Some("user");
-    let mut ids = Vec::new();
+    let mut deliveries = Vec::new();
     if !typed || text.starts_with("[incoming messages]") {
         let mut newest = 0;
         let mut lines = text.lines().skip_while(|line| *line != "[incoming messages]").peekable();
@@ -93,32 +94,34 @@ fn codex_commander_ids(row: &Value) -> Vec<i64> {
             let digits: String = id.chars().take_while(char::is_ascii_digit).collect();
             let Some(id) = digits.parse::<i64>().ok().filter(|id| *id > newest) else { continue };
             newest = id;
-            if sender.contains("from commander:")
-                && lines.peek().is_some_and(|next| next.starts_with(&format!("[cas #{id} operator "))) {
-                ids.push(id);
-            }
+            deliveries.push((sender.contains("from commander:")
+                && lines.peek().is_some_and(|next| next.starts_with(&format!("[cas #{id} operator ")))).then_some(id));
         }
     }
     if typed && !text.starts_with("[incoming messages]") {
         let body = strip_pty_attribution(&text);
         let body = body.strip_prefix(super::super::queue_and_events::URGENT_TOOL_CALL_NOTICE).unwrap_or(body);
-        ids.extend(body.lines().next().and_then(commander_marker));
+        deliveries.push(body.lines().next().and_then(commander_marker));
     }
-    ids
+    deliveries
 }
 
 /// Only the next assistant step after an operator envelope can answer it mid-turn. Codex writes
 /// each waiting message as its own row, followed by a hook-context row, and a question a tool hook
-/// delivers goes before that tool's output. Every input row since the previous step counts.
+/// delivers goes before that tool's output. A later notice ends the search: the step may be about
+/// the notice, so the turn's final answer settles the questions before it.
 pub(super) fn codex_commentary_questions(before: &[Value]) -> Vec<i64> {
     let mut ids = Vec::new();
-    for row in before.iter().rev() {
+    'rows: for row in before.iter().rev() {
         let kind = row.pointer("/payload/type").and_then(Value::as_str);
         match row["type"].as_str() {
             Some("response_item") if matches!(kind, Some("reasoning" | "function_call_output" | "custom_tool_call_output")) => continue,
             Some("response_item") if kind == Some("message")
                 && matches!(row.pointer("/payload/role").and_then(Value::as_str), Some("user" | "developer")) => {
-                ids.extend(codex_commander_ids(row));
+                for delivery in codex_deliveries(row).into_iter().rev() {
+                    let Some(id) = delivery else { break 'rows };
+                    ids.push(id);
+                }
             }
             Some("response_item") => break,
             Some("event_msg") if matches!(kind, Some("task_started" | "turn_started" | "task_complete" | "turn_completed")) => break,
@@ -201,7 +204,7 @@ impl CodexTurnHead {
                 }
                 Some("message" | "item_completed") if !self.rows.is_empty() => {
                     if row.pointer("/payload/role").and_then(Value::as_str) == Some("developer")
-                        && codex_commander_ids(&row).is_empty() {
+                        && codex_deliveries(&row).into_iter().flatten().next().is_none() {
                         continue;
                     }
                     if let Some(blocks) = row.pointer_mut("/payload/content").and_then(Value::as_array_mut) {
@@ -673,7 +676,7 @@ pub(super) fn completed_turns(values: &[Value], cli: cas_mux::SupervisorCli) -> 
                 if outer == Some("response_item") && kind == Some("message") {
                     let role = payload.and_then(|p| p.get("role")).and_then(Value::as_str);
                     if started.is_some() && matches!(role, Some("user" | "developer")) {
-                        for id in codex_commander_ids(value) {
+                        for id in codex_deliveries(value).into_iter().flatten() {
                             codex_ids.retain(|prior| *prior != id);
                             codex_ids.push(id);
                         }
